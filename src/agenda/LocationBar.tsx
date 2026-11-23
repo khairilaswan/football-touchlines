@@ -84,7 +84,6 @@ export default function LocationBar({
   if (!view || !view.active) return null;
   const n = view.now;
   const away = view.town !== view.home_town;
-  const currentGuide = PLACE_GUIDE[n.place];
   const visiblePlaces = view.places.filter((p) => !COMING_SOON_PLACES.includes(p.place));
 
   async function move(place: Place) {
@@ -112,42 +111,57 @@ export default function LocationBar({
     });
   };
 
+  const hasEvent = !!(view.ongoing || view.coming_up);
+
   return (
     <div className="where" ref={box}>
       {moveGuard.dialog}
-      <button
-        className="where-button"
-        onClick={() => setOpen((o) => !o)}
-        data-tip="Your current location. Visit a place to speak face-to-face with people there, or just click Continue and you'll go to scheduled events automatically."
-        aria-label={`You are at ${PLACE_TITLE[n.place]} in ${view.town}, ${view.clock}`}
-      >
-        <span aria-hidden>{currentGuide?.icon ?? "📍"}</span>
-        <strong>{PLACE_TITLE[n.place]}</strong>
-        <span className={`small ${away ? "away-town" : "muted"}`}>· {view.town}</span>
-        <span className="where-clock">{view.clock}</span>
-        {n.day_over && <span className="muted small">day over</span>}
-      </button>
-
-      {view.ongoing ? (
+      <div className={`where-strip ${hasEvent ? "has-event" : ""}`}>
         <button
-          className="event-pill ongoing"
-          onClick={() => onOngoing?.(view.ongoing!)}
-          data-tip="A meeting is under way. Continue waits until you go back in, hand it over or leave it."
+          className="where-button"
+          onClick={() => setOpen((o) => !o)}
+          data-tip="Your current location. Click to visit another place on campus, or click Continue to move automatically for scheduled events."
+          aria-label={`You are at ${PLACE_TITLE[n.place]} in ${view.town}, ${view.clock}`}
+          aria-expanded={open}
         >
-          <i className="event-dot" aria-hidden />
-          Now: <strong>{view.ongoing.title}</strong>
-          <span className="muted small">
-            {" "}
-            · {PLACE_TITLE[view.ongoing.place].toLowerCase()}, until {view.ongoing.ends}
-          </span>
+          <svg className="where-pin" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+            <path d="M12 21s7-6.2 7-12a7 7 0 0 0-14 0c0 5.8 7 12 7 12z" />
+            <circle cx="12" cy="9" r="2.5" />
+          </svg>
+          <span className="where-place">{PLACE_TITLE[n.place]}</span>
+          <span className={`where-town ${away ? "away-town" : ""}`}>{view.town}</span>
+          <span className="where-clock">{view.clock}</span>
+          {n.day_over && <span className="where-over">end of day</span>}
+          <svg className={`where-chev ${open ? "open" : ""}`} width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+            <path d="M6 9l6 6 6-6" />
+          </svg>
         </button>
-      ) : (
-        view.coming_up && (
-          <span className="event-pill" data-tip="The next thing in today's diary. Continue takes you there automatically.">
-            Next: <strong>{view.coming_up[1]}</strong> <span className="muted small">at {view.coming_up[0]}</span>
-          </span>
-        )
-      )}
+
+        {view.ongoing ? (
+          <button
+            className="event-pill ongoing"
+            onClick={() => onOngoing?.(view.ongoing!)}
+            data-tip="A meeting is under way. Click to rejoin, hand over or skip."
+          >
+            <i className="event-dot" aria-hidden />
+            <span className="event-kicker">NOW</span>
+            <strong>{view.ongoing.title}</strong>
+            <span className="event-time">until {view.ongoing.ends}</span>
+          </button>
+        ) : (
+          view.coming_up && (
+            <button
+              className="event-pill"
+              onClick={onOpen}
+              data-tip="The next scheduled event today. Click to open Diary & Schedule, or click Continue to go there automatically."
+            >
+              <span className="event-kicker">NEXT</span>
+              <strong>{view.coming_up[1]}</strong>
+              <span className="event-time">{view.coming_up[0]}</span>
+            </button>
+          )
+        )}
+      </div>
 
       {open && (
         <div className="where-menu campus-menu" role="menu">

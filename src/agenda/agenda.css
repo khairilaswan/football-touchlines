@@ -138,9 +138,6 @@ button.event-pill { cursor: pointer; }
 .routine-card .chips { margin: 0; gap: 4px; }
 .routine-card .chip { display: inline-block; }
 .routine-card select { width: auto; max-width: 100%; padding: 4px 8px; }
-.shell.career .game-header .event-pill { margin: 0 0 6px 0; background: #00000038; color: var(--club-text); border-color: #ffffff30; }
-.shell.career .game-header .event-pill .muted { color: var(--club-soft); }
-.shell.career .game-header .event-pill.ongoing { border-color: var(--club-text); box-shadow: none; }
 
 /* ---- Visual Club Campus / Quick Visit Location Popover (Option 2) ---- */
 .campus-menu {

@@ -638,18 +638,40 @@ export default function CareerScreen({
               {error && <span className="error small">{error}</span>}
               {isDeadlineDay && !over && (
                 <button className="gh-btn wide deadline-btn" onClick={() => setDeadlineOpen(true)} data-tip="Enter live hour-by-hour Transfer Deadline Day event">
-                  🔥 Deadline Day
+                  Deadline Day
                 </button>
               )}
-              <button className="gh-btn wide" onClick={save} disabled={busy !== null || over} data-tip="Save the slot you are playing (Ctrl+S)">
-                {saved ? "Saved" : "Save"}
+              <button
+                className={`gh-save ${saved ? "is-saved" : ""}`}
+                onClick={save}
+                disabled={busy !== null || over}
+                data-tip="Save the slot you are playing (Ctrl+S)"
+              >
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+                  {saved ? (
+                    <path d="M5 13l4 4L19 7" />
+                  ) : (
+                    <>
+                      <path d="M5 4h11l3 3v13H5z" />
+                      <path d="M8 4v5h7V4M8 20v-6h8v6" />
+                    </>
+                  )}
+                </svg>
+                <span>{saved ? "Saved" : "Save"}</span>
               </button>
               <div className="gh-date">
-                <strong>{niceDate(header.date)}</strong>
+                <div className="gh-date-top">
+                  <strong>{niceDate(header.date)}</strong>
+                </div>
                 {header.next_fixture && <NextMatch f={header.next_fixture} clubId={header.club_id} today={header.date} />}
               </div>
               <button className="primary-action" onClick={proceed} disabled={busy !== null || over} data-tip="Space">
-                {busy ?? (header.match_today && person ? "Go to match" : "Continue")}
+                <span>{busy ?? (header.match_today && person ? "Go to match" : "Continue")}</span>
+                {!busy && (
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor" aria-hidden>
+                    <path d="M8 5.5v13l10-6.5z" />
+                  </svg>
+                )}
               </button>
             </div>
           </div>
