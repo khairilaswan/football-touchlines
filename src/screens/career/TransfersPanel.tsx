@@ -18,11 +18,13 @@ export default function TransfersPanel({
   refresh,
   onPlayer,
   onChange,
+  onDeadlineDay,
 }: {
   header: CareerHeader;
   refresh: number;
   onPlayer: (id: Id) => void;
   onChange: () => void;
+  onDeadlineDay?: () => void;
 }) {
   const [view, setView] = useState<MarketView | null>(null);
   const [sub, setSub] = useState<Sub>(() => (header.bids_waiting > 0 && !sessionStorage.getItem("fsw.finder") ? "deals" : "search"));
@@ -55,17 +57,29 @@ export default function TransfersPanel({
   if (!view) return <p className="muted">{error ?? "Loading…"}</p>;
   const live = view.deals.filter((d) => d.stage !== "done" && d.stage !== "collapsed");
   const finished = view.deals.filter((d) => d.stage === "done" || d.stage === "collapsed");
-
+  const isDeadline = header.date.endsWith("-08-31") || header.date.endsWith("-01-31");
 
   return (
     <>
       <header className="page-head spread">
         <h1>Transfers</h1>
-        <span className={`tag ${view.window_open ? "good" : ""}`}>
-          {view.window_open && view.window_closes
-            ? `Window open until ${niceDate(view.window_closes, false)}`
-            : `Window shut until ${niceDate(view.window_opens, false)}`}
-        </span>
+        <div className="row tight">
+          {onDeadlineDay && (view.window_open || isDeadline) && (
+            <button
+              type="button"
+              className={isDeadline ? "" : "secondary small"}
+              onClick={onDeadlineDay}
+              data-tip="Enter live hour-by-hour Transfer Deadline Day coverage (09:00 → 23:00)"
+            >
+              🔥 {isDeadline ? "Enter Deadline Day!" : "Deadline Day Desk"}
+            </button>
+          )}
+          <span className={`tag ${view.window_open ? "good" : ""}`}>
+            {view.window_open && view.window_closes
+              ? `Window open until ${niceDate(view.window_closes, false)}`
+              : `Window shut until ${niceDate(view.window_opens, false)}`}
+          </span>
+        </div>
       </header>
       <div className="cards">
         <div className="card stat">

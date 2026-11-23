@@ -1418,14 +1418,51 @@ pub fn view(world: &World, career: &Career) -> FacilitiesView {
     let mut log = career.facilities.log.clone();
     log.reverse();
     let mut statue_candidates: Vec<(String, String)> = Vec::new();
-    // Club icons / legends from chronicle or top senior players & manager.
+    let mut seen_names: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+    // All-time career record holders at this club (including retired icons).
+    let mut club_goals: BTreeMap<Id, u16> = BTreeMap::new();
+    let mut club_apps: BTreeMap<Id, u16> = BTreeMap::new();
+    for (&pid, lines) in &career.player_history {
+        for l in lines {
+            if l.club_id == club {
+                *club_goals.entry(pid).or_default() += l.goals;
+                *club_apps.entry(pid).or_default() += l.apps;
+            }
+        }
+    }
+    for p in world.squad(club) {
+        if let Some(st) = career.players.get(&p.id) {
+            *club_goals.entry(p.id).or_default() += st.goals;
+            *club_apps.entry(p.id).or_default() += st.apps;
+        }
+    }
+    if let Some((pid, g)) = club_goals.into_iter().filter(|(_, g)| *g >= 10).max_by_key(|&(_, g)| g) {
+        if let Some(p) = world.player(pid) {
+            let n = p.person.full_name();
+            if seen_names.insert(n.clone()) {
+                statue_candidates.push((n, format!("Club Top Scorer ({g} goals)")));
+            }
+        }
+    }
+    if let Some((pid, a)) = club_apps.into_iter().filter(|(_, a)| *a >= 30).max_by_key(|&(_, a)| a) {
+        if let Some(p) = world.player(pid) {
+            let n = p.person.full_name();
+            if seen_names.insert(n.clone()) {
+                statue_candidates.push((n, format!("Club Icon ({a} apps)")));
+            }
+        }
+    }
+    // Current top senior players & manager.
     let mut stars: Vec<&crate::model::Player> = world.squad(club).collect();
     stars.sort_by(|a, b| b.ability.cmp(&a.ability));
     for p in stars.into_iter().take(6) {
-        statue_candidates.push((p.person.full_name(), format!("Club Star ({:?})", p.position)));
+        let n = p.person.full_name();
+        if seen_names.insert(n.clone()) {
+            statue_candidates.push((n, format!("Club Star ({:?})", p.position)));
+        }
     }
     if let Some(mgr_name) = career.profile.name() {
-        if !mgr_name.is_empty() {
+        if !mgr_name.is_empty() && seen_names.insert(mgr_name.clone()) {
             statue_candidates.push((mgr_name, "Manager".into()));
         }
     }

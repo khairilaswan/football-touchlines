@@ -72,6 +72,33 @@ function RoutineBoard({ routine, slots, names, onChange, disabled }: { routine: 
       >
         <div className="box six" />
         <div className="box eighteen" />
+        <svg className="sp-arrows" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
+          {(() => {
+            const target =
+              routine.delivery === "near_post"
+                ? toBoard(0.94, 0.62)
+                : routine.delivery === "far_post"
+                  ? toBoard(0.94, 0.36)
+                  : routine.delivery === "short"
+                    ? toBoard(0.86, 0.88)
+                    : toBoard(0.9, 0.5);
+            const mx = (ball.left + target.left) / 2;
+            const my = Math.min(ball.top, target.top) - 8;
+            return (
+              <>
+                <path
+                  d={`M ${ball.left} ${ball.top} Q ${mx} ${my} ${target.left} ${target.top}`}
+                  fill="none"
+                  stroke="#ffd65a"
+                  strokeWidth="1.2"
+                  strokeDasharray="2.5 2"
+                  opacity="0.9"
+                />
+                <circle cx={target.left} cy={target.top} r="3" fill="#ffd65a44" stroke="#ffd65a" strokeWidth="1" />
+              </>
+            );
+          })()}
+        </svg>
         <span className="ball" style={{ left: `${ball.left}%`, top: `${ball.top}%` }} data-tip="Where the ball is taken from (the left side is mirrored)" />
         {routine.jobs.map((j) => {
           const p = drag?.slot === j.slot ? drag : toBoard(j.x, j.y);

@@ -8,6 +8,7 @@ import { MatchLink } from "./MatchLink";
 import { NationLink } from "../intl/NationLink";
 import Flag from "../intl/Flag";
 import EuroBadge from "./EuroBadge";
+import { useFollows } from "./FollowStore";
 
 type TabKey = "table" | "fixtures" | "stats" | "rules";
 
@@ -135,6 +136,7 @@ export default function CompetitionDetailDialog({
   const [data, setData] = useState<CompetitionDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [tab, setTab] = useState<TabKey>("table");
+  const follows = useFollows();
 
   useEffect(() => {
     setData(null);
@@ -150,6 +152,7 @@ export default function CompetitionDetailDialog({
 
   const intl = data?.kind === "international";
   const allFixtures = intl ? (data?.intl_fixtures ?? []) : (data?.fixtures ?? []);
+  const followId = competitionId ?? (intlKey ? Array.from(intlKey).reduce((acc, ch) => acc * 31 + ch.charCodeAt(0), 7) : null);
 
   return (
     <Modal onClose={onClose} size="profile">
@@ -159,7 +162,7 @@ export default function CompetitionDetailDialog({
         <p className="muted">Loading competition details…</p>
       ) : (
         <>
-          <header className="page-head">
+          <header className="page-head spread">
             <div className="row tight">
               {data.cup && data.cup.level > 0 && <EuroBadge level={data.cup.level} size={40} />}
               {data.nation && data.nation !== "EUR" && data.nation !== "INT" && <Flag code={data.nation} size={28} />}
@@ -168,6 +171,15 @@ export default function CompetitionDetailDialog({
                 <p className="muted small">{data.subtitle}</p>
               </div>
             </div>
+            {followId !== null && (
+              <button
+                type="button"
+                className={follows.has("competition", followId) ? "small" : "secondary small"}
+                onClick={() => follows.toggle("competition", followId, data.title)}
+              >
+                {follows.has("competition", followId) ? "★ Following" : "☆ Follow"}
+              </button>
+            )}
           </header>
 
           <Tabs

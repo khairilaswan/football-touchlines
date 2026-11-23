@@ -66,6 +66,14 @@ export interface DynLog {
   player: Id | null;
 }
 
+export interface MentoringGroupView {
+  id: number;
+  mentor_id: Id;
+  mentor_name: string;
+  mentees: [Id, string, number][];
+  started: string;
+}
+
 export interface DynamicsView {
   available: boolean;
   happiness: number;
@@ -78,6 +86,7 @@ export interface DynamicsView {
   fringe: Id[];
   promises: PromiseView[];
   asking: [Id, string, string][];
+  mentoring?: MentoringGroupView[];
   weeks: Week[];
   log: DynLog[];
 }

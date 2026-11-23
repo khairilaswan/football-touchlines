@@ -12,7 +12,7 @@ import { dynamicsApi } from "./api";
 import type { DynamicsView, DynPlayer, Tier } from "./types";
 import "./dynamics.css";
 
-type Section = "hierarchy" | "happiness" | "groups" | "promises" | "log";
+type Section = "hierarchy" | "happiness" | "groups" | "mentoring" | "promises" | "log";
 
 const TIERS: [Tier, string, string][] = [
   ["team_leader", "Team leaders", "The voices the dressing room follows. Their mood spreads to everyone, and a promise broken to one of them is felt by the whole squad."],
@@ -206,12 +206,15 @@ export default function DynamicsPanel({ refresh, onChange }: { refresh: number; 
           ["hierarchy", "Hierarchy", undefined, "The dressing-room pecking order"],
           ["happiness", "Happiness", unhappy || undefined, "How each player feels and why"],
           ["groups", "Social groups", v.cliques.length, "Cliques inside the squad"],
+          ["mentoring", "Mentoring", (v.mentoring?.length ?? 0) || undefined, "Pair senior leaders with younger squadmates to lift morale and maturity"],
           ["promises", "Promises", open.length || undefined, "What you promised and how it is going"],
           ["log", "Dressing room log", undefined, "What happened lately"],
         ]}
         value={section}
         onChange={setSection}
       />
+
+      {section === "mentoring" && <MentoringSection view={v} onChanged={reload} />}
 
       {section === "hierarchy" && (
         <div className="dyn-tiers">
@@ -417,6 +420,131 @@ export default function DynamicsPanel({ refresh, onChange }: { refresh: number; 
           }}
         />
       )}
+    </div>
+  );
+}
+
+function MentoringSection({ view, onChanged }: { view: DynamicsView; onChanged: () => void }) {
+  const seniors = useMemo(
+    () => view.players.filter((p) => p.age >= 24 || p.tier === "team_leader" || p.tier === "highly_influential"),
+    [view.players],
+  );
+  const youths = useMemo(() => view.players.filter((p) => p.age <= 23), [view.players]);
+  const [mentorId, setMentorId] = useState<Id>(() => seniors[0]?.id ?? view.players[0]?.id ?? 0);
+  const [selected, setSelected] = useState<Id[]>([]);
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<string | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+
+  const toggleMentee = (id: Id) => {
+    setSelected((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : prev.length < 3 ? [...prev, id] : prev));
+  };
+
+  const createGroup = async () => {
+    if (!mentorId || selected.length === 0) return;
+    setBusy(true);
+    setErr(null);
+    setMsg(null);
+    try {
+      const res = await dynamicsApi.addMentoring(mentorId, selected);
+      setMsg(res);
+      setSelected([]);
+      onChanged();
+    } catch (e) {
+      setErr(String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const removeGroup = async (id: number) => {
+    setBusy(true);
+    setErr(null);
+    try {
+      const res = await dynamicsApi.removeMentoring(id);
+      setMsg(res);
+      onChanged();
+    } catch (e) {
+      setErr(String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div style={{ display: "grid", gap: 12 }}>
+      <section className="card">
+        <h3>Active mentoring groups</h3>
+        <p className="muted small">
+          Experienced senior players guide up to 3 younger squadmates each week, lifting morale, maturity, and dressing-room cohesion.
+        </p>
+        {(view.mentoring?.length ?? 0) === 0 ? (
+          <p className="muted small">No mentoring groups set up yet.</p>
+        ) : (
+          <div style={{ display: "grid", gap: 8 }}>
+            {(view.mentoring ?? []).map((g) => (
+              <div key={g.id} className="spread" style={{ padding: "8px 10px", background: "var(--surface-2)", borderRadius: 8 }}>
+                <div>
+                  <strong>
+                    <PlayerLink id={g.mentor_id} name={g.mentor_name} />
+                  </strong>{" "}
+                  <span className="muted small">mentoring</span>{" "}
+                  {g.mentees.map(([mid, mname, age], i) => (
+                    <span key={mid}>
+                      {i > 0 && ", "}
+                      <PlayerLink id={mid} name={mname} /> <span className="muted small">({age})</span>
+                    </span>
+                  ))}
+                  <div className="muted small">Started {niceDate(g.started)}</div>
+                </div>
+                <button className="secondary small" disabled={busy} onClick={() => removeGroup(g.id)}>
+                  Disband
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
+      </section>
+
+      <section className="card">
+        <h3>Create mentoring group</h3>
+        {msg && <p className="small good">{msg}</p>}
+        {err && <p className="error small">{err}</p>}
+        <div className="row wrap" style={{ gap: 12, alignItems: "flex-start" }}>
+          <label className="field" style={{ minWidth: 220 }}>
+            <span className="small muted">Senior mentor</span>
+            <select value={mentorId} onChange={(e) => setMentorId(Number(e.target.value))}>
+              {(seniors.length > 0 ? seniors : view.players).map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.name} ({p.position}, age {p.age} · {TIER_LABEL[p.tier]})
+                </option>
+              ))}
+            </select>
+          </label>
+          <div style={{ flex: 1, minWidth: 240 }}>
+            <span className="small muted">Pick 1–3 younger squadmates ({selected.length}/3)</span>
+            <div className="row wrap tight" style={{ marginTop: 6 }}>
+              {(youths.length > 0 ? youths : view.players)
+                .filter((p) => p.id !== mentorId)
+                .map((p) => (
+                  <button
+                    key={p.id}
+                    type="button"
+                    className={`chip small ${selected.includes(p.id) ? "active" : ""}`}
+                    onClick={() => toggleMentee(p.id)}
+                  >
+                    {p.name} ({p.age})
+                  </button>
+                ))}
+            </div>
+          </div>
+        </div>
+        <div style={{ marginTop: 10 }}>
+          <button className="primary" disabled={busy || !mentorId || selected.length === 0} onClick={createGroup}>
+            Assign mentoring group
+          </button>
+        </div>
+      </section>
     </div>
   );
 }

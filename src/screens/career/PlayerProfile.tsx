@@ -3,7 +3,8 @@ import PortraitFrame from "../../studio/PortraitFrame";
 import { useStudioArt } from "../../studio/art";
 import "../../recruitment/recruitment.css";
 import { NationLink } from "../../intl/NationLink";
-import { ClubLink } from "../../ui/GameNav";
+import { ClubLink, CompetitionLink, useGameNav } from "../../ui/GameNav";
+import { useFollows } from "../../ui/FollowStore";
 import { api, label, money, niceDate } from "../../api";
 import type {
   Catalogue,
@@ -364,6 +365,7 @@ export default function PlayerProfile({
                 Language class
               </button>
             )}
+            <CompareFollowButtons playerId={playerId} playerName={`${pl.person.first_name} ${pl.person.last_name}`} />
             {notice && <span className="tag good">{notice}</span>}
             {p.listed && <span className="tag warn">Transfer listed</span>}
             {p.loan_listed && <span className="tag">Loan listed</span>}
@@ -674,7 +676,9 @@ export default function PlayerProfile({
             )}
             {p.season.map((l) => (
               <tr key={l.competition_id}>
-                <td>{l.competition}</td>
+                <td>
+                  <CompetitionLink id={l.competition_id} name={l.competition} />
+                </td>
                 <td className="num">
                   {l.apps} <small className="muted">({l.starts})</small>
                 </td>
@@ -821,5 +825,33 @@ export default function PlayerProfile({
         </div>
       )}
     </Modal>
+  );
+}
+
+function CompareFollowButtons({ playerId, playerName }: { playerId: Id; playerName: string }) {
+  const nav = useGameNav();
+  const follows = useFollows();
+  const following = follows.has("player", playerId);
+  return (
+    <>
+      {nav?.openCompare && (
+        <button
+          type="button"
+          className="secondary small"
+          onClick={() => nav.openCompare?.(playerId)}
+          data-tip="Compare attributes side-by-side with any other player"
+        >
+          Compare…
+        </button>
+      )}
+      <button
+        type="button"
+        className={`secondary small ${following ? "active" : ""}`}
+        onClick={() => follows.toggle("player", playerId, playerName)}
+        data-tip="Follow this player to highlight their stories in News & Inbox"
+      >
+        {following ? "★ Following" : "☆ Follow"}
+      </button>
+    </>
   );
 }

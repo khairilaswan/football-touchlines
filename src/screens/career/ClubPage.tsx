@@ -7,6 +7,7 @@ import Kit from "../../components/Kit";
 import Modal from "../../ui/Modal";
 import Tabs from "../../ui/Tabs";
 import { ClubLink, CompetitionLink, PlayerLink } from "../../ui/GameNav";
+import { useFollows } from "../../ui/FollowStore";
 import { NationLink } from "../../intl/NationLink";
 import FixtureList from "./FixtureList";
 import { abilityText } from "./market";
@@ -149,6 +150,7 @@ export default function ClubPage({ clubId, onClose, onScout }: { clubId: Id; onC
           </p>
         </div>
         <div className="push row tight">
+          <ClubFollowButton clubId={club.id} clubName={club.name} />
           {page.can_scout && onScout && (
             <button className="secondary" onClick={() => onScout(clubId)} data-tip="Send a scout to watch this club's players">
               {page.scouted_by ? `Scouted by ${page.scouted_by}` : "Scout this club"}
@@ -367,7 +369,8 @@ export default function ClubPage({ clubId, onClose, onScout }: { clubId: Id; onC
                   {page.honours.map((h) => (
                     <div key={h.competition} className="dl-row">
                       <dt>
-                        {h.competition} <strong>×{h.years.length}</strong>
+                        {h.competition_id ? <CompetitionLink id={h.competition_id} name={h.competition} /> : h.competition}{" "}
+                        <strong>×{h.years.length}</strong>
                       </dt>
                       <dd className="muted">{h.years.map((y) => `${y}/${String((y + 1) % 100).padStart(2, "0")}`).join(", ")}</dd>
                     </div>
@@ -376,8 +379,58 @@ export default function ClubPage({ clubId, onClose, onScout }: { clubId: Id; onC
               )}
             </section>
             <section className="card">
-              <h3>Records this season</h3>
+              <h3>All-time club records</h3>
               <dl>
+                <dt>Top scorer</dt>
+                <dd>
+                  {page.records?.top_scorer ? (
+                    <>
+                      <PlayerLink id={page.records.top_scorer[0]} name={page.records.top_scorer[1]} /> ({page.records.top_scorer[2]} goals)
+                    </>
+                  ) : (
+                    "–"
+                  )}
+                </dd>
+                <dt>Most appearances</dt>
+                <dd>
+                  {page.records?.most_apps ? (
+                    <>
+                      <PlayerLink id={page.records.most_apps[0]} name={page.records.most_apps[1]} /> ({page.records.most_apps[2]} apps)
+                    </>
+                  ) : (
+                    "–"
+                  )}
+                </dd>
+                <dt>Youngest appearance</dt>
+                <dd>
+                  {page.records?.youngest_player ? (
+                    <>
+                      <PlayerLink id={page.records.youngest_player[0]} name={page.records.youngest_player[1]} /> (age {page.records.youngest_player[2]})
+                    </>
+                  ) : (
+                    "–"
+                  )}
+                </dd>
+                <dt>Record signing</dt>
+                <dd>
+                  {page.records?.record_fee_paid ? (
+                    <>
+                      <PlayerLink id={page.records.record_fee_paid[0]} name={page.records.record_fee_paid[1]} /> — {money(page.records.record_fee_paid[2])} ({page.records.record_fee_paid[3]})
+                    </>
+                  ) : (
+                    "–"
+                  )}
+                </dd>
+                <dt>Record sale</dt>
+                <dd>
+                  {page.records?.record_fee_received ? (
+                    <>
+                      <PlayerLink id={page.records.record_fee_received[0]} name={page.records.record_fee_received[1]} /> — {money(page.records.record_fee_received[2])} ({page.records.record_fee_received[3]})
+                    </>
+                  ) : (
+                    "–"
+                  )}
+                </dd>
                 <dt>Biggest win</dt>
                 <dd>{page.biggest_win ? <>{page.biggest_win.home} <MatchLink fixture={page.biggest_win.id}>{scoreText(page.biggest_win)}</MatchLink> {page.biggest_win.away}</> : "–"}</dd>
                 <dt>Heaviest defeat</dt>
@@ -391,37 +444,41 @@ export default function ClubPage({ clubId, onClose, onScout }: { clubId: Id; onC
           {page.history.length === 0 ? (
             <p className="muted">The club's record starts with the first season of this career. Finished seasons appear here.</p>
           ) : (
-            <table>
-              <thead>
-                <tr>
-                  <th>Season</th>
-                  <th>Division</th>
-                  <th className="num">Finished</th>
-                  <th>Honours and moves</th>
-                </tr>
-              </thead>
-              <tbody>
-                {page.history.map((h) => (
-                  <tr key={h.year}>
-                    <td>
-                      {h.year}/{String((h.year + 1) % 100).padStart(2, "0")}
-                    </td>
-                    <td>{h.competition || "–"}</td>
-                    <td className="num">{h.position ? ordinal(h.position) : "–"}</td>
-                    <td>
-                      {h.champions && <span className="tag good">Champions</span>}
-                      {h.promoted && <span className="tag good">Promoted</span>}
-                      {h.relegated && <span className="tag bad">Relegated</span>}
-                      {h.cups.map((c) => (
-                        <span key={c} className="tag good">
-                          Won {c}
-                        </span>
-                      ))}
-                    </td>
+            <div className="table-scroll">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Season</th>
+                    <th>Division</th>
+                    <th className="num">Finished</th>
+                    <th>Honours and moves</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
+                </thead>
+                <tbody>
+                  {page.history.map((h) => (
+                    <tr key={h.year}>
+                      <td>
+                        {h.year}/{String((h.year + 1) % 100).padStart(2, "0")}
+                      </td>
+                      <td>
+                        {h.competition_id ? <CompetitionLink id={h.competition_id} name={h.competition} /> : (h.competition || "–")}
+                      </td>
+                      <td className="num">{h.position ? ordinal(h.position) : "–"}</td>
+                      <td>
+                        {h.champions && <span className="tag good">Champions</span>}
+                        {h.promoted && <span className="tag good">Promoted</span>}
+                        {h.relegated && <span className="tag bad">Relegated</span>}
+                        {h.cups.map((c) => (
+                          <span key={c} className="tag good">
+                            Won {c}
+                          </span>
+                        ))}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           )}
         </>
       )}
@@ -516,6 +573,21 @@ export default function ClubPage({ clubId, onClose, onScout }: { clubId: Id; onC
         </div>
       )}
     </Modal>
+  );
+}
+
+function ClubFollowButton({ clubId, clubName }: { clubId: Id; clubName: string }) {
+  const follows = useFollows();
+  const following = follows.has("club", clubId);
+  return (
+    <button
+      type="button"
+      className={`secondary ${following ? "active" : ""}`}
+      onClick={() => follows.toggle("club", clubId, clubName)}
+      data-tip="Follow this club to highlight their stories in News"
+    >
+      {following ? "★ Following" : "☆ Follow"}
+    </button>
   );
 }
 

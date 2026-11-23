@@ -63,12 +63,16 @@ function OfferForm({
   const [fee, setFee] = useState(String(start.fee));
   const [parts, setParts] = useState(start.installments);
   const [sellOn, setSellOn] = useState(start.sell_on_pct);
+  const [buyBack, setBuyBack] = useState(start.buy_back_fee ? String(start.buy_back_fee) : "");
   const [until, setUntil] = useState(start.loan_until ?? seasonEnd(today));
   const [wagePct, setWagePct] = useState(start.loan_wage_pct || 50);
   const [option, setOption] = useState(start.option_to_buy !== null ? String(start.option_to_buy) : "");
+  const [mandatory, setMandatory] = useState(start.mandatory_buy ? String(start.mandatory_buy) : "");
   const f = parseMoney(fee);
   const o = option === "" ? null : parseMoney(option);
-  const ok = f !== null && (option === "" || o !== null);
+  const bb = buyBack === "" ? null : parseMoney(buyBack);
+  const mb = mandatory === "" ? null : parseMoney(mandatory);
+  const ok = f !== null && (option === "" || o !== null) && (buyBack === "" || bb !== null) && (mandatory === "" || mb !== null);
   return (
     <div className="offer-form">
       <div className="row wrap">
@@ -93,6 +97,7 @@ function OfferForm({
                 ))}
               </select>
             </label>
+            <MoneyInput label="Buy-back clause (optional)" value={buyBack} onChange={setBuyBack} />
           </>
         ) : (
           <>
@@ -105,6 +110,7 @@ function OfferForm({
               <input type="range" min={0} max={100} step={5} value={wagePct} onChange={(e) => setWagePct(Number(e.target.value))} />
             </label>
             <MoneyInput label="Option to buy (optional)" value={option} onChange={setOption} />
+            <MoneyInput label="Obligation to buy (optional)" value={mandatory} onChange={setMandatory} />
           </>
         )}
       </div>
@@ -115,9 +121,11 @@ function OfferForm({
             fee: f ?? 0,
             installments: kind === "fee" ? parts : 1,
             sell_on_pct: kind === "fee" ? sellOn : 0,
+            buy_back_fee: kind === "fee" ? bb : null,
             loan_until: kind === "loan" ? until : null,
             loan_wage_pct: kind === "loan" ? wagePct : 0,
             option_to_buy: kind === "loan" ? o : null,
+            mandatory_buy: kind === "loan" ? mb : null,
           })
         }
       >
@@ -133,17 +141,26 @@ export function TermsForm({ demand, onSubmit, submitText }: { demand: Terms; onS
   const [years, setYears] = useState(demand.years);
   const [bonus, setBonus] = useState(String(demand.signing_bonus));
   const [clause, setClause] = useState(demand.release_clause !== null ? String(demand.release_clause) : "");
+  const [relClause, setRelClause] = useState(demand.relegation_release ? String(demand.relegation_release) : "");
+  const [appBonus, setAppBonus] = useState(String(demand.appearance_bonus ?? 0));
+  const [goalBonus, setGoalBonus] = useState(String(demand.goal_bonus ?? 0));
   const [role, setRole] = useState<Role>(demand.role);
   useEffect(() => {
     setWage(String(demand.wage_weekly));
     setBonus(String(demand.signing_bonus));
     setYears(demand.years);
     setRole(demand.role);
+    setRelClause(demand.relegation_release ? String(demand.relegation_release) : "");
+    setAppBonus(String(demand.appearance_bonus ?? 0));
+    setGoalBonus(String(demand.goal_bonus ?? 0));
   }, [demand]);
   const w = parseMoney(wage);
   const b = parseMoney(bonus);
   const c = clause === "" ? null : parseMoney(clause);
-  const ok = w !== null && b !== null && (clause === "" || c !== null);
+  const rc = relClause === "" ? null : parseMoney(relClause);
+  const ab = parseMoney(appBonus) ?? 0;
+  const gb = parseMoney(goalBonus) ?? 0;
+  const ok = w !== null && b !== null && (clause === "" || c !== null) && (relClause === "" || rc !== null);
   return (
     <div className="offer-form">
       <p className="small muted">
@@ -165,6 +182,9 @@ export function TermsForm({ demand, onSubmit, submitText }: { demand: Terms; onS
         </label>
         <MoneyInput label="Signing bonus" value={bonus} onChange={setBonus} />
         <MoneyInput label="Release clause (optional)" value={clause} onChange={setClause} />
+        <MoneyInput label="Relegation release (optional)" value={relClause} onChange={setRelClause} />
+        <MoneyInput label="Appearance bonus" value={appBonus} onChange={setAppBonus} />
+        <MoneyInput label="Goal bonus" value={goalBonus} onChange={setGoalBonus} />
         <label className="field">
           <span>Promised role</span>
           <select value={role} onChange={(e) => setRole(e.target.value as Role)}>
@@ -176,7 +196,21 @@ export function TermsForm({ demand, onSubmit, submitText }: { demand: Terms; onS
           </select>
         </label>
       </div>
-      <button disabled={!ok} onClick={() => onSubmit({ wage_weekly: w ?? 0, years, signing_bonus: b ?? 0, release_clause: c, role })}>
+      <button
+        disabled={!ok}
+        onClick={() =>
+          onSubmit({
+            wage_weekly: w ?? 0,
+            years,
+            signing_bonus: b ?? 0,
+            release_clause: c,
+            relegation_release: rc,
+            appearance_bonus: ab,
+            goal_bonus: gb,
+            role,
+          })
+        }
+      >
         {submitText}
       </button>
     </div>
@@ -231,6 +265,9 @@ export function DealCard({
         {deal.kind !== "free" && deal.kind !== "pre_contract" && <> · {price}</>}
         {deal.offer.installments > 1 && <> in {deal.offer.installments} instalments</>}
         {deal.offer.sell_on_pct > 0 && <> · {deal.offer.sell_on_pct}% sell-on</>}
+        {deal.offer.buy_back_fee ? <> · {money(deal.offer.buy_back_fee)} buy-back</> : null}
+        {deal.offer.option_to_buy ? <> · {money(deal.offer.option_to_buy)} buy option</> : null}
+        {deal.offer.mandatory_buy ? <> · {money(deal.offer.mandatory_buy)} obligation to buy</> : null}
         {deal.stage === "agreed" && deal.completes && <> · completes {niceDate(deal.completes, false)}</>}
       </div>
       {deal.note && <p className="small note">{deal.note}</p>}

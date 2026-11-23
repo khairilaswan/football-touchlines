@@ -1,13 +1,14 @@
-import { useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
 import { api } from "../api";
 import type { CareerHeader, CompetitionRow, Id, WorldSummary } from "../types";
 import NewCareerDialog from "./career/NewCareerDialog";
 import CompetitionView from "./CompetitionView";
 import ClubView from "./ClubView";
 import PlayerDrawer from "../components/PlayerDrawer";
-import EditorScreen from "./editor/EditorScreen";
 import AiSettings from "./AiSettings";
 import PortraitSettings from "./PortraitSettings";
+
+const EditorScreen = lazy(() => import("./editor/EditorScreen"));
 
 type View = { kind: "competition"; id: Id } | { kind: "club"; id: Id; from: Id } | { kind: "editor" };
 
@@ -138,7 +139,11 @@ export default function WorldScreen({
             onClub={(id) => setView({ kind: "club", id, from: view.id })}
           />
         )}
-        {view?.kind === "editor" && <EditorScreen onChange={reloadCompetitions} />}
+        {view?.kind === "editor" && (
+          <Suspense fallback={<p className="muted">Loading editor…</p>}>
+            <EditorScreen onChange={reloadCompetitions} />
+          </Suspense>
+        )}
         {view?.kind === "club" && (
           <ClubView
             clubId={view.id}

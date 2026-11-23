@@ -120,7 +120,9 @@ export default function MatchDetailsDialog({ fixture, onClose, intl }: { fixture
                   {d.meetings.map((m, i) => (
                     <tr key={i} className={m.fixture_id ? "clickable" : ""} onClick={() => m.fixture_id && setShown(m.fixture_id)}>
                       <td className="muted">{niceDate(m.date)}</td>
-                      <td className="muted">{m.competition}</td>
+                      <td className="muted">
+                        <CompetitionLink id={m.competition_id} intlKey={m.intl_key} name={m.competition} />
+                      </td>
                       <td className="num">{m.home}</td>
                       <td className="score">
                         {m.home_goals}–{m.away_goals}

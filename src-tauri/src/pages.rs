@@ -71,7 +71,11 @@ pub(crate) fn competition_detail(
 
 /// Advances a single day of an interruptible holiday so the player can return immediately at any time.
 #[tauri::command(async)]
-pub(crate) fn holiday_step(state: State<AppState>, until: String) -> Result<fsw_core::career::extra::worldhub::HolidayStep, String> {
+pub(crate) fn holiday_step(
+    state: State<AppState>,
+    until: String,
+    options: Option<fsw_core::career::extra::worldhub::HolidayOptions>,
+) -> Result<fsw_core::career::extra::worldhub::HolidayStep, String> {
     let target = fsw_core::date::Date::parse(&until).ok_or("Invalid return date (YYYY-MM-DD).")?;
-    with_career(&state, |w, c, p| fsw_core::career::extra::worldhub::holiday_step(w, c, p, target))
+    with_career(&state, |w, c, p| fsw_core::career::extra::worldhub::holiday_step(w, c, p, target, options))
 }

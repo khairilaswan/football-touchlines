@@ -3,8 +3,9 @@ import { api, niceDate } from "../../api";
 import type { Id } from "../../types";
 import type { NewsCategory, NewsFeed, NewsView } from "../../officeTypes";
 import Tabs from "../../ui/Tabs";
+import { useFollows } from "../../ui/FollowStore";
 
-type View = "all" | "ours" | "rumours" | "unread";
+type View = "all" | "ours" | "following" | "rumours" | "unread";
 
 const STATUS: Record<string, [string, string]> = {
   open: ["Open", "Still talk, nothing settled"],
@@ -38,6 +39,7 @@ export default function NewsPanel({
   const [cat, setCat] = useState<NewsCategory | "any">("any");
   const [open, setOpen] = useState<number | null>(null);
   const [query, setQuery] = useState("");
+  const follows = useFollows();
 
   useEffect(() => {
     api.newsFeed().then(setFeed).catch(() => setFeed(null));
@@ -48,13 +50,14 @@ export default function NewsPanel({
     const q = query.trim().toLowerCase();
     return feed.items.filter((i) => {
       if (view === "ours" && !i.ours) return false;
+      if (view === "following" && !follows.matchesText(`${i.headline} ${i.body}`)) return false;
       if (view === "rumours" && i.category !== "rumour") return false;
       if (view === "unread" && i.read) return false;
       if (cat !== "any" && i.category !== cat) return false;
       if (q && !(i.headline.toLowerCase().includes(q) || i.body.toLowerCase().includes(q))) return false;
       return true;
     });
-  }, [feed, view, cat, query]);
+  }, [feed, view, cat, query, follows]);
 
   const current = items.find((i) => i.id === open) ?? items[0] ?? null;
 
@@ -92,6 +95,7 @@ export default function NewsPanel({
         tabs={[
           ["all", "All news", undefined, "Every story the desk has filed"],
           ["ours", "Your club", feed.unread_ours || undefined, "Stories that mention your club"],
+          ["following", "Following", follows.list.length || undefined, "Stories matching players, clubs or competitions you follow"],
           ["rumours", "Rumour mill", feed.open_rumours_ours || undefined, "Transfer talk, true or not, and how it ended"],
           ["unread", "Unread"],
         ]}

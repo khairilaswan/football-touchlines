@@ -267,12 +267,21 @@ export interface ClubStaffRow {
 
 export interface ClubSeason {
   year: number;
+  competition_id?: Id | null;
   competition: string;
   position: number | null;
   champions: boolean;
   promoted: boolean;
   relegated: boolean;
   cups: string[];
+}
+
+export interface ClubRecords {
+  top_scorer: [Id, string, number] | null;
+  most_apps: [Id, string, number] | null;
+  youngest_player: [Id, string, number] | null;
+  record_fee_paid: [Id, string, number, string] | null;
+  record_fee_received: [Id, string, number, string] | null;
 }
 
 export interface ClubMove {
@@ -332,10 +341,11 @@ export interface ClubPage {
   staff: ClubStaffRow[];
   fixtures: FixtureRow[];
   history: ClubSeason[];
-  honours: { competition: string; years: number[] }[];
+  honours: { competition_id?: Id | null; competition: string; years: number[] }[];
   moves: ClubMove[];
   biggest_win: FixtureRow | null;
   worst_defeat: FixtureRow | null;
+  records?: ClubRecords;
   can_scout: boolean;
   scouted_by: string | null;
 }

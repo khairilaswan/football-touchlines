@@ -329,6 +329,21 @@ fn nation_tab(world: &World, career: &Career, pick: &str) -> Vec<Block> {
         out.push(note("Pick a national team."));
         return out;
     };
+    let managing_this = intl.user_nation.as_deref() == Some(pick);
+    if managing_this {
+        out.push(actions(
+            "Your national team role",
+            vec![act("Step down as national coach", "resign_nation").danger().confirm("Step down as national team head coach? You will keep your club job.")],
+        ));
+    } else if career.seat.at_club() && !career.sacked {
+        let label = format!("Apply to manage {}", nation_name(world, pick));
+        out.push(actions(
+            "International management",
+            vec![act(&label, "apply_nation")
+                .arg("nation", pick)
+                .confirm("Apply to dual-manage this national team alongside your club?")],
+        ));
+    }
     let team = intl.teams.get(pick).cloned().unwrap_or_default();
     let n = world.nations.iter().find(|n| n.code == pick);
     let mut rows = vec![
@@ -444,6 +459,37 @@ pub fn run(world: &mut World, career: &mut Career, command: &str, args: &Value) 
                 return Err("He is not one of your players.".into());
             }
             play::ask_to_spare(world, career, id)
+        }
+        "apply_nation" => {
+            let code = args.get("nation").and_then(|v| v.as_str()).ok_or("Missing nation code.")?.to_string();
+            let nation_name = world.nations.iter().find(|n| n.code == code).map(|n| n.name.clone()).unwrap_or_else(|| code.clone());
+            let pts = career.intl.teams.get(&code).map(|t| t.points).unwrap_or(1400.0);
+            let club_rep = world.club(career.club_id).map(|c| c.reputation).unwrap_or(50);
+            let needed = if pts >= 1850.0 { 72 } else if pts >= 1650.0 { 55 } else { 35 };
+            if club_rep < needed && career.history.len() < 2 {
+                return Err(format!(
+                    "The {} FA thanked you for your interest, but wants a manager with higher standing (reputation {needed}+ or more seasons).",
+                    nation_name
+                ));
+            }
+            career.intl.user_nation = Some(code.clone());
+            crate::career::news::club_story(
+                world,
+                career,
+                crate::career::news::Category::Club,
+                &format!("Dual role: {} appoint new national team boss", nation_name),
+                &format!("The {} FA have appointed you to manage the national side alongside your club duties.", nation_name),
+                4,
+            );
+            Ok(format!("Appointed head coach of {} (dual-managing alongside your club).", nation_name))
+        }
+        "resign_nation" => {
+            if let Some(code) = career.intl.user_nation.take() {
+                let nation_name = world.nations.iter().find(|n| n.code == code).map(|n| n.name.clone()).unwrap_or(code);
+                Ok(format!("You have stepped down as head coach of {}.", nation_name))
+            } else {
+                Err("You are not currently managing a national team.".into())
+            }
         }
         _ => Err("Unknown command.".into()),
     }

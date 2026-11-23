@@ -29,6 +29,7 @@ import type { CatalogueEntry } from "../../pds/types";
 import { useCrowd } from "../../voice/useCrowd";
 import { motionReduced } from "../../ui/prefs";
 import { useBump } from "../../ui/motion";
+import { CompetitionLink } from "../../ui/GameNav";
 
 const SPEEDS = [1, 2, 4, 8, 16, 32];
 
@@ -218,6 +219,15 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
   const [replayFrame, setReplayFrame] = useState(0);
   const pendingReplay = useRef<(Replay & { at: number }) | null>(null);
   const lastSeen = useRef(0);
+  const [crowdVol, setCrowdVol] = useState<number>(() => {
+    const raw = Number(localStorage.getItem("fsw.crowd.vol"));
+    return Number.isFinite(raw) && raw >= 0 && raw <= 1 ? raw : 0.6;
+  });
+  const [crowdMuted, setCrowdMuted] = useState<boolean>(() => localStorage.getItem("fsw.crowd.muted") === "1");
+  const [varEnabled, setVarEnabled] = useState<boolean>(() => localStorage.getItem("fsw.var") !== "0");
+  const [varBanner, setVarBanner] = useState<{ text: string; tone: "check" | "good" | "bad"; key: number } | null>(null);
+  const varSeen = useRef(0);
+  const varTimers = useRef<number[]>([]);
   const canvas = useRef<HTMLCanvasElement>(null);
   const wrap = useRef<HTMLDivElement>(null);
 
@@ -229,6 +239,18 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
   useEffect(() => {
     localStorage.setItem("fsw.match", JSON.stringify({ speed, smart, replays: autoReplay, moments, feed: feedMode }));
   }, [speed, smart, autoReplay, moments, feedMode]);
+
+  useEffect(() => {
+    localStorage.setItem("fsw.crowd.vol", String(crowdVol));
+  }, [crowdVol]);
+
+  useEffect(() => {
+    localStorage.setItem("fsw.crowd.muted", crowdMuted ? "1" : "0");
+  }, [crowdMuted]);
+
+  useEffect(() => {
+    localStorage.setItem("fsw.var", varEnabled ? "1" : "0");
+  }, [varEnabled]);
 
   // The commentary team's colour follows the AI's intensity setting.
   useEffect(() => {
@@ -501,9 +523,56 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
   }, [frame, incident, dialog, replay, start.controls, side, name, teamName]);
 
   const ended = engineDone && frame >= frameCount - 1.01;
-  // The crowd: follows the events as they appear on screen, scaled by away support share.
+  // The crowd: follows the events as they appear on screen, scaled by away support share & match atmosphere.
   const awayShare = start.attendance && start.attendance > 0 ? (start.away_attendance ?? 0) / start.attendance : 0.08;
-  useCrowd({ events, frame, playing, quiet: !!replay || atBreak, ended: fullTime, fast: speed >= 16, awayShare });
+  const atmoMult =
+    start.atmosphere === "cauldron" ? 1.35 : start.atmosphere === "electric" ? 1.24 : start.atmosphere === "heated" ? 1.12 : 1.0;
+  const triggerCrowd = useCrowd({
+    events,
+    frame,
+    playing,
+    quiet: !!replay || atBreak,
+    ended: fullTime,
+    fast: speed >= 16,
+    awayShare,
+    atmosphere: atmoMult,
+    volume: crowdVol,
+    muted: crowdMuted,
+  });
+
+  // VAR check drama overlay on key goals/red cards (when watching at moderate speed).
+  useEffect(() => {
+    const from = varSeen.current;
+    if (frame <= from) return;
+    varSeen.current = frame;
+    if (!varEnabled || speed > 8 || replay) return;
+    const hit = events.find((e) => e.frame > from && e.frame <= frame && (e.kind.type === "goal" || e.kind.type === "red"));
+    if (!hit) return;
+    varTimers.current.forEach((t) => window.clearTimeout(t));
+    varTimers.current = [];
+    const k = hit.kind;
+    const key = Date.now();
+    const label = k.type === "goal" ? "Checking possible offside / foul in build-up…" : "Reviewing serious foul play…";
+    setVarBanner({ text: `VAR CHECK — ${label}`, tone: "check", key });
+    triggerCrowd("var_check");
+    const t1 = window.setTimeout(() => {
+      const homeEvent = hit.team === 0;
+      const verdict = k.type === "goal" ? "VAR CONFIRMED — Goal stands!" : "VAR CONFIRMED — Red card stands";
+      setVarBanner({ text: verdict, tone: homeEvent === (k.type === "goal") ? "good" : "bad", key: key + 1 });
+      triggerCrowd(homeEvent === (k.type === "goal") ? "var_roar" : "var_boo");
+      const t2 = window.setTimeout(() => {
+        setVarBanner((cur) => (cur && cur.key === key + 1 ? null : cur));
+      }, 1600);
+      varTimers.current.push(t2);
+    }, 1500);
+    varTimers.current.push(t1);
+  }, [frame, events, varEnabled, speed, replay, triggerCrowd]);
+
+  useEffect(() => {
+    return () => {
+      varTimers.current.forEach((t) => window.clearTimeout(t));
+    };
+  }, []);
   useEffect(() => {
     if (!ended) return;
     setPlaying(false);
@@ -1122,7 +1191,11 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
         <div className="ticker">
           {list.map(({ o, h, a, fresh, state, label }, i) => (
             <div key={o.fixture_id}>
-              {(i === 0 || list[i - 1].o.competition_id !== o.competition_id) && <div className="comp">{o.competition}</div>}
+              {(i === 0 || list[i - 1].o.competition_id !== o.competition_id) && (
+                <div className="comp">
+                  <CompetitionLink id={o.competition_id} name={o.competition} />
+                </div>
+              )}
               <div className={`tick ${fresh ? "flash" : ""}`} data-tip={o.kickoff ? `Kick-off ${o.kickoff}` : undefined}>
                 <span className="h">{o.home}</span>
                 <span className="s">{state === "pre" ? "v" : `${h}–${a}`}</span>
@@ -1138,14 +1211,19 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
   const venuePanel = (
     <>
       <p className="muted small live-venue">
-        {start.stadium} · {start.competition}
+        {start.stadium} · <CompetitionLink id={start.competition_id} name={start.competition} />
         {start.attendance ? ` · Crowd ${start.attendance.toLocaleString()}${start.away_attendance ? ` (${start.away_attendance.toLocaleString()} away)` : ""}` : ""}
         {!start.conditions && <> · weather: {start.weather}</>}
       </p>
+      {start.atmosphere_note && (
+        <div className={`atmosphere-badge atmo-${start.atmosphere ?? "normal"}`}>
+          🔥 {start.atmosphere_note}
+        </div>
+      )}
       {start.conditions && <ConditionsStrip c={start.conditions} compact advice={false} />}
     </>
   );
-  // Who has been on top lately: the change in the numbers over the last few minutes.
+  // Who has been on top lately: the change in the numbers over the last few minutes + 5-min xG momentum graph.
   const momentumPanel = (o: WinOpts) => {
     const span = o.span ?? 10;
     const nowMin = shown.minute + shown.stoppage;
@@ -1163,11 +1241,63 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
     ];
     const edge = share[0] - 50 + 8 * (d((t) => t.xg, 0) - d((t) => t.xg, 1)) * 10;
     const top = Math.abs(edge) < 6 ? "Nobody is on top" : `${edge > 0 ? home.short_name : away.short_name} on top`;
+
+    // Build 5-minute xG momentum bars from recorded snapshots up to current frame.
+    const maxMin = Math.max(90, Math.ceil(nowMin / 5) * 5);
+    const buckets = Math.ceil(maxMin / 5);
+    const homeBars = new Array<number>(buckets).fill(0);
+    const awayBars = new Array<number>(buckets).fill(0);
+    let prevH = 0;
+    let prevA = 0;
+    for (const s of snaps.current) {
+      if (s.frame > frame + 0.5) break;
+      const b = Math.min(buckets - 1, Math.max(0, Math.floor((s.minute + s.stoppage) / 5)));
+      const dh = Math.max(0, s.stats[0].xg - prevH);
+      const da = Math.max(0, s.stats[1].xg - prevA);
+      homeBars[b] += dh;
+      awayBars[b] += da;
+      prevH = Math.max(prevH, s.stats[0].xg);
+      prevA = Math.max(prevA, s.stats[1].xg);
+    }
+    const maxVal = Math.max(0.35, ...homeBars, ...awayBars);
+    const awayColor = clash(home.kit_primary, away.kit_primary) ? away.kit_secondary : away.kit_primary;
+    const goalsSoFar = shownEvents.filter((e) => e.kind.type === "goal");
+
     return (
       <div className="momentum">
         <p className="small">
           <strong>{top}</strong> <span className="muted">· last {Math.min(span, nowMin)} min</span>
         </p>
+        <div className="xg-momentum-wrap" title="5-minute xG momentum (bars above = home, below = away, gold dots = goals)">
+          <div className="row spread muted" style={{ fontSize: 10 }}>
+            <span>{home.short_name} xG ({shown.stats[0].xg.toFixed(2)})</span>
+            <span>HT · {Math.max(1, nowMin)}'</span>
+            <span>{away.short_name} xG ({shown.stats[1].xg.toFixed(2)})</span>
+          </div>
+          <svg className="xg-momentum-svg" viewBox="0 0 240 68" preserveAspectRatio="none">
+            <line x1="0" y1="34" x2="240" y2="34" stroke="rgba(255,255,255,0.22)" strokeWidth="1" />
+            <line x1={(45 / maxMin) * 240} y1="2" x2={(45 / maxMin) * 240} y2="66" stroke="rgba(255,255,255,0.16)" strokeDasharray="2 2" strokeWidth="1" />
+            {homeBars.map((hv, i) => {
+              const av = awayBars[i];
+              const bw = 240 / buckets;
+              const x = i * bw + 1;
+              const w = Math.max(2, bw - 2);
+              const hh = (hv / maxVal) * 29;
+              const ah = (av / maxVal) * 29;
+              return (
+                <g key={i}>
+                  {hh > 0.5 && <rect x={x} y={34 - hh} width={w} height={hh} fill={home.kit_primary} rx="1" />}
+                  {ah > 0.5 && <rect x={x} y={34} width={w} height={ah} fill={awayColor} rx="1" />}
+                </g>
+              );
+            })}
+            {goalsSoFar.map((g, i) => {
+              const gx = Math.min(236, Math.max(4, ((g.minute + (g.stoppage ?? 0)) / maxMin) * 240));
+              const gy = g.team === 0 ? 7 : 61;
+              return <circle key={i} cx={gx} cy={gy} r="3.2" fill="#fbbf24" stroke="#111" strokeWidth="0.9" />;
+            })}
+          </svg>
+        </div>
         <div className="stat-bars">
           {rows.map(([label, x, y, tx, ty]) => {
             const total = x + y || 1;
@@ -1404,6 +1534,28 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
           <div className="scorers">{scorers(1).join(", ")}</div>
         </div>
         <div className="live-top-actions">
+          <div className="crowd-vol" data-tip="Crowd audio volume & mute">
+            <button
+              type="button"
+              className="secondary small"
+              onClick={() => setCrowdMuted((m) => !m)}
+              aria-label={crowdMuted ? "Unmute crowd" : "Mute crowd"}
+            >
+              {crowdMuted || crowdVol === 0 ? "🔇" : crowdVol < 0.4 ? "🔉" : "🔊"}
+            </button>
+            <input
+              type="range"
+              min={0}
+              max={100}
+              value={crowdMuted ? 0 : Math.round(crowdVol * 100)}
+              onChange={(e) => {
+                const v = Number(e.target.value) / 100;
+                setCrowdVol(v);
+                if (v > 0 && crowdMuted) setCrowdMuted(false);
+              }}
+              aria-label="Crowd volume"
+            />
+          </div>
           <TouchStatus view={touch} />
           <button className="secondary small" onClick={() => setWinOpen(true)} data-tip="Choose the windows around the pitch: add, remove, move and set them up">
             ▦ Windows
@@ -1491,6 +1643,11 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
                 <span aria-hidden="true">📣</span> {banner.text}
               </div>
             )}
+            {varBanner && (
+              <div key={varBanner.key} className={`var-banner var-${varBanner.tone}`} role="status">
+                <span className="var-tag">VAR</span> {varBanner.text}
+              </div>
+            )}
             {replay && (
               <div className="replay-badge">
                 <span>REPLAY</span> {replay.label}
@@ -1529,6 +1686,41 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
               onSeek={seek}
             />
           )}
+          {(() => {
+            const keyReplays = shownEvents.filter((e) => (e.kind.type === "goal" || e.kind.type === "red") && e.frame > 0);
+            if (keyReplays.length === 0) return null;
+            return (
+              <div className="replay-chips">
+                <span className="muted small">Instant replays:</span>
+                {keyReplays.map((e, i) => {
+                  const k = e.kind;
+                  const lbl =
+                    k.type === "goal"
+                      ? `⚽ ${eventMinute(e)} ${short(k.scorer)}`
+                      : k.type === "red"
+                        ? `🟥 ${eventMinute(e)} ${short(k.player)}`
+                        : eventMinute(e);
+                  return (
+                    <button
+                      key={`${e.frame}-${i}`}
+                      type="button"
+                      className="chip small"
+                      disabled={!!replay}
+                      onClick={() =>
+                        setReplay({
+                          from: Math.max(0, e.frame - fps * 8),
+                          to: Math.min(Math.max(1, frames.current.length / fl - 1), e.frame + fps * 1.5),
+                          label: k.type === "goal" ? `Replay: ${name(k.scorer)} (${eventMinute(e)})` : `Replay: Red card (${eventMinute(e)})`,
+                        })
+                      }
+                    >
+                      ↺ {lbl}
+                    </button>
+                  );
+                })}
+              </div>
+            );
+          })()}
           <div className="controls">
             <button onClick={() => (setPreMatch(false), setPlaying((p) => !p))} disabled={ended || atBreak || !!replay} data-tip="Pause to think; you can make changes while paused.">
               {playing ? "Pause" : "Play"}
@@ -1606,6 +1798,10 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
             <label className="check small" data-tip="Show goals and red cards again straight after they happen.">
               <input type="checkbox" checked={autoReplay} onChange={(e) => setAutoReplay(e.target.checked)} />
               Replays
+            </label>
+            <label className="check small" data-tip="Show VAR review drama overlays on goals and red cards.">
+              <input type="checkbox" checked={varEnabled} onChange={(e) => setVarEnabled(e.target.checked)} />
+              VAR
             </label>
             <span className="spacer" />
             {error && <span className="error small">{error}</span>}

@@ -824,6 +824,7 @@ fn editor_generate(state: State<AppState>, action: String, id: Id) -> Result<Str
     edit(&state, |w, pack, in_career| match action.as_str() {
         "player_like" => editor::player_like(w, pack, id, seed).map(|n| format!("Added player {n}.")),
         "regenerate_squad" => editor::regenerate_squad(w, pack, id, seed).map(|r| format!("Replaced {} players with a new squad.", r.len())),
+        "quick_setup_club" => editor::quick_setup_club(w, pack, id, seed),
         "delete_player" => editor::delete_player(w, id).map(|_| "Player deleted.".into()),
         "fill_league" | "delete_club" if in_career => Err("Leagues cannot change during a career; edit the world before starting one.".into()),
         "fill_league" => editor::fill_league(w, pack, id, seed).map(|a| format!("Added {} clubs.", a.len())),
@@ -913,6 +914,26 @@ fn import_csv(app: tauri::AppHandle, state: State<AppState>, table: Table) -> Re
         editor::import_csv(w, pack, table, &text, frozen)
     })
     .map(Some)
+}
+
+#[tauri::command(async)]
+fn deadline_day_view(state: State<AppState>, hour: u8) -> Result<fsw_core::career::market::DeadlineDayView, String> {
+    with_career(&state, |w, c, _| Ok(fsw_core::career::market::deadline_day_view(w, c, hour, vec![])))
+}
+
+#[tauri::command(async)]
+fn deadline_day_step(state: State<AppState>, hour: u8) -> Result<fsw_core::career::market::DeadlineDayView, String> {
+    with_career(&state, |w, c, _| Ok(fsw_core::career::market::deadline_day_step(w, c, hour)))
+}
+
+#[tauri::command(async)]
+fn dynamics_add_mentoring(state: State<AppState>, mentor_id: Id, mentee_ids: Vec<Id>) -> Result<String, String> {
+    with_career(&state, |w, c, _| fsw_core::career::dynamics::add_mentoring(w, c, mentor_id, mentee_ids))
+}
+
+#[tauri::command(async)]
+fn dynamics_remove_mentoring(state: State<AppState>, group_id: u32) -> Result<String, String> {
+    with_career(&state, |_, c, _| fsw_core::career::dynamics::remove_mentoring(c, group_id))
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -1286,7 +1307,12 @@ pub fn run() {
             scouting::scouting_references,
             scouting::scouting_second_look,
             scouting::scouting_trust,
-            scouting::scouting_decoy
+            scouting::scouting_decoy,
+            ai::talk_suggest_replies,
+            deadline_day_view,
+            deadline_day_step,
+            dynamics_add_mentoring,
+            dynamics_remove_mentoring
         ])
         .setup(|app| {
             let dir = app.path().app_data_dir()?;

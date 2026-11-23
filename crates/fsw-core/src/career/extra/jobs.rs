@@ -686,6 +686,55 @@ pub fn page(world: &World, career: &Career) -> Page {
         ));
     }
     tabs.push(tab("me", "My career", me));
+
+    // Backroom staff loyalty: former colleagues or trusted coaches willing to follow you.
+    if career.seat.at_club() && !career.sacked {
+        let prev_clubs: Vec<Id> = career.extra.jobs.spells.iter().map(|s| s.club).filter(|&c| c != career.club_id).collect();
+        let mut loyal_rows = Vec::new();
+        let mut loyal_staff: Vec<(&crate::model::Staff, i8, bool)> = world
+            .staff
+            .iter()
+            .filter(|s| s.club_id != Some(career.club_id) && s.role != crate::model::StaffRole::Manager)
+            .filter_map(|s| {
+                let rel = crate::talk::relations::get(world, career, crate::talk::Who::Staff(s.id), crate::talk::Who::User);
+                let former = s.club_id.is_some_and(|c| prev_clubs.contains(&c));
+                if former || rel.trust >= 25 || (s.club_id.is_none() && s.reputation >= 45) {
+                    Some((s, rel.trust, former))
+                } else {
+                    None
+                }
+            })
+            .collect();
+        loyal_staff.sort_by(|a, b| b.2.cmp(&a.2).then(b.1.cmp(&a.1)).then(b.0.reputation.cmp(&a.0.reputation)));
+        for (s, trust, former) in loyal_staff.into_iter().take(16) {
+            let where_now = s.club_id.and_then(|c| world.club(c)).map(|c| c.name.clone()).unwrap_or_else(|| "Free agent".into());
+            let link_note = if former {
+                format!("Former colleague (trust {trust:+})")
+            } else if trust >= 25 {
+                format!("Loyal contact (trust {trust:+})")
+            } else {
+                "Available coach".into()
+            };
+            loyal_rows.push(
+                row(vec![
+                    cell(s.person.full_name()),
+                    cell(format!("{:?}", s.role)),
+                    cell(where_now),
+                    cell(link_note),
+                ])
+                .act(act("Invite to join", "invite_staff").arg("staff", s.id)),
+            );
+        }
+        tabs.push(tab(
+            "loyalty",
+            "Backroom loyalty",
+            vec![
+                note("Trusted assistants and coaches from previous clubs (or high-trust contacts) who may follow you to your current club."),
+                table("Loyal backroom candidates", &["Name", "Role", "Current club", "Connection"], loyal_rows, "Build trust with your staff or move clubs to see loyal former colleagues here."),
+            ],
+        ));
+    }
+
     Page { title: "Job centre".into(), intro: "Vacancies, applications and your career as a manager.".into(), tabs, ..Default::default() }
 }
 
@@ -702,6 +751,23 @@ pub fn run(world: &mut World, career: &mut Career, pack: &Pack, command: &str, a
         }
         "resign" => resign(world, career),
         "wait" => pass_days(world, career, pack, pages::arg_i64(args, "days")?.clamp(1, 31) as u32),
+        "invite_staff" => {
+            if !career.seat.at_club() || career.sacked {
+                return Err("You must be at a club to invite backroom staff.".into());
+            }
+            let sid = pages::arg_id(args, "staff")?;
+            let idx = world.staff.iter().position(|s| s.id == sid).ok_or("Staff member not found.")?;
+            let name = world.staff[idx].person.full_name();
+            let rel = crate::talk::relations::get(world, career, crate::talk::Who::Staff(sid), crate::talk::Who::User);
+            let club_rep = world.club(career.club_id).map(|c| c.reputation).unwrap_or(50);
+            let cur_rep = world.staff[idx].club_id.and_then(|c| world.club(c)).map(|c| c.reputation).unwrap_or(0);
+            if world.staff[idx].club_id.is_some() && rel.trust < 15 && club_rep + 10 < cur_rep {
+                return Err(format!("{name} politely declined — they are settled at their current club."));
+            }
+            world.staff[idx].club_id = Some(career.club_id);
+            crate::talk::relations::adjust(career, crate::talk::Who::Staff(sid), crate::talk::Who::User, 6, 4, 0);
+            Ok(format!("{name} accepted your personal invitation and joined your backroom staff!"))
+        }
         _ => Err("Unknown job centre command.".into()),
     }
 }

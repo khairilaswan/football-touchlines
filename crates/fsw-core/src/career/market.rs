@@ -72,17 +72,32 @@ pub struct Offer {
     pub installments: u8,
     /// Share of the next fee the selling club keeps, 0 to 50.
     pub sell_on_pct: u8,
+    /// Optional fixed fee at which the selling club can re-sign the player.
+    #[serde(default)]
+    pub buy_back_fee: Option<i64>,
     /// Loans only: when the player goes back.
     pub loan_until: Option<Date>,
     /// Loans only: share of the wage the borrower pays.
     pub loan_wage_pct: u8,
-    /// Loans only: fee to make the move permanent.
+    /// Loans only: optional fee to make the move permanent.
     pub option_to_buy: Option<i64>,
+    /// Loans only: mandatory fee to buy at the end of the loan.
+    #[serde(default)]
+    pub mandatory_buy: Option<i64>,
 }
 
 impl Offer {
     pub fn fee(fee: i64) -> Offer {
-        Offer { fee, installments: 1, sell_on_pct: 0, loan_until: None, loan_wage_pct: 0, option_to_buy: None }
+        Offer {
+            fee,
+            installments: 1,
+            sell_on_pct: 0,
+            buy_back_fee: None,
+            loan_until: None,
+            loan_wage_pct: 0,
+            option_to_buy: None,
+            mandatory_buy: None,
+        }
     }
 }
 
@@ -92,6 +107,12 @@ pub struct Terms {
     pub years: u8,
     pub signing_bonus: i64,
     pub release_clause: Option<i64>,
+    #[serde(default)]
+    pub relegation_release: Option<i64>,
+    #[serde(default)]
+    pub appearance_bonus: i64,
+    #[serde(default)]
+    pub goal_bonus: i64,
     pub role: Role,
 }
 
@@ -184,6 +205,9 @@ pub struct Market {
     pub shortlist: Vec<Id>,
     /// Player -> (club owed a share of the next fee, percent).
     pub sell_on: BTreeMap<Id, (Id, u8)>,
+    /// Player -> (former club holding a buy-back clause, fixed buy-back fee).
+    #[serde(default)]
+    pub buy_back: BTreeMap<Id, (Id, i64)>,
     pub installments: Vec<Installment>,
     /// Market-wide fee level, 1.0 at the start.
     pub inflation: f64,
@@ -208,6 +232,7 @@ impl Default for Market {
             loan_listed: BTreeSet::new(),
             shortlist: Vec::new(),
             sell_on: BTreeMap::new(),
+            buy_back: BTreeMap::new(),
             installments: Vec::new(),
             inflation: 1.0,
             season_fees: 0,
@@ -483,11 +508,25 @@ pub fn demand(world: &World, career: &Career, club: Id, player: &Player, kind: D
     } else {
         None
     };
+    let relegation_release = if player.hidden.personality.ambition > 65 && tier <= 2 {
+        Some(round_fee(player.value as f64 * career.market.inflation * 1.15).max(100_000))
+    } else {
+        None
+    };
+    let appearance_bonus = ((wage as f64 * 0.08) / 50.0).round() as i64 * 50;
+    let goal_bonus = if matches!(player.position, crate::model::Position::ST | crate::model::Position::LW | crate::model::Position::RW | crate::model::Position::AM) {
+        ((wage as f64 * 0.12) / 50.0).round() as i64 * 50
+    } else {
+        0
+    };
     Terms {
         wage_weekly: wage,
         years: wanted_years(age),
         signing_bonus: round_fee(wage as f64 * 4.0 * greed / 50.0),
         release_clause,
+        relegation_release,
+        appearance_bonus,
+        goal_bonus,
         role: role_at(world, club, player),
     }
 }
@@ -879,6 +918,9 @@ fn open_terms(world: &World, career: &mut Career, deal_id: u32) -> Result<(), St
             years: 0,
             signing_bonus: 0,
             release_clause: None,
+            relegation_release: None,
+            appearance_bonus: 0,
+            goal_bonus: 0,
             role: role_at(world, d.to, player),
         };
         let deal = deal_mut(career, deal_id)?;
@@ -1013,6 +1055,11 @@ fn complete(world: &mut World, career: &mut Career, deal_id: u32) {
             } else {
                 career.market.sell_on.remove(&d.player_id);
             }
+            if let Some(bb) = d.offer.buy_back_fee.filter(|&v| v > 0) {
+                career.market.buy_back.insert(d.player_id, (seller, bb));
+            } else {
+                career.market.buy_back.remove(&d.player_id);
+            }
             if let Some(c) = world.clubs.iter_mut().find(|c| c.id == d.to) {
                 c.finances.transfer_budget -= d.offer.fee;
             }
@@ -1070,22 +1117,33 @@ fn complete(world: &mut World, career: &mut Career, deal_id: u32) {
             until: d.offer.loan_until.unwrap_or(Date::new(today.year + i32::from(today.month >= 7), 6, 30)),
             wage_pct: d.offer.loan_wage_pct.min(100),
             option_to_buy: d.offer.option_to_buy,
-            clauses: Default::default(),
+            clauses: crate::model::LoanClauses {
+                mandatory_buy: d.offer.mandatory_buy,
+                ..Default::default()
+            },
         });
     } else {
         p.loan = None;
+        let mut ct = d.bonuses.clone().unwrap_or_default();
+        ct.started = Some(today);
+        ct.agreed = Some(d.updated.min(today));
+        ct.status = Some(terms.role);
+        ct.signing_bonus = terms.signing_bonus;
+        if terms.appearance_bonus > 0 {
+            ct.appearance_bonus = terms.appearance_bonus;
+        }
+        if terms.goal_bonus > 0 {
+            ct.goal_bonus = terms.goal_bonus;
+        }
+        if terms.relegation_release.is_some() {
+            ct.clauses.release_on_relegation = terms.relegation_release;
+        }
         p.contract = Some(Contract {
             wage_weekly: terms.wage_weekly,
             expires: contract_end(today, terms.years),
             squad_number: None,
             release_clause: terms.release_clause,
-            terms: ContractTerms {
-                started: Some(today),
-                agreed: Some(d.updated.min(today)),
-                status: Some(terms.role),
-                signing_bonus: terms.signing_bonus,
-                ..d.bonuses.clone().unwrap_or_default()
-            },
+            terms: ct,
         });
         if p.squad == SquadRole::Youth && p.person.birth_date.age_on(today) >= 18 {
             p.squad = SquadRole::Senior;
@@ -2173,9 +2231,11 @@ fn ai_offer(world: &mut World, career: &mut Career, club: Id, pid: Id, kind: Dea
             fee: 0,
             installments: 1,
             sell_on_pct: 0,
+            buy_back_fee: None,
             loan_until: Some(Date::new(today.year + i32::from(today.month >= 7), 6, 30)),
             loan_wage_pct: 50,
             option_to_buy: None,
+            mandatory_buy: None,
         },
         _ => Offer::fee(0),
     };
@@ -2625,4 +2685,98 @@ pub fn prospect(world: &World, career: &Career, player_id: Id) -> Result<Prospec
         own,
         loan: p.loan.clone(),
     })
+}
+
+// ---------------------------------------------------------------- Transfer Deadline Day
+
+/// True on the final day of either transfer window (31 August or 31 January).
+pub fn is_deadline_day(date: Date) -> bool {
+    (date.month == 8 && date.day == 31) || (date.month == 1 && date.day == 31)
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct DeadlineDayView {
+    pub date: Date,
+    pub is_deadline: bool,
+    pub window_name: String,
+    /// Current clock hour, 9..=23 (23 = window shut).
+    pub hour: u8,
+    pub closed: bool,
+    pub transfer_budget: i64,
+    pub wage_room: i64,
+    pub open_deals: Vec<DealView>,
+    pub recent_moves: Vec<NewsView>,
+    pub agent_tips: Vec<MarketPlayer>,
+    pub ticker: Vec<String>,
+}
+
+pub fn deadline_day_view(world: &World, career: &Career, hour: u8, ticker: Vec<String>) -> DeadlineDayView {
+    let today = career.date;
+    let club = career.club_id;
+    let window_name = if today.month == 1 { "Winter Transfer Window" } else { "Summer Transfer Window" }.to_string();
+    let mv = view(world, career);
+    let budget = mv.transfer_budget.max(0);
+    // Agent tips: listed or expiring affordable players outside your club.
+    let mut tips: Vec<&Player> = world
+        .players
+        .iter()
+        .filter(|p| {
+            p.club_id != Some(club)
+                && p.loan.is_none()
+                && (career.market.listed.contains(&p.id) || p.club_id.is_none() || pre_contract_allowed_for(world, p, club, today))
+                && asking_price(world, career, p) <= budget.max(500_000)
+        })
+        .collect();
+    tips.sort_by(|a, b| b.ability.cmp(&a.ability).then(a.value.cmp(&b.value)));
+    tips.truncate(10);
+    DeadlineDayView {
+        date: today,
+        is_deadline: is_deadline_day(today),
+        window_name,
+        hour: hour.clamp(9, 23),
+        closed: hour >= 23,
+        transfer_budget: mv.transfer_budget,
+        wage_room: mv.wage_room,
+        open_deals: mv.deals.into_iter().filter(|d| matches!(d.deal.stage, Stage::ClubTalks | Stage::AwaitingUser | Stage::PersonalTerms | Stage::Agreed)).collect(),
+        recent_moves: mv.news.into_iter().take(20).collect(),
+        agent_tips: tips.into_iter().map(|p| market_player(world, career, p)).collect(),
+        ticker,
+    }
+}
+
+/// Simulates one frantic hour of Transfer Deadline Day (extra AI deals + potential late bids).
+pub fn deadline_day_step(world: &mut World, career: &mut Career, hour: u8) -> DeadlineDayView {
+    let next_hour = hour.saturating_add(1).min(23);
+    let moves_before = career.market.news.len();
+    let deals_before = career.market.deals.len();
+    // Run an extra burst of AI transfer activity on Deadline Day.
+    if next_hour < 23 {
+        daily(world, career);
+    }
+    let mut ticker = Vec::new();
+    for n in career.market.news.iter().skip(moves_before) {
+        let to = club_name(world, n.to);
+        let fee_str = if n.fee > 0 { format!(" for {}", money(n.fee)) } else { " (free/loan)".into() };
+        ticker.push(format!("{:02}:00 — DONE DEAL: {} joins {}{}", next_hour, n.player_name, to, fee_str));
+    }
+    for d in career.market.deals.iter().skip(deals_before) {
+        if d.from == Some(career.club_id) && d.stage == Stage::AwaitingUser {
+            let buyer = club_name(world, Some(d.to));
+            ticker.push(format!(
+                "{:02}:00 — BREAKING: {} submit a late {} bid for {}!",
+                next_hour,
+                buyer,
+                money(d.offer.fee),
+                d.player_name
+            ));
+        }
+    }
+    if ticker.is_empty() {
+        ticker.push(if next_hour >= 23 {
+            "23:00 — SLAM! The transfer window is officially closed.".into()
+        } else {
+            format!("{:02}:00 — Agents working the phones across the leagues; clubs weighing late approaches.", next_hour)
+        });
+    }
+    deadline_day_view(world, career, next_hour, ticker)
 }

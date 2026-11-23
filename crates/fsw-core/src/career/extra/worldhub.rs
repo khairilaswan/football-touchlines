@@ -36,11 +36,22 @@ pub struct WorldHub {
     /// The career club's players in the latest squads.
     #[serde(default)]
     pub called: Vec<Id>,
-    /// Holiday: come back early when a bid arrives, or a player is hurt.
+    /// Holiday: come back early when a bid arrives, a player is hurt, or an urgent decision arrives.
     #[serde(default)]
     pub stop_on_bid: bool,
     #[serde(default)]
     pub stop_on_injury: bool,
+    #[serde(default = "default_true")]
+    pub stop_on_urgent: bool,
+    #[serde(default = "default_true")]
+    pub use_current_tactic: bool,
+    /// "leave", "reject_all", or "accept_listed"
+    #[serde(default)]
+    pub offer_policy: String,
+}
+
+fn default_true() -> bool {
+    true
 }
 
 /// The four international weeks: the Wednesday on or after these dates.
@@ -252,29 +263,77 @@ pub struct HolidayStep {
     pub reason: Option<String>,
 }
 
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct HolidayOptions {
+    #[serde(default)]
+    pub stop_on_bid: Option<bool>,
+    #[serde(default)]
+    pub stop_on_injury: Option<bool>,
+    #[serde(default)]
+    pub stop_on_urgent: Option<bool>,
+    #[serde(default)]
+    pub use_current_tactic: Option<bool>,
+    /// "leave", "reject_all", or "accept_listed"
+    #[serde(default)]
+    pub offer_policy: Option<String>,
+}
+
 /// Advances one day of a holiday so the UI can show live progress and let the
 /// player click "Return immediately" at any moment.
-pub fn holiday_step(world: &mut World, career: &mut Career, pack: &Pack, until: Date) -> Result<HolidayStep, String> {
+pub fn holiday_step(world: &mut World, career: &mut Career, pack: &Pack, until: Date, opts: Option<HolidayOptions>) -> Result<HolidayStep, String> {
     if career.sacked {
         return Err("There is no club to leave in anyone's hands.".into());
+    }
+    if let Some(o) = opts {
+        if let Some(v) = o.stop_on_bid {
+            career.extra.worldhub.stop_on_bid = v;
+        }
+        if let Some(v) = o.stop_on_injury {
+            career.extra.worldhub.stop_on_injury = v;
+        }
+        if let Some(v) = o.stop_on_urgent {
+            career.extra.worldhub.stop_on_urgent = v;
+        }
+        if let Some(v) = o.use_current_tactic {
+            career.extra.worldhub.use_current_tactic = v;
+        }
+        if let Some(v) = o.offer_policy {
+            career.extra.worldhub.offer_policy = v;
+        }
     }
     if career.date >= until {
         return Ok(HolidayStep { date: career.date, done: true, played_today: false, match_summary: None, reason: Some("You are back.".into()) });
     }
     let club = career.club_id;
     let bids_before = career.market.deals.iter().filter(|d| d.open() && d.from == Some(club)).count();
+    let urgent_before = career.inbox.iter().filter(|m| !m.read && m.flagged).count()
+        + career.facilities.situations.len();
     let hurt_before: Vec<Id> = world.squad(club).filter(|p| career.players.get(&p.id).is_some_and(|s| s.injury_days >= 14)).map(|p| p.id).collect();
-    let (stop_bid, stop_injury) = (career.extra.worldhub.stop_on_bid, career.extra.worldhub.stop_on_injury);
+    let stop_bid = career.extra.worldhub.stop_on_bid;
+    let stop_injury = career.extra.worldhub.stop_on_injury;
+    let stop_urgent = career.extra.worldhub.stop_on_urgent;
+    let offer_policy = career.extra.worldhub.offer_policy.clone();
+
     let was = career.speed.skipping;
+    let prev_auto = career.clubs.get(&club).map(|cs| cs.tactic.auto_select).unwrap_or(true);
+    if !career.extra.worldhub.use_current_tactic {
+        if let Some(cs) = career.clubs.get_mut(&club) {
+            cs.tactic.auto_select = true;
+        }
+    }
     career.speed.skipping = true;
     let mut played_today = false;
     let mut match_summary = None;
     let mut reason = None;
     let mut done = false;
-    match career::advance_day(world, career, pack) {
+    let step_res = career::advance_day(world, career, pack);
+    match step_res {
         Stop::MatchDay { .. } => {
             let res = career::play_match(world, career, pack, false);
             career.speed.skipping = was;
+            if let Some(cs) = career.clubs.get_mut(&club) {
+                cs.tactic.auto_select = prev_auto;
+            }
             let pm = res?;
             played_today = true;
             let h = world.club(pm.fixture.home).map(|c| c.short_name.as_str()).unwrap_or("Home");
@@ -283,18 +342,52 @@ pub fn holiday_step(world: &mut World, career: &mut Career, pack: &Pack, until: 
         }
         Stop::SeasonEnd { .. } => {
             career.speed.skipping = was;
+            if let Some(cs) = career.clubs.get_mut(&club) {
+                cs.tactic.auto_select = prev_auto;
+            }
             done = true;
             reason = Some("The season has ended, so you are called back.".into());
         }
         Stop::Sacked => {
             career.speed.skipping = was;
+            if let Some(cs) = career.clubs.get_mut(&club) {
+                cs.tactic.auto_select = prev_auto;
+            }
             done = true;
             reason = Some("The board has called you back with bad news.".into());
         }
         Stop::Week { .. } => {
             career.speed.skipping = was;
+            if let Some(cs) = career.clubs.get_mut(&club) {
+                cs.tactic.auto_select = prev_auto;
+            }
         }
     }
+
+    // Apply holiday transfer offer policy if configured.
+    if offer_policy == "reject_all" || offer_policy == "accept_listed" {
+        let incoming: Vec<(u32, Id, i64)> = career
+            .market
+            .deals
+            .iter()
+            .filter(|d| d.open() && d.from == Some(club) && d.stage == market::Stage::AwaitingUser)
+            .map(|d| (d.id, d.player_id, d.offer.fee))
+            .collect();
+        for (deal_id, pid, fee) in incoming {
+            if offer_policy == "reject_all" {
+                let _ = market::answer_bid(world, career, deal_id, market::Answer::Reject, None);
+            } else if offer_policy == "accept_listed" {
+                let listed = career.market.listed.contains(&pid);
+                let ask = world.player(pid).map(|p| market::asking_price(world, career, p)).unwrap_or(i64::MAX);
+                if listed && fee >= ask {
+                    let _ = market::answer_bid(world, career, deal_id, market::Answer::Accept, None);
+                } else {
+                    let _ = market::answer_bid(world, career, deal_id, market::Answer::Reject, None);
+                }
+            }
+        }
+    }
+
     if !done && stop_bid && career.market.deals.iter().filter(|d| d.open() && d.from == Some(club)).count() > bids_before {
         done = true;
         reason = Some("A club has bid for one of your players, so you are called back.".into());
@@ -302,6 +395,12 @@ pub fn holiday_step(world: &mut World, career: &mut Career, pack: &Pack, until: 
     if !done && stop_injury && world.squad(club).any(|p| !hurt_before.contains(&p.id) && career.players.get(&p.id).is_some_and(|s| s.injury_days >= 14)) {
         done = true;
         reason = Some("A player has picked up a serious injury, so you are called back.".into());
+    }
+    let urgent_after = career.inbox.iter().filter(|m| !m.read && m.flagged).count()
+        + career.facilities.situations.len();
+    if !done && stop_urgent && urgent_after > urgent_before {
+        done = true;
+        reason = Some("An urgent decision arrived while you were away, so you are called back.".into());
     }
     if !done && career.date >= until {
         done = true;

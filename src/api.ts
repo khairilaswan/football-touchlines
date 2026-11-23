@@ -232,9 +232,12 @@ export const api = {
   editorReport: () => invoke<Issue[]>("editor_report"),
   competitionDetail: (competitionId: Id | null, intlKey: string | null) =>
     invoke<import("./types").CompetitionDetail>("competition_detail", { competitionId, intlKey }),
-  holidayStep: (until: string) => invoke<import("./types").HolidayStep>("holiday_step", { until }),
+  holidayStep: (until: string, options?: import("./types").HolidayOptions) =>
+    invoke<import("./types").HolidayStep>("holiday_step", { until, options: options ?? null }),
   languageCourseStart: (who: Who, language: string | null, clubPaid: boolean) =>
     invoke<string>("language_course_start", { who, language, clubPaid }),
+  deadlineDayView: (hour: number) => invoke<import("./types").DeadlineDayView>("deadline_day_view", { hour }),
+  deadlineDayStep: (hour: number) => invoke<import("./types").DeadlineDayView>("deadline_day_step", { hour }),
 
   aiSettings: () => invoke<AiSettings>("ai_settings"),
   aiSave: (config: AiConfig) => invoke<AiSettings>("ai_save", { config }),
@@ -246,6 +249,7 @@ export const api = {
   aiTest: (name?: string) => invoke<AiTest>("ai_test", { name: name ?? null }),
   talkStart: (kind: TalkKind) => invoke<TalkView>("talk_start", { kind }),
   talkSay: (id: number, text: string, approach: Approach | null) => invoke<TalkView>("talk_say", { id, text, approach }),
+  talkSuggestReplies: (id: number) => invoke<import("./types").SuggestedReply[]>("talk_suggest_replies", { id }),
   talkFinish: (id: number) => invoke<TalkView>("talk_finish", { id }),
   /** Walk away from a talk face to face or a meeting before the end. */
   talkWalkOut: (id: number) => invoke<TalkView>("talk_walk_out", { id }),

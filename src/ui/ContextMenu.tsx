@@ -1,8 +1,10 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { api } from "../api";
 import type { Id } from "../types";
 import { useGameNav } from "./GameNav";
 import { openPage } from "../intl/NationLink";
+import { isFollowed, toggleFollow } from "./FollowStore";
 
 interface MenuItem {
   label: string;
@@ -51,17 +53,34 @@ export default function ContextMenu({ onNavigate }: { onNavigate?: (tab: string)
         const label = playerEl.dataset.ctxLabel || "Player";
         title = label;
         items.push({ label: "View Player Profile", action: () => nav.openPlayer(pid) });
+        if (nav.openCompare) {
+          items.push({ label: "Compare Player…", action: () => nav.openCompare?.(pid) });
+        }
         if (nav.openChat) {
           items.push({ label: "Talk / Chat with Player", action: () => nav.openChat?.({ kind: "player", id: pid }) });
         }
-        if (onNavigate) {
-          items.push({ label: "Open Scouting & Recruitment", action: () => onNavigate("transfers") });
+        if (nav.openApproach) {
+          items.push({ label: "Approach / Contract Offer", action: () => nav.openApproach?.(pid) });
         }
+        items.push({
+          label: "Toggle Shortlist",
+          action: () => {
+            void api.toggleShortlist(pid).catch(() => {});
+          },
+        });
+        items.push({
+          label: isFollowed("player", pid) ? "★ Unfollow Player" : "☆ Follow Player",
+          action: () => toggleFollow("player", pid, label),
+        });
       } else if (clubEl && nav) {
         const cid = Number(clubEl.dataset.ctxClub) as Id;
         const label = clubEl.dataset.ctxLabel || "Club";
         title = label;
         items.push({ label: "View Club Page", action: () => nav.openClub(cid) });
+        items.push({
+          label: isFollowed("club", cid) ? "★ Unfollow Club" : "☆ Follow Club",
+          action: () => toggleFollow("club", cid, label),
+        });
         if (onNavigate) {
           items.push({ label: "League Tables", action: () => onNavigate("tables") });
           items.push({ label: "Fixtures", action: () => onNavigate("fixtures") });
@@ -72,6 +91,12 @@ export default function ContextMenu({ onNavigate }: { onNavigate?: (tab: string)
         const label = compEl.dataset.ctxLabel || "Competition";
         title = label;
         items.push({ label: "Open Competition Details", action: () => nav.openCompetition?.(cid, ik) });
+        if (cid) {
+          items.push({
+            label: isFollowed("competition", cid) ? "★ Unfollow Competition" : "☆ Follow Competition",
+            action: () => toggleFollow("competition", cid, label),
+          });
+        }
         if (onNavigate) {
           items.push({ label: "Cups & European Comps", action: () => onNavigate("cups") });
         }

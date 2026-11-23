@@ -114,6 +114,26 @@ pub struct Dynamics {
     /// When the staff last warned about an unhappy leader.
     #[serde(default)]
     pub warned: BTreeMap<Id, Date>,
+    /// Active dressing-room mentoring groups (senior mentor -> youth mentees).
+    #[serde(default)]
+    pub mentoring: Vec<MentoringGroup>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct MentoringGroup {
+    pub id: u32,
+    pub mentor_id: Id,
+    pub mentee_ids: Vec<Id>,
+    pub started: Date,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct MentoringGroupView {
+    pub id: u32,
+    pub mentor_id: Id,
+    pub mentor_name: String,
+    pub mentees: Vec<(Id, String, u32)>,
+    pub started: Date,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -764,6 +784,23 @@ pub fn weekly(world: &World, career: &mut Career) {
         *g != 0
     });
 
+    // Mentoring groups: steady morale & maturity lift for younger mentees.
+    let groups = career.dynamics.mentoring.clone();
+    for g in groups {
+        let Some(mentor) = world.player(g.mentor_id) else { continue };
+        if mentor.club_id != Some(career.club_id) {
+            continue;
+        }
+        let mentor_mood = career.talk.mood(g.mentor_id);
+        if mentor_mood >= -10 {
+            for mid in g.mentee_ids {
+                if world.player(mid).is_some_and(|p| p.club_id == Some(career.club_id)) {
+                    career.talk.shift_mood(mid, 1);
+                }
+            }
+        }
+    }
+
     // An unhappy leader is a problem the staff raise, once a month at most.
     let leaders: Vec<Id> = ids.iter().copied().filter(|i| ctx.tier(*i) == Tier::TeamLeader && career.talk.mood(*i) <= happy::UNSETTLING_LEADER()).collect();
     for id in leaders {
@@ -874,6 +911,8 @@ pub struct DynamicsView {
     pub promises: Vec<PromiseView>,
     /// Players who have asked for a word and not been answered.
     pub asking: Vec<(Id, String, String)>,
+    #[serde(default)]
+    pub mentoring: Vec<MentoringGroupView>,
     pub weeks: Vec<Week>,
     pub log: Vec<LogEntry>,
 }
@@ -963,6 +1002,32 @@ pub fn view(world: &World, career: &Career) -> DynamicsView {
         .collect();
     let mut log = career.dynamics.log.clone();
     log.reverse();
+    let mentoring: Vec<MentoringGroupView> = career
+        .dynamics
+        .mentoring
+        .iter()
+        .filter_map(|g| {
+            let mentor = world.player(g.mentor_id)?;
+            if mentor.club_id != Some(career.club_id) {
+                return None;
+            }
+            let mentees: Vec<(Id, String, u32)> = g
+                .mentee_ids
+                .iter()
+                .filter_map(|&mid| {
+                    let m = world.player(mid)?;
+                    (m.club_id == Some(career.club_id)).then(|| (mid, m.person.full_name(), world.age(&m.person)))
+                })
+                .collect();
+            Some(MentoringGroupView {
+                id: g.id,
+                mentor_id: g.mentor_id,
+                mentor_name: mentor.person.full_name(),
+                mentees,
+                started: g.started,
+            })
+        })
+        .collect();
     DynamicsView {
         available,
         happiness,
@@ -975,9 +1040,53 @@ pub fn view(world: &World, career: &Career) -> DynamicsView {
         fringe,
         promises,
         asking,
+        mentoring,
         weeks: career.dynamics.weeks.clone(),
         log,
     }
+}
+
+/// Creates or updates a dressing-room mentoring group (senior mentor + 1..3 younger mentees).
+pub fn add_mentoring(world: &World, career: &mut Career, mentor_id: Id, mentee_ids: Vec<Id>) -> Result<String, String> {
+    if !career.seat.at_club() || career.sacked {
+        return Err("You must be managing a club.".into());
+    }
+    let mentor = world.player(mentor_id).ok_or("Mentor not found.")?;
+    if mentor.club_id != Some(career.club_id) {
+        return Err("Mentor must belong to your club.".into());
+    }
+    let mentees: Vec<Id> = mentee_ids
+        .into_iter()
+        .filter(|&id| id != mentor_id && world.player(id).is_some_and(|p| p.club_id == Some(career.club_id)))
+        .take(3)
+        .collect();
+    if mentees.is_empty() {
+        return Err("Pick at least one younger player from your squad to mentor.".into());
+    }
+    career.dynamics.mentoring.retain(|g| g.mentor_id != mentor_id);
+    let next_id = career.dynamics.mentoring.iter().map(|g| g.id).max().unwrap_or(0) + 1;
+    career.dynamics.mentoring.push(MentoringGroup {
+        id: next_id,
+        mentor_id,
+        mentee_ids: mentees.clone(),
+        started: career.date,
+    });
+    career.talk.shift_mood(mentor_id, 2);
+    for &mid in &mentees {
+        career.talk.shift_mood(mid, 2);
+    }
+    let msg = format!("{} is now mentoring {} squadmate(s).", mentor.person.full_name(), mentees.len());
+    log(career, msg.clone(), 1, Some(mentor_id));
+    Ok(msg)
+}
+
+pub fn remove_mentoring(career: &mut Career, group_id: u32) -> Result<String, String> {
+    let before = career.dynamics.mentoring.len();
+    career.dynamics.mentoring.retain(|g| g.id != group_id);
+    if career.dynamics.mentoring.len() == before {
+        return Err("Mentoring group not found.".into());
+    }
+    Ok("Mentoring group disbanded.".into())
 }
 
 /// How an open promise is going.

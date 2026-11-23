@@ -170,14 +170,34 @@ export default function TacticsPanel({ refresh, onPlayer }: { refresh: number; o
       }
     }
 
+    // Reassign slot role to a valid default if the dragged position changed and old role no longer fits.
+    const movedPos = shape[i]?.position;
+    let plans = tactic.plans;
+    if (movedPos && plans[i]) {
+      const curPlan = plans[i];
+      const defRole = catalogue!.defaults.find(([pos]) => pos === movedPos)?.[1];
+      if (phase === "ip") {
+        const curRoleEntry = catalogue!.roles.find((r) => r.role === curPlan.role);
+        if (defRole && (!curRoleEntry || !curRoleEntry.positions.includes(movedPos))) {
+          plans = plans.map((p, k) => (k === i ? { ...p, role: defRole } : p));
+        }
+      } else {
+        const curOop = curPlan.oop_role ?? curPlan.role;
+        const curRoleEntry = catalogue!.roles.find((r) => r.role === curOop);
+        if (defRole && (!curRoleEntry || !curRoleEntry.positions.includes(movedPos))) {
+          plans = plans.map((p, k) => (k === i ? { ...p, oop_role: defRole } : p));
+        }
+      }
+    }
+
     if (phase === "ip") {
       const changedForm = bestFormation !== tactic.formation;
       if (changedForm) setNote(`Formation updated to ${bestFormation}.`);
-      commit({ ...tactic, formation: bestFormation, shape, style: null });
+      commit({ ...tactic, formation: bestFormation, shape, plans, style: null });
     } else {
       const nextOop = bestFormation === tactic.formation ? null : bestFormation;
       if (nextOop !== tactic.oop_formation) setNote(`Out-of-possession shape updated to ${bestFormation}.`);
-      commit({ ...tactic, oop_formation: nextOop, oop_shape: shape, style: null });
+      commit({ ...tactic, oop_formation: nextOop, oop_shape: shape, plans, style: null });
     }
   }
 

@@ -1194,9 +1194,11 @@ export interface Offer {
   fee: number;
   installments: number;
   sell_on_pct: number;
+  buy_back_fee?: number | null;
   loan_until: string | null;
   loan_wage_pct: number;
   option_to_buy: number | null;
+  mandatory_buy?: number | null;
 }
 
 export interface Terms {
@@ -1204,6 +1206,9 @@ export interface Terms {
   years: number;
   signing_bonus: number;
   release_clause: number | null;
+  relegation_release?: number | null;
+  appearance_bonus?: number;
+  goal_bonus?: number;
   role: Role;
 }
 
@@ -1471,7 +1476,7 @@ export interface Provider {
   needs_key: boolean;
 }
 
-export interface Catalogue {
+export interface AiCatalogue {
   version: number;
   note: string;
   models: LocalModel[];
@@ -1511,7 +1516,7 @@ export interface Meter {
 
 export interface AiSettings {
   config: AiConfig;
-  catalogue: Catalogue;
+  catalogue: AiCatalogue;
   hardware: Hardware;
   recommended: string | null;
   local: LocalStatus;
@@ -1707,11 +1712,16 @@ export interface TalkView {
   language_status?: "clear" | "limited" | "barrier";
   language_note?: string | null;
   language_course?: string | null;
-  suggested_replies?: { tone: string; text: string }[];
+  suggested_replies?: SuggestedReply[];
   voice: "classic" | "local" | "online";
   ai_note: string | null;
   prompt_tokens: number | null;
   tokens_per_sec?: number | null;
+}
+
+export interface SuggestedReply {
+  tone: string;
+  text: string;
 }
 
 export interface TalkSummary {
@@ -2324,6 +2334,9 @@ export interface LiveStart {
   snapshot: LiveSnapshot;
   /** The manager is serving a touchline ban and watches from the stands. */
   touchline_ban?: boolean;
+  /** Match atmosphere intensity: "normal" | "heated" | "electric" | "cauldron". */
+  atmosphere?: string;
+  atmosphere_note?: string | null;
 }
 
 export interface CompStatRow {
@@ -2380,12 +2393,34 @@ export interface CompetitionDetail {
   past_winners: PastWinnerRow[];
 }
 
+export interface HolidayOptions {
+  stop_on_bid?: boolean;
+  stop_on_injury?: boolean;
+  stop_on_urgent?: boolean;
+  use_current_tactic?: boolean;
+  offer_policy?: "leave" | "reject_all" | "accept_listed";
+}
+
 export interface HolidayStep {
   date: string;
   done: boolean;
   played_today: boolean;
   match_summary: string | null;
   reason: string | null;
+}
+
+export interface DeadlineDayView {
+  date: string;
+  is_deadline: boolean;
+  window_name: string;
+  hour: number;
+  closed: boolean;
+  transfer_budget: number;
+  wage_room: number;
+  open_deals: Deal[];
+  recent_moves: NewsItem[];
+  agent_tips: MarketPlayer[];
+  ticker: string[];
 }
 
 // ---- League statistics and the player profile (career/view.rs)
@@ -3055,6 +3090,8 @@ export interface MatchStanding {
 export interface MatchMeeting {
   fixture_id: number | null;
   date: string;
+  competition_id?: Id | null;
+  intl_key?: string | null;
   competition: string;
   home_id: Id;
   home: string;

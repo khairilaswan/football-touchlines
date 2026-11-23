@@ -685,6 +685,9 @@ function RecordForm({
           )}
           {table === "clubs" && (
             <>
+              <button className="primary" onClick={() => onAction("quick_setup_club")}>
+                Quick setup (stadium + squad)
+              </button>
               <button className="secondary" onClick={() => onAction("regenerate_squad")}>
                 Regenerate squad
               </button>

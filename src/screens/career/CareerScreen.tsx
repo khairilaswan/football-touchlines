@@ -1,9 +1,8 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { api, money, niceDate, ordinal } from "../../api";
 import type { CareerHeader, LiveStart, Loaded, PlayedMatch, SavedMatchInfo, Stop } from "../../types";
 import Crest from "../../components/Crest";
 import PlayerProfile from "./PlayerProfile";
-import LiveMatchScreen from "./LiveMatchScreen";
 import SavedMatchesPanel from "./SavedMatchesPanel";
 import CompaniesPanel from "./CompaniesPanel";
 import OptionsDialog from "../../ui/OptionsDialog";
@@ -24,16 +23,13 @@ import CupsPanel from "./CupsPanel";
 import ClubPanel from "./ClubPanel";
 import HistoryPanel from "./HistoryPanel";
 import TransfersPanel from "./TransfersPanel";
-import EditorScreen from "../editor/EditorScreen";
 import { ProspectDialog } from "./market";
 import PreMatch from "./PreMatch";
 import MatchScreen from "./MatchScreen";
 import PeoplePanel from "./PeoplePanel";
 import AiSettings from "../AiSettings";
 import PortraitSettings from "../PortraitSettings";
-import StudioDialog from "../../studio/StudioDialog";
 import StudioJobs from "../../studio/StudioJobs";
-import StudioBrowser from "../../studio/StudioBrowser";
 import { minimised as studioMinimised, setMinimised as setStudioMinimised } from "../../studio/ui";
 import type { Target } from "../../studio/types";
 import RolePanel from "./RolePanel";
@@ -43,13 +39,10 @@ import RecruitmentPanel, { ScoutClubDialog } from "./RecruitmentPanel";
 import ClubPage from "./ClubPage";
 import StaffPanel from "../../staffing/StaffPanel";
 import ResponsibilitiesScreen from "../../duties/ResponsibilitiesScreen";
-import StatFinderScreen from "../../statlab/StatFinderScreen";
 import AnalyticsScreen, { type AnLink } from "../../analytics/AnalyticsScreen";
-import DashboardScreen from "../../analytics/DashboardScreen";
+import StudioDialog from "../../studio/StudioDialog";
 import DynamicsPanel from "../../dynamics/DynamicsPanel";
 import PdsPanel from "../../pds/PdsPanel";
-import KickfeedPanel from "../../kickfeed/KickfeedPanel";
-import DevStudio from "../../devstudio/DevStudio";
 import { useKickfeedRunner } from "../../kickfeed/runner";
 import { useIdleWriting } from "../../speed/idle";
 import AcademyPanel from "../../academy/AcademyPanel";
@@ -59,9 +52,19 @@ import SituationAlert from "../../facilities/SituationAlert";
 import BoardPanel from "../../board/BoardPanel";
 import { CountUp, useScreenFade } from "../../ui/motion";
 import { ClubLink, CompetitionLink, GameNavProvider } from "../../ui/GameNav";
-import CompetitionDetailDialog from "../../ui/CompetitionDetailDialog";
 import HolidayDialog from "../../ui/HolidayDialog";
 import ContextMenu from "../../ui/ContextMenu";
+
+const LiveMatchScreen = lazy(() => import("./LiveMatchScreen"));
+const EditorScreen = lazy(() => import("../editor/EditorScreen"));
+const StudioBrowser = lazy(() => import("../../studio/StudioBrowser"));
+const StatFinderScreen = lazy(() => import("../../statlab/StatFinderScreen"));
+const DashboardScreen = lazy(() => import("../../analytics/DashboardScreen"));
+const DevStudio = lazy(() => import("../../devstudio/DevStudio"));
+const KickfeedPanel = lazy(() => import("../../kickfeed/KickfeedPanel"));
+const CompetitionDetailDialog = lazy(() => import("../../ui/CompetitionDetailDialog"));
+const PlayerCompareDialog = lazy(() => import("../../ui/PlayerCompareDialog"));
+const DeadlineDayDialog = lazy(() => import("./DeadlineDayDialog"));
 import { talkKindFor } from "../../npc/talkKind";
 import { NameIndexProvider } from "../../comms/names";
 import { NpcCardDialog } from "../../npc/NpcCard";
@@ -139,6 +142,8 @@ export default function CareerScreen({
   const [clubPage, setClubPage] = useState<number | null>(null);
   const [compDetail, setCompDetail] = useState<{ id: number | null; intlKey: string | null } | null>(null);
   const [holidayOpen, setHolidayOpen] = useState(false);
+  const [comparePlayerId, setComparePlayerId] = useState<number | null>(null);
+  const [deadlineOpen, setDeadlineOpen] = useState(false);
   const [quickChat, setQuickChat] = useState<TalkKind | null>(null);
   const [scoutClub, setScoutClub] = useState<number | null>(null);
   const [clubStamp, setClubStamp] = useState(0);
@@ -493,20 +498,56 @@ export default function CareerScreen({
     }
   };
 
+  const navValue = {
+    openClub: (id: number) => {
+      // The club page sits under the player profile, so close the profile first.
+      setPlayer(null);
+      setClubPage(id);
+    },
+    openPlayer: setPlayer,
+    openNpc: setNpc,
+    openCompetition: (id?: number | null, intlKey?: string | null) => setCompDetail({ id: id ?? null, intlKey: intlKey ?? null }),
+    openChat: (who: Who) => {
+      const kind = talkKindFor(who);
+      if (kind) setQuickChat(kind);
+    },
+    openHoliday: () => setHolidayOpen(true),
+    openCompare: (id: number) => setComparePlayerId(id),
+    openApproach: (id: number) => {
+      setPlayer(null);
+      setManage(id);
+    },
+  };
+
+  const isDeadlineDay = header.date.endsWith("-08-31") || header.date.endsWith("-01-31");
+
   if (overlay?.kind === "live") {
     return (
-      <>
-        <LiveMatchScreen
-          start={overlay.start}
-          onPlayer={setPlayer}
-          onDone={(played) => {
-            setOverlay({ kind: "match", played, watch: false });
-            setSaved(false);
-            reload();
-          }}
-        />
-        {player !== null && <PlayerProfile playerId={player} onClose={() => setPlayer(null)} />}
-      </>
+      <GameNavProvider value={navValue}>
+        <Suspense fallback={<p className="muted" style={{ padding: 24 }}>Loading live match…</p>}>
+          <LiveMatchScreen
+            start={overlay.start}
+            onPlayer={setPlayer}
+            onDone={(played) => {
+              setOverlay({ kind: "match", played, watch: false });
+              setSaved(false);
+              reload();
+            }}
+          />
+          {player !== null && <PlayerProfile playerId={player} onClose={() => setPlayer(null)} />}
+          {compDetail && (
+            <CompetitionDetailDialog
+              competitionId={compDetail.id}
+              intlKey={compDetail.intlKey}
+              clubId={header.club_id}
+              onClose={() => setCompDetail(null)}
+            />
+          )}
+          {comparePlayerId !== null && (
+            <PlayerCompareDialog playerAId={comparePlayerId} onClose={() => setComparePlayerId(null)} />
+          )}
+        </Suspense>
+      </GameNavProvider>
     );
   }
 
@@ -523,23 +564,7 @@ export default function CareerScreen({
   }
 
   return (
-    <GameNavProvider
-      value={{
-        openClub: (id) => {
-          // The club page sits under the player profile, so close the profile first.
-          setPlayer(null);
-          setClubPage(id);
-        },
-        openPlayer: setPlayer,
-        openNpc: setNpc,
-        openCompetition: (id, intlKey) => setCompDetail({ id: id ?? null, intlKey: intlKey ?? null }),
-        openChat: (who) => {
-          const kind = talkKindFor(who);
-          if (kind) setQuickChat(kind);
-        },
-        openHoliday: () => setHolidayOpen(true),
-      }}
-    >
+    <GameNavProvider value={navValue}>
     <ContextMenu onNavigate={(t) => setTab(t as Tab)} />
     <NameIndexProvider refresh={refresh}>
     <div className="shell career" style={clubVars(header.kit.primary, header.kit.secondary)}>
@@ -607,6 +632,11 @@ export default function CareerScreen({
             </div>
             <div className="gh-right">
               {error && <span className="error small">{error}</span>}
+              {isDeadlineDay && !over && (
+                <button className="gh-btn wide deadline-btn" onClick={() => setDeadlineOpen(true)} data-tip="Enter live hour-by-hour Transfer Deadline Day event">
+                  🔥 Deadline Day
+                </button>
+              )}
               <button className="gh-btn wide" onClick={save} disabled={busy !== null || over} data-tip="Save the slot you are playing (Ctrl+S)">
                 {saved ? "Saved" : "Save"}
               </button>
@@ -635,6 +665,7 @@ export default function CareerScreen({
               </button>
             </div>
           )}
+          <Suspense fallback={<p className="muted">Loading…</p>}>
           {tab === "home" && <HomePanel header={header} refresh={refresh} onTab={setTab} onChange={reload} onPlayer={setPlayer} onResume={setResume} />}
           {tab === "profile" && <MyProfilePanel refresh={refresh} header={header} onTab={setTab} />}
           {tab === "inbox" && <InboxPanel refresh={refresh} onChange={reload} screens={screens} onOpen={(s) => setTab(s as Tab)} />}
@@ -643,7 +674,7 @@ export default function CareerScreen({
           {tab === "squad" && (
             <SquadPanel refresh={refresh} onPlayer={setPlayer} onManage={trades ? setManage : undefined} today={header.date} />
           )}
-          {tab === "transfers" && <TransfersPanel header={header} refresh={refresh} onPlayer={setPlayer} onChange={reload} />}
+          {tab === "transfers" && <TransfersPanel header={header} refresh={refresh} onPlayer={setPlayer} onChange={reload} onDeadlineDay={() => setDeadlineOpen(true)} />}
           {tab === "editor" && <EditorScreen inCareer onChange={reload} />}
           {tab === "tactics" && <TacticsPanel refresh={refresh} onPlayer={setPlayer} />}
           {tab === "training" && <TrainingPanel refresh={refresh} onPlayer={setPlayer} />}
@@ -674,6 +705,7 @@ export default function CareerScreen({
           {tab === "info" && <InfoPanel refresh={refresh} onTab={setTab} />}
           {tab === "facilities" && <FacilitiesPanel refresh={refresh} onChange={reload} />}
           {tab.startsWith("page:") && <PagePanel pageKey={tab.slice(5)} refresh={refresh} onChange={reload} />}
+          </Suspense>
         </main>
         </HeaderSlotProvider>
         {!person && !header.sacked && <SituationAlert refresh={refresh} today={header.date} onChange={reload} onOpen={() => setTab("facilities")} />}
@@ -803,16 +835,18 @@ export default function CareerScreen({
       {aiOpen && <AiSettings onClose={() => setAiOpen(false)} />}
       {artOpen && <PortraitSettings onClose={() => setArtOpen(false)} />}
       {studioOpen && (
-        <StudioDialog
-          key={studioOpen.target ? JSON.stringify(studioOpen.target) : "club"}
-          target={studioOpen.target ?? { kind: "club", id: header.club_id }}
-          initialPicture={studioOpen.picture}
-          onClose={() => setStudioOpen(false)}
-          onSettings={() => {
-            setStudioOpen(false);
-            setArtOpen(true);
-          }}
-        />
+        <Suspense fallback={null}>
+          <StudioDialog
+            key={studioOpen.target ? JSON.stringify(studioOpen.target) : "club"}
+            target={studioOpen.target ?? { kind: "club", id: header.club_id }}
+            initialPicture={studioOpen.picture}
+            onClose={() => setStudioOpen(false)}
+            onSettings={() => {
+              setStudioOpen(false);
+              setArtOpen(true);
+            }}
+          />
+        </Suspense>
       )}
       {optionsOpen && <OptionsDialog name={header.person_name ?? undefined} onClose={() => setOptionsOpen(false)} onShortcuts={() => { setOptionsOpen(false); setKeysOpen(true); }} />}
       {savesOpen && <SavesDialog gameDate={header.date} onClose={() => setSavesOpen(false)} onLoaded={(l) => { setSavesOpen(false); onLoaded(l); }} />}
@@ -844,13 +878,15 @@ export default function CareerScreen({
       )}
       {tour && overlay === null && <Tour header={header} onTab={(t) => setTab(t)} onDone={() => onTourDone?.()} />}
       {browseOpen && (
-        <StudioBrowser
-          onClose={() => setBrowseOpen(false)}
-          onOpen={(t) => {
-            setBrowseOpen(false);
-            window.dispatchEvent(new CustomEvent("fsw-studio-open", { detail: { target: t } }));
-          }}
-        />
+        <Suspense fallback={null}>
+          <StudioBrowser
+            onClose={() => setBrowseOpen(false)}
+            onOpen={(t) => {
+              setBrowseOpen(false);
+              window.dispatchEvent(new CustomEvent("fsw-studio-open", { detail: { target: t } }));
+            }}
+          />
+        </Suspense>
       )}
       <StudioJobs />
       {goPending && <div className="go-pending">Go to… press a letter (? lists them)</div>}
@@ -934,12 +970,31 @@ export default function CareerScreen({
         </div>
       )}
       {compDetail && (
-        <CompetitionDetailDialog
-          competitionId={compDetail.id}
-          intlKey={compDetail.intlKey}
-          clubId={header.club_id}
-          onClose={() => setCompDetail(null)}
-        />
+        <Suspense fallback={null}>
+          <CompetitionDetailDialog
+            competitionId={compDetail.id}
+            intlKey={compDetail.intlKey}
+            clubId={header.club_id}
+            onClose={() => setCompDetail(null)}
+          />
+        </Suspense>
+      )}
+      {comparePlayerId !== null && (
+        <Suspense fallback={null}>
+          <PlayerCompareDialog playerAId={comparePlayerId} onClose={() => setComparePlayerId(null)} />
+        </Suspense>
+      )}
+      {deadlineOpen && (
+        <Suspense fallback={null}>
+          <DeadlineDayDialog
+            onClose={() => setDeadlineOpen(false)}
+            onApproach={(id) => {
+              setDeadlineOpen(false);
+              setManage(id);
+            }}
+            onChange={reload}
+          />
+        </Suspense>
       )}
       {holidayOpen && (
         <HolidayDialog

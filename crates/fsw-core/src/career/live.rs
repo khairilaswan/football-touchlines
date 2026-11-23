@@ -101,6 +101,12 @@ pub struct LiveStart {
     /// The manager is serving a touchline ban: he watches from the stands.
     #[serde(default)]
     pub touchline_ban: bool,
+    /// Match atmosphere intensity: "normal", "heated", "electric", or "cauldron".
+    #[serde(default)]
+    pub atmosphere: String,
+    /// Short note explaining why the ground is buzzing (e.g. "Local derby", "Cup Final").
+    #[serde(default)]
+    pub atmosphere_note: Option<String>,
 }
 
 /// Kicks off today's match for the player's club.
@@ -153,6 +159,33 @@ pub fn start(world: &World, career: &Career) -> Result<(LiveSession, LiveStart),
 
     let live = LiveMatch::new(prep.home.clone(), prep.away.clone(), prep.cond.clone(), manual);
     let banned = controls && super::confront::banned_today(career, fixture.kind);
+    let is_derby = world.club(fixture.home).is_some_and(|c| c.rival_ids.contains(&fixture.away))
+        || world.club(fixture.away).is_some_and(|c| c.rival_ids.contains(&fixture.home));
+    let round_lc = fixture.round_name.to_ascii_lowercase();
+    let is_final = round_lc.contains("final") && !round_lc.contains("quarter") && !round_lc.contains("semi");
+    let is_semi = round_lc.contains("semi");
+    let is_euro = career.season.euro.iter().any(|e| e.competition_id == fixture.competition_id);
+    let (atmosphere, atmosphere_note) = if is_final {
+        ("cauldron".to_string(), Some("Cup Final atmosphere — deafening noise from both ends".to_string()))
+    } else if is_derby {
+        ("cauldron".to_string(), Some("Fierce derby rivalry — the stadium is a cauldron".to_string()))
+    } else if is_euro && (fixture.knockout || is_semi) {
+        ("electric".to_string(), Some("European knockout night under the lights".to_string()))
+    } else if is_semi {
+        ("electric".to_string(), Some("Semi-final tension fills the ground".to_string()))
+    } else if is_euro {
+        ("heated".to_string(), Some("Continental night atmosphere".to_string()))
+    } else if fixture.kind == super::FixtureKind::Friendly {
+        ("normal".to_string(), Some("Relaxed pre-season friendly atmosphere".to_string()))
+    } else {
+        let cap = world.club(fixture.home).and_then(|c| world.stadium(c.stadium_id)).map(|s| s.capacity).unwrap_or(10_000).max(1);
+        let fill = prep.attendance as f32 / cap as f32;
+        if fill >= 0.92 {
+            ("heated".to_string(), Some("Packed house — lively home support".to_string()))
+        } else {
+            ("normal".to_string(), None)
+        }
+    };
     let start = LiveStart {
         fixture_id: fixture.id,
         competition_id: fixture.competition_id,
@@ -175,6 +208,8 @@ pub fn start(world: &World, career: &Career) -> Result<(LiveSession, LiveStart),
         others: ticker,
         snapshot: live.snapshot(),
         touchline_ban: banned,
+        atmosphere,
+        atmosphere_note,
     };
     Ok((
         LiveSession {

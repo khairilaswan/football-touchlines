@@ -807,6 +807,58 @@ pub fn regenerate_squad(world: &mut World, pack: &Pack, club_id: Id, seed: u64) 
     Ok(removed)
 }
 
+/// One-click setup for a newly created club: ensures it has a stadium, a full
+/// balanced squad (if it has fewer than 18 players), and a manager.
+pub fn quick_setup_club(world: &mut World, pack: &Pack, club_id: Id, seed: u64) -> Result<String, String> {
+    let club = world.club(club_id).ok_or("unknown club")?.clone();
+    let mut notes: Vec<String> = Vec::new();
+    let has_stadium = club.stadium_id > 0 && world.stadium(club.stadium_id).is_some();
+    if !has_stadium {
+        let sid = world.stadiums.iter().map(|s| s.id).max().unwrap_or(0) + 1;
+        let cap = match club.tier {
+            1 => 35_000,
+            2 => 20_000,
+            3 => 12_000,
+            _ => 6_500,
+        };
+        let mut st = world.stadiums.first().cloned().ok_or("no template stadium")?;
+        st.id = sid;
+        st.name = format!("{} Stadium", club.name);
+        st.town = club.town.clone();
+        st.capacity = cap;
+        st.opened = 2000;
+        world.stadiums.push(st);
+        if let Some(c) = world.clubs.iter_mut().find(|c| c.id == club_id) {
+            c.stadium_id = sid;
+        }
+        notes.push(format!("built {} ({} seats)", format!("{} Stadium", club.name), cap));
+    }
+    let squad_count = world.players.iter().filter(|p| p.club_id == Some(club_id)).count();
+    if squad_count < 18 {
+        crate::worldgen::editing::regenerate_squad(pack, world, club_id, seed ^ u64::from(club_id));
+        let now = world.players.iter().filter(|p| p.club_id == Some(club_id)).count();
+        notes.push(format!("generated {now}-player squad"));
+    }
+    let has_mgr = world.staff.iter().any(|s| s.club_id == Some(club_id) && s.role == crate::model::StaffRole::Manager);
+    if !has_mgr {
+        if let Some(mut tpl) = world.staff.iter().find(|s| s.role == crate::model::StaffRole::Manager).cloned() {
+            let new_id = world.staff.iter().map(|s| s.id).max().unwrap_or(0) + 1;
+            tpl.id = new_id;
+            tpl.club_id = Some(club_id);
+            tpl.person.first_name = "Alex".into();
+            tpl.person.last_name = format!("{} Boss", club.short_name);
+            world.staff.push(tpl);
+            notes.push("hired manager".into());
+        }
+    }
+    world.meta.edited = true;
+    if notes.is_empty() {
+        Ok(format!("{} already has a stadium, full squad, and manager.", club.name))
+    } else {
+        Ok(format!("Quick setup for {}: {}.", club.name, notes.join(", ")))
+    }
+}
+
 /// "Fill this league": adds generated clubs until the league has its size.
 pub fn fill_league(world: &mut World, pack: &Pack, competition_id: Id, seed: u64) -> Result<Vec<Id>, String> {
     let comp = world.competition(competition_id).ok_or("unknown competition")?.clone();

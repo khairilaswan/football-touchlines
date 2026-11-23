@@ -3,6 +3,7 @@ import { InHeader } from "../../ui/HeaderSlot";
 import { api, niceDate } from "../../api";
 import type { CupView, Id } from "../../types";
 import { ClubLink } from "../../ui/GameNav";
+import { NationLink } from "../../intl/NationLink";
 import FixtureList from "./FixtureList";
 import EuroBadge from "../../ui/EuroBadge";
 
@@ -71,7 +72,10 @@ function LeaguePhase({ cup, clubId }: { cup: CupView; clubId: Id }) {
               <ul className="plain">
                 {pot.map((c) => (
                   <li key={c.id} className={c.id === clubId ? "me" : ""}>
-                    <ClubLink id={c.id} name={c.name} /> <span className="muted small">{c.nation}</span>
+                    <ClubLink id={c.id} name={c.name} />{" "}
+                    <span className="muted small">
+                      <NationLink code={c.nation} name={c.nation} />
+                    </span>
                   </li>
                 ))}
               </ul>

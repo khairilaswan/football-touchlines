@@ -117,6 +117,8 @@ pub struct Standing {
 pub struct Meeting {
     pub fixture_id: Option<u32>,
     pub date: crate::date::Date,
+    pub competition_id: Option<Id>,
+    pub intl_key: Option<String>,
     pub competition: String,
     pub home_id: Id,
     pub home: String,
@@ -418,6 +420,8 @@ fn meetings(world: &World, career: &Career, f: &Fixture) -> Vec<Meeting> {
             Some(Meeting {
                 fixture_id: Some(x.id),
                 date: x.date,
+                competition_id: (x.kind != FixtureKind::Friendly).then_some(x.competition_id),
+                intl_key: None,
                 competition: if x.kind == FixtureKind::Friendly { "Friendly".into() } else { comp(x.competition_id) },
                 home_id: x.home,
                 home: club_name(world, x.home),
@@ -437,6 +441,8 @@ fn meetings(world: &World, career: &Career, f: &Fixture) -> Vec<Meeting> {
             out.push(Meeting {
                 fixture_id: None,
                 date: b.date,
+                competition_id: Some(b.competition_id),
+                intl_key: None,
                 competition: comp(b.competition_id),
                 home_id: h,
                 home: club_name(world, h),
@@ -565,6 +571,8 @@ pub fn intl_details(world: &World, career: &Career, id: u32) -> Option<MatchDeta
             Meeting {
                 fixture_id: Some(x.id),
                 date: x.date,
+                competition_id: None,
+                intl_key: (x.edition != "friendly").then(|| x.edition.clone()),
                 competition: if x.edition == "friendly" { "Friendly".into() } else { intl.edition(&x.edition).map(|e| e.name.clone()).unwrap_or_default() },
                 home_id: 0,
                 home: nation_name(world, &x.home),

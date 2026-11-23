@@ -36,6 +36,11 @@ export default function HolidayDialog({
   const [returnDate, setReturnDate] = useState(() => addDays(today, 7));
   const [calYear, setCalYear] = useState(() => Number(today.slice(0, 4)));
   const [calMonth, setCalMonth] = useState(() => Number(today.slice(5, 7)) - 1);
+  const [stopOnBid, setStopOnBid] = useState(true);
+  const [stopOnInjury, setStopOnInjury] = useState(true);
+  const [stopOnUrgent, setStopOnUrgent] = useState(true);
+  const [useCurrentTactic, setUseCurrentTactic] = useState(true);
+  const [offerPolicy, setOfferPolicy] = useState<"leave" | "reject_all" | "accept_listed">("leave");
 
   const [running, setRunning] = useState(false);
   const [curDate, setCurDate] = useState(today);
@@ -82,13 +87,20 @@ export default function HolidayDialog({
     let played = 0;
     let lastReason = "You are back.";
     let latestDate = today;
+    const holidayOpts = {
+      stop_on_bid: stopOnBid,
+      stop_on_injury: stopOnInjury,
+      stop_on_urgent: stopOnUrgent,
+      use_current_tactic: useCurrentTactic,
+      offer_policy: offerPolicy,
+    };
     try {
       for (let i = 0; i < 200; i++) {
         if (stopRef.current) {
           lastReason = "You returned immediately from vacation.";
           break;
         }
-        const step = await api.holidayStep(targetDate);
+        const step = await api.holidayStep(targetDate, i === 0 ? holidayOpts : undefined);
         latestDate = step.date;
         setCurDate(step.date);
         if (step.played_today) {
@@ -212,6 +224,31 @@ export default function HolidayDialog({
             </div>
           )}
 
+          <div className="holiday-options card">
+            <strong className="small">While you are away</strong>
+            <div className="holiday-opts-grid">
+              <label className="check small">
+                <input type="checkbox" checked={stopOnBid} onChange={(e) => setStopOnBid(e.target.checked)} /> Return if a transfer bid arrives
+              </label>
+              <label className="check small">
+                <input type="checkbox" checked={stopOnInjury} onChange={(e) => setStopOnInjury(e.target.checked)} /> Return on serious injury (14+ days)
+              </label>
+              <label className="check small">
+                <input type="checkbox" checked={stopOnUrgent} onChange={(e) => setStopOnUrgent(e.target.checked)} /> Return on urgent inbox / facility decision
+              </label>
+              <label className="check small">
+                <input type="checkbox" checked={useCurrentTactic} onChange={(e) => setUseCurrentTactic(e.target.checked)} /> Keep current lineup &amp; tactic (unchecked = assistant picks XI)
+              </label>
+            </div>
+            <label className="field" style={{ maxWidth: 320 }}>
+              <span className="small muted">Incoming transfer offers</span>
+              <select value={offerPolicy} onChange={(e) => setOfferPolicy(e.target.value as "leave" | "reject_all" | "accept_listed")}>
+                <option value="leave">Leave for my return</option>
+                <option value="reject_all">Reject all offers</option>
+                <option value="accept_listed">Accept offers meeting asking price for listed players</option>
+              </select>
+            </label>
+          </div>
           <p className="small">
             Today: <strong>{niceDate(today)}</strong> · Return: <strong>{niceDate(targetDate)}</strong> ({totalDays} day{totalDays === 1 ? "" : "s"})
           </p>

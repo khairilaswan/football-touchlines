@@ -98,6 +98,27 @@ export default function ChatDialog({ kind, opening, resumeId, onClose }: { kind:
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  const [customSuggestions, setCustomSuggestions] = useState<import("../../types").SuggestedReply[] | null>(null);
+  const [aiSuggesting, setAiSuggesting] = useState(false);
+
+  // Reset AI-generated suggestions when a new turn arrives.
+  useEffect(() => {
+    setCustomSuggestions(null);
+  }, [view?.turns.length]);
+
+  const fetchAiSuggestions = async () => {
+    if (!view || aiSuggesting) return;
+    setAiSuggesting(true);
+    try {
+      const list = await api.talkSuggestReplies(view.id);
+      if (list.length > 0) setCustomSuggestions(list);
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      setAiSuggesting(false);
+    }
+  };
+
   // A conversation that is over no longer needs picking up.
   useEffect(() => {
     if (view && !view.open) endChat(view.id);
@@ -472,23 +493,30 @@ export default function ChatDialog({ kind, opening, resumeId, onClose }: { kind:
                   </button>
                 ))}
               </div>
-              {view.suggested_replies && view.suggested_replies.length > 0 && (
-                <div className="suggestions-bar">
-                  <span className="muted small">Suggestions:</span>
-                  {view.suggested_replies.map((s, idx) => (
-                    <button
-                      key={idx}
-                      type="button"
-                      className={`suggestion-chip ${s.tone === userTone ? "match" : ""}`}
-                      disabled={busy}
-                      onClick={() => say(s.text, null, s.tone)}
-                      title={`Send with ${s.tone} tone`}
-                    >
-                      <span className={`tone-pill tone-${s.tone}`}>{s.tone}</span> {s.text}
-                    </button>
-                  ))}
-                </div>
-              )}
+              <div className="suggestions-bar">
+                <span className="muted small">Suggestions:</span>
+                <button
+                  type="button"
+                  className="secondary small"
+                  disabled={busy || aiSuggesting}
+                  onClick={fetchAiSuggestions}
+                  title="Generate 3 custom tone-tagged replies tailored to the last message"
+                >
+                  {aiSuggesting ? "Thinking…" : "✨ AI Suggest"}
+                </button>
+                {(customSuggestions ?? view.suggested_replies ?? []).map((s, idx) => (
+                  <button
+                    key={idx}
+                    type="button"
+                    className={`suggestion-chip ${s.tone === userTone ? "match" : ""}`}
+                    disabled={busy}
+                    onClick={() => say(s.text, null, s.tone)}
+                    title={`Send with ${s.tone} tone`}
+                  >
+                    <span className={`tone-pill tone-${s.tone}`}>{s.tone}</span> {s.text}
+                  </button>
+                ))}
+              </div>
               {room && (
                 <div className="talking-to">
                   <span className="muted small">Talking to</span>{" "}

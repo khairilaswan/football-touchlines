@@ -45,6 +45,9 @@ pub struct Intl {
     /// Scheduled steps already taken ("ens-2026", "draw-2028"...).
     #[serde(default)]
     pub done: Vec<String>,
+    /// National team currently managed by the player (dual-management alongside club job).
+    #[serde(default)]
+    pub user_nation: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]

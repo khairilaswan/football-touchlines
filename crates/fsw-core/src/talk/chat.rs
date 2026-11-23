@@ -515,6 +515,61 @@ fn build_suggestions(world: &World, career: &Career, conv: &Conversation) -> Vec
     }
 }
 
+/// Builds a concise prompt for the LLM to generate 3 custom manager reply suggestions
+/// tailored to the last turns of the conversation, returning (system, user, fallback).
+pub fn suggest_replies_prompt(world: &World, career: &Career, id: u32) -> Result<(String, String, Vec<SuggestedReply>), String> {
+    let conv = career.talk.conversations.iter().find(|c| c.id == id).ok_or("Conversation not found.")?;
+    let fallback = build_suggestions(world, career, conv);
+    let system = "You suggest 3 short, natural replies a football manager could say next. Return ONLY a JSON array of 3 objects, each with \"tone\" (one of \"calm\", \"encouraging\", \"assertive\", \"cautious\", \"passionate\") and \"text\" (1 concise sentence, no quotes around the whole sentence).".to_string();
+    let recent: Vec<String> = conv
+        .turns
+        .iter()
+        .rev()
+        .take(4)
+        .rev()
+        .map(|t| format!("{}: {}", if t.user { "Manager" } else { t.speaker.as_deref().unwrap_or(&conv.with_name) }, t.text))
+        .collect();
+    let user = format!(
+        "Conversation with {} ({:?}).\nRecent lines:\n{}\n\nSuggest 3 distinct manager replies with varied tones as a JSON array.",
+        conv.with_name,
+        conv.kind,
+        recent.join("\n")
+    );
+    Ok((system, user, fallback))
+}
+
+/// Parses a JSON array of `{tone, text}` suggested replies returned by an LLM.
+pub fn parse_ai_suggestions(raw: &str) -> Option<Vec<SuggestedReply>> {
+    let start = raw.find('[')?;
+    let end = raw.rfind(']')?;
+    if end <= start {
+        return None;
+    }
+    #[derive(serde::Deserialize)]
+    struct Item {
+        tone: Option<String>,
+        text: Option<String>,
+    }
+    let items: Vec<Item> = serde_json::from_str(&raw[start..=end]).ok()?;
+    let out: Vec<SuggestedReply> = items
+        .into_iter()
+        .filter_map(|it| {
+            let text = it.text?.trim().to_string();
+            if text.len() < 4 {
+                return None;
+            }
+            let tone = it.tone.unwrap_or_else(|| "calm".into()).to_lowercase();
+            let tone = match tone.as_str() {
+                "encouraging" | "assertive" | "cautious" | "passionate" | "calm" => tone,
+                _ => "calm".into(),
+            };
+            Some(SuggestedReply { tone, text })
+        })
+        .take(4)
+        .collect();
+    (!out.is_empty()).then_some(out)
+}
+
 pub fn view(world: &World, career: &Career, conv: &Conversation) -> ConversationView {
     let base = base_kind(conv);
     let approaches = if conv.open {
@@ -2363,6 +2418,48 @@ fn apply_natural_directives(
 ) -> Option<String> {
     let low = text.to_lowercase();
     let who = conv.with;
+
+    // 0. Press conference mind games aimed at the upcoming rival manager/club
+    if matches!(conv.kind, Kind::Press { .. }) {
+        let is_taunt = low.contains("pressure")
+            || low.contains("bottle")
+            || low.contains("scared")
+            || low.contains("weak")
+            || low.contains("overrated")
+            || low.contains("arrogant")
+            || low.contains("mind games")
+            || low.contains("beat them easily");
+        if is_taunt {
+            if let Some(note) = crate::career::pds::events::press_answer(world, career, Approach::MindGames, 5) {
+                if let Some(f) = career.next_fixture().cloned() {
+                    let opp = if f.home == career.club_id { f.away } else { f.home };
+                    let opp_name = world.club(opp).map(|c| c.name.clone()).unwrap_or_else(|| "Rivals".into());
+                    let opp_mgr = world
+                        .club_staff(opp)
+                        .find(|s| s.role == crate::model::StaffRole::Manager)
+                        .map(|s| s.person.full_name())
+                        .unwrap_or_else(|| format!("{opp_name} boss"));
+                    let rattled = career.pds.mind_games.iter().any(|&(c, k)| c == opp && k == crate::pds::Kind::RivalMindGames);
+                    let quote = if rattled {
+                        format!("\"{opp_mgr} looked visibly irritated when asked about your comments ahead of the clash with {opp_name}.\"")
+                    } else {
+                        format!("\"{opp_mgr} brushed off your pre-match mind games: 'We will do our talking on the pitch.'\"")
+                    };
+                    crate::career::news::club_story(
+                        world,
+                        career,
+                        crate::career::news::Category::Match,
+                        &format!("Pre-match mind games spark response from {opp_mgr}"),
+                        &format!("{quote} {note}"),
+                        4,
+                    );
+                }
+                career.talk.conversations[conv_idx].log.push(LogEntry { kind: LogKind::Action, text: note.clone() });
+                return Some(format!("🔥 Mind games: {note}"));
+            }
+        }
+    }
+
     if !matches!(who, Who::Player(_) | Who::Staff(_)) {
         return None;
     }

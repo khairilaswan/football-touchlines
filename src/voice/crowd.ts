@@ -19,18 +19,31 @@ export type CrowdMoment =
   | "half_time"
   | "full_time"
   | "sub"
-  | "injury";
+  | "injury"
+  | "var_check"
+  | "var_roar"
+  | "var_boo";
 
 type StemKey = "ambient" | "goal_home" | "goal_away" | "chance" | "boo" | "applause";
 
-const STEMS: Record<StemKey, string> = {
-  ambient: "/audio/crowd/ambient.ogg",
-  goal_home: "/audio/crowd/goal_home.ogg",
-  goal_away: "/audio/crowd/goal_away.ogg",
-  chance: "/audio/crowd/chance.ogg",
-  boo: "/audio/crowd/boo.ogg",
-  applause: "/audio/crowd/applause.ogg",
+const STEM_BASE: Record<StemKey, string> = {
+  ambient: "/audio/crowd/ambient",
+  goal_home: "/audio/crowd/goal_home",
+  goal_away: "/audio/crowd/goal_away",
+  chance: "/audio/crowd/chance",
+  boo: "/audio/crowd/boo",
+  applause: "/audio/crowd/applause",
 };
+
+function preferredExts(): [string, string] {
+  try {
+    const a = document.createElement("audio");
+    if (a.canPlayType('audio/ogg; codecs="vorbis"')) return [".ogg", ".mp3"];
+  } catch {
+    /* ignore */
+  }
+  return [".mp3", ".ogg"];
+}
 
 let ctx: AudioContext | null = null;
 const decodedCache = new Map<StemKey, AudioBuffer>();
@@ -42,19 +55,30 @@ function audio(): AudioContext {
   return ctx;
 }
 
+async function fetchDecode(c: AudioContext, url: string): Promise<AudioBuffer | null> {
+  try {
+    const r = await fetch(url);
+    if (!r.ok) return null;
+    const buf = await r.arrayBuffer();
+    return await c.decodeAudioData(buf);
+  } catch {
+    return null;
+  }
+}
+
 function loadStem(c: AudioContext, key: StemKey): Promise<AudioBuffer | null> {
   const hit = decodedCache.get(key);
   if (hit) return Promise.resolve(hit);
   const inflight = loadingCache.get(key);
   if (inflight) return inflight;
-  const p = fetch(STEMS[key])
-    .then((r) => (r.ok ? r.arrayBuffer() : Promise.reject(new Error(`HTTP ${r.status}`))))
-    .then((buf) => c.decodeAudioData(buf))
+  const [first, second] = preferredExts();
+  const base = STEM_BASE[key];
+  const p = fetchDecode(c, base + first)
+    .then((decoded) => decoded ?? fetchDecode(c, base + second))
     .then((decoded) => {
-      decodedCache.set(key, decoded);
+      if (decoded) decodedCache.set(key, decoded);
       return decoded;
-    })
-    .catch(() => null);
+    });
   loadingCache.set(key, p);
   return p;
 }
@@ -66,27 +90,30 @@ export class Crowd {
   private bedSrc: AudioBufferSourceNode | null = null;
   private volume: number;
   private awayShare: number;
+  private atmosphere: number;
   private tension = 0;
   private timer: number;
   private stopped = false;
 
   /**
    * @param volume Master crowd volume (0..1)
-   * @param awayShare Fraction of travelling away supporters (0..1), used to balance home vs. away reactions
+   * @param awayShare Fraction of travelling away supporters (0..1)
+   * @param atmosphere Intensity multiplier (1.0 normal .. 1.35 derby/cup final cauldron)
    */
-  constructor(volume: number, awayShare = 0.08) {
+  constructor(volume: number, awayShare = 0.08, atmosphere = 1.0) {
     this.c = audio();
     this.volume = volume;
     this.awayShare = Math.min(0.65, Math.max(0.04, awayShare));
+    this.atmosphere = Math.min(1.4, Math.max(0.85, atmosphere));
     this.out = this.c.createGain();
     this.out.gain.value = 0;
     this.out.connect(this.c.destination);
     this.bed = this.c.createGain();
-    this.bed.gain.value = 0.48;
+    this.bed.gain.value = 0.48 * this.atmosphere;
     this.bed.connect(this.out);
 
     // Preload all royalty-free stems and start the seamless stadium ambient loop.
-    (Object.keys(STEMS) as StemKey[]).forEach((k) => {
+    (Object.keys(STEM_BASE) as StemKey[]).forEach((k) => {
       void loadStem(this.c, k).then((buf) => {
         if (k === "ambient" && buf && !this.stopped && !this.bedSrc) {
           const src = this.c.createBufferSource();
@@ -104,13 +131,14 @@ export class Crowd {
     this.timer = window.setInterval(() => {
       this.tension *= 0.88;
       const t = this.c.currentTime;
-      this.bed.gain.setTargetAtTime(0.44 + 0.34 * this.tension, t, 0.45);
+      this.bed.gain.setTargetAtTime((0.44 + 0.34 * this.tension) * this.atmosphere, t, 0.45);
     }, 450);
   }
 
   setVolume(v: number) {
     this.volume = v;
-    this.out.gain.setTargetAtTime(v, this.c.currentTime, 0.3);
+    if (this.c.state === "suspended" && v > 0) void this.c.resume();
+    this.out.gain.setTargetAtTime(v, this.c.currentTime, 0.25);
   }
 
   /** Quieter while paused or watching a replay; back up when play resumes. */
@@ -234,6 +262,19 @@ export class Crowd {
       case "injury":
         this.tension *= 0.45;
         this.duckBed(0.24, 2.0);
+        break;
+      case "var_check":
+        this.tension = 0.7;
+        this.duckBed(0.22, 3.2);
+        this.playStem("chance", 0.42, 0.85, 0, 2.4);
+        break;
+      case "var_roar":
+        this.tension = 1;
+        this.playStem("goal_home", 1.1 * this.atmosphere, 1.0);
+        break;
+      case "var_boo":
+        this.tension = 0.8;
+        this.playStem("boo", 1.05 * this.atmosphere, 0.94);
         break;
     }
   }

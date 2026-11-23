@@ -1,12 +1,13 @@
-import { useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
 import { api } from "../api";
 import type { CareerHeader, Loaded, SaveInfo, WorldSummary } from "../types";
 import NewGameWizard from "../intro/NewGameWizard";
 import "../intro/intro.css";
 import { ago } from "../saves/api";
 import LoadGameScreen from "../saves/LoadGameScreen";
-import DevStudio from "../devstudio/DevStudio";
 import { usePrefs } from "../ui/prefs";
+
+const DevStudio = lazy(() => import("../devstudio/DevStudio"));
 
 /**
  * The first screen: New game (the intro wizard) or Load game. Exploring a
@@ -43,7 +44,12 @@ export default function StartScreen({ onReady, onStarted }: { onReady: (l: Loade
   const seedValue = seed.trim() === "" ? null : Number(seed);
   const seedValid = seedValue === null || (Number.isInteger(seedValue) && seedValue >= 0);
 
-  if (mode === "studio") return <DevStudio inCareer={false} onBack={() => setMode("menu")} />;
+  if (mode === "studio")
+    return (
+      <Suspense fallback={<p className="muted" style={{ padding: 24 }}>Loading Dev Studio…</p>}>
+        <DevStudio inCareer={false} onBack={() => setMode("menu")} />
+      </Suspense>
+    );
 
   if (mode === "new") return <NewGameWizard onCancel={() => setMode("menu")} onStarted={onStarted} />;
 

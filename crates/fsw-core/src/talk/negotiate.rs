@@ -127,7 +127,16 @@ impl Package {
         }
     }
     pub fn terms(&self) -> Terms {
-        Terms { wage_weekly: self.wage_weekly, years: self.years, signing_bonus: self.signing_bonus, release_clause: self.release_clause, role: self.role }
+        Terms {
+            wage_weekly: self.wage_weekly,
+            years: self.years,
+            signing_bonus: self.signing_bonus,
+            release_clause: self.release_clause,
+            relegation_release: None,
+            appearance_bonus: self.appearance_fee,
+            goal_bonus: self.goal_bonus,
+            role: self.role,
+        }
     }
     fn check(&self) -> Result<(), String> {
         if !(1..=5).contains(&self.years) {

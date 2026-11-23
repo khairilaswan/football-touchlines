@@ -48,6 +48,7 @@ pub struct ClubStaffRow {
 #[derive(Debug, Clone, Serialize)]
 pub struct ClubSeason {
     pub year: i32,
+    pub competition_id: Option<Id>,
     pub competition: String,
     pub position: Option<u8>,
     pub champions: bool,
@@ -58,8 +59,23 @@ pub struct ClubSeason {
 
 #[derive(Debug, Clone, Serialize)]
 pub struct Honour {
+    pub competition_id: Option<Id>,
     pub competition: String,
     pub years: Vec<i32>,
+}
+
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct ClubRecords {
+    /// (player_id, name, goals)
+    pub top_scorer: Option<(Id, String, u16)>,
+    /// (player_id, name, appearances)
+    pub most_apps: Option<(Id, String, u16)>,
+    /// (player_id, name, age)
+    pub youngest_player: Option<(Id, String, u32)>,
+    /// (player_id, name, fee, other_club)
+    pub record_fee_paid: Option<(Id, String, i64, String)>,
+    /// (player_id, name, fee, other_club)
+    pub record_fee_received: Option<(Id, String, i64, String)>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -132,6 +148,7 @@ pub struct ClubPage {
     pub moves: Vec<ClubMove>,
     pub biggest_win: Option<FixtureRow>,
     pub worst_defeat: Option<FixtureRow>,
+    pub records: ClubRecords,
     pub can_scout: bool,
     pub scouted_by: Option<String>,
 }
@@ -272,26 +289,27 @@ pub fn club_page(world: &World, career: &Career, pack: &Pack, club_id: Id) -> Op
     // History and honours from the seasons played in this career.
     let comp_name = |id: Id| world.competition(id).map(|c| c.name.clone()).unwrap_or_default();
     let mut history = Vec::new();
-    let mut honours: BTreeMap<String, Vec<i32>> = BTreeMap::new();
+    let mut honours: BTreeMap<(Option<Id>, String), Vec<i32>> = BTreeMap::new();
     for rec in &career.history {
         let league = rec.positions.get(&club_id).copied();
         let champions = rec.champions.iter().any(|&(_, c)| c == club_id);
         let cups: Vec<String> = rec.cup_winners.iter().filter(|&&(_, c)| c == club_id).map(|&(comp, _)| comp_name(comp)).collect();
         for &(comp, c) in rec.champions.iter().chain(rec.cup_winners.iter()) {
             if c == club_id {
-                honours.entry(comp_name(comp)).or_default().push(rec.year);
+                honours.entry((Some(comp), comp_name(comp))).or_default().push(rec.year);
             }
         }
         if rec.promoted.contains(&club_id) {
             if let Some((comp, _)) = league {
-                honours.entry(format!("Promoted from {}", comp_name(comp))).or_default().push(rec.year);
+                honours.entry((Some(comp), format!("Promoted from {}", comp_name(comp)))).or_default().push(rec.year);
             }
         }
-        let competition =
-            league.map(|(c, _)| comp_name(c)).unwrap_or_else(|| if club_id == career.club_id { comp_name(rec.user_competition) } else { String::new() });
+        let comp_id = league.map(|(c, _)| c).or((club_id == career.club_id).then_some(rec.user_competition));
+        let competition = comp_id.map(comp_name).unwrap_or_default();
         let position = league.map(|(_, p)| p).or((club_id == career.club_id && rec.user_position > 0).then_some(rec.user_position));
         history.push(ClubSeason {
             year: rec.year,
+            competition_id: comp_id,
             competition,
             position,
             champions,
@@ -301,7 +319,59 @@ pub fn club_page(world: &World, career: &Career, pack: &Pack, club_id: Id) -> Op
         });
     }
     history.reverse();
-    let honours = honours.into_iter().map(|(competition, years)| Honour { competition, years }).collect();
+    let honours = honours
+        .into_iter()
+        .map(|((competition_id, competition), years)| Honour { competition_id, competition, years })
+        .collect();
+
+    // All-time club records across career history + current season.
+    let mut goals_by_player: BTreeMap<Id, u16> = BTreeMap::new();
+    let mut apps_by_player: BTreeMap<Id, u16> = BTreeMap::new();
+    for (&pid, lines) in &career.player_history {
+        for l in lines {
+            if l.club_id == club_id {
+                *goals_by_player.entry(pid).or_default() += l.goals;
+                *apps_by_player.entry(pid).or_default() += l.apps;
+            }
+        }
+    }
+    for p in world.squad(club_id) {
+        if let Some(st) = career.players.get(&p.id) {
+            *goals_by_player.entry(p.id).or_default() += st.goals;
+            *apps_by_player.entry(p.id).or_default() += st.apps;
+        }
+    }
+    let player_name = |pid: Id| world.player(pid).map(|p| p.person.full_name()).unwrap_or_else(|| format!("Player #{pid}"));
+    let top_scorer = goals_by_player
+        .into_iter()
+        .filter(|(_, g)| *g > 0)
+        .max_by_key(|&(_, g)| g)
+        .map(|(pid, g)| (pid, player_name(pid), g));
+    let most_apps = apps_by_player
+        .into_iter()
+        .filter(|(_, a)| *a > 0)
+        .max_by_key(|&(_, a)| a)
+        .map(|(pid, a)| (pid, player_name(pid), a));
+    let youngest_player = world
+        .squad(club_id)
+        .filter(|p| career.players.get(&p.id).is_some_and(|st| st.apps > 0))
+        .min_by_key(|p| world.age(&p.person))
+        .map(|p| (p.id, p.person.full_name(), world.age(&p.person)));
+    let record_fee_paid = career
+        .market
+        .news
+        .iter()
+        .filter(|n| n.to == Some(club_id) && n.fee > 0)
+        .max_by_key(|n| n.fee)
+        .map(|n| (n.player_id, n.player_name.clone(), n.fee, n.from.and_then(|c| world.club(c)).map(|c| c.name.clone()).unwrap_or_else(|| "Free".into())));
+    let record_fee_received = career
+        .market
+        .news
+        .iter()
+        .filter(|n| n.from == Some(club_id) && n.fee > 0)
+        .max_by_key(|n| n.fee)
+        .map(|n| (n.player_id, n.player_name.clone(), n.fee, n.to.and_then(|c| world.club(c)).map(|c| c.name.clone()).unwrap_or_else(|| "Free".into())));
+    let records = ClubRecords { top_scorer, most_apps, youngest_player, record_fee_paid, record_fee_received };
 
     let moves = career
         .market
@@ -388,6 +458,7 @@ pub fn club_page(world: &World, career: &Career, pack: &Pack, club_id: Id) -> Op
         moves,
         biggest_win,
         worst_defeat,
+        records,
         can_scout: !own && career.seat.trades() && !career.sacked,
         scouted_by: scouting.and_then(|a| world.staff.iter().find(|s| s.id == a.scout_id)).map(|s| s.person.full_name()),
         club,

@@ -7,6 +7,7 @@ import Visuals from "../../analytics/Visuals";
 import { pdsApi } from "../../pds/api";
 import StateChips from "../../pds/StateChips";
 import type { StateView } from "../../pds/types";
+import SquadDepthPanel from "./SquadDepthPanel";
 
 const ORDER = ["GK", "RB", "CB", "LB", "DM", "CM", "AM", "RW", "LW", "ST"];
 
@@ -63,7 +64,7 @@ function contractTags(p: SquadRow) {
   );
 }
 
-type View = "overview" | "fitness" | "stats" | "contracts" | "charts";
+type View = "overview" | "depth" | "fitness" | "stats" | "contracts" | "charts";
 type Filter = "all" | "first" | "youth" | "loans";
 
 function PlayerCard({ p, states }: { p: SquadRow; states?: StateView[] }) {
@@ -199,6 +200,7 @@ export default function SquadPanel({
           onChange={setView}
           tabs={[
             ["overview", "Overview"],
+            ["depth", "Depth chart", undefined, "Visual squad planner: 1st choice, 2nd choice and top youth prospect at every position"],
             ["fitness", "Fitness and status", counts.injured + counts.banned || undefined],
             ["stats", "Season stats"],
             ["contracts", "Contracts"],
@@ -212,9 +214,10 @@ export default function SquadPanel({
           <option value="loans">Loans in and out</option>
         </select>
       </div>
+      {view === "depth" && <SquadDepthPanel rows={rows} today={today} refresh={refresh} />}
       {view === "charts" && <Visuals page="squad" refresh={rows.length} onPlayer={onPlayer} />}
       {view === "contracts" && <Visuals page="squad" only={["contracts"]} refresh={rows.length} onPlayer={onPlayer} />}
-      {view !== "charts" && (
+      {view !== "charts" && view !== "depth" && (
       <table>
         <thead>
           <tr>

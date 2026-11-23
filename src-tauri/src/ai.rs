@@ -496,6 +496,25 @@ pub async fn talk_say(
     Ok(TalkView { view, voice: voice(&cfg), ai_note: note, prompt_tokens: Some(plan.prompt.tokens), tokens_per_sec: tps })
 }
 
+/// Generates 3 context-aware tone-tagged manager reply suggestions using the LLM
+/// when enabled, falling back cleanly to rule-based suggestions when AI is off.
+#[tauri::command]
+pub async fn talk_suggest_replies(
+    state: State<'_, AppState>,
+    ai: State<'_, AiState>,
+    id: u32,
+) -> Result<Vec<chat::SuggestedReply>, String> {
+    let (system, user, fallback) = with_career(&state, |w, c, _| chat::suggest_replies_prompt(w, c, id))?;
+    if ai.config().mode == Mode::Off {
+        return Ok(fallback);
+    }
+    let req = Request { system, history: vec![], user, big: false };
+    match ask_background(&ai, &req).await {
+        Ok(done) => Ok(chat::parse_ai_suggestions(&done.text).unwrap_or(fallback)),
+        Err(_) => Ok(fallback),
+    }
+}
+
 /// Picks who the player is talking to in a meeting (None: the whole room).
 #[tauri::command(async)]
 pub fn meeting_focus(state: State<AppState>, ai: State<AiState>, id: u32, who: Option<Who>) -> Result<TalkView, String> {

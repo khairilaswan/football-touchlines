@@ -8,4 +8,17 @@ export default defineConfig({
   plugins: [react()],
   clearScreen: false,
   server: { port: 1420, strictPort: true, watch: { ignored: ["**/src-tauri/**", "**/target/**", "**/crates/**", "**/data/**"] } },
+  build: {
+    chunkSizeWarningLimit: 900,
+    rollupOptions: {
+      output: {
+        manualChunks(id) {
+          if (id.includes("node_modules")) return "vendor";
+          if (id.includes("/src/analytics/")) return "analytics";
+          if (id.includes("/src/studio/")) return "studio";
+          return undefined;
+        },
+      },
+    },
+  },
 });

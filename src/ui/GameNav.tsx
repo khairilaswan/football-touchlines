@@ -11,6 +11,8 @@ export interface GameNav {
   openCompetition?: (competitionId: Id | null, intlKey?: string | null) => void;
   openChat?: (who: Who) => void;
   openHoliday?: () => void;
+  openCompare?: (playerId: Id) => void;
+  openApproach?: (playerId: Id) => void;
 }
 
 const Ctx = createContext<GameNav | null>(null);
