@@ -131,10 +131,12 @@ export default function ImpactTab({ view, onOpen, onPlayer }: { view: StatLabVie
             </thead>
             <tbody>
               {rows.map((r) => (
-                <tr key={r.id} className="clickable" onClick={() => onOpen({ ...scope, players: [{ player: r.id, mode: "played" }] })}>
+                <tr key={r.id} className="clickable" data-ctx-player={r.id} data-ctx-label={r.name} onClick={() => onOpen({ ...scope, players: [{ player: r.id, mode: "played" }] })}>
                   <td>
                     <button
                       className="link"
+                      data-ctx-player={r.id}
+                      data-ctx-label={r.name}
                       onClick={(e) => {
                         e.stopPropagation();
                         onPlayer(r.id);

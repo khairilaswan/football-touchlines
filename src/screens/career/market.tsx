@@ -249,7 +249,7 @@ export function DealCard({
     <div className={`deal-card ${deal.stage} ${deal.incoming ? "incoming" : ""}`}>
       <div className="spread">
         <div>
-          <button className="link" onClick={() => onPlayer?.(deal.player_id)}>
+          <button className="link" data-ctx-player={deal.player_id} data-ctx-label={deal.player_name} onClick={() => onPlayer?.(deal.player_id)}>
             <strong>{deal.player_name}</strong>
           </button>{" "}
           <span className="muted small">

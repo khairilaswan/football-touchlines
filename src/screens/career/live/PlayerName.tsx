@@ -77,7 +77,7 @@ export default function PlayerName({
   if (!k) return <>{children}</>;
   return (
     <HoverCard card={() => <LivePlayerCard k={k} live={live} catalogue={catalogue} />}>
-      <button type="button" className="link name-link" onClick={() => onPlayer?.(id)}>
+      <button type="button" className="link name-link" data-ctx-player={id} data-ctx-label={k.player.name} onClick={() => onPlayer?.(id)}>
         {children}
       </button>
     </HoverCard>

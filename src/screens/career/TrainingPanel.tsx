@@ -467,7 +467,7 @@ function SquadTab({ view, locked, change, onPick }: { view: TrainingView; locked
         </thead>
         <tbody>
           {rows.map((p) => (
-            <tr key={p.id} className="clickable" onClick={() => onPick(p.id)}>
+            <tr key={p.id} className="clickable" data-ctx-player={p.id} data-ctx-label={p.name} data-ctx-own="1" onClick={() => onPick(p.id)}>
               <td>
                 <strong>{p.name}</strong> <span className="muted small">{p.age}</span>
                 {p.learn && (
@@ -827,7 +827,7 @@ function ReportTab({ view, onPlayer }: { view: TrainingView; onPlayer?: (id: Id)
                 <ul className="plain small">
                   {by(ups).map(([id, list]) => (
                     <li key={id}>
-                      <button className="link" onClick={() => onPlayer?.(id)}>
+                      <button className="link" data-ctx-player={id} data-ctx-label={who(id)} data-ctx-own="1" onClick={() => onPlayer?.(id)}>
                         {who(id)}
                       </button>{" "}
                       <span className="good">+ {list.join(", ")}</span>

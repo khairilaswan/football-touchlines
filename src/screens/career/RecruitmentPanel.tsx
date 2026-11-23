@@ -91,7 +91,7 @@ function ReportTable({ rows, onOpen, extra }: { rows: ReportRow[]; onOpen: (id: 
       </thead>
       <tbody>
         {drawn.map((r) => (
-          <tr key={r.player.id} onClick={() => onOpen(r.player.id)}>
+          <tr key={r.player.id} data-ctx-player={r.player.id} data-ctx-label={r.player.name} onClick={() => onOpen(r.player.id)}>
             <td>
               <GradeTag row={r} />
             </td>

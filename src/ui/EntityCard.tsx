@@ -171,8 +171,9 @@ export function whoOf(kind: EntityKind, id: Id): Who | null {
 }
 
 /**
- * A name anywhere in the game: a hover card after a moment, and a click
- * that opens the player profile, the person's card or the club page.
+ * Rule #12 & Rule #15: A name anywhere in the game: a hover card after a moment,
+ * a click that opens the profile/page, and a right-click that opens the tailored
+ * context menu (Own vs External player, Club, Competition, Nation).
  */
 export function EntityLink({
   kind,
@@ -202,14 +203,23 @@ export function EntityLink({
     }
   };
   const clickable = !!nav && kind !== "nation" && kind !== "competition";
+  const ctxProps = {
+    "data-ctx-player": kind === "player" ? id : undefined,
+    "data-ctx-club": kind === "club" ? id : undefined,
+    "data-ctx-comp": kind === "competition" ? id : undefined,
+    "data-ctx-nation": kind === "nation" && code ? code : undefined,
+    "data-ctx-label": text,
+  };
   return (
     <HoverCard className="ec-anchor" card={() => <EntityCardView kind={kind} id={id} code={code} fallback={text ? { title: text, detail } : undefined} />}>
       {clickable ? (
-        <button type="button" className={`link inline name-link entity-link k-${kind} ${className ?? ""}`} onClick={open}>
+        <button type="button" className={`link inline name-link entity-link k-${kind} ${className ?? ""}`} {...ctxProps} onClick={open}>
           {children}
         </button>
       ) : (
-        <span className={`name-link entity-link k-${kind} ${className ?? ""}`}>{children}</span>
+        <span className={`name-link entity-link k-${kind} ${className ?? ""}`} {...ctxProps}>
+          {children}
+        </span>
       )}
     </HoverCard>
   );

@@ -544,6 +544,7 @@ export default function CareerScreen({
   if (overlay?.kind === "live") {
     return (
       <GameNavProvider value={navValue}>
+        <ContextMenu ownPlayerIds={ownPlayerIds} onToast={setStepNote} />
         <Suspense fallback={<p className="muted" style={{ padding: 24 }}>Loading live match…</p>}>
           <LiveMatchScreen
             start={overlay.start}
@@ -565,6 +566,9 @@ export default function CareerScreen({
           )}
           {comparePlayerId !== null && (
             <PlayerCompareDialog playerAId={comparePlayerId} onClose={() => setComparePlayerId(null)} />
+          )}
+          {kickfeedAuthor && (
+            <KickfeedAuthorDialog author={kickfeedAuthor} onClose={() => setKickfeedAuthor(null)} />
           )}
         </Suspense>
       </GameNavProvider>

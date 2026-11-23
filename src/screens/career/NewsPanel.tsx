@@ -182,7 +182,7 @@ function Story({ item, catName, onPlayer }: { item: NewsView; catName: (c: NewsC
           {item.players.map(([id, name], k) => (
             <span key={id}>
               {k > 0 && ", "}
-              <button className="link inline" onClick={() => onPlayer(id)}>
+              <button className="link inline" data-ctx-player={id} data-ctx-label={name} onClick={() => onPlayer(id)}>
                 {name}
               </button>
             </span>
@@ -234,10 +234,10 @@ function RumourTable({ items, onPlayer, onOpen }: { items: NewsView[]; onPlayer:
           {shown.map((i) => {
             const r = i.rumour!;
             return (
-              <tr key={i.id} className={i.ours ? "mine" : ""}>
+              <tr key={i.id} className={i.ours ? "mine" : ""} data-ctx-player={r.player_id} data-ctx-label={r.player}>
                 <td className="small">{niceDate(i.date, false)}</td>
                 <td>
-                  <button className="link inline" onClick={() => onPlayer(r.player_id)}>
+                  <button className="link inline" data-ctx-player={r.player_id} data-ctx-label={r.player} onClick={() => onPlayer(r.player_id)}>
                     {r.player}
                   </button>
                   <div className="small muted">{r.from_name || "No club"}</div>

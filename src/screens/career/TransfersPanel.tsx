@@ -150,7 +150,7 @@ export default function TransfersPanel({
             </thead>
             <tbody>
               {rows.map(({ player: p }) => (
-                <tr key={p.id} onClick={() => setOpen(p.id)}>
+                <tr key={p.id} data-ctx-player={p.id} data-ctx-label={p.name} onClick={() => setOpen(p.id)}>
                   <td>
                     {p.shortlisted && "★ "}
                     <EntityLink kind="player" id={p.id}>{p.name}</EntityLink>
@@ -218,7 +218,12 @@ export default function TransfersPanel({
               </tr>
             )}
             {view.news.map((n, i) => (
-              <tr key={i} className={n.to === header.club_id || n.from === header.club_id ? "highlight" : ""}>
+              <tr
+                key={i}
+                className={n.to === header.club_id || n.from === header.club_id ? "highlight" : ""}
+                data-ctx-player={n.player_id}
+                data-ctx-label={n.player_name}
+              >
                 <td className="small">{niceDate(n.date, false)}</td>
                 <td>
                   <EntityLink kind="player" id={n.player_id}>{n.player_name}</EntityLink>

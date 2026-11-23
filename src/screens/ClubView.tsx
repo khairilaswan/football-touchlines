@@ -25,7 +25,7 @@ function PlayerTable({ rows, onPlayer }: { rows: PlayerRow[]; onPlayer: (id: Id)
       </thead>
       <tbody>
         {rows.map((p) => (
-          <tr key={p.id} className="clickable" onClick={() => onPlayer(p.id)}>
+          <tr key={p.id} className="clickable" data-ctx-player={p.id} data-ctx-label={p.name} onClick={() => onPlayer(p.id)}>
             <td className="num muted">{p.squad_number ?? ""}</td>
             <td>
               <strong>{p.name}</strong>

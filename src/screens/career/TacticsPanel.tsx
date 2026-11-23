@@ -414,7 +414,10 @@ export default function TacticsPanel({ refresh, onPlayer }: { refresh: number; o
                         <small
                           className="slot-name link"
                           role="link"
-                          data-tip="Open his profile"
+                          data-tip="Open his profile (right-click for actions)"
+                          data-ctx-player={id}
+                          data-ctx-label={p.name}
+                          data-ctx-own="1"
                           onPointerDown={(e) => e.stopPropagation()}
                           onClick={(e) => {
                             e.stopPropagation();

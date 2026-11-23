@@ -19,10 +19,12 @@ interface MenuState {
 }
 
 /**
+ * Rule #15: Universal Smart Right-Click Context Menu.
  * Disables the native WebView right-click menu (preventing accidental page
  * refresh/restarts) while keeping native copy/paste inside text inputs, and
- * shows a viewport-clamped in-game context menu tailored to own players,
- * non-own players, clubs, competitions, nations, or screen areas.
+ * shows a viewport-clamped in-game context menu anywhere in the game,
+ * tailored to own players, external players, clubs, competitions, nations,
+ * or screen areas.
  */
 export default function ContextMenu({
   onNavigate,

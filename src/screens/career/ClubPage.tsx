@@ -54,7 +54,7 @@ function PlayerTable({ rows, own, loanColumn }: { rows: ClubPlayer[]; own: boole
       </thead>
       <tbody>
         {rows.map((p) => (
-          <tr key={p.id}>
+          <tr key={p.id} data-ctx-player={p.id} data-ctx-label={p.name}>
             <td className="num muted">{p.squad_number ?? ""}</td>
             <td>
               <PlayerLink id={p.id} name={p.name} />

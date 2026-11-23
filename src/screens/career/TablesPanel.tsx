@@ -69,7 +69,13 @@ function Leaderboard({ board, lines, minApps, highlight, onPlayer }: { board: Bo
         <table>
           <tbody>
             {rows.map((l, i) => (
-              <tr key={l.player_id} className={`clickable ${l.club_id === highlight ? "highlight" : ""}`} onClick={() => onPlayer?.(l.player_id)}>
+              <tr
+                key={l.player_id}
+                className={`clickable ${l.club_id === highlight ? "highlight" : ""}`}
+                data-ctx-player={l.player_id}
+                data-ctx-label={l.name}
+                onClick={() => onPlayer?.(l.player_id)}
+              >
                 <td className="num muted">{i + 1}</td>
                 <td>
                   <strong>{l.name}</strong>

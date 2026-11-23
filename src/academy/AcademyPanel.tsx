@@ -386,7 +386,7 @@ function PlayerRow({
   onPlayer: (id: number) => void;
 }) {
   return (
-    <tr className={p.decision_due ? "acad-due" : ""} onClick={() => onPlayer(p.id)}>
+    <tr className={p.decision_due ? "acad-due" : ""} data-ctx-player={p.id} data-ctx-label={p.name} data-ctx-own="1" onClick={() => onPlayer(p.id)}>
       <td>
         <PlayerLink id={p.id} name={p.name} />
         {p.intake_year && <span className="muted small"> · {p.intake_year} intake</span>}

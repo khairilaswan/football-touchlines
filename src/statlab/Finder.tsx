@@ -388,7 +388,7 @@ export default function Finder({
                       </thead>
                       <tbody>
                         {result.scorers.map((s) => (
-                          <tr key={s.id} className="clickable" onClick={() => onPlayer(s.id)}>
+                          <tr key={s.id} className="clickable" data-ctx-player={s.id} data-ctx-label={s.name} onClick={() => onPlayer(s.id)}>
                             <td>{s.name}</td>
                             <td className="num strong">{s.goals}</td>
                             <td className="num">{s.assists}</td>
