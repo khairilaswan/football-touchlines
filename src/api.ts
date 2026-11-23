@@ -238,6 +238,8 @@ export const api = {
     invoke<string>("language_course_start", { who, language, clubPaid }),
   deadlineDayView: (hour: number) => invoke<import("./types").DeadlineDayView>("deadline_day_view", { hour }),
   deadlineDayStep: (hour: number) => invoke<import("./types").DeadlineDayView>("deadline_day_step", { hour }),
+  competitionsHub: () => invoke<import("./types").CompetitionsHubView>("competitions_hub"),
+  freeWillPulse: () => invoke<import("./types").FreeWillPulseView>("free_will_pulse"),
 
   aiSettings: () => invoke<AiSettings>("ai_settings"),
   aiSave: (config: AiConfig) => invoke<AiSettings>("ai_save", { config }),

@@ -138,6 +138,9 @@ pub fn template(kind: K, s: Style, rng: &mut Rng) -> &'static str {
                 "Get in!!! {score} 💥 Thank you {club} fans!",
                 "That's why we work every day 😤⚽ {score}",
                 "Feeling unstoppable right now 🚀 {score}",
+                "Limbs in the away end! ⚽🔥 {score} #Matchday",
+                "Back of the net — nothing beats that roar 🙌 {score}",
+                "Put it on a plate and buried it ⚽🎯 {score}",
             ],
         ),
         (K::Goal, false) => pick(
@@ -146,19 +149,49 @@ pub fn template(kind: K, s: Style, rng: &mut Rng) -> &'static str {
                 "Happy to help the team. {score} Big three points.",
                 "Great team performance. Pleased to get on the scoresheet. {score}",
                 "{score} On to the next one.",
+                "Important goal at a big moment. Proud of the shift from everyone. {score}",
+                "Three points and a goal — can't ask for much more. {score}",
             ],
         ),
-        (K::GreatGame, true) => {
-            pick(rng, &["What a night 🔥 {score} Proud of this team!", "Big performance from the boys 💪 {score}", "This is what we do 😤 {score}"])
-        }
+        (K::GreatGame, true) => pick(
+            rng,
+            &[
+                "What a night 🔥 {score} Proud of this team!",
+                "Big performance from the boys 💪 {score}",
+                "This is what we do 😤 {score}",
+                "Under the lights, three points in the bag ⚡ {score} #Matchday",
+                "Statement win from start to finish! 🔥🙌 {score}",
+            ],
+        ),
         (K::GreatGame, false) => pick(
             rng,
-            &["Good team effort today. {score}", "Pleased with the performance. Recover and go again. {score}", "{score} Thanks for the support as always."],
+            &[
+                "Good team effort today. {score}",
+                "Pleased with the performance. Recover and go again. {score}",
+                "{score} Thanks for the support as always.",
+                "Solid display and a deserved result. Focus turns to the next fixture. {score}",
+                "Every single player fought for the badge today. {score}",
+            ],
         ),
-        (K::BadGame, true) => pick(rng, &["Not good enough today. I know that. I'll fix it.", "On me today. Back stronger.", "Tough one. Heads up 🙏"]),
-        (K::BadGame, false) => {
-            pick(rng, &["Not our day. We go again.", "Disappointing result. We'll learn from it.", "Hard to take. Thank you to the fans who travelled."])
-        }
+        (K::BadGame, true) => pick(
+            rng,
+            &[
+                "Not good enough today. I know that. I'll fix it.",
+                "On me today. Back stronger.",
+                "Tough one. Heads up 🙏",
+                "No excuses from us. The fans deserved way better today.",
+                "Hurts to lose like that. We owe everyone a reaction next match.",
+            ],
+        ),
+        (K::BadGame, false) => pick(
+            rng,
+            &[
+                "Not our day. We go again.",
+                "Disappointing result. We'll learn from it.",
+                "Hard to take. Thank you to the fans who travelled.",
+                "Below our standards today. Back on the training pitch tomorrow.",
+            ],
+        ),
         (K::Dropped, _) | (K::Cryptic, _) => pick(
             rng,
             &[
@@ -168,6 +201,8 @@ pub fn template(kind: K, s: Style, rng: &mut Rng) -> &'static str {
                 "🤫",
                 "Silence is the best answer.",
                 "Not everything is as it seems.",
+                "Interesting choices lately. I'll keep my head down. ⏳",
+                "Hard work doesn't always get rewarded the way you expect.",
             ],
         ),
         (K::Baby, _) => pick(
@@ -181,9 +216,11 @@ pub fn template(kind: K, s: Style, rng: &mut Rng) -> &'static str {
         (K::Signing, _) => pick(
             rng,
             &[
-                "✍️ We are delighted to announce the signing of {what}. Welcome to {club}!",
-                "🔴 NEW SIGNING: {what} joins {club}. Welcome to the family!",
-                "Official ✅ {what} is a {club} player.",
+                "✍️ We are delighted to announce the signing of {what}. Welcome to {club}! #TransferNews",
+                "🔴 NEW SIGNING: {what} joins {club}. Welcome to the family! #TransferNews",
+                "Official ✅ {what} is a {club} player. #TransferNews",
+                "🚨 DONE DEAL: {what} puts pen to paper at {club}! #TransferNews",
+                "📸 New shirt, new chapter — welcome to {club}, {what}! #TransferNews",
             ],
         ),
         (K::Farewell, _) => pick(
@@ -192,25 +229,47 @@ pub fn template(kind: K, s: Style, rng: &mut Rng) -> &'static str {
                 "Thank you {club}. It's been an honour. Time for a new chapter.",
                 "Words can't describe what this club means to me. Thank you for everything ❤️",
                 "Goodbyes are never easy. Thank you, {club}.",
+                "Memories I'll carry forever. Wishing everyone at {club} nothing but the best 🙏",
             ],
         ),
-        (K::Result, _) => pick(rng, &["FT | {score}", "Full time. {score}", "FULL TIME 🔔 {score}"]),
-        (K::Matchday, _) => {
-            pick(rng, &["🏟️ MATCHDAY | {club} v {opp} | Kick-off {what}", "It's matchday! 🆚 {opp} | {what}", "Game day. {club} v {opp}, {what}. Let's go!"])
-        }
-        (K::Rumour, _) => pick(rng, &["Understand {what} 👀 More to follow.", "Hearing {what}. Talks at an early stage.", "EXCL: {what}. Watch this space."]),
-        (K::Story, _) => pick(rng, &["{what}", "Story: {what}", "Big one: {what}"]),
+        (K::Result, _) => pick(rng, &["FT | {score} #Matchday", "Full time. {score} #Matchday", "FULL TIME 🔔 {score} #Matchday"]),
+        (K::Matchday, _) => pick(
+            rng,
+            &[
+                "🏟️ MATCHDAY | {club} v {opp} | Kick-off {what} #Matchday",
+                "It's matchday! 🆚 {opp} | {what} #Matchday",
+                "Game day. {club} v {opp}, {what}. Let's go! #Matchday",
+            ],
+        ),
+        (K::Rumour, _) => pick(
+            rng,
+            &[
+                "Understand {what} 👀 More to follow. #TransferNews",
+                "Hearing {what}. Talks at an early stage. #TransferNews",
+                "EXCL: {what}. Watch this space. #TransferNews",
+                "🚨 TIER 1 UPDATE: {what} — medical and personal terms being discussed! #TransferNews",
+                "✈️ Sources tell me {what}. Agent spotted near the training ground today. #TransferNews",
+                "Here we go soon? {what} — key 48 hours ahead. #TransferNews",
+            ],
+        ),
+        (K::Story, _) => pick(rng, &["{what}", "Story: {what}", "Big one: {what}", "Breaking: {what}"]),
         (K::MindGames, _) => pick(
             rng,
             &[
-                "Looking forward to {opp}. All the pressure is on them, not us.",
-                "Respect to {opp}, but we're coming for the points. They know it.",
-                "Interesting to see how {opp} handle the pressure this weekend 😉",
+                "Looking forward to {opp}. All the pressure is on them, not us. #MindGames",
+                "Respect to {opp}, but we're coming for the points. They know it. #MindGames",
+                "Interesting to see how {opp} handle the pressure this weekend 😉 #MindGames",
+                "Everyone talks up {opp}, let's see if they can back it up on the pitch. #MindGames",
             ],
         ),
         (K::Gloat, _) => pick(
             rng,
-            &["Three points against {opp}. Some people should talk less 😉 {score}", "What a win. {score} Enjoy the weekend, {opp} 👋", "Told you. {score}"],
+            &[
+                "Three points against {opp}. Some people should talk less 😉 {score}",
+                "What a win. {score} Enjoy the weekend, {opp} 👋",
+                "Told you. {score}",
+                "Receipts kept. {score} against {opp} — silence on the timeline tonight! 🔥",
+            ],
         ),
         (K::Rant, _) => pick(
             rng,
@@ -219,6 +278,7 @@ pub fn template(kind: K, s: Style, rng: &mut Rng) -> &'static str {
                 "Funny how nobody talks about the real problem at this club 🙄",
                 "I give everything and this is the thanks I get?",
                 "Interesting decisions being made... very interesting.",
+                "If you're going to blame someone, at least say it to my face.",
             ],
         ),
         (K::Leak, _) => pick(rng, &["EXCLUSIVE: {what} 📸", "PICTURED: {what}", "📸 {what}. Club yet to comment."]),

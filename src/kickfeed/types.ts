@@ -56,6 +56,7 @@ export interface CommentView {
 
 export interface Card {
   fixture: number;
+  competition_id?: Id;
   home: Id;
   away: Id;
   home_name: string;
@@ -77,6 +78,25 @@ export interface PhotoView {
   file: string | null;
 }
 
+export interface QuotePreview {
+  id: number;
+  by_name: string;
+  by_handle: string;
+  text: string;
+  when: string;
+}
+
+export interface PollOption {
+  label: string;
+  votes: number;
+}
+
+export interface Poll {
+  question: string;
+  options: PollOption[];
+  user_vote?: number | null;
+}
+
 export interface PostView {
   id: number;
   by: AuthorView;
@@ -88,7 +108,10 @@ export interface PostView {
   text: string;
   tags: AuthorView[];
   photo: PhotoView | null;
+  custom_image?: string | null;
   card: Card | null;
+  quote?: QuotePreview | null;
+  poll?: Poll | null;
   likes: number;
   liked: boolean;
   liked_by: string[];
@@ -96,6 +119,8 @@ export interface PostView {
   importance: number;
   can_ask: boolean;
   asked: boolean;
+  can_manage?: boolean;
+  managed_action?: string | null;
   own: boolean;
   draft: boolean;
   ai: boolean;

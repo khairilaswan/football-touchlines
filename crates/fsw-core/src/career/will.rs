@@ -33,6 +33,9 @@ pub enum Refuse {
     PressMore,
     TackleLess,
     StayBack,
+    PlayOutOfPosition,
+    SetPieceEgo,
+    SubReluctance,
 }
 
 impl Refuse {
@@ -45,6 +48,9 @@ impl Refuse {
             Refuse::PressMore => "Press more",
             Refuse::TackleLess => "Ease off tackles",
             Refuse::StayBack => "Stay back",
+            Refuse::PlayOutOfPosition => "Play out of position",
+            Refuse::SetPieceEgo => "Defer set pieces",
+            Refuse::SubReluctance => "Accept early substitution",
         }
     }
 
@@ -58,6 +64,14 @@ impl Refuse {
             Refuse::PressMore => pi.pressing = 0,
             Refuse::TackleLess => pi.tackling = 0,
             Refuse::StayBack => pi.stay_back = false,
+            Refuse::PlayOutOfPosition => {
+                pi.hold_position = false;
+                pi.roam = true;
+            }
+            Refuse::SetPieceEgo => {
+                pi.shooting = pi.shooting.max(1);
+            }
+            Refuse::SubReluctance => {}
         }
     }
 }
@@ -89,6 +103,8 @@ fn objections_of(p: &Player, position: Position, plan: &SlotPlan, ins: &Instruct
         return v;
     }
     let attacker = matches!(position, Position::ST | Position::AM | Position::LW | Position::RW);
+    let nat_attacker = matches!(p.position, Position::ST | Position::AM | Position::LW | Position::RW);
+    let defender = matches!(position, Position::CB | Position::LB | Position::RB | Position::DM);
     if pi.shooting < 0 && attacker && c.self_confidence >= 75 && c.cooperativeness < 50 {
         v.push((Refuse::ShootLess, format!("{first} rates himself too highly not to shoot.")));
     }
@@ -109,6 +125,24 @@ fn objections_of(p: &Player, position: Position, plan: &SlotPlan, ins: &Instruct
     }
     if pi.stay_back && c.ambition >= 80 && a.flair >= 65 {
         v.push((Refuse::StayBack, format!("{first} wants to get forward and join the attacks.")));
+    }
+    if nat_attacker && defender && c.self_confidence >= 65 && c.cooperativeness < 55 {
+        v.push((
+            Refuse::PlayOutOfPosition,
+            format!("{first} hates being asked to defend out of position and tends to drift forward."),
+        ));
+    }
+    if attacker && c.self_confidence >= 84 && c.cooperativeness < 42 {
+        v.push((
+            Refuse::SetPieceEgo,
+            format!("{first} expects to be the main man on penalties and dead balls."),
+        ));
+    }
+    if c.temperament < 32 && c.self_confidence >= 75 && c.professionalism < 45 {
+        v.push((
+            Refuse::SubReluctance,
+            format!("{first} reacts badly if hauled off early and may clash on the touchline."),
+        ));
     }
     v
 }
@@ -134,6 +168,26 @@ fn manager_trust(world: &World, career: &Career, p: &Player) -> i8 {
     raw.clamp(-100, 100) as i8
 }
 
+/// Captain leadership & big-match stakes discipline modifier for a lineup.
+fn lineup_discipline_bonus(world: &World, career: &Career, lineup: &[Option<Id>]) -> i16 {
+    let best_leader = lineup
+        .iter()
+        .flatten()
+        .filter_map(|id| world.player(*id))
+        .map(|p| i16::from(p.attributes.leadership))
+        .max()
+        .unwrap_or(50);
+    let captain_bonus = ((best_leader - 60) / 3).clamp(0, 12);
+    // Big cup / continental / derby match today raises discipline by +8.
+    let big_match = career
+        .season
+        .fixtures
+        .iter()
+        .find(|f| f.date == career.date && (f.home == career.club_id || f.away == career.club_id))
+        .is_some_and(|f| f.kind == crate::career::FixtureKind::Cup || world.competition(f.competition_id).is_some_and(|c| c.is_continental()));
+    captain_bonus + if big_match { 8 } else { 0 }
+}
+
 /// The objections of a club's line-up to its tactic. `lineup` holds the
 /// player in each slot.
 pub fn objections(
@@ -145,6 +199,7 @@ pub fn objections(
     lineup: &[Option<Id>],
 ) -> Vec<Objection> {
     let mut out = Vec::new();
+    let bonus = lineup_discipline_bonus(world, career, lineup);
     for (k, id) in lineup.iter().enumerate() {
         let (Some(id), Some(slot), Some(plan)) = (id, slots.get(k), plans.get(k)) else { continue };
         let Some(p) = world.player(*id) else { continue };
@@ -153,6 +208,7 @@ pub fn objections(
             continue;
         }
         let trust = manager_trust(world, career, p);
+        let eff_trust = i16::from(trust) + bonus;
         for (refuse, why) in found {
             out.push(Objection {
                 slot: k as u8,
@@ -162,7 +218,7 @@ pub fn objections(
                 instruction: refuse.instruction(),
                 why,
                 trust,
-                follows: trust >= TRUST_TO_OBEY(),
+                follows: eff_trust >= i16::from(TRUST_TO_OBEY()),
             });
         }
     }

@@ -346,3 +346,291 @@ pub fn studio_bulk(handle: tauri::AppHandle, p: State<PortraitState>, app: State
     });
     Ok(summary)
 }
+
+/// One-click career batch generation presets: Starting XI, Full Squad,
+/// Coaching Staff, or All Crests in your league.
+#[tauri::command(async)]
+pub fn studio_quick_batch(
+    handle: tauri::AppHandle,
+    p: State<PortraitState>,
+    app: State<AppState>,
+    s: State<StudioState>,
+    preset: String,
+    skip_done: Option<bool>,
+    quality: Option<Quality>,
+    style: Option<String>,
+) -> Result<BulkPlan, String> {
+    let (targets, kinds) = {
+        let w = app.world.lock().map_err(|e| e.to_string())?;
+        let c = app.career.lock().map_err(|e| e.to_string())?;
+        let world = w.as_ref().ok_or("No world is loaded")?;
+        let career = c.as_ref().ok_or("No career is active")?;
+        let club_id = career.club_id;
+        match preset.as_str() {
+            "starting_xi" => {
+                let ids: Vec<Id> = career
+                    .clubs
+                    .get(&club_id)
+                    .map(|st| st.tactic.lineup.iter().flatten().copied().collect())
+                    .unwrap_or_default();
+                let list: Vec<Target> = if ids.is_empty() {
+                    world.squad(club_id).take(11).map(|pl| Target::Player(pl.id)).collect()
+                } else {
+                    ids.into_iter().map(Target::Player).collect()
+                };
+                (list, vec!["portrait".to_string()])
+            }
+            "full_squad" => (
+                world.squad(club_id).map(|pl| Target::Player(pl.id)).collect(),
+                vec!["portrait".to_string()],
+            ),
+            "staff" => (
+                world.club_staff(club_id).map(|st| Target::Staff(st.id)).collect(),
+                vec!["portrait".to_string()],
+            ),
+            "league_crests" => {
+                let league_id = world.club(club_id).map(|cl| cl.competition_id).unwrap_or(0);
+                let clubs: Vec<Target> = world
+                    .clubs
+                    .iter()
+                    .filter(|cl| cl.competition_id == league_id)
+                    .map(|cl| Target::Club(cl.id))
+                    .collect();
+                (clubs, vec!["crest".to_string()])
+            }
+            _ => return Err("Unknown batch preset.".into()),
+        }
+    };
+    let bulk = Bulk {
+        targets,
+        kinds,
+        skip_done: skip_done.unwrap_or(true),
+        quality,
+        style,
+    };
+    studio_bulk(handle, p, app, s, bulk)
+}
+
+#[derive(Serialize)]
+pub struct StorageInfo {
+    pub total_bytes: u64,
+    pub total_pictures: usize,
+    pub starred_pictures: usize,
+    pub prunable_drafts: usize,
+    pub prunable_bytes: u64,
+    pub targets_count: usize,
+}
+
+#[derive(Serialize)]
+pub struct PruneResult {
+    pub removed_pictures: usize,
+    pub freed_bytes: u64,
+}
+
+fn file_len(path: &std::path::Path) -> u64 {
+    std::fs::metadata(path).map(|m| m.len()).unwrap_or(0)
+}
+
+/// Scans `studio/<world_seed>/` and reports total storage & prunable drafts.
+#[tauri::command(async)]
+pub fn studio_storage_info(p: State<PortraitState>, app: State<AppState>) -> Result<StorageInfo, String> {
+    let seed = {
+        let w = app.world.lock().map_err(|e| e.to_string())?;
+        w.as_ref().ok_or("No world is loaded")?.meta.seed
+    };
+    let root = p.dir.join("studio").join(seed.to_string());
+    let mut info = StorageInfo {
+        total_bytes: 0,
+        total_pictures: 0,
+        starred_pictures: 0,
+        prunable_drafts: 0,
+        prunable_bytes: 0,
+        targets_count: 0,
+    };
+    let Ok(entries) = std::fs::read_dir(&root) else {
+        return Ok(info);
+    };
+    for ent in entries.flatten() {
+        let dir = ent.path();
+        if !dir.is_dir() {
+            continue;
+        }
+        let lib = load(&dir);
+        if lib.pictures.is_empty() {
+            continue;
+        }
+        info.targets_count += 1;
+        let chosen_ids: BTreeSet<&str> = lib.chosen.values().map(|s| s.as_str()).collect();
+        for pic in &lib.pictures {
+            let sz = file_len(&dir.join(format!("{}.png", pic.id))) + file_len(&dir.join(format!("{}.thumb.png", pic.id)));
+            info.total_bytes += sz;
+            info.total_pictures += 1;
+            if pic.favourite {
+                info.starred_pictures += 1;
+            }
+            if !pic.favourite && !chosen_ids.contains(pic.id.as_str()) {
+                info.prunable_drafts += 1;
+                info.prunable_bytes += sz;
+            }
+        }
+    }
+    Ok(info)
+}
+
+/// Deletes all unstarred, non-chosen draft pictures for the current world.
+#[tauri::command(async)]
+pub fn studio_prune_drafts(p: State<PortraitState>, app: State<AppState>) -> Result<PruneResult, String> {
+    let seed = {
+        let w = app.world.lock().map_err(|e| e.to_string())?;
+        w.as_ref().ok_or("No world is loaded")?.meta.seed
+    };
+    let root = p.dir.join("studio").join(seed.to_string());
+    let mut removed_pictures = 0usize;
+    let mut freed_bytes = 0u64;
+    let Ok(entries) = std::fs::read_dir(&root) else {
+        return Ok(PruneResult { removed_pictures, freed_bytes });
+    };
+    for ent in entries.flatten() {
+        let dir = ent.path();
+        if !dir.is_dir() {
+            continue;
+        }
+        let mut lib = load(&dir);
+        if lib.pictures.is_empty() {
+            continue;
+        }
+        let chosen_ids: BTreeSet<String> = lib.chosen.values().cloned().collect();
+        let mut keep_pics = Vec::with_capacity(lib.pictures.len());
+        let mut changed = false;
+        for pic in lib.pictures.drain(..) {
+            if !pic.favourite && !chosen_ids.contains(&pic.id) {
+                let p1 = dir.join(format!("{}.png", pic.id));
+                let p2 = dir.join(format!("{}.thumb.png", pic.id));
+                freed_bytes += file_len(&p1) + file_len(&p2);
+                let _ = std::fs::remove_file(&p1);
+                let _ = std::fs::remove_file(&p2);
+                removed_pictures += 1;
+                changed = true;
+            } else {
+                keep_pics.push(pic);
+            }
+        }
+        lib.pictures = keep_pics;
+        if changed {
+            let _ = super::store(&dir, &lib);
+        }
+    }
+    Ok(PruneResult { removed_pictures, freed_bytes })
+}
+
+#[derive(Deserialize)]
+pub struct BulkImportItem {
+    pub filename: String,
+    pub data_url: String,
+}
+
+#[derive(Serialize)]
+pub struct BulkImportResult {
+    pub imported: usize,
+    pub skipped: usize,
+    pub details: Vec<String>,
+}
+
+fn norm_key(s: &str) -> String {
+    s.chars().filter(|c| c.is_alphanumeric()).flat_map(|c| c.to_lowercase()).collect()
+}
+
+/// Bulk Facepack / Logopack importer: matches uploaded filenames against
+/// player names/IDs, staff names/IDs, and club names/codes in the world.
+#[tauri::command(async)]
+pub fn studio_bulk_import(
+    handle: tauri::AppHandle,
+    p: State<PortraitState>,
+    app: State<AppState>,
+    items: Vec<BulkImportItem>,
+    mode: String,
+) -> Result<BulkImportResult, String> {
+    let (seed, lookup) = {
+        let w = app.world.lock().map_err(|e| e.to_string())?;
+        let world = w.as_ref().ok_or("No world is loaded")?;
+        let mut map: BTreeMap<String, (Target, &'static str, String)> = BTreeMap::new();
+        if mode == "crests" || mode == "auto" {
+            for c in &world.clubs {
+                map.insert(norm_key(&c.name), (Target::Club(c.id), "crest", c.name.clone()));
+                map.insert(format!("club{}", c.id), (Target::Club(c.id), "crest", c.name.clone()));
+                if mode == "crests" {
+                    map.insert(c.id.to_string(), (Target::Club(c.id), "crest", c.name.clone()));
+                    map.insert(norm_key(&c.short_name), (Target::Club(c.id), "crest", c.name.clone()));
+                }
+            }
+        }
+        if mode == "faces" || mode == "auto" {
+            for pl in &world.players {
+                let full = pl.person.full_name();
+                map.insert(norm_key(&full), (Target::Player(pl.id), "portrait", full.clone()));
+                map.insert(format!("player{}", pl.id), (Target::Player(pl.id), "portrait", full.clone()));
+                if mode == "faces" {
+                    map.insert(pl.id.to_string(), (Target::Player(pl.id), "portrait", full.clone()));
+                }
+            }
+            for st in &world.staff {
+                let full = st.person.full_name();
+                map.insert(norm_key(&full), (Target::Staff(st.id), "portrait", full.clone()));
+                map.insert(format!("staff{}", st.id), (Target::Staff(st.id), "portrait", full.clone()));
+            }
+        }
+        (world.meta.seed, map)
+    };
+    let mut imported = 0usize;
+    let mut skipped = 0usize;
+    let mut details = Vec::new();
+    for (idx, item) in items.into_iter().enumerate() {
+        let stem = std::path::Path::new(&item.filename)
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or(&item.filename);
+        let key = norm_key(stem);
+        let Some(&(target, kind, ref matched_name)) = lookup.get(&key) else {
+            skipped += 1;
+            if details.len() < 30 {
+                details.push(format!("Skipped '{}' (no matching name/ID)", item.filename));
+            }
+            continue;
+        };
+        let Ok(bytes) = super::decode_data_url(&item.data_url) else {
+            skipped += 1;
+            continue;
+        };
+        let (secs, ms) = now();
+        let pic = fsw_core::studio::Picture {
+            id: studio::new_id(ms.wrapping_add(idx as u128), &format!("pack{idx}")),
+            kind: kind.to_string(),
+            source: fsw_core::studio::Source::Uploaded,
+            prompt: String::new(),
+            model: "pack_import".into(),
+            seed: 0,
+            width: 0,
+            height: 0,
+            created: secs,
+            parent: None,
+            focus: (50, 35),
+            favourite: true,
+        };
+        let dir = dir_for(&p, seed, target);
+        if let Ok(saved) = super::keep(&dir, target, &bytes, pic) {
+            let mut lib = load(&dir);
+            let slot = if kind == "crest" { "crest" } else { "face" };
+            lib.chosen.insert(slot.to_string(), saved.id);
+            let _ = super::store(&dir, &lib);
+            let _ = handle.emit("studio-changed", target);
+            imported += 1;
+            if details.len() < 30 {
+                details.push(format!("Imported '{}' → {} ({slot})", item.filename, matched_name));
+            }
+        } else {
+            skipped += 1;
+        }
+    }
+    Ok(BulkImportResult { imported, skipped, details })
+}
+

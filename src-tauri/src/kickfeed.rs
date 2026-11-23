@@ -26,11 +26,11 @@ fn level(ai: &AiState) -> u8 {
 }
 
 #[tauri::command(async)]
-pub fn kickfeed_feed(state: State<AppState>, ai: State<AiState>, tab: Option<String>, before: Option<u32>) -> Result<FeedView, String> {
+pub fn kickfeed_feed(state: State<AppState>, ai: State<AiState>, tab: Option<String>, before: Option<u32>, query: Option<String>) -> Result<FeedView, String> {
     let on = led(&ai);
     with_career(&state, |w, c, _| {
         let now = agenda::minute(c);
-        let mut v = view::feed(w, c, tab.as_deref().unwrap_or("for_you"), before, PAGE, now);
+        let mut v = view::feed_filtered(w, c, tab.as_deref().unwrap_or("for_you"), before, PAGE, now, query.as_deref());
         v.ai_led = on;
         Ok(v)
     })
@@ -138,6 +138,7 @@ pub async fn kickfeed_publish(
     text: String,
     tags: Vec<Author>,
     photo: bool,
+    custom_image: Option<String>,
 ) -> Result<Done, String> {
     let mut note = None;
     if led(&ai) {
@@ -147,6 +148,7 @@ pub async fn kickfeed_publish(
             Ok(ans) => {
                 return with_career(&state, |w, c, _| {
                     let (pid, d) = led::apply_post(w, c, &plan, kind, &text, tags.clone(), photo, &ans)?;
+                    react::set_custom_image(c, pid, custom_image.clone());
                     Ok(done(w, c, pid, Some(d.said)))
                 });
             }
@@ -155,11 +157,36 @@ pub async fn kickfeed_publish(
     }
     with_career(&state, |w, c, _| {
         let (pid, said) = react::post(w, c, kind.unwrap_or(OwnKind::Status), &text, tags.clone(), photo)?;
+        react::set_custom_image(c, pid, custom_image.clone());
         let said = match &note {
             Some(n) => format!("{said} ({n})"),
             None => said,
         };
         Ok(done(w, c, pid, Some(said)))
+    })
+}
+
+#[tauri::command(async)]
+pub fn kickfeed_quote(state: State<AppState>, id: u32, text: String, say: Option<Say>) -> Result<Done, String> {
+    with_career(&state, |w, c, _| {
+        let (pid, said) = react::quote_post(w, c, id, &text, say.unwrap_or(Say::Neutral))?;
+        Ok(done(w, c, pid, Some(said)))
+    })
+}
+
+#[tauri::command(async)]
+pub fn kickfeed_vote(state: State<AppState>, id: u32, option: usize) -> Result<Done, String> {
+    with_career(&state, |w, c, _| {
+        let said = react::vote_poll(c, id, option)?;
+        Ok(done(w, c, id, Some(said)))
+    })
+}
+
+#[tauri::command(async)]
+pub fn kickfeed_manage_post(state: State<AppState>, id: u32, action: String) -> Result<Done, String> {
+    with_career(&state, |w, c, _| {
+        let said = react::manage_player_post(w, c, id, &action)?;
+        Ok(done(w, c, id, Some(said)))
     })
 }
 

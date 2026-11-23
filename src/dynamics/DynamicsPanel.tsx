@@ -1,10 +1,10 @@
 import { useEffect, useMemo, useState } from "react";
-import { niceDate } from "../api";
+import { api, niceDate } from "../api";
 import { commsApi, whoKey } from "../comms/api";
 import StartTalkDialog from "../comms/StartTalkDialog";
 import type { CommsView, Contact, Opening } from "../comms/types";
 import ChatDialog from "../screens/career/ChatDialog";
-import type { Id, TalkKind } from "../types";
+import type { FreeWillPulseView, Id, TalkKind } from "../types";
 import { PlayerLink } from "../ui/GameNav";
 import Modal from "../ui/Modal";
 import Tabs from "../ui/Tabs";
@@ -12,7 +12,7 @@ import { dynamicsApi } from "./api";
 import type { DynamicsView, DynPlayer, Tier } from "./types";
 import "./dynamics.css";
 
-type Section = "hierarchy" | "happiness" | "groups" | "mentoring" | "promises" | "log";
+type Section = "hierarchy" | "happiness" | "groups" | "mentoring" | "promises" | "pulse" | "log";
 
 const TIERS: [Tier, string, string][] = [
   ["team_leader", "Team leaders", "The voices the dressing room follows. Their mood spreads to everyone, and a promise broken to one of them is felt by the whole squad."],
@@ -69,6 +69,7 @@ const Num = ({ n }: { n: number | null }) => (n === null ? <span className="mute
 /** Squad > Dynamics: hierarchy, happiness and why, social groups, promises. */
 export default function DynamicsPanel({ refresh, onChange }: { refresh: number; onChange: () => void }) {
   const [v, setV] = useState<DynamicsView | null>(null);
+  const [pulse, setPulse] = useState<FreeWillPulseView | null>(null);
   const [section, setSection] = useState<Section>("hierarchy");
   const [error, setError] = useState<string | null>(null);
   const [focus, setFocus] = useState<DynPlayer | null>(null);
@@ -86,6 +87,10 @@ export default function DynamicsPanel({ refresh, onChange }: { refresh: number; 
       .view()
       .then(setComms)
       .catch(() => setComms(null));
+    api
+      .freeWillPulse()
+      .then(setPulse)
+      .catch(() => setPulse(null));
   }, [refresh, stamp]);
 
   const byId = useMemo(() => new Map((v?.players ?? []).map((p) => [p.id, p])), [v]);
@@ -208,6 +213,12 @@ export default function DynamicsPanel({ refresh, onChange }: { refresh: number; 
           ["groups", "Social groups", v.cliques.length, "Cliques inside the squad"],
           ["mentoring", "Mentoring", (v.mentoring?.length ?? 0) || undefined, "Pair senior leaders with younger squadmates to lift morale and maturity"],
           ["promises", "Promises", open.length || undefined, "What you promised and how it is going"],
+          [
+            "pulse",
+            "Club pulse (Free Will)",
+            ((pulse?.arcs.length ?? 0) + (pulse?.objections.filter((o) => !o.follows).length ?? 0)) || undefined,
+            "Observed personal arcs, tactical Free Will objections, and staff/press whispers",
+          ],
           ["log", "Dressing room log", undefined, "What happened lately"],
         ]}
         value={section}
@@ -215,6 +226,8 @@ export default function DynamicsPanel({ refresh, onChange }: { refresh: number; 
       />
 
       {section === "mentoring" && <MentoringSection view={v} onChanged={reload} />}
+
+      {section === "pulse" && <PulseSection pulse={pulse} onTalk={talkTo} canTalk={!!comms} />}
 
       {section === "hierarchy" && (
         <div className="dyn-tiers">
@@ -548,3 +561,160 @@ function MentoringSection({ view, onChanged }: { view: DynamicsView; onChanged: 
     </div>
   );
 }
+
+const ARC_META: Record<string, { label: string; tone: "good" | "warn" | "bad" }> = {
+  homesick: { label: "Homesick", tone: "warn" },
+  party_spiral: { label: "Nightlife spiral", tone: "bad" },
+  extra_grind: { label: "Extra training grind", tone: "good" },
+  agent_push: { label: "Agent pushing for move", tone: "bad" },
+};
+
+function PulseSection({
+  pulse,
+  onTalk,
+  canTalk,
+}: {
+  pulse: FreeWillPulseView | null;
+  onTalk: (id: Id) => void;
+  canTalk: boolean;
+}) {
+  if (!pulse) return <p className="muted">Loading club pulse…</p>;
+
+  const defying = pulse.objections.filter((o) => !o.follows);
+  const complying = pulse.objections.filter((o) => o.follows);
+
+  return (
+    <div className="pulse-grid">
+      <section className="card pulse-card">
+        <div className="spread">
+          <div>
+            <h3>Developing personal arcs</h3>
+            <p className="muted small">
+              Multi-week stories your staff, dressing-room rumours or the press have picked up on. Intervene early in 1-to-1 talks before they escalate.
+            </p>
+          </div>
+          <span className="tag">{pulse.arcs.length} active</span>
+        </div>
+        {pulse.arcs.length === 0 ? (
+          <p className="muted small">No personal arcs have surfaced to your staff this week.</p>
+        ) : (
+          <div className="pulse-list">
+            {pulse.arcs.map((a) => {
+              const meta = ARC_META[a.kind] ?? { label: a.kind, tone: "warn" as const };
+              return (
+                <div key={`${a.player_id}-${a.kind}`} className="pulse-row">
+                  <div className="pulse-row-main">
+                    <div className="row tight">
+                      <strong>
+                        <PlayerLink id={a.player_id} name={a.player_name} />
+                      </strong>
+                      <span className={`tag ${meta.tone}`}>{meta.label}</span>
+                      <span className="tag" data-tip="Arc severity stage (1 = early signs, 3 = crisis/peak)">
+                        Stage {a.stage}/3
+                      </span>
+                      <span className="muted small">via {a.channel}</span>
+                    </div>
+                    <p className="small" style={{ margin: "4px 0 0" }}>
+                      {a.note}
+                    </p>
+                  </div>
+                  <button className="secondary small" disabled={!canTalk} onClick={() => onTalk(a.player_id)}>
+                    Talk to him
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </section>
+
+      <section className="card pulse-card">
+        <div className="spread">
+          <div>
+            <h3>Starting XI tactical Free Will</h3>
+            <p className="muted small">
+              Instructions where a player's ego, role preference or low trust makes him push back on the pitch. High captain leadership and big matches tighten discipline.
+            </p>
+          </div>
+          <span className={`tag ${defying.length > 0 ? "bad" : "good"}`}>
+            {defying.length > 0 ? `${defying.length} likely to defy` : "Full compliance"}
+          </span>
+        </div>
+        {pulse.objections.length === 0 ? (
+          <p className="muted small">Every starter is comfortable with your current tactical instructions.</p>
+        ) : (
+          <table className="dyn-table">
+            <thead>
+              <tr>
+                <th>Player</th>
+                <th>Instruction</th>
+                <th>Why</th>
+                <th className="num">Trust</th>
+                <th>Verdict</th>
+              </tr>
+            </thead>
+            <tbody>
+              {[...defying, ...complying].map((o, i) => (
+                <tr key={`${o.player}-${o.refuse}-${i}`}>
+                  <td>
+                    <PlayerLink id={o.player} name={o.name} />
+                  </td>
+                  <td>{o.instruction}</td>
+                  <td className="small muted">{o.why}</td>
+                  <td className="num">{Math.round(o.trust)}</td>
+                  <td>
+                    {o.follows ? (
+                      <span className="tag good" data-tip="Reluctant, but obeys out of trust or leadership">
+                        Obeys
+                      </span>
+                    ) : (
+                      <span className="tag bad" data-tip="Likely to ignore this order during matches">
+                        Defies
+                      </span>
+                    )}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </section>
+
+      <section className="card pulse-card pulse-wide">
+        <div className="spread">
+          <div>
+            <h3>Recent off-pitch whispers</h3>
+            <p className="muted small">
+              What players and staff have been doing on their own initiative — only the moments that reached your ears.
+            </p>
+          </div>
+          {pulse.hidden_count > 0 && (
+            <span
+              className="tag"
+              data-tip="Fog of war: players and staff also live private lives outside what staff or press report to you."
+            >
+              {pulse.hidden_count} private {pulse.hidden_count === 1 ? "moment" : "moments"} unseen
+            </span>
+          )}
+        </div>
+        {pulse.recent.length === 0 ? (
+          <p className="muted small">Quiet around the training ground so far.</p>
+        ) : (
+          <ul className="dyn-log">
+            {pulse.recent.map((r, i) => (
+              <li key={`${r.date}-${r.who_name}-${i}`}>
+                <span className="muted small">{niceDate(r.date, false)}</span>{" "}
+                <strong>
+                  {r.player_id ? <PlayerLink id={r.player_id} name={r.who_name} /> : r.who_name}
+                </strong>{" "}
+                <span className="tag">{r.activity}</span> {r.note}{" "}
+                <span className="muted small">({r.channel})</span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+    </div>
+  );
+}
+

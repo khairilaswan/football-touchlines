@@ -1566,3 +1566,123 @@ label.button:hover { border-color: var(--accent); color: var(--accent); }
   background: color-mix(in srgb, var(--accent) 16%, transparent);
   font-weight: 600;
 }
+
+/* ---- Categorized Competitions Hub & Full-Page Competition View ---- */
+.comp-hub {
+  display: grid;
+  gap: 18px;
+}
+
+.comp-hub-section {
+  display: grid;
+  gap: 10px;
+}
+
+.comp-hub-section-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  border-bottom: 1px solid var(--line);
+  padding-bottom: 6px;
+}
+
+.comp-hub-section-head h3 {
+  margin: 0;
+  font-size: 15px;
+  letter-spacing: 0.01em;
+}
+
+.comp-hub-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
+  gap: 10px;
+}
+
+.comp-hub-card {
+  display: grid;
+  gap: 6px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--surface-2, var(--card));
+  text-align: left;
+  cursor: pointer;
+  color: inherit;
+  transition: border-color 0.14s, transform 0.12s, background 0.14s;
+}
+
+.comp-hub-card:hover {
+  border-color: var(--accent);
+  transform: translateY(-1px);
+  background: color-mix(in srgb, var(--accent) 8%, var(--card));
+}
+
+.comp-hub-card.user-in {
+  border-color: color-mix(in srgb, var(--accent) 55%, var(--line));
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+
+.comp-hub-card-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.comp-hub-icon {
+  font-size: 16px;
+  line-height: 1;
+  flex: none;
+}
+
+.comp-full-page {
+  display: grid;
+  gap: 14px;
+}
+
+.comp-full-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+/* ---- Free Will Club Pulse ---- */
+.pulse-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(360px, 1fr));
+  gap: 14px;
+}
+
+.pulse-card {
+  display: grid;
+  gap: 10px;
+  align-content: start;
+}
+
+.pulse-wide {
+  grid-column: 1 / -1;
+}
+
+.pulse-list {
+  display: grid;
+  gap: 8px;
+}
+
+.pulse-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 9px 11px;
+  border-radius: 8px;
+  background: var(--surface-2, rgba(127, 127, 127, 0.08));
+  border: 1px solid var(--line);
+}
+
+.pulse-row-main {
+  min-width: 0;
+  flex: 1;
+}

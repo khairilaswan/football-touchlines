@@ -83,6 +83,7 @@ const PLACE: [string, string, boolean][] = [
   ["page:develop", "tactics", true],
 
   ["page:matchday", "matches", false],
+  ["competitions", "matches", false],
   ["fixtures", "matches", false],
   ["tables", "matches", false],
   ["cups", "matches", false],
@@ -170,6 +171,7 @@ function allItems(header: CareerHeader): { group: string; item: NavItem }[] {
       key: "matches",
       label: "Matches",
       items: [
+        { key: "competitions", label: "Competitions", tip: "All Club (Domestic, Continental, World, Friendlies) and National Team competitions with full dedicated pages" },
         { key: "calendar", label: "Calendar", tip: "Fixtures, key dates, your schedule and reminders" },
         { key: "fixtures", label: "Fixtures", tip: "Your matches this season, or every match in any league round by round (Whole league tab); click a score for match details, stats, line-ups and ratings, or a match to come for a preview" },
         { key: "tables", label: "Tables and stats", tip: "League tables, top scorers and statistics" },

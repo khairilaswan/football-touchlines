@@ -2,14 +2,19 @@ import { invoke } from "@tauri-apps/api/core";
 import type { Author, Done, FeedTab, FeedView, OwnKind, PostView, ProfileView, Say, Settings, Suggestions } from "./types";
 
 export const kickfeedApi = {
-  feed: (tab: FeedTab, before?: number) => invoke<FeedView>("kickfeed_feed", { tab, before: before ?? null }),
+  feed: (tab: FeedTab, before?: number, query?: string | null) =>
+    invoke<FeedView>("kickfeed_feed", { tab, before: before ?? null, query: query ?? null }),
   post: (id: number) => invoke<PostView>("kickfeed_post", { id }),
   profile: (author: Author) => invoke<ProfileView>("kickfeed_profile", { author }),
   like: (id: number) => invoke<Done>("kickfeed_like", { id }),
   likeComment: (post: number, comment: number) => invoke<Done>("kickfeed_like_comment", { post, comment }),
   comment: (id: number, text: string, say: Say | null, replyTo: number | null = null) =>
     invoke<Done>("kickfeed_comment", { id, text, say, replyTo }),
-  publish: (kind: OwnKind | null, text: string, tags: Author[], photo: boolean) => invoke<Done>("kickfeed_publish", { kind, text, tags, photo }),
+  publish: (kind: OwnKind | null, text: string, tags: Author[], photo: boolean, customImage?: string | null) =>
+    invoke<Done>("kickfeed_publish", { kind, text, tags, photo, customImage: customImage ?? null }),
+  quote: (id: number, text: string, say: Say | null) => invoke<Done>("kickfeed_quote", { id, text, say }),
+  vote: (id: number, option: number) => invoke<Done>("kickfeed_vote", { id, option }),
+  managePost: (id: number, action: "warn" | "fine" | "delete_request") => invoke<Done>("kickfeed_manage_post", { id, action }),
   approve: (id: number, text?: string) => invoke<Done>("kickfeed_approve", { id, text: text ?? null }),
   remove: (id: number) => invoke<void>("kickfeed_delete", { id }),
   ask: (id: number) => invoke<Done>("kickfeed_ask", { id }),

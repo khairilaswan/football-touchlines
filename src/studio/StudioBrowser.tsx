@@ -1,6 +1,7 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { studioApi } from "./api";
+import { refreshArt } from "./art";
 import { StudioIcon } from "./icons";
 import { useStudioJob } from "./jobs";
 import type { BrowseFilters, BrowseFound, BrowseWho, BulkPlan, Target } from "./types";
@@ -19,6 +20,32 @@ const QUALITIES: [ImageQuality, string][] = [
   ["standard", "Standard"],
   ["high", "High"],
 ];
+
+const QUICK_BATCHES: {
+  key: "starting_xi" | "full_squad" | "staff" | "league_crests";
+  label: string;
+  tip: string;
+}[] = [
+  { key: "starting_xi", label: "Starting XI", tip: "Draw portraits for your current starting XI (skips anyone who already has one)" },
+  { key: "full_squad", label: "Full Squad", tip: "Draw portraits for every senior player at your club" },
+  { key: "staff", label: "Coaching Staff", tip: "Draw portraits for your club's staff" },
+  { key: "league_crests", label: "League Crests", tip: "Draw crests for every club in your division" },
+];
+
+function fmtBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(0)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function readAsDataUrl(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const r = new FileReader();
+    r.onload = () => resolve(String(r.result));
+    r.onerror = () => reject(new Error(`Could not read ${file.name}`));
+    r.readAsDataURL(file);
+  });
+}
 
 /**
  * The studio's browser: find players, staff and clubs by name, club,
@@ -41,11 +68,27 @@ export default function StudioBrowser({ onClose, onOpen }: { onClose: () => void
   const [plan, setPlan] = useState<BulkPlan | null>(null);
   const [note, setNote] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [storage, setStorage] = useState<{
+    total_bytes: number;
+    total_pictures: number;
+    starred_pictures: number;
+    prunable_drafts: number;
+    prunable_bytes: number;
+    targets_count: number;
+  } | null>(null);
+  const [importMode, setImportMode] = useState<"auto" | "faces" | "crests">("auto");
+  const [busyTool, setBusyTool] = useState<string | null>(null);
+  const packInput = useRef<HTMLInputElement>(null);
   const job = useStudioJob();
+
+  const reloadStorage = () => {
+    studioApi.storageInfo().then(setStorage).catch(() => {});
+  };
 
   useEffect(() => {
     studioApi.filters().then(setFilters).catch((e) => setError(String(e)));
     studioApi.open({ kind: "user" }).then((v) => setQuality(v.quality)).catch(() => {});
+    reloadStorage();
   }, []);
 
   // A new list: new kinds (portrait first for people, crest first for clubs), nothing ticked.
@@ -144,6 +187,87 @@ export default function StudioBrowser({ onClose, onOpen }: { onClose: () => void
       setError(String(e));
     }
   };
+
+  const runQuickBatch = async (preset: "starting_xi" | "full_squad" | "staff" | "league_crests", label: string) => {
+    setError(null);
+    setBusyTool(preset);
+    try {
+      const r = await studioApi.quickBatch(preset, { skipDone, quality });
+      setNote(
+        r.count
+          ? `${label}: queued ${r.count} picture${r.count === 1 ? "" : "s"} in the background${r.skipped ? ` (${r.skipped} already done)` : ""}.`
+          : `${label}: everyone already has a picture.`,
+      );
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      setBusyTool(null);
+    }
+  };
+
+  const runBulkImport = async (fileList: FileList | null) => {
+    if (!fileList || fileList.length === 0) return;
+    const files = Array.from(fileList).filter((f) => /^image\/(png|jpe?g|webp)$/i.test(f.type));
+    if (files.length === 0) {
+      setError("Select PNG, JPEG or WebP images named after player/club names or IDs.");
+      return;
+    }
+    setError(null);
+    setBusyTool("import");
+    let imported = 0;
+    let skipped = 0;
+    const sampleDetails: string[] = [];
+    try {
+      // Batch 10 images per IPC call to keep payloads snappy
+      for (let i = 0; i < files.length; i += 10) {
+        const chunk = files.slice(i, i + 10);
+        const items = await Promise.all(
+          chunk.map(async (f) => ({
+            filename: f.name,
+            data_url: await readAsDataUrl(f),
+          })),
+        );
+        const res = await studioApi.bulkImport(items, importMode);
+        imported += res.imported;
+        skipped += res.skipped;
+        if (sampleDetails.length < 6) {
+          sampleDetails.push(...res.details.slice(0, 6 - sampleDetails.length));
+        }
+      }
+      refreshArt();
+      setFresh((n) => n + 1);
+      reloadStorage();
+      setNote(
+        `Pack import complete: ${imported} matched & applied, ${skipped} skipped.${
+          sampleDetails.length ? ` (${sampleDetails.slice(0, 4).join(" · ")})` : ""
+        }`,
+      );
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      setBusyTool(null);
+    }
+  };
+
+  const runPrune = async () => {
+    setError(null);
+    setBusyTool("prune");
+    try {
+      const res = await studioApi.pruneDrafts();
+      reloadStorage();
+      setFresh((n) => n + 1);
+      setNote(
+        res.removed_pictures > 0
+          ? `Pruned ${res.removed_pictures} unused unstarred draft${res.removed_pictures === 1 ? "" : "s"}, freeing ${fmtBytes(res.freed_bytes)}.`
+          : "No unused unstarred drafts to prune.",
+      );
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      setBusyTool(null);
+    }
+  };
+
   const est = plan ? Math.round((plan.count * (quality === "draft" ? 0.4 : quality === "high" ? 2.5 : 1.2)) / 1) : 0;
 
   return (
@@ -156,8 +280,8 @@ export default function StudioBrowser({ onClose, onOpen }: { onClose: () => void
             </div>
             <div>
               <div className="studio-eyebrow">Image studio</div>
-              <h2>Browse and draw in bulk</h2>
-              <div className="studio-sub">Find anyone or any club, open them in the studio, or tick many and draw their pictures in one go.</div>
+              <h2>Browse, batch & import</h2>
+              <div className="studio-sub">Find anyone or any club, queue one-click career batches, import facepacks/logopacks, or prune unused drafts.</div>
             </div>
           </div>
           <div className="studio-head-right">
@@ -166,6 +290,42 @@ export default function StudioBrowser({ onClose, onOpen }: { onClose: () => void
             </button>
           </div>
         </header>
+
+        <div className="studio-quick-bar">
+          <div className="studio-quick-group">
+            <span className="studio-quick-label">One-click career batch:</span>
+            {QUICK_BATCHES.map((b) => (
+              <button
+                key={b.key}
+                type="button"
+                className="studio-job-btn"
+                disabled={!!job || !!busyTool}
+                data-tip={b.tip}
+                onClick={() => runQuickBatch(b.key, b.label)}
+              >
+                <StudioIcon name="sparkle" size={13} /> {b.label}
+              </button>
+            ))}
+          </div>
+          {storage && (
+            <div className="studio-storage-strip">
+              <span>
+                <strong>{storage.total_pictures}</strong> pics ({fmtBytes(storage.total_bytes)}) · {storage.starred_pictures} ★
+              </span>
+              {storage.prunable_drafts > 0 && (
+                <button
+                  type="button"
+                  className="studio-job-btn"
+                  disabled={!!busyTool}
+                  data-tip={`Delete ${storage.prunable_drafts} unstarred unused drafts (${fmtBytes(storage.prunable_bytes)})`}
+                  onClick={runPrune}
+                >
+                  <StudioIcon name="trash" size={13} /> Prune {storage.prunable_drafts} drafts ({fmtBytes(storage.prunable_bytes)})
+                </button>
+              )}
+            </div>
+          )}
+        </div>
 
         <div className="studio-browse-body">
           <section className="studio-browse-list">
@@ -294,6 +454,46 @@ export default function StudioBrowser({ onClose, onOpen }: { onClose: () => void
               <StudioIcon name="layers" size={18} />
               {job ? "The studio is drawing (see the corner card)" : plan?.count ? `Draw ${plan.count} picture${plan.count === 1 ? "" : "s"}` : "Draw"}
             </button>
+
+            <div className="studio-pack-box">
+              <h4>Import Facepack / Logopack</h4>
+              <p className="studio-hint">
+                Select multiple PNG/JPG/WebP files named by player name, club name, club code, or ID (e.g. <code>John_Smith.png</code> or <code>42.png</code>). Automatically assigned!
+              </p>
+              <div className="studio-seg" style={{ marginBottom: 8 }}>
+                {(
+                  [
+                    ["auto", "Auto"],
+                    ["faces", "Faces"],
+                    ["crests", "Crests"],
+                  ] as ["auto" | "faces" | "crests", string][]
+                ).map(([m, lbl]) => (
+                  <button key={m} type="button" className={importMode === m ? "active" : ""} onClick={() => setImportMode(m)}>
+                    {lbl}
+                  </button>
+                ))}
+              </div>
+              <button
+                type="button"
+                className="studio-job-btn wide"
+                disabled={!!busyTool}
+                onClick={() => packInput.current?.click()}
+              >
+                <StudioIcon name="upload" size={14} /> {busyTool === "import" ? "Importing pack…" : "Choose pack images…"}
+              </button>
+              <input
+                ref={packInput}
+                type="file"
+                multiple
+                accept="image/png,image/jpeg,image/webp"
+                hidden
+                onChange={(e) => {
+                  runBulkImport(e.target.files);
+                  e.target.value = "";
+                }}
+              />
+            </div>
+
             {note && <p className="studio-note">{note}</p>}
             {error && <p className="studio-error">{error}</p>}
           </aside>

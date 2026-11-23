@@ -130,6 +130,39 @@ pub struct Act {
     pub reported: bool,
 }
 
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ArcKind {
+    Homesick,
+    PartySpiral,
+    ExtraGrind,
+    AgentPush,
+}
+
+impl ArcKind {
+    pub fn label(self) -> &'static str {
+        match self {
+            ArcKind::Homesick => "Homesickness",
+            ArcKind::PartySpiral => "Late-night spiral",
+            ArcKind::ExtraGrind => "Extra self-training",
+            ArcKind::AgentPush => "Agent pushing move",
+        }
+    }
+}
+
+/// A multi-week autonomous personal storyline for a player at the club.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct PersonalArc {
+    pub player: Id,
+    pub kind: ArcKind,
+    /// 1 = brewing privately, 2 = visible to staff/rumours, 3 = climax / action needed.
+    pub stage: u8,
+    pub started: Date,
+    pub note: String,
+    #[serde(default)]
+    pub heard: Option<Heard>,
+}
+
 /// Free-time state saved with the career.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 pub struct Life {
@@ -148,6 +181,9 @@ pub struct Life {
     /// over), so the day can show where they are before the evening runs.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub plans: Vec<Plan>,
+    /// Ongoing multi-week autonomous player arcs.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub arcs: Vec<PersonalArc>,
 }
 
 /// What someone means to do in the evening of a day.
@@ -310,6 +346,7 @@ pub fn daily(world: &World, career: &mut Career) {
         }
     }
     if career.date.weekday() == 0 {
+        weekly_free_will(world, career, &mut rng);
         staff_report(world, career);
         league_lives(world, career, &mut rng);
     }
@@ -1351,14 +1388,158 @@ fn staff_report(world: &World, career: &mut Career) {
     );
 }
 
-/// The rest of the league, lightly: a few public stories a week.
+/// Weekly autonomous Free Will progression: multi-week personal arcs,
+/// peer-to-peer dressing-room influence, and self-driven player initiative.
+fn weekly_free_will(world: &World, career: &mut Career, rng: &mut Rng) {
+    let club = career.club_id;
+    let club_nation = world.club_nation(club).to_string();
+    let today = career.date;
+    let squad: Vec<Id> = world.squad(club).filter(|p| p.squad == SquadRole::Senior && p.loan.is_none()).map(|p| p.id).collect();
+    if squad.is_empty() {
+        return;
+    }
+
+    // 1. Advance existing personal arcs (stage 1 -> 2 -> 3, then resolve).
+    let mut escalations: Vec<(Id, ArcKind, u8, String)> = Vec::new();
+    for arc in career.talk.life.arcs.iter_mut() {
+        if arc.started.days_until(today) < 6 {
+            continue;
+        }
+        if !squad.contains(&arc.player) {
+            arc.stage = 9;
+            continue;
+        }
+        let pname = world.player(arc.player).map(|p| p.person.full_name()).unwrap_or_default();
+        if arc.stage == 1 && rng.chance(0.55) {
+            arc.stage = 2;
+            arc.heard = Some(match arc.kind {
+                ArcKind::Homesick | ArcKind::ExtraGrind => Heard::Staff,
+                ArcKind::PartySpiral => Heard::Rumour,
+                ArcKind::AgentPush => Heard::Press,
+            });
+            arc.note = match arc.kind {
+                ArcKind::Homesick => format!("{pname} has been withdrawn around the training ground and missing home."),
+                ArcKind::PartySpiral => format!("Word around the club is {pname} has been out late several nights running."),
+                ArcKind::ExtraGrind => format!("{pname} has hired a private coach and is staying late after sessions."),
+                ArcKind::AgentPush => format!("{pname}'s agent has been quietly sounding out rival clubs."),
+            };
+            escalations.push((arc.player, arc.kind, 2, arc.note.clone()));
+        } else if arc.stage == 2 && rng.chance(0.45) {
+            arc.stage = 3;
+            arc.note = match arc.kind {
+                ArcKind::Homesick => format!("{pname} is struggling badly with homesickness — a chat, mentor or language class could help."),
+                ArcKind::PartySpiral => format!("{pname}'s late nights are affecting recovery — discipline or a word is needed."),
+                ArcKind::ExtraGrind => format!("{pname}'s extra self-driven training is paying off with sharper match fitness!"),
+                ArcKind::AgentPush => format!("{pname}'s camp is pushing for talks over his role and future."),
+            };
+            escalations.push((arc.player, arc.kind, 3, arc.note.clone()));
+        } else if arc.stage >= 3 && arc.started.days_until(today) > 28 {
+            arc.stage = 9;
+        }
+    }
+    career.talk.life.arcs.retain(|a| a.stage < 9);
+
+    for (pid, kind, stage, note) in escalations {
+        let (act, heard) = match kind {
+            ArcKind::Homesick => (Activity::Personal, Heard::Staff),
+            ArcKind::PartySpiral => (Activity::NightOut, Heard::Rumour),
+            ArcKind::ExtraGrind => (Activity::ExtraTraining, Heard::Staff),
+            ArcKind::AgentPush => (Activity::Agent, Heard::Press),
+        };
+        log(
+            career,
+            Act { d: today, who: Who::Player(pid), a: act, with: vec![], note: note.clone(), heard: Some(heard), reported: false },
+        );
+        if stage == 3 {
+            match kind {
+                ArcKind::ExtraGrind => {
+                    if let Some(st) = career.players.get_mut(&pid) {
+                        st.condition = (st.condition + 0.05).min(1.0);
+                    }
+                    career.talk.shift_mood(pid, 8);
+                }
+                ArcKind::Homesick | ArcKind::PartySpiral => {
+                    career.talk.shift_mood(pid, -6);
+                }
+                ArcKind::AgentPush => {
+                    career.talk.add(
+                        today,
+                        Draft::new(Topic::Transfer, Scope::Public, 1, note).about(Who::Player(pid)).club(club).truth(Truth::Rumour),
+                    );
+                }
+            }
+        }
+    }
+
+    // 2. Start at most one new personal arc if fewer than 3 active.
+    if career.talk.life.arcs.len() < 3 && rng.chance(0.35) {
+        let pid = *rng.pick(&squad);
+        if !career.talk.life.arcs.iter().any(|a| a.player == pid) {
+            if let Some(p) = world.player(pid) {
+                let t = &p.hidden.personality;
+                let mood = career.talk.mood(pid);
+                let foreign = p.person.nationality != club_nation;
+                let chosen = if foreign && mood < 0 && t.adaptability < 55 {
+                    Some((ArcKind::Homesick, format!("{} has seemed quiet lately.", p.person.first_name)))
+                } else if t.professionalism < 45 && t.extroversion >= 62 {
+                    Some((ArcKind::PartySpiral, format!("{} has been burning the candle at both ends.", p.person.first_name)))
+                } else if t.ambition >= 72 && t.professionalism >= 68 {
+                    Some((ArcKind::ExtraGrind, format!("{} started extra private sessions on his own.", p.person.first_name)))
+                } else if t.ambition >= 75 && mood < -10 {
+                    Some((ArcKind::AgentPush, format!("{} spoke quietly with his agent.", p.person.first_name)))
+                } else {
+                    None
+                };
+                if let Some((kind, note)) = chosen {
+                    career.talk.life.arcs.push(PersonalArc { player: pid, kind, stage: 1, started: today, note, heard: None });
+                }
+            }
+        }
+    }
+
+    // 3. Peer-to-peer dressing-room influence (senior party-lover OR model-pro captain pulling a youngster).
+    let youths: Vec<Id> = squad
+        .iter()
+        .copied()
+        .filter(|&id| world.player(id).is_some_and(|p| p.person.birth_date.age_on(today) <= 21))
+        .collect();
+    if !youths.is_empty() && rng.chance(0.30) {
+        let kid = *rng.pick(&youths);
+        let kid_name = world.player(kid).map(|p| p.person.full_name()).unwrap_or_default();
+        let leader = squad
+            .iter()
+            .copied()
+            .filter(|&id| id != kid)
+            .find(|&id| world.player(id).is_some_and(|p| p.attributes.leadership >= 72 && p.hidden.personality.professionalism >= 72));
+        let partier = squad
+            .iter()
+            .copied()
+            .filter(|&id| id != kid)
+            .find(|&id| world.player(id).is_some_and(|p| p.person.birth_date.age_on(today) >= 24 && p.hidden.personality.professionalism < 45 && p.hidden.personality.extroversion >= 65));
+        if let Some(sen) = partier.filter(|_| rng.chance(0.5)) {
+            let sname = world.player(sen).map(|p| p.person.full_name()).unwrap_or_default();
+            let note = format!("{sname} dragged youngster {kid_name} along on a late night out.");
+            log(career, Act { d: today, who: Who::Player(kid), a: Activity::NightOut, with: vec![Who::Player(sen)], note, heard: Some(Heard::Rumour), reported: false });
+            if let Some(st) = career.players.get_mut(&kid) {
+                st.condition = (st.condition - 0.04).max(0.4);
+            }
+        } else if let Some(cap) = leader {
+            let cname = world.player(cap).map(|p| p.person.full_name()).unwrap_or_default();
+            let note = format!("{cname} stayed behind with {kid_name} for extra finishing and tactical drills.");
+            log(career, Act { d: today, who: Who::Player(kid), a: Activity::ExtraTraining, with: vec![Who::Player(cap)], note, heard: Some(Heard::Staff), reported: false });
+            career.talk.shift_mood(kid, 5);
+        }
+    }
+}
+
+/// The rest of the league, lightly: a few public stories a week + rival star fallout scoops.
 fn league_lives(world: &World, career: &mut Career, rng: &mut Rng) {
     let Some(league) = world.club(career.club_id).map(|c| c.competition_id) else { return };
     let clubs: Vec<Id> = career.season.leagues.get(&league).cloned().unwrap_or_default();
     let mut stories = 0;
     let own = career.club_id;
     for c in clubs.into_iter().filter(|c| *c != own) {
-        if stories >= 2 || !rng.chance(0.12) {
+        if stories >= 3 || !rng.chance(0.18) {
             continue;
         }
         let squad: Vec<&crate::model::Player> = world.squad(c).filter(|p| p.squad == SquadRole::Senior).collect();
@@ -1369,7 +1550,13 @@ fn league_lives(world: &World, career: &mut Career, rng: &mut Rng) {
         let t = &p.hidden.personality;
         let club = world.club(c).map(|x| x.name.clone()).unwrap_or_default();
         let full = p.person.full_name();
-        let (text, topic, truth) = if u16::from(t.impulsiveness) + u16::from(t.controversy) > 110 && rng.chance(0.5) {
+        let (text, topic, truth) = if p.ability >= 68 && (t.ambition >= 72 || t.temperament < 40) && rng.chance(0.42) {
+            (
+                format!("Rival fallout: {full} has reportedly clashed with {club}'s manager and could be open to a move!"),
+                Topic::Transfer,
+                Truth::Rumour,
+            )
+        } else if u16::from(t.impulsiveness) + u16::from(t.controversy) > 110 && rng.chance(0.5) {
             (format!("{club}'s {full} pictured out late in the city."), Topic::Discipline, Truth::True)
         } else if t.ambition >= 70 && rng.chance(0.5) {
             (format!("{full} is said to feel he has outgrown {club}."), Topic::Transfer, Truth::Rumour)
@@ -1388,6 +1575,7 @@ pub fn reset_club(career: &mut Career) {
     career.talk.life.log.clear();
     career.talk.life.queue.clear();
     career.talk.life.plans.clear();
+    career.talk.life.arcs.clear();
     career.talk.memory.last_xi.clear();
 }
 
@@ -1403,4 +1591,90 @@ pub fn known_lately(career: &Career, who: Who, days: i64) -> Vec<&Act> {
         .filter(|a| (a.who == who || a.with.contains(&who)) && a.heard.is_some() && a.d.days_until(today) <= days)
         .take(5)
         .collect()
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct PulseArcRow {
+    pub player_id: Id,
+    pub player_name: String,
+    pub kind: String,
+    pub stage: u8,
+    pub note: String,
+    pub channel: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct PulseActivityRow {
+    pub date: Date,
+    pub who_name: String,
+    pub player_id: Option<Id>,
+    pub activity: String,
+    pub note: String,
+    pub channel: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct FreeWillPulseView {
+    pub arcs: Vec<PulseArcRow>,
+    pub recent: Vec<PulseActivityRow>,
+    pub objections: Vec<crate::career::will::Objection>,
+    pub hidden_count: usize,
+}
+
+/// Fog-of-war Club Pulse: shows only observed personal arcs and heard free-will
+/// activities, alongside current tactical objections for the starting XI.
+pub fn free_will_pulse(world: &World, career: &Career) -> FreeWillPulseView {
+    let today = career.date;
+    let arcs: Vec<PulseArcRow> = career
+        .talk
+        .life
+        .arcs
+        .iter()
+        .filter(|a| a.stage >= 2 && a.heard.is_some())
+        .map(|a| PulseArcRow {
+            player_id: a.player,
+            player_name: world.player(a.player).map(|p| p.person.full_name()).unwrap_or_else(|| "Player".into()),
+            kind: a.kind.label().into(),
+            stage: a.stage,
+            note: a.note.clone(),
+            channel: a.heard.map(|h| h.label()).unwrap_or("Rumour").into(),
+        })
+        .collect();
+    let recent: Vec<PulseActivityRow> = career
+        .talk
+        .life
+        .log
+        .iter()
+        .rev()
+        .filter(|a| a.heard.is_some() && a.d.days_until(today) <= 21)
+        .take(20)
+        .map(|a| PulseActivityRow {
+            date: a.d,
+            who_name: name(world, career, a.who),
+            player_id: match a.who {
+                Who::Player(id) => Some(id),
+                _ => None,
+            },
+            activity: a.a.label().into(),
+            note: a.note.clone(),
+            channel: a.heard.map(|h| h.label()).unwrap_or("Staff").into(),
+        })
+        .collect();
+    let hidden_count = career
+        .talk
+        .life
+        .log
+        .iter()
+        .filter(|a| a.heard.is_none() && a.d.days_until(today) <= 14)
+        .count();
+    let objections = career
+        .clubs
+        .get(&career.club_id)
+        .map(|st| {
+            let t = &st.tactic;
+            let plans = t.slot_plans();
+            crate::career::will::objections(world, career, &t.slots(), &plans, &t.instructions, &t.lineup)
+        })
+        .unwrap_or_default();
+    FreeWillPulseView { arcs, recent, objections, hidden_count }
 }

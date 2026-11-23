@@ -28,6 +28,7 @@ const PATHS: Record<string, string> = {
   saved: "M5 4h11l3 3v13H5zM8 4v5h7V4M8 20v-6h8v6",
   companies: "M4 20V8l5-3v15M9 20V4l11 4v12M4 20h16M12 9h2M16 10h1M12 13h2M16 13h1M12 17h2M16 17h1",
   cups: "M7 4h10v5a5 5 0 0 1-10 0zM7 6H4a3 3 0 0 0 3 4m10-4h3a3 3 0 0 1-3 4M10 14h4v3h-4zM8 20h8",
+  competitions: "M7 4h10v5a5 5 0 0 1-10 0zM7 6H4a3 3 0 0 0 3 4m10-4h3a3 3 0 0 1-3 4M10 14h4v3h-4zM8 20h8",
   dynamics: "M12 4a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5zM5 14a2 2 0 1 0 0 4 2 2 0 0 0 0-4zm14 0a2 2 0 1 0 0 4 2 2 0 0 0 0-4zM12 9v3m0 0-5.5 3m5.5-3 5.5 3",
   states: "M13 2 4 14h7l-1 8 9-12h-7l1-8Z",
   staff: "M9 5h11M9 12h11M9 19h11M4 4l1.5 1.5L7 3M4 11l1.5 1.5L7 10M4 18l1.5 1.5L7 17",

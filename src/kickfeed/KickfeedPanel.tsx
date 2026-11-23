@@ -5,7 +5,7 @@ import Tabs from "../ui/Tabs";
 import { useGameNav } from "../ui/GameNav";
 import { isAiLed, kickfeedApi, setAiLed } from "./api";
 import Avatar, { fmtCount, Verified } from "./Avatar";
-import PostCard, { Rich } from "./PostCard";
+import PostCard from "./PostCard";
 import type { AuthorView, FeedTab, FeedView, OwnKind, PostView, ProfileView, Settings, Suggestion, Suggestions } from "./types";
 import "./kickfeed.css";
 
@@ -32,15 +32,31 @@ function Composer({ me, people, onPosted, onNotice }: { me: AuthorView; people: 
   const [text, setText] = useState("");
   const [tags, setTags] = useState<AuthorView[]>([]);
   const [photo, setPhoto] = useState(false);
+  const [customImage, setCustomImage] = useState<string | null>(null);
   const [picking, setPicking] = useState(false);
   const [q, setQ] = useState("");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+  const imgInput = useRef<HTMLInputElement>(null);
   const k = KINDS.find((x) => x[0] === (kind ?? "status"))!;
   const found = useMemo(() => {
     const f = q.trim().toLowerCase();
     return people.filter((p) => !tags.some((t) => t.key === p.key) && (!f || p.name.toLowerCase().includes(f) || p.handle.toLowerCase().includes(f))).slice(0, 8);
   }, [people, tags, q]);
+  const pickFile = (file?: File | null) => {
+    if (!file) return;
+    if (file.size > 4 * 1024 * 1024) {
+      setErr("Image must be under 4 MB.");
+      return;
+    }
+    const r = new FileReader();
+    r.onload = () => {
+      setCustomImage(String(r.result));
+      setPhoto(false);
+      setErr(null);
+    };
+    r.readAsDataURL(file);
+  };
   const post = () => {
     if (!text.trim()) return;
     setBusy(true);
@@ -51,11 +67,13 @@ function Composer({ me, people, onPosted, onNotice }: { me: AuthorView; people: 
         text.trim(),
         tags.map((t) => t.author),
         photo,
+        customImage,
       )
       .then((d) => {
         setText("");
         setTags([]);
         setPhoto(false);
+        setCustomImage(null);
         setKind(led ? null : "status");
         if (d.said) onNotice(d.said);
         onPosted();
@@ -69,6 +87,14 @@ function Composer({ me, people, onPosted, onNotice }: { me: AuthorView; people: 
         <Avatar a={me} size={44} />
         <textarea value={text} onChange={(e) => setText(e.target.value)} placeholder={k[2]} maxLength={280} rows={text.length > 80 ? 4 : 2} />
       </div>
+      {customImage && (
+        <div className="kf-custom-preview">
+          <img src={customImage} alt="Upload preview" />
+          <button type="button" className="secondary small" onClick={() => setCustomImage(null)}>
+            × Remove photo
+          </button>
+        </div>
+      )}
       {tags.length > 0 && (
         <div className="kf-tags">
           {tags.map((t) => (
@@ -123,9 +149,13 @@ function Composer({ me, people, onPosted, onNotice }: { me: AuthorView; people: 
           <button type="button" className={`kf-tool ${picking ? "on" : ""}`} onClick={() => setPicking(!picking)} data-tip="Tag a person or a club">
             @ Tag
           </button>
-          <button type="button" className={`kf-tool ${photo ? "on" : ""}`} onClick={() => setPhoto(!photo)} data-tip="Add a photo: the image studio draws it when you click it in the feed">
-            ▣ Photo
+          <button type="button" className={`kf-tool ${photo ? "on" : ""}`} onClick={() => { setPhoto(!photo); if (!photo) setCustomImage(null); }} data-tip="Add an AI photo drawn by the Image Studio">
+            ✨ AI Photo
           </button>
+          <button type="button" className={`kf-tool ${customImage ? "on" : ""}`} onClick={() => imgInput.current?.click()} data-tip="Upload any image or Studio graphic to attach to your post">
+            📷 Upload
+          </button>
+          <input ref={imgInput} type="file" accept="image/*" style={{ display: "none" }} onChange={(e) => pickFile(e.target.files?.[0])} />
           <span className="kf-hint">
             {led && !kind ? "The fans, the board and anyone you tag read it and react. Pick a type only as a hint." : k[3]}
           </span>
@@ -428,11 +458,13 @@ export default function KickfeedPanel({ refresh, onRead }: { refresh?: number; o
   const [settings, setSettings] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [notesOpen, setNotesOpen] = useState(false);
+  const [query, setQuery] = useState("");
+  const [searchDraft, setSearchDraft] = useState("");
   const timer = useRef<number>();
 
   const load = useCallback(() => {
     kickfeedApi
-      .feed(tab)
+      .feed(tab, undefined, query || null)
       .then((f) => {
         setAiLed(f.ai_led);
         setV(f);
@@ -440,7 +472,7 @@ export default function KickfeedPanel({ refresh, onRead }: { refresh?: number; o
         setError(null);
       })
       .catch((e) => setError(String(e)));
-  }, [tab]);
+  }, [tab, query]);
   useEffect(load, [load, refresh]);
   useEffect(() => {
     const un = listen("kickfeed-changed", () => load());
@@ -448,6 +480,11 @@ export default function KickfeedPanel({ refresh, onRead }: { refresh?: number; o
       un.then((f) => f()).catch(() => {});
     };
   }, [load]);
+
+  const filterBy = (tag: string) => {
+    setQuery(tag);
+    setSearchDraft(tag);
+  };
 
   const say = (s: string) => {
     setNotice(s);
@@ -463,7 +500,7 @@ export default function KickfeedPanel({ refresh, onRead }: { refresh?: number; o
     const all = [...(v?.posts ?? []), ...extra];
     const last = all[all.length - 1];
     if (!last) return;
-    kickfeedApi.feed(tab, last.id).then((f) => {
+    kickfeedApi.feed(tab, last.id, query || null).then((f) => {
       setExtra((xs) => [...xs, ...f.posts]);
       setV((x) => (x ? { ...x, more: f.more } : x));
     });
@@ -551,6 +588,32 @@ export default function KickfeedPanel({ refresh, onRead }: { refresh?: number; o
       </div>
 
       <div className="kf-main">
+        <div className="kf-card kf-search-bar">
+          <input
+            type="search"
+            value={searchDraft}
+            onChange={(e) => setSearchDraft(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") setQuery(searchDraft.trim());
+            }}
+            placeholder="Search posts, #hashtags, players or clubs…"
+          />
+          <button type="button" className="secondary small" onClick={() => setQuery(searchDraft.trim())}>
+            Search
+          </button>
+          {query && (
+            <button
+              type="button"
+              className="secondary small"
+              onClick={() => {
+                setQuery("");
+                setSearchDraft("");
+              }}
+            >
+              × Clear ({query})
+            </button>
+          )}
+        </div>
         {v.settings.off && (
           <div className="kf-card kf-off">
             Kickfeed is switched off, so nobody is posting.{" "}
@@ -564,9 +627,9 @@ export default function KickfeedPanel({ refresh, onRead }: { refresh?: number; o
             {notice}
           </div>
         )}
-        {tab === "following" && <FollowSuggestions onOpen={setProfile} onNotice={say} />}
-        {(tab === "for_you" || tab === "mine") && <Composer me={v.me} people={v.people} onPosted={load} onNotice={say} />}
-        {v.drafts.length > 0 && tab !== "fans" && tab !== "media" && (
+        {tab === "following" && !query && <FollowSuggestions onOpen={setProfile} onNotice={say} />}
+        {(tab === "for_you" || tab === "mine") && !query && <Composer me={v.me} people={v.people} onPosted={load} onNotice={say} />}
+        {v.drafts.length > 0 && tab !== "fans" && tab !== "media" && !query && (
           <div className="kf-card kf-drafts">
             <h4>Club announcements to approve</h4>
             {v.drafts.map((d) => (
@@ -575,9 +638,13 @@ export default function KickfeedPanel({ refresh, onRead }: { refresh?: number; o
           </div>
         )}
         {posts.map((p) => (
-          <PostCard key={p.id} post={p} me={v.me} onOpen={setProfile} onChanged={replace} onNotice={say} />
+          <PostCard key={p.id} post={p} me={v.me} onOpen={setProfile} onChanged={replace} onNotice={say} onHashtag={filterBy} />
         ))}
-        {!posts.length && <div className="kf-card kf-empty">Nothing here yet. Press Continue and people will start posting about what happens.</div>}
+        {!posts.length && (
+          <div className="kf-card kf-empty">
+            {query ? `No posts matching "${query}".` : "Nothing here yet. Press Continue and people will start posting about what happens."}
+          </div>
+        )}
         {v.more && (
           <button type="button" className="kf-more" onClick={more}>
             Show older posts
@@ -602,12 +669,15 @@ export default function KickfeedPanel({ refresh, onRead }: { refresh?: number; o
           <div className="kf-card kf-trending">
             <h4>Trending</h4>
             {v.trending.map((t) => (
-              <div key={t.tag} className="kf-trend">
-                <div className="kf-trend-tag">
-                  <Rich text={t.tag} tags={[]} onOpen={() => {}} />
-                </div>
+              <button
+                key={t.tag}
+                type="button"
+                className={`kf-trend kf-trend-btn ${query.toLowerCase() === t.tag.toLowerCase() ? "active" : ""}`}
+                onClick={() => filterBy(query.toLowerCase() === t.tag.toLowerCase() ? "" : t.tag)}
+              >
+                <div className="kf-trend-tag">{t.tag}</div>
                 <div className="muted small">{t.posts} posts</div>
-              </div>
+              </button>
             ))}
           </div>
         )}

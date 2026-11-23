@@ -1584,6 +1584,217 @@ pub struct CompetitionDetail {
 /// Euro Nations Series).
 pub fn competition_detail(world: &World, career: &Career, competition_id: Option<Id>, intl_key: Option<&str>) -> Option<CompetitionDetail> {
     if let Some(key) = intl_key.filter(|k| !k.is_empty()) {
+        if key == "club_friendlies" {
+            let mut fixtures: Vec<FixtureRow> = career
+                .season
+                .fixtures
+                .iter()
+                .filter(|f| f.kind == FixtureKind::Friendly)
+                .map(|f| {
+                    let r = f.result.as_ref();
+                    FixtureRow {
+                        id: f.id,
+                        date: f.date,
+                        competition_id: f.competition_id,
+                        competition: "Club Friendly".into(),
+                        kind: f.kind,
+                        round_name: if f.neutral { "Exhibition".into() } else { "Friendly".into() },
+                        round: f.round,
+                        home_id: f.home,
+                        home: world.club(f.home).map(|c| c.name.clone()).unwrap_or_default(),
+                        home_kit: kit(world, f.home, false),
+                        away_id: f.away,
+                        away: world.club(f.away).map(|c| c.name.clone()).unwrap_or_default(),
+                        away_kit: kit(world, f.away, true),
+                        neutral: f.neutral,
+                        venue: world.stadium(f.home).map(|s| s.name.clone()).unwrap_or_default(),
+                        home_goals: r.map(|r| r.home_goals),
+                        away_goals: r.map(|r| r.away_goals),
+                        penalties: r.and_then(|r| r.penalties),
+                        extra_time: r.is_some_and(|r| r.extra_time),
+                        attendance: r.map(|r| r.attendance),
+                        away_attendance: r.map(|r| r.away_attendance),
+                        leg: f.leg,
+                        aggregate: None,
+                        kickoff: "15:00".into(),
+                        kickoff_set: false,
+                    }
+                })
+                .collect();
+            fixtures.sort_by_key(|f| (f.date, f.id));
+            return Some(CompetitionDetail {
+                title: "Club Friendlies & Testimonials".into(),
+                subtitle: "Pre-season exhibitions, testimonials & mid-season friendlies".into(),
+                kind: "friendly".into(),
+                nation: String::new(),
+                nation_name: "Club Other".into(),
+                intl_key: Some("club_friendlies".into()),
+                competition_id: None,
+                rules: vec![
+                    ("Category".into(), "Club · Other Competitions".into()),
+                    ("Format".into(), "Single exhibition matches & pre-season friendlies".into()),
+                    ("Substitutions".into(), "Unlimited fitness rotation allowed".into()),
+                    ("Matches this season".into(), fixtures.len().to_string()),
+                ],
+                table: None,
+                cup: None,
+                fixtures,
+                intl_groups: Vec::new(),
+                intl_fixtures: Vec::new(),
+                top_scorers: Vec::new(),
+                top_assists: Vec::new(),
+                top_rated: Vec::new(),
+                past_winners: Vec::new(),
+            });
+        }
+        if key == "world_club" {
+            // World Club Championship: elite global club ranking & reigning continental/league holders.
+            let mut elite: Vec<&crate::model::Club> = world.clubs.iter().collect();
+            elite.sort_by(|a, b| b.reputation.cmp(&a.reputation).then(a.id.cmp(&b.id)));
+            elite.truncate(16);
+            let rows: Vec<TableRowView> = elite
+                .iter()
+                .enumerate()
+                .map(|(i, c)| {
+                    let s = career.season.fixtures.iter().filter(|f| f.result.is_some() && (f.home == c.id || f.away == c.id)).fold(
+                        (0u16, 0u16, 0u16, 0u16, 0u16, 0u16),
+                        |(p, w, d, l, gf, ga), f| {
+                            let r = f.result.as_ref().unwrap();
+                            let (g_for, g_ag) = if f.home == c.id { (r.home_goals, r.away_goals) } else { (r.away_goals, r.home_goals) };
+                            (
+                                p + 1,
+                                w + u16::from(g_for > g_ag),
+                                d + u16::from(g_for == g_ag),
+                                l + u16::from(g_for < g_ag),
+                                gf + u16::from(g_for),
+                                ga + u16::from(g_ag),
+                            )
+                        },
+                    );
+                    TableRowView {
+                        position: (i + 1) as u8,
+                        club_id: c.id,
+                        club: c.name.clone(),
+                        played: s.0,
+                        won: s.1,
+                        drawn: s.2,
+                        lost: s.3,
+                        goals_for: s.4,
+                        goals_against: s.5,
+                        goal_difference: i32::from(s.4) - i32::from(s.5),
+                        points: s.1 * 3 + s.2,
+                        form: String::new(),
+                        zone: if i < 4 { "promotion".into() } else { String::new() },
+                    }
+                })
+                .collect();
+            let past_winners: Vec<PastWinnerRow> = career
+                .history
+                .iter()
+                .rev()
+                .filter_map(|h| {
+                    let cid = h.cup_winners.iter().find(|(cid, _)| world.competition(*cid).is_some_and(|c| c.is_continental() && c.level == 1)).map(|(_, club)| *club)?;
+                    Some(PastWinnerRow {
+                        season: h.year,
+                        winner: world.club(cid).map(|c| c.name.clone()).unwrap_or_default(),
+                        club_id: Some(cid),
+                        nation_code: None,
+                    })
+                })
+                .collect();
+            return Some(CompetitionDetail {
+                title: "World Club Championship".into(),
+                subtitle: "Global Club Competition · Top 16 World Contenders".into(),
+                kind: "global".into(),
+                nation: String::new(),
+                nation_name: "World".into(),
+                intl_key: Some("world_club".into()),
+                competition_id: None,
+                rules: vec![
+                    ("Scope".into(), "Global · Club World Competition".into()),
+                    ("Qualification".into(), "Continental champions & highest-ranked world clubs".into()),
+                    ("Format".into(), "Global rankings & elite club showcase (Top 16)".into()),
+                ],
+                table: Some(TableView {
+                    competition_id: 0,
+                    name: "World Club Championship — Global Seeds".into(),
+                    rows,
+                }),
+                cup: None,
+                fixtures: Vec::new(),
+                intl_groups: Vec::new(),
+                intl_fixtures: Vec::new(),
+                top_scorers: Vec::new(),
+                top_assists: Vec::new(),
+                top_rated: Vec::new(),
+                past_winners,
+            });
+        }
+        if key == "intl_friendlies" {
+            let kit = |code: &str| {
+                let (p, s) = super::intl::data::colours(code);
+                KitView { primary: p, secondary: s, pattern: crate::model::KitPattern::Plain, crest: (crate::rng::hash_str(code) & 0xffff_ffff) as u32, code: code.into() }
+            };
+            let mut intl_fixtures: Vec<FixtureRow> = career
+                .intl
+                .fixtures
+                .iter()
+                .filter(|f| f.edition.is_empty() || f.edition.contains("friendly"))
+                .map(|f| {
+                    let r = f.result.as_ref();
+                    FixtureRow {
+                        id: f.id,
+                        date: f.date,
+                        competition_id: 0,
+                        competition: "International Friendly".into(),
+                        kind: FixtureKind::Friendly,
+                        round_name: if f.label.is_empty() { "Friendly".into() } else { f.label.clone() },
+                        round: 0,
+                        home_id: 0,
+                        home: super::intl::play::nation_name(world, &f.home),
+                        home_kit: kit(&f.home),
+                        away_id: 0,
+                        away: super::intl::play::nation_name(world, &f.away),
+                        away_kit: kit(&f.away),
+                        neutral: f.neutral,
+                        venue: f.venue.clone(),
+                        home_goals: r.map(|r| r.home_goals),
+                        away_goals: r.map(|r| r.away_goals),
+                        penalties: r.and_then(|r| r.penalties),
+                        extra_time: r.is_some_and(|r| r.extra_time),
+                        attendance: r.map(|r| r.attendance),
+                        away_attendance: r.map(|r| r.away_attendance),
+                        leg: f.leg,
+                        aggregate: None,
+                        kickoff: "20:00".into(),
+                        kickoff_set: true,
+                    }
+                })
+                .collect();
+            intl_fixtures.sort_by_key(|f| (f.date, f.id));
+            return Some(CompetitionDetail {
+                title: "International Friendlies".into(),
+                subtitle: "National team friendly matches during international breaks".into(),
+                kind: "international".into(),
+                nation: String::new(),
+                nation_name: "International".into(),
+                intl_key: Some("intl_friendlies".into()),
+                competition_id: None,
+                rules: vec![
+                    ("Category".into(), "Nation Competitions · Friendlies".into()),
+                    ("Fixtures".into(), intl_fixtures.len().to_string()),
+                ],
+                table: None,
+                cup: None,
+                fixtures: Vec::new(),
+                intl_groups: Vec::new(),
+                intl_fixtures,
+                top_scorers: Vec::new(),
+                top_assists: Vec::new(),
+                top_rated: Vec::new(),
+                past_winners: Vec::new(),
+            });
+        }
         let intl = &career.intl;
         let ed = intl.edition(key).or_else(|| intl.editions.iter().rev().find(|e| e.comp == key))?;
         let mut intl_groups = Vec::new();
@@ -1863,3 +2074,229 @@ pub fn competition_detail(world: &World, career: &Career, competition_id: Option
         past_winners,
     })
 }
+
+#[derive(Debug, Clone, Serialize)]
+pub struct CompetitionHubEntry {
+    pub competition_id: Option<Id>,
+    pub intl_key: Option<String>,
+    pub name: String,
+    pub subtitle: String,
+    pub nation: String,
+    pub nation_name: String,
+    pub kind: String,
+    pub tier: Option<u8>,
+    pub level: u8,
+    pub holder: Option<String>,
+    pub user_in: bool,
+    pub matches_played: u32,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct CompetitionsHubView {
+    pub own_nation: String,
+    pub club_domestic: Vec<CompetitionHubEntry>,
+    pub club_continental: Vec<CompetitionHubEntry>,
+    pub club_global: Vec<CompetitionHubEntry>,
+    pub club_other: Vec<CompetitionHubEntry>,
+    pub nation_continental: Vec<CompetitionHubEntry>,
+    pub nation_world: Vec<CompetitionHubEntry>,
+    pub nation_other: Vec<CompetitionHubEntry>,
+}
+
+/// Categorized Competitions Hub: Club competitions (Domestic, Continental,
+/// Global, Other) and National Team competitions (Continental, World, Other).
+pub fn competitions_hub(world: &World, career: &Career) -> CompetitionsHubView {
+    let own = world.club_nation(career.club_id).to_string();
+    let mut club_domestic = Vec::new();
+    let mut club_continental = Vec::new();
+
+    for c in &world.competitions {
+        let nation_name = world.nation_name(&c.nation);
+        let played = career.season.fixtures.iter().filter(|f| f.competition_id == c.id && f.result.is_some()).count() as u32;
+        let user_in = career
+            .season
+            .fixtures
+            .iter()
+            .any(|f| f.competition_id == c.id && (f.home == career.club_id || f.away == career.club_id))
+            || world.club(career.club_id).is_some_and(|cl| cl.competition_id == c.id);
+        let holder = career
+            .history
+            .last()
+            .and_then(|h| {
+                h.champions
+                    .iter()
+                    .chain(h.cup_winners.iter())
+                    .find(|(cid, _)| *cid == c.id)
+                    .and_then(|(_, club_id)| world.club(*club_id))
+                    .map(|cl| cl.name.clone())
+            });
+        if c.is_continental() {
+            club_continental.push(CompetitionHubEntry {
+                competition_id: Some(c.id),
+                intl_key: None,
+                name: c.name.clone(),
+                subtitle: match c.level {
+                    1 => "Europe's premier club league & knockout".into(),
+                    2 => "Second-tier European club competition".into(),
+                    3 => "Third-tier European club competition".into(),
+                    4 => "European Super Cup · Champions clash".into(),
+                    _ => "European club competition".into(),
+                },
+                nation: c.nation.clone(),
+                nation_name,
+                kind: "continental".into(),
+                tier: None,
+                level: c.level,
+                holder,
+                user_in,
+                matches_played: played,
+            });
+        } else {
+            let subtitle = if c.kind == CompetitionKind::League {
+                format!("{nation_name} · Tier {}", c.tier.unwrap_or(1))
+            } else {
+                format!("{nation_name} · Domestic Cup")
+            };
+            club_domestic.push(CompetitionHubEntry {
+                competition_id: Some(c.id),
+                intl_key: None,
+                name: c.name.clone(),
+                subtitle,
+                nation: c.nation.clone(),
+                nation_name,
+                kind: if c.kind == CompetitionKind::League { "league".into() } else { "cup".into() },
+                tier: c.tier,
+                level: 0,
+                holder,
+                user_in,
+                matches_played: played,
+            });
+        }
+    }
+
+    club_domestic.sort_by_key(|e| (e.nation != own, e.nation_name.clone(), e.kind != "league", e.tier.unwrap_or(99), e.name.clone()));
+    club_continental.sort_by_key(|e| (e.level, e.name.clone()));
+
+    let top_euro_holder = career.history.last().and_then(|h| {
+        h.cup_winners
+            .iter()
+            .find(|(cid, _)| world.competition(*cid).is_some_and(|c| c.is_continental() && c.level == 1))
+            .and_then(|(_, cl)| world.club(*cl))
+            .map(|c| c.name.clone())
+    });
+    let club_global = vec![CompetitionHubEntry {
+        competition_id: None,
+        intl_key: Some("world_club".into()),
+        name: "World Club Championship".into(),
+        subtitle: "Global club standings & reigning continental champions".into(),
+        nation: "INT".into(),
+        nation_name: "World".into(),
+        kind: "global".into(),
+        tier: None,
+        level: 1,
+        holder: top_euro_holder,
+        user_in: false,
+        matches_played: 0,
+    }];
+
+    let friendly_played = career.season.fixtures.iter().filter(|f| f.kind == FixtureKind::Friendly && f.result.is_some()).count() as u32;
+    let club_other = vec![CompetitionHubEntry {
+        competition_id: None,
+        intl_key: Some("club_friendlies".into()),
+        name: "Friendlies & Testimonials".into(),
+        subtitle: "Pre-season tours, testimonials & exhibition matches".into(),
+        nation: String::new(),
+        nation_name: "Club Exhibitions".into(),
+        kind: "friendly".into(),
+        tier: None,
+        level: 0,
+        holder: None,
+        user_in: career.season.fixtures.iter().any(|f| f.kind == FixtureKind::Friendly && (f.home == career.club_id || f.away == career.club_id)),
+        matches_played: friendly_played,
+    }];
+
+    // National team competitions grouped into Continental (Euro Crown / Nations Series), World (Globe Cup), and Other (Friendlies).
+    let mut nation_continental = Vec::new();
+    let mut nation_world = Vec::new();
+    let mut seen_comp = std::collections::HashSet::new();
+    for ed in career.intl.editions.iter().rev() {
+        if !seen_comp.insert(ed.comp.clone()) {
+            continue;
+        }
+        let played = career.intl.fixtures.iter().filter(|f| f.edition == ed.key && f.result.is_some()).count() as u32;
+        let holder = ed.winner.as_deref().map(|code| super::intl::play::nation_name(world, code)).or_else(|| {
+            career
+                .intl
+                .editions
+                .iter()
+                .rev()
+                .find(|x| x.comp == ed.comp && x.winner.is_some())
+                .and_then(|x| x.winner.as_deref())
+                .map(|code| super::intl::play::nation_name(world, code))
+        });
+        let user_in = career
+            .intl
+            .user_nation
+            .as_deref()
+            .is_some_and(|un| career.intl.fixtures.iter().any(|f| f.edition == ed.key && (f.home == un || f.away == un)));
+        let is_world = ed.comp.contains("globe") || ed.name.to_lowercase().contains("globe");
+        let entry = CompetitionHubEntry {
+            competition_id: None,
+            intl_key: Some(ed.key.clone()),
+            name: ed.name.clone(),
+            subtitle: if ed.comp.contains("_q") {
+                format!("Qualifying campaign · {}", ed.year)
+            } else {
+                format!("Major international tournament · {}", ed.year)
+            },
+            nation: if is_world { "INT".into() } else { "EUR".into() },
+            nation_name: if is_world { "World".into() } else { "Europe".into() },
+            kind: "international".into(),
+            tier: if ed.comp.contains("_q") { Some(2) } else { Some(1) },
+            level: 0,
+            holder,
+            user_in,
+            matches_played: played,
+        };
+        if is_world {
+            nation_world.push(entry);
+        } else {
+            nation_continental.push(entry);
+        }
+    }
+    nation_continental.sort_by_key(|e| (e.tier.unwrap_or(9), e.name.clone()));
+    nation_world.sort_by_key(|e| (e.tier.unwrap_or(9), e.name.clone()));
+
+    let intl_fr_played = career
+        .intl
+        .fixtures
+        .iter()
+        .filter(|f| (f.edition.is_empty() || f.edition.contains("friendly")) && f.result.is_some())
+        .count() as u32;
+    let nation_other = vec![CompetitionHubEntry {
+        competition_id: None,
+        intl_key: Some("intl_friendlies".into()),
+        name: "International Friendlies".into(),
+        subtitle: "Senior national team friendly matches".into(),
+        nation: "INT".into(),
+        nation_name: "International".into(),
+        kind: "friendly".into(),
+        tier: None,
+        level: 0,
+        holder: None,
+        user_in: career.intl.user_nation.is_some(),
+        matches_played: intl_fr_played,
+    }];
+
+    CompetitionsHubView {
+        own_nation: own,
+        club_domestic,
+        club_continental,
+        club_global,
+        club_other,
+        nation_continental,
+        nation_world,
+        nation_other,
+    }
+}
+

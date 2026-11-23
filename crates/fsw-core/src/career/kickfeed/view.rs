@@ -70,6 +70,7 @@ pub struct CommentView {
 pub struct Card {
     /// The fixture, for the match details (Rule #13).
     pub fixture: u32,
+    pub competition_id: Id,
     pub home: Id,
     pub away: Id,
     pub home_name: String,
@@ -94,6 +95,15 @@ pub struct PhotoView {
 }
 
 #[derive(Debug, Clone, Serialize)]
+pub struct QuotePreview {
+    pub id: u32,
+    pub by_name: String,
+    pub by_handle: String,
+    pub text: String,
+    pub when: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
 pub struct PostView {
     pub id: u32,
     pub by: AuthorView,
@@ -106,7 +116,10 @@ pub struct PostView {
     pub text: String,
     pub tags: Vec<AuthorView>,
     pub photo: Option<PhotoView>,
+    pub custom_image: Option<String>,
     pub card: Option<Card>,
+    pub quote: Option<QuotePreview>,
+    pub poll: Option<super::Poll>,
     pub likes: u32,
     pub liked: bool,
     /// The best-known people who liked it.
@@ -116,6 +129,9 @@ pub struct PostView {
     /// The staff can be asked what it means.
     pub can_ask: bool,
     pub asked: bool,
+    /// Manager can warn/fine/order-delete on a player's risky post.
+    pub can_manage: bool,
+    pub managed_action: Option<String>,
     pub own: bool,
     pub draft: bool,
     pub ai: bool,
@@ -308,6 +324,7 @@ fn card(world: &World, career: &Career, p: &Post) -> Option<Card> {
     let ko = f.ko();
     Some(Card {
         fixture: f.id,
+        competition_id: f.competition_id,
         home: f.home,
         away: f.away,
         home_name: n(f.home),
@@ -358,6 +375,16 @@ pub fn post(world: &World, career: &Career, p: &Post, now: u16, all_comments: bo
     liked_by.sort_by_key(|x| std::cmp::Reverse(x.0));
     let can_ask = p.hint.is_some() || matches!(p.kind, PostKind::Cryptic | PostKind::Dropped | PostKind::Rant | PostKind::Sleuth);
     let ours = |a: Author| club_of(world, career, a) == Some(career.club_id) && matches!(a, Author::Player(_));
+    let can_manage = ours(p.by)
+        && p.managed_action.is_none()
+        && matches!(p.kind, PostKind::NightOut | PostKind::Rant | PostKind::Cryptic | PostKind::Dropped | PostKind::Leak | PostKind::ReplyCritics);
+    let quote = p.quote_of.and_then(|qid| career.kickfeed.post(qid)).map(|qp| QuotePreview {
+        id: qp.id,
+        by_name: name(world, career, qp.by),
+        by_handle: handle(world, career, qp.by),
+        text: qp.text.clone(),
+        when: when(today, now, qp.d, qp.minute),
+    });
     PostView {
         id: p.id,
         by: author(world, career, p.by),
@@ -370,7 +397,10 @@ pub fn post(world: &World, career: &Career, p: &Post, now: u16, all_comments: bo
         text: p.text.clone(),
         tags: p.tags.iter().map(|t| author(world, career, *t)).collect(),
         photo: photo(&p.photo),
+        custom_image: p.custom_image.clone(),
         card: card(world, career, p),
+        quote,
+        poll: p.poll.clone(),
         likes: p.fan_likes + p.likes.len() as u32,
         liked: p.liked_by_user(),
         liked_by: liked_by.into_iter().take(3).map(|x| x.1).collect(),
@@ -378,6 +408,8 @@ pub fn post(world: &World, career: &Career, p: &Post, now: u16, all_comments: bo
         importance: p.importance,
         can_ask: can_ask && (ours(p.by) || p.tags.iter().any(|t| ours(*t))),
         asked: p.asked,
+        can_manage,
+        managed_action: p.managed_action.clone(),
         own: p.by == Author::User,
         draft: p.draft,
         ai: p.words == Words::Ai,
@@ -444,8 +476,28 @@ fn trending(world: &World, career: &Career, now: u16) -> Vec<Trend> {
 
 /// The feed. `before` pages back (post id); `limit` posts.
 pub fn feed(world: &World, career: &Career, tab: &str, before: Option<u32>, limit: usize, now: u16) -> FeedView {
+    feed_filtered(world, career, tab, before, limit, now, None)
+}
+
+/// The feed with optional text or `#hashtag` search query.
+pub fn feed_filtered(world: &World, career: &Career, tab: &str, before: Option<u32>, limit: usize, now: u16, query: Option<&str>) -> FeedView {
     let kf: &Kickfeed = &career.kickfeed;
-    let mut list: Vec<&Post> = kf.posts.iter().filter(|p| visible(career, p, now) && tab_filter(world, career, tab, p)).collect();
+    let q_low = query.map(|s| s.trim().to_lowercase()).filter(|s| !s.is_empty());
+    let mut list: Vec<&Post> = kf
+        .posts
+        .iter()
+        .filter(|p| {
+            if !visible(career, p, now) {
+                return false;
+            }
+            if let Some(ref q) = q_low {
+                let by_name = name(world, career, p.by).to_lowercase();
+                let by_h = handle(world, career, p.by).to_lowercase();
+                return p.text.to_lowercase().contains(q) || by_name.contains(q) || by_h.contains(q);
+            }
+            tab_filter(world, career, tab, p)
+        })
+        .collect();
     list.sort_by_key(|p| std::cmp::Reverse((p.d, p.minute, p.id)));
     let start = before.and_then(|b| list.iter().position(|p| p.id == b).map(|i| i + 1)).unwrap_or(0);
     let page: Vec<PostView> = list.iter().skip(start).take(limit).map(|p| post(world, career, p, now, false)).collect();

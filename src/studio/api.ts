@@ -22,6 +22,25 @@ export const studioApi = {
   kinds: (who: BrowseWho) => invoke<{ key: string; label: string }[]>("studio_kinds", { who }),
   bulkPlan: (bulk: BulkRequest) => invoke<BulkPlan>("studio_bulk_plan", { bulk }),
   bulk: (bulk: BulkRequest) => invoke<BulkPlan>("studio_bulk", { bulk }),
+  quickBatch: (preset: "starting_xi" | "full_squad" | "staff" | "league_crests", opts?: { skipDone?: boolean; quality?: ImageQuality; style?: string }) =>
+    invoke<BulkPlan>("studio_quick_batch", {
+      preset,
+      skipDone: opts?.skipDone ?? true,
+      quality: opts?.quality ?? null,
+      style: opts?.style ?? null,
+    }),
+  storageInfo: () =>
+    invoke<{
+      total_bytes: number;
+      total_pictures: number;
+      starred_pictures: number;
+      prunable_drafts: number;
+      prunable_bytes: number;
+      targets_count: number;
+    }>("studio_storage_info"),
+  pruneDrafts: () => invoke<{ removed_pictures: number; freed_bytes: number }>("studio_prune_drafts"),
+  bulkImport: (items: { filename: string; data_url: string }[], mode: "auto" | "faces" | "crests") =>
+    invoke<{ imported: number; skipped: number; details: string[] }>("studio_bulk_import", { items, mode }),
   choose: (target: Target, slot: string, id: string | null) => invoke<StudioView>("studio_choose", { target, slot, id }),
   remove: (target: Target, id: string) => invoke<StudioView>("studio_delete", { target, id }),
   update: (target: Target, id: string, change: { favourite?: boolean; focus?: [number, number] }) =>

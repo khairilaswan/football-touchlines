@@ -869,3 +869,137 @@ pub fn user_comment_wave(world: &World, career: &mut Career, post: u32, cid: u32
         }
     }
 }
+
+/// Attaches a custom uploaded/Studio data-URL image to a freshly published post.
+pub fn set_custom_image(career: &mut Career, post_id: u32, image: Option<String>) {
+    if let Some(img) = image.filter(|s| !s.trim().is_empty()) {
+        if let Some(p) = career.kickfeed.post_mut(post_id) {
+            p.custom_image = Some(img);
+        }
+    }
+}
+
+/// Quote-post an earlier Kickfeed post (e.g., replying to a rival's banter or amplifying a player's win).
+pub fn quote_post(world: &World, career: &mut Career, target_id: u32, text: &str, say: Say) -> Result<(u32, String), String> {
+    let target = career.kickfeed.post(target_id).cloned().ok_or("Original post not found.")?;
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        return Err("Write something to add to your quote-post.".into());
+    }
+    let tone = match say {
+        Say::Praise | Say::Support => Tone::Proud,
+        Say::Banter => Tone::Funny,
+        Say::Criticise => Tone::Critical,
+        Say::Neutral => Tone::Neutral,
+    };
+    let kind = match say {
+        Say::Praise | Say::Support => K::Praise,
+        Say::Banter => K::Gloat,
+        Say::Criticise => K::ReplyCritics,
+        Say::Neutral => K::Status,
+    };
+    let mut tags = vec![target.by];
+    tags.dedup();
+    let minute = crate::career::agenda::minute(career);
+    let pid = publish(
+        world,
+        career,
+        Draft {
+            d: Some(career.date),
+            minute,
+            by: Author::User,
+            kind,
+            tone,
+            text: trimmed.to_string(),
+            topic: format!("Quoted post #{target_id}"),
+            tags,
+            photo: None,
+            importance: 6,
+            hint: None,
+            draft: false,
+            fixture: target.fixture,
+        },
+    );
+    if let Some(p) = career.kickfeed.post_mut(pid) {
+        p.quote_of = Some(target_id);
+    }
+    let author_name = name(world, career, target.by);
+    let said = match say {
+        Say::Praise | Say::Support => {
+            if let Some(who) = target.by.who() {
+                relations::adjust(career, who, Who::User, 4, 2, 0);
+            }
+            career.kickfeed.fan_mood = (career.kickfeed.fan_mood + 2).clamp(-100, 100);
+            format!("Quote-posted {author_name} — fans and the dressing room liked the backing.")
+        }
+        Say::Banter => {
+            career.kickfeed.fan_mood = (career.kickfeed.fan_mood + 3).clamp(-100, 100);
+            format!("Quote-posted {author_name} with banter — the timeline is buzzing!")
+        }
+        Say::Criticise => {
+            if let Some(who) = target.by.who() {
+                relations::adjust(career, who, Who::User, -8, -4, 0);
+            }
+            format!("Publicly called out {author_name} in a quote-post — expect a sharp reaction.")
+        }
+        Say::Neutral => format!("Quote-posted {author_name}."),
+    };
+    Ok((pid, said))
+}
+
+/// Casts the human player's vote in an interactive Kickfeed fan poll.
+pub fn vote_poll(career: &mut Career, post_id: u32, option_idx: usize) -> Result<String, String> {
+    let p = career.kickfeed.post_mut(post_id).ok_or("Post not found.")?;
+    let poll = p.poll.as_mut().ok_or("This post has no poll.")?;
+    if poll.user_vote.is_some() {
+        return Err("You have already voted in this poll.".into());
+    }
+    let opt = poll.options.get_mut(option_idx).ok_or("Invalid poll option.")?;
+    opt.votes += 1;
+    let label = opt.label.clone();
+    poll.user_vote = Some(option_idx);
+    career.kickfeed.fan_mood = (career.kickfeed.fan_mood + 1).clamp(-100, 100);
+    Ok(format!("Voted for \"{label}\" in the poll."))
+}
+
+/// Manager discipline / intervention directly from a player's risky Kickfeed post.
+pub fn manage_player_post(world: &World, career: &mut Career, post_id: u32, action: &str) -> Result<String, String> {
+    let p = career.kickfeed.post(post_id).cloned().ok_or("Post not found.")?;
+    let Author::Player(pid) = p.by else {
+        return Err("You can only take social media action on a player's post.".into());
+    };
+    if super::club_of(world, career, p.by) != Some(career.club_id) {
+        return Err("That player is not at your club.".into());
+    }
+    let pname = world.player(pid).map(|x| x.person.full_name()).unwrap_or_else(|| "The player".into());
+    match action {
+        "warn" => {
+            if let Some(post) = career.kickfeed.post_mut(post_id) {
+                post.managed_action = Some("Warned privately".into());
+            }
+            relations::adjust(career, Who::Player(pid), Who::User, -2, 3, 0);
+            career.talk.shift_mood(pid, -2);
+            Ok(format!("Warned {pname} privately about his social media conduct."))
+        }
+        "fine" => {
+            if let Some(post) = career.kickfeed.post_mut(post_id) {
+                post.managed_action = Some("Fined 1 week's wages".into());
+            }
+            relations::adjust(career, Who::Player(pid), Who::User, -8, 5, 0);
+            career.talk.shift_mood(pid, -10);
+            career.kickfeed.fan_mood = (career.kickfeed.fan_mood + 2).clamp(-100, 100);
+            Ok(format!("Fined {pname} 1 week's wages for bringing the club into disrepute on Kickfeed."))
+        }
+        "delete_request" => {
+            if let Some(post) = career.kickfeed.post_mut(post_id) {
+                post.managed_action = Some("Ordered deleted".into());
+                post.deleted = Some(career.date);
+            }
+            relations::adjust(career, Who::Player(pid), Who::User, -4, 2, 0);
+            career.talk.shift_mood(pid, -4);
+            Ok(format!("Instructed {pname} to delete the post immediately."))
+        }
+        _ => Err("Unknown action.".into()),
+    }
+}
+

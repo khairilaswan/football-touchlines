@@ -590,6 +590,8 @@ struct Engine {
     bvx: f32,
     bvy: f32,
     bvz: f32,
+    /// Lateral Magnus spin acceleration on the ball.
+    bspin: f32,
     /// The last kick or touch.
     kick: Kick,
     /// Where the free ball will go, and the clock time that was worked out.
@@ -834,6 +836,7 @@ impl Engine {
             bvx: 0.0,
             bvy: 0.0,
             bvz: 0.0,
+            bspin: 0.0,
             kick: Kick {
                 kind: KickKind::Touch,
                 kicker: 0,
@@ -3534,6 +3537,20 @@ pub enum NoteKind {
     /// A shout for a penalty that the referee turns down.
     PenaltyWaved {
         victim: Id,
+    },
+    /// A goal struck off after a VAR review (marginal offside or foul in build-up).
+    VarDisallowed {
+        scorer: Id,
+        reason: String,
+    },
+    /// A cynical professional foul to stop a dangerous counter-attack.
+    TacticalFoul {
+        offender: Id,
+        victim: Id,
+    },
+    /// A trailing goalkeeper sprints up into the opposition box for a late corner.
+    KeeperUp {
+        keeper: Id,
     },
 }
 

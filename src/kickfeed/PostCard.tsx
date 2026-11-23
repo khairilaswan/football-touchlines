@@ -1,4 +1,5 @@
 import { MatchLink } from "../ui/MatchLink";
+import { ClubLink, CompetitionLink } from "../ui/GameNav";
 import { Fragment, useEffect, useState } from "react";
 import Crest from "../components/Crest";
 import { isAiLed, kickfeedApi } from "./api";
@@ -17,8 +18,18 @@ export const SAYS: [Say, string, string][] = [
   ["criticise", "Criticise", "Costs trust and can rattle a player in public"],
 ];
 
-/** Text with @handles and #tags highlighted; a known @handle opens that profile. */
-export function Rich({ text, tags, onOpen }: { text: string; tags: AuthorView[]; onOpen: (a: AuthorView) => void }) {
+/** Text with @handles and #tags highlighted; @handles open profiles and #tags filter the feed. */
+export function Rich({
+  text,
+  tags,
+  onOpen,
+  onHashtag,
+}: {
+  text: string;
+  tags: AuthorView[];
+  onOpen: (a: AuthorView) => void;
+  onHashtag?: (tag: string) => void;
+}) {
   const parts = text.split(/([@#][\p{L}\p{N}_]+)/u);
   return (
     <>
@@ -36,7 +47,11 @@ export function Rich({ text, tags, onOpen }: { text: string; tags: AuthorView[];
           );
         }
         if (p.startsWith("#")) {
-          return (
+          return onHashtag ? (
+            <button key={i} type="button" className="kf-hashtag kf-hashtag-btn" onClick={() => onHashtag(p)}>
+              {p}
+            </button>
+          ) : (
             <span key={i} className="kf-hashtag">
               {p}
             </span>
@@ -65,19 +80,19 @@ function ScoreCard({ c }: { c: NonNullable<PostView["card"]> }) {
   return (
     <div className="kf-score">
       <div className="kf-score-top">
-        <span>{c.competition}</span>
+        {c.competition_id ? <CompetitionLink id={c.competition_id} name={c.competition} /> : <span>{c.competition}</span>}
         <span>{played ? "Full time" : c.when}</span>
       </div>
       <div className="kf-score-row">
         <div className="kf-score-team">
           <Crest club={c.home} seed={c.home_kit.crest} primary={c.home_kit.primary} secondary={c.home_kit.secondary} code={c.home_kit.code} size={30} />
-          <span>{c.home_name}</span>
+          <ClubLink id={c.home} name={c.home_name} />
         </div>
         <div className="kf-score-num">
           <MatchLink fixture={c.fixture} played={played}>{played ? `${c.home_goals} – ${c.away_goals}` : "vs"}</MatchLink>
         </div>
         <div className="kf-score-team away">
-          <span>{c.away_name}</span>
+          <ClubLink id={c.away} name={c.away_name} />
           <Crest club={c.away} seed={c.away_kit.crest} primary={c.away_kit.primary} secondary={c.away_kit.secondary} code={c.away_kit.code} size={30} />
         </div>
       </div>
@@ -213,12 +228,13 @@ function CommentRow({
   );
 }
 
-/** One post: author, words, photo or score card, likes and comments. */
+/** One post: author, words, photo or score card, polls, quotes, likes and comments. */
 export default function PostCard({
   post,
   onOpen,
   onChanged,
   onNotice,
+  onHashtag,
   me,
 }: {
   post: PostView;
@@ -226,6 +242,7 @@ export default function PostCard({
   onOpen: (a: AuthorView) => void;
   onChanged: (p?: PostView) => void;
   onNotice: (s: string) => void;
+  onHashtag?: (tag: string) => void;
 }) {
   const [open, setOpen] = useState(post.comments.length > 0 && post.comments.length <= 3);
   const [all, setAll] = useState(false);
@@ -236,6 +253,11 @@ export default function PostCard({
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const [asking, setAsking] = useState(false);
+  const [quoting, setQuoting] = useState(false);
+  const [quoteText, setQuoteText] = useState("");
+  const [quoteSay, setQuoteSay] = useState<Say>("neutral");
+  const [voting, setVoting] = useState(false);
+  const [managing, setManaging] = useState(false);
 
   const like = () =>
     kickfeedApi
@@ -264,6 +286,43 @@ export default function PostCard({
       .catch((e) => setErr(String(e)))
       .finally(() => setBusy(false));
   };
+  const sendQuote = () => {
+    if (!quoteText.trim()) return;
+    setBusy(true);
+    kickfeedApi
+      .quote(post.id, quoteText.trim(), quoteSay)
+      .then((d) => {
+        setQuoteText("");
+        setQuoting(false);
+        if (d.said) onNotice(d.said);
+        onChanged();
+      })
+      .catch((e) => onNotice(String(e)))
+      .finally(() => setBusy(false));
+  };
+  const vote = (idx: number) => {
+    if (voting) return;
+    setVoting(true);
+    kickfeedApi
+      .vote(post.id, idx)
+      .then((d) => {
+        onChanged(d.post ?? undefined);
+        if (d.said) onNotice(d.said);
+      })
+      .catch((e) => onNotice(String(e)))
+      .finally(() => setVoting(false));
+  };
+  const manage = (action: "warn" | "fine" | "delete_request") => {
+    setManaging(true);
+    kickfeedApi
+      .managePost(post.id, action)
+      .then((d) => {
+        if (d.said) onNotice(d.said);
+        onChanged(action === "delete_request" ? undefined : (d.post ?? undefined));
+      })
+      .catch((e) => onNotice(String(e)))
+      .finally(() => setManaging(false));
+  };
   const ask = () => {
     setAsking(true);
     kickfeedApi
@@ -279,6 +338,8 @@ export default function PostCard({
 
   const shown = all ? post.comments : post.comments.slice(-3);
   const likedBy = post.liked_by.slice(0, 2);
+  const pollTotal = post.poll ? post.poll.options.reduce((s, o) => s + o.votes, 0) : 0;
+
   return (
     <article className={`kf-post tone-${post.tone} ${post.importance >= 8 ? "big" : ""}`}>
       <header className="kf-post-head">
@@ -300,10 +361,55 @@ export default function PostCard({
         {post.by.author.kind !== "user" && <ReadAloud by={post.by} text={post.text} />}
       </header>
       <div className="kf-text">
-        <Rich text={post.text} tags={post.tags} onOpen={onOpen} />
+        <Rich text={post.text} tags={post.tags} onOpen={onOpen} onHashtag={onHashtag} />
       </div>
+      {post.quote && (
+        <div className="kf-quote-box">
+          <div className="kf-quote-head">
+            <strong>{post.quote.by_name}</strong> <span className="muted small">{post.quote.by_handle} · {post.quote.when}</span>
+          </div>
+          <div className="kf-quote-text">{post.quote.text}</div>
+        </div>
+      )}
       {post.card && <ScoreCard c={post.card} />}
+      {post.custom_image && (
+        <div className="kf-photo ready">
+          <img src={post.custom_image} alt="Attached post graphic" />
+        </div>
+      )}
       {post.photo && <Photo post={post} onChanged={onChanged} />}
+      {post.poll && (
+        <div className="kf-poll">
+          <div className="kf-poll-q">📊 {post.poll.question}</div>
+          <div className="kf-poll-opts">
+            {post.poll.options.map((opt, idx) => {
+              const pct = pollTotal > 0 ? Math.round((opt.votes * 100) / pollTotal) : 0;
+              const voted = post.poll?.user_vote !== null && post.poll?.user_vote !== undefined;
+              const picked = post.poll?.user_vote === idx;
+              return (
+                <button
+                  key={idx}
+                  type="button"
+                  className={`kf-poll-opt ${picked ? "picked" : ""}`}
+                  disabled={voted || voting}
+                  onClick={() => vote(idx)}
+                >
+                  {voted && <span className="kf-poll-bar" style={{ width: `${pct}%` }} />}
+                  <span className="kf-poll-lbl">
+                    {picked ? "✓ " : ""}
+                    {opt.label}
+                  </span>
+                  {voted && <span className="kf-poll-pct">{pct}%</span>}
+                </button>
+              );
+            })}
+          </div>
+          <div className="muted small">{pollTotal.toLocaleString()} votes</div>
+        </div>
+      )}
+      {post.managed_action && (
+        <div className="kf-managed-badge">⚖️ Club action: {post.managed_action}</div>
+      )}
       {(post.likes > 0 || post.comments.length > 0) && (
         <div className="kf-counts">
           <span>
@@ -329,10 +435,26 @@ export default function PostCard({
         <button type="button" className="kf-act" onClick={() => setOpen(!open)}>
           <span>💬</span> Comment
         </button>
+        <button type="button" className={`kf-act ${quoting ? "on" : ""}`} onClick={() => setQuoting(!quoting)} title="Quote-post this onto your timeline">
+          <span>🔁</span> Quote
+        </button>
         {post.can_ask && (
           <button type="button" className="kf-act" onClick={ask} disabled={asking || post.asked} title="Ask your staff what they read into this post">
             <span>🔎</span> {post.asked ? "Staff asked" : asking ? "Asking…" : "Ask staff"}
           </button>
+        )}
+        {post.can_manage && (
+          <span className="kf-manage-bar">
+            <button type="button" className="kf-act" disabled={managing} onClick={() => manage("warn")} title="Warn player privately about social media conduct">
+              ⚠️ Warn
+            </button>
+            <button type="button" className="kf-act danger" disabled={managing} onClick={() => manage("fine")} title="Fine 1 week's wages">
+              💸 Fine
+            </button>
+            <button type="button" className="kf-act danger" disabled={managing} onClick={() => manage("delete_request")} title="Order player to delete this post">
+              🗑 Order delete
+            </button>
+          </span>
         )}
         {post.own && (
           <button type="button" className="kf-act danger" onClick={remove} title="Delete the post (people may already have seen it)">
@@ -340,6 +462,32 @@ export default function PostCard({
           </button>
         )}
       </div>
+      {quoting && (
+        <div className="kf-quote-composer">
+          <input
+            value={quoteText}
+            onChange={(e) => setQuoteText(e.target.value)}
+            onKeyDown={(e) => e.key === "Enter" && sendQuote()}
+            placeholder={`Add your take on ${post.by.name}'s post…`}
+            maxLength={240}
+          />
+          <div className="kf-say">
+            {SAYS.map(([k, label]) => (
+              <button
+                key={k}
+                type="button"
+                className={`kf-chip say-${k} ${quoteSay === k ? "on" : ""}`}
+                onClick={() => setQuoteSay(k)}
+              >
+                {label}
+              </button>
+            ))}
+            <button type="button" className="primary kf-send" onClick={sendQuote} disabled={busy || !quoteText.trim()}>
+              Quote-post
+            </button>
+          </div>
+        </div>
+      )}
       {open && (
         <div className="kf-comments">
           {post.comments.length > 3 && !all && (

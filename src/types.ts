@@ -2086,7 +2086,73 @@ export type NoteKind =
   /** The referee plays advantage after a foul (team = the offender's side). */
   | { type: "advantage"; offender: Id; victim: Id }
   /** A penalty shout turned down (team = the side that wanted it). */
-  | { type: "penalty_waved"; victim: Id };
+  | { type: "penalty_waved"; victim: Id }
+  /** A goal struck off after a VAR review. */
+  | { type: "var_disallowed"; scorer: Id; reason: string }
+  /** A cynical professional foul stopping a breakaway. */
+  | { type: "tactical_foul"; offender: Id; victim: Id }
+  /** A trailing goalkeeper comes up into the opposition box for a late corner. */
+  | { type: "keeper_up"; keeper: Id };
+
+export interface CompetitionHubEntry {
+  competition_id: Id | null;
+  intl_key: string | null;
+  name: string;
+  subtitle: string;
+  nation: string;
+  nation_name: string;
+  kind: string;
+  tier: number | null;
+  level: number;
+  holder: string | null;
+  user_in: boolean;
+  matches_played: number;
+}
+
+export interface CompetitionsHubView {
+  own_nation: string;
+  club_domestic: CompetitionHubEntry[];
+  club_continental: CompetitionHubEntry[];
+  club_global: CompetitionHubEntry[];
+  club_other: CompetitionHubEntry[];
+  nation_continental: CompetitionHubEntry[];
+  nation_world: CompetitionHubEntry[];
+  nation_other: CompetitionHubEntry[];
+}
+
+export interface PulseArcRow {
+  player_id: Id;
+  player_name: string;
+  kind: string;
+  stage: number;
+  note: string;
+  channel: string;
+}
+
+export interface PulseActivityRow {
+  date: string;
+  who_name: string;
+  player_id: Id | null;
+  activity: string;
+  note: string;
+  channel: string;
+}
+
+export interface FreeWillPulseView {
+  arcs: PulseArcRow[];
+  recent: PulseActivityRow[];
+  objections: {
+    slot: number;
+    player: Id;
+    name: string;
+    refuse: string;
+    instruction: string;
+    why: string;
+    trust: number;
+    follows: boolean;
+  }[];
+  hidden_count: number;
+}
 
 export interface Note {
   minute: number;

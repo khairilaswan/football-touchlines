@@ -63,6 +63,8 @@ const DashboardScreen = lazy(() => import("../../analytics/DashboardScreen"));
 const DevStudio = lazy(() => import("../../devstudio/DevStudio"));
 const KickfeedPanel = lazy(() => import("../../kickfeed/KickfeedPanel"));
 const CompetitionDetailDialog = lazy(() => import("../../ui/CompetitionDetailDialog"));
+const CompetitionsHub = lazy(() => import("./CompetitionsHub"));
+const CompetitionPage = lazy(() => import("./CompetitionPage"));
 const PlayerCompareDialog = lazy(() => import("../../ui/PlayerCompareDialog"));
 const DeadlineDayDialog = lazy(() => import("./DeadlineDayDialog"));
 import { talkKindFor } from "../../npc/talkKind";
@@ -95,7 +97,7 @@ import { ReportDialog } from "../../agenda/MeetingReport";
 import { useMoveGuard } from "../../agenda/MoveGuard";
 import type { Ongoing, Report, Upcoming } from "../../agenda/types";
 
-export type Tab = "home" | "inbox" | "schedule" | "profile" | "news" | "calendar" | "squad" | "transfers" | "recruitment" | "tactics" | "training" | "fixtures" | "tables" | "cups" | "club" | "history" | "people" | "editor" | "job" | "staff" | "duties" | "stats" | "contacts" | "dynamics" | "states" | "academy" | "board" | "info" | "facilities" | "kickfeed" | "devstudio" | "saved" | "companies" | `page:${string}` | `an:${string}`;
+export type Tab = "home" | "inbox" | "schedule" | "profile" | "news" | "calendar" | "squad" | "transfers" | "recruitment" | "tactics" | "training" | "competitions" | "fixtures" | "tables" | "cups" | "club" | "history" | "people" | "editor" | "job" | "staff" | "duties" | "stats" | "contacts" | "dynamics" | "states" | "academy" | "board" | "info" | "facilities" | "kickfeed" | "devstudio" | "saved" | "companies" | `page:${string}` | `an:${string}`;
 
 type Overlay =
   | { kind: "prematch" }
@@ -141,6 +143,7 @@ export default function CareerScreen({
   const [manage, setManage] = useState<number | null>(null);
   const [clubPage, setClubPage] = useState<number | null>(null);
   const [compDetail, setCompDetail] = useState<{ id: number | null; intlKey: string | null } | null>(null);
+  const [compPage, setCompPage] = useState<{ id: number | null; intlKey: string | null } | null>(null);
   const [holidayOpen, setHolidayOpen] = useState(false);
   const [comparePlayerId, setComparePlayerId] = useState<number | null>(null);
   const [deadlineOpen, setDeadlineOpen] = useState(false);
@@ -678,6 +681,20 @@ export default function CareerScreen({
           {tab === "editor" && <EditorScreen inCareer onChange={reload} />}
           {tab === "tactics" && <TacticsPanel refresh={refresh} onPlayer={setPlayer} />}
           {tab === "training" && <TrainingPanel refresh={refresh} onPlayer={setPlayer} />}
+          {tab === "competitions" &&
+            (compPage ? (
+              <CompetitionPage
+                competitionId={compPage.id}
+                intlKey={compPage.intlKey}
+                clubId={header.club_id}
+                onBack={() => setCompPage(null)}
+              />
+            ) : (
+              <CompetitionsHub
+                refresh={refresh}
+                onOpenCompetition={(id, intlKey) => setCompPage({ id, intlKey })}
+              />
+            ))}
           {tab === "fixtures" && <FixturesPanel refresh={refresh} clubId={header.club_id} competitionId={header.competition_id} />}
           {tab === "tables" && <TablesPanel refresh={refresh} header={header} onPlayer={setPlayer} />}
           {tab === "cups" && <CupsPanel refresh={refresh} clubId={header.club_id} />}
@@ -976,6 +993,11 @@ export default function CareerScreen({
             intlKey={compDetail.intlKey}
             clubId={header.club_id}
             onClose={() => setCompDetail(null)}
+            onOpenFullPage={() => {
+              setCompPage(compDetail);
+              setCompDetail(null);
+              setTab("competitions");
+            }}
           />
         </Suspense>
       )}

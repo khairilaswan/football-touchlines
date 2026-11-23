@@ -11,9 +11,31 @@ import { minimised, setMinimised, useStudioMinimised } from "./ui";
 import { openBrowser } from "./settingsBus";
 import type { ImageQuality } from "../types";
 import { targetKey, type Recipe, type StudioDone, type StudioView, type Target } from "./types";
+import CanvasEditor from "./CanvasEditor";
 import "./studio.css";
 
-type Mode = "create" | "edit" | "upload";
+type Mode = "create" | "edit" | "quick" | "upload";
+
+const PROMPT_CHIPS_PERSON = [
+  "stadium floodlights",
+  "rainy night match",
+  "captain's armband",
+  "muddy kit",
+  "training ground",
+  "dressing room",
+  "trophy celebration",
+  "tunnel walkout",
+];
+
+const PROMPT_CHIPS_CLUB = [
+  "classic shield",
+  "gold trim",
+  "minimalist vector",
+  "est. 1892",
+  "night floodlights",
+  "packed stands",
+  "rain-slick pitch",
+];
 
 const SOURCE_LABEL: Record<string, string> = { generated: "Generated", edited: "Edited", uploaded: "Uploaded" };
 
@@ -548,10 +570,10 @@ export default function StudioDialog({
           {/* ------------------------------------------------ the controls */}
           <aside className="studio-panel">
             <div className="studio-tabs" role="tablist">
-              {(["create", "edit", "upload"] as Mode[]).map((m) => (
+              {(["create", "edit", "quick", "upload"] as Mode[]).map((m) => (
                 <button key={m} role="tab" aria-selected={mode === m} className={mode === m ? "active" : ""} onClick={() => setMode(m)}>
-                  <StudioIcon name={m === "create" ? "sparkle" : m === "edit" ? "wand" : "upload"} size={15} />
-                  {m === "create" ? "Create" : m === "edit" ? "Edit" : "Upload"}
+                  <StudioIcon name={m === "create" ? "sparkle" : m === "edit" ? "wand" : m === "quick" ? "camera" : "upload"} size={15} />
+                  {m === "create" ? "Create" : m === "edit" ? "Edit" : m === "quick" ? "Quick" : "Upload"}
                 </button>
               ))}
             </div>
@@ -585,6 +607,33 @@ export default function StudioDialog({
                   placeholder={isClub ? "e.g. a lion holding a ball, gold trim, est. 1892" : "e.g. rain falling, muddy kit, determined stare"}
                   onChange={(e) => setExtra(e.target.value)}
                 />
+                <div className="studio-prompt-chips">
+                  {(isClub ? PROMPT_CHIPS_CLUB : PROMPT_CHIPS_PERSON).map((chip) => {
+                    const active = extra.toLowerCase().includes(chip.toLowerCase());
+                    return (
+                      <button
+                        key={chip}
+                        type="button"
+                        className={`studio-prompt-chip ${active ? "active" : ""}`}
+                        onClick={() => {
+                          if (active) {
+                            const next = extra
+                              .split(",")
+                              .map((s) => s.trim())
+                              .filter((s) => s && s.toLowerCase() !== chip.toLowerCase())
+                              .join(", ");
+                            setExtra(next);
+                          } else {
+                            setExtra((cur) => (cur.trim() ? `${cur.trim().replace(/,\s*$/, "")}, ${chip}` : chip).slice(0, 300));
+                          }
+                        }}
+                      >
+                        {active ? "✓ " : "+ "}
+                        {chip}
+                      </button>
+                    );
+                  })}
+                </div>
                 <h4>Variations</h4>
                 <div className="studio-seg">
                   {[1, 2, 3, 4].map((n) => (
@@ -640,6 +689,33 @@ export default function StudioDialog({
                   placeholder={recipe === "free" ? "e.g. give him a winter coat and a club scarf" : "Optional, e.g. captain's armband"}
                   onChange={(e) => setExtra(e.target.value)}
                 />
+                <div className="studio-prompt-chips">
+                  {(isClub ? PROMPT_CHIPS_CLUB : PROMPT_CHIPS_PERSON).slice(0, 6).map((chip) => {
+                    const active = extra.toLowerCase().includes(chip.toLowerCase());
+                    return (
+                      <button
+                        key={chip}
+                        type="button"
+                        className={`studio-prompt-chip ${active ? "active" : ""}`}
+                        onClick={() => {
+                          if (active) {
+                            const next = extra
+                              .split(",")
+                              .map((s) => s.trim())
+                              .filter((s) => s && s.toLowerCase() !== chip.toLowerCase())
+                              .join(", ");
+                            setExtra(next);
+                          } else {
+                            setExtra((cur) => (cur.trim() ? `${cur.trim().replace(/,\s*$/, "")}, ${chip}` : chip).slice(0, 300));
+                          }
+                        }}
+                      >
+                        {active ? "✓ " : "+ "}
+                        {chip}
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
             )}
             {mode === "edit" && (
@@ -650,6 +726,22 @@ export default function StudioDialog({
                   <StudioIcon name="wand" />
                   {recipeObj?.key === "to_life" ? "Bring to life" : "Apply edit"}
                 </button>
+              </div>
+            )}
+
+            {mode === "quick" && (
+              <div className="studio-pane">
+                <h4>Offline Canvas Editor & Poster Maker</h4>
+                <p className="studio-hint" style={{ marginBottom: 8 }}>
+                  Instant crop, rotate, colour grade & matchday graphic overlays — works 100% offline with zero GPU needed.
+                </p>
+                <CanvasEditor
+                  view={v}
+                  sourceUrl={stageImg}
+                  isClub={isClub}
+                  busy={!!busy}
+                  onSave={(saveKind, dataUrl) => run("Saving graphic", () => studioApi.upload(target, saveKind, dataUrl, true), "newest")}
+                />
               </div>
             )}
 

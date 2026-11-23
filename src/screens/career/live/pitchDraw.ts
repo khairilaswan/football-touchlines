@@ -293,3 +293,295 @@ export function drawSpeech(ctx: CanvasRenderingContext2D, x: number, y: number, 
   ctx.fillText(shown, bx + pad, by + h / 2 + 0.5);
   ctx.restore();
 }
+
+/**
+ * Draws weather, turf wear, corner flags, perimeter ad boards, and floodlight
+ * corner glow over the 2D pitch so every matchday has its own visual mood.
+ */
+export function drawPitchAtmosphere(
+  ctx: CanvasRenderingContext2D,
+  cssW: number,
+  cssH: number,
+  L: number,
+  W: number,
+  opts: { weather?: string; pitch?: number; evening?: boolean; tick: number },
+) {
+  const { sx, sy, ox } = pxScale(cssW, cssH, L, W);
+  const pw = L * sx;
+  const ph = W * sy;
+  const weather = (opts.weather ?? "clear").toLowerCase();
+  const pitch = opts.pitch ?? 75;
+
+  ctx.save();
+  // Wet or worn pitch tint.
+  if (weather === "rain") {
+    ctx.fillStyle = "rgba(10, 32, 24, 0.16)";
+    ctx.fillRect(ox, 0, pw, ph);
+  } else if (weather === "snow") {
+    ctx.fillStyle = "rgba(235, 245, 255, 0.22)";
+    ctx.fillRect(ox, 0, pw, ph);
+  } else if (pitch < 55) {
+    ctx.fillStyle = `rgba(92, 68, 36, ${((55 - pitch) / 140).toFixed(2)})`;
+    ctx.fillRect(ox, 0, pw, ph);
+  }
+
+  // Subtle perimeter advertising boards along top & bottom touchlines.
+  const boardH = Math.max(2, Math.min(4, sy * 0.45));
+  for (let i = 0; i < 10; i++) {
+    ctx.fillStyle = i % 2 === 0 ? "rgba(248, 250, 252, 0.28)" : "rgba(56, 189, 248, 0.26)";
+    const bx = ox + (i * pw) / 10 + 3;
+    const bw = pw / 10 - 6;
+    ctx.fillRect(bx, 1, bw, boardH);
+    ctx.fillRect(bx, ph - boardH - 1, bw, boardH);
+  }
+
+  // Corner flags.
+  const flagLen = Math.max(5, sx * 0.9);
+  for (const [fx, fy, dx, dy] of [
+    [ox, 0, -1, 1],
+    [ox + pw, 0, 1, 1],
+    [ox, ph, -1, -1],
+    [ox + pw, ph, 1, -1],
+  ] as const) {
+    ctx.strokeStyle = "#f8fafc";
+    ctx.lineWidth = 1.3;
+    ctx.beginPath();
+    ctx.moveTo(fx, fy);
+    ctx.lineTo(fx + dx * 2, fy + dy * 2);
+    ctx.stroke();
+    ctx.fillStyle = "#f97316";
+    ctx.beginPath();
+    ctx.moveTo(fx + dx * 2, fy + dy * 2);
+    ctx.lineTo(fx + dx * (2 + flagLen * 0.7), fy + dy * 3.5);
+    ctx.lineTo(fx + dx * 2, fy + dy * (2 + flagLen * 0.55));
+    ctx.closePath();
+    ctx.fill();
+  }
+
+  // Floodlight corner glow for evening/European kickoffs.
+  if (opts.evening) {
+    for (const [cx, cy] of [
+      [0, 0],
+      [cssW, 0],
+      [0, cssH],
+      [cssW, cssH],
+    ] as const) {
+      const grad = ctx.createRadialGradient(cx, cy, 4, cx, cy, Math.max(cssW, cssH) * 0.42);
+      grad.addColorStop(0, "rgba(255, 250, 220, 0.16)");
+      grad.addColorStop(1, "rgba(255, 250, 220, 0)");
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, cssW, cssH);
+    }
+  }
+
+  // Animated rain streaks or drifting snowflakes.
+  if (weather === "rain") {
+    ctx.strokeStyle = "rgba(210, 235, 255, 0.28)";
+    ctx.lineWidth = 1;
+    const t = opts.tick;
+    ctx.beginPath();
+    for (let i = 0; i < 65; i++) {
+      const rx = ((i * 97 + t * 22) % (cssW + 40)) - 20;
+      const ry = ((i * 53 + t * 48) % (cssH + 40)) - 20;
+      ctx.moveTo(rx, ry);
+      ctx.lineTo(rx - 5, ry + 13);
+    }
+    ctx.stroke();
+  } else if (weather === "snow") {
+    ctx.fillStyle = "rgba(255, 255, 255, 0.65)";
+    const t = opts.tick;
+    for (let i = 0; i < 55; i++) {
+      const sxp = ((i * 89 + Math.sin(t * 0.08 + i) * 14 + t * 4) % (cssW + 20)) - 10;
+      const syp = ((i * 61 + t * 14) % (cssH + 20)) - 10;
+      ctx.beginPath();
+      ctx.arc(sxp, syp, 1.4 + (i % 2) * 0.7, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+  ctx.restore();
+}
+
+/**
+ * Classic FM-inspired 2D player token: rotated oval shoulders, crisp jersey
+ * trim, head dot, optional diving goalkeeper arms, ball-carrier halo, and a
+ * stamina arc when tired.
+ */
+export function drawPlayer2D(
+  ctx: CanvasRenderingContext2D,
+  opts: {
+    x: number;
+    y: number;
+    r: number;
+    angle: number;
+    fill: string;
+    edge: string;
+    inkColor: string;
+    number: number;
+    isCarrier: boolean;
+    energy: number;
+    diving: boolean;
+    label?: string | null;
+  },
+) {
+  const { x, y, r, angle, fill, edge, inkColor, number, isCarrier, energy, diving, label } = opts;
+  ctx.save();
+
+  // Possession halo under the ball carrier.
+  if (isCarrier) {
+    ctx.beginPath();
+    ctx.arc(x, y, r * 1.48, 0, Math.PI * 2);
+    ctx.strokeStyle = "rgba(250, 204, 21, 0.88)";
+    ctx.lineWidth = Math.max(1.8, r * 0.24);
+    ctx.stroke();
+  }
+
+  // Tiredness stamina arc (shown when energy drops below 68%).
+  if (energy < 0.68) {
+    const col = energy < 0.35 ? "#ef4444" : "#f59e0b";
+    ctx.beginPath();
+    ctx.arc(x, y, r * 1.24, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * Math.max(0.06, energy));
+    ctx.strokeStyle = col;
+    ctx.lineWidth = Math.max(1.5, r * 0.2);
+    ctx.stroke();
+  }
+
+  // Ground shadow.
+  ctx.beginPath();
+  ctx.ellipse(x + r * 0.16, y + r * 0.22, r * 1.05, r * 0.82, 0, 0, Math.PI * 2);
+  ctx.fillStyle = "rgba(0, 0, 0, 0.28)";
+  ctx.fill();
+
+  // Rotated top-down shoulders & torso.
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(angle);
+  if (diving) {
+    // Outstretched diving goalkeeper gloves!
+    ctx.strokeStyle = fill;
+    ctx.lineWidth = Math.max(2.5, r * 0.42);
+    ctx.lineCap = "round";
+    ctx.beginPath();
+    ctx.moveTo(0, -r * 0.9);
+    ctx.lineTo(r * 1.35, -r * 1.45);
+    ctx.moveTo(0, r * 0.9);
+    ctx.lineTo(r * 1.35, r * 1.45);
+    ctx.stroke();
+  }
+  ctx.beginPath();
+  ctx.ellipse(0, 0, r * 0.84, r * 1.18, 0, 0, Math.PI * 2);
+  ctx.fillStyle = fill;
+  ctx.fill();
+  ctx.lineWidth = Math.max(1.5, r / 4.2);
+  ctx.strokeStyle = edge;
+  ctx.stroke();
+  // Subtle front-facing head dot so facing direction is unmistakable.
+  ctx.beginPath();
+  ctx.arc(r * 0.34, 0, r * 0.32, 0, Math.PI * 2);
+  ctx.fillStyle = "rgba(18, 18, 22, 0.42)";
+  ctx.fill();
+  ctx.restore();
+
+  // Shirt number.
+  ctx.font = `700 ${Math.round(r * 0.98)}px system-ui, sans-serif`;
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillStyle = inkColor;
+  ctx.fillText(String(number), x, y + 0.5);
+
+  // Optional surname label beneath token.
+  if (label) {
+    const fs = Math.max(9, Math.round(r * 0.95));
+    ctx.font = `600 ${fs}px system-ui, sans-serif`;
+    const tw = ctx.measureText(label).width;
+    const py = y + r + fs * 0.72;
+    ctx.fillStyle = "rgba(10, 18, 14, 0.72)";
+    ctx.fillRect(x - tw / 2 - 3, py - fs * 0.56, tw + 6, fs * 1.12);
+    ctx.fillStyle = isCarrier ? "#fde047" : "#f8fafc";
+    ctx.fillText(label, x, py);
+  }
+  ctx.restore();
+}
+
+/**
+ * Draws the match referee tracking play at a realistic diagonal offset plus
+ * two assistant referees patrolling the touchlines (flag up on offsides).
+ */
+export function drawOfficials(
+  ctx: CanvasRenderingContext2D,
+  bxM: number,
+  byM: number,
+  L: number,
+  W: number,
+  ox: number,
+  sx: number,
+  sy: number,
+  r: number,
+  offsideFlag: boolean,
+) {
+  ctx.save();
+  // Main referee keeps a diagonal 9-11m offset from the ball.
+  const refX = ox + Math.max(4, Math.min(L - 4, bxM + (bxM > L / 2 ? -9.5 : 9.5))) * sx;
+  const refY = Math.max(6, Math.min(W - 6, byM + (byM > W / 2 ? -8.5 : 8.5))) * sy;
+  const rr = Math.max(4.5, r * 0.72);
+  ctx.beginPath();
+  ctx.arc(refX, refY, rr, 0, Math.PI * 2);
+  ctx.fillStyle = "#111827";
+  ctx.fill();
+  ctx.strokeStyle = "#fde047";
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+
+  // Assistant referees along top-right and bottom-left halves.
+  const ar1x = ox + Math.max(L * 0.5, Math.min(L - 1, bxM)) * sx;
+  const ar2x = ox + Math.min(L * 0.5, Math.max(1, bxM)) * sx;
+  for (const [ax, ay, flag] of [
+    [ar1x, 4, offsideFlag && bxM > L * 0.5],
+    [ar2x, W * sy - 4, offsideFlag && bxM <= L * 0.5],
+  ] as const) {
+    ctx.beginPath();
+    ctx.arc(ax, ay, rr * 0.75, 0, Math.PI * 2);
+    ctx.fillStyle = "#111827";
+    ctx.fill();
+    ctx.strokeStyle = "#fb923c";
+    ctx.lineWidth = 1.2;
+    ctx.stroke();
+    if (flag) {
+      ctx.fillStyle = "#f97316";
+      ctx.fillRect(ax + 3, ay - 6, 7, 5);
+    }
+  }
+  ctx.restore();
+}
+
+/**
+ * Draws dashed defensive line heights for both sides when Tactical Overlay is on.
+ */
+export function drawTacticalLines(
+  ctx: CanvasRenderingContext2D,
+  homeLineX: number | null,
+  awayLineX: number | null,
+  cssH: number,
+  homeColor: string,
+  awayColor: string,
+) {
+  ctx.save();
+  ctx.setLineDash([5, 5]);
+  ctx.lineWidth = 1.6;
+  ctx.globalAlpha = 0.65;
+  if (homeLineX !== null) {
+    ctx.strokeStyle = homeColor;
+    ctx.beginPath();
+    ctx.moveTo(homeLineX, 4);
+    ctx.lineTo(homeLineX, cssH - 4);
+    ctx.stroke();
+  }
+  if (awayLineX !== null) {
+    ctx.strokeStyle = awayColor;
+    ctx.beginPath();
+    ctx.moveTo(awayLineX, 4);
+    ctx.lineTo(awayLineX, cssH - 4);
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+

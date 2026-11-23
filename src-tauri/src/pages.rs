@@ -79,3 +79,15 @@ pub(crate) fn holiday_step(
     let target = fsw_core::date::Date::parse(&until).ok_or("Invalid return date (YYYY-MM-DD).")?;
     with_career(&state, |w, c, p| fsw_core::career::extra::worldhub::holiday_step(w, c, p, target, options))
 }
+
+/// Categorized Competitions Hub: Club (Domestic/Continental/Global/Other) and Nation competitions.
+#[tauri::command(async)]
+pub(crate) fn competitions_hub(state: State<AppState>) -> Result<fsw_core::career::view::CompetitionsHubView, String> {
+    with_career(&state, |w, c, _| Ok(fsw_core::career::view::competitions_hub(w, c)))
+}
+
+/// Fog-of-war Club Pulse: observed Free Will arcs, heard activities, and active tactical objections.
+#[tauri::command(async)]
+pub(crate) fn free_will_pulse(state: State<AppState>) -> Result<fsw_core::talk::life::FreeWillPulseView, String> {
+    with_career(&state, |w, c, _| Ok(fsw_core::talk::life::free_will_pulse(w, c)))
+}

@@ -39,7 +39,7 @@ impl Engine {
     // ----- small helpers ------------------------------------------------------
 
     pub(super) fn body(&self) -> BallBody {
-        BallBody { x: self.bx, y: self.by, z: self.bz, vx: self.bvx, vy: self.bvy, vz: self.bvz }
+        BallBody { x: self.bx, y: self.by, z: self.bz, vx: self.bvx, vy: self.bvy, vz: self.bvz, spin: self.bspin }
     }
 
     fn set_body(&mut self, b: BallBody) {
@@ -49,12 +49,14 @@ impl Engine {
         self.bvx = b.vx;
         self.bvy = b.vy;
         self.bvz = b.vz;
+        self.bspin = b.spin;
     }
 
     fn stop_ball(&mut self) {
         self.bvx = 0.0;
         self.bvy = 0.0;
         self.bvz = 0.0;
+        self.bspin = 0.0;
     }
 
     /// Deceleration of a rolling ball on today's pitch.
@@ -276,6 +278,14 @@ impl Engine {
                         let jx = self.rng.uniform(-5.0, 5.0) as f32;
                         let jy = self.rng.uniform(-9.0, 9.0) as f32;
                         spots[i] = Some(((box_x + jx).clamp(1.0, l - 1.0), w / 2.0 + jy));
+                    }
+                }
+                // Trailing by one goal in the dying minutes: the goalkeeper sprints up for the corner!
+                if r.kind == RestartKind::Corner && self.clock >= 87.0 * 60.0 && self.goals[team] + 1 == self.goals[def] {
+                    if let Some(gk) = self.keeper(team) {
+                        spots[gk] = Some(((box_x - dir * 1.5).clamp(2.0, l - 2.0), w / 2.0 + self.rng.uniform(-3.0, 3.0) as f32));
+                        let gk_id = self.agents[gk].player.id;
+                        self.push_note(team, NoteKind::KeeperUp { keeper: gk_id });
                     }
                 }
                 // How the defenders set up: on zones in front of goal, on the
@@ -946,10 +956,66 @@ impl Engine {
             _ if self.agents[last].team == team => (last, false, false),
             _ => (last, true, false),
         };
+        // Genuine VAR review: a small share of tight open-play goals are ruled out for marginal offside or a foul in the build-up.
+        if !own_goal && !penalty && self.clock > 120.0 && self.rng.chance(0.045) {
+            self.settle_shot(ShotEnd::Off);
+            let id = self.agents[scorer].player.id;
+            let reason = if self.rng.chance(0.65) {
+                "Marginal offside in the build-up".to_string()
+            } else {
+                "Foul in the build-up".to_string()
+            };
+            self.push_note(team, NoteKind::VarDisallowed { scorer: id, reason });
+            self.last_passer = None;
+            self.kick.settled = true;
+            self.stoppage += 45.0;
+            let def = 1 - team;
+            let spot = (if def == 0 { 9.0 } else { self.length() - 9.0 }, self.width() / 2.0);
+            self.begin_restart(RestartKind::FreeKick, def, spot, self.keeper(def), 32.0);
+            self.place_for_restart();
+            return;
+        }
         if shot.is_some_and(|s| s.team == team) {
             self.settle_shot(ShotEnd::Goal);
         } else {
             self.settle_shot(ShotEnd::Off);
+            if !own_goal {
+                // Direct goal from a whipped cross, corner, or deflection off an attacker:
+                // credit it as a shot on target & goal in analytics (Opta/FIFA standard).
+                let id = self.agents[scorer].player.id;
+                let (minute, stoppage) = self.minute();
+                let frame = if self.record { self.step / FRAME_EVERY } else { 0 };
+                let at = self.frame(team, self.kick.from);
+                let xg_stat = 0.04;
+                self.stats[team].shots += 1;
+                self.stats[team].on_target += 1;
+                self.stats[team].xg += xg_stat;
+                {
+                    let pa = self.an.player(id, team as u8);
+                    pa.shots += 1;
+                    pa.xg += xg_stat;
+                }
+                self.an.shots.push(ShotRecord {
+                    team: team as u8,
+                    player: id,
+                    minute: minute + stoppage,
+                    x: at.0,
+                    y: at.1,
+                    xg: xg_stat,
+                    on_target: true,
+                    goal: true,
+                    header: false,
+                    set_piece: self.set_piece.is_some(),
+                    phase: if self.set_piece.is_some() { Phase::SetPiece } else { Phase::Cross },
+                });
+                self.events.push(MatchEvent {
+                    minute,
+                    stoppage,
+                    team: team as u8,
+                    frame,
+                    kind: EventKind::Shot { player: id, on_target: true, xg: xg_stat },
+                });
+            }
         }
         self.goals[team] += 1;
         self.last_big = self.clock;
@@ -1945,6 +2011,12 @@ impl Engine {
         }
         let claim = self.claim;
         self.launch(c, vel, KickKind::Cross, None, to);
+        if !low && !self.throw {
+            let curve_skill = self.attr(c, |a| a.crossing);
+            let dir_sign = if from.1 < self.width() / 2.0 { 1.0 } else { -1.0 };
+            let mult = if self.instr(team).cross_style == CrossStyle::Whipped || self.set_piece.is_some() { 2.2 } else { 1.1 };
+            self.bspin = dir_sign * curve_skill * mult;
+        }
         self.claim = claim;
     }
 
@@ -2087,7 +2159,13 @@ impl Engine {
         let vz = physics::lift_for(dd, z0, speed, tz) + self.rng.normal(0.0, f64::from(0.8 * sigma)) as f32 * speed;
         self.bz = z0;
         let vel = (speed * ang.cos(), speed * ang.sin(), vz);
-        let on_target = self.would_score(BallBody { x: from.0, y: from.1, z: z0, vx: vel.0, vy: vel.1, vz: vel.2 }, team);
+        let shot_spin = if !header && !penalty && places && d > 12.0 {
+            let dir_sign = if from.1 < self.width() / 2.0 { 1.0 } else { -1.0 };
+            dir_sign * self.attr(c, |a| a.finishing) * 1.4
+        } else {
+            0.0
+        };
+        let on_target = self.would_score(BallBody { x: from.0, y: from.1, z: z0, vx: vel.0, vy: vel.1, vz: vel.2, spin: shot_spin }, team);
         let (minute, stoppage) = self.minute();
         let frame = if self.record { self.step / FRAME_EVERY } else { 0 };
         let at = self.frame(team, self.pos(c));
@@ -2097,6 +2175,7 @@ impl Engine {
         };
         let assist = self.last_passer;
         self.launch(c, vel, KickKind::Shot, None, (goal.0, ty));
+        self.bspin = shot_spin;
         self.last_passer = assist;
         self.shot = Some(LiveShot { shooter: c, team, xg: xg_stat, minute, stoppage, frame, on_target, header, penalty, at, set_piece });
         self.keeper_reacts(1 - team, penalty);
@@ -2313,10 +2392,20 @@ impl Engine {
             let miss = PENALTY_MISS() * (60.0 - f32::from(self.cond.referee.accuracy)).max(0.0) / 60.0;
             miss > 0.0 && self.rng.chance(f64::from(miss))
         };
+        // Cynical professional foul stopping a fast breakaway in transition.
+        let victim_progress = self.to_frac(victim_team, spot.0);
+        let defenders_back = self
+            .on_pitch(team)
+            .into_iter()
+            .filter(|&i| i != offender && self.agents[i].slot.position != GK && self.to_frac(victim_team, self.agents[i].x) > victim_progress)
+            .count();
+        let tactical_foul = !in_box && !advantage && !waved && victim_progress > 0.45 && victim_progress < 0.80 && defenders_back <= 1;
         if advantage {
             self.push_note(team, NoteKind::Advantage { offender: oid, victim: vid });
         } else if waved {
             self.push_note(victim_team, NoteKind::PenaltyWaved { victim: vid });
+        } else if tactical_foul {
+            self.push_note(team, NoteKind::TacticalFoul { offender: oid, victim: vid });
         } else {
             self.push_note(team, NoteKind::Foul { offender: oid, victim: vid });
         }
@@ -2327,6 +2416,9 @@ impl Engine {
         let strict = f32::from(self.cond.referee_strictness) / 100.0;
         let booked = if self.agents[offender].yellow > 0 { 0.35 } else { 1.0 };
         let mut card_chance = (0.06 + 0.12 * strict + 0.06 * self.attr(offender, |a| a.aggression)) * booked * CARD_RATE();
+        if tactical_foul {
+            card_chance = card_chance.max(0.78 * booked);
+        }
         if self.has(offender, PlayerTrait::ArguesWithOfficials) {
             card_chance *= 1.25;
         }

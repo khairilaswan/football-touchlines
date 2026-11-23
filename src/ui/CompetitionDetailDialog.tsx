@@ -127,11 +127,13 @@ export default function CompetitionDetailDialog({
   intlKey,
   clubId,
   onClose,
+  onOpenFullPage,
 }: {
   competitionId: Id | null;
   intlKey: string | null;
   clubId: Id;
   onClose: () => void;
+  onOpenFullPage?: () => void;
 }) {
   const [data, setData] = useState<CompetitionDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -171,15 +173,22 @@ export default function CompetitionDetailDialog({
                 <p className="muted small">{data.subtitle}</p>
               </div>
             </div>
-            {followId !== null && (
-              <button
-                type="button"
-                className={follows.has("competition", followId) ? "small" : "secondary small"}
-                onClick={() => follows.toggle("competition", followId, data.title)}
-              >
-                {follows.has("competition", followId) ? "★ Following" : "☆ Follow"}
-              </button>
-            )}
+            <div className="row tight">
+              {onOpenFullPage && (
+                <button type="button" className="secondary small" onClick={onOpenFullPage}>
+                  Open full page ↗
+                </button>
+              )}
+              {followId !== null && (
+                <button
+                  type="button"
+                  className={follows.has("competition", followId) ? "small" : "secondary small"}
+                  onClick={() => follows.toggle("competition", followId, data.title)}
+                >
+                  {follows.has("competition", followId) ? "★ Following" : "☆ Follow"}
+                </button>
+              )}
+            </div>
           </header>
 
           <Tabs

@@ -307,6 +307,32 @@ pub struct Post {
     /// People have already answered each other under it (an AI thread).
     #[serde(default)]
     pub threaded: bool,
+    /// Post ID being quoted (Quote-Post).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub quote_of: Option<u32>,
+    /// Optional interactive fan poll attached to this post.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub poll: Option<Poll>,
+    /// Optional data URL for an image uploaded or picked from Image Studio.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub custom_image: Option<String>,
+    /// Manager action taken on a player's risky post ("warned", "fined", "deleted").
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub managed_action: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct PollOption {
+    pub label: String,
+    pub votes: u32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct Poll {
+    pub question: String,
+    pub options: Vec<PollOption>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub user_vote: Option<usize>,
 }
 
 impl Post {
@@ -727,6 +753,56 @@ pub(crate) fn publish(world: &World, career: &mut Career, d: Draft) -> u32 {
             ph.state = PhotoState::Idle;
         }
     }
+    let auto_poll = if d.kind == PostKind::Result && d.by == Author::Club(career.club_id) {
+        d.fixture.and_then(|fid| career.season.fixtures.iter().find(|f| f.id == fid)).and_then(|f| {
+            let r = f.result.as_ref()?;
+            let mut candidates: Vec<(String, u32)> = Vec::new();
+            let mut scored_ids: Vec<Id> = r
+                .goals
+                .iter()
+                .filter(|g| !g.own_goal && world.player(g.player).is_some_and(|p| p.club_id == Some(career.club_id)))
+                .map(|g| g.player)
+                .collect();
+            scored_ids.sort();
+            scored_ids.dedup();
+            for pid in scored_ids.into_iter().take(2) {
+                if let Some(p) = world.player(pid) {
+                    candidates.push((p.person.full_name(), 120 + (pid % 90)));
+                }
+            }
+            for p in world.squad(career.club_id).filter(|p| p.squad == crate::model::SquadRole::Senior).take(6) {
+                if candidates.len() >= 3 {
+                    break;
+                }
+                let n = p.person.full_name();
+                if !candidates.iter().any(|(x, _)| x == &n) {
+                    candidates.push((n, 45 + (p.id % 65)));
+                }
+            }
+            if candidates.len() >= 2 {
+                candidates.push(("The whole team".into(), 55 + (f.id % 50)));
+                Some(Poll {
+                    question: "Who was your Man of the Match?".into(),
+                    options: candidates.into_iter().map(|(label, votes)| PollOption { label, votes }).collect(),
+                    user_vote: None,
+                })
+            } else {
+                None
+            }
+        })
+    } else if d.kind == PostKind::FanTalk && id % 3 == 0 {
+        Some(Poll {
+            question: "Do you back the manager's approach right now?".into(),
+            options: vec![
+                PollOption { label: "100% behind the boss".into(), votes: (80 + i32::from(career.kickfeed.fan_mood).max(0) as u32 * 3) },
+                PollOption { label: "Need to see more".into(), votes: 65 + (id % 35) },
+                PollOption { label: "Time for a change".into(), votes: (25 + (-i32::from(career.kickfeed.fan_mood)).max(0) as u32 * 3) },
+            ],
+            user_vote: None,
+        })
+    } else {
+        None
+    };
     let post = Post {
         id,
         d: date,
@@ -750,6 +826,10 @@ pub(crate) fn publish(world: &World, career: &mut Career, d: Draft) -> u32 {
         fixture: d.fixture,
         settled: false,
         threaded: false,
+        quote_of: None,
+        poll: auto_poll,
+        custom_image: None,
+        managed_action: None,
     };
     career.kickfeed.posts.push(post);
     if !d.draft {

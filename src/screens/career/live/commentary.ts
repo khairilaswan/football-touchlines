@@ -369,6 +369,33 @@ export function buildCommentary(
           kind: "woodwork",
         });
         break;
+      case "var_disallowed":
+        lines.push({
+          ...at,
+          text: `NO GOAL! VAR rules out ${w.name(k.scorer)}'s strike — ${k.reason}! Huge drama!`,
+          tone: "red",
+          kind: "goal",
+        });
+        break;
+      case "tactical_foul":
+        lines.push({
+          ...at,
+          text: pick(n.frame, [
+            `CYNICAL FOUL! ${w.name(k.offender)} drags down ${w.short(k.victim)} to kill the counter-attack — taking one for the team.`,
+            `Professional foul by ${w.name(k.offender)} on ${w.short(k.victim)} to stop the breakaway!`,
+          ]),
+          tone: "yellow",
+          kind: "card",
+        });
+        break;
+      case "keeper_up":
+        lines.push({
+          ...at,
+          text: `THE GOALKEEPER IS UP! ${w.name(k.keeper)} sprints into the opposition penalty area for the late corner!`,
+          tone: "chance",
+          kind: "corner",
+        });
+        break;
     }
   }
   lines.sort((a, b) => a.frame - b.frame);

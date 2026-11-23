@@ -26,6 +26,8 @@ pub struct BallBody {
     pub vx: f32,
     pub vy: f32,
     pub vz: f32,
+    /// Lateral Magnus swerve acceleration (m/s² perpendicular to horizontal velocity).
+    pub spin: f32,
 }
 
 /// A point of a predicted path: seconds from the start, and the position.
@@ -66,6 +68,16 @@ impl BallBody {
         if self.airborne() {
             let v = self.speed3();
             let drag = (1.0 - K_AIR() * v * dt).max(0.0);
+            if self.spin.abs() > 0.001 {
+                let vxy = self.speed();
+                if vxy > 1.0 {
+                    let nx = -self.vy / vxy;
+                    let ny = self.vx / vxy;
+                    self.vx += nx * self.spin * dt;
+                    self.vy += ny * self.spin * dt;
+                }
+                self.spin *= (1.0 - 0.55 * dt).max(0.0);
+            }
             self.vx *= drag;
             self.vy *= drag;
             self.vz = self.vz * drag - G * dt;
@@ -74,6 +86,7 @@ impl BallBody {
             self.z += self.vz * dt;
             if self.z <= 0.0 {
                 self.z = 0.0;
+                self.spin *= 0.35;
                 if self.vz < -1.6 {
                     self.vz = -self.vz * BOUNCE();
                     self.vx *= SKID();
@@ -86,6 +99,7 @@ impl BallBody {
         }
         self.z = 0.0;
         self.vz = 0.0;
+        self.spin = 0.0;
         let v = self.speed();
         if v < 0.05 {
             self.vx = 0.0;
@@ -151,7 +165,7 @@ pub fn ground_speed(distance: f32, arrive: f32, friction: f32) -> f32 {
 /// How far a ball kicked from the ground at `speed` and `elevation`
 /// (radians) carries before it first lands.
 fn carry(speed: f32, elevation: f32) -> f32 {
-    let mut b = BallBody { x: 0.0, y: 0.0, z: 0.05, vx: speed * elevation.cos(), vy: 0.0, vz: speed * elevation.sin() };
+    let mut b = BallBody { x: 0.0, y: 0.0, z: 0.05, vx: speed * elevation.cos(), vy: 0.0, vz: speed * elevation.sin(), spin: 0.0 };
     let dt = 0.02;
     for _ in 0..500 {
         let v = b.speed3();
