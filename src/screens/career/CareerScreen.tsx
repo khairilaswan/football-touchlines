@@ -9,10 +9,11 @@ import OptionsDialog from "../../ui/OptionsDialog";
 import Icon from "../../ui/icons";
 import PagePanel from "../../pages/PagePanel";
 import { pagesApi } from "../../pages/api";
-import { navGroups } from "./nav";
+import { allNavScreens, findHubForTab, navGroups } from "./nav";
 import SideMenu from "../../ui/SideMenu";
 import GoTo, { type GoToEntry, useRecentScreens } from "../../ui/GoTo";
 import HomePanel from "./HomePanel";
+import SchedulePanel from "../../agenda/SchedulePanel";
 import InboxPanel from "../../inbox/InboxPanel";
 import SquadPanel from "./SquadPanel";
 import TacticsPanel from "./TacticsPanel";
@@ -260,7 +261,7 @@ export default function CareerScreen({
       else if (s.kind === "event") {
         // Arriving at a meeting starts it: open it as a conversation.
         if (s.hold && s.entry !== null) {
-          setTab("home");
+          setTab("schedule");
           try {
             const r = await agendaApi.openMeeting(s.entry);
             setResume({ id: r.conv, kind: r.press ? { kind: "press", fixture: null } : { kind: "team" } });
@@ -285,7 +286,7 @@ export default function CareerScreen({
   /** Opens (or goes back into) a meeting due now. */
   const joinMeeting = (entry: number) =>
     guard("Going in…", async () => {
-      setTab("home");
+      setTab("schedule");
       const r = await agendaApi.openMeeting(entry);
       setResume({ id: r.conv, kind: r.press ? { kind: "press", fixture: null } : { kind: "team" } });
       await reload();
@@ -374,11 +375,13 @@ export default function CareerScreen({
   const person = !!header.seat.person;
   const trades = header.seat.manager || !!header.seat.director;
   const groups = navGroups(header);
-  const screens = groups.flatMap((g) => g.items.map((i) => i.key));
-  const labels: Record<string, string> = Object.fromEntries(groups.flatMap((g) => g.items.map((i) => [i.key, i.label])));
+  const flatScreens = allNavScreens(groups);
+  const screens = flatScreens.map((s) => s.key);
+  const labels: Record<string, string> = Object.fromEntries(flatScreens.map((s) => [s.key, s.label]));
+  const activeHub = findHubForTab(groups, tab);
   /** The tools Go to (Ctrl+K) can open besides the screens. */
   const goToTools: GoToEntry[] = [
-    { key: "tool:options", label: "Options", where: "Tools", icon: "tool:options", tip: "Themes, layouts, the Simple or Full menu, help tips, AI and voice settings (Ctrl+,)", run: () => setOptionsOpen(true) },
+    { key: "tool:options", label: "Options", where: "Tools", icon: "tool:options", tip: "Themes, layouts, focused or expanded menu, help tips, AI and voice settings (Ctrl+,)", run: () => setOptionsOpen(true) },
     { key: "tool:saves", label: "Saved games", where: "Tools", icon: "tool:saves", tip: "Slots, loading and autosave (Ctrl+Shift+S)", run: () => setSavesOpen(true) },
     { key: "tool:keys", label: "Keyboard shortcuts", where: "Tools", icon: "tool:keys", tip: "Every keyboard shortcut (?)", run: () => setKeysOpen(true) },
     { key: "tool:ai", label: "AI chat settings", where: "Tools", icon: "tool:ai", tip: "Local or online AI for conversations", run: () => setAiOpen(true) },
@@ -430,7 +433,6 @@ export default function CareerScreen({
   const assistantAction = async (a: AssistantAction): Promise<string | void> => {
     switch (a.kind) {
       case "open": {
-        // The Schedule screen now lives on Home.
         if (a.screen === "studio") {
           openStudioHub();
           return;
@@ -462,8 +464,7 @@ export default function CareerScreen({
           openAnalytics(sec, sub ?? "", args);
           return;
         }
-        const screen = a.screen === "schedule" ? "home" : a.screen;
-        if ((screens as string[]).includes(screen)) setTab(screen as Tab);
+        if ((screens as string[]).includes(a.screen)) setTab(a.screen as Tab);
         return;
       }
       case "options":
@@ -654,7 +655,7 @@ export default function CareerScreen({
           </div>
           <div className="gh-sub">
             <div className="gh-tabs" ref={setTabSlot} />
-            <LocationBar refresh={refresh} onChange={reload} onOpen={() => setTab("home")} onOngoing={setOngoing} />
+            <LocationBar refresh={refresh} onChange={reload} onOpen={() => setTab("schedule")} onOngoing={setOngoing} />
           </div>
         </header>
         <HeaderSlotProvider value={tabSlot}>
@@ -668,8 +669,29 @@ export default function CareerScreen({
               </button>
             </div>
           )}
+          {activeHub?.item.subtabs && activeHub.item.subtabs.length > 1 && (
+            <div className="hub-subnav" role="tablist" aria-label={`${activeHub.item.label} sections`}>
+              {activeHub.item.subtabs.map((s) => (
+                <button
+                  key={s.key}
+                  role="tab"
+                  aria-selected={tab === s.key}
+                  className={`hub-subtab ${tab === s.key ? "active" : ""}`}
+                  data-tip={s.tip}
+                  onClick={() => {
+                    if (s.key === "competitions") setCompPage(null);
+                    setTab(s.key);
+                  }}
+                >
+                  <span>{s.label}</span>
+                  {s.badge && <span className="badge">{s.badge}</span>}
+                </button>
+              ))}
+            </div>
+          )}
           <Suspense fallback={<p className="muted">Loading…</p>}>
-          {tab === "home" && <HomePanel header={header} refresh={refresh} onTab={setTab} onChange={reload} onPlayer={setPlayer} onResume={setResume} />}
+          {tab === "home" && <HomePanel header={header} refresh={refresh} onTab={setTab} onChange={reload} onResume={setResume} />}
+          {tab === "schedule" && <SchedulePanel refresh={refresh} onChange={reload} onPlayer={setPlayer} />}
           {tab === "profile" && <MyProfilePanel refresh={refresh} header={header} onTab={setTab} />}
           {tab === "inbox" && <InboxPanel refresh={refresh} onChange={reload} screens={screens} onOpen={(s) => setTab(s as Tab)} />}
           {tab === "news" && <NewsPanel refresh={refresh} onChange={reload} onPlayer={setPlayer} />}
@@ -730,8 +752,7 @@ export default function CareerScreen({
           logKey={`${header.club_id}-${header.seat_title}`}
           date={header.date}
           screens={[
-            ...groups.flatMap((g) => g.items.map((i) => ({ key: i.key, label: i.label, tip: i.tip, group: prefs.menu !== "full" && i.more ? `${g.label} > More` : g.label }))),
-            ...(screens.includes("home") && !person ? [{ key: "schedule", label: "Schedule", tip: "The day planner on Home: where you are, meetings and who is around" }] : []),
+            ...flatScreens.map((s) => ({ key: s.key, label: s.label, tip: s.tip, group: s.where })),
             {
               key: "studio",
               label: "Image studio",

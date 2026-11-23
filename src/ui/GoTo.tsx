@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { NavGroup } from "../screens/career/nav";
+import { allNavScreens, type NavGroup } from "../screens/career/nav";
 import type { Tab } from "../screens/career/CareerScreen";
 import Icon from "./icons";
 import { usePrefs } from "./prefs";
@@ -8,7 +8,7 @@ import { usePrefs } from "./prefs";
 export interface GoToEntry {
   key: string;
   label: string;
-  /** Where it sits, e.g. "Squad" or "Squad > More". */
+  /** Where it sits, e.g. "Team › Squad" or "Club › Finances". */
   where: string;
   tip: string;
   icon: string;
@@ -40,7 +40,8 @@ export function useRecentScreens(tab: string): string[] {
 
 /** Other words people use for a screen, so "injuries" finds the Medical centre. */
 const WORDS: Record<string, string> = {
-  home: "today day planner schedule diary meetings dashboard desk",
+  home: "today dashboard desk overview summary",
+  schedule: "diary planner meetings routines location where am i today",
   inbox: "messages mail email letters decisions",
   contacts: "talk call phone chat speak people meet",
   "page:grapevine": "around gossip nights out where is everyone free time",
@@ -48,7 +49,7 @@ const WORDS: Record<string, string> = {
   job: "decisions role",
   "page:jobs": "vacancies apply new job sacked",
   squad: "players team roster first team",
-  dynamics: "dressing room happiness morale hierarchy cliques promises",
+  dynamics: "dressing room happiness morale hierarchy cliques promises free will pulse",
   states: "form pds performance dynamics mood",
   "page:medical": "injuries injured physio treatment fitness",
   academy: "youth kids juniors under 18 intake",
@@ -61,15 +62,16 @@ const WORDS: Record<string, string> = {
   "page:roles": "roles legends regista mezzala",
   "page:develop": "preferred moves youth matches development",
   "page:matchday": "next match team talk opponent mind games",
+  competitions: "leagues cups continental supereuro world club globe cup euro crown international",
   fixtures: "results matches schedule games",
   tables: "league table standings top scorers stats",
-  cups: "draw knockout",
+  cups: "draw knockout europe supereuro",
   calendar: "dates diary reminders",
   "page:prep": "set pieces drills opposition training weather",
   "page:referees": "referee officials",
   "page:preseason": "friendlies camp summer",
   saved: "replays recordings watch again",
-  "an:dash": "analyst ask charts",
+  "an:dash": "analyst ask charts data hub",
   stats: "stat finder records trivia query",
   "page:analytics": "season review monthly awards",
   transfers: "buy sell bids market",
@@ -77,13 +79,13 @@ const WORDS: Record<string, string> = {
   "page:deals": "deadline day wanted list trials clauses",
   "page:contracts": "wages renewals release clause agents",
   "page:loans": "loaned out recall",
-  club: "money budget sponsors tickets",
+  club: "money budget sponsors tickets finances",
   companies: "sponsors brands kit makers suppliers sportswear partners logos",
   "page:finances": "money income spending debt tv prize",
   board: "objectives confidence chairman job security",
   staff: "coaches backroom hire",
   duties: "delegate delegation responsibilities",
-  facilities: "stadium pitch training ground upgrades",
+  facilities: "stadium pitch training ground upgrades statue academy",
   info: "fact sheet founded colours crest kit",
   "page:clubhouse": "business supporters affiliates ownership naming rights",
   "page:vision": "long-term plan philosophy aims",
@@ -91,9 +93,9 @@ const WORDS: Record<string, string> = {
   "page:staffroom": "courses badges coaching licence",
   history: "past seasons trophies",
   news: "reports rumours headlines",
-  kickfeed: "social media twitter feed posts",
+  kickfeed: "social media twitter feed posts polls",
   "page:awards": "player of the season team of the season review",
-  "page:world": "glossary holidays rules nations",
+  "page:world": "glossary holidays vacation rules nations",
   "page:international": "national teams call-ups world ranking euro crown globe cup nations series qualifying caps",
   people: "knowledge secrets who knows",
   "page:speed": "fast slow simulation archive performance",
@@ -153,18 +155,16 @@ export default function GoTo({
 
   const screens: GoToEntry[] = useMemo(
     () =>
-      groups.flatMap((g) =>
-        g.items.map((i) => ({
-          key: i.key,
-          label: i.label,
-          where: prefs.menu !== "full" && i.more ? `${g.label} > More` : g.label,
-          tip: i.tip,
-          icon: i.key,
-          badge: i.badge,
-          run: () => onGo(i.key),
-        })),
-      ),
-    [groups, prefs.menu, onGo],
+      allNavScreens(groups).map((s) => ({
+        key: s.key,
+        label: s.label,
+        where: s.where,
+        tip: s.tip,
+        icon: s.icon,
+        badge: s.badge,
+        run: () => onGo(s.key),
+      })),
+    [groups, onGo],
   );
 
   const shown = useMemo(() => {

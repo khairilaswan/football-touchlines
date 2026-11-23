@@ -5,7 +5,53 @@ import { COMING_SOON_PLACES, PLACE_TITLE, duration } from "./types";
 import { useMoveGuard } from "./MoveGuard";
 import "./agenda.css";
 
-/** The player's whereabouts in the top bar, with a quick "go to" menu. */
+const PLACE_GUIDE: Record<Place, { icon: string; who: string; why: string }> = {
+  office: {
+    icon: "🏢",
+    who: "Director & Office Staff",
+    why: "Day-to-day admin & office conversations",
+  },
+  training_ground: {
+    icon: "⚽",
+    who: "First-Team Squad & Coaches",
+    why: "Watch training & chat face-to-face with players",
+  },
+  academy: {
+    icon: "🌱",
+    who: "Youth Squad & Academy Staff",
+    why: "Check youth prospects & academy sessions",
+  },
+  boardroom: {
+    icon: "🪑",
+    who: "Owner & Board",
+    why: "Board meetings, targets & club requests",
+  },
+  press_room: {
+    icon: "🎙️",
+    who: "Journalists & Media",
+    why: "Press conferences & media talks",
+  },
+  stadium: {
+    icon: "🏟️",
+    who: "Matchday & Ground Staff",
+    why: "Matchday venue & stadium visits",
+  },
+  home: {
+    icon: "🏠",
+    who: "Private",
+    why: "Head home & unwind",
+  },
+  hotel: {
+    icon: "🏨",
+    who: "Travelling Squad",
+    why: "Away match team base",
+  },
+};
+
+/**
+ * The player's whereabouts in the top bar, opening a clear "Club Campus / Quick Visit"
+ * popover showing WHO is at each location and WHY you would visit.
+ */
 export default function LocationBar({
   refresh,
   onChange,
@@ -38,6 +84,8 @@ export default function LocationBar({
   if (!view || !view.active) return null;
   const n = view.now;
   const away = view.town !== view.home_town;
+  const currentGuide = PLACE_GUIDE[n.place];
+  const visiblePlaces = view.places.filter((p) => !COMING_SOON_PLACES.includes(p.place));
 
   async function move(place: Place) {
     setError(null);
@@ -53,9 +101,15 @@ export default function LocationBar({
 
   /** Asks first if set in Options, and before walking out of a talk in person. */
   const go = (place: Place, minutes: number) => {
-    if (!view) return;
+    if (!view || place === n.place) return;
     setOpen(false);
-    moveGuard.guard({ question: `Go to the ${PLACE_TITLE[place].toLowerCase()}?`, detail: `Getting there takes ${duration(minutes)}.`, move: true, inPerson: view.in_person, run: () => move(place) });
+    moveGuard.guard({
+      question: `Visit ${PLACE_TITLE[place]}?`,
+      detail: `Travelling there takes ${duration(minutes)}.`,
+      move: true,
+      inPerson: view.in_person,
+      run: () => move(place),
+    });
   };
 
   return (
@@ -64,18 +118,16 @@ export default function LocationBar({
       <button
         className="where-button"
         onClick={() => setOpen((o) => !o)}
-        data-tip="Where you are and the time. Who you can talk to face to face depends on it, and getting anywhere takes time."
-        aria-label={`You are at the ${PLACE_TITLE[n.place]} in ${view.town}, ${view.clock}`}
+        data-tip="Your current location. Visit a place to speak face-to-face with people there, or just click Continue and you'll go to scheduled events automatically."
+        aria-label={`You are at ${PLACE_TITLE[n.place]} in ${view.town}, ${view.clock}`}
       >
-        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden>
-          <path d="M12 21s7-6.2 7-12a7 7 0 0 0-14 0c0 5.8 7 12 7 12z" />
-          <circle cx="12" cy="9" r="2.5" />
-        </svg>
+        <span aria-hidden>{currentGuide?.icon ?? "📍"}</span>
         <strong>{PLACE_TITLE[n.place]}</strong>
         <span className={`small ${away ? "away-town" : "muted"}`}>· {view.town}</span>
         <span className="where-clock">{view.clock}</span>
         {n.day_over && <span className="muted small">day over</span>}
       </button>
+
       {view.ongoing ? (
         <button
           className="event-pill ongoing"
@@ -91,55 +143,86 @@ export default function LocationBar({
         </button>
       ) : (
         view.coming_up && (
-          <span className="event-pill" data-tip="The next thing in today's diary. Continue stops before it to remind you.">
+          <span className="event-pill" data-tip="The next thing in today's diary. Continue takes you there automatically.">
             Next: <strong>{view.coming_up[1]}</strong> <span className="muted small">at {view.coming_up[0]}</span>
           </span>
         )
       )}
+
       {open && (
-        <div className="where-menu" role="menu">
-          <div className="small muted where-head">Go to{away ? ` (you are in ${view.town})` : ""}</div>
-          {view.places.map((p) => {
-            const soon = COMING_SOON_PLACES.includes(p.place);
-            return (
-              <button
-                key={`${p.place}-${p.here_town}`}
-                role="menuitem"
-                className={`where-item ${p.place === n.place ? "here" : ""} ${soon ? "soon" : ""}`}
-                disabled={soon}
-                onClick={() => go(p.place, p.minutes)}
-                data-tip={soon ? "Coming soon." : p.blurb}
-              >
-                <span>
-                  {p.title}
-                  {!p.here_town && <span className="small muted"> · {view.home_town}</span>}
-                </span>
-                <span className="small muted">{soon ? "coming soon" : p.place === n.place ? "you are here" : `${duration(p.minutes)}${p.people > 0 ? ` · ${p.people} people` : ""}`}</span>
-              </button>
-            );
-          })}
+        <div className="where-menu campus-menu" role="menu">
+          <div className="campus-intro">
+            <strong>Club Campus & Quick Visit{away ? ` (${view.town})` : ""}</strong>
+            <p className="muted small">
+              Visit a place to talk face-to-face with people there or watch training. <strong>Continue</strong> moves you automatically for scheduled events.
+            </p>
+          </div>
+
+          <div className="campus-list">
+            {visiblePlaces.map((p) => {
+              const g = PLACE_GUIDE[p.place];
+              const isHere = p.place === n.place;
+              return (
+                <button
+                  key={`${p.place}-${p.here_town}`}
+                  role="menuitem"
+                  className={`campus-card ${isHere ? "here" : ""}`}
+                  onClick={() => go(p.place, p.minutes)}
+                >
+                  <span className="campus-icon" aria-hidden>
+                    {g?.icon ?? "📍"}
+                  </span>
+                  <span className="campus-body">
+                    <span className="campus-title-row">
+                      <strong>{p.title}</strong>
+                      {!p.here_town && <span className="muted small">· {view.home_town}</span>}
+                      {isHere && <span className="tag good">Here</span>}
+                    </span>
+                    <span className="campus-who">{g?.who ?? p.blurb}</span>
+                    <span className="campus-why muted">{g?.why ?? p.blurb}</span>
+                  </span>
+                  <span className="campus-meta">
+                    {p.people > 0 && (
+                      <span className="campus-people">
+                        {p.people} {p.people === 1 ? "person" : "people"}
+                      </span>
+                    )}
+                    {!isHere && <span className="muted small">{duration(p.minutes)}</span>}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+
           {view.coming_up && (
             <div className="small where-next">
-              Next today: <strong>{view.coming_up[1]}</strong> at {view.coming_up[0]}
+              Next scheduled: <strong>{view.coming_up[1]}</strong> at {view.coming_up[0]}
             </div>
           )}
           {view.tonight && <div className="small muted where-next">Tonight: {view.tonight}</div>}
           {view.trip_home && (
             <div className="small where-next">
-              Heading home at <strong>{view.trip_home.leave}</strong> ({duration(view.trip_home.minutes)}). Change it under Schedule.
+              Heading home at <strong>{view.trip_home.leave}</strong> ({duration(view.trip_home.minutes)}).
             </div>
           )}
-          {view.in_person.length > 0 && <div className="small warn-text where-next">Talking with {view.in_person.map(([, n]) => n).join(", ")}: leaving ends it.</div>}
+          {view.in_person.length > 0 && (
+            <div className="small warn-text where-next">
+              Talking in person with {view.in_person.map(([, name]) => name).join(", ")} — leaving ends the chat.
+            </div>
+          )}
           {error && <div className="error small">{error}</div>}
-          <button
-            className="link small"
-            onClick={() => {
-              setOpen(false);
-              onOpen();
-            }}
-          >
-            Open schedule and meetings
-          </button>
+
+          <div className="campus-foot">
+            <button
+              className="link small"
+              onClick={() => {
+                setOpen(false);
+                onOpen();
+              }}
+            >
+              Open full Diary & Schedule →
+            </button>
+          </div>
         </div>
       )}
     </div>

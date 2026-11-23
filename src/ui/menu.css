@@ -120,3 +120,48 @@
 .goto-ask .goto-name small { font-style: italic; }
 .goto-foot { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 7px 14px; border-top: 1px solid var(--border); }
 [data-layout="topbar"] .shell.career .sidebar .menu-simple .nav-pins { border-bottom: none; padding-bottom: 0; margin: 0; }
+
+/* ----- In-Page Hub Sub-Navigation Pill Strip (6-Pillar Menu) ----- */
+.hub-subnav {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 0 0 12px;
+  margin: 0 0 14px;
+  border-bottom: 1px solid var(--border);
+}
+
+.hub-subtab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--muted);
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: border-color 0.12s, background 0.12s, color 0.12s;
+}
+
+.hub-subtab:hover {
+  border-color: var(--accent);
+  color: var(--text);
+}
+
+.hub-subtab.active {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-text, #fff);
+}
+
+.hub-subtab .badge {
+  font-size: 10.5px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.22);
+  color: inherit;
+}

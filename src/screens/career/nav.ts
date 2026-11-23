@@ -1,33 +1,33 @@
 /**
- * The career menu. Every screen is defined once in `allItems` (with the seat
- * rules for who may open it) and placed into one of the main groups by
- * `PLACE`: Home, Squad, Tactics, Matches, Analytics, Transfers, Club and World.
- * Each group lists its everyday screens first; the rest sit under the group's
- * "More" (Simple menu) or are shown in full (Full menu, Options > Look and
- * feel). Ctrl+K finds any screen by name, and any screen can be pinned to the
- * top of the menu.
+ * The career menu — organised into 6 clean pillars (Office, Team, Matches,
+ * Transfers, Club, World) with focused top-level hubs and in-page sub-tabs
+ * so players never have to hunt through 60 sidebar entries or hidden "More"
+ * drawers.
  *
- * To add a section: add its key to `Tab` in CareerScreen, an icon path in
- * ui/icons.tsx, an entry in `allItems`, and a line in `PLACE` (leave it out
- * and it goes under More in the group matching its old group). Pages the core
- * describes itself (header.pages) are placed the same way by `page:<key>`.
- *
- * The AI assistant learns this menu by itself: every entry (key, label, tip
- * and where it sits) is sent with each request, so write a tip that says what
- * the screen is for. For extra ways to name a screen, add words to `SCREENS`
- * in crates/fsw-core/src/career/assistant.rs.
+ * Every screen key (including sub-tabs) remains directly addressable via
+ * Ctrl+K (Go to…), Inbox links, keyboard shortcuts, and the AI assistant.
  */
 import type { CareerHeader } from "../../types";
 import { loadPrefs } from "../../ui/prefs";
 import type { Tab } from "./CareerScreen";
 
-export interface NavItem {
+export interface NavSubTab {
   key: Tab;
   label: string;
   tip: string;
   badge?: string;
-  /** Listed under the group's More in the Simple menu. */
+}
+
+export interface NavItem {
+  key: Tab;
+  label: string;
+  tip: string;
+  icon?: string;
+  badge?: string;
+  /** Kept for compatibility with compact/full preference; hubs keep menus clean without hidden drawers. */
   more?: boolean;
+  /** Related sub-pages rendered as clean horizontal pills at the top of the screen. */
+  subtabs?: NavSubTab[];
 }
 
 export interface NavGroup {
@@ -40,128 +40,315 @@ export interface NavGroup {
   items: NavItem[];
 }
 
-/** The main groups, in menu order. */
+export interface FlatScreen {
+  key: Tab;
+  label: string;
+  where: string;
+  tip: string;
+  icon: string;
+  badge?: string;
+}
+
+/** The 6 clean main groups, in menu order. */
 export const GROUPS: { key: string; label: string; icon: string; tip: string }[] = [
-  { key: "home", label: "Home", icon: "home", tip: "Your day, the inbox, contacts and what is going on around the club" },
-  { key: "squad", label: "Squad", icon: "squad", tip: "The players: squad, dressing room, form and states, injuries, the academy, registration, captains and discipline" },
-  { key: "tactics", label: "Tactics", icon: "tactics", tip: "Tactics, training, the team's playing style, roles and player development" },
-  { key: "matches", label: "Matches", icon: "fixtures", tip: "The next match, fixtures and results, tables, cups, the calendar, preparation, referees and saved matches" },
-  { key: "analytics", label: "Analytics", icon: "an:dash", tip: "The analyst's dashboard, match, player, team and opposition analysis, the Stat Finder and the season review" },
-  { key: "transfers", label: "Transfers", icon: "transfers", tip: "Buying, selling and loans, scouting and recruitment, the deal room and contracts" },
-  { key: "club", label: "Club", icon: "club", tip: "Money and finances, the board, staff and their responsibilities, facilities, club info and history" },
-  { key: "world", label: "World", icon: "group:world", tip: "News, Kickfeed, awards, the world hub, who knows what, game speed and the editor" },
+  { key: "office", label: "Office", icon: "home", tip: "Home desk, daily schedule & meetings, inbox, contacts and your career" },
+  { key: "team", label: "Team", icon: "squad", tip: "Squad, tactics, training, dressing room dynamics and youth academy" },
+  { key: "matches", label: "Matches", icon: "fixtures", tip: "Fixtures & calendar, all competitions and the analytics Data Hub" },
+  { key: "transfers", label: "Transfers", icon: "transfers", tip: "Transfer market, scouting & recruitment, contracts and loans" },
+  { key: "club", label: "Club", icon: "club", tip: "Board & club info, finances & FFP, staff responsibilities and facilities" },
+  { key: "world", label: "World", icon: "group:world", tip: "News, Kickfeed, world hub, awards and tools" },
 ];
 
-/**
- * Where each screen sits: its group, and whether it is an everyday screen
- * (shown in the Simple menu) or a rarer one (under More). The order here is
- * the order in the menu.
- */
-const PLACE: [string, string, boolean][] = [
-  // [key, group, more]
-  ["home", "home", false],
-  ["inbox", "home", false],
-  ["contacts", "home", false],
-  ["page:grapevine", "home", false],
-  ["job", "home", false],
-  ["profile", "home", true],
-  ["page:jobs", "home", true],
+interface HubSpec {
+  group: string;
+  label: string;
+  icon: string;
+  tip: string;
+  /** Ordered screen keys belonging to this hub; the first available key becomes the hub entry. */
+  keys: { key: Tab; tabLabel?: string }[];
+}
 
-  ["squad", "squad", false],
-  ["dynamics", "squad", false],
-  ["states", "squad", false],
-  ["page:medical", "squad", false],
-  ["academy", "squad", false],
-  ["page:registration", "squad", true],
-  ["page:captaincy", "squad", true],
-  ["page:discipline", "squad", true],
+const HUBS: HubSpec[] = [
+  // ---- 1. Office
+  {
+    group: "office",
+    label: "Home",
+    icon: "home",
+    tip: "Today's desk: next match, priority actions, inbox highlights, compact agenda and club pulse",
+    keys: [{ key: "home" }],
+  },
+  {
+    group: "office",
+    label: "Diary & Schedule",
+    icon: "schedule",
+    tip: "Your location, who is here with you, today's meetings, two-week planner and routines",
+    keys: [{ key: "schedule" }],
+  },
+  {
+    group: "office",
+    label: "Inbox",
+    icon: "inbox",
+    tip: "Every message, decision and deadline in one place",
+    keys: [{ key: "inbox" }],
+  },
+  {
+    group: "office",
+    label: "People & Talk",
+    icon: "contacts",
+    tip: "Talk to players, staff, agents, board or press — plus dressing-room grapevine",
+    keys: [
+      { key: "contacts", tabLabel: "Contacts" },
+      { key: "page:grapevine", tabLabel: "Grapevine" },
+    ],
+  },
+  {
+    group: "office",
+    label: "My Career",
+    icon: "profile",
+    tip: "Your manager profile, role decisions and the Job Centre",
+    keys: [
+      { key: "job", tabLabel: "My Job" },
+      { key: "profile", tabLabel: "Profile" },
+      { key: "page:jobs", tabLabel: "Job Centre" },
+    ],
+  },
 
-  ["tactics", "tactics", false],
-  ["training", "tactics", false],
-  ["page:style", "tactics", false],
-  ["page:roles", "tactics", true],
-  ["page:develop", "tactics", true],
+  // ---- 2. Team
+  {
+    group: "team",
+    label: "Squad",
+    icon: "squad",
+    tip: "First-team squad, medical room, player states, registration, captaincy and discipline",
+    keys: [
+      { key: "squad", tabLabel: "First Team" },
+      { key: "page:medical", tabLabel: "Medical" },
+      { key: "states", tabLabel: "Player States" },
+      { key: "page:registration", tabLabel: "Registration" },
+      { key: "page:captaincy", tabLabel: "Captaincy" },
+      { key: "page:discipline", tabLabel: "Discipline" },
+    ],
+  },
+  {
+    group: "team",
+    label: "Tactics",
+    icon: "tactics",
+    tip: "Formation, player roles, playing style and pre-match preparation",
+    keys: [
+      { key: "tactics", tabLabel: "Pitch & Shape" },
+      { key: "page:style", tabLabel: "Style & Identity" },
+      { key: "page:roles", tabLabel: "Role Library" },
+      { key: "page:prep", tabLabel: "Match Prep" },
+    ],
+  },
+  {
+    group: "team",
+    label: "Training",
+    icon: "training",
+    tip: "Weekly training schedule, workload and individual player development",
+    keys: [
+      { key: "training", tabLabel: "Weekly Plan" },
+      { key: "page:develop", tabLabel: "Development" },
+    ],
+  },
+  {
+    group: "team",
+    label: "Dynamics",
+    icon: "dynamics",
+    tip: "Dressing-room hierarchy, morale, social groups, mentoring, promises and Free Will pulse",
+    keys: [{ key: "dynamics" }],
+  },
+  {
+    group: "team",
+    label: "Youth Academy",
+    icon: "academy",
+    tip: "Youth squad, academy coaches, facilities and yearly intake",
+    keys: [{ key: "academy" }],
+  },
 
-  ["page:matchday", "matches", false],
-  ["competitions", "matches", false],
-  ["fixtures", "matches", false],
-  ["tables", "matches", false],
-  ["cups", "matches", false],
-  ["calendar", "matches", false],
-  ["page:prep", "matches", true],
-  ["page:referees", "matches", true],
-  ["page:preseason", "matches", true],
-  ["saved", "matches", true],
+  // ---- 3. Matches
+  {
+    group: "matches",
+    label: "Fixtures & Calendar",
+    icon: "fixtures",
+    tip: "Season fixtures, monthly calendar, matchday hub, pre-season and saved replays",
+    keys: [
+      { key: "fixtures", tabLabel: "Fixtures" },
+      { key: "calendar", tabLabel: "Calendar" },
+      { key: "page:matchday", tabLabel: "Matchday" },
+      { key: "page:preseason", tabLabel: "Pre-Season" },
+      { key: "saved", tabLabel: "Saved Replays" },
+    ],
+  },
+  {
+    group: "matches",
+    label: "Competitions",
+    icon: "competitions",
+    tip: "All Club & National competitions, league tables, cups, international tournaments and referees",
+    keys: [
+      { key: "competitions", tabLabel: "All Competitions" },
+      { key: "tables", tabLabel: "League Tables" },
+      { key: "cups", tabLabel: "Cups & Europe" },
+      { key: "page:international", tabLabel: "International" },
+      { key: "page:referees", tabLabel: "Referees" },
+    ],
+  },
+  {
+    group: "matches",
+    label: "Data Hub",
+    icon: "an:dash",
+    tip: "Analytics dashboard, match/player/team/opposition reports, FSW Insights and Stat Finder",
+    keys: [
+      { key: "an:dash", tabLabel: "Dashboard" },
+      { key: "an:match", tabLabel: "Match" },
+      { key: "an:player", tabLabel: "Player" },
+      { key: "an:team", tabLabel: "Team" },
+      { key: "an:opposition", tabLabel: "Opposition" },
+      { key: "an:club", tabLabel: "Club & Squad" },
+      { key: "an:fsw", tabLabel: "FSW Insights" },
+      { key: "stats", tabLabel: "Stat Finder" },
+      { key: "page:analytics", tabLabel: "Season Review" },
+    ],
+  },
 
-  ["an:dash", "analytics", false],
-  ["an:match", "analytics", false],
-  ["an:player", "analytics", false],
-  ["an:team", "analytics", false],
-  ["an:opposition", "analytics", false],
-  ["an:club", "analytics", true],
-  ["an:fsw", "analytics", true],
-  ["stats", "analytics", true],
-  ["page:analytics", "analytics", true],
+  // ---- 4. Transfers
+  {
+    group: "transfers",
+    label: "Transfers",
+    icon: "transfers",
+    tip: "Transfer market, active deal room, squad contracts and loan army",
+    keys: [
+      { key: "transfers", tabLabel: "Market & Bids" },
+      { key: "page:deals", tabLabel: "Deal Room" },
+      { key: "page:contracts", tabLabel: "Contracts" },
+      { key: "page:loans", tabLabel: "Loans" },
+    ],
+  },
+  {
+    group: "transfers",
+    label: "Scouting",
+    icon: "recruitment",
+    tip: "Scouting network, assignments, reports, shortlist and recruitment meeting",
+    keys: [{ key: "recruitment" }],
+  },
 
-  ["transfers", "transfers", false],
-  ["recruitment", "transfers", false],
-  ["page:deals", "transfers", false],
-  ["page:contracts", "transfers", false],
-  ["page:loans", "transfers", true],
+  // ---- 5. Club
+  {
+    group: "club",
+    label: "Club & Board",
+    icon: "board",
+    tip: "Board confidence, objectives, club overview, long-term vision, clubhouse and history",
+    keys: [
+      { key: "board", tabLabel: "Board" },
+      { key: "info", tabLabel: "Club Info" },
+      { key: "page:vision", tabLabel: "Vision" },
+      { key: "page:clubhouse", tabLabel: "Clubhouse" },
+      { key: "history", tabLabel: "History" },
+    ],
+  },
+  {
+    group: "club",
+    label: "Finances",
+    icon: "club",
+    tip: "Budgets, sponsors, commercial income, financial statements and Fair Play",
+    keys: [
+      { key: "club", tabLabel: "Overview & Sponsors" },
+      { key: "page:finances", tabLabel: "Finances" },
+      { key: "page:fairplay", tabLabel: "Fair Play" },
+    ],
+  },
+  {
+    group: "club",
+    label: "Staff",
+    icon: "staff",
+    tip: "Backroom team, staff responsibilities/delegation and coaching courses",
+    keys: [
+      { key: "staff", tabLabel: "Staff List" },
+      { key: "duties", tabLabel: "Responsibilities" },
+      { key: "page:staffroom", tabLabel: "Staffroom" },
+    ],
+  },
+  {
+    group: "club",
+    label: "Facilities",
+    icon: "facilities",
+    tip: "Stadium, pitch, training ground, statues, foreign academies and upgrades",
+    keys: [{ key: "facilities" }],
+  },
 
-  ["club", "club", false],
-  ["page:finances", "club", false],
-  ["board", "club", false],
-  ["staff", "club", false],
-  ["duties", "club", false],
-  ["facilities", "club", false],
-  ["info", "club", true],
-  ["page:clubhouse", "club", true],
-  ["page:vision", "club", true],
-  ["page:fairplay", "club", true],
-  ["page:staffroom", "club", true],
-  ["history", "club", true],
-
-  ["news", "world", false],
-  ["kickfeed", "world", false],
-  ["page:awards", "world", false],
-  ["page:international", "world", false],
-  ["page:world", "world", false],
-  ["companies", "world", true],
-  ["people", "world", true],
-  ["page:speed", "world", true],
-  ["editor", "world", true],
-  ["devstudio", "world", true],
+  // ---- 6. World
+  {
+    group: "world",
+    label: "News",
+    icon: "news",
+    tip: "Match reports, transfer stories, rumours and headlines",
+    keys: [{ key: "news" }],
+  },
+  {
+    group: "world",
+    label: "Kickfeed",
+    icon: "kickfeed",
+    tip: "Football social network: players, fans, insiders, polls and your posts",
+    keys: [{ key: "kickfeed" }],
+  },
+  {
+    group: "world",
+    label: "World & Awards",
+    icon: "group:world",
+    tip: "World Hub (go on holiday, rules & nations), awards, sponsor companies and simulation speed",
+    keys: [
+      { key: "page:world", tabLabel: "World Hub" },
+      { key: "page:awards", tabLabel: "Awards" },
+      { key: "companies", tabLabel: "Companies" },
+      { key: "people", tabLabel: "Who Knows What" },
+      { key: "page:speed", tabLabel: "Game Speed" },
+    ],
+  },
+  {
+    group: "world",
+    label: "Editor",
+    icon: "editor",
+    tip: "Edit clubs, players, kits, crests, cities and the world database",
+    keys: [
+      { key: "editor", tabLabel: "Database Editor" },
+      { key: "devstudio", tabLabel: "Developer Studio" },
+    ],
+  },
 ];
 
-/** The old group names the core still uses for its pages, mapped to the new groups. */
-const OLD_GROUP: Record<string, string> = { office: "home", team: "squad", matches: "matches", analytics: "analytics", club: "club", world: "world", developer: "world" };
+const OLD_GROUP: Record<string, string> = {
+  office: "office",
+  team: "team",
+  matches: "matches",
+  analytics: "matches",
+  club: "club",
+  world: "world",
+  developer: "world",
+};
 
 const count = (n: number) => (n > 0 ? String(n) : undefined);
 
-/** Every screen this seat may open, with the old group it came from. */
-function allItems(header: CareerHeader): { group: string; item: NavItem }[] {
+/** Every raw screen this seat may open. */
+function rawScreens(header: CareerHeader): { group: string; item: NavItem }[] {
   const person = !!header.seat.person;
   const trades = header.seat.manager || !!header.seat.director;
-  const groups: { key: string; label: string; items: (NavItem | false)[] }[] = [
+  const groups: { key: string; items: (NavItem | false)[] }[] = [
     {
       key: "office",
-      label: "Office",
       items: [
-        { key: "home", label: "Home", tip: "Your day: where you are, the planner and meetings, the next match, inbox, open chats and the board" },
+        { key: "home", label: "Home", tip: "Today's desk: next match, priority inbox, compact agenda and club pulse" },
+        !person && { key: "schedule", label: "Diary & Schedule", tip: "Where you are, who is here, today's meetings, two-week planner and routines" },
         { key: "inbox", label: "Inbox", tip: "Every message, decision and deadline in one place", badge: count(header.unread + header.inbox_decisions) },
-        { key: "contacts", label: "Contacts", tip: "Talk to anyone: in person, by phone, through someone else, on social media or to the press" },
-        !person && { key: "profile", label: "My Profile", tip: "You: bio, reputation, career history and trophies, how key people see you, your contract and money" },
-        (person || !!header.seat.director) && { key: "job", label: "My job", tip: "Decisions waiting for you in your role", badge: count(header.decisions) },
+        { key: "contacts", label: "Contacts", tip: "Talk to anyone: in person, by phone, on social media or to the press" },
+        !person && { key: "profile", label: "My Profile", tip: "Bio, reputation, career history, trophies, relationships and contract" },
+        (person || !!header.seat.director) && { key: "job", label: "My Job", tip: "Decisions waiting for you in your role", badge: count(header.decisions) },
       ],
     },
     {
       key: "team",
-      label: "Team",
       items: [
         { key: "squad", label: "Squad", tip: "Players, fitness, stats and contracts" },
-        !person && { key: "dynamics", label: "Dynamics", tip: "Dressing-room hierarchy, player happiness, social groups and promises" },
-        !person && { key: "states", label: "Player states", tip: "Performance Dynamics: who is lifted or down right now and why, the states log, and what was behind standout performances" },
+        !person && { key: "dynamics", label: "Dynamics", tip: "Dressing-room hierarchy, happiness, social groups, mentoring, promises and Free Will pulse" },
+        !person && { key: "states", label: "Player states", tip: "Performance Dynamics: who is lifted or down right now and why" },
         (header.seat.manager || !person) && { key: "tactics", label: "Tactics", tip: "Formation, roles and team instructions" },
         !person && { key: "training", label: "Training", tip: "Weekly plan, workload and each player's development" },
         !person && { key: "academy", label: "Youth academy", tip: "Youngsters, youth coaches, facilities and the yearly intake" },
@@ -169,78 +356,43 @@ function allItems(header: CareerHeader): { group: string; item: NavItem }[] {
     },
     {
       key: "matches",
-      label: "Matches",
       items: [
-        { key: "competitions", label: "Competitions", tip: "All Club (Domestic, Continental, World, Friendlies) and National Team competitions with full dedicated pages" },
+        { key: "competitions", label: "Competitions", tip: "All Club (Domestic, Continental, World, Friendlies) and National Team competitions with full pages" },
         { key: "calendar", label: "Calendar", tip: "Fixtures, key dates, your schedule and reminders" },
-        { key: "fixtures", label: "Fixtures", tip: "Your matches this season, or every match in any league round by round (Whole league tab); click a score for match details, stats, line-ups and ratings, or a match to come for a preview" },
+        { key: "fixtures", label: "Fixtures", tip: "Your matches this season, or every match in any league round by round" },
         { key: "tables", label: "Tables and stats", tip: "League tables, top scorers and statistics" },
-        { key: "cups", label: "Cups", tip: "Cup draws and results, and the European competitions: Supereuro, Premieuro and Segundoeuro League (league phase table, pots, association ranking)" },
-        { key: "saved", label: "Saved matches", tip: "Matches you kept in full: watch the whole 2D match again with its events, the offside line on offside replays, stats and ratings; rename or delete them. Save a match from the full-time screen" },
+        { key: "cups", label: "Cups", tip: "Domestic cup draws and European league phase & knockout brackets" },
+        { key: "saved", label: "Saved matches", tip: "Matches saved in full to rewatch in 2D with stats and ratings" },
       ],
     },
     {
       key: "analytics",
-      label: "Analytics",
       items: [
-        {
-          key: "an:dash",
-          label: "Dashboard",
-          tip: "Analytics home: ask the analyst a question in plain words and get a chart, the latest match at a glance, panels you pinned from any analytics screen, alerts (\"warn me if his form drops three games in a row\") and CSV export",
-        },
-        {
-          key: "an:match",
-          label: "Match analysis",
-          tip: "One match in depth: xG timeline, momentum with your shouts and talks marked, player of the match explained, shot map, pass network, heat maps with and without the ball, pressing map and PPDA, danger zones, set-piece routines and 2D replays of the key moments",
-        },
-        {
-          key: "an:player",
-          label: "Player analysis",
-          tip: "One player in depth: radar and percentile bars against the league in his position, form with his Performance Dynamics states, role fit, compare up to four players (scouted ones too), similar players, workload and injury risk, development forecast, value tracker and hidden-stat hints",
-        },
-        {
-          key: "an:team",
-          label: "Team analysis",
-          tip: "The team: style fingerprint against every league club, how each tactic and formation has done, best pairs and trios, score states, goals by phase, fatigue after 70 minutes, home and away, and the xG table with the luck index",
-        },
-        {
-          key: "an:opposition",
-          label: "Opposition",
-          tip: "Any opponent: the analyst's report (shape, key players, weaknesses, recent changes), their tendencies, head-to-head with patterns and the rival manager's profile",
-        },
-        {
-          key: "an:club",
-          label: "Club and squad",
-          tip: "Age against ability with wages and contracts, wage efficiency per minute and per point, transfer return on every signing, the academy pipeline and injury analytics",
-        },
-        {
-          key: "an:fsw",
-          label: "FSW insights",
-          tip: "What only FSW measures: Performance Dynamics states against results, mood and morale against ratings, which talks work on which personalities, and the fans' Kickfeed sentiment",
-        },
-        {
-          key: "stats",
-          label: "Stat Finder",
-          tip: "Notable records found automatically (\"won every game X started\", \"never conceded in the first 15 minutes with a back five\"), a question builder with filters, each player's record with and without him, and the full match log",
-        },
+        { key: "an:dash", label: "Dashboard", tip: "Analytics home: ask the analyst in plain words, latest match, pinned panels and alerts" },
+        { key: "an:match", label: "Match analysis", tip: "xG timeline, momentum, shot map, pass network, heat maps, pressing and 2D replays" },
+        { key: "an:player", label: "Player analysis", tip: "Radar and percentiles, form & states, role fit, compare players and workload risk" },
+        { key: "an:team", label: "Team analysis", tip: "Style fingerprint, tactic record, best pairs, score states, fatigue and xG table" },
+        { key: "an:opposition", label: "Opposition", tip: "Opponent analyst report, shape, weaknesses, tendencies and head-to-head" },
+        { key: "an:club", label: "Club and squad", tip: "Age vs ability, wage efficiency, transfer ROI, academy pipeline and injury analytics" },
+        { key: "an:fsw", label: "FSW insights", tip: "Performance Dynamics states vs results, morale vs ratings, talk impact and fan sentiment" },
+        { key: "stats", label: "Stat Finder", tip: "Notable records, custom question builder and full match log" },
       ],
     },
     {
       key: "club",
-      label: "Club",
       items: [
-        { key: "info", label: "Info", tip: "Club facts: founded, stadium and capacity, location, colours and key people" },
+        { key: "info", label: "Info", tip: "Club facts: founded, stadium, capacity, colours, crest and key people" },
         !(person && !trades) && { key: "transfers", label: "Transfers", tip: "Buy, sell and loan players", badge: count(header.bids_waiting) },
-        trades && { key: "recruitment", label: "Recruitment", tip: "Scouting network, scouts, assignments, reports, the weekly recruitment meeting, shortlist, intel, player search and staff" },
+        trades && { key: "recruitment", label: "Recruitment", tip: "Scouting network, scouts, assignments, reports, shortlist and player search" },
         !person && (header.seat.owner || header.seat.manager || !!header.seat.director) && {
           key: "staff",
           label: "Staff",
-          tip: "Backroom team and specialists (bigger clubs employ more), contracts and hiring free-agent staff",
+          tip: "Backroom team and specialists, contracts and hiring free-agent staff",
         },
         !person && (header.seat.owner || header.seat.manager || !!header.seat.director) && {
           key: "duties",
           label: "Responsibilities",
-          tip: "Hand jobs to your staff and set how far they may go alone: do it, ask first or just suggest, with spending and risk limits. Also the promise tracker, the three-season squad plan, staff trust and mistakes",
+          tip: "Delegate jobs to staff, spending limits, promise tracker and 3-season squad plan",
           badge: count(header.duty_proposals),
         },
         !person && {
@@ -252,47 +404,43 @@ function allItems(header: CareerHeader): { group: string; item: NavItem }[] {
         !person && {
           key: "facilities",
           label: "Facilities",
-          tip: "Stadium, pitch, training ground and the rest: condition, upgrades, repairs and problems to deal with",
+          tip: "Stadium, pitch, training ground, statues, foreign youth academies and upgrades",
           badge: count(header.facility_alerts),
         },
         {
           key: "club",
-          label: header.seat.owner ? "Club and money" : "Club",
-          tip: "Finances, sponsors, commercial staff and the board",
+          label: header.seat.owner ? "Club and money" : "Finances & Sponsors",
+          tip: "Finances, sponsors, commercial staff and budgets",
           badge: count(header.sponsor_offers),
         },
-        { key: "history", label: "History", tip: "Past seasons" },
+        { key: "history", label: "History", tip: "Past seasons and trophy cabinet" },
       ],
     },
     {
       key: "world",
-      label: "World",
       items: [
         { key: "news", label: "News", tip: "Match reports, transfers, rumours and awards", badge: count(header.news_unread) },
-        { key: "kickfeed", label: "Kickfeed", tip: "The football social network: what players, staff, rivals, fans and journalists post, and your own account", badge: count(header.kickfeed_unread ?? 0) },
-        { key: "companies", label: "Companies", tip: "Every sponsor company in the game: kit makers and other brands, how big each one is, which clubs they sponsor; edit, add or remove them" },
-        { key: "people", label: "Who knows what", tip: "What people know and think" },
-        { key: "editor", label: "Editor", tip: "Edit the world database" },
+        { key: "kickfeed", label: "Kickfeed", tip: "Football social network: posts, polls, quotes and your account", badge: count(header.kickfeed_unread ?? 0) },
+        { key: "companies", label: "Companies", tip: "Sponsor companies, kit makers and commercial partners" },
+        { key: "people", label: "Who knows what", tip: "What people around the game know and think" },
+        { key: "editor", label: "Editor", tip: "Edit clubs, players, kits, crests, cities and the world database" },
       ],
     },
     {
       key: "developer",
-      label: "Developer",
       items: [
         loadPrefs().devStudio && {
           key: "devstudio",
           label: "Developer Studio",
-          tip: "Every gameplay number the game plays by, by category: search, filter, sort and change them live; save, load, import and export presets and mods; test them on the match bench; and see what talks, tiredness and prices do in numbers",
+          tip: "Inspect and tune simulation parameters live, save presets and test on the match bench",
         },
       ],
     },
   ];
-  // The sections the core describes itself (see pages/PagePanel).
   for (const p of header.pages ?? []) {
     const g = groups.find((x) => x.key === p.group) ?? groups[0];
     g.items.push({ key: `page:${p.key}`, label: p.label, tip: p.tip, badge: count(p.badge) });
   }
-  // Out of work: only what still makes sense without a club.
   if (header.out_of_work) {
     const keep = new Set<string>(["inbox", "profile", "news", "tables", "history", "page:jobs", "people"]);
     for (const g of groups) g.items = g.items.filter((i) => !!i && keep.has(i.key));
@@ -300,21 +448,97 @@ function allItems(header: CareerHeader): { group: string; item: NavItem }[] {
   return groups.flatMap((g) => g.items.filter((i): i is NavItem => !!i).map((item) => ({ group: g.key, item })));
 }
 
-/** The menu for this seat, in its main groups: sections the seat cannot use are left out. */
+/** The 6-group clean menu for this seat, with related sub-pages folded into hub sub-tabs. */
 export function navGroups(header: CareerHeader): NavGroup[] {
-  const items = allItems(header);
-  const place = new Map(PLACE.map(([k, g, more], i) => [k, { g, more, i }]));
+  const raw = rawScreens(header);
+  const byKey = new Map(raw.map((r) => [r.item.key, r]));
+  const consumed = new Set<Tab>();
+
   const out: NavGroup[] = GROUPS.map((g) => ({ ...g, items: [] }));
-  const placed = items.map(({ group, item }, n) => {
-    const p = place.get(item.key);
-    return { item: { ...item, more: p ? p.more : true }, group: p ? p.g : (OLD_GROUP[group] ?? "world"), order: p ? p.i : PLACE.length + n };
-  });
-  placed.sort((a, b) => a.order - b.order);
-  for (const p of placed) (out.find((g) => g.key === p.group) ?? out[out.length - 1]).items.push(p.item);
-  // With only a few screens (out of work), More would hide half of them.
-  const total = placed.length;
-  return out
-    .filter((g) => g.items.length > 0)
-    .map((g) => (total <= 10 || g.items.every((i) => i.more) ? { ...g, items: g.items.map((i) => ({ ...i, more: false })) } : g));
+  const groupOf = (key: string) => out.find((g) => g.key === key) ?? out[out.length - 1];
+
+  for (const spec of HUBS) {
+    const available: NavSubTab[] = [];
+    for (const entry of spec.keys) {
+      const found = byKey.get(entry.key);
+      if (!found) continue;
+      consumed.add(entry.key);
+      available.push({
+        key: found.item.key,
+        label: entry.tabLabel ?? found.item.label,
+        tip: found.item.tip,
+        badge: found.item.badge,
+      });
+    }
+    if (available.length === 0) continue;
+
+    const totalBadge = available.reduce((sum, s) => sum + (Number(s.badge) || 0), 0);
+    const primary = available[0];
+    const isSingle = available.length === 1;
+    groupOf(spec.group).items.push({
+      key: primary.key,
+      label: isSingle && spec.keys.length > 1 ? primary.label : spec.label,
+      icon: spec.icon,
+      tip: isSingle ? primary.tip : spec.tip,
+      badge: totalBadge > 0 ? String(Math.min(totalBadge, 99)) : undefined,
+      subtabs: available.length > 1 ? available : undefined,
+    });
+  }
+
+  // Safety net: any core page not listed in HUBS still appears cleanly in its group.
+  for (const r of raw) {
+    if (consumed.has(r.item.key)) continue;
+    const targetGroup = OLD_GROUP[r.group] ?? "world";
+    groupOf(targetGroup).items.push({ ...r.item, icon: r.item.key });
+  }
+
+  return out.filter((g) => g.items.length > 0);
 }
 
+/** Checks whether a sidebar hub item owns the active tab (either directly or via a sub-tab). */
+export function itemOwnsTab(item: NavItem, tab: Tab): boolean {
+  return item.key === tab || !!item.subtabs?.some((s) => s.key === tab);
+}
+
+/** Returns the active hub if the current tab sits inside a multi-tab hub. */
+export function findHubForTab(groups: NavGroup[], tab: Tab): { group: NavGroup; item: NavItem } | null {
+  for (const g of groups) {
+    for (const it of g.items) {
+      if (itemOwnsTab(it, tab)) {
+        return { group: g, item: it };
+      }
+    }
+  }
+  return null;
+}
+
+/** Every reachable screen (including all sub-tabs) for Ctrl+K, Assistant, Inbox and shortcuts. */
+export function allNavScreens(groups: NavGroup[]): FlatScreen[] {
+  const out: FlatScreen[] = [];
+  for (const g of groups) {
+    for (const it of g.items) {
+      if (it.subtabs && it.subtabs.length > 1) {
+        for (const s of it.subtabs) {
+          out.push({
+            key: s.key,
+            label: s.key === it.key ? it.label : s.label,
+            where: `${g.label} › ${it.label}`,
+            tip: s.tip,
+            icon: s.key,
+            badge: s.badge,
+          });
+        }
+      } else {
+        out.push({
+          key: it.key,
+          label: it.label,
+          where: g.label,
+          tip: it.tip,
+          icon: it.icon ?? it.key,
+          badge: it.badge,
+        });
+      }
+    }
+  }
+  return out;
+}

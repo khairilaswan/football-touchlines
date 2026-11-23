@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import type { NavGroup, NavItem } from "../screens/career/nav";
+import { allNavScreens, itemOwnsTab, type NavGroup, type NavItem } from "../screens/career/nav";
 import type { Tab } from "../screens/career/CareerScreen";
 import { goKeyFor } from "../shortcuts/keys";
 import Icon from "./icons";
@@ -12,51 +12,63 @@ const badgeSum = (items: NavItem[]) => {
 };
 
 /**
- * The career menu down the side (or across the top). Simple menu: one group
- * open at a time, its everyday screens listed and the rest under More. Full
- * menu: every group open with every screen. Pinned screens sit on top, and
- * "Go to" (Ctrl+K) searches every screen by name.
+ * The 6-pillar career menu down the side (or across the top).
+ * Clean mode: one pillar open at a time. Full mode: all 6 pillars expanded.
+ * Sub-pages live as horizontal tabs inside each hub screen, so there are no
+ * hidden "More" drawers. Pinned screens sit at the top, and Ctrl+K finds any
+ * screen or sub-tab by name.
  */
 export default function SideMenu({ groups, tab, onGo, onFind }: { groups: NavGroup[]; tab: Tab; onGo: (t: Tab) => void; onFind: () => void }) {
   const [prefs, savePrefs] = usePrefs();
   const simple = prefs.menu !== "full";
-  const home = useMemo(() => groups.find((g) => g.items.some((i) => i.key === tab))?.key ?? null, [groups, tab]);
-  const [open, setOpen] = useState<string | null>(home);
-  const [more, setMore] = useState<Set<string>>(new Set());
-  // Moving to another screen opens its group (and its More, if it lives there).
-  useEffect(() => {
-    if (!home) return;
-    setOpen(home);
-    const g = groups.find((x) => x.key === home);
-    if (g?.items.find((i) => i.key === tab)?.more) setMore((m) => (m.has(home) ? m : new Set(m).add(home)));
-  }, [home, tab]); // eslint-disable-line react-hooks/exhaustive-deps
+  const activeGroup = useMemo(() => groups.find((g) => g.items.some((i) => itemOwnsTab(i, tab)))?.key ?? null, [groups, tab]);
+  const [open, setOpen] = useState<string | null>(activeGroup);
 
-  const all = useMemo(() => groups.flatMap((g) => g.items), [groups]);
-  const pins = prefs.pins.map((k) => all.find((i) => i.key === k)).filter((i): i is NavItem => !!i);
+  useEffect(() => {
+    if (activeGroup) setOpen(activeGroup);
+  }, [activeGroup, tab]);
+
+  const flat = useMemo(() => allNavScreens(groups), [groups]);
+  const pins = useMemo(
+    () =>
+      prefs.pins
+        .map((k) => flat.find((s) => s.key === k))
+        .filter((s): s is NonNullable<typeof s> => !!s),
+    [prefs.pins, flat],
+  );
   const pinned = new Set(prefs.pins);
   const togglePin = (key: string) =>
     savePrefs({ ...prefs, pins: pinned.has(key) ? prefs.pins.filter((k) => k !== key) : [...prefs.pins, key].slice(-12) });
 
-  const tipFor = (it: NavItem) => (goKeyFor(it.key) ? `${it.tip} (G then ${goKeyFor(it.key)!.toUpperCase()})` : it.tip);
+  const tipFor = (key: Tab, tip: string) => (goKeyFor(key) ? `${tip} (G then ${goKeyFor(key)!.toUpperCase()})` : tip);
 
-  const row = (it: NavItem, where: string) => (
-    <li key={`${where}-${it.key}`} className={`nav-row ${pinned.has(it.key) ? "pinned" : ""}`}>
-      <button className={`nav ${tab === it.key ? "active" : ""}`} onClick={() => onGo(it.key)} data-tip={tipFor(it)} aria-label={it.label} aria-current={tab === it.key ? "page" : undefined}>
-        <Icon name={it.key} />
-        <span className="nav-label">{it.label}</span>
-        {it.badge && <span className="badge">{it.badge}</span>}
-      </button>
-      <button
-        className="nav-pin"
-        onClick={() => togglePin(it.key)}
-        aria-label={pinned.has(it.key) ? `Unpin ${it.label}` : `Pin ${it.label} to the top of the menu`}
-        data-tip={pinned.has(it.key) ? "Unpin from the top of the menu" : "Pin to the top of the menu"}
-        aria-pressed={pinned.has(it.key)}
-      >
-        <Icon name="tool:pin" size={13} />
-      </button>
-    </li>
-  );
+  const renderHubRow = (it: NavItem, where: string) => {
+    const active = itemOwnsTab(it, tab);
+    return (
+      <li key={`${where}-${it.key}`} className={`nav-row ${pinned.has(it.key) ? "pinned" : ""}`}>
+        <button
+          className={`nav ${active ? "active" : ""}`}
+          onClick={() => onGo(it.key)}
+          data-tip={tipFor(it.key, it.tip)}
+          aria-label={it.label}
+          aria-current={active ? "page" : undefined}
+        >
+          <Icon name={it.icon ?? it.key} />
+          <span className="nav-label">{it.label}</span>
+          {it.badge && <span className="badge">{it.badge}</span>}
+        </button>
+        <button
+          className="nav-pin"
+          onClick={() => togglePin(it.key)}
+          aria-label={pinned.has(it.key) ? `Unpin ${it.label}` : `Pin ${it.label} to the top of the menu`}
+          data-tip={pinned.has(it.key) ? "Unpin from the top of the menu" : "Pin to the top of the menu"}
+          aria-pressed={pinned.has(it.key)}
+        >
+          <Icon name="tool:pin" size={13} />
+        </button>
+      </li>
+    );
+  };
 
   return (
     <nav className={`nav-groups ${simple ? "menu-simple" : "menu-full"}`} aria-label="Game menu">
@@ -68,15 +80,37 @@ export default function SideMenu({ groups, tab, onGo, onFind }: { groups: NavGro
       {pins.length > 0 && (
         <div className="nav-group nav-pins">
           <div className="nav-group-label">Pinned</div>
-          <ul>{pins.map((it) => row(it, "pin"))}</ul>
+          <ul>
+            {pins.map((s) => (
+              <li key={`pin-${s.key}`} className="nav-row pinned">
+                <button
+                  className={`nav ${tab === s.key ? "active" : ""}`}
+                  onClick={() => onGo(s.key)}
+                  data-tip={tipFor(s.key, s.tip)}
+                  aria-label={s.label}
+                  aria-current={tab === s.key ? "page" : undefined}
+                >
+                  <Icon name={s.icon} />
+                  <span className="nav-label">{s.label}</span>
+                  {s.badge && <span className="badge">{s.badge}</span>}
+                </button>
+                <button
+                  className="nav-pin"
+                  onClick={() => togglePin(s.key)}
+                  aria-label={`Unpin ${s.label}`}
+                  data-tip="Unpin from the top of the menu"
+                  aria-pressed
+                >
+                  <Icon name="tool:pin" size={13} />
+                </button>
+              </li>
+            ))}
+          </ul>
         </div>
       )}
       {groups.map((g) => {
         const isOpen = !simple || open === g.key;
-        const main = simple ? g.items.filter((i) => !i.more) : g.items;
-        const extra = simple ? g.items.filter((i) => i.more) : [];
-        const moreOpen = more.has(g.key);
-        const current = g.key === home;
+        const current = g.key === activeGroup;
         return (
           <div key={g.key} className={`nav-group ${isOpen ? "open" : "closed"} ${current ? "current" : ""}`}>
             {simple ? (
@@ -105,37 +139,18 @@ export default function SideMenu({ groups, tab, onGo, onFind }: { groups: NavGro
             )}
             {isOpen && (
               <div className="nav-items">
-                <ul>{main.map((it) => row(it, g.key))}</ul>
-                {extra.length > 0 && moreOpen && <ul className="nav-more-items">{extra.map((it) => row(it, `${g.key}-more`))}</ul>}
-                {extra.length > 0 && (
-                  <button
-                    className="nav-more"
-                    onClick={() =>
-                      setMore((m) => {
-                        const n = new Set(m);
-                        if (n.has(g.key)) n.delete(g.key);
-                        else n.add(g.key);
-                        return n;
-                      })
-                    }
-                    aria-expanded={moreOpen}
-                    data-tip={`${moreOpen ? "Hide" : "Show"} the rest of ${g.label}: ${extra.map((i) => i.label).join(", ")}`}
-                  >
-                    <span className="nav-label">{moreOpen ? "Less" : `More (${extra.length})`}</span>
-                    {!moreOpen && badgeSum(extra) && <span className="badge">{badgeSum(extra)}</span>}
-                  </button>
-                )}
+                <ul>{g.items.map((it) => renderHubRow(it, g.key))}</ul>
               </div>
             )}
           </div>
         );
       })}
       <div className="menu-mode" role="group" aria-label="Menu">
-        <button className={simple ? "on" : ""} onClick={() => savePrefs({ ...prefs, menu: "simple" })} aria-pressed={simple} data-tip="Simple menu: one group open at a time, rarer screens under More">
-          Simple
+        <button className={simple ? "on" : ""} onClick={() => savePrefs({ ...prefs, menu: "simple" })} aria-pressed={simple} data-tip="Focused menu: one category open at a time">
+          Focused
         </button>
-        <button className={!simple ? "on" : ""} onClick={() => savePrefs({ ...prefs, menu: "full" })} aria-pressed={!simple} data-tip="Full menu: every screen listed">
-          Full
+        <button className={!simple ? "on" : ""} onClick={() => savePrefs({ ...prefs, menu: "full" })} aria-pressed={!simple} data-tip="Expanded menu: all 6 categories open">
+          Expanded
         </button>
       </div>
     </nav>
