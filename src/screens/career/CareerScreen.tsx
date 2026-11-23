@@ -63,6 +63,7 @@ const StatFinderScreen = lazy(() => import("../../statlab/StatFinderScreen"));
 const DashboardScreen = lazy(() => import("../../analytics/DashboardScreen"));
 const DevStudio = lazy(() => import("../../devstudio/DevStudio"));
 const KickfeedPanel = lazy(() => import("../../kickfeed/KickfeedPanel"));
+const KickfeedAuthorDialog = lazy(() => import("../../kickfeed/KickfeedAuthorDialog"));
 const CompetitionDetailDialog = lazy(() => import("../../ui/CompetitionDetailDialog"));
 const CompetitionsHub = lazy(() => import("./CompetitionsHub"));
 const CompetitionPage = lazy(() => import("./CompetitionPage"));
@@ -149,6 +150,8 @@ export default function CareerScreen({
   const [comparePlayerId, setComparePlayerId] = useState<number | null>(null);
   const [deadlineOpen, setDeadlineOpen] = useState(false);
   const [quickChat, setQuickChat] = useState<TalkKind | null>(null);
+  const [kickfeedAuthor, setKickfeedAuthor] = useState<{ kind: "player" | "club"; id: number } | null>(null);
+  const [ownPlayerIds, setOwnPlayerIds] = useState<Set<number>>(() => new Set());
   const [scoutClub, setScoutClub] = useState<number | null>(null);
   const [clubStamp, setClubStamp] = useState(0);
   const [saved, setSaved] = useState(false);
@@ -157,6 +160,16 @@ export default function CareerScreen({
   // The studio, for the club unless something asked for a person or a picture.
   const [browseOpen, setBrowseOpen] = useState(false);
   const [studioOpen, setStudioOpen] = useState<false | { target?: Target; picture?: string | null }>(false);
+  useEffect(() => {
+    if (header.out_of_work) {
+      setOwnPlayerIds(new Set());
+      return;
+    }
+    api
+      .squad()
+      .then((list) => setOwnPlayerIds(new Set(list.map((p) => p.id))))
+      .catch(() => {});
+  }, [refresh, header.club_id, header.out_of_work]);
   useEffect(() => {
     const settings = () => setArtOpen(true);
     const studio = (e: Event) => {
@@ -521,6 +534,9 @@ export default function CareerScreen({
       setPlayer(null);
       setManage(id);
     },
+    openKickfeed: (author: { kind: "player" | "club"; id: number }) => setKickfeedAuthor(author),
+    openStudio: (target: { kind: "player" | "club"; id: number }) =>
+      window.dispatchEvent(new CustomEvent("fsw-studio-open", { detail: { target } })),
   };
 
   const isDeadlineDay = header.date.endsWith("-08-31") || header.date.endsWith("-01-31");
@@ -569,7 +585,7 @@ export default function CareerScreen({
 
   return (
     <GameNavProvider value={navValue}>
-    <ContextMenu onNavigate={(t) => setTab(t as Tab)} />
+    <ContextMenu onNavigate={(t) => setTab(t as Tab)} ownPlayerIds={ownPlayerIds} onToast={setStepNote} />
     <NameIndexProvider refresh={refresh}>
     <div className="shell career" style={clubVars(header.kit.primary, header.kit.secondary)}>
       <aside className="sidebar">
@@ -1083,6 +1099,11 @@ export default function CareerScreen({
             if (changed) setRefresh((n) => n + 1);
           }}
         />
+      )}
+      {kickfeedAuthor && (
+        <Suspense fallback={null}>
+          <KickfeedAuthorDialog author={kickfeedAuthor} onClose={() => setKickfeedAuthor(null)} />
+        </Suspense>
       )}
     </div>
     </NameIndexProvider>

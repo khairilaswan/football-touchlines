@@ -6,26 +6,33 @@ import { useGameNav } from "./GameNav";
 import { openPage } from "../intl/NationLink";
 import { isFollowed, toggleFollow } from "./FollowStore";
 
-interface MenuItem {
-  label: string;
-  action: () => void;
-  danger?: boolean;
-}
+type MenuEntry =
+  | { kind: "item"; label: string; action: () => void; danger?: boolean }
+  | { kind: "sep" };
 
 interface MenuState {
   x: number;
   y: number;
   title: string;
-  items: MenuItem[];
+  subtitle?: string;
+  items: MenuEntry[];
 }
 
 /**
  * Disables the native WebView right-click menu (preventing accidental page
  * refresh/restarts) while keeping native copy/paste inside text inputs, and
- * shows a viewport-clamped in-game context menu tailored to whatever player,
- * club, competition, nation, or screen area was right-clicked.
+ * shows a viewport-clamped in-game context menu tailored to own players,
+ * non-own players, clubs, competitions, nations, or screen areas.
  */
-export default function ContextMenu({ onNavigate }: { onNavigate?: (tab: string) => void }) {
+export default function ContextMenu({
+  onNavigate,
+  ownPlayerIds,
+  onToast,
+}: {
+  onNavigate?: (tab: string) => void;
+  ownPlayerIds?: Set<Id>;
+  onToast?: (msg: string) => void;
+}) {
   const nav = useGameNav();
   const [menu, setMenu] = useState<MenuState | null>(null);
   const [pos, setPos] = useState<{ x: number; y: number } | null>(null);
@@ -40,8 +47,9 @@ export default function ContextMenu({ onNavigate }: { onNavigate?: (tab: string)
       }
       e.preventDefault();
 
-      const items: MenuItem[] = [];
+      const items: MenuEntry[] = [];
       let title = "Quick Actions";
+      let subtitle: string | undefined;
 
       const playerEl = target?.closest<HTMLElement>("[data-ctx-player]");
       const clubEl = target?.closest<HTMLElement>("[data-ctx-club]");
@@ -51,81 +59,148 @@ export default function ContextMenu({ onNavigate }: { onNavigate?: (tab: string)
       if (playerEl && nav) {
         const pid = Number(playerEl.dataset.ctxPlayer) as Id;
         const label = playerEl.dataset.ctxLabel || "Player";
+        const isOwn = playerEl.dataset.ctxOwn === "1" || !!ownPlayerIds?.has(pid);
         title = label;
-        items.push({ label: "View Player Profile", action: () => nav.openPlayer(pid) });
-        if (nav.openCompare) {
-          items.push({ label: "Compare Player…", action: () => nav.openCompare?.(pid) });
+        subtitle = isOwn ? "Your squad" : "External player";
+
+        if (isOwn) {
+          items.push({ kind: "item", label: "View Player Profile", action: () => nav.openPlayer(pid) });
+          if (nav.openChat) {
+            items.push({ kind: "item", label: "Talk / Chat with Player", action: () => nav.openChat?.({ kind: "player", id: pid }) });
+          }
+          if (nav.openApproach) {
+            items.push({ kind: "item", label: "Contract & Transfer Status", action: () => nav.openApproach?.(pid) });
+          }
+          if (nav.openCompare) {
+            items.push({ kind: "item", label: "Compare Player…", action: () => nav.openCompare?.(pid) });
+          }
+          items.push({ kind: "sep" });
+          if (nav.openKickfeed) {
+            items.push({ kind: "item", label: "Show Kickfeed Account", action: () => nav.openKickfeed?.({ kind: "player", id: pid }) });
+          }
+          if (nav.openStudio) {
+            items.push({ kind: "item", label: "Image Studio Gallery", action: () => nav.openStudio?.({ kind: "player", id: pid }) });
+          }
+          items.push({
+            kind: "item",
+            label: isFollowed("player", pid) ? "★ Unfollow Player" : "☆ Follow Player",
+            action: () => {
+              const now = toggleFollow("player", pid, label);
+              onToast?.(now ? `Following ${label}.` : `Unfollowed ${label}.`);
+            },
+          });
+        } else {
+          items.push({ kind: "item", label: "View Player Profile", action: () => nav.openPlayer(pid) });
+          if (nav.openApproach) {
+            items.push({ kind: "item", label: "Make Transfer / Loan Offer", action: () => nav.openApproach?.(pid) });
+          }
+          items.push({
+            kind: "item",
+            label: "Scout Player",
+            action: () => {
+              void api
+                .scoutPlayer(pid)
+                .then((msg) => onToast?.(msg || `Scout assigned to watch ${label}.`))
+                .catch((err) => onToast?.(String(err)));
+            },
+          });
+          items.push({
+            kind: "item",
+            label: "Add / Remove Shortlist",
+            action: () => {
+              void api
+                .toggleShortlist(pid)
+                .then(() => onToast?.(`Updated shortlist for ${label}.`))
+                .catch((err) => onToast?.(String(err)));
+            },
+          });
+          if (nav.openCompare) {
+            items.push({ kind: "item", label: "Compare Player…", action: () => nav.openCompare?.(pid) });
+          }
+          items.push({ kind: "sep" });
+          if (nav.openKickfeed) {
+            items.push({ kind: "item", label: "Show Kickfeed Account", action: () => nav.openKickfeed?.({ kind: "player", id: pid }) });
+          }
+          if (nav.openStudio) {
+            items.push({ kind: "item", label: "Image Studio Gallery", action: () => nav.openStudio?.({ kind: "player", id: pid }) });
+          }
+          items.push({
+            kind: "item",
+            label: isFollowed("player", pid) ? "★ Unfollow Player" : "☆ Follow Player",
+            action: () => {
+              const now = toggleFollow("player", pid, label);
+              onToast?.(now ? `Following ${label}.` : `Unfollowed ${label}.`);
+            },
+          });
         }
-        if (nav.openChat) {
-          items.push({ label: "Talk / Chat with Player", action: () => nav.openChat?.({ kind: "player", id: pid }) });
-        }
-        if (nav.openApproach) {
-          items.push({ label: "Approach / Contract Offer", action: () => nav.openApproach?.(pid) });
-        }
-        items.push({
-          label: "Toggle Shortlist",
-          action: () => {
-            void api.toggleShortlist(pid).catch(() => {});
-          },
-        });
-        items.push({
-          label: isFollowed("player", pid) ? "★ Unfollow Player" : "☆ Follow Player",
-          action: () => toggleFollow("player", pid, label),
-        });
       } else if (clubEl && nav) {
         const cid = Number(clubEl.dataset.ctxClub) as Id;
         const label = clubEl.dataset.ctxLabel || "Club";
         title = label;
-        items.push({ label: "View Club Page", action: () => nav.openClub(cid) });
+        items.push({ kind: "item", label: "View Club Page", action: () => nav.openClub(cid) });
+        if (nav.openKickfeed) {
+          items.push({ kind: "item", label: "Show Kickfeed Account", action: () => nav.openKickfeed?.({ kind: "club", id: cid }) });
+        }
+        if (nav.openStudio) {
+          items.push({ kind: "item", label: "Image Studio Gallery", action: () => nav.openStudio?.({ kind: "club", id: cid }) });
+        }
         items.push({
+          kind: "item",
           label: isFollowed("club", cid) ? "★ Unfollow Club" : "☆ Follow Club",
-          action: () => toggleFollow("club", cid, label),
+          action: () => {
+            const now = toggleFollow("club", cid, label);
+            onToast?.(now ? `Following ${label}.` : `Unfollowed ${label}.`);
+          },
         });
         if (onNavigate) {
-          items.push({ label: "League Tables", action: () => onNavigate("tables") });
-          items.push({ label: "Fixtures", action: () => onNavigate("fixtures") });
+          items.push({ kind: "sep" });
+          items.push({ kind: "item", label: "League Tables", action: () => onNavigate("tables") });
+          items.push({ kind: "item", label: "Fixtures", action: () => onNavigate("fixtures") });
         }
       } else if (compEl && nav?.openCompetition) {
         const cid = compEl.dataset.ctxComp ? (Number(compEl.dataset.ctxComp) as Id) : null;
         const ik = compEl.dataset.ctxIntlComp || null;
         const label = compEl.dataset.ctxLabel || "Competition";
         title = label;
-        items.push({ label: "Open Competition Details", action: () => nav.openCompetition?.(cid, ik) });
+        items.push({ kind: "item", label: "Open Competition Details", action: () => nav.openCompetition?.(cid, ik) });
         if (cid) {
           items.push({
+            kind: "item",
             label: isFollowed("competition", cid) ? "★ Unfollow Competition" : "☆ Follow Competition",
-            action: () => toggleFollow("competition", cid, label),
+            action: () => {
+              const now = toggleFollow("competition", cid, label);
+              onToast?.(now ? `Following ${label}.` : `Unfollowed ${label}.`);
+            },
           });
         }
         if (onNavigate) {
-          items.push({ label: "Cups & European Comps", action: () => onNavigate("cups") });
+          items.push({ kind: "item", label: "All Competitions Hub", action: () => onNavigate("competitions") });
         }
       } else if (nationEl) {
         const code = nationEl.dataset.ctxNation!;
         const label = nationEl.dataset.ctxLabel || code;
         title = label;
-        items.push({ label: "Open National Team Page", action: () => openPage("international", { nation: code }) });
-        items.push({ label: "World Ranking", action: () => openPage("international", {}) });
+        items.push({ kind: "item", label: "Open National Team Page", action: () => openPage("international", { nation: code }) });
+        items.push({ kind: "item", label: "World Ranking", action: () => openPage("international", {}) });
       }
 
-      if (onNavigate) {
-        if (items.length === 0) {
-          items.push(
-            { label: "Home", action: () => onNavigate("home") },
-            { label: "Inbox", action: () => onNavigate("inbox") },
-            { label: "Squad", action: () => onNavigate("squad") },
-            { label: "Tactics", action: () => onNavigate("tactics") },
-            { label: "Fixtures", action: () => onNavigate("fixtures") },
-            { label: "Cups & Europe", action: () => onNavigate("cups") },
-          );
-          if (nav?.openHoliday) {
-            items.push({ label: "Go on Vacation…", action: () => nav.openHoliday?.() });
-          }
+      if (onNavigate && items.length === 0) {
+        items.push(
+          { kind: "item", label: "Home", action: () => onNavigate("home") },
+          { kind: "item", label: "Inbox", action: () => onNavigate("inbox") },
+          { kind: "item", label: "Squad", action: () => onNavigate("squad") },
+          { kind: "item", label: "Tactics", action: () => onNavigate("tactics") },
+          { kind: "item", label: "Competitions", action: () => onNavigate("competitions") },
+          { kind: "item", label: "Transfers", action: () => onNavigate("transfers") },
+        );
+        if (nav?.openHoliday) {
+          items.push({ kind: "sep" });
+          items.push({ kind: "item", label: "Go on Vacation…", action: () => nav.openHoliday?.() });
         }
       }
 
       if (items.length > 0) {
-        setMenu({ x: e.clientX, y: e.clientY, title, items });
+        setMenu({ x: e.clientX, y: e.clientY, title, subtitle, items });
         setPos({ x: e.clientX, y: e.clientY });
       }
     };
@@ -148,7 +223,7 @@ export default function ContextMenu({ onNavigate }: { onNavigate?: (tab: string)
       window.removeEventListener("scroll", close, true);
       window.removeEventListener("keydown", onKey);
     };
-  }, [nav, onNavigate]);
+  }, [nav, onNavigate, ownPlayerIds, onToast]);
 
   useLayoutEffect(() => {
     if (!menu || !ref.current) return;
@@ -170,21 +245,28 @@ export default function ContextMenu({ onNavigate }: { onNavigate?: (tab: string)
       onClick={(e) => e.stopPropagation()}
       onContextMenu={(e) => e.preventDefault()}
     >
-      <div className="ctx-menu-head">{menu.title}</div>
-      {menu.items.map((item, i) => (
-        <button
-          key={i}
-          type="button"
-          className={`ctx-menu-item ${item.danger ? "danger" : ""}`}
-          role="menuitem"
-          onClick={() => {
-            setMenu(null);
-            item.action();
-          }}
-        >
-          {item.label}
-        </button>
-      ))}
+      <div className="ctx-menu-head">
+        <span>{menu.title}</span>
+        {menu.subtitle && <small className="ctx-menu-sub">{menu.subtitle}</small>}
+      </div>
+      {menu.items.map((item, i) =>
+        item.kind === "sep" ? (
+          <div key={`sep-${i}`} className="ctx-menu-sep" role="separator" />
+        ) : (
+          <button
+            key={i}
+            type="button"
+            className={`ctx-menu-item ${item.danger ? "danger" : ""}`}
+            role="menuitem"
+            onClick={() => {
+              setMenu(null);
+              item.action();
+            }}
+          >
+            {item.label}
+          </button>
+        ),
+      )}
     </div>,
     document.body,
   );

@@ -13,6 +13,8 @@ export interface GameNav {
   openHoliday?: () => void;
   openCompare?: (playerId: Id) => void;
   openApproach?: (playerId: Id) => void;
+  openKickfeed?: (author: { kind: "player" | "club"; id: Id }) => void;
+  openStudio?: (target: { kind: "player" | "club"; id: Id }) => void;
 }
 
 const Ctx = createContext<GameNav | null>(null);
