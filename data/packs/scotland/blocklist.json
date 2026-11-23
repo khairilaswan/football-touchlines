@@ -1,0 +1,57 @@
+{
+ "clubs": [
+  "Aberdeen",
+  "Celtic",
+  "Celtic FC",
+  "Dundee FC",
+  "Dundee United",
+  "Dunfermline",
+  "Falkirk",
+  "Heart of Midlothian",
+  "Hearts",
+  "Hibernian",
+  "Hibs",
+  "Inverness Caledonian Thistle",
+  "Kilmarnock",
+  "Livingston",
+  "Motherwell",
+  "Partick Thistle",
+  "Raith Rovers",
+  "Rangers",
+  "Rangers FC",
+  "Ross County",
+  "St Johnstone",
+  "St Mirren"
+ ],
+ "stadiums": [
+  "Celtic Park",
+  "Dens Park",
+  "Easter Road",
+  "Fir Park",
+  "Hampden",
+  "Hampden Park",
+  "Ibrox",
+  "Ibrox Stadium",
+  "Pittodrie",
+  "Rugby Park",
+  "Tannadice",
+  "Tynecastle"
+ ],
+ "people": [
+  "Alex Ferguson",
+  "Ally McCoist",
+  "Andy Robertson",
+  "Denis Law",
+  "Graeme Souness",
+  "Henrik Larsson",
+  "Jock Stein",
+  "John McGinn",
+  "Kenny Dalglish",
+  "Scott McTominay"
+ ],
+ "words": [
+  "Celtic",
+  "Hibernian",
+  "Midlothian"
+ ]
+}

@@ -1,0 +1,66 @@
+{
+ "key": "austria",
+ "name": "Austria: fictional top two divisions",
+ "country": "Austria",
+ "nation_code": "AUT",
+ "start_date": "2026-07-01",
+ "regions": [
+  {
+   "name": "Wien",
+   "half": "north"
+  },
+  {
+   "name": "Niederösterreich",
+   "half": "north"
+  },
+  {
+   "name": "Oberösterreich",
+   "half": "north"
+  },
+  {
+   "name": "Burgenland",
+   "half": "north"
+  },
+  {
+   "name": "Salzburg",
+   "half": "north"
+  },
+  {
+   "name": "Steiermark",
+   "half": "south"
+  },
+  {
+   "name": "Kärnten",
+   "half": "south"
+  },
+  {
+   "name": "Tirol",
+   "half": "south"
+  },
+  {
+   "name": "Vorarlberg",
+   "half": "south"
+  }
+ ],
+ "coefficient": 32.0,
+ "nation": {
+  "association": "Austrian Football Association",
+  "short_name": "Austria",
+  "nickname": "Das Team",
+  "region": "Central Europe",
+  "capital": "Wien",
+  "population_m": 9.1,
+  "currency": "Euro",
+  "exchange_rate": 1.17,
+  "reputation": 70,
+  "youth_rating": 68,
+  "game_importance": 80,
+  "development": 76,
+  "economy": 88,
+  "national_stadium": {
+   "name": "Nationalstadion an der Donau",
+   "city": "Wien",
+   "capacity": 50000
+  }
+ }
+}

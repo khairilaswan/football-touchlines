@@ -1,0 +1,401 @@
+import { MatchLink } from "../ui/MatchLink";
+import { Fragment, useEffect, useState } from "react";
+import Crest from "../components/Crest";
+import { isAiLed, kickfeedApi } from "./api";
+import Avatar, { fmtCount, Verified } from "./Avatar";
+import type { AuthorView, CommentView, PostView, Say } from "./types";
+import { ReadAloud } from "../voice/say";
+
+/** Photos already loaded this session, by post id. */
+const photos = new Map<number, string>();
+
+export const SAYS: [Say, string, string][] = [
+  ["neutral", "Comment", "A plain reply"],
+  ["praise", "Praise", "Builds trust with the author; fans like it"],
+  ["support", "Support", "Lifts someone who is down"],
+  ["banter", "Banter", "Light teasing; most people enjoy it"],
+  ["criticise", "Criticise", "Costs trust and can rattle a player in public"],
+];
+
+/** Text with @handles and #tags highlighted; a known @handle opens that profile. */
+export function Rich({ text, tags, onOpen }: { text: string; tags: AuthorView[]; onOpen: (a: AuthorView) => void }) {
+  const parts = text.split(/([@#][\p{L}\p{N}_]+)/u);
+  return (
+    <>
+      {parts.map((p, i) => {
+        if (p.startsWith("@")) {
+          const t = tags.find((x) => x.handle.toLowerCase() === p.toLowerCase());
+          return t ? (
+            <button key={i} type="button" className="kf-mention" onClick={() => onOpen(t)}>
+              {p}
+            </button>
+          ) : (
+            <span key={i} className="kf-mention">
+              {p}
+            </span>
+          );
+        }
+        if (p.startsWith("#")) {
+          return (
+            <span key={i} className="kf-hashtag">
+              {p}
+            </span>
+          );
+        }
+        return <Fragment key={i}>{p}</Fragment>;
+      })}
+    </>
+  );
+}
+
+function Name({ a, onOpen, small }: { a: AuthorView; onOpen: (a: AuthorView) => void; small?: boolean }) {
+  return (
+    <span className={`kf-name ${small ? "small" : ""}`}>
+      <button type="button" className="kf-name-btn" onClick={() => onOpen(a)}>
+        {a.name}
+      </button>
+      {a.verified && <Verified />}
+      <span className="kf-handle">{a.handle}</span>
+    </span>
+  );
+}
+
+function ScoreCard({ c }: { c: NonNullable<PostView["card"]> }) {
+  const played = c.home_goals !== null && c.away_goals !== null;
+  return (
+    <div className="kf-score">
+      <div className="kf-score-top">
+        <span>{c.competition}</span>
+        <span>{played ? "Full time" : c.when}</span>
+      </div>
+      <div className="kf-score-row">
+        <div className="kf-score-team">
+          <Crest club={c.home} seed={c.home_kit.crest} primary={c.home_kit.primary} secondary={c.home_kit.secondary} code={c.home_kit.code} size={30} />
+          <span>{c.home_name}</span>
+        </div>
+        <div className="kf-score-num">
+          <MatchLink fixture={c.fixture} played={played}>{played ? `${c.home_goals} – ${c.away_goals}` : "vs"}</MatchLink>
+        </div>
+        <div className="kf-score-team away">
+          <span>{c.away_name}</span>
+          <Crest club={c.away} seed={c.away_kit.crest} primary={c.away_kit.primary} secondary={c.away_kit.secondary} code={c.away_kit.code} size={30} />
+        </div>
+      </div>
+      {(c.scorers[0].length > 0 || c.scorers[1].length > 0) && (
+        <div className="kf-score-scorers">
+          <span>{c.scorers[0].join(", ")}</span>
+          <span>{c.scorers[1].join(", ")}</span>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function Photo({ post, onChanged }: { post: PostView; onChanged: (p?: PostView) => void }) {
+  const ph = post.photo!;
+  const [url, setUrl] = useState<string | null>(photos.get(post.id) ?? null);
+  const [drawing, setDrawing] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  useEffect(() => {
+    if (ph.state === "ready" && !photos.has(post.id)) {
+      kickfeedApi
+        .photo(post.id)
+        .then((u) => {
+          if (u) {
+            photos.set(post.id, u);
+            setUrl(u);
+          }
+        })
+        .catch(() => {});
+    }
+  }, [post.id, ph.state, ph.file]);
+  const develop = () => {
+    setDrawing(true);
+    setErr(null);
+    kickfeedApi
+      .draw(post.id)
+      .then((u) => {
+        if (u) {
+          photos.set(post.id, u);
+          setUrl(u);
+        }
+        onChanged();
+      })
+      .catch((e) => setErr(String(e)))
+      .finally(() => setDrawing(false));
+  };
+  // Once drawn: say why it may not look like the person, if it may not.
+  const [note, setNote] = useState<string | null>(null);
+  useEffect(() => {
+    if (!url) return;
+    kickfeedApi
+      .likeness(post.id)
+      .then(setNote)
+      .catch(() => setNote(null));
+  }, [url, post.id]);
+  if (url) {
+    return (
+      <>
+        <div className="kf-photo ready">
+          <img src={url} alt={ph.scene} />
+        </div>
+        {note && <div className="kf-likeness">ⓘ {note}</div>}
+      </>
+    );
+  }
+  return (
+    <button type="button" className={`kf-photo placeholder ${drawing ? "drawing" : ""}`} onClick={drawing ? undefined : develop} title="Draw this photo with the image studio">
+      <div className="kf-photo-scene">{ph.scene}</div>
+      <div className="kf-photo-action">
+        {drawing ? (
+          <>
+            <span className="kf-spinner" /> Developing… (the image studio card shows progress)
+          </>
+        ) : ph.state === "queued" ? (
+          "Waiting for today's automatic photos · click to develop now"
+        ) : ph.state === "failed" ? (
+          "The photo did not come out · click to try again"
+        ) : (
+          "Click to develop this photo"
+        )}
+      </div>
+      {err && <div className="kf-photo-err">{err}</div>}
+    </button>
+  );
+}
+
+function CommentRow({
+  c,
+  post,
+  onOpen,
+  onReply,
+  onChanged,
+}: {
+  c: CommentView;
+  post: PostView;
+  onOpen: (a: AuthorView) => void;
+  onReply: (c: CommentView) => void;
+  onChanged: (p?: PostView) => void;
+}) {
+  const like = () => kickfeedApi.likeComment(post.id, c.id).then((d) => onChanged(d.post ?? undefined));
+  return (
+    <div className={`kf-comment ${c.reply_to ? "reply" : ""} ${c.own ? "own" : ""}`}>
+      <Avatar a={c.by} size={28} onClick={() => onOpen(c.by)} />
+      <div className="kf-comment-body">
+        <div className="kf-bubble">
+          <Name a={c.by} onOpen={onOpen} small />
+          <div className="kf-comment-text">
+            <Rich text={c.text} tags={[]} onOpen={onOpen} />
+          </div>
+        </div>
+        <div className="kf-comment-meta">
+          <span>{c.when}</span>
+          {!c.own && (
+            <button type="button" className={`kf-link ${c.liked ? "on" : ""}`} onClick={like}>
+              {c.liked ? "Liked" : "Like"}
+            </button>
+          )}
+          {!c.own && (
+            <button type="button" className="kf-link" onClick={() => onReply(c)}>
+              Reply
+            </button>
+          )}
+          {c.likes > 0 && (
+            <span className="kf-mini-likes" data-tip={c.liked_by.length ? `Liked by ${c.liked_by.join(", ")}${c.likes > c.liked_by.length ? ` and ${fmtCount(c.likes - c.liked_by.length)} others` : ""}` : undefined}>
+              ♥ {fmtCount(c.likes)}
+              {c.own && c.liked_by.length > 0 && <span className="kf-liked-by"> · {c.liked_by[0]}{c.liked_by.length > 1 ? ` +${c.liked_by.length - 1}` : ""}</span>}
+            </span>
+          )}
+          {!c.own && <ReadAloud by={c.by} text={c.text} />}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/** One post: author, words, photo or score card, likes and comments. */
+export default function PostCard({
+  post,
+  onOpen,
+  onChanged,
+  onNotice,
+  me,
+}: {
+  post: PostView;
+  me: AuthorView;
+  onOpen: (a: AuthorView) => void;
+  onChanged: (p?: PostView) => void;
+  onNotice: (s: string) => void;
+}) {
+  const [open, setOpen] = useState(post.comments.length > 0 && post.comments.length <= 3);
+  const [all, setAll] = useState(false);
+  const [text, setText] = useState("");
+  const led = isAiLed();
+  const [say, setSay] = useState<Say | null>(led ? null : "neutral");
+  const [replyTo, setReplyTo] = useState<CommentView | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const [asking, setAsking] = useState(false);
+
+  const like = () =>
+    kickfeedApi
+      .like(post.id)
+      .then((d) => {
+        onChanged(d.post ?? undefined);
+        if (d.said) onNotice(d.said);
+      })
+      .catch((e) => onNotice(String(e)));
+  const send = () => {
+    if (!text.trim()) return;
+    setBusy(true);
+    setErr(null);
+    // Answering a comment: that person replies, while the @handle stays at the start.
+    const to = replyTo && text.trim().toLowerCase().startsWith(replyTo.by.handle.toLowerCase()) ? replyTo.id : null;
+    kickfeedApi
+      .comment(post.id, text.trim(), say, to)
+      .then((d) => {
+        setText("");
+        setReplyTo(null);
+        setSay(led ? null : "neutral");
+        setOpen(true);
+        onChanged(d.post ?? undefined);
+        if (d.said) onNotice(d.said);
+      })
+      .catch((e) => setErr(String(e)))
+      .finally(() => setBusy(false));
+  };
+  const ask = () => {
+    setAsking(true);
+    kickfeedApi
+      .ask(post.id)
+      .then((d) => {
+        onChanged(d.post ?? undefined);
+        if (d.said) onNotice(d.said);
+      })
+      .catch((e) => onNotice(String(e)))
+      .finally(() => setAsking(false));
+  };
+  const remove = () => kickfeedApi.remove(post.id).then(() => onChanged());
+
+  const shown = all ? post.comments : post.comments.slice(-3);
+  const likedBy = post.liked_by.slice(0, 2);
+  return (
+    <article className={`kf-post tone-${post.tone} ${post.importance >= 8 ? "big" : ""}`}>
+      <header className="kf-post-head">
+        <Avatar a={post.by} onClick={() => onOpen(post.by)} />
+        <div className="kf-post-who">
+          <Name a={post.by} onOpen={onOpen} />
+          <div className="kf-post-sub">
+            <span>{post.by.role}</span>
+            <span className="dot">·</span>
+            <span>{post.when}</span>
+            {post.ai && (
+              <span className="kf-ai" title="Worded by the AI">
+                AI
+              </span>
+            )}
+          </div>
+        </div>
+        <span className={`kf-kind kind-${post.kind}`}>{post.kind_label}</span>
+        {post.by.author.kind !== "user" && <ReadAloud by={post.by} text={post.text} />}
+      </header>
+      <div className="kf-text">
+        <Rich text={post.text} tags={post.tags} onOpen={onOpen} />
+      </div>
+      {post.card && <ScoreCard c={post.card} />}
+      {post.photo && <Photo post={post} onChanged={onChanged} />}
+      {(post.likes > 0 || post.comments.length > 0) && (
+        <div className="kf-counts">
+          <span>
+            {post.likes > 0 && (
+              <>
+                <span className="kf-heart-dot">♥</span> {likedBy.length ? `${likedBy.join(", ")}${post.likes > likedBy.length ? ` and ${fmtCount(post.likes - likedBy.length)} others` : ""}` : fmtCount(post.likes)}
+              </>
+            )}
+          </span>
+          {post.comments.length > 0 && (
+            <button type="button" className="kf-link" onClick={() => setOpen(!open)}>
+              {post.comments.length} comment{post.comments.length === 1 ? "" : "s"}
+            </button>
+          )}
+        </div>
+      )}
+      <div className="kf-actions">
+        {!post.own && (
+          <button type="button" className={`kf-act ${post.liked ? "on" : ""}`} onClick={like}>
+            <span className="kf-heart">{post.liked ? "♥" : "♡"}</span> {post.liked ? "Liked" : "Like"}
+          </button>
+        )}
+        <button type="button" className="kf-act" onClick={() => setOpen(!open)}>
+          <span>💬</span> Comment
+        </button>
+        {post.can_ask && (
+          <button type="button" className="kf-act" onClick={ask} disabled={asking || post.asked} title="Ask your staff what they read into this post">
+            <span>🔎</span> {post.asked ? "Staff asked" : asking ? "Asking…" : "Ask staff"}
+          </button>
+        )}
+        {post.own && (
+          <button type="button" className="kf-act danger" onClick={remove} title="Delete the post (people may already have seen it)">
+            Delete
+          </button>
+        )}
+      </div>
+      {open && (
+        <div className="kf-comments">
+          {post.comments.length > 3 && !all && (
+            <button type="button" className="kf-link more" onClick={() => setAll(true)}>
+              View all {post.comments.length} comments
+            </button>
+          )}
+          {shown.map((c) => (
+            <CommentRow
+              key={c.id}
+              c={c}
+              post={post}
+              onOpen={onOpen}
+              onChanged={onChanged}
+              onReply={(x) => {
+                setText(`${x.by.handle} `);
+                setReplyTo(x);
+              }}
+            />
+          ))}
+          <div className="kf-reply">
+            <Avatar a={me} size={28} />
+            <div className="kf-reply-box">
+              <input
+                value={text}
+                onChange={(e) => setText(e.target.value)}
+                onKeyDown={(e) => e.key === "Enter" && send()}
+                placeholder={`Reply to ${post.by.name}…`}
+                maxLength={280}
+              />
+              <div className="kf-say">
+                {SAYS.filter(([k]) => !led || k !== "neutral").map(([k, label, tip]) => (
+                  <button
+                    key={k}
+                    type="button"
+                    className={`kf-chip say-${k} ${say === k ? "on" : ""}`}
+                    onClick={() => setSay(led && say === k ? null : k)}
+                    data-tip={led ? `${tip}. Only a hint: they read what you wrote` : tip}
+                  >
+                    {label}
+                  </button>
+                ))}
+                <button type="button" className="primary kf-send" onClick={send} disabled={busy || !text.trim()}>
+                  {busy ? (led ? "Reading…" : "…") : "Send"}
+                </button>
+              </div>
+              {led && (
+                <div className="kf-led-hint">
+                  {replyTo ? `${replyTo.by.name} will answer. ` : ""}They read what you wrote and decide how they take it. A tone is only a hint.
+                </div>
+              )}
+              {err && <div className="error small">{err}</div>}
+            </div>
+          </div>
+        </div>
+      )}
+    </article>
+  );
+}

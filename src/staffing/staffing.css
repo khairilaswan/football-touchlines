@@ -1,0 +1,22 @@
+/* Staff screen. Classes are prefixed staff- to stay clear of global ones. */
+.staff h2 { margin: 0 0 8px; }
+.staff-summary { display: grid; grid-template-columns: minmax(220px, 1fr) 2fr; gap: 12px; margin: 12px 0; }
+.staff-summary h4 { margin: 0 0 4px; }
+.staff-slots div { display: flex; flex-wrap: wrap; gap: 6px; }
+.staff-slot { border: 1px solid var(--border); border-radius: 6px; padding: 2px 8px; font-size: 12px; }
+.staff-slot.empty { border-color: var(--negative); color: var(--negative); }
+.staff-dept { margin-bottom: 12px; }
+.staff-dept-head { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; flex-wrap: wrap; }
+.staff-dept-head h3 { margin: 0 0 6px; }
+.staff-bar { display: inline-flex; align-items: center; gap: 4px; vertical-align: middle; }
+.staff-table td { vertical-align: top; }
+.staff-chip { display: inline-block; background: var(--surface-2); border-radius: 5px; padding: 1px 6px; margin: 0 4px 2px 0; }
+.staff-flag { display: inline-block; border: 1px solid var(--negative); color: var(--negative); border-radius: 5px; padding: 0 6px; margin: 0 4px 2px 0; font-size: 12px; white-space: nowrap; }
+.staff-profile { display: grid; grid-template-columns: repeat(3, 1fr); gap: 18px; align-content: start; }
+.staff-profile h4 { margin: 8px 0 6px; }
+.staff-attr { display: grid; grid-template-columns: 1fr auto auto; gap: 8px; align-items: center; padding: 2px 0; font-size: 13px; }
+.staff-attr.current { font-weight: 600; }
+.staff-list { margin: 0; padding-left: 18px; font-size: 13px; }
+@media (max-width: 1100px) {
+  .staff-summary, .staff-profile { grid-template-columns: 1fr; }
+}

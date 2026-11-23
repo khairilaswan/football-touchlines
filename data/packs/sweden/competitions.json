@@ -1,0 +1,60 @@
+[
+ {
+  "key": "swe_div1",
+  "name": "Kronligan",
+  "short_name": "Kronligan",
+  "kind": "league",
+  "tier": 1,
+  "size": 16,
+  "round_robins": 2,
+  "strength": -12,
+  "auto_promotion": 0,
+  "playoff_places": null,
+  "relegation": 3,
+  "playable": true,
+  "format": "Double round robin, 30 matches. Bottom three relegated."
+ },
+ {
+  "key": "swe_div2",
+  "name": "Kronettan",
+  "short_name": "Kronettan",
+  "kind": "league",
+  "tier": 2,
+  "size": 16,
+  "round_robins": 2,
+  "strength": -12,
+  "auto_promotion": 2,
+  "playoff_places": [
+   3,
+   6
+  ],
+  "relegation": 0,
+  "playable": false,
+  "format": "Background league simulated with the fast model. Double round robin, 30 matches. Top two promoted, 3rd to 6th play off for one place."
+ },
+ {
+  "key": "swe_cup",
+  "name": "Rikscupen",
+  "short_name": "Rikscupen",
+  "kind": "cup",
+  "eligible_tiers": [
+   1,
+   2
+  ],
+  "playable": true,
+  "cup_style": "national",
+  "format": "Knockout for both divisions. A first round trims the field to a power of two (the strongest clubs wait), then one-off ties with extra time and penalties. Final at the Nationalarenan Tre Kronor."
+ },
+ {
+  "key": "swe_super",
+  "name": "Kronsupercupen",
+  "short_name": "Supercupen",
+  "kind": "cup",
+  "eligible_tiers": [
+   1
+  ],
+  "playable": true,
+  "cup_style": "super",
+  "format": "One match before the season at the Nationalarenan Tre Kronor: league champion against the cup winner (the two best-known top-flight clubs in the first season)."
+ }
+]

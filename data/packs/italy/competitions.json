@@ -1,0 +1,56 @@
+[
+ {
+  "key": "ita_div1",
+  "name": "Lega Peninsulare",
+  "short_name": "Peninsulare",
+  "kind": "league",
+  "tier": 1,
+  "size": 20,
+  "auto_promotion": 0,
+  "playoff_places": null,
+  "relegation": 3,
+  "playable": true,
+  "format": "Double round robin, 38 matches. Bottom three relegated."
+ },
+ {
+  "key": "ita_div2",
+  "name": "Lega Peninsulare Cadetti",
+  "short_name": "Cadetti",
+  "kind": "league",
+  "tier": 2,
+  "size": 20,
+  "auto_promotion": 2,
+  "playoff_places": [
+   3,
+   6
+  ],
+  "relegation": 0,
+  "playable": false,
+  "format": "Background league simulated with the fast model, 38 matches. Top two promoted, 3rd to 6th play off for one place."
+ },
+ {
+  "key": "ita_cup",
+  "name": "Coppa del Tricolore",
+  "short_name": "Coppa Tricolore",
+  "kind": "cup",
+  "eligible_tiers": [
+   1,
+   2
+  ],
+  "playable": true,
+  "cup_style": "national",
+  "format": "Knockout for both divisions. A first round trims the field to 32 (the strongest clubs wait), then one-off ties with extra time and penalties. Final at the Stadio Nazionale della Penisola."
+ },
+ {
+  "key": "ita_super",
+  "name": "Supercoppa Peninsulare",
+  "short_name": "Supercoppa",
+  "kind": "cup",
+  "eligible_tiers": [
+   1
+  ],
+  "playable": true,
+  "cup_style": "super",
+  "format": "One match before the season at the Stadio Nazionale della Penisola: league champion against the cup winner (the two best-known top-flight clubs in the first season)."
+ }
+]

@@ -1,0 +1,60 @@
+[
+ {
+  "key": "cze_div1",
+  "name": "Liga Koruny",
+  "short_name": "Liga Koruny",
+  "kind": "league",
+  "tier": 1,
+  "size": 16,
+  "round_robins": 2,
+  "strength": -10,
+  "auto_promotion": 0,
+  "playoff_places": null,
+  "relegation": 2,
+  "playable": true,
+  "format": "Double round robin, 30 matches. Bottom two relegated."
+ },
+ {
+  "key": "cze_div2",
+  "name": "Druhá Liga Koruny",
+  "short_name": "Druhá Liga",
+  "kind": "league",
+  "tier": 2,
+  "size": 16,
+  "round_robins": 2,
+  "strength": -10,
+  "auto_promotion": 1,
+  "playoff_places": [
+   2,
+   5
+  ],
+  "relegation": 0,
+  "playable": false,
+  "format": "Background league simulated with the fast model. Double round robin, 30 matches. Champions promoted, 2nd to 5th play off for one place."
+ },
+ {
+  "key": "cze_cup",
+  "name": "Pohár Republiky",
+  "short_name": "Pohár Republiky",
+  "kind": "cup",
+  "eligible_tiers": [
+   1,
+   2
+  ],
+  "playable": true,
+  "cup_style": "national",
+  "format": "Knockout for both divisions. A first round trims the field to a power of two (the strongest clubs wait), then one-off ties with extra time and penalties. Final at the Národní stadion Vltava."
+ },
+ {
+  "key": "cze_super",
+  "name": "Superpohár Koruny",
+  "short_name": "Superpohár",
+  "kind": "cup",
+  "eligible_tiers": [
+   1
+  ],
+  "playable": true,
+  "cup_style": "super",
+  "format": "One match before the season at the Národní stadion Vltava: league champion against the cup winner (the two best-known top-flight clubs in the first season)."
+ }
+]

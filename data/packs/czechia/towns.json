@@ -1,0 +1,177 @@
+[
+ {
+  "name": "Praha",
+  "region": "Praha",
+  "population_k": 1350
+ },
+ {
+  "name": "Brno",
+  "region": "Jihomoravský",
+  "population_k": 400
+ },
+ {
+  "name": "Ostrava",
+  "region": "Moravskoslezský",
+  "population_k": 285
+ },
+ {
+  "name": "Plzeň",
+  "region": "Plzeňský",
+  "population_k": 185
+ },
+ {
+  "name": "Liberec",
+  "region": "Liberecký",
+  "population_k": 105
+ },
+ {
+  "name": "Olomouc",
+  "region": "Olomoucký",
+  "population_k": 101
+ },
+ {
+  "name": "České Budějovice",
+  "region": "Jihočeský",
+  "population_k": 95
+ },
+ {
+  "name": "Hradec Králové",
+  "region": "Královéhradecký",
+  "population_k": 93
+ },
+ {
+  "name": "Ústí nad Labem",
+  "region": "Ústecký",
+  "population_k": 92
+ },
+ {
+  "name": "Pardubice",
+  "region": "Pardubický",
+  "population_k": 92
+ },
+ {
+  "name": "Zlín",
+  "region": "Zlínský",
+  "population_k": 74
+ },
+ {
+  "name": "Havířov",
+  "region": "Moravskoslezský",
+  "population_k": 70
+ },
+ {
+  "name": "Kladno",
+  "region": "Středočeský",
+  "population_k": 69
+ },
+ {
+  "name": "Most",
+  "region": "Ústecký",
+  "population_k": 65
+ },
+ {
+  "name": "Opava",
+  "region": "Moravskoslezský",
+  "population_k": 56
+ },
+ {
+  "name": "Frýdek-Místek",
+  "region": "Moravskoslezský",
+  "population_k": 55
+ },
+ {
+  "name": "Jihlava",
+  "region": "Vysočina",
+  "population_k": 51
+ },
+ {
+  "name": "Karviná",
+  "region": "Moravskoslezský",
+  "population_k": 50
+ },
+ {
+  "name": "Teplice",
+  "region": "Ústecký",
+  "population_k": 49
+ },
+ {
+  "name": "Karlovy Vary",
+  "region": "Karlovarský",
+  "population_k": 48
+ },
+ {
+  "name": "Chomutov",
+  "region": "Ústecký",
+  "population_k": 48
+ },
+ {
+  "name": "Jablonec nad Nisou",
+  "region": "Liberecký",
+  "population_k": 45
+ },
+ {
+  "name": "Mladá Boleslav",
+  "region": "Středočeský",
+  "population_k": 44
+ },
+ {
+  "name": "Prostějov",
+  "region": "Olomoucký",
+  "population_k": 43
+ },
+ {
+  "name": "Přerov",
+  "region": "Olomoucký",
+  "population_k": 42
+ },
+ {
+  "name": "Třinec",
+  "region": "Moravskoslezský",
+  "population_k": 35
+ },
+ {
+  "name": "Tábor",
+  "region": "Jihočeský",
+  "population_k": 34
+ },
+ {
+  "name": "Znojmo",
+  "region": "Jihomoravský",
+  "population_k": 33
+ },
+ {
+  "name": "Příbram",
+  "region": "Středočeský",
+  "population_k": 32
+ },
+ {
+  "name": "Kroměříž",
+  "region": "Zlínský",
+  "population_k": 28
+ },
+ {
+  "name": "Uherské Hradiště",
+  "region": "Zlínský",
+  "population_k": 25
+ },
+ {
+  "name": "Chrudim",
+  "region": "Pardubický",
+  "population_k": 23
+ },
+ {
+  "name": "Sokolov",
+  "region": "Karlovarský",
+  "population_k": 23
+ },
+ {
+  "name": "Varnsdorf",
+  "region": "Ústecký",
+  "population_k": 15
+ },
+ {
+  "name": "Vlašim",
+  "region": "Středočeský",
+  "population_k": 12
+ }
+]

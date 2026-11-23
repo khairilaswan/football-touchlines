@@ -1,0 +1,520 @@
+//! Sending a prompt to the configured provider, with a cache for repeated
+//! prompts, a token meter with caps, and a timeout.
+//!
+//! Requests run side by side up to `AiConfig::parallel` at once: the built-in
+//! engine is started with that many slots and serves them as one batch, so
+//! ten Kickfeed posts take little longer than one. Two lanes share the
+//! slots: conversations (`Lane::Talk`) may use all of them and always wait
+//! their turn; background wording (`Lane::Background`: posts, reactions,
+//! pre-written lines) leaves one slot free for conversations and, when no
+//! slot frees up quickly, gives up with `AiError::Busy` so the caller uses
+//! its written template and the game never waits.
+
+use std::collections::{HashMap, VecDeque};
+use std::hash::{Hash, Hasher};
+use std::sync::Mutex;
+use std::time::Duration;
+
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+
+use crate::catalogue::{Catalogue, ProviderKind};
+use crate::config::{Advanced, AiConfig, Mode};
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Hash)]
+pub struct Request {
+    pub system: String,
+    /// Earlier lines, oldest first: (from the player, text).
+    pub history: Vec<(bool, String)>,
+    pub user: String,
+    /// Use the stronger model profile.
+    pub big: bool,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct Completion {
+    pub text: String,
+    pub input_tokens: u64,
+    pub output_tokens: u64,
+    pub model: String,
+    pub cached: bool,
+    pub millis: u64,
+}
+
+#[derive(Debug, thiserror::Error, PartialEq)]
+pub enum AiError {
+    #[error("AI chat is switched off")]
+    Off,
+    #[error("the AI token budget is used up")]
+    Budget,
+    #[error("the AI took too long to answer")]
+    Timeout,
+    #[error("the local AI engine is not running")]
+    NotRunning,
+    #[error("no API key saved for {0}")]
+    NoKey(String),
+    #[error("{0}")]
+    Http(String),
+    #[error("the model declined to answer")]
+    Refused,
+    #[error("the AI is busy; the written text is used")]
+    Busy,
+}
+
+/// Which queue a request joins (see the module notes).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Lane {
+    /// Someone is waiting on the answer: a conversation, a press conference.
+    #[default]
+    Talk,
+    /// Words nobody is waiting on yet: posts, reactions, pre-written lines.
+    Background,
+}
+
+/// How long background wording waits for a free slot before using the
+/// template instead.
+pub const BUSY_WAIT: Duration = Duration::from_millis(1500);
+
+/// Requests running now, and a bell rung when one finishes.
+#[derive(Default)]
+struct Slots {
+    busy: Mutex<usize>,
+    free: tokio::sync::Notify,
+}
+
+struct Slot<'a>(&'a Slots);
+
+impl Drop for Slot<'_> {
+    fn drop(&mut self) {
+        if let Ok(mut b) = self.0.busy.lock() {
+            *b = b.saturating_sub(1);
+        }
+        self.0.free.notify_waiters();
+    }
+}
+
+impl Slots {
+    /// Waits for a slot under `limit`; None when `wait` runs out first.
+    async fn take(&self, limit: usize, wait: Option<Duration>) -> Option<Slot<'_>> {
+        let deadline = wait.map(|w| tokio::time::Instant::now() + w);
+        loop {
+            let bell = self.free.notified();
+            tokio::pin!(bell);
+            bell.as_mut().enable();
+            {
+                let mut b = self.busy.lock().ok()?;
+                if *b < limit {
+                    *b += 1;
+                    return Some(Slot(self));
+                }
+            }
+            match deadline {
+                Some(d) => {
+                    if tokio::time::timeout_at(d, bell).await.is_err() {
+                        return None;
+                    }
+                }
+                None => bell.await,
+            }
+        }
+    }
+}
+
+/// Tokens used this session and this season, and what they cost.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct Meter {
+    pub session_in: u64,
+    pub session_out: u64,
+    pub season: i32,
+    pub season_in: u64,
+    pub season_out: u64,
+    pub calls: u64,
+    pub cache_hits: u64,
+    pub failures: u64,
+    /// Dollars, where prices are known.
+    pub session_cost: f64,
+    pub season_cost: f64,
+    pub last_error: Option<String>,
+}
+
+impl Meter {
+    pub fn session_total(&self) -> u64 {
+        self.session_in + self.session_out
+    }
+    pub fn season_total(&self) -> u64 {
+        self.season_in + self.season_out
+    }
+}
+
+const CACHE_SIZE: usize = 256;
+
+pub struct Gateway {
+    http: reqwest::Client,
+    cache: Mutex<(HashMap<u64, Completion>, VecDeque<u64>)>,
+    pub meter: Mutex<Meter>,
+    /// Requests in flight (see the module notes).
+    slots: Slots,
+}
+
+impl Default for Gateway {
+    fn default() -> Self {
+        Gateway::new()
+    }
+}
+
+/// Where a request goes, resolved from the settings.
+pub struct Route {
+    pub kind: ProviderKind,
+    pub base_url: String,
+    pub model: String,
+    pub key: Option<String>,
+    pub provider: String,
+    pub local: bool,
+}
+
+impl Gateway {
+    pub fn new() -> Gateway {
+        Gateway {
+            http: reqwest::Client::builder().connect_timeout(Duration::from_secs(5)).build().unwrap_or_default(),
+            cache: Mutex::new((HashMap::new(), VecDeque::new())),
+            meter: Mutex::new(Meter::default()),
+            slots: Slots::default(),
+        }
+    }
+
+    /// Requests being answered right now.
+    pub fn in_flight(&self) -> usize {
+        self.slots.busy.lock().map(|b| *b).unwrap_or(0)
+    }
+
+    /// Waits (up to `max`) until no request is being answered, so a picture
+    /// can take the graphics card without cutting a reply off.
+    pub async fn drain(&self, max: Duration) {
+        let deadline = tokio::time::Instant::now() + max;
+        while self.in_flight() > 0 && tokio::time::Instant::now() < deadline {
+            let _ = tokio::time::timeout_at(deadline, self.slots.free.notified()).await;
+        }
+    }
+
+    pub fn http(&self) -> &reqwest::Client {
+        &self.http
+    }
+
+    /// Works out the provider, model and key for a request.
+    pub fn route(cfg: &AiConfig, cat: &Catalogue, big: bool, local_port: Option<u16>, key: impl Fn(&str) -> Option<String>) -> Result<Route, AiError> {
+        match cfg.mode {
+            Mode::Off => Err(AiError::Off),
+            Mode::Local => {
+                let port = local_port.ok_or(AiError::NotRunning)?;
+                Ok(Route {
+                    kind: ProviderKind::Openai,
+                    base_url: format!("http://127.0.0.1:{port}/v1"),
+                    model: cfg.local_model.clone().unwrap_or_default(),
+                    key: None,
+                    provider: "local".into(),
+                    local: true,
+                })
+            }
+            Mode::Api => {
+                let p = cat.provider(&cfg.provider).ok_or_else(|| AiError::Http(format!("unknown provider {}", cfg.provider)))?;
+                let k = key(&p.id);
+                if p.needs_key && k.is_none() {
+                    return Err(AiError::NoKey(p.name.clone()));
+                }
+                let model = if big { &cfg.big_model } else { &cfg.quick_model };
+                let base_url = cfg.base_url.clone().filter(|s| !s.trim().is_empty()).unwrap_or_else(|| p.base_url.clone());
+                let local = base_url.contains("127.0.0.1") || base_url.contains("localhost");
+                Ok(Route { kind: p.kind, base_url, model: model.clone(), key: k, provider: p.id.clone(), local })
+            }
+        }
+    }
+
+    pub fn reset_season(&self, year: i32) {
+        let mut m = self.meter.lock().unwrap();
+        if m.season != year {
+            m.season = year;
+            m.season_in = 0;
+            m.season_out = 0;
+            m.season_cost = 0.0;
+        }
+    }
+
+    fn over_budget(&self, cfg: &AiConfig, route: &Route) -> bool {
+        if route.local {
+            return false;
+        }
+        let m = self.meter.lock().unwrap();
+        cfg.session_cap.is_some_and(|c| m.session_total() >= c) || cfg.season_cap.is_some_and(|c| m.season_total() >= c)
+    }
+
+    fn cache_key(route: &Route, req: &Request) -> u64 {
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        route.provider.hash(&mut h);
+        route.model.hash(&mut h);
+        req.hash(&mut h);
+        h.finish()
+    }
+
+    /// Sends a request someone is waiting on. Errors mean "use the template
+    /// text instead".
+    pub async fn complete(&self, cfg: &AiConfig, cat: &Catalogue, route: Route, req: &Request) -> Result<Completion, AiError> {
+        self.complete_in(cfg, cat, route, req, Lane::Talk).await
+    }
+
+    /// Sends a request in a lane (see the module notes).
+    pub async fn complete_in(&self, cfg: &AiConfig, cat: &Catalogue, route: Route, req: &Request, lane: Lane) -> Result<Completion, AiError> {
+        if self.over_budget(cfg, &route) {
+            return Err(AiError::Budget);
+        }
+        let adv = &cfg.advanced;
+        let tuned;
+        let req = if adv.system_prompt.trim().is_empty() && adv.history_turns.is_none() {
+            req
+        } else {
+            let mut r = req.clone();
+            if !adv.system_prompt.trim().is_empty() {
+                r.system = format!("{}\n\nThe player's own instructions (style only; the rules above still apply):\n{}", r.system, adv.system_prompt.trim());
+            }
+            if let Some(n) = adv.history_turns {
+                let keep = r.history.len().saturating_sub(n as usize);
+                r.history.drain(..keep);
+            }
+            tuned = r;
+            &tuned
+        };
+        // Different advanced settings give different answers: keep them apart.
+        let key = Self::cache_key(&route, req) ^ {
+            let mut h = std::collections::hash_map::DefaultHasher::new();
+            serde_json::to_string(adv).unwrap_or_default().hash(&mut h);
+            h.finish()
+        };
+        if let Some(c) = self.cache.lock().unwrap().0.get(&key).cloned().filter(|_| adv.cache) {
+            self.meter.lock().unwrap().cache_hits += 1;
+            return Ok(Completion { cached: true, millis: 0, ..c });
+        }
+        let slots = if cfg.mode == Mode::Local { cfg.engine_slots() } else { cfg.parallel.clamp(1, 16) } as usize;
+        let _turn = match lane {
+            Lane::Talk => self.slots.take(slots, None).await,
+            // One slot stays free for conversations.
+            Lane::Background => {
+                let wait = if cfg.templates_when_busy { Some(BUSY_WAIT) } else { None };
+                self.slots.take(slots.saturating_sub(1).max(1), wait).await.ok_or(AiError::Busy)?.into()
+            }
+        };
+        let started = std::time::Instant::now();
+        let timeout = Duration::from_secs(if route.local { cfg.timeout_secs.max(60) } else { cfg.timeout_secs.max(5) });
+        // Room left for the answer inside the model's context window.
+        let reserve = adv.max_reply_tokens.unwrap_or(if adv.thinking { 2048 } else { 512 });
+        let room = |limit: u32| (limit.saturating_sub(reserve) as f64 * 0.9) as u32;
+        // The built-in engine's window is known: never send more than fits.
+        let sized;
+        let req = if cfg.mode == Mode::Local && cfg.context > 0 && crate::fit::tokens(req) > room(cfg.context) {
+            sized = crate::fit::fit(req, room(cfg.context));
+            &sized
+        } else {
+            req
+        };
+        let call = async {
+            let send = |r: &Request| {
+                let r = r.clone();
+                let route = &route;
+                async move {
+                    match route.kind {
+                        ProviderKind::Anthropic => self.anthropic(route, &r, adv).await,
+                        ProviderKind::Openai => self.openai(route, &r, adv).await,
+                    }
+                }
+            };
+            match send(req).await {
+                // Another server (or a smaller window than set) refused it as
+                // too long: shorten it to the size it named and try once more.
+                Err(AiError::Http(e)) if crate::fit::is_overflow(&e) => {
+                    let limit = crate::fit::overflow_limit(&e).unwrap_or_else(|| crate::fit::tokens(req) * 3 / 4);
+                    send(&crate::fit::fit(req, room(limit))).await
+                }
+                r => r,
+            }
+        };
+        let result = match tokio::time::timeout(timeout, call).await {
+            Ok(r) => r,
+            Err(_) => Err(AiError::Timeout),
+        };
+        let mut m = self.meter.lock().unwrap();
+        match result {
+            Ok(mut c) => {
+                c.millis = started.elapsed().as_millis() as u64;
+                m.calls += 1;
+                m.session_in += c.input_tokens;
+                m.session_out += c.output_tokens;
+                m.season_in += c.input_tokens;
+                m.season_out += c.output_tokens;
+                if let Some((pi, po)) = cat.price(&route.provider, &route.model) {
+                    let cost = (c.input_tokens as f64 * pi + c.output_tokens as f64 * po) / 1e6;
+                    m.session_cost += cost;
+                    m.season_cost += cost;
+                }
+                m.last_error = None;
+                drop(m);
+                let mut cache = self.cache.lock().unwrap();
+                cache.0.insert(key, c.clone());
+                cache.1.push_back(key);
+                if cache.1.len() > CACHE_SIZE {
+                    if let Some(old) = cache.1.pop_front() {
+                        cache.0.remove(&old);
+                    }
+                }
+                Ok(c)
+            }
+            Err(e) => {
+                m.failures += 1;
+                m.last_error = Some(e.to_string());
+                Err(e)
+            }
+        }
+    }
+
+    async fn post(&self, url: &str, headers: &[(&str, String)], body: &Value) -> Result<Value, AiError> {
+        let mut r = self.http.post(url).json(body);
+        for (k, v) in headers {
+            r = r.header(*k, v);
+        }
+        let resp = r.send().await.map_err(|e| if e.is_timeout() { AiError::Timeout } else { AiError::Http(format!("could not reach {url}: {e}")) })?;
+        let status = resp.status();
+        let v: Value = resp.json().await.map_err(|e| AiError::Http(format!("bad reply: {e}")))?;
+        if !status.is_success() {
+            let msg = v["error"]["message"].as_str().or(v["error"].as_str()).unwrap_or("request failed");
+            return Err(AiError::Http(format!("{status}: {msg}")));
+        }
+        Ok(v)
+    }
+
+    async fn openai(&self, route: &Route, req: &Request, adv: &Advanced) -> Result<Completion, AiError> {
+        let mut messages = vec![json!({"role": "system", "content": req.system})];
+        for (user, text) in &req.history {
+            messages.push(json!({"role": if *user { "user" } else { "assistant" }, "content": text}));
+        }
+        messages.push(json!({"role": "user", "content": req.user}));
+        let mut body = json!({"model": route.model, "messages": messages, "stream": false});
+        if route.provider == "openai" {
+            body["max_completion_tokens"] = json!(adv.max_reply_tokens.unwrap_or(1024));
+            if adv.thinking {
+                body["reasoning_effort"] = json!(if adv.effort.is_empty() { "medium" } else { adv.effort.as_str() });
+            }
+        } else {
+            body["max_tokens"] = json!(adv.max_reply_tokens.unwrap_or(if adv.thinking { 2048 } else { 400 }));
+        }
+        if route.local {
+            // Qwen3 and similar: answer directly, no visible reasoning, unless asked.
+            body["temperature"] = json!(0.8);
+            // Small local models loop on the same phrases; nudge them off it.
+            body["presence_penalty"] = json!(0.4);
+            body["frequency_penalty"] = json!(0.3);
+            body["chat_template_kwargs"] = json!({"enable_thinking": adv.thinking});
+        }
+        if let Some(t) = adv.temperature {
+            body["temperature"] = json!(t.clamp(0.0, 2.0));
+        }
+        if let Some(p) = adv.top_p {
+            body["top_p"] = json!(p.clamp(0.0, 1.0));
+        }
+        let mut headers = Vec::new();
+        if let Some(k) = &route.key {
+            headers.push(("Authorization", format!("Bearer {k}")));
+        }
+        let url = format!("{}/chat/completions", route.base_url.trim_end_matches('/'));
+        let v = self.post(&url, &headers, &body).await?;
+        let text = v["choices"][0]["message"]["content"].as_str().unwrap_or("").to_string();
+        if text.trim().is_empty() {
+            return Err(AiError::Http("empty reply".into()));
+        }
+        Ok(Completion {
+            text,
+            input_tokens: v["usage"]["prompt_tokens"].as_u64().unwrap_or(0),
+            output_tokens: v["usage"]["completion_tokens"].as_u64().unwrap_or(0),
+            model: v["model"].as_str().unwrap_or(&route.model).to_string(),
+            cached: false,
+            millis: 0,
+        })
+    }
+
+    /// The Anthropic Messages API over plain HTTP.
+    async fn anthropic(&self, route: &Route, req: &Request, adv: &Advanced) -> Result<Completion, AiError> {
+        let mut messages = Vec::new();
+        for (user, text) in &req.history {
+            messages.push(json!({"role": if *user { "user" } else { "assistant" }, "content": text}));
+        }
+        // The conversation must start with the player; drop a leading NPC line.
+        while messages.first().is_some_and(|m| m["role"] == "assistant") {
+            messages.remove(0);
+        }
+        messages.push(json!({"role": "user", "content": req.user}));
+        // Short in-character replies need little reasoning. Claude models
+        // pick their own sampling, so temperature and top_p are not sent.
+        let effort = if adv.effort.is_empty() {
+            if adv.thinking {
+                "medium"
+            } else {
+                "low"
+            }
+        } else {
+            adv.effort.as_str()
+        };
+        let mut body = json!({
+            "model": route.model,
+            "max_tokens": adv.max_reply_tokens.unwrap_or(2048).max(256),
+            "system": req.system,
+            "messages": messages,
+            "output_config": {"effort": effort},
+        });
+        if adv.thinking {
+            body["thinking"] = json!({"type": "adaptive"});
+        }
+        let key = route.key.clone().ok_or_else(|| AiError::NoKey("Anthropic".into()))?;
+        let headers = [("x-api-key", key), ("anthropic-version", "2023-06-01".to_string())];
+        let url = format!("{}/messages", route.base_url.trim_end_matches('/'));
+        let v = self.post(&url, &headers, &body).await?;
+        if v["stop_reason"] == "refusal" {
+            return Err(AiError::Refused);
+        }
+        let text: String = v["content"]
+            .as_array()
+            .map(|blocks| blocks.iter().filter(|b| b["type"] == "text").filter_map(|b| b["text"].as_str()).collect::<Vec<_>>().join(""))
+            .unwrap_or_default();
+        if text.trim().is_empty() {
+            return Err(AiError::Http("empty reply".into()));
+        }
+        Ok(Completion {
+            text,
+            input_tokens: v["usage"]["input_tokens"].as_u64().unwrap_or(0),
+            output_tokens: v["usage"]["output_tokens"].as_u64().unwrap_or(0),
+            model: v["model"].as_str().unwrap_or(&route.model).to_string(),
+            cached: false,
+            millis: 0,
+        })
+    }
+}
+
+/// A model server found running on this PC.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct Found {
+    /// Catalogue provider id ("ollama", "lmstudio").
+    pub provider: String,
+    pub base_url: String,
+    pub models: Vec<String>,
+}
+
+/// Looks for Ollama and LM Studio on their usual ports.
+pub async fn detect_local(http: &reqwest::Client, cat: &Catalogue) -> Vec<Found> {
+    let mut out = Vec::new();
+    for p in cat.providers.iter().filter(|p| !p.needs_key) {
+        let url = format!("{}/models", p.base_url.trim_end_matches('/'));
+        let Ok(Ok(resp)) = tokio::time::timeout(Duration::from_millis(1500), http.get(&url).send()).await else { continue };
+        if !resp.status().is_success() {
+            continue;
+        }
+        let v: Value = resp.json().await.unwrap_or(Value::Null);
+        let models = v["data"].as_array().map(|a| a.iter().filter_map(|m| m["id"].as_str().map(String::from)).collect()).unwrap_or_default();
+        out.push(Found { provider: p.id.clone(), base_url: p.base_url.clone(), models });
+    }
+    out
+}

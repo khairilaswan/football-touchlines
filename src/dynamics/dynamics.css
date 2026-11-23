@@ -1,0 +1,37 @@
+/* Squad dynamics screen. Classes are prefixed dyn- to stay clear of global ones. */
+.dyn-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; flex-wrap: wrap; margin-bottom: 8px; }
+.dyn-head h2 { margin: 0 0 4px; }
+.dyn-summary { display: flex; gap: 10px; flex-wrap: wrap; }
+.dyn-stat { display: grid; gap: 2px; min-width: 170px; padding: 10px 12px; align-content: start; }
+.dyn-stat strong { font-size: 16px; }
+.dyn-spark { color: var(--accent); display: block; }
+.dyn-asking { display: grid; gap: 6px; margin: 8px 0; }
+.dyn-asking .row { justify-content: space-between; }
+.dyn-tiers, .dyn-groups { display: grid; gap: 12px; margin-top: 12px; align-content: start; }
+.dyn-groups { grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); }
+.dyn-groups .dyn-wide { grid-column: 1 / -1; }
+.dyn-group h3, .dyn-tiers h3 { margin: 0 0 6px; }
+.dyn-group ul { list-style: none; margin: 6px 0 0; padding: 0; display: grid; gap: 4px; }
+.dyn-table { width: 100%; border-collapse: collapse; }
+.dyn-table th { text-align: left; font-weight: 600; color: var(--muted); font-size: 12px; padding: 4px 6px; }
+.dyn-table td { padding: 5px 6px; border-top: 1px solid var(--border); vertical-align: middle; }
+.dyn-row { cursor: pointer; }
+.dyn-row:hover td { background: color-mix(in srgb, var(--accent) 8%, transparent); }
+.dyn-number { display: inline-block; min-width: 22px; text-align: center; font-weight: 700; font-size: 12px; border: 1px solid var(--border); border-radius: 4px; padding: 0 3px; }
+.dyn-happy { display: inline-flex; align-items: center; gap: 6px; }
+.dyn-track { position: relative; width: 90px; height: 8px; border-radius: 4px; background: color-mix(in srgb, var(--muted) 20%, transparent); }
+.dyn-zero { position: absolute; left: 50%; top: -2px; bottom: -2px; width: 1px; background: var(--muted); }
+.dyn-fill { position: absolute; top: 0; bottom: 0; border-radius: 4px; }
+.dyn-fill.dyn-good { background: var(--bar-high); }
+.dyn-fill.dyn-mid { background: var(--bar-mid); }
+.dyn-fill.dyn-bad { background: var(--bar-low); }
+.dyn-heading { position: absolute; top: -3px; width: 2px; height: 14px; background: var(--text); transform: translateX(-1px); }
+.dyn-good { color: var(--accent); }
+.dyn-bad { color: var(--negative); }
+.dyn-up { color: var(--accent); }
+.dyn-down { color: var(--negative); }
+.dyn-factors td:first-child { white-space: nowrap; font-weight: 600; }
+.dyn-log { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.dyn-log li.dyn-good, .dyn-log li.dyn-bad { color: var(--text); border-left: 3px solid currentColor; padding-left: 8px; }
+.dyn-log li.dyn-good { border-left-color: var(--accent); }
+.dyn-log li.dyn-bad { border-left-color: var(--negative); }

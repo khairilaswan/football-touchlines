@@ -1,0 +1,57 @@
+[
+ {
+  "key": "aut_div1",
+  "name": "Alpen Bundesliga",
+  "short_name": "Alpenliga",
+  "kind": "league",
+  "tier": 1,
+  "size": 12,
+  "round_robins": 3,
+  "strength": -10,
+  "auto_promotion": 0,
+  "playoff_places": null,
+  "relegation": 1,
+  "playable": true,
+  "format": "Triple round robin, 33 matches. Bottom club relegated."
+ },
+ {
+  "key": "aut_div2",
+  "name": "Alpen 2. Liga",
+  "short_name": "2. Liga",
+  "kind": "league",
+  "tier": 2,
+  "size": 16,
+  "round_robins": 2,
+  "strength": -10,
+  "auto_promotion": 1,
+  "playoff_places": null,
+  "relegation": 0,
+  "playable": false,
+  "format": "Background league simulated with the fast model. Double round robin, 30 matches. Champions promoted."
+ },
+ {
+  "key": "aut_cup",
+  "name": "Republikpokal",
+  "short_name": "Republikpokal",
+  "kind": "cup",
+  "eligible_tiers": [
+   1,
+   2
+  ],
+  "playable": true,
+  "cup_style": "national",
+  "format": "Knockout for both divisions. A first round trims the field to a power of two (the strongest clubs wait), then one-off ties with extra time and penalties. Final at the Nationalstadion an der Donau."
+ },
+ {
+  "key": "aut_super",
+  "name": "Alpen-Supercup",
+  "short_name": "Supercup",
+  "kind": "cup",
+  "eligible_tiers": [
+   1
+  ],
+  "playable": true,
+  "cup_style": "super",
+  "format": "One match before the season at the Nationalstadion an der Donau: league champion against the cup winner (the two best-known top-flight clubs in the first season)."
+ }
+]

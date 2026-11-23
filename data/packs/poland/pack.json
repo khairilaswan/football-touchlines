@@ -1,0 +1,94 @@
+{
+ "key": "poland",
+ "name": "Poland: fictional top two divisions",
+ "country": "Poland",
+ "nation_code": "POL",
+ "start_date": "2026-07-01",
+ "regions": [
+  {
+   "name": "Pomorskie",
+   "half": "north"
+  },
+  {
+   "name": "Zachodniopomorskie",
+   "half": "north"
+  },
+  {
+   "name": "Warmińsko-Mazurskie",
+   "half": "north"
+  },
+  {
+   "name": "Kujawsko-Pomorskie",
+   "half": "north"
+  },
+  {
+   "name": "Podlaskie",
+   "half": "north"
+  },
+  {
+   "name": "Wielkopolskie",
+   "half": "north"
+  },
+  {
+   "name": "Mazowieckie",
+   "half": "north"
+  },
+  {
+   "name": "Lubuskie",
+   "half": "north"
+  },
+  {
+   "name": "Dolnośląskie",
+   "half": "south"
+  },
+  {
+   "name": "Opolskie",
+   "half": "south"
+  },
+  {
+   "name": "Śląskie",
+   "half": "south"
+  },
+  {
+   "name": "Małopolskie",
+   "half": "south"
+  },
+  {
+   "name": "Podkarpackie",
+   "half": "south"
+  },
+  {
+   "name": "Świętokrzyskie",
+   "half": "south"
+  },
+  {
+   "name": "Lubelskie",
+   "half": "south"
+  },
+  {
+   "name": "Łódzkie",
+   "half": "south"
+  }
+ ],
+ "coefficient": 35.0,
+ "nation": {
+  "association": "Polish Football Association",
+  "short_name": "Poland",
+  "nickname": "Biało-czerwoni",
+  "region": "Central Europe",
+  "capital": "Warszawa",
+  "population_m": 36.6,
+  "currency": "Polish złoty",
+  "exchange_rate": 5.0,
+  "reputation": 68,
+  "youth_rating": 60,
+  "game_importance": 82,
+  "development": 70,
+  "economy": 72,
+  "national_stadium": {
+   "name": "Stadion Narodowy nad Wisłą",
+   "city": "Warszawa",
+   "capacity": 58000
+  }
+ }
+}

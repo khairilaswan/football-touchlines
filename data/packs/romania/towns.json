@@ -1,0 +1,202 @@
+[
+ {
+  "name": "București",
+  "region": "București",
+  "population_k": 1720
+ },
+ {
+  "name": "Cluj-Napoca",
+  "region": "Transilvania",
+  "population_k": 325
+ },
+ {
+  "name": "Iași",
+  "region": "Moldova",
+  "population_k": 290
+ },
+ {
+  "name": "Constanța",
+  "region": "Dobrogea",
+  "population_k": 265
+ },
+ {
+  "name": "Timișoara",
+  "region": "Banat",
+  "population_k": 250
+ },
+ {
+  "name": "Brașov",
+  "region": "Transilvania",
+  "population_k": 240
+ },
+ {
+  "name": "Craiova",
+  "region": "Oltenia",
+  "population_k": 235
+ },
+ {
+  "name": "Galați",
+  "region": "Moldova",
+  "population_k": 220
+ },
+ {
+  "name": "Oradea",
+  "region": "Maramureș-Crișana",
+  "population_k": 185
+ },
+ {
+  "name": "Ploiești",
+  "region": "Muntenia",
+  "population_k": 180
+ },
+ {
+  "name": "Brăila",
+  "region": "Muntenia",
+  "population_k": 155
+ },
+ {
+  "name": "Arad",
+  "region": "Banat",
+  "population_k": 145
+ },
+ {
+  "name": "Pitești",
+  "region": "Muntenia",
+  "population_k": 140
+ },
+ {
+  "name": "Sibiu",
+  "region": "Transilvania",
+  "population_k": 135
+ },
+ {
+  "name": "Bacău",
+  "region": "Moldova",
+  "population_k": 130
+ },
+ {
+  "name": "Târgu Mureș",
+  "region": "Transilvania",
+  "population_k": 115
+ },
+ {
+  "name": "Baia Mare",
+  "region": "Maramureș-Crișana",
+  "population_k": 108
+ },
+ {
+  "name": "Buzău",
+  "region": "Muntenia",
+  "population_k": 103
+ },
+ {
+  "name": "Satu Mare",
+  "region": "Maramureș-Crișana",
+  "population_k": 92
+ },
+ {
+  "name": "Botoșani",
+  "region": "Moldova",
+  "population_k": 90
+ },
+ {
+  "name": "Râmnicu Vâlcea",
+  "region": "Oltenia",
+  "population_k": 90
+ },
+ {
+  "name": "Suceava",
+  "region": "Moldova",
+  "population_k": 85
+ },
+ {
+  "name": "Piatra Neamț",
+  "region": "Moldova",
+  "population_k": 85
+ },
+ {
+  "name": "Drobeta-Turnu Severin",
+  "region": "Oltenia",
+  "population_k": 80
+ },
+ {
+  "name": "Târgu Jiu",
+  "region": "Oltenia",
+  "population_k": 78
+ },
+ {
+  "name": "Târgoviște",
+  "region": "Muntenia",
+  "population_k": 73
+ },
+ {
+  "name": "Focșani",
+  "region": "Moldova",
+  "population_k": 72
+ },
+ {
+  "name": "Bistrița",
+  "region": "Transilvania",
+  "population_k": 70
+ },
+ {
+  "name": "Tulcea",
+  "region": "Dobrogea",
+  "population_k": 65
+ },
+ {
+  "name": "Alba Iulia",
+  "region": "Transilvania",
+  "population_k": 63
+ },
+ {
+  "name": "Slatina",
+  "region": "Oltenia",
+  "population_k": 62
+ },
+ {
+  "name": "Reșița",
+  "region": "Banat",
+  "population_k": 58
+ },
+ {
+  "name": "Hunedoara",
+  "region": "Transilvania",
+  "population_k": 55
+ },
+ {
+  "name": "Sfântu Gheorghe",
+  "region": "Transilvania",
+  "population_k": 54
+ },
+ {
+  "name": "Voluntari",
+  "region": "București",
+  "population_k": 47
+ },
+ {
+  "name": "Mediaș",
+  "region": "Transilvania",
+  "population_k": 45
+ },
+ {
+  "name": "Miercurea Ciuc",
+  "region": "Transilvania",
+  "population_k": 37
+ },
+ {
+  "name": "Petroșani",
+  "region": "Oltenia",
+  "population_k": 33
+ },
+ {
+  "name": "Mioveni",
+  "region": "Muntenia",
+  "population_k": 31
+ },
+ {
+  "name": "Mangalia",
+  "region": "Dobrogea",
+  "population_k": 30
+ }
+]

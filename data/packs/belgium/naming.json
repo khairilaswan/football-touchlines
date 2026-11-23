@@ -1,0 +1,187 @@
+{
+ "club_suffixes": {
+  "KV": 3,
+  "Sporting": 3,
+  "Racing": 3,
+  "Union": 2,
+  "Excelsior": 2,
+  "KSV": 3,
+  "RFC": 2,
+  "Olympic": 2,
+  "Patro": 1,
+  "Crossing": 1
+ },
+ "prefix_suffixes": [
+  "KV",
+  "Sporting",
+  "Racing",
+  "Union",
+  "Excelsior",
+  "KSV",
+  "RFC",
+  "Olympic",
+  "Patro",
+  "Crossing"
+ ],
+ "colours": [
+  {
+   "name": "Red",
+   "hex": "#C8102E",
+   "nickname": null
+  },
+  {
+   "name": "Blue",
+   "hex": "#1D428A",
+   "nickname": null
+  },
+  {
+   "name": "Sky Blue",
+   "hex": "#6CABDD",
+   "nickname": null
+  },
+  {
+   "name": "Navy",
+   "hex": "#0B1F41",
+   "nickname": null
+  },
+  {
+   "name": "White",
+   "hex": "#F5F5F5",
+   "nickname": null
+  },
+  {
+   "name": "Black",
+   "hex": "#151515",
+   "nickname": null
+  },
+  {
+   "name": "Yellow",
+   "hex": "#F2C200",
+   "nickname": null
+  },
+  {
+   "name": "Amber",
+   "hex": "#FFA000",
+   "nickname": null
+  },
+  {
+   "name": "Green",
+   "hex": "#1B7F3B",
+   "nickname": null
+  },
+  {
+   "name": "Claret",
+   "hex": "#7A263A",
+   "nickname": null
+  },
+  {
+   "name": "Orange",
+   "hex": "#F26A21",
+   "nickname": null
+  },
+  {
+   "name": "Purple",
+   "hex": "#5B2C83",
+   "nickname": null
+  },
+  {
+   "name": "Maroon",
+   "hex": "#6D1A36",
+   "nickname": null
+  },
+  {
+   "name": "Royal Blue",
+   "hex": "#1F4FA3",
+   "nickname": null
+  },
+  {
+   "name": "Gold",
+   "hex": "#C9A227",
+   "nickname": null
+  },
+  {
+   "name": "Teal",
+   "hex": "#00807F",
+   "nickname": null
+  }
+ ],
+ "nickname_fallbacks": [
+  "De Kanaries",
+  "Les Loups",
+  "De Kerels",
+  "Les Sangliers",
+  "De Koekoeken",
+  "Les Dogues",
+  "De Bokken",
+  "Les Hirondelles",
+  "De Paters",
+  "Les Faucons",
+  "De Leeuwen",
+  "Les Cerfs",
+  "De Reuzen",
+  "Les Corbeaux",
+  "De Mijnwerkers",
+  "Les Ours"
+ ],
+ "stadium_names": {
+  "first_words": [
+   "Lindenhof",
+   "Molenveld",
+   "Kasteelpark",
+   "Scheldekaai",
+   "Heidebos",
+   "Beukenhof",
+   "Vijverpark",
+   "Kerkveld",
+   "Ridderveld",
+   "Begijnhof",
+   "Pastorij",
+   "Brouwerij",
+   "Klokketoren",
+   "Wilgendijk",
+   "Leiezicht",
+   "Maaskant",
+   "Kanaalkant",
+   "Abdijveld",
+   "Dennenbos",
+   "Zandberg"
+  ],
+  "types": {
+   "Stadion {first}": 6,
+   "Sportpark {first}": 2,
+   "{first} Arena": 1
+  },
+  "surname_share": 0.25,
+  "national_stadium": "Koninkrijkstadion"
+ },
+ "formations": [
+  "4-4-2",
+  "4-3-3",
+  "4-2-3-1",
+  "4-1-4-1",
+  "3-5-2",
+  "3-4-3",
+  "5-3-2",
+  "4-4-1-1",
+  "4-3-1-2"
+ ],
+ "agency_patterns": [
+  "{surname} Sportmanagement",
+  "Agence {surname}",
+  "{word} Sports",
+  "{word} Talent"
+ ],
+ "agency_words": [
+  "Kompas",
+  "Vuurtoren",
+  "Horizon",
+  "Anker",
+  "Mijlpaal",
+  "Phare",
+  "Brug",
+  "Sommet",
+  "Poolster",
+  "Aube"
+ ],
+ "media_outlets": []
+}

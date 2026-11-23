@@ -1,0 +1,58 @@
+{
+ "key": "portugal",
+ "name": "Portugal: fictional top two divisions",
+ "country": "Portugal",
+ "nation_code": "POR",
+ "start_date": "2026-07-01",
+ "regions": [
+  {
+   "name": "Norte",
+   "half": "north"
+  },
+  {
+   "name": "Centro",
+   "half": "north"
+  },
+  {
+   "name": "Lisboa",
+   "half": "south"
+  },
+  {
+   "name": "Alentejo",
+   "half": "south"
+  },
+  {
+   "name": "Algarve",
+   "half": "south"
+  },
+  {
+   "name": "Madeira",
+   "half": "south"
+  },
+  {
+   "name": "Açores",
+   "half": "south"
+  }
+ ],
+ "coefficient": 59.0,
+ "nation": {
+  "association": "Portuguese Football Federation",
+  "short_name": "Portugal",
+  "nickname": "A Seleção",
+  "region": "Southern Europe",
+  "capital": "Lisboa",
+  "population_m": 10.4,
+  "currency": "Euro",
+  "exchange_rate": 1.17,
+  "reputation": 85,
+  "youth_rating": 82,
+  "game_importance": 94,
+  "development": 84,
+  "economy": 74,
+  "national_stadium": {
+   "name": "Estádio Nacional do Tejo",
+   "city": "Lisboa",
+   "capacity": 50000
+  }
+ }
+}

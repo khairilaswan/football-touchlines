@@ -1,0 +1,42 @@
+{
+ "clubs": [
+  "AEK Larnaca",
+  "AEL Limassol",
+  "APOEL",
+  "APOEL Nicosia",
+  "Anorthosis Famagusta",
+  "Apollon Limassol",
+  "Aris Limassol",
+  "Doxa Katokopias",
+  "Enosis Neon Paralimni",
+  "Ethnikos Achna",
+  "Karmiotissa",
+  "Nea Salamis",
+  "Olympiakos Nicosia",
+  "Omonia",
+  "Omonia Nicosia",
+  "Pafos FC",
+  "Paphos FC"
+ ],
+ "stadiums": [
+  "AEK Arena",
+  "Alphamega Stadium",
+  "Antonis Papadopoulos",
+  "GSP Stadium",
+  "Neo GSP",
+  "Stelios Kyriakides",
+  "Tsirion"
+ ],
+ "people": [
+  "Efstathios Aloneftis",
+  "Ioannis Okkas",
+  "Konstantinos Charalambidis",
+  "Marinos Ouzounidis",
+  "Michalis Konstantinou"
+ ],
+ "words": [
+  "APOEL",
+  "Anorthosis",
+  "Omonia"
+ ]
+}

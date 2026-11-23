@@ -1,0 +1,184 @@
+{
+ "club_suffixes": {
+  "FC": 5,
+  "CS": 4,
+  "ACS": 2,
+  "Sportul": 2,
+  "Unirea": 3,
+  "Gloria": 2,
+  "Viitorul": 2,
+  "Progresul": 2,
+  "Chimia": 1
+ },
+ "prefix_suffixes": [
+  "FC",
+  "CS",
+  "ACS",
+  "Sportul",
+  "Unirea",
+  "Gloria",
+  "Viitorul",
+  "Progresul",
+  "Chimia"
+ ],
+ "colours": [
+  {
+   "name": "Red",
+   "hex": "#C8102E",
+   "nickname": null
+  },
+  {
+   "name": "Blue",
+   "hex": "#1D428A",
+   "nickname": null
+  },
+  {
+   "name": "Sky Blue",
+   "hex": "#6CABDD",
+   "nickname": null
+  },
+  {
+   "name": "Navy",
+   "hex": "#0B1F41",
+   "nickname": null
+  },
+  {
+   "name": "White",
+   "hex": "#F5F5F5",
+   "nickname": null
+  },
+  {
+   "name": "Black",
+   "hex": "#151515",
+   "nickname": null
+  },
+  {
+   "name": "Yellow",
+   "hex": "#F2C200",
+   "nickname": null
+  },
+  {
+   "name": "Amber",
+   "hex": "#FFA000",
+   "nickname": null
+  },
+  {
+   "name": "Green",
+   "hex": "#1B7F3B",
+   "nickname": null
+  },
+  {
+   "name": "Claret",
+   "hex": "#7A263A",
+   "nickname": null
+  },
+  {
+   "name": "Orange",
+   "hex": "#F26A21",
+   "nickname": null
+  },
+  {
+   "name": "Purple",
+   "hex": "#5B2C83",
+   "nickname": null
+  },
+  {
+   "name": "Maroon",
+   "hex": "#6D1A36",
+   "nickname": null
+  },
+  {
+   "name": "Royal Blue",
+   "hex": "#1F4FA3",
+   "nickname": null
+  },
+  {
+   "name": "Gold",
+   "hex": "#C9A227",
+   "nickname": null
+  },
+  {
+   "name": "Teal",
+   "hex": "#00807F",
+   "nickname": null
+  }
+ ],
+ "nickname_fallbacks": [
+  "Vulturii",
+  "Lupii",
+  "Șoimii",
+  "Urșii",
+  "Minerii",
+  "Feroviarii",
+  "Cavalerii",
+  "Leii",
+  "Marinarii",
+  "Petroliștii",
+  "Zimbrii",
+  "Bourii",
+  "Cerbii",
+  "Corbii",
+  "Pescarii",
+  "Haiducii"
+ ],
+ "stadium_names": {
+  "first_words": [
+   "de la Râu",
+   "Morii",
+   "Teilor",
+   "Castanilor",
+   "Podului",
+   "Lacului",
+   "Dealului",
+   "Stejarilor",
+   "Gării",
+   "Portului",
+   "Cetății",
+   "Viilor",
+   "Plopilor",
+   "Brazilor",
+   "Izvorului",
+   "Luncii",
+   "Salcâmilor",
+   "Fântânii",
+   "Pădurii",
+   "Malului"
+  ],
+  "types": {
+   "Stadionul {first}": 7,
+   "Arena {first}": 2
+  },
+  "surname_share": 0.15,
+  "national_stadium": "Stadionul Național Dacia"
+ },
+ "formations": [
+  "4-4-2",
+  "4-3-3",
+  "4-2-3-1",
+  "4-1-4-1",
+  "3-5-2",
+  "3-4-3",
+  "5-3-2",
+  "4-4-1-1",
+  "4-3-1-2"
+ ],
+ "agency_patterns": [
+  "{surname} Sport Management",
+  "Agenția {surname}",
+  "{word} Sport",
+  "{word} Talente"
+ ],
+ "agency_words": [
+  "Busola",
+  "Far",
+  "Orizont",
+  "Ancora",
+  "Reper",
+  "Pilon",
+  "Vârf",
+  "Zori",
+  "Steaua Polară",
+  "Pod"
+ ],
+ "media_outlets": []
+}

@@ -1,0 +1,162 @@
+[
+ {
+  "name": "Wien",
+  "region": "Wien",
+  "population_k": 2000
+ },
+ {
+  "name": "Graz",
+  "region": "Steiermark",
+  "population_k": 300
+ },
+ {
+  "name": "Linz",
+  "region": "Oberösterreich",
+  "population_k": 210
+ },
+ {
+  "name": "Salzburg",
+  "region": "Salzburg",
+  "population_k": 157
+ },
+ {
+  "name": "Innsbruck",
+  "region": "Tirol",
+  "population_k": 132
+ },
+ {
+  "name": "Klagenfurt",
+  "region": "Kärnten",
+  "population_k": 102
+ },
+ {
+  "name": "Villach",
+  "region": "Kärnten",
+  "population_k": 64
+ },
+ {
+  "name": "Wels",
+  "region": "Oberösterreich",
+  "population_k": 63
+ },
+ {
+  "name": "Sankt Pölten",
+  "region": "Niederösterreich",
+  "population_k": 56
+ },
+ {
+  "name": "Dornbirn",
+  "region": "Vorarlberg",
+  "population_k": 50
+ },
+ {
+  "name": "Wiener Neustadt",
+  "region": "Niederösterreich",
+  "population_k": 47
+ },
+ {
+  "name": "Steyr",
+  "region": "Oberösterreich",
+  "population_k": 38
+ },
+ {
+  "name": "Feldkirch",
+  "region": "Vorarlberg",
+  "population_k": 35
+ },
+ {
+  "name": "Bregenz",
+  "region": "Vorarlberg",
+  "population_k": 30
+ },
+ {
+  "name": "Leonding",
+  "region": "Oberösterreich",
+  "population_k": 29
+ },
+ {
+  "name": "Klosterneuburg",
+  "region": "Niederösterreich",
+  "population_k": 28
+ },
+ {
+  "name": "Baden",
+  "region": "Niederösterreich",
+  "population_k": 26
+ },
+ {
+  "name": "Wolfsberg",
+  "region": "Kärnten",
+  "population_k": 25
+ },
+ {
+  "name": "Leoben",
+  "region": "Steiermark",
+  "population_k": 25
+ },
+ {
+  "name": "Krems",
+  "region": "Niederösterreich",
+  "population_k": 25
+ },
+ {
+  "name": "Traun",
+  "region": "Oberösterreich",
+  "population_k": 25
+ },
+ {
+  "name": "Amstetten",
+  "region": "Niederösterreich",
+  "population_k": 24
+ },
+ {
+  "name": "Lustenau",
+  "region": "Vorarlberg",
+  "population_k": 23
+ },
+ {
+  "name": "Kapfenberg",
+  "region": "Steiermark",
+  "population_k": 22
+ },
+ {
+  "name": "Kufstein",
+  "region": "Tirol",
+  "population_k": 20
+ },
+ {
+  "name": "Eisenstadt",
+  "region": "Burgenland",
+  "population_k": 16
+ },
+ {
+  "name": "Schwaz",
+  "region": "Tirol",
+  "population_k": 14
+ },
+ {
+  "name": "Ried im Innkreis",
+  "region": "Oberösterreich",
+  "population_k": 12
+ },
+ {
+  "name": "Hartberg",
+  "region": "Steiermark",
+  "population_k": 7
+ },
+ {
+  "name": "Altach",
+  "region": "Vorarlberg",
+  "population_k": 7
+ },
+ {
+  "name": "Mattersburg",
+  "region": "Burgenland",
+  "population_k": 7
+ },
+ {
+  "name": "Horn",
+  "region": "Niederösterreich",
+  "population_k": 6
+ }
+]

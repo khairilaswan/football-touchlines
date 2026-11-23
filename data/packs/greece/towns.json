@@ -1,0 +1,167 @@
+[
+ {
+  "name": "Athina",
+  "region": "Attiki",
+  "population_k": 3150
+ },
+ {
+  "name": "Thessaloniki",
+  "region": "Makedonia",
+  "population_k": 1000
+ },
+ {
+  "name": "Patra",
+  "region": "Dytiki Ellada",
+  "population_k": 215
+ },
+ {
+  "name": "Irakleio",
+  "region": "Kriti",
+  "population_k": 180
+ },
+ {
+  "name": "Peiraias",
+  "region": "Attiki",
+  "population_k": 165
+ },
+ {
+  "name": "Larisa",
+  "region": "Thessalia",
+  "population_k": 165
+ },
+ {
+  "name": "Volos",
+  "region": "Thessalia",
+  "population_k": 145
+ },
+ {
+  "name": "Ioannina",
+  "region": "Ipeiros",
+  "population_k": 112
+ },
+ {
+  "name": "Chania",
+  "region": "Kriti",
+  "population_k": 110
+ },
+ {
+  "name": "Agrinio",
+  "region": "Dytiki Ellada",
+  "population_k": 106
+ },
+ {
+  "name": "Chalkida",
+  "region": "Sterea Ellada",
+  "population_k": 102
+ },
+ {
+  "name": "Kerkyra",
+  "region": "Ipeiros",
+  "population_k": 100
+ },
+ {
+  "name": "Katerini",
+  "region": "Makedonia",
+  "population_k": 85
+ },
+ {
+  "name": "Trikala",
+  "region": "Thessalia",
+  "population_k": 81
+ },
+ {
+  "name": "Serres",
+  "region": "Makedonia",
+  "population_k": 76
+ },
+ {
+  "name": "Lamia",
+  "region": "Sterea Ellada",
+  "population_k": 75
+ },
+ {
+  "name": "Alexandroupoli",
+  "region": "Thraki",
+  "population_k": 72
+ },
+ {
+  "name": "Kozani",
+  "region": "Makedonia",
+  "population_k": 71
+ },
+ {
+  "name": "Kavala",
+  "region": "Makedonia",
+  "population_k": 70
+ },
+ {
+  "name": "Kalamata",
+  "region": "Peloponnisos",
+  "population_k": 70
+ },
+ {
+  "name": "Komotini",
+  "region": "Thraki",
+  "population_k": 66
+ },
+ {
+  "name": "Veroia",
+  "region": "Makedonia",
+  "population_k": 66
+ },
+ {
+  "name": "Xanthi",
+  "region": "Thraki",
+  "population_k": 65
+ },
+ {
+  "name": "Drama",
+  "region": "Makedonia",
+  "population_k": 58
+ },
+ {
+  "name": "Karditsa",
+  "region": "Thessalia",
+  "population_k": 56
+ },
+ {
+  "name": "Rethymno",
+  "region": "Kriti",
+  "population_k": 55
+ },
+ {
+  "name": "Giannitsa",
+  "region": "Makedonia",
+  "population_k": 52
+ },
+ {
+  "name": "Rodos",
+  "region": "Nisia Aigaiou",
+  "population_k": 50
+ },
+ {
+  "name": "Tripoli",
+  "region": "Peloponnisos",
+  "population_k": 47
+ },
+ {
+  "name": "Pyrgos",
+  "region": "Dytiki Ellada",
+  "population_k": 47
+ },
+ {
+  "name": "Mytilini",
+  "region": "Nisia Aigaiou",
+  "population_k": 38
+ },
+ {
+  "name": "Florina",
+  "region": "Makedonia",
+  "population_k": 32
+ },
+ {
+  "name": "Levadeia",
+  "region": "Sterea Ellada",
+  "population_k": 30
+ }
+]

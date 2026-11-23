@@ -1,0 +1,188 @@
+{
+ "club_suffixes": {
+  "Union": 6,
+  "Étoile": 5,
+  "Avenir": 4,
+  "Entente": 4,
+  "Sporting": 3,
+  "Stade": 3,
+  "Jeunesse": 3,
+  "Espoir": 2,
+  "Athlétique": 2
+ },
+ "prefix_suffixes": [
+  "Union",
+  "Étoile",
+  "Avenir",
+  "Entente",
+  "Sporting",
+  "Stade",
+  "Jeunesse",
+  "Espoir"
+ ],
+ "colours": [
+  {
+   "name": "Red",
+   "hex": "#C8102E",
+   "nickname": "Les Rouges"
+  },
+  {
+   "name": "Blue",
+   "hex": "#1D428A",
+   "nickname": "Les Bleus"
+  },
+  {
+   "name": "Sky Blue",
+   "hex": "#6CABDD",
+   "nickname": "Les Ciels"
+  },
+  {
+   "name": "Navy",
+   "hex": "#0B1F41",
+   "nickname": "Les Marines"
+  },
+  {
+   "name": "White",
+   "hex": "#F5F5F5",
+   "nickname": "Les Blancs"
+  },
+  {
+   "name": "Black",
+   "hex": "#151515",
+   "nickname": null
+  },
+  {
+   "name": "Yellow",
+   "hex": "#F2C200",
+   "nickname": "Les Jaunes"
+  },
+  {
+   "name": "Amber",
+   "hex": "#FFA000",
+   "nickname": "Les Ambrés"
+  },
+  {
+   "name": "Green",
+   "hex": "#1B7F3B",
+   "nickname": "Les Verts"
+  },
+  {
+   "name": "Claret",
+   "hex": "#7A263A",
+   "nickname": "Les Bordeaux"
+  },
+  {
+   "name": "Orange",
+   "hex": "#F26A21",
+   "nickname": "Les Orange"
+  },
+  {
+   "name": "Purple",
+   "hex": "#5B2C83",
+   "nickname": "Les Violets"
+  },
+  {
+   "name": "Maroon",
+   "hex": "#6D1A36",
+   "nickname": "Les Grenats"
+  },
+  {
+   "name": "Royal Blue",
+   "hex": "#1F4FA3",
+   "nickname": "Les Royaux"
+  },
+  {
+   "name": "Gold",
+   "hex": "#C9A227",
+   "nickname": "Les Dorés"
+  },
+  {
+   "name": "Teal",
+   "hex": "#00807F",
+   "nickname": "Les Sarcelles"
+  }
+ ],
+ "nickname_fallbacks": [
+  "Les Faucons",
+  "Les Cerfs",
+  "Les Castors",
+  "Les Hiboux",
+  "Les Mouettes",
+  "Les Meuniers",
+  "Les Tisserands",
+  "Les Vignerons",
+  "Les Pêcheurs",
+  "Les Bateliers",
+  "Les Forgerons",
+  "Les Lynx",
+  "Les Hérons",
+  "Les Abeilles",
+  "Les Cigognes",
+  "Les Bergers",
+  "Les Potiers",
+  "Les Corsaires",
+  "Les Renards",
+  "Les Martinets"
+ ],
+ "stadium_names": {
+  "first_words": [
+   "des Tilleuls",
+   "de la Source",
+   "du Moulin",
+   "des Peupliers",
+   "du Lac",
+   "des Remparts",
+   "du Port",
+   "de la Prairie",
+   "des Platanes",
+   "du Château",
+   "de la Gare",
+   "des Vignes",
+   "du Pont",
+   "des Marronniers",
+   "de l'Étang",
+   "des Chênes",
+   "du Canal",
+   "des Roses",
+   "de la Colline",
+   "des Saules"
+  ],
+  "types": {
+   "Stade {first}": 8,
+   "Parc {first}": 2,
+   "Arena {first}": 1
+  },
+  "surname_share": 0.35,
+  "national_stadium": "Grand Stade de l'Hexagone"
+ },
+ "formations": [
+  "4-4-2",
+  "4-3-3",
+  "4-2-3-1",
+  "4-1-4-1",
+  "3-5-2",
+  "3-4-3",
+  "5-3-2",
+  "4-4-1-1",
+  "4-3-1-2"
+ ],
+ "agency_patterns": [
+  "{surname} Sport Conseil",
+  "Agence {surname}",
+  "{word} Management Sportif",
+  "{word} Talents"
+ ],
+ "agency_words": [
+  "Boussole",
+  "Horizon",
+  "Phare",
+  "Cap",
+  "Étoile Polaire",
+  "Jalon",
+  "Pilier",
+  "Sommet",
+  "Aube",
+  "Ancre"
+ ],
+ "media_outlets": []
+}

@@ -1,0 +1,62 @@
+{
+ "key": "romania",
+ "name": "Romania: fictional top two divisions",
+ "country": "Romania",
+ "nation_code": "ROU",
+ "start_date": "2026-07-01",
+ "regions": [
+  {
+   "name": "Transilvania",
+   "half": "north"
+  },
+  {
+   "name": "Moldova",
+   "half": "north"
+  },
+  {
+   "name": "Maramureș-Crișana",
+   "half": "north"
+  },
+  {
+   "name": "București",
+   "half": "south"
+  },
+  {
+   "name": "Muntenia",
+   "half": "south"
+  },
+  {
+   "name": "Oltenia",
+   "half": "south"
+  },
+  {
+   "name": "Dobrogea",
+   "half": "south"
+  },
+  {
+   "name": "Banat",
+   "half": "south"
+  }
+ ],
+ "coefficient": 19.0,
+ "nation": {
+  "association": "Romanian Football Federation",
+  "short_name": "Romania",
+  "nickname": "Tricolorii",
+  "region": "Eastern Europe",
+  "capital": "București",
+  "population_m": 19.0,
+  "currency": "Romanian leu",
+  "exchange_rate": 5.8,
+  "reputation": 62,
+  "youth_rating": 58,
+  "game_importance": 86,
+  "development": 64,
+  "economy": 62,
+  "national_stadium": {
+   "name": "Stadionul Național Dacia",
+   "city": "București",
+   "capacity": 55000
+  }
+ }
+}

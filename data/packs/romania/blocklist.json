@@ -1,0 +1,47 @@
+{
+ "clubs": [
+  "CFR Cluj",
+  "Dinamo Bucharest",
+  "Dinamo București",
+  "FCSB",
+  "Farul Constanța",
+  "Gloria Buzău",
+  "Hermannstadt",
+  "Oțelul Galați",
+  "Petrolul Ploiești",
+  "Politehnica Iași",
+  "Rapid Bucharest",
+  "Rapid București",
+  "Sepsi OSK",
+  "Steaua Bucharest",
+  "Steaua București",
+  "UTA Arad",
+  "Unirea Slobozia",
+  "Universitatea Cluj",
+  "Universitatea Craiova"
+ ],
+ "stadiums": [
+  "Arena Națională",
+  "Cluj Arena",
+  "Dr. Constantin Rădulescu",
+  "Giulești",
+  "Ion Oblemenco",
+  "Stadionul Ghencea",
+  "Stadionul Steaua"
+ ],
+ "people": [
+  "Adrian Mutu",
+  "Cristian Chivu",
+  "Dan Petrescu",
+  "Florin Răducioiu",
+  "Gheorghe Hagi",
+  "Gheorghe Popescu",
+  "Helmuth Duckadam",
+  "Mircea Lucescu"
+ ],
+ "words": [
+  "FCSB",
+  "Oțelul",
+  "Steaua"
+ ]
+}

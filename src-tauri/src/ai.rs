@@ -1,0 +1,1309 @@
+//! AI settings, the local engine and conversations. The game rules live in
+//! `fsw_core::talk`; this file only moves prompts to the AI gateway and
+//! replies back, falling back to template text on any failure.
+
+use std::path::PathBuf;
+use std::sync::Mutex;
+
+use fsw_ai::hardware::{self, Hardware};
+use fsw_ai::local::{Local, LocalStatus};
+use fsw_ai::{keys, AiConfig, Catalogue, Gateway, Meter, Mode, Request};
+use fsw_core::model::Id;
+use fsw_core::talk::actions::{self, Action};
+use fsw_core::talk::chat::{self, Approach, ConversationView, Kind, Opening};
+use fsw_core::talk::facts::{self, Quadrants};
+use fsw_core::talk::{self, relations, Rel, Who};
+use serde::Serialize;
+use tauri::{Emitter, State};
+
+use super::{with_career, AppState};
+
+pub struct AiState {
+    dir: PathBuf,
+    gateway: Gateway,
+    config: Mutex<AiConfig>,
+    catalogue: Catalogue,
+    hardware: Mutex<Option<Hardware>>,
+    local: tauri::async_runtime::Mutex<Local>,
+    /// The small model's engine for short posts and reactions (when chosen).
+    small: tauri::async_runtime::Mutex<Local>,
+    /// Pictures being drawn right now (the studio or the portrait queue).
+    drawing: std::sync::atomic::AtomicUsize,
+}
+
+/// Held while a picture draws; the AI may answer again once it is dropped.
+pub(crate) struct Drawing<'a>(&'a AiState);
+
+impl Drop for Drawing<'_> {
+    fn drop(&mut self) {
+        self.0.drawing.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+/// What the AI says while it rests for a picture; callers fall back to the
+/// classic replies.
+pub(crate) const RESTING: &str = "the AI is resting while a picture is drawn";
+
+impl AiState {
+    pub fn new(dir: PathBuf) -> AiState {
+        AiState {
+            gateway: Gateway::new(),
+            config: Mutex::new(AiConfig::load(&dir)),
+            catalogue: Catalogue::load(&dir),
+            hardware: Mutex::new(None),
+            local: tauri::async_runtime::Mutex::new(Local::new(&dir)),
+            small: tauri::async_runtime::Mutex::new(Local::new(&dir)),
+            drawing: std::sync::atomic::AtomicUsize::new(0),
+            dir,
+        }
+    }
+
+    pub async fn shutdown(&self) {
+        self.local.lock().await.stop().await;
+        self.small.lock().await.stop().await;
+    }
+
+    /// A picture starts drawing on this PC. With "rest while drawing" on and
+    /// the model on this PC, the built-in engine is unloaded so the picture
+    /// gets the whole graphics card; it loads again for the next question.
+    pub(crate) async fn drawing(&self, here: bool) -> Option<Drawing<'_>> {
+        if !here {
+            return None;
+        }
+        // The voice comes first: a picture waits for a line being spoken.
+        crate::voice::wait_for_voice(std::time::Duration::from_secs(20)).await;
+        self.drawing.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let cfg = self.config();
+        if cfg.rest_while_drawing && cfg.mode == Mode::Local {
+            // Taking turns: replies already being written finish first (a
+            // few seconds at most), then the engines make way for the picture.
+            self.gateway.drain(std::time::Duration::from_secs(8)).await;
+            // Also ends engines a previous run left behind.
+            self.local.lock().await.stop().await;
+            self.small.lock().await.stop().await;
+        }
+        Some(Drawing(self))
+    }
+
+    /// The AI is resting while a picture draws.
+    pub(crate) fn resting(&self) -> bool {
+        let cfg = self.config();
+        cfg.rest_while_drawing && cfg.runs_here() && self.drawing.load(std::sync::atomic::Ordering::SeqCst) > 0
+    }
+
+    pub(crate) fn catalogue(&self) -> &Catalogue {
+        &self.catalogue
+    }
+
+    pub(crate) fn config(&self) -> AiConfig {
+        self.config.lock().map(|c| c.clone()).unwrap_or_default()
+    }
+
+    fn hardware(&self) -> Hardware {
+        let mut h = self.hardware.lock().unwrap();
+        h.get_or_insert_with(hardware::detect).clone()
+    }
+}
+
+#[derive(Serialize)]
+pub struct AiSettings {
+    config: AiConfig,
+    catalogue: Catalogue,
+    hardware: Hardware,
+    recommended: Option<String>,
+    local: LocalStatus,
+    /// Masked keys by provider id, for those with one saved.
+    keys: Vec<(String, String)>,
+    meter: Meter,
+    season_cost: Option<f64>,
+}
+
+async fn settings(ai: &AiState) -> AiSettings {
+    let config = ai.config();
+    let hardware = ai.hardware();
+    let recommended = hardware::recommend(&hardware, &ai.catalogue).map(|m| m.id.clone());
+    let local = ai.local.lock().await.status(&ai.catalogue);
+    let keys = ai.catalogue.providers.iter().filter(|p| p.needs_key).filter_map(|p| keys::masked(&p.id).map(|k| (p.id.clone(), k))).collect();
+    let season_cost = ai.catalogue.season_cost(&config.provider, &config.quick_model, &config.big_model);
+    AiSettings { meter: ai.gateway.meter.lock().unwrap().clone(), catalogue: ai.catalogue.clone(), config, hardware, recommended, local, keys, season_cost }
+}
+
+#[tauri::command(async)]
+pub async fn ai_settings(ai: State<'_, AiState>) -> Result<AiSettings, String> {
+    Ok(settings(&ai).await)
+}
+
+#[tauri::command(async)]
+pub async fn ai_save(ai: State<'_, AiState>, config: AiConfig) -> Result<AiSettings, String> {
+    config.save(&ai.dir).map_err(|e| format!("Could not save the AI settings: {e}"))?;
+    let stop_local = config.mode != Mode::Local || config.local_model != ai.config().local_model;
+    *ai.config.lock().unwrap() = config;
+    if stop_local {
+        ai.local.lock().await.stop().await;
+    }
+    Ok(settings(&ai).await)
+}
+
+#[tauri::command(async)]
+pub async fn ai_set_key(ai: State<'_, AiState>, provider: String, key: String) -> Result<AiSettings, String> {
+    keys::set(&provider, &key)?;
+    Ok(settings(&ai).await)
+}
+
+#[tauri::command(async)]
+pub async fn ai_clear_key(ai: State<'_, AiState>, provider: String) -> Result<AiSettings, String> {
+    keys::clear(&provider)?;
+    Ok(settings(&ai).await)
+}
+
+#[derive(Clone, Serialize)]
+struct Progress {
+    label: String,
+    done: u64,
+    total: Option<u64>,
+}
+
+/// Downloads the engine and a model (with progress events), then starts it.
+#[tauri::command(async)]
+pub async fn ai_install(app: tauri::AppHandle, ai: State<'_, AiState>, model: String) -> Result<AiSettings, String> {
+    let m = ai.catalogue.model(&model).ok_or("unknown model")?.clone();
+    let platform = ai.hardware().platform();
+    let report = move |label: &str, done: u64, total: Option<u64>| {
+        let _ = app.emit("ai-progress", Progress { label: label.to_string(), done, total });
+    };
+    {
+        let local = ai.local.lock().await;
+        local.install_server(ai.gateway.http(), &ai.catalogue, &platform, &report).await?;
+        local.download_model(ai.gateway.http(), &m, &report).await?;
+    }
+    let cfg = {
+        let mut c = ai.config.lock().unwrap();
+        c.mode = Mode::Local;
+        c.local_model = Some(m.id.clone());
+        c.wizard_done = true;
+        c.clone()
+    };
+    cfg.save(&ai.dir).map_err(|e| e.to_string())?;
+    ai.local.lock().await.start(&m, cfg.gpu_layers, cfg.context).await?;
+    Ok(settings(&ai).await)
+}
+
+#[tauri::command(async)]
+pub async fn ai_start(ai: State<'_, AiState>) -> Result<AiSettings, String> {
+    ensure_local(&ai).await?;
+    Ok(settings(&ai).await)
+}
+
+#[tauri::command(async)]
+pub async fn ai_stop(ai: State<'_, AiState>) -> Result<AiSettings, String> {
+    ai.local.lock().await.stop().await;
+    Ok(settings(&ai).await)
+}
+
+/// Starts the local engine if the settings call for it. Returns its port.
+async fn ensure_local(ai: &AiState) -> Result<Option<u16>, String> {
+    let cfg = ai.config();
+    if cfg.mode != Mode::Local {
+        return Ok(None);
+    }
+    let mut local = ai.local.lock().await;
+    if let Some(p) = local.port() {
+        return Ok(Some(p));
+    }
+    let m = cfg.local_model.as_deref().and_then(|id| ai.catalogue.model(id)).ok_or("Pick a model for the AI engine first.")?.clone();
+    local.start_with(&m, cfg.gpu_layers, cfg.context, cfg.engine_slots()).await.map(Some)
+}
+
+pub(crate) async fn ask(ai: &AiState, req: &Request) -> Result<fsw_ai::Completion, String> {
+    if ai.resting() {
+        return Err(RESTING.into());
+    }
+    let cfg = ai.config();
+    let port = ensure_local(ai).await?;
+    let route = Gateway::route(&cfg, &ai.catalogue, req.big, port, keys::get).map_err(|e| e.to_string())?;
+    ai.gateway.complete(&cfg, &ai.catalogue, route, req).await.map_err(|e| e.to_string())
+}
+
+/// Keeps a model's answer inside the game world: when `text_of(answer)`
+/// names people or clubs the save does not know, the model is asked again
+/// (up to the Developer Studio retry count) with a correction. Returns the
+/// answer to use and any names still unknown, for the caller to strip.
+pub(crate) async fn grounded<T>(
+    state: &State<'_, AppState>,
+    ai: &AiState,
+    req: &Request,
+    first: T,
+    text_of: impl Fn(&T) -> String,
+    parse: impl Fn(&str) -> Option<T>,
+    earlier: &[String],
+) -> (T, Vec<String>) {
+    use fsw_core::talk::{fresh, grounding};
+    let context = format!("{}\n{}\n{}", req.system, req.history.iter().map(|(_, t)| t.as_str()).collect::<Vec<_>>().join("\n"), req.user);
+    let check = |answer: &T| -> Vec<String> {
+        with_career(state, |w, c, _| Ok(grounding::verify(w, c, &context, &text_of(answer)).err().unwrap_or_default())).unwrap_or_default()
+    };
+    // Also asked again (up to its own limit) when the answer only repeats
+    // what was said earlier in the chat.
+    let repeats = |answer: &T| fresh::stale(&text_of(answer), earlier);
+    let mut answer = first;
+    let mut bad = check(&answer);
+    let mut stale = repeats(&answer);
+    let (mut name_tries, mut fresh_tries) = (0, 0);
+    loop {
+        let fix_names = !bad.is_empty() && name_tries < grounding::RETRIES();
+        let fix_repeat = stale && fresh_tries < fresh::RETRIES();
+        if !fix_names && !fix_repeat {
+            break;
+        }
+        let mut extra = Vec::new();
+        if fix_names {
+            name_tries += 1;
+            extra.push(grounding::correction(&bad));
+        }
+        if fix_repeat {
+            fresh_tries += 1;
+            extra.push(fresh::correction());
+        }
+        let again = Request { system: format!("{}\n{}", req.system, extra.join("\n")), history: req.history.clone(), user: req.user.clone(), big: req.big };
+        let Ok(c) = ask(ai, &again).await else { break };
+        let Some(a) = parse(&c.text) else { break };
+        answer = a;
+        bad = check(&answer);
+        stale = repeats(&answer);
+    }
+    (answer, bad)
+}
+
+/// Starts the small model's engine if one is chosen. Returns its port.
+async fn ensure_small(ai: &AiState) -> Result<Option<u16>, String> {
+    let cfg = ai.config();
+    if cfg.mode != Mode::Local {
+        return Ok(None);
+    }
+    let Some(m) = cfg.small_model.as_deref().filter(|id| Some(*id) != cfg.local_model.as_deref()).and_then(|id| ai.catalogue.model(id)).cloned() else {
+        return Ok(None);
+    };
+    let mut small = ai.small.lock().await;
+    if let Some(p) = small.port() {
+        return Ok(Some(p));
+    }
+    // Short posts need little context.
+    small.start_with(&m, cfg.gpu_layers, cfg.context.min(4096), cfg.parallel).await.map(Some)
+}
+
+/// A PC that cannot word background lines quickly: no graphics card with
+/// room for a model (and no Apple chip sharing memory).
+pub(crate) fn weak_pc(ai: &AiState) -> bool {
+    let h = ai.hardware();
+    !h.unified && h.vram_gb.unwrap_or(0.0) < 4.0 && h.ram_gb < 16.0
+}
+
+/// Words nobody is waiting on yet (Kickfeed posts and comments, reactions,
+/// lines written ahead in idle time). They go to the small model when one is
+/// chosen, leave a slot free for conversations, and give up quickly when the
+/// AI is busy or the PC is weak, so the written template is used instead and
+/// the game never waits.
+pub(crate) async fn ask_background(ai: &AiState, req: &Request) -> Result<fsw_ai::Completion, String> {
+    if ai.resting() {
+        return Err(RESTING.into());
+    }
+    let cfg = ai.config();
+    if cfg.templates_when_busy && cfg.mode == Mode::Local && weak_pc(ai) {
+        return Err(fsw_ai::gateway::AiError::Busy.to_string());
+    }
+    let route = match ensure_small(ai).await {
+        Ok(Some(port)) => Gateway::route(&cfg, &ai.catalogue, false, Some(port), keys::get),
+        _ => {
+            let port = ensure_local(ai).await?;
+            Gateway::route(&cfg, &ai.catalogue, req.big, port, keys::get)
+        }
+    }
+    .map_err(|e| e.to_string())?;
+    ai.gateway.complete_in(&cfg, &ai.catalogue, route, req, fsw_ai::gateway::Lane::Background).await.map_err(|e| e.to_string())
+}
+
+#[derive(Serialize)]
+pub struct AiTest {
+    text: String,
+    model: String,
+    millis: u64,
+}
+
+#[tauri::command(async)]
+pub async fn ai_test(ai: State<'_, AiState>, name: Option<String>) -> Result<AiTest, String> {
+    let who = name.map(|n| n.trim().chars().take(60).collect::<String>()).filter(|n| !n.is_empty());
+    let user = match &who {
+        Some(n) => format!("Your new boss, {n}, has just arrived. Say hello to them in one short, warm sentence."),
+        None => "Say hello to your new boss in one short, warm sentence.".into(),
+    };
+    let req = Request {
+        system: "You are the personal assistant at a football club, keen and organised. Answer with JSON only: {\"reply\": \"...\"}".into(),
+        history: vec![],
+        user,
+        big: false,
+    };
+    let c = ask(&ai, &req).await?;
+    let text = chat::parse_reply(&c.text).map(|r| r.reply).unwrap_or(c.text);
+    Ok(AiTest { text, model: c.model, millis: c.millis })
+}
+
+/// Model servers running on this PC (Ollama, LM Studio).
+#[tauri::command(async)]
+pub async fn ai_detect(ai: State<'_, AiState>) -> Result<Vec<fsw_ai::gateway::Found>, String> {
+    Ok(fsw_ai::gateway::detect_local(ai.gateway.http(), &ai.catalogue).await)
+}
+
+// ------------------------------------------------------------ conversations
+
+#[derive(Serialize)]
+pub struct TalkView {
+    #[serde(flatten)]
+    view: ConversationView,
+    /// "classic", "local" or "online".
+    voice: String,
+    /// Why the last reply used the template text, if AI was meant to answer.
+    ai_note: Option<String>,
+    prompt_tokens: Option<u32>,
+}
+
+fn voice(cfg: &AiConfig) -> String {
+    match cfg.mode {
+        Mode::Off => "classic",
+        Mode::Local => "local",
+        Mode::Api => "online",
+    }
+    .into()
+}
+
+#[tauri::command(async)]
+pub fn talk_start(state: State<AppState>, ai: State<AiState>, kind: Kind, opening: Option<Opening>) -> Result<TalkView, String> {
+    let view = with_career(&state, |w, c, _| {
+        let id = chat::start_with(w, c, kind, opening.unwrap_or_else(|| Opening::default_for(kind)))?;
+        let conv = c.talk.conversations.iter().find(|x| x.id == id).unwrap().clone();
+        Ok(chat::view(w, c, &conv))
+    })?;
+    Ok(TalkView { view, voice: voice(&ai.config()), ai_note: None, prompt_tokens: None })
+}
+
+#[tauri::command(async)]
+pub async fn talk_say(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    ai: State<'_, AiState>,
+    id: u32,
+    text: String,
+    approach: Option<Approach>,
+) -> Result<TalkView, String> {
+    let cfg = ai.config();
+    let level = match cfg.intensity {
+        fsw_ai::Intensity::Low => 0,
+        fsw_ai::Intensity::Normal => 1,
+        fsw_ai::Intensity::Rich => 2,
+    };
+    // With AI on, the model reads the whole chat and decides (unless AI-led
+    // chats are switched off in Developer Studio).
+    let led = cfg.mode != Mode::Off && chat::ai_decides();
+    let plan = with_career(&state, |w, c, _| {
+        ai.gateway.reset_season(c.season.year);
+        chat::prepare_led(w, c, id, &text, approach, level, led)
+    })?;
+    let mut note = None;
+    let reply = if cfg.mode == Mode::Off {
+        None
+    } else {
+        let req = Request { system: plan.prompt.system.clone(), history: plan.prompt.history.clone(), user: plan.prompt.user.clone(), big: plan.prompt.big };
+        match ask(&ai, &req).await {
+            Ok(c) => match chat::parse_reply(&c.text) {
+                Some(r) => {
+                    let text_of =
+                        |r: &chat::NpcReply| format!("{} {} {}", r.reply, r.aside.clone().unwrap_or_default(), r.question.clone().unwrap_or_default());
+                    // What they have already said in this chat.
+                    let earlier: Vec<String> = with_career(&state, |_, c, _| {
+                        Ok(c.talk
+                            .conversations
+                            .iter()
+                            .find(|x| x.id == id)
+                            .map(|x| x.turns.iter().filter(|t| !t.user).map(|t| t.text.clone()).collect())
+                            .unwrap_or_default())
+                    })?;
+                    let (mut r, bad) = grounded(&state, &ai, &req, r, text_of, chat::parse_reply, &earlier).await;
+                    // Sentences that only repeat an earlier line go; nothing new left means the game's own words.
+                    r.reply = fsw_core::talk::fresh::new_part(&r.reply, &earlier);
+                    if r.reply.is_empty() {
+                        r.reply = plan.fallback.clone();
+                    }
+                    if !bad.is_empty() {
+                        use fsw_core::talk::grounding::strip;
+                        r.reply = strip(&r.reply, &bad);
+                        if r.reply.is_empty() {
+                            r.reply = plan.fallback.clone();
+                        }
+                        r.aside = r.aside.map(|a| strip(&a, &bad)).filter(|a| !a.is_empty());
+                        r.question = r.question.map(|q| strip(&q, &bad)).filter(|q| !q.is_empty());
+                    }
+                    if plan.led
+                        && r.changes.is_some()
+                        && with_career(&state, |w, c, _| Ok(chat::verdict_readable(w, c, id, r.changes.as_ref().unwrap()))) == Ok(false)
+                    {
+                        note = Some("The AI's verdict could not be read, so nothing changed this turn.".to_string());
+                    }
+                    Some(r)
+                }
+                None => {
+                    note = Some("The AI's answer could not be read, so the classic reply was used.".to_string());
+                    None
+                }
+            },
+            Err(e) => {
+                note = Some(format!("Classic reply used: {e}."));
+                None
+            }
+        }
+    };
+    // AI-led: the button pressed (if any) goes in as chosen; typed words are not matched to an approach.
+    let chosen = if plan.led && reply.is_some() { approach } else { Some(plan.approach) };
+    let view = with_career(&state, |w, c, _| chat::apply_led(w, c, id, &text, chosen, reply, plan.led))?;
+    // A press conference just ended: the model rewrites the next day's
+    // headlines in the background (the written ones stand meanwhile), so
+    // the player is not kept waiting at the end of the presser.
+    if cfg.mode != Mode::Off && level >= 1 && !view.conv.open && view.conv.presser.as_ref().is_some_and(|p| !p.headlines.is_empty()) {
+        let hp = with_career(&state, |w, c, _| Ok(fsw_core::talk::press::headline_prompt(w, c, &view.conv)))?;
+        if let Some(hp) = hp {
+            let req = Request { system: hp.system, history: hp.history, user: hp.user, big: false };
+            tauri::async_runtime::spawn(async move {
+                use tauri::Manager;
+                let ai = app.state::<AiState>();
+                if let Ok(done) = ask_background(&ai, &req).await {
+                    let lines = fsw_core::talk::press::parse_headlines(&done.text);
+                    if !lines.is_empty() {
+                        let state = app.state::<AppState>();
+                        let _ = with_career(&state, |_, c, _| {
+                            fsw_core::talk::press::reword_headlines(c, id, lines);
+                            Ok(())
+                        });
+                        let _ = app.emit("talk-changed", id);
+                    }
+                }
+            });
+        }
+    }
+    Ok(TalkView { view, voice: voice(&cfg), ai_note: note, prompt_tokens: Some(plan.prompt.tokens) })
+}
+
+/// Picks who the player is talking to in a meeting (None: the whole room).
+#[tauri::command(async)]
+pub fn meeting_focus(state: State<AppState>, ai: State<AiState>, id: u32, who: Option<Who>) -> Result<TalkView, String> {
+    let view = with_career(&state, |w, c, _| chat::pin(w, c, id, who))?;
+    Ok(TalkView { view, voice: voice(&ai.config()), ai_note: None, prompt_tokens: None })
+}
+
+#[derive(Serialize)]
+pub struct ActionDone {
+    conversation: TalkView,
+    negotiation: Option<u32>,
+}
+
+/// A management action from inside a conversation (time off, a promise,
+/// contract talks, a scout).
+#[tauri::command(async)]
+pub fn talk_action(state: State<AppState>, ai: State<AiState>, id: u32, action: Action) -> Result<ActionDone, String> {
+    let done = with_career(&state, |w, c, _| actions::perform(w, c, id, action))?;
+    Ok(ActionDone {
+        conversation: TalkView { view: done.conversation, voice: voice(&ai.config()), ai_note: None, prompt_tokens: None },
+        negotiation: done.negotiation,
+    })
+}
+
+#[tauri::command(async)]
+pub fn talk_finish(state: State<AppState>, ai: State<AiState>, id: u32) -> Result<TalkView, String> {
+    let view = with_career(&state, |w, c, _| chat::finish(w, c, id))?;
+    Ok(TalkView { view, voice: voice(&ai.config()), ai_note: None, prompt_tokens: None })
+}
+
+/// The player walks away from a talk face to face or a meeting before the
+/// end: it ends without the rest of its time, and they are put out.
+#[tauri::command(async)]
+pub fn talk_walk_out(state: State<AppState>, ai: State<AiState>, id: u32) -> Result<TalkView, String> {
+    let view = with_career(&state, |w, c, _| chat::walk_out(w, c, id))?;
+    Ok(TalkView { view, voice: voice(&ai.config()), ai_note: None, prompt_tokens: None })
+}
+
+/// Raises an agenda item in a meeting under way.
+#[tauri::command(async)]
+pub fn meeting_raise(state: State<AppState>, ai: State<AiState>, id: u32, topic: fsw_core::career::agenda::Topic) -> Result<TalkView, String> {
+    let view = with_career(&state, |w, c, _| {
+        fsw_core::career::agenda::raise(w, c, id, topic)?;
+        let conv = c.talk.conversations.iter().find(|x| x.id == id).ok_or("no such conversation")?.clone();
+        Ok(chat::view(w, c, &conv))
+    })?;
+    Ok(TalkView { view, voice: voice(&ai.config()), ai_note: None, prompt_tokens: None })
+}
+
+#[derive(Serialize)]
+pub struct TalkSummary {
+    id: u32,
+    kind: Kind,
+    with_name: String,
+    date: fsw_core::date::Date,
+    open: bool,
+    summary: Option<String>,
+}
+
+#[tauri::command(async)]
+pub fn talk_list(state: State<AppState>) -> Result<Vec<TalkSummary>, String> {
+    with_career(&state, |_, c, _| {
+        Ok(c.talk
+            .conversations
+            .iter()
+            .rev()
+            .map(|x| TalkSummary { id: x.id, kind: x.kind, with_name: x.with_name.clone(), date: x.date, open: x.open, summary: x.summary.clone() })
+            .collect())
+    })
+}
+
+#[tauri::command(async)]
+pub fn talk_get(state: State<AppState>, ai: State<AiState>, id: u32) -> Result<TalkView, String> {
+    let view = with_career(&state, |w, c, _| {
+        let conv = c.talk.conversations.iter().find(|x| x.id == id).ok_or("no such conversation")?.clone();
+        Ok(chat::view(w, c, &conv))
+    })?;
+    Ok(TalkView { view, voice: voice(&ai.config()), ai_note: None, prompt_tokens: None })
+}
+
+// --------------------------------------------------------- knowledge view
+
+#[derive(Serialize)]
+pub struct Person {
+    who: Who,
+    name: String,
+    role: String,
+}
+
+/// People for the knowledge inspector: your club first, then everyone else
+/// whose name matches.
+#[tauri::command(async)]
+pub fn knowledge_people(state: State<AppState>, query: String) -> Result<Vec<Person>, String> {
+    with_career(&state, |w, c, _| {
+        let q = query.to_lowercase();
+        let mut out = vec![Person { who: Who::User, name: "You".into(), role: talk::user_title(w, c) }];
+        let mut add = |who: Who| {
+            let name = talk::name(w, c, who);
+            if q.is_empty() || name.to_lowercase().contains(&q) {
+                out.push(Person { who, name, role: talk::role_text(w, c, who) });
+            }
+        };
+        let club = c.club_id;
+        if let Some(o) = w.club(club).map(|x| x.owner_id) {
+            add(Who::Owner(o));
+        }
+        for s in w.club_staff(club) {
+            add(Who::Staff(s.id));
+        }
+        for p in w.squad(club) {
+            add(Who::Player(p.id));
+        }
+        if !q.is_empty() {
+            for a in &w.agents {
+                add(Who::Agent(a.id));
+            }
+            for j in &w.journalists {
+                add(Who::Journalist(j.id));
+            }
+            for p in w.players.iter().filter(|p| p.club_id != Some(club)) {
+                add(Who::Player(p.id));
+            }
+        }
+        out.truncate(80);
+        Ok(out)
+    })
+}
+
+#[derive(Serialize)]
+pub struct Knowledge {
+    who: Who,
+    name: String,
+    role: String,
+    quadrants: Quadrants,
+    /// How they feel about you, and you about them.
+    towards_you: Rel,
+    from_you: Rel,
+    mood: Option<i8>,
+    facts_total: usize,
+}
+
+#[tauri::command(async)]
+pub fn knowledge(state: State<AppState>, who: Who) -> Result<Knowledge, String> {
+    with_career(&state, |w, c, _| {
+        let mood = match who {
+            Who::Player(id) if w.player(id).is_some_and(|p| p.club_id == Some(c.club_id)) => Some(c.talk.mood(id)),
+            _ => None,
+        };
+        Ok(Knowledge {
+            who,
+            name: talk::name(w, c, who),
+            role: talk::role_text(w, c, who),
+            quadrants: facts::quadrants(w, c, &c.talk, who),
+            towards_you: relations::get(w, c, who, Who::User),
+            from_you: relations::get(w, c, Who::User, who),
+            mood,
+            facts_total: c.talk.facts.len(),
+        })
+    })
+}
+
+/// Player ids with their mood, for the squad screen.
+#[tauri::command(async)]
+pub fn squad_moods(state: State<AppState>) -> Result<Vec<(Id, i8)>, String> {
+    with_career(&state, |w, c, _| Ok(w.squad(c.club_id).map(|p| (p.id, c.talk.mood(p.id))).collect()))
+}
+
+#[derive(Serialize)]
+pub struct TeamTalkReply {
+    /// The tone the manager's words were read as.
+    tone: fsw_core::matchsim::engine::Shout,
+    /// How the talk landed, from the rules; empty when it changed nothing.
+    line: String,
+    /// What the players said back.
+    said: Vec<fsw_core::career::teamtalk::Said>,
+    snapshot: fsw_core::matchsim::engine::LiveSnapshot,
+    voice: String,
+    ai_note: Option<String>,
+    /// Patience the audience has left (0 to 100), for a dressing-room talk.
+    patience: Option<i32>,
+    listening: fsw_core::career::teamtalk::Listening,
+    /// Players singled out by name, and how it landed with each.
+    singled: Vec<(Id, String)>,
+    /// What talking on did once they had stopped listening.
+    effect: Option<String>,
+}
+
+/// The manager talks to the team or one player: in the dressing room or
+/// from the touchline. With AI on (and AI-led match day on in Developer
+/// Studio) the model judges how it lands and the game applies its capped
+/// verdict; a quick shout button stays instant, on rules. With AI off, or
+/// when the model does not answer, the rules read the tone and decide.
+#[tauri::command(async)]
+#[allow(clippy::too_many_arguments)]
+pub async fn match_talk(
+    state: State<'_, AppState>,
+    ai: State<'_, AiState>,
+    phase: fsw_core::career::teamtalk::Phase,
+    player: Option<Id>,
+    text: String,
+    shout: Option<fsw_core::matchsim::engine::Shout>,
+    apply: bool,
+    history: Vec<(bool, String)>,
+) -> Result<TeamTalkReply, String> {
+    use fsw_core::career::match_ai;
+    use fsw_core::career::teamtalk::{self as tt, Listening, Phase};
+    use fsw_core::matchsim::engine::MatchCommand;
+    let text: String = text.trim().chars().take(900).collect();
+    let plain = talk::mentions::plain(&text);
+    if plain.trim().is_empty() {
+        return Err("say something first".into());
+    }
+    // In the stands (sent off or banned) the manager has no voice on the
+    // touchline, and none in the dressing room unless the Studio allows it.
+    if phase != Phase::FullTime {
+        let live = state.live.lock().map_err(|e| e.to_string())?;
+        let session = live.as_ref().ok_or("no match is being played")?;
+        if let Some(why) = fsw_core::career::confront::voice_blocked(session, phase != Phase::InPlay) {
+            return Err(why);
+        }
+    }
+    let cfg = ai.config();
+    // A quick shout button during play is instant and on rules.
+    let led = cfg.mode != Mode::Off && match_ai::ai_decides() && !(phase == Phase::InPlay && shout.is_some());
+    let rules_tone = shout.unwrap_or_else(|| tt::read_tone(&plain));
+    // Patience: every line costs some; once it runs out they stop listening.
+    let (patience, listening, mentioned) = {
+        let mut live = state.live.lock().map_err(|e| e.to_string())?;
+        let session = live.as_mut().ok_or("no match is being played")?;
+        if phase == Phase::InPlay {
+            (None, Listening::Attentive, Vec::new())
+        } else {
+            let (cost, named) = with_career(&state, |w, c, _| {
+                let cost = tt::patience_cost(w, c, session, phase, player, &plain, apply, rules_tone);
+                let named = if player.is_none() { tt::mentioned(w, c, session, &text) } else { Vec::new() };
+                Ok((cost, named))
+            })?;
+            let (before, after) = session.listen(&tt::patience_key(phase, player), tt::patience_start(phase), cost);
+            let listening = if before <= 0 { Listening::TunedOut } else { tt::listening(after.max(1)) };
+            (Some(after), listening, named)
+        }
+    };
+    let extra = tt::Extra { mentioned: mentioned.clone(), listening };
+    let mut note = None;
+    // AI-led: the model reads it and decides; the game caps and applies.
+    if led && listening != Listening::TunedOut {
+        let (req, names, roster) = {
+            let live = state.live.lock().map_err(|e| e.to_string())?;
+            let session = live.as_ref().ok_or("no match is being played")?;
+            with_career(&state, |w, c, _| {
+                let (p, roster) = match_ai::talk_prompt(w, c, session, phase, player, shout, &plain, &history, &extra);
+                Ok((Request { system: p.system, history: p.history, user: p.user, big: false }, tt::speaker_names(w, c, session, player), roster))
+            })?
+        };
+        let one = player;
+        let parse = |t: &str| match_ai::parse_talk(t, &names, &roster, one);
+        match ask(&ai, &req).await {
+            Ok(c) => match parse(&c.text) {
+                Some(first) => {
+                    let text_of = |r: &(Vec<tt::Said>, Option<match_ai::TalkVerdict>)| r.0.iter().map(|s| s.text.clone()).collect::<Vec<_>>().join(" ");
+                    let ((mut said, mut verdict), bad) = grounded(&state, &ai, &req, first, text_of, parse, &tt::earlier_lines(&history)).await;
+                    if !bad.is_empty() {
+                        use fsw_core::talk::grounding::strip;
+                        for s in &mut said {
+                            s.text = strip(&s.text, &bad);
+                        }
+                        said.retain(|s| !s.text.is_empty());
+                    }
+                    // Lines already said in this talk are dropped; when every
+                    // line is a copy, the model is asked once more.
+                    let earlier = tt::earlier_lines(&history);
+                    let had = !said.is_empty();
+                    said.retain(|s| !tt::is_repeat(&s.text, &earlier));
+                    if had && said.is_empty() {
+                        let again = Request {
+                            system: format!(
+                                "{}\nYour last answer copied replies already said in this talk. Write completely new reactions to the manager's new words.",
+                                req.system
+                            ),
+                            history: req.history.clone(),
+                            user: req.user.clone(),
+                            big: req.big,
+                        };
+                        if let Ok(c) = ask(&ai, &again).await {
+                            if let Some((s2, v2)) = parse(&c.text) {
+                                let context = format!("{}\n{}", req.system, req.user);
+                                let known =
+                                    |t: &str| with_career(&state, |w, c, _| Ok(fsw_core::talk::grounding::verify(w, c, &context, t).is_ok())).unwrap_or(false);
+                                said = s2.into_iter().filter(|s| !tt::is_repeat(&s.text, &earlier) && known(&s.text)).collect();
+                                if v2.is_some() {
+                                    verdict = v2;
+                                }
+                            }
+                        }
+                    }
+                    let mut live = state.live.lock().map_err(|e| e.to_string())?;
+                    let session = live.as_mut().ok_or("no match is being played")?;
+                    let (tone, line, singled) = match &verdict {
+                        Some(v) => {
+                            let landed = with_career(&state, |w, c, _| match_ai::apply_talk(w, c, session, phase, player, v))?;
+                            (v.tone.unwrap_or(rules_tone), landed.line, landed.singled)
+                        }
+                        None => {
+                            note = Some("The AI's verdict could not be read, so nothing changed this time.".to_string());
+                            (rules_tone, String::new(), Vec::new())
+                        }
+                    };
+                    if said.is_empty() {
+                        // The game's own lines, when the model only repeated itself.
+                        said = with_career(&state, |w, c, _| Ok(tt::classic_reply(w, c, session, phase, player, tone, true, &plain, &extra)))?;
+                        said.retain(|s| !tt::is_repeat(&s.text, &earlier));
+                    }
+                    if said.is_empty() {
+                        said.push(tt::Said { speaker: None, text: "The players listen and nod.".into() });
+                    }
+                    return Ok(TeamTalkReply {
+                        tone,
+                        line,
+                        said,
+                        snapshot: session.snapshot(),
+                        voice: voice(&cfg),
+                        ai_note: note,
+                        patience,
+                        listening,
+                        singled,
+                        effect: None,
+                    });
+                }
+                None => note = Some("The AI's answer could not be read, so the classic rules decided.".to_string()),
+            },
+            Err(e) => note = Some(format!("Classic rules used: {e}.")),
+        }
+    }
+    let tone = rules_tone;
+    let (line, snapshot, req, names, classic, singled, effect) = {
+        let mut live = state.live.lock().map_err(|e| e.to_string())?;
+        let session = live.as_mut().ok_or("no match is being played")?;
+        let mut effect = None;
+        let line = if listening == Listening::TunedOut {
+            effect = Some(match phase {
+                Phase::FullTime => {
+                    session.post_mood(player, -2)?;
+                    "They have stopped listening; going on only annoys them.".to_string()
+                }
+                _ => session.command(MatchCommand::Grate { player })?.0,
+            });
+            String::new()
+        } else if apply {
+            match phase {
+                Phase::FullTime if session.post_talk_given(player) => String::new(),
+                Phase::FullTime => session.post_talk(tone, player)?,
+                Phase::InPlay => {
+                    let cmd = match player {
+                        Some(p) => MatchCommand::Talk { player: p, shout: tone },
+                        None => MatchCommand::Shout { shout: tone, team_talk: false },
+                    };
+                    session.command(cmd)?.0
+                }
+                _ => {
+                    let cmd = match player {
+                        Some(p) => MatchCommand::Talk { player: p, shout: tone },
+                        None => MatchCommand::Shout { shout: tone, team_talk: true },
+                    };
+                    session.command(cmd)?.0
+                }
+            }
+        } else {
+            String::new()
+        };
+        // Players named with @ get the message personally, once per break.
+        let mut singled = Vec::new();
+        if listening != Listening::TunedOut {
+            for &id in &mentioned {
+                if !session.single_out(phase, id) {
+                    continue;
+                }
+                let on_pitch = session.snapshot().players.iter().any(|p| p.id == id && p.on_pitch && usize::from(p.team) == session.side());
+                let r = match phase {
+                    Phase::FullTime if session.post_talk_given(Some(id)) => continue,
+                    Phase::FullTime => session.post_talk(tone, Some(id)),
+                    _ if on_pitch => session.command(MatchCommand::Talk { player: id, shout: tone }).map(|x| x.0),
+                    _ => {
+                        let lift = with_career(&state, |w, c, _| Ok(tt::brief_lift(w, c, session, id, tone)))?;
+                        session.command(MatchCommand::Brief { player: id, shout: tone, lift }).map(|x| x.0)
+                    }
+                };
+                if let Ok(l) = r {
+                    singled.push((id, l));
+                }
+            }
+        }
+        let landed = if line.is_empty() { "They listen; nothing has changed since the talk.".to_string() } else { line.clone() };
+        let (req, names, classic) = with_career(&state, |w, c, _| {
+            let p = tt::build_prompt(w, c, session, phase, player, tone, &plain, &landed, &history, &extra);
+            let classic = tt::classic_reply(w, c, session, phase, player, tone, !line.is_empty() || !apply, &plain, &extra);
+            Ok((Request { system: p.system, history: p.history, user: p.user, big: false }, tt::speaker_names(w, c, session, player), classic))
+        })?;
+        (line, session.snapshot(), req, names, classic, singled, effect)
+    };
+    let mut said = Vec::new();
+    // The model was already asked (and failed) in AI-led mode; with AI on but
+    // led off, it words the rules' outcome.
+    if cfg.mode != Mode::Off && !led {
+        match ask(&ai, &req).await {
+            Ok(c) => said = tt::parse_reply(&c.text, &names),
+            Err(e) => note = Some(format!("Classic reply used: {e}.")),
+        }
+    } else if led && listening == Listening::TunedOut {
+        if let Ok(c) = ask(&ai, &req).await {
+            said = tt::parse_reply(&c.text, &names);
+        }
+    }
+    let earlier = tt::earlier_lines(&history);
+    said.retain(|s| !tt::is_repeat(&s.text, &earlier));
+    if said.is_empty() {
+        said = classic;
+    }
+    if said.is_empty() {
+        let fallback = if line.is_empty() { "The players listen and nod.".to_string() } else { line.clone() };
+        said.push(tt::Said { speaker: None, text: fallback });
+    }
+    Ok(TeamTalkReply { tone, line, said, snapshot, voice: voice(&cfg), ai_note: note, patience, listening, singled, effect })
+}
+
+/// Who the manager could ask to speak to the team in a team talk.
+#[tauri::command(async)]
+pub fn talk_guests(state: State<AppState>) -> Result<Vec<fsw_core::career::teamtalk::GuestOption>, String> {
+    let live = state.live.lock().map_err(|e| e.to_string())?;
+    let session = live.as_ref().ok_or("no match is being played")?;
+    with_career(&state, |w, c, _| Ok(fsw_core::career::teamtalk::guest_options(w, c, session)))
+}
+
+#[derive(Serialize)]
+pub struct GuestReply {
+    tone: fsw_core::matchsim::engine::Shout,
+    /// How much his words carried, 0 to 1.
+    power: f32,
+    line: String,
+    said: Vec<fsw_core::career::teamtalk::Said>,
+    snapshot: fsw_core::matchsim::engine::LiveSnapshot,
+    ai_note: Option<String>,
+}
+
+/// Asks the captain, a senior player or a coach to speak to the team. Once
+/// per break. How much his words can carry depends on who he is; with AI on
+/// the model writes the speech and judges how it lands with each player
+/// (capped, and scaled by his weight in the room).
+#[tauri::command(async)]
+pub async fn match_talk_guest(
+    state: State<'_, AppState>,
+    ai: State<'_, AiState>,
+    phase: fsw_core::career::teamtalk::Phase,
+    who: Who,
+) -> Result<GuestReply, String> {
+    use fsw_core::career::match_ai;
+    use fsw_core::career::teamtalk::{self as tt, Phase};
+    use fsw_core::matchsim::engine::MatchCommand;
+    let cfg = ai.config();
+    let led = cfg.mode != Mode::Off && match_ai::ai_decides();
+    let (g, led_req) = {
+        let live = state.live.lock().map_err(|e| e.to_string())?;
+        let session = live.as_ref().ok_or("no match is being played")?;
+        if session.guest_spoke(phase) {
+            return Err("someone has already spoken to the team at this break".into());
+        }
+        with_career(&state, |w, c, _| {
+            let g = tt::guest(w, c, session, phase, who)?;
+            let led_req = led.then(|| {
+                let (p, roster) = match_ai::guest_prompt(w, c, session, phase, &g);
+                (Request { system: p.system, history: p.history, user: p.user, big: false }, tt::guest_names(w, c, session, &g), roster)
+            });
+            Ok((g, led_req))
+        })?
+    };
+    let mut note = None;
+    if let Some((req, names, roster)) = led_req {
+        let parse = |t: &str| match_ai::parse_talk(t, &names, &roster, None);
+        match ask(&ai, &req).await {
+            Ok(c) => match parse(&c.text) {
+                // The speech must come from him.
+                Some(first) if first.0.first().and_then(|s| s.speaker.as_deref()) == Some(g.name.as_str()) => {
+                    let text_of = |r: &(Vec<tt::Said>, Option<match_ai::TalkVerdict>)| r.0.iter().map(|s| s.text.clone()).collect::<Vec<_>>().join(" ");
+                    let ((mut said, verdict), bad) = grounded(&state, &ai, &req, first, text_of, parse, &[]).await;
+                    if !bad.is_empty() {
+                        use fsw_core::talk::grounding::strip;
+                        for s in &mut said {
+                            s.text = strip(&s.text, &bad);
+                        }
+                        said.retain(|s| !s.text.is_empty());
+                    }
+                    let mut live = state.live.lock().map_err(|e| e.to_string())?;
+                    let session = live.as_mut().ok_or("no match is being played")?;
+                    if session.guest_spoke(phase) {
+                        return Err("someone has already spoken to the team at this break".into());
+                    }
+                    let (tone, line) = match &verdict {
+                        Some(v) => {
+                            let l = with_career(&state, |w, c, _| match_ai::apply_guest(w, c, session, phase, &g, v))?;
+                            (v.tone.unwrap_or(g.tone), l.line)
+                        }
+                        None => {
+                            note = Some("The AI's verdict could not be read, so the speech changed nothing.".to_string());
+                            (g.tone, String::new())
+                        }
+                    };
+                    session.mark_guest(phase);
+                    if said.is_empty() {
+                        said = with_career(&state, |w, c, _| Ok(tt::guest_reply(w, c, session, phase, &g)))?;
+                    }
+                    return Ok(GuestReply { tone, power: g.power, line, said, snapshot: session.snapshot(), ai_note: note });
+                }
+                _ => note = Some("The AI's answer could not be read, so the classic rules decided.".to_string()),
+            },
+            Err(e) => note = Some(format!("Classic rules used: {e}.")),
+        }
+    }
+    let (line, snapshot, req, names, classic) = {
+        let mut live = state.live.lock().map_err(|e| e.to_string())?;
+        let session = live.as_mut().ok_or("no match is being played")?;
+        if session.guest_spoke(phase) {
+            return Err("someone has already spoken to the team at this break".into());
+        }
+        let line = match phase {
+            Phase::FullTime => {
+                let snap = session.snapshot();
+                let side = session.side();
+                let diff = i32::from(snap.score[side]) - i32::from(snap.score[1 - side]);
+                let (delta, _) = tt::after_match(g.tone, diff, 6.8, false);
+                session.post_mood(None, (delta as f32 * g.power).round() as i32)?;
+                g.line.clone()
+            }
+            _ => {
+                let effect = session.command(MatchCommand::Rally { shout: g.tone, power: g.power })?.0;
+                format!("{} {effect}", g.line)
+            }
+        };
+        session.mark_guest(phase);
+        let (req, names, classic) = with_career(&state, |w, c, _| {
+            let p = tt::guest_prompt(w, c, session, phase, &g);
+            Ok((
+                Request { system: p.system, history: p.history, user: p.user, big: false },
+                tt::guest_names(w, c, session, &g),
+                tt::guest_reply(w, c, session, phase, &g),
+            ))
+        })?;
+        (line, session.snapshot(), req, names, classic)
+    };
+    let mut said = Vec::new();
+    if cfg.mode != Mode::Off && !led {
+        match ask(&ai, &req).await {
+            Ok(c) => said = tt::parse_reply(&c.text, &names),
+            Err(e) => note = Some(format!("Classic reply used: {e}.")),
+        }
+    }
+    // The speech must come from him; otherwise use the classic words.
+    if said.first().and_then(|s| s.speaker.as_deref()) != Some(g.name.as_str()) {
+        said = classic;
+    }
+    Ok(GuestReply { tone: g.tone, power: g.power, line, said, snapshot, ai_note: note })
+}
+
+/// Everyone on the bench: staff and the substitutes still free.
+#[tauri::command(async)]
+pub fn bench_view(state: State<AppState>) -> Result<Vec<fsw_core::career::bench::BenchPerson>, String> {
+    let live = state.live.lock().map_err(|e| e.to_string())?;
+    let session = live.as_ref().ok_or("no match is being played")?;
+    with_career(&state, |w, c, _| Ok(fsw_core::career::bench::bench(w, c, session)))
+}
+
+#[derive(Serialize)]
+pub struct BenchReply {
+    said: fsw_core::career::teamtalk::Said,
+    /// What happened (warming up, a word that landed), if anything.
+    line: String,
+    ask: fsw_core::career::bench::Ask,
+    bench: Vec<fsw_core::career::bench::BenchPerson>,
+    snapshot: fsw_core::matchsim::engine::LiveSnapshot,
+    ai_note: Option<String>,
+}
+
+/// A word with someone on the bench during the match: advice from the
+/// staff, or warm up / are you ready / a word before going on for a sub.
+/// With AI on, the model works out what was asked (staff answer from what
+/// they can see of the match and never invent numbers; a substitute's
+/// reaction and lift are the model's, capped). The bench buttons (`ask_as`)
+/// stay instant, on rules.
+#[tauri::command(async)]
+pub async fn bench_talk(
+    state: State<'_, AppState>,
+    ai: State<'_, AiState>,
+    who: Who,
+    text: String,
+    shout: Option<fsw_core::matchsim::engine::Shout>,
+    ask_as: Option<fsw_core::career::bench::Ask>,
+    history: Vec<(bool, String)>,
+) -> Result<BenchReply, String> {
+    use fsw_core::career::bench::{self, Ask};
+    use fsw_core::career::match_ai;
+    use fsw_core::career::teamtalk as tt;
+    use fsw_core::matchsim::engine::MatchCommand;
+    let text: String = text.trim().chars().take(400).collect();
+    let plain = talk::mentions::plain(&text);
+    if plain.trim().is_empty() {
+        return Err("say something first".into());
+    }
+    // From the stands the manager can phone his staff, not talk to the subs.
+    if matches!(who, Who::Player(_)) {
+        let live = state.live.lock().map_err(|e| e.to_string())?;
+        let session = live.as_ref().ok_or("no match is being played")?;
+        if let Some(why) = fsw_core::career::confront::voice_blocked(session, false) {
+            return Err(why);
+        }
+    }
+    let cfg = ai.config();
+    let led = cfg.mode != Mode::Off && match_ai::ai_decides() && ask_as.is_none();
+    let mut note = None;
+    // AI-led: the model reads the request first.
+    if led {
+        let (req, name, known) = {
+            let live = state.live.lock().map_err(|e| e.to_string())?;
+            let session = live.as_ref().ok_or("no match is being played")?;
+            with_career(&state, |w, c, _| {
+                let name = talk::name(w, c, who);
+                let (facts, asked, rule) = match who {
+                    Who::Staff(id) => {
+                        if !w.staff.iter().any(|s| s.id == id && s.club_id == Some(c.club_id)) {
+                            return Err("he is not on your staff".into());
+                        }
+                        let mut facts = match_ai::staff_facts(w, c, session, id);
+                        let extra = fsw_core::career::analyst::referral(w, c, id, &plain);
+                        let rule = if extra.is_empty() {
+                            match_ai::STAFF_RULE.to_string()
+                        } else {
+                            format!(
+                                "{} The manager wants numbers you do not keep: say so, and say what your observations say about who has them.",
+                                match_ai::STAFF_RULE
+                            )
+                        };
+                        facts.extend(extra);
+                        (facts, Ask::Advice, rule)
+                    }
+                    Who::Player(id) => {
+                        if !session.sheets()[session.side()].bench.iter().any(|p| p.id == id) {
+                            return Err("he is not on the bench".into());
+                        }
+                        (bench::sub_state(w, c, session, id), Ask::Chat, match_ai::sub_rule())
+                    }
+                    _ => return Err("only staff and substitutes sit on the bench".into()),
+                };
+                let mut p = bench::bench_prompt(w, c, session, who, asked, &facts, "", &plain, &history);
+                p.system.push_str(&rule);
+                let snap = session.snapshot();
+                let known = format!("{} {} {} {}", facts.join(" "), snap.minute, snap.score[0], snap.score[1]);
+                Ok((Request { system: p.system, history: p.history, user: p.user, big: false }, name, known))
+            })?
+        };
+        match (who, ask(&ai, &req).await) {
+            (Who::Staff(_), Ok(c)) => {
+                if let Some(said) = bench::parse_bench(&c.text, &name) {
+                    let earlier = fsw_core::talk::fresh::theirs(&history);
+                    let (mut said, bad) = grounded(&state, &ai, &req, said, |s: &tt::Said| s.text.clone(), |t| bench::parse_bench(t, &name), &earlier).await;
+                    if !bad.is_empty() {
+                        said.text = fsw_core::talk::grounding::strip(&said.text, &bad);
+                    }
+                    said.text = match_ai::only_real_numbers(&said.text, &known);
+                    said.text = fsw_core::talk::fresh::new_part(&said.text, &earlier);
+                    if let Who::Staff(sid) = who {
+                        let _ = with_career(&state, |w, c, _| Ok(fsw_core::career::analyst::ask_for_one(w, c, sid, &plain)));
+                    }
+                    if !said.text.is_empty() {
+                        let live = state.live.lock().map_err(|e| e.to_string())?;
+                        let session = live.as_ref().ok_or("no match is being played")?;
+                        let bench_now = with_career(&state, |w, c, _| Ok(bench::bench(w, c, session)))?;
+                        return Ok(BenchReply { said, line: String::new(), ask: Ask::Advice, bench: bench_now, snapshot: session.snapshot(), ai_note: None });
+                    }
+                }
+                note = Some("The AI's answer could not be used, so the classic reply was used.".to_string());
+            }
+            (Who::Player(id), Ok(c)) => {
+                if let Some((reply, v)) = match_ai::parse_sub(&c.text) {
+                    let mut live = state.live.lock().map_err(|e| e.to_string())?;
+                    let session = live.as_mut().ok_or("no match is being played")?;
+                    let tone = match_ai::tone_or(v.tone, &plain);
+                    let line = match v.ask {
+                        Ask::WarmUp => session.command(MatchCommand::WarmUp { player: id, on: true }).map(|x| x.0).unwrap_or_default(),
+                        Ask::SitDown => session.command(MatchCommand::WarmUp { player: id, on: false }).map(|x| x.0).unwrap_or_default(),
+                        Ask::Brief => {
+                            session.command(MatchCommand::Brief { player: id, shout: tone, lift: match_ai::sub_lift(&v) }).map(|x| x.0).unwrap_or_else(|e| e)
+                        }
+                        _ => String::new(),
+                    };
+                    let mut said = tt::Said { speaker: Some(name.clone()), text: reply };
+                    let bad = with_career(&state, |w, c, _| {
+                        Ok(fsw_core::talk::grounding::verify(w, c, &format!("{}\n{}", req.system, req.user), &said.text).err().unwrap_or_default())
+                    })?;
+                    if !bad.is_empty() {
+                        said.text = fsw_core::talk::grounding::strip(&said.text, &bad);
+                    }
+                    if said.text.is_empty() {
+                        said.text = "[nods]".into();
+                    }
+                    let bench_now = with_career(&state, |w, c, _| Ok(bench::bench(w, c, session)))?;
+                    return Ok(BenchReply { said, line, ask: v.ask, bench: bench_now, snapshot: session.snapshot(), ai_note: None });
+                }
+                note = Some("The AI's answer could not be read, so the classic rules decided.".to_string());
+            }
+            (_, Err(e)) => note = Some(format!("Classic rules used: {e}.")),
+            _ => {}
+        }
+    }
+    let (said_classic, name, line, asked, req, bench_now, snapshot) = {
+        let mut live = state.live.lock().map_err(|e| e.to_string())?;
+        let session = live.as_mut().ok_or("no match is being played")?;
+        let name = with_career(&state, |w, c, _| Ok(talk::name(w, c, who)))?;
+        let (classic, line, asked, facts) = match who {
+            Who::Staff(id) => {
+                let (classic, facts) = with_career(&state, |w, c, _| {
+                    let role = w.staff.iter().find(|s| s.id == id && s.club_id == Some(c.club_id)).map(|s| s.role).ok_or("he is not on your staff")?;
+                    let topic = bench::read_topic(&plain, role);
+                    let mut facts = bench::read_game(w, c, session, id, topic);
+                    for f in fsw_core::career::analyst::for_question(w, c, session, id, &plain, false) {
+                        if !facts.contains(&f) {
+                            facts.push(f);
+                        }
+                    }
+                    let facts = bench::unsaid(facts, &history);
+                    fsw_core::career::analyst::ask_for_one(w, c, id, &plain);
+                    Ok((bench::staff_classic(w, id, &facts, &format!("{plain}|{}", history.len())), facts))
+                })?;
+                (classic, String::new(), Ask::Advice, facts)
+            }
+            Who::Player(id) => {
+                let asked = ask_as.unwrap_or_else(|| bench::read_sub_ask(&plain));
+                let tone = shout.unwrap_or_else(|| tt::read_tone(&plain));
+                let classic = with_career(&state, |w, c, _| Ok(bench::sub_classic(w, c, session, id, asked, Some(tone), &plain)))?;
+                let line = match asked {
+                    Ask::WarmUp => session.command(MatchCommand::WarmUp { player: id, on: true })?.0,
+                    Ask::SitDown => session.command(MatchCommand::WarmUp { player: id, on: false })?.0,
+                    Ask::Brief => {
+                        let lift = with_career(&state, |w, c, _| Ok(tt::brief_lift(w, c, session, id, tone)))?;
+                        session.command(MatchCommand::Brief { player: id, shout: tone, lift })?.0
+                    }
+                    _ => {
+                        if !session.sheets()[session.side()].bench.iter().any(|p| p.id == id) {
+                            return Err("he is not on the bench".into());
+                        }
+                        String::new()
+                    }
+                };
+                let facts = with_career(&state, |w, c, _| Ok(bench::sub_state(w, c, session, id)))?;
+                (classic, line, asked, facts)
+            }
+            _ => return Err("only staff and substitutes sit on the bench".into()),
+        };
+        let (req, bench_now) = with_career(&state, |w, c, _| {
+            let p = bench::bench_prompt(w, c, session, who, asked, &facts, &line, &plain, &history);
+            Ok((Request { system: p.system, history: p.history, user: p.user, big: false }, bench::bench(w, c, session)))
+        })?;
+        (classic, name, line, asked, req, bench_now, session.snapshot())
+    };
+    let mut said = None;
+    // Button presses (and AI-led turns whose model failed) word the rules'
+    // outcome with the model when it is on.
+    if cfg.mode != Mode::Off && !led {
+        match ask(&ai, &req).await {
+            Ok(c) => {
+                let earlier = fsw_core::talk::fresh::theirs(&history);
+                said = bench::parse_bench(&c.text, &name)
+                    .map(|mut s| {
+                        s.text = fsw_core::talk::fresh::new_part(&s.text, &earlier);
+                        s
+                    })
+                    .filter(|s| !s.text.is_empty() && !fsw_core::talk::fresh::stale(&s.text, &earlier));
+            }
+            Err(e) => note = Some(format!("Classic reply used: {e}.")),
+        }
+    }
+    let said = said.unwrap_or(tt::Said { speaker: Some(name), text: said_classic });
+    Ok(BenchReply { said, line, ask: asked, bench: bench_now, snapshot, ai_note: note })
+}
+
+#[derive(Serialize)]
+pub struct ColourReply {
+    lines: Vec<fsw_core::career::teamtalk::Said>,
+    ai_note: Option<String>,
+}
+
+/// A line or two of colour from the commentary team on a big moment. Empty
+/// when the AI is off; the play-by-play from the rules carries on regardless.
+#[tauri::command(async)]
+pub async fn match_colour(state: State<'_, AppState>, ai: State<'_, AiState>, moment: fsw_core::career::colour::Moment) -> Result<ColourReply, String> {
+    use fsw_core::career::colour;
+    let cfg = ai.config();
+    if cfg.mode == Mode::Off {
+        return Ok(ColourReply { lines: Vec::new(), ai_note: None });
+    }
+    let (req, names) = {
+        let live = state.live.lock().map_err(|e| e.to_string())?;
+        let session = live.as_ref().ok_or("no match is being played")?;
+        with_career(&state, |w, c, _| {
+            let (p, names) = colour::colour_prompt(w, c, session, &moment);
+            Ok((Request { system: p.system, history: p.history, user: p.user, big: false }, names))
+        })?
+    };
+    match ask(&ai, &req).await {
+        Ok(c) => {
+            let lines = colour::parse_colour(&c.text, &names);
+            let mut live = state.live.lock().map_err(|e| e.to_string())?;
+            let lines = match live.as_mut() {
+                Some(session) => colour::keep_fresh(session, lines),
+                None => lines,
+            };
+            Ok(ColourReply { lines, ai_note: None })
+        }
+        Err(e) => Ok(ColourReply { lines: Vec::new(), ai_note: Some(e) }),
+    }
+}

@@ -1,0 +1,413 @@
+//! Match simulation.
+//!
+//! [`engine`] simulates all 22 players and the ball and records a replay; it is
+//! used for matches the player watches. [`quick`] is a fast statistical model
+//! for every other fixture. Both read the same [`TeamSheet`]s and return the
+//! same [`MatchOutcome`], so results feed the season identically.
+
+pub mod analysis;
+pub mod engine;
+pub mod physics;
+pub mod quick;
+
+use serde::{Deserialize, Serialize};
+
+use crate::model::{Attributes, Id, Position};
+use crate::tactics::{Instructions, MatchPlan, OppInstruction, SetPieceTakers, SetPieces, Slot, SlotPlan};
+
+pub use analysis::MatchAnalysis;
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct MatchPlayer {
+    pub id: Id,
+    pub name: String,
+    pub number: u8,
+    pub natural_position: Position,
+    pub attributes: Attributes,
+    /// Match fitness at kick-off, 0 to 1.
+    pub condition: f32,
+    pub injury_proneness: u8,
+    pub height_cm: u8,
+    /// Ability with each foot, 1 to 100; 0 when unknown.
+    #[serde(default)]
+    pub left_foot: u8,
+    #[serde(default)]
+    pub right_foot: u8,
+    /// How faithfully the player sticks to instructions, 1 to 100, from
+    /// personality; 0 when unknown (plays them as told).
+    #[serde(default)]
+    pub discipline: u8,
+    /// Things the player likes to do on the pitch, whatever his role says.
+    #[serde(default)]
+    pub traits: Vec<crate::model::PlayerTrait>,
+    /// Performance Dynamics: how easily he is swept up and the states he
+    /// brings into the match (already applied to `attributes`).
+    #[serde(default)]
+    pub pds: MatchPds,
+}
+
+/// What the Performance Dynamics System brings to a match for one player.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct MatchPds {
+    /// How easily he is swept up, 0.35 to 1.65; 0 means average.
+    #[serde(default)]
+    pub sensitivity: f32,
+    /// States he carries into the match.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub states: Vec<StateTag>,
+    /// His attributes before any state, when states changed them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base: Option<Attributes>,
+    /// His first senior match, or first for the club on a big stage.
+    #[serde(default)]
+    pub debut: bool,
+    /// A hothead: a booking winds him up rather than calming him.
+    #[serde(default)]
+    pub hothead: bool,
+}
+
+impl MatchPds {
+    pub fn sens(&self) -> f32 {
+        if self.sensitivity <= 0.0 {
+            1.0
+        } else {
+            self.sensitivity
+        }
+    }
+}
+
+/// A state as a match sees it.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct StateTag {
+    pub kind: crate::pds::Kind,
+    /// The human player knows about it.
+    #[serde(default)]
+    pub known: bool,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub cause: String,
+}
+
+/// A side's Performance Dynamics settings for a match.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct SidePds {
+    /// How hard the manager's talks and shouts land (1 = normal).
+    pub talk_power: f32,
+}
+
+impl Default for SidePds {
+    fn default() -> Self {
+        SidePds { talk_power: 1.0 }
+    }
+}
+
+/// A state that started or ended during a match.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct PdsMark {
+    pub minute: u16,
+    pub team: u8,
+    pub player: Id,
+    pub kind: crate::pds::Kind,
+    /// Started (true) or ended (false).
+    pub on: bool,
+}
+
+impl MatchPlayer {
+    /// How good a foot is, 0 to 1 (unknown feet count as decent).
+    pub fn foot(&self, left: bool) -> f32 {
+        let v = if left { self.left_foot } else { self.right_foot };
+        if v == 0 {
+            0.7
+        } else {
+            f32::from(v) / 100.0
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct TeamSheet {
+    pub club_id: Id,
+    pub name: String,
+    pub short_name: String,
+    pub kit_primary: String,
+    pub kit_secondary: String,
+    pub formation: String,
+    pub instructions: Instructions,
+    /// The eleven formation slots, in the same order as `starters`.
+    pub slots: Vec<Slot>,
+    pub starters: Vec<MatchPlayer>,
+    pub bench: Vec<MatchPlayer>,
+    /// Role, duty and instructions for each slot, in the same order as
+    /// `slots`. Empty means every slot plays its default role.
+    #[serde(default)]
+    pub plans: Vec<SlotPlan>,
+    #[serde(default)]
+    pub takers: SetPieceTakers,
+    /// Where each slot stands out of possession, in slot order; empty means
+    /// the same shape as in possession.
+    #[serde(default)]
+    pub oop_slots: Vec<Slot>,
+    #[serde(default)]
+    pub set_pieces: SetPieces,
+    #[serde(default)]
+    pub opposition: Vec<OppInstruction>,
+    /// In-match changes decided before kick-off.
+    #[serde(default)]
+    pub match_plan: MatchPlan,
+    /// How well drilled the side is in its tactic.
+    #[serde(default)]
+    pub drill: Drill,
+    #[serde(default)]
+    pub pds: SidePds,
+}
+
+/// How well drilled a side is in each part of its tactic, 0 to 1. A fully
+/// drilled side (the default) plays the tactic exactly as designed; less
+/// drilled sides are a step slow to press, hold shape and move.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct Drill {
+    pub in_possession: f32,
+    pub out_of_possession: f32,
+    pub pressing: f32,
+    pub build_up: f32,
+    pub transition: f32,
+    pub set_pieces: f32,
+}
+
+impl Default for Drill {
+    fn default() -> Self {
+        Drill { in_possession: 1.0, out_of_possession: 1.0, pressing: 1.0, build_up: 1.0, transition: 1.0, set_pieces: 1.0 }
+    }
+}
+
+impl TeamSheet {
+    /// The out-of-possession spot of slot `k`.
+    pub fn oop_slot(&self, k: usize) -> Slot {
+        match self.oop_slots.get(k) {
+            Some(s) if self.oop_slots.len() == self.slots.len() => *s,
+            _ => self.slots[k],
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum Weather {
+    Clear,
+    Overcast,
+    Rain,
+    Wind,
+    Hot,
+    Snow,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct MatchConditions {
+    pub pitch_length: f32,
+    pub pitch_width: f32,
+    pub weather: Weather,
+    /// False at a neutral venue (finals, play-off finals).
+    pub home_advantage: bool,
+    pub referee_strictness: u8,
+    /// How the referee runs the game beyond strictness. Older saves and
+    /// tools get the neutral referee (50 everywhere).
+    #[serde(default)]
+    pub referee: RefereeStyle,
+    /// The state of the pitch, 0 (a bog or frozen) to 100 (perfect).
+    /// 75 is a normal, good pitch and changes nothing.
+    #[serde(default = "good_pitch")]
+    pub pitch: u8,
+    /// Degrees Celsius at kick-off (shown to the player; heat is `Weather::Hot`).
+    #[serde(default = "mild")]
+    pub temperature: i8,
+    /// Draws go to extra time and penalties.
+    pub knockout: bool,
+    pub seed: u64,
+    /// Goals the home and away sides carry from a first leg; a knockout
+    /// second leg goes to extra time when the aggregate is level.
+    #[serde(default)]
+    pub aggregate: [u8; 2],
+}
+
+fn good_pitch() -> u8 {
+    NEUTRAL_PITCH
+}
+
+fn mild() -> i8 {
+    14
+}
+
+/// A pitch in this state plays as every match did before pitches mattered.
+pub const NEUTRAL_PITCH: u8 = 75;
+
+/// How a referee runs a match, each 0 to 100. 50 is the neutral referee
+/// every match had before referees had a personality.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+pub struct RefereeStyle {
+    /// How readily he blows for contact (high: a fussy whistle, low: lets it go).
+    #[serde(default = "fifty")]
+    pub whistle: u8,
+    /// How often he lets play go on after a foul when the fouled side is attacking.
+    #[serde(default = "fifty")]
+    pub advantage: u8,
+    /// How alike his decisions are (low: cards are a lottery).
+    #[serde(default = "fifty")]
+    pub consistency: u8,
+    /// How often he gets penalty calls right.
+    #[serde(default = "fifty")]
+    pub accuracy: u8,
+    /// Above 50 the home crowd gets to him; below 50 he leans the other way.
+    #[serde(default = "fifty")]
+    pub home_bias: u8,
+}
+
+fn fifty() -> u8 {
+    50
+}
+
+impl Default for RefereeStyle {
+    fn default() -> Self {
+        RefereeStyle { whistle: 50, advantage: 50, consistency: 50, accuracy: 50, home_bias: 50 }
+    }
+}
+
+impl MatchConditions {
+    /// Whether the tie is level with these goals in this match.
+    pub fn tie_level(&self, home: u8, away: u8) -> bool {
+        u16::from(home) + u16::from(self.aggregate[0]) == u16::from(away) + u16::from(self.aggregate[1])
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum EventKind {
+    Kickoff,
+    Goal { scorer: Id, assist: Option<Id>, penalty: bool, own_goal: bool },
+    Shot { player: Id, on_target: bool, xg: f32 },
+    Save { keeper: Id },
+    Yellow { player: Id },
+    Red { player: Id },
+    Injury { player: Id },
+    Substitution { off: Id, on: Id },
+    HalfTime,
+    FullTime,
+    ExtraTime,
+    Penalties { home: u8, away: u8 },
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct MatchEvent {
+    /// Match minute as shown on a scoreboard (stoppage time adds to `stoppage`).
+    pub minute: u16,
+    pub stoppage: u16,
+    /// 0 = home, 1 = away, 2 = neither.
+    pub team: u8,
+    /// Replay frame this happened on (0 when there is no replay).
+    pub frame: u32,
+    pub kind: EventKind,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct TeamStats {
+    pub possession: f32,
+    pub shots: u16,
+    pub on_target: u16,
+    pub xg: f32,
+    pub passes: u16,
+    pub passes_completed: u16,
+    pub tackles: u16,
+    pub fouls: u16,
+    pub corners: u16,
+    pub yellow: u16,
+    pub red: u16,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct PlayerMatchStats {
+    pub id: Id,
+    pub team: u8,
+    pub minutes: u16,
+    pub rating: f32,
+    pub goals: u8,
+    pub assists: u8,
+    pub yellow: u8,
+    pub red: bool,
+    /// Days out injured, when injured in this match.
+    pub injury_days: Option<u16>,
+    pub condition_after: f32,
+}
+
+/// Positions sampled at a fixed rate. Each frame is ball x, y, height, then
+/// x, y for the 22 player slots (home 0 to 10, away 11 to 21), all in
+/// decimetres. A slot whose player has left the pitch is at x = -1.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct Replay {
+    pub fps: f32,
+    pub pitch_length: f32,
+    pub pitch_width: f32,
+    pub frames: Vec<i16>,
+    pub frame_len: usize,
+    /// Player id in each slot at kick-off; substitutions arrive as events.
+    pub slot_players: Vec<Id>,
+    /// Where each period starts, for showing the match clock.
+    #[serde(default)]
+    pub periods: Vec<PeriodMark>,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
+pub struct PeriodMark {
+    pub frame: u32,
+    /// Minutes already played when the period starts (0, 45, 90 or 105).
+    pub start_minute: u16,
+    pub length_minutes: u16,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct MatchOutcome {
+    pub home_goals: u8,
+    pub away_goals: u8,
+    pub extra_time: bool,
+    pub penalties: Option<(u8, u8)>,
+    pub events: Vec<MatchEvent>,
+    pub stats: [TeamStats; 2],
+    pub players: Vec<PlayerMatchStats>,
+    pub replay: Option<Replay>,
+    /// Positions, passes, shots and actions for analysis (full engine only).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub analysis: Option<Box<MatchAnalysis>>,
+    /// Performance Dynamics states that started and ended during the match.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pds: Vec<PdsMark>,
+    /// Commentary notes (fouls, set pieces, offsides), for a saved match's
+    /// commentary and offside replays. Only recorded matches have them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub notes: Vec<engine::Note>,
+}
+
+impl MatchOutcome {
+    /// 0 home win, 1 away win, `None` for a draw (after penalties if any).
+    pub fn winner(&self) -> Option<usize> {
+        if self.home_goals != self.away_goals {
+            return Some(usize::from(self.away_goals > self.home_goals));
+        }
+        self.penalties.map(|(h, a)| usize::from(a > h))
+    }
+}
+
+pub(crate) mod injury {
+    crate::knobs! {
+        KNOBS in "medical.injury", group "medical", section "Injury length";
+        /// Shortest lay-off from a match or training injury, in days.
+        pub MIN_DAYS: f64 = 3.0;
+        /// Extra days for the worst injuries: MIN_DAYS + severity^SHAPE x this, severity drawn 0 to 1.
+        pub SPREAD_DAYS: f64 = 90.0;
+        /// How rare long injuries are: higher keeps most injuries short.
+        pub SHAPE: i32 = 3;
+    }
+}
+
+/// Days out for an injury, from a 0 to 1 severity roll.
+pub(crate) fn injury_days(severity: f64) -> u16 {
+    (injury::MIN_DAYS() + severity.powi(injury::SHAPE()) * injury::SPREAD_DAYS()).round() as u16
+}

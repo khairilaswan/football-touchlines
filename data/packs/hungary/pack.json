@@ -1,0 +1,62 @@
+{
+ "key": "hungary",
+ "name": "Hungary: fictional top two divisions",
+ "country": "Hungary",
+ "nation_code": "HUN",
+ "start_date": "2026-07-01",
+ "regions": [
+  {
+   "name": "Budapest",
+   "half": "north"
+  },
+  {
+   "name": "Pest",
+   "half": "north"
+  },
+  {
+   "name": "Észak-Magyarország",
+   "half": "north"
+  },
+  {
+   "name": "Észak-Alföld",
+   "half": "north"
+  },
+  {
+   "name": "Közép-Dunántúl",
+   "half": "north"
+  },
+  {
+   "name": "Nyugat-Dunántúl",
+   "half": "north"
+  },
+  {
+   "name": "Dél-Alföld",
+   "half": "south"
+  },
+  {
+   "name": "Dél-Dunántúl",
+   "half": "south"
+  }
+ ],
+ "coefficient": 22.0,
+ "nation": {
+  "association": "Hungarian Football Federation",
+  "short_name": "Hungary",
+  "nickname": "A Magyarok",
+  "region": "Central Europe",
+  "capital": "Budapest",
+  "population_m": 9.6,
+  "currency": "Hungarian forint",
+  "exchange_rate": 470.0,
+  "reputation": 64,
+  "youth_rating": 56,
+  "game_importance": 82,
+  "development": 66,
+  "economy": 66,
+  "national_stadium": {
+   "name": "Nemzeti Stadion a Dunánál",
+   "city": "Budapest",
+   "capacity": 67000
+  }
+ }
+}

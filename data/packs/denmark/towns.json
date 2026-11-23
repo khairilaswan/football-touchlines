@@ -1,0 +1,142 @@
+[
+ {
+  "name": "København",
+  "region": "Hovedstaden",
+  "population_k": 660
+ },
+ {
+  "name": "Aarhus",
+  "region": "Midtjylland",
+  "population_k": 290
+ },
+ {
+  "name": "Odense",
+  "region": "Syddanmark",
+  "population_k": 182
+ },
+ {
+  "name": "Aalborg",
+  "region": "Nordjylland",
+  "population_k": 120
+ },
+ {
+  "name": "Esbjerg",
+  "region": "Syddanmark",
+  "population_k": 72
+ },
+ {
+  "name": "Randers",
+  "region": "Midtjylland",
+  "population_k": 63
+ },
+ {
+  "name": "Kolding",
+  "region": "Syddanmark",
+  "population_k": 62
+ },
+ {
+  "name": "Horsens",
+  "region": "Midtjylland",
+  "population_k": 61
+ },
+ {
+  "name": "Vejle",
+  "region": "Syddanmark",
+  "population_k": 60
+ },
+ {
+  "name": "Lyngby",
+  "region": "Hovedstaden",
+  "population_k": 57
+ },
+ {
+  "name": "Roskilde",
+  "region": "Sjælland",
+  "population_k": 52
+ },
+ {
+  "name": "Herning",
+  "region": "Midtjylland",
+  "population_k": 51
+ },
+ {
+  "name": "Silkeborg",
+  "region": "Midtjylland",
+  "population_k": 50
+ },
+ {
+  "name": "Helsingør",
+  "region": "Hovedstaden",
+  "population_k": 47
+ },
+ {
+  "name": "Næstved",
+  "region": "Sjælland",
+  "population_k": 44
+ },
+ {
+  "name": "Fredericia",
+  "region": "Syddanmark",
+  "population_k": 41
+ },
+ {
+  "name": "Viborg",
+  "region": "Midtjylland",
+  "population_k": 41
+ },
+ {
+  "name": "Køge",
+  "region": "Sjælland",
+  "population_k": 38
+ },
+ {
+  "name": "Holstebro",
+  "region": "Midtjylland",
+  "population_k": 37
+ },
+ {
+  "name": "Hillerød",
+  "region": "Hovedstaden",
+  "population_k": 36
+ },
+ {
+  "name": "Brøndby",
+  "region": "Hovedstaden",
+  "population_k": 35
+ },
+ {
+  "name": "Slagelse",
+  "region": "Sjælland",
+  "population_k": 34
+ },
+ {
+  "name": "Sønderborg",
+  "region": "Syddanmark",
+  "population_k": 27
+ },
+ {
+  "name": "Hjørring",
+  "region": "Nordjylland",
+  "population_k": 25
+ },
+ {
+  "name": "Frederikshavn",
+  "region": "Nordjylland",
+  "population_k": 23
+ },
+ {
+  "name": "Farum",
+  "region": "Hovedstaden",
+  "population_k": 20
+ },
+ {
+  "name": "Ikast",
+  "region": "Midtjylland",
+  "population_k": 16
+ },
+ {
+  "name": "Hobro",
+  "region": "Nordjylland",
+  "population_k": 12
+ }
+]

@@ -1,0 +1,190 @@
+{
+ "club_suffixes": {
+  "Unione": 7,
+  "Sporting": 5,
+  "Polisportiva": 3,
+  "Virtus": 4,
+  "Libertas": 3,
+  "Audace": 2,
+  "Fulgor": 2,
+  "Vigor": 2,
+  "Pro": 2,
+  "Calcio": 3
+ },
+ "prefix_suffixes": [
+  "Unione",
+  "Sporting",
+  "Polisportiva",
+  "Virtus",
+  "Libertas",
+  "Audace",
+  "Fulgor",
+  "Vigor",
+  "Pro"
+ ],
+ "colours": [
+  {
+   "name": "Red",
+   "hex": "#C8102E",
+   "nickname": "I Rossi"
+  },
+  {
+   "name": "Blue",
+   "hex": "#1D428A",
+   "nickname": "I Blu"
+  },
+  {
+   "name": "Sky Blue",
+   "hex": "#6CABDD",
+   "nickname": "I Celesti"
+  },
+  {
+   "name": "Navy",
+   "hex": "#0B1F41",
+   "nickname": "I Blu Notte"
+  },
+  {
+   "name": "White",
+   "hex": "#F5F5F5",
+   "nickname": "I Bianchi"
+  },
+  {
+   "name": "Black",
+   "hex": "#151515",
+   "nickname": null
+  },
+  {
+   "name": "Yellow",
+   "hex": "#F2C200",
+   "nickname": "I Gialli"
+  },
+  {
+   "name": "Amber",
+   "hex": "#FFA000",
+   "nickname": "Gli Ambrati"
+  },
+  {
+   "name": "Green",
+   "hex": "#1B7F3B",
+   "nickname": "I Verdi"
+  },
+  {
+   "name": "Claret",
+   "hex": "#7A263A",
+   "nickname": "I Bordeaux"
+  },
+  {
+   "name": "Orange",
+   "hex": "#F26A21",
+   "nickname": "Gli Arancioni"
+  },
+  {
+   "name": "Purple",
+   "hex": "#5B2C83",
+   "nickname": "I Porpora"
+  },
+  {
+   "name": "Maroon",
+   "hex": "#6D1A36",
+   "nickname": "I Marroni"
+  },
+  {
+   "name": "Royal Blue",
+   "hex": "#1F4FA3",
+   "nickname": "I Reali"
+  },
+  {
+   "name": "Gold",
+   "hex": "#C9A227",
+   "nickname": "Gli Ori"
+  },
+  {
+   "name": "Teal",
+   "hex": "#00807F",
+   "nickname": "I Petrolio"
+  }
+ ],
+ "nickname_fallbacks": [
+  "I Falchi",
+  "Gli Orsi",
+  "I Cervi",
+  "Le Volpi",
+  "I Gabbiani",
+  "I Castori",
+  "Le Rondini",
+  "I Delfini",
+  "I Mulinai",
+  "I Tessitori",
+  "I Barcaioli",
+  "I Vignaioli",
+  "I Fabbri",
+  "I Pescatori",
+  "I Pastori",
+  "Le Civette",
+  "I Ricci",
+  "Gli Stambecchi",
+  "I Gufi",
+  "Le Api"
+ ],
+ "stadium_names": {
+  "first_words": [
+   "dei Pini",
+   "del Lago",
+   "dei Tigli",
+   "del Mulino",
+   "della Fonte",
+   "dei Mille",
+   "del Porto",
+   "delle Querce",
+   "del Castello",
+   "dei Cipressi",
+   "della Torre",
+   "del Ponte",
+   "delle Rose",
+   "dei Gelsi",
+   "della Pace",
+   "del Sole",
+   "delle Mura",
+   "della Stazione",
+   "degli Ulivi",
+   "dei Platani"
+  ],
+  "types": {
+   "Stadio {first}": 8,
+   "Arena {first}": 1,
+   "Campo {first}": 2
+  },
+  "surname_share": 0.45,
+  "national_stadium": "Stadio Nazionale della Penisola"
+ },
+ "formations": [
+  "4-4-2",
+  "4-3-3",
+  "4-2-3-1",
+  "4-1-4-1",
+  "3-5-2",
+  "3-4-3",
+  "5-3-2",
+  "4-4-1-1",
+  "4-3-1-2"
+ ],
+ "agency_patterns": [
+  "{surname} Sport Management",
+  "{word} Procuratori",
+  "Agenzia {surname}",
+  "{word} Calcio Talenti"
+ ],
+ "agency_words": [
+  "Orizzonte",
+  "Bussola",
+  "Ponte",
+  "Faro",
+  "Vela",
+  "Stella Polare",
+  "Quadrante",
+  "Cardine",
+  "Alba",
+  "Meridiana"
+ ],
+ "media_outlets": []
+}

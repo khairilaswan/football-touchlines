@@ -1,0 +1,319 @@
+{
+  "version": 2,
+  "note": "Replace with image-catalogue.json in the app's data folder to change models, engines or prices without a new release. Only models whose licence allows commercial use may be listed. Prices are US dollar estimates per image. Qwen-Image-Edit-2511 builds come from unsloth's GGUF repo (Apache-2.0), the text encoder from mradermacher's Qwen2.5-VL-7B GGUF (Apache-2.0) and the VAE from Comfy-Org; they run in stable-diffusion.cpp with --model-args qwen_image_zero_cond_t=true. Download URLs were taken from the projects' docs and could not be opened from the build machine; check them before release.",
+  "sd_cpp": {
+    "repo": "leejet/stable-diffusion.cpp",
+    "keywords": {
+      "windows-x86_64": [
+        "win",
+        "x64"
+      ],
+      "windows-aarch64": [
+        "win",
+        "arm64"
+      ],
+      "macos-aarch64": [
+        "darwin",
+        "arm64"
+      ],
+      "macos-x86_64": [
+        "darwin",
+        "x86_64"
+      ],
+      "linux-x86_64": [
+        "linux",
+        "x86_64"
+      ],
+      "linux-aarch64": [
+        "linux",
+        "arm64"
+      ]
+    },
+    "licence": "MIT"
+  },
+  "models": [
+    {
+      "id": "sd15",
+      "name": "Stable Diffusion 1.5 (512 px, 4 to 6 GB cards)",
+      "licence": "CreativeML-OpenRAIL-M",
+      "min_vram_gb": 4,
+      "size_gb": 1.8,
+      "width": 512,
+      "height": 640,
+      "steps": 24,
+      "cfg": 7.0,
+      "files": [
+        {
+          "role": "model",
+          "file": "stable-diffusion-v1-5-pruned-emaonly-Q8_0.gguf",
+          "url": "https://huggingface.co/second-state/stable-diffusion-v1-5-GGUF/resolve/main/stable-diffusion-v1-5-pruned-emaonly-Q8_0.gguf"
+        }
+      ]
+    },
+    {
+      "id": "sdxl",
+      "name": "Stable Diffusion XL (1024 px, 8 GB cards and up)",
+      "licence": "CreativeML-OpenRAIL++-M",
+      "min_vram_gb": 8,
+      "size_gb": 4.0,
+      "width": 832,
+      "height": 1024,
+      "steps": 28,
+      "cfg": 6.0,
+      "files": [
+        {
+          "role": "model",
+          "file": "sd_xl_base_1.0-Q4_0.gguf",
+          "url": "https://huggingface.co/second-state/stable-diffusion-xl-base-1.0-GGUF/resolve/main/sd_xl_base_1.0-Q4_0.gguf"
+        }
+      ]
+    },
+    {
+      "id": "flux-schnell",
+      "name": "FLUX.1 schnell, quantised (best faces, 12 GB cards and up)",
+      "licence": "Apache-2.0",
+      "min_vram_gb": 12,
+      "size_gb": 11.5,
+      "width": 832,
+      "height": 1024,
+      "steps": 4,
+      "cfg": 1.0,
+      "files": [
+        {
+          "role": "diffusion",
+          "file": "flux1-schnell-Q4_0.gguf",
+          "url": "https://huggingface.co/second-state/FLUX.1-schnell-GGUF/resolve/main/flux1-schnell-Q4_0.gguf"
+        },
+        {
+          "role": "vae",
+          "file": "ae.safetensors",
+          "url": "https://huggingface.co/second-state/FLUX.1-schnell-GGUF/resolve/main/ae.safetensors"
+        },
+        {
+          "role": "clip_l",
+          "file": "clip_l.safetensors",
+          "url": "https://huggingface.co/second-state/FLUX.1-schnell-GGUF/resolve/main/clip_l.safetensors"
+        },
+        {
+          "role": "t5xxl",
+          "file": "t5xxl-Q8_0.gguf",
+          "url": "https://huggingface.co/second-state/FLUX.1-schnell-GGUF/resolve/main/t5xxl-Q8_0.gguf"
+        }
+      ]
+    },
+    {
+      "id": "qwen-edit-2511-q2k",
+      "name": "Qwen-Image-Edit-2511 Q2_K (edits and kits, 8 GB cards)",
+      "licence": "Apache-2.0",
+      "min_vram_gb": 8,
+      "size_gb": 13.5,
+      "width": 832,
+      "height": 1024,
+      "steps": 20,
+      "cfg": 2.5,
+      "files": [
+        {
+          "role": "diffusion",
+          "file": "qwen-image-edit-2511-Q2_K.gguf",
+          "url": "https://huggingface.co/unsloth/Qwen-Image-Edit-2511-GGUF/resolve/main/qwen-image-edit-2511-Q2_K.gguf"
+        },
+        {
+          "role": "llm",
+          "file": "Qwen2.5-VL-7B-Instruct.Q4_K_M.gguf",
+          "url": "https://huggingface.co/mradermacher/Qwen2.5-VL-7B-Instruct-GGUF/resolve/main/Qwen2.5-VL-7B-Instruct.Q4_K_M.gguf"
+        },
+        {
+          "role": "llm_vision",
+          "file": "Qwen2.5-VL-7B-Instruct.mmproj-Q8_0.gguf",
+          "url": "https://huggingface.co/mradermacher/Qwen2.5-VL-7B-Instruct-GGUF/resolve/main/Qwen2.5-VL-7B-Instruct.mmproj-Q8_0.gguf"
+        },
+        {
+          "role": "vae",
+          "file": "qwen_image_vae.safetensors",
+          "url": "https://huggingface.co/Comfy-Org/Qwen-Image_ComfyUI/resolve/main/split_files/vae/qwen_image_vae.safetensors"
+        }
+      ],
+      "edit": true,
+      "family": "qwen-image-edit-2511",
+      "quant": "Q2_K",
+      "flow_shift": 3.0,
+      "model_args": "qwen_image_zero_cond_t=true",
+      "offload": true,
+      "note": "Smallest build. Softer detail, but it still edits kits well.",
+      "lightning": {
+        "file": {
+          "role": "lora",
+          "file": "Qwen-Image-Edit-2511-Lightning-4steps-V1.0-bf16.safetensors",
+          "url": "https://huggingface.co/lightx2v/Qwen-Image-Edit-2511-Lightning/resolve/main/Qwen-Image-Edit-2511-Lightning-4steps-V1.0-bf16.safetensors"
+        },
+        "licence": "Apache-2.0",
+        "size_gb": 0.9,
+        "steps": 4,
+        "cfg": 1.0
+      }
+    },
+    {
+      "id": "qwen-edit-2511-q3km",
+      "name": "Qwen-Image-Edit-2511 Q3_K_M (edits and kits, 12 GB cards)",
+      "licence": "Apache-2.0",
+      "min_vram_gb": 12,
+      "size_gb": 15.7,
+      "width": 832,
+      "height": 1024,
+      "steps": 20,
+      "cfg": 2.5,
+      "files": [
+        {
+          "role": "diffusion",
+          "file": "qwen-image-edit-2511-Q3_K_M.gguf",
+          "url": "https://huggingface.co/unsloth/Qwen-Image-Edit-2511-GGUF/resolve/main/qwen-image-edit-2511-Q3_K_M.gguf"
+        },
+        {
+          "role": "llm",
+          "file": "Qwen2.5-VL-7B-Instruct.Q4_K_M.gguf",
+          "url": "https://huggingface.co/mradermacher/Qwen2.5-VL-7B-Instruct-GGUF/resolve/main/Qwen2.5-VL-7B-Instruct.Q4_K_M.gguf"
+        },
+        {
+          "role": "llm_vision",
+          "file": "Qwen2.5-VL-7B-Instruct.mmproj-Q8_0.gguf",
+          "url": "https://huggingface.co/mradermacher/Qwen2.5-VL-7B-Instruct-GGUF/resolve/main/Qwen2.5-VL-7B-Instruct.mmproj-Q8_0.gguf"
+        },
+        {
+          "role": "vae",
+          "file": "qwen_image_vae.safetensors",
+          "url": "https://huggingface.co/Comfy-Org/Qwen-Image_ComfyUI/resolve/main/split_files/vae/qwen_image_vae.safetensors"
+        }
+      ],
+      "edit": true,
+      "family": "qwen-image-edit-2511",
+      "quant": "Q3_K_M",
+      "flow_shift": 3.0,
+      "model_args": "qwen_image_zero_cond_t=true",
+      "offload": true,
+      "note": "A good balance for 12 GB cards.",
+      "lightning": {
+        "file": {
+          "role": "lora",
+          "file": "Qwen-Image-Edit-2511-Lightning-4steps-V1.0-bf16.safetensors",
+          "url": "https://huggingface.co/lightx2v/Qwen-Image-Edit-2511-Lightning/resolve/main/Qwen-Image-Edit-2511-Lightning-4steps-V1.0-bf16.safetensors"
+        },
+        "licence": "Apache-2.0",
+        "size_gb": 0.9,
+        "steps": 4,
+        "cfg": 1.0
+      }
+    },
+    {
+      "id": "qwen-edit-2511-q4km",
+      "name": "Qwen-Image-Edit-2511 Q4_K_M (edits and kits, 16 GB cards)",
+      "licence": "Apache-2.0",
+      "min_vram_gb": 16,
+      "size_gb": 22.0,
+      "width": 832,
+      "height": 1024,
+      "steps": 20,
+      "cfg": 2.5,
+      "files": [
+        {
+          "role": "diffusion",
+          "file": "qwen-image-edit-2511-Q4_K_M.gguf",
+          "url": "https://huggingface.co/unsloth/Qwen-Image-Edit-2511-GGUF/resolve/main/qwen-image-edit-2511-Q4_K_M.gguf"
+        },
+        {
+          "role": "llm",
+          "file": "Qwen2.5-VL-7B-Instruct.Q8_0.gguf",
+          "url": "https://huggingface.co/mradermacher/Qwen2.5-VL-7B-Instruct-GGUF/resolve/main/Qwen2.5-VL-7B-Instruct.Q8_0.gguf"
+        },
+        {
+          "role": "llm_vision",
+          "file": "Qwen2.5-VL-7B-Instruct.mmproj-Q8_0.gguf",
+          "url": "https://huggingface.co/mradermacher/Qwen2.5-VL-7B-Instruct-GGUF/resolve/main/Qwen2.5-VL-7B-Instruct.mmproj-Q8_0.gguf"
+        },
+        {
+          "role": "vae",
+          "file": "qwen_image_vae.safetensors",
+          "url": "https://huggingface.co/Comfy-Org/Qwen-Image_ComfyUI/resolve/main/split_files/vae/qwen_image_vae.safetensors"
+        }
+      ],
+      "edit": true,
+      "family": "qwen-image-edit-2511",
+      "quant": "Q4_K_M",
+      "flow_shift": 3.0,
+      "model_args": "qwen_image_zero_cond_t=true",
+      "offload": true,
+      "note": "Recommended for 16 GB cards: close to full quality.",
+      "lightning": {
+        "file": {
+          "role": "lora",
+          "file": "Qwen-Image-Edit-2511-Lightning-4steps-V1.0-bf16.safetensors",
+          "url": "https://huggingface.co/lightx2v/Qwen-Image-Edit-2511-Lightning/resolve/main/Qwen-Image-Edit-2511-Lightning-4steps-V1.0-bf16.safetensors"
+        },
+        "licence": "Apache-2.0",
+        "size_gb": 0.9,
+        "steps": 4,
+        "cfg": 1.0
+      }
+    },
+    {
+      "id": "qwen-edit-2511-q5km",
+      "name": "Qwen-Image-Edit-2511 Q5_K_M (edits and kits, 24 GB cards)",
+      "licence": "Apache-2.0",
+      "min_vram_gb": 24,
+      "size_gb": 24.6,
+      "width": 832,
+      "height": 1024,
+      "steps": 20,
+      "cfg": 2.5,
+      "files": [
+        {
+          "role": "diffusion",
+          "file": "qwen-image-edit-2511-Q5_K_M.gguf",
+          "url": "https://huggingface.co/unsloth/Qwen-Image-Edit-2511-GGUF/resolve/main/qwen-image-edit-2511-Q5_K_M.gguf"
+        },
+        {
+          "role": "llm",
+          "file": "Qwen2.5-VL-7B-Instruct.Q8_0.gguf",
+          "url": "https://huggingface.co/mradermacher/Qwen2.5-VL-7B-Instruct-GGUF/resolve/main/Qwen2.5-VL-7B-Instruct.Q8_0.gguf"
+        },
+        {
+          "role": "llm_vision",
+          "file": "Qwen2.5-VL-7B-Instruct.mmproj-Q8_0.gguf",
+          "url": "https://huggingface.co/mradermacher/Qwen2.5-VL-7B-Instruct-GGUF/resolve/main/Qwen2.5-VL-7B-Instruct.mmproj-Q8_0.gguf"
+        },
+        {
+          "role": "vae",
+          "file": "qwen_image_vae.safetensors",
+          "url": "https://huggingface.co/Comfy-Org/Qwen-Image_ComfyUI/resolve/main/split_files/vae/qwen_image_vae.safetensors"
+        }
+      ],
+      "edit": true,
+      "family": "qwen-image-edit-2511",
+      "quant": "Q5_K_M",
+      "flow_shift": 3.0,
+      "model_args": "qwen_image_zero_cond_t=true",
+      "offload": true,
+      "note": "Highest quality here, for 24 GB cards.",
+      "lightning": {
+        "file": {
+          "role": "lora",
+          "file": "Qwen-Image-Edit-2511-Lightning-4steps-V1.0-bf16.safetensors",
+          "url": "https://huggingface.co/lightx2v/Qwen-Image-Edit-2511-Lightning/resolve/main/Qwen-Image-Edit-2511-Lightning-4steps-V1.0-bf16.safetensors"
+        },
+        "licence": "Apache-2.0",
+        "size_gb": 0.9,
+        "steps": 4,
+        "cfg": 1.0
+      }
+    }
+  ],
+  "online": [
+    {
+      "id": "openai",
+      "name": "OpenAI",
+      "base_url": "https://api.openai.com/v1",
+      "signup_url": "https://platform.openai.com/api-keys",
+      "model": "gpt-image-1",
+      "price_per_image": 0.011
+    }
+  ]
+}

@@ -1,0 +1,172 @@
+{
+ "club_suffixes": {
+  "IL": 5,
+  "FK": 5,
+  "BK": 3,
+  "Fotball": 2,
+  "SK": 2,
+  "IF": 2
+ },
+ "prefix_suffixes": [],
+ "colours": [
+  {
+   "name": "Red",
+   "hex": "#C8102E",
+   "nickname": "De røde"
+  },
+  {
+   "name": "Blue",
+   "hex": "#1D428A",
+   "nickname": "De blå"
+  },
+  {
+   "name": "Sky Blue",
+   "hex": "#6CABDD",
+   "nickname": null
+  },
+  {
+   "name": "Navy",
+   "hex": "#0B1F41",
+   "nickname": null
+  },
+  {
+   "name": "White",
+   "hex": "#F5F5F5",
+   "nickname": "De hvite"
+  },
+  {
+   "name": "Black",
+   "hex": "#151515",
+   "nickname": "De svarte"
+  },
+  {
+   "name": "Yellow",
+   "hex": "#F2C200",
+   "nickname": "De gule"
+  },
+  {
+   "name": "Amber",
+   "hex": "#FFA000",
+   "nickname": null
+  },
+  {
+   "name": "Green",
+   "hex": "#1B7F3B",
+   "nickname": "De grønne"
+  },
+  {
+   "name": "Claret",
+   "hex": "#7A263A",
+   "nickname": null
+  },
+  {
+   "name": "Orange",
+   "hex": "#F26A21",
+   "nickname": null
+  },
+  {
+   "name": "Purple",
+   "hex": "#5B2C83",
+   "nickname": null
+  },
+  {
+   "name": "Maroon",
+   "hex": "#6D1A36",
+   "nickname": null
+  },
+  {
+   "name": "Royal Blue",
+   "hex": "#1F4FA3",
+   "nickname": null
+  },
+  {
+   "name": "Gold",
+   "hex": "#C9A227",
+   "nickname": null
+  },
+  {
+   "name": "Teal",
+   "hex": "#00807F",
+   "nickname": null
+  }
+ ],
+ "nickname_fallbacks": [
+  "Ørnene",
+  "Ulvene",
+  "Måkene",
+  "Bjørnene",
+  "Elgene",
+  "Rypene",
+  "Falkene",
+  "Vikingene",
+  "Fjellfolket",
+  "Tyrene",
+  "Ravnene",
+  "Laksene",
+  "Haukene",
+  "Reinsdyrene",
+  "Lunder",
+  "Sjøfolket"
+ ],
+ "stadium_names": {
+  "first_words": [
+   "Linde",
+   "Fjord",
+   "Elve",
+   "Furu",
+   "Bjørke",
+   "Brygge",
+   "Havne",
+   "Strand",
+   "Eike",
+   "Fjell",
+   "Mølle",
+   "Vika",
+   "Nesset",
+   "Bakke",
+   "Lunde",
+   "Sjø",
+   "Holme",
+   "Dal",
+   "Skog",
+   "Bru"
+  ],
+  "types": {
+   "{first} Stadion": 5,
+   "{first}banen": 3,
+   "{first} Arena": 2
+  },
+  "surname_share": 0.05,
+  "national_stadium": "Nasjonalstadion Fjordparken"
+ },
+ "formations": [
+  "4-4-2",
+  "4-3-3",
+  "4-2-3-1",
+  "4-1-4-1",
+  "3-5-2",
+  "3-4-3",
+  "5-3-2",
+  "4-4-1-1",
+  "4-3-1-2"
+ ],
+ "agency_patterns": [
+  "{surname} Sportsmanagement",
+  "{word} Spilleragentur",
+  "{surname} & Partnere",
+  "{word} Talent"
+ ],
+ "agency_words": [
+  "Kompass",
+  "Fyrtårn",
+  "Horisont",
+  "Anker",
+  "Milepæl",
+  "Fundament",
+  "Bro",
+  "Topp",
+  "Nordstjerne",
+  "Utsikt"
+ ],
+ "media_outlets": []
+}

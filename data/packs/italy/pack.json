@@ -1,0 +1,110 @@
+{
+ "key": "italy",
+ "name": "Italy: fictional top two divisions",
+ "country": "Italy",
+ "nation_code": "ITA",
+ "start_date": "2026-07-01",
+ "regions": [
+  {
+   "name": "Valle d'Aosta",
+   "half": "north"
+  },
+  {
+   "name": "Piemonte",
+   "half": "north"
+  },
+  {
+   "name": "Lombardia",
+   "half": "north"
+  },
+  {
+   "name": "Liguria",
+   "half": "north"
+  },
+  {
+   "name": "Trentino-Alto Adige",
+   "half": "north"
+  },
+  {
+   "name": "Veneto",
+   "half": "north"
+  },
+  {
+   "name": "Friuli-Venezia Giulia",
+   "half": "north"
+  },
+  {
+   "name": "Emilia-Romagna",
+   "half": "north"
+  },
+  {
+   "name": "Toscana",
+   "half": "north"
+  },
+  {
+   "name": "Marche",
+   "half": "south"
+  },
+  {
+   "name": "Umbria",
+   "half": "south"
+  },
+  {
+   "name": "Lazio",
+   "half": "south"
+  },
+  {
+   "name": "Abruzzo",
+   "half": "south"
+  },
+  {
+   "name": "Molise",
+   "half": "south"
+  },
+  {
+   "name": "Campania",
+   "half": "south"
+  },
+  {
+   "name": "Puglia",
+   "half": "south"
+  },
+  {
+   "name": "Basilicata",
+   "half": "south"
+  },
+  {
+   "name": "Calabria",
+   "half": "south"
+  },
+  {
+   "name": "Sicilia",
+   "half": "south"
+  },
+  {
+   "name": "Sardegna",
+   "half": "south"
+  }
+ ],
+ "coefficient": 85.0,
+ "nation": {
+  "association": "Italian Football Federation",
+  "short_name": "",
+  "nickname": "Gli Azzurri",
+  "region": "Southern Europe",
+  "capital": "Roma",
+  "population_m": 59.0,
+  "currency": "Euro",
+  "exchange_rate": 1.17,
+  "reputation": 84,
+  "youth_rating": 76,
+  "game_importance": 95,
+  "development": 88,
+  "economy": 80,
+  "national_stadium": {
+   "name": "Stadio Nazionale della Penisola",
+   "city": "Roma",
+   "capacity": 72000
+  }
+ }
+}

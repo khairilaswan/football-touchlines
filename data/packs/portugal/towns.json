@@ -1,0 +1,202 @@
+[
+ {
+  "name": "Lisboa",
+  "region": "Lisboa",
+  "population_k": 545
+ },
+ {
+  "name": "Vila Nova de Gaia",
+  "region": "Norte",
+  "population_k": 305
+ },
+ {
+  "name": "Porto",
+  "region": "Norte",
+  "population_k": 232
+ },
+ {
+  "name": "Cascais",
+  "region": "Lisboa",
+  "population_k": 214
+ },
+ {
+  "name": "Braga",
+  "region": "Norte",
+  "population_k": 193
+ },
+ {
+  "name": "Almada",
+  "region": "Lisboa",
+  "population_k": 177
+ },
+ {
+  "name": "Amadora",
+  "region": "Lisboa",
+  "population_k": 172
+ },
+ {
+  "name": "Matosinhos",
+  "region": "Norte",
+  "population_k": 172
+ },
+ {
+  "name": "Guimarães",
+  "region": "Norte",
+  "population_k": 156
+ },
+ {
+  "name": "Coimbra",
+  "region": "Centro",
+  "population_k": 140
+ },
+ {
+  "name": "Santa Maria da Feira",
+  "region": "Norte",
+  "population_k": 139
+ },
+ {
+  "name": "Famalicão",
+  "region": "Norte",
+  "population_k": 133
+ },
+ {
+  "name": "Leiria",
+  "region": "Centro",
+  "population_k": 128
+ },
+ {
+  "name": "Setúbal",
+  "region": "Lisboa",
+  "population_k": 123
+ },
+ {
+  "name": "Barcelos",
+  "region": "Norte",
+  "population_k": 116
+ },
+ {
+  "name": "Funchal",
+  "region": "Madeira",
+  "population_k": 105
+ },
+ {
+  "name": "Viseu",
+  "region": "Centro",
+  "population_k": 99
+ },
+ {
+  "name": "Mafra",
+  "region": "Lisboa",
+  "population_k": 86
+ },
+ {
+  "name": "Torres Vedras",
+  "region": "Lisboa",
+  "population_k": 83
+ },
+ {
+  "name": "Aveiro",
+  "region": "Centro",
+  "population_k": 80
+ },
+ {
+  "name": "Penafiel",
+  "region": "Norte",
+  "population_k": 72
+ },
+ {
+  "name": "Ponta Delgada",
+  "region": "Açores",
+  "population_k": 68
+ },
+ {
+  "name": "Oliveira de Azeméis",
+  "region": "Norte",
+  "population_k": 68
+ },
+ {
+  "name": "Faro",
+  "region": "Algarve",
+  "population_k": 67
+ },
+ {
+  "name": "Póvoa de Varzim",
+  "region": "Norte",
+  "population_k": 64
+ },
+ {
+  "name": "Portimão",
+  "region": "Algarve",
+  "population_k": 59
+ },
+ {
+  "name": "Felgueiras",
+  "region": "Norte",
+  "population_k": 58
+ },
+ {
+  "name": "Santarém",
+  "region": "Centro",
+  "population_k": 58
+ },
+ {
+  "name": "Paços de Ferreira",
+  "region": "Norte",
+  "population_k": 56
+ },
+ {
+  "name": "Évora",
+  "region": "Alentejo",
+  "population_k": 53
+ },
+ {
+  "name": "Castelo Branco",
+  "region": "Centro",
+  "population_k": 52
+ },
+ {
+  "name": "Vila Real",
+  "region": "Norte",
+  "population_k": 50
+ },
+ {
+  "name": "Covilhã",
+  "region": "Centro",
+  "population_k": 47
+ },
+ {
+  "name": "Olhão",
+  "region": "Algarve",
+  "population_k": 45
+ },
+ {
+  "name": "Chaves",
+  "region": "Norte",
+  "population_k": 41
+ },
+ {
+  "name": "Bragança",
+  "region": "Norte",
+  "population_k": 35
+ },
+ {
+  "name": "Beja",
+  "region": "Alentejo",
+  "population_k": 33
+ },
+ {
+  "name": "Tondela",
+  "region": "Centro",
+  "population_k": 28
+ },
+ {
+  "name": "Vizela",
+  "region": "Norte",
+  "population_k": 24
+ },
+ {
+  "name": "Arouca",
+  "region": "Norte",
+  "population_k": 21
+ }
+]

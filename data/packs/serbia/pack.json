@@ -1,0 +1,46 @@
+{
+ "key": "serbia",
+ "name": "Serbia: fictional top two divisions",
+ "country": "Serbia",
+ "nation_code": "SRB",
+ "start_date": "2026-07-01",
+ "regions": [
+  {
+   "name": "Beograd",
+   "half": "north"
+  },
+  {
+   "name": "Vojvodina",
+   "half": "north"
+  },
+  {
+   "name": "Šumadija i Zapadna Srbija",
+   "half": "south"
+  },
+  {
+   "name": "Južna i Istočna Srbija",
+   "half": "south"
+  }
+ ],
+ "coefficient": 25.0,
+ "nation": {
+  "association": "Football Association of Serbia",
+  "short_name": "Serbia",
+  "nickname": "Orlovi",
+  "region": "Southern Europe",
+  "capital": "Beograd",
+  "population_m": 6.6,
+  "currency": "Serbian dinar",
+  "exchange_rate": 137.0,
+  "reputation": 70,
+  "youth_rating": 70,
+  "game_importance": 90,
+  "development": 72,
+  "economy": 58,
+  "national_stadium": {
+   "name": "Nacionalni stadion Morava",
+   "city": "Beograd",
+   "capacity": 53000
+  }
+ }
+}

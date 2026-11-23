@@ -1,0 +1,82 @@
+{
+ "key": "france",
+ "name": "France: fictional top two divisions",
+ "country": "France",
+ "nation_code": "FRA",
+ "start_date": "2026-07-01",
+ "regions": [
+  {
+   "name": "Hauts-de-France",
+   "half": "north"
+  },
+  {
+   "name": "Normandie",
+   "half": "north"
+  },
+  {
+   "name": "Bretagne",
+   "half": "north"
+  },
+  {
+   "name": "Île-de-France",
+   "half": "north"
+  },
+  {
+   "name": "Grand Est",
+   "half": "north"
+  },
+  {
+   "name": "Pays de la Loire",
+   "half": "north"
+  },
+  {
+   "name": "Centre-Val de Loire",
+   "half": "north"
+  },
+  {
+   "name": "Bourgogne-Franche-Comté",
+   "half": "north"
+  },
+  {
+   "name": "Nouvelle-Aquitaine",
+   "half": "south"
+  },
+  {
+   "name": "Occitanie",
+   "half": "south"
+  },
+  {
+   "name": "Auvergne-Rhône-Alpes",
+   "half": "south"
+  },
+  {
+   "name": "Provence-Alpes-Côte d'Azur",
+   "half": "south"
+  },
+  {
+   "name": "Corse",
+   "half": "south"
+  }
+ ],
+ "coefficient": 62.0,
+ "nation": {
+  "association": "French Football Federation",
+  "short_name": "",
+  "nickname": "Les Bleus",
+  "region": "Western Europe",
+  "capital": "Paris",
+  "population_m": 68.0,
+  "currency": "Euro",
+  "exchange_rate": 1.17,
+  "reputation": 90,
+  "youth_rating": 90,
+  "game_importance": 88,
+  "development": 92,
+  "economy": 86,
+  "national_stadium": {
+   "name": "Grand Stade de l'Hexagone",
+   "city": "Paris",
+   "capacity": 80000
+  }
+ }
+}

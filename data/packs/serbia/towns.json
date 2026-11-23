@@ -1,0 +1,177 @@
+[
+ {
+  "name": "Beograd",
+  "region": "Beograd",
+  "population_k": 1400
+ },
+ {
+  "name": "Novi Sad",
+  "region": "Vojvodina",
+  "population_k": 340
+ },
+ {
+  "name": "Niš",
+  "region": "Južna i Istočna Srbija",
+  "population_k": 260
+ },
+ {
+  "name": "Kragujevac",
+  "region": "Šumadija i Zapadna Srbija",
+  "population_k": 170
+ },
+ {
+  "name": "Leskovac",
+  "region": "Južna i Istočna Srbija",
+  "population_k": 130
+ },
+ {
+  "name": "Subotica",
+  "region": "Vojvodina",
+  "population_k": 120
+ },
+ {
+  "name": "Pančevo",
+  "region": "Vojvodina",
+  "population_k": 115
+ },
+ {
+  "name": "Kraljevo",
+  "region": "Šumadija i Zapadna Srbija",
+  "population_k": 110
+ },
+ {
+  "name": "Kruševac",
+  "region": "Šumadija i Zapadna Srbija",
+  "population_k": 110
+ },
+ {
+  "name": "Zrenjanin",
+  "region": "Vojvodina",
+  "population_k": 105
+ },
+ {
+  "name": "Čačak",
+  "region": "Šumadija i Zapadna Srbija",
+  "population_k": 105
+ },
+ {
+  "name": "Novi Pazar",
+  "region": "Šumadija i Zapadna Srbija",
+  "population_k": 105
+ },
+ {
+  "name": "Šabac",
+  "region": "Šumadija i Zapadna Srbija",
+  "population_k": 105
+ },
+ {
+  "name": "Smederevo",
+  "region": "Šumadija i Zapadna Srbija",
+  "population_k": 97
+ },
+ {
+  "name": "Valjevo",
+  "region": "Šumadija i Zapadna Srbija",
+  "population_k": 82
+ },
+ {
+  "name": "Vranje",
+  "region": "Južna i Istočna Srbija",
+  "population_k": 80
+ },
+ {
+  "name": "Sombor",
+  "region": "Vojvodina",
+  "population_k": 77
+ },
+ {
+  "name": "Sremska Mitrovica",
+  "region": "Vojvodina",
+  "population_k": 75
+ },
+ {
+  "name": "Loznica",
+  "region": "Šumadija i Zapadna Srbija",
+  "population_k": 75
+ },
+ {
+  "name": "Užice",
+  "region": "Šumadija i Zapadna Srbija",
+  "population_k": 70
+ },
+ {
+  "name": "Požarevac",
+  "region": "Južna i Istočna Srbija",
+  "population_k": 70
+ },
+ {
+  "name": "Jagodina",
+  "region": "Šumadija i Zapadna Srbija",
+  "population_k": 65
+ },
+ {
+  "name": "Pirot",
+  "region": "Južna i Istočna Srbija",
+  "population_k": 50
+ },
+ {
+  "name": "Zaječar",
+  "region": "Južna i Istočna Srbija",
+  "population_k": 50
+ },
+ {
+  "name": "Kikinda",
+  "region": "Vojvodina",
+  "population_k": 50
+ },
+ {
+  "name": "Paraćin",
+  "region": "Šumadija i Zapadna Srbija",
+  "population_k": 50
+ },
+ {
+  "name": "Vršac",
+  "region": "Vojvodina",
+  "population_k": 45
+ },
+ {
+  "name": "Inđija",
+  "region": "Vojvodina",
+  "population_k": 45
+ },
+ {
+  "name": "Bor",
+  "region": "Južna i Istočna Srbija",
+  "population_k": 40
+ },
+ {
+  "name": "Prokuplje",
+  "region": "Južna i Istočna Srbija",
+  "population_k": 38
+ },
+ {
+  "name": "Bačka Topola",
+  "region": "Vojvodina",
+  "population_k": 30
+ },
+ {
+  "name": "Ivanjica",
+  "region": "Šumadija i Zapadna Srbija",
+  "population_k": 30
+ },
+ {
+  "name": "Surdulica",
+  "region": "Južna i Istočna Srbija",
+  "population_k": 19
+ },
+ {
+  "name": "Lučani",
+  "region": "Šumadija i Zapadna Srbija",
+  "population_k": 18
+ },
+ {
+  "name": "Arilje",
+  "region": "Šumadija i Zapadna Srbija",
+  "population_k": 18
+ }
+]

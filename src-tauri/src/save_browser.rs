@@ -1,0 +1,123 @@
+//! Read-only title-screen previews and deletion of saves selected in the browser.
+use std::path::{Path, PathBuf};
+
+use fsw_core::{career::view, db, summary};
+use serde::Serialize;
+use tauri::{Manager, State};
+
+use crate::{saves, AppState, Loaded};
+
+fn listed_path(app: &tauri::AppHandle, requested: &str) -> Result<PathBuf, String> {
+    let listed = crate::list_saves(app.clone())?.into_iter().any(|save| save.path == requested || save.slots.iter().any(|slot| slot.path == requested));
+    if !listed {
+        return Err("That saved game is no longer available. Refresh the list and try again.".into());
+    }
+    Ok(PathBuf::from(requested))
+}
+
+#[derive(Serialize)]
+pub(crate) struct SavePreview {
+    snapshot: Loaded,
+    size_bytes: u64,
+    saved_at: u64,
+    world_seed: String,
+}
+
+fn read_preview(path: &Path) -> Result<SavePreview, String> {
+    let metadata = std::fs::metadata(path).map_err(|e| e.to_string())?;
+    let (world, career) = db::load_career(path).map_err(|e| e.to_string())?;
+    Ok(SavePreview {
+        world_seed: world.meta.seed.to_string(),
+        snapshot: Loaded { summary: summary::summarize(&world), career: career.as_ref().map(|c| view::header(&world, c)) },
+        size_bytes: metadata.len(),
+        saved_at: metadata.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_secs()).unwrap_or(0),
+    })
+}
+
+#[tauri::command(async)]
+pub(crate) async fn preview_save(app: tauri::AppHandle, path: String) -> Result<SavePreview, String> {
+    // Database reads run off the UI thread and never replace the running world,
+    // set the current slot, run career setup, or write to the file.
+    tauri::async_runtime::spawn_blocking(move || {
+        let path = listed_path(&app, &path)?;
+        read_preview(&path)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command(async)]
+pub(crate) fn delete_save(
+    app: tauri::AppHandle,
+    state: State<AppState>,
+    save_state: State<saves::SaveState>,
+    path: String,
+) -> Result<Vec<crate::SaveInfo>, String> {
+    let path = listed_path(&app, &path)?;
+    let root = app.path().app_data_dir().map_err(|e| e.to_string())?;
+    let mut world = state.world.lock().map_err(|e| e.to_string())?;
+    let mut career = state.career.lock().map_err(|e| e.to_string())?;
+    let mut career_path = state.career_path.lock().map_err(|e| e.to_string())?;
+    let mut world_path = state.world_path.lock().map_err(|e| e.to_string())?;
+    let current = career_path.as_deref().or(world_path.as_deref());
+    if crate::save_delete::delete(&root, &path, current)? {
+        // Prevent exit autosave or the editor from recreating a deleted save.
+        *career_path = None;
+        *world_path = None;
+        *world = None;
+        *career = None;
+        *state.live.lock().map_err(|e| e.to_string())? = None;
+        *save_state.last_auto.lock().map_err(|e| e.to_string())? = None;
+    }
+    crate::list_saves(app)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use fsw_core::{career, generate, Pack};
+    struct Fixture(PathBuf);
+    impl Drop for Fixture {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_file(&self.0);
+        }
+    }
+    fn fixture() -> Fixture {
+        Fixture(std::env::temp_dir().join(format!(
+            "fsw-preview-{}-{}.fsw",
+            std::process::id(),
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
+        )))
+    }
+    #[test]
+    fn preview_reads_world_and_career_without_changing_files() {
+        let f = fixture();
+        let mut world = generate(&Pack::standard(), 1793894379609936600);
+        db::save_world(&f.0, &world).unwrap();
+        let before = std::fs::read(&f.0).unwrap();
+        let preview = read_preview(&f.0).unwrap();
+        assert!(preview.snapshot.career.is_none());
+        assert_eq!(preview.world_seed, "1793894379609936600");
+        assert_eq!(preview.size_bytes, before.len() as u64);
+        assert_eq!(preview.snapshot.summary.clubs, world.clubs.len());
+        assert_eq!(std::fs::read(&f.0).unwrap(), before);
+        let club = world.clubs.iter().find(|c| world.competition(c.competition_id).is_some_and(|l| l.playable)).unwrap().id;
+        let career = career::new_career(&mut world, club, career::Seat::club(true, true)).unwrap();
+        db::save_career(&f.0, &world, &career).unwrap();
+        let before = std::fs::read(&f.0).unwrap();
+        let header = read_preview(&f.0).unwrap().snapshot.career.unwrap();
+        assert_eq!(header.club_id, club);
+        assert_eq!(header.date, career.date);
+        assert_eq!(header.season, career.season.year);
+        assert_eq!(std::fs::read(&f.0).unwrap(), before);
+    }
+    #[test]
+    fn missing_and_damaged_previews_do_not_create_or_write_files() {
+        let f = fixture();
+        assert!(read_preview(&f.0).is_err());
+        assert!(!f.0.exists());
+        std::fs::write(&f.0, b"damaged save").unwrap();
+        assert!(read_preview(&f.0).is_err());
+        assert_eq!(std::fs::read(&f.0).unwrap(), b"damaged save");
+    }
+}

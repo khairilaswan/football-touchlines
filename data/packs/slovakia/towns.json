@@ -1,0 +1,162 @@
+[
+ {
+  "name": "Bratislava",
+  "region": "Bratislavský",
+  "population_k": 475
+ },
+ {
+  "name": "Košice",
+  "region": "Košický",
+  "population_k": 228
+ },
+ {
+  "name": "Prešov",
+  "region": "Prešovský",
+  "population_k": 85
+ },
+ {
+  "name": "Žilina",
+  "region": "Žilinský",
+  "population_k": 80
+ },
+ {
+  "name": "Nitra",
+  "region": "Nitriansky",
+  "population_k": 77
+ },
+ {
+  "name": "Banská Bystrica",
+  "region": "Banskobystrický",
+  "population_k": 76
+ },
+ {
+  "name": "Trnava",
+  "region": "Trnavský",
+  "population_k": 63
+ },
+ {
+  "name": "Trenčín",
+  "region": "Trenčiansky",
+  "population_k": 54
+ },
+ {
+  "name": "Martin",
+  "region": "Žilinský",
+  "population_k": 52
+ },
+ {
+  "name": "Poprad",
+  "region": "Prešovský",
+  "population_k": 50
+ },
+ {
+  "name": "Prievidza",
+  "region": "Trenčiansky",
+  "population_k": 44
+ },
+ {
+  "name": "Zvolen",
+  "region": "Banskobystrický",
+  "population_k": 41
+ },
+ {
+  "name": "Považská Bystrica",
+  "region": "Trenčiansky",
+  "population_k": 38
+ },
+ {
+  "name": "Michalovce",
+  "region": "Košický",
+  "population_k": 38
+ },
+ {
+  "name": "Nové Zámky",
+  "region": "Nitriansky",
+  "population_k": 37
+ },
+ {
+  "name": "Spišská Nová Ves",
+  "region": "Košický",
+  "population_k": 36
+ },
+ {
+  "name": "Komárno",
+  "region": "Nitriansky",
+  "population_k": 33
+ },
+ {
+  "name": "Levice",
+  "region": "Nitriansky",
+  "population_k": 32
+ },
+ {
+  "name": "Humenné",
+  "region": "Prešovský",
+  "population_k": 32
+ },
+ {
+  "name": "Bardejov",
+  "region": "Prešovský",
+  "population_k": 32
+ },
+ {
+  "name": "Liptovský Mikuláš",
+  "region": "Žilinský",
+  "population_k": 30
+ },
+ {
+  "name": "Piešťany",
+  "region": "Trnavský",
+  "population_k": 27
+ },
+ {
+  "name": "Ružomberok",
+  "region": "Žilinský",
+  "population_k": 26
+ },
+ {
+  "name": "Dubnica nad Váhom",
+  "region": "Trenčiansky",
+  "population_k": 24
+ },
+ {
+  "name": "Pezinok",
+  "region": "Bratislavský",
+  "population_k": 23
+ },
+ {
+  "name": "Dunajská Streda",
+  "region": "Trnavský",
+  "population_k": 22
+ },
+ {
+  "name": "Rimavská Sobota",
+  "region": "Banskobystrický",
+  "population_k": 22
+ },
+ {
+  "name": "Senica",
+  "region": "Trnavský",
+  "population_k": 20
+ },
+ {
+  "name": "Skalica",
+  "region": "Trnavský",
+  "population_k": 15
+ },
+ {
+  "name": "Šamorín",
+  "region": "Bratislavský",
+  "population_k": 13
+ },
+ {
+  "name": "Zlaté Moravce",
+  "region": "Nitriansky",
+  "population_k": 11
+ },
+ {
+  "name": "Podbrezová",
+  "region": "Banskobystrický",
+  "population_k": 4
+ }
+]

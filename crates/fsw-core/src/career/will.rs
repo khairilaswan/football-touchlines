@@ -1,0 +1,161 @@
+//! Will they do as they are told? Players' personalities meet the tactic: a
+//! self-confident forward ignores "shoot less", a nervous defender will not
+//! hold a high line, a hot head keeps flying into tackles. A player who
+//! trusts the manager enough follows the instruction anyway.
+//!
+//! On match day the refused instruction is simply dropped for that player
+//! (or, for the nervous defender, he sits deeper than the others), so the
+//! engine plays what he actually does.
+
+use serde::Serialize;
+
+use super::Career;
+use crate::model::{Id, Player, Position, World};
+use crate::tactics::{Instructions, SlotPlan};
+use crate::talk::Who;
+
+crate::knobs! {
+    KNOBS in "tactics.will", group "tactics", section "Players who ignore instructions";
+    /// Trust in the manager (-100 to 100) at which a player follows an instruction he does not like.
+    pub TRUST_TO_OBEY: i8 = 50 => [0, 100];
+    /// A defensive line at or above this (0 to 100) worries nervous defenders.
+    pub HIGH_LINE: u8 = 70 => [50, 100];
+}
+
+/// What a player would rather not do.
+#[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum Refuse {
+    ShootLess,
+    SaferPasses,
+    HoldPosition,
+    HighLine,
+    PressMore,
+    TackleLess,
+    StayBack,
+}
+
+impl Refuse {
+    pub fn instruction(self) -> &'static str {
+        match self {
+            Refuse::ShootLess => "Shoot less often",
+            Refuse::SaferPasses => "Safer passes",
+            Refuse::HoldPosition => "Hold position",
+            Refuse::HighLine => "A high defensive line",
+            Refuse::PressMore => "Press more",
+            Refuse::TackleLess => "Ease off tackles",
+            Refuse::StayBack => "Stay back",
+        }
+    }
+
+    fn apply(self, plan: &mut SlotPlan) {
+        let pi = &mut plan.instructions;
+        match self {
+            Refuse::ShootLess => pi.shooting = 0,
+            Refuse::SaferPasses => pi.passing = 0,
+            Refuse::HoldPosition => pi.hold_position = false,
+            Refuse::HighLine => pi.drop_deeper = true,
+            Refuse::PressMore => pi.pressing = 0,
+            Refuse::TackleLess => pi.tackling = 0,
+            Refuse::StayBack => pi.stay_back = false,
+        }
+    }
+}
+
+/// One player's objection to an instruction.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct Objection {
+    pub slot: u8,
+    pub player: Id,
+    pub name: String,
+    pub refuse: Refuse,
+    pub instruction: &'static str,
+    /// Why, in a sentence.
+    pub why: String,
+    /// His trust in you now, and whether that is enough to follow it anyway.
+    pub trust: i8,
+    pub follows: bool,
+}
+
+/// Everything a player would rather not do in his slot.
+fn objections_of(p: &Player, position: Position, plan: &SlotPlan, ins: &Instructions) -> Vec<(Refuse, String)> {
+    let c = &p.hidden.personality;
+    let a = &p.attributes;
+    let pi = &plan.instructions;
+    let first = p.person.first_name.clone();
+    let mut v = Vec::new();
+    // Unknown personalities (older data) never object.
+    if c.self_confidence == 0 && c.cooperativeness == 0 && c.temperament == 0 {
+        return v;
+    }
+    let attacker = matches!(position, Position::ST | Position::AM | Position::LW | Position::RW);
+    if pi.shooting < 0 && attacker && c.self_confidence >= 75 && c.cooperativeness < 50 {
+        v.push((Refuse::ShootLess, format!("{first} rates himself too highly not to shoot.")));
+    }
+    if pi.passing < 0 && a.flair >= 75 && c.independence >= 60 {
+        v.push((Refuse::SaferPasses, format!("{first} has the flair to try the hard pass and will.")));
+    }
+    if pi.hold_position && a.flair >= 75 && c.independence >= 55 {
+        v.push((Refuse::HoldPosition, format!("{first} likes to wander and finds standing still boring.")));
+    }
+    if ins.line_height >= HIGH_LINE() && matches!(position, Position::CB | Position::LB | Position::RB) && (c.pressure < 35 || c.self_confidence < 35) {
+        v.push((Refuse::HighLine, format!("{first} gets nervous with space behind him and drops deeper than the others.")));
+    }
+    if pi.pressing > 0 && (a.work_rate < 40 || c.professionalism < 30) {
+        v.push((Refuse::PressMore, format!("{first} will not do the extra running.")));
+    }
+    if pi.tackling < 0 && c.temperament < 30 {
+        v.push((Refuse::TackleLess, format!("{first} is hot-headed and still flies into tackles.")));
+    }
+    if pi.stay_back && c.ambition >= 80 && a.flair >= 65 {
+        v.push((Refuse::StayBack, format!("{first} wants to get forward and join the attacks.")));
+    }
+    v
+}
+
+/// The objections of a club's line-up to its tactic. `lineup` holds the
+/// player in each slot.
+pub fn objections(
+    world: &World,
+    career: &Career,
+    slots: &[crate::tactics::Slot],
+    plans: &[SlotPlan],
+    ins: &Instructions,
+    lineup: &[Option<Id>],
+) -> Vec<Objection> {
+    let mut out = Vec::new();
+    for (k, id) in lineup.iter().enumerate() {
+        let (Some(id), Some(slot), Some(plan)) = (id, slots.get(k), plans.get(k)) else { continue };
+        let Some(p) = world.player(*id) else { continue };
+        let found = objections_of(p, slot.position, plan, ins);
+        if found.is_empty() {
+            continue;
+        }
+        let trust = crate::talk::relations::get(world, career, Who::Player(p.id), Who::User).trust;
+        for (refuse, why) in found {
+            out.push(Objection {
+                slot: k as u8,
+                player: p.id,
+                name: p.person.full_name(),
+                refuse,
+                instruction: refuse.instruction(),
+                why,
+                trust,
+                follows: trust >= TRUST_TO_OBEY(),
+            });
+        }
+    }
+    out
+}
+
+/// Drops the instructions the club's players will not follow from a team
+/// sheet's plans (slot order).
+pub fn apply(world: &World, career: &Career, slots: &[crate::tactics::Slot], plans: &mut [SlotPlan], ins: &Instructions, lineup: &[Option<Id>]) {
+    for o in objections(world, career, slots, plans, ins, lineup) {
+        if !o.follows {
+            if let Some(plan) = plans.get_mut(usize::from(o.slot)) {
+                o.refuse.apply(plan);
+            }
+        }
+    }
+}

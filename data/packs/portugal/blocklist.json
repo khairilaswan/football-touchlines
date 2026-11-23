@@ -1,0 +1,50 @@
+{
+ "clubs": [
+  "Arouca",
+  "Benfica",
+  "Boavista",
+  "Braga",
+  "Casa Pia",
+  "Estoril Praia",
+  "FC Porto",
+  "Famalicão",
+  "Farense",
+  "Gil Vicente",
+  "Marítimo",
+  "Moreirense",
+  "Nacional",
+  "Porto",
+  "Rio Ave",
+  "SC Braga",
+  "SL Benfica",
+  "Santa Clara",
+  "Sporting CP",
+  "Sporting Lisbon",
+  "Vitoria Guimaraes",
+  "Vitória de Guimarães"
+ ],
+ "stadiums": [
+  "Estádio D. Afonso Henriques",
+  "Estádio José Alvalade",
+  "Estádio Municipal de Braga",
+  "Estádio da Luz",
+  "Estádio do Bessa",
+  "Estádio do Dragão"
+ ],
+ "people": [
+  "Bernardo Silva",
+  "Bruno Fernandes",
+  "Cristiano Ronaldo",
+  "Deco",
+  "Eusébio",
+  "José Mourinho",
+  "Luís Figo",
+  "Pepe",
+  "Rui Costa",
+  "Rúben Dias"
+ ],
+ "words": [
+  "Benfica",
+  "Boavista"
+ ]
+}

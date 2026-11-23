@@ -1,0 +1,187 @@
+{
+ "club_suffixes": {
+  "FK": 5,
+  "SK": 4,
+  "Slavoj": 2,
+  "Viktoria": 2,
+  "Spartak": 2,
+  "Slovan": 2,
+  "Sokol": 2,
+  "Baník": 2,
+  "Dynamo": 1,
+  "Jiskra": 2
+ },
+ "prefix_suffixes": [
+  "FK",
+  "SK",
+  "Slavoj",
+  "Viktoria",
+  "Spartak",
+  "Slovan",
+  "Sokol",
+  "Baník",
+  "Dynamo",
+  "Jiskra"
+ ],
+ "colours": [
+  {
+   "name": "Red",
+   "hex": "#C8102E",
+   "nickname": null
+  },
+  {
+   "name": "Blue",
+   "hex": "#1D428A",
+   "nickname": null
+  },
+  {
+   "name": "Sky Blue",
+   "hex": "#6CABDD",
+   "nickname": null
+  },
+  {
+   "name": "Navy",
+   "hex": "#0B1F41",
+   "nickname": null
+  },
+  {
+   "name": "White",
+   "hex": "#F5F5F5",
+   "nickname": null
+  },
+  {
+   "name": "Black",
+   "hex": "#151515",
+   "nickname": null
+  },
+  {
+   "name": "Yellow",
+   "hex": "#F2C200",
+   "nickname": null
+  },
+  {
+   "name": "Amber",
+   "hex": "#FFA000",
+   "nickname": null
+  },
+  {
+   "name": "Green",
+   "hex": "#1B7F3B",
+   "nickname": null
+  },
+  {
+   "name": "Claret",
+   "hex": "#7A263A",
+   "nickname": null
+  },
+  {
+   "name": "Orange",
+   "hex": "#F26A21",
+   "nickname": null
+  },
+  {
+   "name": "Purple",
+   "hex": "#5B2C83",
+   "nickname": null
+  },
+  {
+   "name": "Maroon",
+   "hex": "#6D1A36",
+   "nickname": null
+  },
+  {
+   "name": "Royal Blue",
+   "hex": "#1F4FA3",
+   "nickname": null
+  },
+  {
+   "name": "Gold",
+   "hex": "#C9A227",
+   "nickname": null
+  },
+  {
+   "name": "Teal",
+   "hex": "#00807F",
+   "nickname": null
+  }
+ ],
+ "nickname_fallbacks": [
+  "Kanonýři",
+  "Sokoli",
+  "Vlci",
+  "Medvědi",
+  "Jeleni",
+  "Havrani",
+  "Orli",
+  "Horníci",
+  "Hutníci",
+  "Vodníci",
+  "Rytíři",
+  "Kohouti",
+  "Bobři",
+  "Rysové",
+  "Bizoni",
+  "Draci"
+ ],
+ "stadium_names": {
+  "first_words": [
+   "Pod Lipami",
+   "U Mlýna",
+   "Na Výsluní",
+   "Za Řekou",
+   "Na Stráni",
+   "U Brány",
+   "Pod Hradem",
+   "Na Ostrově",
+   "U Rybníka",
+   "Na Pláni",
+   "Pod Lesem",
+   "U Mostu",
+   "Na Návsi",
+   "Za Tratí",
+   "U Kaple",
+   "Na Kopci",
+   "Pod Skálou",
+   "U Potoka",
+   "Na Vyhlídce",
+   "Za Humny"
+  ],
+  "types": {
+   "Stadion {first}": 6,
+   "Městský stadion {first}": 3,
+   "Aréna {first}": 1
+  },
+  "surname_share": 0.1,
+  "national_stadium": "Národní stadion Vltava"
+ },
+ "formations": [
+  "4-4-2",
+  "4-3-3",
+  "4-2-3-1",
+  "4-1-4-1",
+  "3-5-2",
+  "3-4-3",
+  "5-3-2",
+  "4-4-1-1",
+  "4-3-1-2"
+ ],
+ "agency_patterns": [
+  "{surname} Sport Management",
+  "Agentura {surname}",
+  "{word} Sport",
+  "{word} Talent"
+ ],
+ "agency_words": [
+  "Kompas",
+  "Maják",
+  "Obzor",
+  "Kotva",
+  "Milník",
+  "Pilíř",
+  "Vrchol",
+  "Úsvit",
+  "Polárka",
+  "Most"
+ ],
+ "media_outlets": []
+}

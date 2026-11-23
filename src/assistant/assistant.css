@@ -1,0 +1,150 @@
+/* The assistant pinned to the bottom of the career screen. */
+
+.assistant-dock {
+  border-top: 1px solid var(--border);
+  background: var(--surface);
+  display: flex;
+  flex-direction: column;
+  height: 280px;
+  min-height: 0;
+  flex-shrink: 0;
+  box-shadow: 0 -4px 14px #0000000f;
+}
+.assistant-dock.closed { height: auto; }
+
+.assistant-bar {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  background: none;
+  border: none;
+  border-radius: 0;
+  color: var(--text);
+  padding: 7px 24px;
+  text-align: left;
+}
+.assistant-bar:hover { background: var(--surface-2); }
+.assistant-preview { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.assistant-chevron { color: var(--muted); }
+
+.assistant-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 25%, transparent);
+  flex-shrink: 0;
+}
+
+.assistant-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 24px;
+  border-bottom: 1px solid var(--border);
+}
+.assistant-head .spacer { flex: 1; }
+.assistant-head .muted { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.assistant-toggle { padding: 2px 10px; }
+
+.assistant-log { flex: 1; overflow: auto; padding: 8px 24px; display: flex; flex-direction: column; gap: 6px; min-height: 0; }
+.assistant-day { text-align: center; margin: 4px 0; }
+.assistant-line { display: flex; gap: 6px; align-items: flex-start; }
+.assistant-line.mine { justify-content: flex-end; }
+.assistant-bubble {
+  max-width: min(720px, 80%);
+  padding: 7px 11px;
+  border-radius: 10px;
+  background: var(--surface-2, var(--bg));
+  border: 1px solid var(--border);
+}
+.assistant-line.mine .assistant-bubble { background: var(--accent); color: var(--accent-text); border-color: var(--accent); }
+.assistant-line.declined .assistant-bubble { border-left: 3px solid var(--bar-low); }
+.assistant-text { white-space: pre-wrap; line-height: 1.4; }
+.assistant-redirect { font-weight: 600; color: var(--bar-low); text-transform: uppercase; letter-spacing: 0.04em; font-size: 11px; margin-bottom: 2px; }
+.assistant-readas { margin-top: 3px; font-style: italic; }
+.assistant-buttons { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 7px; }
+.assistant-buttons button, .assistant-quick button { padding: 3px 10px; font-size: 12px; }
+
+.assistant-input { position: relative; padding: 6px 24px 10px; border-top: 1px solid var(--border); display: grid; gap: 6px; }
+.assistant-quick { display: flex; gap: 6px; flex-wrap: wrap; }
+.assistant-row { display: flex; gap: 8px; }
+.assistant-row input { flex: 1; min-width: 0; }
+
+.assistant-mentions {
+  position: absolute;
+  left: 24px;
+  bottom: calc(100% - 4px);
+  width: min(460px, calc(100% - 48px));
+  list-style: none;
+  margin: 0;
+  padding: 4px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  box-shadow: var(--shadow);
+  z-index: 30;
+  max-height: 260px;
+  overflow: auto;
+}
+.assistant-mention {
+  width: 100%;
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+  background: none;
+  border: none;
+  color: var(--text);
+  padding: 5px 8px;
+  text-align: left;
+  border-radius: 6px;
+}
+.assistant-mention.active, .assistant-mention:hover { background: var(--surface-2, var(--bg)); }
+
+[data-layout="compact"] .assistant-dock { height: 240px; }
+[data-layout="compact"] .assistant-head, [data-layout="compact"] .assistant-log, [data-layout="compact"] .assistant-input, [data-layout="compact"] .assistant-bar { padding-left: 14px; padding-right: 14px; }
+
+/* Settings: personality, language, preferences, light mode (U1). */
+.assistant-settings {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--line, rgba(127, 127, 127, 0.25));
+}
+.assistant-settings-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.assistant-settings-row.column {
+  flex-direction: column;
+  align-items: stretch;
+}
+.assistant-settings-row input,
+.assistant-settings-row select {
+  max-width: 220px;
+}
+.assistant-personas {
+  display: flex;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+.assistant-personas button.active {
+  outline: 2px solid var(--accent, #3b82f6);
+}
+.assistant-notes {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.assistant-notes li {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+}

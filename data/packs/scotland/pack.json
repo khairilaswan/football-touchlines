@@ -1,0 +1,70 @@
+{
+ "key": "scotland",
+ "name": "Scotland: fictional top two divisions",
+ "country": "Scotland",
+ "nation_code": "SCO",
+ "start_date": "2026-07-01",
+ "regions": [
+  {
+   "name": "Highlands",
+   "half": "north"
+  },
+  {
+   "name": "Grampian",
+   "half": "north"
+  },
+  {
+   "name": "Tayside",
+   "half": "north"
+  },
+  {
+   "name": "Fife",
+   "half": "north"
+  },
+  {
+   "name": "Lothian",
+   "half": "south"
+  },
+  {
+   "name": "Strathclyde",
+   "half": "south"
+  },
+  {
+   "name": "Ayrshire",
+   "half": "south"
+  },
+  {
+   "name": "Central",
+   "half": "south"
+  },
+  {
+   "name": "Borders",
+   "half": "south"
+  },
+  {
+   "name": "Dumfries and Galloway",
+   "half": "south"
+  }
+ ],
+ "coefficient": 30.0,
+ "nation": {
+  "association": "Scottish Football Association",
+  "short_name": "Scotland",
+  "nickname": "The Tartan Army",
+  "region": "Northern Europe",
+  "capital": "Edinburgh",
+  "population_m": 5.5,
+  "currency": "Pound sterling",
+  "exchange_rate": 1.0,
+  "reputation": 62,
+  "youth_rating": 56,
+  "game_importance": 90,
+  "development": 72,
+  "economy": 80,
+  "national_stadium": {
+   "name": "National Stadium of Caledonia",
+   "city": "Glasgow",
+   "capacity": 51000
+  }
+ }
+}

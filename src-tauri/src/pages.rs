@@ -1,0 +1,56 @@
+//! Commands for the pages the core describes (medical centre, pre-season,
+//! job centre and the other sections in `career::extra`).
+
+use fsw_core::career::pages::{self, Page, PageInfo};
+use serde::Serialize;
+use serde_json::Value;
+use tauri::State;
+
+use crate::{with_career, AppState};
+
+#[derive(Serialize)]
+pub(crate) struct PageResult {
+    message: String,
+    page: Page,
+}
+
+#[tauri::command(async)]
+pub(crate) fn page_list(state: State<AppState>) -> Result<Vec<PageInfo>, String> {
+    with_career(&state, |w, c, _| Ok(pages::list(w, c)))
+}
+
+#[tauri::command(async)]
+pub(crate) fn page_view(state: State<AppState>, key: String, args: Option<Value>) -> Result<Page, String> {
+    with_career(&state, |w, c, _| pages::view(w, c, &key, &args.unwrap_or(Value::Null)))
+}
+
+#[tauri::command(async)]
+pub(crate) fn page_act(state: State<AppState>, key: String, command: String, args: Option<Value>, view: Option<Value>) -> Result<PageResult, String> {
+    with_career(&state, |w, c, p| {
+        let message = pages::run(w, c, p, &key, &command, &args.unwrap_or(Value::Null))?;
+        // The command may have closed the page (a new job, a resignation).
+        let page = pages::view(w, c, &key, &view.clone().unwrap_or(Value::Null)).or_else(|_| pages::view(w, c, "jobs", &Value::Null))?;
+        Ok(PageResult { message, page })
+    })
+}
+
+/// Everything known about a fixture, played or still to come.
+#[tauri::command(async)]
+pub(crate) fn match_details(state: State<AppState>, fixture: u32) -> Result<fsw_core::career::matchinfo::MatchDetails, String> {
+    with_career(&state, |w, c, _| fsw_core::career::matchinfo::details(w, c, fixture).ok_or_else(|| "There is no such match.".to_string()))
+}
+
+/// Everything known about an international match, played or still to come.
+#[tauri::command(async)]
+pub(crate) fn intl_match_details(state: State<AppState>, fixture: u32) -> Result<fsw_core::career::matchinfo::MatchDetails, String> {
+    with_career(&state, |w, c, _| fsw_core::career::matchinfo::intl_details(w, c, fixture).ok_or_else(|| "There is no such match.".to_string()))
+}
+
+/// The weather, pitch and referee expected for a fixture (shown before kick-off).
+#[tauri::command(async)]
+pub(crate) fn match_forecast(state: State<AppState>, fixture: u32) -> Result<fsw_core::career::extra::conditions::Forecast, String> {
+    with_career(&state, |w, c, _| {
+        let f = c.fixture(fixture).cloned().ok_or("There is no such match.")?;
+        Ok(fsw_core::career::extra::conditions::forecast(w, c, &f))
+    })
+}

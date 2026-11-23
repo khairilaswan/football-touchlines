@@ -1,0 +1,1429 @@
+//! Club facilities: the stadium, pitch, training ground and everything else
+//! the club runs, each with a level (how good it is) and a condition (how
+//! well it has been kept). Condition wears down every week; repairs bring it
+//! back.
+//!
+//! Who can change what depends on the seat:
+//! - Small jobs (repairs, new equipment, a minibus) are done on the spot. The
+//!   owner and the director can do any small job; the manager only the
+//!   football side (pitch, equipment, gym, medical, dressing room, canteen,
+//!   bus) and only up to a smaller limit.
+//! - Big works (anything to the stadium or a building, or a bill over the
+//!   small-job limit) go to the board: they wait for the next board meeting,
+//!   which is booked if there is none, and the board decides there.
+//!
+//! On a visit, the people who run a facility sometimes report a problem (a
+//! "situation"): fix it properly, patch it up, or leave it.
+//!
+//! Costs and effects are placeholders (no balancing yet). Levels start at
+//! the tier's usual level, and the only live effect is measured from that
+//! level, so a fresh career trains exactly as before.
+
+use std::collections::BTreeMap;
+
+use serde::{Deserialize, Serialize};
+
+use crate::date::Date;
+use crate::model::{Id, StaffRole, Surface, World};
+use crate::pack::Pack;
+use crate::rng::Rng;
+use crate::talk::{self, relations, Who};
+use crate::worldgen::tier_index;
+
+use super::agenda::{self, Kind as DiaryKind, Place};
+use super::market::money;
+use super::Career;
+
+const LOG_KEPT: usize = 60;
+crate::knobs! {
+    KNOBS in "facilities", group "club", section "Facility problems";
+    SITUATIONS_OPEN: usize = 3;
+    /// Days a situation waits before it is left as it is.
+    SITUATION_DAYS: i64 = 7;
+    /// Cost of one level of a facility with weight 1.0, by tier.
+    UNIT_COST: [i64; 5] = [400_000, 140_000, 60_000, 25_000, 10_000];
+    /// Weekly running cost of each level above the tier's usual one (weight 1.0).
+    UNIT_UPKEEP: [i64; 5] = [2_000, 700, 300, 120, 50];
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[serde(rename_all = "snake_case")]
+pub enum Kind {
+    Stadium,
+    Pitch,
+    TrainingGround,
+    TrainingEquipment,
+    Gym,
+    MedicalCentre,
+    LockerRoom,
+    Office,
+    Canteen,
+    GuestHouse,
+    TeamBus,
+    ClubShop,
+}
+
+impl Kind {
+    pub const ALL: [Kind; 12] = [
+        Kind::Stadium,
+        Kind::Pitch,
+        Kind::TrainingGround,
+        Kind::TrainingEquipment,
+        Kind::Gym,
+        Kind::MedicalCentre,
+        Kind::LockerRoom,
+        Kind::Office,
+        Kind::Canteen,
+        Kind::GuestHouse,
+        Kind::TeamBus,
+        Kind::ClubShop,
+    ];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Kind::Stadium => "Stadium",
+            Kind::Pitch => "Pitch",
+            Kind::TrainingGround => "Training ground",
+            Kind::TrainingEquipment => "Training equipment",
+            Kind::Gym => "Gym",
+            Kind::MedicalCentre => "Medical centre",
+            Kind::LockerRoom => "Dressing rooms",
+            Kind::Office => "Club offices",
+            Kind::Canteen => "Canteen",
+            Kind::GuestHouse => "Guest house",
+            Kind::TeamBus => "Team bus",
+            Kind::ClubShop => "Club shop",
+        }
+    }
+
+    pub fn description(self) -> &'static str {
+        match self {
+            Kind::Stadium => "Stands, roof, seats, turnstiles and hospitality. Expanding adds seats; closing a stand takes them away.",
+            Kind::Pitch => "The match pitch at the stadium: drainage, grass and markings. A top pitch is a hybrid surface.",
+            Kind::TrainingGround => "Training pitches and the buildings at the training complex.",
+            Kind::TrainingEquipment => "Balls, goals, mannequins, GPS vests, video and the rest of the coaches' kit.",
+            Kind::Gym => "Weights, machines and the recovery pool.",
+            Kind::MedicalCentre => "Treatment rooms, scanners and rehab space for the physios.",
+            Kind::LockerRoom => "The dressing rooms at the ground and the training complex.",
+            Kind::Office => "Where the club is run from: desks, meeting rooms, computers and phones.",
+            Kind::Canteen => "Meals for players and staff. Good food helps recovery and keeps people happy.",
+            Kind::GuestHouse => "Rooms for young players away from home, trialists and visitors.",
+            Kind::TeamBus => "The coach that takes the squad to away games.",
+            Kind::ClubShop => "Shirts, scarves and souvenirs, at the ground and online.",
+        }
+    }
+
+    /// What the facility will affect. Only the training ground and equipment
+    /// are wired in so far.
+    pub fn affects(self) -> &'static str {
+        match self {
+            Kind::Stadium => "Capacity (live) and match-day atmosphere (planned).",
+            Kind::Pitch => {
+                "The home pitch on match days (live): a worn pitch slows passing, spoils first touches and causes more injuries; rain and frost make it worse."
+            }
+            Kind::TrainingGround => "How fast first-team players improve (live).",
+            Kind::TrainingEquipment => "How fast first-team players improve (live).",
+            Kind::Gym => "Fitness and recovery (planned).",
+            Kind::MedicalCentre => "Injury recovery times (planned).",
+            Kind::LockerRoom => "Dressing-room mood (planned).",
+            Kind::Office => "Staff efficiency (planned).",
+            Kind::Canteen => "Recovery and morale (planned).",
+            Kind::GuestHouse => "Settling in young and new players (planned).",
+            Kind::TeamBus => "Tiredness after away trips (planned).",
+            Kind::ClubShop => "Shop income (planned).",
+        }
+    }
+
+    /// The club can do without it.
+    pub fn optional(self) -> bool {
+        matches!(self, Kind::Gym | Kind::MedicalCentre | Kind::Canteen | Kind::GuestHouse | Kind::TeamBus | Kind::ClubShop)
+    }
+
+    /// A building: every change to it is big works for the board.
+    pub fn building(self) -> bool {
+        matches!(self, Kind::Stadium | Kind::TrainingGround | Kind::MedicalCentre | Kind::Office | Kind::GuestHouse)
+    }
+
+    /// The football side, which the manager looks after.
+    pub fn football(self) -> bool {
+        matches!(self, Kind::Pitch | Kind::TrainingEquipment | Kind::Gym | Kind::MedicalCentre | Kind::LockerRoom | Kind::Canteen | Kind::TeamBus)
+    }
+
+    /// Cost weight of one level.
+    fn weight(self) -> f64 {
+        match self {
+            Kind::Stadium => 10.0,
+            Kind::Pitch => 1.5,
+            Kind::TrainingGround => 5.0,
+            Kind::TrainingEquipment => 0.4,
+            Kind::Gym => 1.0,
+            Kind::MedicalCentre => 2.0,
+            Kind::LockerRoom => 0.8,
+            Kind::Office => 1.2,
+            Kind::Canteen => 0.4,
+            Kind::GuestHouse => 2.5,
+            Kind::TeamBus => 0.8,
+            Kind::ClubShop => 0.8,
+        }
+    }
+
+    /// Condition lost each week.
+    fn wear(self) -> f32 {
+        match self {
+            Kind::Pitch => 1.2,
+            Kind::TrainingEquipment => 0.9,
+            Kind::TeamBus => 0.7,
+            Kind::Gym | Kind::LockerRoom | Kind::Canteen => 0.5,
+            Kind::Stadium | Kind::TrainingGround => 0.25,
+            _ => 0.35,
+        }
+    }
+
+    /// Days of work for a new level.
+    fn build_days(self, to_level: u8) -> i64 {
+        let base = match self {
+            Kind::Stadium => 150,
+            Kind::TrainingGround => 90,
+            Kind::GuestHouse | Kind::MedicalCentre | Kind::Office => 60,
+            Kind::Pitch => 21,
+            Kind::Gym | Kind::LockerRoom | Kind::Canteen | Kind::ClubShop => 14,
+            Kind::TeamBus | Kind::TrainingEquipment => 7,
+        };
+        base + base * i64::from(to_level) / 5
+    }
+
+    /// Where the player finds it.
+    pub fn places(self) -> &'static [Place] {
+        match self {
+            Kind::Stadium | Kind::Pitch | Kind::ClubShop => &[Place::Stadium],
+            Kind::TrainingGround | Kind::TrainingEquipment | Kind::Gym | Kind::MedicalCentre | Kind::TeamBus => &[Place::TrainingGround],
+            Kind::LockerRoom => &[Place::TrainingGround, Place::Stadium],
+            Kind::Canteen => &[Place::TrainingGround, Place::Academy],
+            Kind::GuestHouse => &[Place::Academy],
+            Kind::Office => &[Place::Office, Place::Boardroom, Place::PressRoom],
+        }
+    }
+}
+
+pub const LEVEL_NAMES: [&str; 6] = ["None", "Basic", "Adequate", "Good", "Excellent", "Elite"];
+
+pub fn level_name(level: u8) -> &'static str {
+    LEVEL_NAMES[usize::from(level.min(5))]
+}
+
+pub fn condition_word(c: f32) -> &'static str {
+    match c {
+        x if x >= 85.0 => "Excellent",
+        x if x >= 65.0 => "Good",
+        x if x >= 45.0 => "Worn",
+        x if x >= 25.0 => "Poor",
+        _ => "Falling apart",
+    }
+}
+
+/// The level a club of this tier usually has.
+pub fn tier_level(kind: Kind, tier: u8) -> u8 {
+    let base: u8 = match tier {
+        1 => 4,
+        2 => 3,
+        3 => 3,
+        4 => 2,
+        _ => 1,
+    };
+    match kind {
+        Kind::GuestHouse if tier >= 3 => 0,
+        Kind::MedicalCentre | Kind::Gym if tier >= 5 => 0,
+        Kind::TeamBus if tier >= 4 => 1,
+        _ => base,
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct Facility {
+    pub kind: Kind,
+    /// 0 = the club does not have one.
+    pub level: u8,
+    /// 0 to 100.
+    pub condition: f32,
+    /// Year built or last rebuilt.
+    pub built: i32,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum Action {
+    /// Put it back in full working order.
+    Repair,
+    /// Up one level (or buy/build one when the club has none).
+    Upgrade,
+    /// Down one level.
+    Downgrade,
+    /// Get rid of it (optional facilities only).
+    Remove,
+}
+
+impl Action {
+    pub fn verb(self, kind: Kind, level: u8) -> String {
+        let n = kind.name().to_lowercase();
+        match self {
+            Action::Repair => format!("Repair the {n}"),
+            Action::Upgrade if level == 0 => format!("Get a {n}"),
+            Action::Upgrade if kind == Kind::Stadium => "Expand the stadium".into(),
+            Action::Upgrade => format!("Upgrade the {n}"),
+            Action::Downgrade if kind == Kind::Stadium => "Close part of a stand".into(),
+            Action::Downgrade => format!("Downgrade the {n}"),
+            Action::Remove => format!("Get rid of the {n}"),
+        }
+    }
+}
+
+/// Big works waiting for the board.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct Proposal {
+    pub id: u32,
+    pub kind: Kind,
+    pub action: Action,
+    pub cost: i64,
+    pub proposed: Date,
+    /// The board meeting it goes to, if one is booked.
+    #[serde(default)]
+    pub meeting: Option<u32>,
+}
+
+/// Work going on.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct Project {
+    pub kind: Kind,
+    pub action: Action,
+    pub to_level: u8,
+    pub cost: i64,
+    pub started: Date,
+    pub done: Date,
+}
+
+/// A problem someone reports on a visit.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct Situation {
+    pub id: u32,
+    pub kind: Kind,
+    pub date: Date,
+    pub place: Place,
+    /// Who reported it ("Head groundsman", or a staff member's name).
+    pub from: String,
+    #[serde(default)]
+    pub staff_id: Option<Id>,
+    pub title: String,
+    pub text: String,
+    pub fix_cost: i64,
+    pub patch_cost: i64,
+    pub expires: Date,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum Answer {
+    Fix,
+    Patch,
+    Leave,
+}
+
+/// Saved with the career.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct Facilities {
+    /// The club these facilities belong to (0 until set up).
+    #[serde(default)]
+    pub club_id: Id,
+    #[serde(default)]
+    pub items: BTreeMap<Kind, Facility>,
+    #[serde(default)]
+    pub training_ground: String,
+    #[serde(default)]
+    pub projects: Vec<Project>,
+    #[serde(default)]
+    pub proposals: Vec<Proposal>,
+    #[serde(default)]
+    pub situations: Vec<Situation>,
+    #[serde(default)]
+    pub next_id: u32,
+    /// Last day a visit could bring a situation.
+    #[serde(default)]
+    pub last_roll: Option<Date>,
+    #[serde(default)]
+    pub log: Vec<(Date, String)>,
+}
+
+// ---------------------------------------------------------------- setup
+
+fn tier(world: &World, club: Id) -> u8 {
+    world.club(club).map(|c| c.tier).unwrap_or(4)
+}
+
+const GROUND_WORDS: [&str; 10] = ["Lane", "Park", "Fields", "Meadows", "Grange", "Farm", "Heath", "Common", "Green", "Vale"];
+
+/// Sets up the career club's facilities the first time (and again after a
+/// move to another club).
+pub fn ensure(world: &World, career: &mut Career) {
+    let club = career.club_id;
+    if career.facilities.club_id == club && !career.facilities.items.is_empty() {
+        return;
+    }
+    let t = tier(world, club);
+    let mut rng = Rng::new(career.seed).fork(&format!("facilities-{club}"));
+    let opened = world.club(club).and_then(|c| world.stadium(c.stadium_id)).map(|s| s.opened).unwrap_or(career.season.year - 30);
+    let mut items = BTreeMap::new();
+    for kind in Kind::ALL {
+        let level = tier_level(kind, t);
+        let condition = rng.uniform(55.0, 92.0) as f32;
+        let built = match kind {
+            Kind::Stadium | Kind::Pitch => opened,
+            _ => career.season.year - rng.range_i64(1, 25) as i32,
+        };
+        items.insert(kind, Facility { kind, level, condition: condition.round(), built });
+    }
+    let town = world.club(club).map(|c| c.town.clone()).unwrap_or_default();
+    let word = *rng.pick(&GROUND_WORDS);
+    career.facilities = Facilities { club_id: club, items, training_ground: format!("{town} {word}"), ..Facilities::default() };
+}
+
+pub fn level(career: &Career, kind: Kind) -> u8 {
+    career.facilities.items.get(&kind).map(|f| f.level).unwrap_or(0)
+}
+
+fn condition(career: &Career, kind: Kind) -> f32 {
+    career.facilities.items.get(&kind).map(|f| f.condition).unwrap_or(0.0)
+}
+
+// ---------------------------------------------------------------- money
+
+fn unit(world: &World, club: Id) -> i64 {
+    UNIT_COST()[tier_index(tier(world, club))]
+}
+
+pub fn build_cost(world: &World, club: Id, kind: Kind, to_level: u8) -> i64 {
+    round_money((unit(world, club) as f64 * kind.weight() * f64::from(to_level.max(1))) as i64)
+}
+
+/// Putting it back to full condition.
+pub fn repair_cost(world: &World, career: &Career, kind: Kind) -> i64 {
+    let lost = (100.0 - condition(career, kind)).max(0.0) as f64 / 100.0;
+    let lvl = f64::from(level(career, kind).max(1));
+    round_money((unit(world, career.club_id) as f64 * kind.weight() * lvl * 0.35 * lost) as i64).max(500)
+}
+
+fn round_money(v: i64) -> i64 {
+    if v >= 100_000 {
+        v / 10_000 * 10_000
+    } else {
+        v / 500 * 500
+    }
+}
+
+pub fn cost(world: &World, career: &Career, kind: Kind, action: Action) -> i64 {
+    let now = level(career, kind);
+    match action {
+        Action::Repair => repair_cost(world, career, kind),
+        Action::Upgrade => build_cost(world, career.club_id, kind, now + 1),
+        // Downgrading costs a little work; removing sells what is left.
+        Action::Downgrade => build_cost(world, career.club_id, kind, 1) / 10,
+        Action::Remove => -(build_cost(world, career.club_id, kind, now) / 5),
+    }
+}
+
+/// The largest bill this seat can sign off on the spot.
+pub fn spot_limit(world: &World, career: &Career) -> i64 {
+    let u = unit(world, career.club_id);
+    if career.seat.owner {
+        u * 3
+    } else if career.seat.director {
+        u * 2
+    } else {
+        u
+    }
+}
+
+/// Big works: they go to the board.
+pub fn major(world: &World, career: &Career, kind: Kind, action: Action) -> bool {
+    if action != Action::Repair && kind.building() {
+        return true;
+    }
+    cost(world, career, kind, action) > spot_limit(world, career)
+}
+
+/// Weekly running cost above the tier's usual levels.
+pub fn upkeep(world: &World, career: &Career) -> i64 {
+    let t = tier(world, career.club_id);
+    let u = UNIT_UPKEEP()[tier_index(t)] as f64;
+    career.facilities.items.values().map(|f| (i64::from(f.level) - i64::from(tier_level(f.kind, t))).max(0) as f64 * f.kind.weight() * u).sum::<f64>() as i64
+}
+
+fn pay(world: &mut World, career: &mut Career, amount: i64) {
+    let club = career.club_id;
+    if let Some(c) = world.clubs.iter_mut().find(|c| c.id == club) {
+        c.finances.balance -= amount;
+    }
+    if let Some(cs) = career.clubs.get_mut(&club) {
+        cs.ledger.facilities += amount;
+    }
+}
+
+/// The owner covers what the club cannot. Returns false if neither can.
+fn owner_covers(world: &mut World, career: &mut Career, amount: i64) -> bool {
+    let club = career.club_id;
+    let balance = world.club(club).map(|c| c.finances.balance).unwrap_or(0);
+    if balance >= amount {
+        return true;
+    }
+    let need = amount - balance.max(0);
+    let owner_id = world.club(club).map(|c| c.owner_id);
+    let Some(o) = world.owners.iter_mut().find(|o| Some(o.id) == owner_id) else { return false };
+    if o.wealth < need {
+        return false;
+    }
+    o.wealth -= need;
+    super::credit(world, career, club, need, |l, v| l.owner_funding += v);
+    true
+}
+
+fn note(career: &mut Career, text: String) {
+    let date = career.date;
+    career.facilities.log.push((date, text));
+    while career.facilities.log.len() > LOG_KEPT {
+        career.facilities.log.remove(0);
+    }
+}
+
+// ---------------------------------------------------------------- live effects
+
+/// Growth factor for first-team training: 1.0 at the tier's usual level and
+/// in fair condition; 3% a level above or below for the training ground and
+/// the equipment, and up to 5% off when they are falling apart.
+pub fn training_factor(world: &World, career: &Career, club: Id) -> f64 {
+    if club != career.club_id || career.facilities.club_id != club || career.facilities.items.is_empty() {
+        return 1.0;
+    }
+    let t = tier(world, club);
+    let mut f = 1.0;
+    for kind in [Kind::TrainingGround, Kind::TrainingEquipment] {
+        let delta = f64::from(level(career, kind)) - f64::from(tier_level(kind, t));
+        f += 0.03 * delta;
+        let c = condition(career, kind);
+        if c < 40.0 {
+            f -= 0.025 * f64::from((40.0 - c) / 40.0);
+        }
+    }
+    f.clamp(0.8, 1.2)
+}
+
+// ---------------------------------------------------------------- days
+
+/// The day: finished works, board answers for missed meetings, weekly wear
+/// and running costs, and situations nobody answered.
+pub fn daily(world: &mut World, career: &mut Career) {
+    if !career.seat.at_club() || career.seat.person.is_some() {
+        return;
+    }
+    ensure(world, career);
+    let today = career.date;
+    let done: Vec<Project> = career.facilities.projects.iter().filter(|p| p.done <= today).cloned().collect();
+    career.facilities.projects.retain(|p| p.done > today);
+    for p in done {
+        finish_project(world, career, &p);
+    }
+    // A meeting that was cancelled or missed takes the proposal off its agenda.
+    let planned: Vec<u32> =
+        career.agenda.entries.iter().filter(|e| e.kind == DiaryKind::BoardMeeting && e.status == agenda::Status::Planned).map(|e| e.id).collect();
+    for p in career.facilities.proposals.iter_mut() {
+        if p.meeting.is_some_and(|m| !planned.contains(&m)) {
+            p.meeting = None;
+        }
+    }
+    let expired: Vec<Situation> = career.facilities.situations.iter().filter(|s| s.expires < today).cloned().collect();
+    for s in expired {
+        let _ = answer(world, career, s.id, Answer::Leave);
+    }
+    if today.weekday() == 6 {
+        let busy: Vec<Kind> = career.facilities.projects.iter().map(|p| p.kind).collect();
+        let home_games = career.season.fixtures.iter().filter(|f| f.home == career.club_id && f.date <= today && f.date > today.add_days(-7)).count();
+        for f in career.facilities.items.values_mut() {
+            if f.level == 0 || busy.contains(&f.kind) {
+                continue;
+            }
+            let extra = if matches!(f.kind, Kind::Pitch | Kind::Stadium | Kind::LockerRoom) { home_games as f32 * 0.4 } else { 0.0 };
+            f.condition = (f.condition - f.kind.wear() - extra).max(0.0);
+        }
+        let cost = upkeep(world, career);
+        if cost > 0 {
+            pay(world, career, cost);
+        }
+    }
+}
+
+fn finish_project(world: &mut World, career: &mut Career, p: &Project) {
+    let year = career.date.year;
+    let club = career.club_id;
+    let mut capacity_note = String::new();
+    if let Some(f) = career.facilities.items.get_mut(&p.kind) {
+        let before = f.level;
+        f.level = p.to_level;
+        f.condition = 100.0;
+        if p.action != Action::Repair {
+            f.built = year;
+        }
+        if p.kind == Kind::Stadium && before != p.to_level {
+            let stadium_id = world.club(club).map(|c| c.stadium_id);
+            if let Some(s) = world.stadiums.iter_mut().find(|s| Some(s.id) == stadium_id) {
+                let change = (f64::from(s.capacity) * 0.15).round() as u32 / 10 * 10;
+                s.capacity = if p.to_level > before { s.capacity + change } else { s.capacity.saturating_sub(change).max(1_000) };
+                capacity_note = format!(" The ground now holds {} people.", s.capacity);
+            }
+        }
+        if p.kind == Kind::Pitch {
+            let stadium_id = world.club(club).map(|c| c.stadium_id);
+            if let Some(s) = world.stadiums.iter_mut().find(|s| Some(s.id) == stadium_id) {
+                if p.to_level >= 4 && s.surface == Surface::Grass {
+                    s.surface = Surface::Hybrid;
+                    capacity_note = " The new pitch is a hybrid surface.".into();
+                }
+            }
+        }
+    }
+    let text = match p.action {
+        Action::Repair => format!("The {} is repaired and back in full working order.", p.kind.name().to_lowercase()),
+        Action::Remove => format!("The club no longer has a {}.", p.kind.name().to_lowercase()),
+        _ if p.to_level == 0 => format!("The club no longer has a {}.", p.kind.name().to_lowercase()),
+        _ => format!("The {} is now {} (level {}).{capacity_note}", p.kind.name().to_lowercase(), level_name(p.to_level).to_lowercase(), p.to_level),
+    };
+    note(career, text.clone());
+    career.message("Facilities manager", &format!("Work finished: {}", p.kind.name().to_lowercase()), text);
+}
+
+fn start_project(world: &mut World, career: &mut Career, kind: Kind, action: Action, cost: i64) -> Project {
+    let now = level(career, kind);
+    let to_level = match action {
+        Action::Repair => now,
+        Action::Upgrade => (now + 1).min(5),
+        Action::Downgrade => now.saturating_sub(1),
+        Action::Remove => 0,
+    };
+    let days = match action {
+        Action::Repair => (kind.build_days(1) / 4).max(1),
+        Action::Upgrade => kind.build_days(to_level),
+        Action::Downgrade | Action::Remove => (kind.build_days(1) / 3).max(1),
+    };
+    if cost > 0 {
+        pay(world, career, cost);
+    } else if cost < 0 {
+        let club = career.club_id;
+        super::credit(world, career, club, -cost, |l, v| l.facilities -= v);
+    }
+    let today = career.date;
+    let p = Project { kind, action, to_level, cost, started: today, done: today.add_days(days) };
+    career.facilities.projects.push(p.clone());
+    note(career, format!("{} started: ready {}.", action.verb(kind, now), talk::day_text(p.done)));
+    p
+}
+
+// ---------------------------------------------------------------- changes
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Change {
+    /// Do it now, or send it to the board when it is big works.
+    Act { facility: Kind, action: Action },
+    /// Take a proposal back before the board sees it.
+    Withdraw { id: u32 },
+    /// Book a board meeting for the waiting proposals.
+    BookMeeting,
+    /// Answer a situation.
+    Answer { id: u32, answer: Answer },
+}
+
+fn allowed(career: &Career, kind: Kind, action: Action) -> Result<(), String> {
+    if career.sacked {
+        return Err("The career is over.".into());
+    }
+    if !career.seat.at_club() || career.seat.person.is_some() {
+        return Err("Only the owner, director or manager deals with the club's facilities.".into());
+    }
+    let now = level(career, kind);
+    if career.facilities.projects.iter().any(|p| p.kind == kind) {
+        return Err(format!("Work is already going on at the {}.", kind.name().to_lowercase()));
+    }
+    if career.facilities.proposals.iter().any(|p| p.kind == kind) {
+        return Err(format!("The {} is already waiting for the board.", kind.name().to_lowercase()));
+    }
+    match action {
+        Action::Repair if now == 0 => Err(format!("The club has no {}.", kind.name().to_lowercase())),
+        Action::Repair if condition(career, kind) >= 95.0 => Err("It is in full working order already.".into()),
+        Action::Upgrade if now >= 5 => Err("That is already as good as it gets.".into()),
+        Action::Downgrade if now == 0 => Err(format!("The club has no {}.", kind.name().to_lowercase())),
+        Action::Downgrade if now == 1 && !kind.optional() => Err("The club cannot go lower than basic.".into()),
+        Action::Downgrade if now == 1 => Err("To go below basic, get rid of it.".into()),
+        Action::Remove if !kind.optional() => Err("The club cannot do without that.".into()),
+        Action::Remove if now == 0 => Err(format!("The club has no {}.", kind.name().to_lowercase())),
+        _ => Ok(()),
+    }
+}
+
+/// Whether this seat can do it on the spot (otherwise it goes to the board).
+pub fn on_the_spot(world: &World, career: &Career, kind: Kind, action: Action) -> bool {
+    if major(world, career, kind, action) {
+        return false;
+    }
+    career.seat.owner || career.seat.director || kind.football()
+}
+
+pub fn apply(world: &mut World, career: &mut Career, change: Change) -> Result<String, String> {
+    ensure(world, career);
+    match change {
+        Change::Act { facility, action } => {
+            allowed(career, facility, action)?;
+            let cost = cost(world, career, facility, action);
+            let verb = action.verb(facility, level(career, facility));
+            if on_the_spot(world, career, facility, action) {
+                if cost > 0 {
+                    let balance = world.club(career.club_id).map(|c| c.finances.balance).unwrap_or(0);
+                    if career.seat.owner {
+                        if !owner_covers(world, career, cost) {
+                            return Err(format!("Neither the club nor you have {} to spare.", money(cost)));
+                        }
+                    } else if balance < cost {
+                        return Err(format!("The club has {} and this costs {}. Put it to the board instead.", money(balance), money(cost)));
+                    }
+                }
+                let p = start_project(world, career, facility, action, cost);
+                let price = if cost > 0 {
+                    format!(" It costs {}.", money(cost))
+                } else if cost < 0 {
+                    format!(" The club gets {} back.", money(-cost))
+                } else {
+                    String::new()
+                };
+                Ok(format!("Done: {}.{price} Ready {}.", verb.to_lowercase(), talk::day_text(p.done)))
+            } else {
+                career.facilities.next_id += 1;
+                let id = career.facilities.next_id;
+                let today = career.date;
+                career.facilities.proposals.push(Proposal { id, kind: facility, action, cost, proposed: today, meeting: None });
+                note(career, format!("Put to the board: {} ({}).", verb.to_lowercase(), money(cost.abs())));
+                let meeting = attach_meeting(world, career);
+                Ok(match meeting {
+                    Some(d) => format!("This is big works ({}), so it goes to the board. It is on the agenda for the board meeting {}.", money(cost.abs()), d),
+                    None => format!(
+                        "This is big works ({}), so it goes to the board. No board meeting could be booked yet; book one from Schedule.",
+                        money(cost.abs())
+                    ),
+                })
+            }
+        }
+        Change::Withdraw { id } => {
+            let before = career.facilities.proposals.len();
+            career.facilities.proposals.retain(|p| p.id != id);
+            if career.facilities.proposals.len() == before {
+                return Err("No such proposal.".into());
+            }
+            Ok("Taken off the board's agenda.".into())
+        }
+        Change::BookMeeting => {
+            if career.facilities.proposals.is_empty() {
+                return Err("Nothing is waiting for the board.".into());
+            }
+            match attach_meeting(world, career) {
+                Some(d) => Ok(format!("The proposals will go to the board meeting {d}.")),
+                None => Err("No board meeting could be booked. Try Schedule.".into()),
+            }
+        }
+        Change::Answer { id, answer: a } => answer(world, career, id, a),
+    }
+}
+
+/// Puts waiting proposals on the next board meeting, booking one if there
+/// is none. Returns when it is.
+fn attach_meeting(world: &World, career: &mut Career) -> Option<String> {
+    let today = career.date;
+    let next = career
+        .agenda
+        .entries
+        .iter()
+        .filter(|e| e.kind == DiaryKind::BoardMeeting && e.status == agenda::Status::Planned && e.date >= today)
+        .min_by_key(|e| (e.date, e.slot))
+        .map(|e| (e.id, e.date, e.slot));
+    let (id, date, slot) = match next {
+        Some(n) => n,
+        None => {
+            let (date, slot) = *agenda::suggest(career, DiaryKind::BoardMeeting, false, 1).first()?;
+            let id = agenda::book(
+                world,
+                career,
+                agenda::Booking { kind: DiaryKind::BoardMeeting, date, slot, invitees: None, urgent: false, auto: false, club: None, minute: None, now: false },
+            )
+            .ok()?;
+            (id, date, slot)
+        }
+    };
+    for p in career.facilities.proposals.iter_mut() {
+        if p.meeting.is_none() {
+            p.meeting = Some(id);
+        }
+    }
+    Some(format!("{} ({})", talk::day_text(date), slot.title().to_lowercase()))
+}
+
+/// The board meeting goes through the facility proposals. `weight` is below
+/// 1 when a delegate presents them.
+pub fn board_decides(world: &mut World, career: &mut Career, weight: f32) -> String {
+    ensure(world, career);
+    let proposals = std::mem::take(&mut career.facilities.proposals);
+    if proposals.is_empty() {
+        return "There were no facility plans to put to the board.".into();
+    }
+    let club = career.club_id;
+    let confidence = career.clubs.get(&club).map(|c| c.board_confidence).unwrap_or(50.0);
+    let mut lines = Vec::new();
+    for p in proposals {
+        let verb = p.action.verb(p.kind, level(career, p.kind));
+        if career.facilities.projects.iter().any(|w| w.kind == p.kind) {
+            lines.push(format!("{verb}: put off, work is already going on there."));
+            continue;
+        }
+        let balance = world.club(club).map(|c| c.finances.balance).unwrap_or(0);
+        let owner = world.club(club).and_then(|c| world.owner(c.owner_id));
+        let reason = if career.seat.owner {
+            // The owner chairs the board; it signs off if the money is there.
+            let wealth = owner.map(|o| o.wealth).unwrap_or(0);
+            (p.cost > 0 && balance + wealth < p.cost).then_some("neither the club nor you have the money")
+        } else {
+            let backs = owner.is_some_and(|o| o.wealth >= p.cost * 10 && o.personality.ambition >= 50);
+            let needed = if weight < 1.0 { 50.0 } else { 40.0 };
+            if p.cost > 0 && balance < p.cost * 2 && !backs {
+                Some("the club cannot afford it right now")
+            } else if confidence < needed && p.action == Action::Upgrade {
+                Some("the board wants results before it spends on buildings")
+            } else {
+                None
+            }
+        };
+        match reason {
+            Some(why) => {
+                note(career, format!("The board said no to: {}. Reason: {why}.", verb.to_lowercase()));
+                lines.push(format!("{verb}: turned down, {why}."));
+            }
+            None => {
+                if p.cost > 0 && !owner_covers(world, career, p.cost) {
+                    lines.push(format!("{verb}: turned down, the money is not there."));
+                    continue;
+                }
+                let w = start_project(world, career, p.kind, p.action, p.cost);
+                lines.push(format!("{verb}: approved ({}), ready {}.", money(p.cost.abs()), talk::day_text(w.done)));
+            }
+        }
+    }
+    let text = format!("Facility plans. {}", lines.join(" "));
+    career.message("Board", "Board decisions on facilities", lines.join("\n"));
+    text
+}
+
+pub fn has_proposals(career: &Career) -> bool {
+    !career.facilities.proposals.is_empty()
+}
+
+// ---------------------------------------------------------------- situations
+
+struct Template {
+    kind: Kind,
+    title: &'static str,
+    text: &'static str,
+    /// Share of the facility's full repair-cost scale.
+    scale: f64,
+}
+
+const TEMPLATES: [Template; 16] = [
+    Template {
+        kind: Kind::Pitch,
+        title: "Waterlogged goalmouth",
+        text: "The drainage at one end has failed. After the rain the goalmouth is a bog, and the referee may not pass it for the next home game.",
+        scale: 0.5,
+    },
+    Template {
+        kind: Kind::Pitch,
+        title: "Bare patches on the pitch",
+        text: "The middle of the pitch is bare and bumpy. It needs reseeding and more lights, or it will only get worse.",
+        scale: 0.35,
+    },
+    Template {
+        kind: Kind::Stadium,
+        title: "Broken seats in the stand",
+        text: "A row of seats in the family stand has cracked. Safety officers want them replaced before they sell those tickets again.",
+        scale: 0.08,
+    },
+    Template {
+        kind: Kind::Stadium,
+        title: "Leak in the roof",
+        text: "Water is coming through the roof over the main stand and dripping onto the hospitality boxes.",
+        scale: 0.12,
+    },
+    Template {
+        kind: Kind::TrainingGround,
+        title: "Training pitch flooded",
+        text: "Pitch two at the training ground is under water. The coaches are squeezing two groups onto one pitch.",
+        scale: 0.15,
+    },
+    Template {
+        kind: Kind::TrainingEquipment,
+        title: "GPS vests stopped working",
+        text: "Half the GPS vests will not charge. The fitness staff are guessing the players' workload.",
+        scale: 0.8,
+    },
+    Template {
+        kind: Kind::TrainingEquipment,
+        title: "Goals falling apart",
+        text: "Two of the training goals have rusted through and one net is in shreds. The players have started to complain.",
+        scale: 0.6,
+    },
+    Template {
+        kind: Kind::Gym,
+        title: "Treadmill broken",
+        text: "The main treadmill and one of the bikes are broken. Players waiting for machines are cutting their sessions short.",
+        scale: 0.6,
+    },
+    Template {
+        kind: Kind::MedicalCentre,
+        title: "Ice bath leaking",
+        text: "The ice bath is leaking and the physios are using bins of ice instead. Recovery sessions are taking twice as long.",
+        scale: 0.5,
+    },
+    Template {
+        kind: Kind::LockerRoom,
+        title: "No hot water",
+        text: "The boiler in the dressing rooms has packed in. The players showered cold after training and are not happy.",
+        scale: 0.7,
+    },
+    Template {
+        kind: Kind::Office,
+        title: "Computers keep crashing",
+        text: "The office computers are old and crash every day. The analysts lost a morning's work on the next opponent.",
+        scale: 0.6,
+    },
+    Template {
+        kind: Kind::Canteen,
+        title: "Kitchen fridge failed",
+        text: "The big fridge in the kitchen has failed. The chef has had to throw food away and is cooking from the freezer.",
+        scale: 0.7,
+    },
+    Template {
+        kind: Kind::GuestHouse,
+        title: "Damp in the guest house",
+        text: "Two rooms in the guest house have damp and mould. The young players staying there have told their parents.",
+        scale: 0.4,
+    },
+    Template {
+        kind: Kind::TeamBus,
+        title: "Team bus failed its check",
+        text: "The team bus failed its safety check. Until it is fixed the club is hiring coaches for away trips.",
+        scale: 0.5,
+    },
+    Template {
+        kind: Kind::ClubShop,
+        title: "Shop till system down",
+        text: "The tills in the club shop are down and only take cash. Sales have dropped this week.",
+        scale: 0.8,
+    },
+    Template {
+        kind: Kind::LockerRoom,
+        title: "Lockers broken into",
+        text: "Someone forced three lockers at the training ground. The players want proper locks and a camera.",
+        scale: 0.5,
+    },
+];
+
+/// Who tells the player about a problem with this facility.
+fn reporter(world: &World, career: &Career, kind: Kind) -> (String, Option<Id>) {
+    let role = match kind {
+        Kind::MedicalCentre => Some(StaffRole::Physio),
+        Kind::Gym => Some(StaffRole::FitnessCoach),
+        Kind::TrainingEquipment | Kind::TrainingGround => Some(StaffRole::Coach),
+        Kind::LockerRoom => Some(StaffRole::AssistantManager),
+        Kind::Office => Some(StaffRole::Analyst),
+        _ => None,
+    };
+    if let Some(s) = role.and_then(|r| world.club_staff(career.club_id).find(|s| s.role == r)) {
+        return (s.person.full_name(), Some(s.id));
+    }
+    let title = match kind {
+        Kind::Pitch | Kind::TrainingGround => "Head groundsman",
+        Kind::Stadium => "Stadium manager",
+        Kind::Canteen => "Head chef",
+        Kind::GuestHouse => "Guest house warden",
+        Kind::TeamBus => "Team bus driver",
+        Kind::ClubShop => "Shop manager",
+        _ => "Facilities manager",
+    };
+    (title.into(), None)
+}
+
+/// The player has just arrived somewhere: sometimes a problem is waiting.
+/// Returns what the player is told, if anything.
+pub fn on_arrival(world: &World, career: &mut Career, place: Place) -> Option<String> {
+    if !career.seat.at_club() || career.seat.person.is_some() || career.sacked {
+        return None;
+    }
+    ensure(world, career);
+    let today = career.date;
+    if career.facilities.last_roll == Some(today) || career.facilities.situations.len() >= SITUATIONS_OPEN() {
+        return None;
+    }
+    if agenda::place(career) != place || career.agenda.now.as_ref().is_some_and(|n| n.away.is_some()) {
+        return None;
+    }
+    let busy: Vec<Kind> = career.facilities.projects.iter().map(|p| p.kind).collect();
+    let open: Vec<Kind> = career.facilities.situations.iter().map(|s| s.kind).collect();
+    let options: Vec<&Template> = TEMPLATES
+        .iter()
+        .filter(|t| t.kind.places().contains(&place) && level(career, t.kind) > 0 && !busy.contains(&t.kind) && !open.contains(&t.kind))
+        .collect();
+    if options.is_empty() {
+        return None;
+    }
+    career.facilities.last_roll = Some(today);
+    let mut rng = Rng::new(career.seed).fork(&format!("facility-situation-{today}-{place:?}"));
+    // Worn facilities break more often.
+    let weights: Vec<f64> = options.iter().map(|t| 0.3 + f64::from((100.0 - condition(career, t.kind)) / 100.0).powi(2) * 3.0).collect();
+    let worst = options.iter().map(|t| condition(career, t.kind)).fold(100.0f32, f32::min);
+    let chance = 0.08 + f64::from((70.0 - worst).max(0.0) / 100.0);
+    if !rng.chance(chance.min(0.45)) {
+        return None;
+    }
+    let t = options[rng.weighted_index(&weights)];
+    let (from, staff_id) = reporter(world, career, t.kind);
+    let full = round_money((unit(world, career.club_id) as f64 * t.kind.weight() * f64::from(level(career, t.kind)) * t.scale * 0.15) as i64).max(1_000);
+    career.facilities.next_id += 1;
+    let s = Situation {
+        id: career.facilities.next_id,
+        kind: t.kind,
+        date: today,
+        place,
+        from: from.clone(),
+        staff_id,
+        title: t.title.into(),
+        text: t.text.into(),
+        fix_cost: full,
+        patch_cost: round_money(full / 4).max(500),
+        expires: today.add_days(SITUATION_DAYS()),
+    };
+    let says = format!("{from} finds you: {} {}", s.title.to_lowercase(), s.text);
+    note(career, format!("{}: {} ({from}).", place.title(), s.title));
+    career.facilities.situations.push(s);
+    Some(format!("{says} Deal with it on the Facilities screen."))
+}
+
+fn answer(world: &mut World, career: &mut Career, id: u32, a: Answer) -> Result<String, String> {
+    let s = career.facilities.situations.iter().find(|s| s.id == id).cloned().ok_or("That has already been dealt with.")?;
+    let fix_here = on_the_spot_cost(world, career, s.kind, s.fix_cost);
+    let (cost, gain, line) = match a {
+        Answer::Fix if !fix_here => {
+            // Beyond this seat's say: it goes to the board as a repair.
+            career.facilities.situations.retain(|x| x.id != id);
+            if !career.facilities.proposals.iter().any(|p| p.kind == s.kind) && !career.facilities.projects.iter().any(|p| p.kind == s.kind) {
+                career.facilities.next_id += 1;
+                let pid = career.facilities.next_id;
+                let today = career.date;
+                career.facilities.proposals.push(Proposal { id: pid, kind: s.kind, action: Action::Repair, cost: s.fix_cost, proposed: today, meeting: None });
+            }
+            let when = attach_meeting(world, career).map(|d| format!(" It is on the agenda for {d}.")).unwrap_or_default();
+            note(career, format!("{}: passed to the board.", s.title));
+            if let Some(sid) = s.staff_id {
+                relations::adjust(career, Who::Staff(sid), Who::User, 1, 0, 0);
+            }
+            return Ok(format!("That is beyond what you can sign off, so you have put the repair to the board.{when}"));
+        }
+        Answer::Fix => (s.fix_cost, 45.0, "fixed properly"),
+        Answer::Patch => (s.patch_cost, 12.0, "patched up for now"),
+        Answer::Leave => (0, -8.0, "left as it is"),
+    };
+    if cost > 0 {
+        let balance = world.club(career.club_id).map(|c| c.finances.balance).unwrap_or(0);
+        let ok = if career.seat.owner { owner_covers(world, career, cost) } else { balance >= cost };
+        if !ok {
+            return Err(format!("The club cannot find {} right now.", money(cost)));
+        }
+        pay(world, career, cost);
+    }
+    career.facilities.situations.retain(|x| x.id != id);
+    if let Some(f) = career.facilities.items.get_mut(&s.kind) {
+        f.condition = (f.condition + gain).clamp(0.0, 100.0);
+    }
+    // The person who raised it notices what you did.
+    if let Some(sid) = s.staff_id {
+        let trust = match a {
+            Answer::Fix => 2,
+            Answer::Patch => 0,
+            Answer::Leave => -2,
+        };
+        relations::adjust(career, Who::Staff(sid), Who::User, trust, 0, 0);
+    }
+    if a == Answer::Leave && s.kind.football() {
+        for p in world.squad(career.club_id).map(|p| p.id).collect::<Vec<_>>() {
+            career.talk.shift_mood(p, -1);
+        }
+    }
+    let price = if cost > 0 { format!(" ({})", money(cost)) } else { String::new() };
+    note(career, format!("{}: {line}{price}.", s.title));
+    Ok(format!("{}: {line}{price}.", s.title))
+}
+
+fn on_the_spot_cost(world: &World, career: &Career, kind: Kind, cost: i64) -> bool {
+    if cost > spot_limit(world, career) {
+        return false;
+    }
+    career.seat.owner || career.seat.director || kind.football()
+}
+
+// ---------------------------------------------------------------- view
+
+#[derive(Debug, Clone, Serialize)]
+pub struct ActionOption {
+    pub action: Action,
+    pub label: String,
+    pub cost: i64,
+    /// Done on the spot (else it goes to the board).
+    pub on_the_spot: bool,
+    /// Why it cannot be done, if it cannot.
+    pub blocked: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct FacilityRow {
+    pub kind: Kind,
+    pub name: &'static str,
+    pub description: &'static str,
+    pub affects: &'static str,
+    pub level: u8,
+    pub level_name: &'static str,
+    pub usual: u8,
+    pub condition: u8,
+    pub condition_word: &'static str,
+    pub built: i32,
+    pub optional: bool,
+    pub building: bool,
+    pub places: Vec<&'static str>,
+    pub work: Option<Project>,
+    pub waiting: Option<u32>,
+    pub actions: Vec<ActionOption>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct ProposalRow {
+    pub id: u32,
+    pub kind: Kind,
+    pub label: String,
+    pub cost: i64,
+    pub proposed: Date,
+    pub meeting: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct SituationRow {
+    #[serde(flatten)]
+    pub situation: Situation,
+    pub place_title: &'static str,
+    /// Fixing it is beyond this seat: it would go to the board.
+    pub fix_to_board: bool,
+    pub days_left: i64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct FacilitiesView {
+    pub club: String,
+    pub seat: &'static str,
+    pub can_act: bool,
+    pub spot_limit: i64,
+    pub balance: i64,
+    pub upkeep_weekly: i64,
+    pub training_ground: String,
+    pub stadium: Option<crate::model::Stadium>,
+    pub facilities: Vec<FacilityRow>,
+    pub proposals: Vec<ProposalRow>,
+    pub situations: Vec<SituationRow>,
+    pub projects: Vec<Project>,
+    pub log: Vec<(Date, String)>,
+    pub training_factor: f64,
+    pub rules: Vec<String>,
+}
+
+fn meeting_text(career: &Career, id: Option<u32>) -> Option<String> {
+    let e = career.agenda.entries.iter().find(|e| Some(e.id) == id)?;
+    Some(format!("{} ({})", talk::day_text(e.date), e.slot.title().to_lowercase()))
+}
+
+pub fn view(world: &World, career: &Career) -> FacilitiesView {
+    let club = career.club_id;
+    let t = tier(world, club);
+    let can_act = career.seat.at_club() && career.seat.person.is_none() && !career.sacked;
+    let facilities = Kind::ALL
+        .iter()
+        .map(|&kind| {
+            let f = career.facilities.items.get(&kind).cloned().unwrap_or(Facility { kind, level: 0, condition: 0.0, built: 0 });
+            let actions = [Action::Repair, Action::Upgrade, Action::Downgrade, Action::Remove]
+                .iter()
+                .filter(|&&a| match a {
+                    Action::Repair | Action::Downgrade => f.level > 0,
+                    Action::Remove => kind.optional() && f.level > 0,
+                    Action::Upgrade => true,
+                })
+                .map(|&a| ActionOption {
+                    action: a,
+                    label: a.verb(kind, f.level),
+                    cost: cost(world, career, kind, a),
+                    on_the_spot: on_the_spot(world, career, kind, a),
+                    blocked: if can_act { allowed(career, kind, a).err() } else { Some("Not your call in this seat.".into()) },
+                })
+                .collect();
+            FacilityRow {
+                kind,
+                name: kind.name(),
+                description: kind.description(),
+                affects: kind.affects(),
+                level: f.level,
+                level_name: level_name(f.level),
+                usual: tier_level(kind, t),
+                condition: f.condition.round() as u8,
+                condition_word: if f.level == 0 { "None" } else { condition_word(f.condition) },
+                built: f.built,
+                optional: kind.optional(),
+                building: kind.building(),
+                places: kind.places().iter().map(|p| p.title()).collect(),
+                work: career.facilities.projects.iter().find(|p| p.kind == kind).cloned(),
+                waiting: career.facilities.proposals.iter().find(|p| p.kind == kind).map(|p| p.id),
+                actions,
+            }
+        })
+        .collect();
+    let proposals = career
+        .facilities
+        .proposals
+        .iter()
+        .map(|p| ProposalRow {
+            id: p.id,
+            kind: p.kind,
+            label: p.action.verb(p.kind, level(career, p.kind)),
+            cost: p.cost,
+            proposed: p.proposed,
+            meeting: meeting_text(career, p.meeting),
+        })
+        .collect();
+    let situations = career
+        .facilities
+        .situations
+        .iter()
+        .map(|s| SituationRow {
+            situation: s.clone(),
+            place_title: s.place.title(),
+            fix_to_board: !on_the_spot_cost(world, career, s.kind, s.fix_cost),
+            days_left: career.date.days_until(s.expires),
+        })
+        .collect();
+    let seat = if career.seat.owner {
+        "owner"
+    } else if career.seat.director {
+        "director"
+    } else {
+        "manager"
+    };
+    let limit = spot_limit(world, career);
+    let mut rules = vec![
+        format!("Small jobs up to {} you can sign off on the spot.", money(limit)),
+        "Anything to the stadium or a building, or a bigger bill, goes to the next board meeting.".into(),
+        "Condition wears down every week, faster for the pitch on home match weeks.".into(),
+    ];
+    if seat == "manager" {
+        rules.insert(1, "As manager you look after the football side: pitch, equipment, gym, medical, dressing rooms, canteen and bus.".into());
+    }
+    if seat == "owner" {
+        rules.push("You chair the board: it signs off big works when the club or you can pay.".into());
+    }
+    let mut log = career.facilities.log.clone();
+    log.reverse();
+    FacilitiesView {
+        club: world.club(club).map(|c| c.name.clone()).unwrap_or_default(),
+        seat,
+        can_act,
+        spot_limit: limit,
+        balance: world.club(club).map(|c| c.finances.balance).unwrap_or(0),
+        upkeep_weekly: upkeep(world, career),
+        training_ground: career.facilities.training_ground.clone(),
+        stadium: world.club(club).and_then(|c| world.stadium(c.stadium_id)).cloned(),
+        facilities,
+        proposals,
+        situations,
+        projects: career.facilities.projects.clone(),
+        log,
+        training_factor: (training_factor(world, career, club) * 1000.0).round() / 1000.0,
+        rules,
+    }
+}
+
+// ---------------------------------------------------------------- club info
+
+#[derive(Debug, Clone, Serialize)]
+pub struct Person {
+    pub role: String,
+    pub name: String,
+    /// For links: "staff", "player", "owner" or "you".
+    pub link: &'static str,
+    pub id: Id,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct Attendance {
+    pub home_games: u16,
+    pub average: u32,
+    pub best: u32,
+    pub fill_pct: u8,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct ClubInfo {
+    pub id: Id,
+    pub name: String,
+    pub short_name: String,
+    pub nickname: String,
+    pub code: String,
+    pub founded: i32,
+    pub age_years: i32,
+    pub town: String,
+    pub region: String,
+    pub country: String,
+    pub population_k: Option<u32>,
+    pub competition: String,
+    pub tier: u8,
+    pub reputation: u8,
+    pub fan_base: u32,
+    pub colours: Vec<String>,
+    pub stadium: Option<crate::model::Stadium>,
+    pub training_ground: String,
+    pub people: Vec<Person>,
+    pub rivals: Vec<(Id, String)>,
+    pub attendance: Attendance,
+    /// Name, level name and condition word, for the facilities summary.
+    pub facilities: Vec<(String, String, String)>,
+    pub seasons_in_career: usize,
+    pub trophies: usize,
+    pub kit: super::view::KitView,
+    pub away_kit: super::view::KitView,
+    /// Registered name, status, supporters, money owed and stadium details.
+    pub details: Vec<crate::database::Fact>,
+}
+
+pub fn club_info(world: &World, career: &Career, pack: &Pack) -> Option<ClubInfo> {
+    let c = world.club(career.club_id)?;
+    let mut people = Vec::new();
+    if let Some(o) = world.owner(c.owner_id) {
+        let you = if career.seat.owner { " (you)" } else { "" };
+        people.push(Person { role: "Owner and chairman".into(), name: format!("{}{you}", o.person.full_name()), link: "owner", id: o.id });
+    }
+    let mut board: Vec<&crate::model::Staff> = world.club_board(c.id).collect();
+    board.sort_by_key(|s| (StaffRole::BOARD.iter().position(|r| *r == s.role), s.id));
+    for s in board {
+        people.push(Person { role: s.role.title().into(), name: s.person.full_name(), link: "staff", id: s.id });
+    }
+    let order = [
+        (StaffRole::Manager, "Manager"),
+        (StaffRole::AssistantManager, "Assistant manager"),
+        (StaffRole::Coach, "First-team coach"),
+        (StaffRole::GoalkeepingCoach, "Goalkeeping coach"),
+        (StaffRole::FitnessCoach, "Fitness coach"),
+        (StaffRole::Physio, "Head physio"),
+        (StaffRole::Scout, "Chief scout"),
+        (StaffRole::Analyst, "Analyst"),
+    ];
+    let you = |seat: bool| seat.then(|| Person { role: String::new(), name: "You".into(), link: "you", id: 0 });
+    if let Some(mut p) = you(career.seat.director) {
+        p.role = "Director of football".into();
+        people.push(p);
+    }
+    for (role, title) in order {
+        if role == StaffRole::Manager {
+            if let Some(mut p) = you(career.seat.manager) {
+                p.role = title.into();
+                people.push(p);
+                continue;
+            }
+        }
+        if let Some(s) = world.club_staff(c.id).filter(|s| s.role == role).max_by_key(|s| (s.reputation, std::cmp::Reverse(s.id))) {
+            people.push(Person { role: title.into(), name: s.person.full_name(), link: "staff", id: s.id });
+        }
+    }
+    if let Some(h) = super::academy::head(world, career, c.id) {
+        people.push(Person { role: "Head of youth development".into(), name: h.person.full_name(), link: "staff", id: h.id });
+    }
+    if let Some(p) = super::dynamics::captain(world, career).and_then(|id| world.player(id)) {
+        people.push(Person { role: "Captain".into(), name: p.person.full_name(), link: "player", id: p.id });
+    }
+    let (_, vice, third) = super::extra::captaincy::leaders(world, career);
+    for (role, id) in [("Vice-captain", vice), ("Third captain", third)] {
+        if let Some(p) = id.and_then(|id| world.player(id)) {
+            people.push(Person { role: role.into(), name: p.person.full_name(), link: "player", id: p.id });
+        }
+    }
+    let stadium = world.stadium(c.stadium_id).cloned();
+    let crowds: Vec<u32> = career
+        .season
+        .fixtures
+        .iter()
+        .filter(|f| f.home == c.id && !f.neutral)
+        .filter_map(|f| f.result.as_ref().map(|r| r.attendance))
+        .filter(|a| *a > 0)
+        .collect();
+    let average = if crowds.is_empty() { 0 } else { (crowds.iter().map(|a| u64::from(*a)).sum::<u64>() / crowds.len() as u64) as u32 };
+    let capacity = stadium.as_ref().map(|s| s.capacity).unwrap_or(0);
+    let trophies = career.history.iter().map(|r| r.champions.iter().chain(r.cup_winners.iter()).filter(|(_, w)| *w == c.id).count()).sum();
+    let facilities = career
+        .facilities
+        .items
+        .values()
+        .filter(|f| f.level > 0)
+        .map(|f| (f.kind.name().to_string(), level_name(f.level).to_string(), condition_word(f.condition).to_string()))
+        .collect();
+    Some(ClubInfo {
+        details: {
+            let mut d = crate::database::club_background(world, c);
+            d.extend(super::chronicle::club_facts(world, career, c.id));
+            d
+        },
+        id: c.id,
+        name: c.name.clone(),
+        short_name: c.short_name.clone(),
+        nickname: c.nickname.clone(),
+        code: c.code.clone(),
+        founded: c.founded,
+        age_years: career.date.year - c.founded,
+        town: c.town.clone(),
+        region: c.region.clone(),
+        country: world.meta.country.clone(),
+        population_k: pack.towns.iter().find(|t| t.name == c.town).map(|t| t.population_k),
+        competition: world.competition(c.competition_id).map(|x| x.name.clone()).unwrap_or_default(),
+        tier: c.tier,
+        reputation: c.reputation,
+        fan_base: c.fan_base,
+        colours: c.colours.clone(),
+        stadium,
+        training_ground: if career.facilities.training_ground.is_empty() {
+            format!("{} training ground", c.town)
+        } else {
+            career.facilities.training_ground.clone()
+        },
+        people,
+        rivals: c.rival_ids.iter().filter_map(|id| world.club(*id).map(|r| (r.id, r.name.clone()))).collect(),
+        attendance: Attendance {
+            home_games: crowds.len() as u16,
+            average,
+            best: crowds.iter().copied().max().unwrap_or(0),
+            fill_pct: if capacity > 0 { ((u64::from(average) * 100 / u64::from(capacity)).min(100)) as u8 } else { 0 },
+        },
+        facilities,
+        seasons_in_career: career.history.len(),
+        trophies,
+        kit: super::view::kit(world, c.id, false),
+        away_kit: super::view::kit(world, c.id, true),
+    })
+}

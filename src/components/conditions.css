@@ -1,0 +1,15 @@
+.conditions { display: grid; gap: 6px; }
+.conditions-chips { display: flex; flex-wrap: wrap; gap: 6px; justify-content: center; }
+.cond-chip { display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; border-radius: 999px; background: var(--surface-2); border: 1px solid var(--border); font-size: 12px; white-space: nowrap; }
+.cond-chip i { font-style: normal; }
+.cond-chip small { color: var(--muted); }
+.cond-chip.tone-good { border-color: var(--accent); }
+.cond-chip.tone-ok { border-color: var(--bar-low); }
+.cond-chip.tone-bad { border-color: var(--negative); }
+.cond-meter { display: inline-block; width: 42px; height: 5px; border-radius: 3px; background: var(--border); overflow: hidden; }
+.cond-meter span { display: block; height: 100%; background: var(--bar-mid); }
+.cond-chip.tone-ok .cond-meter span { background: var(--bar-low); }
+.cond-chip.tone-bad .cond-meter span { background: var(--negative); }
+.conditions-advice { margin: 0; padding: 0; list-style: none; display: grid; gap: 2px; font-size: 12px; color: var(--muted); text-align: center; }
+.conditions.compact .conditions-chips { justify-content: flex-start; }
+.conditions.compact .conditions-advice { text-align: left; }

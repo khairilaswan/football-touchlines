@@ -1,0 +1,19 @@
+/* Unified inbox. Classes are prefixed inbox- to stay clear of global ones. */
+.inbox-summary { margin: 2px 0 0; }
+.inbox-tools { display: flex; gap: 8px; align-items: center; margin: 8px 0 10px; flex-wrap: wrap; }
+.inbox-tools select { width: auto; }
+.inbox-tools input[type="search"] { flex: 1 1 220px; max-width: 360px; }
+.inbox-list { max-height: calc(100vh - 250px); overflow-y: auto; }
+.inbox-item { gap: 2px; }
+.inbox-meta { display: flex; gap: 6px; align-items: center; min-width: 0; }
+.inbox-from { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1 1 auto; }
+.inbox-when { flex-shrink: 0; }
+.inbox-kind { font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; padding: 0 5px; border-radius: 4px; flex-shrink: 0; }
+.inbox-kind.decision { background: var(--accent); color: var(--accent-text); }
+.inbox-kind.deadline { background: var(--surface-2); color: var(--text); border: 1px solid var(--border); }
+.inbox-item.kind-decision { border-left: 3px solid var(--accent); }
+.inbox-item.urgent .inbox-when, .inbox-due.urgent { color: var(--negative); font-weight: 600; }
+.inbox-flag { color: var(--bar-low); margin-right: 5px; }
+.inbox-actions { margin: 14px 0 6px; flex-wrap: wrap; }
+.inbox-empty { padding: 14px 10px; }
+.inbox-item:not(.unread) { font-weight: 400; }

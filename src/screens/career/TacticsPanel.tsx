@@ -1,0 +1,613 @@
+import { useEffect, useMemo, useState } from "react";
+import { api } from "../../api";
+import type { Catalogue, Id, Instructions, LabView, PartnerKind, Partnership, Slot, SlotPlan, SquadRow, Tactic, TacticView } from "../../types";
+import { LinkLines, RoleArrows } from "./tactics/BoardLayers";
+import RolesTab from "./tactics/RolesTab";
+import "./tactics/tactics-v2.css";
+import Tabs from "../../ui/Tabs";
+import { Familiarity, FitDots, mentalityName, PlanEditor, roleShort, TeamInstructions } from "./tactics/controls";
+import LabTab from "./tactics/LabTab";
+import MatchPlanTab from "./tactics/MatchPlanTab";
+import OppositionTab from "./tactics/OppositionTab";
+import SetPiecesTab from "./tactics/SetPiecesTab";
+import ShapeBoard from "./tactics/ShapeBoard";
+import { spotLabel } from "../../ui/pitchSpots";
+import { PlayerLink } from "../../ui/GameNav";
+import { CustomRolePicker, FamiliarityParts, HeadToHead, LeanButtons, PaintZones, PhaseSetups, RunPicker, ShareTab } from "./tactics/TacticsPlus";
+
+const BENCH_SIZE = 7;
+type View = "overview" | "fit" | "in" | "transition" | "out" | "set_pieces" | "opposition" | "plan" | "lab" | "share";
+
+/** How two linked players work together, as the screen offers it. */
+export const PARTNER_KINDS: [PartnerKind, string, string][] = [
+  ["one_two", "Play off each other", "They look for each other first and move closer when the other has the ball."],
+  ["overlap", "Overlap partners", "When the ball is on their side, the first runs outside and the second comes inside."],
+  ["drop_and_run", "One drops, one runs", "The first drops short to receive while the second runs in behind."],
+  ["switch_flanks", "Swap flanks", "Two wide players swap sides every few minutes to confuse their markers."],
+  ["cover_pair", "Step up and cover", "Without the ball the first steps up to the attacker and the second drops behind to cover."],
+];
+type Phase = "ip" | "oop";
+
+export default function TacticsPanel({ refresh, onPlayer }: { refresh: number; onPlayer?: (id: Id) => void }) {
+  const [view, setView] = useState<TacticView | null>(null);
+  const [catalogue, setCatalogue] = useState<Catalogue | null>(null);
+  const [squad, setSquad] = useState<SquadRow[]>([]);
+  const [error, setError] = useState<string | null>(null);
+  const [pending, setPending] = useState(false);
+  const [tab, setTab] = useState<View>("overview");
+  const [phase, setPhase] = useState<Phase>("ip");
+  const [selected, setSelected] = useState(0);
+  const [saveName, setSaveName] = useState("");
+  const [lab, setLab] = useState<LabView | null>(null);
+  const [showMoves, setShowMoves] = useState(true);
+  const [showChem, setShowChem] = useState(true);
+  // Players snap to the named spots unless free placement is on (kept for next time).
+  const [freePlace, setFreePlace] = useState(() => localStorage.getItem("fsw.tactics.free") === "1");
+  const toggleFree = (on: boolean) => {
+    setFreePlace(on);
+    localStorage.setItem("fsw.tactics.free", on ? "1" : "0");
+  };
+  const [partnerWith, setPartnerWith] = useState<number | "">("");
+  const [partnerKind, setPartnerKind] = useState<PartnerKind>("one_two");
+  const [note, setNote] = useState<string | null>(null);
+  const [competition, setCompetition] = useState<Id | undefined>(undefined);
+  const reloadView = () => api.tacticView().then(setView).catch((e) => setError(String(e)));
+
+  useEffect(() => {
+    api.tacticView().then(setView).catch((e) => setError(String(e)));
+    api.squad().then(setSquad);
+  }, [refresh]);
+  useEffect(() => {
+    api.tacticsCatalogue().then(setCatalogue);
+    api.careerHeader().then((h) => setCompetition(h.competition_id)).catch(() => {});
+  }, []);
+  // The analyst's view is worked out on demand and again after each change.
+  const needsLab = tab === "lab" || tab === "set_pieces" || tab === "plan";
+  useEffect(() => {
+    if (needsLab) api.tacticsLab().then(setLab).catch((e) => setError(String(e)));
+  }, [needsLab, view, refresh]);
+
+  const byId = useMemo(() => new Map(squad.map((p) => [p.id, p])), [squad]);
+  if (!view || !catalogue) return <p className="muted">{error ?? "Loading tactics…"}</p>;
+  const { tactic, editable } = view;
+  const disabled = !editable || pending;
+  const lineup = tactic.auto_select ? view.lineup : tactic.lineup.length === view.slots.length ? tactic.lineup : view.lineup;
+  const bench = tactic.auto_select ? view.bench : tactic.bench;
+  const roleName = (r: string | null | undefined) => (r ? (catalogue.roles.find((x) => x.role === r)?.name ?? r) : "");
+
+  async function run(p: Promise<TacticView>) {
+    setPending(true);
+    setError(null);
+    try {
+      setView(await p);
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      setPending(false);
+    }
+  }
+  const commit = (next: Tactic) => run(api.setTactic(next));
+
+  const setInstructions = (next: Instructions, now: boolean) => {
+    const t = { ...tactic, instructions: next, style: null };
+    setView({ ...view, tactic: t });
+    if (now) commit(t);
+  };
+
+  const unavailable = (p: SquadRow) => p.injury_days > 0 || p.suspended > 0;
+  const name = (id: Id | null) => (id === null ? "Nobody" : (byId.get(id)?.name ?? "?"));
+  const short = (id: Id | null | undefined) => (id == null ? "—" : (byId.get(id)?.name ?? "?").split(" ").slice(-1)[0]);
+
+  function setSlot(i: number, id: Id | null) {
+    const next = [...lineup];
+    const j = id === null ? -1 : next.indexOf(id);
+    if (j >= 0) next[j] = next[i];
+    next[i] = id;
+    commit({ ...tactic, auto_select: false, lineup: next, bench: bench.filter((b) => b !== id) });
+  }
+
+  function setBench(i: number, id: Id | null) {
+    const next = [...bench];
+    while (next.length < BENCH_SIZE) next.push(-1);
+    next[i] = id ?? -1;
+    commit({ ...tactic, auto_select: false, lineup, bench: next.filter((b, k) => b >= 0 && next.indexOf(b) === k) });
+  }
+
+  function setPlan(i: number, plan: SlotPlan) {
+    const plans = view!.slots.map((_, k) => tactic.plans[k] ?? plan);
+    plans[i] = plan;
+    commit({ ...tactic, plans, style: null });
+  }
+
+  /** Drag a player to a new spot in one of the two shapes. */
+  function moveSlot(i: number, x: number, y: number) {
+    const base: Slot[] = phase === "ip" ? view!.slots : view!.oop_slots;
+    const shape = base.map((s, k) => (k === i ? { ...s, x, y } : s));
+    commit(phase === "ip" ? { ...tactic, shape, style: null } : { ...tactic, oop_shape: shape, style: null });
+  }
+
+  function applyStyle(styleName: string) {
+    const s = catalogue!.styles.find((x) => x.name === styleName);
+    if (!s) return;
+    const sameShape = s.tactic.formation === tactic.formation;
+    commit({
+      ...tactic,
+      formation: s.tactic.formation,
+      oop_formation: s.tactic.oop_formation,
+      shape: [],
+      oop_shape: [],
+      instructions: s.tactic.instructions,
+      plans: s.tactic.plans,
+      style: s.name,
+      lineup: sameShape ? tactic.lineup : [],
+      auto_select: sameShape ? tactic.auto_select : true,
+    });
+  }
+
+  const slots = view.slots;
+  const oopSlots = view.oop_slots;
+  const shown = phase === "ip" ? slots : oopSlots;
+  const slot = slots[selected] ?? slots[0];
+  const oopSlot = oopSlots[selected] ?? slot;
+  const plan = tactic.plans[selected];
+  const inSlot = lineup[selected] ?? null;
+  const ratingFor = (id: Id | null, role: string | null | undefined) => (id == null || !role ? undefined : view.role_ratings[id]?.[role]);
+  const oopRoleOf = (k: number) => {
+    const p = tactic.plans[k];
+    if (!p) return null;
+    if (p.oop_role) return p.oop_role;
+    const ip = catalogue.roles.find((r) => r.role === p.role);
+    const op = oopSlots[k]?.position ?? slots[k].position;
+    return ip && ip.phase === "both" && ip.positions.includes(op) ? p.role : (catalogue.defaults.find(([pos]) => pos === op)?.[1] ?? p.role);
+  };
+  const partnerships: Partnership[] = tactic.instructions.advanced.partnerships ?? [];
+  const setPartnerships = (list: Partnership[]) => commit({ ...tactic, instructions: { ...tactic.instructions, advanced: { ...tactic.instructions.advanced, partnerships: list } }, style: null });
+  const roleEntry = (r: string | null | undefined) => (r ? catalogue.roles.find((x) => x.role === r) : undefined);
+  const boardRoles = shown.map((_, k) => roleEntry(phase === "ip" ? tactic.plans[k]?.role : oopRoleOf(k)));
+  const mine = partnerships.map((p, k) => [p, k] as const).filter(([p]) => p.a === selected || p.b === selected);
+  const slotLabel = (k: number) => `${slots[k]?.position ?? ""} ${lineup[k] != null ? short(lineup[k]) : ""}`.trim();
+  const weakSpots = view.fit.filter((f) => f.warning).length;
+  const customIp = tactic.shape.length > 0;
+  const customOop = tactic.oop_shape.length > 0;
+
+  const picker = (value: Id | null, onPick: (id: Id | null) => void, label: string, role?: string) => (
+    <select aria-label={label} value={value ?? ""} disabled={disabled} onChange={(e) => onPick(e.target.value === "" ? null : Number(e.target.value))}>
+      <option value="">—</option>
+      {squad
+        .filter((p) => !p.loaned_to)
+        .map((p) => {
+          const fit = role ? view.role_ratings[p.id]?.[role] : undefined;
+          return (
+            <option key={p.id} value={p.id} disabled={unavailable(p)}>
+              {p.position} {p.name} ({fit !== undefined ? `fit ${fit}` : p.ability}){unavailable(p) ? " unavailable" : ""}
+            </option>
+          );
+        })}
+    </select>
+  );
+
+  return (
+    <>
+      <header className="page-head spread">
+        <h1>Tactics</h1>
+        <div className="row tight" style={{ flexWrap: "wrap" }}>
+          {!editable && <span className="muted">The manager picks the team. You can see the plan here.</span>}
+          <label className="field" data-tip="A complete way of playing: shape, instructions and roles. Your line-up stays when the shape is the same.">
+            <span className="muted small">Playing style</span>
+            <select value={tactic.style ?? ""} disabled={disabled} onChange={(e) => applyStyle(e.target.value)}>
+              <option value="">{tactic.style ? tactic.style : "Custom"}</option>
+              {catalogue.styles.map((s) => (
+                <option key={s.name} value={s.name} title={s.description}>
+                  {s.name}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="field" data-tip="The team's shape with the ball. Changing it resets the line-up, the roles and any custom spots.">
+            <span className="muted small">With the ball</span>
+            <select value={tactic.formation} disabled={disabled} onChange={(e) => commit({ ...tactic, formation: e.target.value, shape: [], oop_shape: [], lineup: [], bench: [], plans: [], style: null })}>
+              {view.formations.map((f) => (
+                <option key={f}>{f}</option>
+              ))}
+            </select>
+          </label>
+          <label className="field" data-tip="The shape the team drops into without the ball. Each player moves to the nearest spot of the new shape.">
+            <span className="muted small">Without the ball</span>
+            <select value={tactic.oop_formation ?? ""} disabled={disabled} onChange={(e) => commit({ ...tactic, oop_formation: e.target.value || null, oop_shape: [], style: null })}>
+              <option value="">Same shape</option>
+              {view.formations.map((f) => (
+                <option key={f}>{f}</option>
+              ))}
+            </select>
+          </label>
+          <span className="field">
+            <span className="muted small">Familiarity</span>
+            {view.areas ? <FamiliarityParts areas={view.areas} /> : <Familiarity value={view.familiarity} label="Team familiarity with these shapes" />}
+          </span>
+        </div>
+      </header>
+      <div className="row tight saved-tactics" style={{ flexWrap: "wrap", marginBottom: 8 }}>
+        <span className="muted small">Saved tactics ({view.saved.length}/{catalogue.max_saved})</span>
+        {view.saved.map((n) => (
+          <span key={n} className="chip-group">
+            <button className="secondary small" disabled={disabled} onClick={() => run(api.savedTactic("load", n))} data-tip="Switch to this tactic. The current one is not kept unless saved.">
+              {n}
+            </button>
+            <button className="secondary small" disabled={disabled} onClick={() => run(api.savedTactic("delete", n))} aria-label={`Delete ${n}`} data-tip="Delete this saved tactic">
+              ✕
+            </button>
+          </span>
+        ))}
+        {editable && (
+          <form
+            className="row tight"
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (saveName.trim()) run(api.savedTactic("save", saveName.trim())).then(() => setSaveName(""));
+            }}
+          >
+            <input value={saveName} maxLength={24} placeholder="Name this tactic" onChange={(e) => setSaveName(e.target.value)} aria-label="Tactic name" />
+            <button className="secondary small" disabled={disabled || !saveName.trim() || (view.saved.length >= catalogue.max_saved && !view.saved.includes(saveName.trim()))}>
+              Save
+            </button>
+          </form>
+        )}
+        {editable && <LeanButtons disabled={disabled} onDone={(m) => (setNote(m), reloadView())} />}
+        {note && <span className="muted small">{note}</span>}
+        {error && <span className="error">{error}</span>}
+      </div>
+      <Tabs header
+        value={tab}
+        onChange={setTab}
+        tabs={[
+          ["overview", "Shape and roles", undefined, "Both shapes, the line-up, roles and player instructions"],
+          ["fit", "Roles and fit", weakSpots || undefined, "Squad fit check for this tactic and a guide to every role"],
+          ["in", "In possession", mentalityName(tactic.instructions.mentality), "How the team attacks"],
+          ["transition", "In transition", undefined, "The moments the ball changes hands"],
+          ["out", "Out of possession", undefined, "How the team defends"],
+          ["set_pieces", "Set pieces", tactic.set_pieces.routines.length || undefined, "Takers, routines and defending set pieces"],
+          ["opposition", "Opposition", tactic.opposition.length || undefined, "Instructions about the opponent's players"],
+          ["plan", "Match plan", tactic.match_plan.rules.length + tactic.match_plan.subs.length || undefined, "Changes the team makes by itself during matches, and planned substitutions"],
+          ["lab", "Analysis", lab?.review.conflicts.length || undefined, "The next opponent, head-to-head, a review of the tactic, recommendations, test matches and past matches"],
+          ["share", "Share and Workshop", undefined, "Share codes for tactics and roles, and your Workshop library"],
+        ]}
+      />
+
+      {tab === "overview" && (
+        <div className="tactics-board">
+          <section className="card">
+            <div className="row tight spread">
+              <span className="seg">
+                <button className={phase === "ip" ? "on" : ""} onClick={() => setPhase("ip")} data-tip="Where each player stands when the team has the ball">
+                  With the ball
+                </button>
+                <button className={phase === "oop" ? "on" : ""} onClick={() => setPhase("oop")} data-tip="Where each player stands when the opponent has the ball">
+                  Without the ball
+                </button>
+              </span>
+              {editable && (phase === "ip" ? customIp : customOop) && (
+                <button className="secondary small" disabled={disabled} onClick={() => commit(phase === "ip" ? { ...tactic, shape: [] } : { ...tactic, oop_shape: [] })}>
+                  Reset spots
+                </button>
+              )}
+            </div>
+            <label className="check" data-tip="Before every match, the strongest available player is picked for each position.">
+              <input type="checkbox" checked={tactic.auto_select} disabled={disabled} onChange={(e) => commit({ ...tactic, auto_select: e.target.checked, lineup: view.lineup, bench: view.bench })} />
+              Pick the strongest fit eleven for me
+            </label>
+            <div className="board-toggles row tight">
+              <label className="toggle" data-tip="Arrows show where each role moves: gold with the ball, red dashes without it.">
+                <input type="checkbox" checked={showMoves} onChange={(e) => setShowMoves(e.target.checked)} /> Role movement
+              </label>
+              <label className="toggle" data-tip="Green lines join roles that work well together, red dashes roles that clash, blue lines your partnerships.">
+                <input type="checkbox" checked={showChem} onChange={(e) => setShowChem(e.target.checked)} /> Chemistry and partnerships
+              </label>
+              <label className="toggle" data-tip="Off: a dragged player snaps to the nearest named spot (LCB, CDM, LAM, SS...). On: he stays exactly where you let go.">
+                <input type="checkbox" checked={freePlace} onChange={(e) => toggleFree(e.target.checked)} /> Free placement
+              </label>
+            </div>
+            <ShapeBoard
+              layers={
+                <>
+                  <LinkLines slots={shown} links={view.chemistry} partnerships={partnerships} showChemistry={showChem} showPartners={showChem} />
+                  {showMoves && <RoleArrows slots={shown} roles={boardRoles} phase={phase === "ip" ? "ball" : "def"} selected={selected} />}
+                </>
+              }
+              slots={shown}
+              other={phase === "ip" ? oopSlots : slots}
+              selected={selected}
+              onSelect={setSelected}
+              onMove={editable && !pending ? moveSlot : undefined}
+              snapToSpots={!freePlace}
+              label={(i) => {
+                const s = shown[i];
+                const id = lineup[i] ?? null;
+                const p = id !== null ? byId.get(id) : undefined;
+                const pl = tactic.plans[i];
+                const role = phase === "ip" ? pl?.role : oopRoleOf(i);
+                const fit = ratingFor(id, role);
+                const off = !!p && p.position !== slots[i].position && !p.other_positions.includes(slots[i].position);
+                const fam = view.role_familiarity[i];
+                return {
+                  off,
+                  tip: `${roleName(pl?.role)} with the ball, ${roleName(oopRoleOf(i))} without${fit !== undefined ? `\nRole fit ${fit}` : ""}${fam ? `\nKnows the roles: ${Math.round(fam[0] * 100)}% / ${Math.round(fam[1] * 100)}%` : ""}${off ? "\nPlaying out of position" : ""}${editable && i > 0 ? "\nDrag to move this spot" : ""}`,
+                  body: (
+                    <>
+                      <span className={`pos pos-${s.position}`}>{spotLabel(s.x, s.y, s.position)}</span>
+                      {role && <span className="role-chip">{roleShort(roleName(role))}</span>}
+                      {p && id != null && onPlayer ? (
+                        <small
+                          className="slot-name link"
+                          role="link"
+                          data-tip="Open his profile"
+                          onPointerDown={(e) => e.stopPropagation()}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onPlayer(id);
+                          }}
+                        >
+                          {short(id)}
+                        </small>
+                      ) : (
+                        <small>{p ? short(id) : "—"}</small>
+                      )}
+                      {fit !== undefined && <FitDots rating={fit} />}
+                    </>
+                  ),
+                };
+              }}
+            />
+            <div className="board-legend">
+              <span><i className="lg move" /> Role movement</span>
+              <span><i className="lg shift" /> Where they go when the ball changes hands</span>
+              <span><i className="lg good" /> Good pair</span>
+              <span><i className="lg bad" /> Clash</span>
+              <span><i className="lg partner" /> Partnership</span>
+            </div>
+            <p className="muted small">
+              Click a spot to set its roles and instructions; drag it to move it ({freePlace ? "it stays where you let go" : "it snaps to the nearest named spot"}). Click a name to open
+              the profile. A yellow ring means the player is out of position.
+            </p>
+            {(view.chemistry.length > 0 || view.objections.length > 0) && (
+              <div className="board-notes">
+                {view.chemistry.length > 0 && (
+                  <div>
+                    <h3>Role chemistry</h3>
+                    <ul className="note-list">
+                      {view.chemistry.map((l, k) => (
+                        <li key={k} className={l.good ? "good" : "bad"}>
+                          <span className="note-mark" aria-hidden>
+                            {l.good ? "✓" : "!"}
+                          </span>
+                          <span>
+                            <span className="muted small">
+                              {slotLabel(l.a)} + {slotLabel(l.b)}
+                            </span>
+                            <br />
+                            {l.text}
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+                {view.objections.length > 0 && (
+                  <div>
+                    <h3>Will they follow it?</h3>
+                    <ul className="note-list">
+                      {view.objections.map((o, k) => (
+                        <li key={k} className={o.follows ? "ok" : "bad"}>
+                          <span className="note-mark" aria-hidden>
+                            {o.follows ? "✓" : "✕"}
+                          </span>
+                          <span>
+                            <strong>{o.name}</strong> · {o.instruction}
+                            <br />
+                            <span className="muted small">
+                              {o.why} {o.follows ? `He trusts you enough to do it anyway (trust ${o.trust}).` : `He will ignore it until he trusts you more (trust ${o.trust}).`}
+                            </span>
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+              </div>
+            )}
+          </section>
+
+          <section style={{ display: "grid", gap: 12 }}>
+            <div className="card">
+              <div className="row tight spread">
+                <h2>
+                  <span className={`pos pos-${slot.position}`}>{spotLabel(slot.x, slot.y, slot.position)}</span>
+                  {oopSlot.position !== slot.position && <span className={`pos pos-${oopSlot.position}`}>{oopSlot.position}</span>}{" "}
+                  {inSlot !== null ? <PlayerLink id={inSlot} name={name(inSlot)} className="heading-link" /> : "Empty"}
+                </h2>
+                {inSlot !== null && onPlayer && (
+                  <button className="secondary small" onClick={() => onPlayer(inSlot)}>
+                    Profile
+                  </button>
+                )}
+              </div>
+              <div className="row tight" style={{ margin: "8px 0" }}>
+                <span className="muted small">Player</span>
+                <div style={{ flex: 1 }}>{editable ? picker(inSlot, (id) => setSlot(selected, id), `Slot ${selected + 1}`, plan?.role) : name(inSlot)}</div>
+                {view.role_familiarity[selected] && (
+                  <span className="row tight">
+                    <Familiarity value={view.role_familiarity[selected]![0]} label="Knows the role with the ball" />
+                    <Familiarity value={view.role_familiarity[selected]![1]} label="Knows the role without the ball" />
+                  </span>
+                )}
+              </div>
+              {plan && (
+                <PlanEditor
+                  plan={plan}
+                  roles={catalogue.roles}
+                  defaults={catalogue.defaults}
+                  position={slot.position}
+                  oopPosition={oopSlot.position}
+                  ratings={inSlot !== null ? view.role_ratings[inSlot] : undefined}
+                  disabled={disabled}
+                  onChange={(p) => setPlan(selected, p)}
+                  opponents={view.opponent?.players}
+                  teammates={slots.map((s, k) => ({ slot: k, label: `${s.position} ${lineup[k] != null ? short(lineup[k]) : ""}`.trim() })).filter((t) => t.slot !== selected)}
+                  likes={inSlot !== null ? view.likes[inSlot] : undefined}
+                  dislikes={inSlot !== null ? view.dislikes[inSlot] : undefined}
+                />
+              )}
+              {plan && slot.position !== "GK" && (
+                <div className="two-col plus-slot">
+                  <CustomRolePicker plan={plan} position={slot.position} library={view.custom_roles ?? []} roles={catalogue.roles} disabled={disabled} onChange={(p) => setPlan(selected, p)} onLibrary={reloadView} />
+                  <RunPicker plan={plan} slot={slot} disabled={disabled} onChange={(p) => setPlan(selected, p)} />
+                </div>
+              )}
+              {plan && slot.position !== "GK" && (
+                <div className="partner-box">
+                  <h3>Partnerships</h3>
+                  {mine.length === 0 && <p className="muted small">Link this player with a teammate so the two work off each other.</p>}
+                  {mine.map(([p, k]) => {
+                    const other = p.a === selected ? p.b : p.a;
+                    const kind = PARTNER_KINDS.find(([v]) => v === p.kind);
+                    const role = p.a === selected ? "first" : "second";
+                    return (
+                      <div key={k} className="partner-row" data-tip={kind?.[2]}>
+                        <span className="partner-dot" aria-hidden />
+                        <span>
+                          <strong>{kind?.[1]}</strong> with {slotLabel(other)}
+                          <span className="muted small"> · {role === "first" ? (p.kind === "drop_and_run" ? "drops short" : p.kind === "overlap" ? "runs outside" : p.kind === "cover_pair" ? "steps up" : "first") : p.kind === "drop_and_run" ? "runs in behind" : p.kind === "overlap" ? "comes inside" : p.kind === "cover_pair" ? "covers behind" : "second"}</span>
+                        </span>
+                        {editable && (
+                          <button className="secondary small" disabled={disabled} onClick={() => setPartnerships(partnerships.filter((_, j) => j !== k))} aria-label="Remove partnership">
+                            ✕
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })}
+                  {editable && partnerships.length < 6 && (
+                    <div className="row tight partner-add">
+                      <select aria-label="Partner" value={partnerWith} disabled={disabled} onChange={(e) => setPartnerWith(e.target.value === "" ? "" : Number(e.target.value))}>
+                        <option value="">Link with…</option>
+                        {slots.map((s, k) =>
+                          k === selected || s.position === "GK" ? null : (
+                            <option key={k} value={k}>
+                              {slotLabel(k)}
+                            </option>
+                          ),
+                        )}
+                      </select>
+                      <select aria-label="How they work together" value={partnerKind} disabled={disabled} onChange={(e) => setPartnerKind(e.target.value as PartnerKind)}>
+                        {PARTNER_KINDS.map(([v, t, tip]) => (
+                          <option key={v} value={v} title={tip}>
+                            {t}
+                          </option>
+                        ))}
+                      </select>
+                      <button
+                        className="secondary small"
+                        disabled={disabled || partnerWith === "" || partnerships.some((p) => (p.a === selected && p.b === partnerWith) || (p.b === selected && p.a === partnerWith))}
+                        onClick={() => {
+                          if (partnerWith === "") return;
+                          setPartnerships([...partnerships, { a: selected, b: partnerWith, kind: partnerKind }]);
+                          setPartnerWith("");
+                        }}
+                      >
+                        Add
+                      </button>
+                    </div>
+                  )}
+                  {editable && <p className="muted small">{PARTNER_KINDS.find(([v]) => v === partnerKind)?.[2]} This player is the first of the pair.</p>}
+                </div>
+              )}
+            </div>
+            <div className="two-col">
+              <div>
+                <h3>Starting eleven</h3>
+                <table className="lineup-table">
+                  <tbody>
+                    {slots.map((s, i) => {
+                      const pl = tactic.plans[i];
+                      const oop = oopRoleOf(i);
+                      return (
+                        <tr key={i} className={`clickable ${selected === i ? "highlight" : ""}`} onClick={() => setSelected(i)}>
+                          <td>
+                            <span className={`pos pos-${s.position}`}>{spotLabel(s.x, s.y, s.position)}</span>
+                          </td>
+                          <td>{name(lineup[i] ?? null)}</td>
+                          <td className="muted small">
+                            {pl ? roleName(pl.role) : ""}
+                            {pl && oop && oop !== pl.role ? ` / ${roleName(oop)}` : ""}
+                          </td>
+                          <td className="num muted">{lineup[i] != null ? `${Math.round((byId.get(lineup[i]!)?.condition ?? 0) * 100)}%` : ""}</td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+              <div>
+                <h3>Substitutes</h3>
+                <table className="lineup-table">
+                  <tbody>
+                    {Array.from({ length: BENCH_SIZE }, (_, i) => (
+                      <tr key={i}>
+                        <td className="muted">{i + 1}</td>
+                        <td>{editable ? picker(bench[i] ?? null, (id) => setBench(i, id), `Substitute ${i + 1}`) : name(bench[i] ?? null)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+                <p className="muted small">Unavailable players are dropped on match day and the gap is filled with the best fit. Up to five substitutes can be used; a substitute takes over the roles and instructions of the spot.</p>
+              </div>
+            </div>
+          </section>
+        </div>
+      )}
+
+      {(tab === "in" || tab === "transition" || tab === "out") && (
+        <section className="card">
+          <TeamInstructions value={tactic.instructions} phase={tab} disabled={disabled} onChange={setInstructions} />
+        </section>
+      )}
+      {tab === "in" && <PhaseSetups value={tactic.instructions} disabled={disabled} onChange={(i) => setInstructions(i, true)} />}
+      {tab === "out" && <PaintZones value={tactic.instructions} disabled={disabled} onChange={(i) => setInstructions(i, true)} />}
+      {tab === "share" && <ShareTab library={view.custom_roles ?? []} onChanged={reloadView} />}
+
+      {tab === "set_pieces" && <SetPiecesTab tactic={tactic} slots={slots} lineup={lineup} squad={squad} disabled={disabled} commit={commit} opponents={view.opponent?.players} stats={lab?.routines} />}
+
+      {tab === "fit" && (
+        <RolesTab
+          view={view}
+          catalogue={catalogue}
+          squad={squad}
+          onPlayer={onPlayer}
+          onSelectSlot={(k) => {
+            setSelected(k);
+            setTab("overview");
+          }}
+        />
+      )}
+
+      {tab === "plan" && <MatchPlanTab saved={view.saved} tactic={tactic} formations={view.formations} templates={lab?.plan_templates ?? []} lineup={lineup} bench={bench} name={name} disabled={disabled} commit={commit} />}
+
+      {tab === "lab" &&
+        (lab ? (
+          <LabTab
+            lab={lab}
+            tactic={tactic}
+            disabled={disabled}
+            commit={commit}
+            onPlayer={onPlayer}
+            reload={(l) => (l ? setLab(l) : api.tacticsLab().then(setLab))}
+            onImported={(p) => run(p as Promise<TacticView>)}
+            headToHead={<HeadToHead competition={competition} disabled={disabled} onApplied={reloadView} />}
+          />
+        ) : (
+          <p className="muted">The analyst is working…</p>
+        ))}
+
+      {tab === "opposition" && <OppositionTab view={view} disabled={disabled} commit={commit} />}
+    </>
+  );
+}

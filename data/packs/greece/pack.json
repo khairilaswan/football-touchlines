@@ -1,0 +1,70 @@
+{
+ "key": "greece",
+ "name": "Greece: fictional top two divisions",
+ "country": "Greece",
+ "nation_code": "GRE",
+ "start_date": "2026-07-01",
+ "regions": [
+  {
+   "name": "Makedonia",
+   "half": "north"
+  },
+  {
+   "name": "Thraki",
+   "half": "north"
+  },
+  {
+   "name": "Ipeiros",
+   "half": "north"
+  },
+  {
+   "name": "Thessalia",
+   "half": "north"
+  },
+  {
+   "name": "Attiki",
+   "half": "south"
+  },
+  {
+   "name": "Peloponnisos",
+   "half": "south"
+  },
+  {
+   "name": "Dytiki Ellada",
+   "half": "south"
+  },
+  {
+   "name": "Sterea Ellada",
+   "half": "south"
+  },
+  {
+   "name": "Kriti",
+   "half": "south"
+  },
+  {
+   "name": "Nisia Aigaiou",
+   "half": "south"
+  }
+ ],
+ "coefficient": 38.0,
+ "nation": {
+  "association": "Hellenic Football Federation",
+  "short_name": "Greece",
+  "nickname": "Galanolefki",
+  "region": "Southern Europe",
+  "capital": "Athina",
+  "population_m": 10.4,
+  "currency": "Euro",
+  "exchange_rate": 1.17,
+  "reputation": 64,
+  "youth_rating": 58,
+  "game_importance": 88,
+  "development": 68,
+  "economy": 64,
+  "national_stadium": {
+   "name": "Ethniko Stadio Aigaiou",
+   "city": "Athina",
+   "capacity": 69000
+  }
+ }
+}

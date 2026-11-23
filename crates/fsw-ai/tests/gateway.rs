@@ -1,0 +1,190 @@
+//! The gateway against a mock model server on 127.0.0.1: requests, caching,
+//! the budget cap, timeouts, and a full NPC turn played through fsw-core.
+
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::TcpListener;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use fsw_ai::catalogue::ProviderKind;
+use fsw_ai::gateway::Route;
+use fsw_ai::{AiConfig, AiError, Catalogue, Gateway, Mode, Request};
+use serde_json::Value;
+
+/// A tiny HTTP server: answers every POST with `reply(body)` after `delay`.
+fn mock(reply: impl Fn(&Value) -> String + Send + Sync + 'static, delay: Duration) -> (u16, Arc<Mutex<Vec<Value>>>) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let log = seen.clone();
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut s) = stream else { continue };
+            let mut reader = BufReader::new(s.try_clone().unwrap());
+            let mut len = 0usize;
+            loop {
+                let mut line = String::new();
+                if reader.read_line(&mut line).unwrap_or(0) == 0 {
+                    break;
+                }
+                if let Some(v) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+                    len = v.trim().parse().unwrap_or(0);
+                }
+                if line == "\r\n" {
+                    break;
+                }
+            }
+            let mut body = vec![0; len];
+            reader.read_exact(&mut body).ok();
+            let v: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
+            log.lock().unwrap().push(v.clone());
+            std::thread::sleep(delay);
+            let out = reply(&v);
+            let _ = write!(s, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{out}", out.len());
+        }
+    });
+    (port, seen)
+}
+
+fn openai_reply(text: &str) -> String {
+    serde_json::json!({"model": "mock", "choices": [{"message": {"role": "assistant", "content": text}}], "usage": {"prompt_tokens": 500, "completion_tokens": 40}}).to_string()
+}
+
+fn local_cfg() -> AiConfig {
+    AiConfig { mode: Mode::Local, local_model: Some("qwen3-4b".into()), ..AiConfig::default() }
+}
+
+fn req(user: &str) -> Request {
+    Request { system: "You are a footballer.".into(), history: vec![(false, "You wanted to see me?".into())], user: user.into(), big: false }
+}
+
+#[tokio::test]
+async fn local_requests_are_sent_cached_and_metered() {
+    let (port, seen) = mock(|_| openai_reply("{\"reply\": \"Fair enough, boss.\", \"tone\": \"calm\", \"intent\": null}"), Duration::ZERO);
+    let gw = Gateway::new();
+    let cat = Catalogue::built_in();
+    let cfg = local_cfg();
+    let route = || Gateway::route(&cfg, &cat, false, Some(port), |_| None).unwrap();
+    let c = gw.complete(&cfg, &cat, route(), &req("Train harder.")).await.unwrap();
+    assert!(c.text.contains("Fair enough"));
+    assert!(!c.cached);
+    let again = gw.complete(&cfg, &cat, route(), &req("Train harder.")).await.unwrap();
+    assert!(again.cached);
+    assert_eq!(seen.lock().unwrap().len(), 1, "the cache answered the repeat");
+    let body = seen.lock().unwrap()[0].clone();
+    let msgs = body["messages"].as_array().unwrap();
+    assert_eq!(msgs[0]["role"], "system");
+    assert_eq!(msgs.last().unwrap()["content"], "Train harder.");
+    assert_eq!(body["chat_template_kwargs"]["enable_thinking"], false);
+    let m = gw.meter.lock().unwrap().clone();
+    assert_eq!((m.session_in, m.session_out, m.calls, m.cache_hits), (500, 40, 1, 1));
+}
+
+#[tokio::test]
+async fn off_missing_key_budget_and_timeout_all_fall_back() {
+    let cat = Catalogue::built_in();
+    let off = AiConfig::default();
+    assert!(matches!(Gateway::route(&off, &cat, false, None, |_| None), Err(AiError::Off)));
+    let api = AiConfig { mode: Mode::Api, ..AiConfig::default() };
+    assert!(matches!(Gateway::route(&api, &cat, false, None, |_| None), Err(AiError::NoKey(_))));
+    assert!(matches!(Gateway::route(&local_cfg(), &cat, false, None, |_| None), Err(AiError::NotRunning)));
+
+    // An online provider over its season cap is not called at all.
+    let (port, seen) = mock(|_| openai_reply("hi"), Duration::ZERO);
+    let gw = Gateway::new();
+    let capped = AiConfig { mode: Mode::Api, provider: "openrouter".into(), season_cap: Some(100), ..AiConfig::default() };
+    gw.meter.lock().unwrap().season_in = 150;
+    let route = Route {
+        kind: ProviderKind::Openai,
+        base_url: format!("http://127.0.0.2:{port}/v1"),
+        model: "m".into(),
+        key: Some("k".into()),
+        provider: "openrouter".into(),
+        local: false,
+    };
+    assert_eq!(gw.complete(&capped, &cat, route, &req("hello")).await.unwrap_err(), AiError::Budget);
+    assert!(seen.lock().unwrap().is_empty());
+
+    // A slow model times out.
+    let (port, _) = mock(|_| openai_reply("too late"), Duration::from_secs(8));
+    let slow = AiConfig { mode: Mode::Api, provider: "lmstudio".into(), timeout_secs: 1, ..AiConfig::default() };
+    let route = Route {
+        kind: ProviderKind::Openai,
+        base_url: format!("http://127.0.0.1:{port}/v1"),
+        model: "m".into(),
+        key: None,
+        provider: "lmstudio".into(),
+        local: false,
+    };
+    assert_eq!(gw.complete(&slow, &cat, route, &req("hello")).await.unwrap_err(), AiError::Timeout);
+}
+
+#[tokio::test]
+async fn anthropic_requests_use_the_messages_api() {
+    let (port, seen) = mock(
+        |_| {
+            serde_json::json!({"model": "claude-haiku-5-5", "stop_reason": "end_turn", "content": [{"type": "thinking", "thinking": ""}, {"type": "text", "text": "{\"reply\": \"Noted.\"}"}], "usage": {"input_tokens": 600, "output_tokens": 30}}).to_string()
+        },
+        Duration::ZERO,
+    );
+    let gw = Gateway::new();
+    let cat = Catalogue::built_in();
+    let cfg = AiConfig { mode: Mode::Api, base_url: Some(format!("http://127.0.0.1:{port}/v1")), ..AiConfig::default() };
+    let mut route = Gateway::route(&cfg, &cat, false, None, |_| Some("test-key".into())).unwrap();
+    // Count this mock as an online provider for the cost meter.
+    route.local = false;
+    let c = gw.complete(&cfg, &cat, route, &req("Any news?")).await.unwrap();
+    assert_eq!(c.text, "{\"reply\": \"Noted.\"}");
+    let body = seen.lock().unwrap()[0].clone();
+    assert_eq!(body["model"], "claude-haiku-5-5");
+    assert_eq!(body["system"], "You are a footballer.");
+    // The NPC's opening line is dropped so the conversation starts with the player.
+    assert_eq!(body["messages"][0]["role"], "user");
+    assert!(body.get("temperature").is_none());
+    let cost = gw.meter.lock().unwrap().session_cost;
+    assert!((cost - (600.0 * 0.10 + 30.0 * 0.50) / 1e6).abs() < 1e-12, "{cost}");
+}
+
+/// The phase 3 gate end to end: an NPC turn worded by a model running on
+/// this machine, with its intent validated by the game rules.
+#[tokio::test]
+async fn an_npc_chat_runs_offline_through_a_local_model() {
+    use fsw_core::career::{self, Seat, Stop};
+    use fsw_core::talk::chat::{self, Kind};
+    use fsw_core::{generate, Pack};
+
+    let (port, _) = mock(
+        |_| {
+            openai_reply("{\"reply\": \"Honestly, gaffer, I just want to play. I'll show you in training.\", \"tone\": \"calm\", \"intent\": {\"kind\": \"mood\", \"value\": 50}}")
+        },
+        Duration::ZERO,
+    );
+    let pack = Pack::england();
+    let mut world = generate(&pack, 9);
+    let club = world.clubs.iter().find(|c| c.tier == 3).unwrap().id;
+    let mut c = career::new_career(&mut world, club, Seat::club(false, true)).unwrap();
+    while c.date < fsw_core::date::Date::new(2026, 9, 1) {
+        if let Stop::MatchDay { .. } = career::advance(&mut world, &mut c, &pack) {
+            career::play_match(&mut world, &mut c, &pack, false).unwrap();
+        }
+    }
+    let player = world.squad(club).next().unwrap().id;
+    let id = chat::start(&world, &mut c, Kind::Player { player }).unwrap();
+    let text = "How are you feeling about things?";
+    let plan = chat::prepare(&world, &c, id, text, None).unwrap();
+    assert!(plan.prompt.tokens <= fsw_core::talk::prompt::MAX_TOKENS());
+
+    let gw = Gateway::new();
+    let cat = Catalogue::built_in();
+    let cfg = local_cfg();
+    let route = Gateway::route(&cfg, &cat, plan.prompt.big, Some(port), |_| None).unwrap();
+    let r = Request { system: plan.prompt.system.clone(), history: plan.prompt.history.clone(), user: plan.prompt.user.clone(), big: plan.prompt.big };
+    let done = gw.complete(&cfg, &cat, route, &r).await.unwrap();
+    let reply = chat::parse_reply(&done.text).unwrap();
+    let before = c.talk.mood(player);
+    let v = chat::apply(&world, &mut c, id, text, None, Some(reply)).unwrap();
+    let last = v.conv.turns.last().unwrap();
+    assert!(last.by_ai && last.text.contains("I just want to play"));
+    // The model asked for +50; the rules allow at most +5 from free talk.
+    assert!(i32::from(c.talk.mood(player)) - i32::from(before) <= 5);
+}

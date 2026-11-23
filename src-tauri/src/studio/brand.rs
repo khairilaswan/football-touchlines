@@ -1,0 +1,250 @@
+//! The club's brand on its pictures. Kits are drawn by the game itself, flat
+//! and front on, in the kit designer's colours and pattern, with the real
+//! crest and the sponsors' logos pasted where they belong (crest on the
+//! wearer's left chest, the kit maker on the right, the shirt sponsor across
+//! the middle, the sleeve sponsor on the left sleeve). An engine that takes
+//! reference pictures then only turns that drawing into a photo, so the
+//! logos stay exactly as they are; without one the drawing is the picture.
+
+use std::io::Cursor;
+
+use fsw_core::model::{Kit, KitPattern};
+use fsw_core::studio::{BrandPart, Place, Target};
+use image::{imageops, Rgba, RgbaImage};
+
+use super::{dir_for, load, PortraitState};
+
+const SIZE: u32 = 1024;
+/// Shirt outline in the 100 x 100 units of the game's drawn kit (the neck
+/// curve broken into points).
+const SHIRT: &[(f32, f32)] = &[
+    (30.0, 6.0),
+    (12.0, 14.0),
+    (2.0, 36.0),
+    (16.0, 42.0),
+    (20.0, 34.0),
+    (20.0, 94.0),
+    (80.0, 94.0),
+    (80.0, 34.0),
+    (84.0, 42.0),
+    (98.0, 36.0),
+    (88.0, 14.0),
+    (70.0, 6.0),
+    (66.0, 11.0),
+    (61.0, 15.0),
+    (55.5, 17.4),
+    (50.0, 18.0),
+    (44.5, 17.4),
+    (39.0, 15.0),
+    (34.0, 11.0),
+];
+const LEFT_SLEEVE: &[(f32, f32)] = &[(30.0, 6.0), (12.0, 14.0), (2.0, 36.0), (16.0, 42.0), (20.0, 34.0), (20.0, 22.0)];
+const RIGHT_SLEEVE: &[(f32, f32)] = &[(70.0, 6.0), (88.0, 14.0), (98.0, 36.0), (84.0, 42.0), (80.0, 34.0), (80.0, 22.0)];
+const SASH: &[(f32, f32)] = &[(14.0, 10.0), (34.0, 6.0), (92.0, 96.0), (70.0, 100.0)];
+const CHEVRON: &[(f32, f32)] = &[(18.0, 34.0), (50.0, 58.0), (82.0, 34.0), (82.0, 48.0), (50.0, 72.0), (18.0, 48.0)];
+
+fn inside(poly: &[(f32, f32)], x: f32, y: f32) -> bool {
+    let mut c = false;
+    let n = poly.len();
+    let mut j = n - 1;
+    for i in 0..n {
+        let (xi, yi) = poly[i];
+        let (xj, yj) = poly[j];
+        if (yi > y) != (yj > y) && x < (xj - xi) * (y - yi) / (yj - yi) + xi {
+            c = !c;
+        }
+        j = i;
+    }
+    c
+}
+
+fn hex(s: &str) -> Rgba<u8> {
+    let h = s.trim_start_matches('#');
+    let v = |i: usize| h.get(i..i + 2).and_then(|x| u8::from_str_radix(x, 16).ok()).unwrap_or(128);
+    Rgba([v(0), v(2), v(4), 255])
+}
+
+fn shade(c: Rgba<u8>, f: f32) -> Rgba<u8> {
+    let m = |v: u8| ((f32::from(v) * f).clamp(0.0, 255.0)) as u8;
+    Rgba([m(c.0[0]), m(c.0[1]), m(c.0[2]), 255])
+}
+
+/// Whether a point of the shirt (in 100-unit space) shows the second colour.
+fn second(pattern: KitPattern, x: f32, y: f32) -> bool {
+    let collar = (30.0..=70.0).contains(&x) && {
+        let curve = 6.0 + 12.0 * (1.0 - ((x - 50.0) / 20.0).powi(2));
+        (y - curve).abs() < 2.6
+    };
+    collar
+        || match pattern {
+            KitPattern::Plain => false,
+            KitPattern::Stripes => [24.0, 44.0, 64.0, 84.0].iter().any(|c| (x - c).abs() < 5.0),
+            KitPattern::Pinstripes => [20.0, 30.0, 40.0, 50.0, 60.0, 70.0, 80.0].iter().any(|c| (x - c).abs() < 0.6),
+            KitPattern::Hoops => [28.0, 48.0, 68.0, 88.0].iter().any(|c| (y - c).abs() < 6.0),
+            KitPattern::Halves => x >= 50.0,
+            KitPattern::Sash => inside(SASH, x, y),
+            KitPattern::Chevron => inside(CHEVRON, x, y),
+            KitPattern::ContrastSleeves => inside(LEFT_SLEEVE, x, y) || inside(RIGHT_SLEEVE, x, y),
+        }
+}
+
+/// The flat shirt, with no logos, on a light grey background.
+fn draw_shirt(kit: &Kit) -> RgbaImage {
+    let bg = Rgba([236, 237, 240, 255]);
+    let (a, b) = (hex(&kit.primary), hex(&kit.secondary));
+    let edge = shade(a, 0.55);
+    let scale = SIZE as f32 / 100.0;
+    let mut img = RgbaImage::from_pixel(SIZE, SIZE, bg);
+    let at = |px: u32, py: u32| (px as f32 / scale, py as f32 / scale);
+    for py in 0..SIZE {
+        for px in 0..SIZE {
+            let (x, y) = at(px, py);
+            if !inside(SHIRT, x, y) {
+                continue;
+            }
+            // A thin darker outline: near any point outside the shirt.
+            let d = 0.45;
+            let border = !inside(SHIRT, x - d, y) || !inside(SHIRT, x + d, y) || !inside(SHIRT, x, y - d) || !inside(SHIRT, x, y + d);
+            let base = if second(kit.pattern, x, y) { b } else { a };
+            // Soft light from the top left, for a little depth.
+            let light = 1.04 - 0.08 * ((x / 100.0) * 0.5 + (y / 100.0) * 0.5);
+            img.put_pixel(px, py, if border { edge } else { shade(base, light) });
+        }
+    }
+    img
+}
+
+/// Makes a logo's near-white background see-through: everything white that
+/// touches the edge of the picture.
+fn knock_out_white(mut img: RgbaImage) -> RgbaImage {
+    let (w, h) = img.dimensions();
+    let white = |p: &Rgba<u8>| p.0[3] < 16 || (p.0[0] > 232 && p.0[1] > 232 && p.0[2] > 232);
+    let mut seen = vec![false; (w * h) as usize];
+    let mut stack: Vec<(u32, u32)> = Vec::new();
+    for x in 0..w {
+        stack.push((x, 0));
+        stack.push((x, h - 1));
+    }
+    for y in 0..h {
+        stack.push((0, y));
+        stack.push((w - 1, y));
+    }
+    while let Some((x, y)) = stack.pop() {
+        let i = (y * w + x) as usize;
+        if seen[i] || !white(img.get_pixel(x, y)) {
+            continue;
+        }
+        seen[i] = true;
+        img.get_pixel_mut(x, y).0[3] = 0;
+        if x > 0 {
+            stack.push((x - 1, y));
+        }
+        if y > 0 {
+            stack.push((x, y - 1));
+        }
+        if x + 1 < w {
+            stack.push((x + 1, y));
+        }
+        if y + 1 < h {
+            stack.push((x, y + 1));
+        }
+    }
+    img
+}
+
+/// Trims see-through edges so a logo fills the space it is given.
+fn trim(img: RgbaImage) -> RgbaImage {
+    let (w, h) = img.dimensions();
+    let (mut x0, mut y0, mut x1, mut y1) = (w, h, 0, 0);
+    for (x, y, p) in img.enumerate_pixels() {
+        if p.0[3] > 24 {
+            x0 = x0.min(x);
+            y0 = y0.min(y);
+            x1 = x1.max(x);
+            y1 = y1.max(y);
+        }
+    }
+    if x1 <= x0 || y1 <= y0 {
+        return img;
+    }
+    imageops::crop_imm(&img, x0, y0, x1 - x0 + 1, y1 - y0 + 1).to_image()
+}
+
+/// The picture filling a slot of a club or company (its crest or logo), if
+/// the player has made or uploaded one.
+pub(super) fn picture(p: &PortraitState, seed: u64, target: Target, slot: &str) -> Option<Vec<u8>> {
+    let dir = dir_for(p, seed, target);
+    let lib = load(&dir);
+    let pic = lib.chosen(slot)?;
+    std::fs::read(dir.join(format!("{}.png", pic.id))).ok()
+}
+
+/// A logo ready to paste: background gone, edges trimmed.
+fn logo(bytes: &[u8]) -> Option<RgbaImage> {
+    let img = image::load_from_memory(bytes).ok()?;
+    let img = if img.width() > 512 || img.height() > 512 { img.resize(512, 512, imageops::FilterType::Lanczos3) } else { img };
+    Some(trim(knock_out_white(img.to_rgba8())))
+}
+
+/// Pastes `img` to fit in a box (centre and size in 100-unit space).
+fn paste(canvas: &mut RgbaImage, img: &RgbaImage, cx: f32, cy: f32, bw: f32, bh: f32) {
+    let scale = SIZE as f32 / 100.0;
+    let (bw, bh) = (bw * scale, bh * scale);
+    let r = (bw / img.width() as f32).min(bh / img.height() as f32);
+    let (w, h) = (((img.width() as f32 * r) as u32).max(1), ((img.height() as f32 * r) as u32).max(1));
+    let small = imageops::resize(img, w, h, imageops::FilterType::Lanczos3);
+    let x = (cx * scale - w as f32 / 2.0) as i64;
+    let y = (cy * scale - h as f32 / 2.0) as i64;
+    imageops::overlay(canvas, &small, x, y);
+}
+
+/// The flat kit with every logo the player has a picture for. Returns the
+/// PNG and the parts that had no picture (named in words instead).
+pub(super) fn flat_kit<'a>(p: &PortraitState, seed: u64, kit: &Kit, parts: &'a [BrandPart]) -> Result<(Vec<u8>, Vec<&'a BrandPart>), String> {
+    let mut img = draw_shirt(kit);
+    let mut missing = Vec::new();
+    for part in parts {
+        let Some(l) = picture(p, seed, part.target, part.slot).and_then(|b| logo(&b)) else {
+            missing.push(part);
+            continue;
+        };
+        // The wearer's left is the viewer's right.
+        match part.place {
+            Place::Crest => paste(&mut img, &l, 64.0, 30.0, 12.0, 13.0),
+            Place::Maker => paste(&mut img, &l, 36.0, 30.0, 10.0, 8.0),
+            Place::Chest => paste(&mut img, &l, 50.0, 50.0, 40.0, 16.0),
+            Place::Sleeve => paste(&mut img, &l, 89.0, 25.0, 8.0, 7.0),
+            Place::Scene => {}
+        }
+    }
+    let mut out = Vec::new();
+    image::DynamicImage::ImageRgba8(img).write_to(&mut Cursor::new(&mut out), image::ImageFormat::Png).map_err(|e| e.to_string())?;
+    Ok((out, missing))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_shirt_has_its_colours_and_a_see_through_logo_background() {
+        let kit = Kit::new("#c8102e".into(), "#ffffff".into(), KitPattern::Stripes);
+        let img = draw_shirt(&kit);
+        let scale = SIZE as f32 / 100.0;
+        let px = |x: f32, y: f32| *img.get_pixel((x * scale) as u32, (y * scale) as u32);
+        // Background, a red panel and a white stripe.
+        assert_eq!(px(1.0, 90.0), Rgba([236, 237, 240, 255]));
+        assert!(px(34.0, 60.0).0[0] > 150 && px(34.0, 60.0).0[1] < 60);
+        assert!(px(44.0, 60.0).0[1] > 200);
+
+        let mut logo = RgbaImage::from_pixel(40, 40, Rgba([255, 255, 255, 255]));
+        for y in 10..30 {
+            for x in 10..30 {
+                logo.put_pixel(x, y, Rgba([0, 0, 200, 255]));
+            }
+        }
+        let out = trim(knock_out_white(logo));
+        assert_eq!(out.dimensions(), (20, 20));
+        assert_eq!(out.get_pixel(0, 0).0[3], 255);
+    }
+}

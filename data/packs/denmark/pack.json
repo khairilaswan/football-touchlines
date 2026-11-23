@@ -1,0 +1,50 @@
+{
+ "key": "denmark",
+ "name": "Denmark: fictional top two divisions",
+ "country": "Denmark",
+ "nation_code": "DEN",
+ "start_date": "2026-07-01",
+ "regions": [
+  {
+   "name": "Nordjylland",
+   "half": "north"
+  },
+  {
+   "name": "Midtjylland",
+   "half": "north"
+  },
+  {
+   "name": "Syddanmark",
+   "half": "south"
+  },
+  {
+   "name": "Sjælland",
+   "half": "south"
+  },
+  {
+   "name": "Hovedstaden",
+   "half": "south"
+  }
+ ],
+ "coefficient": 34.0,
+ "nation": {
+  "association": "Danish Football Union",
+  "short_name": "Denmark",
+  "nickname": "De Rød-Hvide",
+  "region": "Northern Europe",
+  "capital": "København",
+  "population_m": 5.9,
+  "currency": "Danish krone",
+  "exchange_rate": 8.7,
+  "reputation": 74,
+  "youth_rating": 72,
+  "game_importance": 84,
+  "development": 80,
+  "economy": 92,
+  "national_stadium": {
+   "name": "Nationalstadion ved Øresund",
+   "city": "København",
+   "capacity": 38000
+  }
+ }
+}

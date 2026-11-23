@@ -1,0 +1,669 @@
+//! Building a prompt for one NPC reply, inside a fixed token budget.
+//!
+//! A prompt holds a persona card (about 100 tokens), the scene (about 50),
+//! up to eight facts the NPC actually knows (about 250), a summary of past
+//! talks with the player (about 80), the rules for the reply, the last few
+//! lines of the conversation and the player's message. [`build`] trims it
+//! until the estimate is under [`MAX_TOKENS`].
+
+use serde::Serialize;
+
+use super::chat::{Conversation, Kind};
+use super::facts::{knowledge, Fact, Knows, Scope, Topic};
+use super::{club_of, name, relations, role_text, Who};
+use crate::career::Career;
+use crate::model::{Id, World};
+
+crate::knobs! {
+    KNOBS in "prompt", group "ai", section "Prompt size";
+    /// Context budget for one NPC reply, in tokens: everything the model is told (who they are, the scene, what they know, the chat so far). Trimmed to fit.
+    pub MAX_TOKENS: u32 = 2000 => [600, 4000];
+    /// Most facts the person is reminded of in one reply.
+    MAX_FACTS: usize = 12;
+    /// Longest line from the manager sent to the model, in characters.
+    MAX_USER_CHARS: usize = 400;
+    /// Longest earlier line of the chat sent to the model, in characters.
+    MAX_TURN_CHARS: usize = 220;
+    /// Earlier lines of the chat sent with each reply (oldest dropped first when over budget).
+    HISTORY_TURNS: usize = 10 => [2, 30];
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct Prompt {
+    pub system: String,
+    /// Earlier lines, oldest first: (from the player, text).
+    pub history: Vec<(bool, String)>,
+    pub user: String,
+    /// Estimated tokens for the whole prompt.
+    pub tokens: u32,
+    /// Use the stronger model profile (press, contract talks).
+    pub big: bool,
+}
+
+/// A conservative token estimate for English text: the larger of about 3.6
+/// characters a token and 1.33 tokens a word.
+pub fn estimate(text: &str) -> u32 {
+    let chars = text.chars().count() as f64;
+    let words = text.split_whitespace().count() as f64;
+    (chars / 3.6).max(words * 1.33).ceil() as u32
+}
+
+fn cut(text: &str, max: usize) -> String {
+    if text.chars().count() <= max {
+        return text.to_string();
+    }
+    let mut s: String = text.chars().take(max).collect();
+    if let Some(i) = s.rfind(' ') {
+        s.truncate(i);
+    }
+    s.push('…');
+    s
+}
+
+/// The person's character traits, if they have a record.
+pub fn personality(world: &World, who: Who) -> Option<&crate::model::Personality> {
+    match who {
+        Who::Player(i) => world.player(i).map(|x| &x.hidden.personality),
+        Who::Staff(i) => world.staff.iter().find(|x| x.id == i).map(|x| &x.personality),
+        Who::Owner(i) => world.owner(i).map(|x| &x.personality),
+        Who::Agent(i) => world.agents.iter().find(|x| x.id == i).map(|x| &x.personality),
+        Who::Journalist(i) => world.journalists.iter().find(|x| x.id == i).map(|x| &x.personality),
+        Who::Referee(i) => world.referees.iter().find(|x| x.id == i).map(|x| &x.personality),
+        Who::User => None,
+    }
+}
+
+/// Up to four words for how someone comes across: the role-specific ones,
+/// then their most marked personality traits.
+fn trait_words(world: &World, who: Who) -> Vec<&'static str> {
+    let mut words = role_words(world, who);
+    if let Some(p) = personality(world, who) {
+        let mut marked: Vec<(&str, u8)> = crate::model::Personality::NAMES.iter().map(|n| (*n, p.get(n).unwrap_or(0))).filter(|(_, v)| *v > 0).collect();
+        marked.sort_by_key(|(n, v)| (std::cmp::Reverse((i32::from(*v) - 50).abs()), *n));
+        for (n, v) in marked.into_iter().filter(|(_, v)| (i32::from(*v) - 50).abs() >= 20) {
+            let w = crate::attrs::trait_word(n, v >= 50);
+            if words.len() >= 4 {
+                break;
+            }
+            if !w.is_empty() && !words.contains(&w) {
+                words.push(w);
+            }
+        }
+    }
+    words
+}
+
+fn role_words(world: &World, who: Who) -> Vec<&'static str> {
+    let hi = |v: u8, w: &'static str| if v >= 70 { Some(w) } else { None };
+    let lo = |v: u8, w: &'static str| if v <= 30 { Some(w) } else { None };
+    match who {
+        Who::Player(i) => world
+            .player(i)
+            .map(|p| {
+                let h = &p.hidden;
+                [
+                    lo(h.personality.temperament, "hot-headed"),
+                    hi(h.personality.temperament, "calm"),
+                    hi(h.personality.professionalism, "very professional"),
+                    lo(h.personality.professionalism, "casual about training"),
+                    hi(h.personality.ambition, "ambitious"),
+                    lo(h.personality.ambition, "content"),
+                    hi(h.personality.loyalty, "loyal"),
+                    lo(h.personality.loyalty, "mercenary"),
+                ]
+                .into_iter()
+                .flatten()
+                .take(3)
+                .collect()
+            })
+            .unwrap_or_default(),
+        Who::Agent(i) => world
+            .agents
+            .iter()
+            .find(|a| a.id == i)
+            .map(|a| {
+                [
+                    hi(a.greed, "greedy"),
+                    lo(a.personality.honesty, "slippery"),
+                    hi(a.personality.honesty, "straight-talking"),
+                    hi(a.negotiation, "a hard negotiator"),
+                    lo(a.negotiation, "eager to close"),
+                ]
+                .into_iter()
+                .flatten()
+                .take(3)
+                .collect()
+            })
+            .unwrap_or_default(),
+        Who::Journalist(i) => world
+            .journalists
+            .iter()
+            .find(|j| j.id == i)
+            .map(|j| {
+                let tabloid = world.media_outlets.iter().find(|o| o.id == j.outlet_id).map(|o| o.sensationalism >= 60).unwrap_or(false);
+                [Some(if tabloid { "after a headline" } else { "measured" }), hi(j.credibility, "respected"), hi(j.contacts, "well connected")]
+                    .into_iter()
+                    .flatten()
+                    .collect()
+            })
+            .unwrap_or_default(),
+        Who::Owner(i) => world
+            .owner(i)
+            .map(|o| {
+                [hi(o.personality.ambition, "ambitious"), lo(o.personality.patience, "impatient"), hi(o.personality.patience, "patient")]
+                    .into_iter()
+                    .flatten()
+                    .collect()
+            })
+            .unwrap_or_default(),
+        Who::Staff(i) => world
+            .staff
+            .iter()
+            .find(|s| s.id == i)
+            .map(|s| {
+                [hi(s.attributes.man_management, "good with people"), hi(s.attributes.tactical, "tactically sharp"), hi(s.attributes.discipline, "strict")]
+                    .into_iter()
+                    .flatten()
+                    .collect()
+            })
+            .unwrap_or_default(),
+        _ => vec![],
+    }
+}
+
+fn person_line(world: &World, who: Who) -> Option<(String, u32, String)> {
+    let p = match who {
+        Who::Player(i) => world.player(i).map(|x| &x.person),
+        Who::Staff(i) => world.staff.iter().find(|x| x.id == i).map(|x| &x.person),
+        Who::Owner(i) => world.owner(i).map(|x| &x.person),
+        Who::Agent(i) => world.agents.iter().find(|x| x.id == i).map(|x| &x.person),
+        Who::Journalist(i) => world.journalists.iter().find(|x| x.id == i).map(|x| &x.person),
+        Who::Referee(i) => world.referees.iter().find(|x| x.id == i).map(|x| &x.person),
+        Who::User => None,
+    }?;
+    let nation = world.nations.iter().find(|n| n.code == p.nationality).map(|n| n.name.clone()).unwrap_or_else(|| p.nationality.clone());
+    Some((p.full_name(), world.age(p), nation))
+}
+
+fn feeling(r: relations::Rel) -> &'static str {
+    match (r.trust, r.rivalry) {
+        (_, 40..) => "you see them as a rival",
+        (40.., _) => "you trust them",
+        (15..=39, _) => "you get on with them",
+        (-14..=14, _) => "you are neutral about them",
+        (-39..=-15, _) => "you are wary of them",
+        _ => "you distrust them",
+    }
+}
+
+fn with_article(s: &str) -> String {
+    if s.starts_with("the ") || s.starts_with("owner") {
+        return s.to_string();
+    }
+    let vowel = s.chars().next().is_some_and(|c| "aeiou".contains(c));
+    format!("{} {s}", if vowel { "an" } else { "a" })
+}
+
+/// About 100 tokens describing who is speaking.
+pub fn persona(world: &World, career: &Career, who: Who) -> String {
+    let Some((n, age, nation)) = person_line(world, who) else { return "You are a member of the football club.".into() };
+    let mut s = format!("You are {n} ({age}, from {nation}), {}.", with_article(&role_text(world, career, who)));
+    let traits = trait_words(world, who);
+    if !traits.is_empty() {
+        s.push_str(&format!(" You are {}.", traits.join(", ")));
+    }
+    let style = match who {
+        Who::Player(_) if age <= 21 => "casually, in short sentences",
+        Who::Player(_) => "plainly, like a footballer",
+        Who::Agent(_) => "smoothly, always selling",
+        Who::Journalist(_) => "briskly, asking pointed questions",
+        Who::Owner(_) => "like a businessman",
+        _ => "plainly",
+    };
+    s.push_str(&format!(" You speak {style}."));
+    s.push(' ');
+    s.push_str(&super::voice::line(&super::voice::of(world, career, who)));
+    if let Who::Player(i) = who {
+        if club_of(world, career, who) == Some(career.club_id) {
+            s.push_str(&format!(" Right now you are {}.", super::events::mood_word(career.talk.mood(i))));
+            if let Some(b) = crate::career::dynamics::briefing(world, career, i) {
+                s.push_str(&format!(" In the squad you are {b}."));
+            }
+            if let Some(c) = crate::career::extra::tactics_plus::complaints::persona_line(world, career, i) {
+                s.push(' ');
+                s.push_str(&c);
+            }
+        }
+        // His own ups and downs: he knows them, and says them only to
+        // someone he trusts (the rest he keeps to himself).
+        let trust = relations::get(world, career, who, Who::User).trust;
+        if let Some(st) = crate::career::pds::view::own_line(world, career, i) {
+            if trust >= crate::pds::tuning::reveal::CHAT_PRIVATE_TRUST() as i8 {
+                s.push_str(&format!(" Lately: {}; you may mention it if it comes up.", st.chars().take(180).collect::<String>()));
+            } else if let Some(k) = crate::career::pds::view::known_line(world, career, i) {
+                s.push_str(&format!(" Lately (and they know it): {k}."));
+            }
+        }
+    }
+    let rel = relations::get(world, career, who, Who::User);
+    s.push_str(&format!(" You are talking to {}; {}.", super::user_title(world, career), feeling(rel)));
+    s
+}
+
+/// About 50 tokens: who, where and why.
+fn scene(world: &World, career: &Career, conv: &Conversation) -> String {
+    let date = career.date;
+    match conv.kind {
+        Kind::Press { fixture } => {
+            let about = fixture.and_then(|f| career.fixture(f)).map(|f| {
+                let opp = if f.home == career.club_id { f.away } else { f.home };
+                format!(" after the game against {}", world.club(opp).map(|c| c.name.as_str()).unwrap_or("them"))
+            });
+            format!("Scene: a press conference on {date}{}. You ask the manager questions for your story.", about.unwrap_or_default())
+        }
+        Kind::Agent { player } => {
+            let p = world.player(player).map(|p| p.person.full_name()).unwrap_or_default();
+            let deal = career.market.deals.iter().find(|d| d.player_id == player && d.to == career.club_id && d.open());
+            let why = if deal.is_some() { "personal terms for a move" } else { "a new contract" };
+            format!("Scene: a phone call on {date} about {why} for your client {p}. Wages are agreed by offers, not in this chat.")
+        }
+        Kind::Player { .. } => format!("Scene: {} on {date}{}.", setting(conv, "a one-to-one chat"), about(conv)),
+        Kind::Staff { .. } => format!("Scene: {} with a colleague on {date}{}.", setting(conv, "a work chat"), about(conv)),
+        Kind::Owner { .. } => format!("Scene: {} with the club owner on {date}{}.", setting(conv, "a meeting in the owner's office"), about(conv)),
+        Kind::Team => format!("Scene: a team meeting with the whole squad on {date}{}. You are the captain and answer for the dressing room.", about(conv)),
+    }
+}
+
+/// "a telephone call", "a face-to-face chat at the training ground".
+fn setting(conv: &Conversation, face: &str) -> String {
+    use super::comms::{Method, Place};
+    match conv.method {
+        Method::Phone => "a telephone call".into(),
+        _ => match conv.place {
+            Place::TrainingGround => format!("{face} at the training ground"),
+            Place::Stadium => format!("{face} at the stadium"),
+            Place::Away => format!("{face} away from the club"),
+            Place::Office => format!("{face} in the office"),
+        },
+    }
+}
+
+fn about(conv: &Conversation) -> String {
+    use super::comms::Subject;
+    let mut s = if conv.subject == Subject::General { String::new() } else { format!(", about {}", conv.subject.label().to_lowercase()) };
+    if conv.urgent {
+        s.push_str("; they said it was urgent");
+    }
+    s
+}
+
+/// Facts the speaker knows, best first: about the people and clubs in focus,
+/// important, and recent.
+pub fn ranked_facts(world: &World, career: &Career, who: Who, people: &[Who], clubs: &[Id], topics: &[Topic]) -> Vec<(Fact, Knows)> {
+    let today = career.date;
+    let mut v: Vec<(f64, Fact, Knows)> = career
+        .talk
+        .facts
+        .iter()
+        .filter_map(|f| {
+            let k = knowledge(world, career, f, who)?;
+            let mut score = f64::from(f.importance) * 2.0;
+            score += 4.0 * f.about.iter().filter(|a| people.contains(a)).count() as f64;
+            score += 2.0 * f.clubs.iter().filter(|c| clubs.contains(c)).count() as f64;
+            if topics.contains(&f.topic) {
+                score += 3.0;
+            }
+            if f.about.contains(&who) {
+                score += 3.0;
+            }
+            score -= f64::from(f.date.days_until(today).max(0) as i32) / 10.0;
+            (score > 3.0).then(|| (score, f.clone(), k))
+        })
+        .collect();
+    v.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap().then(b.1.id.cmp(&a.1.id)));
+    // No more than three of a kind, so one busy topic cannot crowd out the rest.
+    let mut per_topic: std::collections::BTreeMap<Topic, usize> = Default::default();
+    v.into_iter()
+        .filter(|(_, f, _)| {
+            let n = per_topic.entry(f.topic).or_default();
+            *n += 1;
+            *n <= 3
+        })
+        .take(MAX_FACTS())
+        .map(|(_, f, k)| (f, k))
+        .collect()
+}
+
+/// What everyone at the club knows without being told: the club and its
+/// ground, the next match and the squad. Own-club people get these in every
+/// talk, so they never have to guess (or make it up).
+fn club_lines(world: &World, career: &Career, who: Who) -> Vec<String> {
+    let club_id = career.club_id;
+    let member = super::facts::in_group(world, career, who, super::facts::Group::Dressing(club_id))
+        || super::facts::in_group(world, career, who, super::facts::Group::Board(club_id));
+    if !member {
+        return Vec::new();
+    }
+    let Some(club) = world.club(club_id) else { return Vec::new() };
+    let mut out = Vec::new();
+    let ground = world.stadium(club.stadium_id).map(|s| format!(" They play at {} (capacity {}).", s.name, s.capacity)).unwrap_or_default();
+    out.push(format!("- Club: {}, founded {} in {}.{ground}", club.name, club.founded, club.town));
+    if let Some(next) = career.next_fixture() {
+        out.push(format!("- {}", super::events::fixture_line(world, next)));
+    }
+    let mut squad: Vec<(u8, String)> =
+        world.squad(club_id).filter(|p| p.loan.is_none()).filter(|p| who != Who::Player(p.id)).map(|p| (p.ability, p.person.full_name())).collect();
+    squad.sort_by(|a, b| b.0.cmp(&a.0));
+    if !squad.is_empty() {
+        let names: Vec<String> = squad.into_iter().take(8).map(|(_, n)| n).collect();
+        out.push(format!("- Best players here: {}.", names.join(", ")));
+    }
+    if let Who::Staff(id) = who {
+        out.extend(crate::career::academy::talk_lines(world, career, id));
+    }
+    out
+}
+
+/// Whether the speaker would share a secret with the player now.
+pub fn would_share(world: &World, career: &Career, who: Who, k: &Knows) -> bool {
+    match k.share_at {
+        None => true,
+        Some(t) => relations::get(world, career, who, Who::User).trust >= t,
+    }
+}
+
+fn focus(world: &World, career: &Career, conv: &Conversation) -> (Vec<Who>, Vec<Id>, Vec<Topic>) {
+    let user_club = career.club_id;
+    match conv.kind {
+        Kind::Press { .. } => (vec![Who::User], vec![user_club], vec![Topic::Result, Topic::Table, Topic::Transfer, Topic::Morale]),
+        Kind::Agent { player } => {
+            let mut clubs = vec![user_club];
+            if let Some(c) = world.player(player).and_then(|p| p.club_id) {
+                clubs.push(c);
+            }
+            (vec![Who::Player(player)], clubs, vec![Topic::Transfer, Topic::Contract, Topic::Morale])
+        }
+        Kind::Player { player } => (vec![Who::Player(player), Who::User], vec![user_club], vec![Topic::Morale, Topic::Promise, Topic::Result, Topic::Injury]),
+        Kind::Staff { .. } | Kind::Team => {
+            let mut people: Vec<Who> = conv.mentions.iter().filter_map(|m| m.who()).collect();
+            people.push(Who::User);
+            let mut topics = vec![Topic::Result, Topic::Injury, Topic::Morale, Topic::Scouting, Topic::Transfer];
+            if let Who::Staff(id) = conv.with {
+                if world.staff.iter().find(|s| s.id == id).is_some_and(crate::career::academy::knows_academy) {
+                    topics.insert(0, Topic::Academy);
+                }
+            }
+            (people, vec![user_club], topics)
+        }
+        Kind::Owner { .. } => (vec![Who::User], vec![user_club], vec![Topic::Board, Topic::Finance, Topic::Result, Topic::Table]),
+    }
+}
+
+/// Past talks with the player, newest first, about 80 tokens.
+fn summary(career: &Career, who: Who) -> String {
+    let lines: Vec<String> = career
+        .talk
+        .facts
+        .iter()
+        .rev()
+        .filter(|f| f.topic == Topic::Conversation && f.about.contains(&who) && f.about.contains(&Who::User))
+        .take(3)
+        .map(|f| cut(&f.text, 110))
+        .collect();
+    if lines.is_empty() {
+        String::new()
+    } else {
+        format!("Earlier talks: {}", lines.join(" "))
+    }
+}
+
+/// The speaker's own memories that matter for this talk (about 40 tokens),
+/// and why they asked for it when they did.
+fn memories(career: &Career, conv: &Conversation, people: &[Who]) -> String {
+    let mut out = super::memory::recall(career, conv.with, people);
+    if let Some(r) = conv.request.and_then(|id| career.talk.comms.requests.iter().find(|r| r.id == id)) {
+        let why = cut(r.reason.trim_start_matches("Came to your office: "), 140);
+        let line = format!("You asked for this talk: {why}");
+        out = if out.is_empty() { line } else { format!("{out}\n{line}") };
+    }
+    out
+}
+
+/// The openings of the speaker's earlier lines in this talk that fall
+/// outside the recent history, so the model does not say them again.
+fn said_before(conv: &Conversation) -> String {
+    let theirs: Vec<&str> = conv.turns.iter().rev().skip(4).filter(|t| !t.user && t.by_ai).map(|t| t.text.as_str()).take(4).collect();
+    if theirs.is_empty() {
+        return String::new();
+    }
+    let openings: Vec<String> = theirs.iter().map(|t| format!("\"{}\"", cut(t, 48))).collect();
+    format!("You already said (do not reuse): {}", openings.join(" "))
+}
+
+fn base_rules(first_name: &str) -> String {
+    let ground = super::grounding::rule();
+    format!(
+        "Reply as {first_name} in one to three short sentences of British English. Be a real person, never an assistant: show feeling and opinions, \
+         react to exactly what was just said, use your voice and habits, and now and then bring in something of your own life. \
+         Never repeat a sentence, opening or idea you have already used in this chat; start each reply differently. \
+         Use only the facts above and do not invent fees, wages, injuries or people. {ground}\
+         {}Facts marked [keep] stay secret. You cannot change money, contracts or results directly. ",
+        if ground.is_empty() { "" } else { " " }
+    )
+}
+
+fn rules(first_name: &str, intents: &str) -> String {
+    format!(
+        "{}Answer with JSON only: {{\"reply\": \"...\", \"tone\": \"calm|warm|annoyed|angry|evasive|excited\", \"pace\": \"slow|normal|fast\", \"intent\": null}}. {intents}",
+        base_rules(first_name)
+    )
+}
+
+/// How a player at the club stands: his happiness factors, his promises,
+/// and how he sees the manager. The model needs these to judge a talk.
+pub(crate) fn situation(world: &World, career: &Career, who: Who) -> String {
+    let mut out = Vec::new();
+    let rel = relations::get(world, career, who, Who::User);
+    out.push(format!(
+        "Your relationship with the manager: {}; respect: {}.",
+        rel_word(rel.trust),
+        match rel.respect {
+            40.. => "high",
+            10..=39 => "decent",
+            -9..=9 => "neutral",
+            -39..=-10 => "low",
+            _ => "very low",
+        }
+    ));
+    match career.talk.regard_of(who) {
+        1 => out.push("The manager is one of your favoured people.".into()),
+        -1 => out.push("The manager is one of the people you dislike.".into()),
+        _ => {}
+    }
+    if let Who::Player(i) = who {
+        if let Some(p) = world.player(i).filter(|p| p.club_id == Some(career.club_id)) {
+            let ctx = crate::career::dynamics::Context::new(world, career);
+            let mut f = crate::career::dynamics::factors(world, career, &ctx, p);
+            f.retain(|x| x.value != 0);
+            f.sort_by_key(|x| std::cmp::Reverse(x.value.abs()));
+            let lines: Vec<String> =
+                f.iter().take(6).map(|x| format!("{} ({}{}): {}", x.label, if x.value > 0 { "+" } else { "" }, x.value, cut(&x.note, 90))).collect();
+            if !lines.is_empty() {
+                out.push(format!("What drives your happiness: {}", lines.join("; ")));
+            }
+            let open: Vec<String> = career
+                .talk
+                .comms
+                .commitments
+                .iter()
+                .filter(|c| c.who == who && c.kind == super::comms::CommitKind::Promise && c.status == super::comms::CommitStatus::Open)
+                .take(3)
+                .map(|c| cut(&c.text, 70))
+                .collect();
+            if !open.is_empty() {
+                out.push(format!("Promises the manager made you, still open: {}.", open.join("; ")));
+            }
+            if let Some(t) = career.training.players.get(&i) {
+                match crate::career::training::Freshness::of(t.jaded) {
+                    crate::career::training::Freshness::Jaded => {
+                        out.push("You feel jaded: too many games without a break, heavy legs, and you would welcome a rest.".into())
+                    }
+                    crate::career::training::Freshness::Tiring => out.push("All the games are starting to catch up with you.".into()),
+                    _ => {}
+                }
+            }
+        }
+    }
+    out.join(" ")
+}
+
+pub(crate) fn rel_word(trust: i8) -> &'static str {
+    match trust {
+        50.. => "very good",
+        25..=49 => "good",
+        8..=24 => "fine",
+        -7..=7 => "neutral",
+        -24..=-8 => "poor",
+        _ => "very poor",
+    }
+}
+
+fn intents_text(conv: &Conversation, shareable: &[u32]) -> String {
+    let share = if shareable.is_empty() { String::new() } else { " or {\"kind\": \"share\", \"fact\": id} to reveal a fact marked [may share]".to_string() };
+    match conv.kind {
+        Kind::Player { .. } => format!("intent may be {{\"kind\": \"mood\", \"value\": -5 to 5}} for how the chat changed your mood{share}."),
+        Kind::Agent { .. } => format!("intent may be {{\"kind\": \"lower_demand\", \"value\": 1 to 3}} if they truly persuaded you{share}."),
+        Kind::Press { .. } => "Keep intent null; end your reply with your next question if one is given.".into(),
+        _ => format!("intent may be {{\"kind\": \"end\"}} if you want to end the conversation{share}."),
+    }
+}
+
+/// The full prompt for the NPC's next reply. `extra` is a line of
+/// instructions for this turn (the next press question, what the rules
+/// decided).
+pub fn build(world: &World, career: &Career, conv: &Conversation, user_text: &str, extra: &str) -> (Prompt, Vec<u32>) {
+    build_with(world, career, conv, user_text, extra, false)
+}
+
+/// [`build`], or with `led` the AI-led form: the model is given the
+/// person's situation and decides the reaction and a verdict of changes
+/// (see [`super::verdict`]) instead of wording an outcome the game chose.
+pub fn build_with(world: &World, career: &Career, conv: &Conversation, user_text: &str, extra: &str, led: bool) -> (Prompt, Vec<u32>) {
+    let who = conv.with;
+    let first = person_line(world, who).map(|(n, _, _)| n.split(' ').next().unwrap_or("them").to_string()).unwrap_or_else(|| name(world, career, who));
+    let (people, clubs, topics) = focus(world, career, conv);
+    let facts = ranked_facts(world, career, who, &people, &clubs, &topics);
+    let mut shareable = Vec::new();
+    let mut fact_lines: Vec<String> = club_lines(world, career, who);
+    fact_lines.extend(facts.iter().map(|(f, k)| {
+        let mark = if k.share_at.is_some() || f.scope == Scope::Private && f.known.len() <= 2 {
+            if would_share(world, career, who, k) {
+                shareable.push(f.id);
+                " [may share]"
+            } else {
+                " [keep]"
+            }
+        } else {
+            ""
+        };
+        let truth = match f.truth {
+            super::Truth::True => "",
+            _ => " (rumour)",
+        };
+        format!("- [{}] {}{truth}{mark}", f.id, cut(&f.text, 150))
+    }));
+    let mut persona = persona(world, career, who);
+    if led {
+        let sit = situation(world, career, who);
+        if !sit.is_empty() {
+            persona.push('\n');
+            persona.push_str(&sit);
+        }
+    }
+    let scene = scene(world, career, conv);
+    let mut summary = summary(career, who);
+    let mut memories = memories(career, conv, &people);
+    let mut said = said_before(conv);
+    let rules =
+        if led { format!("{}{}", base_rules(&first), super::verdict::instructions(conv, &shareable)) } else { rules(&first, &intents_text(conv, &shareable)) };
+    let user = cut(user_text, MAX_USER_CHARS());
+    let keep = if led { HISTORY_TURNS() } else { 4 };
+    let mut history: Vec<(bool, String)> = conv.turns.iter().rev().take(keep).map(|t| (t.user, cut(&t.text, MAX_TURN_CHARS()))).collect();
+    // Who said each line, for the record of the chat (a meeting has several voices).
+    let mut speakers: Vec<Option<String>> = conv.turns.iter().rev().take(keep).map(|t| t.speaker.clone()).collect();
+    history.reverse();
+    speakers.reverse();
+    // The player's newest line is sent as `user`, not twice.
+    if history.last().is_some_and(|(u, t)| *u && *t == user) {
+        history.pop();
+        speakers.pop();
+    }
+
+    let assemble = |facts: &[String], summary: &str, memories: &str, said_before: &str| {
+        let mut s = format!("{persona}\n{scene}\n");
+        if !memories.is_empty() {
+            s.push_str(memories);
+            s.push('\n');
+        }
+        if !facts.is_empty() {
+            s.push_str("What you know:\n");
+            s.push_str(&facts.join("\n"));
+            s.push('\n');
+        }
+        if !summary.is_empty() {
+            s.push_str(summary);
+            s.push('\n');
+        }
+        if !said_before.is_empty() {
+            s.push_str(said_before);
+            s.push('\n');
+        }
+        if !extra.is_empty() {
+            s.push_str(extra);
+            s.push('\n');
+        }
+        s.push_str(&rules);
+        s
+    };
+    let total = |system: &str, history: &[(bool, String)]| estimate(system) + history.iter().map(|(_, t)| estimate(t) + 4).sum::<u32>() + estimate(&user) + 12;
+
+    let mut system = assemble(&fact_lines, &summary, &memories, &said);
+    while total(&system, &history) > MAX_TOKENS() {
+        if !history.is_empty() && history.len() > 2 {
+            history.remove(0);
+        } else if fact_lines.len() > 2 {
+            fact_lines.pop();
+        } else if !said.is_empty() {
+            said.clear();
+        } else if !summary.is_empty() {
+            summary.clear();
+        } else if !memories.is_empty() {
+            memories.clear();
+        } else if !history.is_empty() {
+            history.remove(0);
+        } else if !fact_lines.is_empty() {
+            fact_lines.pop();
+        } else {
+            break;
+        }
+        system = assemble(&fact_lines, &summary, &memories, &said);
+    }
+    // Facts that were cut are no longer shareable.
+    shareable.retain(|id| fact_lines.iter().any(|l| l.starts_with(&format!("- [{id}]"))));
+    let tokens = total(&system, &history);
+    // The chat so far goes in as a labelled record, not as the model's own
+    // turns: small models copy their earlier replies word for word otherwise.
+    if super::fresh::on() && !history.is_empty() {
+        let me = career.profile.name().unwrap_or_else(|| "Manager".to_string());
+        let skip = speakers.len().saturating_sub(history.len());
+        let lines: Vec<(String, String)> = history
+            .iter()
+            .zip(speakers.iter().skip(skip))
+            .map(|((u, t), sp)| (if *u { me.clone() } else { sp.clone().unwrap_or_else(|| first.clone()) }, t.clone()))
+            .collect();
+        system.push_str(&super::fresh::transcript("The conversation so far", &lines));
+        history.clear();
+    }
+    let big = matches!(conv.kind, Kind::Press { .. } | Kind::Agent { .. } | Kind::Owner { .. });
+    (Prompt { system, history, user, tokens, big }, shareable)
+}

@@ -1,0 +1,42 @@
+{
+ "clubs": [
+  "Admira Wacker",
+  "Austria Klagenfurt",
+  "Austria Wien",
+  "Blau-Weiß Linz",
+  "Grazer AK",
+  "LASK",
+  "RB Salzburg",
+  "Rapid Wien",
+  "Red Bull Salzburg",
+  "Rheindorf Altach",
+  "SK Rapid",
+  "SK Sturm",
+  "Sturm Graz",
+  "TSV Hartberg",
+  "WAC",
+  "WSG Tirol",
+  "Wolfsberger AC"
+ ],
+ "stadiums": [
+  "Allianz Stadion",
+  "Ernst-Happel-Stadion",
+  "Generali Arena Wien",
+  "Merkur Arena",
+  "Raiffeisen Arena",
+  "Red Bull Arena Salzburg"
+ ],
+ "people": [
+  "David Alaba",
+  "Ernst Happel",
+  "Hans Krankl",
+  "Herbert Prohaska",
+  "Marcel Sabitzer",
+  "Marko Arnautović",
+  "Toni Polster"
+ ],
+ "words": [
+  "Admira",
+  "LASK"
+ ]
+}

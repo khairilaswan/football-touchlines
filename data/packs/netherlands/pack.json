@@ -1,0 +1,78 @@
+{
+ "key": "netherlands",
+ "name": "Netherlands: fictional top two divisions",
+ "country": "Netherlands",
+ "nation_code": "NED",
+ "start_date": "2026-07-01",
+ "regions": [
+  {
+   "name": "Groningen",
+   "half": "north"
+  },
+  {
+   "name": "Friesland",
+   "half": "north"
+  },
+  {
+   "name": "Drenthe",
+   "half": "north"
+  },
+  {
+   "name": "Overijssel",
+   "half": "north"
+  },
+  {
+   "name": "Flevoland",
+   "half": "north"
+  },
+  {
+   "name": "Gelderland",
+   "half": "north"
+  },
+  {
+   "name": "Noord-Holland",
+   "half": "north"
+  },
+  {
+   "name": "Utrecht",
+   "half": "north"
+  },
+  {
+   "name": "Zuid-Holland",
+   "half": "south"
+  },
+  {
+   "name": "Zeeland",
+   "half": "south"
+  },
+  {
+   "name": "Noord-Brabant",
+   "half": "south"
+  },
+  {
+   "name": "Limburg",
+   "half": "south"
+  }
+ ],
+ "coefficient": 61.0,
+ "nation": {
+  "association": "Netherlands Football Association",
+  "short_name": "Netherlands",
+  "nickname": "Oranje",
+  "region": "Western Europe",
+  "capital": "Amsterdam",
+  "population_m": 17.9,
+  "currency": "Euro",
+  "exchange_rate": 1.17,
+  "reputation": 82,
+  "youth_rating": 84,
+  "game_importance": 90,
+  "development": 86,
+  "economy": 88,
+  "national_stadium": {
+   "name": "Nationaal Stadion aan de Amstel",
+   "city": "Amsterdam",
+   "capacity": 55000
+  }
+ }
+}

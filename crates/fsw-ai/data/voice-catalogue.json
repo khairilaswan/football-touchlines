@@ -1,0 +1,67 @@
+{
+  "sherpa": {
+    "repo": "k2-fsa/sherpa-onnx",
+    "version": "v1.13.8",
+    "licence": "Apache-2.0",
+    "assets": {
+      "windows-x86_64": "win-x64-shared-MT-Release.tar.bz2",
+      "linux-x86_64": "linux-x64-shared.tar.bz2",
+      "macos-aarch64": "osx-arm64-shared.tar.bz2",
+      "macos-x86_64": "osx-universal2-shared.tar.bz2"
+    }
+  },
+  "kokoro": {
+    "name": "Kokoro 82M (int8)",
+    "url": "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/kokoro-int8-multi-lang-v1_0.tar.bz2",
+    "dir": "kokoro-int8-multi-lang-v1_0",
+    "size_mb": 132,
+    "licence": "Apache-2.0"
+  },
+  "uv": {
+    "repo": "astral-sh/uv",
+    "licence": "Apache-2.0 OR MIT",
+    "assets": {
+      "windows-x86_64": "uv-x86_64-pc-windows-msvc.zip",
+      "linux-x86_64": "uv-x86_64-unknown-linux-gnu.tar.gz",
+      "macos-aarch64": "uv-aarch64-apple-darwin.tar.gz",
+      "macos-x86_64": "uv-x86_64-apple-darwin.tar.gz"
+    }
+  },
+  "chatterbox": {
+    "name": "Chatterbox",
+    "package": "chatterbox-tts==0.1.7",
+    "python": "3.12",
+    "torch": "2.7.1",
+    "cuda_index": "https://download.pytorch.org/whl/cu128",
+    "licence": "MIT",
+    "min_vram_gb": 4.0,
+    "size_gb": 6.0
+  },
+  "whisper": {
+    "name": "faster-whisper (small)",
+    "package": "faster-whisper",
+    "model": "small",
+    "licence": "MIT",
+    "size_gb": 0.6
+  },
+  "engines": [
+    {
+      "id": "builtin",
+      "name": "Built-in voice (Kokoro)",
+      "licence": "Apache-2.0 (Kokoro, sherpa-onnx). The engine also downloads espeak-ng's pronunciation data (GPL-3.0), run as a separate program and never shipped with the game.",
+      "about": "Fast and light: runs on the processor, about 160 MB. Clear voices with accents; little emotion beyond pace. The fallback on every PC."
+    },
+    {
+      "id": "chatterbox",
+      "name": "Chatterbox (emotion)",
+      "licence": "MIT (Chatterbox), BSD (PyTorch), Apache-2.0/MIT (uv). Adds Resemble AI's inaudible Perth watermark to speech.",
+      "about": "Expressive: anger, warmth and excitement come through. Best on an NVIDIA card with about 4 GB free; works on Apple silicon; slow on the processor. About 6 GB of downloads."
+    },
+    {
+      "id": "server",
+      "name": "My own speech server",
+      "licence": "Whatever you run. For testing Orpheus (Apache-2.0) and other engines with an OpenAI-style /v1/audio/speech address, such as Orpheus-FastAPI or Kokoro-FastAPI.",
+      "about": "Point the game at a speech server you run yourself."
+    }
+  ]
+}

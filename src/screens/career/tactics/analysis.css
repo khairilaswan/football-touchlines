@@ -1,0 +1,46 @@
+/* Tactical analysis, match plans and the analyst's desk. */
+.analysis-maps { display: grid; gap: 8px; }
+.analysis-pitch { width: 100%; max-width: 760px; border-radius: 8px; }
+.analysis-pitch .an-grass { fill: #2f7d43; }
+.analysis-pitch .an-lines { stroke: #ffffffaa; stroke-width: 0.35; }
+.analysis-pitch .an-heat { fill: #ffcc33; }
+.analysis-pitch .an-dot { stroke: #fff; stroke-width: 0.35; }
+.analysis-pitch .an-dot.t0 { fill: #1f5fbf; }
+.analysis-pitch .an-dot.t1 { fill: #c0392b; }
+.analysis-pitch .an-num { fill: #fff; font-size: 2.6px; text-anchor: middle; font-weight: 700; }
+.analysis-pitch .an-label { fill: #fff; font-size: 1.9px; text-anchor: middle; paint-order: stroke; stroke: #0006; stroke-width: 0.4px; }
+.analysis-pitch .an-link { stroke: #fff; stroke-linecap: round; }
+.analysis-pitch .an-shot { stroke-width: 0.4; }
+.analysis-pitch .an-shot.goal { fill: #ffcc33; stroke: #fff; }
+.analysis-pitch .an-shot.on { fill: none; stroke: #fff; }
+.analysis-pitch .an-shot.off { fill: #ffffff44; stroke: none; }
+.analysis-pitch .an-act { fill: #fff; stroke: #fff; stroke-width: 0.35; }
+.analysis-pitch .an-act.foul { fill: none; stroke: #ffcc33; }
+.analysis-pitch .an-act.clearance { fill: #9ad0ff; stroke: none; }
+.analysis-pitch .an-arrow { stroke: #ffffffcc; stroke-width: 0.4; fill: none; }
+.an-facts { display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: 12px; color: var(--muted); }
+.analysis-zones { display: grid; gap: 6px; max-width: 520px; }
+.zone-bars { display: grid; gap: 4px; }
+.zone-bars > div { display: grid; grid-template-columns: 110px 1fr 48px; align-items: center; gap: 8px; }
+.zone-bars .bar { height: 10px; border-radius: 5px; background: var(--border); overflow: hidden; }
+.zone-bars .bar i { display: block; height: 100%; background: var(--accent); }
+.coverage { display: grid; gap: 2px; max-width: 360px; aspect-ratio: 105 / 68; background: #2f7d43; padding: 4px; border-radius: 6px; grid-template-rows: repeat(4, 1fr); }
+.coverage-row { display: grid; grid-template-columns: repeat(6, 1fr); gap: 2px; }
+.coverage-row i { border-radius: 3px; background: #ffffff1a; }
+.coverage-row i.open { background: #c0392bcc; }
+ul.plain.good li::before { content: "+ "; color: var(--accent); }
+ul.plain.bad li::before { content: "− "; color: var(--negative); }
+td.good { color: var(--accent); }
+td.bad { color: var(--negative); }
+.plan-rule { display: grid; gap: 8px; margin: 8px 0; background: var(--surface-2); }
+.drill-bars { display: grid; gap: 4px; }
+.drill-bars > div { display: grid; grid-template-columns: minmax(0, 1fr) 36px 30px; gap: 6px; align-items: center; font-size: 11px; }
+.drill-bars .bar { height: 8px; border-radius: 4px; background: var(--border); overflow: hidden; }
+.drill-bars .bar i { display: block; height: 100%; background: var(--accent); }
+.touch-suggestions { display: grid; gap: 6px; }
+.touch-suggestions > div { display: flex; gap: 8px; align-items: center; justify-content: space-between; }
+ul.plain.good li.muted::before, ul.plain.bad li.muted::before { content: none; }
+.card ul.plain + h3, .card p + h3, .card table + h3 { margin-top: 14px; }
+.plan-rule input[type="number"] { width: 64px; min-width: 0; flex: none; }
+.plan-rule .instr select { width: auto; }
+.sp-jobs { width: auto; } .sp-jobs select { width: auto; }

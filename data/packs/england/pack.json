@@ -1,0 +1,92 @@
+{
+ "key": "england",
+ "name": "England: fictional national pyramid",
+ "country": "England",
+ "nation_code": "ENG",
+ "start_date": "2026-07-01",
+ "regions": [
+  {
+   "name": "North East",
+   "half": "north"
+  },
+  {
+   "name": "North West",
+   "half": "north"
+  },
+  {
+   "name": "Yorkshire and the Humber",
+   "half": "north"
+  },
+  {
+   "name": "East Midlands",
+   "half": "north"
+  },
+  {
+   "name": "West Midlands",
+   "half": "south"
+  },
+  {
+   "name": "East of England",
+   "half": "south"
+  },
+  {
+   "name": "London",
+   "half": "south"
+  },
+  {
+   "name": "South East",
+   "half": "south"
+  },
+  {
+   "name": "South West",
+   "half": "south"
+  }
+ ],
+ "abroad": [
+  "italy",
+  "spain",
+  "germany",
+  "france",
+  "netherlands",
+  "portugal",
+  "belgium",
+  "turkey",
+  "czechia",
+  "greece",
+  "norway",
+  "poland",
+  "denmark",
+  "austria",
+  "switzerland",
+  "scotland",
+  "sweden",
+  "croatia",
+  "serbia",
+  "hungary",
+  "ukraine",
+  "romania",
+  "cyprus",
+  "slovakia"
+ ],
+ "coefficient": 95.0,
+ "nation": {
+  "association": "The Football Association",
+  "short_name": "",
+  "nickname": "The Three Lions",
+  "region": "Northern Europe",
+  "capital": "London",
+  "population_m": 57.0,
+  "currency": "Pound sterling",
+  "exchange_rate": 1.0,
+  "reputation": 86,
+  "youth_rating": 82,
+  "game_importance": 95,
+  "development": 92,
+  "economy": 88,
+  "national_stadium": {
+   "name": "National Stadium",
+   "city": "London",
+   "capacity": 90000
+  }
+ }
+}

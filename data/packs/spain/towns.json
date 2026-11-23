@@ -1,0 +1,327 @@
+[
+ {
+  "name": "Madrid",
+  "region": "Comunidad de Madrid",
+  "population_k": 3300
+ },
+ {
+  "name": "Barcelona",
+  "region": "Cataluña",
+  "population_k": 1620
+ },
+ {
+  "name": "Valencia",
+  "region": "Comunidad Valenciana",
+  "population_k": 800
+ },
+ {
+  "name": "Sevilla",
+  "region": "Andalucía",
+  "population_k": 685
+ },
+ {
+  "name": "Zaragoza",
+  "region": "Aragón",
+  "population_k": 675
+ },
+ {
+  "name": "Málaga",
+  "region": "Andalucía",
+  "population_k": 580
+ },
+ {
+  "name": "Murcia",
+  "region": "Región de Murcia",
+  "population_k": 460
+ },
+ {
+  "name": "Palma",
+  "region": "Islas Baleares",
+  "population_k": 420
+ },
+ {
+  "name": "Las Palmas",
+  "region": "Islas Canarias",
+  "population_k": 380
+ },
+ {
+  "name": "Bilbao",
+  "region": "País Vasco",
+  "population_k": 345
+ },
+ {
+  "name": "Alicante",
+  "region": "Comunidad Valenciana",
+  "population_k": 340
+ },
+ {
+  "name": "Córdoba",
+  "region": "Andalucía",
+  "population_k": 320
+ },
+ {
+  "name": "Valladolid",
+  "region": "Castilla y León",
+  "population_k": 298
+ },
+ {
+  "name": "Vigo",
+  "region": "Galicia",
+  "population_k": 295
+ },
+ {
+  "name": "Gijón",
+  "region": "Asturias",
+  "population_k": 270
+ },
+ {
+  "name": "L'Hospitalet",
+  "region": "Cataluña",
+  "population_k": 265
+ },
+ {
+  "name": "Vitoria-Gasteiz",
+  "region": "País Vasco",
+  "population_k": 255
+ },
+ {
+  "name": "A Coruña",
+  "region": "Galicia",
+  "population_k": 245
+ },
+ {
+  "name": "Elche",
+  "region": "Comunidad Valenciana",
+  "population_k": 235
+ },
+ {
+  "name": "Granada",
+  "region": "Andalucía",
+  "population_k": 230
+ },
+ {
+  "name": "Oviedo",
+  "region": "Asturias",
+  "population_k": 220
+ },
+ {
+  "name": "Badalona",
+  "region": "Cataluña",
+  "population_k": 220
+ },
+ {
+  "name": "Terrassa",
+  "region": "Cataluña",
+  "population_k": 220
+ },
+ {
+  "name": "Cartagena",
+  "region": "Región de Murcia",
+  "population_k": 215
+ },
+ {
+  "name": "Sabadell",
+  "region": "Cataluña",
+  "population_k": 215
+ },
+ {
+  "name": "Jerez",
+  "region": "Andalucía",
+  "population_k": 212
+ },
+ {
+  "name": "Móstoles",
+  "region": "Comunidad de Madrid",
+  "population_k": 210
+ },
+ {
+  "name": "Santa Cruz",
+  "region": "Islas Canarias",
+  "population_k": 208
+ },
+ {
+  "name": "Pamplona",
+  "region": "Navarra",
+  "population_k": 203
+ },
+ {
+  "name": "Almería",
+  "region": "Andalucía",
+  "population_k": 200
+ },
+ {
+  "name": "Alcalá",
+  "region": "Comunidad de Madrid",
+  "population_k": 195
+ },
+ {
+  "name": "Fuenlabrada",
+  "region": "Comunidad de Madrid",
+  "population_k": 192
+ },
+ {
+  "name": "Leganés",
+  "region": "Comunidad de Madrid",
+  "population_k": 190
+ },
+ {
+  "name": "San Sebastián",
+  "region": "País Vasco",
+  "population_k": 187
+ },
+ {
+  "name": "Getafe",
+  "region": "Comunidad de Madrid",
+  "population_k": 185
+ },
+ {
+  "name": "Burgos",
+  "region": "Castilla y León",
+  "population_k": 175
+ },
+ {
+  "name": "Albacete",
+  "region": "Castilla-La Mancha",
+  "population_k": 173
+ },
+ {
+  "name": "Santander",
+  "region": "Cantabria",
+  "population_k": 172
+ },
+ {
+  "name": "Castellón",
+  "region": "Comunidad Valenciana",
+  "population_k": 172
+ },
+ {
+  "name": "Alcorcón",
+  "region": "Comunidad de Madrid",
+  "population_k": 170
+ },
+ {
+  "name": "Logroño",
+  "region": "La Rioja",
+  "population_k": 150
+ },
+ {
+  "name": "Badajoz",
+  "region": "Extremadura",
+  "population_k": 150
+ },
+ {
+  "name": "Marbella",
+  "region": "Andalucía",
+  "population_k": 145
+ },
+ {
+  "name": "Salamanca",
+  "region": "Castilla y León",
+  "population_k": 143
+ },
+ {
+  "name": "Huelva",
+  "region": "Andalucía",
+  "population_k": 143
+ },
+ {
+  "name": "Lleida",
+  "region": "Cataluña",
+  "population_k": 140
+ },
+ {
+  "name": "Tarragona",
+  "region": "Cataluña",
+  "population_k": 135
+ },
+ {
+  "name": "León",
+  "region": "Castilla y León",
+  "population_k": 122
+ },
+ {
+  "name": "Algeciras",
+  "region": "Andalucía",
+  "population_k": 122
+ },
+ {
+  "name": "Cádiz",
+  "region": "Andalucía",
+  "population_k": 115
+ },
+ {
+  "name": "Jaén",
+  "region": "Andalucía",
+  "population_k": 112
+ },
+ {
+  "name": "Ourense",
+  "region": "Galicia",
+  "population_k": 105
+ },
+ {
+  "name": "Girona",
+  "region": "Cataluña",
+  "population_k": 102
+ },
+ {
+  "name": "Lugo",
+  "region": "Galicia",
+  "population_k": 98
+ },
+ {
+  "name": "Santiago",
+  "region": "Galicia",
+  "population_k": 98
+ },
+ {
+  "name": "Cáceres",
+  "region": "Extremadura",
+  "population_k": 96
+ },
+ {
+  "name": "Toledo",
+  "region": "Castilla-La Mancha",
+  "population_k": 85
+ },
+ {
+  "name": "Talavera",
+  "region": "Castilla-La Mancha",
+  "population_k": 83
+ },
+ {
+  "name": "Ferrol",
+  "region": "Galicia",
+  "population_k": 64
+ },
+ {
+  "name": "Ponferrada",
+  "region": "Castilla y León",
+  "population_k": 64
+ },
+ {
+  "name": "Mérida",
+  "region": "Extremadura",
+  "population_k": 60
+ },
+ {
+  "name": "Huesca",
+  "region": "Aragón",
+  "population_k": 53
+ },
+ {
+  "name": "Villarreal",
+  "region": "Comunidad Valenciana",
+  "population_k": 51
+ },
+ {
+  "name": "Soria",
+  "region": "Castilla y León",
+  "population_k": 40
+ },
+ {
+  "name": "Eibar",
+  "region": "País Vasco",
+  "population_k": 27
+ }
+]

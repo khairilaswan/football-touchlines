@@ -1,0 +1,1500 @@
+//! Read-only views of a career for the UI.
+
+use serde::Serialize;
+
+use crate::date::Date;
+use crate::model::{CompetitionKind, Id, Position, SquadRole, StaffRole, World};
+use crate::tactics::{Slot, Tactic, FORMATIONS};
+
+use super::{Career, Fixture, FixtureKind, Ledger, Message, PlayedMatch, Seat};
+
+#[derive(Debug, Clone, Serialize)]
+pub struct KitView {
+    pub primary: String,
+    pub secondary: String,
+    pub pattern: crate::model::KitPattern,
+    /// Seed for the procedural crest (fits a JavaScript number).
+    pub crest: u32,
+    pub code: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct FixtureRow {
+    pub id: u32,
+    pub date: Date,
+    pub competition_id: Id,
+    pub competition: String,
+    pub kind: FixtureKind,
+    pub round_name: String,
+    /// Matchweek (league) or round number.
+    pub round: u16,
+    pub home_id: Id,
+    pub home: String,
+    pub home_kit: KitView,
+    pub away_id: Id,
+    pub away: String,
+    pub away_kit: KitView,
+    pub neutral: bool,
+    pub venue: String,
+    pub home_goals: Option<u8>,
+    pub away_goals: Option<u8>,
+    pub penalties: Option<(u8, u8)>,
+    pub extra_time: bool,
+    pub attendance: Option<u32>,
+    /// 1 or 2 for the legs of a two-legged tie.
+    pub leg: u8,
+    /// Aggregate score after a second leg (home side's, away side's).
+    pub aggregate: Option<(u16, u16)>,
+    /// Kick-off time, "15:00".
+    pub kickoff: String,
+    /// False while the league has still to confirm the time (TV picks come
+    /// about five weeks ahead).
+    pub kickoff_set: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct CareerHeader {
+    pub date: Date,
+    pub weekday: u8,
+    pub season: i32,
+    pub club_id: Id,
+    pub club: String,
+    pub short_name: String,
+    pub kit: KitView,
+    pub seat: Seat,
+    pub competition_id: Id,
+    pub competition: String,
+    pub position: Option<u8>,
+    pub played: u16,
+    pub points: u16,
+    pub expected_position: u8,
+    pub board_confidence: f32,
+    pub balance: i64,
+    pub unread: usize,
+    pub next_fixture: Option<FixtureRow>,
+    pub match_today: bool,
+    pub sacked: bool,
+    pub window_open: bool,
+    /// AI bids for the player's own players waiting for an answer.
+    pub bids_waiting: usize,
+    pub editor_used: bool,
+    /// A press conference is waiting after the last match.
+    pub press_due: bool,
+    /// "Chief scout", "Owner and manager".
+    pub seat_title: String,
+    /// The person the player is, for a person seat.
+    pub person_name: Option<String>,
+    /// Offers waiting for the player's answer as a footballer or agent.
+    pub decisions: usize,
+    /// Unread news stories about the career's club.
+    pub news_unread: usize,
+    /// Kickfeed notifications not yet seen.
+    #[serde(default)]
+    pub kickfeed_unread: usize,
+    /// Sponsorship offers waiting for the owner.
+    pub sponsor_offers: usize,
+    /// Staff proposals waiting for the player's approval.
+    pub duty_proposals: usize,
+    /// Decisions of every kind waiting in the inbox.
+    pub inbox_decisions: usize,
+    /// Budget requests to answer, or a running ultimatum.
+    pub board_alerts: usize,
+    /// Facility problems waiting for an answer.
+    pub facility_alerts: usize,
+    /// The sections the core describes itself (see `career::pages`).
+    pub pages: Vec<super::pages::PageInfo>,
+    /// A manager between jobs.
+    pub out_of_work: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct TableRowView {
+    pub position: u8,
+    pub club_id: Id,
+    pub club: String,
+    pub played: u16,
+    pub won: u16,
+    pub drawn: u16,
+    pub lost: u16,
+    pub goals_for: u16,
+    pub goals_against: u16,
+    pub goal_difference: i32,
+    pub points: u16,
+    pub form: String,
+    /// "promotion", "playoff", "relegation" or "".
+    pub zone: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct TableView {
+    pub competition_id: Id,
+    pub name: String,
+    pub rows: Vec<TableRowView>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct CupRoundView {
+    pub name: String,
+    pub date: Date,
+    pub fixtures: Vec<FixtureRow>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct GroupView {
+    pub name: String,
+    pub rows: Vec<TableRowView>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct CupView {
+    pub competition_id: Id,
+    /// Nation code and name of the cup's country.
+    pub nation: String,
+    pub nation_name: String,
+    pub name: String,
+    pub format: String,
+    pub rounds: Vec<CupRoundView>,
+    pub winner: Option<String>,
+    pub winner_id: Option<Id>,
+    pub user_alive: bool,
+    /// A continental competition (groups, then knockouts).
+    pub continental: bool,
+    /// Continental group tables; zone "promotion" marks the two going through.
+    pub groups: Vec<GroupView>,
+    /// Where the final is played, when known.
+    pub final_venue: Option<String>,
+    /// European competitions: 1 Supereuro, 2 Premieuro, 3 Segundoeuro (0
+    /// for national cups and the old format).
+    #[serde(default)]
+    pub level: u8,
+    /// The league phase table; zone "champions" for 1st-8th (round of 16),
+    /// "playoff" for 9th-24th, "relegation" for those out.
+    pub league: Vec<TableRowView>,
+    /// The four league phase pots, once drawn.
+    pub pots: Vec<Vec<ClubRef>>,
+    /// Where the player's club stands in this competition, in words.
+    pub user_path: Option<String>,
+    /// The association ranking behind the places (European competitions).
+    pub ranking: Vec<NationCoefficient>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct ClubRef {
+    pub id: Id,
+    pub name: String,
+    pub nation: String,
+}
+
+/// One association in the European ranking.
+#[derive(Debug, Clone, Serialize)]
+pub struct NationCoefficient {
+    pub rank: u8,
+    pub code: String,
+    pub name: String,
+    /// Five-season coefficient.
+    pub coefficient: f32,
+    /// Points of the last seasons played, oldest first.
+    pub seasons: Vec<f32>,
+    /// What the rank earns next season, in words.
+    pub places: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct SquadRow {
+    pub id: Id,
+    pub name: String,
+    pub number: Option<u8>,
+    pub position: Position,
+    pub other_positions: Vec<Position>,
+    pub age: u32,
+    pub ability: u8,
+    pub potential_hint: String,
+    pub condition: f32,
+    /// Fresh, tiring or jaded (your club only; others are always fresh).
+    pub freshness: super::training::Freshness,
+    pub injury_days: u16,
+    pub suspended: u8,
+    pub yellows: u8,
+    pub apps: u16,
+    pub goals: u16,
+    pub assists: u16,
+    pub average_rating: Option<f32>,
+    pub wage: i64,
+    pub contract_expires: Option<Date>,
+    pub youth: bool,
+    pub value: i64,
+    pub listed: bool,
+    pub loan_listed: bool,
+    /// Here on loan from this club.
+    pub loan_from: Option<String>,
+    /// Out on loan at this club.
+    pub loaned_to: Option<String>,
+    pub release_clause: Option<i64>,
+    /// Signed a pre-contract elsewhere and leaves in the summer.
+    pub leaving: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct TacticView {
+    pub tactic: Tactic,
+    /// How well each squad player suits each role, 1 to 100.
+    pub role_ratings: std::collections::BTreeMap<Id, std::collections::BTreeMap<crate::tactics::Role, u8>>,
+    pub formations: Vec<String>,
+    /// In-possession spot of each slot.
+    pub slots: Vec<Slot>,
+    /// Out-of-possession spot of each slot.
+    pub oop_slots: Vec<Slot>,
+    /// The line-up the next match would use (slot order), and bench.
+    pub lineup: Vec<Option<Id>>,
+    pub bench: Vec<Id>,
+    pub editable: bool,
+    /// Team familiarity with the shapes, 0 to 1.
+    pub familiarity: f32,
+    /// Each line-up player's familiarity with their in- and
+    /// out-of-possession roles, 0 to 1, by slot.
+    pub role_familiarity: Vec<Option<(f32, f32)>>,
+    /// Names of the saved tactics.
+    pub saved: Vec<String>,
+    /// The next opponent's squad, for opposition instructions.
+    pub opponent: Option<OpponentView>,
+    /// Good and bad role pairings in the tactic.
+    pub chemistry: Vec<crate::tactics::chemistry::Link>,
+    /// Instructions line-up players will not follow.
+    pub objections: Vec<super::will::Objection>,
+    /// The squad fit check: who suits each slot's roles.
+    pub fit: Vec<SlotFit>,
+    /// Roles each squad player likes and dislikes.
+    pub likes: std::collections::BTreeMap<Id, Vec<crate::tactics::Role>>,
+    pub dislikes: std::collections::BTreeMap<Id, Vec<crate::tactics::Role>>,
+    /// Familiarity by part of the tactic (shape, pressing, passing, set pieces), 0 to 100.
+    pub areas: super::familiarity::FamiliarityView,
+    /// The club's own roles and the legend roles, for the role picker.
+    pub custom_roles: Vec<crate::tactics::CustomRole>,
+}
+
+/// One slot of the squad fit check.
+#[derive(Debug, Clone, Serialize)]
+pub struct SlotFit {
+    pub slot: u8,
+    pub role: crate::tactics::Role,
+    pub oop_role: crate::tactics::Role,
+    /// The player in the slot now.
+    pub current: Option<FitCandidate>,
+    /// The best fits in the squad, best first.
+    pub best: Vec<FitCandidate>,
+    /// A short warning when the slot is a weak spot.
+    pub warning: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct FitCandidate {
+    pub id: Id,
+    pub name: String,
+    pub position: Position,
+    /// Average fit for the two roles, 1 to 100.
+    pub fit: u8,
+    /// How well he knows the roles, 0 to 1.
+    pub familiarity: f32,
+    pub likes: bool,
+    pub dislikes: bool,
+    pub available: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct OpponentView {
+    pub club_id: Id,
+    pub name: String,
+    pub formation: String,
+    pub players: Vec<OpponentPlayer>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct OpponentPlayer {
+    pub id: Id,
+    pub name: String,
+    pub position: Position,
+    pub ability: u8,
+    pub foot: crate::model::Foot,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct ManagerOption {
+    pub id: Id,
+    pub name: String,
+    pub reputation: u8,
+    pub formation: String,
+    pub style: String,
+    pub age: u32,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct FinanceView {
+    pub balance: i64,
+    pub wage_budget_weekly: i64,
+    pub transfer_budget: i64,
+    pub player_wages_weekly: i64,
+    pub staff_wages_weekly: i64,
+    pub ticket_price: i64,
+    pub normal_ticket_price: i64,
+    pub stadium: String,
+    pub capacity: u32,
+    pub owner_name: String,
+    pub owner_wealth: i64,
+    pub season: Ledger,
+    pub last_season: Option<Ledger>,
+    pub manager: Option<ManagerOption>,
+    /// Unattached managers, for an owner who does not manage.
+    pub available_managers: Vec<ManagerOption>,
+    pub board_confidence: f32,
+    pub expected_position: u8,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct HistoryView {
+    pub year: i32,
+    pub competition: String,
+    pub position: u8,
+    pub champions: Vec<(String, String)>,
+    pub cup_winners: Vec<(String, String)>,
+}
+
+pub fn kit(world: &World, id: Id, away: bool) -> KitView {
+    world
+        .club(id)
+        .map(|c| {
+            let k = if away { &c.away_kit } else { &c.home_kit };
+            KitView {
+                primary: k.primary.clone(),
+                secondary: k.secondary.clone(),
+                pattern: k.pattern,
+                crest: crate::model::crest_seed32(c.crest_seed),
+                code: c.code.clone(),
+            }
+        })
+        .unwrap_or(KitView { primary: "#888".into(), secondary: "#fff".into(), pattern: crate::model::KitPattern::Plain, crest: 0, code: String::new() })
+}
+
+pub fn fixture_row(world: &World, f: &Fixture) -> FixtureRow {
+    let name = |id: Id| world.club(id).map(|c| c.name.clone()).unwrap_or_default();
+    let venue = if f.neutral {
+        super::neutral_venue(world, f)
+    } else {
+        world.club(f.home).and_then(|c| world.stadium(c.stadium_id)).map(|s| s.name.clone()).unwrap_or_default()
+    };
+    FixtureRow {
+        id: f.id,
+        date: f.date,
+        competition_id: f.competition_id,
+        competition: world.competition(f.competition_id).map(|c| c.short_name.clone()).unwrap_or_else(|| f.round_name.clone()),
+        kind: f.kind,
+        round_name: f.round_name.clone(),
+        round: f.round,
+        home_id: f.home,
+        home: name(f.home),
+        home_kit: kit(world, f.home, false),
+        away_id: f.away,
+        away: name(f.away),
+        away_kit: kit(world, f.away, true),
+        neutral: f.neutral,
+        venue,
+        home_goals: f.result.as_ref().map(|r| r.home_goals),
+        away_goals: f.result.as_ref().map(|r| r.away_goals),
+        penalties: f.result.as_ref().and_then(|r| r.penalties),
+        extra_time: f.result.as_ref().map(|r| r.extra_time).unwrap_or(false),
+        attendance: f.result.as_ref().map(|r| r.attendance),
+        leg: f.leg,
+        aggregate: None,
+        kickoff: super::tv::clock(f.ko()),
+        kickoff_set: f.kickoff > 0 || f.result.is_some(),
+    }
+}
+
+/// A fixture row with the aggregate of a two-legged tie filled in.
+pub fn fixture_row_in(world: &World, career: &Career, f: &Fixture) -> FixtureRow {
+    let mut row = fixture_row(world, f);
+    row.aggregate = f.aggregate(&career.season.fixtures);
+    row
+}
+
+pub fn header(world: &World, career: &Career) -> CareerHeader {
+    let club = world.club(career.club_id).expect("career club");
+    let table = career.table(club.competition_id);
+    let pos = table.iter().position(|r| r.club_id == club.id);
+    let row = pos.map(|p| &table[p]);
+    let cs = &career.clubs[&club.id];
+    let next = career.next_fixture();
+    CareerHeader {
+        date: career.date,
+        weekday: career.date.weekday(),
+        season: career.season.year,
+        club_id: club.id,
+        club: club.name.clone(),
+        short_name: club.short_name.clone(),
+        kit: kit(world, club.id, false),
+        seat: career.seat,
+        competition_id: club.competition_id,
+        competition: world.competition(club.competition_id).map(|c| c.name.clone()).unwrap_or_default(),
+        position: pos.map(|p| p as u8 + 1),
+        played: row.map(|r| r.played).unwrap_or(0),
+        points: row.map(|r| r.points).unwrap_or(0),
+        expected_position: cs.expected_position,
+        board_confidence: cs.board_confidence,
+        balance: club.finances.balance,
+        unread: career.inbox.iter().filter(|m| !m.read).count(),
+        match_today: next.map(|f| f.date == career.date).unwrap_or(false) && super::roles::follows_matches(career),
+        next_fixture: next.map(|f| fixture_row(world, f)),
+        sacked: career.sacked,
+        window_open: super::market::window_closes(career.date).is_some(),
+        bids_waiting: career.market.deals.iter().filter(|d| d.stage == super::market::Stage::AwaitingUser).count(),
+        editor_used: career.editor_used,
+        press_due: career.talk.press_due.is_some() && career.seat.manager,
+        seat_title: career.seat.title().to_string(),
+        person_name: super::roles::me(career).map(|w| crate::talk::name(world, career, w)).or_else(|| career.profile.name()),
+        decisions: super::roles::view::role_view(world, career).offers.len(),
+        news_unread: super::news::unread_ours(career),
+        kickfeed_unread: career.kickfeed.unread(),
+        sponsor_offers: if career.seat.owner { career.commercial.offers.len() } else { 0 },
+        duty_proposals: super::duties::waiting(career),
+        inbox_decisions: super::inbox::waiting(world, career),
+        board_alerts: super::board::alerts(career),
+        facility_alerts: career.facilities.situations.len(),
+        pages: super::pages::list(world, career),
+        out_of_work: super::extra::jobs::out_of_work(career),
+    }
+}
+
+pub fn club_fixtures(world: &World, career: &Career, club_id: Id) -> Vec<FixtureRow> {
+    let mut v: Vec<&Fixture> = career.season.fixtures.iter().filter(|f| f.home == club_id || f.away == club_id).collect();
+    v.sort_by_key(|f| (f.date, f.id));
+    v.into_iter().map(|f| fixture_row(world, f)).collect()
+}
+
+/// Results and fixtures for one competition on and around a date.
+pub fn competition_fixtures(world: &World, career: &Career, competition_id: Id) -> Vec<FixtureRow> {
+    let mut v: Vec<&Fixture> = career.season.fixtures.iter().filter(|f| f.competition_id == competition_id).collect();
+    v.sort_by_key(|f| (f.date, f.ko(), f.id));
+    v.into_iter().map(|f| fixture_row_in(world, career, f)).collect()
+}
+
+pub fn table(world: &World, career: &Career, competition_id: Id) -> Option<TableView> {
+    let comp = world.competition(competition_id)?;
+    if comp.kind != CompetitionKind::League {
+        return None;
+    }
+    let rows = career.table(competition_id);
+    let n = rows.len() as u8;
+    let auto = comp.auto_promotion;
+    let rel = comp.relegation;
+    let playoff = comp.playoff_places;
+    let champions_only = comp.tier == Some(1);
+    let out = rows
+        .iter()
+        .enumerate()
+        .map(|(i, r)| {
+            let pos = i as u8 + 1;
+            let zone = if champions_only && pos == 1 {
+                "champions"
+            } else if pos <= auto {
+                "promotion"
+            } else if playoff.map(|(a, b)| pos >= a && pos <= b).unwrap_or(false) {
+                "playoff"
+            } else if pos > n.saturating_sub(rel) {
+                "relegation"
+            } else {
+                ""
+            };
+            TableRowView {
+                position: pos,
+                club_id: r.club_id,
+                club: world.club(r.club_id).map(|c| c.name.clone()).unwrap_or_default(),
+                played: r.played,
+                won: r.won,
+                drawn: r.drawn,
+                lost: r.lost,
+                goals_for: r.goals_for,
+                goals_against: r.goals_against,
+                goal_difference: i32::from(r.goals_for) - i32::from(r.goals_against),
+                points: r.points,
+                form: r.form.iter().collect(),
+                zone: zone.into(),
+            }
+        })
+        .collect();
+    Some(TableView { competition_id, name: comp.name.clone(), rows: out })
+}
+
+/// Every cup, those of the player's own nation first.
+pub fn cups(world: &World, career: &Career) -> Vec<CupView> {
+    cups_for(world, career, None)
+}
+
+/// Every cup, but with rounds, fixtures and groups filled in only for the
+/// cups of one nation (by its display name; None: the first listed, the
+/// player's own). The others come as names only, so the screen gets what it
+/// shows and loads another nation's cups when it is picked.
+pub fn cups_for(world: &World, career: &Career, nation: Option<&str>) -> Vec<CupView> {
+    let mut out = Vec::new();
+    let own = world.club_nation(career.club_id).to_string();
+    let mut comps: Vec<&crate::model::Competition> = world.competitions.iter().filter(|c| c.kind == CompetitionKind::Cup).collect();
+    // Own nation, then the continental competitions, then the rest.
+    comps.sort_by_key(|c| (c.nation != own, c.nation != crate::model::CONTINENTAL));
+    let shown = nation.map(str::to_string).or_else(|| comps.first().map(|c| world.nation_name(&c.nation)));
+    for comp in comps {
+        if shown.as_deref().is_some_and(|n| n != world.nation_name(&comp.nation)) {
+            let state = career.season.cups.iter().find(|c| c.competition_id == comp.id);
+            let cont = career.season.continental.iter().find(|c| c.competition_id == comp.id);
+            out.push(CupView {
+                competition_id: comp.id,
+                nation: comp.nation.clone(),
+                nation_name: world.nation_name(&comp.nation),
+                name: comp.name.clone(),
+                format: String::new(),
+                rounds: Vec::new(),
+                winner: state.and_then(|s| s.winner).or(cont.and_then(|s| s.winner)).and_then(|id| world.club(id)).map(|c| c.name.clone()),
+                winner_id: None,
+                user_alive: false,
+                continental: comp.is_continental(),
+                groups: Vec::new(),
+                final_venue: None,
+                level: if comp.is_continental() { comp.level } else { 0 },
+                league: Vec::new(),
+                pots: Vec::new(),
+                user_path: None,
+                ranking: Vec::new(),
+            });
+            continue;
+        }
+        let fixtures: Vec<&Fixture> = career.season.fixtures.iter().filter(|f| f.competition_id == comp.id).collect();
+        let mut rounds: Vec<CupRoundView> = Vec::new();
+        let mut round_nos: Vec<u16> = fixtures.iter().map(|f| f.round).collect();
+        round_nos.sort_unstable();
+        round_nos.dedup();
+        for r in round_nos {
+            let mut fs: Vec<&&Fixture> = fixtures.iter().filter(|f| f.round == r).collect();
+            fs.sort_by_key(|f| f.id);
+            let first = fs[0];
+            // Continental group matchdays cover every group.
+            let euro = career.season.euro.iter().any(|c| c.competition_id == comp.id);
+            let name = if euro {
+                // Paths share a round: name it by the stage and leg alone.
+                first.round_name.replace(" (Champions Path)", "").replace(" (League Path)", "")
+            } else if comp.is_continental() && r <= super::continental::GROUP_ROUNDS {
+                format!("Group matchday {r}")
+            } else {
+                first.round_name.clone()
+            };
+            rounds.push(CupRoundView { name, date: first.date, fixtures: fs.iter().map(|f| fixture_row_in(world, career, f)).collect() });
+        }
+        let cont = career.season.continental.iter().find(|c| c.competition_id == comp.id);
+        if let Some(st) = cont {
+            for r in st.rounds.iter().filter(|r| !r.drawn) {
+                for (i, d) in r.dates.iter().enumerate() {
+                    let name = match (r.dates.len(), i) {
+                        (2, 0) => format!("{}, first leg", r.name),
+                        (2, _) => format!("{}, second leg", r.name),
+                        _ => r.name.clone(),
+                    };
+                    rounds.push(CupRoundView { name, date: *d, fixtures: Vec::new() });
+                }
+            }
+        }
+        let eu = career.season.euro.iter().find(|c| c.competition_id == comp.id);
+        if let Some(cup) = eu {
+            // Rounds still to come, so the whole schedule is visible.
+            let mut seen: Vec<super::euro::Stage> = Vec::new();
+            for r in cup.qualifying.iter().filter(|r| !r.drawn) {
+                if seen.contains(&r.stage) || cup.qualifying.iter().any(|x| x.stage == r.stage && x.drawn) {
+                    continue;
+                }
+                seen.push(r.stage);
+                rounds.push(CupRoundView { name: format!("{}, first leg", r.stage.name()), date: r.dates[0], fixtures: Vec::new() });
+                rounds.push(CupRoundView { name: format!("{}, second leg", r.stage.name()), date: r.dates[1], fixtures: Vec::new() });
+            }
+            if !cup.league_drawn {
+                for (i, d) in cup.league_dates.iter().enumerate() {
+                    rounds.push(CupRoundView { name: format!("League phase, matchday {}", i + 1), date: *d, fixtures: Vec::new() });
+                }
+            }
+            for r in cup.knockout.iter().filter(|r| !r.drawn) {
+                if r.two_legged() {
+                    rounds.push(CupRoundView { name: format!("{}, first leg", r.stage.name()), date: r.dates[0], fixtures: Vec::new() });
+                    rounds.push(CupRoundView { name: format!("{}, second leg", r.stage.name()), date: r.dates[1], fixtures: Vec::new() });
+                } else {
+                    rounds.push(CupRoundView { name: r.stage.name().to_string(), date: r.dates[0], fixtures: Vec::new() });
+                }
+            }
+            rounds.sort_by_key(|r| r.date);
+        }
+        let state = career.season.cups.iter().find(|c| c.competition_id == comp.id);
+        // Rounds still to be drawn, so the whole schedule is visible.
+        if let Some(st) = state {
+            let last = st.rounds.len().saturating_sub(1);
+            for (ri, r) in st.rounds.iter().enumerate().filter(|(_, r)| !r.drawn) {
+                let name = if ri == last { "Final".to_string() } else { format!("Round {}", ri + 1) };
+                rounds.push(CupRoundView { name, date: r.date, fixtures: Vec::new() });
+            }
+        }
+        let winner = state.and_then(|s| s.winner).or(cont.and_then(|s| s.winner)).or(eu.and_then(|s| s.winner)).or_else(|| {
+            // The Shield is a single fixture.
+            comp.is_super_cup().then(|| fixtures.first().and_then(|f| f.result.as_ref().map(|r| if r.winner() == Some(1) { f.away } else { f.home }))).flatten()
+        });
+        let user = career.club_id;
+        let user_alive = match state {
+            Some(s) => {
+                s.winner.is_none()
+                    && (s.alive.contains(&user)
+                        || fixtures.iter().any(|f| f.result.is_none() && (f.home == user || f.away == user))
+                        || s.rounds.iter().any(|r| !r.drawn && r.entrants.contains(&user)))
+            }
+            None => match (cont, eu) {
+                (Some(st), _) => super::continental::still_in(career, st, user),
+                (_, Some(cup)) => super::euro::still_in(career, cup, user),
+                _ => fixtures.iter().any(|f| f.result.is_none() && (f.home == user || f.away == user)),
+            },
+        };
+        let groups: Vec<GroupView> = cont
+            .map(|st| {
+                (0..st.groups.len())
+                    .map(|g| {
+                        let table = super::continental::group_table(career, st, g);
+                        let rows = table
+                            .iter()
+                            .enumerate()
+                            .map(|(i, r)| TableRowView {
+                                position: i as u8 + 1,
+                                club_id: r.club_id,
+                                club: world.club(r.club_id).map(|c| c.name.clone()).unwrap_or_default(),
+                                played: r.played,
+                                won: r.won,
+                                drawn: r.drawn,
+                                lost: r.lost,
+                                goals_for: r.goals_for,
+                                goals_against: r.goals_against,
+                                goal_difference: i32::from(r.goals_for) - i32::from(r.goals_against),
+                                points: r.points,
+                                form: r.form.iter().collect(),
+                                zone: if i < 2 { "promotion".into() } else { String::new() },
+                            })
+                            .collect();
+                        GroupView { name: format!("Group {}", ["A", "B", "C", "D"].get(g).copied().unwrap_or("?")), rows }
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        let final_venue = cont.map(|st| world.national_stadium(&st.host)).or(eu.map(|c| world.national_stadium(&c.host))).or_else(|| {
+            if comp.is_continental_super() {
+                fixtures.first().and_then(|f| f.venue.clone())
+            } else {
+                None
+            }
+        });
+        out.push(CupView {
+            competition_id: comp.id,
+            nation: comp.nation.clone(),
+            nation_name: world.nation_name(&comp.nation),
+            name: comp.name.clone(),
+            format: comp.format.clone(),
+            rounds,
+            winner: winner.and_then(|w| world.club(w).map(|c| c.name.clone())),
+            winner_id: winner,
+            user_alive,
+            continental: comp.nation == crate::model::CONTINENTAL,
+            groups,
+            final_venue,
+            level: if comp.is_continental() { comp.level } else { 0 },
+            league: eu.map(|c| euro_league_rows(world, career, c)).unwrap_or_default(),
+            pots: eu
+                .map(|c| {
+                    c.pots
+                        .iter()
+                        .map(|p| p.iter().map(|&id| ClubRef { id, name: world.club(id).map(|x| x.name.clone()).unwrap_or_default(), nation: world.club_nation(id).to_string() }).collect())
+                        .collect()
+                })
+                .unwrap_or_default(),
+            user_path: eu.and_then(|c| euro_user_path(world, career, c)),
+            ranking: if comp.nation == crate::model::CONTINENTAL && comp.is_continental() { euro_ranking(world) } else { Vec::new() },
+        });
+    }
+    out
+}
+
+/// The league phase table with its zones.
+fn euro_league_rows(world: &World, career: &Career, cup: &super::euro::EuroCup) -> Vec<TableRowView> {
+    if !cup.league_drawn {
+        return Vec::new();
+    }
+    super::euro::league_table(career, cup)
+        .iter()
+        .enumerate()
+        .map(|(i, r)| TableRowView {
+            position: i as u8 + 1,
+            club_id: r.club_id,
+            club: world.club(r.club_id).map(|c| c.name.clone()).unwrap_or_default(),
+            played: r.played,
+            won: r.won,
+            drawn: r.drawn,
+            lost: r.lost,
+            goals_for: r.goals_for,
+            goals_against: r.goals_against,
+            goal_difference: i32::from(r.goals_for) - i32::from(r.goals_against),
+            points: r.points,
+            form: r.form.iter().collect(),
+            zone: match i {
+                0..=7 => "champions".into(),
+                8..=23 => "playoff".into(),
+                _ => "relegation".into(),
+            },
+        })
+        .collect()
+}
+
+/// Where the player's club stands in a European competition.
+fn euro_user_path(world: &World, career: &Career, cup: &super::euro::EuroCup) -> Option<String> {
+    let user = career.club_id;
+    if !cup.entrants.contains(&user) {
+        return None;
+    }
+    let name = world.club(user).map(|c| c.name.clone()).unwrap_or_default();
+    if cup.winner == Some(user) {
+        return Some(format!("{name} won it."));
+    }
+    if let Some(pos) = cup.league_position(user) {
+        let out = cup.knockout.iter().find(|r| r.losers.contains(&user)).map(|r| format!(" Knocked out in the {}.", r.stage.name().to_lowercase())).unwrap_or_default();
+        let next = match pos {
+            1..=8 => "straight into the round of 16",
+            9..=24 => "into the knockout play-offs",
+            _ => "out",
+        };
+        return Some(format!("{name} finished {} in the league phase and went {next}.{out}", super::ordinal(pos as u8)));
+    }
+    if cup.league_clubs.contains(&user) {
+        return Some(format!("{name} are in the league phase."));
+    }
+    for r in cup.qualifying.iter().rev() {
+        if r.losers.contains(&user) {
+            return Some(format!("{name} went out in the {}.", r.title().to_lowercase()));
+        }
+        if r.entrants.contains(&user) {
+            return Some(format!("{name} are in the {}.", r.title().to_lowercase()));
+        }
+    }
+    Some(format!("{name} dropped into the {} from the competition above.", world.competition(cup.competition_id).map(|c| c.name.clone()).unwrap_or_default()))
+}
+
+/// The association ranking with what each place is worth.
+pub fn euro_ranking(world: &World) -> Vec<NationCoefficient> {
+    super::euro::ranking(world)
+        .iter()
+        .enumerate()
+        .map(|(i, code)| {
+            let n = world.nations.iter().find(|n| &n.code == code);
+            let hist: Vec<f32> = n.map(|n| n.record.profile.coefficient_history.iter().rev().take(5).rev().map(|h| h.1).collect()).unwrap_or_default();
+            NationCoefficient {
+                rank: i as u8 + 1,
+                code: code.clone(),
+                name: world.nation_name(code),
+                coefficient: super::euro::nation_coefficient(world, code),
+                seasons: hist,
+                places: super::euro::places_text(i + 1),
+            }
+        })
+        .collect()
+}
+
+fn potential_hint(ability: u8, potential: u8, age: u32) -> String {
+    let room = potential.saturating_sub(ability);
+    match (age, room) {
+        (0..=23, 15..) => "Could become much better".into(),
+        (0..=23, 6..=14) => "Still improving".into(),
+        (_, 0..=2) if age >= 31 => "Past their best".into(),
+        _ => "Near their peak".into(),
+    }
+}
+
+pub fn squad(world: &World, career: &Career, club_id: Id) -> Vec<SquadRow> {
+    let name = |id: Id| world.club(id).map(|c| c.name.clone());
+    let mut rows: Vec<SquadRow> = world
+        .players
+        .iter()
+        .filter(|p| p.club_id == Some(club_id) || p.loan.as_ref().map(|l| l.parent_id == club_id).unwrap_or(false))
+        .map(|p| {
+            let s = career.players.get(&p.id).cloned().unwrap_or_default();
+            let age = world.age(&p.person);
+            SquadRow {
+                id: p.id,
+                name: p.person.full_name(),
+                number: p.contract.as_ref().and_then(|c| c.squad_number),
+                position: p.position,
+                other_positions: p.other_positions.clone(),
+                age,
+                ability: p.ability,
+                potential_hint: potential_hint(p.ability, p.hidden.potential, age),
+                condition: s.condition,
+                freshness: career.training.players.get(&p.id).map(|t| super::training::Freshness::of(t.jaded)).unwrap_or(super::training::Freshness::Fresh),
+                injury_days: s.injury_days,
+                suspended: s.suspended,
+                yellows: s.yellows,
+                apps: s.apps,
+                goals: s.goals,
+                assists: s.assists,
+                average_rating: (s.apps > 0).then(|| (s.rating_sum / f32::from(s.apps) * 10.0).round() / 10.0),
+                wage: p.contract.as_ref().map(|c| c.wage_weekly).unwrap_or(0),
+                contract_expires: p.contract.as_ref().map(|c| c.expires),
+                youth: p.squad == SquadRole::Youth,
+                value: p.value,
+                listed: career.market.listed.contains(&p.id),
+                loan_listed: career.market.loan_listed.contains(&p.id),
+                loan_from: p.loan.as_ref().filter(|_| p.club_id == Some(club_id)).and_then(|l| name(l.parent_id)),
+                loaned_to: p.loan.as_ref().filter(|l| l.parent_id == club_id).and_then(|_| p.club_id.and_then(name)),
+                release_clause: p.contract.as_ref().and_then(|c| c.release_clause),
+                leaving: super::market::has_pre_contract(career, p.id),
+            }
+        })
+        .collect();
+    rows.sort_by(|a, b| {
+        a.loaned_to
+            .is_some()
+            .cmp(&b.loaned_to.is_some())
+            .then(a.youth.cmp(&b.youth))
+            .then(pos_order(a.position).cmp(&pos_order(b.position)))
+            .then(b.ability.cmp(&a.ability))
+    });
+    rows
+}
+
+fn pos_order(p: Position) -> u8 {
+    Position::ALL.iter().position(|x| *x == p).unwrap_or(0) as u8
+}
+
+pub fn tactic(world: &World, career: &Career) -> TacticView {
+    let club = career.club_id;
+    let tactic = super::sheets::club_tactic(world, career, club);
+    let sheet = super::sheets::build_sheet(world, career, club, false);
+    let slots = tactic.slots();
+    // Map the sheet back onto formation slots (sheets drop empty slots).
+    let mut lineup: Vec<Option<Id>> = vec![None; slots.len()];
+    let mut used = vec![false; sheet.slots.len()];
+    for (i, slot) in slots.iter().enumerate() {
+        if let Some(k) = (0..sheet.slots.len()).find(|&k| !used[k] && sheet.slots[k] == *slot) {
+            used[k] = true;
+            lineup[i] = Some(sheet.starters[k].id);
+        }
+    }
+    let mut tactic = tactic;
+    tactic.plans = tactic.slot_plans();
+    let oop_slots = tactic.oop_slots();
+    let role_ratings =
+        world.squad(club).map(|p| (p.id, crate::tactics::Role::ALL.iter().map(|&r| (r, crate::tactics::roles::role_rating(p, r))).collect())).collect();
+    let t = &career.training;
+    let familiarity = super::training::team_familiarity(t, &tactic.formation, tactic.oop_formation.as_deref());
+    let role_familiarity = lineup
+        .iter()
+        .enumerate()
+        .map(|(k, id)| {
+            let p = world.player((*id)?)?;
+            let plan = tactic.plans.get(k)?;
+            let f = |r| super::training::role_familiarity(t, p.id, p.position, r);
+            Some((f(plan.role), f(plan.oop(oop_slots[k].position))))
+        })
+        .collect();
+    let opponent = career.next_fixture().map(|f| if f.home == club { f.away } else { f.home }).and_then(|opp| {
+        let c = world.club(opp)?;
+        let mut players: Vec<OpponentPlayer> = world
+            .squad(opp)
+            .map(|p| OpponentPlayer {
+                id: p.id,
+                name: p.person.full_name(),
+                position: p.position,
+                ability: super::market::known_ability(world, career, p).0,
+                foot: p.foot,
+            })
+            .collect();
+        players.sort_by_key(|p| (p.position as u8, std::cmp::Reverse(p.ability)));
+        Some(OpponentView { club_id: opp, name: c.name.clone(), formation: super::sheets::club_tactic(world, career, opp).formation, players })
+    });
+    let chemistry = crate::tactics::chemistry::links(&slots, &oop_slots, &tactic.plans);
+    let objections = super::will::objections(world, career, &slots, &tactic.plans, &tactic.instructions, &lineup);
+    let squad: Vec<&crate::model::Player> = world.squad(club).filter(|p| p.club_id == Some(club)).collect();
+    let likes = squad.iter().map(|p| (p.id, p.record.preferred_roles.clone())).collect();
+    let dislikes = squad.iter().map(|p| (p.id, crate::tactics::roles::dislikes(p))).collect();
+    let fit = squad_fit(world, career, &slots, &oop_slots, &tactic.plans, &lineup, &squad);
+    TacticView {
+        chemistry,
+        objections,
+        fit,
+        likes,
+        dislikes,
+        saved: career.clubs[&club].saved_tactics.iter().map(|s| s.name.clone()).collect(),
+        tactic,
+        role_ratings,
+        formations: FORMATIONS.iter().map(|s| s.to_string()).collect(),
+        slots,
+        oop_slots,
+        lineup,
+        bench: sheet.bench.iter().map(|p| p.id).collect(),
+        editable: career.seat.manager,
+        familiarity,
+        role_familiarity,
+        opponent,
+        areas: super::familiarity::view(career),
+        custom_roles: super::extra::tactics_plus::library::roles(career),
+    }
+}
+
+/// The squad fit check: for each slot, how well the player there suits its
+/// roles and who in the squad would suit them best.
+fn squad_fit(
+    _world: &World,
+    career: &Career,
+    slots: &[Slot],
+    oop: &[Slot],
+    plans: &[crate::tactics::SlotPlan],
+    lineup: &[Option<Id>],
+    squad: &[&crate::model::Player],
+) -> Vec<SlotFit> {
+    use crate::tactics::roles::{dislikes, role_rating};
+    let t = &career.training;
+    let mut out = Vec::new();
+    for (k, slot) in slots.iter().enumerate() {
+        let Some(plan) = plans.get(k) else { continue };
+        let oop_role = plan.oop(oop.get(k).unwrap_or(slot).position);
+        let keeper = slot.position == Position::GK;
+        let candidate = |p: &crate::model::Player| {
+            let fit = if keeper || oop_role == plan.role {
+                role_rating(p, plan.role)
+            } else {
+                ((u16::from(role_rating(p, plan.role)) + u16::from(role_rating(p, oop_role))) / 2) as u8
+            };
+            let fam = |r| super::training::role_familiarity(t, p.id, p.position, r);
+            FitCandidate {
+                id: p.id,
+                name: p.person.full_name(),
+                position: p.position,
+                fit,
+                familiarity: fam(plan.role).min(fam(oop_role)),
+                likes: p.record.preferred_roles.contains(&plan.role),
+                dislikes: {
+                    let d = dislikes(p);
+                    d.contains(&plan.role) || d.contains(&oop_role)
+                },
+                available: super::sheets::available(career, p.id),
+            }
+        };
+        let mut best: Vec<FitCandidate> = squad.iter().filter(|p| (p.position == Position::GK) == keeper).map(|p| candidate(p)).collect();
+        best.sort_by(|a, b| b.fit.cmp(&a.fit).then(b.familiarity.total_cmp(&a.familiarity)));
+        best.truncate(3);
+        let current = lineup.get(k).copied().flatten().and_then(|id| squad.iter().find(|p| p.id == id)).map(|p| candidate(p));
+        let top = best.first().map(|c| c.fit).unwrap_or(0);
+        let warning = match &current {
+            None => Some("Nobody is picked here.".to_string()),
+            Some(c) if c.dislikes => Some(format!("{} dislikes this role.", c.name)),
+            Some(c) if top < 50 => Some(format!("Nobody in the squad really suits this role; {} is the best you have.", c.name)),
+            Some(c) if top >= c.fit + 8 => best.first().map(|b| format!("{} suits it better ({} against {}).", b.name, b.fit, c.fit)),
+            Some(c) if c.familiarity < 0.6 => Some(format!("{} is still learning this role.", c.name)),
+            _ => None,
+        };
+        out.push(SlotFit { slot: k as u8, role: plan.role, oop_role, current, best, warning });
+    }
+    out
+}
+
+fn manager_option(world: &World, s: &crate::model::Staff) -> ManagerOption {
+    ManagerOption {
+        id: s.id,
+        name: s.person.full_name(),
+        reputation: s.reputation,
+        formation: s.preferred_formation.clone(),
+        style: format!("{:?}", s.preferred_style),
+        age: world.age(&s.person),
+    }
+}
+
+pub fn finances(world: &World, career: &Career) -> FinanceView {
+    let club = world.club(career.club_id).expect("career club");
+    let cs = &career.clubs[&club.id];
+    let stadium = world.stadium(club.stadium_id);
+    let owner = world.owner(club.owner_id);
+    let t = crate::worldgen::tier_index(club.tier);
+    let (player_wages, staff_wages) = super::market::weekly_wages(world, club.id);
+    let manager = world.club_staff(club.id).find(|s| s.role == StaffRole::Manager).map(|s| manager_option(world, s));
+    let mut available: Vec<ManagerOption> = if (career.seat.owner || career.seat.director) && !career.seat.manager {
+        world.staff.iter().filter(|s| s.club_id.is_none() && s.role == StaffRole::Manager).map(|s| manager_option(world, s)).collect()
+    } else {
+        Vec::new()
+    };
+    available.sort_by_key(|m| std::cmp::Reverse(m.reputation));
+    available.truncate(25);
+    FinanceView {
+        balance: club.finances.balance,
+        wage_budget_weekly: club.finances.wage_budget_weekly,
+        transfer_budget: club.finances.transfer_budget,
+        player_wages_weekly: player_wages,
+        staff_wages_weekly: staff_wages + super::commercial::wages(career),
+        ticket_price: cs.ticket_price,
+        normal_ticket_price: super::BASE_TICKET()[t],
+        stadium: stadium.map(|s| s.name.clone()).unwrap_or_default(),
+        capacity: stadium.map(|s| s.capacity).unwrap_or(0),
+        owner_name: owner.map(|o| o.person.full_name()).unwrap_or_default(),
+        owner_wealth: owner.map(|o| o.wealth).unwrap_or(0),
+        season: cs.ledger.clone(),
+        last_season: career.history.last().map(|h| h.ledger.clone()),
+        manager,
+        available_managers: available,
+        board_confidence: cs.board_confidence,
+        expected_position: cs.expected_position,
+    }
+}
+
+pub fn inbox(career: &Career) -> Vec<Message> {
+    let mut v = career.inbox.clone();
+    v.reverse();
+    v
+}
+
+pub fn history(world: &World, career: &Career) -> Vec<HistoryView> {
+    let name = |id: Id| world.club(id).map(|c| c.name.clone()).unwrap_or_default();
+    let comp = |id: Id| world.competition(id).map(|c| c.name.clone()).unwrap_or_default();
+    career
+        .history
+        .iter()
+        .rev()
+        .map(|h| HistoryView {
+            year: h.year,
+            competition: comp(h.user_competition),
+            position: h.user_position,
+            champions: h.champions.iter().map(|(c, w)| (comp(*c), name(*w))).collect(),
+            cup_winners: h.cup_winners.iter().map(|(c, w)| (comp(*c), name(*w))).collect(),
+        })
+        .collect()
+}
+
+/// The last played match with everything the viewer needs.
+pub fn last_match(career: &Career) -> Option<&PlayedMatch> {
+    career.last_match.as_ref()
+}
+
+// ----- league statistics -------------------------------------------------------
+
+#[derive(Debug, Clone, Serialize)]
+pub struct LeaguePlayerLine {
+    pub player_id: Id,
+    pub name: String,
+    pub club_id: Id,
+    pub club: String,
+    pub position: Position,
+    pub age: u32,
+    pub apps: u16,
+    pub starts: u16,
+    pub minutes: u32,
+    pub goals: u16,
+    pub assists: u16,
+    pub average_rating: Option<f32>,
+    pub yellow: u16,
+    pub red: u16,
+    pub clean_sheets: u16,
+    pub best: u16,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct TeamLine {
+    pub club_id: Id,
+    pub club: String,
+    pub played: u16,
+    pub goals_for: u16,
+    pub goals_against: u16,
+    pub clean_sheets: u16,
+    pub failed_to_score: u16,
+    pub yellow: u16,
+    pub red: u16,
+    pub biggest_win: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct LeagueStats {
+    pub competition_id: Id,
+    pub name: String,
+    pub players: Vec<LeaguePlayerLine>,
+    pub teams: Vec<TeamLine>,
+    pub home: Vec<TableRowView>,
+    pub away: Vec<TableRowView>,
+    /// Table of the last six league matches only.
+    pub form: Vec<TableRowView>,
+}
+
+fn table_rows(world: &World, rows: Vec<super::TableRow>) -> Vec<TableRowView> {
+    rows.into_iter()
+        .enumerate()
+        .map(|(i, r)| TableRowView {
+            position: i as u8 + 1,
+            club_id: r.club_id,
+            club: world.club(r.club_id).map(|c| c.name.clone()).unwrap_or_default(),
+            played: r.played,
+            won: r.won,
+            drawn: r.drawn,
+            lost: r.lost,
+            goals_for: r.goals_for,
+            goals_against: r.goals_against,
+            goal_difference: i32::from(r.goals_for) - i32::from(r.goals_against),
+            points: r.points,
+            form: r.form.iter().collect(),
+            zone: String::new(),
+        })
+        .collect()
+}
+
+/// Statistics for a league or cup this season: player numbers, team numbers
+/// and (for leagues) home, away and form tables.
+pub fn league_stats(world: &World, career: &Career, competition_id: Id) -> Option<LeagueStats> {
+    let comp = world.competition(competition_id)?;
+    let club_name = |id: Id| world.club(id).map(|c| c.name.clone()).unwrap_or_default();
+    let empty = std::collections::BTreeMap::new();
+    let lines = career.season.stats.get(&competition_id).unwrap_or(&empty);
+    let mut players: Vec<LeaguePlayerLine> = lines
+        .iter()
+        .filter_map(|(&id, l)| {
+            let p = world.players.iter().find(|p| p.id == id)?;
+            Some(LeaguePlayerLine {
+                player_id: id,
+                name: p.person.full_name(),
+                club_id: l.club_id,
+                club: club_name(l.club_id),
+                position: p.position,
+                age: world.age(&p.person),
+                apps: l.apps,
+                starts: l.starts,
+                minutes: l.minutes,
+                goals: l.goals,
+                assists: l.assists,
+                average_rating: (l.apps > 0).then(|| (l.rating_sum / f32::from(l.apps) * 100.0).round() / 100.0),
+                yellow: l.yellow,
+                red: l.red,
+                clean_sheets: l.clean_sheets,
+                best: l.best,
+            })
+        })
+        .collect();
+    players.sort_by(|a, b| b.goals.cmp(&a.goals).then(b.assists.cmp(&a.assists)));
+
+    let fixtures: Vec<&Fixture> = career.season.fixtures.iter().filter(|f| f.competition_id == competition_id && f.result.is_some()).collect();
+    let clubs: Vec<Id> = career.season.leagues.get(&competition_id).cloned().unwrap_or_else(|| {
+        let mut v: Vec<Id> = fixtures.iter().flat_map(|f| [f.home, f.away]).collect();
+        v.sort_unstable();
+        v.dedup();
+        v
+    });
+    let mut teams: Vec<TeamLine> = clubs
+        .iter()
+        .map(|&c| TeamLine {
+            club_id: c,
+            club: club_name(c),
+            played: 0,
+            goals_for: 0,
+            goals_against: 0,
+            clean_sheets: 0,
+            failed_to_score: 0,
+            yellow: 0,
+            red: 0,
+            biggest_win: None,
+        })
+        .collect();
+    let mut margins: std::collections::BTreeMap<Id, i32> = std::collections::BTreeMap::new();
+    for f in &fixtures {
+        let r = f.result.as_ref().unwrap();
+        for (club, opp, gf, ga) in [(f.home, f.away, r.home_goals, r.away_goals), (f.away, f.home, r.away_goals, r.home_goals)] {
+            let Some(t) = teams.iter_mut().find(|t| t.club_id == club) else { continue };
+            t.played += 1;
+            t.goals_for += u16::from(gf);
+            t.goals_against += u16::from(ga);
+            t.clean_sheets += u16::from(ga == 0);
+            t.failed_to_score += u16::from(gf == 0);
+            let m = i32::from(gf) - i32::from(ga);
+            if m > 0 && m > *margins.get(&club).unwrap_or(&0) {
+                margins.insert(club, m);
+                t.biggest_win = Some(format!("{gf}-{ga} v {}", world.club(opp).map(|c| c.short_name.clone()).unwrap_or_default()));
+            }
+        }
+    }
+    for l in lines.values() {
+        if let Some(t) = teams.iter_mut().find(|t| t.club_id == l.club_id) {
+            t.yellow += l.yellow;
+            t.red += l.red;
+        }
+    }
+    teams.sort_by(|a, b| b.goals_for.cmp(&a.goals_for).then(a.goals_against.cmp(&b.goals_against)));
+
+    let (home, away, form) = if comp.kind == CompetitionKind::League {
+        let all: Vec<Fixture> = career.season.fixtures.clone();
+        let side_only = |home_side: bool| -> Vec<Fixture> {
+            // Count only one side of each match by blanking the other club.
+            all.iter()
+                .cloned()
+                .map(|mut f| {
+                    if home_side {
+                        f.away = Id::MAX;
+                    } else {
+                        f.home = Id::MAX;
+                    }
+                    f
+                })
+                .collect()
+        };
+        let home = super::league_table(&side_only(true), competition_id, &clubs);
+        let away = super::league_table(&side_only(false), competition_id, &clubs);
+        // Form: each club's last six league results.
+        let mut recent: Vec<Fixture> = Vec::new();
+        for &c in &clubs {
+            let mut mine: Vec<&Fixture> = all
+                .iter()
+                .filter(|f| f.competition_id == competition_id && f.kind == FixtureKind::League && f.result.is_some() && (f.home == c || f.away == c))
+                .collect();
+            mine.sort_by_key(|f| (f.date, f.id));
+            for f in mine.iter().rev().take(6) {
+                let mut f = (*f).clone();
+                if f.home == c {
+                    f.away = Id::MAX;
+                } else {
+                    f.home = Id::MAX;
+                }
+                recent.push(f);
+            }
+        }
+        let form = super::league_table(&recent, competition_id, &clubs);
+        (table_rows(world, home), table_rows(world, away), table_rows(world, form))
+    } else {
+        (Vec::new(), Vec::new(), Vec::new())
+    };
+    Some(LeagueStats { competition_id, name: comp.name.clone(), players, teams, home, away, form })
+}
+
+// ----- player profile ------------------------------------------------------------
+
+#[derive(Debug, Clone, Serialize)]
+pub struct CompetitionLine {
+    pub competition_id: Id,
+    pub competition: String,
+    pub apps: u16,
+    pub starts: u16,
+    pub minutes: u32,
+    pub goals: u16,
+    pub assists: u16,
+    pub average_rating: Option<f32>,
+    pub yellow: u16,
+    pub red: u16,
+    pub clean_sheets: u16,
+    pub best: u16,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct HistoryLine {
+    pub year: i32,
+    pub club_id: Id,
+    pub club: String,
+    pub apps: u16,
+    pub goals: u16,
+    pub assists: u16,
+    pub average_rating: Option<f32>,
+    /// Ability and potential at the end of that season (known for your own players).
+    pub ability: Option<u8>,
+    pub potential: Option<u8>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct RoleFit {
+    pub role: crate::tactics::Role,
+    pub name: &'static str,
+    pub rating: u8,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct PlayerProfile {
+    pub detail: crate::summary::PlayerDetail,
+    /// The player plays for (or is loaned out by) the career club.
+    pub own: bool,
+    pub condition: f32,
+    pub injury_days: u16,
+    pub suspended: u8,
+    pub season: Vec<CompetitionLine>,
+    pub history: Vec<HistoryLine>,
+    /// Suitability for every position, 1 to 100.
+    pub positions: Vec<(Position, u8)>,
+    /// The best roles, best first.
+    pub roles: Vec<RoleFit>,
+    pub strengths: Vec<&'static str>,
+    pub weaknesses: Vec<&'static str>,
+    /// Short descriptions of the player's character.
+    pub personality: Vec<String>,
+    pub potential_hint: String,
+    pub listed: bool,
+    pub loan_listed: bool,
+    /// How well the club knows the player, 0 to 100.
+    pub knowledge: u8,
+    /// Attribute ranges by name while the club does not know the player
+    /// well; `detail.player.attributes` then holds their middles, and the
+    /// positions, roles and ability are estimates from them.
+    pub attribute_ranges: Option<std::collections::BTreeMap<&'static str, (u8, u8)>>,
+    pub ability_range: Option<(u8, u8)>,
+    pub potential_range: Option<(u8, u8)>,
+    /// Player traits with their labels.
+    pub traits: Vec<(crate::model::PlayerTrait, &'static str)>,
+    /// Hidden attributes and character are known (own player or scouted well).
+    pub hidden_known: bool,
+}
+
+/// Everything the player profile shows, from the career's point of view.
+pub fn player_profile(world: &World, career: &Career, player_id: Id) -> Option<PlayerProfile> {
+    let mut detail = crate::summary::player_detail(world, player_id)?;
+    detail.background.extend(super::chronicle::player_facts(world, career, player_id));
+    let real = world.player(player_id)?;
+    let knowledge = super::recruit::knowledge(world, career, real);
+    let ranges = super::recruit::attribute_ranges(world, career, real);
+    let (ability_lo, ability_hi, potential_range) = super::recruit::estimate(world, career, real);
+    let fogged = ranges.is_some();
+    if fogged {
+        // Show what the club's scouts can see, not the true numbers.
+        detail.player.attributes = super::recruit::seen_attributes(world, career, real);
+        detail.player.ability = ((u16::from(ability_lo) + u16::from(ability_hi)) / 2) as u8;
+        detail.player.hidden.potential = potential_range.map(|(a, b)| ((u16::from(a) + u16::from(b)) / 2) as u8).unwrap_or(detail.player.ability);
+    }
+    let attribute_ranges = ranges.map(|r| crate::model::Attributes::NAMES.iter().copied().zip(r).collect::<std::collections::BTreeMap<_, _>>());
+    let p = &detail.player;
+    let own = p.club_id == Some(career.club_id) || p.loan.as_ref().map(|l| l.parent_id == career.club_id).unwrap_or(false);
+    let state = career.players.get(&player_id).cloned().unwrap_or_default();
+    let comp_name = |id: Id| world.competition(id).map(|c| c.name.clone()).unwrap_or_default();
+    let season = career
+        .season
+        .stats
+        .iter()
+        .filter_map(|(&comp, lines)| {
+            let l = lines.get(&player_id)?;
+            Some(CompetitionLine {
+                competition_id: comp,
+                competition: comp_name(comp),
+                apps: l.apps,
+                starts: l.starts,
+                minutes: l.minutes,
+                goals: l.goals,
+                assists: l.assists,
+                average_rating: (l.apps > 0).then(|| (l.rating_sum / f32::from(l.apps) * 100.0).round() / 100.0),
+                yellow: l.yellow,
+                red: l.red,
+                clean_sheets: l.clean_sheets,
+                best: l.best,
+            })
+        })
+        .collect();
+    let own_now = own;
+    let history = career
+        .player_history
+        .get(&player_id)
+        .map(|v| {
+            v.iter()
+                .rev()
+                .map(|h| HistoryLine {
+                    year: h.year,
+                    club_id: h.club_id,
+                    club: world.club(h.club_id).map(|c| c.name.clone()).unwrap_or_default(),
+                    apps: h.apps,
+                    goals: h.goals,
+                    assists: h.assists,
+                    average_rating: h.average_rating,
+                    ability: h.ability.filter(|_| own_now),
+                    potential: h.potential.filter(|_| own_now),
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let positions = Position::ALL.iter().map(|&pos| (pos, crate::tactics::slot_rating(p, pos).clamp(1.0, 99.0) as u8)).collect();
+    let mut roles: Vec<RoleFit> = crate::tactics::Role::ALL
+        .iter()
+        .filter(|r| r.fits(p.position) || p.other_positions.iter().any(|&o| r.fits(o)))
+        .map(|&r| RoleFit { role: r, name: r.info().name, rating: crate::tactics::roles::role_rating(p, r) })
+        .collect();
+    roles.sort_by_key(|r| std::cmp::Reverse(r.rating));
+    roles.truncate(6);
+
+    // Strengths and weaknesses among the attributes that matter for the
+    // player's best role.
+    let key: Vec<&'static str> = roles.first().map(|r| r.role.info().key).unwrap_or_default();
+    let values = p.attributes.values();
+    let get = |n: &str| crate::model::Attributes::NAMES.iter().position(|x| *x == n).map(|i| values[i]).unwrap_or(0);
+    let mut relevant: Vec<&'static str> = key.clone();
+    for n in ["decisions", "composure", "first_touch", "passing", "pace", "stamina", "work_rate", "strength"] {
+        if !relevant.contains(&n) && (p.position != Position::GK || !matches!(n, "pace")) {
+            relevant.push(n);
+        }
+    }
+    let mut sorted = relevant.clone();
+    sorted.sort_by_key(|n| std::cmp::Reverse(get(n)));
+    let strengths: Vec<&'static str> = sorted.iter().copied().filter(|n| get(n) >= 60).take(3).collect();
+    let weaknesses: Vec<&'static str> = sorted.iter().rev().copied().filter(|n| get(n) < 50).take(3).collect();
+
+    let h = &p.hidden;
+    let mut personality = Vec::new();
+    let pick = |v: u8, hi: &str, lo: &str| -> Option<String> {
+        if v >= 70 {
+            Some(hi.into())
+        } else if v <= 30 {
+            Some(lo.into())
+        } else {
+            None
+        }
+    };
+    // Your own staff know the dressing room; others once scouted well enough.
+    let hidden_known = own || knowledge >= super::recruit::POTENTIAL_SHOWS();
+    if hidden_known {
+        personality.extend(pick(h.personality.professionalism, "Model professional", "Casual about training"));
+        personality.extend(pick(h.personality.ambition, "Driven to reach the top", "Content where they are"));
+        personality.extend(pick(h.personality.temperament, "Keeps a cool head", "Hot-headed"));
+        personality.extend(pick(h.personality.loyalty, "Loyal to the club", "Always has an eye on a move"));
+        personality.extend(pick(h.consistency, "Reliable week to week", "Blows hot and cold"));
+        personality.extend(pick(h.injury_proneness, "Picks up knocks easily", "Rarely injured"));
+        personality.extend(pick(h.important_matches, "Rises to the big occasion", "Shrinks on the big occasion"));
+        personality.extend(pick(h.personality.pressure, "Thrives under pressure", "Feels the pressure"));
+        personality.extend(pick(h.personality.sportsmanship, "A model sportsman", "Will bend the rules"));
+        personality.extend(pick(h.dirtiness, "Dirty player", "Plays it clean"));
+        personality.extend(pick(h.personality.controversy, "Courts controversy", "Stays out of the headlines"));
+        personality.extend(pick(h.personality.adaptability, "Settles anywhere", "Struggles to settle somewhere new"));
+        personality.extend(pick(h.versatility, "Happy in any position", "Uncomfortable out of position"));
+        if personality.is_empty() {
+            personality.push("A balanced personality".into());
+        }
+    } else {
+        personality.push("Scout the player to learn about their character".into());
+    }
+    let traits = p.traits.iter().map(|t| (*t, t.label())).collect();
+    let potential_hint =
+        if fogged && potential_range.is_none() { "Potential unknown until scouted".into() } else { potential_hint(p.ability, p.hidden.potential, detail.age) };
+    if !hidden_known {
+        // Character is not shown until scouted, so it is not sent either.
+        let hd = &mut detail.player.hidden;
+        hd.personality = crate::model::Personality::default();
+        hd.important_matches = 0;
+        hd.dirtiness = 0;
+        hd.versatility = 0;
+        hd.consistency = 0;
+        hd.injury_proneness = 0;
+    }
+    Some(PlayerProfile {
+        traits,
+        hidden_known,
+        potential_hint,
+        knowledge,
+        attribute_ranges,
+        ability_range: fogged.then_some((ability_lo, ability_hi)),
+        potential_range: if own { None } else { potential_range },
+        listed: career.market.listed.contains(&player_id),
+        loan_listed: career.market.loan_listed.contains(&player_id),
+        own,
+        condition: state.condition,
+        injury_days: state.injury_days,
+        suspended: state.suspended,
+        season,
+        history,
+        positions,
+        roles,
+        strengths,
+        weaknesses,
+        personality,
+        detail,
+    })
+}

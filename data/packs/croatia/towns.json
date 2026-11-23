@@ -1,0 +1,132 @@
+[
+ {
+  "name": "Zagreb",
+  "region": "Zagreb",
+  "population_k": 770
+ },
+ {
+  "name": "Split",
+  "region": "Dalmacija",
+  "population_k": 160
+ },
+ {
+  "name": "Rijeka",
+  "region": "Istra i Kvarner",
+  "population_k": 108
+ },
+ {
+  "name": "Osijek",
+  "region": "Slavonija",
+  "population_k": 96
+ },
+ {
+  "name": "Zadar",
+  "region": "Dalmacija",
+  "population_k": 70
+ },
+ {
+  "name": "Velika Gorica",
+  "region": "Zagreb",
+  "population_k": 61
+ },
+ {
+  "name": "Pula",
+  "region": "Istra i Kvarner",
+  "population_k": 52
+ },
+ {
+  "name": "Slavonski Brod",
+  "region": "Slavonija",
+  "population_k": 50
+ },
+ {
+  "name": "Karlovac",
+  "region": "Središnja Hrvatska",
+  "population_k": 50
+ },
+ {
+  "name": "Varaždin",
+  "region": "Sjeverna Hrvatska",
+  "population_k": 43
+ },
+ {
+  "name": "Šibenik",
+  "region": "Dalmacija",
+  "population_k": 42
+ },
+ {
+  "name": "Dubrovnik",
+  "region": "Dalmacija",
+  "population_k": 41
+ },
+ {
+  "name": "Sisak",
+  "region": "Središnja Hrvatska",
+  "population_k": 40
+ },
+ {
+  "name": "Samobor",
+  "region": "Zagreb",
+  "population_k": 37
+ },
+ {
+  "name": "Bjelovar",
+  "region": "Središnja Hrvatska",
+  "population_k": 36
+ },
+ {
+  "name": "Vinkovci",
+  "region": "Slavonija",
+  "population_k": 31
+ },
+ {
+  "name": "Koprivnica",
+  "region": "Sjeverna Hrvatska",
+  "population_k": 28
+ },
+ {
+  "name": "Čakovec",
+  "region": "Sjeverna Hrvatska",
+  "population_k": 27
+ },
+ {
+  "name": "Zaprešić",
+  "region": "Zagreb",
+  "population_k": 25
+ },
+ {
+  "name": "Solin",
+  "region": "Dalmacija",
+  "population_k": 24
+ },
+ {
+  "name": "Vukovar",
+  "region": "Slavonija",
+  "population_k": 23
+ },
+ {
+  "name": "Požega",
+  "region": "Slavonija",
+  "population_k": 23
+ },
+ {
+  "name": "Virovitica",
+  "region": "Sjeverna Hrvatska",
+  "population_k": 19
+ },
+ {
+  "name": "Đakovo",
+  "region": "Slavonija",
+  "population_k": 18
+ },
+ {
+  "name": "Poreč",
+  "region": "Istra i Kvarner",
+  "population_k": 17
+ },
+ {
+  "name": "Makarska",
+  "region": "Dalmacija",
+  "population_k": 14
+ }
+]

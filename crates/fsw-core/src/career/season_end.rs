@@ -1,0 +1,488 @@
+//! The close season: prize money, promotion and relegation, contracts,
+//! development and ageing, academy graduates, squad top-ups, then the next season.
+
+use std::collections::BTreeMap;
+
+use crate::model::{CompetitionKind, Id, Player, Position, SquadRole, World};
+use crate::pack::Pack;
+use crate::rng::Rng;
+use crate::worldgen::{tier_index, wage_for, PlayerFactory};
+
+use super::*;
+
+crate::knobs! {
+    KNOBS in "season_end", group "transfers", section "Summer squad rebuild";
+    MIN_SENIORS: usize = 20;
+    MIN_KEEPERS: usize = 2;
+    MIN_FREE_AGENTS: usize = 200;
+    /// Senior squad an AI club rebuilds to each summer, by tier.
+    AI_SQUAD: [usize; 5] = [25, 24, 23, 22, 21];
+    /// Chance an AI club renews a player it would like to keep.
+    AI_RENEW: f64 = 0.9;
+    /// Chance a player without a club for a whole season leaves the game.
+    FREE_AGENT_DROP: f64 = 0.6;
+}
+
+pub(super) fn rollover(world: &mut World, career: &mut Career, pack: &Pack) {
+    let year = career.season.year;
+    let mut rng = Rng::new(career.seed).fork(&format!("rollover-{year}"));
+    let user = career.club_id;
+    let mut notes: Vec<String> = Vec::new();
+
+    // Final tables, prize money and champions.
+    let mut tables: BTreeMap<Id, Vec<Id>> = BTreeMap::new();
+    let mut champions = Vec::new();
+    for &comp in career.season.leagues.clone().keys() {
+        let order: Vec<Id> = career.table(comp).iter().map(|r| r.club_id).collect();
+        if let Some(&c) = order.first() {
+            champions.push((comp, c));
+        }
+        let tier = world.competition(comp).and_then(|c| c.tier).unwrap_or(5);
+        let pot = world.competition(comp).and_then(|c| c.record.money.prize_pot).unwrap_or(PRIZE_POT()[tier_index(tier)]);
+        let n = order.len() as i64;
+        let weights: i64 = (1..=n).sum();
+        for (i, &club) in order.iter().enumerate() {
+            let prize = pot * (n - i as i64) / weights.max(1);
+            credit(world, career, club, prize, |l, v| l.prize += v);
+            if club == user {
+                super::extra::finance::note_league_prize(career, prize);
+            }
+        }
+        tables.insert(comp, order);
+    }
+    let mut cup_winners: Vec<(Id, Id)> = career.season.cups.iter().filter_map(|c| c.winner.map(|w| (c.competition_id, w))).collect();
+    cup_winners.extend(super::continental::winners(career));
+    cup_winners.extend(super::euro::winners(career));
+
+    // Promotion and relegation between neighbouring tiers of each nation.
+    let leagues: Vec<(Id, u8, String)> =
+        world.competitions.iter().filter(|c| c.kind == CompetitionKind::League).filter_map(|c| c.tier.map(|t| (c.id, t, c.nation.clone()))).collect();
+    let comp_for_tier = |nation: &str, t: u8| leagues.iter().find(|(_, tier, n)| *tier == t && n == nation).map(|(id, _, _)| *id);
+    let mut moves: Vec<(Id, Id, u8)> = Vec::new(); // club, new competition, new tier
+    let mut promoted = Vec::new();
+    let mut relegated = Vec::new();
+    for (upper, tier, nation) in &leagues {
+        let (upper, tier) = (*upper, *tier);
+        let Some(lower) = comp_for_tier(nation, tier + 1) else { continue };
+        let upper_comp = world.competition(upper).unwrap().clone();
+        let lower_comp = world.competition(lower).unwrap().clone();
+        let down = usize::from(upper_comp.relegation);
+        let up_auto = usize::from(lower_comp.auto_promotion);
+        let upper_order = &tables[&upper];
+        let lower_order = &tables[&lower];
+        let going_down: Vec<Id> = upper_order.iter().rev().take(down).copied().collect();
+        let mut going_up: Vec<Id> = lower_order.iter().take(up_auto).copied().collect();
+        let playoff_winner = career.season.playoffs.iter().find(|p| p.competition_id == lower).and_then(|p| p.winner);
+        match playoff_winner {
+            Some(w) if !going_up.contains(&w) => going_up.push(w),
+            _ => {
+                if let Some(&next) = lower_order.get(up_auto) {
+                    going_up.push(next);
+                }
+            }
+        }
+        // Keep league sizes: as many go up as come down.
+        going_up.truncate(down);
+        for &c in &going_down {
+            moves.push((c, lower, tier + 1));
+            relegated.push(c);
+        }
+        for &c in &going_up {
+            moves.push((c, upper, tier));
+            promoted.push(c);
+        }
+    }
+    for &(club, comp, tier) in &moves {
+        if let Some(c) = world.clubs.iter_mut().find(|c| c.id == club) {
+            c.competition_id = comp;
+            c.tier = tier;
+        }
+    }
+    let league_ids: Vec<Id> = leagues.iter().map(|(id, _, _)| *id).collect();
+    for comp in world.competitions.iter_mut().filter(|c| league_ids.contains(&c.id)) {
+        comp.club_ids = Vec::new();
+    }
+    let membership: Vec<(Id, Id)> = world.clubs.iter().map(|c| (c.competition_id, c.id)).collect();
+    for (comp, club) in membership {
+        if let Some(c) = world.competitions.iter_mut().find(|c| c.id == comp) {
+            c.club_ids.push(club);
+        }
+    }
+    // Reputation follows the division a little.
+    for c in world.clubs.iter_mut() {
+        if promoted.contains(&c.id) {
+            c.reputation = c.reputation.saturating_add(3).min(95);
+        } else if relegated.contains(&c.id) {
+            c.reputation = c.reputation.saturating_sub(3).max(5);
+        }
+    }
+
+    let user_comp = world.club(user).map(|c| c.competition_id).unwrap_or(0);
+    let old_user_comp = career.season.leagues.iter().find(|(_, clubs)| clubs.contains(&user)).map(|(id, _)| *id).unwrap_or(user_comp);
+    let user_position = tables.get(&old_user_comp).and_then(|o| o.iter().position(|&c| c == user)).map(|p| p as u8 + 1).unwrap_or(0);
+    let comp_name = |id: Id| world.competition(id).map(|c| c.name.clone()).unwrap_or_default();
+    if promoted.contains(&user) {
+        notes.push(format!("Promoted to {}!", comp_name(user_comp)));
+    } else if relegated.contains(&user) {
+        notes.push(format!("Relegated to {}.", comp_name(user_comp)));
+    }
+    for (comp, w) in &cup_winners {
+        if *w == user {
+            notes.push(format!("Won the {}.", comp_name(*comp)));
+        }
+    }
+    if career.seat.at_club() {
+        let league_size = tables.get(&old_user_comp).map(|o| o.len()).unwrap_or(0);
+        let got = super::commercial::Achieved {
+            champion: champions.iter().any(|(_, c)| *c == user),
+            promoted: promoted.contains(&user),
+            relegated: relegated.contains(&user),
+            top_half: user_position > 0 && usize::from(user_position) * 2 <= league_size,
+            cups_won: cup_winners.iter().filter(|(_, w)| *w == user).count(),
+        };
+        super::commercial::season_bonuses(world, career, &got);
+    }
+    super::news::season_honours(world, career, &champions, &promoted, &relegated);
+    career.history.push(SeasonRecord {
+        year,
+        champions: champions.clone(),
+        cup_winners: cup_winners.clone(),
+        promoted: promoted.clone(),
+        relegated: relegated.clone(),
+        user_competition: old_user_comp,
+        user_position,
+        ledger: career.clubs.get(&user).map(|c| c.ledger.clone()).unwrap_or_default(),
+        positions: tables.iter().flat_map(|(&comp, order)| order.iter().enumerate().map(move |(i, &club)| (club, (comp, i as u8 + 1)))).collect(),
+    });
+    let record = career.history.last().cloned().unwrap();
+    super::roles::season_closed(world, career, &record);
+    super::chronicle::season_end(world, career, &record);
+    super::extra::awards::season_closed(world, career, &record);
+
+    // Next season's super cups: each nation's champion against its cup
+    // winner (the runner-up when the champion won both).
+    let mut shields: Vec<super::SuperCup> = Vec::new();
+    for sc in world.competitions.iter().filter(|c| c.is_super_cup()) {
+        let top = comp_for_tier(&sc.nation, 1);
+        let champion = top.and_then(|t| tables.get(&t)).and_then(|o| o.first().copied());
+        let runner_up = top.and_then(|t| tables.get(&t)).and_then(|o| o.get(1).copied());
+        let cup = world.competitions.iter().find(|c| c.nation == sc.nation && c.is_national_cup()).map(|c| c.id);
+        let cup_winner = cup_winners.iter().find(|(c, _)| Some(*c) == cup).map(|(_, w)| *w);
+        let pair = match (champion, cup_winner, runner_up) {
+            (Some(a), Some(b), _) if a != b => Some((a, b)),
+            (Some(a), _, Some(b)) => Some((a, b)),
+            _ => None,
+        };
+        if let Some((a, b)) = pair {
+            shields.push((sc.id, a, b));
+        }
+    }
+
+    // Next season's continental entries, from the final tables and cups.
+    let entries = super::euro::qualify(world, career, &tables, &cup_winners);
+
+    let today = career.date;
+    world.meta.current_date = Some(today);
+    market::rollover_start(world, career);
+    training::new_season(career);
+
+    // Contracts that ran out.
+    let mut squad_ability: BTreeMap<Id, Vec<u8>> = BTreeMap::new();
+    for p in world.players.iter().filter(|p| p.squad == SquadRole::Senior) {
+        if let Some(c) = p.club_id {
+            squad_ability.entry(c).or_default().push(p.ability);
+        }
+    }
+    let median = |club: Id| -> u8 {
+        let mut v = squad_ability.get(&club).cloned().unwrap_or_default();
+        v.sort_unstable();
+        v.get(v.len() / 2).copied().unwrap_or(40)
+    };
+    let mut user_left = Vec::new();
+    let mut user_renewed = 0;
+    // (player, club) for everyone released, so the top-up below does not
+    // sign a player straight back to the club that just let them go.
+    let mut released: Vec<(Id, Id)> = Vec::new();
+    // Players who spent the whole season without a club mostly drift out of
+    // the professional game, so the free agent list does not grow for ever.
+    {
+        let me = match career.seat.person {
+            Some(super::roles::PersonSeat::Footballer { id }) => Some(id),
+            _ => None,
+        };
+        let wanted: std::collections::BTreeSet<Id> =
+            career.market.deals.iter().filter(|d| d.open()).map(|d| d.player_id).chain(career.market.shortlist.iter().copied()).collect();
+        let mut gone: Vec<Id> = Vec::new();
+        for p in world.players.iter().filter(|p| p.club_id.is_none() && Some(p.id) != me && !wanted.contains(&p.id)) {
+            let age = world.age(&p.person);
+            let fading = if age >= 30 || p.ability < 42 { 0.25 } else { 0.0 };
+            if rng.chance(FREE_AGENT_DROP() + fading) {
+                gone.push(p.id);
+            }
+        }
+        let gone: std::collections::BTreeSet<Id> = gone.into_iter().collect();
+        world.players.retain(|p| !gone.contains(&p.id));
+        for id in &gone {
+            career.players.remove(id);
+        }
+    }
+    for i in 0..world.players.len() {
+        let (club, expired, age, ability, youth) = {
+            let p = &world.players[i];
+            let expired = p.contract.as_ref().map(|c| c.expires < today).unwrap_or(false);
+            (p.club_id, expired, world.age(&p.person), p.ability, p.squad == SquadRole::Youth)
+        };
+        let Some(club) = club else { continue };
+        if !expired {
+            continue;
+        }
+        let keep = if youth {
+            true
+        } else if club == user && career.seat.trades() {
+            // The manager renews contracts himself during the season.
+            false
+        } else if club == user {
+            ability + 4 >= median(club) && age < 34
+        } else {
+            age < 33 && ability + 6 >= median(club) && rng.chance(AI_RENEW())
+        };
+        let tier = world.club(club).map(|c| c.tier).unwrap_or(4);
+        let p = &mut world.players[i];
+        if keep {
+            let years = if age < 24 {
+                3
+            } else if age < 30 {
+                2
+            } else {
+                1
+            };
+            if let Some(c) = p.contract.as_mut() {
+                c.expires = crate::date::Date::new(today.year + years - 1, 6, 30);
+                if !youth {
+                    c.wage_weekly = c.wage_weekly.max(wage_for(tier, p.ability) * 9 / 10);
+                }
+            }
+            if club == user {
+                user_renewed += 1;
+            }
+        } else {
+            if club == user {
+                user_left.push(p.person.full_name());
+            }
+            released.push((p.id, club));
+            p.club_id = None;
+            p.contract = None;
+        }
+    }
+    super::staffing::rollover(world, career);
+    for s in world.staff.iter_mut() {
+        if let Some(c) = s.contract.as_mut() {
+            if c.expires < today {
+                c.expires = crate::date::Date::new(today.year + 1, 6, 30);
+            }
+        }
+    }
+    if !user_left.is_empty() || user_renewed > 0 {
+        let left = if user_left.is_empty() {
+            "Nobody left the club.".to_string()
+        } else {
+            format!("Released at the end of their contracts: {}.", user_left.join(", "))
+        };
+        career.message("Club secretary", "Contracts", format!("{user_renewed} expiring contracts were renewed. {left}"));
+    }
+
+    // Development, ageing and retirement.
+    let mut retired: Vec<Id> = Vec::new();
+    let me = match career.seat.person {
+        Some(super::roles::PersonSeat::Footballer { id }) => Some(id),
+        _ => None,
+    };
+    for p in world.players.iter_mut() {
+        let age = p.person.birth_date.age_on(today);
+        // Growth and decline happen week by week in training.
+        let retire = match age {
+            0..=32 => false,
+            33..=34 => rng.chance(if p.club_id.is_none() { 0.5 } else { 0.12 }),
+            35..=36 => rng.chance(if p.club_id.is_none() { 0.8 } else { 0.4 }),
+            _ => true,
+        };
+        // The player's own footballer retires only when he chooses to.
+        if retire && Some(p.id) != me {
+            retired.push(p.id);
+        }
+    }
+    let user_retired: Vec<String> = world.players.iter().filter(|p| retired.contains(&p.id) && p.club_id == Some(user)).map(|p| p.person.full_name()).collect();
+    super::extra::staffroom::players_retiring(world, career, &retired);
+    super::extra::tactics_plus::retiring(world, career, &retired);
+    world.players.retain(|p| !retired.contains(&p.id));
+    for id in &retired {
+        career.players.remove(id);
+    }
+    if !user_retired.is_empty() {
+        career.message("Club secretary", "Retirements", format!("Retired: {}.", user_retired.join(", ")));
+    }
+
+    // Youth: graduates and a new intake.
+    let mut graduates_user = Vec::new();
+    for p in world.players.iter_mut() {
+        if p.squad != SquadRole::Youth {
+            continue;
+        }
+        let age = p.person.birth_date.age_on(today);
+        if age >= 19 {
+            let Some(club) = p.club_id else { continue };
+            let tier = 4u8; // graduates sign a modest first deal
+            if p.ability + 10 >= median(club) || p.hidden.potential >= median(club) + 5 {
+                p.squad = SquadRole::Senior;
+                if let Some(c) = p.contract.as_mut() {
+                    c.wage_weekly = c.wage_weekly.max(wage_for(tier, p.ability) / 2);
+                    c.expires = crate::date::Date::new(today.year + 1, 6, 30);
+                }
+                if club == user {
+                    graduates_user.push(p.person.full_name());
+                }
+            } else {
+                p.club_id = None;
+                p.contract = None;
+                p.squad = SquadRole::Senior;
+            }
+        }
+    }
+    if !graduates_user.is_empty() {
+        let from = super::academy::head(world, career, user).map(|s| s.person.full_name()).unwrap_or_else(|| "Youth coach".into());
+        career.message(&from, "Academy graduates", format!("Promoted to the senior squad at nineteen: {}.", graduates_user.join(", ")));
+    }
+    // An intake day that never ran this season (older saves) runs now.
+    super::academy::catch_up(world, career, pack);
+    // (club, tier, nation, plays in a background league)
+    let clubs: Vec<(Id, u8, String, bool)> =
+        world.clubs.iter().map(|c| (c.id, c.tier, c.nation.clone(), !world.competition(c.competition_id).map(|l| l.playable).unwrap_or(false))).collect();
+    let factory = PlayerFactory::new(pack, today);
+    let mut next_id = world.players.iter().map(|p| p.id).max().unwrap_or(0) + 1;
+
+    // Squad top-ups from free agents, or new signings when nobody fits.
+    let mut user_signed = Vec::new();
+    for (club, tier, nation, _) in &clubs {
+        let (club, tier) = (*club, *tier);
+        loop {
+            let seniors: Vec<&Player> = world.squad(club).filter(|p| p.squad == SquadRole::Senior).collect();
+            let keepers = seniors.iter().filter(|p| p.position == Position::GK).count();
+            // AI clubs rebuild to a working squad while the wage budget
+            // allows; nobody drops below the minimum.
+            let solvent = world.club(club).is_some_and(|c| c.finances.balance >= 0);
+            let target = if club == user || !solvent { MIN_SENIORS() } else { AI_SQUAD()[tier_index(tier)] };
+            if seniors.len() >= target && keepers >= MIN_KEEPERS() {
+                break;
+            }
+            let need = if keepers < MIN_KEEPERS() { Some(Position::GK) } else { thinnest_position(&seniors) };
+            let level = PlayerFactory::tier_ability(tier) + f64::from(world.league_strength(club));
+            // Squad fillers are ordinary players for the level, not the
+            // best man on the market, or every division creeps upwards.
+            let want = level - 3.0 + rng.normal(0.0, 3.0);
+            let pick = world
+                .players
+                .iter()
+                .filter(|p| p.club_id.is_none() && p.squad == SquadRole::Senior)
+                .filter(|p| !released.contains(&(p.id, club)))
+                .filter(|p| need.map(|n| p.position == n).unwrap_or(true))
+                .filter(|p| f64::from(p.ability) <= level + 4.0 && f64::from(p.ability) >= level - 10.0)
+                .min_by_key(|p| ((f64::from(p.ability) - want).abs() * 10.0) as i64)
+                .map(|p| p.id);
+            let id = match pick {
+                Some(id) => id,
+                None => {
+                    let pos = need.unwrap_or(Position::CM);
+                    let age = rng.range_u32(21, 30);
+                    let target = level - 3.0 + rng.normal(0.0, 4.0);
+                    let p = factory.player_in(nation, &mut rng, next_id, tier, pos, target, age, None, false);
+                    career.players.insert(p.id, PlayerState::default());
+                    world.players.push(p);
+                    next_id += 1;
+                    next_id - 1
+                }
+            };
+            let p = world.players.iter_mut().find(|p| p.id == id).unwrap();
+            p.club_id = Some(club);
+            let years = if p.person.birth_date.age_on(today) < 29 { 2 } else { 1 };
+            p.contract = Some(crate::model::Contract {
+                wage_weekly: wage_for(tier, p.ability),
+                expires: crate::date::Date::new(today.year + years, 6, 30),
+                squad_number: None,
+                release_clause: None,
+                terms: Default::default(),
+            });
+            if club == user {
+                user_signed.push(format!("{} ({})", p.person.full_name(), pos_label(p.position)));
+            }
+        }
+    }
+    if !user_signed.is_empty() {
+        career.message("Club secretary", "Squad filled", format!("To meet the minimum squad size the club signed free agents: {}.", user_signed.join(", ")));
+    }
+    // Keep a pool of free agents for next summer.
+    // Every third new free agent comes from a nation abroad, when the
+    // world has any.
+    let abroad: Vec<&str> = world
+        .league_nations()
+        .into_iter()
+        .skip(1)
+        .filter_map(|n| pack.abroad.iter().find(|p| p.info.nation_code == n))
+        .map(|p| p.info.nation_code.as_str())
+        .collect();
+    let free = world.players.iter().filter(|p| p.club_id.is_none()).count();
+    for i in free..MIN_FREE_AGENTS() {
+        let pos = random_position(&mut rng);
+        let age = rng.range_u32(19, 31);
+        let tier = [2u8, 3, 3, 4, 4, 4, 5][i % 7];
+        let target = PlayerFactory::tier_ability(tier) - 2.0 + rng.normal(0.0, 5.0);
+        let nation = if !abroad.is_empty() && i % 3 == 0 { abroad[(i / 3) % abroad.len()] } else { "" };
+        let p = factory.player_in(nation, &mut rng, next_id, tier, pos, target, age, None, false);
+        career.players.insert(p.id, PlayerState::default());
+        world.players.push(p);
+        next_id += 1;
+    }
+    for p in career.players.values_mut() {
+        p.condition = 1.0;
+    }
+    for cs in career.clubs.values_mut() {
+        cs.board_confidence = (cs.board_confidence + 60.0) / 2.0;
+    }
+
+    market::trim_squads(world, career);
+    super::start_season(world, career, year + 1, shields, entries);
+    let summary = if notes.is_empty() {
+        format!("The {}–{} season is over. You finished {}.", year, (year + 1) % 100, ordinal(user_position))
+    } else {
+        format!("The {}–{} season is over. You finished {}. {}", year, (year + 1) % 100, ordinal(user_position), notes.join(" "))
+    };
+    career.message("Board", "Season review", summary);
+}
+
+fn random_position(rng: &mut Rng) -> Position {
+    use Position::*;
+    let all = [GK, LB, CB, CB, RB, DM, CM, CM, LW, AM, RW, ST, ST];
+    *rng.pick(&all)
+}
+
+fn pos_label(p: Position) -> &'static str {
+    use Position::*;
+    match p {
+        GK => "GK",
+        LB => "LB",
+        CB => "CB",
+        RB => "RB",
+        DM => "DM",
+        CM => "CM",
+        LW => "LW",
+        AM => "AM",
+        RW => "RW",
+        ST => "ST",
+    }
+}
+
+fn thinnest_position(seniors: &[&Player]) -> Option<Position> {
+    use Position::*;
+    // Wanted numbers for a balanced squad of 20.
+    let wanted = [(GK, 2), (CB, 4), (LB, 1), (RB, 1), (DM, 1), (CM, 4), (LW, 1), (RW, 1), (AM, 1), (ST, 3)];
+    wanted.iter().map(|&(pos, n)| (pos, seniors.iter().filter(|p| p.position == pos).count() as i32 - n)).min_by_key(|&(_, gap)| gap).map(|(pos, _)| pos)
+}

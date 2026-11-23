@@ -1,0 +1,332 @@
+[
+ {
+  "name": "Paris",
+  "region": "Île-de-France",
+  "population_k": 2100
+ },
+ {
+  "name": "Marseille",
+  "region": "Provence-Alpes-Côte d'Azur",
+  "population_k": 870
+ },
+ {
+  "name": "Lyon",
+  "region": "Auvergne-Rhône-Alpes",
+  "population_k": 520
+ },
+ {
+  "name": "Toulouse",
+  "region": "Occitanie",
+  "population_k": 500
+ },
+ {
+  "name": "Nice",
+  "region": "Provence-Alpes-Côte d'Azur",
+  "population_k": 345
+ },
+ {
+  "name": "Nantes",
+  "region": "Pays de la Loire",
+  "population_k": 320
+ },
+ {
+  "name": "Montpellier",
+  "region": "Occitanie",
+  "population_k": 300
+ },
+ {
+  "name": "Strasbourg",
+  "region": "Grand Est",
+  "population_k": 290
+ },
+ {
+  "name": "Bordeaux",
+  "region": "Nouvelle-Aquitaine",
+  "population_k": 260
+ },
+ {
+  "name": "Lille",
+  "region": "Hauts-de-France",
+  "population_k": 236
+ },
+ {
+  "name": "Rennes",
+  "region": "Bretagne",
+  "population_k": 222
+ },
+ {
+  "name": "Reims",
+  "region": "Grand Est",
+  "population_k": 180
+ },
+ {
+  "name": "Toulon",
+  "region": "Provence-Alpes-Côte d'Azur",
+  "population_k": 180
+ },
+ {
+  "name": "Saint-Étienne",
+  "region": "Auvergne-Rhône-Alpes",
+  "population_k": 173
+ },
+ {
+  "name": "Le Havre",
+  "region": "Normandie",
+  "population_k": 166
+ },
+ {
+  "name": "Grenoble",
+  "region": "Auvergne-Rhône-Alpes",
+  "population_k": 158
+ },
+ {
+  "name": "Dijon",
+  "region": "Bourgogne-Franche-Comté",
+  "population_k": 158
+ },
+ {
+  "name": "Angers",
+  "region": "Pays de la Loire",
+  "population_k": 157
+ },
+ {
+  "name": "Villeurbanne",
+  "region": "Auvergne-Rhône-Alpes",
+  "population_k": 152
+ },
+ {
+  "name": "Nîmes",
+  "region": "Occitanie",
+  "population_k": 150
+ },
+ {
+  "name": "Clermont-Ferrand",
+  "region": "Auvergne-Rhône-Alpes",
+  "population_k": 147
+ },
+ {
+  "name": "Le Mans",
+  "region": "Pays de la Loire",
+  "population_k": 145
+ },
+ {
+  "name": "Aix-en-Provence",
+  "region": "Provence-Alpes-Côte d'Azur",
+  "population_k": 145
+ },
+ {
+  "name": "Brest",
+  "region": "Bretagne",
+  "population_k": 140
+ },
+ {
+  "name": "Tours",
+  "region": "Centre-Val de Loire",
+  "population_k": 137
+ },
+ {
+  "name": "Amiens",
+  "region": "Hauts-de-France",
+  "population_k": 134
+ },
+ {
+  "name": "Limoges",
+  "region": "Nouvelle-Aquitaine",
+  "population_k": 130
+ },
+ {
+  "name": "Annecy",
+  "region": "Auvergne-Rhône-Alpes",
+  "population_k": 130
+ },
+ {
+  "name": "Perpignan",
+  "region": "Occitanie",
+  "population_k": 120
+ },
+ {
+  "name": "Boulogne-Billancourt",
+  "region": "Île-de-France",
+  "population_k": 120
+ },
+ {
+  "name": "Metz",
+  "region": "Grand Est",
+  "population_k": 118
+ },
+ {
+  "name": "Besançon",
+  "region": "Bourgogne-Franche-Comté",
+  "population_k": 117
+ },
+ {
+  "name": "Orléans",
+  "region": "Centre-Val de Loire",
+  "population_k": 116
+ },
+ {
+  "name": "Saint-Denis",
+  "region": "Île-de-France",
+  "population_k": 113
+ },
+ {
+  "name": "Rouen",
+  "region": "Normandie",
+  "population_k": 112
+ },
+ {
+  "name": "Argenteuil",
+  "region": "Île-de-France",
+  "population_k": 110
+ },
+ {
+  "name": "Montreuil",
+  "region": "Île-de-France",
+  "population_k": 110
+ },
+ {
+  "name": "Mulhouse",
+  "region": "Grand Est",
+  "population_k": 108
+ },
+ {
+  "name": "Caen",
+  "region": "Normandie",
+  "population_k": 106
+ },
+ {
+  "name": "Nancy",
+  "region": "Grand Est",
+  "population_k": 104
+ },
+ {
+  "name": "Roubaix",
+  "region": "Hauts-de-France",
+  "population_k": 98
+ },
+ {
+  "name": "Tourcoing",
+  "region": "Hauts-de-France",
+  "population_k": 98
+ },
+ {
+  "name": "Nanterre",
+  "region": "Île-de-France",
+  "population_k": 96
+ },
+ {
+  "name": "Avignon",
+  "region": "Provence-Alpes-Côte d'Azur",
+  "population_k": 92
+ },
+ {
+  "name": "Créteil",
+  "region": "Île-de-France",
+  "population_k": 92
+ },
+ {
+  "name": "Poitiers",
+  "region": "Nouvelle-Aquitaine",
+  "population_k": 89
+ },
+ {
+  "name": "Dunkerque",
+  "region": "Hauts-de-France",
+  "population_k": 87
+ },
+ {
+  "name": "La Rochelle",
+  "region": "Nouvelle-Aquitaine",
+  "population_k": 78
+ },
+ {
+  "name": "Béziers",
+  "region": "Occitanie",
+  "population_k": 78
+ },
+ {
+  "name": "Pau",
+  "region": "Nouvelle-Aquitaine",
+  "population_k": 76
+ },
+ {
+  "name": "Ajaccio",
+  "region": "Corse",
+  "population_k": 72
+ },
+ {
+  "name": "Colmar",
+  "region": "Grand Est",
+  "population_k": 68
+ },
+ {
+  "name": "Calais",
+  "region": "Hauts-de-France",
+  "population_k": 67
+ },
+ {
+  "name": "Bourges",
+  "region": "Centre-Val de Loire",
+  "population_k": 64
+ },
+ {
+  "name": "Valence",
+  "region": "Auvergne-Rhône-Alpes",
+  "population_k": 64
+ },
+ {
+  "name": "Quimper",
+  "region": "Bretagne",
+  "population_k": 63
+ },
+ {
+  "name": "Troyes",
+  "region": "Grand Est",
+  "population_k": 61
+ },
+ {
+  "name": "Chambéry",
+  "region": "Auvergne-Rhône-Alpes",
+  "population_k": 60
+ },
+ {
+  "name": "Niort",
+  "region": "Nouvelle-Aquitaine",
+  "population_k": 59
+ },
+ {
+  "name": "Lorient",
+  "region": "Bretagne",
+  "population_k": 57
+ },
+ {
+  "name": "Laval",
+  "region": "Pays de la Loire",
+  "population_k": 50
+ },
+ {
+  "name": "Bastia",
+  "region": "Corse",
+  "population_k": 48
+ },
+ {
+  "name": "Châteauroux",
+  "region": "Centre-Val de Loire",
+  "population_k": 43
+ },
+ {
+  "name": "Valenciennes",
+  "region": "Hauts-de-France",
+  "population_k": 43
+ },
+ {
+  "name": "Auxerre",
+  "region": "Bourgogne-Franche-Comté",
+  "population_k": 35
+ },
+ {
+  "name": "Lens",
+  "region": "Hauts-de-France",
+  "population_k": 32
+ }
+]

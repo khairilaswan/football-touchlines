@@ -1,0 +1,85 @@
+/* The core-described pages (see PagePanel). */
+.page-panel { display: flex; flex-direction: column; gap: 12px; }
+.page-head h2 { margin: 0 0 2px; }
+.page-head p { margin: 0; }
+.page-blocks { display: flex; flex-direction: column; gap: 14px; }
+.page-section h3 { margin: 0 0 6px; font-size: 14px; }
+.page-note { margin: 0; max-width: 90ch; line-height: 1.5; }
+.page-note.tone-good, .page-note.tone-ok, .page-note.tone-bad { padding: 8px 10px; border-radius: 6px; border-left: 3px solid var(--accent); background: var(--surface-2); color: var(--text); }
+.page-note.tone-ok { border-left-color: var(--bar-low); }
+.page-note.tone-bad { border-left-color: var(--negative); }
+.page-message { margin: 0; padding: 8px 10px; border-radius: 6px; background: var(--surface-2); border: 1px solid var(--accent); display: flex; justify-content: space-between; gap: 12px; }
+.page-facts { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 8px; margin: 0; }
+.page-facts > div { background: var(--surface-2); border-radius: 6px; padding: 8px 10px; min-width: 0; }
+.page-facts dt { font-size: 12px; color: var(--muted); }
+.page-facts dd { margin: 2px 0 0; font-weight: 600; overflow-wrap: anywhere; }
+.page-table-wrap { overflow-x: auto; }
+table.page-table { width: 100%; border-collapse: collapse; }
+table.page-table th { text-align: left; font-size: 12px; color: var(--muted); font-weight: 600; padding: 4px 8px; border-bottom: 1px solid var(--border); white-space: nowrap; }
+table.page-table td { padding: 6px 8px; border-bottom: 1px solid var(--border); vertical-align: middle; }
+table.page-table tr.row-good td { background: color-mix(in srgb, var(--accent) 9%, transparent); }
+table.page-table tr.row-bad td { background: color-mix(in srgb, var(--negative) 9%, transparent); }
+table.page-table tr.row-ok td { background: color-mix(in srgb, var(--bar-low) 9%, transparent); }
+.page-row-actions { text-align: right; white-space: nowrap; }
+.page-row-actions button { margin-left: 6px; }
+.page-panel button.small { padding: 3px 9px; font-size: 12px; }
+.page-panel .tone-good { color: var(--accent); }
+.page-panel .tone-ok { color: var(--bar-low); }
+.page-panel .tone-bad { color: var(--negative); }
+.page-panel td.tone-good, .page-panel td.tone-ok, .page-panel td.tone-bad, .page-panel dd.tone-good, .page-panel dd.tone-bad, .page-panel dd.tone-ok { font-weight: 600; }
+.page-meter { max-width: 560px; }
+.page-meter-head { display: flex; justify-content: space-between; gap: 12px; font-size: 13px; margin-bottom: 4px; }
+.page-meter-bar { height: 8px; border-radius: 4px; background: var(--surface-2); overflow: hidden; }
+.page-meter-bar i { display: block; height: 100%; border-radius: 4px; }
+.page-meter-bar .fill-good { background: var(--bar-mid); }
+.page-meter-bar .fill-ok { background: var(--bar-low); }
+.page-meter-bar .fill-bad { background: var(--negative); }
+.page-actions { margin-top: 0; }
+.page-question { background: var(--surface-2); border-radius: 8px; padding: 12px 14px; max-width: 760px; }
+.page-question-text { font-size: 15px; margin: 0 0 10px; }
+.page-answers { display: flex; flex-direction: column; gap: 6px; }
+.page-answers button { text-align: left; white-space: normal; }
+table.page-compare { max-width: 640px; }
+table.page-compare td:first-child, table.page-compare th:first-child { text-align: right; }
+table.page-compare td:nth-child(2) { text-align: center; font-size: 12px; }
+tr.page-compare-heading td { text-align: left !important; font-weight: 600; font-size: 12px; color: var(--muted); padding-top: 12px; }
+.page-input { display: flex; flex-direction: column; gap: 4px; margin: 10px 0; }
+.page-input span { font-size: 12px; color: var(--muted); }
+
+/* Bar charts: widths relative to the biggest bar in the block. */
+.page-bars { display: grid; gap: 6px; max-width: 760px; }
+.page-bar { display: grid; grid-template-columns: minmax(120px, 190px) 1fr minmax(80px, auto); align-items: center; gap: 10px; font-size: 13px; }
+.page-bar-label { color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.page-bar-track { height: 10px; border-radius: 5px; background: var(--surface-2); overflow: hidden; }
+.page-bar-track i { display: block; height: 100%; border-radius: 5px; }
+.page-bar-track .fill-good { background: var(--bar-mid); }
+.page-bar-track .fill-ok { background: var(--bar-high); }
+.page-bar-track .fill-bad { background: var(--negative); }
+.page-bar-text { text-align: right; font-variant-numeric: tabular-nums; }
+
+/* Headline cards. */
+.page-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 10px; }
+.page-card { display: grid; gap: 3px; align-content: start; padding: 10px 12px; border-radius: 8px; background: var(--surface-2); border: 1px solid var(--border); border-top: 3px solid var(--border); min-width: 0; }
+.page-panel .page-card.tone-good, .page-panel .page-card.tone-ok, .page-panel .page-card.tone-bad { color: var(--text); }
+.page-card.tone-good { border-top-color: var(--accent); }
+.page-card.tone-ok { border-top-color: var(--bar-low); }
+.page-card.tone-bad { border-top-color: var(--negative); }
+.page-card-title { font-size: 11px; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); }
+.page-card-value { font-size: 18px; line-height: 1.25; overflow-wrap: anywhere; }
+.page-card-detail { font-size: 12px; color: var(--muted); }
+.page-card.tone-good .page-card-value { color: var(--accent); }
+.page-card.tone-bad .page-card-value { color: var(--negative); }
+
+/* Players on a pitch (team of the season), attack at the top. */
+.page-lineup { display: grid; gap: 14px; padding: 18px 12px; border-radius: 10px; max-width: 760px; background: repeating-linear-gradient(180deg, var(--pitch-a) 0 48px, var(--pitch-b) 48px 96px); border: 2px solid #ffffff55; }
+.page-lineup-line { display: flex; justify-content: space-evenly; gap: 8px; }
+.page-card.compact { background: #0d1a12d9; border-color: #ffffff22; border-top-color: #ffffff66; color: #fff; text-align: center; padding: 6px 8px; min-width: 110px; max-width: 150px; }
+.page-panel .page-card.compact.tone-good { border-top-color: #ffd65a; }
+.page-card.compact .page-card-title { color: #ffffffb0; font-size: 10px; }
+.page-card.compact .page-card-value { font-size: 13px; color: #fff; }
+.page-card.compact .page-card-value a { color: #fff; }
+.page-card.compact .page-card-detail { color: #ffffffc0; font-size: 11px; }
+@media (max-width: 720px) {
+  .page-bar { grid-template-columns: 100px 1fr auto; }
+  .page-card.compact { min-width: 0; }
+}

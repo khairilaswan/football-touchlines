@@ -1,0 +1,172 @@
+[
+ {
+  "name": "Kyiv",
+  "region": "Kyivshchyna",
+  "population_k": 2950
+ },
+ {
+  "name": "Kharkiv",
+  "region": "Skhid",
+  "population_k": 1420
+ },
+ {
+  "name": "Odesa",
+  "region": "Pivden",
+  "population_k": 1010
+ },
+ {
+  "name": "Dnipro",
+  "region": "Tsentr",
+  "population_k": 980
+ },
+ {
+  "name": "Lviv",
+  "region": "Zakhid",
+  "population_k": 720
+ },
+ {
+  "name": "Zaporizhzhia",
+  "region": "Pivden",
+  "population_k": 710
+ },
+ {
+  "name": "Kryvyi Rih",
+  "region": "Tsentr",
+  "population_k": 600
+ },
+ {
+  "name": "Mykolaiv",
+  "region": "Pivden",
+  "population_k": 470
+ },
+ {
+  "name": "Vinnytsia",
+  "region": "Tsentr",
+  "population_k": 370
+ },
+ {
+  "name": "Chernihiv",
+  "region": "Kyivshchyna",
+  "population_k": 285
+ },
+ {
+  "name": "Poltava",
+  "region": "Tsentr",
+  "population_k": 280
+ },
+ {
+  "name": "Kherson",
+  "region": "Pivden",
+  "population_k": 280
+ },
+ {
+  "name": "Khmelnytskyi",
+  "region": "Zakhid",
+  "population_k": 275
+ },
+ {
+  "name": "Cherkasy",
+  "region": "Tsentr",
+  "population_k": 270
+ },
+ {
+  "name": "Chernivtsi",
+  "region": "Zakhid",
+  "population_k": 265
+ },
+ {
+  "name": "Zhytomyr",
+  "region": "Kyivshchyna",
+  "population_k": 260
+ },
+ {
+  "name": "Sumy",
+  "region": "Skhid",
+  "population_k": 255
+ },
+ {
+  "name": "Rivne",
+  "region": "Zakhid",
+  "population_k": 245
+ },
+ {
+  "name": "Ivano-Frankivsk",
+  "region": "Zakhid",
+  "population_k": 240
+ },
+ {
+  "name": "Kamianske",
+  "region": "Tsentr",
+  "population_k": 225
+ },
+ {
+  "name": "Ternopil",
+  "region": "Zakhid",
+  "population_k": 225
+ },
+ {
+  "name": "Kropyvnytskyi",
+  "region": "Tsentr",
+  "population_k": 220
+ },
+ {
+  "name": "Lutsk",
+  "region": "Zakhid",
+  "population_k": 215
+ },
+ {
+  "name": "Kremenchuk",
+  "region": "Tsentr",
+  "population_k": 215
+ },
+ {
+  "name": "Bila Tserkva",
+  "region": "Kyivshchyna",
+  "population_k": 205
+ },
+ {
+  "name": "Uzhhorod",
+  "region": "Zakhid",
+  "population_k": 115
+ },
+ {
+  "name": "Brovary",
+  "region": "Kyivshchyna",
+  "population_k": 110
+ },
+ {
+  "name": "Mukachevo",
+  "region": "Zakhid",
+  "population_k": 85
+ },
+ {
+  "name": "Oleksandriia",
+  "region": "Tsentr",
+  "population_k": 78
+ },
+ {
+  "name": "Drohobych",
+  "region": "Zakhid",
+  "population_k": 75
+ },
+ {
+  "name": "Izmail",
+  "region": "Pivden",
+  "population_k": 70
+ },
+ {
+  "name": "Irpin",
+  "region": "Kyivshchyna",
+  "population_k": 65
+ },
+ {
+  "name": "Kalush",
+  "region": "Zakhid",
+  "population_k": 65
+ },
+ {
+  "name": "Obukhiv",
+  "region": "Kyivshchyna",
+  "population_k": 33
+ }
+]

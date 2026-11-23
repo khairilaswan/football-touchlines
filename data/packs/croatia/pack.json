@@ -1,0 +1,54 @@
+{
+ "key": "croatia",
+ "name": "Croatia: fictional top two divisions",
+ "country": "Croatia",
+ "nation_code": "CRO",
+ "start_date": "2026-07-01",
+ "regions": [
+  {
+   "name": "Zagreb",
+   "half": "north"
+  },
+  {
+   "name": "Slavonija",
+   "half": "north"
+  },
+  {
+   "name": "Sjeverna Hrvatska",
+   "half": "north"
+  },
+  {
+   "name": "Središnja Hrvatska",
+   "half": "north"
+  },
+  {
+   "name": "Dalmacija",
+   "half": "south"
+  },
+  {
+   "name": "Istra i Kvarner",
+   "half": "south"
+  }
+ ],
+ "coefficient": 26.0,
+ "nation": {
+  "association": "Croatian Football Federation",
+  "short_name": "Croatia",
+  "nickname": "Vatreni",
+  "region": "Southern Europe",
+  "capital": "Zagreb",
+  "population_m": 3.9,
+  "currency": "Euro",
+  "exchange_rate": 1.17,
+  "reputation": 80,
+  "youth_rating": 78,
+  "game_importance": 92,
+  "development": 78,
+  "economy": 66,
+  "national_stadium": {
+   "name": "Nacionalni stadion Jadran",
+   "city": "Zagreb",
+   "capacity": 35000
+  }
+ }
+}

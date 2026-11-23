@@ -1,0 +1,62 @@
+{
+ "key": "slovakia",
+ "name": "Slovakia: fictional top two divisions",
+ "country": "Slovakia",
+ "nation_code": "SVK",
+ "start_date": "2026-07-01",
+ "regions": [
+  {
+   "name": "Žilinský",
+   "half": "north"
+  },
+  {
+   "name": "Prešovský",
+   "half": "north"
+  },
+  {
+   "name": "Trenčiansky",
+   "half": "north"
+  },
+  {
+   "name": "Banskobystrický",
+   "half": "north"
+  },
+  {
+   "name": "Bratislavský",
+   "half": "south"
+  },
+  {
+   "name": "Trnavský",
+   "half": "south"
+  },
+  {
+   "name": "Nitriansky",
+   "half": "south"
+  },
+  {
+   "name": "Košický",
+   "half": "south"
+  }
+ ],
+ "coefficient": 15.0,
+ "nation": {
+  "association": "Slovak Football Association",
+  "short_name": "Slovakia",
+  "nickname": "Sokoli",
+  "region": "Central Europe",
+  "capital": "Bratislava",
+  "population_m": 5.4,
+  "currency": "Euro",
+  "exchange_rate": 1.17,
+  "reputation": 60,
+  "youth_rating": 56,
+  "game_importance": 76,
+  "development": 64,
+  "economy": 68,
+  "national_stadium": {
+   "name": "Národný štadión pod Tatrami",
+   "city": "Bratislava",
+   "capacity": 22000
+  }
+ }
+}

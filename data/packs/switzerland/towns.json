@@ -1,0 +1,132 @@
+[
+ {
+  "name": "Zürich",
+  "region": "Zürich",
+  "population_k": 420
+ },
+ {
+  "name": "Genève",
+  "region": "Romandie",
+  "population_k": 205
+ },
+ {
+  "name": "Basel",
+  "region": "Nordwestschweiz",
+  "population_k": 175
+ },
+ {
+  "name": "Lausanne",
+  "region": "Romandie",
+  "population_k": 140
+ },
+ {
+  "name": "Bern",
+  "region": "Bern",
+  "population_k": 135
+ },
+ {
+  "name": "Winterthur",
+  "region": "Zürich",
+  "population_k": 118
+ },
+ {
+  "name": "Luzern",
+  "region": "Zentralschweiz",
+  "population_k": 83
+ },
+ {
+  "name": "St. Gallen",
+  "region": "Ostschweiz",
+  "population_k": 76
+ },
+ {
+  "name": "Lugano",
+  "region": "Ticino",
+  "population_k": 63
+ },
+ {
+  "name": "Biel",
+  "region": "Bern",
+  "population_k": 55
+ },
+ {
+  "name": "Thun",
+  "region": "Bern",
+  "population_k": 44
+ },
+ {
+  "name": "Neuchâtel",
+  "region": "Romandie",
+  "population_k": 44
+ },
+ {
+  "name": "Bellinzona",
+  "region": "Ticino",
+  "population_k": 43
+ },
+ {
+  "name": "Fribourg",
+  "region": "Romandie",
+  "population_k": 38
+ },
+ {
+  "name": "Chur",
+  "region": "Ostschweiz",
+  "population_k": 38
+ },
+ {
+  "name": "Schaffhausen",
+  "region": "Ostschweiz",
+  "population_k": 37
+ },
+ {
+  "name": "Sion",
+  "region": "Wallis",
+  "population_k": 34
+ },
+ {
+  "name": "Zug",
+  "region": "Zentralschweiz",
+  "population_k": 31
+ },
+ {
+  "name": "Yverdon-les-Bains",
+  "region": "Romandie",
+  "population_k": 30
+ },
+ {
+  "name": "Kriens",
+  "region": "Zentralschweiz",
+  "population_k": 28
+ },
+ {
+  "name": "Wil",
+  "region": "Ostschweiz",
+  "population_k": 24
+ },
+ {
+  "name": "Carouge",
+  "region": "Romandie",
+  "population_k": 23
+ },
+ {
+  "name": "Nyon",
+  "region": "Romandie",
+  "population_k": 22
+ },
+ {
+  "name": "Aarau",
+  "region": "Nordwestschweiz",
+  "population_k": 21
+ },
+ {
+  "name": "Baden",
+  "region": "Nordwestschweiz",
+  "population_k": 20
+ },
+ {
+  "name": "Solothurn",
+  "region": "Nordwestschweiz",
+  "population_k": 17
+ }
+]

@@ -1,0 +1,197 @@
+[
+ {
+  "name": "Warszawa",
+  "region": "Mazowieckie",
+  "population_k": 1860
+ },
+ {
+  "name": "Kraków",
+  "region": "Małopolskie",
+  "population_k": 800
+ },
+ {
+  "name": "Wrocław",
+  "region": "Dolnośląskie",
+  "population_k": 675
+ },
+ {
+  "name": "Łódź",
+  "region": "Łódzkie",
+  "population_k": 655
+ },
+ {
+  "name": "Poznań",
+  "region": "Wielkopolskie",
+  "population_k": 540
+ },
+ {
+  "name": "Gdańsk",
+  "region": "Pomorskie",
+  "population_k": 485
+ },
+ {
+  "name": "Szczecin",
+  "region": "Zachodniopomorskie",
+  "population_k": 390
+ },
+ {
+  "name": "Lublin",
+  "region": "Lubelskie",
+  "population_k": 335
+ },
+ {
+  "name": "Bydgoszcz",
+  "region": "Kujawsko-Pomorskie",
+  "population_k": 330
+ },
+ {
+  "name": "Białystok",
+  "region": "Podlaskie",
+  "population_k": 295
+ },
+ {
+  "name": "Katowice",
+  "region": "Śląskie",
+  "population_k": 285
+ },
+ {
+  "name": "Gdynia",
+  "region": "Pomorskie",
+  "population_k": 245
+ },
+ {
+  "name": "Częstochowa",
+  "region": "Śląskie",
+  "population_k": 210
+ },
+ {
+  "name": "Radom",
+  "region": "Mazowieckie",
+  "population_k": 200
+ },
+ {
+  "name": "Rzeszów",
+  "region": "Podkarpackie",
+  "population_k": 197
+ },
+ {
+  "name": "Toruń",
+  "region": "Kujawsko-Pomorskie",
+  "population_k": 195
+ },
+ {
+  "name": "Sosnowiec",
+  "region": "Śląskie",
+  "population_k": 190
+ },
+ {
+  "name": "Kielce",
+  "region": "Świętokrzyskie",
+  "population_k": 185
+ },
+ {
+  "name": "Gliwice",
+  "region": "Śląskie",
+  "population_k": 175
+ },
+ {
+  "name": "Zabrze",
+  "region": "Śląskie",
+  "population_k": 170
+ },
+ {
+  "name": "Olsztyn",
+  "region": "Warmińsko-Mazurskie",
+  "population_k": 170
+ },
+ {
+  "name": "Bielsko-Biała",
+  "region": "Śląskie",
+  "population_k": 168
+ },
+ {
+  "name": "Bytom",
+  "region": "Śląskie",
+  "population_k": 160
+ },
+ {
+  "name": "Zielona Góra",
+  "region": "Lubuskie",
+  "population_k": 140
+ },
+ {
+  "name": "Opole",
+  "region": "Opolskie",
+  "population_k": 127
+ },
+ {
+  "name": "Tychy",
+  "region": "Śląskie",
+  "population_k": 127
+ },
+ {
+  "name": "Płock",
+  "region": "Mazowieckie",
+  "population_k": 116
+ },
+ {
+  "name": "Chorzów",
+  "region": "Śląskie",
+  "population_k": 106
+ },
+ {
+  "name": "Legnica",
+  "region": "Dolnośląskie",
+  "population_k": 98
+ },
+ {
+  "name": "Nowy Sącz",
+  "region": "Małopolskie",
+  "population_k": 83
+ },
+ {
+  "name": "Lubin",
+  "region": "Dolnośląskie",
+  "population_k": 72
+ },
+ {
+  "name": "Głogów",
+  "region": "Dolnośląskie",
+  "population_k": 66
+ },
+ {
+  "name": "Ełk",
+  "region": "Warmińsko-Mazurskie",
+  "population_k": 61
+ },
+ {
+  "name": "Mielec",
+  "region": "Podkarpackie",
+  "population_k": 60
+ },
+ {
+  "name": "Stalowa Wola",
+  "region": "Podkarpackie",
+  "population_k": 58
+ },
+ {
+  "name": "Wodzisław Śląski",
+  "region": "Śląskie",
+  "population_k": 47
+ },
+ {
+  "name": "Puławy",
+  "region": "Lubelskie",
+  "population_k": 46
+ },
+ {
+  "name": "Łęczna",
+  "region": "Lubelskie",
+  "population_k": 19
+ },
+ {
+  "name": "Grodzisk Wielkopolski",
+  "region": "Wielkopolskie",
+  "population_k": 15
+ }
+]

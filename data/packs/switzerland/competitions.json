@@ -1,0 +1,60 @@
+[
+ {
+  "key": "sui_div1",
+  "name": "Helvetia Super League",
+  "short_name": "Helvetia",
+  "kind": "league",
+  "tier": 1,
+  "size": 12,
+  "round_robins": 3,
+  "strength": -10,
+  "auto_promotion": 0,
+  "playoff_places": null,
+  "relegation": 2,
+  "playable": true,
+  "format": "Triple round robin, 33 matches. Bottom two relegated."
+ },
+ {
+  "key": "sui_div2",
+  "name": "Helvetia Challenge League",
+  "short_name": "Challenge League",
+  "kind": "league",
+  "tier": 2,
+  "size": 10,
+  "round_robins": 4,
+  "strength": -10,
+  "auto_promotion": 1,
+  "playoff_places": [
+   2,
+   5
+  ],
+  "relegation": 0,
+  "playable": false,
+  "format": "Background league simulated with the fast model. Quadruple round robin, 36 matches. Champions promoted, 2nd to 5th play off for one place."
+ },
+ {
+  "key": "sui_cup",
+  "name": "Helvetia Cup",
+  "short_name": "Helvetia Cup",
+  "kind": "cup",
+  "eligible_tiers": [
+   1,
+   2
+  ],
+  "playable": true,
+  "cup_style": "national",
+  "format": "Knockout for both divisions. A first round trims the field to a power of two (the strongest clubs wait), then one-off ties with extra time and penalties. Final at the Stade National Helvetia."
+ },
+ {
+  "key": "sui_super",
+  "name": "Helvetia Supercup",
+  "short_name": "Supercup",
+  "kind": "cup",
+  "eligible_tiers": [
+   1
+  ],
+  "playable": true,
+  "cup_style": "super",
+  "format": "One match before the season at the Stade National Helvetia: league champion against the cup winner (the two best-known top-flight clubs in the first season)."
+ }
+]

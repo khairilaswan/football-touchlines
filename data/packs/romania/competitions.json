@@ -1,0 +1,60 @@
+[
+ {
+  "key": "rou_div1",
+  "name": "Liga Dacia",
+  "short_name": "Liga Dacia",
+  "kind": "league",
+  "tier": 1,
+  "size": 16,
+  "round_robins": 2,
+  "strength": -13,
+  "auto_promotion": 0,
+  "playoff_places": null,
+  "relegation": 2,
+  "playable": true,
+  "format": "Double round robin, 30 matches. Bottom two relegated."
+ },
+ {
+  "key": "rou_div2",
+  "name": "Liga Dacia Doi",
+  "short_name": "Dacia 2",
+  "kind": "league",
+  "tier": 2,
+  "size": 20,
+  "round_robins": 2,
+  "strength": -13,
+  "auto_promotion": 1,
+  "playoff_places": [
+   2,
+   5
+  ],
+  "relegation": 0,
+  "playable": false,
+  "format": "Background league simulated with the fast model. Double round robin, 38 matches. Champions promoted, 2nd to 5th play off for one place."
+ },
+ {
+  "key": "rou_cup",
+  "name": "Cupa Republicii",
+  "short_name": "Cupa Republicii",
+  "kind": "cup",
+  "eligible_tiers": [
+   1,
+   2
+  ],
+  "playable": true,
+  "cup_style": "national",
+  "format": "Knockout for both divisions. A first round trims the field to a power of two (the strongest clubs wait), then one-off ties with extra time and penalties. Final at the Stadionul Național Dacia."
+ },
+ {
+  "key": "rou_super",
+  "name": "Supercupa Dacia",
+  "short_name": "Supercupa",
+  "kind": "cup",
+  "eligible_tiers": [
+   1
+  ],
+  "playable": true,
+  "cup_style": "super",
+  "format": "One match before the season at the Stadionul Național Dacia: league champion against the cup winner (the two best-known top-flight clubs in the first season)."
+ }
+]

@@ -1,0 +1,57 @@
+[
+ {
+  "key": "cro_div1",
+  "name": "Liga Jadran",
+  "short_name": "Liga Jadran",
+  "kind": "league",
+  "tier": 1,
+  "size": 10,
+  "round_robins": 4,
+  "strength": -11,
+  "auto_promotion": 0,
+  "playoff_places": null,
+  "relegation": 1,
+  "playable": true,
+  "format": "Quadruple round robin, 36 matches. Bottom club relegated."
+ },
+ {
+  "key": "cro_div2",
+  "name": "Druga Liga Jadran",
+  "short_name": "Druga Liga",
+  "kind": "league",
+  "tier": 2,
+  "size": 12,
+  "round_robins": 3,
+  "strength": -11,
+  "auto_promotion": 1,
+  "playoff_places": null,
+  "relegation": 0,
+  "playable": false,
+  "format": "Background league simulated with the fast model. Triple round robin, 33 matches. Champions promoted."
+ },
+ {
+  "key": "cro_cup",
+  "name": "Kup Republike",
+  "short_name": "Kup Republike",
+  "kind": "cup",
+  "eligible_tiers": [
+   1,
+   2
+  ],
+  "playable": true,
+  "cup_style": "national",
+  "format": "Knockout for both divisions. A first round trims the field to a power of two (the strongest clubs wait), then one-off ties with extra time and penalties. Final at the Nacionalni stadion Jadran."
+ },
+ {
+  "key": "cro_super",
+  "name": "Superkup Jadran",
+  "short_name": "Superkup",
+  "kind": "cup",
+  "eligible_tiers": [
+   1
+  ],
+  "playable": true,
+  "cup_style": "super",
+  "format": "One match before the season at the Nacionalni stadion Jadran: league champion against the cup winner (the two best-known top-flight clubs in the first season)."
+ }
+]

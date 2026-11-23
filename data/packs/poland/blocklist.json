@@ -1,0 +1,48 @@
+{
+ "clubs": [
+  "Cracovia",
+  "Górnik Zabrze",
+  "Jagiellonia",
+  "Jagiellonia Białystok",
+  "Korona Kielce",
+  "Lech Poznan",
+  "Lech Poznań",
+  "Lechia Gdańsk",
+  "Legia Warsaw",
+  "Legia Warszawa",
+  "Piast Gliwice",
+  "Pogoń Szczecin",
+  "Radomiak",
+  "Rakow",
+  "Raków Częstochowa",
+  "Stal Mielec",
+  "Widzew Łódź",
+  "Wisla Krakow",
+  "Wisła Kraków",
+  "Zagłębie Lubin",
+  "Śląsk Wrocław"
+ ],
+ "stadiums": [
+  "Arena Zabrze",
+  "Stadion Miejski Poznań",
+  "Stadion Narodowy",
+  "Stadion Wojska Polskiego",
+  "Stadion Śląski"
+ ],
+ "people": [
+  "Grzegorz Lato",
+  "Jakub Błaszczykowski",
+  "Jerzy Dudek",
+  "Kazimierz Deyna",
+  "Piotr Zieliński",
+  "Robert Lewandowski",
+  "Wojciech Szczęsny",
+  "Zbigniew Boniek"
+ ],
+ "words": [
+  "Jagiellonia",
+  "Legia",
+  "Pogoń",
+  "Wisła"
+ ]
+}

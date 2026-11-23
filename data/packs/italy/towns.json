@@ -1,0 +1,372 @@
+[
+ {
+  "name": "Roma",
+  "region": "Lazio",
+  "population_k": 2750
+ },
+ {
+  "name": "Milano",
+  "region": "Lombardia",
+  "population_k": 1370
+ },
+ {
+  "name": "Napoli",
+  "region": "Campania",
+  "population_k": 910
+ },
+ {
+  "name": "Torino",
+  "region": "Piemonte",
+  "population_k": 840
+ },
+ {
+  "name": "Palermo",
+  "region": "Sicilia",
+  "population_k": 630
+ },
+ {
+  "name": "Genova",
+  "region": "Liguria",
+  "population_k": 560
+ },
+ {
+  "name": "Bologna",
+  "region": "Emilia-Romagna",
+  "population_k": 390
+ },
+ {
+  "name": "Firenze",
+  "region": "Toscana",
+  "population_k": 360
+ },
+ {
+  "name": "Bari",
+  "region": "Puglia",
+  "population_k": 315
+ },
+ {
+  "name": "Catania",
+  "region": "Sicilia",
+  "population_k": 300
+ },
+ {
+  "name": "Verona",
+  "region": "Veneto",
+  "population_k": 255
+ },
+ {
+  "name": "Venezia",
+  "region": "Veneto",
+  "population_k": 250
+ },
+ {
+  "name": "Messina",
+  "region": "Sicilia",
+  "population_k": 220
+ },
+ {
+  "name": "Padova",
+  "region": "Veneto",
+  "population_k": 205
+ },
+ {
+  "name": "Trieste",
+  "region": "Friuli-Venezia Giulia",
+  "population_k": 200
+ },
+ {
+  "name": "Brescia",
+  "region": "Lombardia",
+  "population_k": 196
+ },
+ {
+  "name": "Parma",
+  "region": "Emilia-Romagna",
+  "population_k": 196
+ },
+ {
+  "name": "Prato",
+  "region": "Toscana",
+  "population_k": 195
+ },
+ {
+  "name": "Taranto",
+  "region": "Puglia",
+  "population_k": 190
+ },
+ {
+  "name": "Modena",
+  "region": "Emilia-Romagna",
+  "population_k": 185
+ },
+ {
+  "name": "Reggio Calabria",
+  "region": "Calabria",
+  "population_k": 170
+ },
+ {
+  "name": "Reggio Emilia",
+  "region": "Emilia-Romagna",
+  "population_k": 170
+ },
+ {
+  "name": "Perugia",
+  "region": "Umbria",
+  "population_k": 162
+ },
+ {
+  "name": "Ravenna",
+  "region": "Emilia-Romagna",
+  "population_k": 155
+ },
+ {
+  "name": "Livorno",
+  "region": "Toscana",
+  "population_k": 155
+ },
+ {
+  "name": "Cagliari",
+  "region": "Sardegna",
+  "population_k": 150
+ },
+ {
+  "name": "Rimini",
+  "region": "Emilia-Romagna",
+  "population_k": 150
+ },
+ {
+  "name": "Foggia",
+  "region": "Puglia",
+  "population_k": 145
+ },
+ {
+  "name": "Ferrara",
+  "region": "Emilia-Romagna",
+  "population_k": 130
+ },
+ {
+  "name": "Salerno",
+  "region": "Campania",
+  "population_k": 128
+ },
+ {
+  "name": "Latina",
+  "region": "Lazio",
+  "population_k": 127
+ },
+ {
+  "name": "Sassari",
+  "region": "Sardegna",
+  "population_k": 125
+ },
+ {
+  "name": "Monza",
+  "region": "Lombardia",
+  "population_k": 123
+ },
+ {
+  "name": "Bergamo",
+  "region": "Lombardia",
+  "population_k": 120
+ },
+ {
+  "name": "Pescara",
+  "region": "Abruzzo",
+  "population_k": 119
+ },
+ {
+  "name": "Trento",
+  "region": "Trentino-Alto Adige",
+  "population_k": 118
+ },
+ {
+  "name": "Siracusa",
+  "region": "Sicilia",
+  "population_k": 117
+ },
+ {
+  "name": "Forlì",
+  "region": "Emilia-Romagna",
+  "population_k": 117
+ },
+ {
+  "name": "Vicenza",
+  "region": "Veneto",
+  "population_k": 110
+ },
+ {
+  "name": "Terni",
+  "region": "Umbria",
+  "population_k": 107
+ },
+ {
+  "name": "Bolzano",
+  "region": "Trentino-Alto Adige",
+  "population_k": 107
+ },
+ {
+  "name": "Piacenza",
+  "region": "Emilia-Romagna",
+  "population_k": 103
+ },
+ {
+  "name": "Novara",
+  "region": "Piemonte",
+  "population_k": 102
+ },
+ {
+  "name": "Ancona",
+  "region": "Marche",
+  "population_k": 99
+ },
+ {
+  "name": "Udine",
+  "region": "Friuli-Venezia Giulia",
+  "population_k": 99
+ },
+ {
+  "name": "Arezzo",
+  "region": "Toscana",
+  "population_k": 98
+ },
+ {
+  "name": "Andria",
+  "region": "Puglia",
+  "population_k": 98
+ },
+ {
+  "name": "Cesena",
+  "region": "Emilia-Romagna",
+  "population_k": 96
+ },
+ {
+  "name": "Lecce",
+  "region": "Puglia",
+  "population_k": 95
+ },
+ {
+  "name": "Pesaro",
+  "region": "Marche",
+  "population_k": 95
+ },
+ {
+  "name": "La Spezia",
+  "region": "Liguria",
+  "population_k": 93
+ },
+ {
+  "name": "Alessandria",
+  "region": "Piemonte",
+  "population_k": 92
+ },
+ {
+  "name": "Pisa",
+  "region": "Toscana",
+  "population_k": 90
+ },
+ {
+  "name": "Lucca",
+  "region": "Toscana",
+  "population_k": 89
+ },
+ {
+  "name": "Catanzaro",
+  "region": "Calabria",
+  "population_k": 88
+ },
+ {
+  "name": "Treviso",
+  "region": "Veneto",
+  "population_k": 85
+ },
+ {
+  "name": "Brindisi",
+  "region": "Puglia",
+  "population_k": 85
+ },
+ {
+  "name": "Como",
+  "region": "Lombardia",
+  "population_k": 84
+ },
+ {
+  "name": "Varese",
+  "region": "Lombardia",
+  "population_k": 80
+ },
+ {
+  "name": "Cremona",
+  "region": "Lombardia",
+  "population_k": 72
+ },
+ {
+  "name": "Cosenza",
+  "region": "Calabria",
+  "population_k": 66
+ },
+ {
+  "name": "Crotone",
+  "region": "Calabria",
+  "population_k": 64
+ },
+ {
+  "name": "Benevento",
+  "region": "Campania",
+  "population_k": 58
+ },
+ {
+  "name": "Avellino",
+  "region": "Campania",
+  "population_k": 54
+ },
+ {
+  "name": "Empoli",
+  "region": "Toscana",
+  "population_k": 49
+ },
+ {
+  "name": "Lecco",
+  "region": "Lombardia",
+  "population_k": 48
+ },
+ {
+  "name": "Ascoli",
+  "region": "Marche",
+  "population_k": 47
+ },
+ {
+  "name": "Frosinone",
+  "region": "Lazio",
+  "population_k": 46
+ },
+ {
+  "name": "L'Aquila",
+  "region": "Abruzzo",
+  "population_k": 69
+ },
+ {
+  "name": "Potenza",
+  "region": "Basilicata",
+  "population_k": 65
+ },
+ {
+  "name": "Matera",
+  "region": "Basilicata",
+  "population_k": 60
+ },
+ {
+  "name": "Campobasso",
+  "region": "Molise",
+  "population_k": 48
+ },
+ {
+  "name": "Aosta",
+  "region": "Valle d'Aosta",
+  "population_k": 34
+ },
+ {
+  "name": "Savona",
+  "region": "Liguria",
+  "population_k": 60
+ }
+]

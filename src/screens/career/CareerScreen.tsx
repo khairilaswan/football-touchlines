@@ -1,0 +1,926 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import { api, money, niceDate, ordinal } from "../../api";
+import type { CareerHeader, LiveStart, Loaded, PlayedMatch, SavedMatchInfo, Stop } from "../../types";
+import Crest from "../../components/Crest";
+import PlayerProfile from "./PlayerProfile";
+import LiveMatchScreen from "./LiveMatchScreen";
+import SavedMatchesPanel from "./SavedMatchesPanel";
+import CompaniesPanel from "./CompaniesPanel";
+import OptionsDialog from "../../ui/OptionsDialog";
+import Icon from "../../ui/icons";
+import PagePanel from "../../pages/PagePanel";
+import { pagesApi } from "../../pages/api";
+import { navGroups } from "./nav";
+import SideMenu from "../../ui/SideMenu";
+import GoTo, { type GoToEntry, useRecentScreens } from "../../ui/GoTo";
+import HomePanel from "./HomePanel";
+import InboxPanel from "../../inbox/InboxPanel";
+import SquadPanel from "./SquadPanel";
+import TacticsPanel from "./TacticsPanel";
+import TrainingPanel from "./TrainingPanel";
+import FixturesPanel from "./FixturesPanel";
+import TablesPanel from "./TablesPanel";
+import CupsPanel from "./CupsPanel";
+import ClubPanel from "./ClubPanel";
+import HistoryPanel from "./HistoryPanel";
+import TransfersPanel from "./TransfersPanel";
+import EditorScreen from "../editor/EditorScreen";
+import { ProspectDialog } from "./market";
+import PreMatch from "./PreMatch";
+import MatchScreen from "./MatchScreen";
+import PeoplePanel from "./PeoplePanel";
+import AiSettings from "../AiSettings";
+import PortraitSettings from "../PortraitSettings";
+import StudioDialog from "../../studio/StudioDialog";
+import StudioJobs from "../../studio/StudioJobs";
+import StudioBrowser from "../../studio/StudioBrowser";
+import { minimised as studioMinimised, setMinimised as setStudioMinimised } from "../../studio/ui";
+import type { Target } from "../../studio/types";
+import RolePanel from "./RolePanel";
+import NewsPanel from "./NewsPanel";
+import CalendarPanel from "./CalendarPanel";
+import RecruitmentPanel, { ScoutClubDialog } from "./RecruitmentPanel";
+import ClubPage from "./ClubPage";
+import StaffPanel from "../../staffing/StaffPanel";
+import ResponsibilitiesScreen from "../../duties/ResponsibilitiesScreen";
+import StatFinderScreen from "../../statlab/StatFinderScreen";
+import AnalyticsScreen, { type AnLink } from "../../analytics/AnalyticsScreen";
+import DashboardScreen from "../../analytics/DashboardScreen";
+import DynamicsPanel from "../../dynamics/DynamicsPanel";
+import PdsPanel from "../../pds/PdsPanel";
+import KickfeedPanel from "../../kickfeed/KickfeedPanel";
+import DevStudio from "../../devstudio/DevStudio";
+import { useKickfeedRunner } from "../../kickfeed/runner";
+import { useIdleWriting } from "../../speed/idle";
+import AcademyPanel from "../../academy/AcademyPanel";
+import InfoPanel from "../../facilities/InfoPanel";
+import FacilitiesPanel from "../../facilities/FacilitiesPanel";
+import SituationAlert from "../../facilities/SituationAlert";
+import BoardPanel from "../../board/BoardPanel";
+import { CountUp, useScreenFade } from "../../ui/motion";
+import { GameNavProvider } from "../../ui/GameNav";
+import { NameIndexProvider } from "../../comms/names";
+import { NpcCardDialog } from "../../npc/NpcCard";
+import CommsPanel from "../../comms/CommsPanel";
+import ChatDialog from "./ChatDialog";
+import AssistantDock from "../../assistant/AssistantDock";
+import type { AssistantAction } from "../../assistant/types";
+import type { TalkKind, Who } from "../../types";
+import MyProfilePanel from "../../profile/MyProfilePanel";
+import Tour from "../../intro/Tour";
+import LocationBar from "../../agenda/LocationBar";
+import OpenChatsPill from "../../talk/OpenChatsPill";
+import NextMatch from "./NextMatch";
+import { clearChats } from "../../talk/openChats";
+import SavesDialog from "../../saves/SavesDialog";
+import ShortcutsHelp from "../../shortcuts/ShortcutsHelp";
+import { useCareerKeys } from "../../shortcuts/useCareerKeys";
+import { useScreenHistory } from "../../shortcuts/useScreenHistory";
+import { usePrefs } from "../../ui/prefs";
+import { HeaderSlotProvider } from "../../ui/HeaderSlot";
+import { clubVars } from "../../ui/clubColours";
+import "../../shortcuts/shortcuts.css";
+import "../../ui/shell.css";
+import { agendaApi } from "../../agenda/api";
+import UpcomingDialog from "../../agenda/UpcomingDialog";
+import InProgressDialog from "../../agenda/InProgressDialog";
+import { ReportDialog } from "../../agenda/MeetingReport";
+import { useMoveGuard } from "../../agenda/MoveGuard";
+import type { Ongoing, Report, Upcoming } from "../../agenda/types";
+
+export type Tab = "home" | "inbox" | "schedule" | "profile" | "news" | "calendar" | "squad" | "transfers" | "recruitment" | "tactics" | "training" | "fixtures" | "tables" | "cups" | "club" | "history" | "people" | "editor" | "job" | "staff" | "duties" | "stats" | "contacts" | "dynamics" | "states" | "academy" | "board" | "info" | "facilities" | "kickfeed" | "devstudio" | "saved" | "companies" | `page:${string}` | `an:${string}`;
+
+type Overlay =
+  | { kind: "prematch" }
+  | { kind: "match"; played: PlayedMatch; watch: boolean; saved?: SavedMatchInfo }
+  | { kind: "live"; start: LiveStart }
+  | { kind: "season_end"; year: number }
+  | { kind: "sacked" }
+  | null;
+
+export default function CareerScreen({
+  initial,
+  onExit,
+  onLoaded,
+  tour,
+  onTourDone,
+}: {
+  initial: CareerHeader;
+  onExit: () => void;
+  onLoaded: (l: Loaded) => void;
+  tour?: boolean;
+  onTourDone?: () => void;
+}) {
+  const [header, setHeader] = useState(initial);
+  const [tab, setTab] = useState<Tab>("home");
+  const [anLink, setAnLink] = useState<AnLink | null>(null);
+  /** Opens an Analytics screen at a tab with its pickers set (pins, Ask, the assistant). */
+  const openAnalytics = (section: string, sub: string, args: Record<string, unknown>) => {
+    if (section === "stats") {
+      setTab("stats");
+      return;
+    }
+    setAnLink(section === "dash" ? { section, ask: sub === "ask" ? String(args.q ?? "") : undefined } : { section, tab: sub, args });
+    setTab(`an:${section}` as Tab);
+  };
+  /** The career has ended (a manager between jobs carries on). */
+  const over = header.sacked && !header.out_of_work;
+  const [overlay, setOverlay] = useState<Overlay>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [refresh, setRefresh] = useState(0);
+  const [player, setPlayer] = useState<number | null>(null);
+  const [npc, setNpc] = useState<Who | null>(null);
+  const [manage, setManage] = useState<number | null>(null);
+  const [clubPage, setClubPage] = useState<number | null>(null);
+  const [scoutClub, setScoutClub] = useState<number | null>(null);
+  const [clubStamp, setClubStamp] = useState(0);
+  const [saved, setSaved] = useState(false);
+  const [aiOpen, setAiOpen] = useState(false);
+  const [artOpen, setArtOpen] = useState(false);
+  // The studio, for the club unless something asked for a person or a picture.
+  const [browseOpen, setBrowseOpen] = useState(false);
+  const [studioOpen, setStudioOpen] = useState<false | { target?: Target; picture?: string | null }>(false);
+  useEffect(() => {
+    const settings = () => setArtOpen(true);
+    const studio = (e: Event) => {
+      const d = (e as CustomEvent).detail as { target?: Target; picture?: string | null } | undefined;
+      // A tucked-away studio comes back as it was when nothing else is asked for.
+      const tucked = studioMinimised();
+      setStudioMinimised(null);
+      if (tucked && !d?.target) return;
+      setStudioOpen({ target: d?.target, picture: d?.picture });
+    };
+    const browse = () => setBrowseOpen(true);
+    // Any screen can ask to open another: detail is the tab key.
+    const go = (e: Event) => setTab((e as CustomEvent).detail as Tab);
+    window.addEventListener("fsw-go", go);
+    window.addEventListener("fsw-studio-settings", settings);
+    window.addEventListener("fsw-studio-open", studio);
+    window.addEventListener("fsw-studio-browse", browse);
+    return () => {
+      window.removeEventListener("fsw-studio-settings", settings);
+      window.removeEventListener("fsw-studio-open", studio);
+      window.removeEventListener("fsw-studio-browse", browse);
+      window.removeEventListener("fsw-go", go);
+    };
+  }, []);
+  const openStudioHub = () => window.dispatchEvent(new CustomEvent("fsw-studio-open"));
+  const [optionsOpen, setOptionsOpen] = useState(false);
+  const [talk, setTalk] = useState<TalkKind | null>(null);
+  // Open conversations belong to one career: start this one with none.
+  useEffect(() => {
+    clearChats();
+  }, []);
+
+  /** A conversation the player left open and has picked up again. */
+  const [resume, setResume] = useState<{ id: number; kind: TalkKind } | null>(null);
+  const [savesOpen, setSavesOpen] = useState(false);
+  const [keysOpen, setKeysOpen] = useState(false);
+  const [goToOpen, setGoToOpen] = useState(false);
+  const recent = useRecentScreens(tab);
+  const [prefs] = usePrefs();
+  /** The strip under the screen title where a screen puts its own tabs. */
+  const [tabSlot, setTabSlot] = useState<HTMLDivElement | null>(null);
+  const contentRef = useRef<HTMLElement>(null);
+  // Each new screen fades in.
+  useScreenFade(contentRef, tab);
+  const [stepNote, setStepNote] = useState<string | null>(null);
+  /** Continue stopped to say what is next. */
+  const [upcoming, setUpcoming] = useState<Upcoming | null>(null);
+  /** Continue stopped because a meeting is under way. */
+  const [ongoing, setOngoing] = useState<Ongoing | null>(null);
+  /** The report of a meeting someone else held (or nobody did). */
+  const [report, setReport] = useState<{ title: string; report: Report } | null>(null);
+  const moveGuard = useMoveGuard();
+
+  const reload = useCallback(async () => {
+    setHeader(await api.careerHeader());
+    setRefresh((r) => r + 1);
+  }, []);
+  // Kickfeed background work (AI words, automatic photos) each new day.
+  useKickfeedRunner(header.date, !over);
+  useIdleWriting(!over);
+
+  useEffect(() => {
+    if (header.sacked && !header.out_of_work) setOverlay({ kind: "sacked" });
+    else if (header.out_of_work) setTab((t) => (t === "inbox" || t === "news" || t === "history" || t === "tables" || t === "profile" ? t : "page:jobs"));
+  }, [header.sacked, header.out_of_work, header.club_id]);
+
+  async function guard(label: string, task: () => Promise<void>) {
+    setBusy(label);
+    setError(null);
+    try {
+      await task();
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  /** What happens after a day ends (or the game stops for something). */
+  const afterDay = (stop: Stop, h: CareerHeader) => {
+    if (stop.kind === "match_day") setOverlay({ kind: "prematch" });
+    else if (stop.kind === "season_end") setOverlay({ kind: "season_end", year: stop.year });
+    else if (stop.kind === "week") {
+      if (h.decisions > 0) setTab("job");
+    } else setOverlay({ kind: "sacked" });
+  };
+
+  // Continue: club seats step through today's diary (meetings, training,
+  // travel, the match) and only then move to the next day. Other seats
+  // advance as before.
+  const step = () =>
+    guard("Advancing…", async () => {
+      const res = await agendaApi.next();
+      setHeader(res.header);
+      setRefresh((r) => r + 1);
+      setSaved(false);
+      const s = res.step;
+      setStepNote(s.kind === "event" ? s.text : null);
+      if (s.kind === "upcoming") setUpcoming(s);
+      else if (s.kind === "in_progress") setOngoing(s);
+      else if (s.kind === "match") setOverlay({ kind: "prematch" });
+      else if (s.kind === "event") {
+        // Arriving at a meeting starts it: open it as a conversation.
+        if (s.hold && s.entry !== null) {
+          setTab("home");
+          try {
+            const r = await agendaApi.openMeeting(s.entry);
+            setResume({ id: r.conv, kind: r.press ? { kind: "press", fixture: null } : { kind: "team" } });
+          } catch {
+            // Nobody there, or a statement already made: the Schedule shows it.
+          }
+        }
+      } else afterDay(s.stop, res.header);
+    });
+
+  /** Continue may take the player away from a talk in person: ask first (Options). */
+  const continueGuarded = async () => {
+    const v = await agendaApi.view().catch(() => null);
+    // A meeting under way: say so and offer the ways out, instead of moving on.
+    if (v?.ongoing) {
+      setOngoing(v.ongoing);
+      return;
+    }
+    moveGuard.guard({ question: "Continue?", detail: "Continue moves on to what is next, which may take you somewhere else.", move: false, inPerson: v?.in_person ?? [], run: step });
+  };
+
+  /** Opens (or goes back into) a meeting due now. */
+  const joinMeeting = (entry: number) =>
+    guard("Going in…", async () => {
+      setTab("home");
+      const r = await agendaApi.openMeeting(entry);
+      setResume({ id: r.conv, kind: r.press ? { kind: "press", fixture: null } : { kind: "team" } });
+      await reload();
+    });
+
+  /** Someone else holds a meeting today; show what they report. */
+  const handOver = (entry: number, title: string) =>
+    guard("Handing over…", async () => {
+      const r = await agendaApi.handOver(entry);
+      setHeader(r.header);
+      setRefresh((x) => x + 1);
+      setReport({ title: `Report: ${title.toLowerCase()}`, report: r.report });
+    });
+
+  /** The player leaves a meeting to itself. */
+  const skipMeeting = (entry: number, title: string) =>
+    guard("Leaving it…", async () => {
+      const r = await agendaApi.skip(entry);
+      setHeader(r.header);
+      setRefresh((x) => x + 1);
+      if (r.report.points.length > 0) setReport({ title: `Missed: ${title.toLowerCase()}`, report: r.report });
+      else setStepNote(r.report.outcome);
+    });
+
+  /** The trip home from another town, from the reminder. */
+  const tripHome = (choice: "now" | "later" | "stay") =>
+    guard("Travelling…", async () => {
+      const r = await agendaApi.tripHome(choice);
+      setStepNote(r.message);
+      setUpcoming(null);
+      await reload();
+    });
+
+  const proceed = () => {
+    if (header.out_of_work) {
+      // Between jobs: a day passes and the clubs get on with their decisions.
+      return guard("A day passes…", async () => {
+        await pagesApi.act("jobs", "wait", { days: 1 });
+        await reload();
+        setSaved(false);
+      });
+    }
+    if (!header.seat.person) {
+      void continueGuarded();
+      return;
+    }
+    return guard("Advancing…", async () => {
+      if (header.match_today) {
+        setOverlay({ kind: "prematch" });
+        return;
+      }
+      const res = await api.advance();
+      setHeader(res.header);
+      setRefresh((r) => r + 1);
+      setSaved(false);
+      afterDay(res.stop, res.header);
+    });
+  };
+
+  const play = (watch: boolean) =>
+    guard(watch ? "Loading match…" : "Playing…", async () => {
+      if (watch) {
+        const start = await api.matchStart();
+        setOverlay({ kind: "live", start });
+        return;
+      }
+      const played = await api.playMatch(false);
+      setOverlay({ kind: "match", played, watch: false });
+      await reload();
+    });
+
+  const save = () =>
+    guard("Saving…", async () => {
+      await api.saveCareer();
+      setSaved(true);
+    });
+
+  const exit = () =>
+    guard("Saving…", async () => {
+      if (!over) await api.saveCareer();
+      await api.closeCareer();
+      onExit();
+    });
+
+  const seat = header.person_name ? `${header.person_name}, ${header.seat_title.toLowerCase()}` : header.seat_title;
+  const person = !!header.seat.person;
+  const trades = header.seat.manager || !!header.seat.director;
+  const groups = navGroups(header);
+  const screens = groups.flatMap((g) => g.items.map((i) => i.key));
+  const labels: Record<string, string> = Object.fromEntries(groups.flatMap((g) => g.items.map((i) => [i.key, i.label])));
+  /** The tools Go to (Ctrl+K) can open besides the screens. */
+  const goToTools: GoToEntry[] = [
+    { key: "tool:options", label: "Options", where: "Tools", icon: "tool:options", tip: "Themes, layouts, the Simple or Full menu, help tips, AI and voice settings (Ctrl+,)", run: () => setOptionsOpen(true) },
+    { key: "tool:saves", label: "Saved games", where: "Tools", icon: "tool:saves", tip: "Slots, loading and autosave (Ctrl+Shift+S)", run: () => setSavesOpen(true) },
+    { key: "tool:keys", label: "Keyboard shortcuts", where: "Tools", icon: "tool:keys", tip: "Every keyboard shortcut (?)", run: () => setKeysOpen(true) },
+    { key: "tool:ai", label: "AI chat settings", where: "Tools", icon: "tool:ai", tip: "Local or online AI for conversations", run: () => setAiOpen(true) },
+    { key: "tool:portraits", label: "Image studio", where: "Tools", icon: "tool:portraits", tip: "AI and uploaded pictures for people, kits, crest and stadium", run: () => openStudioHub() },
+    { key: "tool:assistant", label: "Assistant", where: "Tools", icon: "tool:ai", tip: "Open the assistant to ask or tell it anything (Ctrl+J)", run: () => window.dispatchEvent(new CustomEvent("fsw-assistant-ask", { detail: "" })) },
+  ];
+
+  const history = useScreenHistory(
+    { tab, player, club: clubPage },
+    useCallback((p) => {
+      setTab(p.tab);
+      setPlayer(p.player);
+      setClubPage(p.club);
+    }, []),
+    () => contentRef.current,
+  );
+  const placeName = (p: { tab: Tab; player: number | null; club: number | null }) =>
+    p.player !== null ? "the player profile" : p.club !== null ? "the club page" : (labels[p.tab] ?? p.tab);
+
+  // The Undo prompt goes away on its own after a few seconds.
+  const { left, dismiss } = history;
+  useEffect(() => {
+    if (!left) return;
+    const t = window.setTimeout(dismiss, 5000);
+    return () => window.clearTimeout(t);
+  }, [left]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const goPending = useCareerKeys(overlay === null, screens, {
+    proceed: () => {
+      if (busy === null && !over) proceed();
+    },
+    save: () => {
+      if (busy === null && !over) save();
+    },
+    saves: () => setSavesOpen(true),
+    back: history.back,
+    forward: history.forward,
+    go: (t) => {
+      setPlayer(null);
+      setClubPage(null);
+      setTab(t);
+    },
+    help: () => setKeysOpen(true),
+    find: () => setGoToOpen(true),
+    options: () => setOptionsOpen(true),
+  });
+
+  /** Carries out what the assistant asks for. Returns a note to show in its panel. */
+  const assistantAction = async (a: AssistantAction): Promise<string | void> => {
+    switch (a.kind) {
+      case "open": {
+        // The Schedule screen now lives on Home.
+        if (a.screen === "studio") {
+          openStudioHub();
+          return;
+        }
+        if (a.screen === "studio-browse") {
+          setBrowseOpen(true);
+          return;
+        }
+        // The player search with a filter on, e.g. "find:realistic".
+        if (a.screen.startsWith("find:")) {
+          const patch = a.screen === "find:realistic" ? { realistic: true } : {};
+          sessionStorage.setItem("fsw.finder", JSON.stringify(patch));
+          setTab("transfers");
+          setTimeout(() => window.dispatchEvent(new CustomEvent("fsw-finder", { detail: patch })), 0);
+          return;
+        }
+        // Analytics deep links: "an:section|tab|{args}" or "an:dash|ask|question".
+        if (a.screen.startsWith("an:") && a.screen.includes("|")) {
+          const [sec, sub, rest] = a.screen.slice(3).split("|");
+          let args: Record<string, unknown> = {};
+          if (sec === "dash") args = { q: rest ?? "" };
+          else {
+            try {
+              args = rest ? JSON.parse(rest) : {};
+            } catch {
+              args = {};
+            }
+          }
+          openAnalytics(sec, sub ?? "", args);
+          return;
+        }
+        const screen = a.screen === "schedule" ? "home" : a.screen;
+        if ((screens as string[]).includes(screen)) setTab(screen as Tab);
+        return;
+      }
+      case "options":
+        setOptionsOpen(true);
+        return;
+      case "save":
+        if (over) return "This career is over, so there is nothing to save.";
+        await api.saveCareer();
+        setSaved(true);
+        return;
+      case "continue":
+        proceed();
+        return;
+      case "talk":
+        setTalk(a.talk);
+        return;
+      case "contact":
+        // Players, staff and the owner open the conversation straight away.
+        // Agents, reporters and referees are reached from Contacts, which
+        // lists who can be reached and how.
+        if (a.who.kind === "player") setTalk({ kind: "player", player: a.who.id });
+        else if (a.who.kind === "staff") setTalk({ kind: "staff", staff: a.who.id });
+        else if (a.who.kind === "owner") setTalk({ kind: "owner", owner: a.who.id });
+        else setTab("contacts");
+        return;
+      case "player":
+        setPlayer(a.id);
+        return;
+      case "club":
+        setPlayer(null);
+        setClubPage(a.id);
+        return;
+      case "ask":
+        return;
+    }
+  };
+
+  if (overlay?.kind === "live") {
+    return (
+      <>
+        <LiveMatchScreen
+          start={overlay.start}
+          onPlayer={setPlayer}
+          onDone={(played) => {
+            setOverlay({ kind: "match", played, watch: false });
+            setSaved(false);
+            reload();
+          }}
+        />
+        {player !== null && <PlayerProfile playerId={player} onClose={() => setPlayer(null)} />}
+      </>
+    );
+  }
+
+  if (overlay?.kind === "match") {
+    return (
+      <MatchScreen
+        played={overlay.played}
+        watch={overlay.watch}
+        userClub={header.club_id}
+        saved={overlay.saved}
+        onDone={() => setOverlay(null)}
+      />
+    );
+  }
+
+  return (
+    <GameNavProvider
+      value={{
+        openClub: (id) => {
+          // The club page sits under the player profile, so close the profile first.
+          setPlayer(null);
+          setClubPage(id);
+        },
+        openPlayer: setPlayer,
+        openNpc: setNpc,
+      }}
+    >
+    <NameIndexProvider refresh={refresh}>
+    <div className="shell career" style={clubVars(header.kit.primary, header.kit.secondary)}>
+      <aside className="sidebar">
+        <div className="brand club-brand">
+          <Crest club={header.club_id} seed={header.kit.crest} primary={header.kit.primary} secondary={header.kit.secondary} code={header.kit.code} size={34} />
+          <div>
+            <strong>{header.club}</strong>
+            <small>{seat}</small>
+          </div>
+        </div>
+        <SideMenu groups={groups} tab={tab} onGo={setTab} onFind={() => setGoToOpen(true)} />
+        <div className="stats">
+          <div>
+            Season {header.season}/{String((header.season + 1) % 100).padStart(2, "0")}
+          </div>
+          <div>{header.position && header.played > 0 ? `${ordinal(header.position)} after ${header.played}` : "Season not started"}</div>
+          <div>Board expects {ordinal(header.expected_position)}</div>
+          <div className={header.balance < 0 ? "negative" : ""}>Balance <CountUp value={header.balance} format={money} /></div>
+          {header.editor_used && <div className="tag warn">Editor used</div>}
+        </div>
+        <div className="aside-tools">
+          <button className="tool" onClick={() => setOptionsOpen(true)} data-tip="Options: themes, layouts, help tips and AI settings (Ctrl+,)" aria-label="Options">
+            <Icon name="tool:options" size={16} />
+            <span className="nav-label">Options</span>
+          </button>
+          <button className="tool" onClick={() => setSavesOpen(true)} data-tip="Saved games: slots, loading and autosave (Ctrl+Shift+S)" aria-label="Saved games">
+            <Icon name="tool:saves" size={16} />
+            <span className="nav-label">Saves</span>
+          </button>
+          <button className="tool" onClick={() => setKeysOpen(true)} data-tip="Every keyboard shortcut (?)" aria-label="Shortcuts">
+            <Icon name="tool:keys" size={16} />
+            <span className="nav-label">Keys</span>
+          </button>
+          <button className="tool" onClick={() => setAiOpen(true)} data-tip="AI chat: local or online AI for conversations" aria-label="AI chat">
+            <Icon name="tool:ai" size={16} />
+            <span className="nav-label">AI chat</span>
+          </button>
+          <button className="tool" onClick={() => openStudioHub()} data-tip="Image studio: AI and uploaded pictures for people, kits, crest and stadium" aria-label="Image studio">
+            <Icon name="tool:portraits" size={16} />
+            <span className="nav-label">Studio</span>
+          </button>
+          <button className="tool" onClick={exit} disabled={busy !== null} data-tip="Save the career and go back to the start" aria-label="Save and exit">
+            <Icon name="tool:exit" size={16} />
+            <span className="nav-label">Exit</span>
+          </button>
+        </div>
+      </aside>
+      <div className="career-main">
+        <header className="topbar game-header">
+          <div className="gh-row">
+            <span className="history-nav">
+              <button className="gh-btn" onClick={history.back} disabled={!history.canBack} aria-label="Back" data-tip="Back to the last screen (Alt+← or Backspace)">
+                ‹
+              </button>
+              <button className="gh-btn" onClick={history.forward} disabled={!history.canForward} aria-label="Forward" data-tip="Forward again (Alt+→)">
+                ›
+              </button>
+            </span>
+            <div className="gh-title">
+              <h1>{labels[tab] ?? "Home"}</h1>
+              <small>
+                {header.club} · {header.competition}
+              </small>
+            </div>
+            <div className="gh-right">
+              {error && <span className="error small">{error}</span>}
+              <button className="gh-btn wide" onClick={save} disabled={busy !== null || over} data-tip="Save the slot you are playing (Ctrl+S)">
+                {saved ? "Saved" : "Save"}
+              </button>
+              <div className="gh-date">
+                <strong>{niceDate(header.date)}</strong>
+                {header.next_fixture && <NextMatch f={header.next_fixture} clubId={header.club_id} today={header.date} />}
+              </div>
+              <button className="primary-action" onClick={proceed} disabled={busy !== null || over} data-tip="Space">
+                {busy ?? (header.match_today && person ? "Go to match" : "Continue")}
+              </button>
+            </div>
+          </div>
+          <div className="gh-sub">
+            <div className="gh-tabs" ref={setTabSlot} />
+            <LocationBar refresh={refresh} onChange={reload} onOpen={() => setTab("home")} onOngoing={setOngoing} />
+          </div>
+        </header>
+        <HeaderSlotProvider value={tabSlot}>
+        <main className="content" ref={contentRef}>
+          <OpenChatsPill onResume={(c) => setResume({ id: c.id, kind: c.kind })} />
+          {stepNote && (
+            <div className="step-note" role="status">
+              <span>{stepNote}</span>
+              <button className="link small" onClick={() => setStepNote(null)} aria-label="Dismiss">
+                ×
+              </button>
+            </div>
+          )}
+          {tab === "home" && <HomePanel header={header} refresh={refresh} onTab={setTab} onChange={reload} onPlayer={setPlayer} onResume={setResume} />}
+          {tab === "profile" && <MyProfilePanel refresh={refresh} header={header} onTab={setTab} />}
+          {tab === "inbox" && <InboxPanel refresh={refresh} onChange={reload} screens={screens} onOpen={(s) => setTab(s as Tab)} />}
+          {tab === "news" && <NewsPanel refresh={refresh} onChange={reload} onPlayer={setPlayer} />}
+          {tab === "calendar" && <CalendarPanel refresh={refresh} onContinue={proceed} busy={busy !== null} />}
+          {tab === "squad" && (
+            <SquadPanel refresh={refresh} onPlayer={setPlayer} onManage={trades ? setManage : undefined} today={header.date} />
+          )}
+          {tab === "transfers" && <TransfersPanel header={header} refresh={refresh} onPlayer={setPlayer} onChange={reload} />}
+          {tab === "editor" && <EditorScreen inCareer onChange={reload} />}
+          {tab === "tactics" && <TacticsPanel refresh={refresh} onPlayer={setPlayer} />}
+          {tab === "training" && <TrainingPanel refresh={refresh} onPlayer={setPlayer} />}
+          {tab === "fixtures" && <FixturesPanel refresh={refresh} clubId={header.club_id} competitionId={header.competition_id} />}
+          {tab === "tables" && <TablesPanel refresh={refresh} header={header} onPlayer={setPlayer} />}
+          {tab === "cups" && <CupsPanel refresh={refresh} clubId={header.club_id} />}
+          {tab === "companies" && (
+            <CompaniesPanel refresh={refresh} onLogo={(c) => window.dispatchEvent(new CustomEvent("fsw-studio-open", { detail: { target: { kind: "sponsor", id: c.id } } }))} />
+          )}
+          {tab === "saved" && <SavedMatchesPanel refresh={refresh} onWatch={(m) => setOverlay({ kind: "match", played: m.played, watch: true, saved: m.info })} />}
+          {tab === "club" && <ClubPanel refresh={refresh} header={header} onChange={reload} />}
+          {tab === "history" && <HistoryPanel refresh={refresh} />}
+          {tab === "people" && <PeoplePanel refresh={refresh} />}
+          {tab === "contacts" && <CommsPanel refresh={refresh} onChange={reload} />}
+          {tab === "job" && <RolePanel refresh={refresh} onChange={reload} />}
+          {tab === "recruitment" && <RecruitmentPanel header={header} refresh={refresh} onChange={reload} />}
+          {tab === "staff" && <StaffPanel refresh={refresh} onChange={reload} header={header} />}
+          {tab === "duties" && <ResponsibilitiesScreen refresh={refresh} onChange={reload} />}
+          {tab === "stats" && <StatFinderScreen refresh={refresh} onPlayer={setPlayer} />}
+          {tab === "an:dash" && <DashboardScreen refresh={refresh} onPlayer={setPlayer} ask={anLink?.section === "dash" ? anLink.ask : undefined} onOpen={openAnalytics} />}
+          {tab.startsWith("an:") && tab !== "an:dash" && <AnalyticsScreen section={tab.slice(3)} refresh={refresh} onPlayer={setPlayer} link={anLink?.section === tab.slice(3) ? anLink : null} onOpen={openAnalytics} />}
+          {tab === "dynamics" && <DynamicsPanel refresh={refresh} onChange={reload} />}
+          {tab === "states" && <PdsPanel refresh={refresh} />}
+          {tab === "devstudio" && <DevStudio inCareer today={header.date} />}
+          {tab === "kickfeed" && <KickfeedPanel refresh={refresh} onRead={() => api.careerHeader().then(setHeader)} />}
+          {tab === "academy" && <AcademyPanel refresh={refresh} onPlayer={setPlayer} onChange={reload} onTab={setTab} />}
+          {tab === "board" && <BoardPanel refresh={refresh} onChange={reload} />}
+          {tab === "info" && <InfoPanel refresh={refresh} onTab={setTab} />}
+          {tab === "facilities" && <FacilitiesPanel refresh={refresh} onChange={reload} />}
+          {tab.startsWith("page:") && <PagePanel pageKey={tab.slice(5)} refresh={refresh} onChange={reload} />}
+        </main>
+        </HeaderSlotProvider>
+        {!person && !header.sacked && <SituationAlert refresh={refresh} today={header.date} onChange={reload} onOpen={() => setTab("facilities")} />}
+        <AssistantDock
+          logKey={`${header.club_id}-${header.seat_title}`}
+          date={header.date}
+          screens={[
+            ...groups.flatMap((g) => g.items.map((i) => ({ key: i.key, label: i.label, tip: i.tip, group: prefs.menu !== "full" && i.more ? `${g.label} > More` : g.label }))),
+            ...(screens.includes("home") && !person ? [{ key: "schedule", label: "Schedule", tip: "The day planner on Home: where you are, meetings and who is around" }] : []),
+            {
+              key: "studio",
+              label: "Image studio",
+              tip: "Create, edit or upload pictures: AI portraits, action shots and celebrations for any player, staff member or contact; put anyone in the club kit with crest and sponsor; and the club's crest, logo, kits, stadium and facility pictures. Open it from a profile picture or Club info",
+            },
+          ]}
+          onAction={assistantAction}
+          onChanged={reload}
+          disabled={header.sacked}
+        />
+      </div>
+
+      {manage !== null && (
+        <ProspectDialog
+          playerId={manage}
+          today={header.date}
+          onClose={() => {
+            setManage(null);
+            reload();
+          }}
+          onView={() => undefined}
+          onDetails={setPlayer}
+        />
+      )}
+      {talk && (
+        <ChatDialog
+          kind={talk}
+          onClose={(changed) => {
+            setTalk(null);
+            if (changed) reload();
+          }}
+        />
+      )}
+      {upcoming && (
+        <UpcomingDialog
+          up={upcoming}
+          onClose={() => setUpcoming(null)}
+          onGo={() => {
+            const up = upcoming;
+            setUpcoming(null);
+            if (up.home) {
+              void agendaApi.view().then((v) => moveGuard.guard({ question: "Travel home now?", move: false, inPerson: v.in_person, run: () => tripHome("now") }));
+            } else proceed();
+          }}
+          onCancel={
+            upcoming.entry !== null
+              ? () =>
+                  guard("Calling it off…", async () => {
+                    const r = await agendaApi.cancel(upcoming.entry!);
+                    setStepNote(r.message);
+                    setUpcoming(null);
+                    await reload();
+                  })
+              : undefined
+          }
+          onLater={() => tripHome("later")}
+          onStay={() => tripHome("stay")}
+          onHandOver={
+            upcoming.entry !== null && upcoming.meeting
+              ? () => {
+                  const up = upcoming;
+                  setUpcoming(null);
+                  handOver(up.entry!, up.title);
+                }
+              : undefined
+          }
+        />
+      )}
+      {ongoing && (
+        <InProgressDialog
+          on={ongoing}
+          onClose={() => setOngoing(null)}
+          onRejoin={() => {
+            const o = ongoing;
+            setOngoing(null);
+            if (o.conv !== null) setResume({ id: o.conv, kind: o.press ? { kind: "press", fixture: null } : { kind: "team" } });
+            else joinMeeting(o.entry);
+          }}
+          onHandOver={() => {
+            const o = ongoing;
+            setOngoing(null);
+            handOver(o.entry, o.title);
+          }}
+          onSkip={() => {
+            const o = ongoing;
+            setOngoing(null);
+            skipMeeting(o.entry, o.title);
+          }}
+        />
+      )}
+      {report && <ReportDialog title={report.title} report={report.report} onClose={() => setReport(null)} />}
+      {moveGuard.dialog}
+      {resume && (
+        <ChatDialog
+          kind={resume.kind}
+          resumeId={resume.id}
+          onClose={(changed) => {
+            setResume(null);
+            if (changed) reload();
+          }}
+        />
+      )}
+      {clubPage !== null && (
+        <ClubPage
+          key={clubStamp}
+          clubId={clubPage}
+          onClose={() => setClubPage(null)}
+          onScout={trades ? (id) => setScoutClub(id) : undefined}
+        />
+      )}
+      {scoutClub !== null && <ScoutClubDialog
+          clubId={scoutClub}
+          onClose={() => {
+            setScoutClub(null);
+            setClubStamp((n) => n + 1);
+          }}
+        />}
+      {aiOpen && <AiSettings onClose={() => setAiOpen(false)} />}
+      {artOpen && <PortraitSettings onClose={() => setArtOpen(false)} />}
+      {studioOpen && (
+        <StudioDialog
+          key={studioOpen.target ? JSON.stringify(studioOpen.target) : "club"}
+          target={studioOpen.target ?? { kind: "club", id: header.club_id }}
+          initialPicture={studioOpen.picture}
+          onClose={() => setStudioOpen(false)}
+          onSettings={() => {
+            setStudioOpen(false);
+            setArtOpen(true);
+          }}
+        />
+      )}
+      {optionsOpen && <OptionsDialog name={header.person_name ?? undefined} onClose={() => setOptionsOpen(false)} onShortcuts={() => { setOptionsOpen(false); setKeysOpen(true); }} />}
+      {savesOpen && <SavesDialog gameDate={header.date} onClose={() => setSavesOpen(false)} onLoaded={(l) => { setSavesOpen(false); onLoaded(l); }} />}
+      {keysOpen && <ShortcutsHelp labels={labels} onClose={() => setKeysOpen(false)} />}
+      {goToOpen && (
+        <GoTo
+          groups={groups}
+          recent={recent}
+          tools={goToTools}
+          onGo={(t) => {
+            setPlayer(null);
+            setClubPage(null);
+            setTab(t);
+          }}
+          onAsk={(text) => window.dispatchEvent(new CustomEvent("fsw-assistant-ask", { detail: text }))}
+          onClose={() => setGoToOpen(false)}
+        />
+      )}
+      {prefs.undo && history.left && (
+        <div className="undo-toast" role="status">
+          <span>Left {placeName(history.left)}.</span>
+          <button className="secondary small" onClick={history.back}>
+            Undo
+          </button>
+          <button className="link small" aria-label="Dismiss" onClick={history.dismiss}>
+            ×
+          </button>
+        </div>
+      )}
+      {tour && overlay === null && <Tour header={header} onTab={(t) => setTab(t)} onDone={() => onTourDone?.()} />}
+      {browseOpen && (
+        <StudioBrowser
+          onClose={() => setBrowseOpen(false)}
+          onOpen={(t) => {
+            setBrowseOpen(false);
+            window.dispatchEvent(new CustomEvent("fsw-studio-open", { detail: { target: t } }));
+          }}
+        />
+      )}
+      <StudioJobs />
+      {goPending && <div className="go-pending">Go to… press a letter (? lists them)</div>}
+      {npc && <NpcCardDialog who={npc} onClose={() => setNpc(null)} />}
+      {player !== null && (
+        <PlayerProfile
+          playerId={player}
+          onClose={() => setPlayer(null)}
+          onContact={talk || resume ? undefined : (k) => {
+            setPlayer(null);
+            setClubPage(null);
+            setTalk(k);
+          }}
+          onManage={
+            trades
+              ? (id) => {
+                  setPlayer(null);
+                  setManage(id);
+                }
+              : undefined
+          }
+        />
+      )}
+
+      {overlay?.kind === "prematch" && header.next_fixture && (
+        <PreMatch
+          fixture={header.next_fixture}
+          header={header}
+          busy={busy}
+          onPlay={play}
+          onTactics={() => {
+            setOverlay(null);
+            setTab("tactics");
+          }}
+          onClose={() => setOverlay(null)}
+        />
+      )}
+
+      {overlay?.kind === "season_end" && (
+        <div className="modal-backdrop">
+          <div className="modal">
+            <h2>
+              Season {overlay.year}/{String((overlay.year + 1) % 100).padStart(2, "0")} is over
+            </h2>
+            <p>
+              Promotions, relegations, contracts, retirements and the youth intake are done. The new fixtures are out.
+              Your inbox has the details.
+            </p>
+            <div className="row end">
+              <button className="secondary" onClick={() => { setOverlay(null); setTab("history"); }}>
+                See history
+              </button>
+              <button onClick={() => { setOverlay(null); setTab("inbox"); }}>Read inbox</button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {overlay?.kind === "sacked" && (
+        <div className="modal-backdrop">
+          <div className="modal">
+            <h2>{person ? "Your career is over" : header.out_of_work ? "You are out of work" : "You have been sacked"}</h2>
+            <p>
+              {person
+                ? "Your inbox has the details. This career is over."
+                : header.out_of_work
+                  ? `Your time at ${header.club} is over, but your career is not. The job centre lists the clubs looking for a manager; apply, and let the days pass while they decide.`
+                  : `The board has lost patience with results at ${header.club}. This career is over.`}
+            </p>
+            <div className="row end">
+              <button className="secondary" onClick={() => { setOverlay(null); setTab("inbox"); }}>
+                Read the letter
+              </button>
+              {header.out_of_work ? (
+                <button onClick={() => { setOverlay(null); setTab("page:jobs"); }}>Open the job centre</button>
+              ) : (
+                <button onClick={exit}>Back to start</button>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+    </NameIndexProvider>
+    </GameNavProvider>
+  );
+}

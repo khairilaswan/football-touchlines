@@ -1,0 +1,114 @@
+/* Advanced tactics and roles: board layers, role summary, partnerships,
+   squad fit check, role guide and Plan B. Prefix-free class names are kept
+   specific to these screens. */
+
+/* ----- board layers */
+.shape-board .layers { z-index: 0; }
+.shape-board .slot { z-index: 1; }
+.role-move { stroke-width: 2.2; stroke-linecap: round; opacity: 0.85; }
+.role-move.ball { stroke: var(--move-ball, #ffd25e); }
+.role-move.def { stroke: var(--move-def, #ff8a7a); }
+.role-move.selected { stroke-width: 3.2; opacity: 1; }
+.chem-link { stroke-width: 2; opacity: 0.8; }
+.chem-link.good { stroke: #5fe39a; }
+.chem-link.bad { stroke: #ff6b6b; stroke-dasharray: 3 2; }
+.partner-link { stroke: #66b8ff; stroke-width: 3; opacity: 0.85; }
+
+.board-toggles { flex-wrap: wrap; gap: 14px; margin: 6px 0 4px; font-size: 12.5px; }
+.board-legend { display: flex; flex-wrap: wrap; gap: 6px 14px; margin: 8px 0 2px; font-size: 11.5px; color: var(--muted); }
+.board-legend span { display: inline-flex; align-items: center; gap: 6px; }
+.board-legend .lg { display: inline-block; width: 18px; height: 0; border-top: 2px solid; }
+.board-legend .lg.move { border-color: #e0b33a; }
+.board-legend .lg.shift { border-top-style: dashed; border-color: var(--muted); }
+.board-legend .lg.good { border-color: #2fae6a; }
+.board-legend .lg.bad { border-top-style: dashed; border-color: #d9443a; }
+.board-legend .lg.partner { border-color: #3d8fdc; border-top-width: 3px; }
+
+.board-notes { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; margin-top: 10px; border-top: 1px solid var(--border); padding-top: 10px; }
+.board-notes h3 { margin: 0 0 6px; font-size: 13px; }
+.note-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; font-size: 12.5px; }
+.note-list li { display: grid; grid-template-columns: 20px minmax(0, 1fr); gap: 6px; align-items: start; line-height: 1.35; }
+.note-mark { width: 18px; height: 18px; border-radius: 50%; display: inline-grid; place-items: center; font-size: 11px; font-weight: 700; color: #fff; }
+.note-list li.good .note-mark,
+.note-list li.ok .note-mark { background: #2f9e62; }
+.note-list li.bad .note-mark { background: #c9463d; }
+
+/* ----- role summary in the spot editor */
+.role-summary { border: 1px solid var(--border); border-left: 3px solid var(--accent); border-radius: 6px; padding: 8px 10px; background: var(--surface-2, var(--surface)); display: grid; gap: 4px; }
+.role-summary p { margin: 0; font-size: 12.5px; }
+.role-move-text { color: var(--text); display: flex; gap: 6px; align-items: baseline; }
+.move-icon { color: #c99a16; font-weight: 700; }
+.key-attrs { display: flex; flex-wrap: wrap; gap: 4px; }
+.key-attr { font-size: 11px; padding: 1px 7px; border-radius: 999px; border: 1px solid var(--border); color: var(--muted); text-transform: capitalize; }
+.key-attr.main { border-color: var(--accent); color: var(--text); font-weight: 600; }
+.pref { font-size: 11px; font-weight: 700; }
+.pref.like { color: #d6456b; }
+.pref.dislike { color: #c9463d; }
+
+/* ----- partnerships */
+.partner-box { border-top: 1px solid var(--border); margin-top: 12px; padding-top: 10px; display: grid; gap: 6px; }
+.partner-box h3 { margin: 0; }
+.partner-row { display: grid; grid-template-columns: 12px minmax(0, 1fr) auto; gap: 8px; align-items: center; font-size: 13px; }
+.partner-dot { width: 10px; height: 10px; border-radius: 50%; background: #3d8fdc; }
+.partner-add { flex-wrap: wrap; }
+
+/* ----- Roles and fit tab */
+.roles-tab { display: grid; gap: 12px; }
+.roles-tab-head { flex-wrap: wrap; gap: 8px; }
+.fit-summary { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 10px; }
+.fit-stat { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; display: grid; gap: 2px; }
+.fit-stat small { color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: 0.04em; }
+.fit-stat strong { font-size: 22px; line-height: 1.1; }
+.fit-stat.warn { border-left: 3px solid #d99a2b; }
+.fit-stat.ok { border-left: 3px solid #2f9e62; }
+.good-text { color: #2f9e62; }
+.bad-text { color: #c9463d; }
+.fit-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.fit-table th { text-align: left; font-size: 11px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); padding: 6px 8px; border-bottom: 1px solid var(--border); }
+.fit-table td { padding: 8px; border-bottom: 1px solid var(--border); vertical-align: middle; }
+.fit-table tr.weak td:first-child { box-shadow: inset 3px 0 0 #d99a2b; }
+.fit-current { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.fit-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.fit-chip { display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--border); background: var(--surface); color: var(--text); border-radius: 999px; padding: 2px 10px 2px 2px; font-size: 12px; cursor: pointer; }
+.fit-chip.current { border-color: var(--accent); }
+.fit-chip.unavailable { opacity: 0.55; }
+.fit-num { min-width: 26px; height: 22px; border-radius: 999px; display: inline-grid; place-items: center; font-weight: 700; font-size: 11.5px; color: #fff; background: #8a948d; }
+.fit-num[data-band="a"] { background: #23874f; }
+.fit-num[data-band="b"] { background: #5a9d3a; }
+.fit-num[data-band="c"] { background: #c08a1e; }
+.fit-num[data-band="d"] { background: #b8473d; }
+.fit-warning { color: var(--text); }
+.link-button { background: none; border: none; padding: 0; cursor: pointer; }
+
+.role-guide { display: grid; gap: 12px; }
+.role-guide h3 { margin: 0 0 8px; }
+.role-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 8px; }
+.role-card { border: 1px solid var(--border); border-radius: 8px; background: var(--surface); overflow: hidden; }
+.role-card.open { border-color: var(--accent); }
+.role-card-head { width: 100%; text-align: left; background: none; border: none; color: var(--text); padding: 10px 12px; display: grid; gap: 4px; cursor: pointer; }
+.role-card-title { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.role-card-desc { font-size: 12.5px; color: var(--muted); line-height: 1.35; }
+.role-card-body { padding: 0 12px 12px; display: grid; gap: 8px; font-size: 12.5px; }
+.role-card-body p { margin: 0; }
+.role-card-body .pos { margin-right: 4px; }
+.phase-tag { font-size: 10.5px; padding: 1px 7px; border-radius: 999px; background: var(--surface-2, #eef1ee); color: var(--muted); white-space: nowrap; }
+.phase-tag.in_possession { background: #f6d55c33; color: #9a7410; }
+.phase-tag.out_of_possession { background: #ff8a7a26; color: #b0453a; }
+.role-best { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+
+/* ----- Plan B and Plan C */
+.planb-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 10px; }
+.planb { padding: 10px 12px; border-left: 3px solid var(--border); }
+.planb.on { border-left-color: var(--accent); }
+.plan-switch-row { display: flex; gap: 8px; align-items: center; cursor: pointer; }
+.planb-body { display: flex; flex-wrap: wrap; gap: 6px 8px; align-items: center; margin-top: 8px; font-size: 13px; }
+.planb-body .toggle { flex-basis: 100%; }
+.role-pick button strong { display: flex; justify-content: space-between; align-items: baseline; gap: 4px; }
+.role-pick button strong .pref { white-space: nowrap; }
+.planb-body input[type="number"] { width: 72px; min-width: 0; flex: 0 0 auto; }
+
+/* A player's name on the board opens his profile. */
+.shape-board .slot .slot-name { cursor: pointer; border-radius: 3px; padding: 0 2px; }
+.shape-board .slot .slot-name:hover { text-decoration: underline; background: #0006; }
+.shape-board .spots { pointer-events: none; }
+h2 .heading-link { font: inherit; }

@@ -1,0 +1,737 @@
+//! Keeping the language model inside the game world.
+//!
+//! Models know real football: given a club renamed "Chelsea" they will
+//! happily bring up players and managers who are not in this save. Two
+//! guards stop that, both switched by [`KNOBS`] in Developer Studio:
+//!
+//! 1. [`rule`]: one line added to every prompt telling the model to name
+//!    only people, clubs and competitions from this world.
+//! 2. [`check`]: after the reply comes back, every name in it is looked up
+//!    in the save (people, clubs, grounds, places, competitions, media) and
+//!    in the prompt itself. Names found nowhere are reported, so the caller
+//!    can ask again once and then [`strip`] the sentences that still carry
+//!    them.
+//!
+//! Real names are fine when they are in the save (the development data uses
+//! real clubs and players): only names the game does not know are caught.
+
+use std::collections::HashSet;
+
+use crate::career::Career;
+use crate::model::World;
+
+crate::knobs! {
+    KNOBS in "grounding", group "ai", section "Real-world names";
+    /// 1 = tell the model to name only people, clubs and competitions from this world; 0 = off.
+    pub RULE_ON: u8 = 1 => [0, 1];
+    /// 1 = check every AI reply for names that are not in the save, ask again once, then drop the sentences that still have them; 0 = off.
+    pub CHECK_ON: u8 = 1 => [0, 1];
+    /// How many times the game asks the model again when a reply names someone who is not in the save (0 = never, just drop the sentences).
+    pub RETRIES: u8 = 1 => [0, 3];
+}
+
+/// The prompt line that keeps the model inside the world (empty when off).
+pub fn rule() -> &'static str {
+    if RULE_ON() == 0 {
+        return "";
+    }
+    "This is a self-contained football world. Name only people, clubs, grounds and competitions given above or in the chat; \
+     never mention real-life footballers, managers, clubs or events from outside it, and do not invent new names. If unsure, name nobody."
+}
+
+/// `system` with [`rule`] added at the end (unchanged when the rule is off).
+pub fn with_rule(system: String) -> String {
+    let r = rule();
+    if r.is_empty() {
+        system
+    } else {
+        format!("{system}\n{r}")
+    }
+}
+
+/// Whether replies are checked for unknown names.
+pub fn checking() -> bool {
+    CHECK_ON() != 0
+}
+
+/// A correction to send back to the model when its reply named people or
+/// clubs that do not exist here.
+pub fn correction(names: &[String]) -> String {
+    format!(
+        "Your last answer mentioned {}, who or which do not exist in this game world. Answer again in the same JSON form without them, \
+         naming only people and clubs from the facts above.",
+        names.join(", ")
+    )
+}
+
+/// Words that may start with a capital letter without being a name.
+const COMMON: &[&str] = &[
+    "i",
+    "i'm",
+    "i've",
+    "i'll",
+    "i'd",
+    "mr",
+    "mrs",
+    "ms",
+    "dr",
+    "sir",
+    "madam",
+    "boss",
+    "gaffer",
+    "coach",
+    "chairman",
+    "chief",
+    "god",
+    "ok",
+    "okay",
+    "tv",
+    "var",
+    "fc",
+    "afc",
+    "monday",
+    "tuesday",
+    "wednesday",
+    "thursday",
+    "friday",
+    "saturday",
+    "sunday",
+    "january",
+    "february",
+    "march",
+    "april",
+    "may",
+    "june",
+    "july",
+    "august",
+    "september",
+    "october",
+    "november",
+    "december",
+    "christmas",
+    "easter",
+    "new",
+    "year",
+    "english",
+    "british",
+    "scottish",
+    "welsh",
+    "irish",
+    "european",
+    "europe",
+    "african",
+    "africa",
+    "asian",
+    "asia",
+    "american",
+    "america",
+    "south",
+    "north",
+    "east",
+    "west",
+    "spanish",
+    "french",
+    "german",
+    "italian",
+    "dutch",
+    "portuguese",
+    "brazilian",
+    "argentine",
+    "argentinian",
+    "belgian",
+    "swiss",
+    "austrian",
+    "danish",
+    "swedish",
+    "norwegian",
+    "finnish",
+    "polish",
+    "czech",
+    "croatian",
+    "serbian",
+    "turkish",
+    "greek",
+    "russian",
+    "ukrainian",
+    "japanese",
+    "korean",
+    "chinese",
+    "australian",
+    "mexican",
+    "colombian",
+    "uruguayan",
+    "chilean",
+    "nigerian",
+    "ghanaian",
+    "senegalese",
+    "moroccan",
+    "egyptian",
+    "algerian",
+    "ivorian",
+    "cameroonian",
+    "malaysian",
+    "indonesian",
+    "thai",
+    "vietnamese",
+    "indian",
+    "saudi",
+    "arab",
+    "emirati",
+    "qatari",
+    "canadian",
+    "league",
+    "cup",
+    "premier",
+    "champions",
+    "championship",
+    "division",
+    "trophy",
+    "shield",
+    "super",
+    "final",
+    "semi",
+    "quarter",
+    "board",
+    "owner",
+    "manager",
+    "director",
+    "assistant",
+    "captain",
+    "physio",
+    "scout",
+    "doctor",
+    "academy",
+    "under",
+    "youth",
+    "reserves",
+    "player",
+    "month",
+    "season",
+    "team",
+    "club",
+    "united",
+    "city",
+    "town",
+    "athletic",
+    "rovers",
+    "wanderers",
+    "stadium",
+    "park",
+    "ground",
+    "road",
+    "lane",
+    "the",
+    "a",
+    "an",
+    "and",
+    "but",
+    "or",
+    "so",
+    "if",
+    "we",
+    "you",
+    "he",
+    "she",
+    "they",
+    "it",
+    "my",
+    "our",
+    "your",
+    "his",
+    "her",
+    "their",
+    "kickfeed",
+    "fsw",
+    "ballon",
+    "d'or",
+    "golden",
+    "boot",
+    "glove",
+    "ball",
+    "goal",
+    "uefa",
+    "fifa",
+    "mvp",
+    "mate",
+    "lads",
+    "lad",
+    "son",
+    "pal",
+    "hey",
+    "hi",
+    "hello",
+    "yes",
+    "no",
+    "yeah",
+    "nah",
+    "right",
+    "well",
+    "look",
+    "listen",
+    "honestly",
+    "thanks",
+    "cheers",
+    "sorry",
+    "please",
+];
+
+/// Famous football names a model reaches for. Flagged even at the start of
+/// a sentence, unless the save has them.
+const FAMOUS: &[&str] = &[
+    "messi",
+    "ronaldo",
+    "cristiano",
+    "neymar",
+    "mbappe",
+    "mbappé",
+    "haaland",
+    "salah",
+    "kane",
+    "bellingham",
+    "modric",
+    "modrić",
+    "benzema",
+    "lewandowski",
+    "de bruyne",
+    "debruyne",
+    "pogba",
+    "griezmann",
+    "zidane",
+    "henry",
+    "beckham",
+    "rooney",
+    "gerrard",
+    "lampard",
+    "terry",
+    "drogba",
+    "maradona",
+    "pele",
+    "pelé",
+    "cruyff",
+    "ronaldinho",
+    "kaka",
+    "kaká",
+    "iniesta",
+    "xavi",
+    "puyol",
+    "pique",
+    "piqué",
+    "buffon",
+    "pirlo",
+    "totti",
+    "maldini",
+    "baresi",
+    "beckenbauer",
+    "muller",
+    "müller",
+    "neuer",
+    "kroos",
+    "ozil",
+    "özil",
+    "ibrahimovic",
+    "ibrahimović",
+    "suarez",
+    "suárez",
+    "aguero",
+    "agüero",
+    "torres",
+    "casillas",
+    "ramos",
+    "busquets",
+    "guardiola",
+    "pep",
+    "mourinho",
+    "klopp",
+    "ferguson",
+    "wenger",
+    "ancelotti",
+    "conte",
+    "tuchel",
+    "arteta",
+    "simeone",
+    "zidane",
+    "pochettino",
+    "allegri",
+    "benitez",
+    "benítez",
+    "rangnick",
+    "nagelsmann",
+    "flick",
+    "bielsa",
+    "sacchi",
+    "capello",
+    "lippi",
+    "hiddink",
+    "eriksson",
+    "southgate",
+    "deschamps",
+    "scaloni",
+    "tite",
+    "slot",
+    "postecoglou",
+    "dyche",
+    "moyes",
+    "shearer",
+    "lineker",
+    "keane",
+    "scholes",
+    "giggs",
+    "cantona",
+    "vieira",
+    "pires",
+    "bergkamp",
+    "owen",
+    "fowler",
+    "dalglish",
+    "rush",
+    "cech",
+    "čech",
+    "schmeichel",
+    "van dijk",
+    "vandijk",
+    "alisson",
+    "ederson",
+    "rodri",
+    "foden",
+    "saka",
+    "rice",
+    "odegaard",
+    "ødegaard",
+    "son heung-min",
+    "vinicius",
+    "vinícius",
+    "rodrygo",
+    "valverde",
+    "pedri",
+    "gavi",
+    "yamal",
+    "lautaro",
+    "osimhen",
+    "kvaratskhelia",
+    "vlahovic",
+    "dybala",
+    "di maria",
+    "dimaria",
+    "cavani",
+    "falcao",
+    "james rodriguez",
+    "eto'o",
+    "etoo",
+    "weah",
+    "okocha",
+    "yaya",
+    "toure",
+    "touré",
+    "essien",
+    "mane",
+    "mané",
+    "mahrez",
+    "hakimi",
+    "ziyech",
+    "ballack",
+    "klinsmann",
+    "matthaus",
+    "matthäus",
+    "rummenigge",
+    "raul",
+    "raúl",
+    "figo",
+    "eusebio",
+    "eusébio",
+    "puskas",
+    "puskás",
+    "di stefano",
+    "distefano",
+    "yashin",
+    "zico",
+    "socrates",
+    "sócrates",
+    "romario",
+    "romário",
+    "rivaldo",
+    "bebeto",
+    "barcelona",
+    "barca",
+    "barça",
+    "madrid",
+    "real madrid",
+    "manchester",
+    "liverpool",
+    "arsenal",
+    "chelsea",
+    "tottenham",
+    "spurs",
+    "juventus",
+    "milan",
+    "inter",
+    "bayern",
+    "dortmund",
+    "psg",
+    "paris saint-germain",
+    "ajax",
+    "benfica",
+    "porto",
+    "celtic",
+    "rangers",
+    "napoli",
+    "roma",
+    "atletico",
+    "atlético",
+    "sevilla",
+    "galatasaray",
+    "fenerbahce",
+    "fenerbahçe",
+    "boca",
+    "river plate",
+    "flamengo",
+    "santos",
+];
+
+/// Every word and full name the save knows, lower case.
+pub struct Known {
+    words: HashSet<String>,
+}
+
+fn words_of(text: &str) -> impl Iterator<Item = String> + '_ {
+    text.split(|c: char| !(c.is_alphanumeric() || c == '\'' || c == '-')).filter(|w| !w.is_empty()).map(|w| norm(w))
+}
+
+fn norm(w: &str) -> String {
+    w.trim_matches(|c: char| c == '\'' || c == '-').trim_end_matches("'s").trim_end_matches("’s").to_lowercase()
+}
+
+impl Known {
+    /// The names in the world and the career, plus every word of `context`
+    /// (the prompt that was sent: anything the model was told may be said).
+    pub fn new(world: &World, career: &Career, context: &str) -> Known {
+        let mut words: HashSet<String> = HashSet::with_capacity(world.players.len() * 2 + 4096);
+        let mut add = |s: &str| {
+            for w in words_of(s) {
+                words.insert(w);
+            }
+        };
+        let person = |p: &crate::model::Person, add: &mut dyn FnMut(&str)| {
+            add(&p.first_name);
+            add(&p.last_name);
+            for a in &p.aliases {
+                add(a);
+            }
+        };
+        for p in &world.players {
+            person(&p.person, &mut add);
+        }
+        for p in &world.staff {
+            person(&p.person, &mut add);
+        }
+        for p in &world.owners {
+            person(&p.person, &mut add);
+        }
+        for p in &world.agents {
+            person(&p.person, &mut add);
+        }
+        for p in &world.journalists {
+            person(&p.person, &mut add);
+        }
+        for p in &world.referees {
+            person(&p.person, &mut add);
+        }
+        for c in &world.clubs {
+            add(&c.name);
+            add(&c.short_name);
+            add(&c.nickname);
+            add(&c.town);
+        }
+        for s in &world.stadiums {
+            add(&s.name);
+            add(&s.town);
+        }
+        for n in &world.nations {
+            add(&n.name);
+        }
+        for c in &world.competitions {
+            add(&c.name);
+            add(&c.short_name);
+        }
+        for r in &world.regions {
+            add(&r.name);
+        }
+        for c in &world.cities {
+            add(&c.name);
+        }
+        for a in &world.agencies {
+            add(&a.name);
+        }
+        for m in &world.media_outlets {
+            add(&m.name);
+        }
+        for a in &world.associations {
+            add(&a.name);
+            add(&a.short_name);
+        }
+        if let Some(n) = career.profile.name() {
+            add(&n);
+        }
+        add(context);
+        Known { words }
+    }
+
+    fn has(&self, w: &str) -> bool {
+        self.words.contains(w)
+    }
+}
+
+/// The names in `reply` that the save does not know: capitalised words in
+/// the middle of a sentence that are neither common words nor known names,
+/// and famous football names anywhere unless the save has them.
+pub fn unknown(known: &Known, reply: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let mut start = true;
+    let push = |w: &str, out: &mut Vec<String>| {
+        if !out.iter().any(|x| x.eq_ignore_ascii_case(w)) {
+            out.push(w.to_string());
+        }
+    };
+    // Two-word famous names ("de bruyne", "van dijk").
+    let lower = reply.to_lowercase();
+    for f in FAMOUS.iter().filter(|f| f.contains(' ')) {
+        if contains_word(&lower, f) && !f.split(' ').all(|p| known.has(p)) {
+            push(f, &mut out);
+        }
+    }
+    let mut word = String::new();
+    let flush = |word: &mut String, start: &mut bool, out: &mut Vec<String>| {
+        if word.is_empty() {
+            return;
+        }
+        let w = word.trim_matches(|c: char| c == '\'' || c == '-').to_string();
+        word.clear();
+        if w.is_empty() {
+            return;
+        }
+        let n = norm(&w);
+        let capital = w.chars().next().is_some_and(|c| c.is_uppercase());
+        let shouty = w.chars().all(|c| !c.is_lowercase());
+        let at_start = *start;
+        *start = false;
+        if !capital || n.chars().count() < 2 || n.chars().any(|c| c.is_ascii_digit()) {
+            return;
+        }
+        if known.has(&n) || (shouty && w.chars().count() <= 4) {
+            return;
+        }
+        if FAMOUS.contains(&n.as_str()) {
+            push(&w, out);
+            return;
+        }
+        if at_start || COMMON.contains(&n.as_str()) {
+            return;
+        }
+        push(&w, out);
+    };
+    for c in reply.chars() {
+        if c.is_alphanumeric() || c == '\'' || c == '’' || c == '-' {
+            word.push(if c == '’' { '\'' } else { c });
+        } else {
+            flush(&mut word, &mut start, &mut out);
+            if ".!?:;\"“”()\n—–…".contains(c) {
+                start = true;
+            }
+        }
+    }
+    flush(&mut word, &mut start, &mut out);
+    out
+}
+
+fn contains_word(hay: &str, needle: &str) -> bool {
+    let mut from = 0;
+    while let Some(i) = hay[from..].find(needle) {
+        let a = from + i;
+        let b = a + needle.len();
+        let before = hay[..a].chars().next_back().is_none_or(|c| !c.is_alphanumeric());
+        let after = hay[b..].chars().next().is_none_or(|c| !c.is_alphanumeric());
+        if before && after {
+            return true;
+        }
+        from = b;
+    }
+    false
+}
+
+/// `reply` without the sentences that mention any of `names`. Empty when
+/// nothing is left.
+pub fn strip(reply: &str, names: &[String]) -> String {
+    let mut out = String::new();
+    let mut sentence = String::new();
+    let lower_names: Vec<String> = names.iter().map(|n| n.to_lowercase()).collect();
+    let keep = |s: &str, out: &mut String| {
+        let l = s.to_lowercase();
+        if !s.trim().is_empty() && !lower_names.iter().any(|n| contains_word(&l, n)) {
+            out.push_str(s);
+        }
+    };
+    let chars: Vec<char> = reply.chars().collect();
+    for (i, &c) in chars.iter().enumerate() {
+        sentence.push(c);
+        let end = ".!?…".contains(c) && chars.get(i + 1).is_none_or(|n| n.is_whitespace());
+        if end {
+            keep(&sentence, &mut out);
+            sentence.clear();
+        }
+    }
+    keep(&sentence, &mut out);
+    out.trim().to_string()
+}
+
+/// Checks a reply: `Ok` when it is clean (or checking is off), otherwise the
+/// unknown names.
+pub fn verify(world: &World, career: &Career, context: &str, reply: &str) -> Result<(), Vec<String>> {
+    if !checking() || reply.trim().is_empty() {
+        return Ok(());
+    }
+    let known = Known::new(world, career, context);
+    let bad = unknown(&known, reply);
+    if bad.is_empty() {
+        Ok(())
+    } else {
+        Err(bad)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn known(words: &[&str]) -> Known {
+        Known { words: words.iter().map(|w| w.to_lowercase()).collect() }
+    }
+
+    #[test]
+    fn catches_outside_names() {
+        let k = known(&["chelsea", "tom", "baker", "stamford", "bridge"]);
+        let bad = unknown(&k, "Reminds me of when Drogba used to bully defenders at Stamford Bridge. Tom Baker could learn from it.");
+        assert_eq!(bad, vec!["Drogba".to_string()]);
+        let bad = unknown(&k, "Messi would have scored that. Honestly, Guardiola teams press like this.");
+        assert!(bad.iter().any(|b| b == "Messi"));
+        assert!(bad.iter().any(|b| b == "Guardiola"));
+        assert!(unknown(&k, "Honestly, Boss, I'm fine. Chelsea are flying and I want to play on Saturday.").is_empty());
+    }
+
+    #[test]
+    fn names_in_the_save_are_fine() {
+        let k = known(&["lionel", "messi", "barcelona"]);
+        assert!(unknown(&k, "Messi is in great form for Barcelona.").is_empty());
+    }
+
+    #[test]
+    fn invented_names_mid_sentence_are_caught() {
+        let k = known(&["tom"]);
+        assert_eq!(unknown(&k, "I spoke to Jürgen Halvorsen about it."), vec!["Jürgen".to_string(), "Halvorsen".to_string()]);
+    }
+
+    #[test]
+    fn strip_drops_only_the_bad_sentences() {
+        let s = strip("I'm happy here. Drogba was a hero of mine! Let's win on Saturday.", &["Drogba".into()]);
+        assert_eq!(s, "I'm happy here. Let's win on Saturday.");
+        assert_eq!(strip("Drogba!", &["Drogba".into()]), "");
+    }
+}

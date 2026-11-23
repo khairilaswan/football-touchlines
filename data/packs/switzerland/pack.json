@@ -1,0 +1,62 @@
+{
+ "key": "switzerland",
+ "name": "Switzerland: fictional top two divisions",
+ "country": "Switzerland",
+ "nation_code": "SUI",
+ "start_date": "2026-07-01",
+ "regions": [
+  {
+   "name": "Zürich",
+   "half": "north"
+  },
+  {
+   "name": "Nordwestschweiz",
+   "half": "north"
+  },
+  {
+   "name": "Bern",
+   "half": "north"
+  },
+  {
+   "name": "Ostschweiz",
+   "half": "north"
+  },
+  {
+   "name": "Zentralschweiz",
+   "half": "north"
+  },
+  {
+   "name": "Romandie",
+   "half": "south"
+  },
+  {
+   "name": "Ticino",
+   "half": "south"
+  },
+  {
+   "name": "Wallis",
+   "half": "south"
+  }
+ ],
+ "coefficient": 31.0,
+ "nation": {
+  "association": "Swiss Football Association",
+  "short_name": "Switzerland",
+  "nickname": "La Nati",
+  "region": "Central Europe",
+  "capital": "Bern",
+  "population_m": 8.9,
+  "currency": "Swiss franc",
+  "exchange_rate": 1.12,
+  "reputation": 72,
+  "youth_rating": 72,
+  "game_importance": 78,
+  "development": 78,
+  "economy": 94,
+  "national_stadium": {
+   "name": "Stade National Helvetia",
+   "city": "Bern",
+   "capacity": 32000
+  }
+ }
+}

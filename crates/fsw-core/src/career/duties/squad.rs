@@ -1,0 +1,515 @@
+//! The director's side: the three-year squad plan with its gap warnings,
+//! bids for shortlisted players, selling surplus players, loans (placing
+//! and recalling), registration and default clauses with buy-backs.
+
+use serde::{Deserialize, Serialize};
+
+use crate::career::market::{self, Offer, Role};
+use crate::career::{extra, Career};
+use crate::date::Date;
+use crate::model::{Id, Player, Position, SquadRole, World};
+
+use super::{delegated, holder, holder_name, log, profile, Action, Duty, Job};
+
+crate::knobs! {
+    KNOBS in "duties.squad", group "club", section "Delegation: squad planning and the market";
+    /// A player counts towards the plan when his projected ability is within this of the first eleven's level.
+    pub SQUAD_MARGIN: f64 = 8.0;
+    /// Share of the gap to potential a young player closes each year.
+    pub GROWTH: f64 = 0.35;
+    /// Ability lost each year past 30.
+    pub DECLINE: f64 = 2.0;
+    /// Opening bid as a share of the asking price: cautious, balanced, bold.
+    pub BID_SHARE: [f64; 3] = [0.85, 0.95, 1.05] => labels ["Cautious", "Balanced", "Bold"];
+    /// How much a mistaken bid overpays.
+    pub OVERPAY: f64 = 1.2;
+    /// Most bids a week.
+    pub BIDS_A_WEEK: usize = 2;
+    /// Years a buy-back clause runs.
+    pub BUY_BACK_YEARS: i32 = 2;
+}
+
+/// A buy-back clause on a player the club sold.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct BuyBack {
+    pub player_id: Id,
+    pub name: String,
+    pub club_id: Id,
+    pub price: i64,
+    pub until: Date,
+}
+
+/// The parts of the squad the plan counts, with how many each needs.
+pub const GROUPS: [(&str, &str, &[Position], u8); 6] = [
+    ("gk", "Goalkeepers", &[Position::GK], 2),
+    ("cb", "Centre-backs", &[Position::CB], 4),
+    ("fb", "Full-backs", &[Position::LB, Position::RB], 4),
+    ("mid", "Central midfield", &[Position::DM, Position::CM], 5),
+    ("wide", "Wide and attacking midfield", &[Position::AM, Position::LW, Position::RW], 4),
+    ("st", "Strikers", &[Position::ST], 3),
+];
+
+#[derive(Debug, Clone, Serialize)]
+pub struct PlanPlayer {
+    pub id: Id,
+    pub name: String,
+    pub position: Position,
+    pub age: u32,
+    /// Projected ability that season.
+    pub ability: u8,
+    /// "Contract ends", "Ageing", "Prospect", "On loan" or "".
+    pub flag: String,
+    /// Counts towards the need.
+    pub counts: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct PlanCell {
+    pub players: Vec<PlanPlayer>,
+    pub good: u8,
+    pub need: u8,
+    /// "ok", "thin" (one short) or "short".
+    pub status: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct PlanRow {
+    pub key: String,
+    pub label: String,
+    pub need: u8,
+    pub seasons: Vec<PlanCell>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct Gap {
+    pub season: String,
+    pub group: String,
+    pub short: u8,
+    pub why: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct PlanView {
+    pub seasons: Vec<String>,
+    pub level: u8,
+    pub rows: Vec<PlanRow>,
+    pub gaps: Vec<Gap>,
+    pub who: String,
+    pub delegated: bool,
+    pub buy_backs: Vec<BuyBack>,
+}
+
+fn season_label(year: i32) -> String {
+    format!("{}/{:02}", year, (year + 1) % 100)
+}
+
+fn group_of(pos: Position) -> usize {
+    GROUPS.iter().position(|g| g.2.contains(&pos)).unwrap_or(3)
+}
+
+/// The depth chart for this season and the next two.
+pub fn plan(world: &World, career: &Career) -> PlanView {
+    let club = career.club_id;
+    let year = career.season.year;
+    let level = market::first_eleven_level(world, club);
+    let mut rows: Vec<PlanRow> =
+        GROUPS.iter().map(|(k, l, _, need)| PlanRow { key: k.to_string(), label: l.to_string(), need: *need, seasons: Vec::new() }).collect();
+    let mine: Vec<&Player> = world
+        .players
+        .iter()
+        .filter(|p| p.club_id == Some(club) || p.loan.as_ref().is_some_and(|l| l.parent_id == club && p.club_id != Some(club)))
+        .filter(|p| !(p.loan.is_some() && p.club_id == Some(club) && p.loan.as_ref().is_some_and(|l| l.parent_id != club)))
+        .collect();
+    let mut gaps = Vec::new();
+    for n in 0..3i32 {
+        let start = Date::new(year + n, 7, 1);
+        let mut cells: Vec<Vec<PlanPlayer>> = vec![Vec::new(); GROUPS.len()];
+        for p in &mine {
+            let expires = p.contract.as_ref().map(|c| c.expires);
+            // Gone by then: the contract ends before the season starts.
+            if n > 0 && expires.is_none_or(|e| e < start) {
+                continue;
+            }
+            let age = p.person.birth_date.age_on(start);
+            if p.squad == SquadRole::Youth && age < 18 {
+                continue;
+            }
+            let a = f64::from(p.ability);
+            let pot = f64::from(p.hidden.potential.max(p.ability));
+            let years = f64::from(n);
+            let proj = if age <= 23 {
+                a + (pot - a) * (years * GROWTH()).min(1.0)
+            } else if age > 30 {
+                a - DECLINE() * f64::from((age - 30).min(n as u32))
+            } else {
+                a
+            };
+            let season_end = Date::new(year + n + 1, 6, 30);
+            let flag = if p.club_id != Some(club) {
+                "On loan"
+            } else if expires.is_some_and(|e| e <= season_end) {
+                "Contract ends"
+            } else if age >= 32 {
+                "Ageing"
+            } else if age <= 21 && pot > a + 8.0 {
+                "Prospect"
+            } else {
+                ""
+            };
+            let counts = proj >= level - SQUAD_MARGIN();
+            cells[group_of(p.position)].push(PlanPlayer {
+                id: p.id,
+                name: p.person.full_name(),
+                position: p.position,
+                age,
+                ability: proj.round().clamp(1.0, 99.0) as u8,
+                flag: flag.into(),
+                counts,
+            });
+        }
+        for (g, mut players) in cells.into_iter().enumerate() {
+            players.sort_by_key(|x| (std::cmp::Reverse(x.ability), x.id));
+            let need = GROUPS[g].3;
+            let good = players.iter().filter(|x| x.counts).count() as u8;
+            let status = if good >= need {
+                "ok"
+            } else if good + 1 == need {
+                "thin"
+            } else {
+                "short"
+            };
+            if good < need && n > 0 {
+                let ending: Vec<String> = rows[g]
+                    .seasons
+                    .last()
+                    .map(|c: &PlanCell| c.players.iter().filter(|x| x.flag == "Contract ends").map(|x| x.name.clone()).collect())
+                    .unwrap_or_default();
+                let why =
+                    if !ending.is_empty() { format!("{} out of contract", ending.join(", ")) } else { "not enough players good enough as they age".into() };
+                gaps.push(Gap { season: season_label(year + n), group: GROUPS[g].1.into(), short: need - good, why });
+            }
+            rows[g].seasons.push(PlanCell { players, good, need, status: status.into() });
+        }
+    }
+    let h = holder(career, Duty::SquadPlan);
+    PlanView {
+        seasons: (0..3).map(|n| season_label(year + n)).collect(),
+        level: level.round().clamp(1.0, 99.0) as u8,
+        rows,
+        gaps,
+        who: holder_name(world, career, h),
+        delegated: delegated(career, Duty::SquadPlan),
+        buy_backs: career.duties.buy_backs.clone(),
+    }
+}
+
+pub(crate) fn daily(world: &mut World, career: &mut Career) {
+    if !career.seat.trades() {
+        return;
+    }
+    let today = career.date;
+    let window = market::window_closes(today).is_some();
+    if today.day == 1 && delegated(career, Duty::SquadPlan) {
+        plan_warnings(world, career);
+    }
+    if window && today.weekday() == 1 && delegated(career, Duty::TransferBids) {
+        bids(world, career);
+    }
+    if window && today.weekday() == 3 && delegated(career, Duty::SellSurplus) {
+        surplus(world, career);
+    }
+    if today.day == 15 && delegated(career, Duty::LoanListing) {
+        loan_watch(world, career);
+    }
+    if today.weekday() == 5 && delegated(career, Duty::Registration) {
+        registration(world, career);
+    }
+    career.duties.buy_backs.retain(|b| b.until >= today && world.player(b.player_id).is_some_and(|p| p.club_id == Some(b.club_id)));
+}
+
+fn plan_warnings(world: &mut World, career: &mut Career) {
+    let v = plan(world, career);
+    if v.gaps.is_empty() {
+        return;
+    }
+    let h = holder(career, Duty::SquadPlan);
+    let who = holder_name(world, career, h);
+    let lines: Vec<String> = v.gaps.iter().map(|g| format!("{}: {} short of {} ({})", g.season, g.short, g.group.to_lowercase(), g.why)).collect();
+    let key = format!("plan-{}", lines.join("|"));
+    if career.duties.done.contains(&key) {
+        return;
+    }
+    career.duties.done.retain(|k| !k.starts_with("plan-"));
+    career.duties.done.insert(key);
+    career.message(
+        &who,
+        "The squad plan: gaps ahead",
+        format!("Looking at the next three seasons:\n{}\n\nThe full depth chart is on the Responsibilities screen, under Squad plan.", lines.join("\n")),
+    );
+    log(career, Duty::SquadPlan, &who, format!("Warned you about {} gaps in the squad plan.", v.gaps.len()));
+    if !profile::on(career, Duty::SquadPlan, "needs") {
+        return;
+    }
+    let next = &v.seasons[1];
+    let budget = world.club(career.club_id).map(|c| c.finances.transfer_budget.max(0)).unwrap_or(0);
+    for g in v.gaps.iter().filter(|g| &g.season == next) {
+        let Some((_, _, positions, _)) = GROUPS.iter().find(|x| x.1 == g.group) else { continue };
+        let pos = positions[0];
+        if career.extra.deals.needs.iter().any(|n| n.position == pos) {
+            continue;
+        }
+        let job = Job::new(
+            Duty::SquadPlan,
+            format!("Add {} to the recruitment list", g.group.to_lowercase()),
+            format!("We will be {} short of {} in {} ({}).", g.short, g.group.to_lowercase(), g.season, g.why),
+            Action::Need { position: pos, max_age: 27, max_fee: budget },
+        );
+        super::act_job(world, career, job);
+    }
+}
+
+fn bids(world: &mut World, career: &mut Career) {
+    let club = career.club_id;
+    let share = BID_SHARE()[profile::risk(career, Duty::TransferBids).index()];
+    let targets: Vec<Id> = career.market.shortlist.clone();
+    let mut made = 0;
+    for id in targets {
+        if made >= BIDS_A_WEEK() {
+            break;
+        }
+        let Some(p) = world.player(id).cloned() else { continue };
+        if p.club_id == Some(club) || p.club_id.is_none() || career.market.deals.iter().any(|d| d.open() && d.player_id == id && d.to == club) {
+            continue;
+        }
+        if career.duties.done.contains(&format!("bid-{id}-{}", career.season.year)) {
+            continue;
+        }
+        let asking = market::asking_price(world, career, &p);
+        let fee = market::round_fee(asking as f64 * share);
+        let over = market::round_fee(asking as f64 * share * OVERPAY());
+        let from = p.club_id.and_then(|c| world.club(c)).map(|c| c.short_name.clone()).unwrap_or_default();
+        career.duties.done.insert(format!("bid-{id}-{}", career.season.year));
+        let job = Job::new(
+            Duty::TransferBids,
+            format!("Bid {} for {} ({from})", market::money(fee), p.person.full_name()),
+            format!(
+                "{} is on your shortlist. {from} value him at about {}; we would open at {}.",
+                p.person.full_name(),
+                market::money(asking),
+                market::money(fee)
+            ),
+            Action::Bid { player_id: id, fee },
+        )
+        .cost(fee)
+        .slip(
+            Action::Bid { player_id: id, fee: over },
+            format!("bid {} for {}, well over what {from} would have taken.", market::money(over), p.person.full_name()),
+            over - fee,
+        );
+        super::act_job(world, career, job);
+        made += 1;
+    }
+}
+
+pub(crate) fn bid(world: &mut World, career: &mut Career, player: Id, fee: i64) -> Result<String, String> {
+    let name = world.player(player).map(|p| p.person.full_name()).unwrap_or_default();
+    market::make_offer(world, career, player, false, Offer::fee(fee))?;
+    Ok(format!("A bid of {} for {name} is in; their answer will come to the Transfers screen.", market::money(fee)))
+}
+
+fn surplus(world: &mut World, career: &mut Career) {
+    let club = career.club_id;
+    let min_age = profile::opt(career, Duty::SellSurplus, "min_age") as u32;
+    let bold = profile::risk(career, Duty::SellSurplus) == profile::Risk::Bold;
+    let today = career.date;
+    let picks: Vec<(Id, String, u32, Role)> = world
+        .squad(club)
+        .filter(|p| p.squad == SquadRole::Senior && p.loan.is_none() && !career.market.listed.contains(&p.id))
+        .filter(|p| p.person.birth_date.age_on(today) >= min_age)
+        .map(|p| (p.id, p.person.full_name(), p.person.birth_date.age_on(today), market::role_at(world, club, p)))
+        .filter(|(_, _, _, r)| matches!(r, Role::Backup) || (bold && matches!(r, Role::Prospect)))
+        .take(3)
+        .collect();
+    // A mistake lists a regular by error.
+    let regular = world
+        .squad(club)
+        .find(|p| matches!(market::role_at(world, club, p), Role::Regular) && !career.market.listed.contains(&p.id))
+        .map(|p| (p.id, p.person.full_name()));
+    for (id, name, age, _) in picks {
+        if career.duties.done.contains(&format!("list-{id}-{}", career.season.year)) {
+            continue;
+        }
+        career.duties.done.insert(format!("list-{id}-{}", career.season.year));
+        let mut job = Job::new(
+            Duty::SellSurplus,
+            format!("Put {name} up for sale"),
+            format!("{name} ({age}) is not in our plans and his wage could go elsewhere. Bids will come to whoever answers them."),
+            Action::List { player_id: id },
+        );
+        if let Some((rid, rname)) = &regular {
+            job = job.slip(Action::List { player_id: *rid }, format!("put {rname}, a regular, up for sale by mistake."), 0);
+        }
+        super::act_job(world, career, job);
+    }
+}
+
+pub(crate) fn list(world: &World, career: &mut Career, player: Id) -> Result<String, String> {
+    let loan = career.market.loan_listed.contains(&player);
+    market::set_listing(world, career, player, true, loan)?;
+    let name = world.player(player).map(|p| p.person.full_name()).unwrap_or_default();
+    Ok(format!("{name} is on the transfer list."))
+}
+
+fn loan_watch(world: &mut World, career: &mut Career) {
+    let club = career.club_id;
+    let line = profile::opt(career, Duty::LoanListing, "recall_below") as f64 / 100.0;
+    if line <= 0.0 {
+        return;
+    }
+    let out: Vec<(Id, String, Id)> = extra::loans::out_on_loan(world, club).filter_map(|p| p.club_id.map(|c| (p.id, p.person.full_name(), c))).collect();
+    for (id, name, at) in out {
+        let games = career
+            .season
+            .fixtures
+            .iter()
+            .filter(|f| f.result.is_some() && f.kind != crate::career::calendar::FixtureKind::Friendly && (f.home == at || f.away == at))
+            .count();
+        if games < 6 {
+            continue;
+        }
+        let apps = career.players.get(&id).map(|s| usize::from(s.apps)).unwrap_or(0);
+        let share = apps as f64 / games as f64;
+        if share >= line || career.duties.done.contains(&format!("recall-{id}-{}", career.season.year)) {
+            continue;
+        }
+        career.duties.done.insert(format!("recall-{id}-{}", career.season.year));
+        let club_name = world.club(at).map(|c| c.short_name.clone()).unwrap_or_default();
+        let job = Job::new(
+            Duty::LoanListing,
+            format!("Recall {name} from {club_name}"),
+            format!("{name} has played {apps} of {club_name}'s {games} games. He is not getting the football the loan was for."),
+            Action::Recall { player_id: id },
+        );
+        super::act_job(world, career, job);
+    }
+}
+
+fn registration(world: &mut World, career: &mut Career) {
+    let who = holder_name(world, career, holder(career, Duty::Registration));
+    let season = career.season.year;
+    // Homegrown places lost.
+    let c = extra::registration::count(world, career);
+    if c.lost > 0 && !career.duties.done.contains(&format!("hg-{season}")) {
+        career.duties.done.insert(format!("hg-{season}"));
+        career.message(
+            &who,
+            "Homegrown places",
+            format!(
+                "We have {} homegrown players registered, so {} places in the squad are lost. Signing or promoting homegrown players would win them back.",
+                c.homegrown, c.lost
+            ),
+        );
+        log(career, Duty::Registration, &who, format!("Warned you that {} squad places are lost for want of homegrown players.", c.lost));
+    }
+    // Work permits for shortlisted players.
+    let club = career.club_id;
+    for id in career.market.shortlist.clone() {
+        let Some(p) = world.player(id) else { continue };
+        if let extra::registration::Permit::Refused(why) = extra::registration::permit(world, career, club, p) {
+            let key = format!("permit-{id}-{season}");
+            if career.duties.done.insert(key) {
+                let name = p.person.full_name();
+                career.message(
+                    &who,
+                    &format!("Work permit: {name}"),
+                    format!("{name} would not get a work permit ({why}). We can appeal once we agree a deal."),
+                );
+                log(career, Duty::Registration, &who, format!("Warned you that {name} would need a work permit appeal."));
+            }
+        }
+    }
+    // A better player left out while a weaker one holds a place.
+    if !extra::registration::open(career) {
+        return;
+    }
+    let out: Vec<&Player> =
+        world.squad(club).filter(|p| career.extra.registration.left_out.contains(&p.id) && extra::registration::needs_place(world, p)).collect();
+    let Some(best_out) = out.iter().max_by_key(|p| (p.ability, p.id)) else { return };
+    let weakest_in = world
+        .squad(club)
+        .filter(|p| extra::registration::needs_place(world, p) && extra::registration::eligible(career, p.id))
+        .min_by_key(|p| (p.ability, p.id));
+    let Some(w) = weakest_in else { return };
+    if best_out.ability <= w.ability + 3 {
+        return;
+    }
+    let (bid, bname, wid, wname) = (best_out.id, best_out.person.full_name(), w.id, w.person.full_name());
+    let job = Job::new(
+        Duty::Registration,
+        format!("Register {bname} in place of {wname}"),
+        format!("{bname} is left out of the registered squad while {wname}, a weaker player, holds a place."),
+        Action::Register { player_id: wid, on: false },
+    );
+    super::act_job(world, career, job);
+    if !career.duties.proposals.iter().any(|p| p.action == (Action::Register { player_id: wid, on: false })) {
+        let _ = extra::registration::set(world, career, bid, true);
+    }
+}
+
+/// Default clauses when staff accept a bid: a sell-on share, a buy-back for
+/// young players, and loan terms. Returns a line for the log.
+pub(crate) fn clauses(world: &World, career: &mut Career, deal_id: u32) -> Option<String> {
+    let r = career.duties.rules;
+    let today = career.date;
+    let d = career.market.deals.iter_mut().find(|d| d.id == deal_id)?;
+    let mut said = Vec::new();
+    match d.kind {
+        market::DealKind::Loan => {
+            if d.offer.loan_wage_pct < r.loan_wage_pct {
+                d.offer.loan_wage_pct = r.loan_wage_pct;
+                said.push(format!("they pay {}% of his wage", r.loan_wage_pct));
+            }
+            if !r.loan_option && d.offer.option_to_buy.is_some() {
+                d.offer.option_to_buy = None;
+                said.push("no option to buy".to_string());
+            }
+        }
+        _ => {
+            if r.sell_on_pct > d.offer.sell_on_pct {
+                d.offer.sell_on_pct = r.sell_on_pct.min(50);
+                said.push(format!("a {}% sell-on clause", d.offer.sell_on_pct));
+            }
+            let young = world.player(d.player_id).is_some_and(|p| p.person.birth_date.age_on(today) <= u32::from(r.buy_back_age));
+            if young && r.buy_back_age > 0 && d.offer.fee > 0 {
+                let price = market::round_fee(d.offer.fee as f64 * f64::from(r.buy_back_pct) / 100.0);
+                let (player_id, name, club_id) = (d.player_id, d.player_name.clone(), d.to);
+                career.duties.buy_backs.retain(|b| b.player_id != player_id);
+                career.duties.buy_backs.push(BuyBack {
+                    player_id,
+                    name,
+                    club_id,
+                    price,
+                    until: Date::new(today.year + BUY_BACK_YEARS(), today.month, today.day.min(28)),
+                });
+                said.push(format!("a buy-back at {}", market::money(price)));
+            }
+        }
+    }
+    (!said.is_empty()).then(|| format!("Our terms: {}.", said.join(", ")))
+}
+
+/// Brings a player back under a buy-back clause: the fee is set, so only
+/// his contract is left to agree.
+pub fn buy_back(world: &mut World, career: &mut Career, player: Id) -> Result<String, String> {
+    let b = career.duties.buy_backs.iter().find(|b| b.player_id == player).cloned().ok_or("there is no buy-back clause for him")?;
+    if world.player(player).and_then(|p| p.club_id) != Some(b.club_id) {
+        return Err("he has moved on, so the clause has lapsed".into());
+    }
+    let id = market::make_offer(world, career, player, false, Offer::fee(b.price))?;
+    if let Some(d) = career.market.deals.iter_mut().find(|d| d.id == id) {
+        d.counter = Some(Offer::fee(b.price));
+    }
+    market::accept_counter(world, career, id)?;
+    career.duties.buy_backs.retain(|x| x.player_id != player);
+    Ok(format!("The buy-back clause is triggered: {} for {}. Now agree his contract on the Transfers screen.", market::money(b.price), b.name))
+}

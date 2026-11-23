@@ -1,0 +1,707 @@
+//! The job market: vacancies at other clubs, applications, interviews and
+//! offers, resigning, and carrying on after a sacking.
+//!
+//! A manager who is dismissed is out of work, not out of the game: the
+//! world keeps turning (`pass_days`) while he applies for jobs, and
+//! `take_job` seats the career at a new club.
+
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+use crate::career::pages::{self, act, ccell, cell, fact, facts, note, row, tab, table, toned, Block, Page};
+use crate::career::{market, news, Career};
+use crate::date::Date;
+use crate::model::{Id, StaffRole, World};
+use crate::pack::Pack;
+use crate::rng::{hash_str, Rng};
+
+crate::knobs! {
+    KNOBS in "jobs", group "board", section "Job market";
+    /// Days a club takes to fill the manager's job.
+    OPEN_DAYS: i64 = 14;
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum Stage {
+    Applied,
+    Interview,
+    Offered,
+    Rejected,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct Opening {
+    pub club: Id,
+    pub since: Date,
+    pub closes: Date,
+    /// The club asked for the player by name.
+    #[serde(default)]
+    pub approach: bool,
+    #[serde(default)]
+    pub stage: Option<Stage>,
+    /// Interview answers so far (0 to 2 each).
+    #[serde(default)]
+    pub answers: Vec<u8>,
+    #[serde(default)]
+    pub wage: i64,
+    #[serde(default)]
+    pub years: u8,
+    /// The day the club replies to an application.
+    #[serde(default)]
+    pub reply_on: Option<Date>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct Spell {
+    pub club: Id,
+    pub from: Date,
+    pub to: Option<Date>,
+    /// "Sacked", "Resigned", "Left for another club".
+    #[serde(default)]
+    pub ended: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct Jobs {
+    #[serde(default)]
+    pub openings: Vec<Opening>,
+    #[serde(default)]
+    pub spells: Vec<Spell>,
+    /// The player's standing as a manager, 0 to 100 (unset until first needed).
+    #[serde(default)]
+    pub standing: Option<f32>,
+    #[serde(default)]
+    pub out_of_work_since: Option<Date>,
+    /// The last day a club approached an out-of-work manager.
+    #[serde(default)]
+    pub last_approach: Option<Date>,
+}
+
+/// Careers that use the job market: a manager who does not own the club.
+pub fn applies(career: &Career) -> bool {
+    career.seat.person.is_none() && !career.seat.owner && (career.seat.manager || career.extra.jobs.out_of_work_since.is_some())
+}
+
+pub fn out_of_work(career: &Career) -> bool {
+    career.extra.jobs.out_of_work_since.is_some()
+}
+
+pub fn standing(career: &Career) -> f32 {
+    career.extra.jobs.standing.unwrap_or_else(|| f32::from(career.profile.background.reputation()))
+}
+
+fn shift_standing(career: &mut Career, by: f32) {
+    let v = (standing(career) + by).clamp(1.0, 100.0);
+    career.extra.jobs.standing = Some(v);
+}
+
+fn ensure_spell(career: &mut Career) {
+    if career.extra.jobs.spells.is_empty() && !out_of_work(career) {
+        let from = career.profile.started.unwrap_or(career.date);
+        career.extra.jobs.spells.push(Spell { club: career.club_id, from, to: None, ended: String::new() });
+    }
+}
+
+/// Called by the board in place of ending the career: the manager is out
+/// of work and the old club appoints someone else.
+pub fn dismissed(world: &mut World, career: &mut Career) {
+    if !applies(career) || out_of_work(career) {
+        return;
+    }
+    ensure_spell(career);
+    let today = career.date;
+    if let Some(s) = career.extra.jobs.spells.last_mut() {
+        s.to = Some(today);
+        s.ended = "Sacked".into();
+    }
+    career.extra.jobs.out_of_work_since = Some(today);
+    shift_standing(career, -6.0);
+    let old = career.club_id;
+    // The seat is empty from now on, so the old club hires as any other.
+    career.seat.manager = false;
+    super::super::replace_manager(world, career, old, None);
+    career.seat.manager = true;
+    career.message(
+        "Agent",
+        "What happens next",
+        "You are out of work, but not out of the game. Open the job centre to see which clubs are looking for a manager, apply, and let the days pass while they decide.".into(),
+    );
+}
+
+pub fn resign(world: &mut World, career: &mut Career) -> Result<String, String> {
+    if !applies(career) || out_of_work(career) || career.sacked {
+        return Err("You have no manager's job to resign from.".into());
+    }
+    ensure_spell(career);
+    let today = career.date;
+    if let Some(s) = career.extra.jobs.spells.last_mut() {
+        s.to = Some(today);
+        s.ended = "Resigned".into();
+    }
+    let name = world.club(career.club_id).map(|c| c.name.clone()).unwrap_or_default();
+    career.extra.jobs.out_of_work_since = Some(today);
+    career.sacked = true;
+    career.board.ultimatum = None;
+    shift_standing(career, -2.0);
+    let old = career.club_id;
+    career.seat.manager = false;
+    super::super::replace_manager(world, career, old, None);
+    career.seat.manager = true;
+    career.message("Board", "Resignation accepted", format!("The board of {name} has accepted your resignation and wishes you well."));
+    Ok(format!("You have resigned as manager of {name}."))
+}
+
+/// A club the game runs is about to sack its manager. Returns true when
+/// the job is held open for applications instead of being filled today.
+pub fn hold_vacancy(world: &mut World, career: &mut Career, club: Id) -> bool {
+    if !applies(career) || club == career.club_id {
+        return false;
+    }
+    if !world.club(club).and_then(|c| world.competition(c.competition_id)).is_some_and(|c| c.playable) {
+        return false;
+    }
+    if career.extra.jobs.openings.iter().any(|o| o.club == club) {
+        return true;
+    }
+    open(world, career, club, false);
+    true
+}
+
+fn open(world: &mut World, career: &mut Career, club: Id, approach: bool) {
+    let old: Vec<Id> = world.club_staff(club).filter(|s| s.role == StaffRole::Manager).map(|s| s.id).collect();
+    let old_name = world.staff.iter().find(|s| old.contains(&s.id)).map(|s| s.person.full_name());
+    for s in world.staff.iter_mut().filter(|s| old.contains(&s.id)) {
+        s.club_id = None;
+        s.contract = None;
+    }
+    if old_name.is_some() {
+        news::manager_change(world, career, club, old_name, None);
+    }
+    let today = career.date;
+    career.extra.jobs.openings.push(Opening {
+        club,
+        since: today,
+        closes: today.add_days(OPEN_DAYS()),
+        approach,
+        stage: None,
+        answers: vec![],
+        wage: 0,
+        years: 0,
+        reply_on: None,
+    });
+}
+
+fn offer_terms(world: &World, career: &Career, club: Id) -> (i64, u8) {
+    let tier = world.club(club).map(|c| crate::worldgen::tier_index(c.tier)).unwrap_or(4);
+    let base = [45_000f64, 9_000.0, 4_000.0, 2_000.0, 800.0][tier];
+    let wage = ((base * (0.8 + f64::from(standing(career)) / 100.0)) / 100.0).round() as i64 * 100;
+    (wage, 2)
+}
+
+/// How a club sees the player: standing against the club's reputation.
+fn chance(world: &World, career: &Career, club: Id) -> f32 {
+    let rep = f32::from(world.club(club).map(|c| c.reputation).unwrap_or(50));
+    (0.55 + (standing(career) - rep) / 40.0 + super::staffroom::own_edge(career)).clamp(0.02, 0.97)
+}
+
+fn chance_word(c: f32) -> (&'static str, &'static str) {
+    if c >= 0.7 {
+        ("Very likely", "good")
+    } else if c >= 0.45 {
+        ("Possible", "ok")
+    } else if c >= 0.2 {
+        ("A long shot", "ok")
+    } else {
+        ("Out of reach", "bad")
+    }
+}
+
+pub fn apply(world: &World, career: &mut Career, club: Id) -> Result<String, String> {
+    if !applies(career) {
+        return Err("Only a manager can apply for a manager's job.".into());
+    }
+    let today = career.date;
+    let name = world.club(club).map(|c| c.name.clone()).ok_or("No such club.")?;
+    let o = career.extra.jobs.openings.iter_mut().find(|o| o.club == club).ok_or("That job is not open.")?;
+    if o.stage.is_some() {
+        return Err("You have already applied.".into());
+    }
+    o.stage = Some(Stage::Applied);
+    o.reply_on = Some(today.add_days(2));
+    Ok(format!("Your application has gone to {name}. They will reply in a couple of days."))
+}
+
+const QUESTIONS: [(&str, [&str; 3]); 3] = [
+    (
+        "What can this club expect from you in your first season?",
+        ["Stability first: no promises I cannot keep.", "A clear step forward in the table.", "We go for everything, straight away."],
+    ),
+    (
+        "How will you treat the budget?",
+        ["Every pound will be accounted for.", "I will spend what I am given, sensibly.", "To compete we must spend more than we do now."],
+    ),
+    (
+        "What about the young players here?",
+        ["The best of them will get their chance.", "They play if they are good enough, like anyone.", "Results come first; I will buy experience."],
+    ),
+];
+
+/// Scores an answer 0 to 2 against what the owner wants.
+fn answer_score(world: &World, club: Id, question: usize, answer: u8) -> u8 {
+    let owner = world.club(club).and_then(|c| world.owner(c.owner_id));
+    let (ambition, prudence, vision) = owner.map(|o| (o.personality.ambition, o.financial_prudence, o.long_term_vision)).unwrap_or((50, 50, 50));
+    let want = match question {
+        0 => {
+            if ambition >= 65 {
+                2
+            } else if ambition >= 40 {
+                1
+            } else {
+                0
+            }
+        }
+        1 => {
+            if prudence >= 60 {
+                0
+            } else if prudence >= 35 {
+                1
+            } else {
+                2
+            }
+        }
+        _ => {
+            if vision >= 60 {
+                0
+            } else if vision >= 35 {
+                1
+            } else {
+                2
+            }
+        }
+    };
+    let want: u8 = want;
+    2 - want.abs_diff(answer).min(2)
+}
+
+pub fn answer(world: &World, career: &mut Career, club: Id, pick: u8) -> Result<String, String> {
+    let name = world.club(club).map(|c| c.name.clone()).ok_or("No such club.")?;
+    let c = chance(world, career, club);
+    let (wage, years) = offer_terms(world, career, club);
+    let seed = career.seed;
+    let o =
+        career.extra.jobs.openings.iter_mut().find(|o| o.club == club && o.stage == Some(Stage::Interview)).ok_or("There is no interview with that club.")?;
+    if pick > 2 || o.answers.len() >= QUESTIONS.len() {
+        return Err("That is not one of the answers.".into());
+    }
+    let q = o.answers.len();
+    o.answers.push(answer_score(world, club, q, pick));
+    if o.answers.len() < QUESTIONS.len() {
+        return Ok("They note your answer and move on.".into());
+    }
+    let total: u8 = o.answers.iter().sum();
+    // Six points is a perfect interview: worth up to a quarter either way.
+    let odds = (c + (f32::from(total) - 3.0) * 0.08).clamp(0.02, 0.98);
+    let mut rng = Rng::new(seed ^ hash_str(&format!("interview-{club}-{}", o.since)));
+    if rng.chance(f64::from(odds)) || o.approach {
+        o.stage = Some(Stage::Offered);
+        o.wage = wage;
+        o.years = years;
+        Ok(format!("{name} were impressed. They offer you the job: {} a week for {years} years.", market::money(wage)))
+    } else {
+        o.stage = Some(Stage::Rejected);
+        Ok(format!("{name} thank you for your time, but they have decided to look elsewhere."))
+    }
+}
+
+/// Seats the career at `club` as its manager.
+pub fn take_job(world: &mut World, career: &mut Career, pack: &Pack, club: Id) -> Result<String, String> {
+    let o = career
+        .extra
+        .jobs
+        .openings
+        .iter()
+        .find(|o| o.club == club && o.stage == Some(Stage::Offered))
+        .cloned()
+        .ok_or("That club has not offered you the job.")?;
+    let name = world.club(club).map(|c| c.name.clone()).ok_or("No such club.")?;
+    ensure_spell(career);
+    let today = career.date;
+    let old = career.club_id;
+    if !out_of_work(career) {
+        if let Some(s) = career.extra.jobs.spells.last_mut() {
+            s.to = Some(today);
+            s.ended = "Left for another club".into();
+        }
+        career.seat.manager = false;
+        super::super::replace_manager(world, career, old, None);
+    }
+    move_to(world, career, pack, club);
+    career.profile.wage_weekly = o.wage;
+    career.profile.contract_until = Some(Date::new(today.year + i32::from(o.years.max(1)), 6, 30));
+    career.extra.jobs.spells.push(Spell { club, from: today, to: None, ended: String::new() });
+    career.extra.jobs.openings.retain(|x| x.club != club);
+    // Applications elsewhere are withdrawn.
+    for x in career.extra.jobs.openings.iter_mut() {
+        x.stage = None;
+        x.answers.clear();
+        x.reply_on = None;
+    }
+    let comp = world.club(club).and_then(|c| world.competition(c.competition_id)).map(|c| c.name.clone()).unwrap_or_default();
+    news::manager_change(world, career, club, None, career.profile.name());
+    career.message(
+        "Board",
+        "Welcome",
+        format!("Welcome to {name}. You take charge today, in {comp}. The board will set out what it expects on the Board screen."),
+    );
+    Ok(format!("You are the new manager of {name}."))
+}
+
+/// Points every club-bound part of the career at a new club.
+pub(crate) fn move_to(world: &mut World, career: &mut Career, pack: &Pack, club: Id) {
+    // The new club's own manager makes way.
+    let ids: Vec<Id> = world.club_staff(club).filter(|s| s.role == StaffRole::Manager).map(|s| s.id).collect();
+    for s in world.staff.iter_mut().filter(|s| ids.contains(&s.id)) {
+        s.club_id = None;
+        s.contract = None;
+    }
+    career.club_id = club;
+    career.seat.manager = true;
+    career.sacked = false;
+    career.extra.jobs.out_of_work_since = None;
+    // Everything that belonged to the old job starts again.
+    career.training = Default::default();
+    career.duties = Default::default();
+    career.dynamics = Default::default();
+    career.academy = Default::default();
+    career.board = Default::default();
+    career.facilities = Default::default();
+    career.commercial = Default::default();
+    career.recruit = Default::default();
+    career.staffing = Default::default();
+    career.agenda = Default::default();
+    career.tactics_lab = Default::default();
+    career.diary = Default::default();
+    career.last_match = None;
+    career.market.shortlist.clear();
+    career.market.listed.clear();
+    career.talk.moods.clear();
+    career.talk.promises.clear();
+    career.talk.press_due = None;
+    career.talk.negotiations.clear();
+    career.talk.comms = Default::default();
+    for c in career.talk.conversations.iter_mut() {
+        c.open = false;
+    }
+    super::reset_club(career);
+    if let Some(cs) = career.clubs.get_mut(&club) {
+        cs.board_confidence = 60.0;
+        cs.saved_tactics.clear();
+    }
+    crate::career::training::ensure(world, career);
+    crate::career::duties::ensure(world, career);
+    crate::career::dynamics::ensure(world, career);
+    crate::career::academy::ensure(world, career);
+    crate::career::facilities::ensure(world, career);
+    crate::career::commercial::setup(world, career, pack);
+    crate::career::board::new_season(world, career);
+    crate::career::board::ensure(world, career);
+}
+
+/// Lets `days` pass while the manager is out of work.
+pub fn pass_days(world: &mut World, career: &mut Career, pack: &Pack, days: u32) -> Result<String, String> {
+    if !out_of_work(career) {
+        return Err("You have a job to do.".into());
+    }
+    for _ in 0..days.clamp(1, 31) {
+        super::super::end_day(world, career, pack);
+        if career.extra.jobs.openings.iter().any(|o| matches!(o.stage, Some(Stage::Interview | Stage::Offered))) {
+            break;
+        }
+    }
+    Ok(format!("It is {}.", career.date))
+}
+
+pub fn daily(world: &mut World, career: &mut Career) {
+    if !applies(career) {
+        return;
+    }
+    let today = career.date;
+    // Replies to applications.
+    let due: Vec<Id> =
+        career.extra.jobs.openings.iter().filter(|o| o.stage == Some(Stage::Applied) && o.reply_on.is_some_and(|d| d <= today)).map(|o| o.club).collect();
+    for club in due {
+        let c = chance(world, career, club);
+        let mut rng = Rng::new(career.seed ^ hash_str(&format!("apply-{club}-{today}")));
+        let name = world.club(club).map(|c| c.name.clone()).unwrap_or_default();
+        // An interview is easier to get than the job.
+        let invited = rng.chance(f64::from((c + 0.25).min(0.98)));
+        if let Some(o) = career.extra.jobs.openings.iter_mut().find(|o| o.club == club) {
+            o.stage = Some(if invited { Stage::Interview } else { Stage::Rejected });
+            if invited {
+                o.closes = o.closes.max(today.add_days(5));
+            }
+        }
+        if invited {
+            career.message(&name, "Interview", format!("{name} would like to interview you for the manager's job. Open the job centre when you are ready."));
+        } else {
+            career.message(&name, "Your application", format!("Thank you for applying to {name}. On this occasion the board has chosen other candidates."));
+        }
+    }
+    // Jobs that close go to someone else.
+    let closing: Vec<Id> = career.extra.jobs.openings.iter().filter(|o| o.closes <= today).map(|o| o.club).collect();
+    for club in closing {
+        career.extra.jobs.openings.retain(|o| o.club != club);
+        if club != career.club_id || out_of_work(career) {
+            let was = career.seat.manager;
+            if club == career.club_id {
+                career.seat.manager = false;
+            }
+            super::super::replace_manager(world, career, club, None);
+            career.seat.manager = was;
+        }
+    }
+    // Out of work with nothing open: sooner or later a club calls.
+    if let Some(since) = career.extra.jobs.out_of_work_since {
+        let quiet = career.extra.jobs.last_approach.unwrap_or(since);
+        let live = career.extra.jobs.openings.iter().any(|o| o.stage != Some(Stage::Rejected));
+        if quiet.days_until(today) >= 10 && !live {
+            career.extra.jobs.last_approach = Some(today);
+            let s = standing(career);
+            let mut clubs: Vec<(f32, Id)> = world
+                .clubs
+                .iter()
+                .filter(|c| c.id != career.club_id && world.competition(c.competition_id).is_some_and(|k| k.playable))
+                .filter(|c| f32::from(c.reputation) <= s + 4.0 && !career.extra.jobs.openings.iter().any(|o| o.club == c.id))
+                .map(|c| (career.clubs.get(&c.id).map(|cs| cs.board_confidence).unwrap_or(50.0) - f32::from(c.reputation) * 0.2, c.id))
+                .collect();
+            clubs.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+            // Nobody at his level: the smallest club in the game will still call.
+            let fallback = world
+                .clubs
+                .iter()
+                .filter(|c| {
+                    c.id != career.club_id
+                        && world.competition(c.competition_id).is_some_and(|k| k.playable)
+                        && !career.extra.jobs.openings.iter().any(|o| o.club == c.id)
+                })
+                .min_by_key(|c| (c.reputation, c.id))
+                .map(|c| c.id);
+            if let Some(club) = clubs.first().map(|x| x.1).or(fallback) {
+                open(world, career, club, true);
+                let (wage, years) = offer_terms(world, career, club);
+                let name = world.club(club).map(|c| c.name.clone()).unwrap_or_default();
+                if let Some(o) = career.extra.jobs.openings.iter_mut().find(|o| o.club == club) {
+                    o.stage = Some(Stage::Offered);
+                    o.wage = wage;
+                    o.years = years;
+                }
+                career.message(
+                    &name,
+                    "Job offer",
+                    format!(
+                        "{name} have parted with their manager and want you to take over: {} a week for {years} years. The offer stands for two weeks.",
+                        market::money(wage)
+                    ),
+                );
+            }
+        }
+    }
+}
+
+/// Standing follows the season: the finish against what was expected.
+pub fn season_end(world: &World, career: &mut Career) {
+    if !applies(career) || out_of_work(career) {
+        return;
+    }
+    let Some(rec) = career.history.last() else { return };
+    let expected = career.clubs.get(&career.club_id).map(|c| c.expected_position).unwrap_or(rec.user_position);
+    let mut by = (f32::from(expected) - f32::from(rec.user_position)).clamp(-6.0, 6.0);
+    if rec.champions.iter().any(|(_, c)| *c == career.club_id) {
+        by += 5.0;
+    }
+    if rec.promoted.contains(&career.club_id) {
+        by += 4.0;
+    }
+    if rec.cup_winners.iter().any(|(_, c)| *c == career.club_id) {
+        by += 3.0;
+    }
+    if rec.relegated.contains(&career.club_id) {
+        by -= 4.0;
+    }
+    let _ = world;
+    shift_standing(career, by);
+}
+
+pub fn badge(career: &Career) -> usize {
+    if !applies(career) {
+        return 0;
+    }
+    career.extra.jobs.openings.iter().filter(|o| matches!(o.stage, Some(Stage::Interview | Stage::Offered))).count()
+}
+
+fn standing_word(v: f32) -> &'static str {
+    match v as u32 {
+        0..=19 => "Unknown",
+        20..=34 => "Local",
+        35..=49 => "Regional",
+        50..=64 => "National",
+        65..=79 => "Continental",
+        _ => "World class",
+    }
+}
+
+pub fn page(world: &World, career: &Career) -> Page {
+    let mut blocks: Vec<Block> = Vec::new();
+    let s = standing(career);
+    if !applies(career) {
+        return Page {
+            title: "Job centre".into(),
+            intro: "Manager's jobs at other clubs.".into(),
+            tabs: vec![tab(
+                "jobs",
+                "Jobs",
+                vec![toned(if career.seat.owner { "You own the club: there is no job to leave." } else { "Only a manager uses the job centre." }, "ok")],
+            )],
+            ..Default::default()
+        };
+    }
+    if let Some(since) = career.extra.jobs.out_of_work_since {
+        blocks.push(toned(format!("You have been out of work since {since}. Apply below, then let the days pass while clubs decide."), "ok"));
+        blocks.push(pages::actions("Wait", vec![act("Let a day pass", "wait").arg("days", 1), act("Let a week pass", "wait").arg("days", 7).primary()]));
+    }
+    // Interviews in progress come first.
+    for o in career.extra.jobs.openings.iter().filter(|o| o.stage == Some(Stage::Interview)) {
+        let q = o.answers.len().min(QUESTIONS.len() - 1);
+        let name = world.club(o.club).map(|c| c.name.clone()).unwrap_or_default();
+        blocks.push(Block::Question {
+            title: format!("Interview at {name} (question {} of {})", q + 1, QUESTIONS.len()),
+            text: QUESTIONS[q].0.to_string(),
+            options: QUESTIONS[q].1.iter().enumerate().map(|(k, text)| act(text, "answer").arg("club", o.club).arg("pick", k as i64)).collect(),
+        });
+    }
+    let mut rows = Vec::new();
+    for o in &career.extra.jobs.openings {
+        let Some(c) = world.club(o.club) else { continue };
+        let comp = world.competition(c.competition_id).map(|k| k.name.clone()).unwrap_or_default();
+        let pos = career.table(c.competition_id).iter().position(|r| r.club_id == c.id).map(|i| super::super::ordinal(i as u8 + 1)).unwrap_or_default();
+        let (word, tone) = chance_word(chance(world, career, o.club));
+        let status = match o.stage {
+            None if o.approach => "They want you",
+            None => "Open",
+            Some(Stage::Applied) => "Applied",
+            Some(Stage::Interview) => "Interview",
+            Some(Stage::Offered) => "Job offered",
+            Some(Stage::Rejected) => "Turned down",
+        };
+        let mut r = row(vec![
+            ccell(world, o.club),
+            cell(comp),
+            cell(pos),
+            cell(c.reputation.to_string()),
+            cell(word).tone(tone),
+            cell(status),
+            cell(o.closes.to_string()),
+        ]);
+        match o.stage {
+            None => r = r.act(act("Apply", "apply").arg("club", o.club).primary()),
+            Some(Stage::Offered) => {
+                r = r.act(act("Accept", "accept").arg("club", o.club).primary().confirm(format!(
+                    "Take the job at {} for {} a week?{}",
+                    c.name,
+                    market::money(o.wage),
+                    if out_of_work(career) { "" } else { " You will leave your current club today." }
+                )));
+                r = r.act(act("Decline", "decline").arg("club", o.club));
+            }
+            _ => {}
+        }
+        rows.push(r);
+    }
+    blocks.push(table(
+        "Manager's jobs",
+        &["Club", "Division", "Position", "Reputation", "Your chances", "Status", "Closes"],
+        rows,
+        "No club is looking for a manager right now. Jobs open when a club sacks its manager.",
+    ));
+    // Managers under pressure: where the next jobs may come up.
+    let mut shaky: Vec<(f32, Id)> = world
+        .clubs
+        .iter()
+        .filter(|c| c.id != career.club_id && world.competition(c.competition_id).is_some_and(|k| k.playable))
+        .filter_map(|c| career.clubs.get(&c.id).map(|cs| (cs.board_confidence, c.id)))
+        .filter(|(conf, _)| *conf < 30.0)
+        .collect();
+    shaky.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let shaky_rows = shaky
+        .into_iter()
+        .take(12)
+        .map(|(conf, id)| {
+            let m = world.club_staff(id).find(|s| s.role == StaffRole::Manager).map(|s| s.person.full_name()).unwrap_or_else(|| "Vacant".into());
+            row(vec![ccell(world, id), cell(m), cell(if conf < 18.0 { "On the brink" } else { "Under pressure" }).tone(if conf < 18.0 { "bad" } else { "ok" })])
+        })
+        .collect();
+    let mut tabs = vec![
+        tab("jobs", "Jobs", blocks).badge(badge(career)),
+        tab(
+            "watch",
+            "Job security",
+            vec![
+                note("Managers whose boards are losing patience. A sacking opens the job for two weeks."),
+                table("Under pressure", &["Club", "Manager", "Position"], shaky_rows, "Every manager looks safe for now."),
+            ],
+        ),
+    ];
+    let spells: Vec<_> = career
+        .extra
+        .jobs
+        .spells
+        .iter()
+        .rev()
+        .map(|sp| {
+            row(vec![
+                ccell(world, sp.club),
+                cell(sp.from.to_string()),
+                cell(sp.to.map(|d| d.to_string()).unwrap_or_else(|| "Now".into())),
+                cell(sp.ended.clone()),
+            ])
+        })
+        .collect();
+    let mut me = vec![
+        facts(
+            "Your standing",
+            vec![
+                fact("Reputation as a manager", format!("{} ({})", standing_word(s), s.round()))
+                    .tip("Rises when you beat expectations or win things, falls when you are sacked or relegated."),
+                fact("Weekly pay", market::money(career.profile.wage_weekly)),
+                fact("Contract until", career.profile.contract_until.map(|d| d.to_string()).unwrap_or_else(|| "None".into())),
+            ],
+        ),
+        table("Career so far", &["Club", "From", "To", "How it ended"], spells, "Your first job."),
+    ];
+    if !out_of_work(career) && !career.sacked {
+        me.push(pages::actions(
+            "Leave",
+            vec![act("Resign", "resign").danger().confirm("Resign as manager? You will be out of work until another club takes you on.")],
+        ));
+    }
+    tabs.push(tab("me", "My career", me));
+    Page { title: "Job centre".into(), intro: "Vacancies, applications and your career as a manager.".into(), tabs, ..Default::default() }
+}
+
+pub fn run(world: &mut World, career: &mut Career, pack: &Pack, command: &str, args: &Value) -> Result<String, String> {
+    match command {
+        "apply" => apply(world, career, pages::arg_id(args, "club")?),
+        "answer" => answer(world, career, pages::arg_id(args, "club")?, pages::arg_i64(args, "pick")? as u8),
+        "accept" => take_job(world, career, pack, pages::arg_id(args, "club")?),
+        "decline" => {
+            let club = pages::arg_id(args, "club")?;
+            let o = career.extra.jobs.openings.iter_mut().find(|o| o.club == club).ok_or("No such offer.")?;
+            o.stage = Some(Stage::Rejected);
+            Ok("You have turned the job down.".into())
+        }
+        "resign" => resign(world, career),
+        "wait" => pass_days(world, career, pack, pages::arg_i64(args, "days")?.clamp(1, 31) as u32),
+        _ => Err("Unknown job centre command.".into()),
+    }
+}

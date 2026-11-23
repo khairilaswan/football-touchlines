@@ -1,0 +1,294 @@
+//! Management actions taken in the middle of a conversation: open contract
+//! talks, grant time off, make a promise, put a player on the list, send a
+//! scout. Each one is logged in the conversation, so promises and things
+//! done are always visible, and promises are tracked until they come due.
+
+use serde::{Deserialize, Serialize};
+
+use super::chat::{self, ConversationView, Kind, LogEntry, LogKind};
+use super::comms::{self, CommitKind, Subject};
+use super::mentions::MentionKind;
+use super::{negotiate, relations, Who};
+use crate::career::market;
+use crate::career::Career;
+use crate::model::{Id, World};
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Action {
+    /// Open the contract negotiation.
+    Negotiate,
+    /// Give a player days off.
+    GrantLeave {
+        days: u8,
+    },
+    /// Promise a new contract offer within a month.
+    PromiseContract,
+    /// Promise not to sell him before the window shuts.
+    PromiseNoSale,
+    TransferList,
+    RemoveFromList,
+    ScoutPlayer {
+        player: Id,
+    },
+    ScoutClub {
+        club: Id,
+    },
+}
+
+/// An action the screen can offer, and whether it can be used now.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct ActionDef {
+    pub action: Action,
+    pub label: String,
+    pub hint: String,
+    /// A popup to show before doing it: "contract" or "leave".
+    pub popup: Option<&'static str>,
+    pub enabled: bool,
+    pub why_not: Option<String>,
+}
+
+fn target_player(conv: &chat::Conversation) -> Option<Id> {
+    match conv.kind {
+        Kind::Player { player } | Kind::Agent { player } => Some(player),
+        _ => None,
+    }
+}
+
+fn def(action: Action, label: impl Into<String>, hint: impl Into<String>, popup: Option<&'static str>, blocked: Option<String>) -> ActionDef {
+    ActionDef { action, label: label.into(), hint: hint.into(), popup, enabled: blocked.is_none(), why_not: blocked }
+}
+
+fn has_open(career: &Career, who: Who, prefix: &str) -> bool {
+    career.talk.comms.commitments.iter().any(|c| c.who == who && c.status == comms::CommitStatus::Open && c.text.starts_with(prefix))
+}
+
+/// The actions that fit this conversation.
+pub fn available(world: &World, career: &Career, conv: &chat::Conversation) -> Vec<ActionDef> {
+    let mut out = Vec::new();
+    let trades = career.seat.trades();
+    let seat_block = (!trades).then(|| "The manager or director of football decides this.".to_string());
+    if let Some(pid) = target_player(conv) {
+        let Some(p) = world.player(pid) else { return out };
+        let ours = p.club_id == Some(career.club_id) && p.loan.is_none();
+        let deal = career
+            .market
+            .deals
+            .iter()
+            .any(|d| d.player_id == pid && d.to == career.club_id && d.stage == market::Stage::PersonalTerms && d.kind != market::DealKind::Loan);
+        if ours || deal {
+            let open = career.talk.negotiations.iter().any(|n| n.player == pid && n.live());
+            let block = seat_block.clone().or_else(|| if ours && !open { market::renewal_blocker(world, career, pid) } else { None });
+            let label = if open {
+                "Continue contract talks"
+            } else if ours {
+                "Discuss a new contract"
+            } else {
+                "Discuss personal terms"
+            };
+            out.push(def(Action::Negotiate, label, "Opens the contract negotiation. You can save a draft and decide later.", Some("contract"), block));
+        }
+        if ours {
+            let who = Who::Player(pid);
+            if matches!(conv.kind, Kind::Player { .. }) {
+                let block = if !career.seat.manager {
+                    Some("The manager decides time off.".to_string())
+                } else if comms::on_leave(career, pid) {
+                    Some("He is already on leave.".to_string())
+                } else {
+                    None
+                };
+                out.push(def(
+                    Action::GrantLeave { days: 3 },
+                    "Grant time off",
+                    "A few days away. He misses training and any games in that time.",
+                    Some("leave"),
+                    block,
+                ));
+            }
+            let block = seat_block.clone().or_else(|| has_open(career, who, "A new contract").then(|| "You already promised that.".to_string()));
+            out.push(def(
+                Action::PromiseContract,
+                "Promise a new contract",
+                "You must open contract talks within 30 days or the promise is broken.",
+                None,
+                block,
+            ));
+            let block = seat_block.clone().or_else(|| has_open(career, who, "Not to sell").then(|| "You already promised that.".to_string()));
+            out.push(def(Action::PromiseNoSale, "Promise not to sell him", "Broken if he leaves before the date.", None, block));
+            if career.market.listed.contains(&pid) {
+                out.push(def(Action::RemoveFromList, "Take him off the transfer list", "He stays part of your plans.", None, seat_block.clone()));
+            } else {
+                out.push(def(
+                    Action::TransferList,
+                    "Put him on the transfer list",
+                    "Other clubs are told he is available. He will not like it.",
+                    None,
+                    seat_block.clone(),
+                ));
+            }
+        }
+    }
+    if let Kind::Staff { staff } = conv.kind {
+        let scout = world.staff.iter().find(|s| s.id == staff).is_some_and(|s| s.role == crate::model::StaffRole::Scout);
+        if scout {
+            for m in conv.mentions.iter().rev().take(4) {
+                match m.kind {
+                    MentionKind::Player if world.player(m.id).is_some_and(|p| p.club_id != Some(career.club_id)) => {
+                        out.push(def(Action::ScoutPlayer { player: m.id }, format!("Scout {}", m.label), "A report on this player.", None, seat_block.clone()))
+                    }
+                    MentionKind::Club if m.id != career.club_id => out.push(def(
+                        Action::ScoutClub { club: m.id },
+                        format!("Watch {} for two months", m.label),
+                        "Reports on their squad.",
+                        None,
+                        seat_block.clone(),
+                    )),
+                    _ => {}
+                }
+            }
+        }
+    }
+    out
+}
+
+/// What an action did.
+#[derive(Debug, Clone, Serialize)]
+pub struct Done {
+    pub conversation: ConversationView,
+    /// Contract talks opened, for the negotiation popup.
+    pub negotiation: Option<u32>,
+}
+
+fn conv_of(career: &Career, conv_id: u32) -> Result<chat::Conversation, String> {
+    let c = career.talk.conversations.iter().find(|c| c.id == conv_id).ok_or("no such conversation")?;
+    if !c.open {
+        return Err("That conversation has ended.".into());
+    }
+    Ok(c.clone())
+}
+
+fn log(career: &mut Career, conv_id: u32, kind: LogKind, said: &str, reply: &str, text: &str) {
+    chat::note_in(career, conv_id, Some(said.to_string()), Some(reply.to_string()), Some(LogEntry { kind, text: text.to_string() }));
+    if let Some(c) = career.talk.conversations.iter_mut().find(|c| c.id == conv_id) {
+        c.patience = (c.patience - 1).max(1);
+    }
+}
+
+fn scaled(v: i32, fit: f32) -> i32 {
+    (v as f32 * fit).round() as i32
+}
+
+/// Does an action from a conversation.
+pub fn perform(world: &World, career: &mut Career, conv_id: u32, action: Action) -> Result<Done, String> {
+    let conv = conv_of(career, conv_id)?;
+    let defs = available(world, career, &conv);
+    let d = defs.iter().find(|d| std::mem::discriminant(&d.action) == std::mem::discriminant(&action)).ok_or("That cannot be done in this conversation.")?;
+    if !d.enabled {
+        return Err(d.why_not.clone().unwrap_or_else(|| "Not possible right now.".into()));
+    }
+    let who = conv.with;
+    let today = career.date;
+    let mut negotiation = None;
+    match action {
+        Action::Negotiate => {
+            let pid = target_player(&conv).ok_or("no player")?;
+            let id = negotiate::open(world, career, pid, Some(conv_id))?;
+            negotiation = Some(id);
+            let n = career.talk.negotiations.iter().find(|n| n.id == id).cloned().ok_or("no negotiation")?;
+            if let Some(c) = career.talk.conversations.iter_mut().find(|c| c.id == conv_id) {
+                c.negotiation = Some(id);
+            }
+            if n.rounds.is_empty() {
+                let reply = format!("Alright, let's talk numbers. We're looking for {}.", n.ask.summary());
+                log(career, conv_id, LogKind::Action, "Let's talk about a contract.", &reply, &format!("Contract talks opened for {}", n.player_name));
+            }
+        }
+        Action::GrantLeave { days } => {
+            let Some(pid) = target_player(&conv) else { return Err("no player".into()) };
+            let days = days.clamp(1, 14);
+            let back = today.add_days(i64::from(days));
+            career.talk.comms.leave.insert(pid, back);
+            let wanted = conv.subject == Subject::Leave || career.talk.mood(pid) < 0;
+            let m = scaled(if wanted { 7 } else { 3 }, conv.fit);
+            career.talk.shift_mood(pid, m.min(chat::MOOD_CAP()));
+            relations::adjust(career, who, Who::User, scaled(3, conv.fit), 0, 0);
+            let games: Vec<String> = career
+                .season
+                .fixtures
+                .iter()
+                .filter(|f| (f.home == career.club_id || f.away == career.club_id) && f.result.is_none() && f.date >= today && f.date < back)
+                .map(|f| super::day_text(f.date))
+                .collect();
+            let text = format!("Time off until {}", super::day_text(back));
+            comms::commit(world, career, who, CommitKind::Action, text.clone(), Some(back), Some(conv_id));
+            let reply = if wanted { "Thank you, boss. I really needed this." } else { "Oh. Thanks, boss. I'll come back fresh." };
+            log(career, conv_id, LogKind::Action, &format!("Take {days} days off. Clear your head."), reply, &text);
+            if !games.is_empty() {
+                chat::note_in(
+                    career,
+                    conv_id,
+                    None,
+                    None,
+                    Some(LogEntry { kind: LogKind::Warning, text: format!("He will miss the game on {}.", games.join(", ")) }),
+                );
+            }
+        }
+        Action::PromiseContract => {
+            let pid = target_player(&conv).ok_or("no player")?;
+            let due = today.add_days(30);
+            let text = "A new contract offer within 30 days".to_string();
+            comms::commit(world, career, Who::Player(pid), CommitKind::Promise, text.clone(), Some(due), Some(conv_id));
+            career.talk.shift_mood(pid, scaled(4, conv.fit));
+            relations::adjust(career, who, Who::User, scaled(2, conv.fit), 0, 0);
+            log(
+                career,
+                conv_id,
+                LogKind::Promise,
+                "We'll put a new contract in front of you within a month.",
+                "Good. I'll hold you to that.",
+                &format!("{text} (by {})", super::day_text(due)),
+            );
+        }
+        Action::PromiseNoSale => {
+            let pid = target_player(&conv).ok_or("no player")?;
+            let due = market::window_closes(today).unwrap_or_else(|| today.add_days(120)).max(today.add_days(30));
+            let text = format!("Not to sell him before {}", super::day_text(due));
+            comms::commit(world, career, Who::Player(pid), CommitKind::Promise, text.clone(), Some(due), Some(conv_id));
+            career.talk.shift_mood(pid, scaled(3, conv.fit));
+            relations::adjust(career, who, Who::User, scaled(2, conv.fit), 0, 0);
+            log(career, conv_id, LogKind::Promise, "He's not for sale. You have my word.", "That's good to hear.", &text);
+        }
+        Action::TransferList | Action::RemoveFromList => {
+            let pid = target_player(&conv).ok_or("no player")?;
+            let list = action == Action::TransferList;
+            market::set_listing(world, career, pid, list, false)?;
+            career.talk.shift_mood(pid, if list { -10 } else { 5 });
+            let (said, reply, text) = if list {
+                ("We're going to listen to offers for you.", "So that's it, then. Fine.", "Put on the transfer list")
+            } else {
+                ("You're off the list. You're part of our plans.", "Right. Good. Thanks.", "Taken off the transfer list")
+            };
+            log(career, conv_id, LogKind::Action, said, reply, text);
+        }
+        Action::ScoutPlayer { player } => {
+            let ready = market::scout(world, career, player)?;
+            let pname = world.player(player).map(|p| p.person.full_name()).unwrap_or_default();
+            let text = format!("Scouting {pname}: a report is due on {}", super::day_text(ready));
+            comms::commit(world, career, who, CommitKind::Action, text.clone(), Some(ready), Some(conv_id));
+            log(career, conv_id, LogKind::Action, &format!("Go and watch {pname} for me."), "Will do. I'll report back.", &text);
+        }
+        Action::ScoutClub { club } => {
+            let Kind::Staff { staff } = conv.kind else { return Err("Only a scout can do that.".into()) };
+            let brief =
+                crate::career::recruit::Brief { position: None, min_age: None, max_age: None, max_value: None, max_wage: None, target: Default::default() };
+            crate::career::recruit::assign(world, career, staff, crate::career::recruit::Focus::Club { id: club }, brief, Some(2))?;
+            let cname = world.club(club).map(|c| c.name.clone()).unwrap_or_default();
+            let text = format!("Watching {cname} for two months");
+            comms::commit(world, career, who, CommitKind::Action, text.clone(), Some(today.add_days(60)), Some(conv_id));
+            log(career, conv_id, LogKind::Action, &format!("Spend some time at {cname}."), "On it. I'll file reports as I go.", &text);
+        }
+    }
+    let c = career.talk.conversations.iter().find(|c| c.id == conv_id).cloned().ok_or("no such conversation")?;
+    Ok(Done { conversation: chat::view(world, career, &c), negotiation })
+}

@@ -1,0 +1,51 @@
+{
+ "clubs": [
+  "AIK",
+  "BK Häcken",
+  "Djurgardens IF",
+  "Djurgården",
+  "Elfsborg",
+  "GAIS",
+  "Hacken",
+  "Halmstads BK",
+  "Hammarby",
+  "Helsingborgs IF",
+  "IF Elfsborg",
+  "IFK Gothenburg",
+  "IFK Göteborg",
+  "IFK Norrköping",
+  "IK Sirius",
+  "Kalmar FF",
+  "Malmo FF",
+  "Malmö FF",
+  "Mjällby",
+  "Örebro"
+ ],
+ "stadiums": [
+  "Borås Arena",
+  "Bravida Arena",
+  "Eleda Stadion",
+  "Friends Arena",
+  "Gamla Ullevi",
+  "Platinumcars Arena",
+  "Strawberry Arena",
+  "Tele2 Arena"
+ ],
+ "people": [
+  "Alexander Isak",
+  "Dejan Kulusevski",
+  "Fredrik Ljungberg",
+  "Gunnar Nordahl",
+  "Henrik Larsson",
+  "Nils Liedholm",
+  "Sven-Göran Eriksson",
+  "Viktor Gyökeres",
+  "Zlatan Ibrahimović"
+ ],
+ "words": [
+  "Djurgården",
+  "Elfsborg",
+  "Hammarby",
+  "Häcken"
+ ]
+}

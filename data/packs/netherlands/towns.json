@@ -1,0 +1,212 @@
+[
+ {
+  "name": "Amsterdam",
+  "region": "Noord-Holland",
+  "population_k": 930
+ },
+ {
+  "name": "Rotterdam",
+  "region": "Zuid-Holland",
+  "population_k": 670
+ },
+ {
+  "name": "Den Haag",
+  "region": "Zuid-Holland",
+  "population_k": 560
+ },
+ {
+  "name": "Utrecht",
+  "region": "Utrecht",
+  "population_k": 370
+ },
+ {
+  "name": "Eindhoven",
+  "region": "Noord-Brabant",
+  "population_k": 240
+ },
+ {
+  "name": "Groningen",
+  "region": "Groningen",
+  "population_k": 240
+ },
+ {
+  "name": "Tilburg",
+  "region": "Noord-Brabant",
+  "population_k": 225
+ },
+ {
+  "name": "Almere",
+  "region": "Flevoland",
+  "population_k": 220
+ },
+ {
+  "name": "Breda",
+  "region": "Noord-Brabant",
+  "population_k": 185
+ },
+ {
+  "name": "Nijmegen",
+  "region": "Gelderland",
+  "population_k": 180
+ },
+ {
+  "name": "Apeldoorn",
+  "region": "Gelderland",
+  "population_k": 165
+ },
+ {
+  "name": "Arnhem",
+  "region": "Gelderland",
+  "population_k": 165
+ },
+ {
+  "name": "Haarlem",
+  "region": "Noord-Holland",
+  "population_k": 165
+ },
+ {
+  "name": "Enschede",
+  "region": "Overijssel",
+  "population_k": 160
+ },
+ {
+  "name": "Amersfoort",
+  "region": "Utrecht",
+  "population_k": 160
+ },
+ {
+  "name": "Zaanstad",
+  "region": "Noord-Holland",
+  "population_k": 160
+ },
+ {
+  "name": "'s-Hertogenbosch",
+  "region": "Noord-Brabant",
+  "population_k": 160
+ },
+ {
+  "name": "Zwolle",
+  "region": "Overijssel",
+  "population_k": 130
+ },
+ {
+  "name": "Leeuwarden",
+  "region": "Friesland",
+  "population_k": 125
+ },
+ {
+  "name": "Leiden",
+  "region": "Zuid-Holland",
+  "population_k": 125
+ },
+ {
+  "name": "Maastricht",
+  "region": "Limburg",
+  "population_k": 120
+ },
+ {
+  "name": "Dordrecht",
+  "region": "Zuid-Holland",
+  "population_k": 120
+ },
+ {
+  "name": "Ede",
+  "region": "Gelderland",
+  "population_k": 120
+ },
+ {
+  "name": "Alkmaar",
+  "region": "Noord-Holland",
+  "population_k": 110
+ },
+ {
+  "name": "Emmen",
+  "region": "Drenthe",
+  "population_k": 108
+ },
+ {
+  "name": "Venlo",
+  "region": "Limburg",
+  "population_k": 102
+ },
+ {
+  "name": "Deventer",
+  "region": "Overijssel",
+  "population_k": 102
+ },
+ {
+  "name": "Helmond",
+  "region": "Noord-Brabant",
+  "population_k": 93
+ },
+ {
+  "name": "Oss",
+  "region": "Noord-Brabant",
+  "population_k": 93
+ },
+ {
+  "name": "Sittard",
+  "region": "Limburg",
+  "population_k": 92
+ },
+ {
+  "name": "Hengelo",
+  "region": "Overijssel",
+  "population_k": 81
+ },
+ {
+  "name": "Lelystad",
+  "region": "Flevoland",
+  "population_k": 80
+ },
+ {
+  "name": "Roosendaal",
+  "region": "Noord-Brabant",
+  "population_k": 77
+ },
+ {
+  "name": "Velsen",
+  "region": "Noord-Holland",
+  "population_k": 68
+ },
+ {
+  "name": "Assen",
+  "region": "Drenthe",
+  "population_k": 68
+ },
+ {
+  "name": "Doetinchem",
+  "region": "Gelderland",
+  "population_k": 58
+ },
+ {
+  "name": "Heerenveen",
+  "region": "Friesland",
+  "population_k": 50
+ },
+ {
+  "name": "Waalwijk",
+  "region": "Noord-Brabant",
+  "population_k": 49
+ },
+ {
+  "name": "Middelburg",
+  "region": "Zeeland",
+  "population_k": 49
+ },
+ {
+  "name": "Kerkrade",
+  "region": "Limburg",
+  "population_k": 45
+ },
+ {
+  "name": "Vlissingen",
+  "region": "Zeeland",
+  "population_k": 44
+ },
+ {
+  "name": "Volendam",
+  "region": "Noord-Holland",
+  "population_k": 23
+ }
+]

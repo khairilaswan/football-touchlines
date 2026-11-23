@@ -1,0 +1,1406 @@
+//! Free will: what people at the club do in their own time.
+//!
+//! Every evening each player, coach and the owner at the career's club picks
+//! something to do from their personality, mood, fitness and the fixtures:
+//! rest, family, extra work on the training pitch, the gym, a night out, a
+//! meal with teammates, charity work, a podcast, a quiet meeting with an
+//! agent. It is all rules and dice, with no language model, so it costs no
+//! tokens. What they do has real effects (condition, training progress,
+//! mood, friendships, stories in the papers) and leaves memories.
+//!
+//! The player is not told live. Staff notice some of it and report on
+//! Mondays, the papers print some of it, rumours carry some of it, and the
+//! rest only shows in its consequences. [`Life::log`] keeps what happened;
+//! `heard` says whether and how the player found out.
+//!
+//! Other clubs in the league run a lighter version once a week: a few public
+//! stories and no saved state.
+
+use serde::{Deserialize, Serialize};
+
+use super::comms::{Method, Subject};
+use super::facts::{Draft, Group, Scope, Topic, Truth};
+use super::initiative::{self, Ask};
+use super::life_tune as tune;
+use super::memory::{self, Kind as MemKind};
+use super::{name, relations, Who};
+use crate::career::{Career, FixtureKind};
+use crate::date::Date;
+use crate::model::{Id, Personality, SquadRole, StaffRole, World};
+use crate::rng::{hash_str, Rng};
+
+/// Entries kept in the log.
+const KEEP_LOG: usize = 300;
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[serde(rename_all = "snake_case")]
+pub enum Activity {
+    Rest,
+    Family,
+    Hobby,
+    Gym,
+    /// Rehab or the spa: recovery work.
+    Recovery,
+    /// Staying late for extra work on the training pitch.
+    ExtraTraining,
+    NightOut,
+    /// A meal, golf or a games night with teammates or colleagues.
+    Social,
+    Charity,
+    /// An interview, a podcast, a sponsor event.
+    Media,
+    /// A quiet meeting with his agent.
+    Agent,
+    /// Coaches: courses, reading, watching other teams.
+    Study,
+    /// Staff: late at the office on analysis or reports.
+    ExtraWork,
+    /// Something in their life away from football.
+    Personal,
+    /// Free time out and about: a gaming night, a throwback, a photo with
+    /// fans, a coaching course, a padel game... (see [`PASTIMES`]).
+    Leisure,
+}
+
+impl Activity {
+    pub fn label(self) -> &'static str {
+        match self {
+            Activity::Rest => "Rest",
+            Activity::Family => "Family time",
+            Activity::Hobby => "Hobby",
+            Activity::Gym => "Gym",
+            Activity::Recovery => "Recovery work",
+            Activity::ExtraTraining => "Extra training",
+            Activity::NightOut => "Night out",
+            Activity::Social => "With teammates",
+            Activity::Charity => "Charity work",
+            Activity::Media => "Media",
+            Activity::Agent => "Agent meeting",
+            Activity::Study => "Study",
+            Activity::ExtraWork => "Extra work",
+            Activity::Personal => "Personal life",
+            Activity::Leisure => "Free time",
+        }
+    }
+}
+
+/// How the player found out.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[serde(rename_all = "snake_case")]
+pub enum Heard {
+    /// A coach or the physio noticed and reported it.
+    Staff,
+    /// Word got round the club.
+    Rumour,
+    /// It was in the papers.
+    Press,
+    /// They told the player themselves.
+    Told,
+    /// They posted it on Kickfeed.
+    Social,
+}
+
+impl Heard {
+    pub fn label(self) -> &'static str {
+        match self {
+            Heard::Staff => "Staff report",
+            Heard::Rumour => "Word around the club",
+            Heard::Press => "In the papers",
+            Heard::Told => "They told you",
+            Heard::Social => "On Kickfeed",
+        }
+    }
+}
+
+/// Something someone did in their own time.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct Act {
+    pub d: Date,
+    pub who: Who,
+    pub a: Activity,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub with: Vec<Who>,
+    /// What happened, in a few words.
+    pub note: String,
+    /// None while the player does not know.
+    #[serde(default)]
+    pub heard: Option<Heard>,
+    /// Already in a staff report.
+    #[serde(default)]
+    pub reported: bool,
+}
+
+/// Free-time state saved with the career.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct Life {
+    #[serde(default)]
+    pub log: Vec<Act>,
+    /// Most new requests for a word a day (0 = the default).
+    #[serde(default)]
+    pub cap: u8,
+    /// Requests held back by the daily cap, asked on a later day.
+    #[serde(default)]
+    pub queue: Vec<Ask>,
+    /// Off: nobody does anything in their own time.
+    #[serde(default)]
+    pub off: bool,
+    /// What people mean to do tonight (and tomorrow night once today is
+    /// over), so the day can show where they are before the evening runs.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub plans: Vec<Plan>,
+}
+
+/// What someone means to do in the evening of a day.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct Plan {
+    pub d: Date,
+    pub who: Who,
+    pub a: Activity,
+    /// Teammates who come along (nights out, meals).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub with: Vec<Who>,
+    /// Going along with someone else's plan.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host: Option<Who>,
+}
+
+/// Tonight's plan for someone at the career's club.
+pub fn plan_for(career: &Career, who: Who) -> Option<&Plan> {
+    let d = career.date;
+    career.talk.life.plans.iter().find(|p| p.d == d && p.who == who)
+}
+
+/// Tonight `who` goes along with a teammate: the activity and the teammate.
+pub fn joined(career: &Career, who: Who) -> Option<(Activity, Who)> {
+    plan_for(career, who).and_then(|p| p.host.map(|h| (p.a, h)))
+}
+
+impl Life {
+    pub fn heard(&self) -> impl DoubleEndedIterator<Item = &Act> {
+        self.log.iter().filter(|a| a.heard.is_some())
+    }
+}
+
+fn personality(world: &World, who: Who) -> Option<Personality> {
+    match who {
+        Who::Player(i) => world.player(i).map(|x| x.hidden.personality.clone()),
+        Who::Staff(i) => world.staff.iter().find(|x| x.id == i).map(|x| x.personality.clone()),
+        Who::Owner(i) => world.owner(i).map(|x| x.personality.clone()),
+        _ => None,
+    }
+}
+
+fn f(v: u8) -> f64 {
+    f64::from(v) / 100.0
+}
+
+fn first(world: &World, career: &Career, who: Who) -> String {
+    let n = name(world, career, who);
+    n.split(' ').next_back().unwrap_or(&n).to_string()
+}
+
+fn weekday(d: Date) -> &'static str {
+    ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"][usize::from(d.weekday().min(6))]
+}
+
+/// Days until the club's next match, and whether it played today.
+fn fixtures(career: &Career) -> (Option<i64>, Option<bool>) {
+    fixtures_on(career, career.date)
+}
+
+/// The same, seen from another day.
+fn fixtures_on(career: &Career, today: Date) -> (Option<i64>, Option<bool>) {
+    let club = career.club_id;
+    let mut next = None;
+    let mut played = None;
+    for fx in career.season.fixtures.iter().filter(|x| x.home == club || x.away == club) {
+        if fx.date == today {
+            if let Some(r) = &fx.result {
+                let (us, them) = if fx.home == club { (r.home_goals, r.away_goals) } else { (r.away_goals, r.home_goals) };
+                played = Some(us > them);
+            }
+        }
+        if fx.date > today && fx.kind != FixtureKind::Friendly {
+            let d = today.days_until(fx.date);
+            next = Some(next.map_or(d, |n: i64| n.min(d)));
+        }
+    }
+    (next, played)
+}
+
+fn log(career: &mut Career, act: Act) {
+    career.talk.life.log.push(act);
+    let n = career.talk.life.log.len();
+    if n > KEEP_LOG {
+        career.talk.life.log.drain(0..n - KEEP_LOG);
+    }
+}
+
+fn outlet(world: &World, rng: &mut Rng) -> String {
+    if world.media_outlets.is_empty() {
+        "Local press".into()
+    } else {
+        rng.pick(&world.media_outlets).name.clone()
+    }
+}
+
+/// Teammates someone would go out with: the ones they get on with best.
+fn pals(world: &World, career: &Career, who: Id, rng: &mut Rng, n: usize) -> Vec<Id> {
+    pals_except(world, career, who, rng, n, &[])
+}
+
+fn pals_except(world: &World, career: &Career, who: Id, rng: &mut Rng, n: usize, except: &[Id]) -> Vec<Id> {
+    let mut v: Vec<(i32, Id)> = world
+        .squad(career.club_id)
+        .filter(|p| p.id != who && p.squad == SquadRole::Senior && p.loan.is_none() && !except.contains(&p.id))
+        .filter(|p| career.players.get(&p.id).is_none_or(|s| s.injury_days == 0))
+        .map(|p| {
+            let rel = relations::get(world, career, Who::Player(who), Who::Player(p.id));
+            let s = i32::from(rel.trust) + i32::from(p.hidden.personality.sociability) / 2 + rng.range_i64(0, 30) as i32;
+            (s, p.id)
+        })
+        .collect();
+    v.sort_by_key(|x| std::cmp::Reverse(x.0));
+    v.into_iter().take(n).map(|(_, id)| id).collect()
+}
+
+// ------------------------------------------------------------ the evening
+
+/// Runs every evening for the career's club, and weekly for the rest of the league.
+pub fn daily(world: &World, career: &mut Career) {
+    if !career.seat.at_club() || career.sacked || career.talk.life.off {
+        career.talk.life.plans.clear();
+        return;
+    }
+    let club = career.club_id;
+    let today = career.date;
+    ensure_plans(world, career);
+    let (next, played) = fixtures(career);
+    let mut rng = Rng::new(career.seed ^ hash_str(&format!("life-{}", career.date)));
+
+    // A match today changes the evening: re-plan the squad now the result is in.
+    if played.is_some() {
+        career.talk.life.plans.retain(|p| p.d != today || !matches!(p.who, Who::Player(_)));
+        let plans = plan_players(world, career, today);
+        career.talk.life.plans.extend(plans);
+    }
+    let players: Vec<Id> = world.squad(club).filter(|p| p.squad == SquadRole::Senior && p.loan.is_none()).map(|p| p.id).collect();
+    for id in players {
+        let plan = plan_for(career, Who::Player(id)).cloned();
+        if plan.as_ref().is_some_and(|p| p.host.is_some()) {
+            // Out with a teammate: his evening runs with the host's.
+            continue;
+        }
+        player_evening(world, career, id, next, played, plan, &mut rng);
+    }
+    let staff: Vec<(Id, StaffRole)> = world.club_staff(club).map(|s| (s.id, s.role)).collect();
+    for (id, role) in staff {
+        // The career's own seat is not an NPC.
+        if career.seat.person.is_some_and(|p| p.who() == Who::Staff(id)) {
+            continue;
+        }
+        if role == StaffRole::Manager && career.seat.manager {
+            continue;
+        }
+        staff_evening(world, career, id, role, &mut rng);
+    }
+    if !career.seat.owner {
+        if let Some(o) = world.club(club).map(|c| c.owner_id) {
+            owner_evening(world, career, o, &mut rng);
+        }
+    }
+    if career.date.weekday() == 0 {
+        staff_report(world, career);
+        league_lives(world, career, &mut rng);
+    }
+    // Tomorrow evening's plans, so tomorrow shows where people are.
+    let tomorrow = today.add_days(1);
+    career.talk.life.plans.retain(|p| p.d >= tomorrow);
+    let mut plans = plan_players(world, career, tomorrow);
+    plans.extend(plan_staff(world, career, tomorrow));
+    career.talk.life.plans.extend(plans);
+}
+
+/// Makes today's plans if there are none yet (the first day of a career).
+pub fn ensure_plans(world: &World, career: &mut Career) {
+    if !career.seat.at_club() || career.talk.life.off {
+        return;
+    }
+    let today = career.date;
+    if career.talk.life.plans.iter().any(|p| p.d == today) {
+        return;
+    }
+    let mut plans = plan_players(world, career, today);
+    plans.extend(plan_staff(world, career, today));
+    career.talk.life.plans.extend(plans);
+}
+
+/// Every senior player's plan for the evening of `d`. Teammates taken along
+/// on a night out or a meal get a plan that follows the host's.
+fn plan_players(world: &World, career: &Career, d: Date) -> Vec<Plan> {
+    let club = career.club_id;
+    let (next, played) = fixtures_on(career, d);
+    let played = if d == career.date { played } else { None };
+    let ids: Vec<Id> = world.squad(club).filter(|p| p.squad == SquadRole::Senior && p.loan.is_none()).map(|p| p.id).collect();
+    let mut out: Vec<Plan> = Vec::new();
+    let mut taken: Vec<Id> = Vec::new();
+    let mut hosts: Vec<Id> = Vec::new();
+    for id in ids {
+        if taken.contains(&id) {
+            continue;
+        }
+        let mut rng = Rng::new(career.seed ^ hash_str(&format!("plan-{d}-{id}")));
+        let a = choose(world, career, id, next, played, &mut rng);
+        let mut with = Vec::new();
+        if matches!(a, Activity::NightOut | Activity::Social) {
+            let n = 1 + rng.range_u32(0, 2) as usize;
+            let go = a == Activity::Social || rng.chance(0.6);
+            if go {
+                let mut except = taken.clone();
+                except.extend(hosts.iter().copied());
+                // Players already planning their own evening keep it.
+                except.extend(out.iter().filter(|p| p.host.is_none()).filter_map(|p| if let Who::Player(x) = p.who { Some(x) } else { None }));
+                with = pals_except(world, career, id, &mut rng, n, &except);
+            }
+            hosts.push(id);
+        }
+        for m in &with {
+            taken.push(*m);
+            out.push(Plan { d, who: Who::Player(*m), a, with: vec![], host: Some(Who::Player(id)) });
+        }
+        out.push(Plan { d, who: Who::Player(id), a, with: with.into_iter().map(Who::Player).collect(), host: None });
+    }
+    out
+}
+
+/// Staff plans for the evening of `d`.
+fn plan_staff(world: &World, career: &Career, d: Date) -> Vec<Plan> {
+    let mut out = Vec::new();
+    for s in world.club_staff(career.club_id) {
+        if career.seat.person.is_some_and(|p| p.who() == Who::Staff(s.id)) || (s.role == StaffRole::Manager && career.seat.manager) {
+            continue;
+        }
+        let mut rng = Rng::new(career.seed ^ hash_str(&format!("plan-{d}-staff-{}", s.id)));
+        let a = choose_staff(&s.personality, s.role, &mut rng);
+        out.push(Plan { d, who: Who::Staff(s.id), a, with: vec![], host: None });
+    }
+    out
+}
+
+/// What a player chooses to do with an evening.
+fn choose(world: &World, career: &Career, id: Id, next: Option<i64>, played: Option<bool>, rng: &mut Rng) -> Activity {
+    let Some(p) = world.player(id) else { return Activity::Rest };
+    let t = &p.hidden.personality;
+    let state = career.players.get(&id).cloned().unwrap_or_default();
+    let injured = state.injury_days > 0;
+    let mood = i32::from(career.talk.mood(id));
+    let age = world.age(&p.person);
+    let soon = next.is_some_and(|d| d <= 1);
+    let short_contract = p.contract.as_ref().is_some_and(|c| career.date.days_until(c.expires) < 365);
+
+    use Activity::*;
+    let mut w: Vec<(Activity, f64)> = vec![(Rest, 3.0), (Family, 1.2 + if age >= 27 { 1.2 } else { 0.0 } + f(t.loyalty) * 0.5), (Hobby, 0.4 + f(t.curiosity))];
+    if injured {
+        w.push((Recovery, 2.0 + 3.0 * f(t.professionalism)));
+        w.push((NightOut, (f(t.impulsiveness) - 0.5).max(0.0) * 1.2));
+    } else {
+        let tired = state.condition < 0.8;
+        w.push((Gym, 0.5 + f(t.professionalism)));
+        w.push((Recovery, if tired { 2.5 } else { 0.3 }));
+        if !soon && !tired && played.is_none() {
+            w.push((ExtraTraining, 2.2 * f(t.professionalism) * (0.5 + f(t.ambition)) + if mood <= -20 { 0.6 * f(t.resilience) } else { 0.0 }));
+        }
+        let party = (f(t.sociability) * 1.2 + f(t.extroversion) * 0.8 + f(t.impulsiveness) - f(t.professionalism) * 1.2).max(0.05);
+        // Professionals go out when the next day is free: after a match
+        // (a recovery morning at most), hardly ever with training in the
+        // morning, almost never the night before a game.
+        let party = match (soon, played) {
+            (_, Some(true)) => party * tune::night::AFTER_MATCH(),
+            (true, _) => party * if t.impulsiveness >= 80 && t.professionalism < 35 { tune::night::BEFORE_MATCH_WILD() } else { tune::night::BEFORE_MATCH() },
+            _ => party * tune::night::TRAINING_NEXT(),
+        };
+        w.push((NightOut, party));
+        w.push((Social, f(t.sociability) * 0.9 + f(t.cooperativeness) * 0.4));
+        w.push((Charity, f(t.empathy) * 0.25));
+        w.push((Media, (f(t.extroversion) + f(t.controversy)) * 0.15 + if mood <= -30 { 0.5 } else { 0.0 }));
+    }
+    if p.agent_id.is_some() {
+        let unsettled = if mood <= -20 { 1.2 } else { 0.08 };
+        w.push((Agent, f(t.ambition) * unsettled + if short_contract { 0.35 } else { 0.0 }));
+    }
+    if !injured || rng.chance(0.5) {
+        w.push((Leisure, 1.4 + f(t.extroversion) * 0.6 + f(t.curiosity) * 0.4));
+    }
+    // Nobody does the same thing every evening: what he did in the last
+    // week counts against it.
+    let recent = recent_acts(career, Who::Player(id), 7);
+    for (a, x) in w.iter_mut() {
+        if matches!(a, Rest | Recovery) {
+            continue;
+        }
+        let n = recent.iter().filter(|r| *r == a).count() as i32;
+        *x *= tune::variety::REPEAT().powi(n);
+    }
+    w[rng.weighted_index(&w.iter().map(|x| x.1.max(0.0)).collect::<Vec<_>>())].0
+}
+
+/// What someone did in the last `days` days, from the life log.
+fn recent_acts(career: &Career, who: Who, days: i64) -> Vec<Activity> {
+    let today = career.date;
+    career.talk.life.log.iter().rev().take(400).filter(|a| a.who == who && a.d.days_until(today) <= days).map(|a| a.a).collect()
+}
+
+/// Something to do with free time. `note` is what the log says (with
+/// `{mates}` when teammates came along); `post` is the Kickfeed post kind
+/// it can become ("hobby", "family", "social", "charity", "media",
+/// "status"); `scene` is the photo.
+#[derive(Debug, Clone, Copy)]
+pub struct Pastime {
+    pub key: &'static str,
+    pub note: &'static str,
+    pub post: &'static str,
+    pub scene: &'static str,
+    /// Brings one or two teammates along.
+    pub mates: bool,
+}
+
+const fn pt(key: &'static str, note: &'static str, post: &'static str, scene: &'static str, mates: bool) -> Pastime {
+    Pastime { key, note, post, scene, mates }
+}
+
+pub const PASTIMES: [Pastime; 28] = [
+    pt("gaming", "Hosted a PlayStation night{mates}", "hobby", "teammates on a sofa playing a football video game, controllers in hand, laughing", true),
+    pt("throwback", "Posted a throwback to his first club", "status", "an old photo of him as a young boy in a junior team kit, slightly faded", false),
+    pt("family_day", "A day out with his family", "family", "with his family at a park on a sunny afternoon, candid", false),
+    pt("partner", "Dinner out with his partner", "family", "a candid dinner for two at a smart restaurant, warm light", false),
+    pt("famous", "Met a well-known singer at a charity gala", "social", "posing at a gala with a famous singer, smart suit, flash photography", false),
+    pt("fans", "Stopped for photos with fans in town", "social", "a selfie with smiling fans on a city street, club scarf", false),
+    pt("cafe", "Signed autographs at a local café", "charity", "signing a shirt for a young fan in a cosy café", false),
+    pt("shoot", "A photo shoot for his boot sponsor", "media", "a studio photo shoot holding new football boots, bright backdrop", false),
+    pt("stream", "Streamed a gaming session for his fans", "media", "at a gaming desk with a microphone and headset, colourful lights", false),
+    pt("barber", "A fresh cut at the barber", "status", "in a barber's chair with a fresh haircut, mirror selfie", false),
+    pt("worship", "Went to a religious service with his family", "family", "outside a place of worship with family, smart clothes, peaceful", false),
+    pt("badges", "Studied for his coaching badges", "status", "at a desk with coaching notes and a tactics board", false),
+    pt("language", "A language class", "status", "in a small classroom with a language textbook, smiling", false),
+    pt("business", "Checked on his restaurant business", "status", "standing in his own restaurant with the chef, proud", false),
+    pt("courtside", "Watched a basketball game courtside", "social", "courtside at a basketball game, arena lights", false),
+    pt("mentor", "Spent the evening with the academy players", "charity", "talking to a group of academy youngsters on a training pitch", false),
+    pt("cooking", "A cooking class{mates}", "hobby", "in a cooking class wearing an apron, chopping vegetables", true),
+    pt("padel", "Played padel{mates}", "social", "on a padel court with rackets, sweaty and smiling", true),
+    pt("fishing", "Went fishing by the lake", "hobby", "fishing by a lake at sunset, calm water", false),
+    pt("golf_staff", "A round of golf with the coaching staff", "social", "on a golf course with a club, blue sky", false),
+    pt("car", "Picked up a new car", "status", "leaning on a shiny new car outside a dealership", false),
+    pt("hometown", "Visited his hometown", "family", "back in his hometown street with old friends, nostalgic", false),
+    pt("reading", "A quiet night in with a book", "hobby", "reading a book on a sofa, cosy lamp light", false),
+    pt("cinema", "Went to the cinema{mates}", "social", "outside a cinema with popcorn, evening lights", true),
+    pt("dog", "Walked the dog in the park", "family", "walking a dog in a park, autumn leaves", false),
+    pt("concert", "Went to a concert", "social", "in the crowd at a concert, stage lights behind", false),
+    pt("cards", "Card games at the hotel{mates}", "social", "teammates playing cards around a table, relaxed", true),
+    pt("hospital", "Visited a children's hospital", "charity", "visiting smiling children in a hospital ward, club tracksuit", false),
+];
+
+/// The pastime a log note came from (for Kickfeed posts and photos).
+pub fn pastime_of(note: &str) -> Option<&'static Pastime> {
+    let n = note.to_lowercase();
+    PASTIMES.iter().find(|p| {
+        let head = p.note.split('{').next().unwrap_or(p.note).trim().to_lowercase();
+        !head.is_empty() && n.starts_with(&head)
+    })
+}
+
+/// Picks a pastime that fits him and that he has not done lately.
+fn pick_pastime(world: &World, career: &Career, id: Id, rng: &mut Rng) -> &'static Pastime {
+    let Some(p) = world.player(id) else { return &PASTIMES[0] };
+    let t = &p.hidden.personality;
+    let age = world.age(&p.person);
+    let foreign = world.club(career.club_id).is_some_and(|c| {
+        let nat = &p.person.nationality;
+        let name = world.nations.iter().find(|n| n.code == c.nation).map(|n| n.name.as_str()).unwrap_or("");
+        !c.nation.is_empty() && nat != &c.nation && nat != name
+    });
+    let today = career.date;
+    let done: Vec<&str> = career
+        .talk
+        .life
+        .log
+        .iter()
+        .rev()
+        .take(600)
+        .filter(|a| a.who == Who::Player(id) && a.a == Activity::Leisure && a.d.days_until(today) <= tune::variety::PASTIME_DAYS())
+        .filter_map(|a| pastime_of(&a.note).map(|x| x.key))
+        .collect();
+    let weight = |x: &Pastime| -> f64 {
+        let base = match x.key {
+            "gaming" | "cards" => 0.6 + f(t.sociability),
+            "throwback" => 0.3 + f(t.extroversion) * 0.6,
+            "family_day" | "partner" | "dog" => 0.5 + f(t.loyalty) * 0.5 + if age >= 26 { 0.4 } else { 0.0 },
+            "famous" => 0.1 + f(t.extroversion) * 0.3 + f(p.reputation.current) * 0.3,
+            "fans" | "cafe" => 0.3 + f(t.empathy) * 0.4,
+            "shoot" => 0.1 + f(p.reputation.current) * 0.5,
+            "stream" => {
+                if age <= 27 {
+                    0.2 + f(t.extroversion) * 0.5
+                } else {
+                    0.05
+                }
+            }
+            "barber" => 0.4,
+            "worship" => 0.25,
+            "badges" => {
+                if age >= 28 {
+                    0.2 + f(t.professionalism) * 0.5
+                } else {
+                    0.0
+                }
+            }
+            "language" => {
+                if foreign {
+                    0.6 + f(t.curiosity) * 0.5
+                } else {
+                    0.0
+                }
+            }
+            "business" => {
+                if age >= 26 {
+                    0.1 + f(t.ambition) * 0.3
+                } else {
+                    0.0
+                }
+            }
+            "courtside" | "concert" | "cinema" => 0.3 + f(t.extroversion) * 0.3,
+            "mentor" => {
+                if age >= 27 {
+                    0.1 + f(t.empathy) * 0.4 + f(t.self_confidence) * 0.3
+                } else {
+                    0.0
+                }
+            }
+            "cooking" | "reading" | "fishing" => 0.2 + f(t.curiosity) * 0.4,
+            "padel" | "golf_staff" => 0.3 + f(t.sociability) * 0.3,
+            "car" => 0.05 + f(t.controversy) * 0.2,
+            "hometown" => {
+                if foreign {
+                    0.3
+                } else {
+                    0.2
+                }
+            }
+            "hospital" => 0.05 + f(t.empathy) * 0.2,
+            _ => 0.2,
+        };
+        if done.contains(&x.key) {
+            base * 0.05
+        } else {
+            base
+        }
+    };
+    let weights: Vec<f64> = PASTIMES.iter().map(|x| weight(x).max(0.0)).collect();
+    &PASTIMES[rng.weighted_index(&weights)]
+}
+
+fn player_evening(world: &World, career: &mut Career, id: Id, next: Option<i64>, played: Option<bool>, plan: Option<Plan>, rng: &mut Rng) {
+    let Some(p) = world.player(id) else { return };
+    let who = Who::Player(id);
+    let t = &p.hidden.personality;
+    let state = career.players.get(&id).cloned().unwrap_or_default();
+    let injured = state.injury_days > 0;
+    let mood = i32::from(career.talk.mood(id));
+    let age = world.age(&p.person);
+    let soon = next.is_some_and(|d| d <= 1);
+    let short_contract = p.contract.as_ref().is_some_and(|c| career.date.days_until(c.expires) < 365);
+    use Activity::*;
+    let (pick, planned_with) = match plan {
+        Some(pl) => (pl.a, Some(pl.with)),
+        None => (choose(world, career, id, next, played, rng), None),
+    };
+    // Hurt since the plan was made: the plan gives way.
+    let (pick, planned_with) = if injured && matches!(pick, Gym | ExtraTraining | Social | Charity | Media) {
+        (choose(world, career, id, next, played, rng), None)
+    } else {
+        (pick, planned_with)
+    };
+    let today = career.date;
+    let day = weekday(today);
+    let me = first(world, career, who);
+    match pick {
+        Rest | Hobby => {
+            if let Some(s) = career.players.get_mut(&id) {
+                s.condition = (s.condition + 0.01).min(1.0);
+            }
+        }
+        Gym => gym(world, career, id, rng),
+        Family => {
+            career.talk.shift_mood(id, 1);
+            // Now and then, real news from home.
+            let roll = rng.f64();
+            if roll < 0.0006 && (23..=38).contains(&age) {
+                career.talk.shift_mood(id, 8);
+                memory::remember(career, who, MemKind::Personal, &[], "became a father", 5, 9);
+                log(career, Act { d: today, who, a: Personal, with: vec![], note: "Became a father".into(), heard: Some(Heard::Told), reported: true });
+                initiative::ask(
+                    world,
+                    career,
+                    Ask::new(who, Subject::Celebration, "Big news, boss: I'm a dad! I wanted you to hear it from me.", format!("baby-{id}-{}", today.year))
+                        .method(Method::Phone)
+                        .days(4),
+                );
+            } else if roll < 0.0014 {
+                career.talk.shift_mood(id, -6);
+                memory::remember(career, who, MemKind::Personal, &[], "family member taken ill", -4, 8);
+                log(career, Act { d: today, who, a: Personal, with: vec![], note: "A family member is ill".into(), heard: Some(Heard::Told), reported: true });
+                initiative::ask(
+                    world,
+                    career,
+                    Ask::new(
+                        who,
+                        Subject::Leave,
+                        "Someone in my family is ill. Could I have a few days at home?",
+                        format!("family-{id}-{}", today.to_days() / 60),
+                    )
+                    .urgent()
+                    .days(3),
+                );
+            }
+        }
+        Recovery => {
+            if let Some(s) = career.players.get_mut(&id) {
+                s.condition = (s.condition + 0.03).min(1.0);
+                if s.injury_days > 3 && t.professionalism >= 70 && rng.chance(0.12) {
+                    s.injury_days -= 1;
+                }
+            }
+            if injured {
+                let heard = rng.chance(0.6).then_some(Heard::Staff);
+                log(career, Act { d: today, who, a: Recovery, with: vec![], note: format!("Extra rehab work on {day} evening"), heard, reported: false });
+            }
+        }
+        ExtraTraining => {
+            extra_training(world, career, id, rng);
+            if state.condition < tune::overwork::TIRED() && rng.chance(tune::overwork::KNOCK() * injury_factor(p)) {
+                let days = rng.range_u32(tune::overwork::DAYS().0, tune::overwork::DAYS().1) as u16;
+                hurt(world, career, id, days, "picked up a knock doing extra work on tired legs", rng);
+            }
+            if let Some(s) = career.players.get_mut(&id) {
+                s.condition = (s.condition - 0.03).max(0.3);
+            }
+            if t.ambition >= 60 {
+                career.talk.shift_mood(id, 1);
+            }
+            if let Some(coach) = world.club_staff(career.club_id).find(|s| s.role.base() == StaffRole::Coach) {
+                relations::adjust(career, Who::Staff(coach.id), who, 1, 1, 0);
+            }
+            memory::remember(career, who, MemKind::Activity, &[], "stayed late for extra training", 1, 2);
+            let heard = rng.chance(0.65).then_some(Heard::Staff);
+            log(career, Act { d: today, who, a: ExtraTraining, with: vec![], note: format!("Stayed late on {day} for extra work"), heard, reported: false });
+        }
+        NightOut => night_out(world, career, id, soon, played == Some(true), planned_with, rng),
+        Leisure => {
+            let pt = pick_pastime(world, career, id, rng);
+            let mates: Vec<Id> = if pt.mates {
+                match planned_with {
+                    Some(v) => v.iter().filter_map(|w| if let Who::Player(x) = w { Some(*x) } else { None }).collect(),
+                    None => {
+                        let n = 1 + rng.range_u32(0, 1) as usize;
+                        pals(world, career, id, rng, n)
+                    }
+                }
+            } else {
+                vec![]
+            };
+            let names: Vec<String> = mates.iter().map(|m| first(world, career, Who::Player(*m))).collect();
+            let company = if names.is_empty() { String::new() } else { format!(" with {}", names.join(" and ")) };
+            let note = pt.note.replace("{mates}", &company);
+            let with: Vec<Who> = mates.iter().map(|m| Who::Player(*m)).collect();
+            for m in &mates {
+                relations::adjust(career, who, Who::Player(*m), 2, 1, 0);
+                relations::adjust(career, Who::Player(*m), who, 2, 1, 0);
+            }
+            career.talk.shift_mood(id, 1);
+            if pt.key == "mentor" {
+                memory::remember(career, who, MemKind::Activity, &[], "gave his evening to the academy players", 2, 3);
+            }
+            if let Some(s) = career.players.get_mut(&id) {
+                s.condition = (s.condition + 0.005).min(1.0);
+            }
+            let heard = if rng.chance(0.2) { Some(Heard::Staff) } else { None };
+            log(career, Act { d: today, who, a: Leisure, with, note, heard, reported: false });
+        }
+        Social => {
+            let n = 1 + rng.range_u32(0, 2) as usize;
+            let mates: Vec<Id> = match planned_with {
+                Some(v) => v.iter().filter_map(|w| if let Who::Player(x) = w { Some(*x) } else { None }).collect(),
+                None => pals(world, career, id, rng, n),
+            };
+            if mates.is_empty() {
+                return;
+            }
+            let what = *rng.pick(&["dinner", "a round of golf", "a games night", "a film night", "a barbecue"]);
+            let mut with = Vec::new();
+            for m in &mates {
+                relations::adjust(career, who, Who::Player(*m), 3, 1, 0);
+                relations::adjust(career, Who::Player(*m), who, 3, 1, 0);
+                with.push(Who::Player(*m));
+            }
+            for m in &mates {
+                memory::remember(career, Who::Player(*m), MemKind::Friendship, &[who], &format!("{what} with {me}"), 2, 3);
+            }
+            let names: Vec<String> = mates.iter().map(|m| first(world, career, Who::Player(*m))).collect();
+            memory::remember(career, who, MemKind::Friendship, &with, &format!("{what} with {}", names.join(" and ")), 2, 3);
+            career.talk.shift_mood(id, 1);
+            let heard = if rng.chance(0.25) {
+                Some(Heard::Staff)
+            } else if rng.chance(0.2) {
+                Some(Heard::Rumour)
+            } else {
+                None
+            };
+            log(career, Act { d: today, who, a: Social, with, note: capital(&format!("{what} with {}", names.join(" and "))), heard, reported: false });
+        }
+        Charity => {
+            career.talk.shift_mood(id, 2);
+            let what = *rng.pick(&[
+                "visited the children's hospital",
+                "ran a coaching session at a local school",
+                "helped at a food bank",
+                "opened a community pitch",
+            ]);
+            let text = format!("{} {what}.", p.person.full_name());
+            career.talk.add(today, Draft::new(Topic::Media, Scope::Public, 1, text.clone()).about(who).club(career.club_id));
+            let o = outlet(world, rng);
+            crate::career::news::press(world, career, &o, &text, vec![career.club_id], vec![id]);
+            memory::remember(career, who, MemKind::Activity, &[], what, 2, 4);
+            log(career, Act { d: today, who, a: Charity, with: vec![], note: capital(what), heard: Some(Heard::Press), reported: true });
+        }
+        Media => media(world, career, id, mood, rng),
+        Agent => agent_meeting(world, career, id, mood, short_contract, rng),
+        _ => {}
+    }
+}
+
+fn lower_first(s: &str) -> String {
+    let mut c = s.chars();
+    match c.next() {
+        Some(x) => x.to_lowercase().collect::<String>() + c.as_str(),
+        None => String::new(),
+    }
+}
+
+fn capital(s: &str) -> String {
+    let mut c = s.chars();
+    match c.next() {
+        Some(x) => x.to_uppercase().collect::<String>() + c.as_str(),
+        None => String::new(),
+    }
+}
+
+/// Extra work on the training pitch: progress on his focus attribute, or a
+/// random one, through the training system's own counters.
+fn extra_training(world: &World, career: &mut Career, id: Id, rng: &mut Rng) {
+    let Some(p) = world.player(id) else { return };
+    if p.ability >= p.hidden.potential {
+        return;
+    }
+    let Some(pt) = career.training.players.get_mut(&id) else { return };
+    let names = crate::model::Attributes::NAMES;
+    let idx =
+        pt.focus.as_ref().and_then(|f| names.iter().position(|n| n == f)).unwrap_or_else(|| rng.range_u32(0, crate::model::Attributes::CORE as u32) as usize);
+    if let Some(v) = pt.progress.get_mut(idx) {
+        *v += 0.05;
+    }
+    pt.acute += 0.05;
+    pt.sharpness = (pt.sharpness + 0.005).min(1.0);
+}
+
+/// Injury proneness as a multiplier, 0.5 to 1.5.
+fn injury_factor(p: &crate::model::Player) -> f64 {
+    0.5 + f(p.hidden.injury_proneness)
+}
+
+/// Someone hurt away from the pitch: out for some days, the medical team tells you.
+fn hurt(world: &World, career: &mut Career, id: Id, days: u16, how: &str, rng: &mut Rng) {
+    let _ = rng;
+    let Some(p) = world.player(id) else { return };
+    let full = p.person.full_name();
+    if let Some(s) = career.players.get_mut(&id) {
+        if s.injury_days > 0 {
+            return;
+        }
+        s.injury_days = days;
+    }
+    let me = first(world, career, Who::Player(id));
+    memory::remember(career, Who::Player(id), MemKind::Injury, &[], how, -2, 5);
+    log(
+        career,
+        Act { d: career.date, who: Who::Player(id), a: Activity::Personal, with: vec![], note: capital(how), heard: Some(Heard::Staff), reported: true },
+    );
+    career.message("Medical team", &format!("{full} hurt away from training"), format!("{me} {how} and will miss about {days} days."));
+}
+
+/// A session in the gym: a little more tired, a little stronger, and now
+/// and then a strain.
+fn gym(world: &World, career: &mut Career, id: Id, rng: &mut Rng) {
+    let Some(p) = world.player(id) else { return };
+    let condition = career.players.get(&id).map(|s| s.condition).unwrap_or(1.0);
+    if let Some(s) = career.players.get_mut(&id) {
+        s.condition = (s.condition + tune::gym::CONDITION()).clamp(0.3, 1.0);
+    }
+    let names = crate::model::Attributes::NAMES;
+    let phys = crate::model::Attributes::PHYSICAL;
+    let pickname = *rng.pick(&phys);
+    if p.ability < p.hidden.potential {
+        if let Some(pt) = career.training.players.get_mut(&id) {
+            if let Some(i) = names.iter().position(|n| *n == pickname) {
+                if let Some(v) = pt.progress.get_mut(i) {
+                    *v += tune::gym::PROGRESS();
+                }
+            }
+        }
+    }
+    let coach = world.club_staff(career.club_id).any(|s| s.role.base() == StaffRole::FitnessCoach);
+    let strain =
+        tune::gym::STRAIN() * (1.0 + 2.0 * f64::from(1.0 - condition).max(0.0)) * injury_factor(p) * if coach { tune::gym::FITNESS_COACH_CUT() } else { 1.0 };
+    let day = weekday(career.date);
+    if rng.chance(strain) {
+        let days = rng.range_u32(tune::gym::STRAIN_DAYS().0, tune::gym::STRAIN_DAYS().1) as u16;
+        hurt(world, career, id, days, "strained a muscle in the gym", rng);
+        return;
+    }
+    let what = pickname.replace('_', " ");
+    let heard = rng.chance(tune::gym::NOTICED()).then_some(Heard::Staff);
+    log(
+        career,
+        Act {
+            d: career.date,
+            who: Who::Player(id),
+            a: Activity::Gym,
+            with: vec![],
+            note: format!("Worked on his {what} in the gym on {day}"),
+            heard,
+            reported: false,
+        },
+    );
+}
+
+fn night_out(world: &World, career: &mut Career, id: Id, soon: bool, after_win: bool, planned: Option<Vec<Who>>, rng: &mut Rng) {
+    let Some(p) = world.player(id) else { return };
+    let who = Who::Player(id);
+    let t = &p.hidden.personality;
+    let today = career.date;
+    let day = weekday(today);
+    let n = 1 + rng.range_u32(0, 2) as usize;
+    let mates: Vec<Id> = match planned {
+        Some(v) => v.iter().filter_map(|w| if let Who::Player(x) = w { Some(*x) } else { None }).collect(),
+        None if rng.chance(0.6) => pals(world, career, id, rng, n),
+        None => vec![],
+    };
+    let with: Vec<Who> = mates.iter().map(|m| Who::Player(*m)).collect();
+    let hit = if soon { 0.1 } else { 0.04 };
+    for x in std::iter::once(id).chain(mates.iter().copied()) {
+        if let Some(s) = career.players.get_mut(&x) {
+            s.condition = (s.condition - hit).max(0.3);
+        }
+        career.talk.shift_mood(x, 2);
+    }
+    for m in &mates {
+        relations::adjust(career, who, Who::Player(*m), 2, 0, 0);
+        relations::adjust(career, Who::Player(*m), who, 2, 0, 0);
+    }
+    let names: Vec<String> = mates.iter().map(|m| first(world, career, Who::Player(*m))).collect();
+    let company = if names.is_empty() { String::new() } else { format!(" with {}", names.join(" and ")) };
+    let why = if after_win { "celebrating the win" } else { "out late" };
+    let note = format!("{why} on {day}{company}");
+    // The dressing room knows; the manager may not.
+    career.talk.add(
+        today,
+        Draft::new(Topic::Discipline, Scope::Group(Group::Dressing(career.club_id)), 1, format!("{} was {note}.", p.person.full_name()))
+            .about(who)
+            .club(career.club_id)
+            .secret(30),
+    );
+    // Trouble: a photo in the papers, or a row.
+    let risk = (f(t.impulsiveness) + f(t.controversy) + (1.0 - f(t.temperament))) / 3.0;
+    // The morning after: late for training, or hurt.
+    for x in std::iter::once(id).chain(mates.iter().copied()) {
+        let Some(q) = world.player(x) else { continue };
+        let qt = &q.hidden.personality;
+        // Late the next morning: mostly the unprofessional; a squad with a
+        // free morning after a match has nothing to be late for.
+        let slack = (1.0 - f(qt.professionalism)).powi(2);
+        let free_morning = after_win;
+        let late = if free_morning || qt.professionalism >= 75 {
+            0.0
+        } else {
+            tune::night::LATE() * slack * if soon { tune::night::LATE_BEFORE_MATCH() } else { 1.0 }
+        };
+        if rng.chance(late) {
+            crate::career::extra::discipline::queue(career, x, crate::career::extra::discipline::Kind::Late);
+            memory::remember(career, Who::Player(x), MemKind::Activity, &[], "late for training after a night out", -1, 4);
+            log(
+                career,
+                Act {
+                    d: today,
+                    who: Who::Player(x),
+                    a: Activity::NightOut,
+                    with: vec![],
+                    note: "Late in the next morning after a night out".into(),
+                    heard: Some(Heard::Staff),
+                    reported: true,
+                },
+            );
+        }
+        let qrisk = (f(qt.impulsiveness) + f(qt.controversy) + (1.0 - f(qt.temperament))) / 3.0;
+        if rng.chance((tune::night::INJURY_BASE() + tune::night::INJURY_RISK() * qrisk) * injury_factor(q)) {
+            let days = rng.range_u32(tune::night::INJURY_DAYS().0, tune::night::INJURY_DAYS().1) as u16;
+            let how = *rng.pick(&["turned an ankle on a night out", "hurt his hand in a scuffle on a night out", "slipped on the way home from a night out"]);
+            hurt(world, career, x, days, how, rng);
+        }
+    }
+    let trouble = rng.chance(risk * risk * 0.35);
+    if trouble {
+        let row = !mates.is_empty() && rng.chance(0.4);
+        if row {
+            let m = mates[0];
+            relations::adjust(career, who, Who::Player(m), -8, -3, 6);
+            relations::adjust(career, Who::Player(m), who, -8, -3, 6);
+            let them = first(world, career, Who::Player(m));
+            let me = first(world, career, who);
+            memory::remember(career, who, MemKind::Row, &[Who::Player(m)], &format!("row with {them} on a night out"), -3, 7);
+            memory::remember(career, Who::Player(m), MemKind::Row, &[who], &format!("row with {me} on a night out"), -3, 7);
+            if tune::night::ROW_IS_INCIDENT {
+                crate::career::extra::discipline::queue(career, id, crate::career::extra::discipline::Kind::BustUp);
+            }
+            log(
+                career,
+                Act {
+                    d: today,
+                    who,
+                    a: Activity::NightOut,
+                    with: with.clone(),
+                    note: format!("Row with {them} on a night out ({day})"),
+                    heard: None,
+                    reported: false,
+                },
+            );
+            // The captain comes to tell the manager.
+            if let Some(cap) = crate::career::dynamics::captain(world, career).filter(|c| *c != id && *c != m) {
+                let reason = format!("There was a bust-up between {me} and {them} on {day} night. You should hear it from me before it gets round.");
+                initiative::ask(world, career, Ask::new(Who::Player(cap), Subject::Discipline, &reason, format!("row-{id}-{m}-{}", today.to_days())).days(4));
+                if let Some(a) = career.talk.life.log.last_mut() {
+                    a.heard = Some(Heard::Told);
+                }
+            }
+        } else {
+            let text = format!(
+                "{} pictured leaving a nightclub in the early hours on {day}{}.",
+                p.person.full_name(),
+                if soon { ", days before a match" } else { "" }
+            );
+            career.talk.add(today, Draft::new(Topic::Discipline, Scope::Public, 2, text.clone()).about(who).club(career.club_id));
+            let o = outlet(world, rng);
+            crate::career::news::press(world, career, &o, &text, vec![career.club_id], vec![id]);
+            memory::remember(career, who, MemKind::Activity, &[], "in the papers after a night out", -2, 5);
+            if let Some(cs) = career.clubs.get_mut(&career.club_id) {
+                cs.board_confidence = (cs.board_confidence - tune::night::BOARD_HIT()).max(0.0);
+            }
+            log(
+                career,
+                Act {
+                    d: today,
+                    who,
+                    a: Activity::NightOut,
+                    with: with.clone(),
+                    note: format!("In the papers after a night out on {day}"),
+                    heard: Some(Heard::Press),
+                    reported: true,
+                },
+            );
+            career.message(&o, "Story in the papers", text);
+        }
+        return;
+    }
+    memory::remember(career, who, MemKind::Activity, &with, &note, 2, 2);
+    let heard = rng.chance(if soon { 0.35 } else { 0.15 }).then_some(Heard::Rumour);
+    log(career, Act { d: today, who, a: Activity::NightOut, with, note: capital(&note), heard, reported: false });
+}
+
+fn media(world: &World, career: &mut Career, id: Id, mood: i32, rng: &mut Rng) {
+    let Some(p) = world.player(id) else { return };
+    let who = Who::Player(id);
+    let today = career.date;
+    let full = p.person.full_name();
+    let club = world.club(career.club_id).map(|c| c.name.clone()).unwrap_or_default();
+    let o = outlet(world, rng);
+    let (text, effect) = if mood <= -25 {
+        (format!("{full} hints at unhappiness at {club} in a podcast interview: \"I just want to play football.\""), -1)
+    } else if mood >= 25 {
+        (format!("{full} on {club}: \"The best dressing room I've been in. The manager believes in us.\""), 1)
+    } else {
+        (format!("{full} talks about life at {club} on a fan podcast."), 0)
+    };
+    let truth = if effect < 0 { Truth::Rumour } else { Truth::True };
+    career.talk.add(today, Draft::new(Topic::Media, Scope::Public, 2, text.clone()).about(who).club(career.club_id).truth(truth));
+    if effect != 0 {
+        crate::career::news::press(world, career, &o, &text, vec![career.club_id], vec![id]);
+        relations::adjust(career, who, Who::User, effect * 2, 0, 0);
+    }
+    let what = match effect {
+        -1 => "hinted at unhappiness in a podcast",
+        1 => "praised the club in an interview",
+        _ => "went on a fan podcast",
+    };
+    memory::remember(career, who, MemKind::Activity, &[], what, effect as i8, 3);
+    let heard = if effect != 0 { Some(Heard::Press) } else { rng.chance(0.4).then_some(Heard::Rumour) };
+    log(career, Act { d: today, who, a: Activity::Media, with: vec![], note: capital(what), heard, reported: true });
+}
+
+fn agent_meeting(world: &World, career: &mut Career, id: Id, mood: i32, short_contract: bool, rng: &mut Rng) {
+    let Some(p) = world.player(id) else { return };
+    let Some(agent) = p.agent_id else { return };
+    let who = Who::Player(id);
+    let today = career.date;
+    let full = p.person.full_name();
+    let unsettled = mood <= -20;
+    let what = if unsettled { "met his agent to talk about a move" } else { "met his agent about his contract" };
+    memory::remember(career, who, MemKind::Activity, &[Who::Agent(agent)], what, if unsettled { -1 } else { 0 }, 4);
+    // Only the two of them know, unless word gets out.
+    career.talk.add(
+        today,
+        Draft::new(Topic::Transfer, Scope::Private, 2, format!("{full} {what}.")).about(who).club(career.club_id).holder(who, "himself", Some(35)).holder(
+            Who::Agent(agent),
+            "the meeting",
+            Some(60),
+        ),
+    );
+    let mut heard = None;
+    if unsettled && rng.chance(0.3) {
+        let text = format!("{full}'s agent is said to be sounding out other clubs.");
+        career.talk.add(today, Draft::new(Topic::Transfer, Scope::Public, 2, text.clone()).about(who).club(career.club_id).truth(Truth::Rumour));
+        let o = outlet(world, rng);
+        crate::career::news::press(world, career, &o, &text, vec![career.club_id], vec![id]);
+        heard = Some(Heard::Press);
+    }
+    log(career, Act { d: today, who, a: Activity::Agent, with: vec![Who::Agent(agent)], note: capital(what), heard, reported: heard.is_some() });
+    // Afterwards he, or the agent, may come to the player.
+    if unsettled {
+        initiative::ask(
+            world,
+            career,
+            Ask::new(
+                who,
+                Subject::Transfer,
+                "I've spoken to my agent. There is interest elsewhere and I need to know where I stand here.",
+                format!("stand-{id}"),
+            )
+            .days(6),
+        );
+    } else if short_contract && !career.talk.negotiations.iter().any(|n| n.player == id && n.live()) {
+        let reason = format!("I've sat down with {}. His contract is running down and we'd like to know your plans.", first(world, career, who));
+        initiative::ask(world, career, Ask::new(Who::Agent(agent), Subject::Contract, &reason, format!("contract-{id}")).method(Method::Phone).days(8));
+    }
+}
+
+/// What a member of staff does with an evening.
+fn choose_staff(t: &Personality, role: StaffRole, rng: &mut Rng) -> Activity {
+    use Activity::*;
+    let coach = matches!(role.base(), StaffRole::Coach | StaffRole::Manager | StaffRole::AssistantManager);
+    let w: Vec<(Activity, f64)> = vec![
+        (Rest, 3.0),
+        (Family, 1.5),
+        (Hobby, 0.5 + f(t.curiosity) * 0.5),
+        (Study, if coach { 0.3 + f(t.curiosity) * 0.6 + f(t.ambition) * 0.4 } else { 0.2 }),
+        (ExtraWork, 0.2 + f(t.professionalism) * 0.6),
+        (Social, f(t.sociability) * 0.5),
+    ];
+    w[rng.weighted_index(&w.iter().map(|x| x.1).collect::<Vec<_>>())].0
+}
+
+fn staff_evening(world: &World, career: &mut Career, id: Id, role: StaffRole, rng: &mut Rng) {
+    let who = Who::Staff(id);
+    let Some(t) = personality(world, who) else { return };
+    use Activity::*;
+    let coach = matches!(role.base(), StaffRole::Coach | StaffRole::Manager | StaffRole::AssistantManager);
+    let pick = match plan_for(career, who) {
+        Some(p) => p.a,
+        None => choose_staff(&t, role, rng),
+    };
+    let today = career.date;
+    let day = weekday(today);
+    match pick {
+        Study => {
+            let topic = *rng.pick(&["pressing triggers", "set pieces", "build-up play", "the next opponent", "recovery sessions"]);
+            memory::remember(career, who, MemKind::Activity, &[], &format!("studied {topic}"), 1, 2);
+            let heard = rng.chance(0.3).then_some(Heard::Staff);
+            log(career, Act { d: today, who, a: Study, with: vec![], note: format!("Spent {day} evening studying {topic}"), heard, reported: false });
+            // Sometimes an idea worth bringing to the manager.
+            if coach && career.seat.manager && rng.chance(0.08) {
+                let subject = if topic == "recovery sessions" { Subject::Training } else { Subject::Tactics };
+                let reason = format!("I've been looking hard at {topic}. I have an idea I'd like to show you.");
+                initiative::ask(world, career, Ask::new(who, subject, &reason, format!("idea-{id}-{}", today.to_days() / 21)).days(7));
+            }
+        }
+        ExtraWork => {
+            let note = late_work(world, career, id, role, rng).unwrap_or_else(|| format!("Worked late on {day}"));
+            let heard = rng.chance(0.25).then_some(Heard::Staff);
+            log(career, Act { d: today, who, a: ExtraWork, with: vec![], note, heard, reported: false });
+        }
+        Social => {
+            let others: Vec<Id> = world.club_staff(career.club_id).filter(|s| s.id != id).map(|s| s.id).collect();
+            if others.is_empty() {
+                return;
+            }
+            let o = *rng.pick(&others);
+            relations::adjust(career, who, Who::Staff(o), 2, 1, 0);
+            relations::adjust(career, Who::Staff(o), who, 2, 1, 0);
+            let them = first(world, career, Who::Staff(o));
+            // A drink can end in a disagreement about the work.
+            if rng.chance(tune::staff::SOCIAL_ROW() * (1.0 - f(t.temperament))) {
+                relations::adjust(career, who, Who::Staff(o), -6, -2, 4);
+                relations::adjust(career, Who::Staff(o), who, -6, -2, 4);
+                memory::remember(career, who, MemKind::Row, &[Who::Staff(o)], &format!("fell out with {them} over a drink"), -2, 5);
+                let heard = rng.chance(0.5).then_some(Heard::Staff);
+                log(
+                    career,
+                    Act {
+                        d: today,
+                        who,
+                        a: Social,
+                        with: vec![Who::Staff(o)],
+                        note: format!("Fell out with {them} over a drink on {day}"),
+                        heard,
+                        reported: false,
+                    },
+                );
+            } else {
+                memory::remember(career, who, MemKind::Friendship, &[Who::Staff(o)], &format!("a drink with {them}"), 1, 2);
+                let heard = rng.chance(0.15).then_some(Heard::Rumour);
+                log(career, Act { d: today, who, a: Social, with: vec![Who::Staff(o)], note: format!("A drink with {them} on {day}"), heard, reported: false });
+            }
+        }
+        Family if rng.chance(tune::staff::FAMILY_SETTLES()) => {
+            // A quiet evening at home takes the edge off a hard week.
+            let rel = relations::get(world, career, who, Who::User);
+            if rel.trust < 50 {
+                relations::adjust(career, who, Who::User, 1, 0, 0);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// What working late gets done, by role. Returns the line for the log.
+fn late_work(world: &World, career: &mut Career, id: Id, role: StaffRole, rng: &mut Rng) -> Option<String> {
+    let club = career.club_id;
+    let me = first(world, career, Who::Staff(id));
+    let squad: Vec<Id> = world.squad(club).filter(|p| p.squad == SquadRole::Senior && p.loan.is_none()).map(|p| p.id).collect();
+    match role.base() {
+        StaffRole::Physio => {
+            let hurt: Vec<Id> = squad.iter().copied().filter(|p| career.players.get(p).is_some_and(|s| s.injury_days > 1)).collect();
+            if hurt.is_empty() || !rng.chance(tune::staff::PHYSIO_DAY_OFF()) {
+                return None;
+            }
+            let p = *rng.pick(&hurt);
+            if let Some(s) = career.players.get_mut(&p) {
+                s.injury_days -= 1;
+            }
+            relations::adjust(career, Who::Player(p), Who::Staff(id), 2, 1, 0);
+            Some(format!("Stayed late treating {}", first(world, career, Who::Player(p))))
+        }
+        StaffRole::Coach | StaffRole::AssistantManager | StaffRole::GoalkeepingCoach => {
+            let keepers = role == StaffRole::GoalkeepingCoach;
+            let pool: Vec<Id> = squad
+                .iter()
+                .copied()
+                .filter(|p| world.player(*p).is_some_and(|x| (x.position == crate::model::Position::GK) == keepers && x.ability < x.hidden.potential))
+                .filter(|p| career.players.get(p).is_none_or(|s| s.injury_days == 0))
+                .collect();
+            if pool.is_empty() {
+                return None;
+            }
+            let p = *rng.pick(&pool);
+            if let Some(pt) = career.training.players.get_mut(&p) {
+                let names = crate::model::Attributes::NAMES;
+                let idx = pt
+                    .focus
+                    .as_ref()
+                    .and_then(|f| names.iter().position(|n| n == f))
+                    .unwrap_or_else(|| rng.range_u32(0, crate::model::Attributes::CORE as u32) as usize);
+                if let Some(v) = pt.progress.get_mut(idx) {
+                    *v += tune::staff::COACH_PROGRESS();
+                }
+            }
+            relations::adjust(career, Who::Player(p), Who::Staff(id), 2, 1, 0);
+            relations::adjust(career, Who::Staff(id), Who::Player(p), 1, 1, 0);
+            let them = first(world, career, Who::Player(p));
+            memory::remember(career, Who::Player(p), MemKind::Activity, &[Who::Staff(id)], &format!("one-to-one session with {me}"), 1, 2);
+            Some(format!("A one-to-one session with {them} after hours"))
+        }
+        StaffRole::FitnessCoach => {
+            let mut tired: Vec<(f32, Id)> =
+                squad.iter().filter_map(|p| career.players.get(p).filter(|s| s.injury_days == 0).map(|s| (s.condition, *p))).collect();
+            tired.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
+            let n = tired.iter().take(tune::staff::FITNESS_PLAYERS()).filter(|x| x.0 < 0.95).count();
+            if n == 0 {
+                return None;
+            }
+            for (_, p) in tired.into_iter().take(n) {
+                if let Some(s) = career.players.get_mut(&p) {
+                    s.condition = (s.condition + tune::staff::FITNESS_CONDITION()).min(1.0);
+                }
+            }
+            Some(format!("Stayed late planning recovery for the {n} most tired players"))
+        }
+        StaffRole::Scout => {
+            let known: Vec<Id> = career.recruit.knowledge.iter().filter(|(_, k)| **k < 100).map(|(p, _)| *p).collect();
+            if known.is_empty() {
+                return None;
+            }
+            let p = *rng.pick(&known);
+            if let Some(k) = career.recruit.knowledge.get_mut(&p) {
+                *k = k.saturating_add(tune::staff::SCOUT_KNOWLEDGE()).min(100);
+            }
+            let who = world.player(p).map(|x| x.person.full_name()).unwrap_or_default();
+            Some(format!("Watched extra footage of {who}"))
+        }
+        StaffRole::Analyst => {
+            let next = career.next_fixture()?;
+            let opp = if next.home == club { next.away } else { next.home };
+            let them = world.club(opp).map(|c| c.name.clone()).unwrap_or_default();
+            if career.seat.manager && rng.chance(tune::staff::ANALYST_NOTE()) {
+                let full = name(world, career, Who::Staff(id));
+                career.message(
+                    &full,
+                    &format!("A few notes on {them}"),
+                    format!(
+                        "I stayed late going through {them}'s last few games. {} The full report is with the coaches.",
+                        rng.pick(&[
+                            "They are open on the counter when their full-backs push on.",
+                            "Their centre-backs struggle against runs in behind.",
+                            "They fade badly in the last twenty minutes.",
+                            "They mark zonally at corners and leave the near post empty.",
+                        ])
+                    ),
+                );
+            }
+            Some(format!("Stayed late breaking down {them}'s recent games"))
+        }
+        _ => None,
+    }
+}
+
+fn owner_evening(world: &World, career: &mut Career, id: Id, rng: &mut Rng) {
+    let who = Who::Owner(id);
+    if !rng.chance(0.02) {
+        return;
+    }
+    let conf = career.clubs.get(&career.club_id).map(|c| c.board_confidence).unwrap_or(50.0);
+    let full = name(world, career, who);
+    let club = world.club(career.club_id).map(|c| c.name.clone()).unwrap_or_default();
+    let (text, e) = if conf < 35.0 {
+        (format!("{full} at a business dinner: \"Nobody at {club} is safe if results don't improve.\""), -2)
+    } else if conf > 70.0 {
+        (format!("{full}: \"We have the right people in charge at {club}.\""), 2)
+    } else {
+        return;
+    };
+    career.talk.add(career.date, Draft::new(Topic::Board, Scope::Public, 2, text.clone()).about(who).about(Who::User).club(career.club_id));
+    let o = outlet(world, rng);
+    crate::career::news::press(world, career, &o, &text, vec![career.club_id], vec![]);
+    memory::remember(career, who, MemKind::Activity, &[Who::User], if e < 0 { "spoke publicly about results" } else { "backed the staff in public" }, e, 4);
+    log(
+        career,
+        Act {
+            d: career.date,
+            who,
+            a: Activity::Media,
+            with: vec![],
+            note: "Spoke to the press about the club".into(),
+            heard: Some(Heard::Press),
+            reported: true,
+        },
+    );
+}
+
+/// Mondays: a coach reports what the staff noticed last week.
+fn staff_report(world: &World, career: &mut Career) {
+    let today = career.date;
+    let lines: Vec<String> = career
+        .talk
+        .life
+        .log
+        .iter()
+        .filter(|a| a.heard == Some(Heard::Staff) && !a.reported && a.d.days_until(today) <= 8)
+        .map(|a| format!("- {}: {}", name(world, career, a.who), lower_first(&a.note)))
+        .take(12)
+        .collect();
+    for a in career.talk.life.log.iter_mut().filter(|a| a.heard == Some(Heard::Staff)) {
+        a.reported = true;
+    }
+    if lines.is_empty() {
+        return;
+    }
+    let from = world
+        .club_staff(career.club_id)
+        .find(|s| s.role == StaffRole::AssistantManager)
+        .or_else(|| world.club_staff(career.club_id).find(|s| s.role.base() == StaffRole::Coach))
+        .map(|s| s.person.full_name())
+        .unwrap_or_else(|| "Your staff".into());
+    career.message(
+        &from,
+        "Around the club this week",
+        format!("A few things the staff noticed away from the sessions:\n{}\n\nMore in Home > Around the club.", lines.join("\n")),
+    );
+}
+
+/// The rest of the league, lightly: a few public stories a week.
+fn league_lives(world: &World, career: &mut Career, rng: &mut Rng) {
+    let Some(league) = world.club(career.club_id).map(|c| c.competition_id) else { return };
+    let clubs: Vec<Id> = career.season.leagues.get(&league).cloned().unwrap_or_default();
+    let mut stories = 0;
+    let own = career.club_id;
+    for c in clubs.into_iter().filter(|c| *c != own) {
+        if stories >= 2 || !rng.chance(0.12) {
+            continue;
+        }
+        let squad: Vec<&crate::model::Player> = world.squad(c).filter(|p| p.squad == SquadRole::Senior).collect();
+        if squad.is_empty() {
+            continue;
+        }
+        let p = *rng.pick(&squad);
+        let t = &p.hidden.personality;
+        let club = world.club(c).map(|x| x.name.clone()).unwrap_or_default();
+        let full = p.person.full_name();
+        let (text, topic, truth) = if u16::from(t.impulsiveness) + u16::from(t.controversy) > 110 && rng.chance(0.5) {
+            (format!("{club}'s {full} pictured out late in the city."), Topic::Discipline, Truth::True)
+        } else if t.ambition >= 70 && rng.chance(0.5) {
+            (format!("{full} is said to feel he has outgrown {club}."), Topic::Transfer, Truth::Rumour)
+        } else {
+            (format!("{full} of {club} spent the week visiting local schools."), Topic::Media, Truth::True)
+        };
+        career.talk.add(career.date, Draft::new(topic, Scope::Public, 1, text.clone()).about(Who::Player(p.id)).club(c).truth(truth));
+        let o = outlet(world, rng);
+        crate::career::news::press(world, career, &o, &text, vec![c], vec![p.id]);
+        stories += 1;
+    }
+}
+
+/// When the career moves to another club.
+pub fn reset_club(career: &mut Career) {
+    career.talk.life.log.clear();
+    career.talk.life.queue.clear();
+    career.talk.life.plans.clear();
+    career.talk.memory.last_xi.clear();
+}
+
+/// What someone has been up to, as far as the player knows: for an NPC card.
+pub fn known_lately(career: &Career, who: Who, days: i64) -> Vec<&Act> {
+    let today = career.date;
+    career
+        .talk
+        .life
+        .log
+        .iter()
+        .rev()
+        .filter(|a| (a.who == who || a.with.contains(&who)) && a.heard.is_some() && a.d.days_until(today) <= days)
+        .take(5)
+        .collect()
+}

@@ -1,0 +1,690 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import { api } from "../../api";
+import type { Approach, TalkKind, TalkView } from "../../types";
+import type { Topic } from "../../agenda/types";
+import Modal from "../../ui/Modal";
+import { commsApi, METHOD_LABEL, PLACE_LABEL, SUBJECT_LABEL } from "../../comms/api";
+import type { Action, ActionDef, Opening } from "../../comms/types";
+import MentionInput from "../../comms/MentionInput";
+import MentionText from "../../comms/MentionText";
+import { addNamedInFull, nameKey, useNameIndex, whoByName } from "../../comms/names";
+import ChatFace, { fromWarmth } from "../../ui/ChatFace";
+import { EntityLink } from "../../ui/EntityCard";
+import NegotiationDialog from "../../comms/NegotiationDialog";
+import { endChat, parkChat } from "../../talk/openChats";
+import "../../comms/comms.css";
+import "../../talk/room.css";
+import { PressHeadlines, PressRoom } from "../../talk/PressRoom";
+import type { Who } from "../../types";
+import { bargeInNow, speakTurns, stop as stopVoice, useVoice } from "../../voice/player";
+import { voiceApi, type VoiceConfig } from "../../voice/api";
+
+const VOICE: Record<TalkView["voice"], string> = {
+  classic: "Classic text",
+  local: "AI on this PC",
+  online: "AI online",
+};
+
+const TITLE: Record<TalkKind["kind"], string> = {
+  press: "Press conference",
+  agent: "Agent",
+  player: "Player",
+  staff: "Staff",
+  owner: "Owner",
+  team: "Team meeting",
+};
+
+/**
+ * A conversation with a player, staff member, the owner, an agent, the
+ * squad or the press. Works with AI off. Mentions (@name), promises and
+ * actions, contract talks and time off all happen from here.
+ */
+export default function ChatDialog({ kind, opening, resumeId, onClose }: { kind: TalkKind; opening?: Opening; resumeId?: number; onClose: (changed: boolean) => void }) {
+  const [view, setView] = useState<TalkView | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [changed, setChanged] = useState(false);
+  const [neg, setNeg] = useState<number | null>(null);
+  const [leave, setLeave] = useState<ActionDef | null>(null);
+  const [days, setDays] = useState(3);
+  const end = useRef<HTMLDivElement>(null);
+  // The voice: new lines are read aloud as they arrive (subtitles stay on screen).
+  const [voiceCfg, setVoiceCfg] = useState<VoiceConfig | null>(null);
+  const spoken = useRef<number | null>(resumeId !== undefined ? null : 0);
+  const playing = useVoice();
+  useEffect(() => {
+    voiceApi.config().then(setVoiceCfg, () => setVoiceCfg(null));
+    return () => stopVoice();
+  }, []);
+  useEffect(() => {
+    if (!view) return;
+    const n = view.turns.length;
+    // A talk picked up again: only lines from now on are read.
+    if (spoken.current === null) spoken.current = n;
+    if (n > spoken.current) {
+      const from = spoken.current;
+      spoken.current = n;
+      if (voiceCfg && voiceCfg.engine !== "off") speakTurns(view.id, from, n);
+    } else if (n < spoken.current) spoken.current = n;
+  }, [view, voiceCfg]);
+  const voiceOn = !!voiceCfg && voiceCfg.engine !== "off";
+  const replayLine = (i: number) => {
+    if (!view) return;
+    stopVoice();
+    speakTurns(view.id, i, i + 1);
+  };
+
+  const startTalk = (o: Opening | null) => {
+    setError(null);
+    commsApi
+      .open(kind, o)
+      .then((v) => {
+        setView(v);
+        setChanged(true);
+      })
+      .catch((e) => setError(String(e)));
+  };
+
+  useEffect(() => {
+    if (resumeId !== undefined) {
+      setError(null);
+      api
+        .talkGet(resumeId)
+        .then(setView)
+        .catch((e) => setError(String(e)));
+    } else {
+      startTalk(opening ?? null);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // A conversation that is over no longer needs picking up.
+  useEffect(() => {
+    if (view && !view.open) endChat(view.id);
+  }, [view?.id, view?.open]);
+
+  /** Leaving a press conference or a meeting under way asks first. */
+  const [confirmLeave, setConfirmLeave] = useState(false);
+  const walkAway = () => {
+    const live = !!view?.open && (kind.kind === "press" || !!view?.room || kind.kind === "team");
+    if (live) {
+      setConfirmLeave(true);
+      return;
+    }
+    leaveNow();
+  };
+
+  /** Leaves the conversation where it is, so it can be picked up later. */
+  const leaveNow = () => {
+    if (view?.open && !press) parkChat({ id: view.id, name: view.room?.title ?? view.with_name, kind });
+    // A press conference is not picked up later: closing the window ends
+    // it, so the next one starts fresh.
+    if (view?.open && press) {
+      api.talkFinish(view.id).then(
+        () => onClose(true),
+        () => onClose(true),
+      );
+      return;
+    }
+    onClose(changed);
+  };
+
+  useEffect(() => {
+    end.current?.scrollIntoView({ block: "end" });
+  }, [view?.turns.length, busy]);
+
+  const say = async (words: string, approach: Approach | null) => {
+    if (!view || busy || (!words.trim() && !approach)) return;
+    bargeInNow();
+    setBusy(true);
+    setError(null);
+    try {
+      setView(await api.talkSay(view.id, words, approach));
+      setChanged(true);
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const act = async (action: Action) => {
+    if (!view) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const done = await commsApi.act(view.id, action);
+      setView(done.conversation);
+      setChanged(true);
+      if (done.negotiation !== null) setNeg(done.negotiation);
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const pickAction = (d: ActionDef) => {
+    if (d.popup === "leave") {
+      setLeave(d);
+      return;
+    }
+    if (d.action.kind === "negotiate" && view?.negotiation !== null && view?.negotiation !== undefined) {
+      setNeg(view.negotiation);
+      return;
+    }
+    act(d.action);
+  };
+
+  /** Ending early asks first: a press conference with questions still to
+   *  come looks like storming out, and people who came with something to
+   *  say feel unheard. */
+  const [confirmEnd, setConfirmEnd] = useState(false);
+  const stormsOut = !!view?.open && !!view?.presser && view.presser.asked < view.presser.planned;
+  const unheard = view?.open ? (view.unheard ?? []) : [];
+  const askFinish = () => {
+    if (stormsOut || unheard.length > 0) {
+      setConfirmEnd(true);
+      return;
+    }
+    finish();
+  };
+
+  const finish = async () => {
+    if (view?.open) {
+      try {
+        setView(await api.talkFinish(view.id));
+        setChanged(true);
+      } catch (e) {
+        setError(String(e));
+        return;
+      }
+    }
+    if (view) endChat(view.id);
+    onClose(true);
+  };
+
+  /** Raises an agenda item in a meeting. */
+  const raise = async (t: Topic) => {
+    if (!view) return;
+    setBusy(true);
+    setError(null);
+    try {
+      setView(await api.meetingRaise(view.id, t));
+      setChanged(true);
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const insist = () => {
+    if (!view) return;
+    startTalk({ method: view.method, subject: view.subject, urgent: true });
+  };
+
+  /** Picks (or clears) who to talk to in a meeting. */
+  const focus = async (who: Who | null) => {
+    if (!view?.room || busy) return;
+    try {
+      setView(await api.meetingFocus(view.id, who));
+    } catch (e) {
+      setError(String(e));
+    }
+  };
+
+  const press = kind.kind === "press";
+  const presser = view?.presser ?? null;
+  const room = view?.room ?? null;
+  const meeting = !!room || kind.kind === "team";
+  const endTip = view?.timed ? (meeting ? "Ending it takes another 30 minutes." : "Ending it takes another 15 minutes.") : undefined;
+  const patiencePct = view ? Math.max(0, Math.min(100, (view.patience / Math.max(1, view.patience_max)) * 100)) : 100;
+  const promises = view?.log.filter((l) => l.kind === "promise" || l.kind === "action") ?? [];
+  const notes = view?.log.filter((l) => l.kind === "info" || l.kind === "warning") ?? [];
+  const nameIndex = useNameIndex();
+  const preferredNames = useMemo(() => {
+    const keys = new Set(view?.mentions.map((m) => nameKey(m.kind, m.id)));
+    for (const who of [view?.with, ...(view?.room?.members.map((m) => m.who) ?? [])]) {
+      if (who && who.kind !== "user") keys.add(nameKey(who.kind, who.id));
+    }
+    // Anyone named in full earlier in the chat: later, "Smith" means that Smith.
+    return addNamedInFull(nameIndex, keys, view?.turns.map((t) => t.text) ?? []);
+  }, [view, nameIndex]);
+
+  /** Who said each line (null for the user and the room), for the faces. */
+  const speakers = useMemo(() => {
+    if (!view) return [];
+    return view.turns.map((t): Who | null => {
+      if (t.user) return { kind: "user" };
+      if (!t.speaker) return press && t.tone === "room" ? null : view.with;
+      const plain = t.speaker.split(" · ")[0].trim();
+      const reporter = view.presser?.reporters.find((r) => r.name === plain);
+      if (reporter) return { kind: "journalist", id: reporter.id };
+      const member = view.room?.members.find((m) => m.name === plain);
+      if (member) return member.who;
+      if (plain === view.with_name) return view.with;
+      return whoByName(nameIndex, plain, preferredNames);
+    });
+  }, [view, press, nameIndex, preferredNames]);
+  /** How each person took the last thing said to them, for the mood rings. */
+  const lastMood = useMemo(() => {
+    const out = new Map<string, number>();
+    view?.turns.forEach((t, i) => {
+      const w = speakers[i];
+      if (!t.user && w && w.kind !== "user" && t.mood !== undefined && t.mood !== null) out.set(`${w.kind}:${w.id}`, t.mood);
+    });
+    return out;
+  }, [view, speakers]);
+  /** A line's ring: the reporter's warmth in the press room, else how they took it. */
+  const ringFor = (t: TalkView["turns"][number], w: Who | null): number | null | undefined => {
+    if (t.user || !w || w.kind === "user") return null;
+    if (w.kind === "journalist" && presser) {
+      const r = presser.reporters.find((x) => x.id === w.id);
+      return r ? fromWarmth(r.warmth) : undefined;
+    }
+    return t.mood ?? undefined;
+  };
+  const moodOf = (w: Who): number | undefined => (w.kind === "user" ? undefined : lastMood.get(`${w.kind}:${w.id}`));
+
+  return (
+    <div className="modal-backdrop" onMouseDown={(e) => e.target === e.currentTarget && walkAway()}>
+      <div className="modal huge chat chat2" role="dialog" aria-label="Conversation">
+        <button className="close" onClick={walkAway} aria-label="Close">
+          ×
+        </button>
+        <div className="chat-main">
+          <header>
+            <span className="muted small">
+              {room ? "Meeting" : TITLE[kind.kind]}
+              {view && !press && (
+                <>
+                  {" "}
+                  · {METHOD_LABEL[view.method]}
+                  {view.method !== "phone" && <> · {PLACE_LABEL[view.place]}</>}
+                  {view.subject !== "general" && <> · {SUBJECT_LABEL[view.subject]}</>}
+                  {view.urgent && <span className="tag warn">Urgent</span>}
+                </>
+              )}
+            </span>
+            <div className="chat-who">
+              {view && !room && !press && view.with.kind !== "user" && <ChatFace who={view.with} name={view.with_name} size={46} reaction={moodOf(view.with)} />}
+              <h2>
+                {room || press || !view || view.with.kind === "user" ? (
+                  (room?.title ?? view?.with_name ?? "…")
+                ) : (
+                  <EntityLink kind={view.with.kind} id={view.with.id}>
+                    {view.with_name}
+                  </EntityLink>
+                )}
+              </h2>
+            </div>
+            <div className="row tight">
+              {view && <span className="muted small">{presser ? `${presser.occasion} · ${presser.reporters.length} reporters` : view.with_role}</span>}
+              {view && <span className={`tag voice-${view.voice}`}>{VOICE[view.voice]}</span>}
+            </div>
+            {view && !presser && !press && (
+              <div className="patience-top" data-tip="Each exchange uses some. Repeating yourself, a poor setting or upsetting them uses more. When it runs out they ask to wrap up first; push on and it costs goodwill, and depending on who they are they sulk, excuse themselves or storm out.">
+                <span className="label">{room ? "Room patience" : "Patience"}</span>
+                <div className="meter patience">
+                  <div style={{ width: `${patiencePct}%` }} className={patiencePct > 50 ? "ok" : patiencePct > 20 ? "low" : "out"} />
+                </div>
+                <span className={`state ${view.strain > 0 ? "warn-text" : "muted"}`}>
+                  {view.open
+                    ? view.strain > 0
+                      ? capital(view.state ?? "Wants to wrap up")
+                      : view.patience <= 2
+                        ? "Running out"
+                        : "Listening"
+                    : view.ended_by_them
+                      ? "They ended it"
+                      : view.refused
+                        ? "Refused to talk"
+                        : "Finished"}
+                </span>
+              </div>
+            )}
+            {presser && (
+              <div className="patience-top press-top">
+                <span className="label">
+                  Question {Math.min(presser.asked, presser.planned + presser.follow_ups)} of {presser.planned}
+                  {presser.follow_ups > 0 && <span className="muted"> + {presser.follow_ups} follow-up{presser.follow_ups === 1 ? "" : "s"}</span>}
+                </span>
+                <div className="meter heat" data-tip="The room's temperature. Dodging and bold lines heat it up; a joke or a fair answer cools it.">
+                  <div style={{ width: `${((presser.heat + 10) / 20) * 100}%` }} className={presser.heat >= 3 ? "out" : presser.heat >= -1 ? "low" : "ok"} />
+                </div>
+                <span className="state">{pressMood(presser.heat)}</span>
+              </div>
+            )}
+          </header>
+          <div className="transcript">
+            {view?.turns.map((t, i) =>
+              t.tone === "room" && !t.speaker ? (
+                <div key={i} className="turn stage">
+                  <MentionText text={t.text} preferred={preferredNames} />
+                </div>
+              ) : (
+              <div key={i} className={`turn with-face ${t.user ? "me" : "them"} ${t.tone === "aside" || t.tone === "room" ? "aside" : ""} ${playing.conv === view.id && playing.turn === i ? "speaking-now" : ""}`}>
+                <ChatFace who={speakers[i] ?? null} name={t.user ? "You" : (t.speaker?.split(" · ")[0] ?? (speakers[i] ? view.with_name : "The room"))} size={t.tone === "aside" ? 28 : 34} reaction={ringFor(t, speakers[i] ?? null)} />
+                <div className="turn-body">
+                <div className="bubble">
+                  {!t.user && t.speaker && <span className="speaker"><MentionText text={t.speaker} preferred={preferredNames} /></span>}
+                  <MentionText text={t.text} preferred={preferredNames} />
+                  {!t.user && t.by_ai && (
+                    <span className="ai-mark" title="Worded by the AI">
+                      AI
+                    </span>
+                  )}
+                  {!t.user && voiceOn && (
+                    <button type="button" className="link voice-replay" onClick={() => replayLine(i)} aria-label="Hear it again" data-tip="Hear it again">
+                      ♪
+                    </button>
+                  )}
+                </div>
+                {t.note && <div className="turn-note"><MentionText text={t.note} preferred={preferredNames} /></div>}
+                </div>
+              </div>
+              ),
+            )}
+            {presser && view && !view.open && <PressHeadlines presser={presser} />}
+            {busy && (
+              <div className="turn them with-face">
+                {view && !press && <ChatFace who={room?.last_speaker ?? view.with} name={(room && room.members.find((m) => sameWho(m.who, room.last_speaker))?.name) || view.with_name} size={34} reaction={null} />}
+                <div className="bubble muted typing">…</div>
+              </div>
+            )}
+            <div ref={end} />
+          </div>
+          {view?.ai_note && <p className="small muted">{view.ai_note}</p>}
+          {error && <p className="error">{error}</p>}
+          {view?.open ? (
+            <>
+              <div className="row wrap tight">
+                {view.approaches
+                  .filter(([a]) => a !== "goodbye" && a !== "other")
+                  .map(([a, label]) => (
+                    <button key={a} className="secondary" disabled={busy} onClick={() => say("", a)}>
+                      {label}
+                    </button>
+                  ))}
+              </div>
+              {room && (
+                <div className="talking-to">
+                  <span className="muted small">Talking to</span>{" "}
+                  {room.pinned ? (
+                    <span className="chip">
+                      {room.members.find((m) => sameWho(m.who, room.pinned))?.name ?? "someone"}
+                      <button className="link" onClick={() => focus(null)} aria-label="Talk to the whole room">
+                        ×
+                      </button>
+                    </span>
+                  ) : (
+                    <span className="small">the whole room</span>
+                  )}
+                  <span className="small muted"> · Say a name, a role ("skipper", "coach") or click someone in the room. Talk about someone and they may chip in.</span>
+                </div>
+              )}
+              <MentionInput onSubmit={(t) => say(t, null)} onTyping={bargeInNow} voiceInput={!!voiceCfg?.voice_input} disabled={busy} autoFocus placeholder={press ? "Answer in your own words…" : room ? "Speak to the room. Type @ and a name to ask someone in particular…" : "Say it in your own words. Type @ to mention a player, club, nation, agent or staff…"} />
+              <div className="row tight end">
+                <button type="button" className="secondary" disabled={busy} onClick={askFinish} data-tip={endTip}>
+                  {press ? "End the conference" : meeting ? "End the meeting" : "End the conversation"}
+                </button>
+              </div>
+            </>
+          ) : (
+            view && (
+              <div className="row tight wrap">
+                {view.summary && <p className="small muted grow">{view.summary}</p>}
+                {view.refused && (
+                  <button className="secondary" onClick={insist} data-tip="They must talk to you now. If it is not genuinely urgent, their trust in you drops.">
+                    Insist: it's urgent
+                  </button>
+                )}
+                <button onClick={() => onClose(true)}>Close</button>
+              </div>
+            )
+          )}
+        </div>
+        {view && presser && (
+          <aside className="chat-side">
+            <PressRoom presser={presser} open={view.open} />
+          </aside>
+        )}
+        {view && !press && (
+          <aside className="chat-side">
+            {room && (
+              <section>
+                <h4>In the room</h4>
+                <ul className="plain room-list">
+                  {room.members.map((m) => {
+                    const pct = Math.max(0, Math.min(100, (m.patience / Math.max(1, m.patience_max)) * 100));
+                    return (
+                      <li
+                        key={`${m.who.kind}-${"id" in m.who ? m.who.id : 0}`}
+                        className={`${m.left ? "left" : ""} ${sameWho(m.who, room.pinned) ? "pinned" : ""} ${sameWho(m.who, room.last_speaker) ? "speaking" : ""}`}
+                      >
+                        <button
+                          className="member-pick"
+                          disabled={m.left || !view.open || busy}
+                          onClick={() => focus(sameWho(m.who, room.pinned) ? null : m.who)}
+                          data-tip={sameWho(m.who, room.pinned) ? "Talking to them. Click again to speak to the whole room." : "Talk to them in particular"}
+                        >
+                          <span className="spread">
+                            <span className="member-who">
+                              <ChatFace who={m.who} name={m.name} size={26} reaction={moodOf(m.who)} link={false} />
+                              {sameWho(m.who, room.last_speaker) && <span className="speaking-dot" aria-label="Spoke last" />}
+                              <span>
+                                {m.name} <span className="small muted">{m.role}</span>
+                              </span>
+                            </span>
+                            {m.state ? <span className={`tag mood-${m.state.replace(/\s+/g, "-")}`}>{m.state}</span> : m.left ? <span className="small muted">left</span> : null}
+                          </span>
+                        </button>
+                        {!m.left && (
+                          <div className="meter patience mini" data-tip="Their own patience. When it runs out they leave; the meeting goes on without them.">
+                            <div style={{ width: `${pct}%` }} className={pct > 50 ? "ok" : pct > 20 ? "low" : "out"} />
+                          </div>
+                        )}
+                      </li>
+                    );
+                  })}
+                </ul>
+              </section>
+            )}
+            {room && view.open && view.agenda_items.length > 0 && (
+              <section>
+                <h4>Agenda</h4>
+                <p className="small muted">One main item per meeting.</p>
+                <div className="action-list">
+                  {view.agenda_items.map(([t, label, tip]) => (
+                    <button key={t} className="secondary" disabled={busy} onClick={() => raise(t)} data-tip={tip}>
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              </section>
+            )}
+            {room?.raised && (
+              <section>
+                <h4>Agenda</h4>
+                <p className="small">{room.raised}</p>
+              </section>
+            )}
+            <section>
+              <h4>Setting</h4>
+              <p className="small">
+                <span className={`tag ${view.fit >= 1.05 ? "good" : view.fit < 0.8 ? "bad" : ""}`}>{view.fit >= 1.05 ? "Good fit" : view.fit < 0.8 ? "Poor fit" : "Fair fit"}</span>{" "}
+                <span className="muted">effect ×{view.fit.toFixed(2)}</span>
+              </p>
+              {notes.map((n, i) => (
+                <p key={i} className={`small ${n.kind === "warning" ? "warn-text" : "muted"}`}>
+                  <MentionText text={n.text} preferred={preferredNames} />
+                </p>
+              ))}
+            </section>
+            <section>
+              <h4>Promises and actions</h4>
+              {promises.length === 0 && <p className="small muted">Nothing promised or done yet.</p>}
+              <ul className="commit-list">
+                {promises.map((p, i) => (
+                  <li key={i} className={p.kind}>
+                    <span className="tag">{p.kind === "promise" ? "Promise" : "Done"}</span> <MentionText text={p.text} preferred={preferredNames} />
+                  </li>
+                ))}
+              </ul>
+            </section>
+            {view.open && view.actions.length > 0 && (
+              <section>
+                <h4>Actions</h4>
+                <div className="action-list">
+                  {view.actions.map((d, i) => (
+                    <button key={i} className="secondary" disabled={busy || !d.enabled} onClick={() => pickAction(d)} data-tip={d.enabled ? d.hint : (d.why_not ?? d.hint)}>
+                      {d.label}
+                    </button>
+                  ))}
+                </div>
+              </section>
+            )}
+            {view.negotiation !== null && (
+              <section>
+                <button className="link" onClick={() => setNeg(view.negotiation)}>
+                  Open the contract talks
+                </button>
+              </section>
+            )}
+          </aside>
+        )}
+      </div>
+      {confirmLeave && view && (
+        <Modal
+          title={press ? "A press conference is still open" : "A meeting is still open"}
+          onClose={() => setConfirmLeave(false)}
+          footer={
+            <>
+              <button className="secondary" onClick={() => setConfirmLeave(false)}>
+                Stay
+              </button>
+              <button
+                onClick={() => {
+                  setConfirmLeave(false);
+                  leaveNow();
+                }}
+              >
+                {press ? "Leave and end it" : "Leave for now"}
+              </button>
+            </>
+          }
+        >
+          <p>
+            {press
+              ? stormsOut
+                ? "Leave now? It'll look like storming out. The reporters, the board and the squad will all hear about it."
+                : "Leaving now ends the press conference."
+              : "You can pick the meeting up later from the reminder at the top of the screen, but the people in the room are left waiting."}
+          </p>
+        </Modal>
+      )}
+      {confirmEnd && view && (
+        <Modal
+          title={stormsOut ? "Leave now?" : meeting ? "End the meeting now?" : "End the conversation now?"}
+          onClose={() => setConfirmEnd(false)}
+          footer={
+            <>
+              <button className="secondary" onClick={() => setConfirmEnd(false)}>
+                Stay
+              </button>
+              <button
+                onClick={() => {
+                  setConfirmEnd(false);
+                  finish();
+                }}
+              >
+                {stormsOut ? "Leave anyway" : "End it anyway"}
+              </button>
+            </>
+          }
+        >
+          {stormsOut ? (
+            <p>
+              It'll look like storming out. There {view.presser && view.presser.planned - view.presser.asked === 1 ? "is 1 question" : `are ${(view.presser?.planned ?? 0) - (view.presser?.asked ?? 0)} questions`} still to come. The reporters will trust you less, the board will notice and it
+              will make the papers.
+            </p>
+          ) : (
+            <p>
+              {unheard.map((u, i) => (
+                <span key={i}>
+                  {i > 0 && (i === unheard.length - 1 ? " and " : ", ")}
+                  {u.who.kind === "user" ? (
+                    u.name
+                  ) : (
+                    <EntityLink kind={u.who.kind} id={u.who.id}>
+                      {u.name}
+                    </EntityLink>
+                  )}
+                </span>
+              ))}{" "}
+              {unheard.length === 1 ? "still has" : "still have"} something to say. End it now and they will feel unheard, and may ask to see you again.
+            </p>
+          )}
+        </Modal>
+      )}
+      {leave && (
+        <Modal
+          title="Grant time off"
+          onClose={() => setLeave(null)}
+          footer={
+            <>
+              <button className="secondary" onClick={() => setLeave(null)}>
+                Cancel
+              </button>
+              <button
+                onClick={() => {
+                  setLeave(null);
+                  act({ kind: "grant_leave", days });
+                }}
+              >
+                Grant {days} day{days === 1 ? "" : "s"}
+              </button>
+            </>
+          }
+        >
+          <p className="small muted">{leave.hint}</p>
+          <label className="neg-field">
+            <span>Days away</span>
+            <input type="range" min={1} max={14} value={days} onChange={(e) => setDays(Number(e.target.value))} />
+            <strong>{days}</strong>
+          </label>
+        </Modal>
+      )}
+      {neg !== null && (
+        <NegotiationDialog
+          id={neg}
+          onClose={(c) => {
+            setNeg(null);
+            if (c && view) {
+              setChanged(true);
+              api.talkGet(view.id).then(setView).catch(() => {});
+            }
+          }}
+        />
+      )}
+    </div>
+  );
+}
+
+function sameWho(a: Who | null | undefined, b: Who | null | undefined): boolean {
+  if (!a || !b) return false;
+  return a.kind === b.kind && ("id" in a ? a.id : 0) === ("id" in b ? b.id : 0);
+}
+
+function capital(s: string): string {
+  return s.charAt(0).toUpperCase() + s.slice(1);
+}
+
+function pressMood(heat: number): string {
+  if (heat >= 6) return "Hostile";
+  if (heat >= 3) return "Tense";
+  if (heat >= -1) return "Lively";
+  if (heat >= -4) return "Relaxed";
+  return "Warm";
+}

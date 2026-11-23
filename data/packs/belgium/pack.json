@@ -1,0 +1,74 @@
+{
+ "key": "belgium",
+ "name": "Belgium: fictional top two divisions",
+ "country": "Belgium",
+ "nation_code": "BEL",
+ "start_date": "2026-07-01",
+ "regions": [
+  {
+   "name": "Antwerpen",
+   "half": "north"
+  },
+  {
+   "name": "Oost-Vlaanderen",
+   "half": "north"
+  },
+  {
+   "name": "West-Vlaanderen",
+   "half": "north"
+  },
+  {
+   "name": "Vlaams-Brabant",
+   "half": "north"
+  },
+  {
+   "name": "Limburg",
+   "half": "north"
+  },
+  {
+   "name": "Brussel",
+   "half": "north"
+  },
+  {
+   "name": "Hainaut",
+   "half": "south"
+  },
+  {
+   "name": "Liège",
+   "half": "south"
+  },
+  {
+   "name": "Namur",
+   "half": "south"
+  },
+  {
+   "name": "Luxembourg",
+   "half": "south"
+  },
+  {
+   "name": "Brabant wallon",
+   "half": "south"
+  }
+ ],
+ "coefficient": 54.0,
+ "nation": {
+  "association": "Royal Belgian Football Association",
+  "short_name": "Belgium",
+  "nickname": "De Rode Duivels",
+  "region": "Western Europe",
+  "capital": "Brussel",
+  "population_m": 11.8,
+  "currency": "Euro",
+  "exchange_rate": 1.17,
+  "reputation": 80,
+  "youth_rating": 78,
+  "game_importance": 84,
+  "development": 82,
+  "economy": 86,
+  "national_stadium": {
+   "name": "Koninkrijkstadion",
+   "city": "Brussel",
+   "capacity": 50000
+  }
+ }
+}

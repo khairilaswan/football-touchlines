@@ -1,0 +1,162 @@
+[
+ {
+  "name": "Budapest",
+  "region": "Budapest",
+  "population_k": 1700
+ },
+ {
+  "name": "Debrecen",
+  "region": "Észak-Alföld",
+  "population_k": 200
+ },
+ {
+  "name": "Szeged",
+  "region": "Dél-Alföld",
+  "population_k": 160
+ },
+ {
+  "name": "Miskolc",
+  "region": "Észak-Magyarország",
+  "population_k": 150
+ },
+ {
+  "name": "Pécs",
+  "region": "Dél-Dunántúl",
+  "population_k": 140
+ },
+ {
+  "name": "Győr",
+  "region": "Nyugat-Dunántúl",
+  "population_k": 130
+ },
+ {
+  "name": "Nyíregyháza",
+  "region": "Észak-Alföld",
+  "population_k": 117
+ },
+ {
+  "name": "Kecskemét",
+  "region": "Dél-Alföld",
+  "population_k": 110
+ },
+ {
+  "name": "Székesfehérvár",
+  "region": "Közép-Dunántúl",
+  "population_k": 95
+ },
+ {
+  "name": "Szombathely",
+  "region": "Nyugat-Dunántúl",
+  "population_k": 77
+ },
+ {
+  "name": "Szolnok",
+  "region": "Észak-Alföld",
+  "population_k": 70
+ },
+ {
+  "name": "Érd",
+  "region": "Pest",
+  "population_k": 68
+ },
+ {
+  "name": "Tatabánya",
+  "region": "Közép-Dunántúl",
+  "population_k": 65
+ },
+ {
+  "name": "Sopron",
+  "region": "Nyugat-Dunántúl",
+  "population_k": 62
+ },
+ {
+  "name": "Kaposvár",
+  "region": "Dél-Dunántúl",
+  "population_k": 60
+ },
+ {
+  "name": "Veszprém",
+  "region": "Közép-Dunántúl",
+  "population_k": 57
+ },
+ {
+  "name": "Békéscsaba",
+  "region": "Dél-Alföld",
+  "population_k": 57
+ },
+ {
+  "name": "Zalaegerszeg",
+  "region": "Nyugat-Dunántúl",
+  "population_k": 56
+ },
+ {
+  "name": "Eger",
+  "region": "Észak-Magyarország",
+  "population_k": 52
+ },
+ {
+  "name": "Nagykanizsa",
+  "region": "Nyugat-Dunántúl",
+  "population_k": 46
+ },
+ {
+  "name": "Dunaújváros",
+  "region": "Közép-Dunántúl",
+  "population_k": 43
+ },
+ {
+  "name": "Hódmezővásárhely",
+  "region": "Dél-Alföld",
+  "population_k": 43
+ },
+ {
+  "name": "Gödöllő",
+  "region": "Pest",
+  "population_k": 35
+ },
+ {
+  "name": "Vác",
+  "region": "Pest",
+  "population_k": 33
+ },
+ {
+  "name": "Mosonmagyaróvár",
+  "region": "Nyugat-Dunántúl",
+  "population_k": 33
+ },
+ {
+  "name": "Ajka",
+  "region": "Közép-Dunántúl",
+  "population_k": 28
+ },
+ {
+  "name": "Szentendre",
+  "region": "Pest",
+  "population_k": 26
+ },
+ {
+  "name": "Siófok",
+  "region": "Dél-Dunántúl",
+  "population_k": 25
+ },
+ {
+  "name": "Kazincbarcika",
+  "region": "Észak-Magyarország",
+  "population_k": 25
+ },
+ {
+  "name": "Paks",
+  "region": "Dél-Dunántúl",
+  "population_k": 18
+ },
+ {
+  "name": "Kisvárda",
+  "region": "Észak-Alföld",
+  "population_k": 16
+ },
+ {
+  "name": "Mezőkövesd",
+  "region": "Észak-Magyarország",
+  "population_k": 16
+ }
+]

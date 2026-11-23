@@ -1,0 +1,197 @@
+{
+ "club_suffixes": {
+  "Eintracht": 5,
+  "Fortuna": 4,
+  "Viktoria": 4,
+  "Union": 4,
+  "Germania": 3,
+  "Concordia": 3,
+  "Sportfreunde": 2,
+  "Blau-Weiß": 2,
+  "Rot-Weiß": 2,
+  "Grün-Weiß": 2,
+  "Olympia": 2,
+  "Teutonia": 2,
+  "Phönix": 2
+ },
+ "prefix_suffixes": [
+  "Eintracht",
+  "Fortuna",
+  "Viktoria",
+  "Union",
+  "Germania",
+  "Concordia",
+  "Sportfreunde",
+  "Blau-Weiß",
+  "Rot-Weiß",
+  "Grün-Weiß",
+  "Olympia",
+  "Teutonia",
+  "Phönix"
+ ],
+ "colours": [
+  {
+   "name": "Red",
+   "hex": "#C8102E",
+   "nickname": "Die Roten"
+  },
+  {
+   "name": "Blue",
+   "hex": "#1D428A",
+   "nickname": "Die Blauen"
+  },
+  {
+   "name": "Sky Blue",
+   "hex": "#6CABDD",
+   "nickname": "Die Himmelblauen"
+  },
+  {
+   "name": "Navy",
+   "hex": "#0B1F41",
+   "nickname": "Die Marineblauen"
+  },
+  {
+   "name": "White",
+   "hex": "#F5F5F5",
+   "nickname": "Die Weißen"
+  },
+  {
+   "name": "Black",
+   "hex": "#151515",
+   "nickname": null
+  },
+  {
+   "name": "Yellow",
+   "hex": "#F2C200",
+   "nickname": "Die Gelben"
+  },
+  {
+   "name": "Amber",
+   "hex": "#FFA000",
+   "nickname": "Die Bernsteinfarbenen"
+  },
+  {
+   "name": "Green",
+   "hex": "#1B7F3B",
+   "nickname": "Die Grünen"
+  },
+  {
+   "name": "Claret",
+   "hex": "#7A263A",
+   "nickname": "Die Weinroten"
+  },
+  {
+   "name": "Orange",
+   "hex": "#F26A21",
+   "nickname": "Die Orangenen"
+  },
+  {
+   "name": "Purple",
+   "hex": "#5B2C83",
+   "nickname": "Die Lilanen"
+  },
+  {
+   "name": "Maroon",
+   "hex": "#6D1A36",
+   "nickname": "Die Kastanienroten"
+  },
+  {
+   "name": "Royal Blue",
+   "hex": "#1F4FA3",
+   "nickname": "Die Königsblauen"
+  },
+  {
+   "name": "Gold",
+   "hex": "#C9A227",
+   "nickname": "Die Goldenen"
+  },
+  {
+   "name": "Teal",
+   "hex": "#00807F",
+   "nickname": "Die Petrolfarbenen"
+  }
+ ],
+ "nickname_fallbacks": [
+  "Die Falken",
+  "Die Hirsche",
+  "Die Biber",
+  "Die Kraniche",
+  "Die Störche",
+  "Die Knappen",
+  "Die Kumpel",
+  "Die Fischer",
+  "Die Müller",
+  "Die Schmiede",
+  "Die Flößer",
+  "Die Winzer",
+  "Die Uhus",
+  "Die Luchse",
+  "Die Dachse",
+  "Die Möwen",
+  "Die Hornissen",
+  "Die Elche",
+  "Die Kiebitze",
+  "Die Lotsen"
+ ],
+ "stadium_names": {
+  "first_words": [
+   "Lindenhof",
+   "Mühlbach",
+   "Eichenhain",
+   "Birkenweg",
+   "Kiefernwald",
+   "Seeufer",
+   "Brückenkopf",
+   "Hafenkai",
+   "Wiesengrund",
+   "Bergkamp",
+   "Talaue",
+   "Ulmenallee",
+   "Ahornpark",
+   "Schlossgarten",
+   "Uferweg",
+   "Rosenhang",
+   "Kastanienhof",
+   "Fliederweg",
+   "Erlenbruch",
+   "Weidenau"
+  ],
+  "types": {
+   "Stadion am {first}": 6,
+   "Sportpark {first}": 3,
+   "{first}-Arena": 2
+  },
+  "surname_share": 0.25,
+  "national_stadium": "Nationalstadion am Strom"
+ },
+ "formations": [
+  "4-4-2",
+  "4-3-3",
+  "4-2-3-1",
+  "4-1-4-1",
+  "3-5-2",
+  "3-4-3",
+  "5-3-2",
+  "4-4-1-1",
+  "4-3-1-2"
+ ],
+ "agency_patterns": [
+  "{surname} Sportmanagement",
+  "{surname} & Partner",
+  "{word} Spielerberatung",
+  "{word} Sports Consulting"
+ ],
+ "agency_words": [
+  "Kompass",
+  "Leuchtturm",
+  "Horizont",
+  "Meilenstein",
+  "Fundament",
+  "Brücke",
+  "Anker",
+  "Gipfel",
+  "Polarstern",
+  "Weitblick"
+ ],
+ "media_outlets": []
+}

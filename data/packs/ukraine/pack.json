@@ -1,0 +1,50 @@
+{
+ "key": "ukraine",
+ "name": "Ukraine: fictional top two divisions",
+ "country": "Ukraine",
+ "nation_code": "UKR",
+ "start_date": "2026-07-01",
+ "regions": [
+  {
+   "name": "Kyivshchyna",
+   "half": "north"
+  },
+  {
+   "name": "Zakhid",
+   "half": "north"
+  },
+  {
+   "name": "Tsentr",
+   "half": "north"
+  },
+  {
+   "name": "Skhid",
+   "half": "south"
+  },
+  {
+   "name": "Pivden",
+   "half": "south"
+  }
+ ],
+ "coefficient": 21.0,
+ "nation": {
+  "association": "Ukrainian Association of Football",
+  "short_name": "Ukraine",
+  "nickname": "Zhovto-blakytni",
+  "region": "Eastern Europe",
+  "capital": "Kyiv",
+  "population_m": 37.0,
+  "currency": "Ukrainian hryvnia",
+  "exchange_rate": 53.0,
+  "reputation": 68,
+  "youth_rating": 64,
+  "game_importance": 86,
+  "development": 68,
+  "economy": 50,
+  "national_stadium": {
+   "name": "Natsionalnyi Stadion Dnipro",
+   "city": "Kyiv",
+   "capacity": 70000
+  }
+ }
+}

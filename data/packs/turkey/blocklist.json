@@ -1,0 +1,50 @@
+{
+ "clubs": [
+  "Alanyaspor",
+  "Ankaragücü",
+  "Antalyaspor",
+  "Başakşehir",
+  "Besiktas",
+  "Beşiktaş",
+  "Bursaspor",
+  "Fenerbahce",
+  "Fenerbahçe",
+  "Galatasaray",
+  "Gaziantep FK",
+  "Göztepe",
+  "Istanbul Basaksehir",
+  "Kasımpaşa",
+  "Kayserispor",
+  "Konyaspor",
+  "Rizespor",
+  "Samsunspor",
+  "Sivasspor",
+  "Trabzonspor"
+ ],
+ "stadiums": [
+  "Atatürk Olimpiyat Stadı",
+  "Papara Park",
+  "Rams Park",
+  "Tüpraş Stadyumu",
+  "Türk Telekom Stadyumu",
+  "Vodafone Park",
+  "Şükrü Saracoğlu"
+ ],
+ "people": [
+  "Arda Güler",
+  "Arda Turan",
+  "Emre Belözoğlu",
+  "Fatih Terim",
+  "Hakan Çalhanoğlu",
+  "Hakan Şükür",
+  "Kenan Yıldız",
+  "Rüştü Reçber"
+ ],
+ "words": [
+  "Başakşehir",
+  "Beşiktaş",
+  "Fenerbahçe",
+  "Galatasaray",
+  "Trabzonspor"
+ ]
+}

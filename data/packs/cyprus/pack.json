@@ -1,0 +1,50 @@
+{
+ "key": "cyprus",
+ "name": "Cyprus: fictional top two divisions",
+ "country": "Cyprus",
+ "nation_code": "CYP",
+ "start_date": "2026-07-01",
+ "regions": [
+  {
+   "name": "Lefkosia",
+   "half": "north"
+  },
+  {
+   "name": "Ammochostos",
+   "half": "north"
+  },
+  {
+   "name": "Larnaka",
+   "half": "north"
+  },
+  {
+   "name": "Lemesos",
+   "half": "south"
+  },
+  {
+   "name": "Pafos",
+   "half": "south"
+  }
+ ],
+ "coefficient": 18.0,
+ "nation": {
+  "association": "Cyprus Football Association",
+  "short_name": "Cyprus",
+  "nickname": "Galanolefki",
+  "region": "Southern Europe",
+  "capital": "Lefkosia",
+  "population_m": 1.3,
+  "currency": "Euro",
+  "exchange_rate": 1.17,
+  "reputation": 45,
+  "youth_rating": 40,
+  "game_importance": 82,
+  "development": 52,
+  "economy": 70,
+  "national_stadium": {
+   "name": "Ethniko Stadio Afroditis",
+   "city": "Lefkosia",
+   "capacity": 23000
+  }
+ }
+}

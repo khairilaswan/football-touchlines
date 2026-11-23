@@ -1,0 +1,182 @@
+{
+ "club_suffixes": {
+  "NK": 6,
+  "HNK": 4,
+  "Radnik": 2,
+  "Graničar": 2,
+  "Jadran": 2,
+  "Primorac": 2,
+  "Mladost": 2,
+  "Sloga": 1
+ },
+ "prefix_suffixes": [
+  "NK",
+  "HNK",
+  "Radnik",
+  "Graničar",
+  "Jadran",
+  "Primorac",
+  "Mladost",
+  "Sloga"
+ ],
+ "colours": [
+  {
+   "name": "Red",
+   "hex": "#C8102E",
+   "nickname": null
+  },
+  {
+   "name": "Blue",
+   "hex": "#1D428A",
+   "nickname": null
+  },
+  {
+   "name": "Sky Blue",
+   "hex": "#6CABDD",
+   "nickname": null
+  },
+  {
+   "name": "Navy",
+   "hex": "#0B1F41",
+   "nickname": null
+  },
+  {
+   "name": "White",
+   "hex": "#F5F5F5",
+   "nickname": null
+  },
+  {
+   "name": "Black",
+   "hex": "#151515",
+   "nickname": null
+  },
+  {
+   "name": "Yellow",
+   "hex": "#F2C200",
+   "nickname": null
+  },
+  {
+   "name": "Amber",
+   "hex": "#FFA000",
+   "nickname": null
+  },
+  {
+   "name": "Green",
+   "hex": "#1B7F3B",
+   "nickname": null
+  },
+  {
+   "name": "Claret",
+   "hex": "#7A263A",
+   "nickname": null
+  },
+  {
+   "name": "Orange",
+   "hex": "#F26A21",
+   "nickname": null
+  },
+  {
+   "name": "Purple",
+   "hex": "#5B2C83",
+   "nickname": null
+  },
+  {
+   "name": "Maroon",
+   "hex": "#6D1A36",
+   "nickname": null
+  },
+  {
+   "name": "Royal Blue",
+   "hex": "#1F4FA3",
+   "nickname": null
+  },
+  {
+   "name": "Gold",
+   "hex": "#C9A227",
+   "nickname": null
+  },
+  {
+   "name": "Teal",
+   "hex": "#00807F",
+   "nickname": null
+  }
+ ],
+ "nickname_fallbacks": [
+  "Galebovi",
+  "Vukovi",
+  "Sokolovi",
+  "Orlovi",
+  "Medvjedi",
+  "Rudari",
+  "Mornari",
+  "Ribari",
+  "Vitezovi",
+  "Jeleni",
+  "Lavovi",
+  "Dupini",
+  "Bikovi",
+  "Gavranovi",
+  "Risovi",
+  "Kormorani"
+ ],
+ "stadium_names": {
+  "first_words": [
+   "Uz Rijeku",
+   "Kod Mlina",
+   "Na Brdu",
+   "Pod Gradom",
+   "Uz More",
+   "Kod Mosta",
+   "Na Otoku",
+   "Pod Borovima",
+   "Kod Luke",
+   "Na Poljani",
+   "Uz Jezero",
+   "Pod Hrastovima",
+   "Kod Crkve",
+   "Na Obali",
+   "Pod Lipama",
+   "Uz Potok",
+   "Na Livadi",
+   "Kod Tvrđave",
+   "Pod Maslinama",
+   "Na Rivi"
+  ],
+  "types": {
+   "Stadion {first}": 7,
+   "Gradski stadion {first}": 3
+  },
+  "surname_share": 0.1,
+  "national_stadium": "Nacionalni stadion Jadran"
+ },
+ "formations": [
+  "4-4-2",
+  "4-3-3",
+  "4-2-3-1",
+  "4-1-4-1",
+  "3-5-2",
+  "3-4-3",
+  "5-3-2",
+  "4-4-1-1",
+  "4-3-1-2"
+ ],
+ "agency_patterns": [
+  "{surname} Sport Management",
+  "Agencija {surname}",
+  "{word} Sport",
+  "{word} Talent"
+ ],
+ "agency_words": [
+  "Kompas",
+  "Svjetionik",
+  "Obzor",
+  "Sidro",
+  "Prekretnica",
+  "Stup",
+  "Vrh",
+  "Zora",
+  "Zvijezda",
+  "Most"
+ ],
+ "media_outlets": []
+}

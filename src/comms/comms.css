@@ -1,0 +1,181 @@
+/* Communication: chat with mentions, contacts, contract talks. Classes are prefixed or scoped to avoid clashes. */
+.modal.chat.chat2 { align-content: stretch; display: grid; grid-template-columns: minmax(0, 1fr) 280px; gap: 16px; height: min(720px, calc(100vh - 32px)); min-height: 0; grid-template-rows: minmax(0, 1fr); overflow: visible; }
+.chat2 .chat-main { display: flex; flex-direction: column; gap: 8px; min-height: 0; }
+.chat2 .chat-main > .transcript { flex: 1; min-height: 120px; }
+.chat2 .chat-main h2 { margin: 0; }
+.chat2 .chat-side { border-left: 1px solid var(--border); padding-left: 14px; display: grid; align-content: start; gap: 12px; overflow: auto; min-height: 0; }
+.chat2 .chat-side h4 { margin: 0 0 4px; font-size: 12px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); }
+.chat2 .chat-side p { margin: 2px 0; }
+.chat2 .row.end { justify-content: flex-end; }
+.grow { flex: 1; }
+.warn-text { color: var(--bar-low); }
+.meter { height: 8px; background: var(--surface-2); border: 1px solid var(--border); border-radius: 6px; overflow: hidden; }
+.meter > div { height: 100%; background: var(--accent); transition: width 0.3s; }
+.meter > div.low, .meter > div.near { background: var(--bar-low); }
+.meter > div.out, .meter > div.far { background: var(--negative); }
+.meter > div.full, .meter > div.ok { background: var(--accent); }
+.commit-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; font-size: 13px; }
+.commit-list li.promise .tag { background: #c9a22733; }
+.commit-list li.action .tag { background: #1f7a4a22; color: var(--accent); }
+.action-list { display: grid; gap: 6px; }
+.action-list button { text-align: left; }
+
+/* @mentions */
+.mention-box { position: relative; }
+.mention-pop { position: absolute; bottom: calc(100% + 6px); left: 0; right: 0; background: var(--surface); border: 1px solid var(--border); border-radius: 10px; box-shadow: var(--shadow); z-index: 30; max-height: 280px; display: grid; grid-template-rows: auto 1fr auto; overflow: hidden; }
+.mention-filters { display: flex; gap: 4px; padding: 6px; border-bottom: 1px solid var(--border); flex-wrap: wrap; }
+.mention-filters button { font-size: 11px; padding: 2px 8px; border-radius: 10px; background: var(--surface-2); color: var(--text); border: 1px solid var(--border); }
+.mention-filters button.active { background: var(--accent); color: var(--accent-text); border-color: var(--accent); }
+.mention-pop ul { list-style: none; margin: 0; padding: 4px; overflow: auto; }
+.mention-pop li { display: grid; grid-template-columns: 86px 1fr; column-gap: 8px; padding: 5px 8px; border-radius: 6px; cursor: pointer; align-items: center; }
+.mention-pop li small { grid-column: 2; color: var(--muted); font-size: 11px; }
+.mention-pop li.sel { background: var(--surface-2); }
+.mention-pop .pad { padding: 10px; }
+.mention-help { font-size: 11px; color: var(--muted); padding: 4px 8px; border-top: 1px solid var(--border); margin: 0; }
+.mk { font-size: 10px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); grid-row: span 2; }
+.mk-player { color: var(--accent); }
+.mk-club { color: var(--bar-high); }
+.mk-nation { color: var(--bar-low); }
+.mention-chip { background: color-mix(in srgb, var(--accent) 14%, transparent); border-radius: 4px; padding: 0 3px; font-weight: 600; }
+.turn.me .mention-chip { background: #ffffff33; }
+.turn.me .mention-chip .link { color: inherit; }
+
+/* Contacts */
+.place-pick { display: inline-flex; gap: 8px; align-items: center; margin-left: auto; }
+table.contacts { width: 100%; border-collapse: collapse; }
+table.contacts td { padding: 6px 8px; border-top: 1px solid var(--border); vertical-align: middle; }
+table.contacts td.end { text-align: right; }
+.request { display: flex; justify-content: space-between; gap: 12px; padding: 8px 0; border-top: 1px solid var(--border); align-items: center; }
+.post { border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; margin: 8px 0; background: var(--surface-2); }
+.post p { margin: 4px 0; }
+.pros-cons { background: var(--surface-2); border-radius: 8px; padding: 8px 10px; display: grid; gap: 4px; }
+.preview.card { padding: 10px 12px; display: grid; gap: 4px; }
+.sent { display: grid; gap: 8px; }
+
+/* Contract talks */
+.neg-grid { display: grid; grid-template-columns: 1fr 1.2fr 1fr; gap: 12px; align-items: start; }
+.neg-grid .card { padding: 12px; display: grid; gap: 8px; align-content: start; }
+.neg-field { display: grid; gap: 2px; font-size: 13px; }
+.neg-field > span { color: var(--muted); font-size: 12px; }
+.neg-field input[type="number"] { width: 120px; }
+.modal dl.neg-terms { display: flex; flex-direction: column; gap: 4px; margin: 0; grid-template-columns: none; }
+.neg-terms div { display: flex; justify-content: space-between; gap: 8px; font-size: 13px; border-bottom: 1px dashed var(--border); padding: 2px 0; }
+.neg-terms dt { color: var(--muted); }
+.neg-terms dd { margin: 0; font-weight: 600; }
+.neg-msg { background: var(--surface-2); border-left: 3px solid var(--accent); padding: 6px 10px; border-radius: 4px; }
+.neg-gap { display: grid; gap: 4px; font-size: 12px; }
+.neg-terms-groups { display: grid; gap: 10px; }
+.neg-terms-groups h5, .neg-priorities h5 { margin: 0 0 4px; font-size: 11px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); }
+.neg-priorities ul { margin: 0; padding-left: 16px; font-size: 13px; display: grid; gap: 4px; }
+.neg-offer .tabs { margin-bottom: 4px; }
+.neg-fields { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 10px 14px; align-items: start; min-height: 150px; }
+.neg-want { display: block; color: var(--bar-low); font-size: 11px; margin-top: 2px; }
+.neg-costs { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; border-top: 1px solid var(--border); padding-top: 8px; }
+.neg-costs div { display: grid; gap: 2px; background: var(--surface-2); border-radius: 6px; padding: 6px 8px; }
+.neg-costs span { font-size: 11px; color: var(--muted); }
+.neg-costs strong { font-size: 15px; }
+.neg-history ol { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; font-size: 13px; }
+.neg-history li { border-left: 3px solid var(--border); padding-left: 8px; }
+.neg-history li.ours { border-color: var(--accent); }
+.neg-history li.theirs { border-color: var(--bar-low); }
+button.small { font-size: 12px; padding: 3px 8px; }
+@media (max-width: 1000px) {
+  .neg-grid { grid-template-columns: 1fr; }
+  .modal.chat2 { grid-template-columns: 1fr; }
+  .chat2 .chat-side { border-left: none; padding-left: 0; }
+}
+
+/* Names in chat that link to someone's profile or show who they are. */
+.name-link {
+  border-bottom: 1px dotted currentColor;
+  cursor: help;
+}
+button.link.chat-name-link {
+  text-decoration: underline dotted;
+  text-underline-offset: 3px;
+}
+button.link.name-link.chat-name-link:hover {
+  text-decoration: underline;
+  color: inherit;
+}
+.name-card {
+  display: grid;
+  gap: 0.15rem;
+  min-width: 12rem;
+}
+
+/* Conversations still going, shown on every career screen. */
+.open-chats {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.2rem 0.5rem;
+  border: 1px solid var(--accent, currentColor);
+  border-radius: 999px;
+}
+.open-chats .open-chat {
+  border-radius: 999px;
+}
+
+/* Contact menu in "Here with you", and person cards. */
+.contact-menu {
+  position: relative;
+}
+.contact-menu > summary {
+  cursor: pointer;
+  list-style: none;
+  display: inline-block;
+}
+.contact-menu > summary::-webkit-details-marker {
+  display: none;
+}
+.contact-items {
+  position: absolute;
+  right: 0;
+  z-index: 20;
+  display: grid;
+  gap: 0.3rem;
+  min-width: 11rem;
+  padding: 0.5rem;
+  background: var(--panel, Canvas);
+  color: var(--text, CanvasText);
+  border: 1px solid currentColor;
+  border-radius: 6px;
+}
+.npc-bio {
+  display: grid;
+  gap: 0.15rem;
+  min-width: 12rem;
+}
+.npc-profile {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 0.25rem 1rem;
+  margin: 0;
+}
+.npc-profile dt {
+  color: var(--muted, GrayText);
+}
+.npc-profile dd {
+  margin: 0;
+}
+
+/* Meetings: who said what, and who is in the room. */
+.bubble .speaker { display: block; font-size: 0.78em; font-weight: 600; color: var(--accent); margin-bottom: 2px; }
+.room-list { display: grid; gap: 6px; margin: 0; }
+.room-list li { display: grid; gap: 3px; font-size: 0.9em; }
+.room-list li.left { opacity: 0.55; }
+.meter.mini { height: 4px; }
+.chip.soon { opacity: 0.55; cursor: not-allowed; }
+.contact-items-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+.contact-items-head .contact-close {
+  font-size: 1.1rem;
+  line-height: 1;
+  padding: 0 0.25rem;
+}

@@ -1,0 +1,28 @@
+.nation-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35em;
+}
+.nation-link .flag,
+.nation-flag .flag {
+  flex: none;
+  border-radius: 2px;
+}
+.nation-link:hover span {
+  text-decoration: underline;
+}
+.md-nation {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4em;
+}
+.nation-card {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+}
+.nation-badges {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.6rem;
+}

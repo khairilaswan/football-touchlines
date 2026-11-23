@@ -1,0 +1,40 @@
+.pds-chips { display: inline-flex; flex-wrap: wrap; gap: 3px; align-items: center; vertical-align: middle; }
+.pds-chip {
+  display: inline-flex; align-items: center; gap: 3px; padding: 0 4px; min-height: 18px;
+  border-radius: 9px; font-size: 11px; line-height: 18px; cursor: help;
+  border: 1px solid var(--line, rgba(127,127,127,.35)); background: rgba(127,127,127,.08);
+}
+.pds-chip.good { border-color: rgba(64,170,90,.6); background: rgba(64,170,90,.12); }
+.pds-chip.bad { border-color: rgba(210,70,60,.6); background: rgba(210,70,60,.12); }
+.pds-chip.team { border-style: dashed; }
+.pds-chip.hidden { border-style: dotted; font-weight: 700; color: var(--muted, #888); }
+.pds-chip.more { color: var(--muted, #888); }
+.pds-chip sup { font-size: 9px; }
+.pds-chips.named .pds-chip { padding: 1px 7px; font-size: 12px; }
+.pds-icon { font-size: 12px; }
+
+.v.pds-gold, .pds-gold { color: #d4a017 !important; font-weight: 700; text-shadow: 0 0 6px rgba(212,160,23,.35); }
+.v.pds-up, .pds-up { color: #3fae5a !important; font-weight: 600; }
+.v.pds-down, .pds-down { color: #d2463c !important; font-weight: 600; }
+
+.pds-page { display: grid; gap: 14px; }
+.pds-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 14px; }
+.pds-card { border: 1px solid var(--line, rgba(127,127,127,.3)); border-radius: 8px; padding: 10px 12px; }
+.pds-card h3 { margin: 0 0 8px; }
+.pds-row { display: flex; align-items: center; gap: 8px; padding: 4px 0; border-bottom: 1px solid rgba(127,127,127,.12); }
+.pds-row:last-child { border-bottom: 0; }
+.pds-row .pds-who { min-width: 150px; }
+.pds-log { list-style: none; margin: 0; padding: 0; max-height: 420px; overflow: auto; }
+.pds-log li { display: flex; gap: 8px; padding: 3px 0; font-size: 13px; }
+.pds-log .date { min-width: 78px; color: var(--muted, #888); }
+.pds-log .off { opacity: .6; }
+.pds-peak { padding: 4px 0; }
+.pds-peak strong.num { display: inline-block; min-width: 32px; }
+.pds-peak .causes { color: var(--muted, #888); font-size: 12px; }
+.pds-peak.peak strong.num { color: #d4a017; }
+.pds-meter { display: inline-block; width: 120px; height: 6px; border-radius: 3px; background: rgba(127,127,127,.2); position: relative; vertical-align: middle; }
+.pds-meter > span { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 3px; background: #3fae5a; }
+
+/* Chips next to a name in the live match tables: keep them on the name's line.
+   (Never give them the bare class "live": that is the whole match screen.) */
+.pds-chips.pds-live { flex-wrap: nowrap; margin-left: 3px; }

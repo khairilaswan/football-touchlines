@@ -1,0 +1,56 @@
+[
+ {
+  "key": "ger_div1",
+  "name": "Spitzenliga",
+  "short_name": "Spitzenliga",
+  "kind": "league",
+  "tier": 1,
+  "size": 18,
+  "auto_promotion": 0,
+  "playoff_places": null,
+  "relegation": 3,
+  "playable": true,
+  "format": "Double round robin, 34 matches. Bottom three relegated."
+ },
+ {
+  "key": "ger_div2",
+  "name": "Spitzenliga Zwei",
+  "short_name": "Spitzenliga 2",
+  "kind": "league",
+  "tier": 2,
+  "size": 18,
+  "auto_promotion": 2,
+  "playoff_places": [
+   3,
+   6
+  ],
+  "relegation": 0,
+  "playable": false,
+  "format": "Background league simulated with the fast model, 34 matches. Top two promoted, 3rd to 6th play off for one place."
+ },
+ {
+  "key": "ger_cup",
+  "name": "Adlerpokal",
+  "short_name": "Adlerpokal",
+  "kind": "cup",
+  "eligible_tiers": [
+   1,
+   2
+  ],
+  "playable": true,
+  "cup_style": "national",
+  "format": "Knockout for both divisions. A first round trims the field to 32 (the strongest clubs wait), then one-off ties with extra time and penalties. Final at the Nationalstadion am Strom."
+ },
+ {
+  "key": "ger_super",
+  "name": "Adler-Supercup",
+  "short_name": "Supercup",
+  "kind": "cup",
+  "eligible_tiers": [
+   1
+  ],
+  "playable": true,
+  "cup_style": "super",
+  "format": "One match before the season at the Nationalstadion am Strom: league champion against the cup winner (the two best-known top-flight clubs in the first season)."
+ }
+]

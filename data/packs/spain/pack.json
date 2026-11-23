@@ -1,0 +1,98 @@
+{
+ "key": "spain",
+ "name": "Spain: fictional top two divisions",
+ "country": "Spain",
+ "nation_code": "ESP",
+ "start_date": "2026-07-01",
+ "regions": [
+  {
+   "name": "Galicia",
+   "half": "north"
+  },
+  {
+   "name": "Asturias",
+   "half": "north"
+  },
+  {
+   "name": "Cantabria",
+   "half": "north"
+  },
+  {
+   "name": "País Vasco",
+   "half": "north"
+  },
+  {
+   "name": "Navarra",
+   "half": "north"
+  },
+  {
+   "name": "La Rioja",
+   "half": "north"
+  },
+  {
+   "name": "Aragón",
+   "half": "north"
+  },
+  {
+   "name": "Cataluña",
+   "half": "north"
+  },
+  {
+   "name": "Castilla y León",
+   "half": "north"
+  },
+  {
+   "name": "Comunidad de Madrid",
+   "half": "south"
+  },
+  {
+   "name": "Castilla-La Mancha",
+   "half": "south"
+  },
+  {
+   "name": "Extremadura",
+   "half": "south"
+  },
+  {
+   "name": "Comunidad Valenciana",
+   "half": "south"
+  },
+  {
+   "name": "Región de Murcia",
+   "half": "south"
+  },
+  {
+   "name": "Andalucía",
+   "half": "south"
+  },
+  {
+   "name": "Islas Baleares",
+   "half": "south"
+  },
+  {
+   "name": "Islas Canarias",
+   "half": "south"
+  }
+ ],
+ "coefficient": 80.0,
+ "nation": {
+  "association": "Royal Spanish Football Federation",
+  "short_name": "",
+  "nickname": "La Roja",
+  "region": "Southern Europe",
+  "capital": "Madrid",
+  "population_m": 48.0,
+  "currency": "Euro",
+  "exchange_rate": 1.17,
+  "reputation": 88,
+  "youth_rating": 86,
+  "game_importance": 94,
+  "development": 92,
+  "economy": 82,
+  "national_stadium": {
+   "name": "Estadio Nacional de la Meseta",
+   "city": "Madrid",
+   "capacity": 68000
+  }
+ }
+}

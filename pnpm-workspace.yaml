@@ -1,0 +1,7 @@
+# Only install package versions that have been public for at least a day,
+# matching pnpm's default supply-chain check, so the lockfile installs anywhere.
+minimumReleaseAge: 1440
+
+# Packages allowed to run install scripts. esbuild fetches its native binary.
+allowBuilds:
+  esbuild: true

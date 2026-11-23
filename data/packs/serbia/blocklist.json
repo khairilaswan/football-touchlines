@@ -1,0 +1,39 @@
+{
+ "clubs": [
+  "Crvena Zvezda",
+  "Mladost Lučani",
+  "Napredak Kruševac",
+  "Novi Pazar",
+  "OFK Beograd",
+  "Partizan",
+  "Partizan Belgrade",
+  "Radnički Niš",
+  "Red Star Belgrade",
+  "Spartak Subotica",
+  "TSC Bačka Topola",
+  "Vojvodina",
+  "Čukarički"
+ ],
+ "stadiums": [
+  "Karađorđe",
+  "Marakana",
+  "Rajko Mitić",
+  "Stadion Partizana",
+  "TSC Arena"
+ ],
+ "people": [
+  "Aleksandar Mitrović",
+  "Branislav Ivanović",
+  "Dejan Savićević",
+  "Dragan Džajić",
+  "Dragan Stojković",
+  "Dušan Vlahović",
+  "Nemanja Vidić",
+  "Siniša Mihajlović"
+ ],
+ "words": [
+  "Crvena Zvezda",
+  "Partizan",
+  "Vojvodina"
+ ]
+}

@@ -1,0 +1,122 @@
+/* =====================================================================
+   The career menu (ui/SideMenu.tsx) and Go to (ui/GoTo.tsx, Ctrl+K).
+   Simple menu: group headings are rows you click; only the open group
+   lists its screens, with the rarer ones under More. Full menu: every
+   group open, as small headings over every screen.
+   ===================================================================== */
+
+/* ----- Go to button at the top of the menu ----- */
+.shell.career .sidebar .nav-find {
+  display: flex; align-items: center; gap: 8px; width: 100%; margin: 0 0 4px; padding: 6px 9px;
+  background: var(--side-bg-2); color: var(--side-muted); border: 1px solid var(--side-line); border-radius: 6px;
+  font-size: 12.5px; text-align: left; cursor: pointer;
+}
+.shell.career .sidebar .nav-find:hover { color: var(--side-text); border-color: var(--side-muted); }
+.shell.career .sidebar .nav-find .nav-label { flex: 1; margin: 0; }
+.shell.career .sidebar .nav-find kbd, .goto kbd {
+  font: 600 10px/1 inherit; padding: 2px 5px; border-radius: 4px; border: 1px solid var(--side-line); color: var(--side-muted); background: transparent;
+}
+
+/* ----- Rows, with the pin that shows on hover ----- */
+.shell.career .sidebar .nav-row { position: relative; }
+.shell.career .sidebar .nav-pin {
+  position: absolute; right: 3px; top: 50%; transform: translateY(-50%); display: none;
+  background: var(--side-bg); border: none; color: var(--side-muted); padding: 3px; border-radius: 4px; margin: 0; line-height: 0; cursor: pointer;
+}
+.shell.career .sidebar .nav-row:hover .nav-pin, .shell.career .sidebar .nav-pin:focus-visible { display: block; }
+.shell.career .sidebar .nav-pin:hover { color: var(--side-text); background: var(--side-bg-2); }
+.shell.career .sidebar .nav-row.pinned .nav-pin { color: var(--accent); }
+.shell.career .sidebar .nav-row:hover button.nav .badge { margin-right: 20px; }
+
+/* ----- Simple menu: group headings ----- */
+.shell.career .sidebar .menu-simple { gap: 1px; }
+.shell.career .sidebar .menu-simple .nav-group + .nav-group { border-top: none; padding-top: 0; }
+.shell.career .sidebar .menu-simple .nav-pins { border-bottom: 1px solid var(--side-line); padding-bottom: 4px; margin-bottom: 2px; }
+.shell.career .sidebar button.nav.nav-head { font-weight: 600; font-size: 13.5px; padding: 7px 10px; }
+.shell.career .sidebar button.nav.nav-head .icon { opacity: 0.85; }
+.shell.career .sidebar button.nav.nav-head.here .icon { color: var(--accent); opacity: 1; }
+.shell.career .sidebar .nav-chev { color: var(--side-muted); font-size: 15px; line-height: 1; margin-left: 6px; transition: transform 0.15s ease; }
+.shell.career .sidebar .nav-group.open .nav-chev { transform: rotate(90deg); }
+.shell.career .sidebar .menu-simple .nav-items { padding: 0 0 4px 12px; margin-left: 9px; border-left: 1px solid var(--side-line); }
+.shell.career .sidebar .menu-simple .nav-items button.nav { padding: 5px 8px; font-size: 12.5px; }
+.shell.career .sidebar .menu-simple .nav-items button.nav .icon { width: 15px; height: 15px; }
+.shell.career .sidebar .nav-more {
+  display: flex; align-items: center; width: 100%; background: none; border: none; margin: 1px 0 0; padding: 4px 8px;
+  color: var(--side-muted); font-size: 11.5px; border-radius: 5px; cursor: pointer; text-align: left;
+}
+.shell.career .sidebar .nav-more:hover { color: var(--side-text); background: var(--side-bg-2); }
+.shell.career .sidebar .nav-more .nav-label { flex: 1; margin-left: 23px; }
+.shell.career .sidebar .nav-more-items { margin-top: 1px; }
+
+/* ----- Simple / Full switch ----- */
+.shell.career .sidebar .menu-mode { display: flex; gap: 2px; margin: 8px 4px 2px; padding: 2px; border: 1px solid var(--side-line); border-radius: 6px; }
+.shell.career .sidebar .menu-mode button {
+  flex: 1; background: none; border: none; margin: 0; padding: 3px 0; border-radius: 4px; color: var(--side-muted); font-size: 11px; cursor: pointer;
+}
+.shell.career .sidebar .menu-mode button.on { background: var(--side-bg-2); color: var(--side-text); font-weight: 600; }
+
+/* ----- Layouts ----- */
+[data-layout="compact"] .shell.career .sidebar .nav-find { justify-content: center; padding: 7px 0; }
+[data-layout="compact"] .shell.career .sidebar .nav-find kbd,
+[data-layout="compact"] .shell.career .sidebar .nav-find .nav-label,
+[data-layout="compact"] .shell.career .sidebar .nav-chev,
+[data-layout="compact"] .shell.career .sidebar .nav-pin,
+[data-layout="compact"] .shell.career .sidebar .menu-mode { display: none; }
+[data-layout="compact"] .shell.career .sidebar .menu-simple .nav-items { padding: 2px 0; margin: 0 0 4px; border-left: none; background: var(--side-bg-2); border-radius: 6px; }
+[data-layout="compact"] .shell.career .sidebar .nav-more { justify-content: center; padding: 3px 0; }
+[data-layout="compact"] .shell.career .sidebar .nav-more .nav-label { margin: 0; flex: none; font-size: 10px; }
+[data-layout="compact"] .shell.career .sidebar .nav-head { position: relative; }
+[data-layout="compact"] .shell.career .sidebar .nav-head .badge { position: absolute; top: 0; right: 0; font-size: 9px; padding: 0 4px; }
+
+[data-layout="mirror"] .shell.career .sidebar .menu-simple .nav-items { padding: 0 12px 4px 0; margin: 0 9px 0 0; border-left: none; border-right: 1px solid var(--side-line); }
+
+[data-layout="comfort"] .shell.career .sidebar button.nav.nav-head { font-size: 15px; padding: 9px 12px; }
+[data-layout="comfort"] .shell.career .sidebar .menu-simple .nav-items button.nav { font-size: 14px; padding: 7px 10px; }
+
+/* Top bar: groups in a row; the open group's screens follow its heading. */
+[data-layout="topbar"] .shell.career .sidebar .nav-find { width: auto; margin: 0 6px 0 0; padding: 4px 8px; }
+[data-layout="topbar"] .shell.career .sidebar .nav-find .nav-label { display: none; }
+[data-layout="topbar"] .shell.career .sidebar .menu-simple .nav-group { display: flex; align-items: center; gap: 2px; flex-wrap: nowrap; }
+[data-layout="topbar"] .shell.career .sidebar .nav-groups button.nav { width: auto; white-space: nowrap; }
+[data-layout="topbar"] .shell.career .sidebar .menu-simple .nav-items { display: flex; align-items: center; padding: 0 6px 0 2px; margin: 0; border-left: none; }
+[data-layout="topbar"] .shell.career .sidebar .menu-simple .nav-items ul { display: flex; flex-wrap: wrap; }
+[data-layout="topbar"] .shell.career .sidebar button.nav.nav-head { padding: 4px 8px; font-size: 12.5px; }
+[data-layout="topbar"] .shell.career .sidebar button.nav.nav-head.here { box-shadow: inset 0 -3px 0 var(--accent); }
+[data-layout="topbar"] .shell.career .sidebar .nav-chev { display: none; }
+[data-layout="topbar"] .shell.career .sidebar .nav-more { width: auto; padding: 4px 6px; }
+[data-layout="topbar"] .shell.career .sidebar .nav-more .nav-label { margin: 0; }
+[data-layout="topbar"] .shell.career .sidebar .nav-pin { display: none !important; }
+[data-layout="topbar"] .shell.career .sidebar .menu-mode { display: none; }
+[data-layout="topbar"] .shell.career .sidebar .nav-find kbd { display: none; }
+[data-layout="topbar"] .shell.career .sidebar .nav-pins .nav-group-label { display: none; }
+
+/* ----- Go to (Ctrl+K) ----- */
+.goto-backdrop { align-items: start; place-items: start center; padding-top: 12vh; }
+.goto {
+  width: min(640px, 92vw); max-height: 70vh; display: flex; flex-direction: column; overflow: hidden;
+  background: var(--surface); color: var(--text); border: 1px solid var(--border); border-radius: 10px; box-shadow: 0 18px 50px #0007;
+}
+.goto-input { display: flex; align-items: center; gap: 10px; padding: 10px 14px; border-bottom: 1px solid var(--border); color: var(--muted); }
+.goto-input input { flex: 1; border: none; outline: none; background: transparent; color: var(--text); font-size: 15px; padding: 4px 0; margin: 0; box-shadow: none; }
+.goto kbd { color: var(--muted); border-color: var(--border); }
+.goto-list { list-style: none; margin: 0; padding: 4px; overflow: auto; flex: 1; }
+.goto-list li { display: flex; align-items: center; border-radius: 6px; }
+.goto-list li.on { background: var(--surface-2); box-shadow: inset 3px 0 0 var(--accent); }
+.goto-list .goto-hint { padding: 4px 10px; font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.06em; }
+.goto-go {
+  flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; padding: 7px 10px; margin: 0;
+  background: none; border: none; color: inherit; text-align: left; cursor: pointer;
+}
+.goto-go .icon { flex: none; color: var(--muted); }
+.goto-list li.on .goto-go .icon { color: var(--accent); }
+.goto-name { display: grid; flex: none; width: 190px; }
+.goto-name strong { font-size: 13.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.goto-name small { color: var(--muted); font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.goto-tip { flex: 1; min-width: 0; color: var(--muted); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.goto-pin { background: none; border: none; margin: 0 4px 0 0; padding: 5px; border-radius: 4px; color: var(--muted); opacity: 0; line-height: 0; cursor: pointer; }
+.goto-list li.on .goto-pin, .goto-pin.pinned, .goto-pin:focus-visible { opacity: 1; }
+.goto-pin.pinned { color: var(--accent); }
+.goto-pin:hover { background: var(--surface); color: var(--text); }
+.goto-ask .goto-name small { font-style: italic; }
+.goto-foot { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 7px 14px; border-top: 1px solid var(--border); }
+[data-layout="topbar"] .shell.career .sidebar .menu-simple .nav-pins { border-bottom: none; padding-bottom: 0; margin: 0; }

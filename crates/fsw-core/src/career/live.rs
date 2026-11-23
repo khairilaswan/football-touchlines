@@ -1,0 +1,495 @@
+//! The player's match, played live: the engine runs a little at a time so the
+//! manager can make substitutions, change tactics and shout from the
+//! touchline, while the day's other scores come in.
+
+use serde::{Deserialize, Serialize};
+
+use super::{conclude_fixture, finish_matchday, other_fixtures_today, prepare_fixture, Career, PlayedMatch, Prepared};
+use crate::matchsim::engine::{LiveChunk, LiveMatch, LiveSnapshot, MatchCommand, Shout};
+use crate::matchsim::{self, EventKind, MatchOutcome, TeamSheet, Weather};
+use crate::model::{Id, World};
+use crate::pack::Pack;
+
+/// A match in progress. Lives in memory only; leaving the app mid-match
+/// simply replays it from kick-off next time (the seed is fixed).
+pub struct LiveSession {
+    prep: Prepared,
+    live: LiveMatch,
+    /// 0 when the player's club is at home, 1 away.
+    side: usize,
+    /// Whether the player may change things (manager seat).
+    controls: bool,
+    others: Vec<(Prepared, MatchOutcome)>,
+    /// Talks given after the final whistle: (player, or everyone who played
+    /// when `None`; mood change), applied when the match is wrapped up.
+    post_talks: Vec<(Option<Id>, i32)>,
+    /// How much more each dressing-room audience will listen to, by
+    /// "phase:audience"; filled on first use.
+    patience: std::collections::HashMap<String, i32>,
+    /// Breaks at which someone else has already spoken to the team.
+    guests: Vec<(super::teamtalk::Phase, u8)>,
+    /// Players singled out by name in a team talk, per break.
+    singled: Vec<(super::teamtalk::Phase, u8, Id)>,
+    /// Other mood changes after the final whistle (someone else's speech,
+    /// talking on too long), applied with the talks.
+    post_moods: Vec<(Option<Id>, i32)>,
+    /// How far AI-led talks have moved each thing at each break, by
+    /// "period:what"; the per-break caps are measured against it.
+    led: std::collections::HashMap<String, f32>,
+    /// What kind of match this is, in words ("a friendly (...)", "a cup
+    /// tie in the ..."), for everyone who talks about it.
+    occasion: String,
+    /// Colour commentary lines already used in this match.
+    colour_said: Vec<String>,
+    /// What the manager did at the final whistle, applied when the match
+    /// is wrapped up (see `whistle`).
+    whistle: Vec<super::whistle::Done>,
+    /// The manager's touchline record in this match: warnings, cards,
+    /// confrontations (see `confront`).
+    touch: super::confront::Touch,
+}
+
+/// Another match today, revealed minute by minute in the scores ticker.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct OtherMatch {
+    pub fixture_id: u32,
+    pub competition_id: Id,
+    pub competition: String,
+    pub home_id: Id,
+    pub away_id: Id,
+    pub home: String,
+    pub away: String,
+    /// (minute, team) of each goal, in order.
+    pub goals: Vec<(u16, u8)>,
+    pub penalties: Option<(u8, u8)>,
+    /// Kick-off, "17:30".
+    #[serde(default)]
+    pub kickoff: String,
+    /// Minutes on the clock between this match's kick-off and the user's
+    /// (positive: it started earlier), so the ticker shows it as of now.
+    #[serde(default)]
+    pub offset: i32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct LiveStart {
+    pub fixture_id: u32,
+    pub competition_id: Id,
+    pub competition: String,
+    /// Whether the competition has a league table (for the live table).
+    pub league: bool,
+    pub home: TeamSheet,
+    pub away: TeamSheet,
+    pub side: u8,
+    pub controls: bool,
+    pub stadium: String,
+    pub weather: Weather,
+    /// Weather, pitch, temperature and the referee.
+    pub conditions: super::extra::conditions::Conditions,
+    pub fps: f32,
+    pub frame_len: usize,
+    pub pitch_length: f32,
+    pub pitch_width: f32,
+    /// Player id in each of the 22 replay slots at kick-off.
+    pub slot_players: Vec<Id>,
+    pub others: Vec<OtherMatch>,
+    pub snapshot: LiveSnapshot,
+    /// The manager is serving a touchline ban: he watches from the stands.
+    #[serde(default)]
+    pub touchline_ban: bool,
+}
+
+/// Kicks off today's match for the player's club.
+pub fn start(world: &World, career: &Career) -> Result<(LiveSession, LiveStart), String> {
+    let idx = career
+        .season
+        .fixtures
+        .iter()
+        .position(|f| f.date == career.date && f.result.is_none() && (f.home == career.club_id || f.away == career.club_id))
+        .ok_or("no match today")?;
+    let prep = prepare_fixture(world, career, idx);
+    let fixture = career.season.fixtures[idx].clone();
+    let side = usize::from(fixture.away == career.club_id);
+    let controls = career.manages(career.club_id);
+    let manual = prep.manual;
+
+    let comp_name = |id: Id| world.competitions.iter().find(|c| c.id == id).map(|c| c.name.clone()).unwrap_or_default();
+    let club_name = |id: Id| world.club(id).map(|c| c.short_name.clone()).unwrap_or_default();
+    let mut others = Vec::new();
+    let mut ticker = Vec::new();
+    for i in other_fixtures_today(career) {
+        let p = prepare_fixture(world, career, i);
+        let outcome = matchsim::quick::simulate(&p.home, &p.away, &p.cond);
+        let f = &career.season.fixtures[i];
+        let goals = outcome
+            .events
+            .iter()
+            .filter_map(|e| match e.kind {
+                EventKind::Goal { .. } => Some((e.minute, e.team)),
+                _ => None,
+            })
+            .collect();
+        ticker.push(OtherMatch {
+            fixture_id: f.id,
+            competition_id: f.competition_id,
+            competition: comp_name(f.competition_id),
+            home_id: f.home,
+            away_id: f.away,
+            home: club_name(f.home),
+            away: club_name(f.away),
+            goals,
+            penalties: outcome.penalties,
+            kickoff: super::tv::clock(f.ko()),
+            offset: i32::from(career.season.fixtures[idx].ko()) - i32::from(f.ko()),
+        });
+        others.push((p, outcome));
+    }
+    // The player's own competition first.
+    ticker.sort_by_key(|o| (o.competition_id != fixture.competition_id, o.competition_id, -o.offset, o.fixture_id));
+
+    let live = LiveMatch::new(prep.home.clone(), prep.away.clone(), prep.cond.clone(), manual);
+    let banned = controls && super::confront::banned_today(career, fixture.kind);
+    let start = LiveStart {
+        fixture_id: fixture.id,
+        competition_id: fixture.competition_id,
+        competition: if fixture.kind == super::FixtureKind::Friendly { "Friendly".to_string() } else { comp_name(fixture.competition_id) },
+        league: world.competitions.iter().any(|c| c.id == fixture.competition_id && c.kind == crate::model::CompetitionKind::League),
+        home: prep.home.clone(),
+        away: prep.away.clone(),
+        side: side as u8,
+        controls,
+        stadium: prep.stadium.clone(),
+        weather: prep.weather,
+        conditions: prep.conditions.clone(),
+        fps: live.fps(),
+        frame_len: live.frame_len(),
+        pitch_length: prep.cond.pitch_length,
+        pitch_width: prep.cond.pitch_width,
+        slot_players: prep.home.starters.iter().chain(&prep.away.starters).map(|p| p.id).collect(),
+        others: ticker,
+        snapshot: live.snapshot(),
+        touchline_ban: banned,
+    };
+    Ok((
+        LiveSession {
+            prep,
+            live,
+            side,
+            controls,
+            others,
+            post_talks: Vec::new(),
+            patience: Default::default(),
+            guests: Vec::new(),
+            singled: Vec::new(),
+            post_moods: Vec::new(),
+            led: Default::default(),
+            occasion: fixture.occasion(world),
+            colour_said: Vec::new(),
+            whistle: Vec::new(),
+            touch: super::confront::Touch { banned, ..Default::default() },
+        },
+        start,
+    ))
+}
+
+impl LiveSession {
+    pub fn advance(&mut self, seconds: f32) -> LiveChunk {
+        self.live.advance(seconds)
+    }
+
+    /// The analysis so far, for the touchline's analysis view.
+    pub fn analysis(&self) -> super::tactics_lab::AnalysisView {
+        let [home, away] = self.live.sheets();
+        let snap = self.live.snapshot();
+        let club = if self.side == 0 { home.club_id } else { away.club_id };
+        super::tactics_lab::analysis_view(home, away, snap.score, &self.live.analysis(), club)
+    }
+
+    pub fn command(&mut self, cmd: MatchCommand) -> Result<(String, LiveSnapshot), String> {
+        if !self.controls {
+            return Err("only the manager can change things during the match".into());
+        }
+        if matches!(cmd, MatchCommand::Shout { .. } | MatchCommand::Brief { .. } | MatchCommand::Grate { .. }) {
+            if let Some(why) = super::confront::voice_blocked(self, false) {
+                return Err(why);
+            }
+        }
+        let line = self.live.command(self.side, cmd)?;
+        Ok((line, self.live.snapshot()))
+    }
+
+    /// The manager's touchline record in this match.
+    pub fn touch(&self) -> &super::confront::Touch {
+        &self.touch
+    }
+
+    pub(crate) fn touch_mut(&mut self) -> &mut super::confront::Touch {
+        &mut self.touch
+    }
+
+    /// A touchline moment moves a side's mood, fire and focus (already
+    /// capped); `team` 0 home, 1 away.
+    pub(crate) fn nudge(&mut self, team: usize, change: [f32; 3]) -> Result<(), String> {
+        if !self.controls {
+            return Err("only the manager can change things during the match".into());
+        }
+        self.live.command(team, super::confront::nudge_command(change)).map(|_| ())
+    }
+
+    /// 0 when the player's club is at home, 1 away.
+    pub fn side(&self) -> usize {
+        self.side
+    }
+
+    pub fn sheets(&self) -> &[TeamSheet; 2] {
+        self.live.sheets()
+    }
+
+    pub fn snapshot(&self) -> LiveSnapshot {
+        self.live.snapshot()
+    }
+
+    /// Goals, cards, injuries and changes so far.
+    pub fn events(&self) -> &[crate::matchsim::MatchEvent] {
+        self.live.events()
+    }
+
+    /// What kind of match this is, in words for prompts and lines: "a
+    /// friendly (...)", "a league match in the ...", "a cup tie in the ...".
+    pub fn occasion(&self) -> &str {
+        &self.occasion
+    }
+
+    /// One prompt line saying what kind of match this is, so nobody calls a
+    /// friendly a cup tie.
+    pub fn occasion_line(&self) -> String {
+        format!("This match is {}. Describe it only as that.", self.occasion)
+    }
+
+    /// Colour commentary lines used so far in this match.
+    pub fn colour_said(&self) -> &[String] {
+        &self.colour_said
+    }
+
+    /// Remembers colour commentary lines (the last 24).
+    pub fn note_colour(&mut self, lines: impl IntoIterator<Item = String>) {
+        self.colour_said.extend(lines);
+        let n = self.colour_said.len();
+        if n > 24 {
+            self.colour_said.drain(..n - 24);
+        }
+    }
+
+    pub fn stadium(&self) -> &str {
+        &self.prep.stadium
+    }
+
+    pub fn weather(&self) -> Weather {
+        self.prep.weather
+    }
+
+    pub fn finished(&self) -> bool {
+        self.live.finished()
+    }
+
+    /// A talk after the final whistle, to the whole team or one player. It
+    /// changes moods in the career once the match is wrapped up; one talk to
+    /// the team and one to each player.
+    pub fn post_talk(&mut self, shout: Shout, player: Option<Id>) -> Result<String, String> {
+        if !self.controls {
+            return Err("only the manager gives the team talk".into());
+        }
+        if !self.live.finished() {
+            return Err("the match is not over yet".into());
+        }
+        if self.post_talks.iter().any(|(p, _)| *p == player) {
+            return Err(if player.is_some() { "you have already spoken to that player" } else { "you have already given the team talk" }.into());
+        }
+        let snap = self.live.snapshot();
+        let diff = i32::from(snap.score[self.side]) - i32::from(snap.score[1 - self.side]);
+        let rating = match player {
+            Some(p) => {
+                snap.players.iter().find(|x| x.id == p && usize::from(x.team) == self.side).map(|x| x.rating).ok_or("that player is not in your squad today")?
+            }
+            None => 6.8,
+        };
+        let (delta, line) = super::teamtalk::after_match(shout, diff, rating, player.is_some());
+        self.post_talks.push((player, delta));
+        Ok(line.to_string())
+    }
+
+    /// Spends `cost` of an audience's patience (starting from `start` the
+    /// first time). Returns what was left before and after.
+    pub fn listen(&mut self, key: &str, start: i32, cost: i32) -> (i32, i32) {
+        // Each break has its own talk (half time, before extra time).
+        let key = format!("{}:{key}", self.period());
+        let left = self.patience.entry(key).or_insert(start);
+        let before = *left;
+        *left = (*left - cost).max(0);
+        (before, *left)
+    }
+
+    /// Patience left for an audience, if it has been spoken to.
+    pub fn patience_left(&self, key: &str) -> Option<i32> {
+        self.patience.get(&format!("{}:{key}", self.period())).copied()
+    }
+
+    fn period(&self) -> u8 {
+        self.live.snapshot().period
+    }
+
+    /// Whether someone else has spoken to the team at this break.
+    pub fn guest_spoke(&self, phase: super::teamtalk::Phase) -> bool {
+        self.guests.contains(&(phase, self.period()))
+    }
+
+    pub fn mark_guest(&mut self, phase: super::teamtalk::Phase) {
+        let p = self.period();
+        self.guests.push((phase, p));
+    }
+
+    /// Marks a player singled out by name at this break; false if he
+    /// already was.
+    pub fn single_out(&mut self, phase: super::teamtalk::Phase, player: Id) -> bool {
+        let p = self.period();
+        if self.singled.contains(&(phase, p, player)) {
+            return false;
+        }
+        self.singled.push((phase, p, player));
+        true
+    }
+
+    /// A mood change after the final whistle that is not the manager's own
+    /// talk (someone else's speech, or talking on too long).
+    pub fn post_mood(&mut self, player: Option<Id>, delta: i32) -> Result<(), String> {
+        if !self.controls {
+            return Err("only the manager runs the dressing room".into());
+        }
+        if !self.live.finished() {
+            return Err("the match is not over yet".into());
+        }
+        self.post_moods.push((player, delta));
+        Ok(())
+    }
+
+    /// How much of `want` an AI-led talk may still move `key` at this break:
+    /// at most `line` per line, and `total` over the whole break either
+    /// way. Records what it allows.
+    pub fn allow(&mut self, key: &str, want: f32, line: f32, total: f32) -> f32 {
+        if !want.is_finite() || want == 0.0 {
+            return 0.0;
+        }
+        let key = format!("{}:{key}", self.period());
+        let so_far = self.led.get(&key).copied().unwrap_or(0.0);
+        let x = want.clamp(-line, line).clamp(-total - so_far, total - so_far);
+        // Already past the cap one way: nothing more that way.
+        let x = if (so_far >= total && x > 0.0) || (so_far <= -total && x < 0.0) { 0.0 } else { x };
+        if x != 0.0 {
+            *self.led.entry(key).or_default() += x;
+        }
+        x
+    }
+
+    /// Like `allow`, but over the whole match rather than one break.
+    pub fn allow_match(&mut self, key: &str, want: f32, line: f32, total: f32) -> f32 {
+        if !want.is_finite() || want == 0.0 {
+            return 0.0;
+        }
+        let key = format!("match:{key}");
+        let so_far = self.led.get(&key).copied().unwrap_or(0.0);
+        let x = want.clamp(-line, line).clamp(-total - so_far, total - so_far);
+        let x = if (so_far >= total && x > 0.0) || (so_far <= -total && x < 0.0) { 0.0 } else { x };
+        if x != 0.0 {
+            *self.led.entry(key).or_default() += x;
+        }
+        x
+    }
+
+    /// Mood changes after the final whistle from an AI-led talk (already
+    /// capped), applied when the match is wrapped up.
+    pub fn post_verdict(&mut self, team: i32, players: &[(Id, i32)]) -> Result<(), String> {
+        if !self.controls {
+            return Err("only the manager runs the dressing room".into());
+        }
+        if !self.live.finished() {
+            return Err("the match is not over yet".into());
+        }
+        if team != 0 {
+            self.post_moods.push((None, team));
+        }
+        for &(p, d) in players {
+            if d != 0 {
+                self.post_moods.push((Some(p), d));
+            }
+        }
+        Ok(())
+    }
+
+    /// Whether the manager has already given this post-match talk.
+    pub fn post_talk_given(&self, player: Option<Id>) -> bool {
+        self.post_talks.iter().any(|(p, _)| *p == player)
+    }
+
+    pub fn controls(&self) -> bool {
+        self.controls
+    }
+
+    /// Today's fixture.
+    pub fn fixture<'a>(&self, career: &'a Career) -> &'a super::Fixture {
+        &career.season.fixtures[self.prep.idx]
+    }
+
+    /// Weather, pitch and the referee.
+    pub fn conditions(&self) -> &super::extra::conditions::Conditions {
+        &self.prep.conditions
+    }
+
+    /// Full-time actions taken so far.
+    pub fn whistle(&self) -> &[super::whistle::Done] {
+        &self.whistle
+    }
+
+    pub fn whistle_done(&self, act: super::whistle::Act) -> bool {
+        self.whistle.iter().any(|d| d.act == act)
+    }
+
+    pub(crate) fn push_whistle(&mut self, d: super::whistle::Done) {
+        self.whistle.push(d);
+    }
+
+    pub fn fixture_id(&self, career: &Career) -> u32 {
+        career.season.fixtures[self.prep.idx].id
+    }
+}
+
+/// Plays out whatever is left, applies every result and ends the day.
+pub fn finish(world: &mut World, career: &mut Career, pack: &Pack, session: LiveSession) -> PlayedMatch {
+    let LiveSession { prep, live, others, side, mut post_talks, post_moods, whistle, touch, .. } = session;
+    let kind = career.season.fixtures[prep.idx].kind;
+    let referee = prep.conditions.referee;
+    post_talks.extend(post_moods);
+    let played_ids: Vec<Id> = live.snapshot().players.iter().filter(|p| usize::from(p.team) == side && p.minutes > 0).map(|p| p.id).collect();
+    if !post_talks.is_empty() {
+        for (who, delta) in post_talks {
+            match who {
+                Some(p) => career.talk.shift_mood(p, delta),
+                None => played_ids.iter().for_each(|&p| career.talk.shift_mood(p, delta)),
+            }
+        }
+    }
+    career.statlab.pending_talks = live.snapshot().shouts;
+    let outcome = live.finish();
+    let played = conclude_fixture(world, career, prep, outcome);
+    career.last_match = Some(played.clone());
+    finish_matchday(world, career, pack, others);
+    let f = &played.fixture;
+    let opponent = if f.home == career.club_id { f.away } else { f.home };
+    if !whistle.is_empty() {
+        super::whistle::apply(world, career, f.id, opponent, &played_ids, whistle);
+    }
+    if !touch.log.is_empty() {
+        let rival = super::pds::club_manager(world, opponent).map(|s| s.id);
+        super::confront::apply(world, career, f.id, opponent, touch, kind, referee, rival);
+    }
+    played
+}

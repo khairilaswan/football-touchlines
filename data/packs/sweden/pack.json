@@ -1,0 +1,58 @@
+{
+ "key": "sweden",
+ "name": "Sweden: fictional top two divisions",
+ "country": "Sweden",
+ "nation_code": "SWE",
+ "start_date": "2026-07-01",
+ "regions": [
+  {
+   "name": "Norrland",
+   "half": "north"
+  },
+  {
+   "name": "Svealand",
+   "half": "north"
+  },
+  {
+   "name": "Stockholm",
+   "half": "north"
+  },
+  {
+   "name": "Västra Götaland",
+   "half": "south"
+  },
+  {
+   "name": "Östra Götaland",
+   "half": "south"
+  },
+  {
+   "name": "Skåne",
+   "half": "south"
+  },
+  {
+   "name": "Småland",
+   "half": "south"
+  }
+ ],
+ "coefficient": 28.0,
+ "nation": {
+  "association": "Swedish Football Association",
+  "short_name": "Sweden",
+  "nickname": "Blågult",
+  "region": "Northern Europe",
+  "capital": "Stockholm",
+  "population_m": 10.5,
+  "currency": "Swedish krona",
+  "exchange_rate": 13.6,
+  "reputation": 68,
+  "youth_rating": 66,
+  "game_importance": 80,
+  "development": 76,
+  "economy": 90,
+  "national_stadium": {
+   "name": "Nationalarenan Tre Kronor",
+   "city": "Stockholm",
+   "capacity": 50000
+  }
+ }
+}

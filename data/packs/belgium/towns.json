@@ -1,0 +1,177 @@
+[
+ {
+  "name": "Brussel",
+  "region": "Brussel",
+  "population_k": 1200
+ },
+ {
+  "name": "Antwerpen",
+  "region": "Antwerpen",
+  "population_k": 530
+ },
+ {
+  "name": "Gent",
+  "region": "Oost-Vlaanderen",
+  "population_k": 265
+ },
+ {
+  "name": "Charleroi",
+  "region": "Hainaut",
+  "population_k": 202
+ },
+ {
+  "name": "Liège",
+  "region": "Liège",
+  "population_k": 197
+ },
+ {
+  "name": "Brugge",
+  "region": "West-Vlaanderen",
+  "population_k": 119
+ },
+ {
+  "name": "Namur",
+  "region": "Namur",
+  "population_k": 113
+ },
+ {
+  "name": "Leuven",
+  "region": "Vlaams-Brabant",
+  "population_k": 102
+ },
+ {
+  "name": "Mons",
+  "region": "Hainaut",
+  "population_k": 96
+ },
+ {
+  "name": "Aalst",
+  "region": "Oost-Vlaanderen",
+  "population_k": 88
+ },
+ {
+  "name": "Mechelen",
+  "region": "Antwerpen",
+  "population_k": 87
+ },
+ {
+  "name": "La Louvière",
+  "region": "Hainaut",
+  "population_k": 81
+ },
+ {
+  "name": "Hasselt",
+  "region": "Limburg",
+  "population_k": 79
+ },
+ {
+  "name": "Kortrijk",
+  "region": "West-Vlaanderen",
+  "population_k": 78
+ },
+ {
+  "name": "Oostende",
+  "region": "West-Vlaanderen",
+  "population_k": 72
+ },
+ {
+  "name": "Tournai",
+  "region": "Hainaut",
+  "population_k": 69
+ },
+ {
+  "name": "Genk",
+  "region": "Limburg",
+  "population_k": 66
+ },
+ {
+  "name": "Seraing",
+  "region": "Liège",
+  "population_k": 64
+ },
+ {
+  "name": "Roeselare",
+  "region": "West-Vlaanderen",
+  "population_k": 64
+ },
+ {
+  "name": "Mouscron",
+  "region": "Hainaut",
+  "population_k": 59
+ },
+ {
+  "name": "Verviers",
+  "region": "Liège",
+  "population_k": 55
+ },
+ {
+  "name": "Beveren",
+  "region": "Oost-Vlaanderen",
+  "population_k": 48
+ },
+ {
+  "name": "Turnhout",
+  "region": "Antwerpen",
+  "population_k": 45
+ },
+ {
+  "name": "Deinze",
+  "region": "Oost-Vlaanderen",
+  "population_k": 44
+ },
+ {
+  "name": "Lokeren",
+  "region": "Oost-Vlaanderen",
+  "population_k": 42
+ },
+ {
+  "name": "Sint-Truiden",
+  "region": "Limburg",
+  "population_k": 41
+ },
+ {
+  "name": "Geel",
+  "region": "Antwerpen",
+  "population_k": 41
+ },
+ {
+  "name": "Waregem",
+  "region": "West-Vlaanderen",
+  "population_k": 38
+ },
+ {
+  "name": "Lier",
+  "region": "Antwerpen",
+  "population_k": 36
+ },
+ {
+  "name": "Lommel",
+  "region": "Limburg",
+  "population_k": 35
+ },
+ {
+  "name": "Wavre",
+  "region": "Brabant wallon",
+  "population_k": 34
+ },
+ {
+  "name": "Arlon",
+  "region": "Luxembourg",
+  "population_k": 30
+ },
+ {
+  "name": "Westerlo",
+  "region": "Antwerpen",
+  "population_k": 25
+ },
+ {
+  "name": "Denderleeuw",
+  "region": "Oost-Vlaanderen",
+  "population_k": 21
+ },
+ {
+  "name": "Eupen",
+  "region": "Liège",
+  "population_k": 20
+ }
+]

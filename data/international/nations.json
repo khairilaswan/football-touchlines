@@ -1,0 +1,6075 @@
+{
+ "nations": [
+  {
+   "code": "ALB",
+   "name": "Albania",
+   "confed": "Europe",
+   "shadow": true,
+   "strength": 70,
+   "reputation": 58,
+   "development": 56,
+   "economy": 46,
+   "game_importance": 90,
+   "capital": "Tirana",
+   "stadium": "Arena Kombetare",
+   "capacity": 22000,
+   "nickname": "Red and Blacks",
+   "colours": [
+    "#E41E20",
+    "#000000"
+   ],
+   "cultures": {
+    "albanian": 100
+   },
+   "language": "Albanian",
+   "leagues": [
+    "ITA",
+    "TUR",
+    "GRE",
+    "SUI"
+   ]
+  },
+  {
+   "code": "AND",
+   "name": "Andorra",
+   "confed": "Europe",
+   "shadow": true,
+   "strength": 48,
+   "reputation": 30,
+   "development": 34,
+   "economy": 60,
+   "game_importance": 60,
+   "capital": "Andorra la Vella",
+   "stadium": "Estadi Nacional",
+   "capacity": 3300,
+   "nickname": "Tricolours",
+   "colours": [
+    "#10069F",
+    "#FEDF00"
+   ],
+   "cultures": {
+    "andorran": 100
+   },
+   "language": "Catalan",
+   "leagues": [
+    "ESP",
+    "FRA"
+   ]
+  },
+  {
+   "code": "ARM",
+   "name": "Armenia",
+   "confed": "Europe",
+   "shadow": true,
+   "strength": 62,
+   "reputation": 45,
+   "development": 50,
+   "economy": 42,
+   "game_importance": 85,
+   "capital": "Yerevan",
+   "stadium": "Vazgen Sargsyan Republican Stadium",
+   "capacity": 14400,
+   "nickname": "The Eagles",
+   "colours": [
+    "#D90012",
+    "#0033A0"
+   ],
+   "cultures": {
+    "armenian": 100
+   },
+   "language": "Armenian",
+   "leagues": [
+    "UKR",
+    "ROU",
+    "CYP"
+   ]
+  },
+  {
+   "code": "AZE",
+   "name": "Azerbaijan",
+   "confed": "Europe",
+   "shadow": true,
+   "strength": 60,
+   "reputation": 44,
+   "development": 50,
+   "economy": 52,
+   "game_importance": 82,
+   "capital": "Baku",
+   "stadium": "Baku Olympic Stadium",
+   "capacity": 68700,
+   "nickname": "The Crescents",
+   "colours": [
+    "#00B5E2",
+    "#EF3340"
+   ],
+   "cultures": {
+    "azeri": 100
+   },
+   "language": "Azerbaijani",
+   "leagues": [
+    "TUR",
+    "UKR"
+   ]
+  },
+  {
+   "code": "BLR",
+   "name": "Belarus",
+   "confed": "Europe",
+   "shadow": true,
+   "strength": 60,
+   "reputation": 42,
+   "development": 54,
+   "economy": 46,
+   "game_importance": 84,
+   "capital": "Minsk",
+   "stadium": "Dinamo Stadium",
+   "capacity": 22000,
+   "nickname": "The Whites",
+   "colours": [
+    "#C8313E",
+    "#4AA657"
+   ],
+   "cultures": {
+    "belarusian": 100
+   },
+   "language": "Belarusian",
+   "leagues": [
+    "UKR",
+    "POL",
+    "SRB"
+   ]
+  },
+  {
+   "code": "BUL",
+   "name": "Bulgaria",
+   "confed": "Europe",
+   "shadow": true,
+   "strength": 62,
+   "reputation": 50,
+   "development": 54,
+   "economy": 48,
+   "game_importance": 88,
+   "capital": "Sofia",
+   "stadium": "Vasil Levski National Stadium",
+   "capacity": 43000,
+   "nickname": "The Lions",
+   "colours": [
+    "#FFFFFF",
+    "#00966E"
+   ],
+   "cultures": {
+    "bulgarian": 100
+   },
+   "language": "Bulgarian",
+   "leagues": [
+    "ROU",
+    "GRE",
+    "TUR",
+    "POL"
+   ]
+  },
+  {
+   "code": "EST",
+   "name": "Estonia",
+   "confed": "Europe",
+   "shadow": true,
+   "strength": 56,
+   "reputation": 40,
+   "development": 52,
+   "economy": 70,
+   "game_importance": 78,
+   "capital": "Tallinn",
+   "stadium": "A. Le Coq Arena",
+   "capacity": 14300,
+   "nickname": "Blue-Black-Whites",
+   "colours": [
+    "#0072CE",
+    "#000000"
+   ],
+   "cultures": {
+    "estonian": 100
+   },
+   "language": "Estonian",
+   "leagues": [
+    "NOR",
+    "SWE",
+    "POL",
+    "DEN"
+   ]
+  },
+  {
+   "code": "FRO",
+   "name": "Faroe Islands",
+   "confed": "Europe",
+   "shadow": true,
+   "strength": 52,
+   "reputation": 34,
+   "development": 46,
+   "economy": 72,
+   "game_importance": 72,
+   "capital": "Torshavn",
+   "stadium": "Torsvollur",
+   "capacity": 5000,
+   "nickname": "The Islanders",
+   "colours": [
+    "#FFFFFF",
+    "#0065BD"
+   ],
+   "cultures": {
+    "faroese": 100
+   },
+   "language": "Faroese",
+   "leagues": [
+    "DEN",
+    "NOR",
+    "SWE"
+   ]
+  },
+  {
+   "code": "FIN",
+   "name": "Finland",
+   "confed": "Europe",
+   "shadow": true,
+   "strength": 65,
+   "reputation": 52,
+   "development": 64,
+   "economy": 86,
+   "game_importance": 78,
+   "capital": "Helsinki",
+   "stadium": "Helsinki Olympic Stadium",
+   "capacity": 36200,
+   "nickname": "Eagle-owls",
+   "colours": [
+    "#FFFFFF",
+    "#002F6C"
+   ],
+   "cultures": {
+    "finnish": 100
+   },
+   "language": "Finnish",
+   "leagues": [
+    "SWE",
+    "NOR",
+    "DEN",
+    "GER",
+    "SCO"
+   ]
+  },
+  {
+   "code": "GEO",
+   "name": "Georgia",
+   "confed": "Europe",
+   "shadow": true,
+   "strength": 72,
+   "reputation": 58,
+   "development": 58,
+   "economy": 44,
+   "game_importance": 92,
+   "capital": "Tbilisi",
+   "stadium": "Boris Paichadze Dinamo Arena",
+   "capacity": 54200,
+   "nickname": "The Crusaders",
+   "colours": [
+    "#FFFFFF",
+    "#DA291C"
+   ],
+   "cultures": {
+    "georgian": 100
+   },
+   "language": "Georgian",
+   "leagues": [
+    "FRA",
+    "ESP",
+    "GER",
+    "TUR",
+    "GRE"
+   ]
+  },
+  {
+   "code": "GIB",
+   "name": "Gibraltar",
+   "confed": "Europe",
+   "shadow": true,
+   "strength": 44,
+   "reputation": 26,
+   "development": 30,
+   "economy": 70,
+   "game_importance": 55,
+   "capital": "Gibraltar",
+   "stadium": "Europa Point Stadium",
+   "capacity": 8000,
+   "nickname": "The Rock",
+   "colours": [
+    "#DA291C",
+    "#FFFFFF"
+   ],
+   "cultures": {
+    "gibraltarian": 100
+   },
+   "language": "English",
+   "leagues": [
+    "ENG",
+    "ESP"
+   ]
+  },
+  {
+   "code": "ISL",
+   "name": "Iceland",
+   "confed": "Europe",
+   "shadow": true,
+   "strength": 64,
+   "reputation": 52,
+   "development": 60,
+   "economy": 84,
+   "game_importance": 82,
+   "capital": "Reykjavik",
+   "stadium": "Laugardalsvollur",
+   "capacity": 9800,
+   "nickname": "Our Boys",
+   "colours": [
+    "#02529C",
+    "#DC1E35"
+   ],
+   "cultures": {
+    "icelandic": 100
+   },
+   "language": "Icelandic",
+   "leagues": [
+    "DEN",
+    "NOR",
+    "SWE",
+    "NED",
+    "BEL"
+   ]
+  },
+  {
+   "code": "ISR",
+   "name": "Israel",
+   "confed": "Europe",
+   "shadow": true,
+   "strength": 66,
+   "reputation": 55,
+   "development": 62,
+   "economy": 80,
+   "game_importance": 85,
+   "capital": "Jerusalem",
+   "stadium": "Teddy Stadium",
+   "capacity": 31700,
+   "nickname": "The Blue and Whites",
+   "colours": [
+    "#FFFFFF",
+    "#0038B8"
+   ],
+   "cultures": {
+    "hebrew": 100
+   },
+   "language": "Hebrew",
+   "leagues": [
+    "BEL",
+    "AUT",
+    "GRE",
+    "CYP"
+   ]
+  },
+  {
+   "code": "KAZ",
+   "name": "Kazakhstan",
+   "confed": "Europe",
+   "shadow": true,
+   "strength": 60,
+   "reputation": 42,
+   "development": 50,
+   "economy": 56,
+   "game_importance": 80,
+   "capital": "Astana",
+   "stadium": "Astana Arena",
+   "capacity": 30200,
+   "nickname": "The Steppe Eagles",
+   "colours": [
+    "#00AFCA",
+    "#FEC50C"
+   ],
+   "cultures": {
+    "kazakh": 100
+   },
+   "language": "Kazakh",
+   "leagues": [
+    "UKR",
+    "TUR",
+    "POL"
+   ]
+  },
+  {
+   "code": "KVX",
+   "name": "Kosovo",
+   "confed": "Europe",
+   "shadow": true,
+   "strength": 66,
+   "reputation": 46,
+   "development": 52,
+   "economy": 38,
+   "game_importance": 90,
+   "capital": "Pristina",
+   "stadium": "Fadil Vokrri Stadium",
+   "capacity": 13900,
+   "nickname": "Dardanians",
+   "colours": [
+    "#244AA5",
+    "#D0A650"
+   ],
+   "cultures": {
+    "kosovar": 100
+   },
+   "language": "Albanian",
+   "leagues": [
+    "SUI",
+    "GER",
+    "AUT",
+    "SWE",
+    "NOR",
+    "BEL"
+   ]
+  },
+  {
+   "code": "LVA",
+   "name": "Latvia",
+   "confed": "Europe",
+   "shadow": true,
+   "strength": 55,
+   "reputation": 38,
+   "development": 50,
+   "economy": 64,
+   "game_importance": 76,
+   "capital": "Riga",
+   "stadium": "Daugava Stadium",
+   "capacity": 10500,
+   "nickname": "Red-White-Reds",
+   "colours": [
+    "#9E3039",
+    "#FFFFFF"
+   ],
+   "cultures": {
+    "latvian": 100
+   },
+   "language": "Latvian",
+   "leagues": [
+    "POL",
+    "CZE",
+    "SVK",
+    "NOR"
+   ]
+  },
+  {
+   "code": "LIE",
+   "name": "Liechtenstein",
+   "confed": "Europe",
+   "shadow": true,
+   "strength": 46,
+   "reputation": 28,
+   "development": 36,
+   "economy": 99,
+   "game_importance": 55,
+   "capital": "Vaduz",
+   "stadium": "Rheinpark Stadion",
+   "capacity": 7600,
+   "nickname": "The Blue-Reds",
+   "colours": [
+    "#002B7F",
+    "#CE1126"
+   ],
+   "cultures": {
+    "liechtensteiner": 100
+   },
+   "language": "German",
+   "leagues": [
+    "SUI",
+    "AUT"
+   ]
+  },
+  {
+   "code": "LTU",
+   "name": "Lithuania",
+   "confed": "Europe",
+   "shadow": true,
+   "strength": 56,
+   "reputation": 40,
+   "development": 50,
+   "economy": 66,
+   "game_importance": 76,
+   "capital": "Vilnius",
+   "stadium": "LFF Stadium",
+   "capacity": 5000,
+   "nickname": "Yellow-Green-Reds",
+   "colours": [
+    "#FDB913",
+    "#006A44"
+   ],
+   "cultures": {
+    "lithuanian": 100
+   },
+   "language": "Lithuanian",
+   "leagues": [
+    "POL",
+    "CZE",
+    "SVK",
+    "HUN"
+   ]
+  },
+  {
+   "code": "LUX",
+   "name": "Luxembourg",
+   "confed": "Europe",
+   "shadow": true,
+   "strength": 60,
+   "reputation": 42,
+   "development": 58,
+   "economy": 99,
+   "game_importance": 70,
+   "capital": "Luxembourg",
+   "stadium": "Stade de Luxembourg",
+   "capacity": 9400,
+   "nickname": "The Red Lions",
+   "colours": [
+    "#EA141D",
+    "#00A1DE"
+   ],
+   "cultures": {
+    "luxembourgish": 100
+   },
+   "language": "Luxembourgish",
+   "leagues": [
+    "BEL",
+    "FRA",
+    "GER",
+    "POR"
+   ]
+  },
+  {
+   "code": "MLT",
+   "name": "Malta",
+   "confed": "Europe",
+   "shadow": true,
+   "strength": 50,
+   "reputation": 34,
+   "development": 42,
+   "economy": 76,
+   "game_importance": 72,
+   "capital": "Valletta",
+   "stadium": "National Stadium, Ta' Qali",
+   "capacity": 16700,
+   "nickname": "The Knights",
+   "colours": [
+    "#FFFFFF",
+    "#CF142B"
+   ],
+   "cultures": {
+    "maltese": 100
+   },
+   "language": "Maltese",
+   "leagues": [
+    "ITA",
+    "CYP"
+   ]
+  },
+  {
+   "code": "MDA",
+   "name": "Moldova",
+   "confed": "Europe",
+   "shadow": true,
+   "strength": 54,
+   "reputation": 34,
+   "development": 44,
+   "economy": 36,
+   "game_importance": 74,
+   "capital": "Chisinau",
+   "stadium": "Zimbru Stadium",
+   "capacity": 10400,
+   "nickname": "The Tricolours",
+   "colours": [
+    "#0046AE",
+    "#FFD200"
+   ],
+   "cultures": {
+    "moldovan": 100
+   },
+   "language": "Romanian",
+   "leagues": [
+    "ROU",
+    "UKR",
+    "CYP"
+   ]
+  },
+  {
+   "code": "MKD",
+   "name": "North Macedonia",
+   "confed": "Europe",
+   "shadow": true,
+   "strength": 64,
+   "reputation": 50,
+   "development": 54,
+   "economy": 42,
+   "game_importance": 86,
+   "capital": "Skopje",
+   "stadium": "Tose Proeski Arena",
+   "capacity": 33000,
+   "nickname": "The Red Lions",
+   "colours": [
+    "#D20000",
+    "#FFE600"
+   ],
+   "cultures": {
+    "macedonian": 100
+   },
+   "language": "Macedonian",
+   "leagues": [
+    "ITA",
+    "TUR",
+    "CRO",
+    "SRB",
+    "GRE"
+   ]
+  },
+  {
+   "code": "SMR",
+   "name": "San Marino",
+   "confed": "Europe",
+   "shadow": true,
+   "strength": 40,
+   "reputation": 22,
+   "development": 28,
+   "economy": 80,
+   "game_importance": 50,
+   "capital": "San Marino",
+   "stadium": "San Marino Stadium",
+   "capacity": 7000,
+   "nickname": "La Serenissima",
+   "colours": [
+    "#5EB6E4",
+    "#FFFFFF"
+   ],
+   "cultures": {
+    "sammarinese": 100
+   },
+   "language": "Italian",
+   "leagues": [
+    "ITA"
+   ]
+  },
+  {
+   "code": "SVN",
+   "name": "Slovenia",
+   "confed": "Europe",
+   "shadow": true,
+   "strength": 72,
+   "reputation": 60,
+   "development": 64,
+   "economy": 76,
+   "game_importance": 86,
+   "capital": "Ljubljana",
+   "stadium": "Stozice Stadium",
+   "capacity": 16000,
+   "nickname": "The Dragons",
+   "colours": [
+    "#FFFFFF",
+    "#005CE6"
+   ],
+   "cultures": {
+    "slovenian": 100
+   },
+   "language": "Slovene",
+   "leagues": [
+    "ITA",
+    "GER",
+    "AUT",
+    "CRO",
+    "SUI"
+   ]
+  },
+  {
+   "code": "BOL",
+   "name": "Bolivia",
+   "confed": "South America",
+   "shadow": true,
+   "strength": 60,
+   "reputation": 48,
+   "development": 46,
+   "economy": 38,
+   "game_importance": 92,
+   "capital": "La Paz",
+   "stadium": "Estadio Hernando Siles",
+   "capacity": 41100,
+   "nickname": "La Verde",
+   "colours": [
+    "#007934",
+    "#FFFFFF"
+   ],
+   "cultures": {
+    "andean": 100
+   },
+   "language": "Spanish",
+   "leagues": [
+    "POR",
+    "ESP",
+    "SUI"
+   ]
+  },
+  {
+   "code": "CHI",
+   "name": "Chile",
+   "confed": "South America",
+   "shadow": true,
+   "strength": 70,
+   "reputation": 66,
+   "development": 64,
+   "economy": 62,
+   "game_importance": 95,
+   "capital": "Santiago",
+   "stadium": "Estadio Nacional",
+   "capacity": 46000,
+   "nickname": "La Roja",
+   "colours": [
+    "#D52B1E",
+    "#0039A6"
+   ],
+   "cultures": {
+    "chilean": 100
+   },
+   "language": "Spanish",
+   "leagues": [
+    "ESP",
+    "ITA",
+    "POR",
+    "TUR"
+   ]
+  },
+  {
+   "code": "ECU",
+   "name": "Ecuador",
+   "confed": "South America",
+   "shadow": true,
+   "strength": 76,
+   "reputation": 70,
+   "development": 64,
+   "economy": 48,
+   "game_importance": 96,
+   "capital": "Quito",
+   "stadium": "Estadio Rodrigo Paz Delgado",
+   "capacity": 41500,
+   "nickname": "La Tri",
+   "colours": [
+    "#FFD100",
+    "#034EA2"
+   ],
+   "cultures": {
+    "latin": 100
+   },
+   "language": "Spanish",
+   "leagues": [
+    "ENG",
+    "ESP",
+    "NED",
+    "BEL",
+    "GER",
+    "ITA"
+   ]
+  },
+  {
+   "code": "PAR",
+   "name": "Paraguay",
+   "confed": "South America",
+   "shadow": true,
+   "strength": 73,
+   "reputation": 66,
+   "development": 60,
+   "economy": 46,
+   "game_importance": 96,
+   "capital": "Asuncion",
+   "stadium": "Estadio Defensores del Chaco",
+   "capacity": 42400,
+   "nickname": "La Albirroja",
+   "colours": [
+    "#D52B1E",
+    "#FFFFFF"
+   ],
+   "cultures": {
+    "latin": 100
+   },
+   "language": "Spanish",
+   "leagues": [
+    "ESP",
+    "POR",
+    "ITA",
+    "ENG"
+   ]
+  },
+  {
+   "code": "PER",
+   "name": "Peru",
+   "confed": "South America",
+   "shadow": true,
+   "strength": 66,
+   "reputation": 62,
+   "development": 56,
+   "economy": 50,
+   "game_importance": 95,
+   "capital": "Lima",
+   "stadium": "Estadio Nacional",
+   "capacity": 50000,
+   "nickname": "La Blanquirroja",
+   "colours": [
+    "#FFFFFF",
+    "#D91023"
+   ],
+   "cultures": {
+    "andean": 100
+   },
+   "language": "Spanish",
+   "leagues": [
+    "ITA",
+    "NED",
+    "POR",
+    "ESP"
+   ]
+  },
+  {
+   "code": "VEN",
+   "name": "Venezuela",
+   "confed": "South America",
+   "shadow": true,
+   "strength": 68,
+   "reputation": 58,
+   "development": 54,
+   "economy": 34,
+   "game_importance": 90,
+   "capital": "Caracas",
+   "stadium": "Estadio Monumental de Maturin",
+   "capacity": 51800,
+   "nickname": "La Vinotinto",
+   "colours": [
+    "#7B1E2B",
+    "#FFFFFF"
+   ],
+   "cultures": {
+    "latin": 100
+   },
+   "language": "Spanish",
+   "leagues": [
+    "ESP",
+    "POR",
+    "ITA",
+    "TUR"
+   ]
+  },
+  {
+   "code": "USA",
+   "name": "United States",
+   "confed": "North America",
+   "shadow": true,
+   "strength": 76,
+   "reputation": 74,
+   "development": 76,
+   "economy": 96,
+   "game_importance": 85,
+   "capital": "Washington",
+   "stadium": "MetLife Stadium",
+   "capacity": 82500,
+   "nickname": "The Stars and Stripes",
+   "colours": [
+    "#FFFFFF",
+    "#0A3161"
+   ],
+   "cultures": {
+    "american": 100
+   },
+   "language": "English",
+   "leagues": [
+    "ENG",
+    "GER",
+    "NED",
+    "ITA",
+    "ESP",
+    "FRA"
+   ]
+  },
+  {
+   "code": "CAN",
+   "name": "Canada",
+   "confed": "North America",
+   "shadow": true,
+   "strength": 74,
+   "reputation": 66,
+   "development": 70,
+   "economy": 92,
+   "game_importance": 80,
+   "capital": "Ottawa",
+   "stadium": "BMO Field",
+   "capacity": 45000,
+   "nickname": "The Canucks",
+   "colours": [
+    "#D80621",
+    "#FFFFFF"
+   ],
+   "cultures": {
+    "canadian": 100
+   },
+   "language": "English",
+   "leagues": [
+    "ENG",
+    "BEL",
+    "FRA",
+    "GER",
+    "POR"
+   ]
+  },
+  {
+   "code": "CRC",
+   "name": "Costa Rica",
+   "confed": "North America",
+   "shadow": true,
+   "strength": 66,
+   "reputation": 58,
+   "development": 56,
+   "economy": 54,
+   "game_importance": 92,
+   "capital": "San Jose",
+   "stadium": "Estadio Nacional de Costa Rica",
+   "capacity": 35100,
+   "nickname": "Los Ticos",
+   "colours": [
+    "#CE1126",
+    "#002B7F"
+   ],
+   "cultures": {
+    "central_american": 100
+   },
+   "language": "Spanish",
+   "leagues": [
+    "POR",
+    "ESP",
+    "BEL",
+    "DEN"
+   ]
+  },
+  {
+   "code": "PAN",
+   "name": "Panama",
+   "confed": "North America",
+   "shadow": true,
+   "strength": 66,
+   "reputation": 56,
+   "development": 54,
+   "economy": 56,
+   "game_importance": 90,
+   "capital": "Panama City",
+   "stadium": "Estadio Rommel Fernandez",
+   "capacity": 32000,
+   "nickname": "Los Canaleros",
+   "colours": [
+    "#DA121A",
+    "#FFFFFF"
+   ],
+   "cultures": {
+    "central_american": 100
+   },
+   "language": "Spanish",
+   "leagues": [
+    "ESP",
+    "POR",
+    "BEL",
+    "CRO"
+   ]
+  },
+  {
+   "code": "HON",
+   "name": "Honduras",
+   "confed": "North America",
+   "shadow": true,
+   "strength": 62,
+   "reputation": 52,
+   "development": 50,
+   "economy": 40,
+   "game_importance": 92,
+   "capital": "Tegucigalpa",
+   "stadium": "Estadio Olimpico Metropolitano",
+   "capacity": 37300,
+   "nickname": "Los Catrachos",
+   "colours": [
+    "#00BCE4",
+    "#FFFFFF"
+   ],
+   "cultures": {
+    "central_american": 100
+   },
+   "language": "Spanish",
+   "leagues": [
+    "ESP",
+    "POR",
+    "GRE"
+   ]
+  },
+  {
+   "code": "SLV",
+   "name": "El Salvador",
+   "confed": "North America",
+   "shadow": true,
+   "strength": 56,
+   "reputation": 44,
+   "development": 46,
+   "economy": 42,
+   "game_importance": 90,
+   "capital": "San Salvador",
+   "stadium": "Estadio Cuscatlan",
+   "capacity": 44800,
+   "nickname": "La Selecta",
+   "colours": [
+    "#0F47AF",
+    "#FFFFFF"
+   ],
+   "cultures": {
+    "central_american": 100
+   },
+   "language": "Spanish",
+   "leagues": [
+    "ESP",
+    "POR"
+   ]
+  },
+  {
+   "code": "GUA",
+   "name": "Guatemala",
+   "confed": "North America",
+   "shadow": true,
+   "strength": 58,
+   "reputation": 46,
+   "development": 46,
+   "economy": 44,
+   "game_importance": 90,
+   "capital": "Guatemala City",
+   "stadium": "Estadio Doroteo Guamuch Flores",
+   "capacity": 26000,
+   "nickname": "La Bicolor",
+   "colours": [
+    "#4997D0",
+    "#FFFFFF"
+   ],
+   "cultures": {
+    "central_american": 100
+   },
+   "language": "Spanish",
+   "leagues": [
+    "ESP",
+    "POR",
+    "GRE"
+   ]
+  },
+  {
+   "code": "HAI",
+   "name": "Haiti",
+   "confed": "North America",
+   "shadow": true,
+   "strength": 58,
+   "reputation": 42,
+   "development": 40,
+   "economy": 26,
+   "game_importance": 90,
+   "capital": "Port-au-Prince",
+   "stadium": "Stade Sylvio Cator",
+   "capacity": 10500,
+   "nickname": "Les Grenadiers",
+   "colours": [
+    "#00209F",
+    "#D21034"
+   ],
+   "cultures": {
+    "haitian": 100
+   },
+   "language": "French",
+   "leagues": [
+    "FRA",
+    "BEL",
+    "SUI"
+   ]
+  },
+  {
+   "code": "TRI",
+   "name": "Trinidad and Tobago",
+   "confed": "North America",
+   "shadow": true,
+   "strength": 54,
+   "reputation": 44,
+   "development": 46,
+   "economy": 58,
+   "game_importance": 86,
+   "capital": "Port of Spain",
+   "stadium": "Hasely Crawford Stadium",
+   "capacity": 23000,
+   "nickname": "The Soca Warriors",
+   "colours": [
+    "#CE1126",
+    "#000000"
+   ],
+   "cultures": {
+    "trinidadian": 100
+   },
+   "language": "English",
+   "leagues": [
+    "ENG",
+    "SCO"
+   ]
+  },
+  {
+   "code": "CUW",
+   "name": "Curacao",
+   "confed": "North America",
+   "shadow": true,
+   "strength": 58,
+   "reputation": 40,
+   "development": 46,
+   "economy": 60,
+   "game_importance": 80,
+   "capital": "Willemstad",
+   "stadium": "Ergilio Hato Stadium",
+   "capacity": 15000,
+   "nickname": "The Blue Wave",
+   "colours": [
+    "#002B7F",
+    "#F9E814"
+   ],
+   "cultures": {
+    "curacao": 100
+   },
+   "language": "Dutch",
+   "leagues": [
+    "NED",
+    "BEL"
+   ]
+  },
+  {
+   "code": "EGY",
+   "name": "Egypt",
+   "confed": "Africa",
+   "shadow": true,
+   "strength": 74,
+   "reputation": 70,
+   "development": 60,
+   "economy": 50,
+   "game_importance": 97,
+   "capital": "Cairo",
+   "stadium": "Cairo International Stadium",
+   "capacity": 75000,
+   "nickname": "The Pharaohs",
+   "colours": [
+    "#CE1126",
+    "#FFFFFF"
+   ],
+   "cultures": {
+    "egyptian": 100
+   },
+   "language": "Arabic",
+   "leagues": [
+    "ENG",
+    "FRA",
+    "BEL",
+    "POR",
+    "TUR"
+   ]
+  },
+  {
+   "code": "RSA",
+   "name": "South Africa",
+   "confed": "Africa",
+   "shadow": true,
+   "strength": 68,
+   "reputation": 60,
+   "development": 58,
+   "economy": 56,
+   "game_importance": 92,
+   "capital": "Pretoria",
+   "stadium": "FNB Stadium",
+   "capacity": 94700,
+   "nickname": "Bafana Bafana",
+   "colours": [
+    "#007749",
+    "#FFB81C"
+   ],
+   "cultures": {
+    "south_african": 100
+   },
+   "language": "English",
+   "leagues": [
+    "ENG",
+    "BEL",
+    "POR",
+    "SCO"
+   ]
+  },
+  {
+   "code": "COD",
+   "name": "DR Congo",
+   "confed": "Africa",
+   "shadow": true,
+   "strength": 70,
+   "reputation": 60,
+   "development": 54,
+   "economy": 28,
+   "game_importance": 95,
+   "capital": "Kinshasa",
+   "stadium": "Stade des Martyrs",
+   "capacity": 80000,
+   "nickname": "The Leopards",
+   "colours": [
+    "#007FFF",
+    "#CE1021"
+   ],
+   "cultures": {
+    "central_african": 100
+   },
+   "language": "French",
+   "leagues": [
+    "FRA",
+    "BEL",
+    "ENG",
+    "GER"
+   ]
+  },
+  {
+   "code": "BFA",
+   "name": "Burkina Faso",
+   "confed": "Africa",
+   "shadow": true,
+   "strength": 68,
+   "reputation": 58,
+   "development": 50,
+   "economy": 26,
+   "game_importance": 95,
+   "capital": "Ouagadougou",
+   "stadium": "Stade du 4-Aout",
+   "capacity": 29800,
+   "nickname": "The Stallions",
+   "colours": [
+    "#EF2B2D",
+    "#009E49"
+   ],
+   "cultures": {
+    "west_african_fr": 100
+   },
+   "language": "French",
+   "leagues": [
+    "FRA",
+    "BEL",
+    "GER",
+    "POR"
+   ]
+  },
+  {
+   "code": "GUI",
+   "name": "Guinea",
+   "confed": "Africa",
+   "shadow": true,
+   "strength": 66,
+   "reputation": 56,
+   "development": 50,
+   "economy": 26,
+   "game_importance": 95,
+   "capital": "Conakry",
+   "stadium": "Stade du 28 Septembre",
+   "capacity": 25000,
+   "nickname": "Syli Nationale",
+   "colours": [
+    "#CE1126",
+    "#FCD116"
+   ],
+   "cultures": {
+    "west_african_fr": 100
+   },
+   "language": "French",
+   "leagues": [
+    "FRA",
+    "BEL",
+    "ESP",
+    "GER"
+   ]
+  },
+  {
+   "code": "GAB",
+   "name": "Gabon",
+   "confed": "Africa",
+   "shadow": true,
+   "strength": 64,
+   "reputation": 54,
+   "development": 50,
+   "economy": 44,
+   "game_importance": 92,
+   "capital": "Libreville",
+   "stadium": "Stade de l'Amitie",
+   "capacity": 40000,
+   "nickname": "The Panthers",
+   "colours": [
+    "#009E60",
+    "#FCD116"
+   ],
+   "cultures": {
+    "gabonese": 100
+   },
+   "language": "French",
+   "leagues": [
+    "FRA",
+    "BEL",
+    "ESP"
+   ]
+  },
+  {
+   "code": "ZAM",
+   "name": "Zambia",
+   "confed": "Africa",
+   "shadow": true,
+   "strength": 62,
+   "reputation": 52,
+   "development": 48,
+   "economy": 32,
+   "game_importance": 92,
+   "capital": "Lusaka",
+   "stadium": "National Heroes Stadium",
+   "capacity": 60000,
+   "nickname": "Chipolopolo",
+   "colours": [
+    "#198A00",
+    "#EF7D00"
+   ],
+   "cultures": {
+    "east_african": 100
+   },
+   "language": "English",
+   "leagues": [
+    "ENG",
+    "AUT",
+    "BEL",
+    "SWE"
+   ]
+  },
+  {
+   "code": "UGA",
+   "name": "Uganda",
+   "confed": "Africa",
+   "shadow": true,
+   "strength": 58,
+   "reputation": 46,
+   "development": 46,
+   "economy": 28,
+   "game_importance": 90,
+   "capital": "Kampala",
+   "stadium": "Mandela National Stadium",
+   "capacity": 45000,
+   "nickname": "The Cranes",
+   "colours": [
+    "#FCDC04",
+    "#000000"
+   ],
+   "cultures": {
+    "east_african": 100
+   },
+   "language": "English",
+   "leagues": [
+    "SWE",
+    "DEN",
+    "BEL",
+    "TUR"
+   ]
+  },
+  {
+   "code": "BEN",
+   "name": "Benin",
+   "confed": "Africa",
+   "shadow": true,
+   "strength": 60,
+   "reputation": 48,
+   "development": 46,
+   "economy": 30,
+   "game_importance": 90,
+   "capital": "Porto-Novo",
+   "stadium": "Stade de l'Amitie",
+   "capacity": 20000,
+   "nickname": "The Cheetahs",
+   "colours": [
+    "#008751",
+    "#FCD116"
+   ],
+   "cultures": {
+    "west_african_fr": 100
+   },
+   "language": "French",
+   "leagues": [
+    "FRA",
+    "BEL",
+    "SUI"
+   ]
+  },
+  {
+   "code": "JPN",
+   "name": "Japan",
+   "confed": "Asia",
+   "shadow": true,
+   "strength": 78,
+   "reputation": 74,
+   "development": 82,
+   "economy": 92,
+   "game_importance": 92,
+   "capital": "Tokyo",
+   "stadium": "Japan National Stadium",
+   "capacity": 68000,
+   "nickname": "The Blues",
+   "colours": [
+    "#000555",
+    "#FFFFFF"
+   ],
+   "cultures": {
+    "japanese": 100
+   },
+   "language": "Japanese",
+   "leagues": [
+    "GER",
+    "ENG",
+    "NED",
+    "BEL",
+    "FRA",
+    "POR",
+    "SCO"
+   ]
+  },
+  {
+   "code": "IRN",
+   "name": "Iran",
+   "confed": "Asia",
+   "shadow": true,
+   "strength": 72,
+   "reputation": 66,
+   "development": 60,
+   "economy": 52,
+   "game_importance": 96,
+   "capital": "Tehran",
+   "stadium": "Azadi Stadium",
+   "capacity": 78100,
+   "nickname": "Team Melli",
+   "colours": [
+    "#FFFFFF",
+    "#DA0000"
+   ],
+   "cultures": {
+    "persian": 100
+   },
+   "language": "Persian",
+   "leagues": [
+    "POR",
+    "NED",
+    "BEL",
+    "GRE",
+    "TUR"
+   ]
+  },
+  {
+   "code": "KOR",
+   "name": "South Korea",
+   "confed": "Asia",
+   "shadow": true,
+   "strength": 76,
+   "reputation": 72,
+   "development": 78,
+   "economy": 90,
+   "game_importance": 92,
+   "capital": "Seoul",
+   "stadium": "Seoul World Cup Stadium",
+   "capacity": 66700,
+   "nickname": "The Taeguk Warriors",
+   "colours": [
+    "#C60C30",
+    "#FFFFFF"
+   ],
+   "cultures": {
+    "korean": 100
+   },
+   "language": "Korean",
+   "leagues": [
+    "ENG",
+    "GER",
+    "FRA",
+    "SCO",
+    "BEL",
+    "GRE"
+   ]
+  },
+  {
+   "code": "AUS",
+   "name": "Australia",
+   "confed": "Asia",
+   "shadow": true,
+   "strength": 72,
+   "reputation": 66,
+   "development": 72,
+   "economy": 92,
+   "game_importance": 88,
+   "capital": "Canberra",
+   "stadium": "Stadium Australia",
+   "capacity": 83500,
+   "nickname": "The Roos",
+   "colours": [
+    "#FFCD00",
+    "#00843D"
+   ],
+   "cultures": {
+    "australian": 100
+   },
+   "language": "English",
+   "leagues": [
+    "SCO",
+    "ENG",
+    "DEN",
+    "NED",
+    "BEL"
+   ]
+  },
+  {
+   "code": "QAT",
+   "name": "Qatar",
+   "confed": "Asia",
+   "shadow": true,
+   "strength": 64,
+   "reputation": 54,
+   "development": 66,
+   "economy": 99,
+   "game_importance": 80,
+   "capital": "Doha",
+   "stadium": "Lusail Stadium",
+   "capacity": 88900,
+   "nickname": "The Maroons",
+   "colours": [
+    "#8A1538",
+    "#FFFFFF"
+   ],
+   "cultures": {
+    "gulf": 100
+   },
+   "language": "Arabic",
+   "leagues": [
+    "BEL",
+    "ESP",
+    "AUT"
+   ]
+  },
+  {
+   "code": "KSA",
+   "name": "Saudi Arabia",
+   "confed": "Asia",
+   "shadow": true,
+   "strength": 66,
+   "reputation": 58,
+   "development": 62,
+   "economy": 92,
+   "game_importance": 92,
+   "capital": "Riyadh",
+   "stadium": "King Fahd Sports City",
+   "capacity": 68000,
+   "nickname": "The Green Falcons",
+   "colours": [
+    "#006C35",
+    "#FFFFFF"
+   ],
+   "cultures": {
+    "gulf": 100
+   },
+   "language": "Arabic",
+   "leagues": [
+    "ESP",
+    "POR",
+    "BEL"
+   ]
+  },
+  {
+   "code": "IRQ",
+   "name": "Iraq",
+   "confed": "Asia",
+   "shadow": true,
+   "strength": 63,
+   "reputation": 52,
+   "development": 50,
+   "economy": 50,
+   "game_importance": 95,
+   "capital": "Baghdad",
+   "stadium": "Basra International Stadium",
+   "capacity": 65000,
+   "nickname": "Lions of Mesopotamia",
+   "colours": [
+    "#007A3D",
+    "#FFFFFF"
+   ],
+   "cultures": {
+    "iraqi": 100
+   },
+   "language": "Arabic",
+   "leagues": [
+    "SWE",
+    "NOR",
+    "DEN",
+    "TUR",
+    "NED"
+   ]
+  },
+  {
+   "code": "UZB",
+   "name": "Uzbekistan",
+   "confed": "Asia",
+   "shadow": true,
+   "strength": 66,
+   "reputation": 54,
+   "development": 58,
+   "economy": 44,
+   "game_importance": 90,
+   "capital": "Tashkent",
+   "stadium": "Milliy Stadium",
+   "capacity": 34000,
+   "nickname": "The White Wolves",
+   "colours": [
+    "#0099B5",
+    "#FFFFFF"
+   ],
+   "cultures": {
+    "uzbek": 100
+   },
+   "language": "Uzbek",
+   "leagues": [
+    "TUR",
+    "UKR",
+    "POR",
+    "ITA"
+   ]
+  },
+  {
+   "code": "UAE",
+   "name": "United Arab Emirates",
+   "confed": "Asia",
+   "shadow": true,
+   "strength": 60,
+   "reputation": 50,
+   "development": 58,
+   "economy": 98,
+   "game_importance": 82,
+   "capital": "Abu Dhabi",
+   "stadium": "Zayed Sports City Stadium",
+   "capacity": 43000,
+   "nickname": "The Whites",
+   "colours": [
+    "#FFFFFF",
+    "#00732F"
+   ],
+   "cultures": {
+    "gulf": 100
+   },
+   "language": "Arabic",
+   "leagues": [
+    "BEL",
+    "POR"
+   ]
+  },
+  {
+   "code": "JOR",
+   "name": "Jordan",
+   "confed": "Asia",
+   "shadow": true,
+   "strength": 62,
+   "reputation": 50,
+   "development": 52,
+   "economy": 46,
+   "game_importance": 92,
+   "capital": "Amman",
+   "stadium": "Amman International Stadium",
+   "capacity": 17600,
+   "nickname": "Al-Nashama",
+   "colours": [
+    "#CE1126",
+    "#FFFFFF"
+   ],
+   "cultures": {
+    "levantine": 100
+   },
+   "language": "Arabic",
+   "leagues": [
+    "FRA",
+    "BEL",
+    "TUR",
+    "CYP"
+   ]
+  },
+  {
+   "code": "OMA",
+   "name": "Oman",
+   "confed": "Asia",
+   "shadow": true,
+   "strength": 58,
+   "reputation": 46,
+   "development": 50,
+   "economy": 66,
+   "game_importance": 88,
+   "capital": "Muscat",
+   "stadium": "Sultan Qaboos Sports Complex",
+   "capacity": 39000,
+   "nickname": "The Reds",
+   "colours": [
+    "#DB161B",
+    "#FFFFFF"
+   ],
+   "cultures": {
+    "gulf": 100
+   },
+   "language": "Arabic",
+   "leagues": [
+    "BEL",
+    "POR"
+   ]
+  },
+  {
+   "code": "CHN",
+   "name": "China",
+   "confed": "Asia",
+   "shadow": true,
+   "strength": 58,
+   "reputation": 52,
+   "development": 56,
+   "economy": 76,
+   "game_importance": 85,
+   "capital": "Beijing",
+   "stadium": "Workers' Stadium",
+   "capacity": 68000,
+   "nickname": "Team Dragon",
+   "colours": [
+    "#EE1C25",
+    "#FFFF00"
+   ],
+   "cultures": {
+    "chinese": 100
+   },
+   "language": "Mandarin",
+   "leagues": [
+    "POR",
+    "ESP",
+    "BEL",
+    "NED"
+   ]
+  },
+  {
+   "code": "BHR",
+   "name": "Bahrain",
+   "confed": "Asia",
+   "shadow": true,
+   "strength": 55,
+   "reputation": 42,
+   "development": 46,
+   "economy": 76,
+   "game_importance": 84,
+   "capital": "Manama",
+   "stadium": "Bahrain National Stadium",
+   "capacity": 24000,
+   "nickname": "Al-Ahmar",
+   "colours": [
+    "#CE1126",
+    "#FFFFFF"
+   ],
+   "cultures": {
+    "gulf": 100
+   },
+   "language": "Arabic",
+   "leagues": [
+    "BEL",
+    "POR"
+   ]
+  },
+  {
+   "code": "SYR",
+   "name": "Syria",
+   "confed": "Asia",
+   "shadow": true,
+   "strength": 56,
+   "reputation": 44,
+   "development": 42,
+   "economy": 22,
+   "game_importance": 90,
+   "capital": "Damascus",
+   "stadium": "Abbasiyyin Stadium",
+   "capacity": 30000,
+   "nickname": "Qasioun Eagles",
+   "colours": [
+    "#CE1126",
+    "#000000"
+   ],
+   "cultures": {
+    "levantine": 100
+   },
+   "language": "Arabic",
+   "leagues": [
+    "SWE",
+    "GER",
+    "NED",
+    "TUR",
+    "CYP"
+   ]
+  },
+  {
+   "code": "THA",
+   "name": "Thailand",
+   "confed": "Asia",
+   "shadow": true,
+   "strength": 54,
+   "reputation": 44,
+   "development": 52,
+   "economy": 60,
+   "game_importance": 88,
+   "capital": "Bangkok",
+   "stadium": "Rajamangala Stadium",
+   "capacity": 51500,
+   "nickname": "The War Elephants",
+   "colours": [
+    "#241D4F",
+    "#A51931"
+   ],
+   "cultures": {
+    "southeast_asian": 100
+   },
+   "language": "Thai",
+   "leagues": [
+    "BEL",
+    "POR",
+    "AUT"
+   ]
+  },
+  {
+   "code": "VIE",
+   "name": "Vietnam",
+   "confed": "Asia",
+   "shadow": true,
+   "strength": 54,
+   "reputation": 44,
+   "development": 52,
+   "economy": 46,
+   "game_importance": 92,
+   "capital": "Hanoi",
+   "stadium": "My Dinh National Stadium",
+   "capacity": 40200,
+   "nickname": "The Golden Stars",
+   "colours": [
+    "#DA251D",
+    "#FFFF00"
+   ],
+   "cultures": {
+    "southeast_asian": 100
+   },
+   "language": "Vietnamese",
+   "leagues": [
+    "BEL",
+    "POR",
+    "AUT"
+   ]
+  },
+  {
+   "code": "IDN",
+   "name": "Indonesia",
+   "confed": "Asia",
+   "shadow": true,
+   "strength": 56,
+   "reputation": 46,
+   "development": 50,
+   "economy": 52,
+   "game_importance": 95,
+   "capital": "Jakarta",
+   "stadium": "Gelora Bung Karno Stadium",
+   "capacity": 77200,
+   "nickname": "The Garuda",
+   "colours": [
+    "#FF0000",
+    "#FFFFFF"
+   ],
+   "cultures": {
+    "southeast_asian": 100
+   },
+   "language": "Indonesian",
+   "leagues": [
+    "NED",
+    "BEL",
+    "ITA",
+    "ENG"
+   ]
+  },
+  {
+   "code": "NZL",
+   "name": "New Zealand",
+   "confed": "Oceania",
+   "shadow": true,
+   "strength": 62,
+   "reputation": 48,
+   "development": 60,
+   "economy": 90,
+   "game_importance": 72,
+   "capital": "Wellington",
+   "stadium": "Eden Park",
+   "capacity": 50000,
+   "nickname": "The All Whites",
+   "colours": [
+    "#FFFFFF",
+    "#000000"
+   ],
+   "cultures": {
+    "kiwi": 100
+   },
+   "language": "English",
+   "leagues": [
+    "ENG",
+    "SCO",
+    "NED",
+    "DEN",
+    "NOR"
+   ]
+  },
+  {
+   "code": "FIJ",
+   "name": "Fiji",
+   "confed": "Oceania",
+   "shadow": true,
+   "strength": 46,
+   "reputation": 30,
+   "development": 38,
+   "economy": 44,
+   "game_importance": 70,
+   "capital": "Suva",
+   "stadium": "HFC Bank Stadium",
+   "capacity": 15000,
+   "nickname": "The Bula Boys",
+   "colours": [
+    "#68BFE5",
+    "#FFFFFF"
+   ],
+   "cultures": {
+    "pacific": 100
+   },
+   "language": "English",
+   "leagues": [
+    "ENG",
+    "SCO"
+   ]
+  },
+  {
+   "code": "NCL",
+   "name": "New Caledonia",
+   "confed": "Oceania",
+   "shadow": true,
+   "strength": 44,
+   "reputation": 28,
+   "development": 36,
+   "economy": 70,
+   "game_importance": 66,
+   "capital": "Noumea",
+   "stadium": "Stade Numa-Daly",
+   "capacity": 16000,
+   "nickname": "Les Cagous",
+   "colours": [
+    "#0035AD",
+    "#ED4135"
+   ],
+   "cultures": {
+    "melanesian": 100
+   },
+   "language": "French",
+   "leagues": [
+    "FRA",
+    "BEL"
+   ]
+  },
+  {
+   "code": "PNG",
+   "name": "Papua New Guinea",
+   "confed": "Oceania",
+   "shadow": true,
+   "strength": 42,
+   "reputation": 26,
+   "development": 34,
+   "economy": 34,
+   "game_importance": 66,
+   "capital": "Port Moresby",
+   "stadium": "Sir John Guise Stadium",
+   "capacity": 15000,
+   "nickname": "Kapuls",
+   "colours": [
+    "#000000",
+    "#CE1126"
+   ],
+   "cultures": {
+    "melanesian": 100
+   },
+   "language": "English",
+   "leagues": [
+    "ENG",
+    "SCO"
+   ]
+  },
+  {
+   "code": "SOL",
+   "name": "Solomon Islands",
+   "confed": "Oceania",
+   "shadow": true,
+   "strength": 44,
+   "reputation": 28,
+   "development": 34,
+   "economy": 30,
+   "game_importance": 74,
+   "capital": "Honiara",
+   "stadium": "Lawson Tama Stadium",
+   "capacity": 22000,
+   "nickname": "Bonitos",
+   "colours": [
+    "#0051BA",
+    "#FCD116"
+   ],
+   "cultures": {
+    "melanesian": 100
+   },
+   "language": "English",
+   "leagues": [
+    "ENG",
+    "SCO"
+   ]
+  },
+  {
+   "code": "TAH",
+   "name": "Tahiti",
+   "confed": "Oceania",
+   "shadow": true,
+   "strength": 42,
+   "reputation": 26,
+   "development": 36,
+   "economy": 66,
+   "game_importance": 66,
+   "capital": "Papeete",
+   "stadium": "Stade Pater",
+   "capacity": 11700,
+   "nickname": "Toa Aito",
+   "colours": [
+    "#CE1126",
+    "#FFFFFF"
+   ],
+   "cultures": {
+    "tahitian": 100
+   },
+   "language": "French",
+   "leagues": [
+    "FRA",
+    "BEL"
+   ]
+  },
+  {
+   "code": "ENG",
+   "name": "England",
+   "confed": "Europe",
+   "shadow": false,
+   "strength": 0,
+   "colours": [
+    "#FFFFFF",
+    "#CE1124"
+   ],
+   "nickname": "The Three Lions",
+   "cultures": {},
+   "leagues": []
+  },
+  {
+   "code": "SCO",
+   "name": "Scotland",
+   "confed": "Europe",
+   "shadow": false,
+   "strength": 0,
+   "colours": [
+    "#003078",
+    "#FFFFFF"
+   ],
+   "nickname": "The Tartan Army",
+   "cultures": {},
+   "leagues": []
+  },
+  {
+   "code": "WAL",
+   "name": "Wales",
+   "confed": "Europe",
+   "shadow": false,
+   "strength": 0,
+   "colours": [
+    "#C8102E",
+    "#00AB39"
+   ],
+   "nickname": "The Dragons",
+   "cultures": {},
+   "leagues": []
+  },
+  {
+   "code": "NIR",
+   "name": "Northern Ireland",
+   "confed": "Europe",
+   "shadow": false,
+   "strength": 0,
+   "colours": [
+    "#00843D",
+    "#FFFFFF"
+   ],
+   "nickname": "The Green and White Army",
+   "cultures": {},
+   "leagues": []
+  },
+  {
+   "code": "IRL",
+   "name": "Ireland",
+   "confed": "Europe",
+   "shadow": false,
+   "strength": 0,
+   "colours": [
+    "#169B62",
+    "#FF883E"
+   ],
+   "nickname": "The Boys in Green",
+   "cultures": {},
+   "leagues": []
+  },
+  {
+   "code": "FRA",
+   "name": "France",
+   "confed": "Europe",
+   "shadow": false,
+   "strength": 0,
+   "colours": [
+    "#002395",
+    "#ED2939"
+   ],
+   "nickname": "Les Bleus",
+   "cultures": {},
+   "leagues": []
+  },
+  {
+   "code": "ESP",
+   "name": "Spain",
+   "confed": "Europe",
+   "shadow": false,
+   "strength": 0,
+   "colours": [
+    "#C60B1E",
+    "#FFC400"
+   ],
+   "nickname": "La Roja",
+   "cultures": {},
+   "leagues": []
+  },
+  {
+   "code": "GER",
+   "name": "Germany",
+   "confed": "Europe",
+   "shadow": false,
+   "strength": 0,
+   "colours": [
+    "#FFFFFF",
+    "#000000"
+   ],
+   "nickname": "Die Mannschaft",
+   "cultures": {},
+   "leagues": []
+  },
+  {
+   "code": "ITA",
+   "name": "Italy",
+   "confed": "Europe",
+   "shadow": false,
+   "strength": 0,
+   "colours": [
+    "#0066CC",
+    "#FFFFFF"
+   ],
+   "nickname": "The Azzurri",
+   "cultures": {},
+   "leagues": []
+  },
+  {
+   "code": "NED",
+   "name": "Netherlands",
+   "confed": "Europe",
+   "shadow": false,
+   "strength": 0,
+   "colours": [
+    "#FF6600",
+    "#21468B"
+   ],
+   "nickname": "Oranje",
+   "cultures": {},
+   "leagues": []
+  },
+  {
+   "code": "POR",
+   "name": "Portugal",
+   "confed": "Europe",
+   "shadow": false,
+   "strength": 0,
+   "colours": [
+    "#C8102E",
+    "#046A38"
+   ],
+   "nickname": "A Selecao",
+   "cultures": {},
+   "leagues": []
+  },
+  {
+   "code": "BEL",
+   "name": "Belgium",
+   "confed": "Europe",
+   "shadow": false,
+   "strength": 0,
+   "colours": [
+    "#ED2939",
+    "#000000"
+   ],
+   "nickname": "The Red Devils",
+   "cultures": {},
+   "leagues": []
+  },
+  {
+   "code": "SUI",
+   "name": "Switzerland",
+   "confed": "Europe",
+   "shadow": false,
+   "strength": 0,
+   "colours": [
+    "#DA291C",
+    "#FFFFFF"
+   ],
+   "nickname": "La Nati",
+   "cultures": {},
+   "leagues": []
+  },
+  {
+   "code": "AUT",
+   "name": "Austria",
+   "confed": "Europe",
+   "shadow": false,
+   "strength": 0,
+   "colours": [
+    "#ED2939",
+    "#FFFFFF"
+   ],
+   "nickname": "Das Team",
+   "cultures": {},
+   "leagues": []
+  },
+  {
+   "code": "POL",
+   "name": "Poland",
+   "confed": "Europe",
+   "shadow": false,
+   "strength": 0,
+   "colours": [
+    "#FFFFFF",
+    "#DC143C"
+   ],
+   "nickname": "The White Eagles",
+   "cultures": {},
+   "leagues": []
+  },
+  {
+   "code": "DEN",
+   "name": "Denmark",
+   "confed": "Europe",
+   "shadow": false,
+   "strength": 0,
+   "colours": [
+    "#C8102E",
+    "#FFFFFF"
+   ],
+   "nickname": "Danish Dynamite",
+   "cultures": {},
+   "leagues": []
+  },
+  {
+   "code": "NOR",
+   "name": "Norway",
+   "confed": "Europe",
+   "shadow": false,
+   "strength": 0,
+   "colours": [
+    "#BA0C2F",
+    "#00205B"
+   ],
+   "nickname": "The Lions",
+   "cultures": {},
+   "leagues": []
+  },
+  {
+   "code": "SWE",
+   "name": "Sweden",
+   "confed": "Europe",
+   "shadow": false,
+   "strength": 0,
+   "colours": [
+    "#FECC02",
+    "#006AA7"
+   ],
+   "nickname": "Blagult",
+   "cultures": {},
+   "leagues": []
+  },
+  {
+   "code": "CRO",
+   "name": "Croatia",
+   "confed": "Europe",
+   "shadow": false,
+   "strength": 0,
+   "colours": [
+    "#FFFFFF",
+    "#FF0000"
+   ],
+   "nickname": "The Fiery Ones",
+   "cultures": {},
+   "leagues": []
+  },
+  {
+   "code": "SRB",
+   "name": "Serbia",
+   "confed": "Europe",
+   "shadow": false,
+   "strength": 0,
+   "colours": [
+    "#C6363C",
+    "#0C4076"
+   ],
+   "nickname": "The Eagles",
+   "cultures": {},
+   "leagues": []
+  },
+  {
+   "code": "MNE",
+   "name": "Montenegro",
+   "confed": "Europe",
+   "shadow": false,
+   "strength": 64,
+   "colours": [
+    "#C40308",
+    "#D3AE3B"
+   ],
+   "nickname": "The Brave Falcons",
+   "cultures": {
+    "balkan": 100
+   },
+   "leagues": [
+    "SRB",
+    "ITA",
+    "CRO"
+   ]
+  },
+  {
+   "code": "BIH",
+   "name": "Bosnia and Herzegovina",
+   "confed": "Europe",
+   "shadow": false,
+   "strength": 68,
+   "colours": [
+    "#002395",
+    "#FECB00"
+   ],
+   "nickname": "The Dragons",
+   "cultures": {
+    "balkan": 100
+   },
+   "leagues": [
+    "CRO",
+    "GER",
+    "AUT",
+    "SRB"
+   ]
+  },
+  {
+   "code": "TUR",
+   "name": "Türkiye",
+   "confed": "Europe",
+   "shadow": false,
+   "strength": 0,
+   "colours": [
+    "#E30A17",
+    "#FFFFFF"
+   ],
+   "nickname": "The Crescent-Stars",
+   "cultures": {},
+   "leagues": []
+  },
+  {
+   "code": "CZE",
+   "name": "Czechia",
+   "confed": "Europe",
+   "shadow": false,
+   "strength": 0,
+   "colours": [
+    "#D7141A",
+    "#11457E"
+   ],
+   "nickname": "The Czech Lions",
+   "cultures": {},
+   "leagues": []
+  },
+  {
+   "code": "SVK",
+   "name": "Slovakia",
+   "confed": "Europe",
+   "shadow": false,
+   "strength": 0,
+   "colours": [
+    "#FFFFFF",
+    "#0B4EA2"
+   ],
+   "nickname": "The Falcons",
+   "cultures": {},
+   "leagues": []
+  },
+  {
+   "code": "UKR",
+   "name": "Ukraine",
+   "confed": "Europe",
+   "shadow": false,
+   "strength": 0,
+   "colours": [
+    "#FFD500",
+    "#005BBB"
+   ],
+   "nickname": "The Blue-Yellows",
+   "cultures": {},
+   "leagues": []
+  },
+  {
+   "code": "GRE",
+   "name": "Greece",
+   "confed": "Europe",
+   "shadow": false,
+   "strength": 0,
+   "colours": [
+    "#0D5EAF",
+    "#FFFFFF"
+   ],
+   "nickname": "Ethniki",
+   "cultures": {},
+   "leagues": []
+  },
+  {
+   "code": "CYP",
+   "name": "Cyprus",
+   "confed": "Europe",
+   "shadow": false,
+   "strength": 0,
+   "colours": [
+    "#FFFFFF",
+    "#002395"
+   ],
+   "nickname": "The Cypriots",
+   "cultures": {},
+   "leagues": []
+  },
+  {
+   "code": "HUN",
+   "name": "Hungary",
+   "confed": "Europe",
+   "shadow": false,
+   "strength": 0,
+   "colours": [
+    "#CE2939",
+    "#477050"
+   ],
+   "nickname": "The Magyars",
+   "cultures": {},
+   "leagues": []
+  },
+  {
+   "code": "ROU",
+   "name": "Romania",
+   "confed": "Europe",
+   "shadow": false,
+   "strength": 0,
+   "colours": [
+    "#FCD116",
+    "#002B7F"
+   ],
+   "nickname": "The Tricolours",
+   "cultures": {},
+   "leagues": []
+  },
+  {
+   "code": "BRA",
+   "name": "Brazil",
+   "confed": "South America",
+   "shadow": false,
+   "strength": 82,
+   "colours": [
+    "#FFDF00",
+    "#009C3B"
+   ],
+   "nickname": "A Selecao",
+   "cultures": {
+    "brazilian": 100
+   },
+   "leagues": [
+    "POR",
+    "ESP",
+    "ITA",
+    "ENG",
+    "FRA",
+    "GER"
+   ]
+  },
+  {
+   "code": "ARG",
+   "name": "Argentina",
+   "confed": "South America",
+   "shadow": false,
+   "strength": 83,
+   "colours": [
+    "#75AADB",
+    "#FFFFFF"
+   ],
+   "nickname": "La Albiceleste",
+   "cultures": {
+    "argentine": 100
+   },
+   "leagues": [
+    "ESP",
+    "ITA",
+    "POR",
+    "ENG"
+   ]
+  },
+  {
+   "code": "URU",
+   "name": "Uruguay",
+   "confed": "South America",
+   "shadow": false,
+   "strength": 78,
+   "colours": [
+    "#5CBFEB",
+    "#000000"
+   ],
+   "nickname": "La Celeste",
+   "cultures": {
+    "argentine": 100
+   },
+   "leagues": [
+    "ESP",
+    "ITA",
+    "POR"
+   ]
+  },
+  {
+   "code": "COL",
+   "name": "Colombia",
+   "confed": "South America",
+   "shadow": false,
+   "strength": 77,
+   "colours": [
+    "#FCD116",
+    "#003893"
+   ],
+   "nickname": "Los Cafeteros",
+   "cultures": {
+    "latin": 100
+   },
+   "leagues": [
+    "ESP",
+    "POR",
+    "ITA",
+    "NED"
+   ]
+  },
+  {
+   "code": "MEX",
+   "name": "Mexico",
+   "confed": "North America",
+   "shadow": false,
+   "strength": 74,
+   "colours": [
+    "#006847",
+    "#FFFFFF"
+   ],
+   "nickname": "El Tri",
+   "cultures": {
+    "latin": 100
+   },
+   "leagues": [
+    "ESP",
+    "NED",
+    "POR",
+    "BEL"
+   ]
+  },
+  {
+   "code": "JAM",
+   "name": "Jamaica",
+   "confed": "North America",
+   "shadow": false,
+   "strength": 62,
+   "colours": [
+    "#FED100",
+    "#009B3A"
+   ],
+   "nickname": "The Reggae Boyz",
+   "cultures": {
+    "caribbean": 100
+   },
+   "leagues": [
+    "ENG",
+    "SCO"
+   ]
+  },
+  {
+   "code": "NGA",
+   "name": "Nigeria",
+   "confed": "Africa",
+   "shadow": false,
+   "strength": 74,
+   "colours": [
+    "#008751",
+    "#FFFFFF"
+   ],
+   "nickname": "The Super Eagles",
+   "cultures": {
+    "nigerian": 100
+   },
+   "leagues": [
+    "ENG",
+    "BEL",
+    "FRA",
+    "TUR"
+   ]
+  },
+  {
+   "code": "GHA",
+   "name": "Ghana",
+   "confed": "Africa",
+   "shadow": false,
+   "strength": 70,
+   "colours": [
+    "#FFFFFF",
+    "#006B3F"
+   ],
+   "nickname": "The Black Stars",
+   "cultures": {
+    "ghanaian": 100
+   },
+   "leagues": [
+    "ENG",
+    "BEL",
+    "ITA",
+    "DEN"
+   ]
+  },
+  {
+   "code": "SEN",
+   "name": "Senegal",
+   "confed": "Africa",
+   "shadow": false,
+   "strength": 76,
+   "colours": [
+    "#FFFFFF",
+    "#00853F"
+   ],
+   "nickname": "The Lions of Teranga",
+   "cultures": {
+    "senegalese": 100
+   },
+   "leagues": [
+    "FRA",
+    "BEL",
+    "ENG",
+    "ITA"
+   ]
+  },
+  {
+   "code": "MLI",
+   "name": "Mali",
+   "confed": "Africa",
+   "shadow": false,
+   "strength": 68,
+   "colours": [
+    "#14B53A",
+    "#FCD116"
+   ],
+   "nickname": "The Eagles",
+   "cultures": {
+    "west_african": 100
+   },
+   "leagues": [
+    "FRA",
+    "BEL",
+    "AUT"
+   ]
+  },
+  {
+   "code": "CIV",
+   "name": "Côte d'Ivoire",
+   "confed": "Africa",
+   "shadow": false,
+   "strength": 74,
+   "colours": [
+    "#FF8200",
+    "#009E60"
+   ],
+   "nickname": "The Elephants",
+   "cultures": {
+    "west_african": 100
+   },
+   "leagues": [
+    "FRA",
+    "BEL",
+    "ENG",
+    "ITA"
+   ]
+  },
+  {
+   "code": "ANG",
+   "name": "Angola",
+   "confed": "Africa",
+   "shadow": false,
+   "strength": 60,
+   "colours": [
+    "#CC092F",
+    "#000000"
+   ],
+   "nickname": "Palancas Negras",
+   "cultures": {
+    "west_african": 100
+   },
+   "leagues": [
+    "POR",
+    "FRA"
+   ]
+  },
+  {
+   "code": "CPV",
+   "name": "Cape Verde",
+   "confed": "Africa",
+   "shadow": false,
+   "strength": 62,
+   "colours": [
+    "#003893",
+    "#CF2027"
+   ],
+   "nickname": "The Blue Sharks",
+   "cultures": {
+    "west_african": 100
+   },
+   "leagues": [
+    "POR",
+    "NED",
+    "FRA"
+   ]
+  },
+  {
+   "code": "CMR",
+   "name": "Cameroon",
+   "confed": "Africa",
+   "shadow": false,
+   "strength": 70,
+   "colours": [
+    "#007A5E",
+    "#FCD116"
+   ],
+   "nickname": "The Indomitable Lions",
+   "cultures": {
+    "west_african": 100
+   },
+   "leagues": [
+    "FRA",
+    "BEL",
+    "ENG",
+    "POR"
+   ]
+  },
+  {
+   "code": "MAR",
+   "name": "Morocco",
+   "confed": "Africa",
+   "shadow": false,
+   "strength": 78,
+   "colours": [
+    "#C1272D",
+    "#006233"
+   ],
+   "nickname": "The Atlas Lions",
+   "cultures": {
+    "north_african": 100
+   },
+   "leagues": [
+    "ESP",
+    "FRA",
+    "BEL",
+    "NED"
+   ]
+  },
+  {
+   "code": "ALG",
+   "name": "Algeria",
+   "confed": "Africa",
+   "shadow": false,
+   "strength": 72,
+   "colours": [
+    "#FFFFFF",
+    "#006633"
+   ],
+   "nickname": "The Desert Foxes",
+   "cultures": {
+    "north_african": 100
+   },
+   "leagues": [
+    "FRA",
+    "BEL",
+    "POR"
+   ]
+  },
+  {
+   "code": "TUN",
+   "name": "Tunisia",
+   "confed": "Africa",
+   "shadow": false,
+   "strength": 68,
+   "colours": [
+    "#E70013",
+    "#FFFFFF"
+   ],
+   "nickname": "The Eagles of Carthage",
+   "cultures": {
+    "north_african": 100
+   },
+   "leagues": [
+    "FRA",
+    "BEL",
+    "GER",
+    "SUI"
+   ]
+  }
+ ],
+ "cultures": {
+  "albanian": {
+   "first": [
+    "Arber",
+    "Ardit",
+    "Armando",
+    "Bekim",
+    "Besart",
+    "Blerim",
+    "Dardan",
+    "Elsid",
+    "Endrit",
+    "Ermir",
+    "Fatos",
+    "Flamur",
+    "Gentian",
+    "Ilir",
+    "Klaus",
+    "Kristjan",
+    "Ledian",
+    "Mergim",
+    "Nedim",
+    "Odise",
+    "Rey",
+    "Sokol",
+    "Taulant",
+    "Valon",
+    "Xhuliano",
+    "Ylber"
+   ],
+   "last": [
+    "Abazi",
+    "Ademi",
+    "Bajrami",
+    "Basha",
+    "Berisha",
+    "Bytyqi",
+    "Cana",
+    "Dervishi",
+    "Gashi",
+    "Hasani",
+    "Hoxha",
+    "Hysaj",
+    "Islami",
+    "Kastrati",
+    "Krasniqi",
+    "Kryeziu",
+    "Lila",
+    "Mehmeti",
+    "Muriqi",
+    "Musliu",
+    "Rama",
+    "Rexhepi",
+    "Sadiku",
+    "Shala",
+    "Shehu",
+    "Toska",
+    "Veliu",
+    "Xhaka",
+    "Zeqiri",
+    "Kurti"
+   ],
+   "skin": [
+    5,
+    25,
+    40,
+    20,
+    7,
+    3
+   ],
+   "hair": {
+    "Black": 55,
+    "Dark brown": 40,
+    "Brown": 5
+   }
+  },
+  "armenian": {
+   "first": [
+    "Aram",
+    "Arman",
+    "Artur",
+    "Davit",
+    "Edgar",
+    "Erik",
+    "Gagik",
+    "Gor",
+    "Hovhannes",
+    "Karen",
+    "Levon",
+    "Narek",
+    "Norayr",
+    "Petros",
+    "Robert",
+    "Sargis",
+    "Tigran",
+    "Vahe",
+    "Varazdat",
+    "Zhirayr"
+   ],
+   "last": [
+    "Avetisyan",
+    "Barseghyan",
+    "Bichakhchyan",
+    "Ghazaryan",
+    "Grigoryan",
+    "Hakobyan",
+    "Harutyunyan",
+    "Hovhannisyan",
+    "Karapetyan",
+    "Khachatryan",
+    "Manucharyan",
+    "Margaryan",
+    "Martirosyan",
+    "Mkrtchyan",
+    "Petrosyan",
+    "Sargsyan",
+    "Simonyan",
+    "Tadevosyan",
+    "Vardanyan",
+    "Yeghiazaryan",
+    "Zakaryan",
+    "Aghasyan"
+   ],
+   "skin": [
+    5,
+    25,
+    40,
+    20,
+    7,
+    3
+   ],
+   "hair": {
+    "Black": 55,
+    "Dark brown": 40,
+    "Brown": 5
+   }
+  },
+  "azeri": {
+   "first": [
+    "Abbas",
+    "Ali",
+    "Anar",
+    "Bahlul",
+    "Elvin",
+    "Emin",
+    "Farid",
+    "Gara",
+    "Hasan",
+    "Huseyn",
+    "Ilkin",
+    "Kamran",
+    "Mahir",
+    "Mahmud",
+    "Murad",
+    "Namik",
+    "Orkhan",
+    "Rahid",
+    "Ramil",
+    "Renat",
+    "Rufat",
+    "Tural",
+    "Vugar"
+   ],
+   "last": [
+    "Abdullayev",
+    "Aliyev",
+    "Bayramov",
+    "Dadashov",
+    "Emreli",
+    "Guliyev",
+    "Hasanov",
+    "Huseynov",
+    "Ibrahimli",
+    "Isayev",
+    "Jafarov",
+    "Mammadov",
+    "Mustafayev",
+    "Nazarov",
+    "Qurbanov",
+    "Rzayev",
+    "Safarov",
+    "Salahli",
+    "Sheydayev",
+    "Taghiyev",
+    "Valiyev",
+    "Yusifov"
+   ],
+   "skin": [
+    5,
+    25,
+    40,
+    20,
+    7,
+    3
+   ],
+   "hair": {
+    "Black": 55,
+    "Dark brown": 40,
+    "Brown": 5
+   }
+  },
+  "belarusian": {
+   "first": [
+    "Aleksei",
+    "Andrei",
+    "Anton",
+    "Artem",
+    "Denis",
+    "Dmitri",
+    "Egor",
+    "Ivan",
+    "Kirill",
+    "Maksim",
+    "Mikhail",
+    "Nikita",
+    "Pavel",
+    "Roman",
+    "Sergei",
+    "Stanislav",
+    "Vadim",
+    "Vitali",
+    "Vladislav",
+    "Yuri"
+   ],
+   "last": [
+    "Antilevski",
+    "Baga",
+    "Bykov",
+    "Chernik",
+    "Ebong",
+    "Gromyko",
+    "Kalachev",
+    "Kislyak",
+    "Korzun",
+    "Kovalev",
+    "Lisakovich",
+    "Martynovich",
+    "Melnikov",
+    "Nekhaichik",
+    "Polyakov",
+    "Shevchenko",
+    "Sivakov",
+    "Skavysh",
+    "Volkov",
+    "Yablonski",
+    "Zabelin"
+   ],
+   "skin": [
+    45,
+    38,
+    10,
+    4,
+    2,
+    1
+   ],
+   "hair": {
+    "Blond": 25,
+    "Light brown": 30,
+    "Brown": 30,
+    "Dark brown": 12,
+    "Red": 3
+   }
+  },
+  "bulgarian": {
+   "first": [
+    "Aleksandar",
+    "Atanas",
+    "Bozhidar",
+    "Dimitar",
+    "Georgi",
+    "Hristo",
+    "Iliya",
+    "Ivan",
+    "Kaloyan",
+    "Kiril",
+    "Martin",
+    "Nikolay",
+    "Petar",
+    "Plamen",
+    "Radoslav",
+    "Spas",
+    "Stanislav",
+    "Stefan",
+    "Todor",
+    "Valentin",
+    "Viktor",
+    "Yordan"
+   ],
+   "last": [
+    "Antov",
+    "Chochev",
+    "Despodov",
+    "Dimitrov",
+    "Georgiev",
+    "Hristov",
+    "Iliev",
+    "Ivanov",
+    "Kostadinov",
+    "Krastev",
+    "Minchev",
+    "Nedelev",
+    "Nikolov",
+    "Petkov",
+    "Petrov",
+    "Popov",
+    "Stoyanov",
+    "Tsvetkov",
+    "Yankov",
+    "Zhelev",
+    "Kraev"
+   ],
+   "skin": [
+    25,
+    45,
+    20,
+    6,
+    2,
+    2
+   ],
+   "hair": {
+    "Brown": 35,
+    "Dark brown": 40,
+    "Light brown": 15,
+    "Black": 10
+   }
+  },
+  "estonian": {
+   "first": [
+    "Andres",
+    "Ats",
+    "Erik",
+    "Henri",
+    "Hindrek",
+    "Joonas",
+    "Karl",
+    "Kevin",
+    "Kristo",
+    "Markus",
+    "Martin",
+    "Mattias",
+    "Rasmus",
+    "Robi",
+    "Rocco",
+    "Siim",
+    "Taijo",
+    "Tanel",
+    "Vlasi",
+    "Rauno"
+   ],
+   "last": [
+    "Ainsalu",
+    "Anier",
+    "Kait",
+    "Kams",
+    "Kuusk",
+    "Lepik",
+    "Liivak",
+    "Mets",
+    "Miller",
+    "Ojamaa",
+    "Paskotsi",
+    "Poom",
+    "Puri",
+    "Saar",
+    "Sappinen",
+    "Tamm",
+    "Teniste",
+    "Vetkal",
+    "Zenjov",
+    "Sinyavskiy"
+   ],
+   "skin": [
+    45,
+    38,
+    10,
+    4,
+    2,
+    1
+   ],
+   "hair": {
+    "Blond": 25,
+    "Light brown": 30,
+    "Brown": 30,
+    "Dark brown": 12,
+    "Red": 3
+   }
+  },
+  "faroese": {
+   "first": [
+    "Ari",
+    "Arni",
+    "Bardur",
+    "Brandur",
+    "Gunnar",
+    "Gilli",
+    "Hallur",
+    "Heini",
+    "Joan",
+    "Jakup",
+    "Klaemint",
+    "Odmar",
+    "Petur",
+    "Rene",
+    "Solvi",
+    "Sonni",
+    "Teitur",
+    "Viljormur"
+   ],
+   "last": [
+    "Baldvinsson",
+    "Benjaminsen",
+    "Davidsen",
+    "Edmundsson",
+    "Faero",
+    "Frederiksberg",
+    "Hansen",
+    "Joensen",
+    "Johannesen",
+    "Jacobsen",
+    "Lamhauge",
+    "Nattestad",
+    "Olsen",
+    "Poulsen",
+    "Radosavljevic",
+    "Samuelsen",
+    "Sorensen",
+    "Vatnhamar"
+   ],
+   "skin": [
+    45,
+    38,
+    10,
+    4,
+    2,
+    1
+   ],
+   "hair": {
+    "Blond": 25,
+    "Light brown": 30,
+    "Brown": 30,
+    "Dark brown": 12,
+    "Red": 3
+   }
+  },
+  "finnish": {
+   "first": [
+    "Aapo",
+    "Daniel",
+    "Eero",
+    "Glen",
+    "Ilmari",
+    "Jaakko",
+    "Joel",
+    "Jukka",
+    "Kaan",
+    "Leo",
+    "Lukas",
+    "Matti",
+    "Miro",
+    "Niko",
+    "Oliver",
+    "Onni",
+    "Otto",
+    "Pyry",
+    "Robin",
+    "Teemu",
+    "Tuomas",
+    "Urho"
+   ],
+   "last": [
+    "Alho",
+    "Hamalainen",
+    "Hostikka",
+    "Jensen",
+    "Kairinen",
+    "Karjalainen",
+    "Lappalainen",
+    "Lod",
+    "Niskanen",
+    "Pohjanpalo",
+    "Raitala",
+    "Riski",
+    "Schuller",
+    "Skrabb",
+    "Soiri",
+    "Tenho",
+    "Toivio",
+    "Uronen",
+    "Vaisanen",
+    "Valakari",
+    "Virtanen",
+    "Korhonen"
+   ],
+   "skin": [
+    45,
+    38,
+    10,
+    4,
+    2,
+    1
+   ],
+   "hair": {
+    "Blond": 25,
+    "Light brown": 30,
+    "Brown": 30,
+    "Dark brown": 12,
+    "Red": 3
+   }
+  },
+  "georgian": {
+   "first": [
+    "Anzor",
+    "Budu",
+    "Davit",
+    "Giorgi",
+    "Giga",
+    "Gela",
+    "Guram",
+    "Irakli",
+    "Jaba",
+    "Levan",
+    "Lasha",
+    "Luka",
+    "Mamuka",
+    "Nika",
+    "Otar",
+    "Saba",
+    "Sandro",
+    "Shota",
+    "Tornike",
+    "Vakhtang",
+    "Zuriko"
+   ],
+   "last": [
+    "Abuladze",
+    "Beridze",
+    "Chakvetadze",
+    "Davitashvili",
+    "Gagnidze",
+    "Gocholeishvili",
+    "Kashia",
+    "Kiteishvili",
+    "Kochorashvili",
+    "Kvaratskhelia",
+    "Kvekveskiri",
+    "Lochoshvili",
+    "Mamardashvili",
+    "Mikautadze",
+    "Shengelia",
+    "Tabatadze",
+    "Zivzivadze",
+    "Gugeshashvili",
+    "Lobjanidze",
+    "Kakabadze"
+   ],
+   "skin": [
+    5,
+    25,
+    40,
+    20,
+    7,
+    3
+   ],
+   "hair": {
+    "Black": 55,
+    "Dark brown": 40,
+    "Brown": 5
+   }
+  },
+  "gibraltarian": {
+   "first": [
+    "Aaron",
+    "Adam",
+    "Ayoub",
+    "Bernardo",
+    "Dayle",
+    "Ethan",
+    "Graeme",
+    "James",
+    "Jayce",
+    "Joseph",
+    "Julian",
+    "Kian",
+    "Lee",
+    "Liam",
+    "Louie",
+    "Nicholas",
+    "Roy",
+    "Tjay"
+   ],
+   "last": [
+    "Annesley",
+    "Badr",
+    "Bosio",
+    "Casciaro",
+    "Chipolina",
+    "Coombes",
+    "Gomez",
+    "Hernandez",
+    "Jolley",
+    "Lopes",
+    "Mouelhi",
+    "Olivero",
+    "Pons",
+    "Ronan",
+    "Santos",
+    "Scanlon",
+    "Valarino",
+    "Walker",
+    "Torrilla",
+    "Britto"
+   ],
+   "skin": [
+    25,
+    45,
+    20,
+    6,
+    2,
+    2
+   ],
+   "hair": {
+    "Brown": 35,
+    "Dark brown": 40,
+    "Light brown": 15,
+    "Black": 10
+   }
+  },
+  "icelandic": {
+   "first": [
+    "Albert",
+    "Aron",
+    "Arnor",
+    "Birkir",
+    "Bjarki",
+    "Daniel",
+    "Gisli",
+    "Gudmundur",
+    "Hakon",
+    "Hordur",
+    "Isak",
+    "Johann",
+    "Jon",
+    "Kolbeinn",
+    "Mikael",
+    "Orri",
+    "Rurik",
+    "Sverrir",
+    "Thorir",
+    "Viðar",
+    "Willum"
+   ],
+   "last": [
+    "Arnarsson",
+    "Bjarnason",
+    "Einarsson",
+    "Finnbogason",
+    "Gudjohnsen",
+    "Gudmundsson",
+    "Gunnarsson",
+    "Haraldsson",
+    "Helgason",
+    "Ingason",
+    "Johannesson",
+    "Jonsson",
+    "Kristjansson",
+    "Magnusson",
+    "Oskarsson",
+    "Palsson",
+    "Sigurdsson",
+    "Skulason",
+    "Thorsteinsson",
+    "Traustason"
+   ],
+   "skin": [
+    45,
+    38,
+    10,
+    4,
+    2,
+    1
+   ],
+   "hair": {
+    "Blond": 25,
+    "Light brown": 30,
+    "Brown": 30,
+    "Dark brown": 12,
+    "Red": 3
+   }
+  },
+  "hebrew": {
+   "first": [
+    "Amit",
+    "Dor",
+    "Eden",
+    "Eli",
+    "Eran",
+    "Gavriel",
+    "Idan",
+    "Itay",
+    "Liel",
+    "Manor",
+    "Mohammad",
+    "Nir",
+    "Oscar",
+    "Ofir",
+    "Omer",
+    "Raz",
+    "Roy",
+    "Sean",
+    "Shon",
+    "Tai",
+    "Yonatan",
+    "Yuval"
+   ],
+   "last": [
+    "Abada",
+    "Atzili",
+    "Baribo",
+    "Biton",
+    "Cohen",
+    "Dasa",
+    "Elhamed",
+    "Gloukh",
+    "Haziza",
+    "Hemed",
+    "Kanichowsky",
+    "Lavi",
+    "Levi",
+    "Marciano",
+    "Peretz",
+    "Revivo",
+    "Safouri",
+    "Shua",
+    "Solomon",
+    "Turgeman",
+    "Zahavi",
+    "Golasa"
+   ],
+   "skin": [
+    5,
+    25,
+    40,
+    20,
+    7,
+    3
+   ],
+   "hair": {
+    "Black": 55,
+    "Dark brown": 40,
+    "Brown": 5
+   }
+  },
+  "kazakh": {
+   "first": [
+    "Abzal",
+    "Aibol",
+    "Alibek",
+    "Askhat",
+    "Baktiyar",
+    "Bauyrzhan",
+    "Dastan",
+    "Islambek",
+    "Maxim",
+    "Marat",
+    "Nuraly",
+    "Ramazan",
+    "Sergei",
+    "Stanislav",
+    "Timur",
+    "Yan",
+    "Yerkebulan",
+    "Zhaslan"
+   ],
+   "last": [
+    "Abiken",
+    "Alip",
+    "Astanov",
+    "Bystrov",
+    "Dosmagambetov",
+    "Islamkhan",
+    "Kairov",
+    "Kuat",
+    "Marochkin",
+    "Muzhikov",
+    "Nurgaliyev",
+    "Samorodov",
+    "Seydakhmet",
+    "Shomko",
+    "Suyumbayev",
+    "Tagybergen",
+    "Valiullin",
+    "Vorogovsky",
+    "Zhaksylykov",
+    "Zainutdinov"
+   ],
+   "skin": [
+    5,
+    30,
+    45,
+    15,
+    5,
+    0
+   ],
+   "hair": {
+    "Black": 55,
+    "Dark brown": 40,
+    "Brown": 5
+   }
+  },
+  "latvian": {
+   "first": [
+    "Alvis",
+    "Andrejs",
+    "Antonijs",
+    "Arturs",
+    "Daniels",
+    "Davis",
+    "Deniss",
+    "Eduards",
+    "Gints",
+    "Janis",
+    "Kristers",
+    "Marko",
+    "Martins",
+    "Raimonds",
+    "Roberts",
+    "Roberts",
+    "Vitalijs",
+    "Vladislavs"
+   ],
+   "last": [
+    "Balodis",
+    "Cernomordijs",
+    "Emsis",
+    "Gutkovskis",
+    "Ikaunieks",
+    "Jaunzems",
+    "Jurkovskis",
+    "Karklins",
+    "Krollis",
+    "Lipuska",
+    "Ontuzans",
+    "Ozols",
+    "Purins",
+    "Regza",
+    "Savalnieks",
+    "Steinbors",
+    "Tobers",
+    "Uldrikis",
+    "Vapne",
+    "Zjuzins"
+   ],
+   "skin": [
+    45,
+    38,
+    10,
+    4,
+    2,
+    1
+   ],
+   "hair": {
+    "Blond": 25,
+    "Light brown": 30,
+    "Brown": 30,
+    "Dark brown": 12,
+    "Red": 3
+   }
+  },
+  "lithuanian": {
+   "first": [
+    "Armandas",
+    "Arvydas",
+    "Domantas",
+    "Edvinas",
+    "Fedor",
+    "Gratas",
+    "Gvidas",
+    "Justas",
+    "Karolis",
+    "Linas",
+    "Mantas",
+    "Modestas",
+    "Paulius",
+    "Pijus",
+    "Rokas",
+    "Tomas",
+    "Vilius",
+    "Vykintas"
+   ],
+   "last": [
+    "Baravykas",
+    "Cernych",
+    "Dapkus",
+    "Girdvainis",
+    "Golubickas",
+    "Gineitis",
+    "Kazlauskas",
+    "Lasickas",
+    "Matulevicius",
+    "Novikovas",
+    "Petrauskas",
+    "Sirgedas",
+    "Slivka",
+    "Stankevicius",
+    "Sveikauskas",
+    "Utkus",
+    "Vaitkunas",
+    "Vorobjovas",
+    "Gertmonas",
+    "Upstas"
+   ],
+   "skin": [
+    45,
+    38,
+    10,
+    4,
+    2,
+    1
+   ],
+   "hair": {
+    "Blond": 25,
+    "Light brown": 30,
+    "Brown": 30,
+    "Dark brown": 12,
+    "Red": 3
+   }
+  },
+  "liechtensteiner": {
+   "first": [
+    "Andreas",
+    "Aron",
+    "Fabio",
+    "Jens",
+    "Kenny",
+    "Lars",
+    "Livio",
+    "Lukas",
+    "Marcel",
+    "Martin",
+    "Maximilian",
+    "Michele",
+    "Nicolas",
+    "Noah",
+    "Philipp",
+    "Sandro",
+    "Severin",
+    "Simon"
+   ],
+   "last": [
+    "Brandle",
+    "Buchel",
+    "Frick",
+    "Goppel",
+    "Hasler",
+    "Hofer",
+    "Kaiser",
+    "Kaufmann",
+    "Luchinger",
+    "Malin",
+    "Marxer",
+    "Meier",
+    "Notaro",
+    "Ritter",
+    "Sele",
+    "Wolfinger",
+    "Yildiz",
+    "Zund",
+    "Schadler",
+    "Kieber"
+   ],
+   "skin": [
+    45,
+    38,
+    10,
+    4,
+    2,
+    1
+   ],
+   "hair": {
+    "Brown": 35,
+    "Dark brown": 40,
+    "Light brown": 15,
+    "Black": 10
+   }
+  },
+  "luxembourgish": {
+   "first": [
+    "Aiman",
+    "Alessio",
+    "Christopher",
+    "Danel",
+    "Dirk",
+    "Enes",
+    "Eric",
+    "Florian",
+    "Gerson",
+    "Laurent",
+    "Leandro",
+    "Maxime",
+    "Mica",
+    "Olivier",
+    "Sebastien",
+    "Seid",
+    "Tim",
+    "Vincent",
+    "Yvandro"
+   ],
+   "last": [
+    "Barreiro",
+    "Bohnert",
+    "Borges",
+    "Carlson",
+    "Chanot",
+    "Curci",
+    "Dardari",
+    "Gerson",
+    "Jans",
+    "Martins",
+    "Mahmutovic",
+    "Moris",
+    "Olesen",
+    "Pinto",
+    "Rodrigues",
+    "Selimovic",
+    "Sinani",
+    "Skenderovic",
+    "Thill",
+    "Moreira"
+   ],
+   "skin": [
+    25,
+    45,
+    20,
+    6,
+    2,
+    2
+   ],
+   "hair": {
+    "Brown": 35,
+    "Dark brown": 40,
+    "Light brown": 15,
+    "Black": 10
+   }
+  },
+  "maltese": {
+   "first": [
+    "Andrei",
+    "Brandon",
+    "Cain",
+    "Ferdinando",
+    "Gabriel",
+    "Ian",
+    "James",
+    "Jean",
+    "Juan",
+    "Jurgen",
+    "Kemar",
+    "Kurt",
+    "Luke",
+    "Matthew",
+    "Paul",
+    "Rodney",
+    "Ryan",
+    "Shaun",
+    "Steve",
+    "Teddy",
+    "Yannick",
+    "Zach"
+   ],
+   "last": [
+    "Agius",
+    "Attard",
+    "Borg",
+    "Bonello",
+    "Camilleri",
+    "Caruana",
+    "Corbalan",
+    "Dimech",
+    "Ellul",
+    "Grech",
+    "Guillaumier",
+    "Mbong",
+    "Muscat",
+    "Overend",
+    "Pace",
+    "Satariano",
+    "Shaw",
+    "Teuma",
+    "Vella",
+    "Yankam",
+    "Zammit",
+    "Xuereb"
+   ],
+   "skin": [
+    5,
+    25,
+    40,
+    20,
+    7,
+    3
+   ],
+   "hair": {
+    "Black": 55,
+    "Dark brown": 40,
+    "Brown": 5
+   }
+  },
+  "moldovan": {
+   "first": [
+    "Alexandru",
+    "Artur",
+    "Andrei",
+    "Catalin",
+    "Cristian",
+    "Dan",
+    "Denis",
+    "Dumitru",
+    "Eugen",
+    "Ion",
+    "Maxim",
+    "Mihail",
+    "Nichita",
+    "Oleg",
+    "Radu",
+    "Serafim",
+    "Sergiu",
+    "Victor",
+    "Vadim",
+    "Veaceslav",
+    "Vitalie"
+   ],
+   "last": [
+    "Ambros",
+    "Baboglo",
+    "Bodisteanu",
+    "Caimacov",
+    "Cojocari",
+    "Craciun",
+    "Dros",
+    "Ginsari",
+    "Ionita",
+    "Jardan",
+    "Mudrac",
+    "Nicolaescu",
+    "Platica",
+    "Postolachi",
+    "Racu",
+    "Rata",
+    "Reabciuk",
+    "Revenco",
+    "Stina",
+    "Bors"
+   ],
+   "skin": [
+    25,
+    45,
+    20,
+    6,
+    2,
+    2
+   ],
+   "hair": {
+    "Brown": 35,
+    "Dark brown": 40,
+    "Light brown": 15,
+    "Black": 10
+   }
+  },
+  "macedonian": {
+   "first": [
+    "Aleksandar",
+    "Andrej",
+    "Bojan",
+    "Boban",
+    "Daniel",
+    "Darko",
+    "Dimitar",
+    "Egzon",
+    "Enis",
+    "Eljif",
+    "Ezgjan",
+    "Gjorgji",
+    "Isnik",
+    "Jani",
+    "Kristijan",
+    "Marjan",
+    "Milan",
+    "Nikola",
+    "Stefan",
+    "Visar"
+   ],
+   "last": [
+    "Alioski",
+    "Atanasov",
+    "Babunski",
+    "Bardhi",
+    "Churlinov",
+    "Dimoski",
+    "Elmas",
+    "Gjorgjev",
+    "Ilievski",
+    "Kostadinov",
+    "Miovski",
+    "Murati",
+    "Musliu",
+    "Nestorovski",
+    "Ristevski",
+    "Ristovski",
+    "Spirovski",
+    "Trajkovski",
+    "Velkovski",
+    "Zajkov"
+   ],
+   "skin": [
+    25,
+    45,
+    20,
+    6,
+    2,
+    2
+   ],
+   "hair": {
+    "Black": 55,
+    "Dark brown": 40,
+    "Brown": 5
+   }
+  },
+  "sammarinese": {
+   "first": [
+    "Alessandro",
+    "Andrea",
+    "Dante",
+    "Davide",
+    "Enrico",
+    "Filippo",
+    "Fabio",
+    "Giacomo",
+    "Lorenzo",
+    "Luca",
+    "Manuel",
+    "Marcello",
+    "Matteo",
+    "Michele",
+    "Mirko",
+    "Nicola",
+    "Simone",
+    "Tommaso"
+   ],
+   "last": [
+    "Battistini",
+    "Benvenuti",
+    "Berardi",
+    "Brolli",
+    "Ceccaroli",
+    "Cevoli",
+    "Fabbri",
+    "Gasperoni",
+    "Golinucci",
+    "Grandoni",
+    "Lazzari",
+    "Mularoni",
+    "Nanni",
+    "Palazzi",
+    "Rossi",
+    "Simoncini",
+    "Tomassini",
+    "Valentini",
+    "Zonzini",
+    "Vitaioli"
+   ],
+   "skin": [
+    25,
+    45,
+    20,
+    6,
+    2,
+    2
+   ],
+   "hair": {
+    "Black": 55,
+    "Dark brown": 40,
+    "Brown": 5
+   }
+  },
+  "slovenian": {
+   "first": [
+    "Adam",
+    "Andraz",
+    "Benjamin",
+    "Domen",
+    "David",
+    "Erik",
+    "Jaka",
+    "Jan",
+    "Jasmin",
+    "Jure",
+    "Jost",
+    "Luka",
+    "Miha",
+    "Nejc",
+    "Petar",
+    "Sandi",
+    "Tim",
+    "Timi",
+    "Vanja",
+    "Zan",
+    "Zeljko",
+    "Ziga"
+   ],
+   "last": [
+    "Bijol",
+    "Blazic",
+    "Brekalo",
+    "Cerin",
+    "Drkusic",
+    "Elsnik",
+    "Gnezda",
+    "Horvat",
+    "Ilicic",
+    "Karnicnik",
+    "Kurtic",
+    "Lovric",
+    "Mlakar",
+    "Obrestad",
+    "Oblak",
+    "Sesko",
+    "Sporar",
+    "Stankovic",
+    "Stojanovic",
+    "Verbic",
+    "Zeljkovic",
+    "Zajc"
+   ],
+   "skin": [
+    45,
+    38,
+    10,
+    4,
+    2,
+    1
+   ],
+   "hair": {
+    "Brown": 35,
+    "Dark brown": 40,
+    "Light brown": 15,
+    "Black": 10
+   }
+  },
+  "andorran": {
+   "first": [
+    "Aaron",
+    "Adria",
+    "Albert",
+    "Alex",
+    "Bernat",
+    "Cristian",
+    "Eric",
+    "Jordi",
+    "Joan",
+    "Marc",
+    "Max",
+    "Moises",
+    "Pau",
+    "Ricard",
+    "Ruben",
+    "Sergi",
+    "Txus",
+    "Victor"
+   ],
+   "last": [
+    "Alavedra",
+    "Babot",
+    "Cervos",
+    "Clemente",
+    "Garcia",
+    "Gomes",
+    "Lima",
+    "Llovera",
+    "Martinez",
+    "Pujol",
+    "Rebes",
+    "Rodriguez",
+    "Rubio",
+    "San",
+    "Nicolas",
+    "Sanchez",
+    "Valls",
+    "Vieira",
+    "Vales",
+    "Rosas"
+   ],
+   "skin": [
+    25,
+    45,
+    20,
+    6,
+    2,
+    2
+   ],
+   "hair": {
+    "Black": 55,
+    "Dark brown": 40,
+    "Brown": 5
+   }
+  },
+  "kosovar": {
+   "first": [
+    "Amir",
+    "Arbnor",
+    "Arijan",
+    "Atdhe",
+    "Bersant",
+    "Donat",
+    "Edon",
+    "Elbasan",
+    "Elvis",
+    "Florent",
+    "Fidan",
+    "Ilir",
+    "Kreshnik",
+    "Leart",
+    "Lumbardh",
+    "Mergim",
+    "Milot",
+    "Valon",
+    "Vedat",
+    "Zymer"
+   ],
+   "last": [
+    "Aliti",
+    "Avdijaj",
+    "Bajraktari",
+    "Berisha",
+    "Dresevic",
+    "Hadergjonaj",
+    "Halimi",
+    "Kololli",
+    "Krasniqi",
+    "Loshaj",
+    "Muriqi",
+    "Nuhiu",
+    "Paqarada",
+    "Rashica",
+    "Rrahmani",
+    "Shala",
+    "Tahiri",
+    "Vojvoda",
+    "Zhegrova",
+    "Rexhbecaj"
+   ],
+   "skin": [
+    5,
+    25,
+    40,
+    20,
+    7,
+    3
+   ],
+   "hair": {
+    "Black": 55,
+    "Dark brown": 40,
+    "Brown": 5
+   }
+  },
+  "latin": {
+   "first": [
+    "Alan",
+    "Alexis",
+    "Bryan",
+    "Carlos",
+    "Cristian",
+    "Darwin",
+    "Diego",
+    "Edison",
+    "Enner",
+    "Felix",
+    "Franco",
+    "Gonzalo",
+    "Jhon",
+    "Jonathan",
+    "Jose",
+    "Juan",
+    "Kevin",
+    "Luis",
+    "Moises",
+    "Nicolas",
+    "Pervis",
+    "Piero",
+    "Renato",
+    "Sebastian",
+    "Willian",
+    "Yeferson"
+   ],
+   "last": [
+    "Acosta",
+    "Aguirre",
+    "Almada",
+    "Alvarado",
+    "Arboleda",
+    "Benitez",
+    "Caicedo",
+    "Castillo",
+    "Cuero",
+    "Delgado",
+    "Estupinan",
+    "Flores",
+    "Gonzalez",
+    "Gutierrez",
+    "Hincapie",
+    "Lopez",
+    "Mena",
+    "Morales",
+    "Ortiz",
+    "Paredes",
+    "Plata",
+    "Quinonez",
+    "Ramirez",
+    "Romero",
+    "Sosa",
+    "Torres",
+    "Valencia",
+    "Vargas",
+    "Vera",
+    "Zambrano"
+   ],
+   "skin": [
+    5,
+    20,
+    30,
+    25,
+    15,
+    5
+   ],
+   "hair": {
+    "Black": 55,
+    "Dark brown": 40,
+    "Brown": 5
+   }
+  },
+  "chilean": {
+   "first": [
+    "Alexis",
+    "Arturo",
+    "Ben",
+    "Claudio",
+    "Charles",
+    "Dario",
+    "Diego",
+    "Eduardo",
+    "Erick",
+    "Felipe",
+    "Gabriel",
+    "Guillermo",
+    "Ignacio",
+    "Mauricio",
+    "Marcelino",
+    "Paulo",
+    "Rodrigo",
+    "Tomas",
+    "Victor"
+   ],
+   "last": [
+    "Alarcon",
+    "Brereton",
+    "Bravo",
+    "Cortes",
+    "Diaz",
+    "Echeverria",
+    "Galdames",
+    "Gonzalez",
+    "Isla",
+    "Lichnovsky",
+    "Loyola",
+    "Maripan",
+    "Medel",
+    "Morales",
+    "Nunez",
+    "Osorio",
+    "Pulgar",
+    "Sierralta",
+    "Suazo",
+    "Valdes",
+    "Vidal",
+    "Zavala"
+   ],
+   "skin": [
+    10,
+    30,
+    35,
+    20,
+    5,
+    0
+   ],
+   "hair": {
+    "Black": 55,
+    "Dark brown": 40,
+    "Brown": 5
+   }
+  },
+  "andean": {
+   "first": [
+    "Adrian",
+    "Alex",
+    "Andre",
+    "Bryan",
+    "Carlos",
+    "Christian",
+    "Diego",
+    "Edison",
+    "Erick",
+    "Gianluca",
+    "Hernan",
+    "Jefferson",
+    "Joao",
+    "Jose",
+    "Luis",
+    "Marcos",
+    "Miguel",
+    "Oliver",
+    "Paolo",
+    "Pedro",
+    "Raziel",
+    "Renato",
+    "Sergio",
+    "Yoshimar"
+   ],
+   "last": [
+    "Advincula",
+    "Abram",
+    "Callens",
+    "Carrillo",
+    "Cartagena",
+    "Castillo",
+    "Chavez",
+    "Cueva",
+    "Flores",
+    "Gonzales",
+    "Grimaldo",
+    "Lapadula",
+    "Lopez",
+    "Mamani",
+    "Quispe",
+    "Ramos",
+    "Santamaria",
+    "Tapia",
+    "Vaca",
+    "Villca",
+    "Yotun",
+    "Zambrano",
+    "Lora"
+   ],
+   "skin": [
+    0,
+    10,
+    40,
+    35,
+    12,
+    3
+   ],
+   "hair": {
+    "Black": 55,
+    "Dark brown": 40,
+    "Brown": 5
+   }
+  },
+  "american": {
+   "first": [
+    "Aidan",
+    "Brenden",
+    "Caleb",
+    "Chris",
+    "Christian",
+    "Cole",
+    "DeAndre",
+    "Diego",
+    "Ethan",
+    "Gio",
+    "Haji",
+    "Jack",
+    "Jesus",
+    "Johnny",
+    "Jordan",
+    "Josh",
+    "Malik",
+    "Matt",
+    "Miles",
+    "Ricardo",
+    "Sergino",
+    "Tim",
+    "Tyler",
+    "Walker",
+    "Weston",
+    "Zack"
+   ],
+   "last": [
+    "Adams",
+    "Aaronson",
+    "Brooks",
+    "Carter-Vickers",
+    "Cowell",
+    "Dest",
+    "Ferreira",
+    "Freeman",
+    "Hughes",
+    "Johnson",
+    "Lund",
+    "McKenzie",
+    "Miller",
+    "Morris",
+    "Pepi",
+    "Reyna",
+    "Richards",
+    "Robinson",
+    "Sargent",
+    "Scally",
+    "Smith",
+    "Steffen",
+    "Tillman",
+    "Turner",
+    "Vazquez",
+    "Weah",
+    "Wright",
+    "Yedlin"
+   ],
+   "skin": [
+    10,
+    15,
+    20,
+    20,
+    20,
+    15
+   ],
+   "hair": {
+    "Brown": 35,
+    "Dark brown": 40,
+    "Light brown": 15,
+    "Black": 10
+   }
+  },
+  "canadian": {
+   "first": [
+    "Alphonso",
+    "Ali",
+    "Cyle",
+    "David",
+    "Derek",
+    "Ismael",
+    "Jacob",
+    "Jonathan",
+    "Kamal",
+    "Liam",
+    "Luc",
+    "Mathieu",
+    "Maxime",
+    "Moise",
+    "Niko",
+    "Richie",
+    "Samuel",
+    "Stephen",
+    "Tajon",
+    "Theo"
+   ],
+   "last": [
+    "Adekugbe",
+    "Ahmed",
+    "Bombito",
+    "Buchanan",
+    "Choiniere",
+    "Cornelius",
+    "Crepeau",
+    "Davies",
+    "Eustaquio",
+    "Fraser",
+    "Hoilett",
+    "Johnston",
+    "Kone",
+    "Laryea",
+    "Larin",
+    "Miller",
+    "Osorio",
+    "Piette",
+    "Shaffelburg",
+    "Sigur",
+    "Waterman",
+    "Millar"
+   ],
+   "skin": [
+    10,
+    15,
+    20,
+    20,
+    20,
+    15
+   ],
+   "hair": {
+    "Brown": 35,
+    "Dark brown": 40,
+    "Light brown": 15,
+    "Black": 10
+   }
+  },
+  "central_american": {
+   "first": [
+    "Alberth",
+    "Andy",
+    "Anthony",
+    "Bryan",
+    "Carlos",
+    "Celso",
+    "Cesar",
+    "Denil",
+    "Edgar",
+    "Eric",
+    "Fidel",
+    "Jairo",
+    "Joel",
+    "Jose",
+    "Kervin",
+    "Luis",
+    "Michael",
+    "Orbelin",
+    "Pablo",
+    "Rolando",
+    "Romell",
+    "Yoel"
+   ],
+   "last": [
+    "Aguilar",
+    "Alvarado",
+    "Arboine",
+    "Barcenas",
+    "Benguche",
+    "Blackburn",
+    "Calderon",
+    "Carrasquilla",
+    "Diaz",
+    "Elis",
+    "Escobar",
+    "Godoy",
+    "Lopez",
+    "Martinez",
+    "Mena",
+    "Murillo",
+    "Najar",
+    "Palacios",
+    "Quioto",
+    "Rodriguez",
+    "Rosales",
+    "Waterman",
+    "Zuniga",
+    "Ugalde"
+   ],
+   "skin": [
+    0,
+    15,
+    30,
+    30,
+    18,
+    7
+   ],
+   "hair": {
+    "Black": 55,
+    "Dark brown": 40,
+    "Brown": 5
+   }
+  },
+  "haitian": {
+   "first": [
+    "Bryan",
+    "Carlens",
+    "Danley",
+    "Derrick",
+    "Duckens",
+    "Frantzdy",
+    "Garven",
+    "Jean-Kevin",
+    "Jean-Ricner",
+    "Johny",
+    "Leverton",
+    "Mechack",
+    "Melchie",
+    "Ricardo",
+    "Steeven",
+    "Wilde-Donald",
+    "Yassin"
+   ],
+   "last": [
+    "Arcus",
+    "Bellegarde",
+    "Deedson",
+    "Etienne",
+    "Experience",
+    "Jerome",
+    "Lacroix",
+    "Metusala",
+    "Nazon",
+    "Pierre",
+    "Pierrot",
+    "Placide",
+    "Ade",
+    "Saint-Juste",
+    "Duverger",
+    "Jean-Jacques",
+    "Francois",
+    "Joseph",
+    "Louicius"
+   ],
+   "skin": [
+    0,
+    0,
+    2,
+    15,
+    45,
+    38
+   ],
+   "hair": {
+    "Black": 95,
+    "Dark brown": 5
+   }
+  },
+  "trinidadian": {
+   "first": [
+    "Aubrey",
+    "Andre",
+    "Daniel",
+    "Dantaye",
+    "Jaheim",
+    "Jesse",
+    "Joevin",
+    "Justin",
+    "Kevin",
+    "Kevon",
+    "Levi",
+    "Marvin",
+    "Neveal",
+    "Real",
+    "Reon",
+    "Ryan",
+    "Shannon",
+    "Sheldon",
+    "Triston"
+   ],
+   "last": [
+    "Bateau",
+    "Cyrus",
+    "David",
+    "Fortune",
+    "Garcia",
+    "Hackshaw",
+    "Hodge",
+    "Jones",
+    "Joseph",
+    "Moore",
+    "Mitchell",
+    "Molino",
+    "Paul",
+    "Phillips",
+    "Rampersad",
+    "Ranjitsingh",
+    "Telfer",
+    "Thomas",
+    "Molino",
+    "Lewis"
+   ],
+   "skin": [
+    0,
+    0,
+    2,
+    15,
+    45,
+    38
+   ],
+   "hair": {
+    "Black": 95,
+    "Dark brown": 5
+   }
+  },
+  "curacao": {
+   "first": [
+    "Brandley",
+    "Cuco",
+    "Elson",
+    "Eloy",
+    "Gervane",
+    "Godfried",
+    "Jarchinio",
+    "Jeremy",
+    "Juninho",
+    "Jurien",
+    "Kenji",
+    "Leandro",
+    "Riechedly",
+    "Roshon",
+    "Sontje",
+    "Tahith",
+    "Vurnon"
+   ],
+   "last": [
+    "Antonia",
+    "Bacuna",
+    "Bazoer",
+    "Brenet",
+    "Chong",
+    "Comenencia",
+    "Cooper",
+    "Doornbos",
+    "Floranus",
+    "Gaari",
+    "Hansen",
+    "Janga",
+    "Kastaneer",
+    "Locadia",
+    "Martina",
+    "Room",
+    "Roemeratoe",
+    "Hooi",
+    "Felida",
+    "Margaritha"
+   ],
+   "skin": [
+    0,
+    5,
+    15,
+    30,
+    35,
+    15
+   ],
+   "hair": {
+    "Black": 95,
+    "Dark brown": 5
+   }
+  },
+  "egyptian": {
+   "first": [
+    "Ahmed",
+    "Akram",
+    "Amr",
+    "Emam",
+    "Hamdi",
+    "Hossam",
+    "Ibrahim",
+    "Karim",
+    "Mahmoud",
+    "Marwan",
+    "Mohamed",
+    "Mostafa",
+    "Mohanad",
+    "Omar",
+    "Ramadan",
+    "Tarek",
+    "Trezeguet",
+    "Yasser",
+    "Zizo"
+   ],
+   "last": [
+    "Abdelmonem",
+    "Ashour",
+    "Attia",
+    "El",
+    "Shenawy",
+    "Elneny",
+    "Fathi",
+    "Gabaski",
+    "Hamdy",
+    "Hany",
+    "Hegazi",
+    "Kamal",
+    "Kouka",
+    "Marmoush",
+    "Mohsen",
+    "Rabia",
+    "Sobhi",
+    "Soliman",
+    "Tawfik",
+    "Zizo",
+    "Fatouh"
+   ],
+   "skin": [
+    0,
+    10,
+    35,
+    35,
+    15,
+    5
+   ],
+   "hair": {
+    "Black": 95,
+    "Dark brown": 5
+   }
+  },
+  "south_african": {
+   "first": [
+    "Aubrey",
+    "Bongokuhle",
+    "Evidence",
+    "Grant",
+    "Iqraam",
+    "Khuliso",
+    "Lyle",
+    "Mihlali",
+    "Mothobi",
+    "Oswin",
+    "Percy",
+    "Relebohile",
+    "Ronwen",
+    "Sipho",
+    "Siyabonga",
+    "Teboho",
+    "Themba",
+    "Thapelo",
+    "Tshepang",
+    "Yaya"
+   ],
+   "last": [
+    "Appollis",
+    "Foster",
+    "Hlongwane",
+    "Mayambela",
+    "Mbatha",
+    "Mbule",
+    "Modiba",
+    "Mokoena",
+    "Morena",
+    "Moremi",
+    "Mudau",
+    "Ndamane",
+    "Ngcobo",
+    "Ngezana",
+    "Rayners",
+    "Sibisi",
+    "Tau",
+    "Williams",
+    "Xulu",
+    "Zungu",
+    "Sithole"
+   ],
+   "skin": [
+    3,
+    7,
+    10,
+    20,
+    35,
+    25
+   ],
+   "hair": {
+    "Black": 95,
+    "Dark brown": 5
+   }
+  },
+  "central_african": {
+   "first": [
+    "Aaron",
+    "Arthur",
+    "Brian",
+    "Cedric",
+    "Chancel",
+    "Dylan",
+    "Fiston",
+    "Gael",
+    "Grady",
+    "Jackson",
+    "Joris",
+    "Merveille",
+    "Meschack",
+    "Moise",
+    "Nathanael",
+    "Silas",
+    "Theo",
+    "Yannick",
+    "Yoane",
+    "Samuel"
+   ],
+   "last": [
+    "Bakambu",
+    "Banza",
+    "Bayindula",
+    "Bongonda",
+    "Elia",
+    "Inonga",
+    "Kakuta",
+    "Kalulu",
+    "Kayembe",
+    "Kusa",
+    "Masuaku",
+    "Mbemba",
+    "Mayele",
+    "Mpasi",
+    "Moutoussamy",
+    "Mukau",
+    "Pickel",
+    "Tuanzebe",
+    "Wissa",
+    "Batubinsika",
+    "Bolingi"
+   ],
+   "skin": [
+    0,
+    0,
+    2,
+    15,
+    45,
+    38
+   ],
+   "hair": {
+    "Black": 95,
+    "Dark brown": 5
+   }
+  },
+  "east_african": {
+   "first": [
+    "Allan",
+    "Aziz",
+    "Bevis",
+    "Collins",
+    "Dennis",
+    "Emmanuel",
+    "Enock",
+    "Fashion",
+    "Frank",
+    "Isaac",
+    "Jerome",
+    "Joseph",
+    "Kings",
+    "Klaus",
+    "Lameck",
+    "Moses",
+    "Patson",
+    "Rogers",
+    "Steven",
+    "Travis"
+   ],
+   "last": [
+    "Banda",
+    "Bwalya",
+    "Chama",
+    "Daka",
+    "Kangwa",
+    "Kapumbu",
+    "Mukwala",
+    "Musonda",
+    "Mwepu",
+    "Okello",
+    "Onyango",
+    "Sakala",
+    "Sserwadda",
+    "Sunzu",
+    "Kizza",
+    "Kaweesa",
+    "Mutyaba",
+    "Ochaya",
+    "Wasswa",
+    "Chisamba"
+   ],
+   "skin": [
+    0,
+    0,
+    2,
+    15,
+    45,
+    38
+   ],
+   "hair": {
+    "Black": 95,
+    "Dark brown": 5
+   }
+  },
+  "gulf": {
+   "first": [
+    "Abdullah",
+    "Abdulrahman",
+    "Ahmed",
+    "Ali",
+    "Fahad",
+    "Faisal",
+    "Firas",
+    "Hamad",
+    "Hassan",
+    "Hussain",
+    "Khalid",
+    "Mohammed",
+    "Musab",
+    "Nasser",
+    "Nawaf",
+    "Saleh",
+    "Salem",
+    "Saud",
+    "Sultan",
+    "Yasser"
+   ],
+   "last": [
+    "Al-Bulayhi",
+    "Al-Dawsari",
+    "Al-Faraj",
+    "Al-Ghannam",
+    "Al-Hamdan",
+    "Al-Malki",
+    "Al-Najei",
+    "Al-Owais",
+    "Al-Shahrani",
+    "Al-Tambakti",
+    "Afif",
+    "Al-Haydos",
+    "Al-Rawi",
+    "Boudiaf",
+    "Khoukhi",
+    "Muntari",
+    "Hassan",
+    "Salman",
+    "Al-Mandhar",
+    "Kanno"
+   ],
+   "skin": [
+    0,
+    10,
+    35,
+    35,
+    15,
+    5
+   ],
+   "hair": {
+    "Black": 95,
+    "Dark brown": 5
+   }
+  },
+  "levantine": {
+   "first": [
+    "Ahmad",
+    "Ali",
+    "Amjad",
+    "Aref",
+    "Bashar",
+    "Ehsan",
+    "Hamza",
+    "Ibrahim",
+    "Jehad",
+    "Mahmoud",
+    "Mohammad",
+    "Mousa",
+    "Musa",
+    "Nizar",
+    "Omar",
+    "Rami",
+    "Saleh",
+    "Yazan",
+    "Yousef",
+    "Zaid"
+   ],
+   "last": [
+    "Abu",
+    "Zrayq",
+    "Al-Arab",
+    "Al-Mardi",
+    "Al-Naimat",
+    "Al-Rashdan",
+    "Al-Taamari",
+    "Al-Soma",
+    "Haddad",
+    "Khribin",
+    "Kharbin",
+    "Nasib",
+    "Olwan",
+    "Qasem",
+    "Rawashdeh",
+    "Sabra",
+    "Shalabi",
+    "Ubaid",
+    "Yasin",
+    "Bani",
+    "Yaseen",
+    "Alwan"
+   ],
+   "skin": [
+    5,
+    25,
+    40,
+    20,
+    7,
+    3
+   ],
+   "hair": {
+    "Black": 95,
+    "Dark brown": 5
+   }
+  },
+  "iraqi": {
+   "first": [
+    "Ali",
+    "Amjad",
+    "Aymen",
+    "Bashar",
+    "Frans",
+    "Hussein",
+    "Ibrahim",
+    "Jalal",
+    "Karrar",
+    "Mohanad",
+    "Muntadher",
+    "Osama",
+    "Rebin",
+    "Safaa",
+    "Zidane",
+    "Youssef",
+    "Merchas",
+    "Ahmed"
+   ],
+   "last": [
+    "Adnan",
+    "Al-Hamadi",
+    "Attwan",
+    "Bayesh",
+    "Doski",
+    "Farhan",
+    "Hadi",
+    "Hashim",
+    "Hussein",
+    "Iqbal",
+    "Jassim",
+    "Kadhim",
+    "Natiq",
+    "Rashid",
+    "Sulaka",
+    "Tariq",
+    "Younis",
+    "Zaid",
+    "Ali",
+    "Sadiq"
+   ],
+   "skin": [
+    0,
+    10,
+    35,
+    35,
+    15,
+    5
+   ],
+   "hair": {
+    "Black": 95,
+    "Dark brown": 5
+   }
+  },
+  "persian": {
+   "first": [
+    "Ali",
+    "Alireza",
+    "Amir",
+    "Ehsan",
+    "Hossein",
+    "Majid",
+    "Mehdi",
+    "Milad",
+    "Mohammad",
+    "Morteza",
+    "Payam",
+    "Ramin",
+    "Reza",
+    "Roozbeh",
+    "Saeid",
+    "Sardar",
+    "Shoja",
+    "Vahid",
+    "Saman",
+    "Hamed",
+    "Omid"
+   ],
+   "last": [
+    "Ahmadzadeh",
+    "Beiranvand",
+    "Cheshmi",
+    "Ezatolahi",
+    "Ghoddos",
+    "Gholizadeh",
+    "Hajsafi",
+    "Hosseini",
+    "Jahanbakhsh",
+    "Kanaani",
+    "Karimi",
+    "Moharrami",
+    "Mohebi",
+    "Nourollahi",
+    "Pouraliganji",
+    "Rezaei",
+    "Safari",
+    "Taremi",
+    "Torabi",
+    "Yazdani",
+    "Asadi",
+    "Ebrahimi"
+   ],
+   "skin": [
+    5,
+    25,
+    40,
+    20,
+    7,
+    3
+   ],
+   "hair": {
+    "Black": 95,
+    "Dark brown": 5
+   }
+  },
+  "uzbek": {
+   "first": [
+    "Abbosbek",
+    "Abdukodir",
+    "Akmal",
+    "Azizbek",
+    "Bobur",
+    "Eldor",
+    "Igor",
+    "Jaloliddin",
+    "Jamshid",
+    "Khojimat",
+    "Odiljon",
+    "Otabek",
+    "Oston",
+    "Rustam",
+    "Sherzod",
+    "Umar",
+    "Utkir",
+    "Abbos"
+   ],
+   "last": [
+    "Abdullaev",
+    "Alikulov",
+    "Ashurmatov",
+    "Eshmurodov",
+    "Fayzullaev",
+    "Hamrobekov",
+    "Iskanderov",
+    "Khusanov",
+    "Masharipov",
+    "Nasrullaev",
+    "Shomurodov",
+    "Sergeev",
+    "Shukurov",
+    "Turgunboev",
+    "Urunov",
+    "Yusupov",
+    "Erkinov",
+    "Alijonov"
+   ],
+   "skin": [
+    5,
+    30,
+    45,
+    15,
+    5,
+    0
+   ],
+   "hair": {
+    "Black": 55,
+    "Dark brown": 40,
+    "Brown": 5
+   }
+  },
+  "japanese": {
+   "first": [
+    "Ayase",
+    "Daichi",
+    "Daizen",
+    "Hidemasa",
+    "Hiroki",
+    "Junya",
+    "Kaoru",
+    "Keito",
+    "Ko",
+    "Koki",
+    "Kota",
+    "Kyogo",
+    "Mao",
+    "Ritsu",
+    "Shogo",
+    "Shuto",
+    "Takefusa",
+    "Takumi",
+    "Takehiro",
+    "Wataru",
+    "Yuito",
+    "Yukinari",
+    "Zion",
+    "Kaishu"
+   ],
+   "last": [
+    "Asano",
+    "Doan",
+    "Endo",
+    "Furuhashi",
+    "Hatate",
+    "Ito",
+    "Kamada",
+    "Kubo",
+    "Machida",
+    "Maeda",
+    "Minamino",
+    "Mitoma",
+    "Morita",
+    "Nakamura",
+    "Ozeki",
+    "Sano",
+    "Sugawara",
+    "Suzuki",
+    "Takai",
+    "Tanaka",
+    "Tomiyasu",
+    "Ueda",
+    "Watanabe",
+    "Yamane",
+    "Kobayashi",
+    "Hayashi"
+   ],
+   "skin": [
+    10,
+    55,
+    30,
+    5,
+    0,
+    0
+   ],
+   "hair": {
+    "Black": 90,
+    "Dark brown": 10
+   }
+  },
+  "korean": {
+   "first": [
+    "Byeong-kwan",
+    "Chang-hoon",
+    "Dong-gyeong",
+    "Gue-sung",
+    "Hee-chan",
+    "In-beom",
+    "Jae-sung",
+    "Jin-su",
+    "Jun-ho",
+    "Kang-in",
+    "Min-jae",
+    "Moon-hwan",
+    "Seung-ho",
+    "Seung-gyu",
+    "Sung-yueng",
+    "Tae-hwan",
+    "Ui-jo",
+    "Woo-yeong",
+    "Yong-woo",
+    "Young-woo",
+    "Hyun-jun"
+   ],
+   "last": [
+    "Bae",
+    "Cho",
+    "Hong",
+    "Hwang",
+    "Jeong",
+    "Jo",
+    "Kim",
+    "Kwon",
+    "Lee",
+    "Moon",
+    "Oh",
+    "Paik",
+    "Park",
+    "Seol",
+    "Son",
+    "Song",
+    "Yang",
+    "Yoon",
+    "Jung",
+    "Na",
+    "Seo",
+    "Han"
+   ],
+   "skin": [
+    10,
+    55,
+    30,
+    5,
+    0,
+    0
+   ],
+   "hair": {
+    "Black": 92,
+    "Dark brown": 8
+   }
+  },
+  "chinese": {
+   "first": [
+    "Bin",
+    "Chenjie",
+    "Fei",
+    "Gang",
+    "Hao",
+    "Jiale",
+    "Jun",
+    "Lei",
+    "Ming",
+    "Peng",
+    "Qiang",
+    "Rui",
+    "Shihao",
+    "Tao",
+    "Tianyi",
+    "Wei",
+    "Wu",
+    "Xi",
+    "Xiaoting",
+    "Yang",
+    "Yu",
+    "Zhen",
+    "Zhipeng"
+   ],
+   "last": [
+    "Chen",
+    "Dai",
+    "Fan",
+    "Gao",
+    "Han",
+    "He",
+    "Hu",
+    "Huang",
+    "Jiang",
+    "Li",
+    "Lin",
+    "Liu",
+    "Ma",
+    "Sun",
+    "Tan",
+    "Wang",
+    "Wei",
+    "Wu",
+    "Xie",
+    "Xu",
+    "Yan",
+    "Yang",
+    "Zhang",
+    "Zhao",
+    "Zhou",
+    "Zhu"
+   ],
+   "skin": [
+    10,
+    55,
+    30,
+    5,
+    0,
+    0
+   ],
+   "hair": {
+    "Black": 95,
+    "Dark brown": 5
+   }
+  },
+  "southeast_asian": {
+   "first": [
+    "Anan",
+    "Bambang",
+    "Chanathip",
+    "Dang",
+    "Do",
+    "Duy",
+    "Egy",
+    "Ekanit",
+    "Hoang",
+    "Marselino",
+    "Nguyen",
+    "Pratama",
+    "Quang",
+    "Rizky",
+    "Supachok",
+    "Suphanat",
+    "Teerasil",
+    "Thanh",
+    "Tien",
+    "Witan",
+    "Asnawi",
+    "Sandy"
+   ],
+   "last": [
+    "Arhan",
+    "Chaiyawat",
+    "Doan",
+    "Hai",
+    "Hoang",
+    "Ketsatha",
+    "Mueanta",
+    "Nguyen",
+    "Pham",
+    "Phan",
+    "Sarachat",
+    "Sirisak",
+    "Struick",
+    "Hubner",
+    "Tran",
+    "Vu",
+    "Witthaya",
+    "Ridho",
+    "Sayuri",
+    "Jayadi",
+    "Asnawi",
+    "Pratama"
+   ],
+   "skin": [
+    0,
+    25,
+    45,
+    25,
+    5,
+    0
+   ],
+   "hair": {
+    "Black": 95,
+    "Dark brown": 5
+   }
+  },
+  "australian": {
+   "first": [
+    "Aiden",
+    "Ajdin",
+    "Alessandro",
+    "Awer",
+    "Bailey",
+    "Cameron",
+    "Craig",
+    "Harry",
+    "Jackson",
+    "Jason",
+    "Jordan",
+    "Kai",
+    "Keanu",
+    "Kusini",
+    "Lewis",
+    "Martin",
+    "Mathew",
+    "Mitchell",
+    "Nestory",
+    "Riley",
+    "Ryan",
+    "Thomas"
+   ],
+   "last": [
+    "Baccus",
+    "Behich",
+    "Bos",
+    "Boyle",
+    "Circati",
+    "Degenek",
+    "Duke",
+    "Goodwin",
+    "Hrustic",
+    "Irankunda",
+    "Irvine",
+    "Jurman",
+    "Leckie",
+    "McGree",
+    "Metcalfe",
+    "Miller",
+    "O'Neill",
+    "Rowles",
+    "Ryan",
+    "Souttar",
+    "Vasilj",
+    "Yengi",
+    "Kuol"
+   ],
+   "skin": [
+    30,
+    35,
+    15,
+    10,
+    6,
+    4
+   ],
+   "hair": {
+    "Brown": 35,
+    "Dark brown": 40,
+    "Light brown": 15,
+    "Black": 10
+   }
+  },
+  "kiwi": {
+   "first": [
+    "Callan",
+    "Ben",
+    "Bill",
+    "Chris",
+    "Elijah",
+    "Finn",
+    "Joe",
+    "Kosta",
+    "Liberato",
+    "Logan",
+    "Marco",
+    "Matthew",
+    "Max",
+    "Michael",
+    "Nando",
+    "Oliver",
+    "Ryan",
+    "Sarpreet",
+    "Storm",
+    "Tim",
+    "Tyler"
+   ],
+   "last": [
+    "Bell",
+    "Boxall",
+    "Barbarouses",
+    "Bindon",
+    "Cacace",
+    "Elliot",
+    "Garbett",
+    "Just",
+    "Payne",
+    "Pijnaker",
+    "Randall",
+    "Reid",
+    "Rogerson",
+    "Rufer",
+    "Sail",
+    "Singh",
+    "Stamenic",
+    "Surman",
+    "Tuiloma",
+    "Waine",
+    "Wood",
+    "Old"
+   ],
+   "skin": [
+    35,
+    30,
+    15,
+    12,
+    6,
+    2
+   ],
+   "hair": {
+    "Brown": 35,
+    "Dark brown": 40,
+    "Light brown": 15,
+    "Black": 10
+   }
+  },
+  "pacific": {
+   "first": [
+    "Alvin",
+    "Ben",
+    "Christopher",
+    "Etonia",
+    "Iosefa",
+    "Jone",
+    "Kavaia",
+    "Kinson",
+    "Laisenia",
+    "Merrill",
+    "Napolioni",
+    "Rusiate",
+    "Roy",
+    "Setareki",
+    "Sitiveni",
+    "Taniela",
+    "Tevita",
+    "Tukana",
+    "Waisake"
+   ],
+   "last": [
+    "Bulivou",
+    "Dau",
+    "Ganilau",
+    "Kautoga",
+    "Kumar",
+    "Lal",
+    "Matanisiga",
+    "Naidu",
+    "Nakalevu",
+    "Raikuna",
+    "Rabo",
+    "Ralulu",
+    "Roqica",
+    "Tuivuna",
+    "Turagabeci",
+    "Vakatalesau",
+    "Vasuitoga",
+    "Waqa",
+    "Krishna",
+    "Tuimoce"
+   ],
+   "skin": [
+    0,
+    5,
+    15,
+    35,
+    35,
+    10
+   ],
+   "hair": {
+    "Black": 95,
+    "Dark brown": 5
+   }
+  },
+  "melanesian": {
+   "first": [
+    "Alwin",
+    "Atkin",
+    "Benjamin",
+    "Cesar",
+    "Emile",
+    "Felix",
+    "Georges",
+    "Jacques",
+    "Joel",
+    "Kenny",
+    "Micah",
+    "Michel",
+    "Nathaniel",
+    "Raphael",
+    "Rex",
+    "Tommy",
+    "Wilson",
+    "Yorick",
+    "Zapata"
+   ],
+   "last": [
+    "Aisa",
+    "Bako",
+    "Dorre",
+    "Gope-Fenepej",
+    "Hmae",
+    "Kakou",
+    "Kawa",
+    "Komboi",
+    "Lauru",
+    "Longo",
+    "Mairi",
+    "Naiwo",
+    "Poatinda",
+    "Sale",
+    "Tale",
+    "Tiko",
+    "Wadrobert",
+    "Waheo",
+    "Wetewea",
+    "Xowie"
+   ],
+   "skin": [
+    0,
+    0,
+    5,
+    25,
+    45,
+    25
+   ],
+   "hair": {
+    "Black": 95,
+    "Dark brown": 5
+   }
+  },
+  "tahitian": {
+   "first": [
+    "Alvin",
+    "Axel",
+    "Emile",
+    "Gervais",
+    "Heirauarii",
+    "Hiro",
+    "Kavaia",
+    "Mikael",
+    "Raimana",
+    "Roonui",
+    "Sandro",
+    "Taumihau",
+    "Teaonui",
+    "Tehau",
+    "Teheiura",
+    "Temarii",
+    "Tumata",
+    "Vaiarii"
+   ],
+   "last": [
+    "Aitamai",
+    "Bennett",
+    "Chong",
+    "Hue",
+    "Faatiarau",
+    "Hnanyine",
+    "Kauhane",
+    "Labaste",
+    "Lehaussois",
+    "Mataitai",
+    "Mauri",
+    "Moux",
+    "Roche",
+    "Tauira",
+    "Tehau",
+    "Tepa",
+    "Vahirua",
+    "Vallar",
+    "Varua",
+    "Tamarii"
+   ],
+   "skin": [
+    0,
+    10,
+    30,
+    35,
+    20,
+    5
+   ],
+   "hair": {
+    "Black": 95,
+    "Dark brown": 5
+   }
+  },
+  "west_african_fr": {
+   "first": [
+    "Abdoul",
+    "Adama",
+    "Bertrand",
+    "Blati",
+    "Cheick",
+    "Dango",
+    "Edmond",
+    "Gustavo",
+    "Hassane",
+    "Issa",
+    "Issoufou",
+    "Lassina",
+    "Mamadou",
+    "Mohamed",
+    "Naby",
+    "Ousmane",
+    "Sega",
+    "Serhou",
+    "Steve",
+    "Ibrahim",
+    "Moussa"
+   ],
+   "last": [
+    "Bayo",
+    "Camara",
+    "Conte",
+    "Diallo",
+    "Doumbouya",
+    "Guilavogui",
+    "Kaba",
+    "Kouyate",
+    "Kone",
+    "Ouattara",
+    "Sangare",
+    "Sylla",
+    "Toure",
+    "Traore",
+    "Zongo",
+    "Dayo",
+    "Bande",
+    "Tapsoba",
+    "Kabore",
+    "Mounie",
+    "Sessegnon",
+    "Dossou"
+   ],
+   "skin": [
+    0,
+    0,
+    2,
+    15,
+    45,
+    38
+   ],
+   "hair": {
+    "Black": 95,
+    "Dark brown": 5
+   }
+  },
+  "gabonese": {
+   "first": [
+    "Aaron",
+    "Alexander",
+    "Andre",
+    "Bruno",
+    "Denis",
+    "Didier",
+    "Guelor",
+    "Jim",
+    "Lloyd",
+    "Mario",
+    "Pierre-Emerick",
+    "Shavy",
+    "Sidney",
+    "Ulrich",
+    "Yrondu",
+    "Johann"
+   ],
+   "last": [
+    "Allevinah",
+    "Aubameyang",
+    "Bouanga",
+    "Ecuele",
+    "Manga",
+    "Kanga",
+    "Lemina",
+    "Meye",
+    "Moucketou",
+    "Mouandza",
+    "Ndong",
+    "Obiang",
+    "Oyono",
+    "Poko",
+    "Sambissa",
+    "Ndoumbou",
+    "Bounga",
+    "Akoue"
+   ],
+   "skin": [
+    0,
+    0,
+    2,
+    15,
+    45,
+    38
+   ],
+   "hair": {
+    "Black": 95,
+    "Dark brown": 5
+   }
+  }
+ }
+}

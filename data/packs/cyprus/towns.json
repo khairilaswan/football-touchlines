@@ -1,0 +1,162 @@
+[
+ {
+  "name": "Lefkosia",
+  "region": "Lefkosia",
+  "population_k": 330
+ },
+ {
+  "name": "Lemesos",
+  "region": "Lemesos",
+  "population_k": 240
+ },
+ {
+  "name": "Larnaka",
+  "region": "Larnaka",
+  "population_k": 145
+ },
+ {
+  "name": "Pafos",
+  "region": "Pafos",
+  "population_k": 90
+ },
+ {
+  "name": "Strovolos",
+  "region": "Lefkosia",
+  "population_k": 70
+ },
+ {
+  "name": "Lakatamia",
+  "region": "Lefkosia",
+  "population_k": 40
+ },
+ {
+  "name": "Kato Polemidia",
+  "region": "Lemesos",
+  "population_k": 23
+ },
+ {
+  "name": "Aradippou",
+  "region": "Larnaka",
+  "population_k": 20
+ },
+ {
+  "name": "Aglantzia",
+  "region": "Lefkosia",
+  "population_k": 20
+ },
+ {
+  "name": "Latsia",
+  "region": "Lefkosia",
+  "population_k": 17
+ },
+ {
+  "name": "Paralimni",
+  "region": "Ammochostos",
+  "population_k": 15
+ },
+ {
+  "name": "Germasogeia",
+  "region": "Lemesos",
+  "population_k": 14
+ },
+ {
+  "name": "Ypsonas",
+  "region": "Lemesos",
+  "population_k": 12
+ },
+ {
+  "name": "Dali",
+  "region": "Lefkosia",
+  "population_k": 11
+ },
+ {
+  "name": "Geroskipou",
+  "region": "Pafos",
+  "population_k": 9
+ },
+ {
+  "name": "Tseri",
+  "region": "Lefkosia",
+  "population_k": 8
+ },
+ {
+  "name": "Xylofagou",
+  "region": "Larnaka",
+  "population_k": 7
+ },
+ {
+  "name": "Dromolaxia",
+  "region": "Larnaka",
+  "population_k": 7
+ },
+ {
+  "name": "Deryneia",
+  "region": "Ammochostos",
+  "population_k": 6
+ },
+ {
+  "name": "Kolossi",
+  "region": "Lemesos",
+  "population_k": 6
+ },
+ {
+  "name": "Peyia",
+  "region": "Pafos",
+  "population_k": 5
+ },
+ {
+  "name": "Athienou",
+  "region": "Larnaka",
+  "population_k": 5
+ },
+ {
+  "name": "Chlorakas",
+  "region": "Pafos",
+  "population_k": 5
+ },
+ {
+  "name": "Ayia Napa",
+  "region": "Ammochostos",
+  "population_k": 4
+ },
+ {
+  "name": "Sotira",
+  "region": "Ammochostos",
+  "population_k": 4
+ },
+ {
+  "name": "Kiti",
+  "region": "Larnaka",
+  "population_k": 4
+ },
+ {
+  "name": "Akaki",
+  "region": "Lefkosia",
+  "population_k": 4
+ },
+ {
+  "name": "Episkopi",
+  "region": "Lemesos",
+  "population_k": 4
+ },
+ {
+  "name": "Achna",
+  "region": "Ammochostos",
+  "population_k": 2
+ },
+ {
+  "name": "Peristerona",
+  "region": "Lefkosia",
+  "population_k": 2
+ },
+ {
+  "name": "Astromeritis",
+  "region": "Lefkosia",
+  "population_k": 2
+ },
+ {
+  "name": "Polis Chrysochous",
+  "region": "Pafos",
+  "population_k": 2
+ }
+]

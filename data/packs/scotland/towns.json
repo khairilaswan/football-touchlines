@@ -1,0 +1,142 @@
+[
+ {
+  "name": "Glasgow",
+  "region": "Strathclyde",
+  "population_k": 635
+ },
+ {
+  "name": "Edinburgh",
+  "region": "Lothian",
+  "population_k": 530
+ },
+ {
+  "name": "Aberdeen",
+  "region": "Grampian",
+  "population_k": 200
+ },
+ {
+  "name": "Dundee",
+  "region": "Tayside",
+  "population_k": 150
+ },
+ {
+  "name": "Paisley",
+  "region": "Strathclyde",
+  "population_k": 77
+ },
+ {
+  "name": "East Kilbride",
+  "region": "Strathclyde",
+  "population_k": 75
+ },
+ {
+  "name": "Livingston",
+  "region": "Lothian",
+  "population_k": 57
+ },
+ {
+  "name": "Hamilton",
+  "region": "Strathclyde",
+  "population_k": 54
+ },
+ {
+  "name": "Dunfermline",
+  "region": "Fife",
+  "population_k": 54
+ },
+ {
+  "name": "Cumbernauld",
+  "region": "Strathclyde",
+  "population_k": 50
+ },
+ {
+  "name": "Kirkcaldy",
+  "region": "Fife",
+  "population_k": 50
+ },
+ {
+  "name": "Inverness",
+  "region": "Highlands",
+  "population_k": 48
+ },
+ {
+  "name": "Perth",
+  "region": "Tayside",
+  "population_k": 47
+ },
+ {
+  "name": "Ayr",
+  "region": "Ayrshire",
+  "population_k": 46
+ },
+ {
+  "name": "Kilmarnock",
+  "region": "Ayrshire",
+  "population_k": 46
+ },
+ {
+  "name": "Greenock",
+  "region": "Strathclyde",
+  "population_k": 42
+ },
+ {
+  "name": "Stirling",
+  "region": "Central",
+  "population_k": 37
+ },
+ {
+  "name": "Airdrie",
+  "region": "Strathclyde",
+  "population_k": 36
+ },
+ {
+  "name": "Falkirk",
+  "region": "Central",
+  "population_k": 35
+ },
+ {
+  "name": "Dumfries",
+  "region": "Dumfries and Galloway",
+  "population_k": 33
+ },
+ {
+  "name": "Motherwell",
+  "region": "Strathclyde",
+  "population_k": 32
+ },
+ {
+  "name": "Elgin",
+  "region": "Grampian",
+  "population_k": 25
+ },
+ {
+  "name": "Arbroath",
+  "region": "Tayside",
+  "population_k": 24
+ },
+ {
+  "name": "Alloa",
+  "region": "Central",
+  "population_k": 20
+ },
+ {
+  "name": "Peterhead",
+  "region": "Grampian",
+  "population_k": 19
+ },
+ {
+  "name": "Galashiels",
+  "region": "Borders",
+  "population_k": 13
+ },
+ {
+  "name": "Montrose",
+  "region": "Tayside",
+  "population_k": 12
+ },
+ {
+  "name": "Dingwall",
+  "region": "Highlands",
+  "population_k": 6
+ }
+]

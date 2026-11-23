@@ -1,0 +1,4241 @@
+//! Where the player is and what the player does with the day: the current
+//! location, a day planner in three slots (morning, afternoon, evening),
+//! visits to the training ground and the academy, face-to-face words with
+//! the people there, and meetings (club, board, team, press conferences)
+//! booked ahead, called urgently, or run as routine.
+//!
+//! For conversations (the NPC chat), the useful entry points are
+//! [`place`], [`present`] and [`face_to_face`]: where the player is now, who
+//! is there, and whether a person can be spoken to in person. [`setting`]
+//! wraps all three for one person, and [`crisis`] says whether something is
+//! genuinely urgent.
+//!
+//! Only the club seats (owner, director, manager) keep an agenda; the
+//! person seats are left alone.
+
+use serde::{Deserialize, Serialize};
+
+use super::travel::{self, Journey, Mode, Spot};
+use super::{Career, FixtureKind};
+use crate::date::Date;
+use crate::model::{Id, SquadRole, StaffRole, World};
+use crate::talk::{self, relations, Who};
+
+crate::knobs! {
+    KNOBS in "agenda", group "life", section "Diary and visits";
+    /// How far ahead routine meetings are booked.
+    ROUTINE_DAYS: i64 = 28;
+}
+/// Most entries kept (old ones are dropped).
+const KEEP_ENTRIES: usize = 400;
+crate::knobs! {
+    KNOBS_2 in "agenda", group "life", section "Diary and visits";
+    /// A word in person carries more weight than the same word by phone.
+    pub IN_PERSON: f32 = 1.5;
+    /// A meeting someone else runs for the player is weaker.
+    DELEGATED: f32 = 0.6;
+    /// Owner or director visits to training in this many days count against the next.
+    VISIT_MEMORY: i64 = 28;
+    /// This many visits in two weeks and the manager feels watched.
+    TOO_OFTEN: usize = 3;
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[serde(rename_all = "snake_case")]
+pub enum Place {
+    Office,
+    TrainingGround,
+    Academy,
+    Boardroom,
+    PressRoom,
+    Stadium,
+    Home,
+    /// A hotel in another town (away trips).
+    Hotel,
+}
+
+impl Place {
+    pub const ALL: [Place; 7] = [Place::Office, Place::TrainingGround, Place::Academy, Place::Boardroom, Place::PressRoom, Place::Stadium, Place::Home];
+    /// The places in a town that is not home.
+    pub const AWAY: [Place; 2] = [Place::Stadium, Place::Hotel];
+
+    /// Places close together share a site: the ground (office, boardroom,
+    /// press room), the training complex (with the academy), and home.
+    fn site(self) -> u8 {
+        match self {
+            Place::Office | Place::Boardroom | Place::PressRoom | Place::Stadium => 0,
+            Place::TrainingGround | Place::Academy => 1,
+            Place::Home => 2,
+            Place::Hotel => 3,
+        }
+    }
+
+    pub fn title(self) -> &'static str {
+        match self {
+            Place::Office => "Club office",
+            Place::TrainingGround => "Training ground",
+            Place::Academy => "Youth academy",
+            Place::Boardroom => "Boardroom",
+            Place::PressRoom => "Press room",
+            Place::Stadium => "Stadium",
+            Place::Home => "Home",
+            Place::Hotel => "Hotel",
+        }
+    }
+
+    pub fn blurb(self) -> &'static str {
+        match self {
+            Place::Office => "Desk work. Scouts and analysts are about; phone calls are easy from here.",
+            Place::TrainingGround => "The squad and the coaches. The right place for tactics, form and fitness talk.",
+            Place::Academy => "The youth players and youth coaches.",
+            Place::Boardroom => "The owner and the board. Money, targets and the club's direction.",
+            Place::PressRoom => "Reporters. Anything said here is public.",
+            Place::Stadium => "Match days, and the club's offices at the ground.",
+            Place::Home => "Away from the club. Only phone calls and messages.",
+            Place::Hotel => "Where you stay on a trip. On away trips the squad stays here too.",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[serde(rename_all = "snake_case")]
+pub enum Slot {
+    Morning,
+    Afternoon,
+    Evening,
+}
+
+impl Slot {
+    pub const ALL: [Slot; 3] = [Slot::Morning, Slot::Afternoon, Slot::Evening];
+
+    pub fn title(self) -> &'static str {
+        match self {
+            Slot::Morning => "Morning",
+            Slot::Afternoon => "Afternoon",
+            Slot::Evening => "Evening",
+        }
+    }
+
+    /// When things in this slot start, in minutes after midnight.
+    pub fn start(self) -> u16 {
+        match self {
+            Slot::Morning => 10 * 60,
+            Slot::Afternoon => 14 * 60,
+            Slot::Evening => 19 * 60,
+        }
+    }
+
+    /// The slot a time of day falls in.
+    pub fn at(minute: u16) -> Slot {
+        if minute < 12 * 60 + 30 {
+            Slot::Morning
+        } else if minute < 17 * 60 + 30 {
+            Slot::Afternoon
+        } else {
+            Slot::Evening
+        }
+    }
+}
+
+/// Something in the planner: an activity or a meeting.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[serde(rename_all = "snake_case")]
+pub enum Kind {
+    /// Watch (or, for the manager, take) a training session.
+    Training,
+    /// Watch the youth teams.
+    Academy,
+    /// A day at the desk.
+    Office,
+    /// Time off at home.
+    DayOff,
+    /// Staff meeting: coaches, medical, scouts.
+    ClubMeeting,
+    BoardMeeting,
+    /// The squad and coaches.
+    TeamMeeting,
+    PressConference,
+    /// A visit to another club's ground (to meet people there).
+    Trip,
+    /// A journey the diary arranged: to an away game or a trip the day
+    /// before, when it is too far to go on the day.
+    Travel,
+}
+
+impl Kind {
+    /// What the player can book (travel is arranged, not booked).
+    pub const ALL: [Kind; 9] = [
+        Kind::Training,
+        Kind::Academy,
+        Kind::Office,
+        Kind::DayOff,
+        Kind::Trip,
+        Kind::ClubMeeting,
+        Kind::BoardMeeting,
+        Kind::TeamMeeting,
+        Kind::PressConference,
+    ];
+
+    /// How long it takes, in minutes.
+    pub fn minutes(self) -> u16 {
+        match self {
+            Kind::Training => 120,
+            Kind::Academy => 90,
+            Kind::Office => 180,
+            Kind::DayOff => 0,
+            Kind::Trip => 120,
+            Kind::Travel => 0,
+            Kind::PressConference => 45,
+            _ => 60,
+        }
+    }
+
+    pub fn meeting(self) -> bool {
+        matches!(self, Kind::ClubMeeting | Kind::BoardMeeting | Kind::TeamMeeting | Kind::PressConference)
+    }
+
+    pub fn title(self) -> &'static str {
+        match self {
+            Kind::Training => "Attend training",
+            Kind::Academy => "Visit the academy",
+            Kind::Office => "Office work",
+            Kind::DayOff => "Day off",
+            Kind::ClubMeeting => "Club meeting",
+            Kind::BoardMeeting => "Board meeting",
+            Kind::TeamMeeting => "Team meeting",
+            Kind::PressConference => "Press conference",
+            Kind::Trip => "Visit another club",
+            Kind::Travel => "Travel",
+        }
+    }
+
+    pub fn place(self) -> Place {
+        match self {
+            Kind::Training | Kind::TeamMeeting => Place::TrainingGround,
+            Kind::Academy => Place::Academy,
+            Kind::Office | Kind::ClubMeeting => Place::Office,
+            Kind::DayOff => Place::Home,
+            Kind::BoardMeeting => Place::Boardroom,
+            Kind::PressConference => Place::PressRoom,
+            Kind::Trip => Place::Stadium,
+            Kind::Travel => Place::Hotel,
+        }
+    }
+
+    /// Days of notice a normal booking needs.
+    pub fn notice(self) -> i64 {
+        match self {
+            Kind::BoardMeeting => 7,
+            Kind::ClubMeeting => 2,
+            Kind::TeamMeeting | Kind::PressConference => 1,
+            _ => 0,
+        }
+    }
+
+    pub fn topics(self, seat: super::Seat) -> Vec<Topic> {
+        use Topic::*;
+        match self {
+            Kind::TeamMeeting => vec![Rally, PraiseEffort, DemandMore, ClearTheAir, SetTargets],
+            Kind::BoardMeeting if seat.owner => vec![Progress, Ambitions, Facilities],
+            Kind::BoardMeeting => vec![Progress, AskFunds, Ambitions, Facilities],
+            Kind::ClubMeeting => vec![TrainingReview, Recruitment, Medical],
+            Kind::PressConference if seat.manager => vec![FacePress],
+            Kind::PressConference => vec![BackTheManager, Announce, CalmThings],
+            _ => vec![],
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum Topic {
+    Rally,
+    PraiseEffort,
+    DemandMore,
+    ClearTheAir,
+    SetTargets,
+    Progress,
+    AskFunds,
+    Ambitions,
+    TrainingReview,
+    Recruitment,
+    Medical,
+    /// The manager takes questions (opens the press conference).
+    FacePress,
+    BackTheManager,
+    Announce,
+    CalmThings,
+    /// Put the waiting facility plans to the board.
+    Facilities,
+}
+
+impl Topic {
+    pub fn label(self) -> &'static str {
+        match self {
+            Topic::Rally => "Rally them for the next game",
+            Topic::PraiseEffort => "Praise their efforts",
+            Topic::DemandMore => "Demand more",
+            Topic::ClearTheAir => "Clear the air",
+            Topic::SetTargets => "Set targets",
+            Topic::Progress => "Report on progress",
+            Topic::AskFunds => "Ask for more money",
+            Topic::Ambitions => "Talk about ambitions",
+            Topic::TrainingReview => "Review training and fitness",
+            Topic::Recruitment => "Recruitment update",
+            Topic::Medical => "Medical update",
+            Topic::FacePress => "Take questions",
+            Topic::BackTheManager => "Back the manager",
+            Topic::Announce => "Announce your plans",
+            Topic::CalmThings => "Calm things down",
+            Topic::Facilities => "Present facility plans",
+        }
+    }
+
+    pub fn tip(self) -> &'static str {
+        match self {
+            Topic::Rally => "Works best a few days before a match, and more before a big one.",
+            Topic::PraiseEffort => "Lifts a winning team. After a bad run they know it is not earned.",
+            Topic::DemandMore => "Wakes up a losing team. A winning team finds it unfair.",
+            Topic::ClearTheAir => "Lets an unhappy squad get things off its chest.",
+            Topic::SetTargets => "Small, steady lift and a little respect.",
+            Topic::Progress => "The board compares the league position with its target.",
+            Topic::AskFunds => "The owner may put money in if confidence is high. Ask too often and it grates.",
+            Topic::Ambitions => "Shares your plans. Builds respect unless confidence is very low.",
+            Topic::TrainingReview => "The coaches report on fitness and workload.",
+            Topic::Recruitment => "The scouts report on their assignments.",
+            Topic::Medical => "The physios report on injuries.",
+            Topic::FacePress => "Opens the press conference.",
+            Topic::BackTheManager => "Public support. The manager trusts you more.",
+            Topic::Announce => "Public statement of ambition. Fans and squad notice.",
+            Topic::CalmThings => "Takes the heat out of a bad spell. Little effect when things are fine.",
+            Topic::Facilities => "The board decides on the big works waiting for it (Club > Facilities).",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum Status {
+    Planned,
+    Done,
+    Missed,
+    Cancelled,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct Entry {
+    pub id: u32,
+    pub date: Date,
+    pub slot: Slot,
+    pub kind: Kind,
+    #[serde(default)]
+    pub invitees: Vec<Who>,
+    /// Booked outside the normal rules.
+    #[serde(default)]
+    pub urgent: bool,
+    /// Booked by a routine.
+    #[serde(default)]
+    pub routine: bool,
+    /// Held for the player (by the assistant or a delegate) if the player does not.
+    #[serde(default)]
+    pub auto: bool,
+    pub status: Status,
+    #[serde(default)]
+    pub outcome: Option<String>,
+    /// The game already stopped for it.
+    #[serde(default)]
+    pub alerted: bool,
+    /// The club visited (a trip), or whose ground a journey goes to.
+    #[serde(default)]
+    pub club: Option<Id>,
+    /// The fixture a journey is for.
+    #[serde(default)]
+    pub fixture: Option<u32>,
+    /// Continue already brought the player here once.
+    #[serde(default)]
+    pub reached: bool,
+    /// The exact start time (minutes after midnight), when booked for one.
+    /// Without it the entry starts with its slot.
+    #[serde(default)]
+    pub minute: Option<u16>,
+    /// Where it happens, when not the usual place for its kind (a meeting
+    /// called now, where the player is).
+    #[serde(default)]
+    pub at: Option<Place>,
+    /// Continue already stopped to remind the player of it.
+    #[serde(default)]
+    pub announced: bool,
+    /// The meeting's conversation, once the player has opened it.
+    #[serde(default)]
+    pub conv: Option<u32>,
+    /// The player was told the day before.
+    #[serde(default)]
+    pub warned: bool,
+    /// What happened, when someone else held it (or nobody did).
+    #[serde(default)]
+    pub report: Option<Report>,
+}
+
+impl Entry {
+    /// When it starts, in minutes after midnight.
+    pub fn start(&self) -> u16 {
+        self.minute.unwrap_or_else(|| self.slot.start())
+    }
+
+    /// Where it happens.
+    pub fn place(&self) -> Place {
+        self.at.unwrap_or_else(|| self.kind.place())
+    }
+
+    /// When it ends (a day off takes the whole day).
+    fn end(&self) -> u16 {
+        if self.kind == Kind::DayOff {
+            DAY_END
+        } else {
+            self.start() + self.kind.minutes().max(30)
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(tag = "every", rename_all = "snake_case")]
+pub enum Cadence {
+    /// Every week on this day (0 = Monday).
+    Weekly { weekday: u8 },
+    /// Every other week on this day (0 = Monday).
+    Fortnightly { weekday: u8 },
+    /// The first weekday of each month.
+    Monthly,
+    /// The day before each match.
+    PreMatch,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
+pub struct Routine {
+    pub kind: Kind,
+    pub cadence: Cadence,
+    pub slot: Slot,
+    pub on: bool,
+    /// Someone runs it for the player unless the player takes it.
+    pub auto: bool,
+    /// What a delegate raises when holding it for the player (None: what
+    /// fits the moment).
+    #[serde(default)]
+    pub topic: Option<Topic>,
+}
+
+/// The day starts at eight and the diary closes at eleven at night.
+pub const DAY_START: u16 = 8 * 60;
+pub const DAY_END: u16 = 23 * 60;
+/// Journeys longer than this go the day before (or come back the day after).
+const OVERNIGHT: u16 = 3 * 60 + 30;
+crate::knobs! {
+    KNOBS_3 in "agenda", group "life", section "Diary and visits";
+    /// A talk face to face takes half an hour: this much when it starts, the
+    /// rest when the player ends it.
+    pub CHAT_HALF: u16 = 15;
+    /// A meeting takes an hour: half when it opens, half when it ends.
+    pub MEETING_HALF: u16 = 30;
+    /// The trip home from another town leaves this long after the last event.
+    HOME_AFTER: u16 = 60;
+}
+crate::knobs! {
+    KNOBS_4 in "agenda", group "life", section "Missed meetings";
+    /// Meetings of one kind in a row without you (held for you or missed) before it starts to cost you.
+    pub STREAK_FROM: usize = 3 => [2, 10];
+    /// Trust each person there loses in you, per meeting from that point on (capped by "AI-led chats > relationship per reply").
+    pub STREAK_TRUST: i32 = 1 => [0, 10];
+    /// Respect each person there loses for you, per meeting from that point on (capped by "AI-led chats > respect per reply").
+    pub STREAK_RESPECT: i32 = 2 => [0, 10];
+    /// Respect the people there gain for whoever keeps holding the meeting for you.
+    pub CHAIR_STANDING: i32 = 2 => [0, 10];
+    /// Meetings in a row without you before the papers (and Kickfeed) hear of it.
+    pub PRESS_FROM: usize = 4 => [2, 12];
+}
+
+/// Where the player is right now.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct Now {
+    pub date: Date,
+    pub slot: Slot,
+    pub place: Place,
+    /// Nothing more can be done today.
+    #[serde(default)]
+    pub day_over: bool,
+    /// Minutes after midnight.
+    #[serde(default = "day_start")]
+    pub minute: u16,
+    /// The town the player is in, when it is not home.
+    #[serde(default)]
+    pub away: Option<Spot>,
+}
+
+fn day_start() -> u16 {
+    DAY_START
+}
+
+/// "08:00".
+pub fn clock(minute: u16) -> String {
+    format!("{:02}:{:02}", minute / 60, minute % 60)
+}
+
+/// Saved with the career.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct Agenda {
+    #[serde(default)]
+    pub now: Option<Now>,
+    #[serde(default)]
+    pub entries: Vec<Entry>,
+    #[serde(default)]
+    pub routines: Vec<Routine>,
+    #[serde(default)]
+    pub next_id: u32,
+    /// Owner or director visits to training.
+    #[serde(default)]
+    pub visits: Vec<Date>,
+    /// People spoken to face to face today (by key).
+    #[serde(default)]
+    pub met_today: Vec<String>,
+    /// Last time the board was asked for money.
+    #[serde(default)]
+    pub funds_asked: Option<Date>,
+    #[serde(default)]
+    pub ready: bool,
+    /// Where the player wakes up tomorrow, when not at home.
+    #[serde(default)]
+    pub overnight: Option<Spot>,
+    /// The fixture the player has already gone to today (non-managers watch).
+    #[serde(default)]
+    pub at_match: Option<u32>,
+    /// When the player's last event today ended (a match, a meeting, a
+    /// conversation, a visit). The trip home from another town leaves an
+    /// hour after it.
+    #[serde(default)]
+    pub last_busy: Option<u16>,
+    /// Today's trip home from another town.
+    #[serde(default)]
+    pub trip_home: TripHome,
+    /// Where the day starts at eight, chosen by the player; `None` uses the
+    /// job's usual place (see [`start_default`]).
+    #[serde(default)]
+    pub start_place: Option<Place>,
+}
+
+/// The automatic trip home from another town, for today.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct TripHome {
+    /// Continue already showed the reminder.
+    #[serde(default)]
+    pub announced: bool,
+    /// Minutes added by "later".
+    #[serde(default)]
+    pub delay: u16,
+    /// The player chose to stay the night.
+    #[serde(default)]
+    pub stay: bool,
+}
+
+/// Whether the career keeps a diary (club seats only).
+pub fn active(career: &Career) -> bool {
+    career.seat.at_club() && career.seat.person.is_none()
+}
+
+// ------------------------------------------------------------ location
+
+fn default_place(career: &Career) -> Place {
+    career.agenda.start_place.unwrap_or_else(|| start_default(career))
+}
+
+/// Where a job starts the day when the player has not chosen: a manager at
+/// the training ground, an owner or director at the office.
+pub fn start_default(career: &Career) -> Place {
+    if career.seat.manager {
+        Place::TrainingGround
+    } else {
+        Place::Office
+    }
+}
+
+/// The places a day can start at.
+pub const START_PLACES: [Place; 4] = [Place::Office, Place::TrainingGround, Place::Academy, Place::Home];
+
+/// Sets where the day starts from tomorrow (`None` = the job's usual place).
+pub fn set_start_place(career: &mut Career, place: Option<Place>) -> Result<(), String> {
+    if let Some(p) = place {
+        if !START_PLACES.contains(&p) {
+            return Err("The day can start at the office, the training ground, the academy or at home.".into());
+        }
+    }
+    career.agenda.start_place = place;
+    Ok(())
+}
+
+fn match_today(career: &Career, date: Date) -> Option<&super::Fixture> {
+    career.season.fixtures.iter().find(|f| f.date == date && (f.home == career.club_id || f.away == career.club_id))
+}
+
+/// Brings `now` up to today: a new day starts at the office at eight,
+/// unless the player stayed overnight somewhere else.
+fn refresh(career: &mut Career) {
+    let today = career.date;
+    if career.agenda.now.as_ref().is_some_and(|n| n.date == today) {
+        return;
+    }
+    career.agenda.met_today.clear();
+    career.agenda.at_match = None;
+    career.agenda.last_busy = None;
+    career.agenda.trip_home = TripHome::default();
+    let away = career.agenda.overnight.take();
+    let place = if away.is_some() { Place::Hotel } else { default_place(career) };
+    career.agenda.now = Some(Now { date: today, slot: Slot::Morning, place, day_over: false, minute: DAY_START, away });
+}
+
+fn now(career: &Career) -> Now {
+    match &career.agenda.now {
+        Some(n) if n.date == career.date => n.clone(),
+        _ => Now {
+            date: career.date,
+            slot: Slot::Morning,
+            place: default_place(career),
+            day_over: false,
+            minute: DAY_START,
+            away: career.agenda.overnight.clone(),
+        },
+    }
+}
+
+/// The time now, in minutes after midnight.
+pub fn minute(career: &Career) -> u16 {
+    now(career).minute
+}
+
+/// Where the player is now.
+pub fn place(career: &Career) -> Place {
+    now(career).place
+}
+
+/// The club's home town.
+pub fn home(world: &World, career: &Career) -> Spot {
+    travel::club_spot(world, career.club_id)
+}
+
+/// The town the player is in now.
+pub fn town(world: &World, career: &Career) -> Spot {
+    now(career).away.unwrap_or_else(|| home(world, career))
+}
+
+/// Minutes between two places in the same town.
+fn local_minutes(from: Place, to: Place) -> u16 {
+    if from == to {
+        0
+    } else if from.site() == to.site() {
+        5
+    } else if from == Place::Home || to == Place::Home {
+        30
+    } else {
+        20
+    }
+}
+
+/// Sets the clock (and the slot that goes with it).
+fn set_minute(career: &mut Career, minute: u16) {
+    refresh(career);
+    let n = career.agenda.now.as_mut().expect("refreshed");
+    n.minute = minute.min(24 * 60 - 1);
+    n.slot = Slot::at(n.minute);
+    n.day_over = n.minute >= DAY_END;
+}
+
+/// Uses up time on something (a visit, a meeting, a talk).
+fn spend(career: &mut Career, minutes: u16) {
+    let m = now(career).minute;
+    set_minute(career, m.saturating_add(minutes));
+    career.agenda.last_busy = Some(now(career).minute);
+}
+
+/// Time taken by a conversation face to face or a meeting.
+pub fn spend_talk(career: &mut Career, minutes: u16) {
+    if active(career) {
+        spend(career, minutes);
+    }
+}
+
+/// A meeting's conversation ended: the diary entry is done.
+pub fn meeting_over(career: &mut Career, id: u32, text: String) {
+    if let Some(e) = career.agenda.entries.iter_mut().find(|e| e.id == id && e.status == Status::Planned) {
+        e.status = Status::Done;
+        e.outcome = Some(text);
+    }
+}
+
+/// How the player gets from here to `place` in the town `to` (None: home).
+/// Returns the minutes and, for a journey between towns, the journey.
+pub fn route(world: &World, career: &Career, to_town: Option<&Spot>, to: Place) -> (u16, Option<Journey>) {
+    let n = now(career);
+    let here = n.away.clone().unwrap_or_else(|| home(world, career));
+    let there = to_town.cloned().unwrap_or_else(|| home(world, career));
+    let j = travel::journey(&here, &there);
+    if j.mode == Mode::Local && here.town == there.town {
+        return (local_minutes(n.place, to), None);
+    }
+    (j.minutes, Some(j))
+}
+
+/// Moves the player within the town, or back home from another town. The
+/// clock moves on by the journey.
+pub fn go(world: &World, career: &mut Career, to: Place) -> Result<String, String> {
+    if !active(career) {
+        return Err("Only club seats keep a diary.".into());
+    }
+    refresh(career);
+    let n = now(career);
+    if n.place == to {
+        return Ok(format!("You are already at the {}.", to.title().to_lowercase()));
+    }
+    let staying_away = n.away.is_some() && Place::AWAY.contains(&to);
+    if n.away.is_none() && to == Place::Hotel {
+        return Err("You only stay in a hotel away from home.".into());
+    }
+    let target = if staying_away { n.away.clone() } else { None };
+    let (minutes, journey) = route(world, career, target.as_ref(), to);
+    let arrive = n.minute + minutes;
+    if arrive > DAY_END && to != Place::Home && to != Place::Hotel {
+        return Err(format!("It would be {} before you got there. Try tomorrow.", clock(arrive.min(24 * 60 - 1))));
+    }
+    let left = move_to(world, career, target, to, arrive);
+    let text = match journey {
+        Some(j) => {
+            format!("You travel home {} ({}). You reach the {} at {}.", j.mode.word(), travel::duration(j.minutes), to.title().to_lowercase(), clock(arrive))
+        }
+        None => format!("You head to the {} ({}). It is {}.", to.title().to_lowercase(), travel::duration(minutes), clock(arrive.min(24 * 60 - 1))),
+    };
+    Ok(format!("{}{text}", left_behind(&left)))
+}
+
+/// "You walked out on Ann Lee. " when leaving people mid-conversation.
+fn left_behind(names: &[String]) -> String {
+    if names.is_empty() {
+        String::new()
+    } else {
+        format!("You walked out on your talk with {}; they were not pleased. ", names.join(" and "))
+    }
+}
+
+/// Moves the player. Leaving the place (or the town) ends any talk face to
+/// face or meeting there; returns who was left behind.
+fn move_to(world: &World, career: &mut Career, away: Option<Spot>, place: Place, minute: u16) -> Vec<String> {
+    let n = now(career);
+    let moving = n.place != place || n.away.as_ref().map(|a| &a.town) != away.as_ref().map(|a| &a.town);
+    let left = if moving { talk::chat::leave_in_person(world, career) } else { vec![] };
+    set_minute(career, minute);
+    let n = career.agenda.now.as_mut().expect("refreshed");
+    n.place = place;
+    n.away = away;
+    left
+}
+
+/// Travels to another club's ground now.
+pub fn visit_club(world: &World, career: &mut Career, club: Id) -> Result<String, String> {
+    if !active(career) {
+        return Err("Only club seats keep a diary.".into());
+    }
+    if club == career.club_id {
+        return go(world, career, Place::Stadium);
+    }
+    let name = world.club(club).map(|c| c.name.clone()).ok_or("No such club.")?;
+    refresh(career);
+    let dest = travel::club_spot(world, club);
+    let n = now(career);
+    let (minutes, journey) = route(world, career, Some(&dest), Place::Stadium);
+    let arrive = n.minute + minutes;
+    if arrive > DAY_END - 60 {
+        return Err(format!(
+            "{name} is {} away; you would not get there until {}. Book a visit instead.",
+            travel::duration(minutes),
+            clock(arrive.min(24 * 60 - 1))
+        ));
+    }
+    let left = move_to(world, career, Some(dest.clone()), Place::Stadium, arrive);
+    let how = journey.map(|j| format!(" {} ({})", j.mode.word(), travel::duration(j.minutes))).unwrap_or_default();
+    Ok(format!("{}You travel to {name}'s ground in {}{how}. It is {}.", left_behind(&left), dest.town, clock(arrive)))
+}
+
+/// Where a fixture is played.
+pub fn venue(world: &World, career: &Career, f: &super::Fixture) -> Spot {
+    if f.neutral {
+        let nation = world.club(career.club_id).map(|c| c.nation.clone()).filter(|n| !n.is_empty()).unwrap_or_else(|| "ENG".into());
+        return travel::national_spot(world, &nation);
+    }
+    travel::club_spot(world, f.home)
+}
+
+/// The usual kick-off for a day (three o'clock at weekends, a quarter to
+/// eight in the week). A fixture's own time is `Fixture::ko()`.
+pub fn kickoff(date: Date) -> u16 {
+    super::tv::default_kickoff(date)
+}
+
+/// Kick-off of the club's match on a day, or the usual time for the day.
+fn ko_on(career: &Career, date: Date) -> u16 {
+    match_today(career, date).map(|f| f.ko()).unwrap_or_else(|| kickoff(date))
+}
+
+/// The people at a place, for the career's club.
+pub fn people_at(world: &World, career: &Career, at: Place) -> Vec<Who> {
+    let club = career.club_id;
+    let n = now(career);
+    if let Some(away) = &n.away {
+        let on_trip = match_today(career, career.date).is_some() || away_match_tomorrow(world, career, away);
+        return match at {
+            Place::Stadium if match_today(career, career.date).is_some() => people_at_home_ground(world, career),
+            Place::Stadium => match away.club {
+                Some(c) if c != club => {
+                    let mut v = Vec::new();
+                    if let Some(o) = world.club(c) {
+                        v.push(Who::Owner(o.owner_id));
+                    }
+                    v.extend(world.club_staff(c).filter(|s| s.role == StaffRole::Manager).map(|s| Who::Staff(s.id)));
+                    v
+                }
+                _ => vec![],
+            },
+            Place::Hotel if on_trip => people_at_home_ground(world, career),
+            _ => vec![],
+        };
+    }
+    if at == Place::Hotel {
+        return vec![];
+    }
+    let staff = |roles: &[StaffRole]| world.club_staff(club).filter(|s| roles.contains(&s.role)).map(|s| Who::Staff(s.id)).collect::<Vec<_>>();
+    let manager_is_npc = !career.seat.manager;
+    let mut out = Vec::new();
+    match at {
+        Place::TrainingGround => {
+            let mut roles = vec![StaffRole::AssistantManager, StaffRole::Coach, StaffRole::GoalkeepingCoach, StaffRole::FitnessCoach, StaffRole::Physio];
+            if manager_is_npc {
+                roles.push(StaffRole::Manager);
+            }
+            out.extend(staff(&roles));
+            out.extend(world.squad(club).filter(|p| p.squad == SquadRole::Senior && p.loan.is_none()).map(|p| Who::Player(p.id)));
+        }
+        Place::Academy => {
+            out.extend(staff(&[StaffRole::YouthCoach]));
+            out.extend(world.squad(club).filter(|p| p.squad == SquadRole::Youth).map(|p| Who::Player(p.id)));
+        }
+        Place::Office => {
+            out.extend(staff(&[StaffRole::Scout, StaffRole::Analyst]));
+            // People who came to the office door to see the player.
+            for w in crate::talk::initiative::walk_ins(career) {
+                if !out.contains(&w) {
+                    out.push(w);
+                }
+            }
+        }
+        Place::Boardroom => {
+            if !career.seat.owner {
+                if let Some(c) = world.club(club) {
+                    out.push(Who::Owner(c.owner_id));
+                }
+            }
+            // The directors who work at the club day to day; the outside directors only come to meetings.
+            out.extend(
+                world
+                    .club_board(club)
+                    .filter(|s| matches!(s.role, StaffRole::ChiefExecutive | StaffRole::FinanceDirector | StaffRole::CommercialDirector))
+                    .map(|s| Who::Staff(s.id)),
+            );
+        }
+        Place::PressRoom => {
+            out.extend(world.journalists.iter().take(4).map(|j| Who::Journalist(j.id)));
+        }
+        Place::Stadium => {
+            if match_today(career, career.date).is_some() {
+                return people_at_home_ground(world, career);
+            }
+        }
+        Place::Home | Place::Hotel => {}
+    }
+    // The time of day: an empty training ground in the evening, apart from
+    // the ones staying late (walk-ins are at the door whatever the time).
+    let walk = crate::talk::initiative::walk_ins(career);
+    let minute = n.minute;
+    out.retain(|w| walk.contains(w) || crate::talk::whereabouts::here(world, career, *w, at, minute));
+    out
+}
+
+/// The squad and the coaches, wherever they are together.
+fn people_at_home_ground(world: &World, career: &Career) -> Vec<Who> {
+    let club = career.club_id;
+    let mut roles = vec![StaffRole::AssistantManager, StaffRole::Coach, StaffRole::GoalkeepingCoach, StaffRole::FitnessCoach, StaffRole::Physio];
+    if !career.seat.manager {
+        roles.push(StaffRole::Manager);
+    }
+    let mut out: Vec<Who> = world.club_staff(club).filter(|s| roles.contains(&s.role)).map(|s| Who::Staff(s.id)).collect();
+    out.extend(world.squad(club).filter(|p| p.squad == SquadRole::Senior && p.loan.is_none()).map(|p| Who::Player(p.id)));
+    out
+}
+
+/// True if the club plays tomorrow in the town the player is in.
+fn away_match_tomorrow(world: &World, career: &Career, at: &Spot) -> bool {
+    match_today(career, career.date.add_days(1)).is_some_and(|f| venue(world, career, f).town == at.town)
+}
+
+/// Who is where the player is now.
+pub fn present(world: &World, career: &Career) -> Vec<Who> {
+    people_at(world, career, place(career))
+}
+
+/// True if `who` is where the player is, so a word can be face to face.
+pub fn face_to_face(world: &World, career: &Career, who: Who) -> bool {
+    active(career) && people_at(world, career, place(career)).contains(&who)
+}
+
+/// How a conversation with `who` would happen now.
+#[derive(Debug, Clone, Serialize)]
+pub struct Setting {
+    pub place: Place,
+    pub slot: Slot,
+    pub face_to_face: bool,
+    /// A meeting the player is in right now, if any.
+    pub meeting: Option<Kind>,
+    /// What makes the moment urgent, if anything.
+    pub crisis: Option<String>,
+}
+
+pub fn setting(world: &World, career: &Career, who: Who) -> Setting {
+    let n = now(career);
+    let meeting = career
+        .agenda
+        .entries
+        .iter()
+        .find(|e| {
+            e.date == n.date && e.kind.meeting() && e.place() == n.place && e.start() <= n.minute + 30 && n.minute < e.end() + 30 && e.invitees.contains(&who)
+        })
+        .map(|e| e.kind);
+    Setting { place: n.place, slot: n.slot, face_to_face: face_to_face(world, career, who), meeting, crisis: crisis(world, career) }
+}
+
+// ------------------------------------------------------------ context
+
+/// Wins, draws and losses in the club's last five matches.
+fn form(career: &Career) -> (u8, u8, u8) {
+    let club = career.club_id;
+    let mut played: Vec<&super::Fixture> = career.season.fixtures.iter().filter(|f| f.result.is_some() && (f.home == club || f.away == club)).collect();
+    played.sort_by_key(|f| f.date);
+    let (mut w, mut d, mut l) = (0, 0, 0);
+    for f in played.iter().rev().take(5) {
+        let r = f.result.as_ref().expect("played");
+        let (gf, ga) = if f.home == club { (r.home_goals, r.away_goals) } else { (r.away_goals, r.home_goals) };
+        match gf.cmp(&ga) {
+            std::cmp::Ordering::Greater => w += 1,
+            std::cmp::Ordering::Equal => d += 1,
+            std::cmp::Ordering::Less => l += 1,
+        }
+    }
+    (w, d, l)
+}
+
+fn squad_ids(world: &World, career: &Career) -> Vec<Id> {
+    world.squad(career.club_id).filter(|p| p.squad == SquadRole::Senior && p.loan.is_none()).map(|p| p.id).collect()
+}
+
+fn squad_mood(world: &World, career: &Career) -> i32 {
+    let ids = squad_ids(world, career);
+    if ids.is_empty() {
+        return 0;
+    }
+    ids.iter().map(|&i| i32::from(career.talk.mood(i))).sum::<i32>() / ids.len() as i32
+}
+
+fn injured(world: &World, career: &Career) -> Vec<(String, u16)> {
+    let mut v: Vec<(String, u16)> = world
+        .squad(career.club_id)
+        .filter_map(|p| career.players.get(&p.id).filter(|s| s.injury_days > 0).map(|s| (p.person.full_name(), s.injury_days)))
+        .collect();
+    v.sort_by_key(|x| std::cmp::Reverse(x.1));
+    v
+}
+
+fn confidence(career: &Career) -> f32 {
+    career.clubs.get(&career.club_id).map(|c| c.board_confidence).unwrap_or(50.0)
+}
+
+/// What makes now genuinely urgent, if anything.
+pub fn crisis(world: &World, career: &Career) -> Option<String> {
+    let (_, _, l) = form(career);
+    if l >= 3 {
+        return Some(format!("{l} defeats in the last five games"));
+    }
+    if active(career) && !career.seat.owner && confidence(career) < 30.0 {
+        return Some("the board is losing patience".into());
+    }
+    if squad_mood(world, career) <= -20 {
+        return Some("the dressing room is unhappy".into());
+    }
+    let hurt = injured(world, career).len();
+    if hurt >= 5 {
+        return Some(format!("{hurt} players injured"));
+    }
+    let d = career.date;
+    if (d.month == 8 && d.day >= 29) || (d.month == 1 && d.day >= 29) {
+        return Some("the transfer window is about to shut".into());
+    }
+    None
+}
+
+fn manager_staff(world: &World, career: &Career) -> Option<Id> {
+    if career.seat.manager {
+        return None;
+    }
+    world.club_staff(career.club_id).find(|s| s.role == StaffRole::Manager).map(|s| s.id)
+}
+
+/// Days to the next match, and whether it is a big one (a cup tie or a rival).
+fn days_to_next_match(world: &World, career: &Career) -> Option<(i64, bool)> {
+    let next = career.next_fixture()?;
+    let opp = if next.home == career.club_id { next.away } else { next.home };
+    let rival = world.club(career.club_id).is_some_and(|c| c.rival_ids.contains(&opp));
+    let big = rival || matches!(next.kind, FixtureKind::Cup | FixtureKind::Playoff);
+    Some((career.date.days_until(next.date), big && next.kind != FixtureKind::Friendly))
+}
+
+// ------------------------------------------------------------ invitees
+
+#[derive(Debug, Clone, Serialize)]
+pub struct Candidate {
+    pub who: Who,
+    pub name: String,
+    pub role: String,
+    /// Invited unless the player changes it.
+    pub default: bool,
+}
+
+/// Who can be invited to a meeting of this kind.
+pub fn candidates(world: &World, career: &Career, kind: Kind) -> Vec<Candidate> {
+    let club = career.club_id;
+    let mut out: Vec<(Who, bool)> = Vec::new();
+    match kind {
+        Kind::TeamMeeting => {
+            out.extend(squad_ids(world, career).into_iter().map(|i| (Who::Player(i), true)));
+            for s in world.club_staff(club) {
+                let coach = matches!(
+                    s.role,
+                    StaffRole::Manager | StaffRole::AssistantManager | StaffRole::Coach | StaffRole::GoalkeepingCoach | StaffRole::FitnessCoach
+                );
+                if coach && !(s.role == StaffRole::Manager && career.seat.manager) {
+                    out.push((Who::Staff(s.id), true));
+                }
+            }
+        }
+        Kind::ClubMeeting => {
+            for s in world.club_staff(club) {
+                if s.role == StaffRole::Manager && career.seat.manager {
+                    continue;
+                }
+                let head = matches!(s.role.base(), StaffRole::Manager | StaffRole::AssistantManager | StaffRole::Physio) || s.role.base() == StaffRole::Scout;
+                out.push((Who::Staff(s.id), head));
+            }
+        }
+        Kind::BoardMeeting => {
+            if let Some(c) = world.club(club) {
+                if !career.seat.owner {
+                    out.push((Who::Owner(c.owner_id), true));
+                }
+            }
+            if let Some(m) = manager_staff(world, career) {
+                out.push((Who::Staff(m), career.seat.owner));
+            }
+            // The directors: the senior ones are asked by default.
+            for s in world.club_board(club) {
+                let senior = matches!(s.role, StaffRole::ViceChairman | StaffRole::ChiefExecutive | StaffRole::FinanceDirector);
+                out.push((Who::Staff(s.id), senior));
+            }
+        }
+        Kind::PressConference => {
+            for (i, j) in world.journalists.iter().enumerate().take(12) {
+                out.push((Who::Journalist(j.id), i < 5));
+            }
+        }
+        _ => {}
+    }
+    out.into_iter().map(|(who, default)| Candidate { who, name: talk::name(world, career, who), role: talk::role_text(world, career, who), default }).collect()
+}
+
+// ------------------------------------------------------------ booking
+
+/// True if the club plays on this day.
+fn plays(career: &Career, date: Date) -> bool {
+    match_today(career, date).is_some()
+}
+
+/// Why a slot cannot take this booking, or `Ok` if it can.
+pub fn check(career: &Career, date: Date, slot: Slot, kind: Kind, urgent: bool) -> Result<(), String> {
+    check_inner(career, date, slot, None, kind, urgent, false)
+}
+
+/// Why a time of day cannot take this booking, or `Ok` if it can.
+pub fn check_time(career: &Career, date: Date, minute: u16, kind: Kind, urgent: bool) -> Result<(), String> {
+    if !(DAY_START..=LAST_START).contains(&minute) || !minute.is_multiple_of(30) {
+        return Err("Meetings start on the hour or the half hour, from 08:00 to 22:30.".into());
+    }
+    check_inner(career, date, Slot::at(minute), Some(minute), kind, urgent, false)
+}
+
+/// The latest a booking can start.
+pub const LAST_START: u16 = 22 * 60 + 30;
+
+/// How long an entry of this kind takes in the diary (at least half an hour).
+fn span(kind: Kind) -> u16 {
+    if kind == Kind::DayOff {
+        DAY_END - DAY_START
+    } else {
+        kind.minutes().max(30)
+    }
+}
+
+/// The planned entry a booking would run into, if any.
+fn clash_with(career: &Career, date: Date, slot: Slot, minute: Option<u16>, kind: Kind) -> Option<&Entry> {
+    career.agenda.entries.iter().find(|e| clash_with_one(e, date, slot, minute, kind))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn check_inner(career: &Career, date: Date, slot: Slot, minute: Option<u16>, kind: Kind, urgent: bool, routine: bool) -> Result<(), String> {
+    if !active(career) {
+        return Err("Only club seats keep a diary.".into());
+    }
+    let today = career.date;
+    if date < today {
+        return Err("That day has passed.".into());
+    }
+    if date == today {
+        let n = now(career);
+        match minute {
+            Some(m) if n.day_over || m < n.minute => return Err("That time has gone.".into()),
+            None if n.day_over || slot < n.slot => return Err("That part of today has gone.".into()),
+            _ => {}
+        }
+    }
+    if kind == Kind::Travel {
+        return Err("Journeys are arranged for you.".into());
+    }
+    if date > today.add_days(180) {
+        return Err("The diary only runs six months ahead.".into());
+    }
+    let matchday = plays(career, date);
+    match minute {
+        Some(m) if matchday => {
+            let ko = ko_on(career, date);
+            if m + span(kind) > ko.saturating_sub(120) && m < ko + 120 {
+                return Err(format!("The match: you are needed from {} until the final whistle.", clock(ko.saturating_sub(120))));
+            }
+        }
+        None if matchday && slot >= Slot::at(ko_on(career, date).saturating_sub(120)) => {
+            return Err(if ko_on(career, date) < 18 * 60 { "The match takes the afternoon and evening." } else { "The match takes the evening." }.into());
+        }
+        _ => {}
+    }
+    if matchday && matches!(kind, Kind::Training | Kind::Academy | Kind::DayOff) {
+        return Err("No training on a match day.".into());
+    }
+    if kind == Kind::Training && (slot == Slot::Evening || minute.is_some_and(|m| m >= 18 * 60)) {
+        return Err("Training is in the morning or afternoon.".into());
+    }
+    if kind == Kind::PressConference && !career.seat.manager && !career.seat.owner && !career.seat.director {
+        return Err("You have nothing to tell the press.".into());
+    }
+    if let Some(c) = clash_with(career, date, slot, minute, kind) {
+        if !(urgent && !c.kind.meeting()) {
+            let when = if c.minute.is_some() { format!(" at {}", clock(c.start())) } else { String::new() };
+            return Err(format!("{}{when} is already booked then.", c.kind.title()));
+        }
+    }
+    if urgent {
+        return Ok(());
+    }
+    if !routine && kind.meeting() && today.days_until(date) < kind.notice() {
+        return Err(format!("A {} needs {} days' notice. Call it as urgent to hold it sooner.", kind.title().to_lowercase(), kind.notice()));
+    }
+    if matches!(kind, Kind::BoardMeeting | Kind::ClubMeeting) && date.weekday() >= 5 {
+        return Err("The board and the staff meet on weekdays.".into());
+    }
+    if matches!(kind, Kind::BoardMeeting | Kind::ClubMeeting) && matchday {
+        return Err("Not on a match day.".into());
+    }
+    let meetings = career.agenda.entries.iter().filter(|e| e.date == date && e.status == Status::Planned && e.kind.meeting()).count();
+    if kind.meeting() && meetings >= 2 {
+        return Err("Two meetings that day already.".into());
+    }
+    Ok(())
+}
+
+/// One start time a booking could take, for the time picker.
+#[derive(Debug, Clone, Serialize)]
+pub struct TimeOption {
+    pub minute: u16,
+    /// "14:30".
+    pub clock: String,
+    /// Why it cannot be booked then, if it cannot.
+    pub why: Option<String>,
+}
+
+/// The start times for a booking on a day, from eight in the morning to
+/// half past ten at night, each with the reason it is not free, if any.
+pub fn times(career: &Career, date: Date, kind: Kind, urgent: bool) -> Vec<TimeOption> {
+    (DAY_START..=LAST_START).step_by(30).map(|m| TimeOption { minute: m, clock: clock(m), why: check_time(career, date, m, kind, urgent).err() }).collect()
+}
+
+/// The first slots that suit a booking, from today.
+pub fn suggest(career: &Career, kind: Kind, urgent: bool, count: usize) -> Vec<(Date, Slot)> {
+    let mut out = Vec::new();
+    let start = if urgent { career.date } else { career.date.add_days(kind.notice()) };
+    let preferred: &[Slot] = match kind {
+        Kind::Training => &[Slot::Morning, Slot::Afternoon],
+        Kind::PressConference => &[Slot::Afternoon, Slot::Morning, Slot::Evening],
+        _ => &[Slot::Morning, Slot::Afternoon, Slot::Evening],
+    };
+    for d in 0..60 {
+        let date = start.add_days(d);
+        for &slot in preferred {
+            if check(career, date, slot, kind, urgent).is_ok() {
+                out.push((date, slot));
+                if out.len() >= count {
+                    return out;
+                }
+                break;
+            }
+        }
+    }
+    out
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Booking {
+    pub kind: Kind,
+    pub date: Date,
+    pub slot: Slot,
+    /// None: the usual people for this kind.
+    #[serde(default)]
+    pub invitees: Option<Vec<Who>>,
+    #[serde(default)]
+    pub urgent: bool,
+    #[serde(default)]
+    pub auto: bool,
+    /// The club to visit (a trip).
+    #[serde(default)]
+    pub club: Option<Id>,
+    /// An exact start time (minutes after midnight, on the half hour from
+    /// eight). Without it the booking takes the slot's usual time.
+    #[serde(default)]
+    pub minute: Option<u16>,
+    /// A meeting called right now, where the player is, with the people
+    /// who are there.
+    #[serde(default)]
+    pub now: bool,
+}
+
+/// Books an activity or a meeting. Returns its id.
+pub fn book(world: &World, career: &mut Career, b: Booking) -> Result<u32, String> {
+    refresh(career);
+    if b.now {
+        return call_now(world, career, b);
+    }
+    let slot = b.minute.map(Slot::at).unwrap_or(b.slot);
+    match b.minute {
+        Some(m) => check_time(career, b.date, m, b.kind, b.urgent)?,
+        None => check(career, b.date, slot, b.kind, b.urgent)?,
+    }
+    let invitees = if b.kind.meeting() {
+        let allowed: Vec<Who> = candidates(world, career, b.kind).iter().map(|c| c.who).collect();
+        let picked: Vec<Who> = match b.invitees {
+            Some(v) => v.into_iter().filter(|w| allowed.contains(w)).collect(),
+            None => candidates(world, career, b.kind).into_iter().filter(|c| c.default).map(|c| c.who).collect(),
+        };
+        if picked.is_empty() && b.kind != Kind::BoardMeeting {
+            return Err("Invite someone.".into());
+        }
+        picked
+    } else {
+        vec![]
+    };
+    if b.urgent {
+        // An urgent booking moves an activity out of the way.
+        let ids: Vec<u32> =
+            career.agenda.entries.iter().filter(|e| !e.kind.meeting() && clash_with_one(e, b.date, slot, b.minute, b.kind)).map(|e| e.id).collect();
+        for e in career.agenda.entries.iter_mut().filter(|e| ids.contains(&e.id)) {
+            e.status = Status::Cancelled;
+            e.outcome = Some("Moved for an urgent meeting.".into());
+        }
+    }
+    let id = push(career, b.date, slot, b.kind, invitees, b.urgent, false, b.auto && b.kind != Kind::Trip);
+    if let Some(e) = career.agenda.entries.iter_mut().find(|e| e.id == id) {
+        e.minute = b.minute;
+    }
+    if b.kind == Kind::Trip {
+        let club = b.club.filter(|c| *c != career.club_id && world.club(*c).is_some());
+        let Some(club) = club else {
+            career.agenda.entries.retain(|e| e.id != id);
+            return Err("Choose a club to visit.".into());
+        };
+        if let Some(e) = career.agenda.entries.iter_mut().find(|e| e.id == id) {
+            e.club = Some(club);
+        }
+        arrange_travel(world, career);
+    }
+    Ok(id)
+}
+
+/// True if a planned entry runs into a booking at this time.
+fn clash_with_one(e: &Entry, date: Date, slot: Slot, minute: Option<u16>, kind: Kind) -> bool {
+    if e.date != date || e.status != Status::Planned {
+        return false;
+    }
+    match (minute, e.minute) {
+        (None, None) => e.slot == slot,
+        _ => {
+            let a = minute.unwrap_or_else(|| slot.start());
+            let a_end = if kind == Kind::DayOff { DAY_END } else { a + span(kind) };
+            let (s, s_end) = if e.kind == Kind::DayOff { (DAY_START, DAY_END) } else { (e.start(), e.end()) };
+            a < s_end && s < a_end
+        }
+    }
+}
+
+/// A meeting called right now, where the player is. Only the people here
+/// can take part; anyone elsewhere needs a meeting at a later time.
+fn call_now(world: &World, career: &mut Career, b: Booking) -> Result<u32, String> {
+    if !b.kind.meeting() {
+        return Err("Only meetings can be called now.".into());
+    }
+    let n = now(career);
+    if n.day_over {
+        return Err("The day is over.".into());
+    }
+    let here = present(world, career);
+    let allowed: Vec<Who> = candidates(world, career, b.kind).into_iter().map(|c| c.who).filter(|w| here.contains(w)).collect();
+    let picked: Vec<Who> = match b.invitees {
+        Some(v) => v.into_iter().filter(|w| allowed.contains(w)).collect(),
+        None => allowed,
+    };
+    if picked.len() < 2 && !(b.kind == Kind::BoardMeeting && !picked.is_empty()) {
+        return Err(if picked.is_empty() {
+            "Nobody for this meeting is here. Pick a later time so people can come, or go to where they are.".into()
+        } else {
+            "A meeting needs at least two people. For one person, just talk to them.".into()
+        });
+    }
+    if let Some(c) = clash_with(career, n.date, n.slot, Some(n.minute), b.kind) {
+        if c.kind.meeting() {
+            return Err(format!("{} is due now.", c.kind.title()));
+        }
+    }
+    let id = push(career, n.date, n.slot, b.kind, picked, true, false, false);
+    if let Some(e) = career.agenda.entries.iter_mut().find(|e| e.id == id) {
+        e.minute = Some(n.minute);
+        e.at = Some(n.place);
+        e.announced = true;
+        e.reached = true;
+    }
+    Ok(id)
+}
+
+/// Who could join a meeting called now, where the player is.
+pub fn candidates_here(world: &World, career: &Career, kind: Kind) -> Vec<Candidate> {
+    let here = present(world, career);
+    candidates(world, career, kind).into_iter().filter(|c| here.contains(&c.who)).map(|c| Candidate { default: true, ..c }).collect()
+}
+
+#[allow(clippy::too_many_arguments)]
+fn push(career: &mut Career, date: Date, slot: Slot, kind: Kind, invitees: Vec<Who>, urgent: bool, routine: bool, auto: bool) -> u32 {
+    career.agenda.next_id += 1;
+    let id = career.agenda.next_id;
+    career.agenda.entries.push(Entry {
+        id,
+        date,
+        slot,
+        kind,
+        invitees,
+        urgent,
+        routine,
+        auto,
+        status: Status::Planned,
+        outcome: None,
+        alerted: false,
+        club: None,
+        fixture: None,
+        reached: false,
+        minute: None,
+        at: None,
+        announced: false,
+        conv: None,
+        warned: false,
+        report: None,
+    });
+    let n = career.agenda.entries.len();
+    if n > KEEP_ENTRIES {
+        let today = career.date;
+        let mut old = n - KEEP_ENTRIES;
+        career.agenda.entries.retain(|e| {
+            if old > 0 && e.date < today {
+                old -= 1;
+                false
+            } else {
+                true
+            }
+        });
+    }
+    id
+}
+
+pub fn cancel(world: &World, career: &mut Career, id: u32) -> Result<String, String> {
+    let today = career.date;
+    let e = career.agenda.entries.iter_mut().find(|e| e.id == id && e.status == Status::Planned).ok_or("Nothing planned with that id.")?;
+    e.status = Status::Cancelled;
+    let (kind, date, invitees) = (e.kind, e.date, e.invitees.clone());
+    // Calling off a meeting at the last minute annoys the people invited.
+    if kind.meeting() && today.days_until(date) <= 1 {
+        for w in invitees {
+            relations::adjust(career, w, Who::User, -1, -1, 0);
+        }
+        let _ = world;
+        return Ok(format!("{} called off. Late notice does not go down well.", kind.title()));
+    }
+    Ok(format!("{} called off.", kind.title()))
+}
+
+pub fn set_auto(career: &mut Career, id: u32, auto: bool) -> Result<(), String> {
+    let e = career.agenda.entries.iter_mut().find(|e| e.id == id && e.status == Status::Planned).ok_or("Nothing planned with that id.")?;
+    if !e.kind.meeting() {
+        return Err("Only meetings can be handed to someone else.".into());
+    }
+    e.auto = auto;
+    Ok(())
+}
+
+// ------------------------------------------------------------ routines
+
+fn default_routines(seat: super::Seat) -> Vec<Routine> {
+    let mut v = vec![
+        Routine { kind: Kind::TeamMeeting, cadence: Cadence::Weekly { weekday: 0 }, slot: Slot::Morning, on: seat.manager, auto: true, topic: None },
+        Routine { kind: Kind::ClubMeeting, cadence: Cadence::Monthly, slot: Slot::Morning, on: seat.manager || seat.director, auto: true, topic: None },
+        Routine { kind: Kind::BoardMeeting, cadence: Cadence::Monthly, slot: Slot::Afternoon, on: seat.owner || seat.director, auto: true, topic: None },
+        Routine { kind: Kind::PressConference, cadence: Cadence::PreMatch, slot: Slot::Afternoon, on: seat.manager, auto: true, topic: None },
+    ];
+    if seat.owner && !seat.manager {
+        v.push(Routine { kind: Kind::Training, cadence: Cadence::Monthly, slot: Slot::Morning, on: false, auto: true, topic: None });
+    }
+    with_all_kinds(v)
+}
+
+/// What can run on a routine, in the order the routine screen shows them.
+pub const ROUTINE_KINDS: [Kind; 6] = [Kind::TeamMeeting, Kind::ClubMeeting, Kind::BoardMeeting, Kind::PressConference, Kind::Training, Kind::Academy];
+
+/// Every routine kind once, in screen order; missing ones start switched off.
+fn with_all_kinds(mut v: Vec<Routine>) -> Vec<Routine> {
+    for k in ROUTINE_KINDS {
+        if !v.iter().any(|r| r.kind == k) {
+            let (cadence, slot) = match k {
+                Kind::TeamMeeting => (Cadence::Weekly { weekday: 0 }, Slot::Morning),
+                Kind::PressConference => (Cadence::PreMatch, Slot::Afternoon),
+                Kind::Training => (Cadence::Weekly { weekday: 2 }, Slot::Morning),
+                Kind::Academy => (Cadence::Monthly, Slot::Afternoon),
+                _ => (Cadence::Monthly, Slot::Morning),
+            };
+            v.push(Routine { kind: k, cadence, slot, on: false, auto: true, topic: None });
+        }
+    }
+    v.retain(|r| ROUTINE_KINDS.contains(&r.kind));
+    v.sort_by_key(|r| ROUTINE_KINDS.iter().position(|k| *k == r.kind));
+    v
+}
+
+fn routine_dates(career: &Career, cadence: Cadence, from: Date, to: Date) -> Vec<Date> {
+    let mut out = Vec::new();
+    match cadence {
+        Cadence::Weekly { weekday } => {
+            let mut d = from.next_weekday(weekday.min(6));
+            while d <= to {
+                out.push(d);
+                d = d.add_days(7);
+            }
+        }
+        Cadence::Fortnightly { weekday } => {
+            // Even weeks counted from a fixed Monday, so the cycle does not
+            // shift as the days go by.
+            let anchor = Date::new(2000, 1, 3);
+            let mut d = from.next_weekday(weekday.min(6));
+            if (anchor.days_until(d) / 7) % 2 != 0 {
+                d = d.add_days(7);
+            }
+            while d <= to {
+                out.push(d);
+                d = d.add_days(14);
+            }
+        }
+        Cadence::Monthly => {
+            let mut d = Date::new(from.year, from.month, 1);
+            while d <= to {
+                // The first weekday of the month without a match.
+                let mut day = d;
+                while day.weekday() >= 5 || plays(career, day) {
+                    day = day.add_days(1);
+                }
+                if day >= from && day <= to {
+                    out.push(day);
+                }
+                d = if d.month == 12 { Date::new(d.year + 1, 1, 1) } else { Date::new(d.year, d.month + 1, 1) };
+            }
+        }
+        Cadence::PreMatch => {
+            for f in career.season.fixtures.iter().filter(|f| (f.home == career.club_id || f.away == career.club_id) && f.result.is_none()) {
+                let d = f.date.add_days(-1);
+                if d >= from && d <= to {
+                    out.push(d);
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Books the routine meetings for the next four weeks.
+fn fill_routines(world: &World, career: &mut Career) {
+    if !career.agenda.ready {
+        career.agenda.routines = default_routines(career.seat);
+        career.agenda.ready = true;
+    }
+    if career.agenda.routines.len() != ROUTINE_KINDS.len() {
+        career.agenda.routines = with_all_kinds(std::mem::take(&mut career.agenda.routines));
+    }
+    let today = career.date;
+    let to = today.add_days(ROUTINE_DAYS());
+    let routines = career.agenda.routines.clone();
+    for r in routines.iter().filter(|r| r.on) {
+        for date in routine_dates(career, r.cadence, today.add_days(1), to) {
+            let exists = career.agenda.entries.iter().any(|e| e.date == date && e.kind == r.kind && e.routine);
+            if exists {
+                continue;
+            }
+            let slots = std::iter::once(r.slot).chain(Slot::ALL.into_iter().filter(|s| *s != r.slot));
+            let Some(slot) = slots.into_iter().find(|&s| check_inner(career, date, s, None, r.kind, false, true).is_ok()) else { continue };
+            let invitees = if r.kind.meeting() { candidates(world, career, r.kind).into_iter().filter(|c| c.default).map(|c| c.who).collect() } else { vec![] };
+            if r.kind.meeting() && invitees.is_empty() && r.kind != Kind::BoardMeeting {
+                continue;
+            }
+            push(career, date, slot, r.kind, invitees, false, true, r.auto);
+        }
+    }
+    arrange_travel(world, career);
+}
+
+/// Where an entry happens, when not in the home town.
+fn entry_town(world: &World, career: &Career, e: &Entry) -> Option<Spot> {
+    if let Some(fid) = e.fixture {
+        let f = career.season.fixtures.iter().find(|f| f.id == fid)?;
+        let v = venue(world, career, f);
+        return (v.town != home(world, career).town).then_some(v);
+    }
+    match e.kind {
+        Kind::Trip | Kind::Travel => e.club.map(|c| travel::club_spot(world, c)),
+        _ => None,
+    }
+}
+
+/// Books the night-before journeys: to away games and visits too far to
+/// reach on the day. Cancels journeys whose reason has gone.
+fn arrange_travel(world: &World, career: &mut Career) {
+    let today = career.date;
+    let base = home(world, career);
+    let mut wanted: Vec<(Date, Option<Id>, Option<u32>, String)> = Vec::new();
+    let user = career.club_id;
+    for f in career.season.fixtures.iter().filter(|f| f.result.is_none() && (f.home == user || f.away == user)) {
+        if f.date <= today || f.date > today.add_days(10) {
+            continue;
+        }
+        let v = venue(world, career, f);
+        let j = travel::journey(&base, &v);
+        if j.minutes > OVERNIGHT || f.ko().saturating_sub(j.minutes) < DAY_START + 60 {
+            wanted.push((f.date.add_days(-1), v.club, Some(f.id), v.town.clone()));
+        }
+    }
+    for e in career.agenda.entries.iter().filter(|e| e.kind == Kind::Trip && e.status == Status::Planned && e.date > today) {
+        let Some(c) = e.club else { continue };
+        let v = travel::club_spot(world, c);
+        let j = travel::journey(&base, &v);
+        if e.start().saturating_sub(j.minutes) < DAY_START || j.minutes > OVERNIGHT {
+            wanted.push((e.date.add_days(-1), Some(c), None, v.town.clone()));
+        }
+    }
+    // Drop arranged journeys nobody needs any more.
+    for e in career.agenda.entries.iter_mut().filter(|e| e.kind == Kind::Travel && e.status == Status::Planned) {
+        if !wanted.iter().any(|(d, c, f, _)| *d == e.date && *c == e.club && *f == e.fixture) {
+            e.status = Status::Cancelled;
+            e.outcome = Some("No longer needed.".into());
+        }
+    }
+    for (date, club, fixture, town) in wanted {
+        if date < today
+            || career
+                .agenda
+                .entries
+                .iter()
+                .any(|e| e.kind == Kind::Travel && e.date == date && e.club == club && e.fixture == fixture && e.status != Status::Cancelled)
+        {
+            continue;
+        }
+        let taken = |s: Slot| career.agenda.entries.iter().any(|e| e.date == date && e.slot == s && e.status == Status::Planned);
+        let slot = if !taken(Slot::Evening) { Slot::Evening } else { Slot::Afternoon };
+        let id = push(career, date, slot, Kind::Travel, vec![], false, true, true);
+        if let Some(e) = career.agenda.entries.iter_mut().find(|e| e.id == id) {
+            e.club = club;
+            e.fixture = fixture;
+            e.outcome = Some(format!("To {town}, the night before."));
+        }
+    }
+}
+
+/// Replaces one routine and rebooks its future entries.
+pub fn set_routine(world: &World, career: &mut Career, index: usize, routine: Routine) -> Result<(), String> {
+    if !active(career) {
+        return Err("Only club seats keep a diary.".into());
+    }
+    if !career.agenda.ready {
+        fill_routines(world, career);
+    }
+    let old = *career.agenda.routines.get(index).ok_or("No such routine.")?;
+    if old.kind != routine.kind {
+        return Err("A routine keeps its kind.".into());
+    }
+    let today = career.date;
+    career.agenda.entries.retain(|e| !(e.routine && e.kind == old.kind && e.date > today && e.status == Status::Planned));
+    career.agenda.routines[index] = routine;
+    fill_routines(world, career);
+    Ok(())
+}
+
+/// Replaces the routine of the same kind and rebooks its future entries.
+pub fn set_routine_kind(world: &World, career: &mut Career, routine: Routine) -> Result<(), String> {
+    if !active(career) {
+        return Err("Only club seats keep a diary.".into());
+    }
+    fill_routines(world, career);
+    let index = career.agenda.routines.iter().position(|r| r.kind == routine.kind).ok_or("That cannot run on a routine.")?;
+    if let Some(t) = routine.topic {
+        if !routine.kind.topics(career.seat).contains(&t) {
+            return Err("That is not on the agenda for this meeting.".into());
+        }
+    }
+    set_routine(world, career, index, routine)
+}
+
+/// A ready-made set of routines.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum Preset {
+    /// What suits the job, with the meetings held for the player.
+    Recommended,
+    /// Everything that suits the job, and the player is expected to go.
+    HandsOn,
+    /// Only the meetings the job cannot do without, all held for the player.
+    Light,
+    /// Nothing on a routine.
+    Off,
+}
+
+impl Preset {
+    pub const ALL: [Preset; 4] = [Preset::Recommended, Preset::HandsOn, Preset::Light, Preset::Off];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Preset::Recommended => "Recommended",
+            Preset::HandsOn => "Hands-on",
+            Preset::Light => "Light touch",
+            Preset::Off => "Nothing regular",
+        }
+    }
+
+    pub fn tip(self) -> &'static str {
+        match self {
+            Preset::Recommended => {
+                "The usual meetings for your job. You are reminded before each one; if you don't go, someone holds it and sends you a report."
+            }
+            Preset::HandsOn => "The usual meetings plus regular visits, and you run them yourself. Skip one and it is missed.",
+            Preset::Light => "Only the meetings your job needs, all held for you with a report afterwards.",
+            Preset::Off => "No regular meetings. Book what you need yourself from the Schedule.",
+        }
+    }
+}
+
+/// Sets every routine from a preset and rebooks the next four weeks.
+pub fn apply_preset(world: &World, career: &mut Career, preset: Preset) -> Result<(), String> {
+    if !active(career) {
+        return Err("Only club seats keep a diary.".into());
+    }
+    fill_routines(world, career);
+    let seat = career.seat;
+    let mut v = default_routines(seat);
+    for r in v.iter_mut() {
+        match preset {
+            Preset::Recommended => {}
+            Preset::HandsOn => {
+                r.auto = false;
+                if matches!(r.kind, Kind::Training | Kind::Academy) && !seat.manager {
+                    r.on = true;
+                }
+                if r.kind == Kind::Academy && seat.manager {
+                    r.on = true;
+                }
+            }
+            Preset::Light => {
+                r.auto = true;
+                r.on = r.on && matches!(r.kind, Kind::BoardMeeting | Kind::PressConference) || (r.on && seat.manager && r.kind == Kind::TeamMeeting);
+                if r.kind == Kind::TeamMeeting {
+                    r.cadence = Cadence::Fortnightly { weekday: 0 };
+                }
+            }
+            Preset::Off => r.on = false,
+        }
+    }
+    let today = career.date;
+    career.agenda.entries.retain(|e| !(e.routine && e.date > today && e.status == Status::Planned && e.kind != Kind::Travel));
+    career.agenda.routines = v;
+    fill_routines(world, career);
+    Ok(())
+}
+
+// ------------------------------------------------------------ the day
+
+/// Called by `advance` each morning: true when a meeting the player runs is
+/// on today. Each meeting stops the game once.
+pub(crate) fn stop_today(world: &World, career: &mut Career) -> bool {
+    if !active(career) {
+        return false;
+    }
+    fill_routines(world, career);
+    refresh(career);
+    let today = career.date;
+    let mut titles = Vec::new();
+    let mut fresh = Vec::new();
+    // Only meetings nobody holds for the player stop the old day-by-day
+    // advance; Continue stops before every meeting on its own.
+    let mut stop = false;
+    for e in career.agenda.entries.iter_mut().filter(|e| e.date == today && e.status == Status::Planned && e.kind.meeting() && !e.alerted) {
+        e.alerted = true;
+        stop |= !e.auto;
+        let line = format!(
+            "{} at {}, {}{}",
+            e.kind.title(),
+            clock(e.start()),
+            e.place().title().to_lowercase(),
+            if e.auto { " (held for you if you don't go)" } else { "" }
+        );
+        if !e.warned {
+            fresh.push(line.clone());
+        }
+        titles.push(line);
+    }
+    if titles.is_empty() {
+        return false;
+    }
+    // The day-before reminder already covered the rest.
+    if !fresh.is_empty() {
+        career.message(
+            "Diary",
+            "Meetings today",
+            format!("On today:\n{}\nContinue stops before each one so you can go, or let someone hold it for you.", fresh.join("\n")),
+        );
+    }
+    stop
+}
+
+/// The evening before: a reminder in the inbox for tomorrow's meetings.
+fn warn_tomorrow(world: &World, career: &mut Career) {
+    let tomorrow = career.date.add_days(1);
+    let due: Vec<Entry> =
+        career.agenda.entries.iter().filter(|e| e.date == tomorrow && e.status == Status::Planned && e.kind.meeting() && !e.warned).cloned().collect();
+    if due.is_empty() {
+        return;
+    }
+    let mut lines = Vec::new();
+    for e in &due {
+        let who = if e.invitees.is_empty() {
+            String::new()
+        } else {
+            let names: Vec<String> = e.invitees.iter().take(4).map(|w| talk::name(world, career, *w)).collect();
+            let more = e.invitees.len().saturating_sub(4);
+            if more > 0 {
+                format!(" with {} and {more} more", names.join(", "))
+            } else {
+                format!(" with {}", names.join(", "))
+            }
+        };
+        let cover = if e.auto {
+            format!("If you don't go, {} holds it and sends you a report.", chair(world, career, e.kind).0)
+        } else {
+            "Nobody holds it for you: if you don't go, it is missed.".to_string()
+        };
+        lines.push(format!("{} at {}, {}{who}. {cover}", e.kind.title(), clock(e.start()), e.place().title().to_lowercase()));
+    }
+    for e in career.agenda.entries.iter_mut().filter(|e| due.iter().any(|d| d.id == e.id)) {
+        e.warned = true;
+    }
+    let subject = if due.len() == 1 { format!("Tomorrow: {}", due[0].kind.title().to_lowercase()) } else { format!("Tomorrow: {} meetings", due.len()) };
+    career.message("Diary", &subject, lines.join("\n"));
+}
+
+/// End of each day: planned visits happen, delegated meetings are held for
+/// the player, and meetings the player skipped are missed.
+pub(crate) fn end_of_day(world: &mut World, career: &mut Career) {
+    if !active(career) {
+        return;
+    }
+    let today = career.date;
+    talk::chat::end_of_day(world, career);
+    let due: Vec<u32> = career.agenda.entries.iter().filter(|e| e.date == today && e.status == Status::Planned).map(|e| e.id).collect();
+    for id in due {
+        let Some(e) = career.agenda.entries.iter().find(|e| e.id == id).cloned() else { continue };
+        match e.kind {
+            Kind::Training | Kind::Academy => {
+                let text = visit(world, career, e.kind);
+                finish(career, id, Status::Done, text);
+            }
+            Kind::Office | Kind::DayOff => finish(career, id, Status::Done, "As planned.".into()),
+            Kind::Trip => finish(career, id, Status::Done, "Visited as planned.".into()),
+            Kind::Travel => {
+                let dest = entry_town(world, career, &e);
+                let text = format!("Travelled to {}.", dest.as_ref().map(|d| d.town.as_str()).unwrap_or("the hotel"));
+                if let Some(n) = career.agenda.now.as_mut() {
+                    n.away = dest;
+                    n.place = Place::Hotel;
+                }
+                finish(career, id, Status::Done, text);
+            }
+            _ if e.auto => {
+                let _ = delegated(world, career, &e);
+            }
+            _ => {
+                let _ = missed(world, career, &e, "You did not turn up.");
+            }
+        }
+    }
+    warn_tomorrow(world, career);
+    let old = today.add_days(-VISIT_MEMORY());
+    career.agenda.visits.retain(|d| *d > old);
+    career.agenda.overnight = overnight(world, career);
+}
+
+/// Where the player sleeps tonight: away after a late or long trip, or
+/// before a game the next day in the same town; otherwise at home.
+fn overnight(world: &World, career: &Career) -> Option<Spot> {
+    let today = career.date;
+    let base = home(world, career);
+    let n = now(career);
+    // An away game today: the player went with the team.
+    let game = match_today(career, today).map(|f| (f.ko(), venue(world, career, f)));
+    let here = match (&n.away, game) {
+        (Some(a), _) => a.clone(),
+        (None, Some((ko, v))) if v.town != base.town => {
+            let j = travel::journey(&v, &base);
+            return (ko + 120 + j.minutes > DAY_END || j.minutes > OVERNIGHT).then_some(v);
+        }
+        _ => return None,
+    };
+    if here.town == base.town {
+        return None;
+    }
+    if career.agenda.trip_home.stay {
+        return Some(here);
+    }
+    let trip_tomorrow = career.agenda.entries.iter().any(|e| {
+        e.date == today.add_days(1)
+            && e.kind == Kind::Trip
+            && e.status == Status::Planned
+            && e.club.map(|c| travel::club_spot(world, c).town) == Some(here.town.clone())
+    });
+    if away_match_tomorrow(world, career, &here) || trip_tomorrow {
+        return Some(here);
+    }
+    let j = travel::journey(&here, &base);
+    let back = n.minute.max(match_today(career, today).map(|f| f.ko() + 120).unwrap_or(0));
+    (back + j.minutes > DAY_END || j.minutes > OVERNIGHT).then_some(here)
+}
+
+fn finish(career: &mut Career, id: u32, status: Status, text: String) {
+    if let Some(e) = career.agenda.entries.iter_mut().find(|e| e.id == id) {
+        e.status = status;
+        e.outcome = Some(text);
+    }
+}
+
+// ------------------------------------------------------------ continue
+
+/// What Continue did.
+#[derive(Debug, Clone, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Step {
+    /// Moved on to something later today.
+    Event {
+        text: String,
+        /// The diary entry reached, if any.
+        entry: Option<u32>,
+        /// A meeting for the player to hold now.
+        hold: bool,
+    },
+    /// Something is coming up. Continue stops once to say what, where and
+    /// when; Continue again goes to it.
+    Upcoming(Upcoming),
+    /// The player's match is next: go to the pre-match screen.
+    Match { fixture_id: u32 },
+    /// A meeting is under way: Continue does not move on until the player
+    /// goes back in, ends it, hands it over or leaves it.
+    InProgress(Ongoing),
+    /// Nothing more today: the game moved to the next day (or stopped).
+    Day { stop: super::Stop },
+}
+
+/// What Continue is about to take the player to.
+#[derive(Debug, Clone, Serialize)]
+pub struct Upcoming {
+    /// The diary entry; None for the trip home.
+    pub entry: Option<u32>,
+    pub title: String,
+    /// When it starts (or, for the trip home, when the player sets off).
+    pub starts: String,
+    pub place: Place,
+    pub town: String,
+    /// Minutes to get there from here.
+    pub travel: u16,
+    pub people: Vec<String>,
+    pub meeting: bool,
+    /// The automatic trip home from another town.
+    pub home: bool,
+    /// A meeting someone holds for the player if the player does not go.
+    #[serde(default)]
+    pub auto: bool,
+    /// Who would hold the meeting instead.
+    #[serde(default)]
+    pub chair: Option<String>,
+}
+
+/// A meeting under way (the player arrived, or has its conversation open).
+#[derive(Debug, Clone, Serialize)]
+pub struct Ongoing {
+    pub entry: u32,
+    pub title: String,
+    pub place: Place,
+    pub started: String,
+    pub ends: String,
+    /// The meeting's conversation, while it is open.
+    pub conv: Option<u32>,
+    /// It is a press conference.
+    pub press: bool,
+    pub people: Vec<String>,
+    /// Who would take it over.
+    pub chair: String,
+    /// Held for the player if the player does not.
+    pub auto: bool,
+}
+
+/// The meeting under way now, if any.
+pub fn ongoing(world: &World, career: &Career) -> Option<Ongoing> {
+    if !active(career) {
+        return None;
+    }
+    let today = career.date;
+    let open = |c: u32| career.talk.conversations.iter().any(|x| x.id == c && x.open);
+    let e =
+        career.agenda.entries.iter().find(|e| e.date == today && e.status == Status::Planned && e.kind.meeting() && (e.reached || e.conv.is_some_and(open)))?;
+    Some(Ongoing {
+        entry: e.id,
+        title: e.kind.title().to_string(),
+        place: e.place(),
+        started: clock(e.start()),
+        ends: clock(e.end().min(24 * 60 - 1)),
+        conv: e.conv.filter(|c| open(*c)),
+        press: e.kind == Kind::PressConference,
+        people: e.invitees.iter().take(12).map(|w| talk::name(world, career, *w)).collect(),
+        chair: chair(world, career, e.kind).0,
+        auto: e.auto,
+    })
+}
+
+/// Something still to come today.
+enum Next {
+    Entry(Entry),
+    Match(u32),
+}
+
+fn next_today(world: &World, career: &Career) -> Option<(u16, Next)> {
+    let today = career.date;
+    let mut items: Vec<(u16, Next)> = career
+        .agenda
+        .entries
+        .iter()
+        .filter(|e| e.date == today && e.status == Status::Planned && e.conv.is_none() && !(e.kind.meeting() && e.reached))
+        .map(|e| (e.start(), Next::Entry(e.clone())))
+        .collect();
+    if let Some(f) = match_today(career, today).filter(|f| f.result.is_none() && career.agenda.at_match != Some(f.id)) {
+        let _ = world;
+        items.push((f.ko().saturating_sub(60), Next::Match(f.id)));
+    }
+    items.into_iter().min_by_key(|(t, _)| *t)
+}
+
+/// True if something keeps the player in this town: a match here today
+/// or tomorrow, or anything booked here in the next 24 hours.
+fn kept_in_town(world: &World, career: &Career, here: &Spot) -> bool {
+    let today = career.date;
+    let m = now(career).minute;
+    if match_today(career, today).is_some_and(|f| f.result.is_none() && venue(world, career, f).town == here.town) || away_match_tomorrow(world, career, here) {
+        return true;
+    }
+    career.agenda.entries.iter().any(|e| {
+        let soon = (e.date == today && e.start() >= m) || (e.date == today.add_days(1) && e.start() < m);
+        soon && e.status == Status::Planned && entry_town(world, career, e).is_some_and(|t| t.town == here.town)
+    })
+}
+
+/// The automatic trip home today, if one is due: (departure, journey minutes).
+fn home_trip(world: &World, career: &Career) -> Option<(u16, u16)> {
+    let n = now(career);
+    let here = n.away.clone()?;
+    if career.agenda.trip_home.stay || kept_in_town(world, career, &here) || next_today(world, career).is_some() {
+        return None;
+    }
+    let busy = career.agenda.last_busy.unwrap_or(n.minute);
+    let leave = (busy + HOME_AFTER() + career.agenda.trip_home.delay).max(n.minute).min(24 * 60 - 1);
+    let j = travel::journey(&here, &home(world, career));
+    Some((leave, j.minutes))
+}
+
+/// The trip home from another town: "now" (leave straight away), "later"
+/// (an hour later) or "stay" (stay the night).
+pub fn trip_home_choice(world: &World, career: &mut Career, choice: &str) -> Result<String, String> {
+    refresh(career);
+    let Some((leave, minutes)) = home_trip(world, career) else { return Err("No trip home is due.".into()) };
+    match choice {
+        "later" => {
+            career.agenda.trip_home.delay += 60;
+            Ok(format!("You will head home at {} instead.", clock((leave + 60).min(24 * 60 - 1))))
+        }
+        "stay" => {
+            career.agenda.trip_home.stay = true;
+            Ok(format!("You stay the night in {}.", town(world, career).town))
+        }
+        "now" => {
+            let n = now(career);
+            let from = town(world, career).town;
+            let left = move_to(world, career, None, Place::Home, n.minute + minutes);
+            Ok(format!(
+                "{}You leave {from} and travel home ({}), back at {}.",
+                left_behind(&left),
+                travel::duration(minutes),
+                clock((n.minute + minutes).min(24 * 60 - 1))
+            ))
+        }
+        _ => Err("Unknown choice.".into()),
+    }
+}
+
+/// The reminder Continue shows before an entry.
+fn upcoming_for(world: &World, career: &Career, e: &Entry) -> Upcoming {
+    let dest = entry_town(world, career, e);
+    let (travel, _) = match e.kind {
+        Kind::Travel => {
+            let to = dest.clone().unwrap_or_else(|| home(world, career));
+            (travel::journey(&town(world, career), &to).minutes, None)
+        }
+        _ => route(world, career, dest.as_ref(), e.place()),
+    };
+    let title = match (e.kind, &dest) {
+        (Kind::Trip | Kind::Travel, Some(d)) => format!("{} ({})", e.kind.title(), d.town),
+        _ => e.kind.title().to_string(),
+    };
+    Upcoming {
+        entry: Some(e.id),
+        title,
+        starts: clock(e.start()),
+        place: e.place(),
+        town: dest.map(|d| d.town).unwrap_or_else(|| home(world, career).town),
+        travel,
+        people: e.invitees.iter().take(12).map(|w| talk::name(world, career, *w)).collect(),
+        meeting: e.kind.meeting(),
+        home: false,
+        auto: e.auto,
+        chair: e.kind.meeting().then(|| chair(world, career, e.kind).0),
+    }
+}
+
+/// The Continue button: on to the next thing in today's diary (travelling
+/// there as needed), or, when the day is done, on to tomorrow at eight.
+/// Before each thing it stops once with a reminder ([`Step::Upcoming`]).
+pub fn next(world: &mut World, career: &mut Career, pack: &crate::pack::Pack) -> Step {
+    if !active(career) || career.sacked {
+        return Step::Day { stop: super::advance(world, career, pack) };
+    }
+    fill_routines(world, career);
+    refresh(career);
+    crate::talk::life::ensure_plans(world, career);
+    // Someone at the office door stops the day once.
+    if let Some(text) = crate::talk::initiative::knock(world, career) {
+        return Step::Event { text, entry: None, hold: false };
+    }
+    // After the match, the clock is at the final whistle.
+    if let Some(end) = match_today(career, career.date).filter(|f| f.result.is_some()).map(|f| f.ko() + 115) {
+        if now(career).minute < end {
+            set_minute(career, end);
+        }
+        career.agenda.last_busy = Some(career.agenda.last_busy.unwrap_or(0).max(end));
+    }
+    // A meeting under way holds Continue until the player deals with it.
+    if let Some(o) = ongoing(world, career) {
+        return Step::InProgress(o);
+    }
+    for _ in 0..20 {
+        let Some((start, item)) = next_today(world, career) else { break };
+        match item {
+            Next::Match(fid) => {
+                let f = career.season.fixtures.iter().find(|f| f.id == fid).cloned().expect("today's match");
+                let v = venue(world, career, &f);
+                let away = (v.town != home(world, career).town).then(|| v.clone());
+                let (minutes, journey) = route(world, career, away.as_ref(), Place::Stadium);
+                let arrive = (now(career).minute + minutes).max(start);
+                move_to(world, career, away, Place::Stadium, arrive);
+                if super::roles::follows_matches(career) {
+                    return Step::Match { fixture_id: fid };
+                }
+                career.agenda.at_match = Some(fid);
+                set_minute(career, f.ko() + 115);
+                career.agenda.last_busy = Some(f.ko() + 115);
+                let opp = if f.home == career.club_id { f.away } else { f.home };
+                let opp = world.club(opp).map(|c| c.name.clone()).unwrap_or_default();
+                let how = journey.map(|j| format!(" after {} {}", travel::duration(j.minutes), j.mode.word())).unwrap_or_default();
+                let text = format!(
+                    "You arrive at {}{how} and take your seat in the directors' box for the game against {opp}. The result comes in at the end of the day.",
+                    v.town
+                );
+                return Step::Event { text, entry: None, hold: false };
+            }
+            Next::Entry(e) => {
+                if !e.announced {
+                    if let Some(x) = career.agenda.entries.iter_mut().find(|x| x.id == e.id) {
+                        x.announced = true;
+                    }
+                    return Step::Upcoming(upcoming_for(world, career, &e));
+                }
+                let dest = entry_town(world, career, &e);
+                let place = e.place();
+                let (minutes, journey) = match e.kind {
+                    Kind::Travel => {
+                        let to = dest.clone().unwrap_or_else(|| home(world, career));
+                        let j = travel::journey(&town(world, career), &to);
+                        (j.minutes, Some(j))
+                    }
+                    _ => route(world, career, dest.as_ref(), place),
+                };
+                let n = now(career);
+                let arrive = if e.kind == Kind::Travel { n.minute.max(start) + minutes } else { (n.minute + minutes).max(start) };
+                if arrive > DAY_END && e.kind != Kind::Travel {
+                    if e.kind.meeting() && e.auto {
+                        let _ = delegated(world, career, &e);
+                    } else if e.kind.meeting() {
+                        let _ = missed(world, career, &e, "There was no way to get there in time.");
+                    } else {
+                        finish(career, e.id, Status::Missed, "There was no way to get there in time.".into());
+                    }
+                    continue;
+                }
+                let left = left_behind(&move_to(world, career, dest.clone(), place, arrive));
+                let how = journey.map(|j| format!(" ({} {})", j.mode.word(), travel::duration(j.minutes))).unwrap_or_default();
+                let at = clock(arrive.min(24 * 60 - 1));
+                let text = match e.kind {
+                    k if k.meeting() && e.invitees.is_empty() && k != Kind::PressConference => {
+                        // Nobody to talk to: the player goes through it alone.
+                        let topic = delegate_topic(world, career, &e);
+                        return match hold(world, career, e.id, topic) {
+                            Ok(h) => Step::Event {
+                                text: format!("{left}{} at the {}, {at}{how}. {}", e.kind.title(), place.title().to_lowercase(), h.text),
+                                entry: Some(e.id),
+                                hold: false,
+                            },
+                            Err(t) => {
+                                finish(career, e.id, Status::Missed, t.clone());
+                                Step::Event { text: t, entry: Some(e.id), hold: false }
+                            }
+                        };
+                    }
+                    k if k.meeting() => {
+                        if let Some(x) = career.agenda.entries.iter_mut().find(|x| x.id == e.id) {
+                            x.reached = true;
+                        }
+                        return Step::Event {
+                            text: format!("{left}{} at the {}, {at}{how}. Everyone is waiting.", e.kind.title(), place.title().to_lowercase()),
+                            entry: Some(e.id),
+                            hold: true,
+                        };
+                    }
+                    Kind::Training | Kind::Academy => match attend(world, career) {
+                        Ok(t) => format!("{at}{how}: {t}"),
+                        Err(t) => {
+                            finish(career, e.id, Status::Missed, t.clone());
+                            t
+                        }
+                    },
+                    Kind::Office => {
+                        spend(career, e.kind.minutes());
+                        finish(career, e.id, Status::Done, "A day at the desk.".into());
+                        format!("Desk work at the office from {at}.")
+                    }
+                    Kind::DayOff => {
+                        set_minute(career, DAY_END);
+                        finish(career, e.id, Status::Done, "A day off.".into());
+                        "You take the day off.".into()
+                    }
+                    Kind::Trip => {
+                        let name = e.club.and_then(|c| world.club(c)).map(|c| c.name.clone()).unwrap_or_default();
+                        finish(career, e.id, Status::Done, format!("Visited {name}."));
+                        career.agenda.last_busy = Some(arrive);
+                        let who = present(world, career).len();
+                        format!("You arrive at {name}'s ground at {at}{how}. {who} people here to talk to.")
+                    }
+                    Kind::Travel => {
+                        let to = dest.as_ref().map(|d| d.town.clone()).unwrap_or_default();
+                        finish(career, e.id, Status::Done, format!("Travelled to {to}."));
+                        let with = if e.fixture.is_some() { " with the squad" } else { "" };
+                        format!("You travel to {to}{with}{how} and check into the hotel at {at}.")
+                    }
+                    _ => String::new(),
+                };
+                return Step::Event { text: format!("{left}{text}"), entry: Some(e.id), hold: false };
+            }
+        }
+    }
+    // Nothing left today. In another town, head home an hour after the
+    // last thing, unless something keeps the player there.
+    if let Some((leave, minutes)) = home_trip(world, career) {
+        let here = town(world, career).town;
+        if !career.agenda.trip_home.announced {
+            career.agenda.trip_home.announced = true;
+            return Step::Upcoming(Upcoming {
+                entry: None,
+                title: "Travel home".into(),
+                starts: clock(leave),
+                place: Place::Home,
+                town: home(world, career).town,
+                travel: minutes,
+                people: vec![],
+                meeting: false,
+                home: true,
+                auto: false,
+                chair: None,
+            });
+        }
+        set_minute(career, leave);
+        let arrive = leave + minutes;
+        let left = left_behind(&move_to(world, career, None, Place::Home, arrive));
+        return Step::Event {
+            text: format!(
+                "{left}You leave {here} at {} and travel home ({}), back at {}.",
+                clock(leave),
+                travel::duration(minutes),
+                clock(arrive.min(24 * 60 - 1))
+            ),
+            entry: None,
+            hold: false,
+        };
+    }
+    Step::Day { stop: super::advance_day(world, career, pack) }
+}
+
+/// The next thing today, for the top bar: its time and title.
+pub fn coming_up(world: &World, career: &Career) -> Option<(String, String)> {
+    let (t, item) = next_today(world, career)?;
+    let title = match item {
+        Next::Entry(e) => match e.kind {
+            Kind::Trip | Kind::Travel => match entry_town(world, career, &e) {
+                Some(d) => format!("{} ({})", e.kind.title(), d.town),
+                None => e.kind.title().to_string(),
+            },
+            _ => e.kind.title().to_string(),
+        },
+        Next::Match(_) => "Match".to_string(),
+    };
+    Some((clock(t), title))
+}
+
+// ------------------------------------------------------------ visits
+
+/// How much a visit to training would count for now (1 = full).
+pub fn visit_factor(career: &Career) -> f32 {
+    let today = career.date;
+    let weight: f32 = career
+        .agenda
+        .visits
+        .iter()
+        .map(|d| {
+            let ago = d.days_until(today).max(0) as f32;
+            (1.0 - ago / VISIT_MEMORY() as f32).max(0.0)
+        })
+        .sum();
+    1.0 / (1.0 + weight)
+}
+
+fn visits_in(career: &Career, days: i64) -> usize {
+    let from = career.date.add_days(-days);
+    career.agenda.visits.iter().filter(|d| **d > from).count()
+}
+
+/// A visit to training or the academy, now. Takes a slot.
+pub fn attend(world: &mut World, career: &mut Career) -> Result<String, String> {
+    if !active(career) {
+        return Err("Only club seats keep a diary.".into());
+    }
+    refresh(career);
+    let n = now(career);
+    if n.day_over {
+        return Err("The day is over.".into());
+    }
+    let kind = match n.place {
+        Place::TrainingGround if n.away.is_none() => Kind::Training,
+        Place::Academy if n.away.is_none() => Kind::Academy,
+        _ => return Err("Go to the training ground or the academy first.".into()),
+    };
+    if plays(career, career.date) {
+        return Err("No training on a match day.".into());
+    }
+    if n.minute >= 18 * 60 && kind == Kind::Training {
+        return Err("Training finished for the day.".into());
+    }
+    if career.agenda.visits.contains(&career.date) && !career.seat.manager {
+        return Err("You have already watched today.".into());
+    }
+    let text = visit(world, career, kind);
+    // A planned visit for this slot is now done.
+    let (date, slot) = (n.date, n.slot);
+    if let Some(e) = career.agenda.entries.iter_mut().find(|e| e.date == date && e.slot == slot && e.kind == kind && e.status == Status::Planned) {
+        e.status = Status::Done;
+        e.outcome = Some(text.clone());
+    }
+    spend(career, kind.minutes());
+    Ok(text)
+}
+
+fn visit(world: &mut World, career: &mut Career, kind: Kind) -> String {
+    if career.seat.manager {
+        return if kind == Kind::Training {
+            "You took the session yourself. Everyone is here if you want a word.".into()
+        } else {
+            "You watched the youth teams train. The youngsters noticed.".into()
+        };
+    }
+    let today = career.date;
+    let f = visit_factor(career);
+    let too_often = visits_in(career, 14) >= TOO_OFTEN();
+    career.agenda.visits.push(today);
+    let who = if career.seat.owner { "owner" } else { "director" };
+    if kind == Kind::Academy {
+        let lift = (4.0 * f).round() as i32;
+        let youth: Vec<Id> = world.squad(career.club_id).filter(|p| p.squad == SquadRole::Youth).map(|p| p.id).collect();
+        for id in &youth {
+            career.talk.shift_mood(*id, lift);
+        }
+        for s in world.club_staff(career.club_id).filter(|s| s.role.base() == StaffRole::YouthCoach).map(|s| s.id).collect::<Vec<_>>() {
+            relations::adjust(career, Who::Staff(s), Who::User, (2.0 * f).round() as i32, (3.0 * f).round() as i32, 0);
+        }
+        return format!("The youngsters were thrilled to see the {who} (impact {}%).", (f * 100.0).round());
+    }
+    let manager = manager_staff(world, career);
+    if too_often {
+        if let Some(m) = manager {
+            relations::adjust(career, Who::Staff(m), Who::User, -4, -2, 0);
+        }
+        for s in coaches(world, career) {
+            relations::adjust(career, Who::Staff(s), Who::User, -1, 0, 0);
+        }
+        return format!("Another visit this soon. The players barely look up, and the manager feels the {who} is breathing down his neck.");
+    }
+    let lift = (4.0 * f).round() as i32;
+    for id in squad_ids(world, career) {
+        career.talk.shift_mood(id, lift);
+    }
+    if let Some(m) = manager {
+        relations::adjust(career, Who::Staff(m), Who::User, (2.0 * f).round() as i32, (3.0 * f).round() as i32, 0);
+    }
+    for s in coaches(world, career) {
+        relations::adjust(career, Who::Staff(s), Who::User, (1.0 * f).round() as i32, (2.0 * f).round() as i32, 0);
+    }
+    let pct = (f * 100.0).round();
+    if f > 0.8 {
+        format!("The squad raised their game with the {who} watching (impact {pct}%).")
+    } else if f > 0.45 {
+        format!("A good session. Your visits are becoming familiar (impact {pct}%).")
+    } else {
+        format!("The players are used to seeing you now; it made little difference (impact {pct}%).")
+    }
+}
+
+fn coaches(world: &World, career: &Career) -> Vec<Id> {
+    world
+        .club_staff(career.club_id)
+        .filter(|s| matches!(s.role.base(), StaffRole::AssistantManager | StaffRole::Coach | StaffRole::GoalkeepingCoach | StaffRole::FitnessCoach))
+        .map(|s| s.id)
+        .collect()
+}
+
+// ------------------------------------------------------------ a word in person
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum Word {
+    Encourage,
+    Praise,
+    AskHow,
+    Challenge,
+}
+
+impl Word {
+    pub const ALL: [Word; 4] = [Word::Encourage, Word::Praise, Word::AskHow, Word::Challenge];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Word::Encourage => "Encourage",
+            Word::Praise => "Praise",
+            Word::AskHow => "Ask how things are",
+            Word::Challenge => "Challenge",
+        }
+    }
+}
+
+/// A quick word with someone where the player is. In person counts for
+/// more than the same word by phone, once per person per day.
+pub fn have_a_word(world: &World, career: &mut Career, who: Who, word: Word) -> Result<String, String> {
+    if !active(career) {
+        return Err("Only club seats keep a diary.".into());
+    }
+    refresh(career);
+    if !face_to_face(world, career, who) {
+        return Err(format!("{} is not here.", talk::name(world, career, who)));
+    }
+    let key = who.key();
+    if career.agenda.met_today.contains(&key) {
+        return Err("You have already spoken today.".into());
+    }
+    career.agenda.met_today.push(key);
+    let name = talk::name(world, career, who);
+    let first = name.split(' ').next().unwrap_or(&name).to_string();
+    let k = |v: f32| (v * IN_PERSON()).round() as i32;
+    let text = match who {
+        Who::Player(id) => {
+            let mood = career.talk.mood(id);
+            let rating = career.players.get(&id).filter(|s| s.apps > 0).map(|s| s.rating_sum / f32::from(s.apps));
+            let fit = career.players.get(&id).map(|s| s.condition).unwrap_or(1.0);
+            match word {
+                Word::Encourage => {
+                    career.talk.shift_mood(id, k(3.0));
+                    relations::adjust(career, who, Who::User, k(1.5), 0, 0);
+                    format!("{first} nods. \"Thanks, that means a lot.\"")
+                }
+                Word::Praise => {
+                    if rating.is_some_and(|r| r >= 6.9) {
+                        career.talk.shift_mood(id, k(4.0));
+                        relations::adjust(career, who, Who::User, k(1.0), k(1.0), 0);
+                        format!("{first} grins. He knows he has been playing well.")
+                    } else {
+                        career.talk.shift_mood(id, k(1.0));
+                        relations::adjust(career, who, Who::User, 0, -k(1.0), 0);
+                        format!("{first} looks a little puzzled. He knows his form has not earned it.")
+                    }
+                }
+                Word::AskHow => {
+                    relations::adjust(career, who, Who::User, k(2.0), 0, 0);
+                    let hurt = career.players.get(&id).map(|s| s.injury_days).unwrap_or(0);
+                    let body = if hurt > 0 { format!("still {hurt} days from fit") } else { format!("feeling {}% fit", (fit * 100.0).round()) };
+                    format!("{first} says he is {} and {body}.", talk::events::mood_word(mood))
+                }
+                Word::Challenge => {
+                    if mood >= 0 {
+                        career.talk.shift_mood(id, -k(1.0));
+                        relations::adjust(career, who, Who::User, 0, k(2.0), 0);
+                        format!("{first} takes it on board. \"I'll show you.\"")
+                    } else {
+                        career.talk.shift_mood(id, -k(4.0));
+                        relations::adjust(career, who, Who::User, -k(2.0), 0, 0);
+                        format!("{first} is already low and takes it badly.")
+                    }
+                }
+            }
+        }
+        Who::Staff(id) => {
+            let role = world.staff.iter().find(|s| s.id == id).map(|s| s.role).unwrap_or(StaffRole::Coach);
+            match word {
+                Word::Encourage => {
+                    relations::adjust(career, who, Who::User, k(2.0), 0, 0);
+                    format!("{first} appreciates the support.")
+                }
+                Word::Praise => {
+                    relations::adjust(career, who, Who::User, k(1.0), k(1.5), 0);
+                    format!("{first} is pleased the work is noticed.")
+                }
+                Word::AskHow => {
+                    relations::adjust(career, who, Who::User, k(1.0), 0, 0);
+                    staff_report(world, career, role, &first)
+                }
+                Word::Challenge => {
+                    relations::adjust(career, who, Who::User, -k(1.0), k(1.5), 0);
+                    format!("{first} bristles, but promises more.")
+                }
+            }
+        }
+        Who::Owner(_) => {
+            let (t, r) = match word {
+                Word::Encourage | Word::Praise => (k(1.0), 0),
+                Word::AskHow => (k(1.0), k(1.0)),
+                Word::Challenge => (-k(2.0), k(1.0)),
+            };
+            relations::adjust(career, who, Who::User, t, r, 0);
+            format!("{first} listens. Board confidence stands at {}%.", confidence(career).round())
+        }
+        Who::Journalist(_) => {
+            relations::adjust(career, who, Who::User, k(1.0), 0, 0);
+            format!("{first} jots something down. Careful: anything said here can end up in print.")
+        }
+        _ => format!("{first} has nothing to add."),
+    };
+    Ok(text)
+}
+
+fn staff_report(world: &World, career: &Career, role: StaffRole, first: &str) -> String {
+    match role {
+        StaffRole::Physio | StaffRole::FitnessCoach => {
+            let hurt = injured(world, career);
+            if hurt.is_empty() {
+                format!("{first}: \"A clean bill of health.\"")
+            } else {
+                let list: Vec<String> = hurt.iter().take(4).map(|(n, d)| format!("{n} ({d} days)")).collect();
+                format!("{first}: \"Out at the moment: {}.\"", list.join(", "))
+            }
+        }
+        StaffRole::Scout => {
+            let n = career.recruit.assignments.len();
+            format!("{first}: \"We are on {n} assignment{} at the moment.\"", if n == 1 { "" } else { "s" })
+        }
+        _ => {
+            let mut best: Vec<(String, f32)> = world
+                .squad(career.club_id)
+                .filter(|p| p.squad == SquadRole::Senior)
+                .filter_map(|p| career.players.get(&p.id).filter(|s| s.apps > 0).map(|s| (p.person.last_name.clone(), s.rating_sum / f32::from(s.apps))))
+                .collect();
+            best.sort_by(|a, b| b.1.total_cmp(&a.1));
+            if best.is_empty() {
+                format!("{first}: \"Everyone is working hard. Too early to pick anyone out.\"")
+            } else {
+                let names: Vec<String> = best.iter().take(3).map(|(n, _)| n.clone()).collect();
+                format!("{first}: \"{} have looked sharpest lately.\"", names.join(", "))
+            }
+        }
+    }
+}
+
+// ------------------------------------------------------------ meetings
+
+fn auto_topic(world: &World, career: &Career, kind: Kind) -> Topic {
+    let (w, _, l) = form(career);
+    match kind {
+        Kind::TeamMeeting => {
+            if squad_mood(world, career) <= -15 {
+                Topic::ClearTheAir
+            } else if days_to_next_match(world, career).is_some_and(|(d, _)| d <= 3) {
+                Topic::Rally
+            } else if w >= 3 {
+                Topic::PraiseEffort
+            } else {
+                Topic::SetTargets
+            }
+        }
+        Kind::BoardMeeting if super::facilities::has_proposals(career) => Topic::Facilities,
+        Kind::BoardMeeting => Topic::Progress,
+        Kind::ClubMeeting => {
+            if injured(world, career).len() >= 3 {
+                Topic::Medical
+            } else {
+                Topic::TrainingReview
+            }
+        }
+        Kind::PressConference => {
+            if career.seat.manager {
+                Topic::FacePress
+            } else if l >= 3 {
+                Topic::CalmThings
+            } else {
+                Topic::BackTheManager
+            }
+        }
+        _ => Topic::SetTargets,
+    }
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct Held {
+    pub text: String,
+    /// Open the press conference conversation.
+    pub open_press: bool,
+}
+
+/// The player holds a meeting now, with this topic.
+pub fn hold(world: &mut World, career: &mut Career, id: u32, topic: Topic) -> Result<Held, String> {
+    if !active(career) {
+        return Err("Only club seats keep a diary.".into());
+    }
+    refresh(career);
+    let e = career.agenda.entries.iter().find(|e| e.id == id).cloned().ok_or("No such meeting.")?;
+    if e.status != Status::Planned || !e.kind.meeting() {
+        return Err("That meeting is not on.".into());
+    }
+    if e.date != career.date {
+        return Err("That meeting is not today.".into());
+    }
+    let n = now(career);
+    if n.day_over || n.minute > e.start() + 30 {
+        // Running late: the time has passed, but the people waited.
+        for w in &e.invitees {
+            relations::adjust(career, *w, Who::User, -1, 0, 0);
+        }
+    }
+    if !e.kind.topics(career.seat).contains(&topic) {
+        return Err("That is not on the agenda for this meeting.".into());
+    }
+    // The player goes there.
+    let (minutes, _) = route(world, career, None, e.place());
+    let arrive = n.minute + minutes;
+    if arrive > DAY_END {
+        return Err(format!("You are {} away and could not get there today.", travel::duration(minutes)));
+    }
+    move_to(world, career, None, e.place(), arrive.max(e.start()));
+    let open_press = topic == Topic::FacePress;
+    let mut text = run_meeting(world, career, &e, topic, 1.0);
+    if e.urgent {
+        match crisis(world, career) {
+            Some(why) => text.push_str(&format!(" Nobody minded the short notice: {why}.")),
+            None => {
+                for w in &e.invitees {
+                    relations::adjust(career, *w, Who::User, -3, -1, 0);
+                }
+                text.push_str(" Some felt it could have waited; calling it as urgent cost a little trust.");
+            }
+        }
+    }
+    finish(career, id, Status::Done, text.clone());
+    spend(career, e.kind.minutes());
+    Ok(Held { text, open_press })
+}
+
+/// The player opens a meeting as a conversation with everyone there (it
+/// takes an hour: half now, half when it ends). Returns the conversation.
+/// Press conferences still go through [`hold`].
+pub fn open_meeting(world: &mut World, career: &mut Career, id: u32) -> Result<u32, String> {
+    if !active(career) {
+        return Err("Only club seats keep a diary.".into());
+    }
+    refresh(career);
+    let e = career.agenda.entries.iter().find(|e| e.id == id).cloned().ok_or("No such meeting.")?;
+    if e.kind == Kind::PressConference && e.status == Status::Planned {
+        // The manager faces the reporters; anyone else makes a statement.
+        let topic = if career.seat.manager { Topic::FacePress } else { auto_topic(world, career, Kind::PressConference) };
+        let held = hold(world, career, id, topic)?;
+        if !held.open_press {
+            return Err(held.text);
+        }
+        let kind = talk::chat::Kind::Press { fixture: career.talk.press_due };
+        return talk::chat::start(world, career, kind);
+    }
+    if let Some(c) = e.conv.filter(|c| career.talk.conversations.iter().any(|x| x.id == *c && x.open)) {
+        return Ok(c);
+    }
+    if e.status != Status::Planned || !e.kind.meeting() {
+        return Err("That meeting is not on.".into());
+    }
+    if e.date != career.date {
+        return Err("That meeting is not today.".into());
+    }
+    let n = now(career);
+    let late = n.day_over || n.minute > e.start() + 30;
+    let (minutes, _) = route(world, career, None, e.place());
+    let arrive = n.minute + minutes;
+    if arrive > DAY_END {
+        return Err(format!("You are {} away and could not get there today.", travel::duration(minutes)));
+    }
+    if e.invitees.is_empty() {
+        return Err("Nobody was invited, so there is nobody to talk to.".into());
+    }
+    move_to(world, career, None, e.place(), arrive.max(e.start()));
+    let conv = talk::chat::open_meeting(world, career, &e)?;
+    let mut notes: Vec<String> = Vec::new();
+    if late {
+        for w in &e.invitees {
+            relations::adjust(career, *w, Who::User, -1, 0, 0);
+        }
+        notes.push("You are late. They waited, but they noticed.".into());
+    }
+    if e.urgent {
+        match crisis(world, career) {
+            Some(why) => notes.push(format!("Nobody minds the short notice: {why}.")),
+            None => {
+                for w in &e.invitees {
+                    relations::adjust(career, *w, Who::User, -3, -1, 0);
+                }
+                notes.push("Some feel this could have waited; calling it as urgent cost a little trust.".into());
+            }
+        }
+    }
+    if let Some(c) = career.talk.conversations.iter_mut().find(|c| c.id == conv) {
+        for t in notes {
+            c.log.push(talk::chat::LogEntry { kind: talk::chat::LogKind::Info, text: t });
+        }
+    }
+    if let Some(x) = career.agenda.entries.iter_mut().find(|x| x.id == id) {
+        x.conv = Some(conv);
+        x.reached = true;
+        x.announced = true;
+    }
+    Ok(conv)
+}
+
+/// Raises an agenda item in a meeting that is under way (one per meeting).
+/// Its effect is the same as holding the meeting on that topic.
+pub fn raise(world: &mut World, career: &mut Career, conv_id: u32, topic: Topic) -> Result<String, String> {
+    let c = career.talk.conversations.iter().find(|c| c.id == conv_id && c.open).ok_or("That meeting has ended.")?;
+    let room = c.room.as_ref().ok_or("That is not a meeting.")?;
+    if room.raised.is_some() {
+        return Err("The agenda item has been dealt with.".into());
+    }
+    let e = career.agenda.entries.iter().find(|e| e.id == room.entry).cloned().ok_or("No such meeting.")?;
+    if !e.kind.topics(career.seat).contains(&topic) {
+        return Err("That is not on the agenda for this meeting.".into());
+    }
+    let text = run_meeting(world, career, &e, topic, 1.0);
+    talk::chat::note_raised(career, conv_id, topic.label(), &text);
+    Ok(text)
+}
+
+/// Recent meetings of this kind in the last fortnight (for diminishing returns).
+fn recent(career: &Career, kind: Kind) -> usize {
+    let from = career.date.add_days(-14);
+    career.agenda.entries.iter().filter(|e| e.kind == kind && e.status == Status::Done && e.date > from && e.date < career.date).count()
+}
+
+fn run_meeting(world: &mut World, career: &mut Career, e: &Entry, topic: Topic, weight: f32) -> String {
+    let f = weight / (1.0 + recent(career, e.kind) as f32 * 0.5);
+    let k = |v: f32| (v * f).round() as i32;
+    let players: Vec<Id> = e.invitees.iter().filter_map(|w| if let Who::Player(i) = w { Some(*i) } else { None }).collect();
+    let staff: Vec<Id> = e.invitees.iter().filter_map(|w| if let Who::Staff(i) = w { Some(*i) } else { None }).collect();
+    let (w, _, l) = form(career);
+    match e.kind {
+        Kind::TeamMeeting => {
+            let (lift, line) = match topic {
+                Topic::Rally => match days_to_next_match(world, career) {
+                    Some((d, big)) if d <= 3 => (k(if big { 7.0 } else { 5.0 }), "The players leave fired up for the game."),
+                    _ => (k(2.0), "A rousing talk, though the next game is a while off."),
+                },
+                Topic::PraiseEffort if w >= 3 => (k(6.0), "The players lap it up. They know they have earned it."),
+                Topic::PraiseEffort if l >= 3 => (-3, "Praise after this run rings hollow."),
+                Topic::PraiseEffort => (k(3.0), "The squad appreciates the kind words."),
+                Topic::DemandMore if l >= 2 => (k(4.0), "The message lands. Heads go down, then up."),
+                Topic::DemandMore if w >= 3 => (-5, "After the run they have been on, the players think that was unfair."),
+                Topic::DemandMore => (k(1.0), "They take it on board."),
+                Topic::ClearTheAir if squad_mood(world, career) < -10 => (k(7.0), "Things are said. The air is clearer afterwards."),
+                Topic::ClearTheAir => (k(1.0), "Not much to clear; the players are fairly content."),
+                _ => (k(2.0), "Clear targets for the weeks ahead."),
+            };
+            for &p in &players {
+                career.talk.shift_mood(p, lift);
+            }
+            for &s in &staff {
+                relations::adjust(career, Who::Staff(s), Who::User, 0, k(1.0), 0);
+            }
+            let mut text = line.to_string();
+            // An owner or director talking to the squad goes over the manager's head.
+            if let Some(m) = manager_staff(world, career) {
+                if weight >= 1.0 && crisis(world, career).is_none() {
+                    relations::adjust(career, Who::Staff(m), Who::User, -3, -1, 0);
+                    text.push_str(" The manager did not like you going over his head.");
+                }
+            }
+            text
+        }
+        Kind::BoardMeeting => {
+            let owner = world.club(career.club_id).map(|c| c.owner_id);
+            match topic {
+                Topic::Facilities => super::facilities::board_decides(world, career, weight),
+                Topic::Progress => {
+                    let row = career.season.leagues.iter().find(|(_, c)| c.contains(&career.club_id)).map(|(comp, _)| *comp);
+                    let pos = row.and_then(|comp| career.table(comp).iter().position(|r| r.club_id == career.club_id)).map(|p| p as f32 + 1.0);
+                    let target = career.clubs.get(&career.club_id).map(|c| f32::from(c.expected_position)).unwrap_or(10.0);
+                    let delta = match pos {
+                        Some(p) if p + 2.0 < target => 1.5 * f,
+                        Some(p) if p > target + 2.0 => -1.5 * f,
+                        _ => 0.5 * f,
+                    };
+                    if !career.seat.owner {
+                        if let Some(cs) = career.clubs.get_mut(&career.club_id) {
+                            cs.board_confidence = (cs.board_confidence + delta).clamp(0.0, 100.0);
+                        }
+                    }
+                    for &s in &staff {
+                        relations::adjust(career, Who::Staff(s), Who::User, k(1.0), k(1.0), 0);
+                    }
+                    if delta > 0.6 {
+                        "The board is pleased with where the club stands.".into()
+                    } else if delta < 0.0 {
+                        "The board wants to see the league position improve.".into()
+                    } else {
+                        "A routine report. The board takes note.".into()
+                    }
+                }
+                Topic::AskFunds => {
+                    let last = career.agenda.funds_asked;
+                    career.agenda.funds_asked = Some(career.date);
+                    let Some(oid) = owner else { return "There is no owner to ask.".into() };
+                    if last.is_some_and(|d| d.days_until(career.date) < 90) {
+                        relations::adjust(career, Who::Owner(oid), Who::User, -3, -2, 0);
+                        return "You asked only recently. The owner refuses and is irritated.".into();
+                    }
+                    let conf = confidence(career);
+                    let (wealth, ambition) = world.owner(oid).map(|o| (o.wealth, o.personality.ambition)).unwrap_or((0, 50));
+                    if conf < 50.0 || wealth <= 0 {
+                        relations::adjust(career, Who::Owner(oid), Who::User, -1, 0, 0);
+                        return "The owner will not put more in until results improve.".into();
+                    }
+                    let amount = ((wealth as f64) * 0.02 * f64::from(ambition) / 100.0 * f64::from(conf) / 100.0 * f64::from(weight)) as i64;
+                    let amount = amount / 10_000 * 10_000;
+                    if amount <= 0 {
+                        return "The owner has nothing more to give.".into();
+                    }
+                    if let Some(o) = world.owners.iter_mut().find(|o| o.id == oid) {
+                        o.wealth -= amount;
+                    }
+                    let club = career.club_id;
+                    super::credit(world, career, club, amount, |l, v| l.owner_funding += v);
+                    format!("The owner agrees to put in {}.", super::market::money(amount))
+                }
+                _ => {
+                    let conf = confidence(career);
+                    if let Some(oid) = owner.filter(|_| !career.seat.owner) {
+                        if conf < 30.0 {
+                            relations::adjust(career, Who::Owner(oid), Who::User, -2, 0, 0);
+                            return "Big plans, but the board wants results first.".into();
+                        }
+                        relations::adjust(career, Who::Owner(oid), Who::User, k(1.0), k(3.0), 0);
+                    }
+                    for &s in &staff {
+                        relations::adjust(career, Who::Staff(s), Who::User, k(2.0), k(1.0), 0);
+                    }
+                    "The room buys into your plans.".into()
+                }
+            }
+        }
+        Kind::ClubMeeting => {
+            for &s in &staff {
+                relations::adjust(career, Who::Staff(s), Who::User, k(1.0), k(1.0), 0);
+            }
+            match topic {
+                Topic::Medical => {
+                    let hurt = injured(world, career);
+                    if hurt.is_empty() {
+                        "The physios report no injuries.".into()
+                    } else {
+                        let list: Vec<String> = hurt.iter().take(6).map(|(n, d)| format!("{n} ({d} days)")).collect();
+                        format!("Injured: {}.", list.join(", "))
+                    }
+                }
+                Topic::Recruitment => {
+                    let a = career.recruit.assignments.len();
+                    let shortlisted = career.market.shortlist.len();
+                    format!(
+                        "{a} scouting assignment{} running, {shortlisted} player{} on the shortlist.",
+                        if a == 1 { "" } else { "s" },
+                        if shortlisted == 1 { "" } else { "s" }
+                    )
+                }
+                _ => {
+                    let ids = squad_ids(world, career);
+                    let tired: Vec<String> = ids
+                        .iter()
+                        .filter(|i| career.players.get(i).is_some_and(|s| s.condition < 0.8 && s.injury_days == 0))
+                        .filter_map(|i| world.player(*i).map(|p| p.person.last_name.clone()))
+                        .take(6)
+                        .collect();
+                    let avg = if ids.is_empty() {
+                        1.0
+                    } else {
+                        ids.iter().map(|i| career.players.get(i).map(|s| s.condition).unwrap_or(1.0)).sum::<f32>() / ids.len() as f32
+                    };
+                    let mut t = format!("Average condition {}%.", (avg * 100.0).round());
+                    if !tired.is_empty() {
+                        t.push_str(&format!(" Tired: {}.", tired.join(", ")));
+                    }
+                    t
+                }
+            }
+        }
+        Kind::PressConference => match topic {
+            Topic::FacePress => {
+                if weight < 1.0 {
+                    "The usual questions, the usual answers.".into()
+                } else {
+                    "The reporters are waiting.".into()
+                }
+            }
+            Topic::BackTheManager => {
+                if let Some(m) = manager_staff(world, career) {
+                    relations::adjust(career, Who::Staff(m), Who::User, k(4.0), k(1.0), 0);
+                }
+                super::news::club_story(
+                    world,
+                    career,
+                    super::news::Category::Club,
+                    "Owner backs the manager",
+                    "The club's leadership publicly backed the manager today.",
+                    2,
+                );
+                "Your support for the manager is in tomorrow's papers.".into()
+            }
+            Topic::Announce => {
+                for p in squad_ids(world, career) {
+                    career.talk.shift_mood(p, k(1.0));
+                }
+                super::news::club_story(
+                    world,
+                    career,
+                    super::news::Category::Club,
+                    "Big plans announced",
+                    "The club set out its ambitions for the seasons ahead.",
+                    2,
+                );
+                "Your plans make the headlines.".into()
+            }
+            _ => {
+                let lift = if l >= 2 { k(3.0) } else { k(0.5) };
+                for p in squad_ids(world, career) {
+                    career.talk.shift_mood(p, lift);
+                }
+                super::news::club_story(world, career, super::news::Category::Club, "Club calls for calm", "The club asked supporters for patience.", 1);
+                if l >= 2 {
+                    "Some of the heat goes out of the situation.".into()
+                } else {
+                    "Few saw the need for it.".into()
+                }
+            }
+        },
+        _ => String::new(),
+    }
+}
+
+// ------------------------------------------------------------ reports
+
+/// What happened at a meeting the player was not at.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct Report {
+    /// Who ran it ("Tom Hale").
+    pub chair: String,
+    /// Their job ("Assistant manager").
+    pub chair_role: String,
+    pub present: Vec<String>,
+    /// The agenda item ("Report on progress").
+    pub topic: String,
+    /// What was gone through.
+    pub points: Vec<String>,
+    /// What came of it.
+    pub outcome: String,
+    /// What changed: squad mood, board confidence, how people see the player.
+    pub effects: Vec<String>,
+    /// Things left for the player.
+    pub follow_up: Vec<String>,
+    /// False: nobody held it.
+    pub held: bool,
+}
+
+impl Report {
+    /// The report as plain text, one line each, for the inbox.
+    pub fn text(&self) -> String {
+        let mut out = Vec::new();
+        if self.held {
+            out.push(format!("Chaired by {} ({}).", self.chair, self.chair_role.to_lowercase()));
+        }
+        if !self.present.is_empty() {
+            out.push(format!("{}: {}.", if self.held { "Present" } else { "Turned up" }, list(&self.present, 8)));
+        }
+        if !self.topic.is_empty() {
+            out.push(format!("On the agenda: {}.", self.topic));
+        }
+        for p in &self.points {
+            out.push(format!("• {p}"));
+        }
+        if !self.outcome.is_empty() {
+            out.push(format!("Outcome: {}", self.outcome));
+        }
+        if !self.effects.is_empty() {
+            out.push(format!("Effect: {}.", self.effects.join(", ")));
+        }
+        for f in &self.follow_up {
+            out.push(format!("For you: {f}"));
+        }
+        out.join("\n")
+    }
+}
+
+fn list(names: &[String], max: usize) -> String {
+    if names.len() <= max {
+        names.join(", ")
+    } else {
+        format!("{} and {} more", names[..max].join(", "), names.len() - max)
+    }
+}
+
+/// Who holds a meeting of this kind when the player does not: their name,
+/// their job, and who they are.
+pub fn chair(world: &World, career: &Career, kind: Kind) -> (String, String, Option<Who>) {
+    let club = career.club_id;
+    let find = |roles: &[StaffRole]| -> Option<(String, String, Option<Who>)> {
+        for r in roles {
+            if *r == StaffRole::Manager && career.seat.manager {
+                continue;
+            }
+            if let Some(st) = world.club_staff(club).chain(world.club_board(club)).find(|s| s.role == *r) {
+                return Some((st.person.full_name(), r.title().to_string(), Some(Who::Staff(st.id))));
+            }
+        }
+        None
+    };
+    use StaffRole as R;
+    let pick = match kind {
+        Kind::TeamMeeting if career.seat.manager => find(&[R::AssistantManager, R::Coach]),
+        Kind::TeamMeeting => find(&[R::Manager, R::AssistantManager]),
+        Kind::ClubMeeting if career.seat.manager => find(&[R::AssistantManager, R::DirectorOfFootball, R::Coach]),
+        Kind::ClubMeeting => find(&[R::DirectorOfFootball, R::TechnicalDirector, R::Manager]),
+        Kind::BoardMeeting if career.seat.owner => find(&[R::ViceChairman, R::ChiefExecutive, R::DirectorOfFootball, R::TechnicalDirector]),
+        Kind::BoardMeeting => find(&[R::ChiefExecutive, R::ViceChairman, R::TechnicalDirector, R::DirectorOfFootball]),
+        Kind::PressConference if career.seat.manager => find(&[R::AssistantManager, R::Coach]),
+        Kind::PressConference => find(&[R::DirectorOfFootball]),
+        _ => None,
+    };
+    pick.unwrap_or_else(|| match kind {
+        Kind::BoardMeeting => ("The club secretary".into(), "Club secretary".into(), None),
+        Kind::PressConference => ("The press officer".into(), "Press officer".into(), None),
+        _ => ("Your assistant".into(), "Assistant".into(), None),
+    })
+}
+
+/// A reading of the things a meeting changes, to report the difference.
+struct Pulse {
+    mood: i32,
+    confidence: f32,
+    /// Average trust plus respect of the people there towards the player.
+    regard: i32,
+}
+
+fn pulse(world: &World, career: &Career, e: &Entry) -> Pulse {
+    let regard = if e.invitees.is_empty() {
+        0
+    } else {
+        e.invitees
+            .iter()
+            .map(|w| {
+                let r = relations::get(world, career, *w, Who::User);
+                i32::from(r.trust) + i32::from(r.respect)
+            })
+            .sum::<i32>()
+            / e.invitees.len() as i32
+    };
+    Pulse { mood: squad_mood(world, career), confidence: confidence(career), regard }
+}
+
+fn effects(before: &Pulse, after: &Pulse) -> Vec<String> {
+    let mut v = Vec::new();
+    let sign = |x: i32| if x > 0 { format!("+{x}") } else { x.to_string() };
+    if after.mood != before.mood {
+        v.push(format!("squad mood {}", sign(after.mood - before.mood)));
+    }
+    let dc = after.confidence - before.confidence;
+    if dc.abs() >= 0.1 {
+        v.push(format!("board confidence {}{:.1}", if dc > 0.0 { "+" } else { "" }, dc));
+    }
+    if after.regard != before.regard {
+        v.push(format!("how the room sees you {}", sign(after.regard - before.regard)));
+    }
+    if v.is_empty() {
+        v.push("nothing much changed".into());
+    }
+    v
+}
+
+/// What the meeting went through, from how things stand.
+fn briefing(world: &World, career: &Career, kind: Kind) -> Vec<String> {
+    let mut v = Vec::new();
+    let (w, d, l) = form(career);
+    let played = w + d + l;
+    let next = career.next_fixture().map(|f| {
+        let home = f.home == career.club_id;
+        let opp = world.club(if home { f.away } else { f.home }).map(|c| c.name.clone()).unwrap_or_default();
+        (opp, home, career.date.days_until(f.date))
+    });
+    let next_line = next.as_ref().map(|(opp, home, days)| {
+        let when = match days {
+            0 => "today".to_string(),
+            1 => "tomorrow".to_string(),
+            n => format!("in {n} days"),
+        };
+        format!("Next game: {opp} ({}) {when}.", if *home { "home" } else { "away" })
+    });
+    let form_line = (played > 0).then(|| {
+        if played == 1 {
+            format!(
+                "Last game: {}.",
+                if w == 1 {
+                    "a win"
+                } else if d == 1 {
+                    "a draw"
+                } else {
+                    "a defeat"
+                }
+            )
+        } else {
+            format!("Form: {w} won, {d} drawn, {l} lost in the last {played}.")
+        }
+    });
+    let hurt = injured(world, career);
+    match kind {
+        Kind::TeamMeeting => {
+            v.extend(form_line);
+            v.extend(next_line);
+            v.push(format!("The squad is {} on the whole.", talk::events::mood_word(squad_mood(world, career).clamp(-100, 100) as i8)));
+            if !hurt.is_empty() {
+                v.push(format!("{} injured, so others were told to be ready.", hurt.len()));
+            }
+        }
+        Kind::BoardMeeting => {
+            let row = career.season.leagues.iter().find(|(_, c)| c.contains(&career.club_id)).map(|(comp, _)| *comp);
+            let pos = row.and_then(|comp| career.table(comp).iter().position(|r| r.club_id == career.club_id)).map(|p| p + 1);
+            let target = career.clubs.get(&career.club_id).map(|c| c.expected_position);
+            if let (Some(p), Some(t)) = (pos, target) {
+                v.push(format!("League position: {} (the board's target is {}).", ordinal(p), ordinal(usize::from(t))));
+            }
+            v.extend(form_line);
+            if let Some(c) = world.club(career.club_id) {
+                v.push(format!("Money in the bank: {}.", super::market::money(c.finances.balance)));
+            }
+            if super::facilities::has_proposals(career) {
+                v.push("Facility plans were waiting for the board.".into());
+            }
+            v.push(format!("Board confidence stands at {:.0} out of 100.", confidence(career)));
+        }
+        Kind::ClubMeeting => {
+            if hurt.is_empty() {
+                v.push("No injuries to report.".into());
+            } else {
+                let names: Vec<String> = hurt.iter().take(4).map(|(n, d)| format!("{n} ({d} days)")).collect();
+                v.push(format!("Injured: {}.", names.join(", ")));
+            }
+            let a = career.recruit.assignments.len();
+            v.push(format!("Scouting: {a} assignment{} running, {} on the shortlist.", if a == 1 { "" } else { "s" }, career.market.shortlist.len()));
+            v.extend(next_line);
+        }
+        Kind::PressConference => {
+            v.extend(next_line);
+            v.extend(form_line);
+            v.push("The questions were about form, the squad and the next game.".into());
+        }
+        _ => {}
+    }
+    v
+}
+
+fn ordinal(n: usize) -> String {
+    let suffix = match (n % 10, n % 100) {
+        (_, 11..=13) => "th",
+        (1, _) => "st",
+        (2, _) => "nd",
+        (3, _) => "rd",
+        _ => "th",
+    };
+    format!("{n}{suffix}")
+}
+
+/// The topic a delegate raises: the routine's choice, else what fits.
+fn delegate_topic(world: &World, career: &Career, e: &Entry) -> Topic {
+    let chosen = if e.routine { career.agenda.routines.iter().find(|r| r.kind == e.kind).and_then(|r| r.topic) } else { None };
+    // A delegate never asks the owner for money on the player's behalf.
+    chosen.filter(|t| *t != Topic::AskFunds && e.kind.topics(career.seat).contains(t)).unwrap_or_else(|| auto_topic(world, career, e.kind))
+}
+
+/// How many meetings of this kind in a row the player has now not been
+/// at (held for them or missed), counting `e`.
+pub fn absent_streak(career: &Career, e: &Entry) -> usize {
+    let mut past: Vec<&Entry> = career
+        .agenda
+        .entries
+        .iter()
+        .filter(|x| x.kind == e.kind && x.id != e.id && x.date <= e.date && matches!(x.status, Status::Done | Status::Missed))
+        .collect();
+    past.sort_by_key(|x| (x.date, x.slot, x.minute));
+    // An attended meeting is done without a report; held-for-you and
+    // missed ones carry one.
+    1 + past.iter().rev().take_while(|x| x.report.is_some()).count()
+}
+
+/// Meetings of this kind in a row the player has not been at, up to now.
+pub fn absences(career: &Career, kind: Kind) -> usize {
+    let mut past: Vec<&Entry> =
+        career.agenda.entries.iter().filter(|x| x.kind == kind && x.date <= career.date && matches!(x.status, Status::Done | Status::Missed)).collect();
+    past.sort_by_key(|x| (x.date, x.slot, x.minute));
+    past.iter().rev().take_while(|x| x.report.is_some()).count()
+}
+
+/// Another meeting without the player: from [`STREAK_FROM`] in a row the
+/// people there trust and respect the player less each time, whoever holds
+/// it for them gains standing, and at [`PRESS_FROM`] it leaks to the papers.
+/// Returns lines for the report's effects; adds follow-ups.
+fn absent_again(world: &World, career: &mut Career, e: &Entry, chair_who: Option<Who>, chair_name: &str, follow_up: &mut Vec<String>) -> Vec<String> {
+    if e.kind == Kind::PressConference {
+        return vec![];
+    }
+    let streak = absent_streak(career, e);
+    let what = e.kind.title().to_lowercase();
+    if streak + 1 == STREAK_FROM() {
+        follow_up.push(format!("That is {streak} {what}s in a row without you. Miss the next one too and people will hold it against you."));
+        return vec![];
+    }
+    if streak < STREAK_FROM() {
+        return vec![];
+    }
+    let over = (streak + 1 - STREAK_FROM()) as i32;
+    let trust = -(STREAK_TRUST() * over).min(talk::verdict::RELATIONSHIP_TURN());
+    let respect = -(STREAK_RESPECT() * over).min(talk::verdict::RESPECT_TURN());
+    let mut out = Vec::new();
+    for w in e.invitees.iter().filter(|w| Some(**w) != chair_who) {
+        relations::adjust(career, *w, Who::User, trust, respect, 0);
+        if let Some(c) = chair_who {
+            relations::adjust(career, *w, c, 0, CHAIR_STANDING(), 0);
+        }
+    }
+    out.push(format!("{streak} in a row without you: the people there respect you less"));
+    if chair_who.is_some() && CHAIR_STANDING() > 0 {
+        out.push(format!("{chair_name} is seen as the one running things"));
+    }
+    follow_up.push(format!("This is the {} {what} in a row without you. People are starting to hold it against you.", ordinal(streak)));
+    if streak == PRESS_FROM() {
+        let user = talk::chat::capitalise(&talk::user_title(world, career));
+        let held = if chair_who.is_some() { format!(", with {chair_name} running them instead") } else { String::new() };
+        let text = format!("Sources say {user} has not been at the last {streak} {what}s{held}.");
+        super::news::press(world, career, "The Back Page", &text, vec![career.club_id], vec![]);
+        out.push("it has reached the papers".into());
+    }
+    out
+}
+
+/// Someone holds the meeting for the player; the report goes to the inbox.
+fn delegated(world: &mut World, career: &mut Career, e: &Entry) -> Report {
+    let topic = delegate_topic(world, career, e);
+    let (name, role, who) = chair(world, career, e.kind);
+    let points = briefing(world, career, e.kind);
+    let before = pulse(world, career, e);
+    let outcome = run_meeting(world, career, e, topic, DELEGATED());
+    let after = pulse(world, career, e);
+    let mut follow_up = Vec::new();
+    let mut streak_effects = absent_again(world, career, e, who, &name, &mut follow_up);
+    if e.kind == Kind::BoardMeeting && super::facilities::has_proposals(career) {
+        follow_up.push("Facility plans are still waiting (Club > Facilities).".into());
+    }
+    if e.kind == Kind::ClubMeeting && injured(world, career).len() >= 3 {
+        follow_up.push("Several players are injured: the Medical centre has the details.".into());
+    }
+    let present: Vec<String> = e.invitees.iter().filter(|w| Some(**w) != who).map(|w| talk::name(world, career, *w)).collect();
+    let report = Report {
+        chair: name.clone(),
+        chair_role: role,
+        present,
+        topic: topic.label().to_string(),
+        points,
+        outcome: outcome.clone(),
+        effects: {
+            let mut v = effects(&before, &after);
+            v.append(&mut streak_effects);
+            v
+        },
+        follow_up,
+        held: true,
+    };
+    career.message(&name, &format!("Report: {} ({})", e.kind.title().to_lowercase(), talk::day_text(e.date)), report.text());
+    let short = format!("{name} held it for you. {outcome}");
+    finish(career, e.id, Status::Done, short);
+    if let Some(x) = career.agenda.entries.iter_mut().find(|x| x.id == e.id) {
+        x.report = Some(report.clone());
+    }
+    report
+}
+
+/// Nobody held the meeting: the people who came are put out, and the
+/// player hears about it.
+fn missed(world: &World, career: &mut Career, e: &Entry, why: &str) -> Report {
+    for w in &e.invitees {
+        relations::adjust(career, *w, Who::User, -3, -2, 0);
+    }
+    let present: Vec<String> = e.invitees.iter().map(|w| talk::name(world, career, *w)).collect();
+    let mut follow_up =
+        vec!["Turn on \"held for me\" for this meeting (Home > Your day > Meetings, or the Routine tab) and someone will run it when you can't.".to_string()];
+    if e.kind == Kind::BoardMeeting {
+        follow_up.push("The board will expect an explanation.".into());
+    }
+    let mut effects = vec!["the people who came think less of you".to_string()];
+    effects.append(&mut absent_again(world, career, e, None, "", &mut follow_up));
+    let report = Report {
+        chair: String::new(),
+        chair_role: String::new(),
+        present,
+        topic: String::new(),
+        points: vec![format!("{why} Nobody was asked to run it, so the people there waited and then went back to work.")],
+        outcome: "Nothing was decided.".into(),
+        effects,
+        follow_up,
+        held: false,
+    };
+    career.message("Diary", &format!("Missed: {} ({})", e.kind.title().to_lowercase(), talk::day_text(e.date)), report.text());
+    finish(career, e.id, Status::Missed, format!("{why} The people who came are not impressed."));
+    if let Some(x) = career.agenda.entries.iter_mut().find(|x| x.id == e.id) {
+        x.report = Some(report.clone());
+    }
+    report
+}
+
+/// The player lets someone else hold a meeting (before it starts, or when
+/// it is under way but not opened). Returns the report.
+pub fn hand_over(world: &mut World, career: &mut Career, id: u32) -> Result<Report, String> {
+    if !active(career) {
+        return Err("Only club seats keep a diary.".into());
+    }
+    let e = career.agenda.entries.iter().find(|e| e.id == id).cloned().ok_or("No such meeting.")?;
+    if e.status != Status::Planned || !e.kind.meeting() {
+        return Err("That meeting is not on.".into());
+    }
+    if e.date != career.date {
+        return Err("Only today's meetings can be handed over now. For later ones, tick \"held for me\".".into());
+    }
+    if e.conv.is_some_and(|c| career.talk.conversations.iter().any(|x| x.id == c && x.open)) {
+        return Err("You are in this meeting. End it or walk out first.".into());
+    }
+    Ok(delegated(world, career, &e))
+}
+
+/// The player skips a meeting under way or about to start: it is missed.
+pub fn skip(world: &World, career: &mut Career, id: u32) -> Result<Report, String> {
+    if !active(career) {
+        return Err("Only club seats keep a diary.".into());
+    }
+    let e = career.agenda.entries.iter().find(|e| e.id == id).cloned().ok_or("No such meeting.")?;
+    if e.status != Status::Planned || !e.kind.meeting() {
+        return Err("That meeting is not on.".into());
+    }
+    if let Some(c) = e.conv.filter(|c| career.talk.conversations.iter().any(|x| x.id == *c && x.open)) {
+        talk::chat::walk_out(world, career, c)?;
+        return Ok(Report { outcome: "You walked out before the end.".into(), held: false, ..Report::default() });
+    }
+    Ok(missed(world, career, &e, "You chose not to go."))
+}
+
+// ------------------------------------------------------------ view
+
+#[derive(Debug, Clone, Serialize)]
+pub struct PersonHere {
+    pub who: Who,
+    pub name: String,
+    pub role: String,
+    pub spoken: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct PlaceInfo {
+    pub place: Place,
+    pub title: &'static str,
+    pub blurb: &'static str,
+    pub people: usize,
+    /// Minutes to get there from where the player is.
+    pub minutes: u16,
+    /// In the town the player is in now (else in the home town).
+    pub here_town: bool,
+}
+
+/// A club the player could visit, with the journey from here.
+#[derive(Debug, Clone, Serialize)]
+pub struct Destination {
+    pub club_id: Id,
+    pub name: String,
+    pub town: String,
+    pub nation: String,
+    pub km: u32,
+    pub minutes: u16,
+    pub mode: Mode,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct EntryView {
+    #[serde(flatten)]
+    pub entry: Entry,
+    pub title: &'static str,
+    pub place: Place,
+    pub invitee_names: Vec<String>,
+    pub topics: Vec<(Topic, &'static str, &'static str)>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct KindInfo {
+    pub kind: Kind,
+    pub title: &'static str,
+    pub place: Place,
+    pub meeting: bool,
+    pub notice: i64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct DayCell {
+    pub date: Date,
+    /// Morning, afternoon, evening: the entry, or "match", or nothing.
+    pub slots: Vec<Option<String>>,
+    pub entry_ids: Vec<Option<u32>>,
+    pub matchday: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct AgendaView {
+    pub active: bool,
+    pub now: Now,
+    pub places: Vec<PlaceInfo>,
+    pub here: Vec<PersonHere>,
+    pub today: Vec<EntryView>,
+    pub upcoming: Vec<EntryView>,
+    pub recent: Vec<EntryView>,
+    /// The next 14 days in three slots.
+    pub week: Vec<DayCell>,
+    pub routines: Vec<Routine>,
+    pub kinds: Vec<KindInfo>,
+    pub visit_factor: f32,
+    pub visits_fortnight: usize,
+    pub visit_warning: Option<String>,
+    pub crisis: Option<String>,
+    pub words: Vec<(Word, &'static str)>,
+    /// "09:40".
+    pub clock: String,
+    /// The town the player is in, and the club's home town.
+    pub town: String,
+    pub home_town: String,
+    /// Next today: (time, title).
+    pub coming_up: Option<(String, String)>,
+    /// Where the player will wake up tomorrow, if not at home.
+    pub tonight: Option<String>,
+    /// Talks face to face and meetings under way: going somewhere else
+    /// walks out of them. (conversation id, who or what)
+    pub in_person: Vec<(u32, String)>,
+    /// The trip home from another town, when one is due today.
+    pub trip_home: Option<TripHomeView>,
+    /// A meeting under way now.
+    pub ongoing: Option<Ongoing>,
+    /// Every routine with what the routine screen needs to explain it.
+    pub routine_cards: Vec<RoutineCard>,
+    pub presets: Vec<(Preset, &'static str, &'static str)>,
+    /// Where the day starts: the player's choice, if any, and the job's usual place.
+    pub start_place: Option<Place>,
+    pub start_default: Place,
+    pub start_places: Vec<Place>,
+}
+
+/// One routine, explained.
+#[derive(Debug, Clone, Serialize)]
+pub struct RoutineCard {
+    pub routine: Routine,
+    pub title: &'static str,
+    pub place: Place,
+    pub meeting: bool,
+    /// What it is for.
+    pub blurb: &'static str,
+    /// What a delegate could raise.
+    pub topics: Vec<(Topic, &'static str, &'static str)>,
+    /// Who holds it when the player does not.
+    pub chair: Option<String>,
+    /// The next ones booked: "Mon 16 Nov, 10:00".
+    pub next: Vec<String>,
+    /// One sentence: "Every Monday morning at the training ground. ..."
+    pub summary: String,
+}
+
+fn when_text(d: Date, minute: u16) -> String {
+    const DAYS: [&str; 7] = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+    format!("{} {}, {}", DAYS[usize::from(d.weekday().min(6))], talk::day_text(d), clock(minute))
+}
+
+fn routine_blurb(kind: Kind) -> &'static str {
+    match kind {
+        Kind::TeamMeeting => "The squad and the coaches: lift the mood, set targets, clear the air.",
+        Kind::ClubMeeting => "The staff: training and fitness, the scouts' work, the injury list.",
+        Kind::BoardMeeting => "The owner and the board: league position, money and plans.",
+        Kind::PressConference => "Reporters before a game. What is said ends up in the papers.",
+        Kind::Training => "Watch (or take) a training session at the training ground.",
+        Kind::Academy => "Look in on the youth teams at the academy.",
+        _ => "",
+    }
+}
+
+fn routine_summary(r: &Routine, chair: Option<&str>) -> String {
+    const WEEKDAYS: [&str; 7] = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
+    if !r.on {
+        return "Off. Nothing is booked.".into();
+    }
+    let slot = r.slot.title().to_lowercase();
+    let when = match r.cadence {
+        Cadence::Weekly { weekday } => format!("Every {} {slot}", WEEKDAYS[usize::from(weekday.min(6))]),
+        Cadence::Fortnightly { weekday } => format!("Every other {} {slot}", WEEKDAYS[usize::from(weekday.min(6))]),
+        Cadence::Monthly => format!("Once a month, on the first free weekday, in the {slot}"),
+        Cadence::PreMatch => format!("The day before each match, in the {slot}"),
+    };
+    let cover = match (r.kind.meeting(), r.auto, chair) {
+        (false, _, _) => "Continue stops before it and takes you there.".to_string(),
+        (true, true, Some(c)) => format!("You get a reminder the day before and when it is due. If you don't go, {c} holds it and sends you a report."),
+        (true, true, None) => "You get a reminder the day before and when it is due. If you don't go, someone holds it and sends you a report.".to_string(),
+        (true, false, _) => "You get a reminder the day before and when it is due. You run it yourself; if you don't go, it is missed.".to_string(),
+    };
+    format!("{when} at the {}. {cover}", r.kind.place().title().to_lowercase())
+}
+
+fn routine_cards(world: &World, career: &Career) -> Vec<RoutineCard> {
+    career
+        .agenda
+        .routines
+        .iter()
+        .map(|r| {
+            let chair_name = r.kind.meeting().then(|| chair(world, career, r.kind).0);
+            let next = career
+                .agenda
+                .entries
+                .iter()
+                .filter(|e| e.routine && e.kind == r.kind && e.status == Status::Planned && e.date >= career.date)
+                .take(3)
+                .map(|e| when_text(e.date, e.start()))
+                .collect();
+            RoutineCard {
+                routine: *r,
+                title: r.kind.title(),
+                place: r.kind.place(),
+                meeting: r.kind.meeting(),
+                blurb: routine_blurb(r.kind),
+                topics: r
+                    .kind
+                    .topics(career.seat)
+                    .into_iter()
+                    .filter(|t| *t != Topic::AskFunds && *t != Topic::FacePress)
+                    .map(|t| (t, t.label(), t.tip()))
+                    .collect(),
+                summary: routine_summary(r, chair_name.as_deref()),
+                chair: chair_name,
+                next,
+            }
+        })
+        .collect()
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct TripHomeView {
+    /// When the player sets off, "21:00".
+    pub leave: String,
+    pub minutes: u16,
+    pub from: String,
+}
+
+fn entry_view(world: &World, career: &Career, e: &Entry) -> EntryView {
+    EntryView {
+        entry: e.clone(),
+        title: e.kind.title(),
+        place: e.place(),
+        invitee_names: e.invitees.iter().take(40).map(|w| talk::name(world, career, *w)).collect(),
+        topics: e.kind.topics(career.seat).into_iter().map(|t| (t, t.label(), t.tip())).collect(),
+    }
+}
+
+pub fn view(world: &World, career: &mut Career) -> AgendaView {
+    let on = active(career);
+    if on {
+        fill_routines(world, career);
+        refresh(career);
+    }
+    let n = now(career);
+    let today = career.date;
+    let here = if on {
+        present(world, career)
+            .into_iter()
+            .map(|w| PersonHere {
+                who: w,
+                name: talk::name(world, career, w),
+                role: talk::role_text(world, career, w),
+                spoken: career.agenda.met_today.contains(&w.key()),
+            })
+            .collect()
+    } else {
+        vec![]
+    };
+    let mut places: Vec<PlaceInfo> = Vec::new();
+    if let Some(a) = n.away.clone() {
+        for p in Place::AWAY {
+            let (minutes, _) = route(world, career, Some(&a), p);
+            places.push(PlaceInfo { place: p, title: p.title(), blurb: p.blurb(), people: people_at(world, career, p).len(), minutes, here_town: true });
+        }
+    }
+    for p in Place::ALL {
+        // Away, "stadium" means the ground in this town: the home one is
+        // reached by going back first.
+        if n.away.is_some() && Place::AWAY.contains(&p) {
+            continue;
+        }
+        let (minutes, _) = route(world, career, None, p);
+        let people = if n.away.is_some() { 0 } else { people_at(world, career, p).len() };
+        places.push(PlaceInfo { place: p, title: p.title(), blurb: p.blurb(), people, minutes, here_town: n.away.is_none() });
+    }
+    let mut planned: Vec<&Entry> = career.agenda.entries.iter().collect();
+    planned.sort_by_key(|e| (e.date, e.start()));
+    let today_list = planned.iter().filter(|e| e.date == today && e.status != Status::Cancelled).map(|e| entry_view(world, career, e)).collect();
+    let upcoming = planned.iter().filter(|e| e.date > today && e.status == Status::Planned).take(40).map(|e| entry_view(world, career, e)).collect();
+    let recent = planned.iter().rev().filter(|e| e.date < today && e.status != Status::Cancelled).take(15).map(|e| entry_view(world, career, e)).collect();
+    let week = (0..14)
+        .map(|d| {
+            let date = today.add_days(d);
+            let matchday = plays(career, date);
+            let mut slots = Vec::new();
+            let mut ids = Vec::new();
+            for s in Slot::ALL {
+                let e = career.agenda.entries.iter().find(|e| e.date == date && e.slot == s && e.status == Status::Planned);
+                if matchday && s != Slot::Morning {
+                    slots.push(Some("Match".to_string()));
+                    ids.push(None);
+                } else {
+                    slots.push(e.map(|e| e.kind.title().to_string()));
+                    ids.push(e.map(|e| e.id));
+                }
+            }
+            DayCell { date, slots, entry_ids: ids, matchday }
+        })
+        .collect();
+    let visits_fortnight = visits_in(career, 14);
+    let visit_warning = if career.seat.manager {
+        None
+    } else if visits_fortnight >= TOO_OFTEN() {
+        Some("You have been at training a lot. Another visit now will annoy the manager.".into())
+    } else if visit_factor(career) < 0.5 {
+        Some("Your visits are losing their effect. Give it a little time.".into())
+    } else {
+        None
+    };
+    AgendaView {
+        active: on,
+        now: n,
+        places,
+        here,
+        today: today_list,
+        upcoming,
+        recent,
+        week,
+        routines: career.agenda.routines.clone(),
+        kinds: Kind::ALL.iter().map(|&k| KindInfo { kind: k, title: k.title(), place: k.place(), meeting: k.meeting(), notice: k.notice() }).collect(),
+        visit_factor: if career.seat.manager { 1.0 } else { visit_factor(career) },
+        visits_fortnight,
+        visit_warning,
+        crisis: crisis(world, career),
+        words: Word::ALL.iter().map(|w| (*w, w.label())).collect(),
+        clock: clock(now(career).minute),
+        town: town(world, career).town,
+        home_town: home(world, career).town,
+        coming_up: if on { coming_up(world, career) } else { None },
+        tonight: career.agenda.overnight.as_ref().map(|s| s.town.clone()),
+        in_person: talk::chat::open_in_person(career),
+        trip_home: if on {
+            home_trip(world, career).map(|(leave, minutes)| TripHomeView { leave: clock(leave), minutes, from: town(world, career).town })
+        } else {
+            None
+        },
+        ongoing: ongoing(world, career),
+        routine_cards: if on { routine_cards(world, career) } else { vec![] },
+        presets: Preset::ALL.iter().map(|p| (*p, p.label(), p.tip())).collect(),
+        start_place: career.agenda.start_place,
+        start_default: start_default(career),
+        start_places: START_PLACES.to_vec(),
+    }
+}
+
+/// Clubs the player could visit, nearest first.
+pub fn destinations(world: &World, career: &Career) -> Vec<Destination> {
+    let here = town(world, career);
+    let mut v: Vec<Destination> = world
+        .clubs
+        .iter()
+        .filter(|c| c.id != career.club_id)
+        .map(|c| {
+            let spot = travel::club_spot(world, c.id);
+            let j = travel::journey(&here, &spot);
+            Destination { club_id: c.id, name: c.name.clone(), town: c.town.clone(), nation: spot.nation, km: j.km, minutes: j.minutes, mode: j.mode }
+        })
+        .collect();
+    v.sort_by_key(|d| (d.minutes, d.name.clone()));
+    v
+}
+
+/// Calendar events for the planner's entries.
+pub(crate) fn calendar_entries(career: &Career, from: Date, to: Date) -> Vec<(Date, String, String, bool)> {
+    career
+        .agenda
+        .entries
+        .iter()
+        .filter(|e| e.date >= from && e.date <= to && matches!(e.status, Status::Planned | Status::Done))
+        .map(|e| {
+            let when = if e.minute.is_some() { clock(e.start()) } else { e.slot.title().to_string() };
+            let mut detail = format!("{when}, {}", e.place().title().to_lowercase());
+            if e.urgent {
+                detail.push_str(", urgent");
+            }
+            if e.auto && e.status == Status::Planned {
+                detail.push_str(", held for you unless you take it");
+            }
+            (e.date, e.kind.title().to_string(), detail, e.kind.meeting())
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::career::{advance, new_career, Seat, Stop};
+    use crate::Pack;
+
+    fn setup(seat: Seat, seed: u64) -> (Pack, World, Career) {
+        let pack = Pack::england();
+        let mut world = crate::generate(&pack, seed);
+        let club = world.competitions.iter().find(|c| c.tier == Some(2)).unwrap().club_ids[0];
+        let career = new_career(&mut world, club, seat).unwrap();
+        (pack, world, career)
+    }
+
+    /// Continue, past the reminders it shows first.
+    fn go_on(world: &mut World, career: &mut Career, pack: &Pack) -> Step {
+        loop {
+            match next(world, career, pack) {
+                Step::Upcoming(_) => continue,
+                s => return s,
+            }
+        }
+    }
+
+    /// A day without a match, at least `ahead` days from now.
+    fn free_day(career: &Career, ahead: i64) -> Date {
+        let mut d = career.date.add_days(ahead);
+        while plays(career, d) || d.weekday() >= 5 {
+            d = d.add_days(1);
+        }
+        d
+    }
+
+    #[test]
+    fn owner_visits_lose_their_effect() {
+        let (_, mut world, mut career) = setup(Seat::club(true, false), 21);
+        assert!((visit_factor(&career) - 1.0).abs() < 1e-6);
+        go(&world, &mut career, Place::TrainingGround).unwrap();
+        if plays(&career, career.date) {
+            career.date = career.date.add_days(1);
+        }
+        let first = attend(&mut world, &mut career).unwrap();
+        assert!(first.contains("100%"), "{first}");
+        assert!(visit_factor(&career) < 0.6);
+        // Three more on the next days: the last one annoys the manager.
+        let manager = manager_staff(&world, &career).unwrap();
+        let before = relations::get(&world, &career, Who::Staff(manager), Who::User).trust;
+        for _ in 0..3 {
+            career.date = career.date.add_days(1);
+            while plays(&career, career.date) {
+                career.date = career.date.add_days(1);
+            }
+            go(&world, &mut career, Place::TrainingGround).unwrap();
+            attend(&mut world, &mut career).unwrap();
+        }
+        let after = relations::get(&world, &career, Who::Staff(manager), Who::User).trust;
+        assert!(after < before + 6, "trust {before} -> {after}");
+        assert!(visits_in(&career, 14) >= 4);
+    }
+
+    #[test]
+    fn booking_rules_and_urgent_meetings() {
+        let (_, world, mut career) = setup(Seat::club(true, false), 22);
+        let soon = free_day(&career, 1);
+        let b = |date, urgent| Booking {
+            kind: Kind::BoardMeeting,
+            date,
+            slot: Slot::Morning,
+            invitees: None,
+            urgent,
+            auto: false,
+            club: None,
+            minute: None,
+            now: false,
+        };
+        let err = book(&world, &mut career, b(soon, false)).unwrap_err();
+        assert!(err.contains("notice"), "{err}");
+        book(&world, &mut career, b(soon, true)).unwrap();
+        // The slot is now taken.
+        assert!(book(&world, &mut career, b(soon, true)).is_err());
+        let s = suggest(&career, Kind::BoardMeeting, false, 3);
+        assert_eq!(s.len(), 3);
+        assert!(s.iter().all(|(d, _)| career.date.days_until(*d) >= 7 && d.weekday() < 5));
+    }
+
+    #[test]
+    fn routines_are_booked_and_held_for_the_manager() {
+        let (pack, mut world, mut career) = setup(Seat::club(false, true), 23);
+        let v = view(&world, &mut career);
+        assert!(v.upcoming.iter().any(|e| e.entry.kind == Kind::TeamMeeting && e.entry.routine));
+        assert_eq!(v.now.place, Place::TrainingGround, "a manager's day starts at the training ground");
+        go(&world, &mut career, Place::Office).unwrap();
+        go(&world, &mut career, Place::TrainingGround).unwrap();
+        let v = view(&world, &mut career);
+        assert!(v.here.iter().any(|p| matches!(p.who, Who::Player(_))));
+        for _ in 0..3 {
+            if let Stop::MatchDay { .. } = advance(&mut world, &mut career, &pack) {
+                crate::career::play_match(&mut world, &mut career, &pack, false).unwrap();
+            }
+        }
+        assert!(career.agenda.entries.iter().any(|e| e.routine && e.status == Status::Done), "a routine meeting was held for the player");
+    }
+
+    /// Books a team meeting held for the manager on a free day, and moves
+    /// the career to that morning.
+    fn auto_meeting_day(seed: u64) -> (Pack, World, Career, u32) {
+        let (pack, world, mut career) = setup(Seat::club(false, true), seed);
+        career.extra.preseason.auto = false;
+        apply_preset(&world, &mut career, Preset::Off).unwrap();
+        let day = free_day(&career, 3);
+        let id = book(
+            &world,
+            &mut career,
+            Booking {
+                kind: Kind::TeamMeeting,
+                date: day,
+                slot: Slot::Morning,
+                invitees: None,
+                urgent: false,
+                auto: true,
+                club: None,
+                minute: None,
+                now: false,
+            },
+        )
+        .unwrap();
+        (pack, world, career, id)
+    }
+
+    #[test]
+    fn meetings_held_for_you_are_announced_and_reported() {
+        let (pack, mut world, mut career, id) = auto_meeting_day(41);
+        let day = career.agenda.entries.iter().find(|e| e.id == id).unwrap().date;
+        // The evening before, a reminder lands in the inbox.
+        while career.date < day {
+            let before = career.inbox.len();
+            if career.date.add_days(1) == day {
+                career.agenda.now = None;
+                end_of_day(&mut world, &mut career);
+                assert!(career.inbox[before..].iter().any(|m| m.subject.starts_with("Tomorrow")), "warned the day before");
+            }
+            career.date = career.date.add_days(1);
+        }
+        career.agenda.now = None;
+        // Continue stops before it, even though it is held for the player.
+        let s = next(&mut world, &mut career, &pack);
+        let Step::Upcoming(up) = s else { panic!("expected a reminder, got {s:?}") };
+        assert_eq!(up.entry, Some(id));
+        assert!(up.auto && up.chair.is_some());
+        // Handing it over runs it now and writes a report.
+        let inbox = career.inbox.len();
+        let r = hand_over(&mut world, &mut career, id).unwrap();
+        assert!(r.held && !r.chair.is_empty() && !r.points.is_empty() && !r.outcome.is_empty(), "{r:?}");
+        let e = career.agenda.entries.iter().find(|e| e.id == id).unwrap();
+        assert_eq!(e.status, Status::Done);
+        assert!(e.report.is_some());
+        assert!(career.inbox[inbox..].iter().any(|m| m.subject.starts_with("Report") && m.body.contains("Chaired by")));
+    }
+
+    #[test]
+    fn a_skipped_auto_meeting_is_still_reported() {
+        let (_, mut world, mut career, id) = auto_meeting_day(42);
+        let day = career.agenda.entries.iter().find(|e| e.id == id).unwrap().date;
+        career.date = day;
+        career.agenda.now = None;
+        let inbox = career.inbox.len();
+        end_of_day(&mut world, &mut career);
+        let e = career.agenda.entries.iter().find(|e| e.id == id).unwrap();
+        assert_eq!(e.status, Status::Done);
+        assert!(e.report.as_ref().is_some_and(|r| r.held));
+        assert!(career.inbox[inbox..].iter().any(|m| m.subject.starts_with("Report")));
+    }
+
+    #[test]
+    fn continue_waits_while_a_meeting_is_under_way() {
+        let (pack, mut world, mut career, id) = auto_meeting_day(43);
+        career.date = career.agenda.entries.iter().find(|e| e.id == id).unwrap().date;
+        career.agenda.now = None;
+        let s = go_on(&mut world, &mut career, &pack);
+        assert!(matches!(s, Step::Event { hold: true, entry: Some(e), .. } if e == id), "{s:?}");
+        // Continue again without going in: it stops and says what is on.
+        for _ in 0..2 {
+            let s = next(&mut world, &mut career, &pack);
+            let Step::InProgress(o) = s else { panic!("expected the meeting in progress, got {s:?}") };
+            assert_eq!(o.entry, id);
+            assert!(ongoing(&world, &career).is_some());
+        }
+        // Skipping it: missed, with a note of what happened.
+        let r = skip(&world, &mut career, id).unwrap();
+        assert!(!r.held && !r.points.is_empty());
+        assert!(ongoing(&world, &career).is_none());
+        assert_eq!(career.agenda.entries.iter().find(|e| e.id == id).unwrap().status, Status::Missed);
+    }
+
+    #[test]
+    fn routines_are_easy_to_set() {
+        let (_, world, mut career) = setup(Seat::club(false, true), 44);
+        let v = view(&world, &mut career);
+        assert_eq!(v.routine_cards.len(), ROUTINE_KINDS.len(), "every routine has a card");
+        assert!(v.routine_cards.iter().all(|c| !c.summary.is_empty()));
+        // A fortnightly team meeting on Thursdays: two weeks apart.
+        let mut r = career.agenda.routines.iter().find(|r| r.kind == Kind::TeamMeeting).copied().unwrap();
+        r.cadence = Cadence::Fortnightly { weekday: 3 };
+        r.on = true;
+        r.topic = Some(Topic::SetTargets);
+        set_routine_kind(&world, &mut career, r).unwrap();
+        let days: Vec<Date> =
+            career.agenda.entries.iter().filter(|e| e.routine && e.kind == Kind::TeamMeeting && e.status == Status::Planned).map(|e| e.date).collect();
+        assert!(!days.is_empty());
+        assert!(days.iter().all(|d| d.weekday() == 3));
+        for w in days.windows(2) {
+            assert_eq!(w[0].days_until(w[1]), 14);
+        }
+        // A topic the meeting cannot have is refused.
+        r.topic = Some(Topic::AskFunds);
+        assert!(set_routine_kind(&world, &mut career, r).is_err());
+        // Presets switch everything at once.
+        apply_preset(&world, &mut career, Preset::Off).unwrap();
+        assert!(career.agenda.routines.iter().all(|r| !r.on));
+        assert!(!career.agenda.entries.iter().any(|e| e.routine && e.status == Status::Planned && e.kind != Kind::Travel && e.date > career.date));
+        apply_preset(&world, &mut career, Preset::HandsOn).unwrap();
+        assert!(career.agenda.routines.iter().filter(|r| r.on).all(|r| !r.auto));
+    }
+
+    #[test]
+    fn a_meeting_stops_the_game_and_can_be_held() {
+        let (pack, mut world, mut career) = setup(Seat::club(true, false), 24);
+        // No pre-season friendlies, which would stop the game first.
+        career.extra.preseason.auto = false;
+        let day = free_day(&career, 8);
+        let id = book(
+            &world,
+            &mut career,
+            Booking {
+                kind: Kind::BoardMeeting,
+                date: day,
+                slot: Slot::Morning,
+                invitees: None,
+                urgent: false,
+                auto: false,
+                club: None,
+                minute: None,
+                now: false,
+            },
+        )
+        .unwrap();
+        // The owner stops only at season's end otherwise, so the meeting is what stops him.
+        let stop = advance(&mut world, &mut career, &pack);
+        assert_eq!(stop, Stop::Week { date: day });
+        let held = hold(&mut world, &mut career, id, Topic::Progress).unwrap();
+        assert!(!held.text.is_empty());
+        assert_eq!(place(&career), Place::Boardroom);
+        assert_eq!(now(&career).minute, 11 * 60);
+        let e = career.agenda.entries.iter().find(|e| e.id == id).unwrap();
+        assert_eq!(e.status, Status::Done);
+    }
+
+    #[test]
+    fn a_word_in_person_needs_the_person_there() {
+        let (_, world, mut career) = setup(Seat::club(true, false), 25);
+        let p = squad_ids(&world, &career)[0];
+        go(&world, &mut career, Place::Boardroom).unwrap();
+        assert!(have_a_word(&world, &mut career, Who::Player(p), Word::Encourage).is_err());
+        go(&world, &mut career, Place::TrainingGround).unwrap();
+        assert!(face_to_face(&world, &career, Who::Player(p)));
+        let before = career.talk.mood(p);
+        have_a_word(&world, &mut career, Who::Player(p), Word::Encourage).unwrap();
+        assert!(career.talk.mood(p) > before);
+        assert!(have_a_word(&world, &mut career, Who::Player(p), Word::Encourage).is_err(), "once a day");
+        let s = setting(&world, &career, Who::Player(p));
+        assert_eq!(s.place, Place::TrainingGround);
+        assert!(s.face_to_face);
+    }
+
+    #[test]
+    fn a_day_starts_at_the_office_and_continue_walks_through_it() {
+        let (pack, mut world, mut career) = setup(Seat::club(true, false), 26);
+        let day = free_day(&career, 1);
+        while career.date < day {
+            career.date = career.date.add_days(1);
+        }
+        let v = view(&world, &mut career);
+        assert_eq!(v.now.place, Place::Office);
+        assert_eq!(v.now.minute, DAY_START);
+        book(
+            &world,
+            &mut career,
+            Booking { kind: Kind::Training, date: day, slot: Slot::Morning, invitees: None, urgent: false, auto: false, club: None, minute: None, now: false },
+        )
+        .unwrap();
+        // Continue first says what is coming up, and only then goes.
+        match next(&mut world, &mut career, &pack) {
+            Step::Upcoming(u) => {
+                assert_eq!(u.starts, "10:00");
+                assert_eq!(u.place, Place::TrainingGround);
+            }
+            s => panic!("expected a reminder, got {s:?}"),
+        }
+        assert_eq!(place(&career), Place::Office, "a reminder does not move the player");
+        // The training visit: the drive takes time and the visit takes two hours.
+        match next(&mut world, &mut career, &pack) {
+            Step::Event { text, .. } => assert!(text.contains("10:00"), "{text}"),
+            s => panic!("expected the visit, got {s:?}"),
+        }
+        assert_eq!(place(&career), Place::TrainingGround);
+        assert_eq!(now(&career).minute, 12 * 60);
+        // Then nothing more: on to tomorrow, at the office at eight.
+        match next(&mut world, &mut career, &pack) {
+            Step::Day { .. } => {}
+            s => panic!("expected the next day, got {s:?}"),
+        }
+        assert_eq!(career.date, day.add_days(1));
+        let n = now(&career);
+        assert_eq!((n.place, n.minute, n.away.is_none()), (Place::Office, DAY_START, true));
+    }
+
+    #[test]
+    fn moving_takes_time_and_far_trips_go_the_night_before() {
+        let (pack, mut world, mut career) = setup(Seat::club(true, false), 27);
+        // No pre-season friendlies: a match day would hold the diary up.
+        career.extra.preseason.auto = false;
+        go(&world, &mut career, Place::TrainingGround).unwrap();
+        assert_eq!(now(&career).minute, DAY_START + 20);
+        go(&world, &mut career, Place::Academy).unwrap();
+        assert_eq!(now(&career).minute, DAY_START + 25);
+        // The furthest club in the country, visited in the morning.
+        let far = destinations(&world, &career).into_iter().filter(|d| d.nation == home(&world, &career).nation).next_back().unwrap();
+        assert!(far.minutes > 120, "{far:?}");
+        let day = free_day(&career, 5);
+        book(
+            &world,
+            &mut career,
+            Booking {
+                kind: Kind::Trip,
+                date: day,
+                slot: Slot::Morning,
+                invitees: None,
+                urgent: false,
+                auto: false,
+                club: Some(far.club_id),
+                minute: None,
+                now: false,
+            },
+        )
+        .unwrap();
+        let journey = career.agenda.entries.iter().find(|e| e.kind == Kind::Travel && e.date == day.add_days(-1)).expect("travel arranged the night before");
+        assert_eq!(journey.club, Some(far.club_id));
+        // Play on to the day before and through it: the player sleeps there.
+        while career.date < day.add_days(-1) {
+            next(&mut world, &mut career, &pack);
+        }
+        let mut guard = 0;
+        while career.date < day && guard < 10 {
+            next(&mut world, &mut career, &pack);
+            guard += 1;
+        }
+        let n = now(&career);
+        assert_eq!(n.place, Place::Hotel);
+        assert_eq!(n.away.as_ref().map(|a| a.town.clone()), Some(far.town.clone()));
+        match go_on(&mut world, &mut career, &pack) {
+            Step::Event { text, .. } => assert!(text.contains(&far.name), "{text}"),
+            s => panic!("expected the visit, got {s:?}"),
+        }
+        assert!(!present(&world, &career).is_empty(), "their owner and manager are there");
+    }
+
+    #[test]
+    fn away_games_are_travelled_to_and_managers_stop_for_the_match() {
+        let (pack, mut world, mut career) = setup(Seat::club(false, true), 28);
+        let user = career.club_id;
+        let base = home(&world, &career);
+        let f = career
+            .season
+            .fixtures
+            .iter()
+            .filter(|f| f.away == user && !f.neutral && f.kind == FixtureKind::League)
+            .find(|f| travel::journey(&base, &travel::club_spot(&world, f.home)).minutes > OVERNIGHT)
+            .cloned()
+            .expect("a long away trip");
+        career.date = f.date.add_days(-8);
+        fill_routines(&world, &mut career);
+        while career.date < f.date {
+            match next(&mut world, &mut career, &pack) {
+                Step::Match { .. } => {
+                    crate::career::play_match(&mut world, &mut career, &pack, false).unwrap();
+                }
+                Step::Event { hold: true, entry: Some(id), .. } => {
+                    let topic = career.agenda.entries.iter().find(|e| e.id == id).unwrap().kind.topics(career.seat)[0];
+                    hold(&mut world, &mut career, id, topic).unwrap();
+                }
+                _ => {}
+            }
+        }
+        let n = now(&career);
+        assert_eq!(n.place, Place::Hotel, "slept near the ground");
+        let venue_town = travel::club_spot(&world, f.home).town;
+        assert_eq!(n.away.as_ref().map(|a| a.town.clone()), Some(venue_town));
+        let mut stop = None;
+        for _ in 0..6 {
+            match next(&mut world, &mut career, &pack) {
+                Step::Match { fixture_id } => {
+                    stop = Some(fixture_id);
+                    break;
+                }
+                Step::Event { hold: true, entry: Some(id), .. } => {
+                    let topic = career.agenda.entries.iter().find(|e| e.id == id).unwrap().kind.topics(career.seat)[0];
+                    hold(&mut world, &mut career, id, topic).unwrap();
+                }
+                _ => {}
+            }
+        }
+        assert_eq!(stop, Some(f.id));
+        assert_eq!(place(&career), Place::Stadium);
+    }
+    fn booking(kind: Kind, date: Date, minute: Option<u16>, urgent: bool, now: bool) -> Booking {
+        Booking { kind, date, slot: Slot::Morning, invitees: None, urgent, auto: false, club: None, minute, now }
+    }
+
+    #[test]
+    fn meetings_have_times_on_the_half_hour() {
+        let (_, world, mut career) = setup(Seat::club(false, true), 31);
+        let day = free_day(&career, 3);
+        let id = book(&world, &mut career, booking(Kind::ClubMeeting, day, Some(10 * 60), false, false)).unwrap();
+        let e = career.agenda.entries.iter().find(|e| e.id == id).unwrap();
+        assert_eq!((e.start(), e.slot), (10 * 60, Slot::Morning));
+        let t = times(&career, day, Kind::TeamMeeting, false);
+        assert_eq!(t.first().map(|o| o.clock.as_str()), Some("08:00"));
+        assert_eq!(t.last().map(|o| o.clock.as_str()), Some("22:30"));
+        let at = |m: u16| t.iter().find(|o| o.minute == m).unwrap().why.clone();
+        assert!(at(10 * 60).is_some() && at(10 * 60 + 30).is_some(), "the club meeting takes the hour");
+        assert!(at(9 * 60 + 30).is_some(), "an hour from 09:30 runs into it");
+        assert!(at(11 * 60).is_none(), "free again at eleven");
+        assert!(check_time(&career, day, 7 * 60 + 30, Kind::TeamMeeting, false).is_err());
+        assert!(check_time(&career, day, 11 * 60 + 15, Kind::TeamMeeting, false).is_err());
+    }
+
+    #[test]
+    fn a_meeting_called_now_only_takes_the_people_here() {
+        let (_, world, mut career) = setup(Seat::club(false, true), 32);
+        let today = career.date;
+        go(&world, &mut career, Place::Office).unwrap();
+        let err = book(&world, &mut career, booking(Kind::TeamMeeting, today, None, true, true)).unwrap_err();
+        assert!(err.contains("Nobody"), "{err}");
+        go(&world, &mut career, Place::TrainingGround).unwrap();
+        let id = book(&world, &mut career, booking(Kind::TeamMeeting, today, None, true, true)).unwrap();
+        let e = career.agenda.entries.iter().find(|e| e.id == id).unwrap().clone();
+        let here = present(&world, &career);
+        assert!(e.invitees.len() >= 2 && e.invitees.iter().all(|w| here.contains(w)));
+        assert_eq!(e.place(), Place::TrainingGround);
+    }
+
+    #[test]
+    fn a_meeting_is_a_conversation_that_takes_an_hour() {
+        use crate::talk::chat;
+        let (_, mut world, mut career) = setup(Seat::club(false, true), 33);
+        go(&world, &mut career, Place::TrainingGround).unwrap();
+        let start = now(&career).minute;
+        let today = career.date;
+        let id = book(&world, &mut career, booking(Kind::TeamMeeting, today, None, true, true)).unwrap();
+        let conv = open_meeting(&mut world, &mut career, id).unwrap();
+        assert_eq!(now(&career).minute, start + MEETING_HALF());
+        let c = career.talk.conversations.iter().find(|c| c.id == conv).unwrap().clone();
+        let room = c.room.clone().expect("a meeting room");
+        assert!(room.members.len() >= 2);
+        assert!(c.patience >= 6, "meetings start with double patience");
+        assert!(c.turns[0].speaker.is_some(), "replies name who is speaking");
+        // One agenda item, then a word, then the end.
+        let text = raise(&mut world, &mut career, conv, Topic::SetTargets).unwrap();
+        assert!(!text.is_empty());
+        assert!(raise(&mut world, &mut career, conv, Topic::Rally).is_err(), "one item per meeting");
+        let v = chat::apply(&world, &mut career, conv, "", Some(chat::Approach::Motivate), None).unwrap();
+        assert!(v.conv.turns.last().unwrap().speaker.is_some());
+        chat::finish(&world, &mut career, conv).unwrap();
+        assert_eq!(now(&career).minute, start + 2 * MEETING_HALF());
+        let e = career.agenda.entries.iter().find(|e| e.id == id).unwrap();
+        assert_eq!(e.status, Status::Done);
+    }
+
+    #[test]
+    fn talks_face_to_face_take_half_an_hour_and_end_if_you_leave() {
+        use crate::talk::chat::{self, Kind as Talk, Opening};
+        use crate::talk::comms::{Method, Subject};
+        let (_, world, mut career) = setup(Seat::club(false, true), 34);
+        go(&world, &mut career, Place::TrainingGround).unwrap();
+        let ids = squad_ids(&world, &career);
+        let open = |m| Opening { method: m, subject: Subject::General, urgent: true };
+        let t0 = now(&career).minute;
+        let a = chat::start_with(&world, &mut career, Talk::Player { player: ids[0] }, open(Method::FaceToFace)).unwrap();
+        assert_eq!(now(&career).minute, t0 + CHAT_HALF());
+        chat::finish(&world, &mut career, a).unwrap();
+        assert_eq!(now(&career).minute, t0 + 2 * CHAT_HALF());
+        // Another in person, and a phone call; then the player leaves.
+        let b = chat::start_with(&world, &mut career, Talk::Player { player: ids[1] }, open(Method::FaceToFace)).unwrap();
+        let c = chat::start_with(&world, &mut career, Talk::Player { player: ids[2] }, open(Method::Phone)).unwrap();
+        let before = relations::get(&world, &career, Who::Player(ids[1]), Who::User).trust;
+        let t1 = now(&career).minute;
+        let msg = go(&world, &mut career, Place::Office).unwrap();
+        assert!(msg.contains("walked out"), "{msg}");
+        assert_eq!(now(&career).minute, t1 + 20, "walking out does not take the rest of the talk's time");
+        let conv = |id| career.talk.conversations.iter().find(|x| x.id == id).unwrap().clone();
+        assert!(!conv(b).open && conv(b).walked_out);
+        assert!(conv(c).open, "a phone call carries on");
+        assert!(relations::get(&world, &career, Who::Player(ids[1]), Who::User).trust < before);
+    }
+
+    #[test]
+    fn the_trip_home_leaves_an_hour_after_the_last_event() {
+        let (pack, mut world, mut career) = setup(Seat::club(true, false), 35);
+        let near = destinations(&world, &career).into_iter().find(|d| d.minutes >= 30 && d.minutes <= 120).expect("a club nearby");
+        visit_club(&world, &mut career, near.club_id).unwrap();
+        career.agenda.last_busy = Some(now(&career).minute);
+        let busy = now(&career).minute;
+        match next(&mut world, &mut career, &pack) {
+            Step::Upcoming(u) => {
+                assert!(u.home);
+                assert_eq!(u.starts, clock(busy + 60));
+            }
+            s => panic!("expected the trip home, got {s:?}"),
+        }
+        match next(&mut world, &mut career, &pack) {
+            Step::Event { text, .. } => assert!(text.contains("travel home"), "{text}"),
+            s => panic!("expected the journey, got {s:?}"),
+        }
+        let n = now(&career);
+        assert_eq!((n.place, n.away.is_none()), (Place::Home, true));
+        assert!(n.minute >= busy + 60);
+        // Staying instead: the player sleeps there.
+        career.date = career.date.add_days(1);
+        visit_club(&world, &mut career, near.club_id).unwrap();
+        trip_home_choice(&world, &mut career, "stay").unwrap();
+        match next(&mut world, &mut career, &pack) {
+            Step::Day { .. } => {}
+            s => panic!("expected the next day, got {s:?}"),
+        }
+        assert_eq!(now(&career).place, Place::Hotel);
+    }
+}

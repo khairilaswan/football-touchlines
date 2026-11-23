@@ -1,0 +1,71 @@
+/* Match details dialog (md- prefix). */
+.md-dialog { max-width: 920px; }
+.md-head { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: center; gap: 16px; margin: 4px 0 6px; }
+.md-side { display: grid; gap: 2px; justify-items: end; text-align: right; }
+.md-side.right { justify-items: start; text-align: left; }
+.md-side .md-club { font-size: 18px; font-weight: 600; }
+.md-score { display: grid; justify-items: center; gap: 2px; min-width: 110px; }
+.md-score strong { font-size: 30px; line-height: 1.1; font-variant-numeric: tabular-nums; }
+.md-meta { text-align: center; margin: 2px 0; }
+.md-tabs { margin: 10px 0; }
+.md-section { margin-top: 14px; }
+.md-section h3, .md-lineup h3 { margin: 0 0 6px; font-size: 14px; }
+.md-lineup h4 { margin: 10px 0 4px; font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
+.md-timeline { list-style: none; margin: 0 0 10px; padding: 0; display: grid; gap: 2px; }
+.md-timeline li { display: grid; grid-template-columns: minmax(0, 1fr) 44px minmax(0, 1fr); align-items: center; padding: 3px 0; border-bottom: 1px solid var(--border); }
+.md-timeline .md-min { grid-column: 2; grid-row: 1; text-align: center; font-variant-numeric: tabular-nums; color: var(--muted); font-size: 12px; }
+.md-timeline li.home .md-what { grid-column: 1; grid-row: 1; text-align: right; }
+.md-timeline li.away .md-what { grid-column: 3; grid-row: 1; }
+.md-ico { display: inline-block; margin: 0 5px; font-style: normal; }
+.md-ico.yellow, .md-ico.red { width: 9px; height: 12px; border-radius: 2px; vertical-align: -1px; }
+.md-ico.yellow { background: #f2c94c; }
+.md-ico.red { background: #e5484d; }
+.md-ico.small { width: 7px; height: 10px; margin: 0 3px; }
+.md-ico.injury::before { content: "✚"; color: var(--negative); }
+.md-ico.sub { color: var(--accent); }
+.md-running { font-variant-numeric: tabular-nums; }
+.md-strip { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0; }
+.md-stats { width: 100%; max-width: 620px; margin: 0 auto; }
+.md-stats td { padding: 4px 8px; border: 0; }
+.md-stats td:first-child { width: 70px; text-align: right; }
+.md-stats td:last-child { width: 70px; }
+.md-bar-cell { text-align: center; }
+.md-label { font-size: 12px; color: var(--muted); margin-bottom: 3px; }
+.md-bars { display: flex; height: 6px; border-radius: 3px; overflow: hidden; background: var(--border); gap: 2px; }
+.md-bars .home { background: var(--accent); }
+.md-bars .away { background: var(--bar-low); }
+.md-two { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; margin-top: 8px; }
+.md-lineup table { width: 100%; }
+.md-lineup td { padding: 3px 6px; }
+.md-subhead td { padding-top: 8px; }
+.md-rating.tone-good { color: var(--accent); }
+.md-rating.tone-ok { color: var(--bar-low); }
+.md-rating.tone-bad { color: var(--negative); }
+.md-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 3px; font-size: 13px; }
+.md-form { display: inline-flex; gap: 3px; margin-left: 4px; vertical-align: middle; }
+.md-f { display: inline-grid; place-items: center; width: 18px; height: 18px; border-radius: 3px; font-size: 11px; font-weight: 600; color: #fff; background: var(--muted); }
+.md-f-w { background: #2e9d5b; }
+.md-f-l { background: #d14343; }
+.md-f-d { background: #8a8f98; }
+.md-meetings { width: 100%; }
+.md-meetings td { padding: 3px 6px; }
+.md-meetings .score { text-align: center; width: 56px; font-variant-numeric: tabular-nums; }
+@media (max-width: 760px) {
+  .md-two { grid-template-columns: minmax(0, 1fr); }
+}
+
+/* Clickable scores in fixture lists. */
+.score-link { font: inherit; color: inherit; background: none; border: 0; padding: 1px 6px; border-radius: 4px; cursor: pointer; font-variant-numeric: tabular-nums; }
+.score-link:hover, .score-link:focus-visible { background: var(--surface-2); color: var(--accent); text-decoration: underline; }
+
+/* Whole-league fixtures. */
+.lf-bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 4px 0 10px; }
+.lf-bar .lf-round { min-width: 180px; text-align: center; font-weight: 600; }
+.lf-day { margin: 14px 0 4px; font-size: 13px; color: var(--muted); font-weight: 600; }
+.lf-table { width: 100%; table-layout: fixed; }
+.lf-table td:nth-child(2), .lf-table td:nth-child(4) { width: 34%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lf-table td:last-child { width: 140px; }
+.lf-table td { padding: 5px 8px; }
+.lf-table .ko { width: 60px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.lf-table .score { width: 110px; text-align: center; }
+.lf-table tr.mine td { background: var(--surface-2); }

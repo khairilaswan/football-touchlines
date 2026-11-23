@@ -1,0 +1,1990 @@
+//! Press conferences as a room full of reporters.
+//!
+//! Three to six named journalists from different outlets come in, each with
+//! a style (hostile, probing, fair, friendly, tabloid) and an angle of their
+//! own (results, transfers, the dressing room, the board, the fans). They
+//! ask four to eight questions between them, built from what is public about
+//! the club: the last result, the table, injuries, rumours, a player's form,
+//! the derby next week. They follow up when the manager dodges, pounce on a
+//! bold line, and remember: say "we're going up" in October and "we just want
+//! to survive" in December, and someone will read your old quote back to you.
+//!
+//! With AI on (U1), the model judges each answer: how it came across, what
+//! it does to the squad's morale, the board's confidence, the asking
+//! reporter's view of the manager, the room's temperature and a player
+//! asked about, whether the asker presses the point, and the angle the
+//! papers take; the game applies it inside the caps in [`LED_KNOBS`]. A
+//! broken verdict changes nothing. Without a model (or when it fails) the
+//! rules decide what each answer does and the templates word it all.
+
+use serde::{Deserialize, Serialize};
+
+use super::chat::{self, Approach, Conversation, ConversationView, LogEntry, LogKind, NpcReply, Plan, Turn};
+use super::facts::{Draft, Scope, Topic, Truth};
+use super::prompt::{self, estimate, Prompt};
+use super::{memory, mentions, relations, Who};
+use crate::career::{agenda, news, Career, FixtureKind};
+use crate::date::Date;
+use crate::model::{Id, MediaReach, SquadRole, World};
+use crate::rng::{hash_str, Rng};
+
+/// Lines kept in the press book (what the manager has told the papers).
+const KEEP_SAID: usize = 40;
+crate::knobs! {
+    KNOBS in "press", group "talk", section "Press conferences";
+    /// How far back a reporter digs for an old quote.
+    MEMORY_DAYS: i64 = 150;
+    /// How far back a reporter digs for an old quote.
+    MAX_FOLLOW_UPS: u8 = 3;
+}
+
+crate::knobs! {
+    STORM_KNOBS in "press_storm", group "talk", section "Storming out of the press room";
+    /// Board confidence lost when you leave before the last question (capped by "AI-led press conferences > board per conference").
+    pub STORM_BOARD: f32 = 1.0 => [0.0, 10.0];
+    /// Trust every reporter in the room loses in you (those still waiting to ask also remember it).
+    pub STORM_TRUST: i32 = 2 => [0, 10];
+    /// Squad morale lost when the papers make a story of it (capped by "AI-led press conferences > squad per conference").
+    pub STORM_SQUAD: i32 = 1 => [0, 10];
+}
+
+/// True while a press conference still has questions to come: leaving now
+/// counts as storming out.
+pub fn storming_out(c: &chat::Conversation) -> bool {
+    c.open && c.presser.as_ref().is_some_and(|p| p.asked < p.planned)
+}
+
+crate::knobs! {
+    LED_KNOBS in "press_led", group "ai", section "AI-led press conferences";
+    /// 1 = with AI on, the model judges each answer at a press conference and decides what it does (inside the caps here); 0 = the game's own rules decide.
+    pub AI_DECIDES: u8 = 1 => [0, 1];
+    /// Most one answer can move the squad's morale (they read the papers).
+    pub SQUAD_ANSWER: i32 = 3 => [0, 10];
+    /// Most a whole press conference can move the squad's morale.
+    pub SQUAD_CONFERENCE: i32 = 6 => [0, 20];
+    /// Most one answer can move the board's confidence.
+    pub BOARD_ANSWER: f32 = 1.0 => [0.0, 5.0];
+    /// Most a whole press conference can move the board's confidence.
+    pub BOARD_CONFERENCE: f32 = 3.0 => [0.0, 10.0];
+    /// Most one answer can move the asking reporter's opinion of you.
+    pub REPORTER_ANSWER: i32 = 2 => [0, 5];
+    /// Most one answer can raise or cool the room's temperature.
+    pub HEAT_ANSWER: i32 = 2 => [0, 5];
+    /// Most one answer about a player can move his morale.
+    pub PLAYER_ANSWER: i32 = 6 => [0, 15];
+}
+
+/// The model's verdict on one answer at a press conference.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct PressVerdict {
+    /// How the answer came across, as one of the familiar press approaches.
+    pub read_as: Option<Approach>,
+    pub squad: f64,
+    pub board: f64,
+    pub reporter: f64,
+    pub heat: f64,
+    pub player: f64,
+    /// The asker presses the point.
+    pub follow_up: bool,
+    /// The angle the papers will take, in a few words.
+    pub headline: Option<String>,
+}
+
+fn approach_key(a: Approach) -> &'static str {
+    match a {
+        Approach::Confident => "confident",
+        Approach::BackPlayers => "back_players",
+        Approach::BlamePlayers => "blame_players",
+        Approach::Deflect => "deflect",
+        Approach::Humour => "humour",
+        Approach::MindGames => "mind_games",
+        _ => "calm",
+    }
+}
+
+const PRESS_APPROACHES: [Approach; 7] =
+    [Approach::Calm, Approach::Confident, Approach::BackPlayers, Approach::BlamePlayers, Approach::Deflect, Approach::Humour, Approach::MindGames];
+
+/// Reads the `changes` of a model's answer. `None` when broken: nothing
+/// changes, and the answer counts as calm.
+pub fn read_verdict(v: &serde_json::Value) -> Option<PressVerdict> {
+    use serde_json::Value;
+    let o = v.as_object()?;
+    let num = |k: &str| -> Option<f64> {
+        match o.get(k) {
+            None | Some(Value::Null) => Some(0.0),
+            Some(Value::Number(n)) => n.as_f64().filter(|x| x.is_finite()),
+            Some(Value::String(s)) => s.trim().trim_start_matches('+').parse::<f64>().ok().filter(|x| x.is_finite()),
+            _ => None,
+        }
+    };
+    let read_as = match o.get("read_as") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(s)) => {
+            let t = s.trim().to_lowercase().replace([' ', '-'], "_");
+            Some(*PRESS_APPROACHES.iter().find(|a| approach_key(**a) == t)?)
+        }
+        _ => return None,
+    };
+    let follow_up = match o.get("follow_up") {
+        None | Some(Value::Null) => false,
+        Some(Value::Bool(b)) => *b,
+        Some(Value::String(s)) => matches!(s.trim().to_lowercase().as_str(), "true" | "yes"),
+        _ => return None,
+    };
+    let headline = o
+        .get("headline")
+        .and_then(Value::as_str)
+        .map(|s| s.trim().trim_matches('"').chars().take(90).collect::<String>())
+        .filter(|s| !s.is_empty() && s != "null");
+    Some(PressVerdict {
+        read_as,
+        squad: num("squad_morale")?,
+        board: num("board_confidence")?,
+        reporter: num("reporter")?,
+        heat: num("heat")?,
+        player: num("player_morale")?,
+        follow_up,
+        headline,
+    })
+}
+
+/// Whether the model judges press answers (with AI on).
+pub fn ai_decides() -> bool {
+    AI_DECIDES() == 1
+}
+
+// ------------------------------------------------------------------ types
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum Style {
+    Hostile,
+    Probing,
+    Fair,
+    Friendly,
+    Tabloid,
+}
+
+impl Style {
+    pub fn label(self) -> &'static str {
+        match self {
+            Style::Hostile => "Hostile",
+            Style::Probing => "Probing",
+            Style::Fair => "Fair",
+            Style::Friendly => "Friendly",
+            Style::Tabloid => "Tabloid",
+        }
+    }
+
+    fn brief(self) -> &'static str {
+        match self {
+            Style::Hostile => "sceptical of the manager, pointed",
+            Style::Probing => "dogged, wants a straight answer",
+            Style::Fair => "measured and professional",
+            Style::Friendly => "warm, on good terms with the club",
+            Style::Tabloid => "chasing a headline, cheeky",
+        }
+    }
+}
+
+/// What a question is about.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum Angle {
+    Result,
+    Fixture,
+    Rivalry,
+    Table,
+    Tactics,
+    Transfers,
+    Player,
+    Injuries,
+    DressingRoom,
+    Discipline,
+    Board,
+    Future,
+    Fans,
+    Callback,
+    Human,
+}
+
+impl Angle {
+    pub fn label(self) -> &'static str {
+        match self {
+            Angle::Result => "The result",
+            Angle::Fixture => "Next match",
+            Angle::Rivalry => "Rivalry",
+            Angle::Table => "The table",
+            Angle::Tactics => "Tactics",
+            Angle::Transfers => "Transfers",
+            Angle::Player => "A player",
+            Angle::Injuries => "Injuries",
+            Angle::DressingRoom => "Dressing room",
+            Angle::Discipline => "Discipline",
+            Angle::Board => "The board",
+            Angle::Future => "Your future",
+            Angle::Fans => "The fans",
+            Angle::Callback => "Your own words",
+            Angle::Human => "Personal",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct Reporter {
+    pub id: Id,
+    pub name: String,
+    pub outlet: String,
+    pub outlet_id: Id,
+    /// Newspaper, radio, TV, fan site.
+    pub medium: String,
+    pub style: Style,
+    /// What they want to talk about.
+    pub angle: Angle,
+    /// How they feel about the manager today, -10 to 10.
+    pub warmth: i32,
+    pub asked: u8,
+    /// 1 sober to 100 sensational (their outlet's and their own).
+    pub sensational: u8,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct Question {
+    /// Index into the reporters.
+    pub by: usize,
+    pub angle: Angle,
+    pub text: String,
+    /// The person it is about.
+    #[serde(default)]
+    pub about: Option<Who>,
+    /// A follow-up to the last answer.
+    #[serde(default)]
+    pub follow_up: bool,
+    /// The manager's old words, read back to him.
+    #[serde(default)]
+    pub quote: Option<String>,
+}
+
+/// The next morning's papers.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct Headline {
+    pub outlet: String,
+    pub medium: String,
+    pub text: String,
+    /// "glowing", "neutral", "critical" or "sensational".
+    pub tone: String,
+    /// The line it was built on.
+    pub quote: String,
+    #[serde(default)]
+    pub by_ai: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct Presser {
+    pub reporters: Vec<Reporter>,
+    pub queue: Vec<Question>,
+    pub current: Option<Question>,
+    /// Questions asked so far (follow-ups included).
+    pub asked: u8,
+    /// Main questions the press officer allows.
+    pub planned: u8,
+    pub follow_ups: u8,
+    /// The room's temperature, -10 (warm) to 10 (hostile).
+    pub heat: i32,
+    /// "Pre-match", "Post-match", "Under pressure"...
+    pub occasion: String,
+    #[serde(default)]
+    pub headlines: Vec<Headline>,
+    /// Stances taken this time: (key, stance, quote).
+    #[serde(default)]
+    pub stances: Vec<(String, i8, String)>,
+    /// The manager contradicted something said before.
+    #[serde(default)]
+    pub caught_out: u8,
+    /// Angles the reporters took from the answers (AI-led), newest last.
+    #[serde(default)]
+    pub angles: Vec<String>,
+    /// Board confidence moved by this conference so far (AI-led).
+    #[serde(default)]
+    pub board_moved: f32,
+}
+
+impl Presser {
+    pub fn asker(&self) -> Option<&Reporter> {
+        self.current.as_ref().and_then(|q| self.reporters.get(q.by))
+    }
+
+    pub fn mood(&self) -> &'static str {
+        match self.heat {
+            h if h >= 6 => "Hostile",
+            h if h >= 3 => "Tense",
+            h if h >= -1 => "Lively",
+            h if h >= -4 => "Relaxed",
+            _ => "Warm",
+        }
+    }
+}
+
+/// Something the manager told the press.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct Said {
+    pub date: Date,
+    pub journalist: Id,
+    pub outlet: String,
+    /// "ambition", "player:12", "transfers", "sell:12", "future", "harmony".
+    pub key: String,
+    /// +1 or -1.
+    pub stance: i8,
+    pub text: String,
+}
+
+/// What the press remember, saved with the career.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct Book {
+    #[serde(default)]
+    pub said: Vec<Said>,
+}
+
+// ------------------------------------------------------------------ helpers
+
+fn club_name(world: &World, id: Id) -> String {
+    world.club(id).map(|c| c.name.clone()).unwrap_or_default()
+}
+
+fn short_quote(s: &str, n: usize) -> String {
+    let plain = mentions::plain(s);
+    let t = plain.trim();
+    if t.chars().count() <= n {
+        return t.to_string();
+    }
+    let mut out: String = t.chars().take(n).collect();
+    if let Some(i) = out.rfind(' ') {
+        out.truncate(i);
+    }
+    out.push('…');
+    out
+}
+
+fn pick<'a>(rng: &mut Rng, l: &[&'a str]) -> &'a str {
+    l[rng.range_u32(0, l.len() as u32 - 1) as usize]
+}
+
+/// The career club's last played match: (fixture, goals for, goals against).
+fn last_match(career: &Career) -> Option<(&crate::career::Fixture, u8, u8)> {
+    let club = career.club_id;
+    career.season.fixtures.iter().filter(|f| f.result.is_some() && (f.home == club || f.away == club)).max_by_key(|f| (f.date, f.id)).map(|f| {
+        let r = f.result.as_ref().unwrap();
+        if f.home == club {
+            (f, r.home_goals, r.away_goals)
+        } else {
+            (f, r.away_goals, r.home_goals)
+        }
+    })
+}
+
+/// Position, points, form in the league.
+fn standing(world: &World, career: &Career) -> Option<(usize, usize, Vec<char>, u16)> {
+    let league = world.club(career.club_id)?.competition_id;
+    let rows = career.table(league);
+    let pos = rows.iter().position(|r| r.club_id == career.club_id)?;
+    let r = &rows[pos];
+    if r.played == 0 {
+        return None;
+    }
+    Some((pos + 1, rows.len(), r.form.clone(), r.goals_against))
+}
+
+fn ordinal(n: usize) -> String {
+    let s = match (n % 10, n % 100) {
+        (1, x) if x != 11 => "st",
+        (2, x) if x != 12 => "nd",
+        (3, x) if x != 13 => "rd",
+        _ => "th",
+    };
+    format!("{n}{s}")
+}
+
+fn first(world: &World, who: Who) -> String {
+    super::room::person(world, who).map(|p| p.last_name.clone()).unwrap_or_default()
+}
+
+// --------------------------------------------------------------- the room
+
+fn style_of(world: &World, career: &Career, j: &crate::model::Journalist, sensational: u8) -> Style {
+    let rel = relations::get(world, career, Who::Journalist(j.id), Who::User);
+    if sensational >= 65 {
+        Style::Tabloid
+    } else if rel.trust <= -15 || j.bias >= 70 {
+        Style::Hostile
+    } else if rel.trust >= 25 || j.relationships >= 75 {
+        Style::Friendly
+    } else if j.persistence >= 65 || j.investigation >= 70 {
+        Style::Probing
+    } else {
+        Style::Fair
+    }
+}
+
+fn angle_of(j: &crate::model::Journalist, reach: MediaReach, style: Style) -> Angle {
+    let beat = j.beat.to_lowercase();
+    if beat.contains("transfer") {
+        Angle::Transfers
+    } else if beat.contains("investigat") {
+        Angle::DressingRoom
+    } else if beat.contains("fan") || reach == MediaReach::Fan {
+        Angle::Fans
+    } else if style == Style::Tabloid {
+        Angle::Player
+    } else if beat.contains("lower") || beat.contains("clubs") {
+        Angle::Tactics
+    } else {
+        Angle::Result
+    }
+}
+
+/// Picks the reporters who turn up.
+fn reporters(world: &World, career: &Career, n: usize, rng: &mut Rng) -> Vec<Reporter> {
+    let mut pool: Vec<&crate::model::Journalist> = world.journalists.iter().collect();
+    let mut out: Vec<Reporter> = Vec::new();
+    let mut outlets: Vec<Id> = Vec::new();
+    while out.len() < n && !pool.is_empty() {
+        let weights: Vec<f64> = pool
+            .iter()
+            .map(|j| {
+                let o = world.media_outlets.iter().find(|o| o.id == j.outlet_id);
+                let reach = match o.map(|o| o.reach) {
+                    Some(MediaReach::National) => 3.0,
+                    Some(MediaReach::Regional) => 2.0,
+                    _ => 1.5,
+                };
+                let fresh = if outlets.contains(&j.outlet_id) { 0.15 } else { 1.0 };
+                // Reporters who know the manager turn up more often.
+                let known = if career.talk.memory.of(Who::Journalist(j.id)).is_empty() { 1.0 } else { 1.8 };
+                (reach + f64::from(j.influence) / 40.0) * fresh * known
+            })
+            .collect();
+        let k = rng.weighted_index(&weights);
+        let j = pool.remove(k);
+        let o = world.media_outlets.iter().find(|o| o.id == j.outlet_id);
+        let sensational = ((u32::from(o.map(|o| o.sensationalism).unwrap_or(40)) + u32::from(j.sensationalism.max(1))) / 2) as u8;
+        let style = style_of(world, career, j, sensational);
+        let angle = angle_of(j, o.map(|o| o.reach).unwrap_or(MediaReach::National), style);
+        let rel = relations::get(world, career, Who::Journalist(j.id), Who::User);
+        let warmth = (i32::from(rel.trust) / 10).clamp(-5, 5)
+            + match style {
+                Style::Friendly => 2,
+                Style::Hostile => -2,
+                _ => 0,
+            };
+        outlets.push(j.outlet_id);
+        out.push(Reporter {
+            id: j.id,
+            name: j.person.full_name(),
+            outlet: o.map(|o| o.name.clone()).unwrap_or_else(|| "Freelance".into()),
+            outlet_id: j.outlet_id,
+            medium: o.map(|o| o.medium.clone()).unwrap_or_else(|| "newspaper".into()),
+            style,
+            angle,
+            warmth,
+            asked: 0,
+            sensational,
+        });
+    }
+    out
+}
+
+/// A question idea: what it is about, who it suits, how much it matters.
+struct Idea {
+    angle: Angle,
+    text: String,
+    about: Option<Who>,
+    weight: f64,
+    quote: Option<String>,
+}
+
+fn wrap(style: Style, text: &str, rng: &mut Rng) -> String {
+    let lead = match style {
+        Style::Hostile => pick(rng, &["", "Be honest with us. ", "People are asking: ", "With respect, "]),
+        Style::Probing => pick(rng, &["", "Can I press you on something? ", "Let me ask you directly. "]),
+        Style::Friendly => pick(rng, &["", "Morning. ", "Thanks for this. "]),
+        Style::Tabloid => pick(rng, &["", "Our readers want to know: ", "Go on then. "]),
+        Style::Fair => "",
+    };
+    format!("{lead}{text}")
+}
+
+/// Everything worth asking about today.
+fn ideas(world: &World, career: &Career, fixture: Option<u32>, rng: &mut Rng) -> (Vec<Idea>, String, i32) {
+    let user = career.club_id;
+    let mut out: Vec<Idea> = Vec::new();
+    let mut heat = 0;
+    let mut occasion = "Press conference".to_string();
+    let today = career.date;
+    let add = |out: &mut Vec<Idea>, angle: Angle, text: String, about: Option<Who>, weight: f64| out.push(Idea { angle, text, about, weight, quote: None });
+
+    // The last match, if it was recent (or the one this conference follows).
+    let post = fixture.and_then(|f| career.fixture(f)).filter(|f| f.result.is_some()).map(|f| f.id);
+    if let Some((f, gf, ga)) = last_match(career).filter(|(f, ..)| Some(f.id) == post || f.date.days_until(today) <= 3) {
+        let opp = club_name(world, if f.home == user { f.away } else { f.home });
+        occasion = "Post-match".into();
+        let score = format!("{gf}-{ga}");
+        let friendly = f.kind == FixtureKind::Friendly;
+        let t = match gf.cmp(&ga) {
+            _ if friendly => pick(
+                rng,
+                &[
+                    "{score} in the friendly with {opp}. What did you learn from it?",
+                    "A {score} friendly against {opp}. Who caught your eye?",
+                    "{score} with {opp}, only a friendly, but how far off full fitness are they?",
+                ],
+            ),
+            std::cmp::Ordering::Greater => {
+                heat -= 2;
+                pick(
+                    rng,
+                    &[
+                        "A {score} win over {opp}. How pleased are you with that?",
+                        "{score} against {opp}. Was that the performance you've been waiting for?",
+                        "Three points and {gf} goals against {opp}. Where did you win it?",
+                    ],
+                )
+            }
+            std::cmp::Ordering::Less => {
+                heat += 3;
+                pick(
+                    rng,
+                    &[
+                        "Beaten {score} by {opp}. What went wrong out there?",
+                        "A {score} defeat to {opp}. Is that acceptable at this club?",
+                        "{opp} beat you {score}. The fans left angry. What do you say to them?",
+                    ],
+                )
+            }
+            std::cmp::Ordering::Equal => pick(rng, &["{score} with {opp}. A point gained or two dropped?", "A {score} draw with {opp}. How do you sum it up?"]),
+        };
+        let text = t.replace("{score}", &score).replace("{opp}", &opp).replace("{gf}", &gf.to_string());
+        add(&mut out, Angle::Result, text, None, 10.0);
+        // What the manager did at the final whistle.
+        if let Some((q, h)) = crate::career::whistle::press_question(career, f.id, &opp) {
+            heat += h;
+            add(&mut out, if h > 0 { Angle::Discipline } else { Angle::Fans }, q, None, 9.0);
+        }
+        // What happened on the touchline.
+        if let Some((q, h)) = crate::career::confront::press_question(career, f.id, &opp) {
+            heat += h;
+            add(&mut out, Angle::Discipline, q, None, 9.5);
+        }
+        if ga >= 3 && !friendly {
+            add(&mut out, Angle::Tactics, format!("You've shipped {ga} today. Is the defence a worry?"), None, 5.0);
+        }
+        if friendly {
+            // Nobody boos a friendly.
+        } else if gf > ga {
+            add(&mut out, Angle::Fans, "The fans were in great voice today. What does that support mean to the players?".into(), None, 2.5);
+        } else if gf < ga {
+            add(&mut out, Angle::Fans, "There were boos at the final whistle. Do the fans have a point?".into(), None, 4.0);
+        }
+        // The man of the moment: a scorer.
+        if let Some(r) = &f.result {
+            if let Some(g) = r.goals.iter().rev().find(|g| world.player(g.player).is_some_and(|p| p.club_id == Some(user))) {
+                let n = first(world, Who::Player(g.player));
+                add(&mut out, Angle::Player, format!("{n} got on the scoresheet. How important is he to this side?"), Some(Who::Player(g.player)), 3.5);
+            }
+        }
+    }
+
+    // The next match.
+    if let Some(next) = career.next_fixture() {
+        let opp_id = if next.home == user { next.away } else { next.home };
+        let opp = club_name(world, opp_id);
+        let rival = world.club(user).is_some_and(|c| c.rival_ids.contains(&opp_id));
+        let days = today.days_until(next.date);
+        if occasion == "Press conference" && days <= 3 {
+            occasion = "Pre-match".into();
+        }
+        if rival {
+            add(
+                &mut out,
+                Angle::Rivalry,
+                format!("It's {opp} next. The derby. What does this one mean to you, and to the city?"),
+                None,
+                if days <= 7 { 8.0 } else { 3.0 },
+            );
+            add(
+                &mut out,
+                Angle::Rivalry,
+                format!("Their camp have been saying {opp} will be too strong for you. Any response?"),
+                None,
+                if days <= 7 { 4.0 } else { 1.0 },
+            );
+        } else {
+            let what = match next.kind {
+                FixtureKind::League => "next",
+                FixtureKind::Cup => "in the cup",
+                FixtureKind::Playoff => "in the play-off",
+                FixtureKind::Friendly => "in a friendly",
+            };
+            add(&mut out, Angle::Fixture, format!("{opp} {what}. What are you expecting from them?"), None, if days <= 4 { 7.0 } else { 2.5 });
+        }
+    }
+
+    // The table and the form.
+    if let Some((pos, of, form, ga)) = standing(world, career) {
+        let lost = form.iter().rev().take(5).filter(|c| **c == 'L').count();
+        let won = form.iter().rev().take(5).filter(|c| **c == 'W').count();
+        if lost >= 3 {
+            heat += 3;
+            occasion = "Under pressure".into();
+            add(&mut out, Angle::Table, format!("That's {lost} defeats in five. How worried are you?"), None, 8.0);
+        } else if won >= 4 {
+            heat -= 2;
+            add(&mut out, Angle::Table, format!("{won} wins from five. Can anyone stop this side?"), None, 6.0);
+        }
+        let top = pos <= 2;
+        let bottom = pos + 3 > of;
+        let t = if top {
+            format!("You're {} in the table. Is this a title challenge now?", ordinal(pos))
+        } else if bottom {
+            heat += 1;
+            format!("{} in the table. Are you in a relegation fight?", ordinal(pos))
+        } else {
+            format!("You sit {} in the table. Where does this season end?", ordinal(pos))
+        };
+        add(&mut out, Angle::Table, t, None, 5.0);
+        if ga >= 15 && usize::from(ga) > of {
+            add(&mut out, Angle::Tactics, format!("{ga} goals conceded already. Are you set up too openly?"), None, 3.0);
+        }
+    }
+
+    // Injuries.
+    let hurt: Vec<(Id, u16)> = world
+        .squad(user)
+        .filter(|p| p.squad == SquadRole::Senior)
+        .filter_map(|p| career.players.get(&p.id).filter(|s| s.injury_days > 0).map(|s| (p.id, s.injury_days)))
+        .collect();
+    if let Some(&(pid, days)) = hurt.iter().max_by_key(|(id, d)| (*d, world.player(*id).map(|p| p.ability).unwrap_or(0))) {
+        let n = first(world, Who::Player(pid));
+        let t = if hurt.len() >= 4 {
+            format!("{} players in the treatment room. Is your training to blame?", hurt.len())
+        } else if days >= 28 {
+            format!("{n} looks set for a long spell out. How big a blow is that?")
+        } else {
+            format!("Any news on {n}? When will he be back?")
+        };
+        add(&mut out, Angle::Injuries, t, Some(Who::Player(pid)), 4.0);
+    }
+
+    // Top scorer, and the big names.
+    let star = world
+        .squad(user)
+        .filter(|p| p.squad == SquadRole::Senior && p.loan.is_none())
+        .max_by_key(|p| (career.players.get(&p.id).map(|s| s.goals).unwrap_or(0), p.ability));
+    if let Some(p) = star {
+        let goals = career.players.get(&p.id).map(|s| s.goals).unwrap_or(0);
+        let n = p.person.last_name.clone();
+        if goals >= 3 {
+            add(&mut out, Angle::Player, format!("{n} has {goals} goals already. Big clubs will be watching. Is he for sale?"), Some(Who::Player(p.id)), 4.5);
+        } else {
+            add(&mut out, Angle::Player, format!("What do you need from {n} this season?"), Some(Who::Player(p.id)), 1.5);
+        }
+    }
+
+    // A player whose ups and downs are out in the open (Performance Dynamics).
+    let mut public: Vec<(Id, crate::pds::Kind, String, f32)> = Vec::new();
+    for p in world.squad(user).filter(|p| p.squad == SquadRole::Senior) {
+        for st in career.pds.players.get(&p.id).into_iter().flatten() {
+            let d = crate::pds::def(st.kind);
+            if st.known && d.vis == crate::pds::Vis::Public && d.scope == crate::pds::Scope::Player {
+                public.push((p.id, st.kind, st.cause.clone(), st.power * if d.good { 1.0 } else { 1.2 }));
+            }
+        }
+    }
+    if let Some((pid, kind, cause, _)) = public.into_iter().max_by(|a, b| a.3.total_cmp(&b.3)) {
+        let n = first(world, Who::Player(pid));
+        let d = crate::pds::def(kind);
+        let t = if d.good {
+            format!("{n} has really caught the eye lately ({cause}). What's got into him?")
+        } else {
+            format!("Things haven't been easy for {n} lately ({cause}). Is he struggling?")
+        };
+        add(&mut out, Angle::Player, t, Some(Who::Player(pid)), 4.0);
+    }
+
+    // An unhappy player, if the papers have got wind of it.
+    for f in career.talk.facts.iter().rev().filter(|f| f.scope == Scope::Public && f.clubs.contains(&user) && f.date.days_until(today) <= 14).take(30) {
+        let about = f.about.iter().copied().find(|w| matches!(w, Who::Player(_)));
+        match f.topic {
+            Topic::Morale => add(&mut out, Angle::DressingRoom, format!("The papers say: {} Is that true?", f.text.trim_end_matches('.')), about, 5.0),
+            Topic::Discipline | Topic::Media if about.is_some() => {
+                add(&mut out, Angle::Discipline, format!("{} Will there be consequences?", f.text.trim()), about, 4.5);
+            }
+            Topic::Transfer => {
+                let rumour = f.truth != Truth::True;
+                let t = if rumour {
+                    format!("The talk is that {} Anything in it?", lower_first(f.text.trim()))
+                } else {
+                    format!("{} Any more business to come?", f.text.trim())
+                };
+                add(&mut out, Angle::Transfers, t, about, if rumour { 5.0 } else { 3.5 });
+            }
+            _ => {}
+        }
+    }
+    // Unhappy players the reporters have heard of through the grapevine.
+    if let Some(p) = world
+        .squad(user)
+        .filter(|p| p.squad == SquadRole::Senior && career.talk.mood(p.id) <= -35)
+        .max_by_key(|p| (p.ability, std::cmp::Reverse(career.talk.mood(p.id))))
+    {
+        let n = p.person.last_name.clone();
+        add(&mut out, Angle::DressingRoom, format!("We're hearing {n} isn't happy at the club. Can you shed any light on that?"), Some(Who::Player(p.id)), 4.0);
+    }
+
+    // The window.
+    let d = today;
+    if d.month == 1 || d.month == 7 || d.month == 8 {
+        add(&mut out, Angle::Transfers, "The window's open. Are you in the market, and who are you looking at?".into(), None, 4.0);
+    }
+
+    // The board, and the manager's own future.
+    let conf = career.clubs.get(&user).map(|c| c.board_confidence).unwrap_or(50.0);
+    if conf < 35.0 {
+        heat += 2;
+        add(&mut out, Angle::Future, "There are reports the board are losing patience. Is your job under threat?".into(), None, 7.0);
+    } else if conf >= 75.0 {
+        add(&mut out, Angle::Future, "You're being linked with bigger jobs. Would you ever be tempted away?".into(), None, 2.5);
+    }
+    if agenda::crisis(world, career).is_some() {
+        heat += 1;
+    }
+
+    // Callbacks: the manager's own words.
+    for s in career.talk.press.said.iter().rev().filter(|s| s.date.days_until(today) <= MEMORY_DAYS() && s.date.days_until(today) >= 7).take(6) {
+        let when = super::day_text(s.date);
+        let t = format!("On {when} you told us \"{}\". Do you still stand by that?", short_quote(&s.text, 90));
+        out.push(Idea { angle: Angle::Callback, text: t, about: None, weight: 3.0 + rng.f64() * 2.0, quote: Some(s.text.clone()) });
+    }
+
+    // Fillers.
+    let played = career.season.fixtures.iter().filter(|f| f.result.is_some() && (f.home == user || f.away == user)).count();
+    if played <= 2 {
+        add(&mut out, Angle::Human, format!("How are you settling in at {}?", club_name(world, user)), None, 3.0);
+    }
+    add(&mut out, Angle::Human, "Away from football, how do you switch off at the moment?".into(), None, 0.8);
+    add(&mut out, Angle::Tactics, "Is there anything you want to change in the way the side plays?".into(), None, 1.2);
+    add(&mut out, Angle::Fans, "What's your message to the supporters this week?".into(), None, 1.0);
+    if out.iter().all(|i| i.angle != Angle::Table) {
+        add(&mut out, Angle::Table, format!("How are things at {} at the moment?", club_name(world, user)), None, 1.0);
+    }
+    (out, occasion, heat)
+}
+
+fn lower_first(s: &str) -> String {
+    let mut c = s.chars();
+    match c.next() {
+        Some(f)
+            if !s.starts_with(|c: char| {
+                c.is_uppercase() && s.split_whitespace().next().is_some_and(|w| w.len() > 1 && w.chars().nth(1).is_some_and(|x| x.is_uppercase()))
+            }) =>
+        {
+            // Leave names alone: only lower an opening "The"/"A".
+            let w = s.split_whitespace().next().unwrap_or("");
+            if ["The", "A", "An", "There", "It"].contains(&w) {
+                f.to_lowercase().collect::<String>() + c.as_str()
+            } else {
+                s.to_string()
+            }
+        }
+        _ => s.to_string(),
+    }
+}
+
+/// Sets up the room for a press conference.
+pub fn open(world: &World, career: &Career, fixture: Option<u32>, conv_id: u32) -> Option<Presser> {
+    if world.journalists.is_empty() {
+        return None;
+    }
+    let mut rng = Rng::new(career.seed ^ hash_str(&format!("presser-{}-{conv_id}", career.date)));
+    let (mut ideas, occasion, heat) = ideas(world, career, fixture, &mut rng);
+    let big = ideas.iter().any(|i| matches!(i.angle, Angle::Rivalry) && i.weight >= 4.0);
+    let mut planned: i32 = 4;
+    if occasion == "Post-match" {
+        planned += 1;
+    }
+    if occasion == "Under pressure" || heat >= 4 {
+        planned += 1;
+    }
+    if big {
+        planned += 1;
+    }
+    planned += rng.range_i64(0, 1) as i32;
+    let planned = planned.clamp(4, 8) as u8;
+    let n = (usize::from(planned) / 2 + 2).clamp(3, 6).min(world.journalists.len());
+    let reps = reporters(world, career, n, &mut rng);
+
+    // Best ideas first, with some chance; one per angle mostly.
+    for i in ideas.iter_mut() {
+        i.weight *= 0.75 + rng.f64() * 0.5;
+    }
+    ideas.sort_by(|a, b| b.weight.total_cmp(&a.weight));
+    let mut chosen: Vec<Idea> = Vec::new();
+    for idea in ideas {
+        if chosen.len() >= usize::from(planned) {
+            break;
+        }
+        let same = chosen.iter().filter(|c| c.angle == idea.angle).count();
+        if same >= 1 && !matches!(idea.angle, Angle::Player | Angle::Callback) || same >= 2 {
+            continue;
+        }
+        if idea.about.is_some() && chosen.iter().any(|c| c.about == idea.about) {
+            continue;
+        }
+        chosen.push(idea);
+    }
+    // Who asks what: the reporter whose angle it is, or whoever has asked least.
+    let mut asked = vec![0u8; reps.len()];
+    let mut queue: Vec<Question> = Vec::new();
+    for idea in chosen {
+        let by = reps
+            .iter()
+            .enumerate()
+            .min_by_key(|(i, r)| {
+                let fit = if r.angle == idea.angle { 0 } else { 2 };
+                let hostile_fit = if matches!(idea.angle, Angle::Future | Angle::Callback | Angle::Discipline)
+                    && matches!(r.style, Style::Hostile | Style::Probing | Style::Tabloid)
+                {
+                    -1
+                } else {
+                    0
+                };
+                (i32::from(asked[*i]) * 3 + fit + hostile_fit, *i)
+            })
+            .map(|(i, _)| i)
+            .unwrap_or(0);
+        asked[by] += 1;
+        let text = wrap(reps[by].style, &idea.text, &mut rng);
+        queue.push(Question { by, angle: idea.angle, text, about: idea.about, follow_up: false, quote: idea.quote });
+    }
+    let base = reps.iter().map(|r| -r.warmth).sum::<i32>() / reps.len().max(1) as i32;
+    let mut p = Presser {
+        reporters: reps,
+        queue,
+        current: None,
+        asked: 0,
+        planned,
+        follow_ups: 0,
+        heat: (heat + base).clamp(-10, 10),
+        occasion,
+        headlines: vec![],
+        stances: vec![],
+        caught_out: 0,
+        angles: Vec::new(),
+        board_moved: 0.0,
+    };
+    next(&mut p);
+    Some(p)
+}
+
+/// Moves to the next question in the queue.
+fn next(p: &mut Presser) -> bool {
+    if p.queue.is_empty() {
+        p.current = None;
+        return false;
+    }
+    let q = p.queue.remove(0);
+    if let Some(r) = p.reporters.get_mut(q.by) {
+        r.asked += 1;
+    }
+    p.asked += 1;
+    p.current = Some(q);
+    true
+}
+
+/// "Name (Outlet)", for the transcript.
+pub fn speaker(r: &Reporter) -> String {
+    format!("{} · {}", r.name, r.outlet)
+}
+
+/// The opening lines: the press officer starts things, the first reporter asks.
+pub fn opening(p: &Presser) -> Vec<Turn> {
+    let mut out = Vec::new();
+    let room: Vec<String> = p.reporters.iter().map(|r| r.outlet.clone()).collect();
+    let line = format!(
+        "{} reporters are in: {}. The press officer opens: \"Right, we'll make a start. {} questions today, please.\"",
+        p.reporters.len(),
+        room.join(", "),
+        match p.planned {
+            4 => "Four",
+            5 => "Five",
+            6 => "Six",
+            7 => "Seven",
+            _ => "Eight",
+        }
+    );
+    out.push(Turn { user: false, text: line, tone: Some("room".into()), by_ai: false, note: None, speaker: None, pace: None, mood: None });
+    if let (Some(q), Some(r)) = (&p.current, p.asker()) {
+        out.push(Turn { user: false, text: q.text.clone(), tone: None, by_ai: false, note: None, speaker: Some(speaker(r)), pace: None, mood: None });
+    }
+    out
+}
+
+// ------------------------------------------------------------------ stances
+
+/// What the answer commits the manager to, if anything: (key, stance).
+fn stance(q: &Question, a: Approach, said: &str) -> Option<(String, i8)> {
+    let t = mentions::plain(said).to_lowercase();
+    let has = |ws: &[&str]| ws.iter().any(|w| t.contains(w));
+    match q.angle {
+        Angle::Table | Angle::Result | Angle::Rivalry | Angle::Fixture | Angle::Callback => {
+            if has(&["title", "promotion", "win the league", "going up", "top two", "champions", "trophy", "win everything", "top of the"])
+                || a == Approach::Confident
+            {
+                Some(("ambition".into(), 1))
+            } else if has(&["survival", "stay up", "realistic", "consolidate", "rebuild", "mid-table", "transition", "not our level"]) {
+                Some(("ambition".into(), -1))
+            } else {
+                None
+            }
+        }
+        Angle::Player | Angle::DressingRoom | Angle::Discipline | Angle::Injuries => {
+            let who = match q.about {
+                Some(Who::Player(id)) => id,
+                _ => return None,
+            };
+            let sale = has(&["for sale", "sell", "leave", "offers", "price", "staying", "going nowhere", "not going anywhere"]);
+            if sale {
+                let s = if has(&["not for sale", "staying", "going nowhere", "not going anywhere", "won't sell", "will not sell", "isn't for sale"]) {
+                    -1
+                } else {
+                    1
+                };
+                return Some((format!("sell:{who}"), s));
+            }
+            if a == Approach::BackPlayers
+                || has(&["proud", "brilliant", "class", "important", "fantastic", "trust him", "love him", "happy with him", "top player"])
+            {
+                Some((format!("player:{who}"), 1))
+            } else if a == Approach::BlamePlayers || has(&["not good enough", "disappoint", "poor", "needs to improve", "unacceptable", "let us down"]) {
+                Some((format!("player:{who}"), -1))
+            } else {
+                None
+            }
+        }
+        Angle::Transfers => {
+            if has(&["no more", "happy with the squad", "not looking", "nobody is leaving", "no one is leaving", "done our business", "not in the market"]) {
+                Some(("transfers".into(), -1))
+            } else if has(&["looking", "more to come", "want to add", "strengthen", "in the market", "targets", "one or two"]) {
+                Some(("transfers".into(), 1))
+            } else {
+                None
+            }
+        }
+        Angle::Future | Angle::Board => {
+            if has(&["committed", "staying", "not going anywhere", "here for the long", "love this club", "finish the job"]) || a == Approach::Confident {
+                Some(("future".into(), 1))
+            } else if has(&["never say never", "we'll see", "can't promise", "who knows", "ambitions elsewhere"]) {
+                Some(("future".into(), -1))
+            } else {
+                None
+            }
+        }
+        _ => None,
+    }
+}
+
+fn stance_words(key: &str, s: i8) -> &'static str {
+    match (key.split(':').next().unwrap_or(""), s > 0) {
+        ("ambition", true) => "aiming high",
+        ("ambition", false) => "playing expectations down",
+        ("player", true) => "backing him",
+        ("player", false) => "criticising him",
+        ("sell", true) => "open to selling",
+        ("sell", false) => "saying he is not for sale",
+        ("transfers", true) => "wanting more signings",
+        ("transfers", false) => "saying the business is done",
+        ("future", true) => "committed to the club",
+        ("future", false) => "keeping options open",
+        _ => "",
+    }
+}
+
+/// An old line that says the opposite.
+fn contradiction(career: &Career, key: &str, s: i8) -> Option<Said> {
+    career.talk.press.said.iter().rev().find(|x| x.key == key && x.stance == -s && x.date.days_until(career.date) <= MEMORY_DAYS()).cloned()
+}
+
+// ------------------------------------------------------------------ a turn
+
+/// What one answer does, worked out before anything changes (so the prompt
+/// for a model and the result agree).
+#[derive(Debug, Clone)]
+pub struct Answer {
+    pub approach: Approach,
+    pub said: String,
+    pub stance: Option<(String, i8)>,
+    pub caught: Option<Said>,
+    /// The asker's reaction (template key) and the room's.
+    pub reaction: &'static str,
+    pub room: Option<String>,
+    pub heat: i32,
+    pub warmth: i32,
+    pub squad: i32,
+    pub board: f32,
+    /// A player's mood, for a question about him.
+    pub player: Option<(Id, i32)>,
+    /// The next question (a follow-up, or the next in the queue), or None when done.
+    pub next: Option<Question>,
+    pub follow_up: bool,
+    pub last: bool,
+}
+
+fn reaction_key(a: Approach, q: &Question, r: &Reporter) -> &'static str {
+    match a {
+        Approach::Confident => "confident",
+        Approach::BackPlayers => "back",
+        Approach::BlamePlayers => "blame",
+        Approach::Deflect => {
+            if matches!(r.style, Style::Hostile | Style::Probing) {
+                "deflect_hard"
+            } else {
+                "deflect"
+            }
+        }
+        Approach::Humour => "humour",
+        Approach::MindGames => "mind_games",
+        _ if q.angle == Angle::Human => "human",
+        _ => "calm",
+    }
+}
+
+fn room_line(a: Approach, heat: i32, rng: &mut Rng) -> Option<String> {
+    let l: &[&str] = match a {
+        Approach::BlamePlayers => {
+            &["Pens scribble furiously.", "A murmur goes round the room. That's tomorrow's back page.", "Several reporters look up at once."]
+        }
+        Approach::Confident => &["Cameras flash.", "A couple of reporters exchange glances. Bold.", "That gets the room's attention."],
+        Approach::Humour => &["A ripple of laughter round the room.", "Even the press officer smiles.", "The room relaxes a little."],
+        Approach::Deflect if heat >= 3 => {
+            &["A groan from the back of the room.", "Hands shoot up for a follow-up.", "Someone mutters \"answer the question\"."]
+        }
+        Approach::MindGames => &["Phones come out. That will be online in minutes.", "The room buzzes.", "A reporter at the back grins."],
+        Approach::BackPlayers => &["Heads nod around the room.", "A few reporters underline that line."],
+        _ => {
+            return if rng.chance(0.25) {
+                Some(pick(rng, &["Keyboards clatter.", "The room waits for the next question.", "A few hands go up."]).to_string())
+            } else {
+                None
+            }
+        }
+    };
+    if rng.chance(0.75) {
+        Some(pick(rng, l).to_string())
+    } else {
+        None
+    }
+}
+
+/// A follow-up to a dodge, or a pounce on a bold line.
+fn follow_up(p: &Presser, a: Approach, said: &str, q: &Question, rng: &mut Rng) -> Option<Question> {
+    if p.follow_ups >= MAX_FOLLOW_UPS() || q.follow_up {
+        return None;
+    }
+    let r = p.reporters.get(q.by)?;
+    let words = mentions::plain(said).split_whitespace().count();
+    // A dodge, or a one-line brush-off.
+    let dodged = a == Approach::Deflect || words <= 3 && q.angle != Angle::Human;
+    if dodged && (matches!(r.style, Style::Hostile | Style::Probing | Style::Tabloid) || p.heat >= 3) && rng.chance(0.75) {
+        let t = pick(
+            rng,
+            &[
+                "Sorry, but you haven't really answered that. {q}",
+                "With respect, that's not an answer. Let me try again: {q}",
+                "I'll ask it another way, then. Yes or no?",
+                "Come on. The supporters deserve a straight answer to that.",
+            ],
+        );
+        let short = short_quote(&q.text, 110);
+        return Some(Question { by: q.by, angle: q.angle, text: t.replace("{q}", &short), about: q.about, follow_up: true, quote: None });
+    }
+    // A bold line: the tabloids want more.
+    let tab = p.reporters.iter().position(|x| x.style == Style::Tabloid).unwrap_or(q.by);
+    if a == Approach::BlamePlayers && rng.chance(0.7) {
+        let t = match q.about {
+            Some(_) => "So is he going to be dropped?",
+            None => pick(rng, &["Which players are you talking about?", "Strong words. Are you saying some of them aren't good enough for this club?"]),
+        };
+        return Some(Question { by: tab, angle: Angle::DressingRoom, text: t.into(), about: q.about, follow_up: true, quote: None });
+    }
+    if a == Approach::Confident && matches!(q.angle, Angle::Table | Angle::Result | Angle::Rivalry) && rng.chance(0.45) {
+        let t = pick(rng, &["So you're guaranteeing it?", "Is that a promise to the fans?", "Will you put your job on that?"]);
+        return Some(Question { by: tab, angle: q.angle, text: t.into(), about: None, follow_up: true, quote: None });
+    }
+    if a == Approach::MindGames && rng.chance(0.5) {
+        return Some(Question {
+            by: tab,
+            angle: Angle::Rivalry,
+            text: "Are you trying to get under their skin?".into(),
+            about: None,
+            follow_up: true,
+            quote: None,
+        });
+    }
+    None
+}
+
+/// Works out an answer: effects, reactions and the next question.
+pub fn answer(world: &World, career: &Career, conv: &Conversation, text: &str, a: Approach) -> Option<Answer> {
+    answer_with(world, career, conv, text, a, None)
+}
+
+/// [`answer`], with `follow` deciding whether the asker presses the point
+/// (the model's call in AI-led press conferences; `None`: the rules').
+fn answer_with(world: &World, career: &Career, conv: &Conversation, text: &str, a: Approach, follow: Option<bool>) -> Option<Answer> {
+    let p = conv.presser.as_ref()?;
+    let q = p.current.clone()?;
+    let r = p.reporters.get(q.by)?.clone();
+    let said = chat::press_line(text, a);
+    let mut rng = Rng::new(career.seed ^ hash_str(&format!("press-{}-{}", conv.id, conv.turns.len())));
+    let mut ans = Answer {
+        approach: a,
+        said: said.clone(),
+        stance: stance(&q, a, &said),
+        caught: None,
+        reaction: reaction_key(a, &q, &r),
+        room: None,
+        heat: 0,
+        warmth: 0,
+        squad: 0,
+        board: 0.0,
+        player: None,
+        next: None,
+        follow_up: false,
+        last: false,
+    };
+    // What it does, by approach.
+    match a {
+        Approach::Confident => {
+            ans.board = 1.0;
+            ans.squad = 1;
+            ans.heat = 1;
+        }
+        Approach::BackPlayers => {
+            ans.squad = 3;
+            ans.heat = -1;
+            ans.warmth = if r.style == Style::Friendly { 1 } else { 0 };
+        }
+        Approach::BlamePlayers => {
+            ans.squad = -4;
+            ans.board = 0.5;
+            ans.heat = 2;
+            ans.warmth = if r.style == Style::Tabloid { 2 } else { 0 };
+        }
+        Approach::Deflect => {
+            ans.heat = 1;
+            ans.warmth = -2;
+        }
+        Approach::Humour => {
+            ans.heat = -2;
+            ans.warmth = 2;
+        }
+        Approach::MindGames => {
+            ans.board = 0.5;
+            ans.squad = 1;
+            ans.heat = 2;
+            ans.warmth = if r.style == Style::Tabloid { 2 } else { 0 };
+        }
+        _ => {
+            ans.heat = -1;
+            ans.warmth = 1;
+        }
+    }
+    // A question about one player: he reads it.
+    if let Some(Who::Player(pid)) = q.about {
+        if world.player(pid).is_some_and(|pl| pl.club_id == Some(career.club_id)) {
+            let m = match (a, ans.stance.as_ref().map(|(k, s)| (k.starts_with("player"), *s))) {
+                (Approach::BlamePlayers, _) | (_, Some((true, -1))) => -6,
+                (Approach::BackPlayers, _) | (_, Some((true, 1))) => 3,
+                _ => 0,
+            };
+            if m != 0 {
+                ans.player = Some((pid, m));
+            }
+        }
+    }
+    // Said the opposite before? Someone will notice.
+    if let Some((k, s)) = &ans.stance {
+        if let Some(old) = contradiction(career, k, *s) {
+            ans.caught = Some(old);
+            ans.heat += 2;
+            ans.board -= 0.5;
+        }
+        if let Some((_, s2, _)) = p.stances.iter().find(|(k2, ..)| k2 == k) {
+            if *s2 != *s && ans.caught.is_none() {
+                ans.caught = Some(Said {
+                    date: career.date,
+                    journalist: r.id,
+                    outlet: r.outlet.clone(),
+                    key: k.clone(),
+                    stance: *s2,
+                    text: "earlier in this press conference".into(),
+                });
+                ans.heat += 1;
+            }
+        }
+    }
+    ans.room = room_line(a, p.heat + ans.heat, &mut rng);
+    // What comes next.
+    let mut p2 = p.clone();
+    if let Some(old) = &ans.caught {
+        let by = p2.reporters.iter().position(|x| x.id == old.journalist).unwrap_or(q.by);
+        let when = if old.date == career.date { "A minute ago".to_string() } else { format!("On {}", super::day_text(old.date)) };
+        let t = if old.text == "earlier in this press conference" {
+            format!("Hang on. {when} you were {}. Now you're {}. Which is it?", stance_words(&old.key, old.stance), stance_words(&old.key, -old.stance))
+        } else {
+            format!(
+                "Hold on. {when} you told {} \"{}\". That's not what you're saying now. Which is it?",
+                if by < p2.reporters.len() && p2.reporters[by].id == old.journalist { "me".to_string() } else { old.outlet.clone() },
+                short_quote(&old.text, 90)
+            )
+        };
+        ans.next = Some(Question { by, angle: Angle::Callback, text: t, about: q.about, follow_up: true, quote: Some(old.text.clone()) });
+        ans.follow_up = true;
+    } else if let Some(fq) = match follow {
+        None => follow_up(&p2, a, &said, &q, &mut rng),
+        Some(true) if p2.follow_ups < MAX_FOLLOW_UPS() && !q.follow_up => {
+            let t = format!("Can I just press you on that? {}", short_quote(&q.text, 110));
+            Some(Question { by: q.by, angle: q.angle, text: t, about: q.about, follow_up: true, quote: None })
+        }
+        Some(_) => None,
+    } {
+        ans.next = Some(fq);
+        ans.follow_up = true;
+    } else if p2.asked >= p2.planned || !next(&mut p2) {
+        ans.next = None;
+    } else {
+        ans.next = p2.current.clone();
+    }
+    ans.last = ans.next.as_ref().is_some_and(|n| !n.follow_up) && p2.asked >= p2.planned;
+    Some(ans)
+}
+
+fn reaction_line(key: &str, r: &Reporter, rng: &mut Rng) -> String {
+    let l: &[&str] = match (key, r.style) {
+        ("confident", Style::Tabloid) => &["Now that's a headline.", "Bold. I like it.", "Lovely. The back page writes itself."],
+        ("confident", Style::Hostile) => &["We'll see.", "Big words, given recent weeks.", "Brave. We'll hold you to that."],
+        ("confident", _) => &["Bold words.", "That's a big statement.", "The fans will like hearing that."],
+        ("back", _) => &["Strong support for the squad, then.", "The players will appreciate that.", "Loyal to the end."],
+        ("blame", Style::Tabloid) => &["Ooh. That's going to sting in the dressing room.", "Now we're talking."],
+        ("blame", _) => &["That's a strong criticism of your own players.", "Harsh words for the dressing room.", "That's quite something to say in public."],
+        ("deflect_hard", _) => &["That's not really an answer.", "You're not giving much away.", "I'll take that as a no comment, then."],
+        ("deflect", _) => &["Fair enough.", "Understood. Moving on.", "Okay, we'll leave that one."],
+        ("humour", _) => &["Ha. Very good.", "Fair play.", "You should do stand-up."],
+        ("mind_games", _) => &["They'll have read that before you've left the building.", "Fighting talk.", "Let the games begin."],
+        ("human", _) => &["Thanks, that's nice to hear.", "Appreciated.", "Good to hear."],
+        _ => &["Thanks.", "Right.", "Understood.", "Okay."],
+    };
+    pick(rng, l).to_string()
+}
+
+/// The prompt for a model to word the asker's reaction and the next question.
+pub fn plan(world: &World, career: &Career, conv: &Conversation, text: &str, a: Approach, rich: u8) -> Option<Plan> {
+    let ans = answer(world, career, conv, text, a)?;
+    let p = conv.presser.as_ref()?;
+    let q = p.current.as_ref()?;
+    let r = p.reporters.get(q.by)?;
+    let mut rng = Rng::new(career.seed ^ hash_str(&format!("press-r-{}-{}", conv.id, conv.turns.len())));
+    let fallback_reaction = reaction_line(ans.reaction, r, &mut rng);
+    let fallback = match &ans.next {
+        Some(n) => format!("{fallback_reaction} | {}", n.text),
+        None => fallback_reaction.clone(),
+    };
+    let club = club_name(world, career.club_id);
+    let me = super::user_title(world, career);
+    let mut system = format!(
+        "You voice the reporters at a football press conference with {me} of {club}, {} on {}. The room is {}.\n",
+        p.occasion.to_lowercase(),
+        career.date,
+        p.mood().to_lowercase()
+    );
+    system.push_str("Reporters:\n");
+    for x in &p.reporters {
+        system.push_str(&format!("- {} ({}, {}): {}; cares about {}.\n", x.name, x.outlet, x.medium, x.style.brief(), x.angle.label().to_lowercase()));
+    }
+    // Public facts the asker knows.
+    let n_facts = match rich {
+        0 => 3,
+        1 => 5,
+        _ => 8,
+    };
+    let people: Vec<Who> = q.about.into_iter().collect();
+    let facts = prompt::ranked_facts(
+        world,
+        career,
+        Who::Journalist(r.id),
+        &people,
+        &[career.club_id],
+        &[Topic::Result, Topic::Table, Topic::Transfer, Topic::Morale, Topic::Injury],
+    );
+    let lines: Vec<String> =
+        facts.iter().filter(|(f, _)| f.scope == Scope::Public).take(n_facts).map(|(f, _)| format!("- {}", short_quote(&f.text, 140))).collect();
+    if !lines.is_empty() {
+        system.push_str("Public facts:\n");
+        system.push_str(&lines.join("\n"));
+        system.push('\n');
+    }
+    if rich > 0 {
+        let old: Vec<String> = career
+            .talk
+            .press
+            .said
+            .iter()
+            .rev()
+            .take(if rich >= 2 { 3 } else { 2 })
+            .map(|s| format!("\"{}\" ({})", short_quote(&s.text, 80), super::day_text(s.date)))
+            .collect();
+        if !old.is_empty() {
+            system.push_str(&format!("The manager told the press before: {}\n", old.join("; ")));
+        }
+    }
+    let gist = match ans.reaction {
+        "confident" => "a bold claim",
+        "back" => "backing the players",
+        "blame" => "criticising the players in public",
+        "deflect" | "deflect_hard" => "a dodge",
+        "humour" => "a joke",
+        "mind_games" => "mind games aimed at the opponent",
+        _ => "a measured answer",
+    };
+    let mut task = format!("The manager just answered {} with {gist}. ", r.name);
+    match &ans.next {
+        Some(n) => {
+            let nr = &p.reporters[n.by.min(p.reporters.len() - 1)];
+            task.push_str(&format!(
+                "1) In \"reply\", {} reacts in one short line, in character. 2) In \"question\", {} of {} asks, in their own words and style, one or two sentences: \"{}\"{}",
+                r.name,
+                nr.name,
+                nr.outlet,
+                n.text,
+                if n.follow_up { " (a follow-up: press the point)" } else { "" }
+            ));
+            if ans.last {
+                task.push_str(" It is the last question.");
+            }
+        }
+        None => {
+            task.push_str(&format!("In \"reply\", {} reacts in one short line; the press officer then closes the conference. \"question\" is null.", r.name))
+        }
+    }
+    system.push_str(&task);
+    system.push_str(
+        "\nBritish English, sharp and real, like the football press. Never invent fees, injuries, quotes or people beyond the facts. \
+         Answer with JSON only: {\"reply\": \"...\", \"question\": \"...\", \"tone\": \"calm|warm|annoyed|excited|sceptical\"}",
+    );
+    let mut lines: Vec<(String, String)> = conv
+        .turns
+        .iter()
+        .rev()
+        .filter(|t| t.tone.as_deref() != Some("room"))
+        .take(if rich >= 2 { 4 } else { 2 })
+        .map(|t| (if t.user { "Manager".to_string() } else { t.speaker.clone().unwrap_or_else(|| "Reporter".into()) }, short_quote(&t.text, 200)))
+        .collect();
+    lines.reverse();
+    // A labelled record, not the model's own turns (it would copy them).
+    system.push_str(&super::fresh::transcript("The conference so far", &lines));
+    let history: Vec<(bool, String)> = Vec::new();
+    let user = format!("The manager answers: \"{}\"", short_quote(&ans.said, 400));
+    let tokens = estimate(&system) + estimate(&user) + 12;
+    Some(Plan { approach: a, prompt: Prompt { system: super::grounding::with_rule(system), history, user, tokens, big: true }, fallback, led: false })
+}
+
+/// The prompt for an AI-led answer: the model judges how the answer comes
+/// across and what it does (inside the caps), whether the asker presses
+/// the point, and words the reaction and the next question.
+pub fn led_plan(world: &World, career: &Career, conv: &Conversation, text: &str, rich: u8) -> Option<Plan> {
+    let p = conv.presser.as_ref()?;
+    let q = p.current.clone()?;
+    let r = p.reporters.get(q.by)?;
+    // Fallback (model fails): the rules, reading the words as before.
+    let rules = plan(world, career, conv, text, chat::classify(conv.kind, text), rich)?;
+    let club = club_name(world, career.club_id);
+    let me = super::user_title(world, career);
+    let mut system = format!(
+        "You run a football press conference with {me} of {club}, {} on {}. The room is {}.\nReporters:\n",
+        p.occasion.to_lowercase(),
+        career.date,
+        p.mood().to_lowercase()
+    );
+    for x in &p.reporters {
+        system.push_str(&format!("- {} ({}, {}): {}; cares about {}.\n", x.name, x.outlet, x.medium, x.style.brief(), x.angle.label().to_lowercase()));
+    }
+    let n_facts = match rich {
+        0 => 3,
+        1 => 5,
+        _ => 8,
+    };
+    let people: Vec<Who> = q.about.into_iter().collect();
+    let facts = prompt::ranked_facts(
+        world,
+        career,
+        Who::Journalist(r.id),
+        &people,
+        &[career.club_id],
+        &[Topic::Result, Topic::Table, Topic::Transfer, Topic::Morale, Topic::Injury],
+    );
+    let lines: Vec<String> =
+        facts.iter().filter(|(f, _)| f.scope == Scope::Public).take(n_facts).map(|(f, _)| format!("- {}", short_quote(&f.text, 140))).collect();
+    if !lines.is_empty() {
+        system.push_str(&format!("Public facts:\n{}\n", lines.join("\n")));
+    }
+    let old: Vec<String> = career
+        .talk
+        .press
+        .said
+        .iter()
+        .rev()
+        .take(if rich >= 2 { 4 } else { 2 })
+        .map(|s| format!("\"{}\" ({})", short_quote(&s.text, 80), super::day_text(s.date)))
+        .collect();
+    if !old.is_empty() {
+        system.push_str(&format!("The manager told the press before: {}\n", old.join("; ")));
+    }
+    let about = match q.about {
+        Some(Who::Player(pid)) if world.player(pid).is_some_and(|pl| pl.club_id == Some(career.club_id)) => Some(first(world, Who::Player(pid))),
+        _ => None,
+    };
+    system.push_str(&format!("{} ({}) asked: \"{}\"\n", r.name, r.outlet, short_quote(&q.text, 200)));
+    // What comes next if the asker does not press.
+    let mut p2 = p.clone();
+    let queued = if p2.asked >= p2.planned || !next(&mut p2) { None } else { p2.current.clone() };
+    let can_press = p.follow_ups < MAX_FOLLOW_UPS() && !q.follow_up;
+    system.push_str(&format!(
+        "Judge the manager's answer as the room would: what he actually said and meant, not single words. A dodge, a joke, a bold claim, backing or blaming players, mind games at the opponent, or a measured answer. Then:\n\
+         1) In \"reply\", {} reacts in one short line, in character, as the reporter: a reporter's remark about the answer (\"Bold words.\", \"That's not really an answer, is it?\"). \
+         You only ever speak as the reporters. The manager has already answered; never answer the question for him, never repeat or expand his answer, never speak as the club (no \"we\", \"us\" or \"our\" meaning the club).\n",
+        r.name
+    ));
+    match (&queued, can_press) {
+        (Some(n), true) => {
+            let nr = &p.reporters[n.by.min(p.reporters.len() - 1)];
+            system.push_str(&format!(
+                "2) If {} presses the point (a dodge, a bold line worth more, something to dig into), set \"follow_up\": true and write the follow-up in \"question\". Otherwise \"follow_up\": false and in \"question\" {} of {} asks, in their own words: \"{}\"\n",
+                r.name, nr.name, nr.outlet, n.text
+            ));
+        }
+        (Some(n), false) => {
+            let nr = &p.reporters[n.by.min(p.reporters.len() - 1)];
+            system.push_str(&format!("2) In \"question\", {} of {} asks, in their own words: \"{}\". \"follow_up\" is false.\n", nr.name, nr.outlet, n.text));
+        }
+        (None, true) => system.push_str(&format!(
+            "2) If {} presses the point, set \"follow_up\": true and write it in \"question\"; otherwise \"follow_up\": false, \"question\" is null and the press officer closes the conference.\n",
+            r.name
+        )),
+        (None, false) => system.push_str("2) \"question\" is null and \"follow_up\" false; the press officer closes the conference.\n"),
+    }
+    let player_line = match &about {
+        Some(n) => format!(", \"player_morale\": -{k} to {k} (how {n} will take it when he reads it)", k = PLAYER_ANSWER()),
+        None => String::new(),
+    };
+    system.push_str(&format!(
+        "3) Decide what the answer does. Most answers change little; big swings are for big moments. Saying the same thing again works less.\n\
+         British English, sharp and real, like the football press. Never invent fees, injuries, quotes or people beyond the facts.\n\
+         Answer with JSON only: {{\"reply\": \"...\", \"question\": \"...\" or null, \"tone\": \"calm|warm|annoyed|excited|sceptical\", \"changes\": {{\"read_as\": \"calm|confident|back_players|blame_players|deflect|humour|mind_games\", \
+         \"follow_up\": true or false, \"squad_morale\": -{s} to {s} (the players read the papers), \"board_confidence\": -{b:.1} to {b:.1}, \"reporter\": -{rp} to {rp} (how {} now sees the manager), \"heat\": -{h} to {h} (+ the room gets more hostile, - it relaxes){player_line}, \"headline\": \"the angle the papers take, a few words\"}}}}",
+        r.name,
+        s = SQUAD_ANSWER(),
+        b = BOARD_ANSWER(),
+        rp = REPORTER_ANSWER(),
+        h = HEAT_ANSWER(),
+    ));
+    // The conference so far, as a labelled transcript rather than chat
+    // turns: small models handed the reporters' lines as their own earlier
+    // answers lose track of who is who and start answering for the manager.
+    let mut so_far: Vec<String> = conv
+        .turns
+        .iter()
+        .rev()
+        .filter(|t| t.tone.as_deref() != Some("room"))
+        .take(if rich >= 2 { 6 } else { 4 })
+        .map(|t| {
+            let who = if t.user { "Manager".to_string() } else { t.speaker.clone().unwrap_or_else(|| "Reporter".into()) };
+            format!("{who}: \"{}\"", short_quote(&t.text, 200))
+        })
+        .collect();
+    so_far.reverse();
+    if !so_far.is_empty() {
+        system.push_str(&format!("\nThe conference so far:\n{}", so_far.join("\n")));
+    }
+    let history: Vec<(bool, String)> = Vec::new();
+    let user = format!(
+        "The manager answers {}: \"{}\"\nNow write only the reporters' side as JSON. Do not answer for him or add to his answer.",
+        r.name,
+        short_quote(&mentions::plain(text.trim()), 600)
+    );
+    let tokens = estimate(&system) + estimate(&user) + 12;
+    Some(Plan {
+        approach: Approach::Other,
+        prompt: Prompt { system: super::grounding::with_rule(system), history, user, tokens, big: true },
+        fallback: rules.fallback,
+        led: true,
+    })
+}
+
+/// True when a line meant for a reporter talks as the club ("we respect
+/// them", "our lads"): the model has answered for the manager. Such a
+/// reaction is replaced by the reporter's own line.
+pub fn speaks_for_club(line: &str) -> bool {
+    let lower = line.to_lowercase();
+    let words: Vec<&str> = lower.split(|c: char| !c.is_alphanumeric() && c != '\'').filter(|w| !w.is_empty()).collect();
+    let club = words.iter().filter(|w| matches!(**w, "we" | "we're" | "we've" | "we'll" | "we'd" | "us" | "our" | "ours" | "ourselves")).count();
+    club >= 1 && !lower.contains('?') || club >= 2
+}
+
+/// Applies an answer.
+pub fn apply(
+    world: &World,
+    career: &mut Career,
+    conv_id: u32,
+    text: &str,
+    approach: Option<Approach>,
+    ai: Option<NpcReply>,
+    led: bool,
+) -> Result<ConversationView, String> {
+    let i = career.talk.conversations.iter().position(|c| c.id == conv_id && c.open).ok_or("That conversation has ended.")?;
+    let conv = career.talk.conversations[i].clone();
+    // AI-led with an answer from the model: its verdict decides (a broken
+    // one changes nothing). Otherwise the rules read the words.
+    let verdict = match (&ai, led) {
+        (Some(x), true) => Some(x.changes.as_ref().and_then(read_verdict)),
+        _ => None,
+    };
+    let a = match &verdict {
+        Some(v) => approach.filter(|a| *a == Approach::Goodbye).or(v.as_ref().and_then(|v| v.read_as)).unwrap_or(Approach::Calm),
+        None => approach.unwrap_or_else(|| if text.trim().is_empty() { Approach::Calm } else { chat::classify(conv.kind, text) }),
+    };
+    if a == Approach::Goodbye {
+        return chat::finish(world, career, conv_id);
+    }
+    let follow = verdict.as_ref().map(|v| v.as_ref().is_some_and(|v| v.follow_up));
+    let mut ans = answer_with(world, career, &conv, text, a, follow).ok_or("The press conference is over.")?;
+    let mut angle = None;
+    let mut board_cap = None;
+    if let Some(v) = &verdict {
+        let pr = conv.presser.as_ref().ok_or("not a press conference")?;
+        match v {
+            Some(v) => {
+                let k = |x: f64, cap: i32| (x.clamp(-f64::from(cap), f64::from(cap))).round() as i32;
+                ans.squad = k(v.squad, SQUAD_ANSWER());
+                let b = f64::from(BOARD_ANSWER());
+                let left = f64::from(BOARD_CONFERENCE()) - f64::from(pr.board_moved.abs());
+                ans.board = ((v.board.clamp(-b, b).clamp(-left.max(0.0), left.max(0.0)) * 10.0).round() / 10.0) as f32;
+                board_cap = Some(ans.board);
+                ans.warmth = k(v.reporter, REPORTER_ANSWER());
+                // A contradiction still heats the room, on top of the verdict.
+                ans.heat = k(v.heat, HEAT_ANSWER()) + if ans.caught.is_some() { 2 } else { 0 };
+                ans.player = match ans.player.map(|x| x.0).or(match pr.current.as_ref().and_then(|q| q.about) {
+                    Some(Who::Player(pid)) if world.player(pid).is_some_and(|pl| pl.club_id == Some(career.club_id)) => Some(pid),
+                    _ => None,
+                }) {
+                    Some(pid) => Some((pid, k(v.player, PLAYER_ANSWER()))).filter(|x| x.1 != 0),
+                    None => None,
+                };
+                angle = v.headline.clone().filter(|h| super::grounding::verify(world, career, "", h).is_ok());
+            }
+            None => {
+                ans.squad = 0;
+                ans.board = if ans.caught.is_some() { -0.5 } else { 0.0 };
+                ans.warmth = 0;
+                ans.heat = if ans.caught.is_some() { 2 } else { 0 };
+                ans.player = None;
+            }
+        }
+    }
+    let p = conv.presser.clone().ok_or("not a press conference")?;
+    let q = p.current.clone().ok_or("No question is waiting.")?;
+    let r = p.reporters[q.by].clone();
+    let mut rng = Rng::new(career.seed ^ hash_str(&format!("press-r-{}-{}", conv.id, conv.turns.len())));
+    let mut notes: Vec<String> = Vec::new();
+
+    // The squad and the board read the papers (capped per conference).
+    let cap = SQUAD_CONFERENCE();
+    let moved = conv.mood_moved;
+    let s = if ans.squad >= 0 { ans.squad.min((cap - moved).max(0)) } else { ans.squad.max((-cap - moved).min(0)) };
+    if s != 0 {
+        let ids: Vec<Id> = world.squad(career.club_id).filter(|p| p.squad == SquadRole::Senior).map(|p| p.id).collect();
+        for id in ids {
+            career.talk.shift_mood(id, s);
+        }
+        career.talk.conversations[i].mood_moved += s;
+        notes.push(if s > 0 { "The players will like reading that.".into() } else { "That will not go down well in the dressing room.".into() });
+    }
+    if ans.board != 0.0 {
+        let club = career.club_id;
+        if let Some(cs) = career.clubs.get_mut(&club) {
+            cs.board_confidence = (cs.board_confidence + ans.board).clamp(0.0, 100.0);
+        }
+    }
+    if let Some(n) = crate::career::pds::press_answer(world, career, a, p.heat) {
+        notes.push(n);
+    }
+    if let Some((pid, m)) = ans.player {
+        career.talk.shift_mood(pid, m);
+        let n = first(world, Who::Player(pid));
+        if m < 0 {
+            notes.push(format!("{n} will read that. He won't be happy."));
+            memory::note(world, career, Who::Player(pid), memory::Kind::Criticism, &[Who::User], "criticised me in front of the press", -3, 6);
+        } else {
+            notes.push(format!("{n} will enjoy reading that."));
+            memory::note(world, career, Who::Player(pid), memory::Kind::Praise, &[Who::User], "backed me in the press", 2, 4);
+        }
+    }
+    if ans.warmth != 0 {
+        relations::adjust(career, Who::Journalist(r.id), Who::User, ans.warmth, 0, 0);
+    }
+    if let Some(old) = &ans.caught {
+        notes.push(format!(
+            "Caught out: you said the opposite {}.",
+            if old.text == "earlier in this press conference" { "earlier on".to_string() } else { format!("on {}", super::day_text(old.date)) }
+        ));
+        for x in &p.reporters {
+            relations::adjust(career, Who::Journalist(x.id), Who::User, -1, -1, 0);
+        }
+        career.talk.conversations[i]
+            .log
+            .push(LogEntry { kind: LogKind::Warning, text: format!("Contradicted yourself on {}.", stance_words(&old.key, old.stance)) });
+    }
+
+    // The words: the reporter's reaction and the next question.
+    let by_ai = ai.as_ref().is_some_and(|x| !x.reply.trim().is_empty() && !speaks_for_club(&x.reply));
+    let reaction = ai
+        .as_ref()
+        .map(|x| x.reply.trim().chars().take(300).collect::<String>())
+        .filter(|s| !s.is_empty() && !speaks_for_club(s))
+        .unwrap_or_else(|| reaction_line(ans.reaction, &r, &mut rng));
+    let ai_question = ai.as_ref().and_then(|x| x.question.clone()).map(|s| s.trim().chars().take(400).collect::<String>()).filter(|s| s.len() > 8);
+
+    // Book-keeping.
+    let mut stance_saved = None;
+    {
+        let c = &mut career.talk.conversations[i];
+        c.turns.push(Turn { user: true, text: ans.said.clone(), tone: None, by_ai: false, note: None, speaker: None, pace: None, mood: None });
+        c.turns.push(Turn {
+            user: false,
+            text: reaction,
+            tone: ai.as_ref().and_then(|x| x.tone.clone()),
+            by_ai,
+            note: (!notes.is_empty()).then(|| notes.join(" ")),
+            speaker: Some(speaker(&r)),
+            pace: None,
+            mood: None,
+        });
+        if let Some(room) = &ans.room {
+            c.turns.push(Turn { user: false, text: room.clone(), tone: Some("room".into()), by_ai: false, note: None, speaker: None, pace: None, mood: None });
+        }
+        c.quotes.push((a, ans.said.clone()));
+        if a != Approach::Other && !c.used.contains(&a) {
+            c.used.push(a);
+        }
+        let pr = c.presser.as_mut().unwrap();
+        pr.heat = (pr.heat + ans.heat).clamp(-10, 10);
+        if let Some(rep) = pr.reporters.get_mut(q.by) {
+            rep.warmth = (rep.warmth + ans.warmth).clamp(-10, 10);
+        }
+        if let Some(b) = board_cap {
+            pr.board_moved += b;
+        }
+        if let Some(a) = angle.take() {
+            pr.angles.push(a);
+        }
+        if let Some((k, s)) = &ans.stance {
+            pr.stances.retain(|(k2, ..)| k2 != k);
+            pr.stances.push((k.clone(), *s, ans.said.clone()));
+            stance_saved = Some((k.clone(), *s));
+        }
+        if ans.caught.is_some() {
+            pr.caught_out += 1;
+        }
+        // The next question.
+        match &ans.next {
+            Some(n) if n.follow_up => {
+                pr.follow_ups += 1;
+                pr.asked += 1;
+                pr.current = Some(n.clone());
+            }
+            Some(_) => {
+                next(pr);
+            }
+            None => pr.current = None,
+        }
+        if let Some(nq) = pr.current.clone() {
+            let nr = pr.reporters[nq.by].clone();
+            let mut qt = ai_question.unwrap_or(nq.text.clone());
+            if ans.last {
+                qt = format!("{qt}");
+            }
+            if let Some(cur) = pr.current.as_mut() {
+                cur.text = qt.clone();
+            }
+            if ans.last {
+                c.turns.push(Turn {
+                    user: false,
+                    text: "Last question, please.".into(),
+                    tone: Some("room".into()),
+                    by_ai: false,
+                    note: None,
+                    speaker: Some("Press officer".into()),
+                    pace: None,
+                    mood: None,
+                });
+            }
+            c.turns.push(Turn {
+                user: false,
+                text: qt,
+                tone: None,
+                by_ai: by_ai && ai.as_ref().is_some_and(|x| x.question.is_some()),
+                note: None,
+                speaker: Some(speaker(&nr)),
+                pace: None,
+                mood: None,
+            });
+            c.with = Who::Journalist(nr.id);
+            c.with_name = nr.name.clone();
+        }
+    }
+    if let Some((k, s)) = stance_saved {
+        let said = &mut career.talk.press.said;
+        said.push(Said { date: career.date, journalist: r.id, outlet: r.outlet.clone(), key: k, stance: s, text: short_quote(&ans.said, 160) });
+        let n = said.len();
+        if n > KEEP_SAID {
+            said.drain(0..n - KEEP_SAID);
+        }
+    }
+    let done = career.talk.conversations[i].presser.as_ref().is_some_and(|p| p.current.is_none());
+    if done {
+        let c = &mut career.talk.conversations[i];
+        c.turns.push(Turn {
+            user: false,
+            text: "Thank you, everyone. That's all for today.".into(),
+            tone: Some("room".into()),
+            by_ai: false,
+            note: None,
+            speaker: Some("Press officer".into()),
+            pace: None,
+            mood: None,
+        });
+        return chat::finish(world, career, conv_id);
+    }
+    let c = career.talk.conversations[i].clone();
+    Ok(chat::view(world, career, &c))
+}
+
+// --------------------------------------------------------------- headlines
+
+/// The next morning's headlines from the conference, from the outlets in
+/// the room (the tabloid gets the boldest line).
+pub fn headlines(world: &World, career: &Career, c: &Conversation) -> Vec<Headline> {
+    let Some(p) = &c.presser else { return vec![] };
+    let mut rng = Rng::new(career.seed ^ hash_str(&format!("headlines-{}", c.id)));
+    let club = world.club(career.club_id).map(|x| x.short_name.clone()).filter(|s| !s.is_empty()).unwrap_or_else(|| club_name(world, career.club_id));
+    let me = super::user_title(world, career);
+    let boss = me.split_whitespace().last().unwrap_or("Boss").to_string();
+    let rank = |a: Approach| match a {
+        Approach::BlamePlayers => 5,
+        Approach::MindGames => 4,
+        Approach::Confident => 3,
+        Approach::BackPlayers => 2,
+        Approach::Humour => 2,
+        Approach::Deflect => 1,
+        _ => 0,
+    };
+    let mut quotes: Vec<(Approach, String)> = c.quotes.clone();
+    quotes.sort_by_key(|(a, _)| std::cmp::Reverse(rank(*a)));
+    let mut out: Vec<Headline> = Vec::new();
+    let mut outlets: Vec<&Reporter> = Vec::new();
+    for r in &p.reporters {
+        if !outlets.iter().any(|x| x.outlet_id == r.outlet_id) {
+            outlets.push(r);
+        }
+    }
+    outlets.sort_by_key(|r| std::cmp::Reverse(r.sensational));
+    for (k, r) in outlets.iter().take(3).enumerate() {
+        let (a, q) = quotes.get(k.min(quotes.len().saturating_sub(1))).cloned().unwrap_or((Approach::Calm, String::new()));
+        let qs = short_quote(&q, 70);
+        let ai_angle = if k == 0 { p.angles.last() } else { p.angles.iter().rev().nth(k) };
+        let (text, tone) = if let (Some(a), true) = (ai_angle, p.caught_out == 0 || k > 0) {
+            (a.clone(), if k == 0 { "sensational" } else { "neutral" })
+        } else if p.caught_out > 0 && k == 0 {
+            (format!("U-TURN! {boss} contradicts himself in fiery press conference"), "sensational")
+        } else {
+            match (a, r.style) {
+                (Approach::BlamePlayers, Style::Tabloid) => (format!("{boss} SLAMS flops: \"{qs}\""), "sensational"),
+                (Approach::BlamePlayers, _) => (format!("{boss} turns on his {club} players"), "critical"),
+                (Approach::Confident, Style::Tabloid) => (format!("{boss}'s bold vow: \"{qs}\""), "sensational"),
+                (Approach::Confident, Style::Hostile) => (format!("Brave words from {boss}, but can {club} deliver?"), "critical"),
+                (Approach::Confident, _) => (format!("{boss} sets out {club}'s ambition"), "glowing"),
+                (Approach::BackPlayers, _) => (format!("{boss} stands by his {club} squad"), "glowing"),
+                (Approach::MindGames, _) => (format!("Game on! {boss} fires the first shot"), "sensational"),
+                (Approach::Humour, _) => (format!("Relaxed {boss} all smiles as {club} build up"), "glowing"),
+                (Approach::Deflect, _) => (format!("Tight-lipped {boss} gives little away"), "neutral"),
+                _ => (
+                    pick(&mut rng, &["{boss}: \"We keep working\"", "Calm {boss} focused on the next game", "{boss} keeps {club} grounded"])
+                        .replace("{boss}", &boss)
+                        .replace("{club}", &club),
+                    "neutral",
+                ),
+            }
+        };
+        out.push(Headline { outlet: r.outlet.clone(), medium: r.medium.clone(), text, tone: tone.into(), quote: q, by_ai: false });
+    }
+    out
+}
+
+/// The prompt for a model to write the headlines.
+pub fn headline_prompt(world: &World, career: &Career, c: &Conversation) -> Option<Prompt> {
+    let p = c.presser.as_ref()?;
+    let club = club_name(world, career.club_id);
+    let me = super::user_title(world, career);
+    let mut system =
+        format!("Write tomorrow's football newspaper headlines after a press conference by {me}, manager of {club}.\nOutlets, one headline each:\n");
+    for h in &p.headlines {
+        let r = p.reporters.iter().find(|r| r.outlet == h.outlet);
+        system.push_str(&format!("- {} ({}; {})\n", h.outlet, h.medium, r.map(|r| r.style.brief()).unwrap_or("fair")));
+    }
+    let q: Vec<String> = c.quotes.iter().take(6).map(|(_, q)| format!("\"{}\"", short_quote(q, 110))).collect();
+    system.push_str(&format!("What he said: {}\n", q.join(" ")));
+    if p.caught_out > 0 {
+        system.push_str("He contradicted something he said before.\n");
+    }
+    if !p.angles.is_empty() {
+        system.push_str(&format!("Angles the reporters took: {}\n", p.angles.iter().rev().take(4).cloned().collect::<Vec<_>>().join("; ")));
+    }
+    system.push_str("Each headline at most 12 words, punchy, in that outlet's voice; tabloids may use capitals and puns. Never invent facts. Answer with JSON only: {\"headlines\": [\"...\", \"...\"]} in the outlets' order.");
+    let tokens = estimate(&system) + 20;
+    Some(Prompt { system, history: vec![], user: "Write the headlines.".into(), tokens, big: false })
+}
+
+/// Reads the model's headlines.
+pub fn parse_headlines(raw: &str) -> Vec<String> {
+    #[derive(Deserialize)]
+    struct H {
+        headlines: Vec<String>,
+    }
+    let s = raw.trim();
+    if let (Some(a), Some(b)) = (s.find('{'), s.rfind('}')) {
+        if let Ok(h) = serde_json::from_str::<H>(&s[a..=b]) {
+            return h.headlines.into_iter().map(|x| x.trim().trim_matches('"').chars().take(140).collect()).filter(|x: &String| !x.is_empty()).collect();
+        }
+    }
+    vec![]
+}
+
+/// Leaving before the last question counts as storming out: every reporter
+/// trusts the manager a little less, the board notices, it makes the papers
+/// (and Kickfeed), and the squad read about it. Inside the conference caps.
+fn storm_out(world: &World, career: &mut Career, i: usize, p: &Presser) {
+    let trust = -STORM_TRUST().min(super::verdict::RELATIONSHIP_TURN());
+    for r in &p.reporters {
+        super::relations::adjust(career, Who::Journalist(r.id), Who::User, trust, 0, 0);
+    }
+    let board = STORM_BOARD().min((BOARD_CONFERENCE() - p.board_moved.abs()).max(0.0));
+    let club = career.club_id;
+    if board > 0.0 {
+        if let Some(cs) = career.clubs.get_mut(&club) {
+            cs.board_confidence = (cs.board_confidence - board).clamp(0.0, 100.0);
+        }
+    }
+    let moved = career.talk.conversations[i].mood_moved.abs();
+    let squad = STORM_SQUAD().min((SQUAD_CONFERENCE() - moved).max(0));
+    if squad > 0 {
+        let ids: Vec<Id> = world.squad(club).filter(|p| p.squad == SquadRole::Senior).map(|p| p.id).collect();
+        for id in ids {
+            career.talk.shift_mood(id, -squad);
+        }
+    }
+    let user = chat::capitalise(&super::user_title(world, career));
+    let left = p.planned.saturating_sub(p.asked);
+    let text = format!("{user} stormed out of the press conference with {left} question{} still to come.", if left == 1 { "" } else { "s" });
+    news::press(world, career, "The Back Page", &text, vec![club], vec![]);
+    let c = &mut career.talk.conversations[i];
+    c.walked_out = true;
+    c.log.push(LogEntry { kind: LogKind::Warning, text: "You left before the last question. It looks like you stormed out.".into() });
+}
+
+/// Puts the model's headlines in place of the template ones (and in the news).
+pub fn reword_headlines(career: &mut Career, conv_id: u32, lines: Vec<String>) {
+    let Some(c) = career.talk.conversations.iter_mut().find(|c| c.id == conv_id) else { return };
+    let Some(p) = c.presser.as_mut() else { return };
+    let mut swaps: Vec<(String, String)> = Vec::new();
+    for (h, l) in p.headlines.iter_mut().zip(lines) {
+        swaps.push((h.text.clone(), l.clone()));
+        h.text = l;
+        h.by_ai = true;
+    }
+    for item in career.news.items.iter_mut().rev().take(20) {
+        if let Some((_, new)) = swaps.iter().find(|(old, _)| item.headline.ends_with(old.as_str())) {
+            item.headline = new.clone();
+        }
+    }
+}
+
+/// When the conference ends: headlines, the papers, and what each reporter
+/// remembers.
+pub fn closing(world: &World, career: &mut Career, conv_id: u32) {
+    let Some(i) = career.talk.conversations.iter().position(|c| c.id == conv_id) else { return };
+    let c = career.talk.conversations[i].clone();
+    let Some(p) = &c.presser else { return };
+    let hs = headlines(world, career, &c);
+    for h in &hs {
+        news::press(world, career, &h.outlet, &h.text, vec![career.club_id], vec![]);
+    }
+    if let Some(pr) = career.talk.conversations[i].presser.as_mut() {
+        pr.headlines = hs;
+    }
+    // Each reporter remembers how it went.
+    for r in &p.reporters {
+        if r.asked == 0 {
+            continue;
+        }
+        let (e, how) = match r.warmth {
+            w if w >= 3 => (2, "a good-humoured press conference"),
+            w if w <= -3 => (-2, "a prickly press conference, he dodged us"),
+            _ => (0, "a press conference"),
+        };
+        let how = if p.caught_out > 0 { "a press conference where he contradicted himself" } else { how };
+        memory::note(world, career, Who::Journalist(r.id), memory::Kind::Talk, &[Who::User], how, e, 4);
+    }
+    // Walking out before the questions were done: the reporters still
+    // waiting take it badly, and it makes a small story of its own.
+    if p.asked < p.planned {
+        for r in p.reporters.iter().filter(|r| r.asked == 0) {
+            memory::note(
+                world,
+                career,
+                Who::Journalist(r.id),
+                memory::Kind::Talk,
+                &[Who::User],
+                "walked out of the press conference before my question",
+                -2,
+                4,
+            );
+        }
+        let user = super::user_title(world, career);
+        career.talk.add(
+            career.date,
+            Draft::new(Topic::Media, Scope::Public, 2, format!("{} cut the press conference short and walked out.", chat::capitalise(&user)))
+                .about(Who::User)
+                .club(career.club_id),
+        );
+        storm_out(world, career, i, p);
+    }
+    // A contradiction makes its own story.
+    if p.caught_out > 0 {
+        let user = super::user_title(world, career);
+        career.talk.add(
+            career.date,
+            Draft::new(Topic::Media, Scope::Public, 3, format!("{} was caught contradicting himself at a press conference.", chat::capitalise(&user)))
+                .about(Who::User)
+                .club(career.club_id),
+        );
+    }
+}

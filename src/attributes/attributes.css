@@ -1,0 +1,28 @@
+.attr-sheet {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 12px 18px;
+  align-content: start;
+}
+.attr-sheet section.text-group {
+  grid-column: 1 / -1;
+}
+.attr-sheet h4 {
+  margin: 0 0 4px;
+}
+.attr-sheet .attr-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 2px 0;
+  border-bottom: 1px solid var(--line, rgba(127, 127, 127, 0.15));
+  font-size: 13px;
+}
+.attr-sheet .attr-row .txt {
+  text-align: right;
+  opacity: 0.9;
+}
+.attr-sheet .attr-row .v {
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}

@@ -1,0 +1,31 @@
+{
+  "competitions": [
+    {
+      "key": "supereuro_league",
+      "name": "Supereuro League",
+      "short_name": "Supereuro",
+      "level": 1,
+      "format": "Europe's senior club competition, played on Tuesdays. Champions and the best-placed clubs of the top associations go straight into a 36-club league phase; the rest qualify through a Champions Path and a League Path (four two-legged rounds in July and August). In the league phase each club plays eight different opponents, two from each of four pots, four at home and four away. 1st to 8th reach the round of 16; 9th to 24th play two-legged knockout play-offs; 25th to 36th are out. Two-legged ties to the semi-finals (extra time and penalties, no away goals), then a one-off final at a host nation's national stadium."
+    },
+    {
+      "key": "premieuro_league",
+      "name": "Premieuro League",
+      "short_name": "Premieuro",
+      "level": 2,
+      "format": "Europe's second club competition, played on Thursdays. National cup winners and the next-best league clubs, plus clubs knocked out of Supereuro League qualifying. Qualifying rounds, then a 36-club league phase (eight matches, two opponents from each of four pots); 1st to 8th reach the round of 16, 9th to 24th play knockout play-offs. Two-legged ties to the semi-finals, then a one-off final at a host nation's national stadium."
+    },
+    {
+      "key": "segundoeuro_league",
+      "name": "Segundoeuro League",
+      "short_name": "Segundoeuro",
+      "level": 3,
+      "format": "Europe's third club competition, played on Thursdays. A Main Path for league clubs and cup winners and a Champions Path for champions knocked out of Supereuro League qualifying, then a 36-club league phase (eight matches, two opponents from each of four pots); 1st to 8th reach the round of 16, 9th to 24th play knockout play-offs. Two-legged ties to the semi-finals, then a one-off final at a host nation's national stadium."
+    }
+  ],
+  "super_cup": {
+    "key": "supereuro_cup",
+    "name": "Supereuro Cup",
+    "short_name": "Supereuro Cup",
+    "format": "One match in August at a host nation's national stadium: the Supereuro League holders against the Premieuro League holders (the two best-known clubs from different nations in the first season)."
+  }
+}

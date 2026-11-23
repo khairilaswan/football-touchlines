@@ -1,0 +1,202 @@
+[
+ {
+  "name": "İstanbul",
+  "region": "Marmara",
+  "population_k": 15600
+ },
+ {
+  "name": "Ankara",
+  "region": "İç Anadolu",
+  "population_k": 5800
+ },
+ {
+  "name": "İzmir",
+  "region": "Ege",
+  "population_k": 4400
+ },
+ {
+  "name": "Bursa",
+  "region": "Marmara",
+  "population_k": 3100
+ },
+ {
+  "name": "Antalya",
+  "region": "Akdeniz",
+  "population_k": 2600
+ },
+ {
+  "name": "Konya",
+  "region": "İç Anadolu",
+  "population_k": 2300
+ },
+ {
+  "name": "Adana",
+  "region": "Akdeniz",
+  "population_k": 2270
+ },
+ {
+  "name": "Şanlıurfa",
+  "region": "Güneydoğu Anadolu",
+  "population_k": 2170
+ },
+ {
+  "name": "Gaziantep",
+  "region": "Güneydoğu Anadolu",
+  "population_k": 2150
+ },
+ {
+  "name": "Kocaeli",
+  "region": "Marmara",
+  "population_k": 2100
+ },
+ {
+  "name": "Mersin",
+  "region": "Akdeniz",
+  "population_k": 1900
+ },
+ {
+  "name": "Diyarbakır",
+  "region": "Güneydoğu Anadolu",
+  "population_k": 1800
+ },
+ {
+  "name": "Hatay",
+  "region": "Akdeniz",
+  "population_k": 1550
+ },
+ {
+  "name": "Manisa",
+  "region": "Ege",
+  "population_k": 1470
+ },
+ {
+  "name": "Kayseri",
+  "region": "İç Anadolu",
+  "population_k": 1440
+ },
+ {
+  "name": "Samsun",
+  "region": "Karadeniz",
+  "population_k": 1380
+ },
+ {
+  "name": "Balıkesir",
+  "region": "Marmara",
+  "population_k": 1260
+ },
+ {
+  "name": "Kahramanmaraş",
+  "region": "Akdeniz",
+  "population_k": 1170
+ },
+ {
+  "name": "Aydın",
+  "region": "Ege",
+  "population_k": 1150
+ },
+ {
+  "name": "Tekirdağ",
+  "region": "Marmara",
+  "population_k": 1140
+ },
+ {
+  "name": "Van",
+  "region": "Doğu Anadolu",
+  "population_k": 1130
+ },
+ {
+  "name": "Sakarya",
+  "region": "Marmara",
+  "population_k": 1080
+ },
+ {
+  "name": "Denizli",
+  "region": "Ege",
+  "population_k": 1060
+ },
+ {
+  "name": "Muğla",
+  "region": "Ege",
+  "population_k": 1050
+ },
+ {
+  "name": "Eskişehir",
+  "region": "İç Anadolu",
+  "population_k": 900
+ },
+ {
+  "name": "Trabzon",
+  "region": "Karadeniz",
+  "population_k": 820
+ },
+ {
+  "name": "Ordu",
+  "region": "Karadeniz",
+  "population_k": 760
+ },
+ {
+  "name": "Erzurum",
+  "region": "Doğu Anadolu",
+  "population_k": 750
+ },
+ {
+  "name": "Malatya",
+  "region": "Doğu Anadolu",
+  "population_k": 740
+ },
+ {
+  "name": "Sivas",
+  "region": "İç Anadolu",
+  "population_k": 640
+ },
+ {
+  "name": "Çorum",
+  "region": "Karadeniz",
+  "population_k": 520
+ },
+ {
+  "name": "Giresun",
+  "region": "Karadeniz",
+  "population_k": 450
+ },
+ {
+  "name": "Uşak",
+  "region": "Ege",
+  "population_k": 370
+ },
+ {
+  "name": "Alanya",
+  "region": "Akdeniz",
+  "population_k": 360
+ },
+ {
+  "name": "Rize",
+  "region": "Karadeniz",
+  "population_k": 345
+ },
+ {
+  "name": "Amasya",
+  "region": "Karadeniz",
+  "population_k": 340
+ },
+ {
+  "name": "Bolu",
+  "region": "Karadeniz",
+  "population_k": 320
+ },
+ {
+  "name": "Erzincan",
+  "region": "Doğu Anadolu",
+  "population_k": 240
+ },
+ {
+  "name": "Iğdır",
+  "region": "Doğu Anadolu",
+  "population_k": 200
+ },
+ {
+  "name": "Bandırma",
+  "region": "Marmara",
+  "population_k": 160
+ }
+]

@@ -1,0 +1,172 @@
+[
+ {
+  "name": "Stockholm",
+  "region": "Stockholm",
+  "population_k": 985
+ },
+ {
+  "name": "Göteborg",
+  "region": "Västra Götaland",
+  "population_k": 600
+ },
+ {
+  "name": "Malmö",
+  "region": "Skåne",
+  "population_k": 360
+ },
+ {
+  "name": "Uppsala",
+  "region": "Svealand",
+  "population_k": 180
+ },
+ {
+  "name": "Västerås",
+  "region": "Svealand",
+  "population_k": 130
+ },
+ {
+  "name": "Örebro",
+  "region": "Svealand",
+  "population_k": 127
+ },
+ {
+  "name": "Linköping",
+  "region": "Östra Götaland",
+  "population_k": 117
+ },
+ {
+  "name": "Helsingborg",
+  "region": "Skåne",
+  "population_k": 113
+ },
+ {
+  "name": "Jönköping",
+  "region": "Småland",
+  "population_k": 100
+ },
+ {
+  "name": "Norrköping",
+  "region": "Östra Götaland",
+  "population_k": 98
+ },
+ {
+  "name": "Lund",
+  "region": "Skåne",
+  "population_k": 95
+ },
+ {
+  "name": "Umeå",
+  "region": "Norrland",
+  "population_k": 91
+ },
+ {
+  "name": "Solna",
+  "region": "Stockholm",
+  "population_k": 83
+ },
+ {
+  "name": "Gävle",
+  "region": "Norrland",
+  "population_k": 78
+ },
+ {
+  "name": "Borås",
+  "region": "Västra Götaland",
+  "population_k": 75
+ },
+ {
+  "name": "Södertälje",
+  "region": "Stockholm",
+  "population_k": 75
+ },
+ {
+  "name": "Halmstad",
+  "region": "Västra Götaland",
+  "population_k": 71
+ },
+ {
+  "name": "Eskilstuna",
+  "region": "Svealand",
+  "population_k": 70
+ },
+ {
+  "name": "Växjö",
+  "region": "Småland",
+  "population_k": 70
+ },
+ {
+  "name": "Karlstad",
+  "region": "Svealand",
+  "population_k": 67
+ },
+ {
+  "name": "Sundsvall",
+  "region": "Norrland",
+  "population_k": 58
+ },
+ {
+  "name": "Östersund",
+  "region": "Norrland",
+  "population_k": 52
+ },
+ {
+  "name": "Trollhättan",
+  "region": "Västra Götaland",
+  "population_k": 50
+ },
+ {
+  "name": "Luleå",
+  "region": "Norrland",
+  "population_k": 49
+ },
+ {
+  "name": "Kalmar",
+  "region": "Småland",
+  "population_k": 41
+ },
+ {
+  "name": "Kristianstad",
+  "region": "Skåne",
+  "population_k": 41
+ },
+ {
+  "name": "Skövde",
+  "region": "Västra Götaland",
+  "population_k": 39
+ },
+ {
+  "name": "Falun",
+  "region": "Svealand",
+  "population_k": 38
+ },
+ {
+  "name": "Varberg",
+  "region": "Västra Götaland",
+  "population_k": 36
+ },
+ {
+  "name": "Landskrona",
+  "region": "Skåne",
+  "population_k": 33
+ },
+ {
+  "name": "Falkenberg",
+  "region": "Västra Götaland",
+  "population_k": 23
+ },
+ {
+  "name": "Värnamo",
+  "region": "Småland",
+  "population_k": 20
+ },
+ {
+  "name": "Sölvesborg",
+  "region": "Skåne",
+  "population_k": 9
+ },
+ {
+  "name": "Degerfors",
+  "region": "Svealand",
+  "population_k": 7
+ }
+]

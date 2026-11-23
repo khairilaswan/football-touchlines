@@ -1,0 +1,45 @@
+{
+ "clubs": [
+  "AEK Athens",
+  "Aris Thessaloniki",
+  "Asteras Tripolis",
+  "Athens Kallithea",
+  "Atromitos",
+  "Kifisia",
+  "Lamia",
+  "Levadiakos",
+  "OFI Crete",
+  "Olympiacos",
+  "Olympiakos",
+  "PAOK",
+  "Panathinaikos",
+  "Panetolikos",
+  "Panserraikos",
+  "Volos"
+ ],
+ "stadiums": [
+  "Agia Sophia",
+  "Apostolos Nikolaidis",
+  "Georgios Karaiskakis Stadium",
+  "Karaiskakis",
+  "Kleanthis Vikelidis",
+  "Leoforos",
+  "OAKA",
+  "OPAP Arena",
+  "Toumba"
+ ],
+ "people": [
+  "Angelos Charisteas",
+  "Giorgos Karagounis",
+  "Giorgos Samaras",
+  "Kostas Tsimikas",
+  "Otto Rehhagel",
+  "Theodoros Zagorakis",
+  "Vasilis Hatzipanagis"
+ ],
+ "words": [
+  "Olympiacos",
+  "PAOK",
+  "Panathinaikos"
+ ]
+}

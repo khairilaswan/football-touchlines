@@ -1,0 +1,1740 @@
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import ConditionsStrip from "../../components/ConditionsStrip";
+import { api } from "../../api";
+import type { Catalogue, ConfrontView, Id, Incident, LiveSnapshot, LiveStart, MatchCommand, MatchEvent, Note, PeriodMark, PlayedMatch, TableView, TeamStats } from "../../types";
+import Tabs from "../../ui/Tabs";
+import { clash, eventMinute, ink } from "./MatchScreen";
+import { roleShort } from "./tactics/controls";
+import { drawPitch, drawShoutBubble, drawSpeech, fitPitch, goalPulses, pxScale, SHOUT_GLYPH, SHOUT_SHOW_SECONDS } from "./live/pitchDraw";
+import { buildCommentary, DEFAULT_MOMENTS, keyFrames, MOMENT_CHOICES, type Line, type MomentKind, type OffsideMark, type Sample, type Who } from "./live/commentary";
+import { drawOffsideLine } from "./live/offside";
+import TouchlineDock from "./live/TouchlineDock";
+import { Spoken } from "./live/TeamTalk";
+import LiveTableView, { type LiveResult } from "./live/LiveTable";
+import PlayerName, { type Known } from "./live/PlayerName";
+import Timeline, { STRIP_SECONDS } from "./live/Timeline";
+import Heatmap, { heatGrid, paintHeat, slotTracker } from "./live/Heatmap";
+import OrderDialog from "./live/OrderDialog";
+import Modal from "../../ui/Modal";
+import TouchlineDialog, { energyColour, SHOUTS, type Talks, type TouchTab } from "./live/TouchlineDialog";
+import { NO_TALKS } from "./live/TeamTalk";
+import FullTime from "./live/FullTime";
+import { TouchRecord, TouchStatus } from "./live/Confront";
+import WindowsEditor from "./live/WindowsEditor";
+import { info, loadWindows, saveWindows, type WinId, type WinOpts, type WinPref } from "./live/windows";
+import type { WhistleLog } from "./live/Whistle";
+import { pdsApi } from "../../pds/api";
+import { LiveStateIcons } from "../../pds/StateChips";
+import type { CatalogueEntry } from "../../pds/types";
+import { useCrowd } from "../../voice/useCrowd";
+import { motionReduced } from "../../ui/prefs";
+import { useBump } from "../../ui/motion";
+
+const SPEEDS = [1, 2, 4, 8, 16, 32];
+
+interface MatchPrefs {
+  speed: number;
+  smart: boolean;
+  replays: boolean;
+  /** Which kinds of moment slow the match down. */
+  moments: MomentKind[];
+  /** The live feed: everything, or key moments only. */
+  feed: "all" | "key";
+}
+
+function loadMatchPrefs(): MatchPrefs {
+  try {
+    const v = JSON.parse(localStorage.getItem("fsw.match") ?? "{}");
+    const kinds = MOMENT_CHOICES.map(([k]) => k);
+    const moments = Array.isArray(v.moments) ? (v.moments as MomentKind[]).filter((k) => kinds.includes(k)) : DEFAULT_MOMENTS;
+    return { speed: SPEEDS.includes(v.speed) ? v.speed : 4, smart: v.smart ?? true, replays: v.replays ?? true, moments, feed: v.feed === "key" ? "key" : "all" };
+  } catch {
+    return { speed: 4, smart: true, replays: true, moments: DEFAULT_MOMENTS, feed: "all" };
+  }
+}
+
+/** Kinds of line the key-moments feed shows, besides the chosen moments. */
+const ALWAYS_KEY: MomentKind[] = ["goal", "whistle", "colour"];
+
+/** How much colour the commentary team adds, from the AI settings. */
+type Intensity = "low" | "normal" | "rich";
+const COLOUR_FOR: Record<Intensity, MomentKind[]> = {
+  low: ["goal"],
+  normal: ["goal", "penalty", "woodwork", "offside", "whistle", "save"],
+  rich: ["goal", "penalty", "woodwork", "offside", "whistle", "save", "card", "chance", "analysis"],
+};
+
+/** Which half a frame is in: 0 first half, 1 second, 2 and 3 extra time. */
+function periodIndex(periods: PeriodMark[], frame: number) {
+  let k = 0;
+  periods.forEach((p, i) => {
+    if (p.frame <= frame) k = i;
+  });
+  return k;
+}
+
+/** Minute and stoppage minute at a replay frame. */
+function minuteParts(periods: PeriodMark[], fps: number, frame: number): [number, number] {
+  if (periods.length === 0) return [Math.floor(frame / fps / 60) + 1, 0];
+  let m = periods[0];
+  for (const p of periods) if (p.frame <= frame) m = p;
+  const elapsed = (frame - m.frame) / fps / 60;
+  if (elapsed >= m.length_minutes) return [m.start_minute + m.length_minutes, Math.floor(elapsed - m.length_minutes) + 1];
+  return [m.start_minute + Math.floor(elapsed) + 1, 0];
+}
+
+function clock(periods: PeriodMark[], fps: number, frame: number): string {
+  const [m, s] = minuteParts(periods, fps, frame);
+  return s > 0 ? `${m}+${s}'` : `${m}'`;
+}
+
+function StatBars({ stats, home, away, rows: only }: { stats: [TeamStats, TeamStats]; home: string; away: string; rows?: string[] }) {
+  const [a, b] = stats;
+  const rows: [string, number, number, string, string, string][] = [
+    ["Possession", a.possession, b.possession, `${Math.round(a.possession)}%`, `${Math.round(b.possession)}%`, "Share of the time each side had the ball"],
+    ["Shots", a.shots, b.shots, String(a.shots), String(b.shots), "All attempts on goal"],
+    ["On target", a.on_target, b.on_target, String(a.on_target), String(b.on_target), "Shots the keeper had to deal with, plus goals"],
+    ["Expected goals", a.xg, b.xg, a.xg.toFixed(2), b.xg.toFixed(2), "Quality of chances: the goals an average finisher would score from them"],
+    ["Passes completed", a.passes_completed, b.passes_completed, String(a.passes_completed), String(b.passes_completed), "Passes that reached a teammate"],
+    [
+      "Pass accuracy",
+      a.passes ? a.passes_completed / a.passes : 0,
+      b.passes ? b.passes_completed / b.passes : 0,
+      a.passes ? `${Math.round((100 * a.passes_completed) / a.passes)}%` : "–",
+      b.passes ? `${Math.round((100 * b.passes_completed) / b.passes)}%` : "–",
+      "Completed passes as a share of all passes",
+    ],
+    ["Tackles", a.tackles, b.tackles, String(a.tackles), String(b.tackles), "Challenges made"],
+    ["Fouls", a.fouls, b.fouls, String(a.fouls), String(b.fouls), "Fouls committed"],
+    ["Corners", a.corners, b.corners, String(a.corners), String(b.corners), "Corners won"],
+    ["Cards", a.yellow + 2 * a.red, b.yellow + 2 * b.red, `${a.yellow}/${a.red}`, `${b.yellow}/${b.red}`, "Yellow / red cards"],
+  ];
+  return (
+    <div className="stat-bars">
+      <div className="stat-bar">
+        <strong>{home}</strong>
+        <span />
+        <strong className="r">{away}</strong>
+      </div>
+      {rows.filter(([label]) => !only || only.length === 0 || only.includes(label)).map(([label, x, y, tx, ty, tip]) => {
+        const total = x + y || 1;
+        return (
+          <div className="stat-bar" key={label} data-tip={tip}>
+            <span className="lbl">{label}</span>
+            <span>{tx}</span>
+            <span className="twin">
+              <span style={{ width: `${(100 * x) / total}%` }} />
+              <span style={{ width: `${(100 * y) / total}%` }} />
+            </span>
+            <span className="r">{ty}</span>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+type Flash = { title: string; sub: string; tone: "goal" | "red" | "penalty" | "ft"; key: number };
+type Replay = { from: number; to: number; label: string; offside?: OffsideMark };
+type DialogState = { tab: TouchTab; notice: string | null; preselectOff: Id | null; resume: boolean };
+
+/** How often, in milliseconds, the screen around the pitch catches up while the match plays. */
+const SCREEN_MS = 100;
+
+export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: LiveStart; onDone: (played: PlayedMatch) => void; onPlayer?: (id: Id) => void }) {
+  const { home, away, fps, frame_len: fl } = start;
+  const side = start.side;
+  const mine = side === 0 ? home : away;
+  const frames = useRef<number[]>([]);
+  const [frameCount, setFrameCount] = useState(0);
+  const [periods, setPeriods] = useState<PeriodMark[]>([]);
+  const [events, setEvents] = useState<MatchEvent[]>([]);
+  const [notes, setNotes] = useState<Note[]>([]);
+  const snaps = useRef<LiveSnapshot[]>([start.snapshot]);
+  const [latest, setLatest] = useState<LiveSnapshot>(start.snapshot);
+  const [frame, setFrame] = useState(0);
+  const [trails, setTrails] = useState(false);
+  const [heat, setHeat] = useState<{ team: number; player: Id | null } | null>(null);
+  /** Live heat on the pitch: which side, over the whole match or the last 15 minutes. */
+  const [liveHeat, setLiveHeat] = useState<{ team: number; recent: boolean } | null>(null);
+  /** The player being given an order from the touchline. */
+  const [ordering, setOrdering] = useState<Id | null>(null);
+  const frameRef = useRef(0);
+  const prefs0 = useMemo(loadMatchPrefs, []);
+  const [playing, setPlaying] = useState(!start.controls);
+  const [speed, setSpeed] = useState(prefs0.speed);
+  const [smart, setSmart] = useState(prefs0.smart);
+  const [autoReplay, setAutoReplay] = useState(prefs0.replays);
+  const [moments, setMoments] = useState<MomentKind[]>(prefs0.moments);
+  const [feedMode, setFeedMode] = useState<"all" | "key">(prefs0.feed);
+  const [momentsOpen, setMomentsOpen] = useState(false);
+  const [colourLines, setColourLines] = useState<Line[]>([]);
+  const [intensity, setIntensity] = useState<Intensity>("normal");
+  const [speech, setSpeech] = useState<{ id: Id; text: string; until: number }[]>([]);
+  const [box, setBox] = useState<{ w: number; h: number }>({ w: 0, h: 0 });
+  const [engineDone, setEngineDone] = useState(false);
+  const [breakAt, setBreakAt] = useState<number | null>(null);
+  const [atBreak, setAtBreak] = useState(false);
+  const [incident, setIncident] = useState<{ frame: number; inc: Incident } | null>(null);
+  const fetching = useRef(false);
+  const [error, setError] = useState<string | null>(null);
+  const [reaction, setReaction] = useState<string>("");
+  const [leftTab, setLeftTab] = useState<WinId>("commentary");
+  // The windows around the pitch: which, where, in what order (saved).
+  const [windows, setWindows] = useState<WinPref[]>(loadWindows);
+  const [winOpen, setWinOpen] = useState(false);
+  useEffect(() => saveWindows(windows), [windows]);
+  // The manager's touchline record today: warnings, cards, the stands.
+  const [touch, setTouch] = useState<ConfrontView | null>(null);
+  useEffect(() => {
+    if (start.controls) api.matchConfrontView().then(setTouch).catch(() => undefined);
+  }, [start.controls]);
+  // On a narrow window the right column folds into the left one's tabs.
+  const [narrow, setNarrow] = useState(() => window.innerWidth <= 1280);
+  useEffect(() => {
+    const on = () => setNarrow(window.innerWidth <= 1280);
+    window.addEventListener("resize", on);
+    return () => window.removeEventListener("resize", on);
+  }, []);
+  const [dialog, setDialog] = useState<DialogState | null>(null);
+  const [talks, setTalks] = useState<Talks>(NO_TALKS);
+  // Before kick-off the manager can give a team talk; the match waits.
+  const [preMatch, setPreMatch] = useState(start.controls);
+  const [postTalks, setPostTalks] = useState<Talks>(NO_TALKS);
+  const [whistleLog, setWhistleLog] = useState<WhistleLog>([]);
+  const [fullTime, setFullTime] = useState(false);
+  const [finishing, setFinishing] = useState(false);
+  const [catalogue, setCatalogue] = useState<Catalogue | null>(null);
+  const [pdsCat, setPdsCat] = useState<Map<string, CatalogueEntry>>(new Map());
+  useEffect(() => {
+    pdsApi
+      .catalogue()
+      .then((c) => setPdsCat(new Map(c.map((e) => [e.kind, e]))))
+      .catch(() => {});
+  }, []);
+  const [baseTable, setBaseTable] = useState<TableView | null>(null);
+  const [flash, setFlash] = useState<Flash | null>(null);
+  const [replay, setReplay] = useState<Replay | null>(null);
+  const [replayFrame, setReplayFrame] = useState(0);
+  const pendingReplay = useRef<(Replay & { at: number }) | null>(null);
+  const lastSeen = useRef(0);
+  const canvas = useRef<HTMLCanvasElement>(null);
+  const wrap = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    api.tacticsCatalogue().then(setCatalogue);
+    if (start.league) api.leagueTable(start.competition_id).then(setBaseTable);
+  }, [start.league, start.competition_id]);
+
+  useEffect(() => {
+    localStorage.setItem("fsw.match", JSON.stringify({ speed, smart, replays: autoReplay, moments, feed: feedMode }));
+  }, [speed, smart, autoReplay, moments, feedMode]);
+
+  // The commentary team's colour follows the AI's intensity setting.
+  useEffect(() => {
+    api
+      .aiSettings()
+      .then((a) => {
+        const v = (a.config as unknown as { intensity?: string }).intensity?.toLowerCase();
+        if (v === "low" || v === "rich" || v === "normal") setIntensity(v);
+      })
+      .catch(() => undefined);
+  }, []);
+
+  // The pitch fills whatever room the centre column leaves.
+  useEffect(() => {
+    const el = wrap.current;
+    if (!el) return;
+    const ro = new ResizeObserver(() => setBox({ w: el.clientWidth, h: el.clientHeight }));
+    ro.observe(el);
+    setBox({ w: el.clientWidth, h: el.clientHeight });
+    return () => ro.disconnect();
+  }, []);
+
+  // The match waits while a dialog is open, then carries on as it was.
+  const resume = useRef(false);
+  const dialogOpen = dialog !== null;
+  useEffect(() => {
+    if (dialogOpen) {
+      resume.current = resume.current || playing;
+      setPlaying(false);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [dialogOpen]);
+  function closeDialog() {
+    const d = dialog;
+    setDialog(null);
+    if (d?.resume) setIncident(null);
+    if ((resume.current || d?.resume) && !atBreak) setPlaying(true);
+    resume.current = false;
+  }
+
+  const known = useMemo(() => {
+    const m = new Map<Id, Known>();
+    [home, away].forEach((s, t) => [...s.starters, ...s.bench].forEach((p) => m.set(p.id, { player: p, team: t, teamName: s.short_name })));
+    return m;
+  }, [home, away]);
+  const name = useCallback((id: Id) => known.get(id)?.player.name ?? "?", [known]);
+  const short = useCallback((id: Id) => name(id).split(" ").slice(-1)[0], [name]);
+  const teamName = useCallback((t: number) => (t === 0 ? home.short_name : t === 1 ? away.short_name : ""), [home, away]);
+
+  // The snapshot that matches what is on screen.
+  const shown = useMemo(() => {
+    let s = snaps.current[0];
+    for (const x of snaps.current) if (x.frame <= frame + 0.5) s = x;
+    return s;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [frame, latest]);
+
+  // Shouts and talks: the pitch shows a banner as one is given, and a bubble
+  // by each player it reached for a few match minutes. A shout lands at the
+  // engine's frame, which runs a little ahead of the picture, so it shows
+  // from whichever comes first.
+  const shoutStart = useRef<Map<number, number>>(new Map());
+  const marks = useMemo(() => latest.shouts ?? [], [latest]);
+  for (let k = 0; k < marks.length; k++) {
+    if (!shoutStart.current.has(k)) shoutStart.current.set(k, Math.min(marks[k].frame, frameRef.current));
+  }
+  const [banner, setBanner] = useState<{ key: number; text: string; team: number } | null>(null);
+  const bannerSeen = useRef(marks.length);
+  useEffect(() => {
+    if (marks.length <= bannerSeen.current) return;
+    bannerSeen.current = marks.length;
+    const m = marks[marks.length - 1];
+    const label = SHOUTS.find(([s]) => s === m.shout)?.[1] ?? m.shout;
+    const who = m.player !== null ? (known.get(m.player)?.player.name ?? "a player") : m.team_talk ? "Team talk" : (m.team === 0 ? home.short_name : away.short_name);
+    const text = m.player !== null ? `Word with ${who}: ${label}` : `${who}: ${label}!`;
+    const key = Date.now();
+    setBanner({ key, text, team: m.team });
+    const t = window.setTimeout(() => setBanner((b) => (b && b.key === key ? null : b)), 3500);
+    return () => window.clearTimeout(t);
+  }, [marks, known, home, away]);
+
+  const fetchMore = useCallback(async () => {
+    if (fetching.current) return;
+    fetching.current = true;
+    try {
+      const chunk = await api.matchStep(Math.max(15, speed * 2));
+      frames.current.push(...chunk.frames);
+      snaps.current.push(chunk.snapshot);
+      if (snaps.current.length > 600) snaps.current.splice(1, snaps.current.length - 600);
+      const last = frames.current.length / fl - 1;
+      setFrameCount(frames.current.length / fl);
+      if (chunk.periods.length) setPeriods((p) => [...p, ...chunk.periods]);
+      if (chunk.events.length) setEvents((e) => [...e, ...chunk.events]);
+      if (chunk.notes.length) setNotes((n) => [...n, ...chunk.notes]);
+      setLatest(chunk.snapshot);
+      if (chunk.at_break) setBreakAt(last);
+      if (chunk.incident) setIncident({ frame: last, inc: chunk.incident });
+      if (chunk.finished) setEngineDone(true);
+    } catch (e) {
+      setError(String(e));
+      setPlaying(false);
+    } finally {
+      fetching.current = false;
+    }
+  }, [speed, fl]);
+
+  // Keep a little match time buffered ahead of the picture.
+  useEffect(() => {
+    if (engineDone || breakAt !== null || incident !== null || error) return;
+    const buffered = frameCount - frame;
+    if (buffered < fps * Math.max(10, speed)) fetchMore();
+  }, [frame, frameCount, engineDone, breakAt, incident, fetchMore, fps, speed, error]);
+
+  // Smart highlights: back to normal speed around chances, set pieces and cards.
+  const keys = useMemo(() => keyFrames(events, notes, moments), [events, notes, moments]);
+  const effSpeed = useMemo(() => {
+    if (!smart || speed <= 1) return speed;
+    return keys.some((k) => frame >= k.frame - fps * k.before && frame <= k.frame + fps * k.after) ? 1 : speed;
+  }, [smart, speed, keys, frame, fps]);
+  const effRef = useRef(effSpeed);
+  effRef.current = effSpeed;
+  // The pitch is drawn straight from the animation loop at the screen's own
+  // rate; the rest of the screen (clock, score, banners) catches up about ten
+  // times a second, and at once whenever something happens.
+  const drawRef = useRef<() => void>(() => {});
+  const replayRef = useRef(0);
+  const crossRef = useRef<(a: number, b: number) => boolean>(() => true);
+  crossRef.current = (a, b) => {
+    const hit = (s: number | null | undefined) => s !== null && s !== undefined && s > a && s <= b + 0.01;
+    return hit(breakAt) || hit(incident?.frame) || hit(pendingReplay.current?.at) || events.some((e) => hit(e.frame)) || notes.some((n) => hit(n.frame));
+  };
+
+  // Animation.
+  useEffect(() => {
+    if (!playing || replay) return;
+    let last = performance.now();
+    let pushedAt = last;
+    let pushed = frameRef.current;
+    let id = 0;
+    const step = (now: number) => {
+      const dt = Math.min(0.1, (now - last) / 1000);
+      last = now;
+      const limit = Math.max(0, frames.current.length / fl - 1);
+      const next = Math.min(limit, frameRef.current + dt * fps * effRef.current);
+      frameRef.current = next;
+      drawRef.current();
+      if (now - pushedAt >= SCREEN_MS || next >= limit || crossRef.current(pushed, next)) {
+        pushedAt = now;
+        pushed = next;
+        setFrame(next);
+      }
+      id = requestAnimationFrame(step);
+    };
+    id = requestAnimationFrame(step);
+    return () => {
+      cancelAnimationFrame(id);
+      setFrame(frameRef.current);
+    };
+  }, [playing, replay, fps, fl]);
+
+  // Replays run at normal speed, then play picks up where it was.
+  useEffect(() => {
+    if (!replay) return;
+    let last = performance.now();
+    let pushedAt = last;
+    let f = replay.from;
+    let id = 0;
+    const step = (now: number) => {
+      const dt = Math.min(0.1, (now - last) / 1000);
+      last = now;
+      f += dt * fps;
+      if (f >= replay.to) {
+        setReplay(null);
+        return;
+      }
+      replayRef.current = f;
+      drawRef.current();
+      if (now - pushedAt >= SCREEN_MS) {
+        pushedAt = now;
+        setReplayFrame(f);
+      }
+      id = requestAnimationFrame(step);
+    };
+    replayRef.current = f;
+    setReplayFrame(f);
+    id = requestAnimationFrame(step);
+    return () => cancelAnimationFrame(id);
+  }, [replay, fps]);
+
+  // Moments that just happened on screen: banners, replays, breaks, incidents.
+  useEffect(() => {
+    const from = lastSeen.current;
+    if (frame <= from) return;
+    lastSeen.current = frame;
+    const fresh = events.filter((e) => e.frame > from && e.frame <= frame);
+    for (const e of fresh) {
+      const k = e.kind;
+      if (k.type === "goal") {
+        setFlash({ title: k.own_goal ? "OWN GOAL" : "GOAL!", sub: `${name(k.scorer)} · ${teamName(e.team)} · ${eventMinute(e)}`, tone: "goal", key: e.frame });
+        if (autoReplay) pendingReplay.current = { at: e.frame + fps * 2.5, from: Math.max(0, e.frame - fps * 9), to: e.frame + fps * 1.5, label: `Replay: ${name(k.scorer)} scores` };
+      } else if (k.type === "red") {
+        setFlash({ title: "RED CARD", sub: `${name(k.player)} · ${teamName(e.team)} · ${eventMinute(e)}`, tone: "red", key: e.frame });
+        if (autoReplay) pendingReplay.current = { at: e.frame + fps * 2.5, from: Math.max(0, e.frame - fps * 7), to: e.frame + fps * 1, label: `Replay: ${name(k.player)} is sent off` };
+      }
+    }
+    for (const n of notes.filter((n) => n.frame > from && n.frame <= frame)) {
+      if (n.kind.type === "penalty") setFlash({ title: "PENALTY", sub: `${teamName(n.team)} · ${name(n.kind.taker)} to take it`, tone: "penalty", key: n.frame });
+      // A big chance flagged offside gets a replay with the line drawn.
+      const k = n.kind;
+      if (k.type === "offside" && k.chance && autoReplay && k.line && k.pass_frame) {
+        pendingReplay.current = {
+          at: n.frame + fps * 2,
+          from: Math.max(0, k.pass_frame - fps * 4),
+          to: n.frame + fps * 1,
+          label: `Replay: ${name(k.player)} offside`,
+          offside: { player: k.player, line: k.line, pass: k.pass_frame },
+        };
+      }
+    }
+    const pr = pendingReplay.current;
+    if (pr && frame >= pr.at && frames.current.length / fl > pr.to) {
+      pendingReplay.current = null;
+      setReplay({ from: pr.from, to: pr.to, label: pr.label, offside: pr.offside });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [frame]);
+
+  useEffect(() => {
+    if (!flash) return;
+    const t = window.setTimeout(() => setFlash(null), 3200);
+    return () => window.clearTimeout(t);
+  }, [flash]);
+
+  // Half-time: stop the picture at the break and wait for the manager.
+  useEffect(() => {
+    if (breakAt !== null && frame >= breakAt - 0.01 && !atBreak && !replay) {
+      setAtBreak(true);
+      setPlaying(false);
+      setTalks(NO_TALKS);
+      if (start.controls) setDialog({ tab: "talk", notice: null, preselectOff: null, resume: false });
+    }
+  }, [frame, breakAt, atBreak, replay, start.controls]);
+
+  // An injury or a sending-off: stop and hand over to the manager.
+  useEffect(() => {
+    if (!incident || frame < incident.frame - 0.01 || dialog || replay) return;
+    const { inc } = incident;
+    setPlaying(false);
+    if (start.controls && inc.kind === "injury" && inc.team === side) {
+      setDialog({
+        tab: "subs",
+        notice: `${name(inc.player)} is injured and needs to come off. Choose a replacement, or your assistant will make the change.`,
+        preselectOff: inc.player,
+        resume: true,
+      });
+    } else if (start.controls && inc.kind === "red") {
+      setDialog({
+        tab: "shape",
+        notice:
+          inc.team === side
+            ? `${name(inc.player)} has been sent off. Reorganise the team.`
+            : `${name(inc.player)} of ${teamName(inc.team)} has been sent off. A chance to change your approach.`,
+        preselectOff: null,
+        resume: true,
+      });
+    } else {
+      setIncident(null);
+      setPlaying(true);
+    }
+  }, [frame, incident, dialog, replay, start.controls, side, name, teamName]);
+
+  const ended = engineDone && frame >= frameCount - 1.01;
+  // The crowd: follows the events as they appear on screen.
+  useCrowd({ events, frame, playing, quiet: !!replay || atBreak, ended: fullTime, fast: speed >= 16 });
+  useEffect(() => {
+    if (!ended) return;
+    setPlaying(false);
+    // The final whistle: a short "FULL TIME" flash on the pitch, then the report.
+    if (motionReduced()) {
+      setFullTime(true);
+      return;
+    }
+    const goals = [0, 0];
+    for (const e of events) if (e.kind.type === "goal" && e.team < 2) goals[e.team]++;
+    setFlash({ title: "FULL TIME", sub: `${home.name} ${goals[0]} – ${goals[1]} ${away.name}`, tone: "ft", key: -1 });
+    const t = window.setTimeout(() => setFullTime(true), 1500);
+    return () => window.clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ended]);
+  const scoreBump = useBump(events.filter((e) => e.kind.type === "goal" && e.frame <= frame).length);
+  const ftBump = useBump(ended);
+
+  const viewFrame = replay ? replayFrame : frame;
+
+  // Live heat is worked out again every half a minute of match time.
+  const heatTick = Math.floor(frameCount / Math.max(1, fps * 30));
+  const liveHeatGrid = useMemo(() => {
+    if (!liveHeat || frameCount < 2) return null;
+    const subs = events
+      .filter((e) => e.kind.type === "substitution")
+      .map((e) => (e.kind.type === "substitution" ? { frame: e.frame, off: e.kind.off, on: e.kind.on } : null))
+      .filter((x): x is { frame: number; off: Id; on: Id } => x !== null);
+    const total = Math.floor(frames.current.length / fl);
+    return heatGrid({
+      data: frames.current,
+      fl,
+      total,
+      fps,
+      L: start.pitch_length,
+      W: start.pitch_width,
+      playerAt: slotTracker(start.slot_players, subs),
+      pick: (_, k) => (k < 11 ? 0 : 1) === liveHeat.team,
+      from: liveHeat.recent ? total - fps * 60 * 15 : 0,
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [liveHeat, heatTick, start, fl, fps]);
+  // Draw. The animation loop calls this every screen frame through drawRef;
+  // it also runs whenever what it draws changes.
+  useEffect(() => {
+    drawRef.current = draw;
+    draw();
+    function draw() {
+    const viewFrame = replay ? replayRef.current : frameRef.current;
+    const c = canvas.current;
+    if (!c || !wrap.current || frameCount < 1) return;
+    const ctx = c.getContext("2d");
+    if (!ctx) return;
+    const L = start.pitch_length,
+      W = start.pitch_width;
+    const { cssW, cssH } = fitPitch(Math.max(200, box.w), Math.max(120, box.h), L, W);
+    // The teams change ends at half-time (and again in extra time): the
+    // picture turns round; the engine's own frame does not.
+    const flip = periodIndex(periods, viewFrame) % 2 === 1;
+    const fx = (x: number) => (flip ? L - x : x);
+    const fy = (y: number) => (flip ? W - y : y);
+    const dpr = window.devicePixelRatio || 1;
+    if (c.width !== Math.round(cssW * dpr) || c.height !== Math.round(cssH * dpr)) {
+      c.width = Math.round(cssW * dpr);
+      c.height = Math.round(cssH * dpr);
+      c.style.width = `${cssW}px`;
+      c.style.height = `${cssH}px`;
+    }
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    const data = frames.current;
+    const total = data.length / fl;
+    const ballAt = (f: number) => data[Math.max(0, Math.min(total - 1, Math.floor(f))) * fl] / 10;
+    const nets = goalPulses(
+      events.filter((e) => e.kind.type === "goal"),
+      ballAt,
+      L,
+      fps,
+      viewFrame,
+    ).map((n) => (flip ? { ...n, side: (1 - n.side) as 0 | 1 } : n));
+    drawPitch(ctx, cssW, cssH, L, W, nets);
+    const { sx, sy, ox } = pxScale(cssW, cssH, L, W);
+    if (liveHeatGrid && !replay) paintHeat(ctx, liveHeatGrid, sx, sy, ox, L, W, flip);
+    const f0 = Math.max(0, Math.min(Math.floor(viewFrame), total - 1)),
+      f1 = Math.min(total - 1, f0 + 1),
+      t = viewFrame - f0;
+    const at = (f: number, k: number) => data[f * fl + k];
+    const lerp = (k: number) => {
+      const a = at(f0, k),
+        b = at(f1, k);
+      return (a + (b - a) * t) / 10;
+    };
+    const slots = [...start.slot_players];
+    for (const e of events) {
+      if (e.frame > viewFrame) break;
+      if (e.kind.type === "substitution") {
+        const i = slots.indexOf(e.kind.off);
+        if (i >= 0) slots[i] = e.kind.on;
+      }
+    }
+    const awayPrimary = clash(home.kit_primary, away.kit_primary) ? away.kit_secondary : away.kit_primary;
+    const awaySecondary = awayPrimary === away.kit_primary ? away.kit_secondary : away.kit_primary;
+    const r = Math.max(6, 1.25 * sx);
+    ctx.font = `600 ${Math.round(r * 1.05)}px system-ui, sans-serif`;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    if (trails) {
+      // The last four seconds of each player's run, and of the ball.
+      const back = Math.max(1, Math.round(fps / 2));
+      const trail = (kx: number, colour: string) => {
+        ctx.beginPath();
+        let started = false;
+        for (let j = 8; j >= 0; j--) {
+          const f = f0 - j * back;
+          if (f < 0) continue;
+          const x = data[f * fl + kx],
+            y = data[f * fl + kx + 1];
+          if (x < 0 && y < 0) continue;
+          if (!started) ctx.moveTo(ox + fx(x / 10) * sx, fy(y / 10) * sy);
+          else ctx.lineTo(ox + fx(x / 10) * sx, fy(y / 10) * sy);
+          started = true;
+        }
+        ctx.strokeStyle = colour;
+        ctx.globalAlpha = 0.45;
+        ctx.lineWidth = Math.max(1, r / 3);
+        ctx.stroke();
+        ctx.globalAlpha = 1;
+      };
+      for (let i = 0; i < 22; i++) trail(3 + i * 2, i < 11 ? home.kit_primary : awayPrimary);
+      trail(0, "#ffffff");
+    }
+    for (let i = 0; i < 22; i++) {
+      const kx = 3 + i * 2;
+      if (at(f0, kx) < 0 && at(f0, kx + 1) < 0) continue;
+      const x = ox + fx(lerp(kx)) * sx,
+        y = fy(lerp(kx + 1)) * sy;
+      const team = i < 11 ? 0 : 1;
+      const gk = i % 11 === 0;
+      let fill = team === 0 ? home.kit_primary : awayPrimary;
+      let edge = team === 0 ? home.kit_secondary : awaySecondary;
+      if (gk) {
+        fill = team === 0 ? "#e8c14a" : "#9b59b6";
+        edge = "#222";
+      }
+      ctx.beginPath();
+      ctx.arc(x, y, r, 0, Math.PI * 2);
+      ctx.fillStyle = fill;
+      ctx.fill();
+      ctx.lineWidth = Math.max(1.5, r / 4);
+      ctx.strokeStyle = edge;
+      ctx.stroke();
+      // Facing is still simulated; the pitch view no longer draws a pointer for it.
+      const p = known.get(slots[i]);
+      if (p) {
+        ctx.fillStyle = ink(fill);
+        ctx.fillText(String(p.player.number), x, y + 0.5);
+      }
+    }
+    // In an offside replay: the line when the ball was played, and the man.
+    if (replay?.offside && viewFrame >= replay.offside.pass - fps * 0.5) {
+      const o = replay.offside;
+      const i = slots.indexOf(o.player);
+      const kx = 3 + i * 2;
+      const pf = Math.min(total - 1, Math.max(0, o.pass));
+      const man = i >= 0 && at(f0, kx) >= 0 ? { x: ox + fx(lerp(kx)) * sx, y: fy(lerp(kx + 1)) * sy } : null;
+      const then = i >= 0 && at(pf, kx) >= 0 ? ox + fx(at(pf, kx) / 10) * sx : null;
+      drawOffsideLine(ctx, ox + fx(o.line) * sx, cssH, r, man, then, viewFrame < o.pass + fps * 0.6);
+    }
+    // Bubbles by the players a recent shout or talk reached.
+    const showFor = SHOUT_SHOW_SECONDS * fps;
+    const bubble = new Map<number, { glyph: string; alpha: number }>();
+    for (let k = 0; k < marks.length; k++) {
+      const m = marks[k];
+      const from = shoutStart.current.get(k) ?? m.frame;
+      const age = viewFrame - from;
+      if (age < 0 || age > showFor) continue;
+      const alpha = age > showFor * 0.7 ? Math.max(0.15, (showFor - age) / (showFor * 0.3)) : 1;
+      const glyph = SHOUT_GLYPH[m.shout] ?? "!";
+      for (let i = m.team * 11; i < m.team * 11 + 11; i++) {
+        if (m.player !== null && slots[i] !== m.player) continue;
+        bubble.set(i, { glyph, alpha });
+      }
+    }
+    for (const [i, b] of bubble) {
+      const kx = 3 + i * 2;
+      if (at(f0, kx) < 0 && at(f0, kx + 1) < 0) continue;
+      drawShoutBubble(ctx, ox + fx(lerp(kx)) * sx, fy(lerp(kx + 1)) * sy, r, b.glyph, b.alpha);
+    }
+    // What players shouted back from the pitch.
+    const nowMs = performance.now();
+    for (const sp of speech) {
+      if (sp.until < nowMs) continue;
+      const i = slots.indexOf(sp.id);
+      if (i < 0) continue;
+      const kx = 3 + i * 2;
+      if (at(f0, kx) < 0 && at(f0, kx + 1) < 0) continue;
+      drawSpeech(ctx, ox + fx(lerp(kx)) * sx, fy(lerp(kx + 1)) * sy, r, sp.text, cssW);
+    }
+    // Who attacks which way.
+    ctx.font = `600 ${Math.max(10, Math.min(14, Math.round(cssH / 32)))}px system-ui, sans-serif`;
+    ctx.fillStyle = "rgba(255,255,255,0.55)";
+    ctx.textBaseline = "top";
+    const homeRight = !flip;
+    ctx.textAlign = "left";
+    ctx.fillText(homeRight ? `${home.short_name} →` : `← ${home.short_name}`, ox + 6, 4);
+    ctx.textAlign = "right";
+    ctx.fillText(homeRight ? `← ${away.short_name}` : `${away.short_name} →`, cssW - ox - 6, 4);
+    ctx.textBaseline = "middle";
+    ctx.textAlign = "center";
+    const bm = fx(lerp(0)),
+      bx = ox + bm * sx,
+      by = fy(lerp(1)) * sy,
+      bz = Math.max(0, lerp(2));
+    // A ball in the net sits just behind the line while the net is moving.
+    const inNet = nets.find((n) => (n.side === 0 ? bm < 2 : bm > L - 2));
+    const pushed = inNet ? (inNet.side === 0 ? -1 : 1) * 1.1 * inNet.amp * sx : 0;
+    ctx.beginPath();
+    ctx.ellipse(bx + pushed + bz * 0.6, by + bz * 0.6, r * 0.55, r * 0.4, 0, 0, Math.PI * 2);
+    ctx.fillStyle = "rgba(0,0,0,0.3)";
+    ctx.fill();
+    ctx.beginPath();
+    ctx.arc(bx + pushed, by - bz * sy * 0.4, r * 0.55 * (1 + bz / 12), 0, Math.PI * 2);
+    ctx.fillStyle = "#fff";
+    ctx.fill();
+    ctx.strokeStyle = "#111";
+    ctx.lineWidth = 1;
+    ctx.stroke();
+    }
+  }, [viewFrame, replay, frameCount, events, home, away, known, start, fl, trails, marks, box, periods, speech, liveHeatGrid]);
+
+  const shownEvents = events.filter((e) => e.frame <= frame);
+  const score = [0, 0];
+  for (const e of shownEvents) if (e.kind.type === "goal" && e.team < 2) score[e.team]++;
+  const minuteNow = shown.minute;
+  const pens = ended ? events.find((e) => e.kind.type === "penalties") : undefined;
+
+  async function command(cmd: MatchCommand): Promise<string | null> {
+    setError(null);
+    try {
+      const r = await api.matchCommand(cmd);
+      setReaction(r.line);
+      snaps.current.push({ ...r.snapshot, frame: Math.max(r.snapshot.frame, frameRef.current) });
+      setLatest(r.snapshot);
+      return r.line;
+    } catch (e) {
+      setError(String(e));
+      return null;
+    }
+  }
+
+  async function finish() {
+    setFinishing(true);
+    setPlaying(false);
+    try {
+      const played = await api.matchFinish();
+      onDone(played);
+    } catch (e) {
+      setError(String(e));
+      setFinishing(false);
+    }
+  }
+
+  const liveOf = (id: Id) => shown.players.find((p) => p.id === id);
+  const pn = (id: Id, label?: string) => (
+    <PlayerName id={id} known={known} live={liveOf(id)} catalogue={catalogue} onPlayer={onPlayer}>
+      {label ?? name(id)}
+    </PlayerName>
+  );
+
+  const describe = (e: MatchEvent) => {
+    const k = e.kind;
+    const sideName = teamName(e.team);
+    switch (k.type) {
+      case "goal":
+        return (
+          <>
+            <strong>Goal</strong> {sideName}: {pn(k.scorer)}
+            {k.penalty ? " (pen)" : ""}
+            {k.own_goal ? " (own goal)" : ""}
+            {k.assist !== null && (
+              <span className="muted">
+                , assist {pn(k.assist, short(k.assist))}
+              </span>
+            )}
+          </>
+        );
+      case "shot":
+        return (
+          <span className="muted">
+            {k.on_target ? "Shot on target" : "Shot off target"}: {short(k.player)} ({sideName})
+          </span>
+        );
+      case "save":
+        return <span className="muted">Save by {short(k.keeper)}</span>;
+      case "yellow":
+        return (
+          <>
+            <span className="card-y" /> {pn(k.player)} ({sideName})
+          </>
+        );
+      case "red":
+        return (
+          <>
+            <span className="card-r" /> {pn(k.player)} sent off ({sideName})
+          </>
+        );
+      case "injury":
+        return (
+          <span className="negative">
+            Injury: {pn(k.player)} ({sideName})
+          </span>
+        );
+      case "substitution":
+        return (
+          <>
+            Sub {sideName}: {pn(k.on, short(k.on))} on for {pn(k.off, short(k.off))}
+          </>
+        );
+      case "half_time":
+        return <strong>Half time</strong>;
+      case "full_time":
+        return <strong>Full time</strong>;
+      case "extra_time":
+        return <strong>Extra time</strong>;
+      case "penalties":
+        return (
+          <strong>
+            Penalties: {k.home}–{k.away}
+          </strong>
+        );
+      default:
+        return null;
+    }
+  };
+
+  const who: Who = useMemo(
+    () => ({
+      name,
+      short,
+      team: teamName,
+      sideOf: (id: Id) => known.get(id)?.team,
+    }),
+    [name, short, teamName, known],
+  );
+  // The picture, sampled every few seconds, for the commentary between events.
+  const commentary = useMemo(() => {
+    const data = frames.current;
+    const total = Math.floor(data.length / fl);
+    const step = Math.max(1, Math.round(fps));
+    const slots = [...start.slot_players];
+    const subs = events.filter((e) => e.kind.type === "substitution");
+    const samples: Sample[] = [];
+    let ei = 0,
+      si = 0;
+    const snapList = snaps.current;
+    for (let f = 0; f < total; f += step) {
+      while (ei < subs.length && subs[ei].frame <= f) {
+        const e = subs[ei++];
+        if (e.kind.type === "substitution") {
+          const k = slots.indexOf(e.kind.off);
+          if (k >= 0) slots[k] = e.kind.on;
+        }
+      }
+      const base = f * fl;
+      const bx = data[base] / 10,
+        by = data[base + 1] / 10;
+      let best = -1,
+        bd = Infinity;
+      for (let k = 0; k < 22; k++) {
+        const x = data[base + 3 + 2 * k],
+          y = data[base + 4 + 2 * k];
+        if (x < 0 && y < 0) continue;
+        const d = (x / 10 - bx) ** 2 + (y / 10 - by) ** 2;
+        if (d < bd) {
+          bd = d;
+          best = k;
+        }
+      }
+      while (si + 1 < snapList.length && snapList[si + 1].frame <= f) si++;
+      const snap = snapList[si];
+      const [minute, stoppage] = minuteParts(periods, fps, f);
+      samples.push({
+        frame: f,
+        minute,
+        stoppage,
+        ball: [bx, by],
+        height: data[base + 2] / 10,
+        holder: best >= 0 && bd < 2.5 * 2.5 ? (slots[best] ?? null) : null,
+        holderSlot: best >= 0 && bd < 2.5 * 2.5 ? best : undefined,
+        possession: snap && snap.stats ? [snap.stats[0].possession, snap.stats[1].possession] : null,
+        stats: snap?.stats ?? null,
+        players: snap?.players ?? null,
+      });
+    }
+    return buildCommentary(events, notes, samples, fps, who, start.pitch_length, start.pitch_width, {
+      stadium: start.stadium,
+      weather: String(start.weather),
+      competition: start.competition,
+      formations: [home.formation, away.formation],
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [events, notes, latest, fps, who, fl, periods, start]);
+  // Who had the ball in each stretch of the match, for the timeline.
+  const strip = useMemo(() => {
+    const data = frames.current;
+    const total = Math.floor(data.length / fl);
+    const step = Math.max(1, Math.round(fps * STRIP_SECONDS));
+    const every = Math.max(1, Math.round(fps));
+    const out: number[] = [];
+    for (let f0 = 0; f0 < total; f0 += step) {
+      let homeCount = 0,
+        n = 0;
+      for (let f = f0; f < Math.min(total, f0 + step); f += every) {
+        const base = f * fl;
+        const bx = data[base] / 10,
+          by = data[base + 1] / 10;
+        let best = -1,
+          bd = Infinity;
+        for (let k = 0; k < 22; k++) {
+          const x = data[base + 3 + 2 * k],
+            y = data[base + 4 + 2 * k];
+          if (x < 0 && y < 0) continue;
+          const d = (x / 10 - bx) ** 2 + (y / 10 - by) ** 2;
+          if (d < bd) {
+            bd = d;
+            best = k;
+          }
+        }
+        if (best >= 0) {
+          n++;
+          if (best < 11) homeCount++;
+        }
+      }
+      out.push(n ? homeCount / n : 0.5);
+    }
+    return out;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [frameCount, fl, fps]);
+  function seek(f: number) {
+    setReplay(null);
+    setPlaying(false);
+    frameRef.current = f;
+    setFrame(f);
+  }
+  const heatValue = useMemo(() => {
+    if (!heat) return null;
+    const subs = events.filter((e) => e.kind.type === "substitution").map((e) => (e.kind.type === "substitution" ? { frame: e.frame, off: e.kind.off, on: e.kind.on } : null));
+    const tracker = slotTracker(
+      start.slot_players,
+      subs.filter((x): x is { frame: number; off: Id; on: Id } => x !== null),
+    );
+    return heatGrid({
+      data: frames.current,
+      fl,
+      total: Math.floor(frames.current.length / fl),
+      fps,
+      L: start.pitch_length,
+      W: start.pitch_width,
+      playerAt: tracker,
+      pick: (id, k) => (heat.player !== null ? id === heat.player : (k < 11 ? 0 : 1) === heat.team),
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [heat, frameCount, events, start, fl, fps]);
+  const allLines = useMemo(() => [...commentary, ...colourLines].sort((a, b) => a.frame - b.frame), [commentary, colourLines]);
+  const shownLines = allLines.filter((l) => l.frame <= frame);
+  const keyKinds = useMemo(() => new Set<MomentKind>([...moments, ...ALWAYS_KEY]), [moments]);
+  const feedLines = feedMode === "key" ? shownLines.filter((l) => keyKinds.has(l.kind) || l.tone === "red") : shownLines;
+  const lastLine = shownLines[shownLines.length - 1];
+
+  // Colour from the commentary team on the big moments, when the AI is on.
+  const asked = useRef<Set<string>>(new Set());
+  const colourBusy = useRef(false);
+  const lastFlow = useRef(0);
+  useEffect(() => {
+    if (replay || colourBusy.current) return;
+    const want = COLOUR_FOR[intensity];
+    const fresh = commentary.filter((l) => l.frame <= frame && l.frame > frame - fps * 8 && want.includes(l.kind) && !asked.current.has(`${l.frame}:${l.kind}`));
+    let pickLine = fresh.find((l) => l.kind !== "analysis" && (l.kind !== "save" || /WHAT A|Brilliant|Superb/.test(l.text)) && (l.kind !== "offside" || l.tone === "chance") && (l.kind !== "chance" || /HUGE|miss/.test(l.text)));
+    if (!pickLine && intensity === "rich") {
+      const flow = fresh.find((l) => l.kind === "analysis");
+      if (flow && flow.frame - lastFlow.current > fps * 60 * 9) {
+        lastFlow.current = flow.frame;
+        pickLine = flow;
+      }
+    }
+    if (!pickLine) return;
+    const l = pickLine;
+    asked.current.add(`${l.frame}:${l.kind}`);
+    const kind = l.kind === "whistle" ? (/FULL TIME/.test(l.text) ? "full_time" : /half-time/.test(l.text) ? "half_time" : "whistle") : l.kind === "card" ? "red" : l.kind === "analysis" ? "flow" : l.kind;
+    if (l.kind === "whistle" && kind === "whistle") return;
+    if (l.kind === "card" && l.tone !== "red") return;
+    const recent = commentary.filter((x) => x.frame < l.frame && x.frame > l.frame - fps * 40).slice(-4).map((x) => x.text);
+    colourBusy.current = true;
+    api
+      .matchColour({ kind, minute: l.minute, text: l.text, recent })
+      .then((r) => {
+        const base = Math.max(frameRef.current, l.frame) + fps * 1.5;
+        setColourLines((c) => [...c, ...r.lines.map((x, i) => ({ frame: base + i * fps * 2, minute: l.minute, text: x.text, tone: "colour" as const, kind: "colour" as const, speaker: x.speaker ?? undefined }))]);
+      })
+      .catch(() => undefined)
+      .finally(() => (colourBusy.current = false));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [frame, commentary, intensity, replay]);
+
+  // Speech bubbles from the pitch fade after a few seconds.
+  useEffect(() => {
+    if (!speech.length) return;
+    const t = window.setInterval(() => setSpeech((s) => s.filter((x) => x.until > performance.now())), 1000);
+    return () => window.clearInterval(t);
+  }, [speech.length]);
+  const onSpeech = useCallback(
+    (speaker: string, text: string) => {
+      const p = [...known.values()].find((k) => k.player.name === speaker);
+      if (!p) return;
+      const clean = text.replace(/\[[^\]]*\]\s*/g, "").trim();
+      setSpeech((s) => [...s.filter((x) => x.id !== p.player.id), { id: p.player.id, text: clean.length > 60 ? `${clean.slice(0, 57)}…` : clean, until: performance.now() + 6000 }]);
+    },
+    [known],
+  );
+
+  // Other scores, as of the minute on screen.
+  // Matches kick off at different times: each one is shown as of the same
+  // moment on the clock (a 15-minute half-time break in both).
+  const clockNow = minuteNow + (minuteNow > 45 ? 15 : 0);
+  const ticker = start.others.map((o) => {
+    const elapsed = clockNow + (o.offset ?? 0);
+    const m = elapsed <= 45 ? elapsed : elapsed <= 60 ? 45 : elapsed - 15;
+    const last = o.goals.reduce((x, [g]) => Math.max(x, g), 90);
+    const state = elapsed < 0 ? "pre" : elapsed > 45 && elapsed <= 60 ? "ht" : m > last + 4 ? "ft" : "on";
+    const at = state === "ft" ? 999 : m;
+    const goals = o.goals.filter(([g]) => g <= at);
+    const h = goals.filter(([, t]) => t === 0).length;
+    const a = goals.filter(([, t]) => t === 1).length;
+    const fresh = state === "on" && o.goals.some(([g]) => g <= m && g > m - 3);
+    const label = state === "pre" ? (o.kickoff ? `KO ${o.kickoff}` : "") : state === "ht" ? "HT" : state === "ft" ? "FT" : `${Math.max(1, m)}'`;
+    return { o, h, a, fresh, state, label };
+  });
+  const liveResults: LiveResult[] = [
+    { home: home.club_id, away: away.club_id, hg: score[0], ag: score[1] },
+    ...ticker.filter((t) => t.o.competition_id === start.competition_id && t.state !== "pre").map((t) => ({ home: t.o.home_id, away: t.o.away_id, hg: t.h, ag: t.a })),
+  ];
+
+  // Who scored, assisted and was booked, by team.
+  const facts = (t: number) =>
+    shownEvents.filter((e) => e.team === t && (e.kind.type === "goal" || e.kind.type === "yellow" || e.kind.type === "red" || e.kind.type === "substitution"));
+
+
+  const replayButton = (e: MatchEvent) =>
+    (e.kind.type === "goal" || e.kind.type === "red") && e.frame > 0 && !replay ? (
+      <button
+        className="link small"
+        data-tip="Watch it again"
+        onClick={() => setReplay({ from: Math.max(0, e.frame - fps * 9), to: Math.min(frames.current.length / fl - 1, e.frame + fps * 1.5), label: "Replay" })}
+      >
+        ▶
+      </button>
+    ) : null;
+
+  const scorers = (t: number) =>
+    shownEvents
+      .filter((e) => e.kind.type === "goal" && e.team === t)
+      .map((e) => (e.kind.type === "goal" ? `${short(e.kind.scorer)} ${eventMinute(e)}${e.kind.penalty ? " (p)" : ""}${e.kind.own_goal ? " (og)" : ""}` : ""));
+
+  const teamTable = (t: number, o: WinOpts) => {
+    const players = shown.players.filter((p) => p.team === t && p.on_pitch);
+    return (
+      <>
+        <h3>{t === side ? "Your team" : teamName(t)}</h3>
+        <table className="ratings">
+          <tbody>
+            {players.map((p) => {
+              const role = catalogue?.roles.find((r) => r.role === p.role);
+              return (
+                <tr key={p.id}>
+                  <td>
+                    <span className={`pos pos-${p.position}`}>{p.position}</span>
+                  </td>
+                  <td className="num muted">{p.number}</td>
+                  <td>
+                    {pn(p.id, short(p.id))}
+                    {p.yellow > 0 && <span className="card-y" />}
+                    {p.injured && (
+                      <span className="negative" data-tip="Injured">
+                        {" "}
+                        +
+                      </span>
+                    )}
+                    {p.states && <LiveStateIcons kinds={p.states} lookup={pdsCat} />}
+                  </td>
+                  {o.role !== false && (
+                    <td className="muted small" data-tip={role ? `${role.name} with the ball, ${catalogue?.roles.find((r) => r.role === p.oop_role)?.name ?? role.name} without` : undefined}>
+                      {role ? roleShort(role.name) : ""}
+                    </td>
+                  )}
+                  {o.energy !== false && (
+                    <td data-tip={`Energy ${Math.round(p.energy * 100)}%`}>
+                      <span className="energy">
+                        <span style={{ width: `${p.energy * 100}%`, background: energyColour(p.energy) }} />
+                      </span>
+                    </td>
+                  )}
+                  {o.rating !== false && <td className="num strong">{p.rating.toFixed(1)}</td>}
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </>
+    );
+  };
+  const scoresPanel = (opts: WinOpts) => {
+    const list = opts.mine ? ticker.filter((t) => t.o.competition_id === start.competition_id) : ticker;
+    return (
+      <>
+        <h3>Scores elsewhere</h3>
+        {list.length === 0 && <p className="muted small">No other matches {opts.mine ? "in your competition " : ""}today.</p>}
+        <div className="ticker">
+          {list.map(({ o, h, a, fresh, state, label }, i) => (
+            <div key={o.fixture_id}>
+              {(i === 0 || list[i - 1].o.competition_id !== o.competition_id) && <div className="comp">{o.competition}</div>}
+              <div className={`tick ${fresh ? "flash" : ""}`} data-tip={o.kickoff ? `Kick-off ${o.kickoff}` : undefined}>
+                <span className="h">{o.home}</span>
+                <span className="s">{state === "pre" ? "v" : `${h}–${a}`}</span>
+                <span>{o.away}</span>
+                {label && <small className="muted tick-ko">{label}</small>}
+              </div>
+            </div>
+          ))}
+        </div>
+      </>
+    );
+  };
+  const venuePanel = (
+    <>
+      <p className="muted small live-venue">
+        {start.stadium} · {start.competition}
+        {!start.conditions && <> · weather: {start.weather}</>}
+      </p>
+      {start.conditions && <ConditionsStrip c={start.conditions} compact advice={false} />}
+    </>
+  );
+  // Who has been on top lately: the change in the numbers over the last few minutes.
+  const momentumPanel = (o: WinOpts) => {
+    const span = o.span ?? 10;
+    const nowMin = shown.minute + shown.stoppage;
+    let then = snaps.current[0];
+    for (const x of snaps.current) if (x.frame <= frame + 0.5 && x.minute + x.stoppage <= nowMin - span) then = x;
+    const d = (f: (t: TeamStats) => number, t: number) => Math.max(0, f(shown.stats[t]) - f(then.stats[t]));
+    const passes = [d((t) => t.passes, 0), d((t) => t.passes, 1)];
+    const share = passes[0] + passes[1] > 0 ? passes.map((p) => (100 * p) / (passes[0] + passes[1])) : [50, 50];
+    const rows: [string, number, number, string, string][] = [
+      ["Share of passes", share[0], share[1], `${Math.round(share[0])}%`, `${Math.round(share[1])}%`],
+      ["Shots", d((t) => t.shots, 0), d((t) => t.shots, 1), String(d((t) => t.shots, 0)), String(d((t) => t.shots, 1))],
+      ["On target", d((t) => t.on_target, 0), d((t) => t.on_target, 1), String(d((t) => t.on_target, 0)), String(d((t) => t.on_target, 1))],
+      ["xG", d((t) => t.xg, 0), d((t) => t.xg, 1), d((t) => t.xg, 0).toFixed(2), d((t) => t.xg, 1).toFixed(2)],
+      ["Corners", d((t) => t.corners, 0), d((t) => t.corners, 1), String(d((t) => t.corners, 0)), String(d((t) => t.corners, 1))],
+    ];
+    const edge = share[0] - 50 + 8 * (d((t) => t.xg, 0) - d((t) => t.xg, 1)) * 10;
+    const top = Math.abs(edge) < 6 ? "Nobody is on top" : `${edge > 0 ? home.short_name : away.short_name} on top`;
+    return (
+      <div className="momentum">
+        <p className="small">
+          <strong>{top}</strong> <span className="muted">· last {Math.min(span, nowMin)} min</span>
+        </p>
+        <div className="stat-bars">
+          {rows.map(([label, x, y, tx, ty]) => {
+            const total = x + y || 1;
+            return (
+              <div className="stat-bar" key={label}>
+                <span className="lbl">{label}</span>
+                <span>{tx}</span>
+                <span className="twin">
+                  <span style={{ width: `${(100 * x) / total}%` }} />
+                  <span style={{ width: `${(100 * y) / total}%` }} />
+                </span>
+                <span className="r">{ty}</span>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+    );
+  };
+
+  const winBody = (id: WinId, o: WinOpts): ReactNode => {
+    switch (id) {
+      case "commentary":
+        return (
+              <>
+                <div className="feed-mode seg small">
+                  <button className={feedMode === "all" ? "on" : ""} onClick={() => setFeedMode("all")} data-tip="Every line: the play-by-play, set pieces and analysis">
+                    Everything
+                  </button>
+                  <button className={feedMode === "key" ? "on" : ""} onClick={() => setFeedMode("key")} data-tip="Only the moments you ticked under Key moments, plus goals and whistles">
+                    Key moments
+                  </button>
+                </div>
+                <div className="feed commentary">
+                  <ul>
+                    {[...feedLines]
+                      .reverse()
+                      .slice(0, 300)
+                      .map((l, i) => (
+                        <li key={`${l.frame}-${i}`} className={`c-${l.tone}`}>
+                          <span className="muted minute">{l.minute}</span>
+                          <span>
+                            {l.speaker && <strong className="c-speaker">🎙 {l.speaker}: </strong>}
+                            {l.speaker ? <Spoken text={l.text} /> : l.text}
+                            {l.offside && !replay && frames.current.length / fl > l.frame + fps && (
+                              <button
+                                className="link small"
+                                data-tip="Watch it again, with the offside line"
+                                onClick={() => {
+                                  const o = l.offside!;
+                                  setReplay({ from: Math.max(0, o.pass - fps * 4), to: Math.min(frames.current.length / fl - 1, l.frame + fps), label: `Replay: ${name(o.player)} offside`, offside: o });
+                                }}
+                              >
+                                {" "}▶
+                              </button>
+                            )}
+                          </span>
+                        </li>
+                      ))}
+                  </ul>
+                </div>
+              </>
+            );
+      case "events":
+        return (
+              <div className="feed">
+                <ul>
+                  {[...shownEvents]
+                    .reverse()
+                    .filter((e) => e.kind.type !== "kickoff")
+                    .map((e, i) => (
+                      <li key={i} className={e.kind.type === "goal" ? "goal" : ""}>
+                        <span className="muted minute">{e.kind.type === "penalties" ? "" : eventMinute(e)}</span>
+                        <span>
+                          {describe(e)} {replayButton(e)}
+                        </span>
+                      </li>
+                    ))}
+                </ul>
+              </div>
+            );
+      case "stats":
+        return (
+              <>
+                <StatBars stats={shown.stats} home={home.short_name} away={away.short_name} rows={o.rows} />
+                {o.facts !== false && <h3>Match facts</h3>}
+                {o.facts !== false && <div className="facts">
+                  {[0, 1].map((t) => (
+                    <ul key={t}>
+                      {facts(t).length === 0 && <li className="muted small">Nothing yet</li>}
+                      {facts(t).map((e, i) => {
+                        const k = e.kind;
+                        return (
+                          <li key={i}>
+                            <span className="muted minute">{eventMinute(e)}</span>{" "}
+                            {k.type === "goal" && (
+                              <>
+                                ⚽ {pn(k.scorer, short(k.scorer))}
+                                {k.penalty ? " (p)" : ""}
+                                {k.own_goal ? " (og)" : ""}
+                                {k.assist !== null && (
+                                  <span className="muted small">
+                                    {" "}
+                                    assist {pn(k.assist, short(k.assist))}
+                                  </span>
+                                )}
+                              </>
+                            )}
+                            {k.type === "yellow" && (
+                              <>
+                                <span className="card-y" /> {pn(k.player, short(k.player))}
+                              </>
+                            )}
+                            {k.type === "red" && (
+                              <>
+                                <span className="card-r" /> {pn(k.player, short(k.player))}
+                              </>
+                            )}
+                            {k.type === "substitution" && (
+                              <span className="muted">
+                                ⇄ {short(k.on)} for {short(k.off)}
+                              </span>
+                            )}
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  ))}
+                </div>}
+              </>
+            );
+      case "ratings":
+        return (o.side === "mine" ? [side] : o.side === "theirs" ? [1 - side] : [0, 1]).map((t) => (
+                <div key={t}>
+                  <h3 className="row tight spread">
+                    {teamName(t)}
+                    <button className="link small" onClick={() => setHeat({ team: t, player: null })} data-tip="Where the side has been so far">
+                      Heat map
+                    </button>
+                  </h3>
+                  <table className="ratings">
+                    <tbody>
+                      {shown.players
+                        .filter((p) => p.team === t && p.minutes > 0)
+                        .sort((a, b) => Number(b.on_pitch) - Number(a.on_pitch))
+                        .map((p) => (
+                          <tr key={`${p.id}-${p.on_pitch}`} className={p.on_pitch ? "" : "muted"}>
+                            <td>
+                              <span className={`pos pos-${p.position}`}>{p.position}</span>
+                            </td>
+                            <td className="num muted">{p.number}</td>
+                            <td>
+                              {pn(p.id, short(p.id))}
+                              {p.goals > 0 && " ⚽".repeat(p.goals)}
+                              {p.yellow > 0 && <span className="card-y" />}
+                              {p.red && <span className="card-r" />}
+                              {p.injured && <span className="negative"> +</span>}
+                              {p.states && <LiveStateIcons kinds={p.states} lookup={pdsCat} />}
+                            </td>
+                            <td data-tip={`Energy ${Math.round(p.energy * 100)}%`}>
+                              <span className="energy">
+                                <span style={{ width: `${p.energy * 100}%`, background: energyColour(p.energy) }} />
+                              </span>
+                            </td>
+                            <td className="num strong">{p.rating.toFixed(1)}</td>
+                            <td>
+                              <button className="link small" onClick={() => setHeat({ team: p.team, player: p.id })} data-tip="Where this player has been">
+                                Map
+                              </button>
+                              {start.controls && !ended && p.team === side && p.on_pitch && (
+                                <button
+                                  className={`link small ${(latest.orders ?? []).some((o) => o.player === p.id) ? "strong" : ""}`}
+                                  onClick={() => setOrdering(p.id)}
+                                  data-tip={`Give ${short(p.id)} an order: man-mark someone, shoot on sight, hold his position…`}
+                                >
+                                  Order
+                                </button>
+                              )}
+                            </td>
+                          </tr>
+                        ))}
+                    </tbody>
+                  </table>
+                </div>
+              ));
+      case "table":
+        return baseTable ? <LiveTableView base={baseTable} results={liveResults} highlight={mine.club_id} around={o.around ? 3 : undefined} /> : null;
+      case "team":
+        return teamTable(side, o);
+      case "opposition":
+        return teamTable(1 - side, o);
+      case "scores":
+        return scoresPanel(o);
+      case "momentum":
+        return momentumPanel(o);
+      case "touchline":
+        return <TouchRecord view={touch} />;
+      case "venue":
+        return venuePanel;
+    }
+  };
+  // Which windows show where; a window with nothing to show in this match is left out.
+  const unavailable: Partial<Record<WinId, string>> = {
+    ...(!(start.league && baseTable) ? { table: "no league table in this competition" } : {}),
+    ...(!start.controls ? { touchline: "only when you manage the side" } : {}),
+  };
+  const usable = windows.filter((w) => !unavailable[w.id]);
+  const leftWins = usable.filter((w) => w.place === "left");
+  const rightWins = usable.filter((w) => w.place === "right");
+  const tabWins = narrow ? [...leftWins, ...rightWins] : leftWins;
+  const activeTab = tabWins.find((w) => w.id === leftTab) ?? tabWins[0];
+  const GROW: WinId[] = ["commentary", "events", "scores", "ratings", "touchline"];
+
+  return (
+    <div className={`live ${tabWins.length === 0 ? "no-left" : ""} ${narrow || rightWins.length === 0 ? "no-right" : ""}`}>
+      <header className="live-top">
+        <div className="team home">
+          <span className="kit-dot" style={{ background: home.kit_primary, borderColor: home.kit_secondary }} />
+          {home.name}
+          <div className="scorers">{scorers(0).join(", ")}</div>
+        </div>
+        <div className="score-box">
+          <span className={`score-big ${scoreBump ? "bump" : ""} ${ftBump ? "ft-bump" : ""}`}>
+            {score[0]} – {score[1]}
+          </span>
+          <span className="clock">
+            {ended ? "Full time" : atBreak ? "Break" : clock(periods, fps, frame)}
+            {pens && pens.kind.type === "penalties" && ` · ${pens.kind.home}–${pens.kind.away} pens`}
+          </span>
+        </div>
+        <div className="team">
+          {away.name}
+          <span className="kit-dot" style={{ background: away.kit_primary, borderColor: away.kit_secondary }} />
+          <div className="scorers">{scorers(1).join(", ")}</div>
+        </div>
+        <div className="live-top-actions">
+          <TouchStatus view={touch} />
+          <button className="secondary small" onClick={() => setWinOpen(true)} data-tip="Choose the windows around the pitch: add, remove, move and set them up">
+            ▦ Windows
+          </button>
+          {ended ? (
+            <>
+              <button className="secondary" onClick={() => setFullTime(true)}>
+                Full-time report
+              </button>
+              <button onClick={finish} disabled={finishing}>
+                {finishing ? "Saving…" : "Continue"}
+              </button>
+            </>
+          ) : (
+            <button className="secondary" onClick={finish} disabled={finishing} data-tip="Play the rest of the match instantly with no further changes.">
+              {finishing ? "Finishing…" : "Instant result"}
+            </button>
+          )}
+        </div>
+      </header>
+
+      <div className="live-body">
+        {tabWins.length > 0 && (
+          <div className="live-col">
+            <div className="live-panel">
+              {tabWins.length > 1 ? (
+                <Tabs small value={activeTab.id} onChange={(k) => setLeftTab(k)} tabs={tabWins.map((w) => [w.id, info(w.id).short, undefined, info(w.id).tip] as [WinId, string, undefined, string])} />
+              ) : (
+                <h3>{info(activeTab.id).label}</h3>
+              )}
+              {winBody(activeTab.id, activeTab.opts)}
+            </div>
+          </div>
+        )}
+
+        <div className="live-centre">
+          {preMatch && !ended && (
+            <div className="break-banner">
+              <span>
+                <strong>Before kick-off.</strong> Give your team talk in the dressing room, then kick off.
+              </span>
+              <div className="row tight">
+                <button className="secondary" onClick={() => setDialog({ tab: "talk", notice: null, preselectOff: null, resume: false })}>
+                  Team talk{talks.team ? " ✓" : ""}
+                </button>
+                <button
+                  onClick={() => {
+                    setPreMatch(false);
+                    setTalks(NO_TALKS);
+                    setPlaying(true);
+                  }}
+                >
+                  Kick off
+                </button>
+              </div>
+            </div>
+          )}
+          {atBreak && !ended && (
+            <div className="break-banner">
+              <span>
+                <strong>{shown.period >= 3 ? "Before extra time" : "Half time"}.</strong> {start.controls ? "Talk to the players or make changes, then carry on." : "The teams are in the dressing room."} The teams change ends.
+              </span>
+              <div className="row tight">
+                {start.controls && (
+                  <button className="secondary" onClick={() => setDialog({ tab: "talk", notice: null, preselectOff: null, resume: false })}>
+                    Team talk
+                  </button>
+                )}
+                <button
+                  onClick={() => {
+                    setAtBreak(false);
+                    setBreakAt(null);
+                    setPlaying(true);
+                  }}
+                >
+                  Start {shown.period >= 3 ? "extra time" : "the second half"}
+                </button>
+              </div>
+            </div>
+          )}
+          <div ref={wrap} className="canvas-wrap">
+            {frameCount < 1 ? <p className="muted">Kicking off…</p> : <canvas ref={canvas} aria-label="Match view" />}
+            {banner && (
+              <div key={banner.key} className={`shout-banner side-${banner.team}`} role="status">
+                <span aria-hidden="true">📣</span> {banner.text}
+              </div>
+            )}
+            {replay && (
+              <div className="replay-badge">
+                <span>REPLAY</span> {replay.label}
+                <button className="secondary small" onClick={() => setReplay(null)}>
+                  Skip
+                </button>
+              </div>
+            )}
+            {flash?.tone === "goal" && <div key={`glow-${flash.key}`} className="goal-glow" aria-hidden />}
+            {flash && (
+              <div key={flash.key} className={`moment moment-${flash.tone}`}>
+                <strong>{flash.title}</strong>
+                <span>{flash.sub}</span>
+              </div>
+            )}
+          </div>
+          <div className="ticker-line" aria-live="polite">
+            {lastLine ? (
+              <>
+                <span className="muted minute">{lastLine.minute}</span> {lastLine.speaker && <strong>🎙 {lastLine.speaker}: </strong>}
+                {lastLine.speaker ? <Spoken text={lastLine.text} /> : lastLine.text}
+              </>
+            ) : (
+              <span className="muted">Waiting for kick-off.</span>
+            )}
+          </div>
+          {frameCount > 1 && (
+            <Timeline
+              frame={frame}
+              total={frameCount}
+              events={events}
+              strip={strip}
+              home={home.name}
+              away={away.name}
+              minuteAt={(f) => clock(periods, fps, f)}
+              onSeek={seek}
+            />
+          )}
+          <div className="controls">
+            <button onClick={() => (setPreMatch(false), setPlaying((p) => !p))} disabled={ended || atBreak || !!replay} data-tip="Pause to think; you can make changes while paused.">
+              {playing ? "Pause" : "Play"}
+            </button>
+            <div className="speeds" data-tip="Match speed">
+              {SPEEDS.map((s) => (
+                <button key={s} className={`secondary small ${speed === s ? "active" : ""}`} onClick={() => setSpeed(s)}>
+                  {s}×
+                </button>
+              ))}
+            </div>
+            <div className="moments-menu">
+              <label className="check small" data-tip="Drop to normal speed for the key moments you choose.">
+                <input type="checkbox" checked={smart} onChange={(e) => setSmart(e.target.checked)} />
+                Key moments at 1×{smart && effSpeed !== speed && <span className="tag good">now</span>}
+              </label>
+              <button className="secondary small" onClick={() => setMomentsOpen((o) => !o)} aria-expanded={momentsOpen} data-tip="Choose which moments count as key">
+                {moments.length}/{MOMENT_CHOICES.length} ▾
+              </button>
+              {momentsOpen && (
+                <div className="moments-pop" role="dialog" aria-label="Key moments">
+                  <div className="row tight spread">
+                    <strong>Key moments</strong>
+                    <span className="row tight">
+                      <button className="link small" onClick={() => setMoments(MOMENT_CHOICES.map(([k]) => k))}>
+                        All
+                      </button>
+                      <button className="link small" onClick={() => setMoments(["goal"])}>
+                        Goals only
+                      </button>
+                      <button className="link small" onClick={() => setMoments(DEFAULT_MOMENTS)}>
+                        Default
+                      </button>
+                    </span>
+                  </div>
+                  <p className="muted small">The match slows to normal speed for these, and the Key moments feed shows them.</p>
+                  <div className="moments-grid">
+                    {MOMENT_CHOICES.map(([k, label, tip]) => (
+                      <label key={k} className="check small" data-tip={tip}>
+                        <input type="checkbox" checked={moments.includes(k)} onChange={(e) => setMoments((m) => (e.target.checked ? [...m, k] : m.filter((x) => x !== k)))} />
+                        {label}
+                      </label>
+                    ))}
+                  </div>
+                  <p className="muted small">Disallowed goals are not simulated yet; a flagged chance shows under Offsides.</p>
+                  <div className="row end">
+                    <button className="small" onClick={() => setMomentsOpen(false)}>
+                      Done
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+            <label className="check small" data-tip="Paint where a side has been on the pitch itself, updated every half a minute of play: the whole match or the last 15 minutes.">
+              <span>Heat</span>
+              <select
+                value={liveHeat ? `${liveHeat.team}${liveHeat.recent ? "r" : ""}` : ""}
+                onChange={(e) => {
+                  const v = e.target.value;
+                  setLiveHeat(v === "" ? null : { team: Number(v[0]), recent: v.endsWith("r") });
+                }}
+                aria-label="Live heat on the pitch"
+              >
+                <option value="">Off</option>
+                <option value={`${side}`}>{mine.short_name}: whole match</option>
+                <option value={`${side}r`}>{mine.short_name}: last 15 min</option>
+                <option value={`${1 - side}`}>{(side === 0 ? away : home).short_name}: whole match</option>
+                <option value={`${1 - side}r`}>{(side === 0 ? away : home).short_name}: last 15 min</option>
+              </select>
+            </label>
+            <label className="check small" data-tip="Show where each player has run over the last few seconds.">
+              <input type="checkbox" checked={trails} onChange={(e) => setTrails(e.target.checked)} />
+              Trails
+            </label>
+            <label className="check small" data-tip="Show goals and red cards again straight after they happen.">
+              <input type="checkbox" checked={autoReplay} onChange={(e) => setAutoReplay(e.target.checked)} />
+              Replays
+            </label>
+            <span className="spacer" />
+            {error && <span className="error small">{error}</span>}
+          </div>
+          {start.controls && (
+            <TouchlineDock
+              snapshot={shown}
+              side={side}
+              minute={ended ? "FT" : clock(periods, fps, frame)}
+              disabled={ended || atBreak || preMatch}
+              benchDisabled={ended}
+              name={name}
+              onOpen={(tab) => setDialog({ tab, notice: null, preselectOff: null, resume: false })}
+              onSnapshot={(snap) => {
+                snaps.current.push({ ...snap, frame: Math.max(snap.frame, frameRef.current) });
+                setLatest(snap);
+              }}
+              onSpeech={onSpeech}
+              onLine={() => setReaction("")}
+              touch={touch}
+              onTouch={setTouch}
+            />
+          )}
+          {reaction && <p className="reaction">{reaction}</p>}
+        </div>
+
+        {!narrow && rightWins.length > 0 && (
+          <div className="live-col live-right">
+            {rightWins.map((w) =>
+              w.id === "venue" ? (
+                <div key={w.id} className="live-venue-wrap">
+                  {venuePanel}
+                </div>
+              ) : (
+                <div key={w.id} className={`live-panel live-win ${w.id === "team" ? "live-team" : w.id === "scores" ? "live-scores" : ""} ${GROW.includes(w.id) && w.id !== "scores" ? "grow" : ""}`}>
+                  {w.id !== "team" && w.id !== "opposition" && w.id !== "scores" && <h3>{info(w.id).label}</h3>}
+                  {winBody(w.id, w.opts)}
+                </div>
+              ),
+            )}
+          </div>
+        )}
+      </div>
+
+      {ordering !== null &&
+        (() => {
+          const p = latest.players.find((x) => x.id === ordering);
+          if (!p) return null;
+          return (
+            <OrderDialog
+              player={p}
+              name={name}
+              opponents={latest.players.filter((x) => x.team !== side && x.on_pitch)}
+              given={(latest.orders ?? []).filter((o) => o.player === ordering)}
+              onOrder={(order) => command({ type: "order", player: ordering, order })}
+              onClose={() => setOrdering(null)}
+            />
+          );
+        })()}
+
+      {heat && heatValue && (
+        <Modal
+          title={`${heat.player !== null ? name(heat.player) : teamName(heat.team)}: heat map`}
+          onClose={() => setHeat(null)}
+          size="wide"
+          footer={<button onClick={() => setHeat(null)}>Close</button>}
+        >
+          <p className="muted small">Where they have been up to {clock(periods, fps, Math.max(0, frameCount - 1))}.</p>
+          <Heatmap grid={heatValue} L={start.pitch_length} W={start.pitch_width} width={Math.min(620, window.innerWidth - 260)} />
+        </Modal>
+      )}
+
+      {dialog && catalogue && (
+        <TouchlineDialog
+          catalogue={catalogue}
+          snapshot={latest}
+          side={side}
+          name={name}
+          natural={(id) => known.get(id)?.player.natural_position ?? "CM"}
+          bench={mine.bench}
+          initialTab={dialog.tab}
+          notice={dialog.notice}
+          preselectOff={dialog.preselectOff}
+          subsMade={events.filter((e) => e.team === side && e.kind.type === "substitution").map((e) => (e.kind.type === "substitution" ? { off: e.kind.off, on: e.kind.on, minute: eventMinute(e) } : { off: 0, on: 0, minute: "" }))}
+          atBreak={atBreak}
+          talkPhase={preMatch ? "pre_match" : atBreak ? "half_time" : null}
+          onSnapshot={(snap) => {
+            snaps.current.push({ ...snap, frame: Math.max(snap.frame, frameRef.current) });
+            setLatest(snap);
+          }}
+          talks={talks}
+          onTalk={setTalks}
+          onClose={closeDialog}
+          onCommand={command}
+        />
+      )}
+
+      {winOpen && (
+        <WindowsEditor
+          value={windows}
+          onChange={setWindows}
+          onClose={() => setWinOpen(false)}
+          unavailable={{
+            ...(!(start.league && baseTable) ? { table: "no league table in this competition" } : {}),
+            ...(!start.controls ? { touchline: "only when you manage the side" } : {}),
+          }}
+        />
+      )}
+
+      {fullTime && ended && (
+        <FullTime
+          home={home.name}
+          away={away.name}
+          score={[score[0], score[1]]}
+          snapshot={latest}
+          events={events}
+          side={side}
+          controls={start.controls}
+          name={name}
+          person={(id) => pn(id)}
+          stats={<StatBars stats={latest.stats} home={home.short_name} away={away.short_name} />}
+          talks={postTalks}
+          onTalk={setPostTalks}
+          whistle={whistleLog}
+          onWhistle={setWhistleLog}
+          onSnapshot={setLatest}
+          onContinue={finish}
+          finishing={finishing}
+          onClose={() => setFullTime(false)}
+        />
+      )}
+    </div>
+  );
+}

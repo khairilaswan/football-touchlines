@@ -1,0 +1,148 @@
+// Mirrors fsw-core career/facilities.rs.
+import type { Fact, Id, KitView, Stadium } from "../types";
+
+export type FacilityKind =
+  | "stadium"
+  | "pitch"
+  | "training_ground"
+  | "training_equipment"
+  | "gym"
+  | "medical_centre"
+  | "locker_room"
+  | "office"
+  | "canteen"
+  | "guest_house"
+  | "team_bus"
+  | "club_shop";
+
+export type FacilityAction = "repair" | "upgrade" | "downgrade" | "remove";
+export type SituationAnswer = "fix" | "patch" | "leave";
+
+export interface ActionOption {
+  action: FacilityAction;
+  label: string;
+  /** Negative: the club gets money back. */
+  cost: number;
+  on_the_spot: boolean;
+  blocked: string | null;
+}
+
+export interface Project {
+  kind: FacilityKind;
+  action: FacilityAction;
+  to_level: number;
+  cost: number;
+  started: string;
+  done: string;
+}
+
+export interface FacilityRow {
+  kind: FacilityKind;
+  name: string;
+  description: string;
+  affects: string;
+  level: number;
+  level_name: string;
+  usual: number;
+  condition: number;
+  condition_word: string;
+  built: number;
+  optional: boolean;
+  building: boolean;
+  places: string[];
+  work: Project | null;
+  waiting: number | null;
+  actions: ActionOption[];
+}
+
+export interface ProposalRow {
+  id: number;
+  kind: FacilityKind;
+  label: string;
+  cost: number;
+  proposed: string;
+  meeting: string | null;
+}
+
+export interface SituationRow {
+  id: number;
+  kind: FacilityKind;
+  date: string;
+  place: string;
+  from: string;
+  staff_id: Id | null;
+  title: string;
+  text: string;
+  fix_cost: number;
+  patch_cost: number;
+  expires: string;
+  place_title: string;
+  fix_to_board: boolean;
+  days_left: number;
+}
+
+export interface FacilitiesView {
+  club: string;
+  seat: "owner" | "director" | "manager";
+  can_act: boolean;
+  spot_limit: number;
+  balance: number;
+  upkeep_weekly: number;
+  training_ground: string;
+  stadium: Stadium | null;
+  facilities: FacilityRow[];
+  proposals: ProposalRow[];
+  situations: SituationRow[];
+  projects: Project[];
+  log: [string, string][];
+  training_factor: number;
+  rules: string[];
+}
+
+export type FacilitiesChange =
+  | { kind: "act"; facility: FacilityKind; action: FacilityAction }
+  | { kind: "withdraw"; id: number }
+  | { kind: "book_meeting" }
+  | { kind: "answer"; id: number; answer: SituationAnswer };
+
+export interface FacilitiesResult {
+  message: string;
+  view: FacilitiesView;
+}
+
+export interface InfoPerson {
+  role: string;
+  name: string;
+  link: "staff" | "player" | "owner" | "you";
+  id: Id;
+}
+
+export interface ClubInfo {
+  id: Id;
+  name: string;
+  short_name: string;
+  nickname: string;
+  code: string;
+  founded: number;
+  age_years: number;
+  town: string;
+  region: string;
+  country: string;
+  population_k: number | null;
+  competition: string;
+  tier: number;
+  reputation: number;
+  fan_base: number;
+  colours: string[];
+  stadium: Stadium | null;
+  training_ground: string;
+  people: InfoPerson[];
+  rivals: [Id, string][];
+  attendance: { home_games: number; average: number; best: number; fill_pct: number };
+  facilities: [string, string, string][];
+  seasons_in_career: number;
+  trophies: number;
+  kit: KitView;
+  away_kit: KitView;
+  details?: Fact[];
+}

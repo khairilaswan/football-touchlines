@@ -1,0 +1,17 @@
+.voice-settings section { margin-top: 12px; }
+.voice-engines { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 8px; margin: 8px 0; }
+.voice-engines .choice { display: flex; flex-direction: column; gap: 4px; text-align: left; }
+.voice-progress .progress { height: 6px; }
+.field.slider input[type="range"] { width: 220px; }
+.voice-lab { display: flex; flex-direction: column; gap: 12px; }
+.voice-lab-grid { display: grid; grid-template-columns: minmax(260px, 1fr) minmax(320px, 1.4fr); gap: 12px; }
+.voice-lab textarea { width: 100%; resize: vertical; }
+.voice-people { max-height: 420px; overflow: auto; margin-top: 8px; }
+.voice-people .member-pick { width: 100%; }
+.voice-people .member-pick.active { outline: 2px solid var(--accent, #4a8); }
+.voice-caption { padding: 6px 10px; border-radius: 6px; background: var(--panel-2, rgba(0, 0, 0, 0.25)); }
+.voice-delivery th { text-align: left; padding-right: 12px; font-weight: 500; }
+.turn.speaking-now .bubble { box-shadow: 0 0 0 2px var(--accent, #4a8); }
+.voice-replay { margin-left: 6px; opacity: 0.55; font-size: 0.85em; }
+.voice-replay:hover { opacity: 1; }
+.chat-input .mic.recording { color: #e55; }

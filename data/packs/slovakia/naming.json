@@ -1,0 +1,186 @@
+{
+ "club_suffixes": {
+  "FK": 5,
+  "MFK": 4,
+  "ŠK": 3,
+  "Tatran": 2,
+  "Slovan": 2,
+  "Spartak": 2,
+  "Baník": 2,
+  "Jednota": 2,
+  "Družstevník": 1,
+  "Lokomotíva": 1
+ },
+ "prefix_suffixes": [
+  "FK",
+  "MFK",
+  "ŠK",
+  "Tatran",
+  "Slovan",
+  "Spartak",
+  "Baník",
+  "Jednota",
+  "Družstevník",
+  "Lokomotíva"
+ ],
+ "colours": [
+  {
+   "name": "Red",
+   "hex": "#C8102E",
+   "nickname": null
+  },
+  {
+   "name": "Blue",
+   "hex": "#1D428A",
+   "nickname": null
+  },
+  {
+   "name": "Sky Blue",
+   "hex": "#6CABDD",
+   "nickname": null
+  },
+  {
+   "name": "Navy",
+   "hex": "#0B1F41",
+   "nickname": null
+  },
+  {
+   "name": "White",
+   "hex": "#F5F5F5",
+   "nickname": null
+  },
+  {
+   "name": "Black",
+   "hex": "#151515",
+   "nickname": null
+  },
+  {
+   "name": "Yellow",
+   "hex": "#F2C200",
+   "nickname": null
+  },
+  {
+   "name": "Amber",
+   "hex": "#FFA000",
+   "nickname": null
+  },
+  {
+   "name": "Green",
+   "hex": "#1B7F3B",
+   "nickname": null
+  },
+  {
+   "name": "Claret",
+   "hex": "#7A263A",
+   "nickname": null
+  },
+  {
+   "name": "Orange",
+   "hex": "#F26A21",
+   "nickname": null
+  },
+  {
+   "name": "Purple",
+   "hex": "#5B2C83",
+   "nickname": null
+  },
+  {
+   "name": "Maroon",
+   "hex": "#6D1A36",
+   "nickname": null
+  },
+  {
+   "name": "Royal Blue",
+   "hex": "#1F4FA3",
+   "nickname": null
+  },
+  {
+   "name": "Gold",
+   "hex": "#C9A227",
+   "nickname": null
+  },
+  {
+   "name": "Teal",
+   "hex": "#00807F",
+   "nickname": null
+  }
+ ],
+ "nickname_fallbacks": [
+  "Sokoli",
+  "Vlci",
+  "Medvede",
+  "Orly",
+  "Horníci",
+  "Hutníci",
+  "Rytieri",
+  "Kamzíci",
+  "Jelene",
+  "Bobri",
+  "Rysy",
+  "Draci",
+  "Kohúti",
+  "Havrany",
+  "Býci",
+  "Zubry"
+ ],
+ "stadium_names": {
+  "first_words": [
+   "Pod Tatrami",
+   "Pri Mlyne",
+   "Na Lúkach",
+   "Za Riekou",
+   "Pod Hradom",
+   "Pri Moste",
+   "Na Ostrove",
+   "Pod Lesom",
+   "Pri Potoku",
+   "Na Kopci",
+   "Pod Skalou",
+   "Na Výhľade",
+   "Pri Kaplnke",
+   "Na Stráni",
+   "Pri Jazere",
+   "Pod Lipami",
+   "Za Traťou",
+   "Na Planine",
+   "Pri Bráne",
+   "Pod Vinicami"
+  ],
+  "types": {
+   "Štadión {first}": 6,
+   "Mestský štadión {first}": 3
+  },
+  "surname_share": 0.1,
+  "national_stadium": "Národný štadión pod Tatrami"
+ },
+ "formations": [
+  "4-4-2",
+  "4-3-3",
+  "4-2-3-1",
+  "4-1-4-1",
+  "3-5-2",
+  "3-4-3",
+  "5-3-2",
+  "4-4-1-1",
+  "4-3-1-2"
+ ],
+ "agency_patterns": [
+  "{surname} Sport Management",
+  "Agentúra {surname}",
+  "{word} Šport",
+  "{word} Talent"
+ ],
+ "agency_words": [
+  "Kompas",
+  "Maják",
+  "Obzor",
+  "Kotva",
+  "Míľnik",
+  "Pilier",
+  "Vrchol",
+  "Úsvit",
+  "Polárka",
+  "Most"
+ ],
+ "media_outlets": []
+}

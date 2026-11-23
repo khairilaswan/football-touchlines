@@ -1,0 +1,94 @@
+{
+ "key": "germany",
+ "name": "Germany: fictional top two divisions",
+ "country": "Germany",
+ "nation_code": "GER",
+ "start_date": "2026-07-01",
+ "regions": [
+  {
+   "name": "Schleswig-Holstein",
+   "half": "north"
+  },
+  {
+   "name": "Hamburg",
+   "half": "north"
+  },
+  {
+   "name": "Bremen",
+   "half": "north"
+  },
+  {
+   "name": "Niedersachsen",
+   "half": "north"
+  },
+  {
+   "name": "Mecklenburg-Vorpommern",
+   "half": "north"
+  },
+  {
+   "name": "Berlin",
+   "half": "north"
+  },
+  {
+   "name": "Brandenburg",
+   "half": "north"
+  },
+  {
+   "name": "Sachsen-Anhalt",
+   "half": "north"
+  },
+  {
+   "name": "Nordrhein-Westfalen",
+   "half": "north"
+  },
+  {
+   "name": "Hessen",
+   "half": "south"
+  },
+  {
+   "name": "Thüringen",
+   "half": "south"
+  },
+  {
+   "name": "Sachsen",
+   "half": "south"
+  },
+  {
+   "name": "Rheinland-Pfalz",
+   "half": "south"
+  },
+  {
+   "name": "Saarland",
+   "half": "south"
+  },
+  {
+   "name": "Baden-Württemberg",
+   "half": "south"
+  },
+  {
+   "name": "Bayern",
+   "half": "south"
+  }
+ ],
+ "coefficient": 75.0,
+ "nation": {
+  "association": "German Football Association",
+  "short_name": "",
+  "nickname": "Die Mannschaft",
+  "region": "Central Europe",
+  "capital": "Berlin",
+  "population_m": 84.0,
+  "currency": "Euro",
+  "exchange_rate": 1.17,
+  "reputation": 86,
+  "youth_rating": 84,
+  "game_importance": 92,
+  "development": 93,
+  "economy": 90,
+  "national_stadium": {
+   "name": "Nationalstadion am Strom",
+   "city": "Berlin",
+   "capacity": 74000
+  }
+ }
+}

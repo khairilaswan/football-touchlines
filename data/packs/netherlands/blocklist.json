@@ -1,0 +1,56 @@
+{
+ "clubs": [
+  "AFC Ajax",
+  "AZ",
+  "AZ Alkmaar",
+  "Ajax",
+  "Almere City",
+  "Excelsior",
+  "FC Groningen",
+  "FC Twente",
+  "FC Utrecht",
+  "FC Volendam",
+  "Feyenoord",
+  "Fortuna Sittard",
+  "Go Ahead Eagles",
+  "Heracles Almelo",
+  "NAC Breda",
+  "NEC Nijmegen",
+  "PEC Zwolle",
+  "PSV",
+  "PSV Eindhoven",
+  "RKC Waalwijk",
+  "SC Heerenveen",
+  "Sparta Rotterdam",
+  "Vitesse",
+  "Willem II"
+ ],
+ "stadiums": [
+  "AFAS Stadion",
+  "Abe Lenstra Stadion",
+  "Amsterdam ArenA",
+  "De Grolsch Veste",
+  "De Kuip",
+  "GelreDome",
+  "Johan Cruijff ArenA",
+  "Philips Stadion",
+  "Stadion Galgenwaard"
+ ],
+ "people": [
+  "Arjen Robben",
+  "Clarence Seedorf",
+  "Dennis Bergkamp",
+  "Edwin van der Sar",
+  "Frenkie de Jong",
+  "Johan Cruyff",
+  "Marco van Basten",
+  "Robin van Persie",
+  "Ruud Gullit",
+  "Virgil van Dijk"
+ ],
+ "words": [
+  "Ajax",
+  "Feyenoord",
+  "PSV"
+ ]
+}

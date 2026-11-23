@@ -1,0 +1,97 @@
+//! Commands for the Stat Finder screen.
+
+use fsw_core::career::statlab::{self, query, Query, QueryResult, SavedView, StatLabView};
+use tauri::State;
+
+use crate::{with_career, AppState};
+
+#[tauri::command(async)]
+pub(crate) fn statlab_view(state: State<AppState>) -> Result<StatLabView, String> {
+    with_career(&state, |w, c, _| {
+        statlab::ensure(w, c);
+        Ok(statlab::view(w, c))
+    })
+}
+
+#[tauri::command(async)]
+pub(crate) fn statlab_query(state: State<AppState>, query: Query) -> Result<QueryResult, String> {
+    with_career(&state, |w, c, _| Ok(query::run(w, c, &query)))
+}
+
+/// Each player's record with and without him.
+#[tauri::command(async)]
+pub(crate) fn statlab_impact(state: State<AppState>, query: Query) -> Result<query::ImpactView, String> {
+    with_career(&state, |w, c, _| Ok(query::impact(w, c, &query)))
+}
+
+#[tauri::command(async)]
+pub(crate) fn statlab_save(state: State<AppState>, name: String, query: Query) -> Result<Vec<SavedView>, String> {
+    with_career(&state, |w, c, _| statlab::save(w, c, &name, query))
+}
+
+#[tauri::command(async)]
+pub(crate) fn statlab_unsave(state: State<AppState>, id: u32) -> Result<Vec<SavedView>, String> {
+    with_career(&state, |w, c, _| Ok(statlab::unsave(w, c, id)))
+}
+
+// ------------------------------------------------------------ Analytics hub
+
+use fsw_core::career::statlab::hub::{self, ask::Answer, Dashboard, SectionView};
+use serde_json::Value;
+
+/// One Analytics screen and tab, built with the picked match, player or opponent.
+#[tauri::command(async)]
+pub(crate) fn analytics_section(state: State<AppState>, section: String, tab: String, args: Value) -> Result<SectionView, String> {
+    with_career(&state, |w, c, _| hub::section(w, c, &section, &tab, &args))
+}
+
+/// Charts for an ordinary screen (player profile, match details, squad,
+/// finances, league tables).
+#[tauri::command(async)]
+pub(crate) fn page_visuals(state: State<AppState>, page: String, args: Value) -> Result<Vec<hub::Panel>, String> {
+    with_career(&state, |w, c, _| hub::visuals::page(w, c, &page, &args))
+}
+
+#[tauri::command(async)]
+pub(crate) fn analytics_ask(state: State<AppState>, question: String) -> Result<Answer, String> {
+    with_career(&state, |w, c, _| Ok(hub::ask::ask(w, c, &question)))
+}
+
+#[tauri::command(async)]
+pub(crate) fn analytics_dashboard(state: State<AppState>) -> Result<Dashboard, String> {
+    with_career(&state, |w, c, _| Ok(hub::dashboard(w, c)))
+}
+
+#[tauri::command(async)]
+pub(crate) fn analytics_pin(state: State<AppState>, section: String, tab: String, panel: String, args: Value, title: String) -> Result<(), String> {
+    with_career(&state, |_, c, _| hub::pin(c, &section, &tab, &panel, args, &title))
+}
+
+#[tauri::command(async)]
+pub(crate) fn analytics_unpin(state: State<AppState>, id: u32) -> Result<(), String> {
+    with_career(&state, |_, c, _| {
+        hub::unpin(c, id);
+        Ok(())
+    })
+}
+
+#[tauri::command(async)]
+pub(crate) fn analytics_move_pin(state: State<AppState>, id: u32, up: bool) -> Result<(), String> {
+    with_career(&state, |_, c, _| {
+        hub::move_pin(c, id, up);
+        Ok(())
+    })
+}
+
+#[tauri::command(async)]
+pub(crate) fn analytics_add_alert(state: State<AppState>, kind: String, player: Option<u32>, n: f32) -> Result<(), String> {
+    with_career(&state, |_, c, _| hub::add_alert(c, &kind, player.map(|p| p as fsw_core::model::Id), n))
+}
+
+#[tauri::command(async)]
+pub(crate) fn analytics_remove_alert(state: State<AppState>, id: u32) -> Result<(), String> {
+    with_career(&state, |_, c, _| {
+        hub::remove_alert(c, id);
+        Ok(())
+    })
+}

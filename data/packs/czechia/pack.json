@@ -1,0 +1,86 @@
+{
+ "key": "czechia",
+ "name": "Czechia: fictional top two divisions",
+ "country": "Czechia",
+ "nation_code": "CZE",
+ "start_date": "2026-07-01",
+ "regions": [
+  {
+   "name": "Praha",
+   "half": "north"
+  },
+  {
+   "name": "Středočeský",
+   "half": "north"
+  },
+  {
+   "name": "Liberecký",
+   "half": "north"
+  },
+  {
+   "name": "Ústecký",
+   "half": "north"
+  },
+  {
+   "name": "Královéhradecký",
+   "half": "north"
+  },
+  {
+   "name": "Pardubický",
+   "half": "north"
+  },
+  {
+   "name": "Plzeňský",
+   "half": "north"
+  },
+  {
+   "name": "Karlovarský",
+   "half": "north"
+  },
+  {
+   "name": "Jihočeský",
+   "half": "south"
+  },
+  {
+   "name": "Vysočina",
+   "half": "south"
+  },
+  {
+   "name": "Jihomoravský",
+   "half": "south"
+  },
+  {
+   "name": "Olomoucký",
+   "half": "south"
+  },
+  {
+   "name": "Zlínský",
+   "half": "south"
+  },
+  {
+   "name": "Moravskoslezský",
+   "half": "south"
+  }
+ ],
+ "coefficient": 40.0,
+ "nation": {
+  "association": "Football Association of the Czech Republic",
+  "short_name": "Czechia",
+  "nickname": "Národní tým",
+  "region": "Central Europe",
+  "capital": "Praha",
+  "population_m": 10.9,
+  "currency": "Czech koruna",
+  "exchange_rate": 29.0,
+  "reputation": 66,
+  "youth_rating": 62,
+  "game_importance": 80,
+  "development": 72,
+  "economy": 76,
+  "national_stadium": {
+   "name": "Národní stadion Vltava",
+   "city": "Praha",
+   "capacity": 21000
+  }
+ }
+}

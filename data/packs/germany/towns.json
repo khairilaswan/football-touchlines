@@ -1,0 +1,352 @@
+[
+ {
+  "name": "Berlin",
+  "region": "Berlin",
+  "population_k": 3750
+ },
+ {
+  "name": "Hamburg",
+  "region": "Hamburg",
+  "population_k": 1900
+ },
+ {
+  "name": "München",
+  "region": "Bayern",
+  "population_k": 1510
+ },
+ {
+  "name": "Köln",
+  "region": "Nordrhein-Westfalen",
+  "population_k": 1080
+ },
+ {
+  "name": "Frankfurt",
+  "region": "Hessen",
+  "population_k": 770
+ },
+ {
+  "name": "Stuttgart",
+  "region": "Baden-Württemberg",
+  "population_k": 630
+ },
+ {
+  "name": "Düsseldorf",
+  "region": "Nordrhein-Westfalen",
+  "population_k": 620
+ },
+ {
+  "name": "Leipzig",
+  "region": "Sachsen",
+  "population_k": 600
+ },
+ {
+  "name": "Dortmund",
+  "region": "Nordrhein-Westfalen",
+  "population_k": 590
+ },
+ {
+  "name": "Essen",
+  "region": "Nordrhein-Westfalen",
+  "population_k": 585
+ },
+ {
+  "name": "Bremen",
+  "region": "Bremen",
+  "population_k": 570
+ },
+ {
+  "name": "Dresden",
+  "region": "Sachsen",
+  "population_k": 560
+ },
+ {
+  "name": "Hannover",
+  "region": "Niedersachsen",
+  "population_k": 545
+ },
+ {
+  "name": "Nürnberg",
+  "region": "Bayern",
+  "population_k": 525
+ },
+ {
+  "name": "Duisburg",
+  "region": "Nordrhein-Westfalen",
+  "population_k": 500
+ },
+ {
+  "name": "Bochum",
+  "region": "Nordrhein-Westfalen",
+  "population_k": 365
+ },
+ {
+  "name": "Wuppertal",
+  "region": "Nordrhein-Westfalen",
+  "population_k": 355
+ },
+ {
+  "name": "Bielefeld",
+  "region": "Nordrhein-Westfalen",
+  "population_k": 335
+ },
+ {
+  "name": "Bonn",
+  "region": "Nordrhein-Westfalen",
+  "population_k": 330
+ },
+ {
+  "name": "Münster",
+  "region": "Nordrhein-Westfalen",
+  "population_k": 320
+ },
+ {
+  "name": "Mannheim",
+  "region": "Baden-Württemberg",
+  "population_k": 315
+ },
+ {
+  "name": "Karlsruhe",
+  "region": "Baden-Württemberg",
+  "population_k": 308
+ },
+ {
+  "name": "Augsburg",
+  "region": "Bayern",
+  "population_k": 300
+ },
+ {
+  "name": "Wiesbaden",
+  "region": "Hessen",
+  "population_k": 278
+ },
+ {
+  "name": "Gelsenkirchen",
+  "region": "Nordrhein-Westfalen",
+  "population_k": 263
+ },
+ {
+  "name": "Mönchengladbach",
+  "region": "Nordrhein-Westfalen",
+  "population_k": 260
+ },
+ {
+  "name": "Aachen",
+  "region": "Nordrhein-Westfalen",
+  "population_k": 250
+ },
+ {
+  "name": "Braunschweig",
+  "region": "Niedersachsen",
+  "population_k": 250
+ },
+ {
+  "name": "Kiel",
+  "region": "Schleswig-Holstein",
+  "population_k": 247
+ },
+ {
+  "name": "Chemnitz",
+  "region": "Sachsen",
+  "population_k": 245
+ },
+ {
+  "name": "Halle",
+  "region": "Sachsen-Anhalt",
+  "population_k": 240
+ },
+ {
+  "name": "Magdeburg",
+  "region": "Sachsen-Anhalt",
+  "population_k": 240
+ },
+ {
+  "name": "Freiburg",
+  "region": "Baden-Württemberg",
+  "population_k": 233
+ },
+ {
+  "name": "Krefeld",
+  "region": "Nordrhein-Westfalen",
+  "population_k": 228
+ },
+ {
+  "name": "Mainz",
+  "region": "Rheinland-Pfalz",
+  "population_k": 220
+ },
+ {
+  "name": "Lübeck",
+  "region": "Schleswig-Holstein",
+  "population_k": 217
+ },
+ {
+  "name": "Erfurt",
+  "region": "Thüringen",
+  "population_k": 214
+ },
+ {
+  "name": "Oberhausen",
+  "region": "Nordrhein-Westfalen",
+  "population_k": 210
+ },
+ {
+  "name": "Rostock",
+  "region": "Mecklenburg-Vorpommern",
+  "population_k": 210
+ },
+ {
+  "name": "Kassel",
+  "region": "Hessen",
+  "population_k": 202
+ },
+ {
+  "name": "Hagen",
+  "region": "Nordrhein-Westfalen",
+  "population_k": 189
+ },
+ {
+  "name": "Potsdam",
+  "region": "Brandenburg",
+  "population_k": 185
+ },
+ {
+  "name": "Saarbrücken",
+  "region": "Saarland",
+  "population_k": 180
+ },
+ {
+  "name": "Hamm",
+  "region": "Nordrhein-Westfalen",
+  "population_k": 180
+ },
+ {
+  "name": "Ludwigshafen",
+  "region": "Rheinland-Pfalz",
+  "population_k": 172
+ },
+ {
+  "name": "Oldenburg",
+  "region": "Niedersachsen",
+  "population_k": 170
+ },
+ {
+  "name": "Mülheim",
+  "region": "Nordrhein-Westfalen",
+  "population_k": 170
+ },
+ {
+  "name": "Osnabrück",
+  "region": "Niedersachsen",
+  "population_k": 165
+ },
+ {
+  "name": "Leverkusen",
+  "region": "Nordrhein-Westfalen",
+  "population_k": 163
+ },
+ {
+  "name": "Darmstadt",
+  "region": "Hessen",
+  "population_k": 160
+ },
+ {
+  "name": "Heidelberg",
+  "region": "Baden-Württemberg",
+  "population_k": 160
+ },
+ {
+  "name": "Regensburg",
+  "region": "Bayern",
+  "population_k": 153
+ },
+ {
+  "name": "Paderborn",
+  "region": "Nordrhein-Westfalen",
+  "population_k": 152
+ },
+ {
+  "name": "Ingolstadt",
+  "region": "Bayern",
+  "population_k": 138
+ },
+ {
+  "name": "Offenbach",
+  "region": "Hessen",
+  "population_k": 130
+ },
+ {
+  "name": "Fürth",
+  "region": "Bayern",
+  "population_k": 128
+ },
+ {
+  "name": "Würzburg",
+  "region": "Bayern",
+  "population_k": 127
+ },
+ {
+  "name": "Ulm",
+  "region": "Baden-Württemberg",
+  "population_k": 126
+ },
+ {
+  "name": "Heilbronn",
+  "region": "Baden-Württemberg",
+  "population_k": 126
+ },
+ {
+  "name": "Wolfsburg",
+  "region": "Niedersachsen",
+  "population_k": 125
+ },
+ {
+  "name": "Pforzheim",
+  "region": "Baden-Württemberg",
+  "population_k": 125
+ },
+ {
+  "name": "Göttingen",
+  "region": "Niedersachsen",
+  "population_k": 116
+ },
+ {
+  "name": "Reutlingen",
+  "region": "Baden-Württemberg",
+  "population_k": 116
+ },
+ {
+  "name": "Koblenz",
+  "region": "Rheinland-Pfalz",
+  "population_k": 113
+ },
+ {
+  "name": "Jena",
+  "region": "Thüringen",
+  "population_k": 110
+ },
+ {
+  "name": "Trier",
+  "region": "Rheinland-Pfalz",
+  "population_k": 110
+ },
+ {
+  "name": "Kaiserslautern",
+  "region": "Rheinland-Pfalz",
+  "population_k": 100
+ },
+ {
+  "name": "Cottbus",
+  "region": "Brandenburg",
+  "population_k": 99
+ },
+ {
+  "name": "Schwerin",
+  "region": "Mecklenburg-Vorpommern",
+  "population_k": 96
+ },
+ {
+  "name": "Zwickau",
+  "region": "Sachsen",
+  "population_k": 88
+ }
+]

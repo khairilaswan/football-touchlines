@@ -1,0 +1,44 @@
+/* Youth academy screen. Classes are prefixed acad- to stay clear of global ones. */
+.acad-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; margin-bottom: 8px; flex-wrap: wrap; }
+.acad-head h2 { margin: 0 0 4px; }
+.acad-summary { display: flex; gap: 8px; flex-wrap: wrap; }
+.acad-summary .card.stat { min-width: 92px; }
+.acad-players, .acad-grid, .acad-facilities, .acad-intakes { margin-top: 12px; }
+.acad-players table { width: 100%; }
+.acad-players tbody tr { cursor: pointer; }
+.acad-players tr.acad-due td:first-child { box-shadow: inset 3px 0 0 #c9a227; }
+.acad-players .seg button:disabled { opacity: 0.75; }
+.acad-stars { display: inline-flex; gap: 2px; vertical-align: middle; cursor: help; }
+.acad-stars i { width: 9px; height: 9px; border-radius: 50%; border: 1px solid var(--accent); display: inline-block; }
+.acad-stars i.on { background: var(--accent); }
+.acad-bar { display: inline-flex; align-items: center; gap: 4px; }
+.acad-bar .track { width: 60px; }
+.acad-head-tag { margin-left: 6px; }
+.acad-grid { display: grid; grid-template-columns: minmax(320px, 1.2fr) minmax(300px, 1fr); gap: 12px; align-items: start; }
+.acad-grid table { width: 100%; }
+.acad-plan { display: flex; align-items: center; gap: 8px; }
+.acad-plan select { width: auto; }
+.acad-week { display: grid; grid-template-columns: repeat(7, 1fr); gap: 6px; margin-top: 8px; }
+.acad-day { display: flex; flex-direction: column; gap: 2px; background: var(--surface-2); border-radius: 6px; padding: 6px; min-width: 0; }
+.acad-day span { line-height: 1.25; overflow-wrap: anywhere; }
+.acad-facilities { display: grid; gap: 10px; }
+.acad-facility { display: grid; grid-template-columns: minmax(240px, 1.6fr) minmax(200px, 1fr) minmax(190px, auto); gap: 14px; align-items: center; }
+.acad-facility h3 { margin: 0 0 2px; }
+.acad-facility p { margin: 0; }
+.acad-facility-level { display: flex; flex-direction: column; gap: 3px; }
+.acad-facility-act { text-align: right; }
+.acad-levels { display: inline-flex; gap: 3px; cursor: help; }
+.acad-levels i { width: 22px; height: 8px; border-radius: 3px; background: var(--surface-2); border: 1px solid var(--border); display: inline-block; }
+.acad-levels i.on { background: var(--accent); border-color: var(--accent); }
+.acad-levels i.usual { outline: 1px dashed var(--muted); outline-offset: 1px; }
+.acad-intakes { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 12px; align-content: start; }
+.acad-intakes h3 { margin: 0 0 4px; }
+.acad-intake-list { margin: 6px 0 0; padding-left: 18px; }
+.acad-log { width: 100%; }
+.acad-log td { vertical-align: top; white-space: normal; }
+.acad-log .nowrap { white-space: nowrap; }
+@media (max-width: 1100px) {
+  .acad-grid, .acad-facility { grid-template-columns: 1fr; }
+  .acad-facility-act { text-align: left; }
+}
+.academy .positive { color: var(--accent); }

@@ -1,0 +1,50 @@
+{
+ "key": "norway",
+ "name": "Norway: fictional top two divisions",
+ "country": "Norway",
+ "nation_code": "NOR",
+ "start_date": "2026-07-01",
+ "regions": [
+  {
+   "name": "Nord-Norge",
+   "half": "north"
+  },
+  {
+   "name": "Trøndelag",
+   "half": "north"
+  },
+  {
+   "name": "Vestlandet",
+   "half": "north"
+  },
+  {
+   "name": "Østlandet",
+   "half": "south"
+  },
+  {
+   "name": "Sørlandet",
+   "half": "south"
+  }
+ ],
+ "coefficient": 36.0,
+ "nation": {
+  "association": "Football Association of Norway",
+  "short_name": "Norway",
+  "nickname": "Landslaget",
+  "region": "Northern Europe",
+  "capital": "Oslo",
+  "population_m": 5.5,
+  "currency": "Norwegian krone",
+  "exchange_rate": 13.5,
+  "reputation": 66,
+  "youth_rating": 66,
+  "game_importance": 80,
+  "development": 74,
+  "economy": 94,
+  "national_stadium": {
+   "name": "Nasjonalstadion Fjordparken",
+   "city": "Oslo",
+   "capacity": 28000
+  }
+ }
+}

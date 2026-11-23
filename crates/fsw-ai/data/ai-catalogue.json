@@ -1,0 +1,178 @@
+{
+  "version": 1,
+  "note": "Edit or replace this file (ai-catalogue.json in the app's data folder) to update models, providers and prices without a new release. Prices are US dollars per million tokens; null means unknown.",
+  "llama_cpp": {
+    "repo": "ggml-org/llama.cpp",
+    "fallback_tag": "b12549",
+    "assets": {
+      "windows-x86_64": "bin-win-vulkan-x64.zip",
+      "windows-aarch64": "bin-win-cpu-arm64.zip",
+      "macos-aarch64": "bin-macos-arm64.tar.gz",
+      "macos-x86_64": "bin-macos-x64.tar.gz",
+      "linux-x86_64": "bin-ubuntu-vulkan-x64.tar.gz",
+      "linux-aarch64": "bin-ubuntu-arm64.tar.gz"
+    },
+    "licence": "MIT"
+  },
+  "models": [
+    {
+      "id": "qwen3-1.7b",
+      "name": "Qwen3 1.7B (small, fast)",
+      "licence": "Apache-2.0",
+      "params_b": 1.7,
+      "file": "Qwen3-1.7B-Q8_0.gguf",
+      "url": "https://huggingface.co/Qwen/Qwen3-1.7B-GGUF/resolve/main/Qwen3-1.7B-Q8_0.gguf",
+      "size_gb": 1.8,
+      "min_vram_gb": 3,
+      "cpu_ram_gb": 6
+    },
+    {
+      "id": "qwen3-4b",
+      "name": "Qwen3 4B",
+      "licence": "Apache-2.0",
+      "params_b": 4.0,
+      "file": "Qwen3-4B-Q4_K_M.gguf",
+      "url": "https://huggingface.co/Qwen/Qwen3-4B-GGUF/resolve/main/Qwen3-4B-Q4_K_M.gguf",
+      "size_gb": 2.5,
+      "min_vram_gb": 4,
+      "cpu_ram_gb": 7.5
+    },
+    {
+      "id": "qwen3-8b",
+      "name": "Qwen3 8B",
+      "licence": "Apache-2.0",
+      "params_b": 8.0,
+      "file": "Qwen3-8B-Q4_K_M.gguf",
+      "url": "https://huggingface.co/Qwen/Qwen3-8B-GGUF/resolve/main/Qwen3-8B-Q4_K_M.gguf",
+      "size_gb": 5.0,
+      "min_vram_gb": 6,
+      "cpu_ram_gb": 15
+    },
+    {
+      "id": "qwen3.5-9b",
+      "name": "Qwen3.5 9B",
+      "licence": "Apache-2.0",
+      "params_b": 9.0,
+      "file": "Qwen3.5-9B-Q4_K_M.gguf",
+      "url": "https://huggingface.co/unsloth/Qwen3.5-9B-GGUF/resolve/main/Qwen3.5-9B-Q4_K_M.gguf",
+      "size_gb": 5.7,
+      "min_vram_gb": 7,
+      "cpu_ram_gb": 17
+    },
+    {
+      "id": "qwen3-14b",
+      "name": "Qwen3 14B",
+      "licence": "Apache-2.0",
+      "params_b": 14.0,
+      "file": "Qwen3-14B-Q4_K_M.gguf",
+      "url": "https://huggingface.co/Qwen/Qwen3-14B-GGUF/resolve/main/Qwen3-14B-Q4_K_M.gguf",
+      "size_gb": 9.0,
+      "min_vram_gb": 11,
+      "cpu_ram_gb": null
+    },
+    {
+      "id": "qwen3-32b",
+      "name": "Qwen3 32B (near cloud quality)",
+      "licence": "Apache-2.0",
+      "params_b": 32.0,
+      "file": "Qwen3-32B-Q4_K_M.gguf",
+      "url": "https://huggingface.co/Qwen/Qwen3-32B-GGUF/resolve/main/Qwen3-32B-Q4_K_M.gguf",
+      "size_gb": 19.8,
+      "min_vram_gb": 22,
+      "cpu_ram_gb": null
+    },
+    {
+      "id": "qwen3.8-27b-q3",
+      "name": "Qwen3.8 27B, Q3_K_M (fits a 16 GB card)",
+      "licence": "Apache-2.0",
+      "params_b": 27.0,
+      "file": "Qwen3.8-27B-Q3_K_M.gguf",
+      "url": "https://huggingface.co/bartowski/Qwen3.8-27B-GGUF/resolve/main/Qwen3.8-27B-Q3_K_M.gguf",
+      "size_gb": 13.4,
+      "min_vram_gb": 15.5,
+      "cpu_ram_gb": null
+    },
+    {
+      "id": "qwen3.8-27b-iq4",
+      "name": "Qwen3.8 27B, IQ4_XS (sharper, needs more memory)",
+      "licence": "Apache-2.0",
+      "params_b": 27.0,
+      "file": "Qwen3.8-27B-IQ4_XS.gguf",
+      "url": "https://huggingface.co/bartowski/Qwen3.8-27B-GGUF/resolve/main/Qwen3.8-27B-IQ4_XS.gguf",
+      "size_gb": 15.5,
+      "min_vram_gb": 18,
+      "cpu_ram_gb": null
+    }
+  ],
+  "providers": [
+    {
+      "id": "anthropic",
+      "name": "Anthropic (Claude)",
+      "kind": "anthropic",
+      "base_url": "https://api.anthropic.com/v1",
+      "signup_url": "https://console.anthropic.com/",
+      "quick_model": "claude-haiku-5-5",
+      "big_model": "claude-sonnet-5-5",
+      "prices": {
+        "claude-haiku-5-5": [0.10, 0.50],
+        "claude-sonnet-5-5": [2.00, 10.00]
+      },
+      "needs_key": true
+    },
+    {
+      "id": "openai",
+      "name": "OpenAI",
+      "kind": "openai",
+      "base_url": "https://api.openai.com/v1",
+      "signup_url": "https://platform.openai.com/",
+      "quick_model": "gpt-5-mini",
+      "big_model": "gpt-5",
+      "prices": {},
+      "needs_key": true
+    },
+    {
+      "id": "gemini",
+      "name": "Google Gemini",
+      "kind": "openai",
+      "base_url": "https://generativelanguage.googleapis.com/v1beta/openai",
+      "signup_url": "https://aistudio.google.com/",
+      "quick_model": "gemini-2.5-flash",
+      "big_model": "gemini-2.5-pro",
+      "prices": {},
+      "needs_key": true
+    },
+    {
+      "id": "openrouter",
+      "name": "OpenRouter (many models, one key)",
+      "kind": "openai",
+      "base_url": "https://openrouter.ai/api/v1",
+      "signup_url": "https://openrouter.ai/",
+      "quick_model": "anthropic/claude-haiku-5-5",
+      "big_model": "anthropic/claude-sonnet-5-5",
+      "prices": {},
+      "needs_key": true
+    },
+    {
+      "id": "ollama",
+      "name": "Ollama on this PC",
+      "kind": "openai",
+      "base_url": "http://127.0.0.1:11434/v1",
+      "signup_url": "https://ollama.com/",
+      "quick_model": "qwen3:8b",
+      "big_model": "qwen3:8b",
+      "prices": {},
+      "needs_key": false
+    },
+    {
+      "id": "lmstudio",
+      "name": "LM Studio on this PC",
+      "kind": "openai",
+      "base_url": "http://127.0.0.1:1234/v1",
+      "signup_url": "https://lmstudio.ai/",
+      "quick_model": "local-model",
+      "big_model": "local-model",
+      "prices": {},
+      "needs_key": false
+    }
+  ]
+}

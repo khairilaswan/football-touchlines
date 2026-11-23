@@ -1,0 +1,546 @@
+import { drawPitch, fitPitch, goalPulses, pxScale } from "./live/pitchDraw";
+import { useEffect, useMemo, useRef, useState } from "react";
+import ConditionsStrip from "../../components/ConditionsStrip";
+import type { Id, LastMatchState, MatchEvent, MatchPlayer, PlayedMatch, Replay, SavedMatchInfo, TeamStats } from "../../types";
+import { drawOffsideLine } from "./live/offside";
+import { pdsApi } from "../../pds/api";
+import { PeakLines } from "../../pds/PdsPanel";
+import type { MatchReport } from "../../pds/types";
+import ClipPlayer from "../../scouting/ClipPlayer";
+import "./tactics/tactics-plus.css";
+import "../../scouting/scouting.css";
+import type { Clips } from "../../scouting/types";
+import type { MatchClips } from "../../types";
+import { api } from "../../api";
+
+const SPEEDS = [1, 4, 8, 16, 32];
+
+function clockAt(replay: Replay, frame: number): string {
+  const marks = replay.periods;
+  if (marks.length === 0) return `${Math.floor(frame / replay.fps / 60) + 1}'`;
+  let m = marks[0];
+  for (const p of marks) if (p.frame <= frame) m = p;
+  const elapsed = (frame - m.frame) / replay.fps / 60;
+  if (elapsed >= m.length_minutes) return `${m.start_minute + m.length_minutes}+${Math.floor(elapsed - m.length_minutes) + 1}'`;
+  return `${m.start_minute + Math.floor(elapsed) + 1}'`;
+}
+
+export function eventMinute(e: MatchEvent) {
+  return e.stoppage > 0 ? `${e.minute}+${e.stoppage}'` : `${e.minute}'`;
+}
+
+/** Readable text colour on a kit colour. */
+export function ink(hex: string) {
+  const v = parseInt(hex.replace("#", ""), 16);
+  const r = (v >> 16) & 255,
+    g = (v >> 8) & 255,
+    b = v & 255;
+  return 0.299 * r + 0.587 * g + 0.114 * b > 150 ? "#111" : "#fff";
+}
+
+export function clash(a: string, b: string) {
+  const p = (h: string) => {
+    const v = parseInt(h.replace("#", ""), 16);
+    return [(v >> 16) & 255, (v >> 8) & 255, v & 255];
+  };
+  const [x, y] = [p(a), p(b)];
+  return Math.hypot(x[0] - y[0], x[1] - y[1], x[2] - y[2]) < 90;
+}
+
+
+export function StatsTable({ stats, home, away }: { stats: [TeamStats, TeamStats]; home: string; away: string }) {
+  const [a, b] = stats;
+  const rows: [string, string, string][] = [
+    ["Possession", `${Math.round(a.possession)}%`, `${Math.round(b.possession)}%`],
+    ["Shots", String(a.shots), String(b.shots)],
+    ["On target", String(a.on_target), String(b.on_target)],
+    ["Expected goals", a.xg.toFixed(2), b.xg.toFixed(2)],
+    ["Passes completed", `${a.passes_completed}/${a.passes}`, `${b.passes_completed}/${b.passes}`],
+    ["Tackles", String(a.tackles), String(b.tackles)],
+    ["Fouls", String(a.fouls), String(b.fouls)],
+    ["Corners", String(a.corners), String(b.corners)],
+    ["Yellow cards", String(a.yellow), String(b.yellow)],
+    ["Red cards", String(a.red), String(b.red)],
+  ];
+  return (
+    <table className="stats-table">
+      <thead>
+        <tr>
+          <th className="num">{home}</th>
+          <th className="center-text"></th>
+          <th>{away}</th>
+        </tr>
+      </thead>
+      <tbody>
+        {rows.map(([l, x, y]) => (
+          <tr key={l}>
+            <td className="num">{x}</td>
+            <td className="center-text muted">{l}</td>
+            <td>{y}</td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
+}
+
+export default function MatchScreen({
+  played,
+  watch,
+  userClub,
+  onDone,
+  saved,
+}: {
+  played: PlayedMatch;
+  watch: boolean;
+  userClub: Id;
+  onDone: () => void;
+  /** Watching a match from Matches > Saved matches. */
+  saved?: SavedMatchInfo;
+}) {
+  const { home, away, outcome } = played;
+  const replay = watch ? outcome.replay : null;
+  const total = replay ? Math.floor(replay.frames.length / replay.frame_len) : 0;
+  const [frame, setFrame] = useState(0);
+  const [playing, setPlaying] = useState(true);
+  const [speed, setSpeed] = useState(8);
+  const canvas = useRef<HTMLCanvasElement>(null);
+  const wrap = useRef<HTMLDivElement>(null);
+  const frameRef = useRef(0);
+  const [peaks, setPeaks] = useState<MatchReport | null>(null);
+  // Keeping the match just played, in full.
+  const [keep, setKeep] = useState<LastMatchState | null>(null);
+  const [keepMsg, setKeepMsg] = useState<string | null>(null);
+  useEffect(() => {
+    if (saved) return;
+    api
+      .savedMatchState()
+      .then(setKeep)
+      .catch(() => setKeep(null));
+  }, [saved, played.fixture.id]);
+  const canKeep = !saved && keep?.can_save && keep.fixture_id === played.fixture.id;
+  const saveMatch = () =>
+    api
+      .savedMatchSave()
+      .then((i) => {
+        setKeep((k) => (k ? { ...k, saved: i.id } : k));
+        setKeepMsg(`Saved as "${i.title}". Watch it again any time in Matches > Saved matches.`);
+      })
+      .catch((e) => setKeepMsg(String(e)));
+  // An offside being shown again, with its line.
+  const offsides = useMemo(
+    () => (outcome.notes ?? []).filter((n) => n.kind.type === "offside" && !!n.kind.line && !!n.kind.pass_frame),
+    [outcome.notes],
+  );
+  const [offMark, setOffMark] = useState<{ player: Id; line: number; pass: number; until: number } | null>(null);
+  const offRef = useRef(offMark);
+  offRef.current = offMark;
+  useEffect(() => {
+    if (saved) return;
+    pdsApi
+      .report(played.fixture.id)
+      .then(setPeaks)
+      .catch(() => setPeaks(null));
+  }, [played.fixture.id]);
+  const [clips, setClips] = useState<MatchClips | null>(null);
+  useEffect(() => {
+    if (saved) return;
+    api
+      .tacticsPlus<MatchClips | null>("clips")
+      .then(setClips)
+      .catch(() => setClips(null));
+  }, [played.fixture.id]);
+
+  const people = useMemo(() => {
+    const m = new Map<Id, MatchPlayer & { team: number }>();
+    [home, away].forEach((s, t) => [...s.starters, ...s.bench].forEach((p) => m.set(p.id, { ...p, team: t })));
+    return m;
+  }, [home, away]);
+  const name = (id: Id) => people.get(id)?.name ?? "?";
+  const short = (id: Id) => name(id).split(" ").slice(-1)[0];
+
+  const finished = !replay || frame >= total - 1;
+  const shownEvents = outcome.events.filter((e) => !replay || e.frame <= frame);
+  const score = [0, 0];
+  for (const e of shownEvents) if (e.kind.type === "goal" && e.team < 2) score[e.team]++;
+  const pens = finished ? outcome.penalties : null;
+
+  // Animation loop.
+  useEffect(() => {
+    if (!replay || !playing) return;
+    let last = performance.now();
+    let pushedAt = last;
+    let id = 0;
+    const step = (now: number) => {
+      const dt = (now - last) / 1000;
+      last = now;
+      const next = Math.min(total - 1, frameRef.current + dt * replay.fps * speed);
+      frameRef.current = next;
+      // The pitch is drawn every screen frame; the clock and event list
+      // around it catch up about ten times a second.
+      drawRef.current();
+      if (now - pushedAt >= 100 || next >= total - 1) {
+        pushedAt = now;
+        setFrame(next);
+      }
+      if (next >= total - 1) {
+        setPlaying(false);
+        return;
+      }
+      id = requestAnimationFrame(step);
+    };
+    id = requestAnimationFrame(step);
+    return () => {
+      cancelAnimationFrame(id);
+      setFrame(frameRef.current);
+    };
+  }, [replay, playing, speed, total]);
+
+  // Draw the current frame.
+  const drawRef = useRef<() => void>(() => {});
+  useEffect(() => {
+    drawRef.current = draw;
+    draw();
+    function draw() {
+    const frame = frameRef.current;
+    if (!replay || !canvas.current || !wrap.current) return;
+    const c = canvas.current;
+    const ctx = c.getContext("2d");
+    if (!ctx) return;
+    const L = replay.pitch_length,
+      W = replay.pitch_width;
+    // Fit the pitch to the width, but keep the controls on screen.
+    const maxH = Math.max(240, window.innerHeight - 250);
+    const { cssW, cssH } = fitPitch(wrap.current.clientWidth, maxH, L, W);
+    const dpr = window.devicePixelRatio || 1;
+    if (c.width !== Math.round(cssW * dpr)) {
+      c.width = Math.round(cssW * dpr);
+      c.height = Math.round(cssH * dpr);
+      c.style.width = `${cssW}px`;
+      c.style.height = `${cssH}px`;
+    }
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    const fl0 = replay.frame_len;
+    const ballAt = (f: number) => replay.frames[Math.max(0, Math.min(total - 1, Math.floor(f))) * fl0] / 10;
+    const nets = goalPulses(
+      outcome.events.filter((e) => e.kind.type === "goal"),
+      ballAt,
+      L,
+      replay.fps,
+      frame,
+    );
+    drawPitch(ctx, cssW, cssH, L, W, nets);
+    const { sx, sy, ox } = pxScale(cssW, cssH, L, W);
+    const f0 = Math.floor(frame),
+      f1 = Math.min(total - 1, f0 + 1),
+      t = frame - f0;
+    const fl = replay.frame_len;
+    const at = (f: number, k: number) => replay.frames[f * fl + k];
+    const lerp = (k: number) => {
+      const a = at(f0, k),
+        b = at(f1, k);
+      return (a + (b - a) * t) / 10;
+    };
+
+    // Who is in each slot right now.
+    const slots = [...replay.slot_players];
+    for (const e of outcome.events) {
+      if (e.frame > frame) break;
+      if (e.kind.type === "substitution") {
+        const i = slots.indexOf(e.kind.off);
+        if (i >= 0) slots[i] = e.kind.on;
+      }
+    }
+    const awayPrimary = clash(home.kit_primary, away.kit_primary) ? away.kit_secondary : away.kit_primary;
+    const awaySecondary = awayPrimary === away.kit_primary ? away.kit_secondary : away.kit_primary;
+    const r = Math.max(6, 1.25 * sx);
+    ctx.font = `600 ${Math.round(r * 1.05)}px system-ui, sans-serif`;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    for (let i = 0; i < 22; i++) {
+      const kx = 3 + i * 2;
+      if (at(f0, kx) < 0 && at(f0, kx + 1) < 0) continue;
+      const x = ox + lerp(kx) * sx,
+        y = lerp(kx + 1) * sy;
+      const team = i < 11 ? 0 : 1;
+      const gk = i % 11 === 0;
+      let fill = team === 0 ? home.kit_primary : awayPrimary;
+      let edge = team === 0 ? home.kit_secondary : awaySecondary;
+      if (gk) {
+        fill = team === 0 ? "#e8c14a" : "#9b59b6";
+        edge = "#222";
+      }
+      ctx.beginPath();
+      ctx.arc(x, y, r, 0, Math.PI * 2);
+      ctx.fillStyle = fill;
+      ctx.fill();
+      ctx.lineWidth = Math.max(1.5, r / 4);
+      ctx.strokeStyle = edge;
+      ctx.stroke();
+      // Facing is still simulated; the pitch view no longer draws a pointer for it.
+      const p = people.get(slots[i]);
+      if (p) {
+        ctx.fillStyle = ink(fill);
+        ctx.fillText(String(p.number), x, y + 0.5);
+      }
+    }
+    // Showing an offside again: the line when the ball was played.
+    const om = offRef.current;
+    if (om && frame >= om.pass - replay.fps * 0.5 && frame <= om.until) {
+      const i = slots.indexOf(om.player);
+      const kx = 3 + i * 2;
+      const pf = Math.min(total - 1, om.pass);
+      const man = i >= 0 && at(f0, kx) >= 0 ? { x: ox + lerp(kx) * sx, y: lerp(kx + 1) * sy } : null;
+      const then = i >= 0 && at(pf, kx) >= 0 ? ox + (at(pf, kx) / 10) * sx : null;
+      drawOffsideLine(ctx, ox + om.line * sx, cssH, r, man, then, frame < om.pass + replay.fps * 0.6);
+    }
+    // Ball, with a shadow that grows with height.
+    const bm = lerp(0),
+      bx = ox + bm * sx,
+      by = lerp(1) * sy,
+      bz = Math.max(0, lerp(2));
+    const inNet = nets.find((n) => (n.side === 0 ? bm < 2 : bm > L - 2));
+    const pushed = inNet ? (inNet.side === 0 ? -1 : 1) * 1.1 * inNet.amp * sx : 0;
+    ctx.beginPath();
+    ctx.ellipse(bx + pushed + bz * 0.6, by + bz * 0.6, r * 0.55, r * 0.4, 0, 0, Math.PI * 2);
+    ctx.fillStyle = "rgba(0,0,0,0.3)";
+    ctx.fill();
+    ctx.beginPath();
+    ctx.arc(bx + pushed, by - bz * sy * 0.4, r * 0.55 * (1 + bz / 12), 0, Math.PI * 2);
+    ctx.fillStyle = "#fff";
+    ctx.fill();
+    ctx.strokeStyle = "#111";
+    ctx.lineWidth = 1;
+    ctx.stroke();
+    }
+  }, [frame, replay, total, home, away, outcome.events, people, offMark]);
+
+  const seek = (f: number) => {
+    frameRef.current = f;
+    setFrame(f);
+  };
+  const showOffside = (n: (typeof offsides)[number]) => {
+    if (!replay || n.kind.type !== "offside" || !n.kind.line || !n.kind.pass_frame) return;
+    setOffMark({ player: n.kind.player, line: n.kind.line, pass: n.kind.pass_frame, until: n.frame + replay.fps * 1.5 });
+    seek(Math.max(0, n.kind.pass_frame - replay.fps * 4));
+    setSpeed(1);
+    setPlaying(true);
+  };
+
+  const feed = [...shownEvents].reverse().filter((e) => e.kind.type !== "shot" && e.kind.type !== "save" && e.kind.type !== "kickoff");
+  const describe = (e: MatchEvent) => {
+    const k = e.kind;
+    const side = e.team === 0 ? home.short_name : e.team === 1 ? away.short_name : "";
+    switch (k.type) {
+      case "goal":
+        return (
+          <>
+            <strong>Goal</strong> {side}: {name(k.scorer)}
+            {k.penalty ? " (pen)" : ""}
+            {k.own_goal ? " (own goal)" : ""}
+            {k.assist !== null && <span className="muted">, assist {short(k.assist)}</span>}
+          </>
+        );
+      case "yellow":
+        return <><span className="card-y" /> {name(k.player)} ({side})</>;
+      case "red":
+        return <><span className="card-r" /> {name(k.player)} sent off ({side})</>;
+      case "injury":
+        return <>Injury: {name(k.player)} ({side})</>;
+      case "substitution":
+        return <>Sub {side}: {short(k.on)} on for {short(k.off)}</>;
+      case "half_time":
+        return <strong>Half time</strong>;
+      case "full_time":
+        return <strong>Full time</strong>;
+      case "extra_time":
+        return <strong>Extra time</strong>;
+      case "penalties":
+        return <strong>Penalties: {k.home}–{k.away}</strong>;
+      default:
+        return null;
+    }
+  };
+
+  const userIsHome = home.club_id === userClub;
+  const ratings = outcome.players
+    .filter((p) => p.team === (userIsHome ? 0 : 1) && p.minutes > 0)
+    .sort((a, b) => b.rating - a.rating);
+
+  return (
+    <div className="match-screen">
+      <header className="scoreboard">
+        <div className="team home">
+          <span className="kit" style={{ background: home.kit_primary, borderColor: home.kit_secondary }} />
+          <strong>{home.name}</strong>
+        </div>
+        <div className="score-box">
+          <span className="score-big">
+            {score[0]} – {score[1]}
+          </span>
+          <small className="muted">
+            {replay && !finished ? clockAt(replay, frame) : outcome.extra_time ? "After extra time" : "Full time"}
+            {pens && ` · ${pens[0]}–${pens[1]} on penalties`}
+          </small>
+        </div>
+        <div className="team away">
+          <strong>{away.name}</strong>
+          <span className="kit" style={{ background: away.kit_primary, borderColor: away.kit_secondary }} />
+        </div>
+        <button className="score-continue" onClick={onDone} data-tip={finished ? "Back to the club" : "Leave the match"}>
+          {finished ? "Continue" : "Leave match"}
+        </button>
+      </header>
+      <p className="muted small center-text">
+        {played.stadium} · {played.fixture.round_name}
+        {!played.conditions && <> · weather: {played.weather}</>}
+      </p>
+      {played.conditions && <ConditionsStrip c={played.conditions} advice={false} />}
+
+      <div className={`match-body ${replay ? "" : "no-replay"}`}>
+        {replay && (
+          <div className="viewer">
+            <div ref={wrap} className="canvas-wrap">
+              <canvas ref={canvas} aria-label="Match view" />
+            </div>
+            <div className="controls">
+              <button onClick={() => setPlaying((p) => !p)} disabled={finished}>
+                {playing ? "Pause" : "Play"}
+              </button>
+              <div className="speeds">
+                {SPEEDS.map((s) => (
+                  <button key={s} className={`secondary small ${speed === s ? "active" : ""}`} onClick={() => setSpeed(s)}>
+                    {s}×
+                  </button>
+                ))}
+              </div>
+              <input
+                type="range"
+                aria-label="Match position"
+                min={0}
+                max={total - 1}
+                value={Math.floor(frame)}
+                onChange={(e) => seek(Number(e.target.value))}
+              />
+              <button className="secondary" onClick={() => seek(total - 1)} disabled={finished}>
+                Skip to end
+              </button>
+            </div>
+          </div>
+        )}
+        <aside className="feed card">
+          <h3>Match events</h3>
+          <ul>
+            {feed.map((e, i) => (
+              <li key={i} className={e.kind.type === "goal" ? "goal" : ""}>
+                <span className="muted minute">{e.kind.type === "penalties" ? "" : eventMinute(e)}</span>
+                <span>{describe(e)}</span>
+              </li>
+            ))}
+          </ul>
+          {replay && offsides.length > 0 && (
+            <>
+              <h3 data-tip="Watch each offside again with the line drawn where it was when the ball was played">Offsides</h3>
+              <ul>
+                {offsides
+                  .filter((n) => n.frame <= frame || finished)
+                  .map((n, i) => (
+                    <li key={`o${i}`}>
+                      <span className="muted minute">{n.minute}'</span>
+                      <span>
+                        {n.kind.type === "offside" && name(n.kind.player)}
+                        {n.kind.type === "offside" && n.kind.chance && <span className="muted"> (through on goal)</span>}{" "}
+                        <button className="link small" data-tip="Watch it again with the offside line" onClick={() => showOffside(n)}>
+                          ▶
+                        </button>
+                      </span>
+                    </li>
+                  ))}
+              </ul>
+            </>
+          )}
+        </aside>
+      </div>
+
+      {finished && (
+        <div className="two-col after">
+          <section>
+            <h3>Statistics</h3>
+            <StatsTable stats={outcome.stats} home={home.short_name} away={away.short_name} />
+          </section>
+          <section>
+            <h3>Your players</h3>
+            <table>
+              <thead>
+                <tr>
+                  <th>Player</th>
+                  <th className="num">Mins</th>
+                  <th className="num">Rating</th>
+                  <th></th>
+                </tr>
+              </thead>
+              <tbody>
+                {ratings.map((p) => (
+                  <tr key={p.id}>
+                    <td>{name(p.id)}</td>
+                    <td className="num">{p.minutes}</td>
+                    <td className="num strong">{p.rating.toFixed(1)}</td>
+                    <td className="small">
+                      {"⚽".repeat(p.goals)}
+                      {p.assists > 0 && <span className="muted"> {p.assists} ast</span>}
+                      {p.yellow > 0 && <span className="card-y" />}
+                      {p.red && <span className="card-r" />}
+                      {p.injury_days !== null && <span className="negative"> injured {p.injury_days}d</span>}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </section>
+          {peaks && peaks.lines.length > 0 && (
+            <section>
+              <h3 data-tip="Standout performances and the Performance Dynamics states you know were behind them">Standouts and why</h3>
+              <PeakLines report={peaks} ours={home.club_id === userClub ? 0 : 1} />
+            </section>
+          )}
+        </div>
+      )}
+      {finished && clips && clips.clips.length > 0 && (
+        <section className="match-clips">
+          <h3 data-tip="The analysts cut the key moments of the match: goals, big chances and the moves that made them">Key moments</h3>
+          <ClipPlayer data={asClips(clips, home.name, away.name, `${score[0]}-${score[1]}`)} caption="Your analysts cut these from the match. The ball is white." />
+        </section>
+      )}
+      <div className="row end done-row">
+        {keepMsg && <span className="muted small">{keepMsg}</span>}
+        {canKeep && !keep?.saved && (
+          <button className="secondary" onClick={saveMatch} data-tip="Keep the whole match: the 2D recording, events, offsides, stats and ratings, to watch again from Matches > Saved matches">
+            Save full match
+          </button>
+        )}
+        {canKeep && keep?.saved && !keepMsg && <span className="muted small">Saved in Matches &gt; Saved matches</span>}
+        <button onClick={onDone}>{saved ? "Close" : finished ? "Continue" : "Leave match"}</button>
+      </div>
+    </div>
+  );
+}
+
+/** The post-match clips in the shape the clip player draws. */
+function asClips(c: MatchClips, home: string, away: string, score: string): Clips {
+  return {
+    player: 0,
+    name: "",
+    slot: -1,
+    fps: c.fps,
+    frame_len: c.frame_len,
+    pitch_length: c.pitch_length,
+    pitch_width: c.pitch_width,
+    home,
+    away,
+    home_colour: c.home_colour,
+    away_colour: c.away_colour,
+    score: `${home} ${score} ${away}`,
+    clips: c.clips.map((x) => ({ label: x.label, minute: x.minute, frames: x.frames, key_frame: x.key_frame })),
+    summary: "",
+  };
+}

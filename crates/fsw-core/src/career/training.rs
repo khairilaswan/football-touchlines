@@ -1,0 +1,2343 @@
+//! Training: the weekly plan, the three units, individual programmes,
+//! workload and the weekly growth of every player in the world.
+//!
+//! Every club's players grow (or decline) a little each week instead of in
+//! one jump at the end of the season. AI clubs train on the standard plan,
+//! which is the neutral reference: it gives the same expected growth as the
+//! old yearly step. The player's own club trains on the plan they set, and
+//! everything it does is visible: the load of each session, each player's
+//! workload and injury risk, the progress towards the next attribute point,
+//! and a weekly report of what changed.
+//!
+//! Design notes (what managers like and dislike about training in other
+//! management games, and what FSW does instead):
+//! - Injuries that seem random and come in clusters: here a training injury
+//!   only happens when a player is overloaded (a workload spike, a tired
+//!   body, or extra or hard training), and the risk is shown before it bites.
+//! - Staff who quietly change the schedule: the assistant only runs training
+//!   when the manager hands it over, and every change it makes is reported.
+//! - No idea if training works: each player shows progress bars to the next
+//!   point and a weekly list of gains and losses.
+//! - Fiddly week-by-week calendars: one weekly plan, with plain rules for
+//!   match days (ease off the day before, recover the day after) that the
+//!   manager can switch off.
+
+use std::collections::BTreeMap;
+
+use serde::{Deserialize, Serialize};
+
+use crate::date::Date;
+use crate::matchsim::{Drill, MatchOutcome, TeamSheet};
+use crate::model::{Attributes, Id, Player, Position, SquadRole, StaffRole, World};
+use crate::rng::Rng;
+use crate::tactics::roles::default_role;
+use crate::tactics::Role;
+use crate::worldgen::{ability_for, market_value};
+
+use super::Career;
+
+pub const DAYS: usize = 7;
+pub const SLOTS: usize = 3;
+/// Weekly reports kept for the report tab.
+const REPORTS_KEPT: usize = 12;
+const PHYSICAL: [&str; 7] = ["pace", "acceleration", "stamina", "strength", "agility", "jumping", "balance"];
+const MENTAL: [&str; 12] = [
+    "vision",
+    "decisions",
+    "composure",
+    "positioning",
+    "off_ball",
+    "work_rate",
+    "aggression",
+    "bravery",
+    "leadership",
+    "concentration",
+    "anticipation",
+    "flair",
+];
+crate::knobs! {
+    KNOBS in "training", group "training", section "Load and drills";
+    /// Load of a full match, per 90 minutes.
+    MATCH_LOAD: f32 = 4.0;
+    /// Condition lost per point of load above the standard plan's daily load.
+    FATIGUE_PER_LOAD: f32 = 0.035;
+}
+
+/// Daily training: sharpness, condition and what matches teach.
+pub mod day {
+    crate::knobs! {
+        KNOBS in "training.day", group "training", section "Sharpness and condition";
+        /// Match sharpness lost every day, and gained from a Match practice session.
+        pub SHARPNESS_LOSS: f32 = 0.012;
+        pub SHARPNESS_PRACTICE: f32 = 0.03;
+        /// Sharpness gained from a full 90 minutes (less for fewer minutes).
+        pub SHARPNESS_MATCH: f32 = 0.25;
+        /// Condition a Recovery session gives back.
+        pub RECOVERY_BONUS: f32 = 0.03;
+        /// Training never takes condition below this.
+        pub MIN_CONDITION: f32 = 0.2;
+        /// Days out for an overload injury in training (from, to).
+        pub INJURY_DAYS: (u32, u32) = (3, 21);
+        /// Learning a full match gives decisions, composure, teamwork and concentration.
+        pub MATCH_LEARNING: f32 = 0.5;
+        /// Each match adds this formation familiarity and drill level; a win adds cohesion.
+        pub MATCH_FAMILIARITY: f32 = 0.03;
+        pub MATCH_DRILL: f32 = 0.01;
+        pub WIN_COHESION: f32 = 0.01;
+    }
+}
+
+/// Jadedness: tiredness that builds over months of matches and only goes
+/// with rest. Hidden: the squad sees it as a Tiring or Jaded tag, the
+/// fitness staff's warnings and what the player says.
+pub mod jaded {
+    crate::knobs! {
+        KNOBS in "training.jaded", group "training", section "Jadedness";
+        /// Jadedness added by a full 90 minutes (less for fewer minutes).
+        pub PER_MATCH: f32 = 0.05;
+        /// Matches this many days or fewer after his last one count extra.
+        pub CONGESTED_DAYS: i64 = 3;
+        pub CONGESTED_EXTRA: f32 = 0.5;
+        /// Jadedness lost each day, and how many times faster on a day of rest or recovery only.
+        pub DAILY_LOSS: f32 = 0.006;
+        pub REST_FACTOR: f32 = 3.0;
+        /// From these levels a player is tiring, then jaded.
+        pub TIRING_FROM: f32 = 0.45;
+        pub JADED_FROM: f32 = 0.65;
+        /// Above TIRING_FROM: match attributes (stamina, work rate, acceleration, decisions) drop up to this share at full jadedness.
+        pub MATCH_PENALTY: f32 = 0.07;
+        /// Above TIRING_FROM: daily condition recovery is cut by up to this share.
+        pub RECOVERY_CUT: f32 = 0.4;
+        /// Extra training injury risk at full jadedness.
+        pub INJURY_WEIGHT: f32 = 1.5;
+        /// Jadedness kept over the summer break.
+        pub SUMMER_KEEP: f32 = 0.1;
+    }
+}
+
+/// A player's jadedness in words, for the squad screens.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum Freshness {
+    Fresh,
+    Tiring,
+    Jaded,
+}
+
+impl Freshness {
+    pub fn of(level: f32) -> Freshness {
+        if level >= jaded::JADED_FROM() {
+            Freshness::Jaded
+        } else if level >= jaded::TIRING_FROM() {
+            Freshness::Tiring
+        } else {
+            Freshness::Fresh
+        }
+    }
+}
+
+/// How much of the way from tiring to fully jaded a player is (0 to 1).
+fn jaded_excess(level: f32) -> f32 {
+    let from = jaded::TIRING_FROM();
+    ((level - from) / (1.0 - from).max(0.01)).clamp(0.0, 1.0)
+}
+
+/// How training shows on match day (your club; AI clubs work it out from
+/// their coaching).
+pub mod matchday {
+    crate::knobs! {
+        KNOBS in "training.matchday", group "training", section "Match-day effects";
+        /// Formation familiarity below FAMILIAR_FROM costs positioning, teamwork, off the ball and decisions, up to FAMILIAR_PENALTY.
+        pub FAMILIAR_FROM: f32 = 0.85;
+        pub FAMILIAR_PENALTY: f32 = 0.08;
+        /// Role familiarity below ROLE_FROM costs positioning, decisions and off the ball, up to ROLE_PENALTY.
+        pub ROLE_FROM: f32 = 0.8;
+        pub ROLE_PENALTY: f32 = 0.06;
+        /// Sharpness below SHARP_FROM costs composure, decisions, first touch, finishing and passing, up to SHARP_PENALTY.
+        pub SHARP_FROM: f32 = 0.75;
+        pub SHARP_PENALTY: f32 = 0.08;
+        /// Cohesion below COHESION_FROM costs teamwork, up to COHESION_PENALTY.
+        pub COHESION_FROM: f32 = 0.5;
+        pub COHESION_PENALTY: f32 = 0.05;
+        /// Set-piece attributes gained from two, or three or more, recent set-piece sessions.
+        pub SET_PIECE_TWO: u8 = 3;
+        pub SET_PIECE_MORE: u8 = 4;
+        /// Concentration from an opponent review yesterday or today.
+        pub REVIEW_CONCENTRATION: u8 = 3;
+    }
+}
+
+// ---------------------------------------------------------------- sessions
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[serde(rename_all = "snake_case")]
+pub enum Session {
+    Rest,
+    Recovery,
+    Endurance,
+    Power,
+    Speed,
+    BallMastery,
+    Finishing,
+    Defending,
+    AttackingPlay,
+    Shape,
+    GameReading,
+    SetPieces,
+    MatchPractice,
+    OpponentReview,
+    TeamBonding,
+    /// Movement and patterns with the ball.
+    AttackingShape,
+    /// Holding the shape without the ball.
+    DefensiveShape,
+    /// When and how to press, together.
+    PressingDrills,
+    /// Playing out from the back.
+    BuildUpPlay,
+    /// The seconds after winning or losing the ball.
+    Transitions,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[serde(rename_all = "snake_case")]
+pub enum Category {
+    Fitness,
+    Technical,
+    Tactical,
+    Goalkeeping,
+}
+
+impl Category {
+    pub const ALL: [Category; 4] = [Category::Fitness, Category::Technical, Category::Tactical, Category::Goalkeeping];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Category::Fitness => "Fitness",
+            Category::Technical => "Ball work",
+            Category::Tactical => "Tactical",
+            Category::Goalkeeping => "Goalkeeping",
+        }
+    }
+}
+
+/// The three training groups.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[serde(rename_all = "snake_case")]
+pub enum Unit {
+    Keepers,
+    BackLine,
+    FrontLine,
+}
+
+impl Unit {
+    pub const ALL: [Unit; 3] = [Unit::Keepers, Unit::BackLine, Unit::FrontLine];
+
+    pub fn for_position(p: Position) -> Unit {
+        match p {
+            Position::GK => Unit::Keepers,
+            Position::LB | Position::CB | Position::RB | Position::DM => Unit::BackLine,
+            _ => Unit::FrontLine,
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Unit::Keepers => "Keepers",
+            Unit::BackLine => "Back line",
+            Unit::FrontLine => "Front line",
+        }
+    }
+}
+
+impl Session {
+    pub const ALL: [Session; 20] = [
+        Session::Rest,
+        Session::Recovery,
+        Session::Endurance,
+        Session::Power,
+        Session::Speed,
+        Session::BallMastery,
+        Session::Finishing,
+        Session::Defending,
+        Session::AttackingPlay,
+        Session::Shape,
+        Session::GameReading,
+        Session::SetPieces,
+        Session::MatchPractice,
+        Session::OpponentReview,
+        Session::TeamBonding,
+        Session::AttackingShape,
+        Session::DefensiveShape,
+        Session::PressingDrills,
+        Session::BuildUpPlay,
+        Session::Transitions,
+    ];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Session::Rest => "Rest",
+            Session::Recovery => "Recovery",
+            Session::Endurance => "Endurance",
+            Session::Power => "Power",
+            Session::Speed => "Speed",
+            Session::BallMastery => "Ball mastery",
+            Session::Finishing => "Finishing",
+            Session::Defending => "Defending",
+            Session::AttackingPlay => "Attacking play",
+            Session::Shape => "Team shape",
+            Session::GameReading => "Game reading",
+            Session::SetPieces => "Set pieces",
+            Session::MatchPractice => "Practice match",
+            Session::OpponentReview => "Opponent review",
+            Session::TeamBonding => "Team bonding",
+            Session::AttackingShape => "Attacking movement",
+            Session::DefensiveShape => "Defensive shape",
+            Session::PressingDrills => "Pressing drills",
+            Session::BuildUpPlay => "Build-up play",
+            Session::Transitions => "Transitions",
+        }
+    }
+
+    pub fn description(self) -> &'static str {
+        match self {
+            Session::Rest => "No training. Players recover at the normal rate.",
+            Session::Recovery => "Pool, stretching and massage. Restores condition faster than rest.",
+            Session::Endurance => "Long runs and intervals. Builds stamina and work rate, and tires players.",
+            Session::Power => "Gym and contact work. Builds strength, jumping and balance.",
+            Session::Speed => "Sprints and agility ladders. Builds pace, acceleration and agility. Hard on the legs.",
+            Session::BallMastery => "Touch, passing and close control, drilled by unit.",
+            Session::Finishing => "Shooting for the front line, heading for the back line, shot-stopping for keepers.",
+            Session::Defending => "Tackling, marking and positioning; keepers work on positioning and crosses.",
+            Session::AttackingPlay => "Movement, crossing and final passes; keepers work on distribution.",
+            Session::Shape => "Walk-throughs of the team's formation. Raises tactical familiarity.",
+            Session::GameReading => "Video and scenario work. Builds decisions, composure and concentration.",
+            Session::SetPieces => "Corners and free kicks. Two or more in a week drill the team for the next match.",
+            Session::MatchPractice => "Eleven against eleven. Keeps match sharpness and familiarity up. The heaviest session.",
+            Session::OpponentReview => "Study of the next opponent. On the day before or of a match, the team is better prepared.",
+            Session::TeamBonding => "A light social session. Lifts squad cohesion.",
+            Session::AttackingShape => "Runs, rotations and patterns with the ball. Drills the team's play in possession.",
+            Session::DefensiveShape => "Holding the lines and the distances between them. Drills the team's shape without the ball.",
+            Session::PressingDrills => "Who presses when, and who covers. Drills the press and its triggers. Demanding.",
+            Session::BuildUpPlay => "Playing out from the keeper under pressure. Drills the build-up.",
+            Session::Transitions => "Reacting the moment the ball changes hands: counter-press or counter. Demanding.",
+        }
+    }
+
+    /// Physical load of the session for one player, 0 to 3.
+    pub fn load(self) -> f32 {
+        match self {
+            Session::Rest => 0.0,
+            Session::Recovery => 0.2,
+            Session::Endurance => 3.0,
+            Session::Power => 2.5,
+            Session::Speed => 2.8,
+            Session::BallMastery => 2.0,
+            Session::Finishing => 2.0,
+            Session::Defending => 2.0,
+            Session::AttackingPlay => 2.0,
+            Session::Shape => 1.4,
+            Session::GameReading => 0.6,
+            Session::SetPieces => 1.0,
+            Session::MatchPractice => 3.0,
+            Session::OpponentReview => 0.4,
+            Session::TeamBonding => 0.5,
+            Session::AttackingShape => 1.6,
+            Session::DefensiveShape => 1.4,
+            Session::PressingDrills => 2.4,
+            Session::BuildUpPlay => 1.5,
+            Session::Transitions => 2.2,
+        }
+    }
+
+    pub fn category(self, unit: Unit) -> Option<Category> {
+        let c = match self {
+            Session::Rest | Session::TeamBonding => return None,
+            Session::Recovery | Session::Endurance | Session::Power | Session::Speed => Category::Fitness,
+            Session::BallMastery | Session::Finishing | Session::AttackingPlay | Session::SetPieces => Category::Technical,
+            Session::Defending
+            | Session::Shape
+            | Session::GameReading
+            | Session::MatchPractice
+            | Session::OpponentReview
+            | Session::AttackingShape
+            | Session::DefensiveShape
+            | Session::PressingDrills
+            | Session::BuildUpPlay
+            | Session::Transitions => Category::Tactical,
+        };
+        if unit == Unit::Keepers && matches!(c, Category::Technical | Category::Tactical) && self != Session::OpponentReview {
+            return Some(Category::Goalkeeping);
+        }
+        Some(c)
+    }
+
+    /// The attributes the session works for a unit.
+    pub fn attributes(self, unit: Unit) -> &'static [&'static str] {
+        use Unit::*;
+        match (self, unit) {
+            (Session::Rest | Session::Recovery | Session::TeamBonding, _) => &[],
+            (Session::Endurance, _) => &["stamina", "work_rate", "balance"],
+            (Session::Power, _) => &["strength", "jumping", "balance"],
+            (Session::Speed, Keepers) => &["agility", "acceleration", "reflexes"],
+            (Session::Speed, _) => &["pace", "acceleration", "agility"],
+            (Session::BallMastery, Keepers) => &["handling", "kicking", "first_touch"],
+            (Session::BallMastery, BackLine) => &["passing", "first_touch", "composure"],
+            (Session::BallMastery, FrontLine) => &["first_touch", "dribbling", "passing"],
+            (Session::Finishing, Keepers) => &["reflexes", "one_on_ones", "handling"],
+            (Session::Finishing, BackLine) => &["heading", "jumping", "long_shots"],
+            (Session::Finishing, FrontLine) => &["finishing", "long_shots", "composure", "heading"],
+            (Session::Defending, Keepers) => &["gk_positioning", "command_of_area", "communication", "concentration"],
+            (Session::Defending, BackLine) => &["tackling", "marking", "positioning", "bravery"],
+            (Session::Defending, FrontLine) => &["tackling", "work_rate", "positioning"],
+            (Session::AttackingPlay, Keepers) => &["kicking", "passing", "vision"],
+            (Session::AttackingPlay, BackLine) => &["crossing", "passing", "off_ball"],
+            (Session::AttackingPlay, FrontLine) => &["off_ball", "crossing", "dribbling", "vision"],
+            (Session::Shape, Keepers) => &["gk_positioning", "concentration", "teamwork"],
+            (Session::Shape, _) => &["positioning", "teamwork", "concentration", "off_ball"],
+            (Session::GameReading, _) => &["decisions", "composure", "concentration", "vision"],
+            (Session::SetPieces, Keepers) => &["aerial_reach", "command_of_area", "jumping"],
+            (Session::SetPieces, _) => &["corners", "free_kick_taking", "penalty_taking", "long_throws", "heading", "jumping"],
+            (Session::MatchPractice, Keepers) => &["reflexes", "one_on_ones", "decisions", "teamwork"],
+            (Session::MatchPractice, _) => &["decisions", "teamwork", "composure", "first_touch"],
+            (Session::OpponentReview, _) => &["concentration", "decisions"],
+            (Session::AttackingShape, Keepers) => &["kicking", "vision"],
+            (Session::AttackingShape, _) => &["off_ball", "teamwork", "vision", "first_touch"],
+            (Session::DefensiveShape, Keepers) => &["gk_positioning", "communication"],
+            (Session::DefensiveShape, _) => &["positioning", "concentration", "teamwork", "marking"],
+            (Session::PressingDrills, Keepers) => &["rushing_out", "concentration"],
+            (Session::PressingDrills, _) => &["work_rate", "stamina", "anticipation", "teamwork"],
+            (Session::BuildUpPlay, Keepers) => &["kicking", "passing", "composure"],
+            (Session::BuildUpPlay, _) => &["passing", "composure", "first_touch"],
+            (Session::Transitions, Keepers) => &["kicking", "decisions"],
+            (Session::Transitions, _) => &["anticipation", "decisions", "acceleration", "work_rate"],
+        }
+    }
+}
+
+// ---------------------------------------------------------------- the plan
+
+pub type Schedule = [[Session; SLOTS]; DAYS];
+
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum Intensity {
+    Light,
+    #[default]
+    Normal,
+    Hard,
+}
+
+impl Intensity {
+    fn load(self) -> f32 {
+        match self {
+            Intensity::Light => 0.75,
+            Intensity::Normal => 1.0,
+            Intensity::Hard => 1.2,
+        }
+    }
+    fn growth(self) -> f64 {
+        match self {
+            Intensity::Light => 0.85,
+            Intensity::Normal => 1.0,
+            Intensity::Hard => 1.12,
+        }
+    }
+}
+
+/// How much one player trains.
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum PlayerLoad {
+    /// Recovery only: no growth, fastest recovery.
+    Rest,
+    Light,
+    #[default]
+    Normal,
+    Extra,
+}
+
+impl PlayerLoad {
+    fn load(self) -> f32 {
+        match self {
+            PlayerLoad::Rest => 0.0,
+            PlayerLoad::Light => 0.6,
+            PlayerLoad::Normal => 1.0,
+            PlayerLoad::Extra => 1.25,
+        }
+    }
+    fn growth(self) -> f64 {
+        match self {
+            PlayerLoad::Rest => 0.0,
+            PlayerLoad::Light => 0.75,
+            PlayerLoad::Normal => 1.0,
+            PlayerLoad::Extra => 1.12,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct Rules {
+    /// Players who played 45 minutes or more do recovery the day after.
+    pub recover_after_match: bool,
+    /// Sessions heavier than 2.0 become team shape the day before a match.
+    pub ease_before_match: bool,
+    /// Players below this condition (percent) only do recovery. 0 is off.
+    pub rest_below: u8,
+}
+
+impl Default for Rules {
+    fn default() -> Self {
+        Rules { recover_after_match: true, ease_before_match: true, rest_below: 70 }
+    }
+}
+
+/// One player's programme and training state.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct PlayerTraining {
+    #[serde(default)]
+    pub unit: Option<Unit>,
+    #[serde(default)]
+    pub load: PlayerLoad,
+    /// An attribute name from [`Attributes::NAMES`] given extra work.
+    #[serde(default)]
+    pub focus: Option<String>,
+    /// Role trained for; `None` follows the role played in the tactic.
+    #[serde(default)]
+    pub role: Option<Role>,
+    /// A new position being learned, and progress 0 to 1.
+    #[serde(default)]
+    pub learn: Option<(Position, f32)>,
+    #[serde(default)]
+    pub mentor: Option<Id>,
+    /// Progress towards the next point (or the next lost point) of each
+    /// attribute, in the order of [`Attributes::NAMES`].
+    pub progress: Vec<f32>,
+    /// Workload: 7-day and 28-day averages of daily load.
+    pub acute: f32,
+    pub chronic: f32,
+    /// Match sharpness, 0 to 1.
+    pub sharpness: f32,
+    /// Work given to each attribute this week (cleared every week).
+    #[serde(default)]
+    pub work: Vec<f32>,
+    /// Days this week the player trained (not rested or injured).
+    #[serde(default)]
+    pub days_trained: u8,
+    /// Load of the player's last day.
+    #[serde(default)]
+    pub last_load: f32,
+    /// Attribute points gained minus lost this season.
+    #[serde(default)]
+    pub season_change: i16,
+    /// The last day he played 45 minutes or more.
+    #[serde(default)]
+    pub played_on: Option<Date>,
+    /// Jadedness, 0 (fresh) to 1, hidden (see [`jaded`]).
+    #[serde(default)]
+    pub jaded: f32,
+    /// The last day he played any minutes (for fixture congestion).
+    #[serde(default)]
+    pub last_match: Option<Date>,
+    /// The freshness the staff last warned about, so each warning comes once.
+    #[serde(default = "fresh")]
+    pub warned: Freshness,
+}
+
+fn fresh() -> Freshness {
+    Freshness::Fresh
+}
+
+impl PlayerTraining {
+    fn new(baseline: f32) -> Self {
+        let n = Attributes::NAMES.len();
+        PlayerTraining {
+            unit: None,
+            load: PlayerLoad::Normal,
+            focus: None,
+            role: None,
+            learn: None,
+            mentor: None,
+            progress: vec![0.0; n],
+            acute: baseline,
+            chronic: baseline,
+            sharpness: 0.85,
+            work: vec![0.0; n],
+            days_trained: 0,
+            last_load: 0.0,
+            season_change: 0,
+            played_on: None,
+            jaded: 0.0,
+            last_match: None,
+            warned: Freshness::Fresh,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct WeekReport {
+    pub week_ending: Option<Date>,
+    pub plan: String,
+    /// Player, attribute, change.
+    pub changes: Vec<(Id, String, i8)>,
+    /// Player and days out.
+    pub injuries: Vec<(Id, u16)>,
+    pub learned: Vec<(Id, Position)>,
+    pub notes: Vec<String>,
+    pub average_load: f32,
+    /// Names of the players mentioned, in case they leave.
+    #[serde(default)]
+    pub names: BTreeMap<Id, String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct Training {
+    /// The club this training belongs to; reset when the career's club changes.
+    pub club_id: Option<Id>,
+    pub schedule: Schedule,
+    /// Name of the plan last loaded, `None` once edited.
+    pub plan: Option<String>,
+    pub intensity: Intensity,
+    pub rules: Rules,
+    /// The assistant picks the weekly plan to suit the fixtures.
+    pub delegate: bool,
+    /// Coaches named for each category; a category missing here is filled
+    /// automatically.
+    #[serde(default)]
+    pub coaches: BTreeMap<Category, Vec<Id>>,
+    pub players: BTreeMap<Id, PlayerTraining>,
+    /// Tactical familiarity by formation, 0 to 1.
+    pub familiarity: BTreeMap<String, f32>,
+    /// How familiar each player is with the roles he has played, 0 to 1. A
+    /// position's standard role is always familiar.
+    #[serde(default)]
+    pub roles: BTreeMap<Id, Vec<(Role, f32)>>,
+    /// Squad cohesion, 0 to 1.
+    pub cohesion: f32,
+    /// Sessions of each kind in the last seven days, newest last.
+    #[serde(default)]
+    pub recent: Vec<Vec<Session>>,
+    pub reports: Vec<WeekReport>,
+    /// The report being built for the current week.
+    #[serde(default)]
+    pub current: WeekReport,
+    /// How well drilled the team is in each part of its tactic, 0 to 1.
+    #[serde(default = "drill_start")]
+    pub drilled: Drill,
+    /// Familiarity with the pressing, passing and set-piece parts of the
+    /// tactic (the shape is `familiarity`).
+    #[serde(default)]
+    pub areas: super::familiarity::Areas,
+}
+
+/// Where a club's tactical drilling starts (and where older saves start).
+fn drill_start() -> Drill {
+    Drill { in_possession: 0.8, out_of_possession: 0.8, pressing: 0.8, build_up: 0.8, transition: 0.8, set_pieces: 0.8 }
+}
+
+crate::knobs! {
+    KNOBS_2 in "training", group "training", section "Load and drills";
+    /// The lowest tactical drilling falls to without work.
+    DRILL_FLOOR: f32 = 0.5;
+}
+
+impl Default for Training {
+    fn default() -> Self {
+        Training {
+            club_id: None,
+            schedule: preset("standard").unwrap(),
+            plan: Some("standard".into()),
+            intensity: Intensity::Normal,
+            rules: Rules::default(),
+            delegate: false,
+            coaches: BTreeMap::new(),
+            players: BTreeMap::new(),
+            familiarity: BTreeMap::new(),
+            roles: BTreeMap::new(),
+            cohesion: 0.6,
+            recent: Vec::new(),
+            reports: Vec::new(),
+            current: WeekReport::default(),
+            drilled: drill_start(),
+            areas: Default::default(),
+        }
+    }
+}
+
+// ---------------------------------------------------------------- presets
+
+pub const PRESETS: [(&str, &str, &str); 6] = [
+    ("standard", "Standard week", "A balanced week of fitness, ball work and tactics. What most clubs do."),
+    ("preseason", "Pre-season block", "Heavy fitness and practice matches to build stamina before the season."),
+    ("congested", "Busy fixture list", "Light sessions for weeks with two or more matches."),
+    ("technical", "Technical focus", "Mostly ball work, with enough fitness to stay sharp."),
+    ("tactical", "Tactical focus", "Shape, game reading and set pieces; good after changing formation."),
+    ("youth", "Development", "Plenty of ball work and game reading for a young squad."),
+];
+
+pub fn preset(key: &str) -> Option<Schedule> {
+    use Session::*;
+    // Monday to Sunday; morning, afternoon, extra.
+    let s: Schedule = match key {
+        "standard" => [
+            [Endurance, BallMastery, Rest],
+            [Shape, Finishing, Rest],
+            [Speed, Defending, TeamBonding],
+            [AttackingPlay, MatchPractice, Rest],
+            [GameReading, SetPieces, Rest],
+            [OpponentReview, Shape, Rest],
+            [Recovery, Rest, Rest],
+        ],
+        "preseason" => [
+            [Endurance, Power, Rest],
+            [Speed, BallMastery, Recovery],
+            [Endurance, MatchPractice, Rest],
+            [Power, Shape, TeamBonding],
+            [Speed, MatchPractice, Rest],
+            [Endurance, AttackingPlay, Rest],
+            [Recovery, Rest, Rest],
+        ],
+        "congested" => [
+            [Recovery, GameReading, Rest],
+            [Shape, SetPieces, Rest],
+            [OpponentReview, Recovery, Rest],
+            [Recovery, BallMastery, Rest],
+            [Shape, GameReading, Rest],
+            [OpponentReview, SetPieces, Rest],
+            [Recovery, Rest, Rest],
+        ],
+        "technical" => [
+            [BallMastery, Finishing, Rest],
+            [AttackingPlay, Endurance, Rest],
+            [BallMastery, Defending, Rest],
+            [Finishing, MatchPractice, Rest],
+            [AttackingPlay, SetPieces, Rest],
+            [OpponentReview, BallMastery, Rest],
+            [Recovery, Rest, Rest],
+        ],
+        "tactical" => [
+            [Shape, GameReading, Rest],
+            [Defending, Shape, Rest],
+            [Endurance, MatchPractice, Rest],
+            [AttackingPlay, SetPieces, Rest],
+            [Shape, GameReading, TeamBonding],
+            [OpponentReview, SetPieces, Rest],
+            [Recovery, Rest, Rest],
+        ],
+        "youth" => [
+            [BallMastery, GameReading, Rest],
+            [Finishing, Speed, Rest],
+            [BallMastery, Defending, TeamBonding],
+            [AttackingPlay, MatchPractice, Rest],
+            [GameReading, SetPieces, Rest],
+            [OpponentReview, BallMastery, Rest],
+            [Recovery, Rest, Rest],
+        ],
+        _ => return None,
+    };
+    Some(s)
+}
+
+/// Mean daily load of the standard week: the neutral reference that AI
+/// clubs train at and that costs no extra condition.
+pub fn baseline() -> f32 {
+    let s = preset("standard").unwrap();
+    s.iter().flatten().map(|x| x.load()).sum::<f32>() / DAYS as f32
+}
+
+// ---------------------------------------------------------------- coaches
+
+/// A coach's rating for a category, 1 to 100.
+pub fn coach_rating(world: &World, staff_id: Id, category: Category) -> f32 {
+    let Some(s) = world.staff.iter().find(|s| s.id == staff_id) else { return 0.0 };
+    let a = &s.attributes;
+    // General coaching plus the specialism that fits the category.
+    let f = |v: u8| f32::from(v);
+    let r = match category {
+        Category::Fitness => {
+            0.6 * f(a.fitness) + 0.2 * f(a.sports_science) + 0.2 * f(a.coaching) + if s.role.base() == StaffRole::FitnessCoach { 5.0 } else { 0.0 }
+        }
+        Category::Technical => 0.4 * f(a.coaching) + 0.35 * f(a.technical) + 0.25 * f(s.personality.adaptability),
+        Category::Tactical => 0.5 * f(a.tactical) + 0.2 * f(a.coaching) + 0.1 * (f(a.attacking) + f(a.defending) + f(a.possession)),
+        Category::Goalkeeping => {
+            let g = 0.5 * f(a.coaching) + 0.5 * f(a.goalkeeping());
+            if s.role.base() == StaffRole::GoalkeepingCoach {
+                g + 5.0
+            } else {
+                0.6 * g
+            }
+        }
+    };
+    r.clamp(1.0, 100.0)
+}
+
+/// Staff who can take training sessions.
+pub fn coaches(world: &World, club_id: Id) -> Vec<Id> {
+    world
+        .club_staff(club_id)
+        .filter(|s| {
+            matches!(s.role.base(), StaffRole::Manager | StaffRole::AssistantManager | StaffRole::Coach | StaffRole::FitnessCoach | StaffRole::GoalkeepingCoach)
+        })
+        .map(|s| s.id)
+        .collect()
+}
+
+/// Each category's coaches: the manager's picks, with the rest filled by
+/// the best coach not yet spread too thin.
+pub fn assignments(world: &World, t: &Training, club_id: Id) -> BTreeMap<Category, Vec<Id>> {
+    let pool = coaches(world, club_id);
+    let mut out: BTreeMap<Category, Vec<Id>> = BTreeMap::new();
+    let mut count: BTreeMap<Id, usize> = BTreeMap::new();
+    for (&cat, ids) in &t.coaches {
+        let ids: Vec<Id> = ids.iter().copied().filter(|id| pool.contains(id)).collect();
+        for id in &ids {
+            *count.entry(*id).or_default() += 1;
+        }
+        out.insert(cat, ids);
+    }
+    for cat in Category::ALL {
+        if out.contains_key(&cat) {
+            continue;
+        }
+        let best = pool
+            .iter()
+            .copied()
+            .max_by(|&a, &b| {
+                let score = |id: Id| coach_rating(world, id, cat) * load_factor(count.get(&id).copied().unwrap_or(0) + 1);
+                score(a).total_cmp(&score(b)).then(b.cmp(&a))
+            })
+            .into_iter()
+            .collect::<Vec<_>>();
+        for id in &best {
+            *count.entry(*id).or_default() += 1;
+        }
+        out.insert(cat, best);
+    }
+    out
+}
+
+/// A coach covering more categories gives each one less.
+fn load_factor(categories: usize) -> f32 {
+    match categories {
+        0 | 1 => 1.0,
+        2 => 0.92,
+        3 => 0.84,
+        _ => 0.76,
+    }
+}
+
+/// The quality of each category's coaching, 1 to 100.
+pub fn quality(world: &World, t: &Training, club_id: Id) -> BTreeMap<Category, f32> {
+    let a = assignments(world, t, club_id);
+    let mut count: BTreeMap<Id, usize> = BTreeMap::new();
+    for ids in a.values() {
+        for id in ids {
+            *count.entry(*id).or_default() += 1;
+        }
+    }
+    Category::ALL
+        .iter()
+        .map(|&cat| {
+            let ids = a.get(&cat).cloned().unwrap_or_default();
+            let q = if ids.is_empty() {
+                25.0
+            } else {
+                // The best coach leads; others add a little.
+                let mut r: Vec<f32> = ids.iter().map(|&id| coach_rating(world, id, cat) * load_factor(count[&id])).collect();
+                r.sort_by(|x, y| y.total_cmp(x));
+                (r[0] + r[1..].iter().map(|v| v * 0.15).sum::<f32>()).min(100.0)
+            };
+            (cat, q)
+        })
+        .collect()
+}
+
+fn coach_factor(q: f32) -> f64 {
+    0.75 + 0.5 * f64::from(q) / 100.0
+}
+
+fn physio_factor(world: &World, club_id: Id) -> f32 {
+    let best = world.club_staff(club_id).filter(|s| s.role.base() == StaffRole::Physio).map(|s| s.attributes.medical).max().unwrap_or(30);
+    1.2 - 0.4 * f32::from(best) / 100.0
+}
+
+// ---------------------------------------------------------------- set up
+
+/// Makes sure the training state belongs to the career's club and every
+/// player there has an entry; drops players who left.
+pub fn ensure(world: &World, career: &mut Career) {
+    let club = career.club_id;
+    let base = baseline();
+    let fresh = career.training.club_id != Some(club);
+    if fresh {
+        let delegate = !career.seat.manager;
+        career.training = Training { club_id: Some(club), delegate, ..Training::default() };
+        if let Some(cs) = career.clubs.get(&club) {
+            career.training.familiarity.insert(cs.tactic.formation.clone(), 1.0);
+        }
+    }
+    if !career.seat.manager {
+        career.training.delegate = true;
+    }
+    let squad: Vec<Id> = world.squad(club).map(|p| p.id).collect();
+    let t = &mut career.training;
+    t.players.retain(|id, _| squad.contains(id));
+    for id in &squad {
+        if !t.players.contains_key(id) {
+            t.players.insert(*id, PlayerTraining::new(base));
+            // A new face costs a little cohesion.
+            if !fresh {
+                t.cohesion = (t.cohesion - 0.03).max(0.3);
+            }
+        }
+    }
+    // A mentor who left, or a mentee no longer young, ends the pairing.
+    let ids: Vec<Id> = t.players.keys().copied().collect();
+    for id in ids {
+        let m = t.players[&id].mentor;
+        if let Some(m) = m {
+            if !squad.contains(&m) || m == id {
+                t.players.get_mut(&id).unwrap().mentor = None;
+            }
+        }
+    }
+}
+
+/// Whether the manager can change training.
+pub fn editable(career: &Career) -> bool {
+    career.seat.manager && !career.sacked
+}
+
+pub fn unit_of(t: &Training, p: &Player) -> Unit {
+    t.players.get(&p.id).and_then(|x| x.unit).unwrap_or_else(|| Unit::for_position(p.position))
+}
+
+/// The role a player trains for: the one chosen, else the one he plays.
+pub fn role_of(career: &Career, p: &Player) -> Role {
+    if let Some(r) = career.training.players.get(&p.id).and_then(|x| x.role) {
+        return r;
+    }
+    if let Some(cs) = career.clubs.get(&career.club_id) {
+        let plans = cs.tactic.slot_plans();
+        if let Some(i) = cs.tactic.lineup.iter().position(|s| *s == Some(p.id)) {
+            if let Some(plan) = plans.get(i) {
+                return plan.role;
+            }
+        }
+    }
+    default_role(p.position)
+}
+
+// ---------------------------------------------------------------- days
+
+/// A day's sessions for the club after the match-day rules, and why each
+/// was changed.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct DayPlan {
+    pub date: Date,
+    pub sessions: [Session; SLOTS],
+    /// The sessions changed by a rule, with the reason.
+    pub changed: Vec<(usize, String)>,
+    pub match_today: Option<String>,
+    pub after_match: bool,
+    pub load: f32,
+}
+
+fn club_match_on(career: &Career, date: Date) -> Option<&super::Fixture> {
+    career.season.fixtures.iter().find(|f| f.date == date && (f.home == career.club_id || f.away == career.club_id))
+}
+
+pub fn day_plan(world: &World, career: &Career, date: Date) -> DayPlan {
+    let t = &career.training;
+    let mut sessions = t.schedule[usize::from(date.weekday())];
+    let mut changed = Vec::new();
+    let today = club_match_on(career, date);
+    let tomorrow = club_match_on(career, date.add_days(1)).is_some();
+    let after = club_match_on(career, date.add_days(-1)).is_some();
+    for (i, s) in sessions.iter_mut().enumerate() {
+        if today.is_some() && s.load() > 1.0 {
+            *s = Session::Rest;
+            changed.push((i, "Match day".into()));
+        } else if tomorrow && t.rules.ease_before_match && s.load() > 2.0 {
+            *s = Session::Shape;
+            changed.push((i, "Easing off before the match".into()));
+        }
+    }
+    let match_today = today.map(|f| {
+        let opp = if f.home == career.club_id { f.away } else { f.home };
+        world.club(opp).map(|c| c.short_name.clone()).unwrap_or_default()
+    });
+    let load = sessions.iter().map(|s| s.load()).sum::<f32>() * t.intensity.load();
+    DayPlan { date, sessions, changed, match_today, after_match: after && t.rules.recover_after_match, load }
+}
+
+/// What one player does today: his sessions and load.
+fn player_day(career: &Career, p: &Player, plan: &DayPlan, played_yesterday: bool) -> (Vec<Session>, f32, bool) {
+    let t = &career.training;
+    let pt = &t.players[&p.id];
+    let state = career.players.get(&p.id);
+    let injured = state.map(|s| s.injury_days > 0).unwrap_or(false);
+    if injured {
+        return (Vec::new(), 0.0, false);
+    }
+    let condition = state.map(|s| s.condition).unwrap_or(1.0);
+    let resting =
+        pt.load == PlayerLoad::Rest || (t.rules.rest_below > 0 && condition * 100.0 < f32::from(t.rules.rest_below)) || (plan.after_match && played_yesterday);
+    if resting {
+        return (vec![Session::Recovery], Session::Recovery.load(), false);
+    }
+    let sessions: Vec<Session> = plan.sessions.iter().copied().filter(|s| *s != Session::Rest).collect();
+    let mut load = sessions.iter().map(|s| s.load()).sum::<f32>() * t.intensity.load() * pt.load.load();
+    if pt.focus.is_some() && !sessions.is_empty() {
+        load += 0.3;
+    }
+    (sessions, load, true)
+}
+
+/// Runs today's training at the career's club. Called at the end of each day.
+pub fn daily(world: &mut World, career: &mut Career) {
+    ensure(world, career);
+    let today = career.date;
+    let plan = day_plan(world, career, today);
+    let club = career.club_id;
+    let base = baseline();
+    let medical = physio_factor(world, club);
+    let yesterday = today.add_days(-1);
+    let formation = career.clubs.get(&club).map(|c| c.tactic.formation.clone()).unwrap_or_default();
+    let oop_formation = career.clubs.get(&club).and_then(|c| c.tactic.oop_formation.clone()).filter(|o| *o != formation);
+    let roles_now = current_roles(career);
+    let tactic_now = career.clubs.get(&club).map(|c| c.tactic.clone());
+    let learn_rate = tactical_learning(world, career).2;
+    let mut rng = career.rng("training");
+    let ids: Vec<Id> = world.squad(club).map(|p| p.id).collect();
+    let mut sessions_today: Vec<Session> = plan.sessions.iter().copied().filter(|s| *s != Session::Rest).collect();
+    let mut injuries = Vec::new();
+    // Academy players follow the academy's week, with no match-day changes.
+    let academy_sessions = super::academy::sessions_on(career, today);
+    let academy_plan = DayPlan {
+        date: today,
+        sessions: academy_sessions,
+        changed: Vec::new(),
+        match_today: None,
+        after_match: false,
+        load: academy_sessions.iter().map(|s| s.load()).sum(),
+    };
+    for id in ids {
+        let p = world.player(id).unwrap();
+        let unit = unit_of(&career.training, p);
+        let played = career.training.players[&id].played_on == Some(yesterday);
+        let day = if super::academy::trains_in_academy(career, p) { &academy_plan } else { &plan };
+        let (sessions, load, trained) = player_day(career, p, day, played);
+        let proneness = f32::from(p.hidden.injury_proneness);
+        let focus_idx = career.training.players[&id].focus.as_ref().and_then(|f| Attributes::NAMES.iter().position(|n| n == f));
+        let role_key = role_of(career, p).info().key;
+        let condition = career.players.get(&id).map(|s| s.condition).unwrap_or(1.0);
+        let intensity = career.training.intensity;
+        let pt = career.training.players.get_mut(&id).unwrap();
+        pt.work.resize(Attributes::NAMES.len(), 0.0);
+        // Work for this week's growth.
+        for s in &sessions {
+            let attrs = s.attributes(unit);
+            for a in attrs {
+                if let Some(i) = Attributes::NAMES.iter().position(|n| n == a) {
+                    pt.work[i] += 1.0 / attrs.len() as f32;
+                }
+            }
+        }
+        if trained && !sessions.is_empty() {
+            pt.days_trained += 1;
+            if let Some(i) = focus_idx {
+                pt.work[i] += 0.5;
+            }
+            for a in role_key.iter() {
+                if let Some(i) = Attributes::NAMES.iter().position(|n| n == a) {
+                    pt.work[i] += 0.25 / role_key.len() as f32;
+                }
+            }
+        }
+        // Workload.
+        pt.acute = pt.acute * 6.0 / 7.0 + load / 7.0;
+        pt.chronic = pt.chronic * 27.0 / 28.0 + load / 28.0;
+        pt.last_load = load;
+        pt.sharpness =
+            (pt.sharpness - day::SHARPNESS_LOSS() + if sessions.contains(&Session::MatchPractice) { day::SHARPNESS_PRACTICE() } else { 0.0 }).clamp(0.0, 1.0);
+        // Jadedness only goes with time, faster on days of rest or recovery.
+        let rested = !trained || sessions.iter().all(|s| matches!(s, Session::Recovery | Session::Rest));
+        pt.jaded = (pt.jaded - jaded::DAILY_LOSS() * if rested { jaded::REST_FACTOR() } else { 1.0 }).max(0.0);
+        let excess = jaded_excess(pt.jaded);
+        let ratio = if pt.chronic > 0.05 { pt.acute / pt.chronic } else { 1.0 };
+        // Training injuries come only from overload.
+        if trained && load > 0.5 {
+            let p_inj = injury_chance(ratio, condition, intensity, pt.load, proneness, medical) * (1.0 + excess * jaded::INJURY_WEIGHT());
+            if rng.chance(f64::from(p_inj)) {
+                let days = rng.range_u32(day::INJURY_DAYS().0, day::INJURY_DAYS().1) as u16;
+                injuries.push((id, days));
+            }
+        }
+        // Condition: the standard plan is free; more costs, less saves.
+        let recovery_bonus = if sessions.contains(&Session::Recovery) { day::RECOVERY_BONUS() } else { 0.0 };
+        let mut delta = -(load - base).max(-base) * FATIGUE_PER_LOAD() + recovery_bonus;
+        // A jaded body bounces back slower.
+        if delta > 0.0 {
+            delta *= 1.0 - excess * jaded::RECOVERY_CUT();
+        }
+        if let Some(s) = career.players.get_mut(&id) {
+            if s.injury_days == 0 {
+                s.condition = (s.condition + delta).clamp(day::MIN_CONDITION(), 1.0);
+            }
+        }
+    }
+    for (id, days) in &injuries {
+        if let Some(s) = career.players.get_mut(id) {
+            s.injury_days = s.injury_days.max(*days);
+        }
+        let name = world.player(*id).map(|p| p.person.full_name()).unwrap_or_default();
+        career.training.current.injuries.push((*id, *days));
+        career.message(
+            "Medical team",
+            &format!("{name} hurt in training"),
+            format!("{name} picked up a knock in training and will miss about {days} days. His workload had climbed too quickly; easing his training would have lowered the risk."),
+        );
+        super::roles::staff::note_injury(career, *id);
+    }
+    jaded_warnings(world, career);
+    // Team-wide effects.
+    let t = &mut career.training;
+    let shape = sessions_today.iter().filter(|s| **s == Session::Shape).count() as f32;
+    let practice = sessions_today.iter().filter(|s| **s == Session::MatchPractice).count() as f32;
+    let reading = sessions_today.iter().filter(|s| **s == Session::GameReading).count() as f32;
+    for (f, v) in t.familiarity.iter_mut() {
+        if *f != formation && Some(f) != oop_formation.as_ref() {
+            *v = (*v - 0.002).max(0.3);
+        }
+    }
+    let fam = t.familiarity.entry(formation).or_insert(0.4);
+    *fam = (*fam + 0.012 * shape + 0.008 * practice + 0.004 * reading).min(1.0);
+    if let Some(o) = oop_formation {
+        let fam = t.familiarity.entry(o).or_insert(0.4);
+        *fam = (*fam + 0.012 * shape + 0.008 * practice + 0.004 * reading).min(1.0);
+    }
+    // Shape work and practice matches teach the players their roles.
+    let learn = 0.015 * shape + 0.01 * practice;
+    if learn > 0.0 {
+        for (id, natural, ip, oop) in roles_now {
+            learn_role(t, id, natural, ip, learn);
+            learn_role(t, id, natural, oop, learn);
+        }
+    }
+    if sessions_today.contains(&Session::TeamBonding) {
+        t.cohesion = (t.cohesion + 0.015).min(1.0);
+    }
+    drill_day(t, &sessions_today, learn_rate);
+    super::familiarity::daily(t, tactic_now.as_ref(), &sessions_today, learn_rate);
+    t.cohesion = (t.cohesion - 0.001).max(0.3);
+    t.recent.push(std::mem::take(&mut sessions_today));
+    while t.recent.len() > DAYS {
+        t.recent.remove(0);
+    }
+}
+
+/// One day of tactical drilling: each session works its part of the
+/// tactic; everything not worked slowly fades.
+fn drill_day(t: &mut Training, sessions: &[Session], rate: f32) {
+    let mut gain = [0.0f32; 6];
+    for s in sessions {
+        // in possession, out of possession, pressing, build-up, transition, set pieces
+        let g: [f32; 6] = match s {
+            Session::Shape => [0.006, 0.006, 0.0, 0.0, 0.0, 0.0],
+            Session::AttackingShape => [0.015, 0.0, 0.0, 0.005, 0.0, 0.0],
+            Session::DefensiveShape => [0.0, 0.015, 0.003, 0.0, 0.0, 0.0],
+            Session::PressingDrills => [0.0, 0.003, 0.015, 0.0, 0.005, 0.0],
+            Session::BuildUpPlay => [0.005, 0.0, 0.0, 0.015, 0.0, 0.0],
+            Session::Transitions => [0.0, 0.0, 0.005, 0.0, 0.015, 0.0],
+            Session::SetPieces => [0.0, 0.0, 0.0, 0.0, 0.0, 0.012],
+            Session::MatchPractice => [0.005, 0.005, 0.005, 0.005, 0.005, 0.0],
+            Session::GameReading => [0.0, 0.003, 0.0, 0.0, 0.004, 0.0],
+            _ => [0.0; 6],
+        };
+        for k in 0..6 {
+            gain[k] += g[k];
+        }
+    }
+    let d = &mut t.drilled;
+    for (k, v) in
+        [&mut d.in_possession, &mut d.out_of_possession, &mut d.pressing, &mut d.build_up, &mut d.transition, &mut d.set_pieces].into_iter().enumerate()
+    {
+        *v = (*v + gain[k] * rate - 0.003).clamp(DRILL_FLOOR(), 1.0);
+    }
+}
+
+/// How complicated the club's tactic is, how much the squad and coaches
+/// can take in, and the resulting speed of tactical learning (1 is normal).
+/// A tactic beyond the squad learns slowly; a clever squad with a strong
+/// manager and assistant learns faster.
+pub fn tactical_learning(world: &World, career: &Career) -> (f32, f32, f32) {
+    let club = career.club_id;
+    let complexity = career.clubs.get(&club).map(|c| tactic_complexity(&c.tactic)).unwrap_or(0.0);
+    let squad: Vec<&Player> = world.squad(club).collect();
+    let smart = if squad.is_empty() {
+        0.6
+    } else {
+        squad.iter().map(|p| f32::from(p.attributes.decisions) + f32::from(p.attributes.teamwork) + f32::from(p.attributes.anticipation)).sum::<f32>()
+            / (3.0 * 100.0 * squad.len() as f32)
+    };
+    let coaches: Vec<f32> = world
+        .club_staff(club)
+        .filter(|s| matches!(s.role, StaffRole::Manager | StaffRole::AssistantManager))
+        .map(|s| f32::from(s.attributes.tactical) / 100.0)
+        .collect();
+    let knowledge = if coaches.is_empty() { 0.5 } else { coaches.iter().sum::<f32>() / coaches.len() as f32 };
+    let capacity = 6.0 + 14.0 * smart + 6.0 * knowledge;
+    let over = (complexity - capacity).max(0.0) / capacity.max(1.0);
+    let rate = ((0.7 + 0.6 * knowledge) * (1.0 - 0.6 * over.min(1.0))).clamp(0.3, 1.4);
+    (complexity, capacity, rate)
+}
+
+/// A rough count of what the players have to remember: detailed team
+/// instructions, roles away from the standard, individual instructions,
+/// match-plan rules, routines and opposition instructions.
+pub fn tactic_complexity(t: &crate::tactics::Tactic) -> f32 {
+    let i = &t.instructions;
+    let base = crate::tactics::Instructions::balanced();
+    let mut n = i.advanced.changed() as f32;
+    let simple = [
+        i.focus != base.focus,
+        i.reception != base.reception,
+        i.dribbling != base.dribbling,
+        i.support_runs != base.support_runs,
+        i.patience != base.patience,
+        i.shots != base.shots,
+        i.cross_style != base.cross_style,
+        i.build_up != base.build_up,
+        i.distribution != base.distribution,
+        i.gk_target != base.gk_target,
+        i.on_loss != base.on_loss,
+        i.on_win != base.on_win,
+        i.line_behaviour != base.line_behaviour,
+        i.trap != base.trap,
+        i.cross_engagement != base.cross_engagement,
+        i.prevent_short_gk,
+        i.tight_marking,
+    ];
+    n += simple.iter().filter(|&&b| b).count() as f32 * 0.7;
+    let slots = t.slots();
+    let oop = t.oop_slots();
+    for (k, plan) in t.slot_plans().iter().enumerate() {
+        if plan.role != default_role(slots[k].position) {
+            n += 0.5;
+        }
+        if plan.oop(oop[k].position) != default_role(oop[k].position) {
+            n += 0.4;
+        }
+        if plan.instructions != crate::tactics::PlayerInstructions::default() {
+            n += 0.4;
+        }
+    }
+    if t.oop_formation.as_ref().is_some_and(|o| *o != t.formation) || !t.oop_shape.is_empty() {
+        n += 2.0;
+    }
+    n += 0.5 * t.match_plan.rules.len() as f32;
+    n += 0.5 * t.set_pieces.routines.len() as f32;
+    n += 0.2 * t.opposition.len() as f32;
+    n
+}
+
+/// How familiar a player is with a role, 0 to 1.
+pub fn role_familiarity(t: &Training, id: Id, natural: Position, role: Role) -> f32 {
+    if role == default_role(natural) {
+        return 1.0;
+    }
+    t.roles.get(&id).and_then(|v| v.iter().find(|(r, _)| *r == role)).map(|x| x.1).unwrap_or(0.5)
+}
+
+pub(crate) fn learn_role(t: &mut Training, id: Id, natural: Position, role: Role, amount: f32) {
+    if role == default_role(natural) {
+        return;
+    }
+    let v = t.roles.entry(id).or_default();
+    match v.iter_mut().find(|(r, _)| *r == role) {
+        Some(x) => x.1 = (x.1 + amount).min(1.0),
+        None => v.push((role, (0.5 + amount).min(1.0))),
+    }
+}
+
+/// Team familiarity with a tactic: the in-possession formation and, when it
+/// differs, the out-of-possession one.
+pub fn team_familiarity(t: &Training, formation: &str, oop: Option<&str>) -> f32 {
+    let f = |name: &str| t.familiarity.get(name).copied().unwrap_or(0.4);
+    match oop {
+        Some(o) if o != formation => (f(formation) + f(o)) / 2.0,
+        _ => f(formation),
+    }
+}
+
+/// Each player's roles in the club's current plan: the chosen line-up, else
+/// the last match's starters.
+pub(crate) fn current_roles(career: &Career) -> Vec<(Id, Position, Role, Role)> {
+    let club = career.club_id;
+    let mut out = Vec::new();
+    if let Some(cs) = career.clubs.get(&club) {
+        let (ip, oop, plans) = (cs.tactic.slots(), cs.tactic.oop_slots(), cs.tactic.slot_plans());
+        if cs.tactic.lineup.len() == ip.len() && !cs.tactic.auto_select {
+            for (k, id) in cs.tactic.lineup.iter().enumerate() {
+                if let Some(id) = id {
+                    out.push((*id, ip[k].position, plans[k].role, plans[k].oop(oop[k].position)));
+                }
+            }
+            return out;
+        }
+    }
+    if let Some(m) = &career.last_match {
+        for sheet in [&m.home, &m.away].into_iter().filter(|s| s.club_id == club) {
+            for (k, p) in sheet.starters.iter().enumerate() {
+                if let Some(plan) = sheet.plans.get(k) {
+                    out.push((p.id, p.natural_position, plan.role, plan.oop(sheet.oop_slot(k).position)));
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Daily chance of a training injury.
+pub(crate) mod injury {
+    crate::knobs! {
+        KNOBS in "medical.training", group "medical", section "Injuries in training";
+        /// Daily training injury chance per unit of risk.
+        pub BASE: f32 = 0.004;
+        /// Workload spike: risk starts when this week's load is this many times the usual (the ratio counts up to 2).
+        pub SPIKE_FROM: f32 = 1.3;
+        pub SPIKE_WEIGHT: f32 = 3.0;
+        /// Tiredness: risk starts below this condition.
+        pub TIRED_BELOW: f32 = 0.7;
+        pub TIRED_WEIGHT: f32 = 4.0;
+        /// Extra risk from hard sessions and from extra individual work.
+        pub HARD_SESSION: f32 = 0.1;
+        pub EXTRA_WORK: f32 = 0.1;
+        /// Proneness scales risk as proneness / this, never below FLOOR.
+        pub PRONENESS_NORMAL: f32 = 50.0;
+        pub PRONENESS_FLOOR: f32 = 0.2;
+    }
+}
+
+pub fn injury_chance(ratio: f32, condition: f32, intensity: Intensity, load: PlayerLoad, proneness: f32, medical: f32) -> f32 {
+    use injury as K;
+    let spike = (ratio.min(2.0) - K::SPIKE_FROM()).max(0.0) * K::SPIKE_WEIGHT();
+    let tired = (K::TIRED_BELOW() - condition).max(0.0) * K::TIRED_WEIGHT();
+    let hard = if intensity == Intensity::Hard { K::HARD_SESSION() } else { 0.0 } + if load == PlayerLoad::Extra { K::EXTRA_WORK() } else { 0.0 };
+    K::BASE() * (spike + tired + hard) * (proneness / K::PRONENESS_NORMAL()).max(K::PRONENESS_FLOOR()) * medical
+}
+
+/// The fitness staff speak up once when a player becomes tiring or jaded.
+fn jaded_warnings(world: &World, career: &mut Career) {
+    let mut notes = Vec::new();
+    for (id, pt) in career.training.players.iter_mut() {
+        let now = Freshness::of(pt.jaded);
+        if now == Freshness::Fresh {
+            pt.warned = Freshness::Fresh;
+            continue;
+        }
+        let worse = matches!((pt.warned, now), (Freshness::Fresh, _) | (Freshness::Tiring, Freshness::Jaded));
+        if worse {
+            pt.warned = now;
+            if let Some(p) = world.player(*id) {
+                notes.push((p.person.full_name(), now));
+            }
+        }
+    }
+    for (name, now) in notes {
+        let (subject, body) = match now {
+            Freshness::Jaded => (
+                format!("{name} is jaded"),
+                format!(
+                    "{name} has played a lot of football and is jaded: he is slower to recover, flags late in matches and is more likely to pick up a knock. \
+                     A week on Rest (Training > Players, Load) or a few games out of the side would freshen him up."
+                ),
+            ),
+            _ => (
+                format!("{name} is tiring"),
+                format!("{name} is starting to feel the matches in his legs. Nothing serious yet, but a lighter week or a game on the bench soon would keep him fresh."),
+            ),
+        };
+        career.message("Fitness team", &subject, body);
+    }
+}
+
+/// Workload, sharpness and familiarity after a match the club played.
+pub fn after_match(career: &mut Career, sheet: &TeamSheet, won: bool, outcome: &MatchOutcome) {
+    let (club_id, formation) = (sheet.club_id, sheet.formation.as_str());
+    if career.training.club_id != Some(club_id) {
+        return;
+    }
+    // Playing a role teaches it.
+    for (k, p) in sheet.starters.iter().enumerate() {
+        let Some(plan) = sheet.plans.get(k) else { continue };
+        let share = outcome.players.iter().find(|l| l.id == p.id).map(|l| f32::from(l.minutes.min(90)) / 90.0).unwrap_or(0.0);
+        let oop = plan.oop(sheet.oop_slot(k).position);
+        // Bright players pick a new role up faster.
+        let a = &p.attributes;
+        let smart = (f32::from(a.decisions) + f32::from(a.anticipation) + f32::from(a.teamwork)) / 300.0;
+        let rate = 0.06 * share * (0.6 + 0.8 * smart.clamp(0.0, 1.0));
+        learn_role(&mut career.training, p.id, p.natural_position, plan.role, rate);
+        learn_role(&mut career.training, p.id, p.natural_position, oop, rate);
+    }
+    let oop_formation = career.clubs.get(&club_id).and_then(|c| c.tactic.oop_formation.clone()).filter(|o| o != formation);
+    if let Some(o) = oop_formation {
+        let fam = career.training.familiarity.entry(o).or_insert(0.4);
+        *fam = (*fam + 0.03).min(1.0);
+    }
+    let date = career.date;
+    let t = &mut career.training;
+    for line in &outcome.players {
+        if let Some(pt) = t.players.get_mut(&line.id) {
+            let share = f32::from(line.minutes) / 90.0;
+            let load = MATCH_LOAD() * share;
+            pt.acute = pt.acute * 6.0 / 7.0 + load / 7.0;
+            pt.chronic = pt.chronic * 27.0 / 28.0 + load / 28.0;
+            pt.sharpness = (pt.sharpness + day::SHARPNESS_MATCH() * share).min(1.0);
+            if line.minutes >= 45 {
+                pt.played_on = Some(date);
+            }
+            if line.minutes > 0 {
+                let congested = pt.last_match.is_some_and(|d| d.days_until(date) <= jaded::CONGESTED_DAYS());
+                let add = jaded::PER_MATCH() * share.min(1.3) * if congested { 1.0 + jaded::CONGESTED_EXTRA() } else { 1.0 };
+                pt.jaded = (pt.jaded + add).min(1.0);
+                pt.last_match = Some(date);
+            }
+            // Matches teach the game too.
+            for a in ["decisions", "composure", "teamwork", "concentration"] {
+                if let Some(i) = Attributes::NAMES.iter().position(|n| *n == a) {
+                    if pt.work.len() > i {
+                        pt.work[i] += day::MATCH_LEARNING() * share;
+                    }
+                }
+            }
+        }
+    }
+    let fam = t.familiarity.entry(formation.to_string()).or_insert(0.4);
+    *fam = (*fam + day::MATCH_FAMILIARITY()).min(1.0);
+    super::familiarity::after_match(t);
+    let d = &mut t.drilled;
+    for v in [&mut d.in_possession, &mut d.out_of_possession, &mut d.pressing, &mut d.build_up, &mut d.transition, &mut d.set_pieces] {
+        *v = (*v + day::MATCH_DRILL()).min(1.0);
+    }
+    if won {
+        t.cohesion = (t.cohesion + day::WIN_COHESION()).min(1.0);
+    }
+}
+
+/// Tweaks the club's team sheet for the match: sharpness, familiarity,
+/// drilled set pieces and opponent preparation. A neutral state changes
+/// nothing.
+pub fn match_effects(world: &World, career: &Career, sheet: &mut TeamSheet) {
+    let t = &career.training;
+    if t.club_id != Some(sheet.club_id) {
+        ai_match_effects(world, career, sheet);
+        return;
+    }
+    let oop = career.clubs.get(&sheet.club_id).and_then(|c| c.tactic.oop_formation.clone());
+    sheet.drill = t.drilled;
+    super::familiarity::effects(t, sheet);
+    let fam = team_familiarity(t, &sheet.formation, oop.as_deref());
+    let fam_pen = ((matchday::FAMILIAR_FROM() - fam).max(0.0) / matchday::FAMILIAR_FROM()) * matchday::FAMILIAR_PENALTY();
+    // Players new to their roles read the game a little slower.
+    let role_pen: Vec<f32> = sheet
+        .starters
+        .iter()
+        .enumerate()
+        .map(|(k, p)| {
+            let Some(plan) = sheet.plans.get(k) else { return 0.0 };
+            let oop = plan.oop(sheet.oop_slot(k).position);
+            let f = role_familiarity(t, p.id, p.natural_position, plan.role).min(role_familiarity(t, p.id, p.natural_position, oop));
+            ((matchday::ROLE_FROM() - f).max(0.0) / matchday::ROLE_FROM()) * matchday::ROLE_PENALTY()
+        })
+        .collect();
+    // Today's light sessions happen before kick-off.
+    let today: Vec<Session> = t.schedule[usize::from(career.date.weekday())].iter().copied().filter(|s| s.load() <= 1.0).collect();
+    let drilled = t.recent.iter().flatten().chain(today.iter()).filter(|s| **s == Session::SetPieces).count();
+    let set_bonus: u8 = match drilled {
+        0 | 1 => 0,
+        2 => matchday::SET_PIECE_TWO(),
+        _ => matchday::SET_PIECE_MORE(),
+    };
+    let prepared = t.recent.iter().rev().take(1).flatten().chain(today.iter()).any(|s| *s == Session::OpponentReview);
+    let cohesion_pen = ((matchday::COHESION_FROM() - t.cohesion).max(0.0) / matchday::COHESION_FROM()) * matchday::COHESION_PENALTY();
+    let scale = |v: u8, f: f32| -> u8 { ((f32::from(v) * (1.0 - f)).round() as i32).clamp(1, 99) as u8 };
+    for (k, p) in sheet.starters.iter_mut().chain(sheet.bench.iter_mut()).enumerate() {
+        let rp = role_pen.get(k).copied().unwrap_or(0.0);
+        if rp > 0.0 {
+            let a = &mut p.attributes;
+            a.positioning = scale(a.positioning, rp);
+            a.decisions = scale(a.decisions, rp);
+            a.off_ball = scale(a.off_ball, rp);
+        }
+        let excess = t.players.get(&p.id).map(|x| jaded_excess(x.jaded)).unwrap_or(0.0);
+        if excess > 0.0 {
+            let pen = excess * jaded::MATCH_PENALTY();
+            let a = &mut p.attributes;
+            a.stamina = scale(a.stamina, pen);
+            a.work_rate = scale(a.work_rate, pen);
+            a.acceleration = scale(a.acceleration, pen);
+            a.decisions = scale(a.decisions, pen);
+        }
+        let sharp = t.players.get(&p.id).map(|x| x.sharpness).unwrap_or(1.0);
+        let sharp_pen = ((matchday::SHARP_FROM() - sharp).max(0.0) / matchday::SHARP_FROM()) * matchday::SHARP_PENALTY();
+        let a = &mut p.attributes;
+        if sharp_pen > 0.0 {
+            a.composure = scale(a.composure, sharp_pen);
+            a.decisions = scale(a.decisions, sharp_pen);
+            a.first_touch = scale(a.first_touch, sharp_pen);
+            a.finishing = scale(a.finishing, sharp_pen);
+            a.passing = scale(a.passing, sharp_pen);
+        }
+        if fam_pen > 0.0 {
+            a.positioning = scale(a.positioning, fam_pen);
+            a.teamwork = scale(a.teamwork, fam_pen);
+            a.off_ball = scale(a.off_ball, fam_pen);
+            a.decisions = scale(a.decisions, fam_pen);
+        }
+        if cohesion_pen > 0.0 {
+            a.teamwork = scale(a.teamwork, cohesion_pen);
+        }
+        a.corners = a.corners.saturating_add(set_bonus).min(99);
+        a.free_kick_taking = a.free_kick_taking.saturating_add(set_bonus).min(99);
+        a.penalty_taking = a.penalty_taking.saturating_add(set_bonus).min(99);
+        if prepared {
+            a.concentration = a.concentration.saturating_add(matchday::REVIEW_CONCENTRATION()).min(99);
+        }
+    }
+}
+
+/// AI clubs are not fully drilled either: how well a side knows its tactic
+/// comes from its manager's coaching (and drops under a new one), players
+/// who rarely play are short of sharpness, and a summer of new signings
+/// costs cohesion. Before, only the human club ever paid these penalties.
+fn ai_match_effects(world: &World, career: &Career, sheet: &mut TeamSheet) {
+    let club = sheet.club_id;
+    let manager = world.club_staff(club).find(|s| s.role == StaffRole::Manager);
+    let q = manager.map(|m| (f32::from(m.attributes.tactical) + f32::from(m.attributes.coaching)) / 200.0).unwrap_or(0.55);
+    let new_boss = career.pds.teams.get(&club).is_some_and(|v| v.iter().any(|s| s.kind == crate::pds::Kind::NewManagerBounce));
+    let base = (0.74 + 0.26 * q - if new_boss { 0.12 } else { 0.0 }).clamp(0.6, 1.0);
+    let set = (0.7 + 0.3 * manager.map(|m| f32::from(m.attributes.set_pieces) / 100.0).unwrap_or(0.5)).min(1.0);
+    let d = &mut sheet.drill;
+    d.in_possession = d.in_possession.min(base);
+    d.out_of_possession = d.out_of_possession.min(base);
+    d.pressing = d.pressing.min((base + 0.04).min(1.0));
+    d.build_up = d.build_up.min(base);
+    d.transition = d.transition.min((base + 0.04).min(1.0));
+    d.set_pieces = d.set_pieces.min(set);
+    let fam = if new_boss { 0.7 } else { (0.82 + 0.2 * q).min(1.0) };
+    let fam_pen = ((matchday::FAMILIAR_FROM() - fam).max(0.0) / matchday::FAMILIAR_FROM()) * matchday::FAMILIAR_PENALTY();
+    let games = crate::career::pds::context::results(career, club).len() as f32;
+    let since = career.date.add_days(-180);
+    let signings = career.market.history.iter().filter(|n| n.to == Some(club) && n.date >= since).count() as f32;
+    let cohesion = (0.85 - 0.03 * signings).max(0.2);
+    let cohesion_pen = ((0.5 - cohesion).max(0.0) / 0.5) * 0.05;
+    let scale = |v: u8, f: f32| -> u8 { ((f32::from(v) * (1.0 - f)).round() as i32).clamp(1, 99) as u8 };
+    for p in sheet.starters.iter_mut().chain(sheet.bench.iter_mut()) {
+        let minutes = career.players.get(&p.id).map(|s| s.minutes as f32).unwrap_or(0.0);
+        let sharp = if games < 3.0 { 0.9 } else { (0.55 + 0.6 * minutes / (games * 90.0)).min(1.0) };
+        let sharp_pen = ((matchday::SHARP_FROM() - sharp).max(0.0) / matchday::SHARP_FROM()) * matchday::SHARP_PENALTY();
+        let a = &mut p.attributes;
+        if sharp_pen > 0.0 {
+            a.composure = scale(a.composure, sharp_pen);
+            a.decisions = scale(a.decisions, sharp_pen);
+            a.first_touch = scale(a.first_touch, sharp_pen);
+            a.finishing = scale(a.finishing, sharp_pen);
+            a.passing = scale(a.passing, sharp_pen);
+        }
+        if fam_pen > 0.0 {
+            a.positioning = scale(a.positioning, fam_pen);
+            a.teamwork = scale(a.teamwork, fam_pen);
+            a.off_ball = scale(a.off_ball, fam_pen);
+            a.decisions = scale(a.decisions, fam_pen);
+        }
+        if cohesion_pen > 0.0 {
+            a.teamwork = scale(a.teamwork, cohesion_pen);
+        }
+    }
+}
+
+// ---------------------------------------------------------------- weeks
+
+/// Expected yearly change of a player's attributes, before the season's own
+/// luck: the old end-of-season step, spread over the year.
+fn yearly_change(p: &Player, age: u32, play: f64, luck: f64) -> f64 {
+    let headroom = f64::from(p.hidden.potential.saturating_sub(p.ability));
+    let professional = f64::from(p.hidden.personality.professionalism) / 100.0;
+    match age {
+        0..=21 => headroom * (0.15 + 0.25 * luck) * (0.55 + 0.3 * play + 0.15 * professional),
+        22..=24 => headroom * (0.08 + 0.22 * luck) * (0.6 + 0.4 * play),
+        25..=29 => 0.2 + 1.0 * (luck - 0.5) * 2.0,
+        30..=31 => -2.0 * luck,
+        32..=33 => -(1.0 + 2.5 * luck),
+        _ => -(2.0 + 3.0 * luck),
+    }
+}
+
+/// How the change spreads over attributes (the old yearly weights).
+fn base_weight(name: &str, age: u32, declining: bool) -> f64 {
+    if declining {
+        if PHYSICAL.contains(&name) {
+            1.6
+        } else if MENTAL.contains(&name) {
+            -0.3
+        } else {
+            0.7
+        }
+    } else if PHYSICAL.contains(&name) && age >= 24 {
+        0.4
+    } else {
+        1.0
+    }
+}
+
+fn season_start(career: &Career) -> Option<Date> {
+    career.season.fixtures.iter().map(|f| f.date).min()
+}
+
+/// Share of a full season's minutes played so far, 0 to 1.
+fn play_share(career: &Career, id: Id, today: Date, start: Option<Date>) -> f64 {
+    let minutes = career.players.get(&id).map(|s| s.minutes).unwrap_or(0);
+    let Some(start) = start else { return 0.5 };
+    let weeks = (start.days_until(today) as f64 / 7.0).max(0.0);
+    if weeks < 3.0 {
+        return 0.5;
+    }
+    let expected = 2200.0 * (weeks / 40.0).min(1.0);
+    (f64::from(minutes) / expected).min(1.0)
+}
+
+/// One week of growth and decline for every player in the world. Called at
+/// the end of each Sunday.
+pub fn weekly(world: &mut World, career: &mut Career) {
+    ensure(world, career);
+    let today = career.date;
+    let year = career.season.year;
+    let club = career.club_id;
+    let start = season_start(career);
+    let q = quality(world, &career.training, club);
+    // Academy players are coached by the youth staff instead.
+    let academy_factor = super::academy::growth_factor(world, career, club);
+    // The training ground and equipment (1.0 at the tier's usual level).
+    let facility_factor = super::facilities::training_factor(world, career, club);
+    let academy: std::collections::BTreeSet<Id> = world.squad(club).filter(|p| super::academy::trains_in_academy(career, p)).map(|p| p.id).collect();
+    let seed = career.seed;
+    let mut report = std::mem::take(&mut career.training.current);
+    report.week_ending = Some(today);
+    report.plan = plan_name(&career.training);
+    let names = Attributes::NAMES;
+    // Roles and units for the user's players, worked out before borrowing.
+    let units: BTreeMap<Id, Unit> = world.squad(club).map(|p| (p.id, unit_of(&career.training, p))).collect();
+    let mentors: BTreeMap<Id, (u8, u8)> = world.squad(club).map(|p| (p.id, (p.hidden.personality.professionalism, p.hidden.personality.ambition))).collect();
+    let mut loads = Vec::new();
+    // The career club's players first, one by one (their training report
+    // and plans change as they go)...
+    for p in world.players.iter_mut().filter(|p| p.club_id == Some(club)) {
+        let age = p.person.birth_date.age_on(today);
+        let luck = Rng::new(seed).fork(&format!("dev-{year}-{}", p.id)).f64();
+        let play = play_share(career, p.id, today, start);
+        let weekly = yearly_change(p, age, play, luck) / 52.0;
+        let declining = weekly < 0.0;
+        // Determination drives growth; natural fitness slows the physical decline.
+        let det = f64::from(p.attributes.determination.max(1));
+        let nf = f64::from(p.attributes.natural_fitness.max(1));
+        let personal = |name: &str| -> f64 {
+            if !declining {
+                0.9 + 0.2 * det / 100.0
+            } else if PHYSICAL.contains(&name) {
+                1.2 - 0.4 * nf / 100.0
+            } else {
+                1.0
+            }
+        };
+        let mut rng = Rng::new(seed).fork(&format!("week-{today}-{}", p.id));
+        let mut values: Vec<i32> = p.attributes.values().into_iter().map(i32::from).collect();
+        let mut changed = false;
+        {
+            let Some(pt) = career.training.players.get_mut(&p.id) else { continue };
+            // Saves from before the attribute expansion have shorter lists.
+            pt.progress.resize(names.len(), 0.0);
+            pt.work.resize(names.len(), 0.0);
+            let unit = units.get(&p.id).copied().unwrap_or(Unit::FrontLine);
+            let days = f64::from(pt.days_trained.min(6)) / 5.0;
+            let volume = days.clamp(0.0, 1.2);
+            let intensity = career.training.intensity.growth() * pt.load.growth();
+            let mentor = pt.mentor.and_then(|m| mentors.get(&m)).copied();
+            let mentor_boost = if mentor.is_some() { 1.05 } else { 1.0 };
+            // Total weight across attributes stays the old one; the week's
+            // work decides where it goes.
+            let mean_work = (pt.work.iter().sum::<f32>() / names.len() as f32).max(0.001);
+            let mut weights: Vec<f64> = Vec::with_capacity(names.len());
+            for (i, name) in names.iter().enumerate() {
+                let w = base_weight(name, age, declining);
+                let e = 0.4 + 0.6 * f64::from(pt.work.get(i).copied().unwrap_or(0.0) / mean_work);
+                weights.push(w * if pt.work.iter().all(|x| *x == 0.0) { 1.0 } else { e });
+            }
+            let base_total: f64 = names.iter().map(|n| base_weight(n, age, declining)).sum();
+            let new_total: f64 = weights.iter().sum();
+            let norm = if new_total.abs() > 1e-9 { base_total / new_total } else { 1.0 };
+            let growth_mult = volume * intensity * mentor_boost;
+            for (i, name) in names.iter().enumerate() {
+                let cat = category_of(name, unit);
+                let coach = if academy.contains(&p.id) { academy_factor } else { coach_factor(q.get(&cat).copied().unwrap_or(50.0)) * facility_factor };
+                let w = weights[i] * norm;
+                let mut d = weekly * w * personal(name);
+                if declining {
+                    d *= (1.6 - 0.6 * growth_mult * coach).clamp(0.6, 1.3);
+                } else {
+                    d *= growth_mult * coach;
+                }
+                d += rng.normal(0.0, 0.08);
+                let acc = &mut pt.progress[i];
+                *acc += d as f32;
+                while *acc >= 1.0 {
+                    *acc -= 1.0;
+                    if values[i] < 99 {
+                        values[i] += 1;
+                        pt.season_change += 1;
+                        report.changes.push((p.id, name.to_string(), 1));
+                        changed = true;
+                    }
+                }
+                while *acc <= -1.0 {
+                    *acc += 1.0;
+                    if values[i] > 1 {
+                        values[i] -= 1;
+                        pt.season_change -= 1;
+                        report.changes.push((p.id, name.to_string(), -1));
+                        changed = true;
+                    }
+                }
+            }
+            // A new position.
+            if let Some((pos, prog)) = pt.learn {
+                let versatility = f64::from(p.hidden.versatility.max(1));
+                let speed = 0.035 * (0.6 + 0.4 * f64::from(p.attributes.decisions) / 100.0) * volume.max(0.3) * (0.75 + 0.5 * versatility / 100.0);
+                let near = Unit::for_position(pos) == Unit::for_position(p.position);
+                let next = prog + (speed * if near { 1.4 } else { 1.0 }) as f32;
+                if next >= 1.0 {
+                    pt.learn = None;
+                    let now = p.familiarity_in(pos).max(crate::model::ACCOMPLISHED() + 5);
+                    crate::attrs::set_familiarity(p, pos, now);
+                    report.learned.push((p.id, pos));
+                } else {
+                    pt.learn = Some((pos, next));
+                    // Familiarity climbs with the lessons.
+                    let partial = (f64::from(next) * f64::from(crate::model::ACCOMPLISHED() - 1)) as u8;
+                    if p.position != pos && partial > p.familiarity_in(pos) {
+                        crate::attrs::set_familiarity(p, pos, partial);
+                    }
+                }
+            }
+            // Mentoring rubs off.
+            if let Some((prof, _)) = mentor {
+                if prof > p.hidden.personality.professionalism && rng.chance(0.25) {
+                    p.hidden.personality.professionalism += 1;
+                }
+            }
+            loads.push(pt.acute);
+            pt.work.iter_mut().for_each(|w| *w = 0.0);
+            pt.days_trained = 0;
+        }
+        if changed {
+            p.attributes = Attributes::from_values(&values.iter().map(|v| *v as u8).collect::<Vec<_>>());
+            p.ability = ability_for(p.position, &p.attributes);
+            p.hidden.potential = p.hidden.potential.max(p.ability);
+            p.value = market_value(p.ability, p.hidden.potential, age);
+            if p.squad == SquadRole::Youth {
+                p.value /= 2;
+            }
+        }
+    }
+    // ...then every other player in the world, each on his own with his own
+    // dice, on all cores.
+    let career_ref = &*career;
+    crate::par::each_mut(&mut world.players, 256, |p| {
+        if p.club_id == Some(club) {
+            return;
+        }
+        let career = career_ref;
+        let age = p.person.birth_date.age_on(today);
+        let luck = Rng::new(seed).fork(&format!("dev-{year}-{}", p.id)).f64();
+        let play = play_share(career, p.id, today, start);
+        let weekly = yearly_change(p, age, play, luck) / 52.0;
+        let declining = weekly < 0.0;
+        // Determination drives growth; natural fitness slows the physical decline.
+        let det = f64::from(p.attributes.determination.max(1));
+        let nf = f64::from(p.attributes.natural_fitness.max(1));
+        let personal = |name: &str| -> f64 {
+            if !declining {
+                0.9 + 0.2 * det / 100.0
+            } else if PHYSICAL.contains(&name) {
+                1.2 - 0.4 * nf / 100.0
+            } else {
+                1.0
+            }
+        };
+        let injured = career.players.get(&p.id).map(|s| s.injury_days > 0).unwrap_or(false);
+        let mut rng = Rng::new(seed).fork(&format!("week-{today}-{}", p.id));
+        let mut values: Vec<i32> = p.attributes.values().into_iter().map(i32::from).collect();
+        let mut changed = false;
+        // Other clubs: the standard week, with whole points by chance.
+        let factor = if injured { 0.5 } else { 1.0 };
+        for (i, name) in names.iter().enumerate() {
+            let d = weekly * base_weight(name, age, declining) * factor * personal(name) + rng.normal(0.0, 0.08);
+            let whole = d.trunc();
+            let frac = d - whole;
+            let mut step = whole as i32;
+            if frac > 0.0 && rng.chance(frac) {
+                step += 1;
+            } else if frac < 0.0 && rng.chance(-frac) {
+                step -= 1;
+            }
+            if step != 0 {
+                values[i] = (values[i] + step).clamp(1, 99);
+                changed = true;
+            }
+        }
+        if changed {
+            p.attributes = Attributes::from_values(&values.iter().map(|v| *v as u8).collect::<Vec<_>>());
+            p.ability = ability_for(p.position, &p.attributes);
+            p.hidden.potential = p.hidden.potential.max(p.ability);
+            p.value = market_value(p.ability, p.hidden.potential, age);
+            if p.squad == SquadRole::Youth {
+                p.value /= 2;
+            }
+        }
+    });
+    let ids: Vec<Id> = report.changes.iter().map(|c| c.0).chain(report.injuries.iter().map(|c| c.0)).chain(report.learned.iter().map(|c| c.0)).collect();
+    for id in ids {
+        if let Some(p) = world.player(id) {
+            report.names.insert(id, p.person.full_name());
+        }
+    }
+    report.average_load = if loads.is_empty() { 0.0 } else { loads.iter().sum::<f32>() / loads.len() as f32 };
+    for (id, pos) in report.learned.clone() {
+        let name = world.player(id).map(|p| p.person.full_name()).unwrap_or_default();
+        career.message(
+            "Coaching staff",
+            &format!("{name} can now play {}", pos_name(pos)),
+            format!("{name} has finished learning to play {}. He can now be picked there without looking out of place.", pos_name(pos)),
+        );
+    }
+    let t = &mut career.training;
+    t.reports.push(report);
+    while t.reports.len() > REPORTS_KEPT {
+        t.reports.remove(0);
+    }
+    delegate_week(world, career);
+}
+
+fn category_of(name: &str, unit: Unit) -> Category {
+    if unit == Unit::Keepers && Attributes::is_goalkeeping(name) {
+        Category::Goalkeeping
+    } else if PHYSICAL.contains(&name) {
+        Category::Fitness
+    } else if MENTAL.contains(&name) || name == "teamwork" {
+        Category::Tactical
+    } else {
+        Category::Technical
+    }
+}
+
+pub fn pos_name(p: Position) -> &'static str {
+    match p {
+        Position::GK => "in goal",
+        Position::LB => "at left-back",
+        Position::CB => "at centre-back",
+        Position::RB => "at right-back",
+        Position::DM => "as a defensive midfielder",
+        Position::CM => "in central midfield",
+        Position::LW => "on the left wing",
+        Position::AM => "as an attacking midfielder",
+        Position::RW => "on the right wing",
+        Position::ST => "up front",
+    }
+}
+
+fn plan_name(t: &Training) -> String {
+    t.plan.as_ref().and_then(|k| PRESETS.iter().find(|p| p.0 == k)).map(|p| p.1.to_string()).unwrap_or_else(|| "Custom plan".into())
+}
+
+/// With training handed over, the assistant picks next week's plan from the
+/// fixtures and says so when it changes.
+fn delegate_week(world: &World, career: &mut Career) {
+    if !career.training.delegate {
+        return;
+    }
+    let today = career.date;
+    let matches = (0..7).filter(|d| club_match_on(career, today.add_days(*d)).is_some()).count();
+    let started = season_start(career).map(|s| s <= today.add_days(6)).unwrap_or(false);
+    let key = if !started {
+        "preseason"
+    } else if matches >= 2 {
+        "congested"
+    } else {
+        let fam = career.clubs.get(&career.club_id).and_then(|c| career.training.familiarity.get(&c.tactic.formation)).copied().unwrap_or(1.0);
+        if fam < 0.7 {
+            "tactical"
+        } else {
+            "standard"
+        }
+    };
+    let t = &mut career.training;
+    t.rules = Rules::default();
+    t.intensity = Intensity::Normal;
+    if t.plan.as_deref() != Some(key) {
+        t.schedule = preset(key).unwrap();
+        t.plan = Some(key.into());
+        let name = plan_name(t);
+        let why = match key {
+            "preseason" => "the season has not started, so the squad needs fitness work",
+            "congested" => "there are two or more matches in the coming week",
+            "tactical" => "the squad does not know the formation well yet",
+            _ => "it is a normal week",
+        };
+        if career.seat.manager {
+            let who = world
+                .club_staff(career.club_id)
+                .find(|s| s.role == StaffRole::AssistantManager)
+                .map(|s| s.person.full_name())
+                .unwrap_or_else(|| "Your assistant".into());
+            career.message(
+                &who,
+                "Training plan changed",
+                format!("I have put the squad on the {name} plan because {why}. You can take training back at any time on the Training screen."),
+            );
+        }
+    }
+}
+
+/// Clears the season's counters at the rollover.
+pub fn new_season(career: &mut Career) {
+    for pt in career.training.players.values_mut() {
+        pt.season_change = 0;
+        pt.sharpness = pt.sharpness.min(0.7);
+        // The summer break freshens everyone up.
+        pt.jaded = (pt.jaded * jaded::SUMMER_KEEP()).min(jaded::TIRING_FROM() * 0.5);
+        pt.warned = Freshness::Fresh;
+    }
+}
+
+// ---------------------------------------------------------------- changes
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Change {
+    Session { day: u8, slot: u8, session: Session },
+    Preset { key: String },
+    Intensity { intensity: Intensity },
+    Rules { rules: Rules },
+    Delegate { on: bool },
+    Coaches { category: Category, staff: Option<Vec<Id>> },
+    PlayerLoad { player: Id, load: PlayerLoad },
+    Focus { player: Id, attribute: Option<String> },
+    Role { player: Id, role: Option<Role> },
+    Unit { player: Id, unit: Option<Unit> },
+    Learn { player: Id, position: Option<Position> },
+    Mentor { player: Id, mentor: Option<Id> },
+}
+
+pub fn apply(world: &World, career: &mut Career, change: Change) -> Result<(), String> {
+    if !editable(career) {
+        return Err("only the manager runs training".into());
+    }
+    ensure(world, career);
+    let club = career.club_id;
+    let player =
+        |id: Id| -> Result<&Player, String> { world.player(id).filter(|p| p.club_id == Some(club)).ok_or_else(|| "not one of your players".to_string()) };
+    let t = &mut career.training;
+    match change {
+        Change::Session { day, slot, session } => {
+            let (d, s) = (usize::from(day), usize::from(slot));
+            if d >= DAYS || s >= SLOTS {
+                return Err("no such session".into());
+            }
+            t.schedule[d][s] = session;
+            t.plan = None;
+            t.delegate = false;
+        }
+        Change::Preset { key } => {
+            t.schedule = preset(&key).ok_or("unknown plan")?;
+            t.plan = Some(key);
+            t.delegate = false;
+        }
+        Change::Intensity { intensity } => t.intensity = intensity,
+        Change::Rules { rules } => {
+            if rules.rest_below > 95 {
+                return Err("rest threshold must be 95% or lower".into());
+            }
+            t.rules = rules;
+        }
+        Change::Delegate { on } => t.delegate = on,
+        Change::Coaches { category, staff } => match staff {
+            None => {
+                t.coaches.remove(&category);
+            }
+            Some(ids) => {
+                let pool = coaches(world, club);
+                if ids.iter().any(|id| !pool.contains(id)) {
+                    return Err("pick coaches from your own staff".into());
+                }
+                t.coaches.insert(category, ids);
+            }
+        },
+        Change::PlayerLoad { player: id, load } => {
+            player(id)?;
+            t.players.get_mut(&id).ok_or("unknown player")?.load = load;
+        }
+        Change::Focus { player: id, attribute } => {
+            let p = player(id)?;
+            if let Some(a) = &attribute {
+                if !Attributes::NAMES.contains(&a.as_str()) {
+                    return Err("unknown attribute".into());
+                }
+                let gk_only = Attributes::is_goalkeeping(a.as_str());
+                if gk_only && p.position != Position::GK {
+                    return Err("that is a goalkeeping attribute".into());
+                }
+            }
+            t.players.get_mut(&id).ok_or("unknown player")?.focus = attribute;
+        }
+        Change::Role { player: id, role } => {
+            let p = player(id)?;
+            if let Some(r) = role {
+                if !r.fits(p.position) && !p.other_positions.iter().any(|&o| r.fits(o)) {
+                    return Err("that role does not suit his positions".into());
+                }
+            }
+            t.players.get_mut(&id).ok_or("unknown player")?.role = role;
+        }
+        Change::Unit { player: id, unit } => {
+            let p = player(id)?;
+            if let Some(u) = unit {
+                if (u == Unit::Keepers) != (p.position == Position::GK) {
+                    return Err("keepers train with the keepers".into());
+                }
+            }
+            t.players.get_mut(&id).ok_or("unknown player")?.unit = unit;
+        }
+        Change::Learn { player: id, position } => {
+            let p = player(id)?;
+            if let Some(pos) = position {
+                if pos == p.position || p.other_positions.contains(&pos) {
+                    return Err("he can already play there".into());
+                }
+                if (pos == Position::GK) != (p.position == Position::GK) {
+                    return Err("keepers and outfielders cannot swap".into());
+                }
+            }
+            let pt = t.players.get_mut(&id).ok_or("unknown player")?;
+            pt.learn = position.map(|pos| (pos, 0.0));
+        }
+        Change::Mentor { player: id, mentor } => {
+            let p = player(id)?;
+            if let Some(m) = mentor {
+                let mp = player(m)?;
+                if m == id {
+                    return Err("a player cannot mentor himself".into());
+                }
+                if world.age(&p.person) > 23 {
+                    return Err("only players aged 23 or under take a mentor".into());
+                }
+                if world.age(&mp.person) < 26 {
+                    return Err("mentors must be 26 or older".into());
+                }
+                let taken = t.players.values().filter(|x| x.mentor == Some(m)).count();
+                if taken >= 3 && t.players.get(&id).and_then(|x| x.mentor) != Some(m) {
+                    return Err("he already mentors three players".into());
+                }
+            }
+            t.players.get_mut(&id).ok_or("unknown player")?.mentor = mentor;
+        }
+    }
+    Ok(())
+}
+
+// ---------------------------------------------------------------- view
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct SessionInfo {
+    pub session: Session,
+    pub name: String,
+    pub description: String,
+    pub load: f32,
+    /// Category and attributes, by unit.
+    pub units: Vec<(Unit, Option<Category>, Vec<String>)>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct CoachRow {
+    pub id: Id,
+    pub name: String,
+    pub role: StaffRole,
+    pub ratings: Vec<(Category, f32)>,
+    /// Categories the coach is covering.
+    pub covering: Vec<Category>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct TrainingPlayer {
+    pub id: Id,
+    pub name: String,
+    pub age: u32,
+    pub position: Position,
+    pub other_positions: Vec<Position>,
+    pub ability: u8,
+    pub unit: Unit,
+    pub unit_set: bool,
+    pub load: PlayerLoad,
+    pub focus: Option<String>,
+    pub role: Role,
+    pub role_set: bool,
+    pub learn: Option<(Position, f32)>,
+    pub mentor: Option<Id>,
+    pub condition: f32,
+    pub sharpness: f32,
+    /// Fresh, tiring or jaded (the number stays hidden).
+    pub freshness: Freshness,
+    pub injury_days: u16,
+    pub acute: f32,
+    pub chronic: f32,
+    /// Acute over chronic workload.
+    pub ratio: f32,
+    /// Chance of a training injury over the next week, 0 to 1.
+    pub risk_week: f32,
+    pub risk: String,
+    pub last_load: f32,
+    pub season_change: i16,
+    pub attributes: Vec<(String, u8, f32)>,
+    /// Coach's word on the player's progress this season.
+    pub verdict: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct TrainingView {
+    pub editable: bool,
+    pub delegate: bool,
+    pub plan: Option<String>,
+    pub plan_name: String,
+    pub presets: Vec<(String, String, String)>,
+    pub schedule: Schedule,
+    pub intensity: Intensity,
+    pub rules: Rules,
+    pub baseline: f32,
+    pub sessions: Vec<SessionInfo>,
+    pub days: Vec<DayPlan>,
+    pub quality: Vec<(Category, f32)>,
+    pub assignments: Vec<(Category, Vec<Id>, bool)>,
+    pub coaches: Vec<CoachRow>,
+    pub players: Vec<TrainingPlayer>,
+    pub familiarity: Vec<(String, f32)>,
+    pub formation: String,
+    pub cohesion: f32,
+    pub set_pieces_drilled: usize,
+    pub prepared: bool,
+    pub reports: Vec<WeekReport>,
+    /// How well drilled the team is in each part of the tactic.
+    pub drilled: Drill,
+    /// How complicated the tactic is and how much the squad can take in.
+    pub complexity: f32,
+    pub capacity: f32,
+    /// Speed of tactical learning (1 is normal).
+    pub learning: f32,
+}
+
+pub fn view(world: &World, career: &Career) -> TrainingView {
+    let club = career.club_id;
+    let base = baseline();
+    let fallback;
+    let t = if career.training.club_id == Some(club) {
+        &career.training
+    } else {
+        fallback = Training::default();
+        &fallback
+    };
+    let fresh = PlayerTraining::new(base);
+    let medical = physio_factor(world, club);
+    let assigned = assignments(world, t, club);
+    let mut covering: BTreeMap<Id, Vec<Category>> = BTreeMap::new();
+    for (cat, ids) in &assigned {
+        for id in ids {
+            covering.entry(*id).or_default().push(*cat);
+        }
+    }
+    let coach_rows = coaches(world, club)
+        .into_iter()
+        .filter_map(|id| world.staff.iter().find(|s| s.id == id))
+        .map(|s| CoachRow {
+            id: s.id,
+            name: s.person.full_name(),
+            role: s.role,
+            ratings: Category::ALL.iter().map(|&c| (c, coach_rating(world, s.id, c))).collect(),
+            covering: covering.get(&s.id).cloned().unwrap_or_default(),
+        })
+        .collect();
+    let mut players: Vec<TrainingPlayer> = world
+        .squad(club)
+        .map(|p| {
+            let pt = t.players.get(&p.id).unwrap_or(&fresh);
+            let state = career.players.get(&p.id).cloned().unwrap_or_default();
+            let ratio = if pt.chronic > 0.05 { pt.acute / pt.chronic } else { 1.0 };
+            let day = injury_chance(ratio, state.condition, t.intensity, pt.load, f32::from(p.hidden.injury_proneness), medical);
+            let risk_week = 1.0 - (1.0 - day).powi(6);
+            let risk = if state.injury_days > 0 {
+                "Injured"
+            } else if risk_week < 0.005 {
+                "Low"
+            } else if risk_week < 0.03 {
+                "Raised"
+            } else {
+                "High"
+            };
+            let role = pt.role.unwrap_or_else(|| role_of(career, p));
+            let age = world.age(&p.person);
+            let verdict = verdict(pt.season_change, age, p);
+            TrainingPlayer {
+                id: p.id,
+                name: p.person.full_name(),
+                age,
+                position: p.position,
+                other_positions: p.other_positions.clone(),
+                ability: p.ability,
+                unit: unit_of(t, p),
+                unit_set: pt.unit.is_some(),
+                load: pt.load,
+                focus: pt.focus.clone(),
+                role,
+                role_set: pt.role.is_some(),
+                learn: pt.learn,
+                mentor: pt.mentor,
+                condition: state.condition,
+                sharpness: pt.sharpness,
+                freshness: Freshness::of(pt.jaded),
+                injury_days: state.injury_days,
+                acute: pt.acute,
+                chronic: pt.chronic,
+                ratio,
+                risk_week,
+                risk: risk.into(),
+                last_load: pt.last_load,
+                season_change: pt.season_change,
+                attributes: Attributes::NAMES.iter().zip(p.attributes.values()).zip(pt.progress.iter()).map(|((n, v), pr)| (n.to_string(), v, *pr)).collect(),
+                verdict,
+            }
+        })
+        .collect();
+    players.sort_by_key(|p| (unit_rank(p.unit), position_rank(p.position), std::cmp::Reverse(p.ability)));
+    let formation = career.clubs.get(&club).map(|c| c.tactic.formation.clone()).unwrap_or_default();
+    let (complexity, capacity, learning) = tactical_learning(world, career);
+    let mut familiarity: Vec<(String, f32)> = t.familiarity.iter().map(|(k, v)| (k.clone(), *v)).collect();
+    familiarity.sort_by(|a, b| b.1.total_cmp(&a.1));
+    TrainingView {
+        editable: editable(career),
+        delegate: t.delegate,
+        plan: t.plan.clone(),
+        plan_name: plan_name(t),
+        presets: PRESETS.iter().map(|(k, n, d)| (k.to_string(), n.to_string(), d.to_string())).collect(),
+        schedule: t.schedule,
+        intensity: t.intensity,
+        rules: t.rules.clone(),
+        baseline: base,
+        sessions: Session::ALL
+            .iter()
+            .map(|&s| SessionInfo {
+                session: s,
+                name: s.name().into(),
+                description: s.description().into(),
+                load: s.load(),
+                units: Unit::ALL.iter().map(|&u| (u, s.category(u), s.attributes(u).iter().map(|a| a.to_string()).collect())).collect(),
+            })
+            .collect(),
+        days: (0..14).map(|d| day_plan(world, career, career.date.add_days(d))).collect(),
+        quality: quality(world, t, club).into_iter().collect(),
+        assignments: Category::ALL.iter().map(|c| (*c, assigned.get(c).cloned().unwrap_or_default(), t.coaches.contains_key(c))).collect(),
+        coaches: coach_rows,
+        players,
+        familiarity,
+        formation,
+        cohesion: t.cohesion,
+        set_pieces_drilled: t.recent.iter().flatten().filter(|s| **s == Session::SetPieces).count(),
+        prepared: next_match_prepared(world, career),
+        reports: t.reports.iter().rev().cloned().collect(),
+        drilled: t.drilled,
+        complexity,
+        capacity,
+        learning,
+    }
+}
+
+/// Whether an opponent review is planned the day before or the morning of
+/// the next match.
+fn next_match_prepared(world: &World, career: &Career) -> bool {
+    let Some(f) = career.next_fixture() else { return false };
+    let before = f.date.add_days(-1);
+    let planned = |d: Date| {
+        if d < career.date {
+            career.training.recent.last().map(|r| r.contains(&Session::OpponentReview)).unwrap_or(false)
+        } else {
+            day_plan(world, career, d).sessions.contains(&Session::OpponentReview)
+        }
+    };
+    planned(before) || planned(f.date)
+}
+
+fn verdict(change: i16, age: u32, p: &Player) -> String {
+    let room = p.hidden.potential.saturating_sub(p.ability);
+    match (change, age) {
+        (c, _) if c >= 8 => "Coming on very well".into(),
+        (c, _) if c >= 3 => "Improving".into(),
+        (c, a) if c <= -4 && a >= 30 => "Starting to slow down".into(),
+        (c, _) if c <= -3 => "Going backwards".into(),
+        (_, a) if a <= 21 && room > 10 => "Plenty still to learn".into(),
+        (_, a) if a >= 30 => "Holding his level".into(),
+        _ => "Steady".into(),
+    }
+}
+
+fn unit_rank(u: Unit) -> u8 {
+    match u {
+        Unit::Keepers => 0,
+        Unit::BackLine => 1,
+        Unit::FrontLine => 2,
+    }
+}
+
+fn position_rank(p: Position) -> usize {
+    Position::ALL.iter().position(|&x| x == p).unwrap_or(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn presets_exist_and_standard_is_moderate() {
+        for (k, _, _) in PRESETS {
+            assert!(preset(k).is_some(), "{k}");
+        }
+        let b = baseline();
+        assert!(b > 2.0 && b < 5.0, "baseline {b}");
+        let light: f32 = preset("congested").unwrap().iter().flatten().map(|s| s.load()).sum::<f32>() / 7.0;
+        assert!(light < b);
+    }
+
+    #[test]
+    fn every_session_attribute_is_real() {
+        for s in Session::ALL {
+            for u in Unit::ALL {
+                for a in s.attributes(u) {
+                    assert!(Attributes::NAMES.contains(a), "{a}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn steady_load_has_no_injury_risk() {
+        assert_eq!(injury_chance(1.0, 0.95, Intensity::Normal, PlayerLoad::Normal, 50.0, 1.0), 0.0);
+        assert!(injury_chance(1.7, 0.95, Intensity::Normal, PlayerLoad::Normal, 50.0, 1.0) > 0.0);
+        assert!(injury_chance(1.0, 0.5, Intensity::Normal, PlayerLoad::Normal, 50.0, 1.0) > 0.0);
+    }
+}

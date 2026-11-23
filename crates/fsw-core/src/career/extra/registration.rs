@@ -1,0 +1,391 @@
+//! Squad registration: the squad limit, homegrown places, foreign-player
+//! limits and work permits.
+//!
+//! Limits come from the competition's rules where the database sets them;
+//! otherwise the top two divisions use the usual 25 with 8 homegrown.
+//! Players aged 21 or under need no place. Only the career's club has to
+//! choose: clubs run by the game are taken to register their best players.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+use crate::career::pages::{self, act, cell, fact, facts, note, pcell, row, tab, table, toned, Page};
+use crate::career::{market, Career, FixtureKind};
+use crate::model::{Homegrown, Id, Player, SquadRole, World};
+use crate::rng::{hash_str, Rng};
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct Registration {
+    /// The career club's senior players left out of the registered squad.
+    #[serde(default)]
+    pub left_out: BTreeSet<Id>,
+    /// Work permit appeals this season: player to the answer.
+    #[serde(default)]
+    pub appeals: BTreeMap<Id, bool>,
+    #[serde(default)]
+    pub appeals_year: i32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Rules {
+    pub limit: Option<u8>,
+    pub homegrown_min: u8,
+    pub foreign_limit: Option<u8>,
+    pub permits: bool,
+}
+
+crate::knobs! {
+    KNOBS in "registration", group "competition", section "Registration";
+    pub FREE_AGE: u32 = 21;
+}
+
+pub fn rules(world: &World, club: Id) -> Rules {
+    let Some(c) = world.club(club) else { return Rules { limit: None, homegrown_min: 0, foreign_limit: None, permits: false } };
+    let comp = world.competition(c.competition_id);
+    let r = comp.map(|k| &k.record.rules);
+    let top = c.tier <= 2;
+    let limit = r.and_then(|r| r.squad_limit).or(top.then_some(25));
+    let homegrown_min = r.and_then(|r| r.homegrown_min).unwrap_or(if top { 8 } else { 0 });
+    let nation_permits = world.nations.iter().find(|n| n.code == c.nation).is_some_and(|n| n.record.profile.rules.work_permit);
+    Rules {
+        limit,
+        homegrown_min,
+        foreign_limit: r.and_then(|r| r.foreign_limit),
+        permits: nation_permits && (top || r.is_some_and(|r| r.registration.work_permits)),
+    }
+}
+
+/// Counts as domestic in the club's nation (own nationals, neighbours the
+/// rules name, and the same trading bloc).
+pub fn domestic(world: &World, p: &Player, nation: &str) -> bool {
+    let n = world.nations.iter().find(|n| n.code == nation);
+    let rules = n.map(|n| &n.record.profile.rules);
+    p.person.nationalities().any(|code| {
+        code == nation
+            || rules.is_some_and(|r| r.treated_as_domestic.iter().any(|t| t == code))
+            || rules
+                .and_then(|r| r.bloc.as_ref())
+                .is_some_and(|b| world.nations.iter().find(|x| x.code == code).and_then(|x| x.record.profile.rules.bloc.as_ref()) == Some(b))
+    })
+}
+
+fn homegrown(p: &Player, world: &World, club: Id) -> bool {
+    world.club(club).is_some_and(|c| matches!(p.homegrown_at(c), Homegrown::ClubTrained | Homegrown::NationTrained))
+}
+
+/// Needs one of the limited places: a senior player over the free age.
+pub fn needs_place(world: &World, p: &Player) -> bool {
+    p.squad == SquadRole::Senior && world.age(&p.person) > FREE_AGE()
+}
+
+/// Whether the career club's player may be picked. Everyone else always may.
+pub fn eligible(career: &Career, player: Id) -> bool {
+    !career.extra.registration.left_out.contains(&player)
+}
+
+pub struct Count {
+    pub registered: usize,
+    pub homegrown: usize,
+    pub foreign: usize,
+    /// Places the homegrown rule takes away (too few homegrown players).
+    pub lost: usize,
+}
+
+pub fn count(world: &World, career: &Career) -> Count {
+    let club = career.club_id;
+    let nation = world.club_nation(club).to_string();
+    let r = rules(world, club);
+    let reg: Vec<&Player> = world.squad(club).filter(|p| needs_place(world, p) && eligible(career, p.id)).collect();
+    let hg = reg.iter().filter(|p| homegrown(p, world, club)).count();
+    let foreign = reg.iter().filter(|p| !domestic(world, p, &nation)).count();
+    Count { registered: reg.len(), homegrown: hg, foreign, lost: usize::from(r.homegrown_min).saturating_sub(hg) }
+}
+
+/// Why the registered squad breaks the rules, if it does.
+pub fn problem(world: &World, career: &Career) -> Option<String> {
+    let r = rules(world, career.club_id);
+    let c = count(world, career);
+    if let Some(limit) = r.limit {
+        let room = usize::from(limit).saturating_sub(c.lost);
+        if c.registered > room {
+            return Some(if c.lost > 0 {
+                format!("{} players are registered, but with only {} homegrown the squad may hold {room}.", c.registered, c.homegrown)
+            } else {
+                format!("{} players are registered; the limit is {limit}.", c.registered)
+            });
+        }
+    }
+    if let Some(f) = r.foreign_limit {
+        if c.foreign > usize::from(f) {
+            return Some(format!("{} foreign players are registered; the limit is {f}.", c.foreign));
+        }
+    }
+    None
+}
+
+/// Registration is open in a transfer window and before the first league match.
+pub fn open(career: &Career) -> bool {
+    let started =
+        career.season.fixtures.iter().any(|f| f.kind == FixtureKind::League && f.result.is_some() && (f.home == career.club_id || f.away == career.club_id));
+    !started || market::window_closes(career.date).is_some()
+}
+
+fn can_edit(career: &Career) -> bool {
+    (career.seat.manager || career.seat.director) && !career.sacked
+}
+
+pub fn set(world: &World, career: &mut Career, player: Id, registered: bool) -> Result<String, String> {
+    if !can_edit(career) {
+        return Err("The manager or the director of football registers the squad.".into());
+    }
+    let p = world.player(player).filter(|p| p.club_id == Some(career.club_id)).ok_or("He is not your player.")?;
+    let name = p.person.full_name();
+    if !needs_place(world, p) {
+        return Err(format!("{name} needs no place: he is {FREE_AGE} or under, or not in the senior squad.", FREE_AGE = FREE_AGE()));
+    }
+    // Outside a window a place can only change hands for a long injury.
+    let long_injury =
+        world.squad(career.club_id).any(|q| eligible(career, q.id) && needs_place(world, q) && career.players.get(&q.id).is_some_and(|s| s.injury_days >= 60));
+    if !open(career) && !(registered && long_injury) && registered {
+        return Err("Registration is closed until the next transfer window (a player out for two months or more can be replaced).".into());
+    }
+    if !open(career) && !registered {
+        return Err("Players can only be taken off the list while registration is open.".into());
+    }
+    if registered {
+        career.extra.registration.left_out.remove(&player);
+        if let Some(why) = problem(world, career) {
+            career.extra.registration.left_out.insert(player);
+            return Err(format!("There is no room for {name}: {why}"));
+        }
+        Ok(format!("{name} is registered."))
+    } else {
+        career.extra.registration.left_out.insert(player);
+        Ok(format!("{name} is left out of the registered squad and cannot play until he is put back."))
+    }
+}
+
+/// Keeps the list legal: forgets players who left, and when the squad is
+/// over the limit leaves out the weakest until it fits.
+pub fn daily(world: &World, career: &mut Career) {
+    let club = career.club_id;
+    let mine: BTreeSet<Id> = world.squad(club).filter(|p| needs_place(world, p)).map(|p| p.id).collect();
+    career.extra.registration.left_out.retain(|id| mine.contains(id));
+    if career.extra.registration.appeals_year != career.season.year {
+        career.extra.registration.appeals_year = career.season.year;
+        career.extra.registration.appeals.clear();
+    }
+    if !career.seat.at_club() || career.seat.person.is_some() || career.sacked {
+        career.extra.registration.left_out.clear();
+        return;
+    }
+    let mut dropped = Vec::new();
+    let nation = world.club_nation(club).to_string();
+    for _ in 0..40 {
+        if problem(world, career).is_none() {
+            break;
+        }
+        let r = rules(world, club);
+        let c = count(world, career);
+        let over_foreign = r.foreign_limit.is_some_and(|f| c.foreign > usize::from(f));
+        // Weakest first; a homegrown player is kept while places are being lost for lack of them.
+        let pick = world
+            .squad(club)
+            .filter(|p| needs_place(world, p) && eligible(career, p.id))
+            .filter(|p| !over_foreign || !domestic(world, p, &nation))
+            .min_by_key(|p| (u32::from(p.ability) + if homegrown(p, world, club) && c.lost > 0 { 40 } else { 0 }, p.id))
+            .map(|p| (p.id, p.person.full_name()));
+        let Some((id, name)) = pick else { break };
+        career.extra.registration.left_out.insert(id);
+        dropped.push(name);
+    }
+    if !dropped.is_empty() {
+        career.message(
+            "Club secretary",
+            "Squad registration",
+            format!("The squad is over the registration limit, so I have left out: {}. You can change the list on the Registration screen while registration is open.", dropped.join(", ")),
+        );
+    }
+}
+
+// ------------------------------------------------------------ work permits
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Permit {
+    NotNeeded,
+    Granted(String),
+    Refused(String),
+}
+
+/// Whether `player` may be signed by `club` under the work permit rules.
+pub fn permit(world: &World, career: &Career, club: Id, player: &Player) -> Permit {
+    let r = rules(world, club);
+    let nation = world.club_nation(club).to_string();
+    if !r.permits || domestic(world, player, &nation) || player.club_id.is_some_and(|c| world.club_nation(c) == nation) {
+        return Permit::NotNeeded;
+    }
+    if let Some(ok) = career.extra.registration.appeals.get(&player.id) {
+        return if *ok { Permit::Granted("granted on appeal".into()) } else { Permit::Refused("refused, and the appeal failed".into()) };
+    }
+    let threshold = world.nations.iter().find(|n| n.code == nation).map(|n| n.record.profile.rules.permit_threshold).unwrap_or(60);
+    let tier = world.club(club).map(|c| c.tier).unwrap_or(1);
+    // An established international, a well-known player, or one clearly
+    // good enough for the division.
+    let bar = if tier <= 1 { 62 } else { 54 };
+    if player.caps >= 10 {
+        Permit::Granted(format!("{} caps", player.caps))
+    } else if player.reputation.world >= threshold.max(1) {
+        Permit::Granted("an established name".into())
+    } else if player.ability >= bar {
+        Permit::Granted("good enough for the division".into())
+    } else if world.age(&player.person) <= 21 && player.hidden.potential >= bar + 12 {
+        Permit::Granted("an exceptional young talent".into())
+    } else {
+        Permit::Refused("too few caps and not established enough".into())
+    }
+}
+
+/// The check the transfer market makes before the player's club opens talks.
+pub fn permit_check(world: &World, career: &Career, club: Id, player: &Player) -> Result<(), String> {
+    match permit(world, career, club, player) {
+        Permit::Refused(why) => {
+            Err(format!("{} would not get a work permit ({why}). You can appeal once a season on the Registration screen.", player.person.full_name()))
+        }
+        _ => Ok(()),
+    }
+}
+
+pub fn appeal(world: &World, career: &mut Career, player: Id) -> Result<String, String> {
+    if !career.seat.trades() || career.sacked {
+        return Err("Whoever runs the club's transfers makes the appeal.".into());
+    }
+    let p = world.player(player).ok_or("No such player.")?;
+    let name = p.person.full_name();
+    if career.extra.registration.appeals.contains_key(&player) {
+        return Err(format!("{name}'s case has already been heard this season."));
+    }
+    if !matches!(permit(world, career, career.club_id, p), Permit::Refused(_)) {
+        return Err(format!("{name} does not need an appeal."));
+    }
+    let mut rng = Rng::new(career.seed ^ hash_str(&format!("permit-{player}-{}", career.season.year)));
+    // The closer he is to the standard, the better the case.
+    let odds = (0.2 + f64::from(p.ability.saturating_sub(40)) / 60.0 + f64::from(p.caps) / 30.0).clamp(0.1, 0.75);
+    let ok = rng.chance(odds);
+    career.extra.registration.appeals.insert(player, ok);
+    Ok(if ok { format!("The panel has granted {name} a work permit.") } else { format!("The panel has turned down the appeal for {name}.") })
+}
+
+pub fn badge(world: &World, career: &Career) -> usize {
+    usize::from(career.seat.at_club() && problem(world, career).is_some())
+}
+
+pub fn page(world: &World, career: &Career) -> Page {
+    let club = career.club_id;
+    let r = rules(world, club);
+    let c = count(world, career);
+    let nation = world.club_nation(club).to_string();
+    let can = can_edit(career);
+    let is_open = open(career);
+    let mut rows = Vec::new();
+    let mut squad: Vec<&Player> = world.squad(club).filter(|p| p.squad == SquadRole::Senior).collect();
+    squad.sort_by(|a, b| b.ability.cmp(&a.ability).then(a.id.cmp(&b.id)));
+    for p in squad {
+        let age = world.age(&p.person);
+        let free = !needs_place(world, p);
+        let reg = eligible(career, p.id);
+        let status = if free {
+            cell(format!("No place needed ({FREE_AGE} or under)", FREE_AGE = FREE_AGE())).tone("good")
+        } else if reg {
+            cell("Registered")
+        } else {
+            cell("Left out").tone("bad")
+        };
+        let hg = world.club(club).map(|k| p.homegrown_at(k).label()).unwrap_or("");
+        let mut rw = row(vec![
+            pcell(world, p.id),
+            cell(format!("{:?}", p.position).to_uppercase()),
+            cell(age.to_string()),
+            cell(world.nation_name(&p.person.nationality)),
+            cell(hg),
+            cell(if domestic(world, p, &nation) { "Domestic" } else { "Foreign" }),
+            status,
+        ]);
+        if can && !free {
+            rw = rw.act(if reg {
+                act("Leave out", "set").arg("player", p.id).arg("on", false).off((!is_open).then(|| "Registration is closed.".to_string()))
+            } else {
+                act("Register", "set").arg("player", p.id).arg("on", true).primary()
+            });
+        }
+        rows.push(rw);
+    }
+    let mut summary = vec![
+        fact(
+            "Squad limit",
+            r.limit
+                .map(|l| format!("{} of {l} places used", c.registered))
+                .unwrap_or_else(|| format!("No limit in this division ({} registered)", c.registered)),
+        ),
+        fact(
+            "Homegrown",
+            if r.homegrown_min > 0 { format!("{} of the {} required", c.homegrown, r.homegrown_min) } else { format!("{} (no minimum)", c.homegrown) },
+        )
+        .tone(if c.lost > 0 { "bad" } else { "" })
+        .tip("Trained at this club or in this nation. Each one short of the minimum costs a place in the squad."),
+        fact("Foreign players", r.foreign_limit.map(|f| format!("{} of {f} allowed", c.foreign)).unwrap_or_else(|| format!("{} (no limit)", c.foreign))),
+        fact("Registration", if is_open { "Open" } else { "Closed until the next transfer window" }).tone(if is_open { "good" } else { "" }),
+        fact("Work permits", if r.permits { "Needed for players from outside the nation" } else { "Not needed here" }),
+    ];
+    if r.limit.is_none() {
+        summary.push(fact("Note", "This division has no squad limit, so everyone is registered."));
+    }
+    let mut first = vec![facts("This season's rules", summary)];
+    if let Some(why) = problem(world, career) {
+        first.push(toned(why, "bad"));
+    }
+    first.push(table("Senior squad", &["Player", "Pos", "Age", "Nation", "Trained", "Status", "Registration"], rows, "No senior players."));
+    first.push(note(
+        "A player left out cannot be picked. Outside a window, a place can only be given to replace a registered player injured for two months or more.",
+    ));
+    // Work permits for the shortlist.
+    let mut permits = Vec::new();
+    if r.permits {
+        for id in &career.market.shortlist {
+            let Some(p) = world.player(*id) else { continue };
+            let (text, tone, appealable) = match permit(world, career, club, p) {
+                Permit::NotNeeded => continue,
+                Permit::Granted(why) => (format!("Would be granted ({why})"), "good", false),
+                Permit::Refused(why) => (format!("Would be refused ({why})"), "bad", !career.extra.registration.appeals.contains_key(id)),
+            };
+            let mut rw = row(vec![pcell(world, *id), cell(world.nation_name(&p.person.nationality)), cell(p.caps.to_string()), cell(text).tone(tone)]);
+            if appealable && career.seat.trades() {
+                rw = rw.act(act("Appeal", "appeal").arg("player", *id).confirm("Each player's case is heard once a season. Appeal now?"));
+            }
+            permits.push(rw);
+        }
+    }
+    let permit_blocks = if r.permits {
+        vec![
+            note("Players from outside the nation need a work permit to sign. Established internationals, well-known players and those clearly good enough for the division get one; others are refused and can appeal once a season."),
+            table("Foreign players on your shortlist", &["Player", "Nation", "Caps", "Work permit"], permits, "Nobody on your shortlist needs a permit."),
+        ]
+    } else {
+        vec![note("Work permits are not needed in this division.")]
+    };
+    Page {
+        title: "Squad registration".into(),
+        intro: "Who is registered to play, and the rules on homegrown and foreign players.".into(),
+        tabs: vec![tab("squad", "Registered squad", first).badge(badge(world, career)), tab("permits", "Work permits", permit_blocks)],
+        ..Default::default()
+    }
+}
+
+pub fn run(world: &mut World, career: &mut Career, command: &str, args: &Value) -> Result<String, String> {
+    match command {
+        "set" => set(world, career, pages::arg_id(args, "player")?, args.get("on").and_then(|v| v.as_bool()).unwrap_or(true)),
+        "appeal" => appeal(world, career, pages::arg_id(args, "player")?),
+        _ => Err("Unknown registration command.".into()),
+    }
+}

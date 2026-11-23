@@ -1,0 +1,177 @@
+[
+ {
+  "name": "Oslo",
+  "region": "Østlandet",
+  "population_k": 710
+ },
+ {
+  "name": "Bergen",
+  "region": "Vestlandet",
+  "population_k": 290
+ },
+ {
+  "name": "Trondheim",
+  "region": "Trøndelag",
+  "population_k": 215
+ },
+ {
+  "name": "Stavanger",
+  "region": "Vestlandet",
+  "population_k": 150
+ },
+ {
+  "name": "Kristiansand",
+  "region": "Sørlandet",
+  "population_k": 115
+ },
+ {
+  "name": "Drammen",
+  "region": "Østlandet",
+  "population_k": 105
+ },
+ {
+  "name": "Lillestrøm",
+  "region": "Østlandet",
+  "population_k": 90
+ },
+ {
+  "name": "Fredrikstad",
+  "region": "Østlandet",
+  "population_k": 85
+ },
+ {
+  "name": "Sandnes",
+  "region": "Vestlandet",
+  "population_k": 83
+ },
+ {
+  "name": "Tromsø",
+  "region": "Nord-Norge",
+  "population_k": 78
+ },
+ {
+  "name": "Ålesund",
+  "region": "Vestlandet",
+  "population_k": 67
+ },
+ {
+  "name": "Sandefjord",
+  "region": "Østlandet",
+  "population_k": 65
+ },
+ {
+  "name": "Sarpsborg",
+  "region": "Østlandet",
+  "population_k": 60
+ },
+ {
+  "name": "Tønsberg",
+  "region": "Østlandet",
+  "population_k": 58
+ },
+ {
+  "name": "Skien",
+  "region": "Østlandet",
+  "population_k": 56
+ },
+ {
+  "name": "Bodø",
+  "region": "Nord-Norge",
+  "population_k": 53
+ },
+ {
+  "name": "Moss",
+  "region": "Østlandet",
+  "population_k": 50
+ },
+ {
+  "name": "Larvik",
+  "region": "Østlandet",
+  "population_k": 48
+ },
+ {
+  "name": "Arendal",
+  "region": "Sørlandet",
+  "population_k": 45
+ },
+ {
+  "name": "Haugesund",
+  "region": "Vestlandet",
+  "population_k": 38
+ },
+ {
+  "name": "Molde",
+  "region": "Vestlandet",
+  "population_k": 33
+ },
+ {
+  "name": "Hamar",
+  "region": "Østlandet",
+  "population_k": 32
+ },
+ {
+  "name": "Halden",
+  "region": "Østlandet",
+  "population_k": 31
+ },
+ {
+  "name": "Gjøvik",
+  "region": "Østlandet",
+  "population_k": 31
+ },
+ {
+  "name": "Lillehammer",
+  "region": "Østlandet",
+  "population_k": 29
+ },
+ {
+  "name": "Kongsberg",
+  "region": "Østlandet",
+  "population_k": 28
+ },
+ {
+  "name": "Mo i Rana",
+  "region": "Nord-Norge",
+  "population_k": 26
+ },
+ {
+  "name": "Harstad",
+  "region": "Nord-Norge",
+  "population_k": 25
+ },
+ {
+  "name": "Stjørdal",
+  "region": "Trøndelag",
+  "population_k": 25
+ },
+ {
+  "name": "Kristiansund",
+  "region": "Vestlandet",
+  "population_k": 24
+ },
+ {
+  "name": "Steinkjer",
+  "region": "Trøndelag",
+  "population_k": 24
+ },
+ {
+  "name": "Narvik",
+  "region": "Nord-Norge",
+  "population_k": 22
+ },
+ {
+  "name": "Levanger",
+  "region": "Trøndelag",
+  "population_k": 20
+ },
+ {
+  "name": "Egersund",
+  "region": "Vestlandet",
+  "population_k": 16
+ },
+ {
+  "name": "Sogndal",
+  "region": "Vestlandet",
+  "population_k": 12
+ }
+]

@@ -1,0 +1,520 @@
+//! The player's own person, chosen in the new-game intro (name, birthday,
+//! birthplace, look and background), the leagues simulated in full detail,
+//! and the My Profile screen.
+//!
+//! The background's effects are placeholders for now: it sets a starting
+//! reputation and savings shown on My Profile, and nothing else reads them.
+
+use std::collections::BTreeSet;
+
+use serde::{Deserialize, Serialize};
+
+use super::{roles, Career};
+use crate::date::Date;
+use crate::model::{CompetitionKind, Id, SquadRole, StaffRole, World};
+use crate::talk::{relations, Who};
+
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum Gender {
+    Male,
+    Female,
+    NonBinary,
+    #[default]
+    Unsaid,
+}
+
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum Background {
+    /// Played the game professionally.
+    ExPro,
+    /// Worked up through coaching badges.
+    Coach,
+    /// Made money outside football.
+    Business,
+    /// New to the professional game.
+    #[default]
+    Newcomer,
+}
+
+impl Background {
+    pub fn title(self) -> &'static str {
+        match self {
+            Background::ExPro => "Former professional",
+            Background::Coach => "Career coach",
+            Background::Business => "Businessperson",
+            Background::Newcomer => "Newcomer",
+        }
+    }
+
+    /// Starting reputation, 0 to 100.
+    pub fn reputation(self) -> u8 {
+        match self {
+            Background::ExPro => 55,
+            Background::Coach => 45,
+            Background::Business => 35,
+            Background::Newcomer => 20,
+        }
+    }
+
+    /// Personal savings at the start, in pounds.
+    pub fn savings(self) -> i64 {
+        match self {
+            Background::ExPro => 1_500_000,
+            Background::Coach => 150_000,
+            Background::Business => 4_000_000,
+            Background::Newcomer => 25_000,
+        }
+    }
+
+    fn before(self) -> &'static str {
+        match self {
+            Background::ExPro => "Played professionally before moving into the dugout.",
+            Background::Coach => "Earned every coaching badge and worked through the youth and reserve ranks.",
+            Background::Business => "Built a business outside football before buying into the game.",
+            Background::Newcomer => "Arrived from outside the professional game with everything to prove.",
+        }
+    }
+}
+
+/// How the player's face is drawn.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct Look {
+    /// 1 (lightest) to 6 (darkest).
+    pub skin_tone: u8,
+    pub hair_style: String,
+    pub hair_colour: String,
+    pub face_seed: u64,
+}
+
+/// The player as a person. Empty in careers started before the intro.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct Profile {
+    pub first_name: String,
+    pub last_name: String,
+    pub birth_date: Option<Date>,
+    pub gender: Gender,
+    pub birth_city: String,
+    pub birth_country: String,
+    pub nationality: String,
+    pub background: Background,
+    pub look: Look,
+    /// Set when the career starts.
+    pub started: Option<Date>,
+    /// The player's own pay as manager (none for owners).
+    pub wage_weekly: i64,
+    pub contract_until: Option<Date>,
+}
+
+impl Profile {
+    pub fn name(&self) -> Option<String> {
+        let n = format!("{} {}", self.first_name.trim(), self.last_name.trim()).trim().to_string();
+        (!n.is_empty()).then_some(n)
+    }
+
+    /// Checks what the intro sends.
+    pub fn validate(&self, today: Date) -> Result<(), String> {
+        if self.first_name.trim().is_empty() || self.last_name.trim().is_empty() {
+            return Err("Give your first and last name.".into());
+        }
+        if self.first_name.len() > 40 || self.last_name.len() > 40 {
+            return Err("Names can be at most 40 letters.".into());
+        }
+        if let Some(b) = self.birth_date {
+            let age = age_on(b, today);
+            if !(18..=90).contains(&age) {
+                return Err("You must be between 18 and 90 when the game starts.".into());
+            }
+        }
+        Ok(())
+    }
+}
+
+pub fn age_on(birth: Date, today: Date) -> i32 {
+    let mut a = today.year - birth.year;
+    if (today.month, today.day) < (birth.month, birth.day) {
+        a -= 1;
+    }
+    a
+}
+
+/// Fills in what the career start decides: start date and, for managers, a contract.
+pub fn start(world: &World, career: &mut Career) {
+    let today = career.date;
+    let p = &mut career.profile;
+    p.started = Some(today);
+    if career.seat.manager && !career.seat.owner {
+        let tier = world.club(career.club_id).map(|c| crate::worldgen::tier_index(c.tier)).unwrap_or(4);
+        let base = [45_000, 9_000, 4_000, 2_000, 800][tier];
+        let rep = 0.8 + f64::from(p.background.reputation()) / 100.0;
+        p.wage_weekly = ((base as f64 * rep) / 100.0).round() as i64 * 100;
+        p.contract_until = Some(Date { year: today.year + 2, month: 6, day: 30 });
+    } else {
+        p.wage_weekly = 0;
+        p.contract_until = None;
+    }
+}
+
+// ------------------------------------------------------------ active leagues
+
+/// True when the club plays in a league the player chose to simulate in full.
+/// With no choice made (older careers) every league is active.
+pub fn is_active(world: &World, career: &Career, club_id: Id) -> bool {
+    if career.active_leagues.is_empty() || club_id == career.club_id {
+        return true;
+    }
+    world.club(club_id).is_some_and(|c| career.active_leagues.contains(&c.competition_id))
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct LeagueChoice {
+    pub id: Id,
+    pub name: String,
+    pub nation: String,
+    pub nation_name: String,
+    pub tier: Option<u8>,
+    pub clubs: usize,
+    pub players: usize,
+    /// Its clubs can be managed.
+    pub playable: bool,
+    /// On by default (the home nation).
+    pub default_on: bool,
+}
+
+pub fn league_choices(world: &World) -> Vec<LeagueChoice> {
+    let home = world.league_nations().into_iter().next().unwrap_or_default();
+    world
+        .competitions
+        .iter()
+        .filter(|c| c.kind == CompetitionKind::League)
+        .map(|c| LeagueChoice {
+            id: c.id,
+            name: c.name.clone(),
+            nation: c.nation.clone(),
+            nation_name: world.nation_name(&c.nation),
+            tier: c.tier,
+            clubs: c.club_ids.len(),
+            players: c.club_ids.iter().map(|&id| world.squad(id).count()).sum(),
+            playable: c.playable,
+            default_on: c.nation == home,
+        })
+        .collect()
+}
+
+// ------------------------------------------------------------ club select
+
+#[derive(Debug, Clone, Serialize)]
+pub struct ClubChoice {
+    pub id: Id,
+    pub name: String,
+    pub town: String,
+    pub kit: super::view::KitView,
+    pub competition_id: Id,
+    pub competition: String,
+    pub nation_name: String,
+    pub tier: u8,
+    pub reputation: u8,
+    pub stadium: String,
+    pub capacity: u32,
+    /// Average ability of the best sixteen seniors.
+    pub squad_strength: u8,
+    pub squad_value: i64,
+    pub balance: i64,
+    pub transfer_budget: i64,
+    pub wage_budget: i64,
+    /// Where the board will expect to finish, by squad strength.
+    pub expected_position: u8,
+    pub league_size: usize,
+    pub expectation: String,
+    /// The owner's money available to the club.
+    pub owner_wealth: i64,
+    /// What buying the club would cost, roughly.
+    pub price: i64,
+}
+
+fn strength(world: &World, id: Id) -> u32 {
+    let mut a: Vec<u32> = world.squad(id).filter(|p| p.squad == SquadRole::Senior).map(|p| u32::from(p.ability)).collect();
+    a.sort_unstable_by(|x, y| y.cmp(x));
+    a.iter().take(14).sum::<u32>() * 10 + world.club(id).map(|c| u32::from(c.reputation)).unwrap_or(0) / 10
+}
+
+fn expectation(pos: u8, size: usize) -> String {
+    let size = size.max(1) as u8;
+    if pos <= 2 {
+        "Win the league".into()
+    } else if pos <= size / 4 {
+        "Challenge for promotion or the top places".into()
+    } else if pos <= size / 2 {
+        "A top-half finish".into()
+    } else if pos + 4 < size {
+        "Mid-table safety".into()
+    } else {
+        "Avoid relegation".into()
+    }
+}
+
+/// Clubs that can be taken over, in the given (playable) leagues.
+pub fn club_choices(world: &World, leagues: &[Id]) -> Vec<ClubChoice> {
+    let mut out = Vec::new();
+    for comp in world.competitions.iter().filter(|c| c.kind == CompetitionKind::League && c.playable && leagues.contains(&c.id)) {
+        let mut ranked: Vec<(Id, u32)> = comp.club_ids.iter().map(|&id| (id, strength(world, id))).collect();
+        ranked.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
+        for (i, (id, _)) in ranked.iter().enumerate() {
+            let Some(c) = world.club(*id) else { continue };
+            let mut abilities: Vec<u32> = world.squad(c.id).filter(|p| p.squad == SquadRole::Senior).map(|p| u32::from(p.ability)).collect();
+            abilities.sort_unstable_by(|a, b| b.cmp(a));
+            let top: Vec<u32> = abilities.into_iter().take(16).collect();
+            let squad_value: i64 = world.squad(c.id).filter(|p| p.squad == SquadRole::Senior).map(|p| p.value).sum();
+            let stadium = world.stadium(c.stadium_id);
+            let pos = i as u8 + 1;
+            out.push(ClubChoice {
+                id: c.id,
+                name: c.name.clone(),
+                town: c.town.clone(),
+                kit: super::view::kit(world, c.id, false),
+                competition_id: comp.id,
+                competition: comp.name.clone(),
+                nation_name: world.nation_name(&comp.nation),
+                tier: c.tier,
+                reputation: c.reputation,
+                stadium: stadium.map(|s| s.name.clone()).unwrap_or_default(),
+                capacity: stadium.map(|s| s.capacity).unwrap_or(0),
+                squad_strength: if top.is_empty() { 0 } else { (top.iter().sum::<u32>() / top.len() as u32) as u8 },
+                squad_value,
+                balance: c.finances.balance,
+                transfer_budget: c.finances.transfer_budget,
+                wage_budget: c.finances.wage_budget_weekly,
+                expected_position: pos,
+                league_size: comp.club_ids.len(),
+                expectation: expectation(pos, comp.club_ids.len()),
+                owner_wealth: world.owner(c.owner_id).map(|o| o.wealth).unwrap_or(0),
+                price: (squad_value + i64::from(c.fan_base) * 400 + c.finances.balance.max(0)) / 100_000 * 100_000,
+            });
+        }
+    }
+    out
+}
+
+// ------------------------------------------------------------ My Profile
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct Stint {
+    pub club: String,
+    pub role: String,
+    pub from: Option<Date>,
+    pub to: Option<Date>,
+    pub seasons: Vec<StintSeason>,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct StintSeason {
+    pub year: i32,
+    pub competition: String,
+    pub position: u8,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct Trophy {
+    pub year: i32,
+    pub name: String,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct Bond {
+    pub who: Who,
+    pub name: String,
+    pub role: String,
+    pub trust: i8,
+    pub respect: i8,
+    pub word: &'static str,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct MyProfile {
+    pub profile: Profile,
+    pub name: String,
+    pub age: Option<i32>,
+    pub role: String,
+    pub club: String,
+    pub background: &'static str,
+    pub before: &'static str,
+    /// 0 to 100; starts from the background and grows with success.
+    pub reputation: u8,
+    pub reputation_word: &'static str,
+    pub days_in_job: i64,
+    pub stints: Vec<Stint>,
+    pub trophies: Vec<Trophy>,
+    pub bonds: Vec<Bond>,
+    pub board_confidence: f32,
+    pub job_security: String,
+    pub wage_weekly: i64,
+    pub contract_until: Option<Date>,
+    /// The manager's own savings (savings at the start plus pay so far).
+    pub savings: i64,
+    /// For owners: private wealth available to the club.
+    pub owner_wealth: Option<i64>,
+}
+
+fn rep_word(r: u8) -> &'static str {
+    match r {
+        80.. => "World famous",
+        60..=79 => "A national name",
+        40..=59 => "Respected in the game",
+        20..=39 => "Known locally",
+        _ => "Unknown",
+    }
+}
+
+fn bond_word(trust: i8, respect: i8) -> &'static str {
+    match i32::from(trust) + i32::from(respect) {
+        60.. => "Close ally",
+        25..=59 => "Gets on well",
+        -10..=24 => "Professional",
+        -40..=-11 => "Wary",
+        _ => "At odds",
+    }
+}
+
+fn parse_who(key: &str) -> Option<Who> {
+    let (kind, id) = key.split_once(':')?;
+    let id: Id = id.parse().ok()?;
+    Some(match kind {
+        "player" => Who::Player(id),
+        "staff" => Who::Staff(id),
+        "owner" => Who::Owner(id),
+        "agent" => Who::Agent(id),
+        "journalist" => Who::Journalist(id),
+        "referee" => Who::Referee(id),
+        _ => return None,
+    })
+}
+
+fn staff_title(r: StaffRole) -> &'static str {
+    r.title()
+}
+
+fn role_of(world: &World, career: &Career, who: Who) -> String {
+    let club = |id: Option<Id>| id.and_then(|i| world.club(i)).map(|c| c.short_name.clone()).unwrap_or_default();
+    match who {
+        Who::Player(i) => world.player(i).map(|p| format!("Player, {}", club(p.club_id))).unwrap_or_default(),
+        Who::Staff(i) => world.staff.iter().find(|s| s.id == i).map(|s| format!("{}, {}", staff_title(s.role), club(s.club_id))).unwrap_or_default(),
+        Who::Owner(i) => world.clubs.iter().find(|c| c.owner_id == i).map(|c| format!("Owner, {}", c.short_name)).unwrap_or_else(|| "Owner".into()),
+        Who::Agent(_) => "Agent".into(),
+        Who::Journalist(_) => "Journalist".into(),
+        Who::Referee(_) => "Referee".into(),
+        Who::User => {
+            let _ = career;
+            String::new()
+        }
+    }
+}
+
+pub fn my_profile(world: &World, career: &Career) -> MyProfile {
+    let p = career.profile.clone();
+    let club = world.club(career.club_id);
+    let club_name = club.map(|c| c.name.clone()).unwrap_or_default();
+    let name = p.name().or_else(|| roles::me(career).map(|w| crate::talk::name(world, career, w))).unwrap_or_else(|| "You".into());
+    let started = p.started.or(career.board.appointed);
+    let days_in_job = started.map(|s| s.days_until(career.date).max(0)).unwrap_or(0);
+
+    // Seasons and trophies at this club.
+    let mut seasons = Vec::new();
+    let mut trophies = Vec::new();
+    for r in &career.history {
+        seasons.push(StintSeason {
+            year: r.year,
+            competition: world.competition(r.user_competition).map(|c| c.name.clone()).unwrap_or_default(),
+            position: r.user_position,
+        });
+        for (comp, winner) in r.champions.iter().chain(r.cup_winners.iter()) {
+            if *winner == career.club_id {
+                trophies.push(Trophy { year: r.year, name: world.competition(*comp).map(|c| c.name.clone()).unwrap_or_default() });
+            }
+        }
+    }
+    let promoted = career.history.iter().filter(|r| r.promoted.contains(&career.club_id)).count() as i32;
+    let relegated = career.history.iter().filter(|r| r.relegated.contains(&career.club_id)).count() as i32;
+    let rep =
+        (i32::from(p.background.reputation()) + 6 * trophies.len() as i32 + 4 * promoted - 4 * relegated + career.history.len() as i32).clamp(0, 100) as u8;
+
+    // Key people: the owner or manager, the assistant, the senior players,
+    // and anyone the player has dealt with.
+    let mut people: Vec<Who> = Vec::new();
+    if let Some(c) = club {
+        if !career.seat.owner {
+            people.push(Who::Owner(c.owner_id));
+        }
+        let mut staff: Vec<_> =
+            world.club_staff(c.id).filter(|s| matches!(s.role.base(), StaffRole::Manager | StaffRole::AssistantManager | StaffRole::Coach)).collect();
+        staff.sort_by_key(|s| (s.role as u8, std::cmp::Reverse(s.reputation)));
+        for s in staff.into_iter().take(3) {
+            people.push(Who::Staff(s.id));
+        }
+        let mut players: Vec<_> = world.squad(c.id).filter(|x| x.squad == SquadRole::Senior).collect();
+        players.sort_by_key(|x| std::cmp::Reverse(x.ability));
+        for x in players.into_iter().take(4) {
+            people.push(Who::Player(x.id));
+        }
+    }
+    for key in career.talk.rels.keys() {
+        if let Some(a) = key.strip_suffix(">user").and_then(parse_who) {
+            people.push(a);
+        }
+    }
+    let mut seen = BTreeSet::new();
+    let mut bonds: Vec<Bond> = people
+        .into_iter()
+        .filter(|w| seen.insert(w.key()))
+        .map(|w| {
+            let r = relations::get(world, career, w, Who::User);
+            Bond {
+                who: w,
+                name: crate::talk::name(world, career, w),
+                role: role_of(world, career, w),
+                trust: r.trust,
+                respect: r.respect,
+                word: bond_word(r.trust, r.respect),
+            }
+        })
+        .filter(|b| b.name != "someone")
+        .collect();
+    bonds.truncate(12);
+
+    let conf = career.clubs.get(&career.club_id).map(|c| c.board_confidence).unwrap_or(50.0);
+    let job_security = if career.seat.owner {
+        "You own the club: nobody can sack you.".to_string()
+    } else {
+        match career.board.stage {
+            super::board::Stage::Normal if conf >= 60.0 => "Secure".into(),
+            super::board::Stage::Normal if conf >= 35.0 => "Stable, but results matter".into(),
+            super::board::Stage::Normal => "Under pressure".into(),
+            super::board::Stage::Warned => "You have had a formal warning".into(),
+            _ => "The next results decide your job".into(),
+        }
+    };
+    let weeks = days_in_job / 7;
+    MyProfile {
+        age: p.birth_date.map(|b| age_on(b, career.date)),
+        role: career.seat.title().to_string(),
+        club: club_name,
+        background: p.background.title(),
+        before: p.background.before(),
+        reputation: rep,
+        reputation_word: rep_word(rep),
+        days_in_job,
+        stints: vec![Stint { club: club.map(|c| c.name.clone()).unwrap_or_default(), role: career.seat.title().into(), from: started, to: None, seasons }],
+        trophies,
+        bonds,
+        board_confidence: conf,
+        job_security,
+        wage_weekly: p.wage_weekly,
+        contract_until: p.contract_until,
+        savings: p.background.savings() + weeks * p.wage_weekly,
+        owner_wealth: if career.seat.owner { club.and_then(|c| world.owner(c.owner_id)).map(|o| o.wealth) } else { None },
+        name,
+        profile: p,
+    }
+}

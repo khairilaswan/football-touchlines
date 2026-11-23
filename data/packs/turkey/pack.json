@@ -1,0 +1,58 @@
+{
+ "key": "turkey",
+ "name": "Türkiye: fictional top two divisions",
+ "country": "Türkiye",
+ "nation_code": "TUR",
+ "start_date": "2026-07-01",
+ "regions": [
+  {
+   "name": "Marmara",
+   "half": "north"
+  },
+  {
+   "name": "Karadeniz",
+   "half": "north"
+  },
+  {
+   "name": "İç Anadolu",
+   "half": "north"
+  },
+  {
+   "name": "Ege",
+   "half": "south"
+  },
+  {
+   "name": "Akdeniz",
+   "half": "south"
+  },
+  {
+   "name": "Doğu Anadolu",
+   "half": "south"
+  },
+  {
+   "name": "Güneydoğu Anadolu",
+   "half": "south"
+  }
+ ],
+ "coefficient": 42.0,
+ "nation": {
+  "association": "Turkish Football Federation",
+  "short_name": "Türkiye",
+  "nickname": "Ay-Yıldızlılar",
+  "region": "Southern Europe",
+  "capital": "Ankara",
+  "population_m": 85.3,
+  "currency": "Turkish lira",
+  "exchange_rate": 55.0,
+  "reputation": 72,
+  "youth_rating": 64,
+  "game_importance": 94,
+  "development": 72,
+  "economy": 66,
+  "national_stadium": {
+   "name": "Anadolu Millî Stadyumu",
+   "city": "İstanbul",
+   "capacity": 76000
+  }
+ }
+}
