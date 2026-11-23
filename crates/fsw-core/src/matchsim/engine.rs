@@ -1315,6 +1315,16 @@ impl Engine {
             .sum()
     }
 
+    /// True when the opposing goalkeeper is stranded out of position (open net).
+    fn open_goal(&self, team: usize, from: (f32, f32)) -> bool {
+        let goal = self.goal_centre(team);
+        let Some(k) = self.keeper(1 - team) else { return true };
+        let kp = self.pos(k);
+        let (lane, t) = segment_distance(kp, from, goal);
+        let in_lane = t > 0.02 && t < 1.02 && lane < 2.2;
+        !in_lane && (dist(kp, goal) > 6.5 || (kp.1 - goal.1).abs() > GOAL_WIDTH * 0.52)
+    }
+
     fn shot_xg(&self, i: usize) -> f32 {
         let team = self.agents[i].team;
         let p = self.pos(i);
@@ -1324,7 +1334,10 @@ impl Engine {
         let half = GOAL_WIDTH / 2.0;
         let angle = ((p.1 - gy + half) / dx).atan() - ((p.1 - gy - half) / dx).atan();
         let angle = angle.abs();
-        let base = (0.3 * (-(d - 11.0) * 0.1).exp() * (angle / 0.64).powf(0.7)).min(0.55);
+        let open = self.open_goal(team, p);
+        let cap = if open { 0.90 } else { 0.62 };
+        let open_mult = if open { 1.65 } else { 1.0 };
+        let base = (0.3 * open_mult * (-(d - 11.0) * 0.1).exp() * (angle / 0.64).powf(0.7)).min(cap);
         let pressure = self.pressure(i, 2.5);
         // Outfield defenders inside the cone between ball and posts block.
         let mut blockers = 0.0f32;
@@ -1341,7 +1354,7 @@ impl Engine {
                 }
             }
         }
-        (base * (1.0 - 0.5 * pressure).max(0.2) * 0.5f32.powf(blockers)).clamp(0.003, 0.55)
+        (base * (1.0 - 0.5 * pressure).max(0.25) * 0.5f32.powf(blockers)).clamp(0.003, cap)
     }
 
     fn decide(&mut self, c: usize) {
@@ -1433,6 +1446,7 @@ impl Engine {
         let d_goal = dist(p, goal);
         if d_goal < 33.0 && !is_gk && !dead && self.clock >= self.no_shot_until {
             let xg = self.shot_xg(c);
+            let open = self.open_goal(team, p);
             let skill = if d_goal > 18.0 { self.attr(c, |a| a.long_shots) } else { self.attr(c, |a| a.finishing) };
             let min_xg = match instr.shots {
                 Amount::More => MIN_SHOT_XG() * 0.7,
@@ -1446,6 +1460,14 @@ impl Engine {
                     Amount::More => u *= 1.35,
                     Amount::Less => u *= 0.75,
                     Amount::Standard => {}
+                }
+                // Striker instinct: facing an open goal or a clean close-range
+                // look inside the box, shoot instead of squaring endlessly!
+                if open && d_goal < 24.0 && xg >= 0.30 {
+                    u = u.max(xg * 0.78);
+                } else if d_goal < 14.5 && xg >= 0.18 {
+                    let close_boost = 1.45 + 0.45 * ((14.5 - d_goal) / 10.0).clamp(0.0, 1.0);
+                    u *= close_boost;
                 }
                 if d_goal > 16.0 {
                     // Players fancy their chances from range more than the numbers say.
@@ -1508,6 +1530,7 @@ impl Engine {
         let carrier_yf = self.y_frac(team, p.1);
         let mates = self.on_pitch(team);
         let mut pass_options: Vec<(f32, usize)> = Vec::new();
+        let mid_y = self.width() / 2.0;
         for &m in &mates {
             if m == c {
                 continue;
@@ -1527,9 +1550,32 @@ impl Engine {
                 (1.08 - 0.25 * directness) * b.short * build_short
             };
             let loss = self.threat(1 - team, target) * 1.1;
-            let backward = if progress < -0.05 { 0.92 } else { 1.0 };
+            let backward = if progress < -0.05 { 0.88 } else { 1.0 };
             let mut u = (ps * gain - (1.0 - ps) * loss) * style * backward;
             if u > 0.0 {
+                // Football IQ: check whether the receiver is heavily marked,
+                // avoid hospital passes across your own box, and reward clean
+                // progressive outlets when building from the back.
+                let rec_press = self.pressure(m, 3.6).min(1.5);
+                let mark_pen = if frac < 0.35 { 0.45 } else { 0.26 };
+                u *= (1.0 - mark_pen * rec_press).max(0.28);
+
+                let target_frac = self.to_frac(team, target.0);
+                // Penalize dangerous square balls across your own penalty area when opponents lurk nearby.
+                if frac < 0.25 && target_frac < 0.22 && (target.1 - p.1).abs() > 9.0 && (p.1 - mid_y) * (target.1 - mid_y) <= 0.0 {
+                    let mid_pt = ((p.0 + target.0) * 0.5, (p.1 + target.1) * 0.5);
+                    let lurk = self.on_pitch(1 - team).into_iter().any(|o| dist(self.pos(o), mid_pt) < 8.5);
+                    if lurk {
+                        u *= 0.42;
+                    }
+                }
+                // Encourage moving the ball forward cleanly out of the back instead of sterile back-pass ping-pong.
+                if frac < 0.38 && progress > 0.06 && rec_press < 0.45 && ps > 0.72 {
+                    u *= 1.16;
+                } else if frac < 0.35 && closing < 0.35 && progress < -0.02 && !is_gk {
+                    u *= 0.84;
+                }
+
                 // Players would rather keep the ball than gamble with it.
                 u *= ps.powf(SAFETY());
                 u *= self.beh(m).target;
@@ -1694,6 +1740,18 @@ impl Engine {
         if is_gk && gk_clears && best.1 == 3 && dist(p, self.pos(best.2)) < 30.0 {
             self.clear(c);
             return;
+        }
+        // Outfield defender emergency clearance: if trapped deep in your own box
+        // under heavy pressure with no clean safe outlet, clear your lines!
+        if !is_gk && !dead && frac < 0.20 && closing > 0.68 {
+            let safe_outlet = best.1 == 3 && {
+                let t = self.lead_point(best.2);
+                self.pass_success(c, best.2, t).0 > 0.78 && self.pressure(best.2, 3.2) < 0.45
+            };
+            if !safe_outlet && best.0 < 0.11 {
+                self.clear(c);
+                return;
+            }
         }
         if TRACE.load(std::sync::atomic::Ordering::Relaxed) {
             let pr = self.pressure(c, 3.0);

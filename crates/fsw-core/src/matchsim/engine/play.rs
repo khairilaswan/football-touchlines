@@ -348,7 +348,172 @@ impl Engine {
                     spots[i] = Some(p);
                 }
             }
-            _ => {}
+            RestartKind::ThrowIn | RestartKind::ShortThrow => {
+                // Throw-in structure:
+                // - Attacking team offers 3 clean receiving angles (short pocket,
+                //   down-the-line run, and safe back support) instead of scattering.
+                // - Defending team locks 3 nearest defenders goal-side onto those
+                //   short receivers (ball-side squeeze) and tucks the remaining
+                //   outfielders into a compact two-bank block shifted ball-side.
+                let inward = if spot.1 < w / 2.0 { 1.0 } else { -1.0 };
+                let mut att: Vec<usize> = self
+                    .on_pitch(team)
+                    .into_iter()
+                    .filter(|&i| i != t && self.agents[i].slot.position != GK)
+                    .collect();
+                att.sort_by(|&a, &b| dist(self.pos(a), spot).total_cmp(&dist(self.pos(b), spot)));
+                let opt_coords = [
+                    ((spot.0 + dir * 3.5).clamp(1.5, l - 1.5), (spot.1 + inward * 5.2).clamp(2.0, w - 2.0)),
+                    ((spot.0 + dir * 10.5).clamp(1.5, l - 1.5), (spot.1 + inward * 2.4).clamp(2.0, w - 2.0)),
+                    ((spot.0 - dir * 5.5).clamp(1.5, l - 1.5), (spot.1 + inward * 6.2).clamp(2.0, w - 2.0)),
+                ];
+                let mut att_options: Vec<(f32, f32)> = Vec::new();
+                for (k, &i) in att.iter().take(3).enumerate() {
+                    spots[i] = Some(opt_coords[k]);
+                    att_options.push(opt_coords[k]);
+                    if k == 0 {
+                        r.option = Some(i);
+                    }
+                }
+                // Defending team: 3 nearest defenders squeeze the throw-in options goal-side.
+                let mut def_pool: Vec<usize> = self
+                    .on_pitch(def)
+                    .into_iter()
+                    .filter(|&i| self.agents[i].slot.position != GK)
+                    .collect();
+                for &opt in &att_options {
+                    if let Some((idx, &d_i)) = def_pool
+                        .iter()
+                        .enumerate()
+                        .min_by(|(_, &a), (_, &b)| dist(self.pos(a), opt).total_cmp(&dist(self.pos(b), opt)))
+                    {
+                        let d_to_g = dist(opt, goal).max(0.1);
+                        let p = (
+                            (opt.0 + (goal.0 - opt.0) / d_to_g * 1.25).clamp(1.5, l - 1.5),
+                            (opt.1 + (goal.1 - opt.1) / d_to_g * 1.25).clamp(1.5, w - 1.5),
+                        );
+                        spots[d_i] = Some(self.restart_clamp(d_i, p));
+                        def_pool.remove(idx);
+                    }
+                }
+                // Remaining defenders form a compact ball-side two-bank block (back line + midfield screen).
+                def_pool.sort_by(|&a, &b| self.agents[a].slot.x.total_cmp(&self.agents[b].slot.x));
+                let back_n = def_pool.len().min(4);
+                let mut back_line: Vec<usize> = def_pool.drain(..back_n).collect();
+                let mut mid_line: Vec<usize> = def_pool;
+                let spot_frac_def = self.to_frac(def, spot.0);
+                let back_frac = (spot_frac_def - 0.11).clamp(0.13, 0.38);
+                let mid_frac = (back_frac + 0.12).clamp(0.24, 0.52);
+                let back_x = self.to_x(def, back_frac);
+                let mid_x = self.to_x(def, mid_frac);
+                let block_cy = (w * 0.5 * 0.65 + spot.1 * 0.35).clamp(16.0, w - 16.0);
+                back_line.sort_by(|&a, &b| {
+                    self.y_for(def, self.agents[a].slot.y)
+                        .total_cmp(&self.y_for(def, self.agents[b].slot.y))
+                });
+                let bn = back_line.len();
+                for (k, &i) in back_line.iter().enumerate() {
+                    let frac = if bn <= 1 { 0.0 } else { k as f32 / (bn - 1) as f32 - 0.5 };
+                    let y = (block_cy + frac * 26.0).clamp(4.0, w - 4.0);
+                    spots[i] = Some(self.restart_clamp(i, (back_x, y)));
+                }
+                mid_line.sort_by(|&a, &b| {
+                    self.y_for(def, self.agents[a].slot.y)
+                        .total_cmp(&self.y_for(def, self.agents[b].slot.y))
+                });
+                let mn = mid_line.len();
+                for (k, &i) in mid_line.iter().enumerate() {
+                    let frac = if mn <= 1 { 0.0 } else { k as f32 / (mn - 1) as f32 - 0.5 };
+                    let y = (block_cy + frac * 20.0).clamp(4.0, w - 4.0);
+                    spots[i] = Some(self.restart_clamp(i, (mid_x, y)));
+                }
+                if let Some(gk) = self.keeper(def) {
+                    let gk_y = (w / 2.0 + (spot.1 - w / 2.0).clamp(-3.5, 3.5) * 0.35).clamp(w / 2.0 - 2.2, w / 2.0 + 2.2);
+                    spots[gk] = Some((self.to_x(def, 0.045), gk_y));
+                }
+            }
+            RestartKind::GoalKick => {
+                // Attacking build-up: split CBs beside the box, push FBs wide,
+                // form a midfield triangle and stretch the opposition with forwards.
+                let mut att_def: Vec<usize> = Vec::new();
+                let mut att_mid: Vec<usize> = Vec::new();
+                let mut att_fwd: Vec<usize> = Vec::new();
+                for i in self.on_pitch(team) {
+                    if i == t || self.agents[i].slot.position == GK {
+                        continue;
+                    }
+                    match self.agents[i].slot.position {
+                        CB | LB | RB => att_def.push(i),
+                        DM | CM | AM => att_mid.push(i),
+                        _ => att_fwd.push(i),
+                    }
+                }
+                let mut cbs: Vec<usize> = att_def.iter().copied().filter(|&i| self.agents[i].slot.position == CB).collect();
+                let fbs: Vec<usize> = att_def.iter().copied().filter(|&i| self.agents[i].slot.position != CB).collect();
+                cbs.sort_by(|&a, &b| self.y_for(team, self.agents[a].slot.y).total_cmp(&self.y_for(team, self.agents[b].slot.y)));
+                let cn = cbs.len();
+                for (k, &i) in cbs.iter().enumerate() {
+                    let frac = if cn <= 1 { 0.0 } else { k as f32 / (cn - 1) as f32 - 0.5 };
+                    spots[i] = Some((self.to_x(team, 0.125), (w / 2.0 + frac * 22.0).clamp(8.0, w - 8.0)));
+                }
+                for i in fbs {
+                    let sy = self.y_for(team, self.agents[i].slot.y);
+                    let wide_y = if sy < w / 2.0 { 6.5 } else { w - 6.5 };
+                    spots[i] = Some((self.to_x(team, 0.27), wide_y));
+                }
+                att_mid.sort_by(|&a, &b| self.y_for(team, self.agents[a].slot.y).total_cmp(&self.y_for(team, self.agents[b].slot.y)));
+                let mn = att_mid.len();
+                for (k, &i) in att_mid.iter().enumerate() {
+                    let frac = if mn <= 1 { 0.0 } else { k as f32 / (mn - 1) as f32 - 0.5 };
+                    let depth = if self.agents[i].slot.position == DM { 0.23 } else { 0.36 };
+                    spots[i] = Some((self.to_x(team, depth), (w / 2.0 + frac * 30.0).clamp(7.0, w - 7.0)));
+                }
+                att_fwd.sort_by(|&a, &b| self.y_for(team, self.agents[a].slot.y).total_cmp(&self.y_for(team, self.agents[b].slot.y)));
+                let fn_ = att_fwd.len();
+                for (k, &i) in att_fwd.iter().enumerate() {
+                    let frac = if fn_ <= 1 { 0.0 } else { k as f32 / (fn_ - 1) as f32 - 0.5 };
+                    spots[i] = Some((self.to_x(team, 0.55), (w / 2.0 + frac * 32.0).clamp(7.0, w - 7.0)));
+                }
+                // Defending team: disciplined 3-line block cleanly outside the penalty box.
+                let pressing = f32::from(self.instr(def).pressing) / 100.0;
+                let front_f = (0.64 + 0.16 * pressing).clamp(0.62, 0.81);
+                let mid_f = (front_f - 0.16).clamp(0.42, 0.65);
+                let back_f = (mid_f - 0.16).clamp(0.24, 0.46);
+                let mut def_back: Vec<usize> = Vec::new();
+                let mut def_mid: Vec<usize> = Vec::new();
+                let mut def_front: Vec<usize> = Vec::new();
+                for i in self.on_pitch(def) {
+                    match self.agents[i].slot.position {
+                        GK => spots[i] = Some((self.to_x(def, 0.05), w / 2.0)),
+                        CB | LB | RB => def_back.push(i),
+                        DM | CM | AM => def_mid.push(i),
+                        _ => def_front.push(i),
+                    }
+                }
+                for (line, depth_f, span) in [(def_back, back_f, 30.0), (def_mid, mid_f, 28.0), (def_front, front_f, 26.0)] {
+                    let mut line = line;
+                    line.sort_by(|&a, &b| self.y_for(def, self.agents[a].slot.y).total_cmp(&self.y_for(def, self.agents[b].slot.y)));
+                    let n = line.len();
+                    let lx = self.to_x(def, depth_f);
+                    for (k, &i) in line.iter().enumerate() {
+                        let frac = if n <= 1 { 0.0 } else { k as f32 / (n - 1) as f32 - 0.5 };
+                        spots[i] = Some((lx, (w / 2.0 + frac * span).clamp(6.0, w - 6.0)));
+                    }
+                }
+            }
+            RestartKind::FreeKick | RestartKind::FreeKickShot | RestartKind::FreeKickShort => {
+                // Leave 1 forward upfield for the counter on dangerous free kicks;
+                // the wall, far-post GK shift, and horizontal offside/block line
+                // are placed right after the wall selection below.
+                if dist(spot, goal) < 34.0 {
+                    up = self.on_pitch(def).into_iter().filter(|&i| self.agents[i].slot.position != GK).collect();
+                    up.sort_by(|&a, &b| self.agents[b].slot.x.total_cmp(&self.agents[a].slot.x));
+                    up.truncate(1);
+                    for &i in &up {
+                        spots[i] = Some((self.to_x(def, 0.54), w / 2.0));
+                    }
+                }
+            }
         }
         // The routine's jobs, and the short option.
         let routine = match r.kind {
@@ -395,9 +560,14 @@ impl Engine {
             }
         }
         r.routine = routine;
-        // A wall against free kicks within range of goal.
+        // A wall against free kicks within range of goal, plus disciplined
+        // goalkeeper far-post alignment and flat defensive offside/block lines.
         let d_goal = dist(spot, goal);
-        if matches!(r.kind, RestartKind::FreeKick | RestartKind::FreeKickShot | RestartKind::FreeKickCross | RestartKind::FreeKickShort) && d_goal < 34.0 {
+        let is_fk = matches!(
+            r.kind,
+            RestartKind::FreeKick | RestartKind::FreeKickShot | RestartKind::FreeKickCross | RestartKind::FreeKickShort
+        );
+        if is_fk && d_goal < 34.0 {
             let n = match (self.sheets[def].set_pieces.wall, r.kind) {
                 (0, RestartKind::FreeKickShot) => 4,
                 (0, _) => 2,
@@ -418,8 +588,63 @@ impl Engine {
                 spots[i] = Some((c.0 - u.1 * off, c.1 + u.0 * off));
             }
             self.wall = wall;
+            // GK aligns toward the far post (away from the wall's near-post coverage).
+            if let Some(gk) = self.keeper(def) {
+                let far_side = if spot.1 < w / 2.0 { 1.0 } else { -1.0 };
+                let shift = if (spot.1 - w / 2.0).abs() < 2.0 { 0.8 } else { 1.15 };
+                spots[gk] = Some((gx - dir * 1.4, (w / 2.0 + far_side * shift).clamp(w / 2.0 - 2.6, w / 2.0 + 2.6)));
+            }
+            // Non-wall, non-counter defenders hold a crisp horizontal offside line
+            // along the 18-yard edge (for non-cross free kicks).
+            if r.kind != RestartKind::FreeKickCross {
+                let mut line: Vec<usize> = self
+                    .on_pitch(def)
+                    .into_iter()
+                    .filter(|&i| self.agents[i].slot.position != GK && !self.wall.contains(&i) && !up.contains(&i))
+                    .collect();
+                line.sort_by(|&a, &b| self.y_for(def, self.agents[a].slot.y).total_cmp(&self.y_for(def, self.agents[b].slot.y)));
+                let spot_frac_def = self.to_frac(def, spot.0);
+                let line_frac = (spot_frac_def - 0.10).clamp(0.115, 0.175);
+                let lx = self.to_x(def, line_frac);
+                let ln = line.len();
+                for (k, &i) in line.iter().enumerate() {
+                    let frac = if ln <= 1 { 0.0 } else { k as f32 / (ln - 1) as f32 - 0.5 };
+                    let y = (w / 2.0 + frac * 22.0).clamp(6.0, w - 6.0);
+                    spots[i] = Some(self.restart_clamp(i, (lx, y)));
+                }
+            }
         } else {
             self.wall.clear();
+            // Deep/midfield free kick: defending side holds a disciplined two-bank block
+            // behind the 10-yard line instead of scattering randomly across the pitch.
+            if is_fk {
+                let mut def_out: Vec<usize> = self
+                    .on_pitch(def)
+                    .into_iter()
+                    .filter(|&i| self.agents[i].slot.position != GK)
+                    .collect();
+                def_out.sort_by(|&a, &b| self.agents[a].slot.x.total_cmp(&self.agents[b].slot.x));
+                let back_n = def_out.len().min(4);
+                let mut back_line: Vec<usize> = def_out.drain(..back_n).collect();
+                let mut mid_line: Vec<usize> = def_out;
+                let spot_frac_def = self.to_frac(def, spot.0);
+                let mid_frac = (spot_frac_def - 0.11).clamp(0.24, 0.52);
+                let back_frac = (mid_frac - 0.12).clamp(0.14, 0.38);
+                let block_cy = (w * 0.5 * 0.72 + spot.1 * 0.28).clamp(16.0, w - 16.0);
+                for (line, depth_f, span) in [(&mut back_line, back_frac, 28.0), (&mut mid_line, mid_frac, 24.0)] {
+                    line.sort_by(|&a, &b| self.y_for(def, self.agents[a].slot.y).total_cmp(&self.y_for(def, self.agents[b].slot.y)));
+                    let n = line.len();
+                    let lx = self.to_x(def, depth_f);
+                    for (k, &i) in line.iter().enumerate() {
+                        let frac = if n <= 1 { 0.0 } else { k as f32 / (n - 1) as f32 - 0.5 };
+                        let y = (block_cy + frac * span).clamp(5.0, w - 5.0);
+                        spots[i] = Some(self.restart_clamp(i, (lx, y)));
+                    }
+                }
+                if let Some(gk) = self.keeper(def) {
+                    spots[gk] = Some((self.to_x(def, 0.055), w / 2.0));
+                }
+            }
         }
         if r.kind != RestartKind::KickOff {
             spots[t] = Some(if r.kind == RestartKind::Penalty { (spot.0 - dir * 2.0, spot.1) } else { spot });
@@ -2677,7 +2902,9 @@ impl Engine {
         let since = self.clock - k.at;
         let lofted = self.bz > HEAD_LOW() || self.bvz > 2.0;
         let mut out: Vec<(usize, (f32, f32))> = Vec::new();
-        let mut best: [Option<(usize, f32, (f32, f32), bool)>; 2] = [None; 2];
+        let mut best_out: [Option<(usize, f32, (f32, f32), bool)>; 2] = [None; 2];
+        // (idx, raw_t, intercept_pt, ok, in_box, dx_from_goal, dy_from_mid)
+        let mut gk_cand: [Option<(usize, f32, (f32, f32), bool, bool, f32, f32)>; 2] = [None; 2];
         for i in 0..self.agents.len().min(22) {
             let a = &self.agents[i];
             if !a.on_pitch || a.busy > 0.4 {
@@ -2687,7 +2914,7 @@ impl Engine {
                 continue;
             }
             let gk = a.slot.position == GK;
-            if gk && a.dive.is_some() {
+            if gk && (a.dive.is_some() || self.shot.is_some()) {
                 continue;
             }
             let max_z = if lofted && !gk {
@@ -2698,18 +2925,43 @@ impl Engine {
                 HEAD_LOW()
             };
             let (t, p, ok) = self.intercept(i, max_z);
+            let team = a.team;
             if gk {
-                // A keeper only comes for what he can win in or near his area.
-                let own = (self.own_goal_x(a.team), self.width() / 2.0);
-                let range = 17.0 + 9.0 * self.beh(i).sweep.max(-0.5);
-                if dist(p, own) > range || self.shot.is_some() {
-                    continue;
+                // Strict GK box discipline: stay in/around the penalty area and
+                // never sprint 20-26m into midfield for contested loose balls.
+                let own_x = self.own_goal_x(team);
+                let mid_y = self.width() / 2.0;
+                let dx_g = (p.0 - own_x).abs();
+                let dy_m = (p.1 - mid_y).abs();
+                let sweep = self.beh(i).sweep.clamp(-0.5, 1.0);
+                let in_box = dx_g <= 14.5 && dy_m <= 17.5;
+                let in_sweep = sweep > 0.25 && dx_g <= (16.5 + 3.5 * sweep) && dy_m <= 19.0;
+                if in_box || in_sweep {
+                    gk_cand[team] = Some((i, t, p, ok, in_box, dx_g, dy_m));
                 }
+                continue;
             }
             let rank = t + if ok { 0.0 } else { 4.0 };
-            let team = a.team;
-            if best[team].is_none_or(|b| rank < b.1) {
-                best[team] = Some((i, rank, p, ok));
+            if best_out[team].is_none_or(|b| rank < b.1) {
+                best_out[team] = Some((i, rank, p, ok));
+            }
+        }
+        let mut best: [Option<(usize, f32, (f32, f32), bool)>; 2] = best_out;
+        for team in 0..2 {
+            if let Some((i, t, p, ok, in_box, dx_g, dy_m)) = gk_cand[team] {
+                let opp_t = best_out[1 - team].map(|b| b.1).unwrap_or(99.0);
+                let own_def_t = best_out[team].map(|b| b.1).unwrap_or(99.0);
+                let six_yard = dx_g <= 7.0 && dy_m <= 9.8;
+                let should_come = if in_box {
+                    (ok || six_yard) && (six_yard || (t + 0.35 < opp_t && t + 0.15 < own_def_t))
+                } else {
+                    // Sweeper-keeper outside the box: only rush if decisively beating everyone.
+                    ok && t + 0.70 < opp_t && t + 0.45 < own_def_t
+                };
+                if should_come {
+                    let rank = t + if ok { 0.0 } else { 4.0 };
+                    best[team] = Some((i, rank, p, ok));
+                }
             }
         }
         let receiver = k.to.filter(|&m| self.agents[m].on_pitch && !k.settled);
@@ -2788,12 +3040,15 @@ impl Engine {
             let def = 1 - self.agents[c].team;
             let pressing = f32::from(self.instr(def).pressing) / 100.0;
             let press_drill = self.sheets[def].drill.pressing;
-            let press_range = (9.0 + 24.0 * pressing) * (0.8 + 0.2 * press_drill);
+            let press_range = (8.5 + 17.5 * pressing) * (0.85 + 0.15 * press_drill);
             let mut by_dist: Vec<usize> = self.on_pitch(def).into_iter().filter(|&i| self.agents[i].slot.position != GK).collect();
             let cp = self.pos(c);
-            // Keen pressers (by role or instruction) count as a little closer.
-            // A defender the carrier has already gone past has to catch him
-            // first, so he counts as much further away.
+            // Zonal pressing discipline:
+            // - Keep hysteresis small (-1.5m) so pressers hand off when the carrier
+            //   dribbles into a teammate's zone instead of chasing across the pitch.
+            // - Penalize leaving one's tactical zone far behind (>15m).
+            // - Protect Centre-Backs from being dragged into midfield unless the
+            //   carrier is right in front of the penalty area (<= 22m).
             let own = self.goal_centre(1 - def);
             let cd = dist(cp, own);
             let eager = |e: &Self, i: usize| {
@@ -2803,7 +3058,15 @@ impl Engine {
                     d += 14.0;
                 }
                 if e.pressers.contains(&i) {
-                    d -= 4.0;
+                    d -= 1.5;
+                }
+                let home = e.shape_target(i, false);
+                let zone_d = dist(cp, home);
+                if zone_d > 15.0 {
+                    d += (zone_d - 15.0) * 0.45;
+                }
+                if e.agents[i].slot.position == CB && cd > 22.0 {
+                    d += 12.0;
                 }
                 let p = e.beh(i).press;
                 if p != 0.0 {
@@ -2814,9 +3077,9 @@ impl Engine {
             };
             by_dist.sort_by(|&a, &b| eager(self, a).total_cmp(&eager(self, b)));
             // Close to goal, more defenders step in whatever the pressing.
-            let danger = dist(cp, self.goal_centre(self.agents[c].team)) < 32.0;
+            let danger = dist(cp, self.goal_centre(self.agents[c].team)) < 24.0;
             let mut count = if danger { 2 } else { 1 + usize::from(pressing > 0.65) };
-            let mut range = if danger { 40.0 } else { press_range };
+            let mut range = if danger { 26.0 } else { press_range.min(26.0) };
             if !danger {
                 // Line of engagement: a low block lets the ball come to it.
                 let engagement = f32::from(self.instr(def).engagement) / 100.0;
@@ -3047,30 +3310,35 @@ impl Engine {
                     let gap = cover_gap.min(d - 1.0).max(2.2);
                     let inside = (self.width() / 2.0 - cp.1).clamp(-2.2, 2.2);
                     let spot = (cp.0 + (own.0 - cp.0) / d * gap, cp.1 + (own.1 - cp.1) / d * gap + inside);
-                    moves.push((i, spot, max * 0.85));
+                    let cover_d = dist(self.pos(i), spot);
+                    let cover_spd = if cover_d > 5.0 { max * 0.82 } else { (cover_d * 1.4).clamp(max * 0.35, max * 0.72) };
+                    moves.push((i, spot, cover_spd));
                     continue;
                 }
             }
             if pressers.contains(&i) {
                 if let Some(c) = carrier {
                     // Close down goal-side of the carrier, between ball and goal.
-                    // Run to where he will be, not where he is.
+                    // Sprint to close distance (>5m), then decelerate smoothly
+                    // into a controlled jockeying stance within 2-4.5m.
                     let ca = &self.agents[c];
-                    // A defender already goal-side steps up to meet him; one
-                    // chasing back runs to where he will be.
                     let own = self.goal_centre(1 - team);
                     let goal_side = dist(self.pos(i), own) < dist((ca.x, ca.y), own) - 0.5;
                     let apart = dist(self.pos(i), (ca.x, ca.y));
-                    let lead = if goal_side { 0.2 } else { (apart / max.max(1.0) + 0.4).min(1.5) };
+                    let lead = if goal_side { 0.12 } else { (apart / max.max(1.0) + 0.25).min(1.1) };
                     let cp = (ca.x + ca.vx * lead, ca.y + ca.vy * lead);
                     let d = dist(cp, own).max(0.1);
-                    // Close to him, a defender in front does not charge past:
-                    // he stays between man and goal, giving ground slowly and
-                    // letting the carrier come on to him.
-                    let gap = if goal_side { (apart - JOCKEY()).clamp(0.8, 6.0).min(d - 0.5).max(0.3) } else { 1.2 };
+                    let gap = if goal_side { (apart - JOCKEY()).clamp(0.85, 5.5).min(d - 0.5).max(0.35) } else { 1.2 };
                     let spot = (cp.0 + (own.0 - cp.0) / d * gap, cp.1 + (own.1 - cp.1) / d * gap);
                     let drill = 0.85 + 0.15 * self.sheets[team].drill.pressing;
-                    moves.push((i, spot, max * (0.85 + 0.15 * self.attr(i, |a| a.work_rate)) * drill));
+                    let base = max * (0.84 + 0.14 * self.attr(i, |a| a.work_rate)) * drill;
+                    let speed = if goal_side && apart < 5.0 {
+                        let jockey_scale = 0.46 + 0.44 * ((apart - 1.5).max(0.0) / 3.5).min(1.0);
+                        base * jockey_scale
+                    } else {
+                        base
+                    };
+                    moves.push((i, spot, speed));
                     continue;
                 }
             }
@@ -3112,6 +3380,7 @@ impl Engine {
                 }
             }
             let mut target = self.shape_target(i, !defending);
+            let mut showing = false;
             // In possession, players ordered to Provoke or Isolate an opponent drift
             // subtly toward that opponent's flank to seek direct 1v1 duels.
             if !defending {
@@ -3121,12 +3390,56 @@ impl Engine {
                         target.1 = (target.1 * 0.55 + op.1 * 0.45).clamp(2.0, self.width() - 2.0);
                     }
                 }
+                // Off-ball passing-lane support: if an opponent sits inside the
+                // passing lane between the ball carrier and this nearby teammate
+                // (cover shadow), step 3.2m laterally out of the shadow to create
+                // a clean passing triangle!
+                if self.agents[i].slot.position != GK {
+                    if let Some(c) = carrier.filter(|&c| self.agents[c].team == team) {
+                        let cp = self.pos(c);
+                        let lane_len = dist(cp, target);
+                        if (8.0..=26.0).contains(&lane_len) {
+                            let mut worst: Option<(f32, (f32, f32))> = None;
+                            for o in self.on_pitch(1 - team) {
+                                if self.agents[o].slot.position == GK {
+                                    continue;
+                                }
+                                let op = self.pos(o);
+                                let (sd, along) = segment_distance(op, cp, target);
+                                if along > 0.15 && along < 0.92 && sd < 2.2 {
+                                    if worst.is_none_or(|w| sd < w.0) {
+                                        worst = Some((sd, op));
+                                    }
+                                }
+                            }
+                            if let Some((_, bp)) = worst {
+                                let (l, w) = (self.length(), self.width());
+                                let ux = (target.0 - cp.0) / lane_len;
+                                let uy = (target.1 - cp.1) / lane_len;
+                                let (nx, ny) = (-uy, ux);
+                                let side_dot = (bp.0 - cp.0) * nx + (bp.1 - cp.1) * ny;
+                                let step_dir = if side_dot.abs() > 0.05 {
+                                    if side_dot > 0.0 { -1.0 } else { 1.0 }
+                                } else {
+                                    // Exact collinearity tie-break: step toward pitch centre (mirror-symmetric).
+                                    let to_mid_y = w * 0.5 - target.1;
+                                    if to_mid_y * ny >= 0.0 { 1.0 } else { -1.0 }
+                                };
+                                target.0 = (target.0 + nx * step_dir * 3.2).clamp(2.5, l - 2.5);
+                                target.1 = (target.1 + ny * step_dir * 3.2).clamp(2.5, w - 2.5);
+                                showing = true;
+                            }
+                        }
+                    }
+                }
             }
             let urgency = dist(self.pos(i), target);
             let speed = if urgency > 8.0 {
                 max * 0.85
             } else if defending {
                 (urgency * 1.6).min(max * 0.85)
+            } else if showing {
+                (urgency * 1.25).min(max * 0.72)
             } else {
                 (urgency * 0.9).min(max * 0.6)
             };
@@ -3309,7 +3622,20 @@ impl Engine {
                 let (wx, wy) = if d > 0.05 { (dx / d * want, dy / d * want) } else { (0.0, 0.0) };
                 let (ax, ay) = (wx - a.vx, wy - a.vy);
                 let da = (ax * ax + ay * ay).sqrt();
-                let lim = (2.6 + 3.2 * quick + 1.0 * agile) * DT;
+                let cur_s = (a.vx * a.vx + a.vy * a.vy).sqrt();
+                let turn_factor = if cur_s > 1.8 && want > 0.8 {
+                    let align = ((a.vx * wx + a.vy * wy) / (cur_s * want)).clamp(-1.0, 1.0);
+                    if align < 0.35 {
+                        // Planting a foot to brake or cut sharply arcs smoothly based on agility.
+                        let t = ((0.35 - align) / 1.35).clamp(0.0, 1.0);
+                        1.0 - t * (0.36 - 0.12 * agile)
+                    } else {
+                        1.0
+                    }
+                } else {
+                    1.0
+                };
+                let lim = (2.6 + 3.2 * quick + 1.0 * agile) * turn_factor * DT;
                 if da > lim {
                     a.vx += ax / da * lim;
                     a.vy += ay / da * lim;
