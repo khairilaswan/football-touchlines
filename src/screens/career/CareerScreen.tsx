@@ -696,7 +696,29 @@ export default function CareerScreen({
             </div>
           </div>
           <div className="gh-sub">
-            <div className="gh-tabs" ref={setTabSlot} />
+            {activeHub?.item.subtabs && activeHub.item.subtabs.length > 1 ? (
+              <div className="gh-tabs hub-header-tabs" role="tablist" aria-label={`${activeHub.item.label} sections`}>
+                {activeHub.item.subtabs.map((s) => (
+                  <button
+                    key={s.key}
+                    type="button"
+                    role="tab"
+                    aria-selected={tab === s.key}
+                    className={`hub-htab ${tab === s.key ? "active" : ""}`}
+                    data-tip={s.tip}
+                    onClick={() => {
+                      if (s.key === "competitions") setCompPage(null);
+                      setTab(s.key);
+                    }}
+                  >
+                    <span>{s.label}</span>
+                    {s.badge && <span className="badge">{s.badge}</span>}
+                  </button>
+                ))}
+              </div>
+            ) : (
+              <div className="gh-tabs" ref={setTabSlot} />
+            )}
             <LocationBar refresh={refresh} onChange={reload} onOpen={() => setTab("schedule")} onOngoing={setOngoing} />
           </div>
         </header>
@@ -712,24 +734,7 @@ export default function CareerScreen({
             </div>
           )}
           {activeHub?.item.subtabs && activeHub.item.subtabs.length > 1 && (
-            <div className="hub-subnav" role="tablist" aria-label={`${activeHub.item.label} sections`}>
-              {activeHub.item.subtabs.map((s) => (
-                <button
-                  key={s.key}
-                  role="tab"
-                  aria-selected={tab === s.key}
-                  className={`hub-subtab ${tab === s.key ? "active" : ""}`}
-                  data-tip={s.tip}
-                  onClick={() => {
-                    if (s.key === "competitions") setCompPage(null);
-                    setTab(s.key);
-                  }}
-                >
-                  <span>{s.label}</span>
-                  {s.badge && <span className="badge">{s.badge}</span>}
-                </button>
-              ))}
-            </div>
+            <div className="child-tabs-slot" ref={setTabSlot} />
           )}
           <Suspense fallback={<p className="muted">Loading…</p>}>
           {tab === "home" && <HomePanel header={header} refresh={refresh} onTab={setTab} onChange={reload} onResume={setResume} />}

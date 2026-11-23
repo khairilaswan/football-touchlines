@@ -230,7 +230,7 @@ export default function MatchScreen({
       frame,
     );
     drawPitch(ctx, cssW, cssH, L, W, nets);
-    const { sx, sy, ox } = pxScale(cssW, cssH, L, W);
+    const { sx, sy, ox, oy } = pxScale(cssW, cssH, L, W);
     const f0 = Math.floor(frame),
       f1 = Math.min(total - 1, f0 + 1),
       t = frame - f0;
@@ -261,7 +261,7 @@ export default function MatchScreen({
       const kx = 3 + i * 2;
       if (at(f0, kx) < 0 && at(f0, kx + 1) < 0) continue;
       const x = ox + lerp(kx) * sx,
-        y = lerp(kx + 1) * sy;
+        y = oy + lerp(kx + 1) * sy;
       const team = i < 11 ? 0 : 1;
       const gk = i % 11 === 0;
       let fill = team === 0 ? home.kit_primary : awayPrimary;
@@ -290,14 +290,14 @@ export default function MatchScreen({
       const i = slots.indexOf(om.player);
       const kx = 3 + i * 2;
       const pf = Math.min(total - 1, om.pass);
-      const man = i >= 0 && at(f0, kx) >= 0 ? { x: ox + lerp(kx) * sx, y: lerp(kx + 1) * sy } : null;
+      const man = i >= 0 && at(f0, kx) >= 0 ? { x: ox + lerp(kx) * sx, y: oy + lerp(kx + 1) * sy } : null;
       const then = i >= 0 && at(pf, kx) >= 0 ? ox + (at(pf, kx) / 10) * sx : null;
       drawOffsideLine(ctx, ox + om.line * sx, cssH, r, man, then, frame < om.pass + replay.fps * 0.6);
     }
     // Ball, with a shadow that grows with height.
     const bm = lerp(0),
       bx = ox + bm * sx,
-      by = lerp(1) * sy,
+      by = oy + lerp(1) * sy,
       bz = Math.max(0, lerp(2));
     const inNet = nets.find((n) => (n.side === 0 ? bm < 2 : bm > L - 2));
     const pushed = inNet ? (inNet.side === 0 ? -1 : 1) * 1.1 * inNet.amp * sx : 0;

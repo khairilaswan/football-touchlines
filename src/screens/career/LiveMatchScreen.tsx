@@ -6,6 +6,9 @@ import Tabs from "../../ui/Tabs";
 import { clash, eventMinute, ink } from "./MatchScreen";
 import { roleShort } from "./tactics/controls";
 import {
+  createOfficialsState,
+  drawDugouts,
+  drawMatchEffects,
   drawOfficials,
   drawPitch,
   drawPitchAtmosphere,
@@ -18,6 +21,10 @@ import {
   pxScale,
   SHOUT_GLYPH,
   SHOUT_SHOW_SECONDS,
+  stepOfficials,
+  type OfficialsState,
+  type PitchFx,
+  type WarmingSub,
 } from "./live/pitchDraw";
 import { buildCommentary, DEFAULT_MOMENTS, keyFrames, MOMENT_CHOICES, type Line, type MomentKind, type OffsideMark, type Sample, type Who } from "./live/commentary";
 import { drawOffsideLine } from "./live/offside";
@@ -245,6 +252,9 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
   });
   const [tacOverlay, setTacOverlay] = useState<boolean>(() => localStorage.getItem("fsw.tac_overlay") === "1");
   const camRef = useRef<{ x: number; y: number } | null>(null);
+  const officialsRef = useRef<OfficialsState>(createOfficialsState(start.pitch_length, start.pitch_width));
+  const lastHolderTeamRef = useRef<number | null>(null);
+  const [eventPill, setEventPill] = useState<{ tag: string; detail: string; tone: "set" | "foul" | "card" | "sub" | "var"; key: number } | null>(null);
   const [varBanner, setVarBanner] = useState<{ text: string; tone: "check" | "good" | "bad"; key: number } | null>(null);
   const varSeen = useRef(0);
   const varTimers = useRef<number[]>([]);
@@ -472,7 +482,7 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
     return () => cancelAnimationFrame(id);
   }, [replay, fps]);
 
-  // Moments that just happened on screen: banners, replays, breaks, incidents.
+  // Moments that just happened on screen: banners, status pills, replays, breaks, incidents.
   useEffect(() => {
     const from = lastSeen.current;
     if (frame <= from) return;
@@ -486,20 +496,46 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
       } else if (k.type === "red") {
         setFlash({ title: "RED CARD", sub: `${name(k.player)} · ${teamName(e.team)} · ${eventMinute(e)}`, tone: "red", key: e.frame });
         if (autoReplay) pendingReplay.current = { at: e.frame + fps * 2.5, from: Math.max(0, e.frame - fps * 7), to: e.frame + fps * 1, label: `Replay: ${name(k.player)} is sent off` };
+      } else if (k.type === "yellow") {
+        setEventPill({ tag: "YELLOW CARD", detail: `${short(k.player)} · ${teamName(e.team)}`, tone: "card", key: e.frame * 10 + 1 });
+      } else if (k.type === "substitution") {
+        setEventPill({ tag: "SUB", detail: `${teamName(e.team)}: ${short(k.on)} ▲ ${short(k.off)} ▼`, tone: "sub", key: e.frame * 10 + 2 });
       }
     }
     for (const n of notes.filter((n) => n.frame > from && n.frame <= frame)) {
-      if (n.kind.type === "penalty") setFlash({ title: "PENALTY", sub: `${teamName(n.team)} · ${name(n.kind.taker)} to take it`, tone: "penalty", key: n.frame });
-      // A big chance flagged offside gets a replay with the line drawn.
       const k = n.kind;
-      if (k.type === "offside" && k.chance && autoReplay && k.line && k.pass_frame) {
-        pendingReplay.current = {
-          at: n.frame + fps * 2,
-          from: Math.max(0, k.pass_frame - fps * 4),
-          to: n.frame + fps * 1,
-          label: `Replay: ${name(k.player)} offside`,
-          offside: { player: k.player, line: k.line, pass: k.pass_frame },
-        };
+      if (k.type === "penalty") {
+        setFlash({ title: "PENALTY", sub: `${teamName(n.team)} · ${name(k.taker)} to take it`, tone: "penalty", key: n.frame });
+      } else if (k.type === "foul") {
+        setEventPill({ tag: "FOUL", detail: `${short(k.offender)} on ${short(k.victim)}`, tone: "foul", key: n.frame * 10 + 3 });
+      } else if (k.type === "tactical_foul") {
+        setEventPill({ tag: "TACTICAL FOUL", detail: `${short(k.offender)} stops counter`, tone: "card", key: n.frame * 10 + 4 });
+      } else if (k.type === "advantage") {
+        setEventPill({ tag: "ADVANTAGE", detail: `Ref waves play on (${teamName(1 - n.team)})`, tone: "foul", key: n.frame * 10 + 5 });
+      } else if (k.type === "penalty_waved") {
+        setEventPill({ tag: "NO PENALTY", detail: `Ref waves away ${teamName(n.team)} appeal`, tone: "foul", key: n.frame * 10 + 6 });
+      } else if (k.type === "corner") {
+        setEventPill({ tag: "CORNER", detail: `${teamName(n.team)} · ${short(k.taker)}`, tone: "set", key: n.frame * 10 + 7 });
+      } else if (k.type === "free_kick") {
+        setEventPill({ tag: "FREE KICK", detail: `${teamName(n.team)} · ${short(k.taker)}`, tone: "set", key: n.frame * 10 + 8 });
+      } else if (k.type === "throw_in") {
+        setEventPill({ tag: k.long ? "LONG THROW" : "THROW-IN", detail: `${teamName(n.team)} · ${short(k.taker)}`, tone: "set", key: n.frame * 10 + 9 });
+      } else if (k.type === "goal_kick") {
+        setEventPill({ tag: "GOAL KICK", detail: `${teamName(n.team)} · ${short(k.taker)}`, tone: "set", key: n.frame * 10 + 10 });
+      } else if (k.type === "woodwork") {
+        setEventPill({ tag: k.bar ? "CROSSBAR!" : "POST!", detail: `${short(k.player)} hits the woodwork`, tone: "card", key: n.frame * 10 + 11 });
+      } else if (k.type === "offside") {
+        setEventPill({ tag: "OFFSIDE", detail: `Flag up · ${short(k.player)}`, tone: "foul", key: n.frame * 10 + 12 });
+        // A big chance flagged offside gets a replay with the line drawn.
+        if (k.chance && autoReplay && k.line && k.pass_frame) {
+          pendingReplay.current = {
+            at: n.frame + fps * 2,
+            from: Math.max(0, k.pass_frame - fps * 4),
+            to: n.frame + fps * 1,
+            label: `Replay: ${name(k.player)} offside`,
+            offside: { player: k.player, line: k.line, pass: k.pass_frame },
+          };
+        }
       }
     }
     const pr = pendingReplay.current;
@@ -515,6 +551,12 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
     const t = window.setTimeout(() => setFlash(null), 3200);
     return () => window.clearTimeout(t);
   }, [flash]);
+
+  useEffect(() => {
+    if (!eventPill) return;
+    const t = window.setTimeout(() => setEventPill(null), 2600);
+    return () => window.clearTimeout(t);
+  }, [eventPill]);
 
   // Half-time: stop the picture at the break and wait for the manager.
   useEffect(() => {
@@ -555,13 +597,20 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
   }, [frame, incident, dialog, replay, start.controls, side, name, teamName]);
 
   const ended = engineDone && frame >= frameCount - 1.01;
-  // The crowd: follows the events as they appear on screen, scaled by away support share & match atmosphere.
+  // The crowd: follows events & notes as they appear on screen, scaled by away support share & atmosphere.
   const awayShare = start.attendance && start.attendance > 0 ? (start.away_attendance ?? 0) / start.attendance : 0.08;
   const atmoMult =
     start.atmosphere === "cauldron" ? 1.35 : start.atmosphere === "electric" ? 1.24 : start.atmosphere === "heated" ? 1.12 : 1.0;
+  const liveScoreDiff = events.reduce(
+    (d, e) => (e.frame <= frame && e.kind.type === "goal" && e.team < 2 ? d + (e.team === 0 ? 1 : -1) : d),
+    0,
+  );
   const triggerCrowd = useCrowd({
     events,
+    notes,
     frame,
+    minute: shown.minute,
+    scoreDiff: liveScoreDiff,
     playing,
     quiet: !!replay || atBreak,
     ended: fullTime,
@@ -585,16 +634,22 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
       const key = Date.now();
       const reason = disallowed.kind.reason;
       const homeScoring = disallowed.team === 0;
-      setVarBanner({ text: `VAR CHECK — Reviewing ${name(disallowed.kind.scorer)}'s goal…`, tone: "check", key });
+      const scorerName = name(disallowed.kind.scorer);
+      setVarBanner({ text: `VAR CHECK — Reviewing ${scorerName}'s goal…`, tone: "check", key });
       triggerCrowd("var_check");
+      // Brief dramatic playback hold when watching live at normal speed so the VAR check lands!
+      const shouldHold = playing && speed <= 4;
+      if (shouldHold) setPlaying(false);
       const t1 = window.setTimeout(() => {
         setVarBanner({ text: `NO GOAL! VAR DISALLOWED — ${reason}`, tone: "bad", key: key + 1 });
+        setFlash({ title: "NO GOAL!", sub: `VAR rules out ${scorerName}'s strike · ${reason}`, tone: "red", key: key + 1 });
         triggerCrowd(homeScoring ? "var_boo" : "var_roar");
+        if (shouldHold) setPlaying(true);
         const t2 = window.setTimeout(() => {
           setVarBanner((cur) => (cur && cur.key === key + 1 ? null : cur));
-        }, 2200);
+        }, 2400);
         varTimers.current.push(t2);
-      }, 1600);
+      }, 1450);
       varTimers.current.push(t1);
       return;
     }
@@ -618,7 +673,7 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
       varTimers.current.push(t2);
     }, 1500);
     varTimers.current.push(t1);
-  }, [frame, events, notes, varEnabled, speed, replay, triggerCrowd, name]);
+  }, [frame, events, notes, varEnabled, speed, replay, playing, triggerCrowd, name]);
 
   useEffect(() => {
     return () => {
@@ -705,10 +760,11 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
         b = at(f1, k);
       return (a + (b - a) * t) / 10;
     };
-    const { sx, sy, ox } = pxScale(cssW, cssH, L, W);
+    const { sx, sy, ox, oy } = pxScale(cssW, cssH, L, W);
     const bm = fx(lerp(0)),
+      bym = fy(lerp(1)),
       bx = ox + bm * sx,
-      by = fy(lerp(1)) * sy,
+      by = oy + bym * sy,
       bz = Math.max(0, lerp(2));
 
     // Broadcast Zoom camera (1.45x) smoothly tracking ball with clamped bounds.
@@ -746,7 +802,7 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
       evening: start.atmosphere === "electric" || start.atmosphere === "cauldron",
       tick: viewFrame,
     });
-    if (liveHeatGrid && !replay) paintHeat(ctx, liveHeatGrid, sx, sy, ox, L, W, flip);
+    if (liveHeatGrid && !replay) paintHeat(ctx, liveHeatGrid, sx, sy, ox, oy, L, W, flip);
 
     const slots = [...start.slot_players];
     for (const e of events) {
@@ -760,10 +816,33 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
     const awaySecondary = awayPrimary === away.kit_primary ? away.kit_secondary : away.kit_primary;
     const r = Math.max(6, 1.25 * sx);
 
-    // Find closest player to the ball (for possession halo & Auto name labels).
+    // Manager dugouts, technical areas, and animated warming-up substitutes along bottom apron.
+    const warmingSubs: WarmingSub[] = (shown.bench_prep ?? [])
+      .filter((bp) => bp.warming !== null)
+      .map((bp) => {
+        const p = known.get(bp.player);
+        return {
+          team: (bp.team === 0 ? 0 : 1) as 0 | 1,
+          colour: bp.team === 0 ? home.kit_primary : awayPrimary,
+          edge: bp.team === 0 ? home.kit_secondary : awaySecondary,
+          number: p?.player.number ?? 12,
+        };
+      });
+    drawDugouts(ctx, cssW, cssH, L, W, {
+      homeColour: home.kit_primary,
+      awayColour: awayPrimary,
+      homeShort: home.short_name,
+      awayShort: away.short_name,
+      flip,
+      warmingSubs,
+      tick: viewFrame,
+      r,
+    });
+
+    // Find closest player to the ball (for possession halo, Auto labels, and steal crowd trigger).
     let carrierIdx = -1;
     let carrierDist = Infinity;
-    const coords: ({ x: number; y: number; team: number; gk: boolean; angle: number } | null)[] = new Array(22).fill(null);
+    const coords: ({ x: number; y: number; xm: number; ym: number; team: number; gk: boolean; angle: number } | null)[] = new Array(22).fill(null);
     const fPrev = Math.max(0, f0 - 2);
     for (let i = 0; i < 22; i++) {
       const kx = 3 + i * 2;
@@ -771,8 +850,8 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
       const xm = fx(lerp(kx));
       const ym = fy(lerp(kx + 1));
       const x = ox + xm * sx;
-      const y = ym * sy;
-      const d2 = (xm - bm) ** 2 + (ym - fy(lerp(1))) ** 2;
+      const y = oy + ym * sy;
+      const d2 = (xm - bm) ** 2 + (ym - bym) ** 2;
       if (d2 < carrierDist) {
         carrierDist = d2;
         carrierIdx = i;
@@ -783,9 +862,19 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
       const mvx = xm - pxm;
       const mvy = ym - pym;
       const angle = mvx * mvx + mvy * mvy > 0.04 ? Math.atan2(mvy, mvx) : Math.atan2(by - y, bx - x);
-      coords[i] = { x, y, team: i < 11 ? 0 : 1, gk: i % 11 === 0, angle };
+      coords[i] = { x, y, xm, ym, team: i < 11 ? 0 : 1, gk: i % 11 === 0, angle };
     }
     if (carrierDist > 2.6 * 2.6) carrierIdx = -1;
+
+    // Reactive home crowd burst whenever the home side cleanly steals possession from the away side!
+    if (playing && !replay && !atBreak && speed <= 8 && carrierIdx >= 0) {
+      const curTeam = carrierIdx < 11 ? 0 : 1;
+      const prevTeam = lastHolderTeamRef.current;
+      if (prevTeam === 1 && curTeam === 0 && carrierIdx !== 0) {
+        triggerCrowd("steal_home");
+      }
+      lastHolderTeamRef.current = curTeam;
+    }
 
     // Optional live tactical overlay: dashed defensive line heights for both sides.
     if (tacOverlay) {
@@ -795,7 +884,7 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
         homeOutfield.length > 0 ? (flip ? Math.max(...homeOutfield.map((c) => c.x)) : Math.min(...homeOutfield.map((c) => c.x))) : null;
       const awayLineX =
         awayOutfield.length > 0 ? (flip ? Math.min(...awayOutfield.map((c) => c.x)) : Math.max(...awayOutfield.map((c) => c.x))) : null;
-      drawTacticalLines(ctx, homeLineX, awayLineX, cssH, home.kit_primary, awayPrimary);
+      drawTacticalLines(ctx, homeLineX, awayLineX, oy, W * sy, home.kit_primary, awayPrimary);
     }
 
     if (trails) {
@@ -810,8 +899,8 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
           const x = data[f * fl + kx],
             y = data[f * fl + kx + 1];
           if (x < 0 && y < 0) continue;
-          if (!started) ctx.moveTo(ox + fx(x / 10) * sx, fy(y / 10) * sy);
-          else ctx.lineTo(ox + fx(x / 10) * sx, fy(y / 10) * sy);
+          if (!started) ctx.moveTo(ox + fx(x / 10) * sx, oy + fy(y / 10) * sy);
+          else ctx.lineTo(ox + fx(x / 10) * sx, oy + fy(y / 10) * sy);
           started = true;
         }
         ctx.strokeStyle = colour;
@@ -824,9 +913,60 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
       trail(0, "#ffffff");
     }
 
-    // Referee & touchline assistants (assistant raises orange flag on recent offside).
-    const recentOffside = notes.some((n) => n.kind.type === "offside" && viewFrame >= n.frame && viewFrame <= n.frame + fps * 4);
-    drawOfficials(ctx, bm, fy(lerp(1)), L, W, ox, sx, sy, r, recentOffside);
+    // Compute real 2nd-last defender X positions (screen-oriented metres) for both halves
+    // so both Assistant Referees genuinely track the live offside lines.
+    const leftDefTeam = flip ? 1 : 0;
+    const rightDefTeam = 1 - leftDefTeam;
+    const leftDefs = coords
+      .filter((c): c is NonNullable<typeof c> => c !== null && c.team === leftDefTeam)
+      .map((c) => c.xm)
+      .sort((a, b) => a - b);
+    const rightDefs = coords
+      .filter((c): c is NonNullable<typeof c> => c !== null && c.team === rightDefTeam)
+      .map((c) => c.xm)
+      .sort((a, b) => b - a);
+    const leftOffsideLineX = leftDefs.length >= 2 ? leftDefs[1] : L * 0.25;
+    const rightOffsideLineX = rightDefs.length >= 2 ? rightDefs[1] : L * 0.75;
+
+    // Check recent foul/card/penalty so the referee jogs toward the incident & blows whistle ring.
+    const recentCallNote = notes.find(
+      (n) =>
+        (n.kind.type === "foul" || n.kind.type === "tactical_foul" || n.kind.type === "penalty") &&
+        viewFrame >= n.frame &&
+        viewFrame <= n.frame + fps * 2.2,
+    );
+    const recentCardEv = events.find(
+      (e) => (e.kind.type === "yellow" || e.kind.type === "red") && viewFrame >= e.frame && viewFrame <= e.frame + fps * 2.8,
+    );
+    let incidentSpot: { x: number; y: number } | null = null;
+    if (recentCardEv && (recentCardEv.kind.type === "yellow" || recentCardEv.kind.type === "red")) {
+      const ci = slots.indexOf(recentCardEv.kind.player);
+      const cp = ci >= 0 ? coords[ci] : null;
+      if (cp) incidentSpot = { x: cp.xm, y: cp.ym };
+    } else if (recentCallNote) {
+      incidentSpot = { x: bm, y: bym };
+    }
+    const whistleRefFrame = recentCardEv ? recentCardEv.frame : recentCallNote ? recentCallNote.frame : -1;
+    const whistlePulse =
+      whistleRefFrame >= 0 && viewFrame - whistleRefFrame <= fps * 1.15
+        ? Math.max(0, 1 - (viewFrame - whistleRefFrame) / (fps * 1.15))
+        : 0;
+    const recentOffsideNote = notes.find((n) => n.kind.type === "offside" && viewFrame >= n.frame && viewFrame <= n.frame + fps * 3.8);
+    const offsideSide: "right" | "left" | null = recentOffsideNote ? (bm >= L * 0.5 ? "right" : "left") : null;
+
+    const officials = stepOfficials(officialsRef.current, {
+      bxM: bm,
+      byM: bym,
+      L,
+      W,
+      viewFrame,
+      fps,
+      flip,
+      rightOffsideLineX,
+      leftOffsideLineX,
+      incidentSpot,
+    });
+    drawOfficials(ctx, officials, { L, W, ox, oy, sx, sy, r, offsideSide, whistlePulse });
 
     // Recent save / shot triggers goalkeeper dive arms visual.
     const recentSave = events.some((e) => (e.kind.type === "save" || e.kind.type === "shot") && viewFrame >= e.frame - fps * 0.4 && viewFrame <= e.frame + fps * 1.1);
@@ -875,7 +1015,7 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
       const i = slots.indexOf(o.player);
       const kx = 3 + i * 2;
       const pf = Math.min(total - 1, Math.max(0, o.pass));
-      const man = i >= 0 && at(f0, kx) >= 0 ? { x: ox + fx(lerp(kx)) * sx, y: fy(lerp(kx + 1)) * sy } : null;
+      const man = i >= 0 && at(f0, kx) >= 0 ? { x: ox + fx(lerp(kx)) * sx, y: oy + fy(lerp(kx + 1)) * sy } : null;
       const then = i >= 0 && at(pf, kx) >= 0 ? ox + fx(at(pf, kx) / 10) * sx : null;
       drawOffsideLine(ctx, ox + fx(o.line) * sx, cssH, r, man, then, viewFrame < o.pass + fps * 0.6);
     }
@@ -897,7 +1037,7 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
     for (const [i, b] of bubble) {
       const kx = 3 + i * 2;
       if (at(f0, kx) < 0 && at(f0, kx + 1) < 0) continue;
-      drawShoutBubble(ctx, ox + fx(lerp(kx)) * sx, fy(lerp(kx + 1)) * sy, r, b.glyph, b.alpha);
+      drawShoutBubble(ctx, ox + fx(lerp(kx)) * sx, oy + fy(lerp(kx + 1)) * sy, r, b.glyph, b.alpha);
     }
     // What players shouted back from the pitch.
     const nowMs = performance.now();
@@ -907,12 +1047,12 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
       if (i < 0) continue;
       const kx = 3 + i * 2;
       if (at(f0, kx) < 0 && at(f0, kx + 1) < 0) continue;
-      drawSpeech(ctx, ox + fx(lerp(kx)) * sx, fy(lerp(kx + 1)) * sy, r, sp.text, cssW);
+      drawSpeech(ctx, ox + fx(lerp(kx)) * sx, oy + fy(lerp(kx + 1)) * sy, r, sp.text, cssW);
     }
     // Fast shot-power ball streak!
     const fPrevBall = Math.max(0, f0 - 2);
     const pbx = ox + fx(at(fPrevBall, 0) / 10) * sx;
-    const pby = fy(at(fPrevBall, 1) / 10) * sy;
+    const pby = oy + fy(at(fPrevBall, 1) / 10) * sy;
     const ballSpeedPx = Math.hypot(bx - pbx, by - pby);
     if (ballSpeedPx > r * 2.2) {
       const grad = ctx.createLinearGradient(pbx, pby, bx, by);
@@ -940,6 +1080,90 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
     ctx.strokeStyle = "#111";
     ctx.lineWidth = 1;
     ctx.stroke();
+
+    // Rich 2D broadcast match animations (cards, goal shockwave/sparkles, VAR box, penalty spotlight, woodwork, save ring, free-kick spray).
+    const matchFx: PitchFx = {};
+    if (recentCardEv && (recentCardEv.kind.type === "yellow" || recentCardEv.kind.type === "red")) {
+      const ci = slots.indexOf(recentCardEv.kind.player);
+      const cp = ci >= 0 ? coords[ci] : null;
+      if (cp) {
+        matchFx.card = {
+          x: cp.x,
+          y: cp.y,
+          kind: recentCardEv.kind.type,
+          progress: Math.min(1, (viewFrame - recentCardEv.frame) / (fps * 2.8)),
+        };
+      }
+    }
+    const recentGoalEv = events.find((e) => e.kind.type === "goal" && viewFrame >= e.frame && viewFrame <= e.frame + fps * 2.6);
+    if (recentGoalEv && recentGoalEv.kind.type === "goal") {
+      const goalSideRaw: 0 | 1 = ballAt(recentGoalEv.frame) < L / 2 ? 0 : 1;
+      const goalSide: 0 | 1 = flip ? ((1 - goalSideRaw) as 0 | 1) : goalSideRaw;
+      const si = slots.indexOf(recentGoalEv.kind.scorer);
+      const sp = si >= 0 ? coords[si] : null;
+      matchFx.goal = {
+        side: goalSide,
+        colour: recentGoalEv.team === 0 ? home.kit_primary : awayPrimary,
+        scorer: sp ? { x: sp.x, y: sp.y } : null,
+        progress: Math.min(1, (viewFrame - recentGoalEv.frame) / (fps * 2.6)),
+      };
+    }
+    const recentVarDis = notes.find((n) => n.kind.type === "var_disallowed" && viewFrame >= n.frame && viewFrame <= n.frame + fps * 3.8);
+    if (recentVarDis) {
+      const attackRight = (recentVarDis.team === 0) !== flip;
+      matchFx.varBox = {
+        side: attackRight ? 1 : 0,
+        disallowed: true,
+        progress: Math.min(1, (viewFrame - recentVarDis.frame) / (fps * 3.8)),
+      };
+    } else if (varBanner && varBanner.tone === "check") {
+      matchFx.varBox = {
+        side: bm >= L / 2 ? 1 : 0,
+        disallowed: false,
+        progress: (viewFrame % (fps * 2)) / (fps * 2),
+      };
+    }
+    const recentPen = notes.find((n) => n.kind.type === "penalty" && viewFrame >= n.frame && viewFrame <= n.frame + fps * 4.5);
+    if (recentPen) {
+      const attackRight = (recentPen.team === 0) !== flip;
+      matchFx.penalty = {
+        side: attackRight ? 1 : 0,
+        progress: Math.min(1, (viewFrame - recentPen.frame) / (fps * 4.5)),
+      };
+    }
+    const recentWood = notes.find((n) => n.kind.type === "woodwork" && viewFrame >= n.frame && viewFrame <= n.frame + fps * 1.2);
+    if (recentWood) {
+      const attackRight = (recentWood.team === 0) !== flip;
+      matchFx.woodwork = {
+        side: attackRight ? 1 : 0,
+        progress: Math.min(1, (viewFrame - recentWood.frame) / (fps * 1.2)),
+      };
+    }
+    const recentSaveEv = events.find((e) => e.kind.type === "save" && viewFrame >= e.frame && viewFrame <= e.frame + fps * 1.0);
+    if (recentSaveEv && recentSaveEv.kind.type === "save") {
+      const ki = slots.indexOf(recentSaveEv.kind.keeper);
+      const kp = ki >= 0 ? coords[ki] : null;
+      if (kp) {
+        matchFx.save = {
+          x: kp.x,
+          y: kp.y,
+          progress: Math.min(1, (viewFrame - recentSaveEv.frame) / (fps * 1.0)),
+        };
+      }
+    }
+    const recentFk = notes.find((n) => n.kind.type === "free_kick" && viewFrame >= n.frame && viewFrame <= n.frame + fps * 3.0);
+    if (recentFk) {
+      const attackRight = (recentFk.team === 0) !== flip;
+      matchFx.freeKick = {
+        bx,
+        by,
+        goalX: attackRight ? ox + L * sx : ox,
+        goalY: oy + (W * sy) / 2,
+        progress: Math.min(1, (viewFrame - recentFk.frame) / (fps * 3.0)),
+      };
+    }
+    drawMatchEffects(ctx, cssW, cssH, L, W, r, matchFx);
+
     ctx.restore();
 
     // Attack-direction labels fixed in screen space (stays readable in Zoom mode).
@@ -952,7 +1176,7 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
     ctx.textAlign = "right";
     ctx.fillText(homeRight ? `← ${away.short_name}` : `${away.short_name} →`, cssW - ox - 6, 4);
     }
-  }, [viewFrame, replay, frameCount, events, notes, home, away, known, shown, start, fl, trails, marks, box, periods, speech, liveHeatGrid, cameraMode, nameMode, tacOverlay]);
+  }, [viewFrame, replay, frameCount, events, notes, home, away, known, shown, start, fl, trails, marks, box, periods, speech, liveHeatGrid, cameraMode, nameMode, tacOverlay, playing, atBreak, speed, varBanner, triggerCrowd]);
 
   const shownEvents = events.filter((e) => e.frame <= frame);
   const score = [0, 0];
@@ -1679,6 +1903,9 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
             {ended ? "Full time" : atBreak ? "Break" : clock(periods, fps, frame)}
             {pens && pens.kind.type === "penalties" && ` · ${pens.kind.home}–${pens.kind.away} pens`}
           </span>
+          <span className="score-xg" data-tip="Live Expected Goals (xG)">
+            xG {shown.stats[0].xg.toFixed(2)} – {shown.stats[1].xg.toFixed(2)}
+          </span>
         </div>
         <div className="team">
           {away.name}
@@ -1798,6 +2025,12 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
             {varBanner && (
               <div key={varBanner.key} className={`var-banner var-${varBanner.tone}`} role="status">
                 <span className="var-tag">VAR</span> {varBanner.text}
+              </div>
+            )}
+            {eventPill && !varBanner && !flash && (
+              <div key={eventPill.key} className={`event-pill pill-${eventPill.tone}`} role="status">
+                <span className="event-pill-tag">{eventPill.tag}</span>
+                <span className="event-pill-detail">{eventPill.detail}</span>
               </div>
             )}
             {replay && (

@@ -1033,7 +1033,7 @@ function Clips({ c, start = 0 }: { c: Extract<Chart, { type: "clips" }>; start?:
     if (!ctx) return;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     drawPitch(ctx, cssW, cssH, L, Wd);
-    const { sx, sy, ox } = pxScale(cssW, cssH, L, Wd);
+    const { sx, sy, ox, oy } = pxScale(cssW, cssH, L, Wd);
     const base = Math.min(frame, total - 1) * fl;
     const f = cur.frames;
     const r = Math.max(4, cssW / 110);
@@ -1042,7 +1042,7 @@ function Clips({ c, start = 0 }: { c: Extract<Chart, { type: "clips" }>; start?:
         y = f[base + 4 + 2 * k];
       if (x < 0 && y < 0) continue;
       ctx.beginPath();
-      ctx.arc(ox + (x / 10) * sx, (y / 10) * sy, r, 0, Math.PI * 2);
+      ctx.arc(ox + (x / 10) * sx, oy + (y / 10) * sy, r, 0, Math.PI * 2);
       ctx.fillStyle = k < 11 ? c.home_colour : c.away_colour;
       ctx.fill();
       ctx.lineWidth = 1.2;
@@ -1051,7 +1051,7 @@ function Clips({ c, start = 0 }: { c: Extract<Chart, { type: "clips" }>; start?:
     }
     const bh = f[base + 2] / 10;
     ctx.beginPath();
-    ctx.arc(ox + (f[base] / 10) * sx, (f[base + 1] / 10) * sy, Math.max(2.5, r * 0.55) + Math.min(4, bh * 0.6), 0, Math.PI * 2);
+    ctx.arc(ox + (f[base] / 10) * sx, oy + (f[base + 1] / 10) * sy, Math.max(2.5, r * 0.55) + Math.min(4, bh * 0.6), 0, Math.PI * 2);
     ctx.fillStyle = "#fff";
     ctx.fill();
     ctx.strokeStyle = "#111";

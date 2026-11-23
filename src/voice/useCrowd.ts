@@ -1,15 +1,19 @@
 import { useCallback, useEffect, useRef } from "react";
-import type { MatchEvent } from "../types";
+import type { MatchEvent, Note } from "../types";
 import { voiceApi } from "./api";
-import { Crowd, type CrowdMoment } from "./crowd";
+import { Crowd, type CrowdMoment, type PitchSfx } from "./crowd";
 
 /**
- * The crowd for a live match: follows the engine's events as they appear on
- * screen, with live volume/mute overrides and atmosphere intensity scaling.
+ * The crowd for a live match: follows the engine's events and notes as they
+ * appear on screen, with live volume/mute overrides, late-match tension,
+ * granular home/away reactions, and subtle on-pitch micro-SFX.
  */
 export function useCrowd({
   events,
+  notes = [],
   frame,
+  minute = 0,
+  scoreDiff = 0,
   playing,
   quiet,
   ended,
@@ -20,7 +24,10 @@ export function useCrowd({
   muted = false,
 }: {
   events: MatchEvent[];
+  notes?: Note[];
   frame: number;
+  minute?: number;
+  scoreDiff?: number;
   playing: boolean;
   quiet: boolean;
   ended: boolean;
@@ -68,6 +75,10 @@ export function useCrowd({
   }, [volume, muted, awayShare, atmosphere]);
 
   useEffect(() => {
+    crowd.current?.setMatchContext(minute, scoreDiff);
+  }, [minute, scoreDiff]);
+
+  useEffect(() => {
     crowd.current?.hush(!playing || quiet);
   }, [playing, quiet]);
 
@@ -90,13 +101,14 @@ export function useCrowd({
           c.moment(home ? "goal_home" : "goal_away", fast);
           break;
         case "shot":
+          if (!fast) c.sfx("kick");
           if (k.on_target || k.xg >= 0.15) c.moment(home ? "chance_home" : "chance_away", fast);
           break;
         case "save":
           c.moment("save", fast);
           break;
         case "yellow":
-          c.moment("card", fast);
+          c.moment(home ? "decision_against_home" : "card", fast);
           break;
         case "red":
           c.moment("red", fast);
@@ -118,9 +130,47 @@ export function useCrowd({
           break;
       }
     }
-  }, [frame, events, fast]);
+    for (const n of notes) {
+      if (n.frame <= from || n.frame > frame) continue;
+      const home = n.team === 0;
+      const k = n.kind;
+      switch (k.type) {
+        case "woodwork":
+          c.moment("woodwork", fast);
+          break;
+        case "penalty":
+          c.moment(home ? "penalty_home" : "penalty_away", fast);
+          break;
+        case "penalty_waved":
+          // Home side denied a penalty shout -> instant stadium roar of indignation!
+          if (home) c.moment("decision_against_home", fast);
+          break;
+        case "foul":
+        case "tactical_foul":
+          // Foul called against the home team (n.team === 0 means offender is home) -> home crowd jeers.
+          if (home) c.moment("decision_against_home", fast);
+          break;
+        case "offside":
+          if (home && k.chance) c.moment("decision_against_home", fast);
+          break;
+        case "corner":
+        case "free_kick":
+          if (home) c.moment("set_piece_home", fast);
+          break;
+      }
+    }
+  }, [events, notes, frame, fast]);
 
-  return useCallback((m: CrowdMoment) => {
-    crowd.current?.moment(m, false);
+  const trigger = useCallback(
+    (m: CrowdMoment) => {
+      crowd.current?.moment(m, false);
+    },
+    [],
+  );
+
+  const sfx = useCallback((kind: PitchSfx) => {
+    crowd.current?.sfx(kind);
   }, []);
+
+  return Object.assign(trigger, { sfx });
 }

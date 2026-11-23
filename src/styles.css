@@ -1389,6 +1389,59 @@ label.button:hover { border-color: var(--accent); color: var(--accent); }
 }
 .var-banner.var-good .var-tag { background: #22c55e; color: #052e16; }
 .var-banner.var-bad .var-tag { background: #ef4444; color: #fff; }
+.score-xg {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  margin-top: 1px;
+}
+.event-pill {
+  position: absolute;
+  top: 10px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 10;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 12px 4px 6px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 600;
+  background: rgba(12, 20, 28, 0.86);
+  color: #f1f5f9;
+  border: 1px solid rgba(148, 163, 184, 0.35);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.38);
+  backdrop-filter: blur(6px);
+  pointer-events: none;
+  white-space: nowrap;
+  animation: pill-in 180ms ease-out;
+}
+@keyframes pill-in {
+  from { opacity: 0; transform: translate(-50%, -6px); }
+  to { opacity: 1; transform: translate(-50%, 0); }
+}
+.event-pill-tag {
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.05em;
+  background: #38bdf8;
+  color: #082f49;
+}
+.event-pill.pill-foul .event-pill-tag { background: #f97316; color: #fff; }
+.event-pill.pill-card .event-pill-tag { background: #facc15; color: #1c1917; }
+.event-pill.pill-sub .event-pill-tag { background: #22c55e; color: #052e16; }
+.event-pill.pill-var .event-pill-tag { background: #a855f7; color: #fff; }
+.event-pill-detail {
+  color: #e2e8f0;
+  max-width: 260px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 .atmosphere-badge {
   display: inline-block;
   margin: 4px 0 6px;

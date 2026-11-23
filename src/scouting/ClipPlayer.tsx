@@ -44,7 +44,7 @@ export default function ClipPlayer({ data, width = 620, caption, empty }: { data
     if (!ctx) return;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     drawPitch(ctx, cssW, cssH, L, W);
-    const { sx, sy, ox } = pxScale(cssW, cssH, L, W);
+    const { sx, sy, ox, oy } = pxScale(cssW, cssH, L, W);
     const base = Math.min(frame, total - 1) * fl;
     const f = c.frames;
     const r = Math.max(4, cssW / 110);
@@ -53,7 +53,7 @@ export default function ClipPlayer({ data, width = 620, caption, empty }: { data
         y = f[base + 4 + 2 * k];
       if (x < 0 && y < 0) continue;
       const px = ox + (x / 10) * sx,
-        py = (y / 10) * sy;
+        py = oy + (y / 10) * sy;
       const me = k === data.slot;
       ctx.beginPath();
       ctx.arc(px, py, me ? r * 1.35 : r, 0, Math.PI * 2);
@@ -66,7 +66,7 @@ export default function ClipPlayer({ data, width = 620, caption, empty }: { data
       ctx.stroke();
     }
     const bx = ox + (f[base] / 10) * sx,
-      by = (f[base + 1] / 10) * sy,
+      by = oy + (f[base + 1] / 10) * sy,
       bh = f[base + 2] / 10;
     ctx.beginPath();
     ctx.arc(bx, by, Math.max(2.5, r * 0.55) + Math.min(4, bh * 0.6), 0, Math.PI * 2);

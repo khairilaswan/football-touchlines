@@ -1072,6 +1072,10 @@ impl Engine {
                 count(16);
                 let keeper = self.keeper(defending);
                 self.begin_restart(RestartKind::GoalKick, defending, (x, y), keeper, delay);
+                if let Some(r) = self.restart.as_ref() {
+                    let taker_id = self.agents[r.taker].player.id;
+                    self.push_note(defending, NoteKind::GoalKick { taker: taker_id });
+                }
                 self.place_for_restart();
             }
         } else {
@@ -1107,7 +1111,12 @@ impl Engine {
             }
             _ => (RestartKind::ThrowIn, usual(self, 20.0), 15.0),
         };
+        let is_long = kind == RestartKind::LongThrow;
         self.begin_restart(kind, team, spot, taker, delay);
+        if let Some(r) = self.restart.as_ref() {
+            let taker_id = self.agents[r.taker].player.id;
+            self.push_note(team, NoteKind::ThrowIn { taker: taker_id, long: is_long });
+        }
         self.place_for_restart();
     }
 
@@ -1846,14 +1855,28 @@ impl Engine {
     pub(super) fn pass(&mut self, c: usize, m: usize) {
         let team = self.agents[c].team;
         let from = self.ball_pos();
-        let target = self.lead_point(m);
+        let raw_feet = self.pos(m);
+        let lead = self.lead_point(m);
+        let raw_d = dist(from, raw_feet).max(1.0);
+        // Simple short passes go cleanly to feet rather than over-leading a jogging teammate.
+        let target = if raw_d < 12.0 && self.instr(team).reception != Reception::Space {
+            (raw_feet.0 * 0.72 + lead.0 * 0.28, raw_feet.1 * 0.72 + lead.1 * 0.28)
+        } else {
+            lead
+        };
         let d = dist(from, target).max(1.0);
         self.stats[team].passes += 1;
         self.note_pass(c, m, target);
         let gk = self.agents[c].slot.position == GK;
         let skill = if gk { self.attr(c, |a| a.kicking) } else { 0.75 * self.attr(c, |a| a.passing) + 0.25 * self.attr_or(c, |a| a.technique, |a| a.passing) };
         let long = d > 30.0;
-        let mut sigma = (PASS_ERROR() + 0.085 * (1.0 - skill)).max(PASS_ERROR() * 0.5) * (1.0 + 0.5 * self.pressure(c, 2.5).min(2.0));
+        let pr = self.pressure(c, 2.5).min(2.0);
+        let mut sigma = (PASS_ERROR() + 0.085 * (1.0 - skill)).max(PASS_ERROR() * 0.35) * (1.0 + 0.5 * pr);
+        // Simple short passes under low pressure are far crisper than 25m balls.
+        if d < 14.0 && pr < 0.35 {
+            let short_scale = (d / 14.0).clamp(0.32, 1.0);
+            sigma *= short_scale;
+        }
         sigma += 0.25 * self.weather_pass_penalty(long);
         if long {
             sigma *= 1.2;
@@ -1890,8 +1913,12 @@ impl Engine {
         } else {
             let tempo = f32::from(self.instr(team).tempo) / 100.0;
             let arrive = 6.5 + 3.5 * tempo + if d > 18.0 { 1.5 } else { 0.0 };
-            let v =
-                physics::ground_speed(d, arrive, self.friction()) * (1.0 + self.rng.normal(0.0, f64::from((0.03 + 0.06 * (1.0 - skill)).max(0.008))) as f32);
+            let speed_sd = if d < 12.0 && pr < 0.3 {
+                (0.014 + 0.028 * (1.0 - skill)).max(0.005)
+            } else {
+                (0.03 + 0.06 * (1.0 - skill)).max(0.008)
+            };
+            let v = physics::ground_speed(d, arrive, self.friction()) * (1.0 + self.rng.normal(0.0, f64::from(speed_sd)) as f32);
             (v * ang.cos(), v * ang.sin(), 0.0)
         };
         self.launch(c, vel, KickKind::Pass, Some(m), target);
@@ -2093,24 +2120,51 @@ impl Engine {
         let powers = self.has(c, PlayerTrait::PowersShots);
         // Which side, and how close to the post he dares.
         let keeper = self.keeper(1 - team);
-        let ky = keeper.map(|k| self.agents[k].y).unwrap_or(goal.1);
+        let kpos = keeper.map(|k| self.pos(k));
+        let ky = kpos.map(|p| p.1).unwrap_or(goal.1);
         let mut side: f32 = if ky > goal.1 { -1.0 } else { 1.0 };
         if (ky - goal.1).abs() < 0.4 || self.rng.chance(0.25) {
             side = if self.rng.chance(0.5) { 1.0 } else { -1.0 };
         }
         let half = GOAL_WIDTH / 2.0;
-        let margin = (0.45 + 1.5 * (1.0 - skill) - if places { 0.25 } else { 0.0 } + if powers { 0.3 } else { 0.0 }).clamp(0.3, 2.2);
+        let off_line = kpos.map(|p| dist(p, goal)).unwrap_or(10.0);
+        // Open goal when keeper is beaten, stranded far off line, or far out of position laterally.
+        let open_goal = !header
+            && !penalty
+            && !free_kick
+            && (kpos.is_none()
+                || off_line > 7.5
+                || (ky - goal.1).abs() > 2.6
+                || kpos.is_some_and(|p| dist(p, goal) > d + 1.5));
+        let pressure = self.pressure(c, 2.5).min(2.0);
+        let close_tap_in = !header && !penalty && !free_kick && d < 9.5 && pressure < 0.4;
+        // On open goals or clean close-range tap-ins, slot safely inside the open space instead of risking the post.
+        let margin = if open_goal {
+            (1.35 + 0.9 * (1.0 - skill)).clamp(1.2, 2.4)
+        } else if close_tap_in {
+            (0.95 + 1.1 * (1.0 - skill)).clamp(0.85, 2.1)
+        } else {
+            (0.45 + 1.5 * (1.0 - skill) - if places { 0.25 } else { 0.0 } + if powers { 0.3 } else { 0.0 }).clamp(0.3, 2.2)
+        };
         let ty = goal.1 + side * (half - margin);
-        let mut tz = if self.rng.chance(0.3) { self.rng.uniform(1.3, 2.0) } else { self.rng.uniform(0.15, 1.0) } as f32;
+        let mut tz = if open_goal || close_tap_in {
+            self.rng.uniform(0.22, 0.72) as f32
+        } else if self.rng.chance(0.3) {
+            self.rng.uniform(1.3, 2.0) as f32
+        } else {
+            self.rng.uniform(0.15, 1.0) as f32
+        };
         let mut speed = if header {
             10.0 + 7.0 * skill
         } else if penalty {
             21.0 + 5.0 * power
+        } else if open_goal && d < 12.0 {
+            14.5 + 5.5 * skill
         } else {
             19.0 + 10.0 * power
         };
         if !header {
-            if powers {
+            if powers && !open_goal {
                 speed += 2.0;
             }
             if places {
@@ -2118,7 +2172,6 @@ impl Engine {
             }
         }
         // The keeper off his line: lift it over him.
-        let off_line = keeper.map(|k| dist(self.pos(k), goal)).unwrap_or(0.0);
         if !header && !penalty && !free_kick && off_line > 9.0 && d > off_line + 7.0 && (self.has(c, PlayerTrait::LobsKeeper) || self.rng.chance(0.12)) {
             tz = 1.6;
             speed = (11.0 + 0.45 * d).min(24.0);
@@ -2135,9 +2188,22 @@ impl Engine {
                 }
             }
         }
-        let pressure = self.pressure(c, 2.5).min(2.0);
-        let mut sigma = (SHOT_ERROR() + 0.2 * (1.0 - skill)).max(SHOT_ERROR() * 0.45) * (1.0 + 0.6 * pressure) * (1.2 - 0.35 * composure).max(0.6)
+        let floor_mult = if open_goal {
+            0.18
+        } else if close_tap_in {
+            0.28
+        } else {
+            0.45
+        };
+        let mut sigma = (SHOT_ERROR() + 0.2 * (1.0 - skill)).max(SHOT_ERROR() * floor_mult)
+            * (1.0 + 0.6 * pressure)
+            * (1.2 - 0.35 * composure).max(0.55)
             / self.foot_factor(c).max(0.5);
+        if open_goal {
+            sigma *= (0.48 - 0.16 * skill).clamp(0.28, 0.48);
+        } else if close_tap_in {
+            sigma *= (0.72 - 0.18 * skill).clamp(0.48, 0.72);
+        }
         if header {
             sigma *= 1.5;
         }
@@ -2147,7 +2213,7 @@ impl Engine {
         if first_time {
             sigma *= 1.3;
         }
-        if powers {
+        if powers && !open_goal {
             sigma *= 1.15;
         }
         if places {
@@ -2156,7 +2222,8 @@ impl Engine {
         // The further out, the harder it is to pick a corner.
         sigma *= 1.0 + 0.025 * (d - 10.0).clamp(0.0, 20.0);
         let ang = (ty - from.1).atan2(goal.0 - from.0) + self.rng.normal(0.0, f64::from(sigma)) as f32;
-        let vz = physics::lift_for(dd, z0, speed, tz) + self.rng.normal(0.0, f64::from(0.8 * sigma)) as f32 * speed;
+        let lift_sd = if open_goal || close_tap_in { 0.45 * sigma } else { 0.8 * sigma };
+        let vz = physics::lift_for(dd, z0, speed, tz) + self.rng.normal(0.0, f64::from(lift_sd)) as f32 * speed;
         self.bz = z0;
         let vel = (speed * ang.cos(), speed * ang.sin(), vz);
         let shot_spin = if !header && !penalty && places && d > 12.0 {
@@ -2782,8 +2849,8 @@ impl Engine {
             }
             // At most one presser and one cover. Asking for more pressing
             // brings the cover in tighter instead of sending a third man.
-            cover_gap = (COVER_GAP() - 1.5 * count.saturating_sub(2) as f32).max(3.0);
-            cover_on = !danger;
+            cover_gap = (COVER_GAP() - 1.2 * count.saturating_sub(2) as f32).max(3.2);
+            cover_on = !danger || dist(cp, self.goal_centre(attacking)) > 11.0;
             pressers.truncate(2);
         }
         self.pressers = pressers.clone();
@@ -2839,6 +2906,7 @@ impl Engine {
                 }
             }
         }
+        let mut man_marked: Vec<usize> = marks.iter().map(|m| m.1).collect();
 
         // Decide every movement from the same picture, so neither side
         // reacts to the other's newer positions.
@@ -2885,8 +2953,8 @@ impl Engine {
                     let cp = self.pos(c);
                     let own = self.goal_centre(1 - team);
                     let d = dist(cp, own).max(0.1);
-                    let gap = cover_gap.min(d - 1.0).max(1.0);
-                    let inside = (self.width() / 2.0 - cp.1).clamp(-2.0, 2.0);
+                    let gap = cover_gap.min(d - 1.0).max(2.2);
+                    let inside = (self.width() / 2.0 - cp.1).clamp(-2.2, 2.2);
                     let spot = (cp.0 + (own.0 - cp.0) / d * gap, cp.1 + (own.1 - cp.1) / d * gap + inside);
                     moves.push((i, spot, max * 0.85));
                     continue;
@@ -2925,24 +2993,29 @@ impl Engine {
                 moves.push((i, spot, max * 0.95));
                 continue;
             }
-            // A man-marking job from the player's instructions.
+            // A man-marking job from the player's instructions. Never pile onto
+            // the ball carrier (already pressed) or double-mark an attacker
+            // already picked up by a teammate.
             if defending && !pressers.contains(&i) {
                 if let Some(o) = self.mark_target(i) {
-                    let op = self.pos(o);
-                    let own = self.goal_centre(1 - team);
-                    if dist(op, own) < 45.0 {
-                        let d = dist(op, own).max(0.1);
-                        let shadow = self.beh(i).mark_player.is_none() && self.beh(i).mark_position.is_none();
-                        let gap = if shadow {
-                            2.5
-                        } else if self.beh(i).mark_tight {
-                            1.0
-                        } else {
-                            1.6
-                        };
-                        let spot = (op.0 + (own.0 - op.0) / d * gap, op.1 + (own.1 - op.1) / d * gap);
-                        moves.push((i, spot, max * 0.9));
-                        continue;
+                    if Some(o) != carrier && !man_marked.contains(&o) {
+                        let op = self.pos(o);
+                        let own = self.goal_centre(1 - team);
+                        if dist(op, own) < 45.0 {
+                            man_marked.push(o);
+                            let d = dist(op, own).max(0.1);
+                            let shadow = self.beh(i).mark_player.is_none() && self.beh(i).mark_position.is_none();
+                            let gap = if shadow {
+                                2.5
+                            } else if self.beh(i).mark_tight {
+                                1.1
+                            } else {
+                                1.7
+                            };
+                            let spot = (op.0 + (own.0 - op.0) / d * gap, op.1 + (own.1 - op.1) / d * gap);
+                            moves.push((i, spot, max * 0.9));
+                            continue;
+                        }
                     }
                 }
             }
@@ -2957,6 +3030,59 @@ impl Engine {
             };
             moves.push((i, target, speed));
         }
+
+        // Open-play personal-space separation: keep teammates from overlapping
+        // into blobs and prevent non-tackling players from stacking on top of
+        // each other, while leaving the active ball presser, ball chasers and
+        // goalkeepers completely unperturbed.
+        if !dead && moves.len() > 1 {
+            let (l, w) = (self.length(), self.width());
+            let primary_presser = pressers.first().copied();
+            let is_locked = |idx: usize| -> bool {
+                self.agents[idx].slot.position == GK
+                    || primary_presser == Some(idx)
+                    || chase.iter().any(|c| c.0 == idx)
+            };
+            for _ in 0..2 {
+                for a in 0..moves.len() {
+                    for b in (a + 1)..moves.len() {
+                        let (ia, ib) = (moves[a].0, moves[b].0);
+                        let lock_a = is_locked(ia);
+                        let lock_b = is_locked(ib);
+                        if lock_a && lock_b {
+                            continue;
+                        }
+                        let same_team = self.agents[ia].team == self.agents[ib].team;
+                        let min_sep = if same_team { 1.65 } else { 0.95 };
+                        let dx = moves[b].1 .0 - moves[a].1 .0;
+                        let dy = moves[b].1 .1 - moves[a].1 .1;
+                        let d = (dx * dx + dy * dy).sqrt();
+                        if d < min_sep {
+                            let (nx, ny) = if d > 0.01 {
+                                (dx / d, dy / d)
+                            } else {
+                                let ang = ((ia * 7 + ib * 13) % 16) as f32 * (std::f32::consts::TAU / 16.0);
+                                (ang.cos(), ang.sin())
+                            };
+                            let push = min_sep - d;
+                            if !lock_a && !lock_b {
+                                moves[a].1 .0 = (moves[a].1 .0 - nx * push * 0.5).clamp(1.2, l - 1.2);
+                                moves[a].1 .1 = (moves[a].1 .1 - ny * push * 0.5).clamp(1.2, w - 1.2);
+                                moves[b].1 .0 = (moves[b].1 .0 + nx * push * 0.5).clamp(1.2, l - 1.2);
+                                moves[b].1 .1 = (moves[b].1 .1 + ny * push * 0.5).clamp(1.2, w - 1.2);
+                            } else if !lock_a {
+                                moves[a].1 .0 = (moves[a].1 .0 - nx * push).clamp(1.2, l - 1.2);
+                                moves[a].1 .1 = (moves[a].1 .1 - ny * push).clamp(1.2, w - 1.2);
+                            } else {
+                                moves[b].1 .0 = (moves[b].1 .0 + nx * push).clamp(1.2, l - 1.2);
+                                moves[b].1 .1 = (moves[b].1 .1 + ny * push).clamp(1.2, w - 1.2);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         for (i, target, speed) in moves {
             let a = &mut self.agents[i];
             a.tx = target.0;

@@ -1,26 +1,30 @@
 /**
- * The 2D pitch. The canvas has a margin beyond each goal line so the goals,
- * with their nets, sit in the picture rather than being cut off.
+ * The 2D pitch, touchline apron, dugouts, smooth match officials, and rich
+ * broadcast match animations (cards, goal celebrations, VAR checks, penalties,
+ * woodwork sparks, saves, and free-kick spray arcs).
  */
 
 /** Margin beyond each goal line, in metres. A goal is 2.44 m deep. */
-export const PAD = 3.5;
+export const PAD = 3.8;
+/** Grass touchline apron beyond top & bottom touchlines, in metres (prevents clipping & hosts linesmen/dugouts). */
+export const PAD_Y = 4.6;
 const GOAL_DEPTH = 2.44;
 const GOAL_WIDTH = 7.32;
 
 /** Largest canvas that fits in the box, keeping the proportions of pitch plus margins. */
 export function fitPitch(maxW: number, maxH: number, L: number, W: number) {
-  const total = L + 2 * PAD;
-  const cssW = Math.floor(Math.min(maxW, (maxH * total) / W));
-  const cssH = Math.floor((cssW * W) / total);
+  const totalW = L + 2 * PAD;
+  const totalH = W + 2 * PAD_Y;
+  const cssW = Math.floor(Math.min(maxW, (maxH * totalW) / totalH));
+  const cssH = Math.floor((cssW * totalH) / totalW);
   return { cssW, cssH };
 }
 
 /** Maps metres on the pitch to canvas pixels. */
 export function pxScale(cssW: number, cssH: number, L: number, W: number) {
   const sx = cssW / (L + 2 * PAD);
-  const sy = cssH / W;
-  return { sx, sy, ox: PAD * sx };
+  const sy = cssH / (W + 2 * PAD_Y);
+  return { sx, sy, ox: PAD * sx, oy: PAD_Y * sy };
 }
 
 /** A net that has just been hit: which goal, and how far it is still moving (0 to 1). */
@@ -40,9 +44,8 @@ export function netAmp(goalFrame: number, viewFrame: number, fps: number): numbe
 let still: { key: string; canvas: HTMLCanvasElement } | null = null;
 
 /**
- * Draws the pitch, its goals, and any nets that are moving. A still pitch
- * is drawn once into a picture of its own and copied after that, so the
- * match view only draws the players and ball each frame.
+ * Draws the pitch, touchline apron, goals, and any nets that are moving. A still
+ * pitch is cached per size so the match loop stays lightweight.
  */
 export function drawPitch(ctx: CanvasRenderingContext2D, cssW: number, cssH: number, L: number, W: number, nets: NetPulse[] = []) {
   const moving = nets.some((n) => n.amp !== 0);
@@ -66,90 +69,105 @@ export function drawPitch(ctx: CanvasRenderingContext2D, cssW: number, cssH: num
 }
 
 function paintPitch(ctx: CanvasRenderingContext2D, cssW: number, cssH: number, L: number, W: number, nets: NetPulse[]) {
-  const { sx, sy, ox } = pxScale(cssW, cssH, L, W);
+  const { sx, sy, ox, oy } = pxScale(cssW, cssH, L, W);
   const pw = L * sx,
     ph = W * sy;
-  // The surround behind the goals, so white goals show on any theme.
-  ctx.fillStyle = "#14261b";
+  const cy = oy + ph / 2;
+
+  // Stadium track / surround behind the apron.
+  ctx.fillStyle = "#13241a";
   ctx.fillRect(0, 0, cssW, cssH);
-  // Turf, in stripes across the pitch.
+
+  // Outer mowed grass apron around all 4 sides so touchline players, corner flags,
+  // linesmen, and technical areas sit naturally on grass and never clip.
+  const apronX = Math.min(ox - 1, 2.7 * sx);
+  const apronY = Math.min(oy - 1, 3.6 * sy);
+  ctx.fillStyle = "#225c32";
+  ctx.fillRect(ox - apronX, oy - apronY, pw + apronX * 2, ph + apronY * 2);
+
+  // Playing turf in 12 alternating mowed stripes.
   for (let i = 0; i < 12; i++) {
     ctx.fillStyle = i % 2 ? "#2f7d43" : "#348a4a";
-    ctx.fillRect(ox + (i * pw) / 12, 0, pw / 12 + 1, ph);
+    ctx.fillRect(ox + (i * pw) / 12, oy, pw / 12 + 0.8, ph);
   }
-  ctx.strokeStyle = "rgba(255,255,255,0.85)";
-  ctx.lineWidth = Math.max(1, cssW / 500);
-  ctx.strokeRect(ox, 0.5, pw, ph - 1);
+
+  ctx.strokeStyle = "rgba(255,255,255,0.88)";
+  ctx.lineWidth = Math.max(1.1, cssW / 520);
+  ctx.strokeRect(ox, oy, pw, ph);
+
+  // Halfway line & centre circle.
   ctx.beginPath();
-  ctx.moveTo(ox + pw / 2, 0);
-  ctx.lineTo(ox + pw / 2, ph);
+  ctx.moveTo(ox + pw / 2, oy);
+  ctx.lineTo(ox + pw / 2, oy + ph);
   ctx.stroke();
+
   ctx.beginPath();
-  ctx.ellipse(ox + pw / 2, ph / 2, 9.15 * sx, 9.15 * sy, 0, 0, Math.PI * 2);
+  ctx.ellipse(ox + pw / 2, cy, 9.15 * sx, 9.15 * sy, 0, 0, Math.PI * 2);
   ctx.stroke();
+
   const box = (x0: number, dir: number) => {
     const boxW = 40.3 * sy,
       boxD = 16.5 * sx,
       sixW = 18.3 * sy,
       sixD = 5.5 * sx;
-    ctx.strokeRect(dir > 0 ? x0 : x0 - boxD, ph / 2 - boxW / 2, boxD, boxW);
-    ctx.strokeRect(dir > 0 ? x0 : x0 - sixD, ph / 2 - sixW / 2, sixD, sixW);
-    // Penalty spot, 11 m out, and the arc of 9.15 m around it outside the box.
+    ctx.strokeRect(dir > 0 ? x0 : x0 - boxD, cy - boxW / 2, boxD, boxW);
+    ctx.strokeRect(dir > 0 ? x0 : x0 - sixD, cy - sixW / 2, sixD, sixW);
+    // Penalty spot (11 m) and 9.15 m arc.
     const spotX = x0 + dir * 11 * sx;
     ctx.beginPath();
-    ctx.arc(spotX, ph / 2, Math.max(1.6, 0.3 * sx), 0, Math.PI * 2);
-    ctx.fillStyle = "rgba(255,255,255,0.85)";
+    ctx.arc(spotX, cy, Math.max(1.6, 0.3 * sx), 0, Math.PI * 2);
+    ctx.fillStyle = "rgba(255,255,255,0.88)";
     ctx.fill();
-    // The arc meets the box edge where cos(a) = (16.5 - 11) / 9.15.
     const a = Math.acos(5.5 / 9.15);
     ctx.beginPath();
-    ctx.ellipse(spotX, ph / 2, 9.15 * sx, 9.15 * sy, 0, dir > 0 ? -a : Math.PI - a, dir > 0 ? a : Math.PI + a);
+    ctx.ellipse(spotX, cy, 9.15 * sx, 9.15 * sy, 0, dir > 0 ? -a : Math.PI - a, dir > 0 ? a : Math.PI + a);
     ctx.stroke();
   };
   box(ox, 1);
   box(ox + pw, -1);
+
   // Centre spot.
   ctx.beginPath();
-  ctx.arc(ox + pw / 2, ph / 2, Math.max(1.6, 0.3 * sx), 0, Math.PI * 2);
-  ctx.fillStyle = "rgba(255,255,255,0.85)";
+  ctx.arc(ox + pw / 2, cy, Math.max(1.6, 0.3 * sx), 0, Math.PI * 2);
+  ctx.fillStyle = "rgba(255,255,255,0.88)";
   ctx.fill();
-  // Corner arcs, 1 m radius, a quarter circle into the pitch at each flag.
+
+  // Corner arcs, 1 m radius.
   const r = 1;
-  for (const [cx, cy, start] of [
-    [ox, 0, 0],
-    [ox + pw, 0, Math.PI / 2],
-    [ox + pw, ph, Math.PI],
-    [ox, ph, (3 * Math.PI) / 2],
+  for (const [cx, ccy, start] of [
+    [ox, oy, 0],
+    [ox + pw, oy, Math.PI / 2],
+    [ox + pw, oy + ph, Math.PI],
+    [ox, oy + ph, (3 * Math.PI) / 2],
   ] as const) {
     ctx.beginPath();
-    ctx.ellipse(cx, cy, Math.max(r * sx, 7), Math.max(r * sy, 7), 0, start, start + Math.PI / 2);
+    ctx.ellipse(cx, ccy, Math.max(r * sx, 6.5), Math.max(r * sy, 6.5), 0, start, start + Math.PI / 2);
     ctx.stroke();
   }
-  // Goals: white posts and bar, a netted back that bulges when the ball goes in.
+
+  // Goals: white posts and bar, netted back that bulges on goals.
   for (const side of [0, 1] as const) {
     const amp = nets.filter((n) => n.side === side).reduce((m, n) => Math.max(m, n.amp), 0);
-    drawGoal(ctx, side === 0 ? ox : ox + pw, side === 0 ? -1 : 1, sx, sy, ph, amp);
+    drawGoal(ctx, side === 0 ? ox : ox + pw, side === 0 ? -1 : 1, sx, sy, cy, amp);
   }
 }
 
-function drawGoal(ctx: CanvasRenderingContext2D, line: number, dir: number, sx: number, sy: number, ph: number, amp: number) {
-  // dir points out of the pitch, behind the goal line.
+function drawGoal(ctx: CanvasRenderingContext2D, line: number, dir: number, sx: number, sy: number, cy: number, amp: number) {
   const half = (GOAL_WIDTH / 2) * sy;
-  const top = ph / 2 - half,
-    bottom = ph / 2 + half;
+  const top = cy - half,
+    bottom = cy + half;
   const depth = GOAL_DEPTH * sx;
   const rows = 6,
     cols = 8;
   const bulge = amp * 1.2 * sx;
   const at = (i: number, j: number) => {
-    const u = (j / cols) * 2 - 1; // -1..1 across the mouth
-    const v = i / rows; // 0 at the line, 1 at the back
+    const u = (j / cols) * 2 - 1;
+    const v = i / rows;
     const x = line + dir * depth * v + dir * bulge * Math.sin(Math.PI * v) * (1 - u * u);
-    const y = ph / 2 + u * half;
+    const y = cy + u * half;
     return [x, y] as const;
   };
   ctx.save();
-  // Back and sides of the net.
   ctx.fillStyle = "rgba(255,255,255,0.12)";
   ctx.beginPath();
   for (let j = 0; j <= cols; j++) {
@@ -183,7 +201,6 @@ function drawGoal(ctx: CanvasRenderingContext2D, line: number, dir: number, sx: 
     }
     ctx.stroke();
   }
-  // Posts and bar.
   ctx.strokeStyle = "#ffffff";
   ctx.lineWidth = Math.max(2, sx * 0.35);
   ctx.lineCap = "round";
@@ -199,8 +216,7 @@ function drawGoal(ctx: CanvasRenderingContext2D, line: number, dir: number, sx: 
 }
 
 /**
- * The nets that are still moving at `viewFrame`. Each goal is put in the
- * goal its ball went into, by where the ball was at that moment.
+ * The nets that are still moving at `viewFrame`.
  */
 export function goalPulses(goals: { frame: number }[], ballX: (frame: number) => number, L: number, fps: number, viewFrame: number): NetPulse[] {
   const out: NetPulse[] = [];
@@ -225,10 +241,6 @@ export const SHOUT_GLYPH: Record<string, string> = {
 /** How long, in match seconds, the bubbles stay by the players after a shout. */
 export const SHOUT_SHOW_SECONDS = 5 * 60;
 
-/**
- * A small speech bubble above and to the right of a player at (x, y) with
- * radius r, holding the shout's symbol. `alpha` fades it out.
- */
 export function drawShoutBubble(ctx: CanvasRenderingContext2D, x: number, y: number, r: number, glyph: string, alpha: number) {
   const s = Math.max(7, r * 0.85);
   const cx = x + r * 0.95,
@@ -253,10 +265,6 @@ export function drawShoutBubble(ctx: CanvasRenderingContext2D, x: number, y: num
   ctx.restore();
 }
 
-/**
- * A speech bubble with a short line by a player at (x, y), kept inside the
- * canvas width `maxW`.
- */
 export function drawSpeech(ctx: CanvasRenderingContext2D, x: number, y: number, r: number, text: string, maxW: number) {
   ctx.save();
   const size = Math.max(10, Math.round(r * 1.05));
@@ -295,8 +303,8 @@ export function drawSpeech(ctx: CanvasRenderingContext2D, x: number, y: number, 
 }
 
 /**
- * Draws weather, turf wear, corner flags, perimeter ad boards, and floodlight
- * corner glow over the 2D pitch so every matchday has its own visual mood.
+ * Draws weather, turf wear, corner flags, perimeter LED ad boards along the outer
+ * stadium rim, and floodlight corner glow.
  */
 export function drawPitchAtmosphere(
   ctx: CanvasRenderingContext2D,
@@ -306,7 +314,7 @@ export function drawPitchAtmosphere(
   W: number,
   opts: { weather?: string; pitch?: number; evening?: boolean; tick: number },
 ) {
-  const { sx, sy, ox } = pxScale(cssW, cssH, L, W);
+  const { sx, sy, ox, oy } = pxScale(cssW, cssH, L, W);
   const pw = L * sx;
   const ph = W * sy;
   const weather = (opts.weather ?? "clear").toLowerCase();
@@ -316,44 +324,45 @@ export function drawPitchAtmosphere(
   // Wet or worn pitch tint.
   if (weather === "rain") {
     ctx.fillStyle = "rgba(10, 32, 24, 0.16)";
-    ctx.fillRect(ox, 0, pw, ph);
+    ctx.fillRect(ox, oy, pw, ph);
   } else if (weather === "snow") {
     ctx.fillStyle = "rgba(235, 245, 255, 0.22)";
-    ctx.fillRect(ox, 0, pw, ph);
+    ctx.fillRect(ox, oy, pw, ph);
   } else if (pitch < 55) {
     ctx.fillStyle = `rgba(92, 68, 36, ${((55 - pitch) / 140).toFixed(2)})`;
-    ctx.fillRect(ox, 0, pw, ph);
+    ctx.fillRect(ox, oy, pw, ph);
   }
 
-  // Subtle perimeter advertising boards along top & bottom touchlines.
-  const boardH = Math.max(2, Math.min(4, sy * 0.45));
-  for (let i = 0; i < 10; i++) {
-    ctx.fillStyle = i % 2 === 0 ? "rgba(248, 250, 252, 0.28)" : "rgba(56, 189, 248, 0.26)";
-    const bx = ox + (i * pw) / 10 + 3;
-    const bw = pw / 10 - 6;
-    ctx.fillRect(bx, 1, bw, boardH);
-    ctx.fillRect(bx, ph - boardH - 1, bw, boardH);
+  // Perimeter LED boards cleanly outside the grass apron along the top rim (bottom hosts dugouts).
+  const boardH = Math.max(2.2, Math.min(4.5, sy * 0.55));
+  const topBoardY = Math.max(1.5, oy - 3.9 * sy);
+  for (let i = 0; i < 12; i++) {
+    ctx.fillStyle = i % 2 === 0 ? "rgba(248, 250, 252, 0.28)" : "rgba(56, 189, 248, 0.28)";
+    const bx = ox + (i * pw) / 12 + 3;
+    const bw = pw / 12 - 6;
+    ctx.fillRect(bx, topBoardY, bw, boardH);
   }
 
-  // Corner flags.
-  const flagLen = Math.max(5, sx * 0.9);
+  // Corner flags positioned cleanly at the 4 pitch corners, waving gently.
+  const flagLen = Math.max(6, sx * 0.95);
+  const wave = Math.sin(opts.tick * 0.14) * 1.4;
   for (const [fx, fy, dx, dy] of [
-    [ox, 0, -1, 1],
-    [ox + pw, 0, 1, 1],
-    [ox, ph, -1, -1],
-    [ox + pw, ph, 1, -1],
+    [ox, oy, -1, -1],
+    [ox + pw, oy, 1, -1],
+    [ox, oy + ph, -1, 1],
+    [ox + pw, oy + ph, 1, 1],
   ] as const) {
     ctx.strokeStyle = "#f8fafc";
-    ctx.lineWidth = 1.3;
+    ctx.lineWidth = 1.4;
     ctx.beginPath();
     ctx.moveTo(fx, fy);
-    ctx.lineTo(fx + dx * 2, fy + dy * 2);
+    ctx.lineTo(fx + dx * 2.5, fy + dy * 2.5);
     ctx.stroke();
     ctx.fillStyle = "#f97316";
     ctx.beginPath();
-    ctx.moveTo(fx + dx * 2, fy + dy * 2);
-    ctx.lineTo(fx + dx * (2 + flagLen * 0.7), fy + dy * 3.5);
-    ctx.lineTo(fx + dx * 2, fy + dy * (2 + flagLen * 0.55));
+    ctx.moveTo(fx + dx * 2.5, fy + dy * 2.5);
+    ctx.lineTo(fx + dx * (2.5 + flagLen * 0.75), fy + dy * 2.5 + wave);
+    ctx.lineTo(fx + dx * 2.5, fy + dy * (2.5 + flagLen * 0.55));
     ctx.closePath();
     ctx.fill();
   }
@@ -397,6 +406,108 @@ export function drawPitchAtmosphere(
       ctx.arc(sxp, syp, 1.4 + (i % 2) * 0.7, 0, Math.PI * 2);
       ctx.fill();
     }
+  }
+  ctx.restore();
+}
+
+export interface WarmingSub {
+  team: 0 | 1;
+  colour: string;
+  edge: string;
+  number: number;
+}
+
+/**
+ * Draws home & away technical areas + manager dugouts in the bottom touchline
+ * apron, plus animated jogging warm-up substitutes when sent to warm up.
+ */
+export function drawDugouts(
+  ctx: CanvasRenderingContext2D,
+  cssW: number,
+  cssH: number,
+  L: number,
+  W: number,
+  opts: {
+    homeColour: string;
+    awayColour: string;
+    homeShort: string;
+    awayShort: string;
+    flip: boolean;
+    warmingSubs: WarmingSub[];
+    tick: number;
+    r: number;
+  },
+) {
+  const { sx, sy, ox, oy } = pxScale(cssW, cssH, L, W);
+  const pw = L * sx;
+  const ph = W * sy;
+  const bottomLine = oy + ph;
+  const techTop = bottomLine + 0.75 * sy;
+  const techH = Math.max(6, 2.2 * sy);
+  const benchW = Math.max(28, 9.5 * sx);
+  const midX = ox + pw / 2;
+
+  const leftSide = opts.flip
+    ? { colour: opts.awayColour, short: opts.awayShort, team: 1 as const }
+    : { colour: opts.homeColour, short: opts.homeShort, team: 0 as const };
+  const rightSide = opts.flip
+    ? { colour: opts.homeColour, short: opts.homeShort, team: 0 as const }
+    : { colour: opts.awayColour, short: opts.awayShort, team: 1 as const };
+
+  ctx.save();
+  const drawBench = (bx: number, side: { colour: string; short: string; team: 0 | 1 }) => {
+    // Dashed technical area box
+    ctx.strokeStyle = "rgba(255,255,255,0.45)";
+    ctx.lineWidth = 1;
+    ctx.setLineDash([3, 3]);
+    ctx.strokeRect(bx, techTop, benchW, techH);
+    ctx.setLineDash([]);
+
+    // Dugout canopy bar at the back of the technical area
+    const canopyH = Math.max(3, techH * 0.44);
+    ctx.fillStyle = "rgba(15, 23, 42, 0.78)";
+    ctx.fillRect(bx + 2, techTop + techH - canopyH, benchW - 4, canopyH);
+    ctx.fillStyle = side.colour;
+    ctx.fillRect(bx + 2, techTop + techH - canopyH, benchW - 4, Math.max(1.5, canopyH * 0.34));
+
+    // Tiny club label inside dugout
+    const fs = Math.max(7, Math.min(9, Math.round(sy * 1.1)));
+    ctx.font = `700 ${fs}px system-ui, sans-serif`;
+    ctx.fillStyle = "rgba(241,245,249,0.72)";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(side.short.slice(0, 5), bx + benchW / 2, techTop + techH * 0.34);
+  };
+
+  drawBench(midX - 5.5 * sx - benchW, leftSide);
+  drawBench(midX + 5.5 * sx, rightSide);
+
+  // Animated substitutes warming up along their half's touchline apron.
+  const subR = Math.max(3.6, opts.r * 0.62);
+  for (const side of [leftSide, rightSide]) {
+    const subs = opts.warmingSubs.filter((s) => s.team === side.team);
+    subs.forEach((sub, idx) => {
+      const zoneStart = side === leftSide ? ox + 8 * sx : midX + 18 * sx;
+      const zoneSpan = Math.max(24, pw * 0.22);
+      const phase = opts.tick * 0.055 + idx * 1.9;
+      const u = 0.5 + 0.45 * Math.sin(phase);
+      const px = zoneStart + u * zoneSpan;
+      const py = bottomLine + (2.0 + (idx % 2) * 0.85) * sy;
+
+      ctx.beginPath();
+      ctx.arc(px, py, subR, 0, Math.PI * 2);
+      ctx.fillStyle = "#a3e635"; // bright training bib
+      ctx.fill();
+      ctx.lineWidth = 1.3;
+      ctx.strokeStyle = sub.colour;
+      ctx.stroke();
+
+      ctx.font = `700 ${Math.max(6, Math.round(subR * 1.15))}px system-ui, sans-serif`;
+      ctx.fillStyle = "#0f172a";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(String(sub.number), px, py + 0.4);
+    });
   }
   ctx.restore();
 }
@@ -456,7 +567,6 @@ export function drawPlayer2D(
   ctx.translate(x, y);
   ctx.rotate(angle);
   if (diving) {
-    // Outstretched diving goalkeeper gloves!
     ctx.strokeStyle = fill;
     ctx.lineWidth = Math.max(2.5, r * 0.42);
     ctx.lineCap = "round";
@@ -474,7 +584,7 @@ export function drawPlayer2D(
   ctx.lineWidth = Math.max(1.5, r / 4.2);
   ctx.strokeStyle = edge;
   ctx.stroke();
-  // Subtle front-facing head dot so facing direction is unmistakable.
+  // Front-facing head dot.
   ctx.beginPath();
   ctx.arc(r * 0.34, 0, r * 0.32, 0, Math.PI * 2);
   ctx.fillStyle = "rgba(18, 18, 22, 0.42)";
@@ -488,13 +598,13 @@ export function drawPlayer2D(
   ctx.fillStyle = inkColor;
   ctx.fillText(String(number), x, y + 0.5);
 
-  // Optional surname label beneath token.
+  // Surname label beneath token.
   if (label) {
     const fs = Math.max(9, Math.round(r * 0.95));
     ctx.font = `600 ${fs}px system-ui, sans-serif`;
     const tw = ctx.measureText(label).width;
     const py = y + r + fs * 0.72;
-    ctx.fillStyle = "rgba(10, 18, 14, 0.72)";
+    ctx.fillStyle = "rgba(10, 18, 14, 0.74)";
     ctx.fillRect(x - tw / 2 - 3, py - fs * 0.56, tw + 6, fs * 1.12);
     ctx.fillStyle = isCarrier ? "#fde047" : "#f8fafc";
     ctx.fillText(label, x, py);
@@ -502,54 +612,482 @@ export function drawPlayer2D(
   ctx.restore();
 }
 
+/** Persistent physical positions of the Referee & 2 Assistant Referees (in screen-oriented pitch metres). */
+export interface OfficialsState {
+  refX: number;
+  refY: number;
+  refAngle: number;
+  ar1X: number;
+  ar2X: number;
+  lastFrame: number;
+  lastFlip: boolean;
+}
+
+export function createOfficialsState(L: number, W: number): OfficialsState {
+  return {
+    refX: L * 0.46,
+    refY: W * 0.58,
+    refAngle: 0,
+    ar1X: L * 0.62,
+    ar2X: L * 0.38,
+    lastFrame: -1,
+    lastFlip: false,
+  };
+}
+
 /**
- * Draws the match referee tracking play at a realistic diagonal offset plus
- * two assistant referees patrolling the touchlines (flag up on offsides).
+ * Smoothly advances the Referee (FIFA diagonal system of control, velocity-limited,
+ * ZERO teleporting!) and the 2 Assistant Referees tracking the actual 2nd-last
+ * defender offside line on their respective halves.
+ */
+export function stepOfficials(
+  st: OfficialsState,
+  opts: {
+    bxM: number;
+    byM: number;
+    L: number;
+    W: number;
+    viewFrame: number;
+    fps: number;
+    flip: boolean;
+    /** X-position (screen-oriented metres) of the 2nd-last defender defending the right goal (x=L). */
+    rightOffsideLineX: number;
+    /** X-position (screen-oriented metres) of the 2nd-last defender defending the left goal (x=0). */
+    leftOffsideLineX: number;
+    /** Optional spot (foul / card / penalty) the referee jogs close to. */
+    incidentSpot?: { x: number; y: number } | null;
+  },
+): OfficialsState {
+  const { bxM, byM, L, W, viewFrame, fps, flip, rightOffsideLineX, leftOffsideLineX, incidentSpot } = opts;
+
+  // Smooth diagonal-system target: continuous across mid-pitch (no sign-flip jump!).
+  const u = Math.max(0, Math.min(1, bxM / L));
+  const diagY = W * (0.76 - 0.52 * u); // diagonal from bottom-left to top-right
+  let targetRefX: number;
+  let targetRefY: number;
+  if (incidentSpot) {
+    const dx = st.refX - incidentSpot.x;
+    const dy = st.refY - incidentSpot.y;
+    const d = Math.hypot(dx, dy) || 1;
+    targetRefX = Math.max(3, Math.min(L - 3, incidentSpot.x + (dx / d) * 3.6));
+    targetRefY = Math.max(3, Math.min(W - 3, incidentSpot.y + (dy / d) * 3.6));
+  } else {
+    // Trail play slightly behind & on the diagonal side opposite the touchline of the ball.
+    const behindX = (0.5 - u) * 14.0;
+    const idealX = bxM + behindX * 0.55;
+    const idealY = byM * 0.45 + diagY * 0.55;
+    // Keep at least 7.5m clear of the ball so he stays out of passing lanes.
+    const dx = idealX - bxM;
+    const dy = idealY - byM;
+    const distBall = Math.hypot(dx, dy);
+    if (distBall < 8.5) {
+      const ang = distBall > 0.2 ? Math.atan2(dy, dx) : Math.atan2(diagY - byM, L * 0.5 - bxM);
+      targetRefX = bxM + Math.cos(ang) * 9.5;
+      targetRefY = byM + Math.sin(ang) * 9.5;
+    } else {
+      targetRefX = idealX;
+      targetRefY = idealY;
+    }
+    targetRefX = Math.max(5, Math.min(L - 5, targetRefX));
+    targetRefY = Math.max(5, Math.min(W - 5, targetRefY));
+  }
+
+  // Linesman 1 (top-right): tracks deeper of right-side 2nd-last defender or ball, clamped [L/2 .. L-0.4].
+  const targetAr1X = Math.max(L * 0.5, Math.min(L - 0.4, Math.max(rightOffsideLineX, bxM)));
+  // Linesman 2 (bottom-left): tracks deeper of left-side 2nd-last defender or ball, clamped [0.4 .. L/2].
+  const targetAr2X = Math.min(L * 0.5, Math.max(0.4, Math.min(leftOffsideLineX, bxM)));
+
+  // Snap cleanly on initial frame, scrub/seek jumps (> 2s), or half-time end-change.
+  const df = Math.abs(viewFrame - st.lastFrame);
+  const dt = st.lastFrame < 0 || df > fps * 2.5 || flip !== st.lastFlip ? -1 : Math.min(0.25, Math.max(0.008, df / Math.max(1, fps)));
+  if (dt < 0) {
+    st.refX = targetRefX;
+    st.refY = targetRefY;
+    st.ar1X = targetAr1X;
+    st.ar2X = targetAr2X;
+    st.refAngle = Math.atan2(byM - st.refY, bxM - st.refX);
+  } else {
+    // Velocity-limited smooth step for referee (max ~7.6 m/s sprint)
+    const rdx = targetRefX - st.refX;
+    const rdy = targetRefY - st.refY;
+    const rd = Math.hypot(rdx, rdy);
+    const maxStep = 7.6 * dt;
+    const step = Math.min(rd * Math.min(1, dt * 3.8), maxStep);
+    if (rd > 0.05) {
+      st.refX += (rdx / rd) * step;
+      st.refY += (rdy / rd) * step;
+    }
+    // Smoothly turn to face the ball (or incident spot)
+    const lookX = incidentSpot ? incidentSpot.x : bxM;
+    const lookY = incidentSpot ? incidentSpot.y : byM;
+    const wantAng = Math.atan2(lookY - st.refY, lookX - st.refX);
+    let diff = wantAng - st.refAngle;
+    while (diff > Math.PI) diff -= Math.PI * 2;
+    while (diff < -Math.PI) diff += Math.PI * 2;
+    st.refAngle += diff * Math.min(1, dt * 7);
+
+    // Velocity-limited smooth sprint for both linesmen (max ~8.5 m/s)
+    const arMax = 8.5 * dt;
+    const move1 = targetAr1X - st.ar1X;
+    st.ar1X += Math.sign(move1) * Math.min(Math.abs(move1) * Math.min(1, dt * 5.2), arMax);
+    const move2 = targetAr2X - st.ar2X;
+    st.ar2X += Math.sign(move2) * Math.min(Math.abs(move2) * Math.min(1, dt * 5.2), arMax);
+  }
+  st.lastFrame = viewFrame;
+  st.lastFlip = flip;
+  return st;
+}
+
+/**
+ * Draws the main Referee (proper top-down official shoulders, charcoal/yellow kit,
+ * whistle wave on calls) and 2 Assistant Referees patrolling the grass touchline
+ * aprons with visible flags (raised high on offsides).
  */
 export function drawOfficials(
   ctx: CanvasRenderingContext2D,
-  bxM: number,
-  byM: number,
-  L: number,
-  W: number,
-  ox: number,
-  sx: number,
-  sy: number,
-  r: number,
-  offsideFlag: boolean,
+  st: OfficialsState,
+  opts: {
+    L: number;
+    W: number;
+    ox: number;
+    oy: number;
+    sx: number;
+    sy: number;
+    r: number;
+    offsideSide: "right" | "left" | null;
+    whistlePulse: number; // 0..1 when referee just blew for foul/card/penalty
+  },
 ) {
-  ctx.save();
-  // Main referee keeps a diagonal 9-11m offset from the ball.
-  const refX = ox + Math.max(4, Math.min(L - 4, bxM + (bxM > L / 2 ? -9.5 : 9.5))) * sx;
-  const refY = Math.max(6, Math.min(W - 6, byM + (byM > W / 2 ? -8.5 : 8.5))) * sy;
-  const rr = Math.max(4.5, r * 0.72);
-  ctx.beginPath();
-  ctx.arc(refX, refY, rr, 0, Math.PI * 2);
-  ctx.fillStyle = "#111827";
-  ctx.fill();
-  ctx.strokeStyle = "#fde047";
-  ctx.lineWidth = 1.5;
-  ctx.stroke();
+  const { W, ox, oy, sx, sy, r, offsideSide, whistlePulse } = opts;
+  const rr = Math.max(5, r * 0.86);
 
-  // Assistant referees along top-right and bottom-left halves.
-  const ar1x = ox + Math.max(L * 0.5, Math.min(L - 1, bxM)) * sx;
-  const ar2x = ox + Math.min(L * 0.5, Math.max(1, bxM)) * sx;
-  for (const [ax, ay, flag] of [
-    [ar1x, 4, offsideFlag && bxM > L * 0.5],
-    [ar2x, W * sy - 4, offsideFlag && bxM <= L * 0.5],
-  ] as const) {
+  ctx.save();
+
+  // --- Main Referee ---
+  const rx = ox + st.refX * sx;
+  const ry = oy + st.refY * sy;
+
+  // Expanding whistle ring when blowing for a foul, card, or penalty.
+  if (whistlePulse > 0) {
+    const ringR = rr * (1.2 + (1 - whistlePulse) * 2.4);
     ctx.beginPath();
-    ctx.arc(ax, ay, rr * 0.75, 0, Math.PI * 2);
-    ctx.fillStyle = "#111827";
-    ctx.fill();
-    ctx.strokeStyle = "#fb923c";
-    ctx.lineWidth = 1.2;
+    ctx.arc(rx, ry, ringR, 0, Math.PI * 2);
+    ctx.strokeStyle = `rgba(253, 224, 71, ${(whistlePulse * 0.85).toFixed(2)})`;
+    ctx.lineWidth = 2;
     ctx.stroke();
-    if (flag) {
-      ctx.fillStyle = "#f97316";
-      ctx.fillRect(ax + 3, ay - 6, 7, 5);
+  }
+
+  // Ground shadow
+  ctx.beginPath();
+  ctx.ellipse(rx + rr * 0.16, ry + rr * 0.22, rr * 0.98, rr * 0.78, 0, 0, Math.PI * 2);
+  ctx.fillStyle = "rgba(0, 0, 0, 0.3)";
+  ctx.fill();
+
+  // Top-down official shoulders & neon-yellow trim
+  ctx.save();
+  ctx.translate(rx, ry);
+  ctx.rotate(st.refAngle);
+  ctx.beginPath();
+  ctx.ellipse(0, 0, rr * 0.78, rr * 1.12, 0, 0, Math.PI * 2);
+  ctx.fillStyle = "#181c24";
+  ctx.fill();
+  ctx.lineWidth = Math.max(1.5, rr * 0.24);
+  ctx.strokeStyle = "#facc15";
+  ctx.stroke();
+  // Head dot
+  ctx.beginPath();
+  ctx.arc(rr * 0.3, 0, rr * 0.3, 0, Math.PI * 2);
+  ctx.fillStyle = "#e2e8f0";
+  ctx.fill();
+  ctx.restore();
+
+  // Crisp tiny "R" badge
+  ctx.font = `800 ${Math.max(7, Math.round(rr * 0.88))}px system-ui, sans-serif`;
+  ctx.fillStyle = "#fde047";
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillText("R", rx, ry + 0.4);
+
+  // --- Two Assistant Referees patrolling outside top-right and bottom-left touchlines ---
+  const arR = Math.max(4.4, rr * 0.82);
+  const linesmen = [
+    {
+      x: ox + st.ar1X * sx,
+      y: oy - Math.max(arR + 2.5, 1.55 * sy),
+      faceAngle: Math.PI / 2, // facing down onto pitch
+      flagUp: offsideSide === "right",
+      flagDir: -1,
+    },
+    {
+      x: ox + st.ar2X * sx,
+      y: oy + W * sy + Math.max(arR + 2.5, 1.55 * sy),
+      faceAngle: -Math.PI / 2, // facing up onto pitch
+      flagUp: offsideSide === "left",
+      flagDir: 1,
+    },
+  ];
+
+  for (const ar of linesmen) {
+    // Shadow
+    ctx.beginPath();
+    ctx.ellipse(ar.x + 1, ar.y + 1.5, arR * 0.9, arR * 0.7, 0, 0, Math.PI * 2);
+    ctx.fillStyle = "rgba(0,0,0,0.28)";
+    ctx.fill();
+
+    // Shoulders
+    ctx.save();
+    ctx.translate(ar.x, ar.y);
+    ctx.rotate(ar.faceAngle);
+    ctx.beginPath();
+    ctx.ellipse(0, 0, arR * 0.72, arR * 1.05, 0, 0, Math.PI * 2);
+    ctx.fillStyle = "#181c24";
+    ctx.fill();
+    ctx.lineWidth = 1.4;
+    ctx.strokeStyle = "#fb923c";
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(arR * 0.28, 0, arR * 0.26, 0, Math.PI * 2);
+    ctx.fillStyle = "#e2e8f0";
+    ctx.fill();
+    ctx.restore();
+
+    // Linesman flag (always visible; extends boldly & flashes when raised for offside!)
+    const poleLen = ar.flagUp ? Math.max(11, arR * 2.1) : Math.max(6, arR * 1.15);
+    const fx0 = ar.x + arR * 0.85;
+    const fy0 = ar.y;
+    const fx1 = ar.flagUp ? fx0 + poleLen * 0.45 : fx0 + poleLen * 0.75;
+    const fy1 = ar.flagUp ? fy0 + ar.flagDir * poleLen * 0.85 : fy0 + ar.flagDir * 2;
+    ctx.strokeStyle = "#f8fafc";
+    ctx.lineWidth = 1.3;
+    ctx.beginPath();
+    ctx.moveTo(fx0, fy0);
+    ctx.lineTo(fx1, fy1);
+    ctx.stroke();
+
+    const fw = ar.flagUp ? 8.5 : 5.5;
+    const fh = ar.flagUp ? 5.5 : 3.8;
+    ctx.fillStyle = ar.flagUp ? "#facc15" : "#fb923c";
+    ctx.fillRect(fx1, fy1 - fh / 2, fw, fh);
+    ctx.fillStyle = "#f97316";
+    ctx.fillRect(fx1 + fw / 2, fy1 - fh / 2, fw / 2, fh / 2);
+    if (ar.flagUp) {
+      ctx.beginPath();
+      ctx.arc(ar.x, ar.y, arR * 1.9, 0, Math.PI * 2);
+      ctx.strokeStyle = "rgba(250, 204, 21, 0.75)";
+      ctx.lineWidth = 1.6;
+      ctx.stroke();
     }
   }
+  ctx.restore();
+}
+
+export interface PitchFx {
+  /** Floating card above booked / sent-off player. */
+  card?: { x: number; y: number; kind: "yellow" | "red"; progress: number } | null;
+  /** Expanding club-colour celebration shockwave + sparkles at goalmouth. */
+  goal?: { side: 0 | 1; colour: string; scorer?: { x: number; y: number } | null; progress: number } | null;
+  /** VAR check pulsing box over penalty area or disallowed strike flash. */
+  varBox?: { side: 0 | 1; disallowed: boolean; progress: number } | null;
+  /** Penalty spotlight vignette & 12-yard target ring. */
+  penalty?: { side: 0 | 1; progress: number } | null;
+  /** Woodwork metallic spark burst at the goalmouth. */
+  woodwork?: { side: 0 | 1; progress: number } | null;
+  /** Goalkeeper save glove shockwave ring. */
+  save?: { x: number; y: number; progress: number } | null;
+  /** Free-kick 9.15m dashed white vanishing-spray arc. */
+  freeKick?: { bx: number; by: number; goalX: number; goalY: number; progress: number } | null;
+}
+
+/**
+ * Renders crisp, broadcast-grade 2D match animations on top of the pitch.
+ */
+export function drawMatchEffects(
+  ctx: CanvasRenderingContext2D,
+  cssW: number,
+  cssH: number,
+  L: number,
+  W: number,
+  r: number,
+  fx: PitchFx,
+) {
+  const { sx, sy, ox, oy } = pxScale(cssW, cssH, L, W);
+  const pw = L * sx;
+  const ph = W * sy;
+  const cy = oy + ph / 2;
+
+  ctx.save();
+
+  // 1. Penalty spotlight vignette + pulsing 12-yard spot ring
+  if (fx.penalty) {
+    const p = fx.penalty.progress;
+    const spotX = fx.penalty.side === 0 ? ox + 11 * sx : ox + pw - 11 * sx;
+    const pulse = 0.5 + 0.5 * Math.sin(p * Math.PI * 6);
+    const rad = Math.max(cssW, cssH) * 0.36;
+    const grad = ctx.createRadialGradient(spotX, cy, r * 3, spotX, cy, rad);
+    grad.addColorStop(0, "rgba(0,0,0,0)");
+    grad.addColorStop(1, "rgba(5, 12, 18, 0.38)");
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, cssW, cssH);
+
+    ctx.beginPath();
+    ctx.arc(spotX, cy, r * (1.2 + pulse * 0.9), 0, Math.PI * 2);
+    ctx.strokeStyle = `rgba(250, 204, 21, ${(0.85 - pulse * 0.35).toFixed(2)})`;
+    ctx.lineWidth = 2.2;
+    ctx.stroke();
+  }
+
+  // 2. Free-kick 9.15m vanishing-spray arc in front of the ball
+  if (fx.freeKick) {
+    const { bx, by, goalX, goalY, progress } = fx.freeKick;
+    const ang = Math.atan2(goalY - by, goalX - bx);
+    const alpha = Math.max(0, 1 - progress) * 0.72;
+    ctx.save();
+    ctx.strokeStyle = `rgba(255, 255, 255, ${alpha.toFixed(2)})`;
+    ctx.lineWidth = 1.8;
+    ctx.setLineDash([4, 4]);
+    ctx.beginPath();
+    ctx.ellipse(bx, by, 9.15 * sx, 9.15 * sy, 0, ang - 0.55, ang + 0.55);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  // 3. Goal celebration shockwave rings + sparkle burst at goalmouth
+  if (fx.goal) {
+    const { side, colour, scorer, progress } = fx.goal;
+    const gx = side === 0 ? ox : ox + pw;
+    const fade = Math.max(0, 1 - progress);
+    for (let ring = 0; ring < 2; ring++) {
+      const rp = Math.max(0, progress - ring * 0.14);
+      if (rp <= 0 || rp >= 1) continue;
+      const rad = (4 + rp * 22) * sx;
+      ctx.beginPath();
+      ctx.arc(gx, cy, rad, 0, Math.PI * 2);
+      ctx.strokeStyle = ring === 0 ? colour : "#fde047";
+      ctx.globalAlpha = (1 - rp) * 0.65;
+      ctx.lineWidth = Math.max(2, 4.5 * (1 - rp));
+      ctx.stroke();
+    }
+    // Sparkle particles bursting into the pitch from the net
+    const dir = side === 0 ? 1 : -1;
+    for (let i = 0; i < 14; i++) {
+      const spread = ((i / 13) - 0.5) * 1.9;
+      const speed = 0.65 + (i % 4) * 0.25;
+      const distPx = progress * speed * 14 * sx;
+      const px = gx + dir * Math.cos(spread) * distPx;
+      const py = cy + Math.sin(spread) * distPx;
+      ctx.globalAlpha = fade * 0.9;
+      ctx.fillStyle = i % 3 === 0 ? "#fde047" : i % 3 === 1 ? "#ffffff" : colour;
+      ctx.beginPath();
+      ctx.arc(px, py, Math.max(1.5, r * 0.28 * fade), 0, Math.PI * 2);
+      ctx.fill();
+    }
+    if (scorer) {
+      ctx.globalAlpha = fade * 0.85;
+      ctx.beginPath();
+      ctx.arc(scorer.x, scorer.y, r * (1.5 + progress * 1.1), 0, Math.PI * 2);
+      ctx.strokeStyle = "#fde047";
+      ctx.lineWidth = 2.4;
+      ctx.stroke();
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  // 4. Woodwork gold spark burst
+  if (fx.woodwork) {
+    const { side, progress } = fx.woodwork;
+    const gx = side === 0 ? ox : ox + pw;
+    const fade = Math.max(0, 1 - progress);
+    const dir = side === 0 ? 1 : -1;
+    ctx.strokeStyle = `rgba(253, 224, 71, ${(fade * 0.95).toFixed(2)})`;
+    ctx.lineWidth = 2;
+    for (let i = 0; i < 10; i++) {
+      const ang = ((i / 9) - 0.5) * 2.2;
+      const r0 = progress * 5 * sx;
+      const r1 = (progress * 11 + 2.5) * sx;
+      ctx.beginPath();
+      ctx.moveTo(gx + dir * Math.cos(ang) * r0, cy + Math.sin(ang) * r0);
+      ctx.lineTo(gx + dir * Math.cos(ang) * r1, cy + Math.sin(ang) * r1);
+      ctx.stroke();
+    }
+  }
+
+  // 5. Save goalkeeper glove shockwave ring
+  if (fx.save) {
+    const { x, y, progress } = fx.save;
+    const fade = Math.max(0, 1 - progress);
+    ctx.beginPath();
+    ctx.arc(x, y, r * (1.2 + progress * 2.4), 0, Math.PI * 2);
+    ctx.strokeStyle = `rgba(56, 189, 248, ${(fade * 0.88).toFixed(2)})`;
+    ctx.lineWidth = Math.max(1.6, 3.2 * fade);
+    ctx.stroke();
+  }
+
+  // 6. VAR Review pulsing box over the penalty area / Disallowed red strike
+  if (fx.varBox) {
+    const { side, disallowed, progress } = fx.varBox;
+    const boxD = 16.5 * sx;
+    const boxW = 40.3 * sy;
+    const bx0 = side === 0 ? ox : ox + pw - boxD;
+    const by0 = cy - boxW / 2;
+    const pulse = 0.55 + 0.45 * Math.sin(progress * Math.PI * 8);
+
+    ctx.fillStyle = disallowed ? `rgba(239, 68, 68, ${(0.18 * (1 - progress * 0.5)).toFixed(2)})` : `rgba(139, 92, 246, ${(0.14 * pulse).toFixed(2)})`;
+    ctx.fillRect(bx0, by0, boxD, boxW);
+    ctx.strokeStyle = disallowed ? "#ef4444" : "#a78bfa";
+    ctx.lineWidth = 2.4;
+    ctx.setLineDash([7, 5]);
+    ctx.strokeRect(bx0, by0, boxD, boxW);
+    ctx.setLineDash([]);
+
+    const label = disallowed ? "✖ NO GOAL — VAR" : "📺 VAR CHECK";
+    const fs = Math.max(10, Math.round(r * 1.15));
+    ctx.font = `800 ${fs}px system-ui, sans-serif`;
+    const tw = ctx.measureText(label).width + 14;
+    const lx = bx0 + boxD / 2 - tw / 2;
+    const ly = by0 + 8;
+    ctx.fillStyle = disallowed ? "rgba(185, 28, 28, 0.92)" : "rgba(76, 29, 149, 0.92)";
+    ctx.fillRect(lx, ly, tw, fs + 8);
+    ctx.fillStyle = "#ffffff";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(label, bx0 + boxD / 2, ly + (fs + 8) / 2 + 0.5);
+  }
+
+  // 7. Floating Yellow / Red Card animation directly above the player!
+  if (fx.card) {
+    const { x, y, kind, progress } = fx.card;
+    const fade = progress > 0.72 ? Math.max(0, (1 - progress) / 0.28) : 1;
+    const rise = Math.min(1, progress * 3.5);
+    const cardW = Math.max(11, r * 1.25);
+    const cardH = cardW * 1.42;
+    const cx = x;
+    const cyCard = y - r * (1.8 + rise * 1.1);
+
+    // Expanding red shock ring for sending-off
+    if (kind === "red") {
+      ctx.beginPath();
+      ctx.arc(x, y, r * (1.3 + progress * 2.6), 0, Math.PI * 2);
+      ctx.strokeStyle = `rgba(239, 68, 68, ${((1 - progress) * 0.9).toFixed(2)})`;
+      ctx.lineWidth = 2.6;
+      ctx.stroke();
+    }
+
+    ctx.save();
+    ctx.globalAlpha = fade;
+    ctx.translate(cx, cyCard);
+    ctx.rotate(Math.sin(progress * Math.PI * 4) * 0.12 - 0.14);
+    ctx.shadowColor = "rgba(0,0,0,0.55)";
+    ctx.shadowBlur = 6;
+    ctx.fillStyle = kind === "red" ? "#ef4444" : "#facc15";
+    ctx.strokeStyle = "#ffffff";
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.roundRect(-cardW / 2, -cardH / 2, cardW, cardH, 2.5);
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
+  }
+
   ctx.restore();
 }
 
@@ -560,7 +1098,8 @@ export function drawTacticalLines(
   ctx: CanvasRenderingContext2D,
   homeLineX: number | null,
   awayLineX: number | null,
-  cssH: number,
+  oy: number,
+  ph: number,
   homeColor: string,
   awayColor: string,
 ) {
@@ -571,17 +1110,16 @@ export function drawTacticalLines(
   if (homeLineX !== null) {
     ctx.strokeStyle = homeColor;
     ctx.beginPath();
-    ctx.moveTo(homeLineX, 4);
-    ctx.lineTo(homeLineX, cssH - 4);
+    ctx.moveTo(homeLineX, oy + 2);
+    ctx.lineTo(homeLineX, oy + ph - 2);
     ctx.stroke();
   }
   if (awayLineX !== null) {
     ctx.strokeStyle = awayColor;
     ctx.beginPath();
-    ctx.moveTo(awayLineX, 4);
-    ctx.lineTo(awayLineX, cssH - 4);
+    ctx.moveTo(awayLineX, oy + 2);
+    ctx.lineTo(awayLineX, oy + ph - 2);
     ctx.stroke();
   }
   ctx.restore();
 }
-

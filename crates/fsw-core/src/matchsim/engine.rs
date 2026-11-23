@@ -2494,28 +2494,53 @@ impl Engine {
             }
         }
         if slot.position == GK {
-            fx = (0.02 + 0.05 * ball_frac).min(0.08);
-            if b.sweep != 0.0 {
-                fx = (0.02 + (0.05 + 0.08 * b.sweep) * ball_frac).min(0.08 + 0.12 * b.sweep).max(0.02);
-            }
-            if in_possession && adv.keeper_in_build_up && ball_frac < 0.4 {
-                // Step up to offer a pass.
-                fx = fx.max(0.1);
-            }
-            fy = 0.5 + (ball_yfrac - 0.5) * 0.15;
-            // Come off the line towards an attacker bearing down on goal.
+            let own = self.goal_centre(1 - team);
+            let dir_x = if team == 0 { 1.0 } else { -1.0 };
+            let mid_y = self.width() / 2.0;
+            // Smart 1v1 sweeping: only rush out if attacker is central, close, and genuinely unchallenged.
             if !in_possession {
                 if let Ball::Held(c) = self.ball {
                     let cp = self.pos(c);
-                    let own = self.goal_centre(1 - team);
                     let d = dist(cp, own);
-                    let reach = 18.0 + 8.0 * b.sweep.max(-0.5);
-                    if d < reach {
-                        let rush = ((0.25 + 0.5 * self.attr(i, |a| a.one_on_ones)) * (1.0 - d / reach) + 0.15 + 0.1 * b.sweep).max(0.05);
-                        return (own.0 + (cp.0 - own.0) * rush.min(0.9), own.1 + (cp.1 - own.1) * rush.min(0.9));
+                    let central = (cp.1 - mid_y).abs() < 14.5;
+                    let reach = (14.5 + 5.5 * b.sweep.max(-0.4)).clamp(11.0, 19.0);
+                    if d < reach && central {
+                        let defenders_goal_side = self
+                            .on_pitch(team)
+                            .into_iter()
+                            .filter(|&m| m != i && dist(self.pos(m), own) < d - 1.0 && dist(self.pos(m), cp) < 7.0)
+                            .count();
+                        if defenders_goal_side == 0 {
+                            let rush = ((0.22 + 0.32 * self.attr(i, |a| a.one_on_ones)) * (1.0 - d / reach) + 0.14 + 0.08 * b.sweep).clamp(0.1, 0.58);
+                            let rx = own.0 + (cp.0 - own.0) * rush;
+                            let ry = (own.1 + (cp.1 - own.1) * rush).clamp(mid_y - 3.6, mid_y + 3.6);
+                            return (rx, ry);
+                        }
                     }
                 }
             }
+            // Standard angle-bisector positioning: stay between ball and goal centre,
+            // strictly clamped inside the posts (±3.1m) so keepers never wander outside the near post.
+            let ball_dist = dist(play, own).max(1.0);
+            let stand_out = if in_possession {
+                let sweep_out = if adv.keeper_in_build_up && ball_frac < 0.4 { 10.5 } else { 4.0 + 7.5 * ball_frac + 5.0 * b.sweep.max(0.0) };
+                sweep_out.clamp(2.5, 16.5)
+            } else {
+                // Closer to line on crosses/long balls; step up to cut angle on medium-range central shots.
+                let base_out = (1.4 + 3.0 * (1.0 - (ball_dist / 42.0).clamp(0.0, 1.0)) + 2.2 * b.sweep.max(0.0)).clamp(1.3, 5.2);
+                // When ball is out near the touchline/corner, hold a balanced near-post/6-yard cross stance.
+                if (play.1 - mid_y).abs() > 20.0 && ball_dist < 32.0 {
+                    base_out.min(2.8)
+                } else {
+                    base_out
+                }
+            };
+            let ux = (play.0 - own.0) / ball_dist;
+            let uy = (play.1 - own.1) / ball_dist;
+            let gx = (own.0 + dir_x * (ux * dir_x * stand_out).max(1.2)).clamp(1.2, self.length() - 1.2);
+            let max_lat = if ball_dist < 18.0 { 3.15 } else { 2.5 };
+            let gy = mid_y + (uy * stand_out * 1.15).clamp(-max_lat, max_lat);
+            return (gx, gy);
         } else {
             // Defenders stay goal-side of the ball when defending; an outlet
             // stays up for the counter.
@@ -2636,8 +2661,16 @@ impl Engine {
             }
             let stamina = (f32::from(self.agents[i].eff.stamina) / 100.0).min(1.3);
             let pressing = f32::from(self.instr(self.agents[i].team).pressing) / 100.0;
-            // Energy lost per minute: about a third of a tank over a match.
-            let per_minute = (DRAIN_BASE() + DRAIN_PRESSING() * pressing) * (DRAIN_STAMINA_BASE() - DRAIN_STAMINA_CUT() * stamina) * heat;
+            let spd = (self.agents[i].vx * self.agents[i].vx + self.agents[i].vy * self.agents[i].vy).sqrt();
+            let is_gk = self.agents[i].slot.position == GK;
+            // Movement-driven stamina expenditure: jogging costs moderate energy,
+            // high-speed sprinting (> 4.8 m/s) drains legs noticeably faster.
+            let jog_load = (spd / 7.5).clamp(0.0, 1.4) * 0.0022;
+            let sprint_excess = (spd - 4.8).max(0.0);
+            let sprint_load = sprint_excess * sprint_excess * 0.00085;
+            let pos_scale = if is_gk { 0.35 } else { 1.0 };
+            let raw_minute = (DRAIN_BASE() * 1.15 + DRAIN_PRESSING() * pressing * 1.35 + jog_load + sprint_load) * pos_scale;
+            let per_minute = raw_minute * (DRAIN_STAMINA_BASE() - DRAIN_STAMINA_CUT() * stamina) * heat;
             self.agents[i].energy = (self.agents[i].energy - per_minute * DT / 60.0).max(MIN_ENERGY());
             if self.step.is_multiple_of(10 * HZ) {
                 self.maybe_injure(i, INJURY_CHANCE());
@@ -3551,6 +3584,15 @@ pub enum NoteKind {
     /// A trailing goalkeeper sprints up into the opposition box for a late corner.
     KeeperUp {
         keeper: Id,
+    },
+    /// A throw-in awarded to `team`.
+    ThrowIn {
+        taker: Id,
+        long: bool,
+    },
+    /// A goal kick awarded to `team`.
+    GoalKick {
+        taker: Id,
     },
 }
 

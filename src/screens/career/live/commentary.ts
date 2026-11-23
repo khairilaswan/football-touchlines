@@ -396,6 +396,36 @@ export function buildCommentary(
           kind: "corner",
         });
         break;
+      case "throw_in":
+        lines.push({
+          ...at,
+          text: k.long
+            ? pick(n.frame, [
+                `Long throw coming from ${w.name(k.taker)}! ${side} pack the penalty box.`,
+                `${w.name(k.taker)} wipes the ball down and winds up for a huge throw into the area!`,
+                `Dangerous long throw for ${side} — ${w.name(k.taker)} launches it towards the box!`,
+              ])
+            : pick(n.frame, [
+                `Throw-in to ${side}. ${w.name(k.taker)} looks for an option down the line.`,
+                `${w.name(k.taker)} takes the throw-in for ${side}.`,
+                `Out off the touchline. ${side} restart with a throw from ${w.name(k.taker)}.`,
+              ]),
+          tone: k.long ? "set_piece" : "play",
+          kind: "play",
+        });
+        break;
+      case "goal_kick":
+        lines.push({
+          ...at,
+          text: pick(n.frame, [
+            `Goal kick to ${side}. ${w.name(k.taker)} sets the ball down and surveys his options.`,
+            `${w.name(k.taker)} takes the goal kick for ${side}.`,
+            `Restart from the six-yard box — ${w.name(k.taker)} plays it out for ${side}.`,
+          ]),
+          tone: "play",
+          kind: "play",
+        });
+        break;
     }
   }
   lines.sort((a, b) => a.frame - b.frame);
@@ -465,8 +495,8 @@ export function buildCommentary(
       }
     }
 
-    // Ball out of play.
-    if (prev && (s.ball[1] < 0 || s.ball[1] > width) && !(prev.ball[1] < 0 || prev.ball[1] > width) && sec(s.frame) - lastOut > 25 && sinceEvent > 3) {
+    // Ball out of play (fallback for legacy replays without throw_in notes).
+    if (prev && (s.ball[1] < 0 || s.ball[1] > width) && !(prev.ball[1] < 0 || prev.ball[1] > width) && sec(s.frame) - lastOut > 25 && sinceEvent > 3 && untilEvent > 3) {
       lastOut = sec(s.frame);
       const t = lastTeam !== undefined ? w.team(1 - lastTeam) : "";
       if (t) push(pick(s.frame, [`Out for a throw-in. ${t} to take it.`, `It runs out of play. Throw to ${t}.`, `Over the touchline. ${t} throw.`]));

@@ -63,7 +63,7 @@ function colour(t: number): string {
  * Paints a heat grid straight onto the match pitch (live heat), turned
  * round when the teams have changed ends.
  */
-export function paintHeat(ctx: CanvasRenderingContext2D, grid: Float32Array, sx: number, sy: number, ox: number, L: number, W: number, flip: boolean) {
+export function paintHeat(ctx: CanvasRenderingContext2D, grid: Float32Array, sx: number, sy: number, ox: number, oy: number, L: number, W: number, flip: boolean) {
   let max = 0;
   for (const v of grid) max = Math.max(max, v);
   if (max <= 0) return;
@@ -86,7 +86,7 @@ export function paintHeat(ctx: CanvasRenderingContext2D, grid: Float32Array, sx:
       const qq = flip ? COLS - 1 - q : q,
         rr = flip ? ROWS - 1 - r : r;
       ctx.fillStyle = colour(t);
-      ctx.fillRect(ox + qq * cw, rr * ch, cw + 0.5, ch + 0.5);
+      ctx.fillRect(ox + qq * cw, oy + rr * ch, cw + 0.5, ch + 0.5);
     }
   ctx.restore();
 }
@@ -107,7 +107,7 @@ export default function Heatmap({ grid, L, W, width }: { grid: Float32Array; L: 
     c.style.height = `${cssH}px`;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     drawPitch(ctx, cssW, cssH, L, W);
-    const { sx, sy, ox } = pxScale(cssW, cssH, L, W);
+    const { sx, sy, ox, oy } = pxScale(cssW, cssH, L, W);
     let max = 0;
     for (const v of grid) max = Math.max(max, v);
     if (max <= 0) return;
@@ -127,7 +127,7 @@ export default function Heatmap({ grid, L, W, width }: { grid: Float32Array; L: 
         const t = Math.min(1, Math.sqrt(v / (max * 1.5)));
         if (t < 0.04) continue;
         ctx.fillStyle = colour(t);
-        ctx.fillRect(ox + q * cw, r * ch, cw + 0.5, ch + 0.5);
+        ctx.fillRect(ox + q * cw, oy + r * ch, cw + 0.5, ch + 0.5);
       }
   }, [grid, L, W, width]);
   return <canvas ref={canvas} aria-label="Heat map" />;

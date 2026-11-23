@@ -126,6 +126,47 @@
 .shell.career .game-header .tabs.header-tabs button.active { color: var(--text); background: transparent; border-bottom-color: var(--accent); }
 .shell.career .game-header .tabs.header-tabs .badge { background: var(--accent); color: var(--accent-text); }
 
+/* Parent Hub sections in the top header bar (strictly above any child screen tabs). */
+.shell.career .game-header .hub-header-tabs {
+  display: flex; align-items: flex-end; gap: 2px; flex-wrap: wrap;
+}
+.shell.career .game-header .hub-htab {
+  display: inline-flex; align-items: center; gap: 6px;
+  padding: 7px 14px 8px; border: 0; border-bottom: 2px solid transparent;
+  border-radius: 6px 6px 0 0; background: transparent;
+  color: var(--muted); font-size: 13px; font-weight: 600; cursor: pointer;
+  transition: color 0.12s, background 0.12s, border-color 0.12s;
+}
+.shell.career .game-header .hub-htab:hover { color: var(--text); background: var(--surface-2); }
+.shell.career .game-header .hub-htab.active {
+  color: var(--text); background: transparent; border-bottom-color: var(--accent);
+}
+.shell.career .game-header .hub-htab .badge {
+  font-size: 10.5px; padding: 1px 6px; border-radius: 999px;
+  background: var(--accent); color: var(--accent-text);
+}
+
+/* Child screen's own view tabs rendered cleanly below the parent hub bar. */
+.shell.career .child-tabs-slot:empty { display: none; }
+.shell.career .child-tabs-slot {
+  margin: 0 0 14px; padding: 0 0 10px; border-bottom: 1px solid var(--border);
+}
+.shell.career .child-tabs-slot .tabs.header-tabs {
+  display: flex; flex-wrap: wrap; gap: 6px; border: none; margin: 0;
+}
+.shell.career .child-tabs-slot .tabs.header-tabs button {
+  padding: 5px 12px; font-size: 12.5px; font-weight: 600;
+  border: 1px solid var(--border); border-radius: 999px;
+  background: var(--surface); color: var(--muted);
+  transition: border-color 0.12s, background 0.12s, color 0.12s;
+}
+.shell.career .child-tabs-slot .tabs.header-tabs button:hover {
+  border-color: var(--accent); color: var(--text);
+}
+.shell.career .child-tabs-slot .tabs.header-tabs button.active {
+  background: var(--accent); border-color: var(--accent); color: var(--accent-text);
+}
+
 /* Unified segmented Location + Next Event bar at the right of the header sub-strip. */
 .shell.career .game-header .where-strip {
   display: inline-flex; align-items: stretch; height: 28px; border-radius: 7px; overflow: hidden;

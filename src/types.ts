@@ -2092,7 +2092,11 @@ export type NoteKind =
   /** A cynical professional foul stopping a breakaway. */
   | { type: "tactical_foul"; offender: Id; victim: Id }
   /** A trailing goalkeeper comes up into the opposition box for a late corner. */
-  | { type: "keeper_up"; keeper: Id };
+  | { type: "keeper_up"; keeper: Id }
+  /** A throw-in restart along the touchline. */
+  | { type: "throw_in"; taker: Id; long: boolean }
+  /** A goal kick restart from the six-yard box. */
+  | { type: "goal_kick"; taker: Id };
 
 export interface CompetitionHubEntry {
   competition_id: Id | null;
