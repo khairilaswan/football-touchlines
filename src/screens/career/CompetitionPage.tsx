@@ -1,56 +1,16 @@
 import { useEffect, useState } from "react";
 import { api, niceDate } from "../../api";
-import type { CompetitionDetail, CompStatRow, FixtureRow, Id } from "../../types";
+import type { CompetitionDetail, FixtureRow, Id } from "../../types";
 import Tabs from "../../ui/Tabs";
-import { ClubLink, PlayerLink } from "../../ui/GameNav";
+import { ClubLink } from "../../ui/GameNav";
 import { MatchLink } from "../../ui/MatchLink";
 import { NationLink } from "../../intl/NationLink";
 import Flag from "../../intl/Flag";
 import EuroBadge from "../../ui/EuroBadge";
 import { useFollows } from "../../ui/FollowStore";
+import CompetitionStatsPanel from "../../ui/CompetitionStatsPanel";
 
 type TabKey = "table" | "fixtures" | "stats" | "rules";
-
-function StatTable({ title, rows, metric, decimals = 0 }: { title: string; rows: CompStatRow[]; metric: string; decimals?: number }) {
-  return (
-    <section className="comp-stat-card">
-      <h3>{title}</h3>
-      {rows.length === 0 ? (
-        <p className="muted small">No matches played yet.</p>
-      ) : (
-        <div className="table-scroll">
-          <table className="league compact">
-            <thead>
-              <tr>
-                <th className="num">#</th>
-                <th>Player</th>
-                <th>Club</th>
-                <th className="num">Apps</th>
-                <th className="num">{metric}</th>
-              </tr>
-            </thead>
-            <tbody>
-              {rows.map((r, i) => (
-                <tr key={r.player_id}>
-                  <td className="num">{i + 1}</td>
-                  <td>
-                    <span className="row tight">
-                      {r.nation && <Flag code={r.nation} size={11} />}
-                      <PlayerLink id={r.player_id} name={r.player} />
-                    </span>
-                  </td>
-                  <td>{r.club_id ? <ClubLink id={r.club_id} name={r.club} /> : r.club}</td>
-                  <td className="num">{r.apps}</td>
-                  <td className="num strong">{decimals > 0 ? r.value.toFixed(decimals) : r.value}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      )}
-    </section>
-  );
-}
 
 function FixturesTable({ rows, intl }: { rows: FixtureRow[]; intl: boolean }) {
   const [filter, setFilter] = useState<"all" | "played" | "upcoming">("all");
@@ -381,11 +341,12 @@ export default function CompetitionPage({
       {tab === "fixtures" && <FixturesTable rows={allFixtures} intl={intl} />}
 
       {tab === "stats" && (
-        <div className="comp-stats-grid">
-          <StatTable title="Top Scorers" rows={data.top_scorers} metric="Goals" />
-          <StatTable title="Top Assists" rows={data.top_assists} metric="Assists" />
-          <StatTable title="Highest Rated" rows={data.top_rated} metric="Avg" decimals={2} />
-        </div>
+        <CompetitionStatsPanel
+          scorers={data.top_scorers}
+          assists={data.top_assists}
+          rated={data.top_rated}
+          clubId={clubId}
+        />
       )}
 
       {tab === "rules" && (

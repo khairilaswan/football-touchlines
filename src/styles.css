@@ -1836,3 +1836,293 @@ label.button:hover { border-color: var(--accent); color: var(--accent); }
     grid-template-columns: 1fr;
   }
 }
+
+/* ---- Clean Broadcast-Grade Competition Player Stats (CompetitionStatsPanel) ---- */
+.cstat-wrap {
+  display: grid;
+  gap: 12px;
+}
+
+.cstat-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.cstat-pills {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 3px;
+  border-radius: 8px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+}
+
+.cstat-pill {
+  border: 0;
+  border-radius: 6px;
+  padding: 5px 12px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.14s, color 0.14s;
+}
+
+.cstat-pill:hover {
+  color: var(--text);
+}
+
+.cstat-pill.active {
+  background: var(--accent);
+  color: var(--accent-text, #fff);
+}
+
+.cstat-filter-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.cstat-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(290px, 1fr));
+  gap: 14px;
+  align-items: start;
+}
+
+.cstat-card {
+  border-radius: 10px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  overflow: hidden;
+  min-width: 0;
+}
+
+.cstat-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 14px;
+  background: var(--surface-2);
+  border-bottom: 1px solid var(--border);
+}
+
+.cstat-card-head h3 {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--text);
+}
+
+.cstat-empty {
+  padding: 16px 14px;
+  margin: 0;
+}
+
+.cstat-list {
+  display: grid;
+}
+
+.cstat-colhead,
+.cstat-row {
+  display: grid;
+  grid-template-columns: 28px minmax(0, 1fr) 42px 54px;
+  align-items: center;
+  gap: 8px;
+  padding: 0 12px;
+}
+
+.cstat-colhead {
+  padding-top: 7px;
+  padding-bottom: 7px;
+  font-size: 10.5px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--muted);
+  border-bottom: 1px solid var(--border);
+  background: color-mix(in srgb, var(--surface-2) 50%, var(--surface));
+}
+
+.cstat-row {
+  padding-top: 8px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--border);
+  transition: background 0.12s;
+}
+
+.cstat-row:last-child {
+  border-bottom: 0;
+}
+
+.cstat-row:hover {
+  background: var(--surface-2);
+}
+
+.cstat-row.leader {
+  background: color-mix(in srgb, var(--accent) 8%, var(--surface));
+}
+
+.cstat-row.mine {
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+
+.cstat-rank {
+  display: inline-grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  font-size: 11.5px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+}
+
+.cstat-rank.gold {
+  background: rgba(234, 179, 8, 0.22);
+  color: #facc15;
+  border: 1px solid rgba(234, 179, 8, 0.4);
+}
+
+.cstat-rank.silver {
+  background: rgba(148, 163, 184, 0.2);
+  color: #cbd5e1;
+  border: 1px solid rgba(148, 163, 184, 0.35);
+}
+
+.cstat-rank.bronze {
+  background: rgba(217, 119, 6, 0.2);
+  color: #fb923c;
+  border: 1px solid rgba(217, 119, 6, 0.35);
+}
+
+.cstat-who {
+  min-width: 0;
+  display: grid;
+  gap: 1px;
+}
+
+.cstat-name-line {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: nowrap;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.cstat-flag {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+}
+
+.cstat-player {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+  font-size: 13px;
+}
+
+.cstat-player button,
+.cstat-player a {
+  display: inline;
+  white-space: nowrap;
+}
+
+.cstat-club {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11.5px;
+  color: var(--muted);
+  padding-left: 18px;
+}
+
+.cstat-club button,
+.cstat-club a {
+  color: var(--muted);
+  font-size: 11.5px;
+  white-space: nowrap;
+}
+
+.cstat-club button:hover,
+.cstat-club a:hover {
+  color: var(--text);
+}
+
+.cstat-apps {
+  font-size: 12px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.cstat-val-wrap {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.cstat-val {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 34px;
+  padding: 2px 8px;
+  border-radius: 6px;
+  font-size: 12.5px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  color: var(--text);
+}
+
+.cstat-val.leader {
+  background: color-mix(in srgb, var(--accent) 20%, var(--surface));
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--border));
+  color: var(--accent);
+}
+
+.cstat-full-table td,
+.cstat-full-table th {
+  white-space: nowrap;
+}
+
+.cstat-bar-cell {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  width: 100%;
+}
+
+.cstat-bar-track {
+  width: 48px;
+  height: 5px;
+  border-radius: 999px;
+  background: var(--surface-2);
+  overflow: hidden;
+  flex: none;
+}
+
+.cstat-bar-track i {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background: var(--accent);
+}
