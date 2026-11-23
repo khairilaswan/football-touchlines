@@ -519,7 +519,24 @@ pub fn finish(world: &mut World, career: &mut Career, pack: &Pack, session: Live
         }
     }
     career.statlab.pending_talks = live.snapshot().shouts;
+    let scandals: Vec<_> = live.scandal_orders().iter().filter(|s| usize::from(s.team) == side).cloned().collect();
     let outcome = live.finish();
+    let red_ids: Vec<Id> = outcome
+        .events
+        .iter()
+        .filter_map(|e| match e.kind {
+            crate::matchsim::EventKind::Red { player } => Some(player),
+            _ => None,
+        })
+        .collect();
+    let injured_ids: Vec<Id> = outcome
+        .events
+        .iter()
+        .filter_map(|e| match e.kind {
+            crate::matchsim::EventKind::Injury { player } => Some(player),
+            _ => None,
+        })
+        .collect();
     let played = conclude_fixture(world, career, prep, outcome);
     career.last_match = Some(played.clone());
     finish_matchday(world, career, pack, others);
@@ -532,5 +549,89 @@ pub fn finish(world: &mut World, career: &mut Career, pack: &Pack, session: Live
         let rival = super::pds::club_manager(world, opponent).map(|s| s.id);
         super::confront::apply(world, career, f.id, opponent, touch, kind, referee, rival);
     }
+    if !scandals.is_empty() {
+        settle_scandal_orders(world, career, f.id, opponent, &played_ids, &scandals, &red_ids, &injured_ids);
+    }
     played
+}
+
+/// Evaluates extreme dark-arts orders ("reckless hunt") after full-time: if a
+/// disgusted player refused & leaked it, or the order led to a red card or an
+/// opponent injury, the FA opens a disciplinary charge with a touchline ban,
+/// club fine, board confidence hit, press story, and KickFeed controversy.
+#[allow(clippy::too_many_arguments)]
+fn settle_scandal_orders(
+    world: &mut World,
+    career: &mut Career,
+    fixture: u32,
+    opponent: Id,
+    played_ids: &[Id],
+    scandals: &[crate::matchsim::engine::ScandalOrder],
+    red_ids: &[Id],
+    injured_ids: &[Id],
+) {
+    use super::kickfeed::{self, Author, Draft, PostKind, Tone};
+    let Some(s) = scandals
+        .iter()
+        .find(|s| s.refused || red_ids.contains(&s.player) || injured_ids.contains(&s.target))
+    else {
+        return;
+    };
+    let pname = world.player(s.player).map(|p| p.person.full_name()).unwrap_or_else(|| "a player".into());
+    let tname = world.player(s.target).map(|p| p.person.full_name()).unwrap_or_else(|| "an opponent".into());
+    let opp_name = world.club(opponent).map(|c| c.name.clone()).unwrap_or_else(|| "the opposition".into());
+    let severe = red_ids.contains(&s.player) || injured_ids.contains(&s.target);
+    let ban: u8 = if severe { 2 } else { 1 };
+    let fine: i64 = if severe { 40_000 } else { 20_000 };
+
+    // Apply touchline ban, club fine, and board confidence drop.
+    career.extra.touchline.bans_left = career.extra.touchline.bans_left.saturating_add(ban);
+    career.extra.touchline.fines += fine;
+    let club = career.club_id;
+    if let Some(c) = world.clubs.iter_mut().find(|c| c.id == club) {
+        c.finances.balance -= fine;
+    }
+    if let Some(cs) = career.clubs.get_mut(&club) {
+        cs.ledger.fees_and_bonuses += fine;
+        cs.board_confidence = (cs.board_confidence - if severe { 5.0 } else { 3.0 }).clamp(0.0, 100.0);
+    }
+
+    // High-professionalism teammates lose respect/morale over the scandal.
+    for &pid in played_ids {
+        if world.player(pid).is_some_and(|p| p.hidden.personality.professionalism >= 13) {
+            career.talk.shift_mood(pid, -4);
+        }
+    }
+
+    let (headline, body, kf_text) = if s.refused {
+        (
+            format!("Dressing-room leak: manager accused of ordering reckless foul on {tname}"),
+            format!(
+                "Reports have emerged after the clash with {opp_name} that {pname} refused a touchline instruction to recklessly target {tname} in the {}th minute. The FA Disciplinary Panel has issued a {ban}-match touchline ban and a {} fine for bringing the game into disrepute.",
+                s.minute,
+                super::market::money(fine)
+            ),
+            format!("Huge scandal after the {opp_name} match — word is {pname} refused a touchline order to go after {tname}. FA have slapped the boss with a {ban}-match ban!"),
+        )
+    } else {
+        (
+            format!("FA charge & {ban}-match ban after ugly {opp_name} incident"),
+            format!(
+                "Touchline audio and match footage from the {opp_name} match showed instructions to target {tname} before {pname}'s reckless challenge. The FA Disciplinary Panel has handed down a {ban}-match touchline ban and fined the club {}.",
+                super::market::money(fine)
+            ),
+            format!("Absolute chaos after {opp_name} — {pname} sent out to hunt {tname} and now the FA have hit us with a {ban}-match touchline ban and fine."),
+        )
+    };
+
+    career.message("FA Disciplinary Panel", "Misconduct charge & touchline ban", body.clone());
+    super::news::club_story(&*world, career, super::news::Category::Discipline, &headline, &body, 4);
+    let fans = kickfeed::fans_of(&*world, career, career.club_id);
+    if let Some(&fan) = fans.first() {
+        kickfeed::publish(
+            &*world,
+            career,
+            Draft::new(Author::Fan(fan), PostKind::FanTalk, Tone::Critical, kf_text, 4).topic("discipline").fixture(fixture),
+        );
+    }
 }

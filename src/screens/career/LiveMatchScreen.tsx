@@ -253,6 +253,7 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
   const [tacOverlay, setTacOverlay] = useState<boolean>(() => localStorage.getItem("fsw.tac_overlay") === "1");
   const camRef = useRef<{ x: number; y: number } | null>(null);
   const officialsRef = useRef<OfficialsState>(createOfficialsState(start.pitch_length, start.pitch_width));
+  const pitchHitsRef = useRef<{ id: Id; x: number; y: number; r: number }[]>([]);
   const lastHolderTeamRef = useRef<number | null>(null);
   const [eventPill, setEventPill] = useState<{ tag: string; detail: string; tone: "set" | "foul" | "card" | "sub" | "var"; key: number } | null>(null);
   const [varBanner, setVarBanner] = useState<{ text: string; tone: "check" | "good" | "bad"; key: number } | null>(null);
@@ -866,6 +867,15 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
     }
     if (carrierDist > 2.6 * 2.6) carrierIdx = -1;
 
+    // Cache clickable screen coordinates of user's own players for instant click-to-order on the 2D pitch.
+    const hits: { id: Id; x: number; y: number; r: number }[] = [];
+    for (let i = 0; i < 22; i++) {
+      const cp = coords[i];
+      if (!cp || cp.team !== side) continue;
+      hits.push({ id: slots[i], x: cp.x, y: cp.y, r: r * 1.45 });
+    }
+    pitchHitsRef.current = hits;
+
     // Reactive home crowd burst whenever the home side cleanly steals possession from the away side!
     if (playing && !replay && !atBreak && speed <= 8 && carrierIdx >= 0) {
       const curTeam = carrierIdx < 11 ? 0 : 1;
@@ -876,7 +886,7 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
       lastHolderTeamRef.current = curTeam;
     }
 
-    // Optional live tactical overlay: dashed defensive line heights for both sides.
+    // Optional live tactical overlay: dashed defensive line heights + targeted order tethers (man-mark / provoke / rough-up).
     if (tacOverlay) {
       const homeOutfield = coords.slice(1, 11).filter((c): c is NonNullable<typeof c> => c !== null);
       const awayOutfield = coords.slice(12, 22).filter((c): c is NonNullable<typeof c> => c !== null);
@@ -885,6 +895,35 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
       const awayLineX =
         awayOutfield.length > 0 ? (flip ? Math.min(...awayOutfield.map((c) => c.x)) : Math.max(...awayOutfield.map((c) => c.x))) : null;
       drawTacticalLines(ctx, homeLineX, awayLineX, oy, W * sy, home.kit_primary, awayPrimary);
+
+      const activeTargets = new Map<Id, { target: Id; kind: string }>();
+      for (const om of latest.orders ?? []) {
+        if (om.order.kind === "clear") activeTargets.delete(om.player);
+        else if ("target" in om.order) activeTargets.set(om.player, { target: om.order.target, kind: om.order.kind });
+      }
+      if (activeTargets.size > 0) {
+        ctx.save();
+        ctx.setLineDash([4, 4]);
+        ctx.lineWidth = 1.6;
+        for (const [pid, info] of activeTargets) {
+          const pi = slots.indexOf(pid);
+          const ti = slots.indexOf(info.target);
+          const pc = pi >= 0 ? coords[pi] : null;
+          const tc = ti >= 0 ? coords[ti] : null;
+          if (!pc || !tc) continue;
+          ctx.strokeStyle =
+            info.kind === "reckless" || info.kind === "rough_up"
+              ? "rgba(239, 68, 68, 0.85)"
+              : info.kind === "provoke"
+                ? "rgba(250, 204, 21, 0.88)"
+                : "rgba(56, 189, 248, 0.85)";
+          ctx.beginPath();
+          ctx.moveTo(pc.x, pc.y);
+          ctx.lineTo(tc.x, tc.y);
+          ctx.stroke();
+        }
+        ctx.restore();
+      }
     }
 
     if (trails) {
@@ -2016,7 +2055,33 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
             </div>
           )}
           <div ref={wrap} className="canvas-wrap">
-            {frameCount < 1 ? <p className="muted">Kicking off…</p> : <canvas ref={canvas} aria-label="Match view" />}
+            {frameCount < 1 ? (
+              <p className="muted">Kicking off…</p>
+            ) : (
+              <canvas
+                ref={canvas}
+                aria-label="Match view"
+                style={{ cursor: start.controls && !ended && cameraMode === "full" ? "pointer" : undefined }}
+                onClick={(ev) => {
+                  if (!start.controls || ended || cameraMode !== "full") return;
+                  const el = canvas.current;
+                  if (!el) return;
+                  const rect = el.getBoundingClientRect();
+                  const x = ev.clientX - rect.left;
+                  const y = ev.clientY - rect.top;
+                  let best: Id | null = null;
+                  let bestD2 = Infinity;
+                  for (const h of pitchHitsRef.current) {
+                    const d2 = (h.x - x) ** 2 + (h.y - y) ** 2;
+                    if (d2 <= h.r * h.r && d2 < bestD2) {
+                      bestD2 = d2;
+                      best = h.id;
+                    }
+                  }
+                  if (best !== null) setOrdering(best);
+                }}
+              />
+            )}
             {banner && (
               <div key={banner.key} className={`shout-banner side-${banner.team}`} role="status">
                 <span aria-hidden="true">📣</span> {banner.text}

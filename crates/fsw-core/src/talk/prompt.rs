@@ -381,6 +381,24 @@ fn club_lines(world: &World, career: &Career, who: Who) -> Vec<String> {
         let names: Vec<String> = squad.into_iter().take(8).map(|(_, n)| n).collect();
         out.push(format!("- Best players here: {}.", names.join(", ")));
     }
+    // Recent squad KickFeed posts so teammates and staff can discuss them in meetings/chats.
+    let buzz: Vec<String> = career
+        .kickfeed
+        .posts
+        .iter()
+        .rev()
+        .filter_map(|post| match post.by {
+            crate::career::kickfeed::Author::Player(pid) if world.player(pid).is_some_and(|p| p.club_id == Some(club_id)) => {
+                let pname = world.player(pid).map(|p| p.person.full_name()).unwrap_or_default();
+                Some(format!("{pname}: \"{}\"", cut(&post.text, 65)))
+            }
+            _ => None,
+        })
+        .take(3)
+        .collect();
+    if !buzz.is_empty() {
+        out.push(format!("- Recent squad KickFeed posts: {}.", buzz.join("; ")));
+    }
     if let Who::Staff(id) = who {
         out.extend(crate::career::academy::talk_lines(world, career, id));
     }
@@ -513,6 +531,26 @@ pub(crate) fn situation(world: &World, career: &Career, who: Who) -> String {
                 f.iter().take(6).map(|x| format!("{} ({}{}): {}", x.label, if x.value > 0 { "+" } else { "" }, x.value, cut(&x.note, 90))).collect();
             if !lines.is_empty() {
                 out.push(format!("What drives your happiness: {}", lines.join("; ")));
+            }
+            // Recent KickFeed posts by this player so he remembers and can explain them if asked.
+            let kf: Vec<String> = career
+                .kickfeed
+                .posts
+                .iter()
+                .rev()
+                .filter(|post| post.by == crate::career::kickfeed::Author::Player(i))
+                .take(4)
+                .map(|post| {
+                    let photo = post
+                        .photo
+                        .as_ref()
+                        .map(|ph| format!(" [photo: {}]", cut(&ph.scene, 48)))
+                        .unwrap_or_default();
+                    format!("({}) \"{}\"{photo} ({} likes)", post.d, cut(&post.text, 90), post.likes.len())
+                })
+                .collect();
+            if !kf.is_empty() {
+                out.push(format!("Your recent KickFeed posts: {}", kf.join(" | ")));
             }
             let open: Vec<String> = career
                 .talk

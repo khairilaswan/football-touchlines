@@ -29,13 +29,35 @@ pub enum PlayerOrder {
     EaseOff,
     KeepItSimple,
     TakeThemOn,
+    /// Wind up a booked or hot-headed opponent in 1v1 duels to draw fouls / a 2nd yellow.
+    Provoke {
+        target: Id,
+    },
+    /// Leave a foot in and give heavy physical treatment to rattle a key opponent.
+    RoughUp {
+        target: Id,
+    },
+    /// Extreme reckless directive to take out an opponent (personality-gated; high red-card & FA scandal risk).
+    Reckless {
+        target: Id,
+    },
+    /// Target a weak, tired, or booked opponent relentlessly in possession.
+    Isolate {
+        target: Id,
+    },
+    /// Seek contact / go down easily in dangerous areas to win free kicks or penalties.
+    DrawFouls,
+    /// Hold the ball near the corner flag and run down the clock late on.
+    TimeWaste,
+    /// Swap flanks with the opposite wide player.
+    SwitchWings,
     /// Back to the instructions he had before any orders.
     Clear,
 }
 
 impl PlayerOrder {
     /// The orders without a target, in the order the screen offers them.
-    pub const SIMPLE: [PlayerOrder; 10] = [
+    pub const SIMPLE: [PlayerOrder; 13] = [
         PlayerOrder::ShootOnSight,
         PlayerOrder::TakeThemOn,
         PlayerOrder::KeepItSimple,
@@ -45,6 +67,9 @@ impl PlayerOrder {
         PlayerOrder::PressMore,
         PlayerOrder::TackleHarder,
         PlayerOrder::EaseOff,
+        PlayerOrder::DrawFouls,
+        PlayerOrder::TimeWaste,
+        PlayerOrder::SwitchWings,
         PlayerOrder::Clear,
     ];
 
@@ -52,6 +77,10 @@ impl PlayerOrder {
         match self {
             PlayerOrder::ManMark { .. } => "Man-mark",
             PlayerOrder::CloseDown { .. } => "Close down",
+            PlayerOrder::Provoke { .. } => "Provoke",
+            PlayerOrder::RoughUp { .. } => "Rough up",
+            PlayerOrder::Reckless { .. } => "Reckless hunt",
+            PlayerOrder::Isolate { .. } => "Target weak link",
             PlayerOrder::ShootOnSight => "Shoot on sight",
             PlayerOrder::HoldPosition => "Hold your position",
             PlayerOrder::GetForward => "Get forward",
@@ -61,14 +90,21 @@ impl PlayerOrder {
             PlayerOrder::EaseOff => "Ease off the tackles",
             PlayerOrder::KeepItSimple => "Keep it simple",
             PlayerOrder::TakeThemOn => "Take them on",
+            PlayerOrder::DrawFouls => "Look for fouls",
+            PlayerOrder::TimeWaste => "Waste time",
+            PlayerOrder::SwitchWings => "Switch wings",
             PlayerOrder::Clear => "Back to his instructions",
         }
     }
 
     pub fn tip(self) -> &'static str {
         match self {
-            PlayerOrder::ManMark { .. } => "Follows the chosen opponent wherever he goes when we do not have the ball.",
+            PlayerOrder::ManMark { .. } => "Follows the chosen opponent all over the pitch when we do not have the ball.",
             PlayerOrder::CloseDown { .. } => "Closes the chosen opponent down whenever he gets the ball.",
+            PlayerOrder::Provoke { .. } => "Winds up this opponent in 1v1 duels to rattle him and draw a foul or second yellow.",
+            PlayerOrder::RoughUp { .. } => "Gives heavy physical treatment to rattle this opponent (high foul and yellow-card risk).",
+            PlayerOrder::Reckless { .. } => "Extreme dark-arts order: professional players may refuse and leak it; obeys carry severe red-card & FA ban risk.",
+            PlayerOrder::Isolate { .. } => "Attacks and isolates this opponent directly whenever possible.",
             PlayerOrder::ShootOnSight => "Shoots whenever he sees the goal.",
             PlayerOrder::HoldPosition => "Stays in his spot in the shape: no roaming, fewer runs.",
             PlayerOrder::GetForward => "Makes more runs forward and joins the attack.",
@@ -78,12 +114,15 @@ impl PlayerOrder {
             PlayerOrder::EaseOff => "Stays on his feet: fewer fouls, a useful order for a player on a booking.",
             PlayerOrder::KeepItSimple => "Plays the safe pass and does not dribble.",
             PlayerOrder::TakeThemOn => "Runs at defenders whenever he can.",
+            PlayerOrder::DrawFouls => "Seeks contact and goes down easily near the box (risks a booking for diving).",
+            PlayerOrder::TimeWaste => "Shields the ball by the corner flag and runs down the clock (risks a time-wasting yellow).",
+            PlayerOrder::SwitchWings => "Swaps flanks with the wide player on the opposite wing.",
             PlayerOrder::Clear => "Forgets the orders given in this match and plays to his instructions again.",
         }
     }
 
-    /// The order applied on top of a player's instructions. `Clear` is
-    /// handled by the caller, who keeps the instructions from before.
+    /// The order applied on top of a player's instructions. `Clear` and `SwitchWings`
+    /// are handled by the caller.
     pub fn apply(self, pi: &mut PlayerInstructions) {
         match self {
             PlayerOrder::ManMark { target } => {
@@ -91,6 +130,25 @@ impl PlayerOrder {
                 pi.mark_tightly = true;
             }
             PlayerOrder::CloseDown { target } => pi.press_player = Some(target),
+            PlayerOrder::Provoke { target } => {
+                pi.provoke_player = Some(target);
+                pi.dribbling = 1;
+            }
+            PlayerOrder::RoughUp { target } => {
+                pi.rough_up_player = Some(target);
+                pi.press_player = Some(target);
+                pi.tackling = 1;
+            }
+            PlayerOrder::Reckless { target } => {
+                pi.reckless_player = Some(target);
+                pi.rough_up_player = Some(target);
+                pi.press_player = Some(target);
+                pi.tackling = 1;
+            }
+            PlayerOrder::Isolate { target } => {
+                pi.isolate_player = Some(target);
+                pi.dribbling = 1;
+            }
             PlayerOrder::ShootOnSight => pi.shooting = 1,
             PlayerOrder::HoldPosition => {
                 pi.hold_position = true;
@@ -114,7 +172,15 @@ impl PlayerOrder {
                 pi.dribbling = -1;
             }
             PlayerOrder::TakeThemOn => pi.dribbling = 1,
-            PlayerOrder::Clear => {}
+            PlayerOrder::DrawFouls => {
+                pi.draw_fouls = true;
+                pi.dribbling = 1;
+            }
+            PlayerOrder::TimeWaste => {
+                pi.time_waste = true;
+                pi.hold_up = true;
+            }
+            PlayerOrder::SwitchWings | PlayerOrder::Clear => {}
         }
     }
 }

@@ -574,6 +574,12 @@ impl PlayerTraining {
     }
 }
 
+impl Default for PlayerTraining {
+    fn default() -> Self {
+        PlayerTraining::new(0.5)
+    }
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 pub struct WeekReport {
     pub week_ending: Option<Date>,

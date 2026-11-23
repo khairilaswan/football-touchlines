@@ -541,7 +541,26 @@ export interface CustomRun {
 export type PlayerOrder =
   | { kind: "man_mark"; target: Id }
   | { kind: "close_down"; target: Id }
-  | { kind: "shoot_on_sight" | "hold_position" | "get_forward" | "stay_back" | "press_more" | "tackle_harder" | "ease_off" | "keep_it_simple" | "take_them_on" | "clear" };
+  | { kind: "provoke"; target: Id }
+  | { kind: "rough_up"; target: Id }
+  | { kind: "reckless"; target: Id }
+  | { kind: "isolate"; target: Id }
+  | {
+      kind:
+        | "shoot_on_sight"
+        | "hold_position"
+        | "get_forward"
+        | "stay_back"
+        | "press_more"
+        | "tackle_harder"
+        | "ease_off"
+        | "keep_it_simple"
+        | "take_them_on"
+        | "draw_fouls"
+        | "time_waste"
+        | "switch_wings"
+        | "clear";
+    };
 
 export interface FamiliarityAreas {
   shape: number;

@@ -34,6 +34,10 @@ pub enum Action {
     ScoutClub {
         club: Id,
     },
+    /// Ask the player to stay back for an extra training session today.
+    ExtraTraining,
+    /// Ask the player to share a post/photo on KickFeed (he may accept or decline).
+    RequestKickfeedPost,
 }
 
 /// An action the screen can offer, and whether it can be used now.
@@ -104,6 +108,29 @@ pub fn available(world: &World, career: &Career, conv: &chat::Conversation) -> V
                     "A few days away. He misses training and any games in that time.",
                     Some("leave"),
                     block,
+                ));
+                let train_block = if !career.seat.manager {
+                    Some("The manager runs training.".to_string())
+                } else if career.players.get(&pid).is_some_and(|s| s.injury_days > 0) {
+                    Some("He is currently injured.".to_string())
+                } else if comms::on_leave(career, pid) {
+                    Some("He is away on leave.".to_string())
+                } else {
+                    None
+                };
+                out.push(def(
+                    Action::ExtraTraining,
+                    "Ask for extra training today",
+                    "Ask him to stay back after the session for extra drills (boosts sharpness and progress; adds slight fatigue).",
+                    None,
+                    train_block,
+                ));
+                out.push(def(
+                    Action::RequestKickfeedPost,
+                    "Ask to post on KickFeed",
+                    "Ask him to share a candid training photo with the supporters on KickFeed (depends on his trust and personality).",
+                    None,
+                    None,
                 ));
             }
             let block = seat_block.clone().or_else(|| has_open(career, who, "A new contract").then(|| "You already promised that.".to_string()));
@@ -287,6 +314,90 @@ pub fn perform(world: &World, career: &mut Career, conv_id: u32, action: Action)
             let text = format!("Watching {cname} for two months");
             comms::commit(world, career, who, CommitKind::Action, text.clone(), Some(today.add_days(60)), Some(conv_id));
             log(career, conv_id, LogKind::Action, &format!("Spend some time at {cname}."), "On it. I'll file reports as I go.", &text);
+        }
+        Action::ExtraTraining => {
+            let pid = target_player(&conv).ok_or("no player")?;
+            let p = world.player(pid).ok_or("no player")?;
+            let rel = relations::get(world, career, who, Who::User);
+            let pt = career.training.players.entry(pid).or_default();
+            let tired = pt.jaded > 0.68;
+            let willing = !tired && (p.hidden.personality.professionalism >= 10 || rel.trust >= 0);
+            if willing {
+                let n = crate::model::Attributes::NAMES.len();
+                if pt.progress.len() < n {
+                    pt.progress.resize(n, 0.0);
+                }
+                if pt.work.len() < n {
+                    pt.work.resize(n, 0.0);
+                }
+                pt.sharpness = (pt.sharpness + 0.055).min(1.0);
+                pt.acute += 0.12;
+                pt.jaded = (pt.jaded + 0.025).min(1.0);
+                for a in ["first_touch", "passing", "finishing", "stamina"] {
+                    if let Some(idx) = crate::model::Attributes::NAMES.iter().position(|x| *x == a) {
+                        pt.progress[idx] += 0.07;
+                        pt.work[idx] += 0.07;
+                    }
+                }
+                relations::adjust(career, who, Who::User, 1, 1, 0);
+                log(
+                    career,
+                    conv_id,
+                    LogKind::Action,
+                    "Stay back after training today — I want some extra work on the grass.",
+                    "No problem, boss. I'll grab a bag of balls and stay out an extra hour.",
+                    "Stayed back for extra training today (+sharpness & drill progress)",
+                );
+            } else {
+                career.talk.shift_mood(pid, -2);
+                let reply = if tired {
+                    "Gaffer, my legs are completely gone already. I need recovery, not another session."
+                } else {
+                    "I've already put a full shift in today, boss. I'm heading in."
+                };
+                log(
+                    career,
+                    conv_id,
+                    LogKind::Warning,
+                    "Stay back after training today — I want some extra work on the grass.",
+                    reply,
+                    "Declined extra training today",
+                );
+            }
+        }
+        Action::RequestKickfeedPost => {
+            let pid = target_player(&conv).ok_or("no player")?;
+            let p = world.player(pid).ok_or("no player")?;
+            let rel = relations::get(world, career, who, Who::User);
+            let willing = rel.trust >= -10 && (p.hidden.personality.controversy >= 7 || p.hidden.personality.professionalism >= 11 || rel.trust >= 15);
+            if willing {
+                use crate::career::kickfeed::{self, Author, Draft, PostKind, Tone};
+                let cname = world.club(career.club_id).map(|c| c.name.as_str()).unwrap_or("the club");
+                let caption = format!("Putting in the extra shift on the grass today for {cname}. Ready for the next one! ⚽🔥");
+                let scene = format!("candid photo of {} smiling in training kit on the pitch after an extra session", p.person.full_name());
+                let d = Draft::new(Author::Player(pid), PostKind::Social, Tone::Happy, caption.clone(), 3)
+                    .topic("manager request")
+                    .photo(Author::Player(pid), "portrait", scene);
+                kickfeed::publish(world, career, d);
+                relations::adjust(career, who, Who::User, 1, 0, 0);
+                log(
+                    career,
+                    conv_id,
+                    LogKind::Action,
+                    "Put something up on KickFeed for the supporters today — give them a lift.",
+                    "Yeah, sure thing boss! I'll snap a quick photo after training and post it now.",
+                    &format!("Posted a photo on KickFeed: \"{caption}\""),
+                );
+            } else {
+                log(
+                    career,
+                    conv_id,
+                    LogKind::Info,
+                    "Put something up on KickFeed for the supporters today.",
+                    "Honestly boss, I'd rather keep my head down and stay off KickFeed right now.",
+                    "Declined to post on KickFeed",
+                );
+            }
         }
     }
     let c = career.talk.conversations.iter().find(|c| c.id == conv_id).cloned().ok_or("no such conversation")?;

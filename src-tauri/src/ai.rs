@@ -767,16 +767,17 @@ pub async fn match_talk(
     let mut note = None;
     // AI-led: the model reads it and decides; the game caps and applies.
     if led && listening != Listening::TunedOut {
-        let (req, names, roster) = {
+        let (req, names, roster, opps) = {
             let live = state.live.lock().map_err(|e| e.to_string())?;
             let session = live.as_ref().ok_or("no match is being played")?;
             with_career(&state, |w, c, _| {
                 let (p, roster) = match_ai::talk_prompt(w, c, session, phase, player, shout, &plain, &history, &extra);
-                Ok((Request { system: p.system, history: p.history, user: p.user, big: false }, tt::speaker_names(w, c, session, player), roster))
+                let opps = match_ai::opp_roster(w, c, session);
+                Ok((Request { system: p.system, history: p.history, user: p.user, big: false }, tt::speaker_names(w, c, session, player), roster, opps))
             })?
         };
         let one = player;
-        let parse = |t: &str| match_ai::parse_talk(t, &names, &roster, one);
+        let parse = |t: &str| match_ai::parse_talk_with_opps(t, &names, &roster, &opps, one);
         match ask(&ai, &req).await {
             Ok(c) => match parse(&c.text) {
                 Some(first) => {
@@ -813,6 +814,14 @@ pub async fn match_talk(
                                 if v2.is_some() {
                                     verdict = v2;
                                 }
+                            }
+                        }
+                    }
+                    // Fallback: if the manager typed a clear tactical/dark-arts order and the LLM forgot "orders", catch it!
+                    if phase != Phase::FullTime {
+                        if let Some(v) = verdict.as_mut() {
+                            if v.orders.is_empty() {
+                                v.orders = match_ai::parse_natural_orders(&roster, &opps, one, &plain);
                             }
                         }
                     }
@@ -859,7 +868,7 @@ pub async fn match_talk(
         let mut live = state.live.lock().map_err(|e| e.to_string())?;
         let session = live.as_mut().ok_or("no match is being played")?;
         let mut effect = None;
-        let line = if listening == Listening::TunedOut {
+        let mut line = if listening == Listening::TunedOut {
             effect = Some(match phase {
                 Phase::FullTime => {
                     session.post_mood(player, -2)?;
@@ -909,6 +918,29 @@ pub async fn match_talk(
                 };
                 if let Ok(l) = r {
                     singled.push((id, l));
+                }
+            }
+            // Classic / AI-off typed shouts ALSO execute clear tactical & dark-arts orders!
+            if phase != Phase::FullTime && shout.is_none() {
+                let (own_roster, opp_list) = with_career(&state, |w, c, _| {
+                    let own: Vec<(Id, String)> = session
+                        .snapshot()
+                        .players
+                        .iter()
+                        .filter(|p| usize::from(p.team) == session.side() && p.on_pitch)
+                        .map(|p| (p.id, talk::name(w, c, talk::Who::Player(p.id))))
+                        .collect();
+                    Ok((own, match_ai::opp_roster(w, c, session)))
+                })?;
+                let parsed = match_ai::parse_natural_orders(&own_roster, &opp_list, player, &plain);
+                for (pid, order) in parsed {
+                    if let Ok((reply, _)) = session.command(MatchCommand::Order { player: pid, order }) {
+                        if !line.is_empty() {
+                            line.push(' ');
+                        }
+                        line.push_str(&reply);
+                        singled.push((pid, reply));
+                    }
                 }
             }
         }

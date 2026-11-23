@@ -169,7 +169,7 @@ fn roster_lines(world: &World, career: &Career, session: &LiveSession, phase: Ph
 // ------------------------------------------------------------------ team talks and typed shouts
 
 /// The model's verdict on a talk, in tenths (during a match) or mood points
-/// (after it), before the caps.
+/// (after it), before the caps, plus any tactical or dark-arts player orders.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct TalkVerdict {
     pub tone: Option<Shout>,
@@ -177,6 +177,164 @@ pub struct TalkVerdict {
     pub fire: f32,
     pub focus: f32,
     pub players: Vec<(Id, f32)>,
+    #[serde(default)]
+    pub orders: Vec<(Id, crate::tactics::PlayerOrder)>,
+}
+
+/// On-pitch opposition players `(id, name, shirt_number, yellow_cards)` for targeted shouts.
+pub fn opp_roster(world: &World, career: &Career, session: &LiveSession) -> Vec<(Id, String, u8, u8)> {
+    let snap = session.snapshot();
+    let opp_side = 1 - session.side();
+    snap.players
+        .iter()
+        .filter(|p| usize::from(p.team) == opp_side && p.on_pitch)
+        .map(|p| (p.id, crate::talk::name(world, career, Who::Player(p.id)), p.number, p.yellow))
+        .collect()
+}
+
+fn find_opp(opps: &[(Id, String, u8, u8)], raw: &str) -> Option<Id> {
+    let q = raw.trim();
+    if q.is_empty() {
+        return None;
+    }
+    // Match by shirt number like "#10", "no. 6", or "10".
+    let digits: String = q.chars().filter(|c| c.is_ascii_digit()).collect();
+    if !digits.is_empty() && (q.contains('#') || q.to_lowercase().contains("no") || q.chars().all(|c| c.is_ascii_digit())) {
+        if let Ok(num) = digits.parse::<u8>() {
+            if let Some(hit) = opps.iter().find(|o| o.2 == num) {
+                return Some(hit.0);
+            }
+        }
+    }
+    let ql = q.to_lowercase();
+    opps.iter()
+        .find(|o| o.1.to_lowercase() == ql)
+        .or_else(|| opps.iter().find(|o| o.1.split_whitespace().last().is_some_and(|s| s.to_lowercase() == ql)))
+        .or_else(|| opps.iter().find(|o| o.1.to_lowercase().contains(&ql) || ql.contains(&o.1.split_whitespace().last().unwrap_or("").to_lowercase())))
+        .map(|o| o.0)
+}
+
+fn parse_order_kind(kind: &str, target: Option<Id>) -> Option<crate::tactics::PlayerOrder> {
+    use crate::tactics::PlayerOrder as O;
+    match kind.trim().to_lowercase().replace([' ', '-'], "_").as_str() {
+        "man_mark" | "mark" | "mark_player" => Some(O::ManMark { target: target? }),
+        "close_down" | "press_player" => Some(O::CloseDown { target: target? }),
+        "provoke" | "wind_up" | "bait" => Some(O::Provoke { target: target? }),
+        "rough_up" | "physical" | "hard_on" => Some(O::RoughUp { target: target? }),
+        "reckless" | "injure" | "hurt" | "hunt" | "take_out" => Some(O::Reckless { target: target? }),
+        "isolate" | "target_weak_link" | "target" => Some(O::Isolate { target: target? }),
+        "shoot_on_sight" | "shoot" => Some(O::ShootOnSight),
+        "take_them_on" | "dribble" => Some(O::TakeThemOn),
+        "keep_it_simple" | "simple" => Some(O::KeepItSimple),
+        "get_forward" | "attack" | "push_up" => Some(O::GetForward),
+        "hold_position" | "hold" => Some(O::HoldPosition),
+        "stay_back" | "sit_back" | "defend" => Some(O::StayBack),
+        "press_more" | "press" => Some(O::PressMore),
+        "tackle_harder" | "get_stuck_in" => Some(O::TackleHarder),
+        "ease_off" | "stay_on_feet" | "be_careful" => Some(O::EaseOff),
+        "draw_fouls" | "dive" | "go_down" => Some(O::DrawFouls),
+        "time_waste" | "waste_time" | "kill_clock" => Some(O::TimeWaste),
+        "switch_wings" | "swap_wings" => Some(O::SwitchWings),
+        "clear" | "reset" => Some(O::Clear),
+        _ => None,
+    }
+}
+
+/// Deterministic parser for clear natural-language tactical & dark-arts shouts so
+/// typed orders work even with AI off (or when the model forgets structured JSON).
+pub fn parse_natural_orders(
+    roster: &[(Id, String)],
+    opps: &[(Id, String, u8, u8)],
+    one: Option<Id>,
+    text: &str,
+) -> Vec<(Id, crate::tactics::PlayerOrder)> {
+    use crate::tactics::PlayerOrder as O;
+    let low = text.to_lowercase();
+    // Pick own player: explicit one-to-one target, or named in text, else first outfielder if clear single target.
+    let mut actor = one;
+    if actor.is_none() {
+        for (id, name) in roster {
+            let nl = name.to_lowercase();
+            let last = nl.split_whitespace().last().unwrap_or(&nl);
+            if (!nl.is_empty() && low.contains(&nl)) || (last.len() >= 3 && low.contains(last)) {
+                actor = Some(*id);
+                break;
+            }
+        }
+    }
+    // Find opponent mentioned by #number or surname/full name (or fallback to booked opponent when provoking).
+    let mut opp_target: Option<Id> = None;
+    for (id, name, num, _) in opps {
+        let nl = name.to_lowercase();
+        let last = nl.split_whitespace().last().unwrap_or(&nl);
+        let hash = format!("#{num}");
+        let no_space = format!("no {num}");
+        let no_dot = format!("no.{num}");
+        if low.contains(&hash) || low.contains(&no_space) || low.contains(&no_dot) || (!nl.is_empty() && low.contains(&nl)) || (last.len() >= 3 && low.contains(last)) {
+            opp_target = Some(*id);
+            break;
+        }
+    }
+    let want_reckless = low.contains("injure") || low.contains("break his leg") || low.contains("hurt ") || low.contains("take him out") || low.contains("crock ");
+    let want_provoke = low.contains("provoke") || low.contains("wind up") || low.contains("bait") || (low.contains("yellow") && (low.contains("foul") || low.contains("red") || low.contains("sent off")));
+    let want_rough = low.contains("rough up") || low.contains("leave one on") || low.contains("kick him") || low.contains("clatter");
+    let want_mark = low.contains("man mark") || low.contains("man-mark") || low.contains("follow him") || low.contains("stick to ") || low.contains("mark ");
+    let want_close = low.contains("close down") || low.contains("close him down") || low.contains("press him");
+    let want_isolate = low.contains("isolate") || low.contains("target their") || low.contains("run at their");
+
+    if opp_target.is_none() && want_provoke {
+        // Default to a booked opponent if the manager says "provoke the guy on a yellow".
+        opp_target = opps.iter().find(|o| o.3 > 0).map(|o| o.0);
+    }
+
+    let order = if let Some(target) = opp_target {
+        if want_reckless {
+            Some(O::Reckless { target })
+        } else if want_provoke {
+            Some(O::Provoke { target })
+        } else if want_rough {
+            Some(O::RoughUp { target })
+        } else if want_mark {
+            Some(O::ManMark { target })
+        } else if want_close {
+            Some(O::CloseDown { target })
+        } else if want_isolate {
+            Some(O::Isolate { target })
+        } else {
+            None
+        }
+    } else if low.contains("waste time") || low.contains("kill the clock") || low.contains("corner flag") {
+        Some(O::TimeWaste)
+    } else if low.contains("draw foul") || low.contains("go down") || low.contains("look for a foul") || low.contains("dive") {
+        Some(O::DrawFouls)
+    } else if low.contains("switch wing") || low.contains("swap wing") || low.contains("switch flank") {
+        Some(O::SwitchWings)
+    } else if low.contains("shoot on sight") {
+        Some(O::ShootOnSight)
+    } else if low.contains("ease off") || low.contains("stay on your feet") {
+        Some(O::EaseOff)
+    } else if low.contains("stay back") {
+        Some(O::StayBack)
+    } else if low.contains("hold your position") || low.contains("hold position") {
+        Some(O::HoldPosition)
+    } else if low.contains("get forward") {
+        Some(O::GetForward)
+    } else if low.contains("take them on") {
+        Some(O::TakeThemOn)
+    } else if low.contains("keep it simple") {
+        Some(O::KeepItSimple)
+    } else if low.contains("get stuck in") || low.contains("tackle harder") {
+        Some(O::TackleHarder)
+    } else {
+        None
+    };
+
+    let Some(order) = order else { return Vec::new() };
+    let target_actor = actor.or_else(|| roster.get(1).or_else(|| roster.first()).map(|r| r.0));
+    match target_actor {
+        Some(pid) => vec![(pid, order)],
+        None => Vec::new(),
+    }
 }
 
 /// The prompt for an AI-led talk: the scene, who is listening and how they
@@ -195,14 +353,27 @@ pub fn talk_prompt(
     extra: &Extra,
 ) -> (Prompt, Vec<(Id, String)>) {
     let roster = roster(world, career, session, phase, player);
+    let opps = opp_roster(world, career, session);
     let mut system = tt::talk_scene(world, career, session, phase, player, hint.unwrap_or(Shout::Encourage), extra);
     if player.is_none() {
         system.push_str(&format!("\nThe squad, for judging who it reaches:\n{}", roster_lines(world, career, session, phase, &roster)));
+    }
+    if phase != Phase::FullTime && !opps.is_empty() {
+        let opp_txt: Vec<String> = opps
+            .iter()
+            .map(|(_, n, num, y)| if *y > 0 { format!("#{num} {n} [YELLOW CARD]") } else { format!("#{num} {n}") })
+            .collect();
+        system.push_str(&format!("\nOpposition currently on the pitch: {}", opp_txt.join(", ")));
     }
     if let Some(h) = hint {
         system.push_str(&format!("\nThe manager means it as {} (judge whether it fits the moment).", tone_key(h).replace('_', " ")));
     }
     let r = |k: i32| format!("-{k} to {k}");
+    let orders_spec = if phase != Phase::FullTime {
+        ", \"orders\": [{\"player\": \"Own Player Name\", \"kind\": \"man_mark|close_down|provoke|rough_up|reckless|isolate|shoot_on_sight|take_them_on|keep_it_simple|get_forward|hold_position|stay_back|press_more|tackle_harder|ease_off|draw_fouls|time_waste|switch_wings|clear\", \"target\": \"Opponent Name or #number (only for man_mark/close_down/provoke/rough_up/reckless/isolate)\"}] (ONLY include when the manager gave a real tactical or dark-arts instruction)"
+    } else {
+        ""
+    };
     let changes = match (phase, player) {
         (Phase::FullTime, Some(_)) => format!("\"morale\": {} (his mood for the week ahead)", r(FULL_TIME_PLAYER())),
         (Phase::FullTime, None) => format!(
@@ -210,15 +381,15 @@ pub fn talk_prompt(
             r(FULL_TIME_TEAM_LINE()),
             r(FULL_TIME_PLAYER())
         ),
-        (Phase::InPlay, Some(_)) => format!("\"morale\": {} (his mood on the pitch right now)", r(SHOUT_PLAYER())),
+        (Phase::InPlay, Some(_)) => format!("\"morale\": {} (his mood on the pitch right now){orders_spec}", r(SHOUT_PLAYER())),
         (Phase::InPlay, None) => format!(
-            "\"team_mood\": {k}, \"fire\": {k} (aggression, + fired up, - calmer), \"focus\": {k} (concentration), \"players\": {{\"Name\": {p}}} (only players it really reaches)",
+            "\"team_mood\": {k}, \"fire\": {k} (aggression, + fired up, - calmer), \"focus\": {k} (concentration), \"players\": {{\"Name\": {p}}} (only players it really reaches){orders_spec}",
             k = r(SHOUT_TEAM()),
             p = r(SHOUT_PLAYER())
         ),
-        (_, Some(_)) => format!("\"morale\": {} (his mood for the match)", r(TALK_PLAYER_LINE())),
+        (_, Some(_)) => format!("\"morale\": {} (his mood for the match){orders_spec}", r(TALK_PLAYER_LINE())),
         (_, None) => format!(
-            "\"team_mood\": {k}, \"fire\": {k} (aggression, + fired up, - calmer), \"focus\": {k} (concentration), \"players\": {{\"Name\": {p}}} (only players it really reaches or stings)",
+            "\"team_mood\": {k}, \"fire\": {k} (aggression, + fired up, - calmer), \"focus\": {k} (concentration), \"players\": {{\"Name\": {p}}} (only players it really reaches or stings){orders_spec}",
             k = r(TALK_TEAM_LINE()),
             p = r(TALK_PLAYER_LINE())
         ),
@@ -230,6 +401,8 @@ pub fn talk_prompt(
     system.push_str(&format!(
         "\nYou decide how it lands, from the score, the moment, what was actually said and who these players are. Judge the meaning, not single words: \
          praise after a poor display rings hollow, a rant at players who gave everything stings, the right words at the right time lift a room. \
+         If the manager gives a real tactical or dark-arts order (man-mark someone, provoke a booked opponent, rough up a star, waste time, draw fouls, switch wings, etc.), emit it in \"orders\" so the match engine executes it. \
+         If the manager orders a reckless foul to injure an opponent, emit \"reckless\" in \"orders\" AND have professional players react with shock or refusal in character. \
          Saying the same thing again works less. Most lines change a little; big swings are for big moments. \
          Talk like real footballers: natural, specific to this match and these names, emotional, never generic. Never repeat an earlier line. Never mention being an AI.\n\
          Answer with JSON only: {{{lines}, \"tone\": \"encourage|praise|demand_more|fire_up|calm_down|focus\" (how the manager came across), \"changes\": {{{changes}}}}}. Use 0 or leave keys out when nothing changed."
@@ -237,10 +410,19 @@ pub fn talk_prompt(
     (tt::finish_prompt(system, text, history), roster)
 }
 
-/// Reads an AI-led talk: the lines (by the names that may speak) and the
-/// verdict. `None` when there are no readable lines (use the classic
-/// rules); the verdict is `None` when it is broken (nothing changes).
+/// Reads an AI-led talk without opponent roster (kept for tests & full-time).
 pub fn parse_talk(raw: &str, speakers: &[String], roster: &[(Id, String)], one: Option<Id>) -> Option<(Vec<Said>, Option<TalkVerdict>)> {
+    parse_talk_with_opps(raw, speakers, roster, &[], one)
+}
+
+/// Reads an AI-led talk: spoken lines plus mood/tactical/dark-arts verdict.
+pub fn parse_talk_with_opps(
+    raw: &str,
+    speakers: &[String],
+    roster: &[(Id, String)],
+    opps: &[(Id, String, u8, u8)],
+    one: Option<Id>,
+) -> Option<(Vec<Said>, Option<TalkVerdict>)> {
     let v = json_in(raw)?;
     let mut said = Vec::new();
     for l in v.get("lines").and_then(Value::as_array).into_iter().flatten() {
@@ -259,10 +441,10 @@ pub fn parse_talk(raw: &str, speakers: &[String], roster: &[(Id, String)], one: 
     if said.is_empty() {
         return None;
     }
-    Some((said, read_verdict(&v, roster, one)))
+    Some((said, read_verdict(&v, roster, opps, one)))
 }
 
-fn read_verdict(v: &Value, roster: &[(Id, String)], one: Option<Id>) -> Option<TalkVerdict> {
+fn read_verdict(v: &Value, roster: &[(Id, String)], opps: &[(Id, String, u8, u8)], one: Option<Id>) -> Option<TalkVerdict> {
     let tone = match v.get("tone") {
         None | Some(Value::Null) => None,
         Some(t) => Some(read_tone_key(t)?),
@@ -299,6 +481,23 @@ fn read_verdict(v: &Value, roster: &[(Id, String)], one: Option<Id>) -> Option<T
         }
         Some(_) => return None,
     }
+    if let Some(arr) = ch.get("orders").and_then(Value::as_array) {
+        for item in arr.iter().take(4) {
+            let Some(obj) = item.as_object() else { continue };
+            let kind = obj.get("kind").and_then(Value::as_str).unwrap_or("");
+            let pid = obj
+                .get("player")
+                .and_then(Value::as_str)
+                .and_then(|n| find(roster, n))
+                .or(one);
+            let target = obj.get("target").and_then(Value::as_str).and_then(|t| find_opp(opps, t));
+            if let (Some(pid), Some(order)) = (pid, parse_order_kind(kind, target)) {
+                if !out.orders.iter().any(|(p, o)| *p == pid && *o == order) {
+                    out.orders.push((pid, order));
+                }
+            }
+        }
+    }
     Some(out)
 }
 
@@ -326,8 +525,8 @@ fn player_word(name: &str, d: f32) -> String {
     }
 }
 
-/// Caps an AI-led talk's verdict and applies it to the match (or, after the
-/// final whistle, to the moods the career keeps).
+/// Caps an AI-led talk's verdict and applies it to the match (including any
+/// validated tactical or dark-arts player orders).
 pub fn apply_talk(world: &World, career: &Career, session: &mut LiveSession, phase: Phase, player: Option<Id>, v: &TalkVerdict) -> Result<Landed, String> {
     let tone = v.tone.unwrap_or(Shout::Encourage);
     let tenth = |x: i32| x as f32;
@@ -365,8 +564,6 @@ pub fn apply_talk(world: &World, career: &Career, session: &mut LiveSession, pha
     } else {
         (TALK_TEAM_LINE(), TALK_TEAM_BREAK(), TALK_PLAYER_LINE(), TALK_PLAYER_BREAK())
     };
-    // During play the per-break total is per period: a shout every few
-    // minutes cannot add up for ever (the engine's own shout fade applies too).
     let pre = if in_play { "shout" } else { "talk" };
     let (mut mood, mut fire, mut focus) = (0.0, 0.0, 0.0);
     if player.is_none() {
@@ -387,6 +584,20 @@ pub fn apply_talk(world: &World, career: &Career, session: &mut LiveSession, pha
     let mut line = session.command(MatchCommand::Verdict { tone, team_talk: !in_play, mood, fire, focus, players: players.clone() })?.0;
     if let (Some(p), Some(&(_, d))) = (player, players.first()) {
         line = player_word(&name(p), d);
+    }
+    // Execute any tactical or dark-arts player orders emitted by the talk/shout!
+    let mut order_notes = Vec::new();
+    for &(pid, order) in &v.orders {
+        if let Ok((reply, _)) = session.command(MatchCommand::Order { player: pid, order }) {
+            order_notes.push(reply.clone());
+            singled.push((pid, reply));
+        }
+    }
+    if !order_notes.is_empty() {
+        if !line.is_empty() {
+            line.push(' ');
+        }
+        line.push_str(&order_notes.join(" "));
     }
     Ok(Landed { line, singled })
 }
@@ -646,5 +857,19 @@ mod tests {
         assert_eq!(reply, "[jumps up] On it!");
         assert_eq!(v.ask, Ask::WarmUp);
         assert!(sub_lift(&v) <= SUB_LIFT() as f32 / 10.0);
+    }
+
+    #[test]
+    fn natural_orders_and_ai_orders_parse_cleanly() {
+        use crate::tactics::PlayerOrder as O;
+        let opps = vec![(10, "Cole Palmer".into(), 10, 0), (11, "Rodri Hernandez".into(), 6, 1)];
+        let r = roster();
+        assert_eq!(parse_natural_orders(&r, &opps, None, "Okafor, man-mark Palmer!"), vec![(1, O::ManMark { target: 10 })]);
+        assert_eq!(parse_natural_orders(&r, &opps, None, "Park, provoke #6 he's on a yellow!"), vec![(2, O::Provoke { target: 11 })]);
+        assert_eq!(parse_natural_orders(&r, &opps, Some(1), "Injure #10 now!"), vec![(1, O::Reckless { target: 10 })]);
+        assert_eq!(parse_natural_orders(&r, &opps, Some(2), "Waste time near the corner flag"), vec![(2, O::TimeWaste)]);
+        let raw = r##"{"lines":[{"speaker":"Park","text":"I'll wind him up, boss."}],"tone":"fire_up","changes":{"orders":[{"player":"Lee Park","kind":"provoke","target":"#6"}]}}"##;
+        let (_, v) = parse_talk_with_opps(raw, &["Lee Park".into()], &r, &opps, None).unwrap();
+        assert_eq!(v.unwrap().orders, vec![(2, O::Provoke { target: 11 })]);
     }
 }

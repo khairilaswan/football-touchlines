@@ -3768,6 +3768,18 @@ pub struct LiveMatch {
     /// before his first order (to go back to).
     orders: Vec<OrderMark>,
     order_base: Vec<(u8, Id, crate::tactics::PlayerInstructions)>,
+    /// Reckless dark-arts orders given (or refused), evaluated for post-match FA scandal fallout.
+    scandal_orders: Vec<ScandalOrder>,
+}
+
+/// Record of an extreme dark-arts order (accepted or morally refused) during a live match.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct ScandalOrder {
+    pub team: u8,
+    pub player: Id,
+    pub target: Id,
+    pub minute: u16,
+    pub refused: bool,
 }
 
 /// An order given to one player during a live match.
@@ -3814,7 +3826,12 @@ impl LiveMatch {
             shouts: Vec::new(),
             orders: Vec::new(),
             order_base: Vec::new(),
+            scandal_orders: Vec::new(),
         }
+    }
+
+    pub fn scandal_orders(&self) -> &[ScandalOrder] {
+        &self.scandal_orders
     }
 
     pub fn finished(&self) -> bool {
@@ -4020,6 +4037,54 @@ impl LiveMatch {
             MatchCommand::Order { player, order } => {
                 let i = e.agents.iter().position(|a| a.team == team && a.on_pitch && a.player.id == player).ok_or("that player is not on the pitch")?;
                 let name = e.agents[i].player.name.clone();
+                let minute = e.minute().0;
+                let find_name = |agents: &[Agent], id: Id| -> String {
+                    agents.iter().find(|a| a.player.id == id).map(|a| a.player.name.clone()).unwrap_or_else(|| "his man".into())
+                };
+
+                // Extreme dark-arts order: check discipline & temperament!
+                // Disciplined or level-headed players refuse outright and may leak it after the match.
+                if let crate::tactics::PlayerOrder::Reckless { target } = order {
+                    let mp = &e.agents[i].player;
+                    let refuses = mp.discipline >= 58 || (mp.attributes.aggression <= 10 && mp.attributes.composure >= 13);
+                    self.scandal_orders.push(ScandalOrder { team: team as u8, player, target, minute, refused: refuses });
+                    if refuses {
+                        let tname = find_name(&e.agents, target);
+                        e.agents[i].mood = (e.agents[i].mood - 0.25).clamp(-1.0, 1.0);
+                        e.push_note(team, NoteKind::Tactical { text: format!("{name} shakes his head at the touchline — he refuses the reckless order!") });
+                        return Ok(format!(
+                            "{name} refused your reckless order: \"I'll play hard, gaffer, I'm not going out to injure {tname}.\""
+                        ));
+                    }
+                }
+
+                // Live flank swap for wide players.
+                if order == crate::tactics::PlayerOrder::SwitchWings {
+                    let cur_y = e.agents[i].slot.y;
+                    if (cur_y - 0.5).abs() > 0.12 {
+                        let mirror_y = 1.0 - cur_y;
+                        let other = e.agents.iter().enumerate().find(|(j, a)| {
+                            *j != i && a.team == team && a.on_pitch && (a.slot.y - mirror_y).abs() < 0.22 && (a.slot.x - e.agents[i].slot.x).abs() < 0.25
+                        });
+                        if let Some((j, _)) = other {
+                            let sy = e.agents[j].slot.y;
+                            let osy = e.agents[j].oop_slot.y;
+                            e.agents[j].slot.y = cur_y;
+                            e.agents[j].oop_slot.y = e.agents[i].oop_slot.y;
+                            e.agents[i].slot.y = sy;
+                            e.agents[i].oop_slot.y = osy;
+                            let other_name = e.agents[j].player.name.clone();
+                            self.orders.push(OrderMark { team: team as u8, player, order, minute });
+                            return Ok(format!("{name} and {other_name} switch wings."));
+                        } else {
+                            e.agents[i].slot.y = mirror_y;
+                            e.agents[i].oop_slot.y = 1.0 - e.agents[i].oop_slot.y;
+                            self.orders.push(OrderMark { team: team as u8, player, order, minute });
+                            return Ok(format!("{name} switches to the opposite flank."));
+                        }
+                    }
+                }
+
                 let mut plan = e.agents[i].plan.clone();
                 let base = self.order_base.iter().find(|(t, id, _)| usize::from(*t) == team && *id == player).map(|x| x.2.clone());
                 if order == crate::tactics::PlayerOrder::Clear {
@@ -4036,12 +4101,16 @@ impl LiveMatch {
                 let plan = plan.valid_for_shape(pos, oop);
                 e.agents[i].behaviour = behaviour_for(&e.agents[i].player, pos, oop, &plan);
                 e.agents[i].plan = plan;
-                let minute = e.minute().0;
                 self.orders.push(OrderMark { team: team as u8, player, order, minute });
-                let who = |id: Id| e.agents.iter().find(|a| a.player.id == id).map(|a| a.player.name.clone()).unwrap_or_else(|| "his man".into());
                 Ok(match order {
-                    crate::tactics::PlayerOrder::ManMark { target } => format!("{name} is told to man-mark {}.", who(target)),
-                    crate::tactics::PlayerOrder::CloseDown { target } => format!("{name} is told to close {} down.", who(target)),
+                    crate::tactics::PlayerOrder::ManMark { target } => format!("{name} is told to man-mark {}.", find_name(&e.agents, target)),
+                    crate::tactics::PlayerOrder::CloseDown { target } => format!("{name} is told to close {} down.", find_name(&e.agents, target)),
+                    crate::tactics::PlayerOrder::Provoke { target } => format!("{name} is told to wind up {} and draw a foul.", find_name(&e.agents, target)),
+                    crate::tactics::PlayerOrder::RoughUp { target } => format!("{name} is told to rough up {} (high card risk).", find_name(&e.agents, target)),
+                    crate::tactics::PlayerOrder::Reckless { target } => format!("{name} nods darkly — hunting {} (severe red-card & FA scandal risk!).", find_name(&e.agents, target)),
+                    crate::tactics::PlayerOrder::Isolate { target } => format!("{name} is told to isolate and attack {} directly.", find_name(&e.agents, target)),
+                    crate::tactics::PlayerOrder::DrawFouls => format!("{name} is looking for contact to draw fouls."),
+                    crate::tactics::PlayerOrder::TimeWaste => format!("{name} is told to hold the ball and waste time."),
                     crate::tactics::PlayerOrder::Clear => format!("{name} goes back to his instructions."),
                     o => format!("{name}: \"{}\".", o.label()),
                 })

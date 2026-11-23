@@ -2685,6 +2685,82 @@ fn apply_verdict(
             _ => {}
         }
     }
+    // Extra training agreed during a player chat or team meeting.
+    if let Some(focus) = v.extra_training.as_deref() {
+        let attrs: &[&str] = match focus {
+            "finishing" => &["finishing", "composure", "long_shots"],
+            "passing" => &["passing", "first_touch", "vision"],
+            "defending" => &["tackling", "marking", "positioning"],
+            "fitness" => &["stamina", "pace", "acceleration"],
+            "set_pieces" => &["free_kicks", "corners", "penalties"],
+            _ => &["first_touch", "passing", "stamina"],
+        };
+        let apply_one = |career: &mut Career, pid: Id, sharp: f32, load: f32, prog: f32| {
+            let pt = career.training.players.entry(pid).or_default();
+            let n = crate::model::Attributes::NAMES.len();
+            if pt.progress.len() < n {
+                pt.progress.resize(n, 0.0);
+            }
+            if pt.work.len() < n {
+                pt.work.resize(n, 0.0);
+            }
+            pt.sharpness = (pt.sharpness + sharp).min(1.0);
+            pt.acute += load;
+            pt.jaded = (pt.jaded + load * 0.18).min(1.0);
+            for a in attrs {
+                if let Some(idx) = crate::model::Attributes::NAMES.iter().position(|x| x == a) {
+                    pt.progress[idx] += prog;
+                    pt.work[idx] += prog;
+                }
+            }
+        };
+        match conv.kind {
+            Kind::Player { player }
+                if world.player(player).is_some_and(|p| p.club_id == Some(career.club_id))
+                    && career.players.get(&player).is_none_or(|s| s.injury_days == 0) =>
+            {
+                apply_one(career, player, 0.055, 0.12, 0.08);
+                let msg = format!("{} stayed back for extra {} training today.", conv.with_name, focus.replace('_', " "));
+                notes.push(msg.clone());
+                career.talk.conversations[i].log.push(LogEntry { kind: LogKind::Info, text: msg });
+                let mem = format!("stayed back for extra {focus} training");
+                super::memory::remember(career, who, super::memory::Kind::Talk, &[Who::User], &mem, 1, 5);
+            }
+            Kind::Team => {
+                let club = career.club_id;
+                let squad_ids: Vec<Id> = world
+                    .players
+                    .iter()
+                    .filter(|p| p.club_id == Some(club) && career.players.get(&p.id).is_none_or(|s| s.injury_days == 0))
+                    .map(|p| p.id)
+                    .collect();
+                for pid in squad_ids {
+                    apply_one(career, pid, 0.035, 0.09, 0.05);
+                }
+                let msg = format!("The squad stayed back for an extra {} session today.", focus.replace('_', " "));
+                notes.push(msg.clone());
+                career.talk.conversations[i].log.push(LogEntry { kind: LogKind::Info, text: msg });
+            }
+            _ => {}
+        }
+    }
+    // KickFeed post a player agreed to publish during the conversation (with optional Image Studio photo!).
+    if let (Some(draft), Kind::Player { player }) = (&v.kickfeed_post, conv.kind) {
+        use crate::career::kickfeed::{self, Author, Draft, PostKind, Tone};
+        let mut d = Draft::new(Author::Player(player), PostKind::Social, Tone::Happy, draft.caption.clone(), 3).topic("manager request");
+        if let Some(scene) = &draft.photo_scene {
+            d = d.photo(Author::Player(player), "portrait", scene.clone());
+        }
+        kickfeed::publish(world, career, d);
+        let msg = if draft.photo_scene.is_some() {
+            format!("{} posted a new photo on KickFeed: \"{}\"", conv.with_name, draft.caption)
+        } else {
+            format!("{} posted on KickFeed: \"{}\"", conv.with_name, draft.caption)
+        };
+        notes.push(msg.clone());
+        career.talk.conversations[i].log.push(LogEntry { kind: LogKind::Info, text: msg });
+        super::memory::remember(career, who, super::memory::Kind::Talk, &[Who::User], "shared a post on KickFeed at the manager's request", 1, 5);
+    }
     // A secret they chose to tell.
     if let Some(fid) = v.share {
         let (_, shareable) = prompt::build_with(world, career, conv, said, "", true);

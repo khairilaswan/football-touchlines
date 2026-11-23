@@ -71,6 +71,8 @@ pub enum Change {
     Promise,
     ViewOfYou,
     Action,
+    ExtraTraining,
+    KickfeedPost,
     Share,
     Close,
 }
@@ -89,6 +91,8 @@ impl Change {
             Change::Promise => "promise",
             Change::ViewOfYou => "view_of_you",
             Change::Action => "action",
+            Change::ExtraTraining => "extra_training",
+            Change::KickfeedPost => "kickfeed_post",
             Change::Share => "share",
             Change::Close => "close",
         }
@@ -99,13 +103,20 @@ impl Change {
 pub fn allowed(kind: Kind) -> Vec<Change> {
     use Change::*;
     match kind {
-        Kind::Player { .. } => vec![Morale, Happiness, Relationship, Respect, Patience, Promise, ViewOfYou, Share, Close],
+        Kind::Player { .. } => vec![Morale, Happiness, Relationship, Respect, Patience, Promise, ViewOfYou, ExtraTraining, KickfeedPost, Share, Close],
         Kind::Agent { .. } => vec![Relationship, Respect, Patience, WageDemand, Share, Close],
         Kind::Staff { .. } => vec![Relationship, Respect, Patience, ViewOfYou, Action, Share, Close],
         Kind::Owner { .. } => vec![Relationship, Respect, Patience, BoardConfidence, Close],
-        Kind::Team => vec![SquadMorale, Patience, Close],
+        Kind::Team => vec![SquadMorale, Patience, ExtraTraining, Close],
         Kind::Press { .. } => vec![],
     }
+}
+
+/// A KickFeed post a player agreed to publish during a conversation.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct KickfeedDraft {
+    pub caption: String,
+    pub photo_scene: Option<String>,
 }
 
 /// The model's verdict, as read. Numbers are whole points (board
@@ -119,6 +130,10 @@ pub struct Verdict {
     pub view_of_you: Option<String>,
     /// "scout" or "second_look" (staff, about someone mentioned).
     pub action: Option<String>,
+    /// Extra training session agreed to today ("finishing", "passing", "defending", "fitness", "set_pieces", "general").
+    pub extra_training: Option<String>,
+    /// A KickFeed post (with optional photo scene) the player agreed to publish right now.
+    pub kickfeed_post: Option<KickfeedDraft>,
     /// A fact id marked [may share].
     pub share: Option<u32>,
     /// "goodbye" (a natural end) or "walk_out" (they have had enough).
@@ -172,6 +187,34 @@ pub fn read(raw: &Value, kind: Kind) -> Option<Verdict> {
                     return None;
                 }
                 v.action = Some(t);
+            }
+            Change::ExtraTraining => {
+                let t = text(val)?.to_lowercase().replace(' ', "_");
+                let clean = match t.as_str() {
+                    "finishing" | "shooting" => "finishing",
+                    "passing" | "ball_control" | "technique" => "passing",
+                    "defending" | "tackling" => "defending",
+                    "fitness" | "conditioning" | "stamina" => "fitness",
+                    "set_pieces" | "free_kicks" | "penalties" => "set_pieces",
+                    _ => "general",
+                };
+                v.extra_training = Some(clean.into());
+            }
+            Change::KickfeedPost => {
+                if let Some(o) = val.as_object() {
+                    let cap = o.get("caption").and_then(Value::as_str).unwrap_or("").trim();
+                    if !cap.is_empty() {
+                        let scene = o
+                            .get("photo_scene")
+                            .and_then(Value::as_str)
+                            .map(str::trim)
+                            .filter(|s| !s.is_empty() && *s != "null" && *s != "none")
+                            .map(|s| s.chars().take(180).collect());
+                        v.kickfeed_post = Some(KickfeedDraft { caption: cap.chars().take(240).collect(), photo_scene: scene });
+                    }
+                } else if let Some(cap) = text(val) {
+                    v.kickfeed_post = Some(KickfeedDraft { caption: cap, photo_scene: None });
+                }
             }
             Change::Share => v.share = Some(num(val)? as u32),
             Change::Close => {
@@ -261,6 +304,8 @@ pub fn instructions(conv: &Conversation, shareable: &[u32]) -> String {
             Change::Promise => "\"promise\": \"playing_time\" if the manager clearly promised you more football, or a few words for another clear promise they made; else null".into(),
             Change::ViewOfYou => "\"view_of_you\": \"favoured\" / \"disliked\" only when this talk truly changes whether the manager is one of your favoured or disliked people; else null".into(),
             Change::Action => "\"action\": \"scout\" if asked to scout a player or club mentioned and you are a scout, \"second_look\" if asked to look again at a player you rated; else null".into(),
+            Change::ExtraTraining => "\"extra_training\": \"finishing\"|\"passing\"|\"defending\"|\"fitness\"|\"set_pieces\"|\"general\" ONLY if the manager asked to stay back for extra training today AND you agree (refuse in character and use null if tired, unhappy or unwilling); else null".into(),
+            Change::KickfeedPost => "\"kickfeed_post\": {\"caption\": \"your KickFeed post text\", \"photo_scene\": \"optional candid photo scene description, e.g. practising free kicks on the training pitch, or smiling with his partner at a cafe\"} ONLY if the manager asked you to post or share a photo on KickFeed AND you agree based on your personality and trust (private/annoyed players can politely decline and use null); else null".into(),
             Change::Share if !shareable.is_empty() => "\"share\": the id of a fact marked [may share] if you decide to tell it; else null".into(),
             Change::Share => continue,
             Change::Close => "\"close\": \"goodbye\" when the talk has naturally ended, \"walk_out\" if you have had enough and leave; else null".into(),
@@ -318,5 +363,23 @@ mod tests {
         assert_eq!(capped(&v, Change::Relationship, &moved), 1.0);
         moved.insert("relationship".into(), f64::from(RELATIONSHIP_CHAT()));
         assert_eq!(capped(&v, Change::Relationship, &moved), 0.0);
+    }
+
+    #[test]
+    fn parses_extra_training_and_kickfeed_post() {
+        let k = Kind::Player { player: 1 };
+        let v = read(
+            &json!({
+                "morale": 2,
+                "extra_training": "finishing",
+                "kickfeed_post": { "caption": "Staying late on the grass!", "photo_scene": "practising free kicks at sunset" }
+            }),
+            k,
+        )
+        .unwrap();
+        assert_eq!(v.extra_training.as_deref(), Some("finishing"));
+        let post = v.kickfeed_post.expect("kickfeed post");
+        assert_eq!(post.caption, "Staying late on the grass!");
+        assert_eq!(post.photo_scene.as_deref(), Some("practising free kicks at sunset"));
     }
 }

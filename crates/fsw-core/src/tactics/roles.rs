@@ -1028,6 +1028,23 @@ pub struct PlayerInstructions {
     /// A run the manager drew on the board.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub run: Option<super::custom::CustomRun>,
+    // ----- live dark-arts & targeting directives -----
+    /// Wind up and seek 1v1 contact with this opponent (e.g. a booked player) to draw fouls / 2nd yellow.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub provoke_player: Option<Id>,
+    /// Heavy physical treatment on this opponent (rattles composure & stamina, raises foul/card risk).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rough_up_player: Option<Id>,
+    /// Extreme reckless targeting on this opponent (personality-gated; huge red-card, VAR & scandal risk).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reckless_player: Option<Id>,
+    /// Funnel attacks and dribbles directly at this weak, tired, or booked opponent.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub isolate_player: Option<Id>,
+    /// Seek contact and go down easily in dangerous areas to win free kicks or penalties (risks diving yellow).
+    pub draw_fouls: bool,
+    /// Shield the ball near corners and run down the clock late in games (risks time-wasting yellow).
+    pub time_waste: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -1228,6 +1245,12 @@ pub struct Behaviour {
     pub def_movement: DefMovement,
     /// A run the manager drew for this player.
     pub run: Option<super::custom::CustomRun>,
+    pub provoke_player: Option<Id>,
+    pub rough_up_player: Option<Id>,
+    pub reckless_player: Option<Id>,
+    pub isolate_player: Option<Id>,
+    pub draw_fouls: bool,
+    pub time_waste: bool,
 }
 
 impl Behaviour {
@@ -1273,6 +1296,12 @@ impl Behaviour {
             movement: Movement::None,
             def_movement: DefMovement::None,
             run: None,
+            provoke_player: None,
+            rough_up_player: None,
+            reckless_player: None,
+            isolate_player: None,
+            draw_fouls: false,
+            time_waste: false,
         }
     }
 
@@ -1386,6 +1415,12 @@ impl Behaviour {
         b.cover_full_back = pi.cover_full_back;
         b.zone = pi.zone.map(MoveZone::cleaned);
         b.run = pi.run.map(super::custom::CustomRun::cleaned);
+        b.provoke_player = pi.provoke_player;
+        b.rough_up_player = pi.rough_up_player;
+        b.reckless_player = pi.reckless_player;
+        b.isolate_player = pi.isolate_player;
+        b.draw_fouls = pi.draw_fouls;
+        b.time_waste = pi.time_waste;
     }
 }
 

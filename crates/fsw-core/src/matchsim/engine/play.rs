@@ -2359,6 +2359,30 @@ impl Engine {
             if self.has(c, PlayerTrait::WindsUpOpponents) {
                 f_mult *= 1.15;
             }
+            // Dark-arts directives: provoking a booked/hot-headed opponent, roughing up, reckless hunting, or drawing fouls.
+            let oid = self.agents[o].player.id;
+            let cid = self.agents[c].player.id;
+            let provoked = self.beh(c).provoke_player == Some(oid) || self.beh(c).isolate_player == Some(oid);
+            if provoked {
+                let comp = self.attr(o, |a| a.composure);
+                let disc = if self.agents[o].player.discipline > 0 { f32::from(self.agents[o].player.discipline) / 100.0 } else { 0.5 };
+                let hothead = (1.38 - 0.55 * comp - 0.38 * disc).clamp(0.32, 1.35);
+                attempt *= 1.0 + 0.55 * hothead;
+                f_mult *= 1.0 + 0.68 * hothead;
+                self.agents[o].energy = (self.agents[o].energy - 0.004 * hothead).max(0.15);
+            }
+            if self.beh(c).draw_fouls && self.to_frac(team, p.0) > 0.52 {
+                f_mult *= 1.42;
+            }
+            let rough = self.beh(o).rough_up_player == Some(cid);
+            let reckless = self.beh(o).reckless_player == Some(cid);
+            if reckless {
+                attempt *= 1.78;
+                f_mult *= 2.35;
+            } else if rough {
+                attempt *= 1.42;
+                f_mult *= 1.55;
+            }
             if !self.rng.chance(f64::from(attempt)) {
                 continue;
             }
@@ -2373,6 +2397,17 @@ impl Engine {
             let tackle = self.attr(o, |a| a.tackling);
             let tricks = if self.has(c, PlayerTrait::TriesTricks) { 0.04 } else { 0.0 };
             let evade = 0.5 * self.attr(c, |a| a.dribbling) + 0.3 * self.attr(c, |a| a.balance) + 0.2 * self.attr(c, |a| a.strength) + tricks;
+            // Counter-risk of DrawFouls: diving in front of a strict referee can earn a booking!
+            if self.beh(c).draw_fouls && self.to_frac(team, p.0) > 0.58 {
+                let strict = f32::from(self.cond.referee_strictness) / 100.0;
+                if self.rng.chance(f64::from(0.035 + 0.055 * strict)) {
+                    self.push_note(team, NoteKind::Tactical { text: format!("{} is caught diving — yellow card for simulation!", self.agents[c].player.name) });
+                    self.book(c);
+                    self.begin_restart(RestartKind::FreeKick, 1 - team, p, None, 20.0);
+                    self.place_for_restart();
+                    return;
+                }
+            }
             let foul = (0.12 + 0.12 * self.attr(o, |a| a.aggression) - 0.1 * tackle).max(0.03)
                 * if in_box { BOX_FOUL() } else { 1.0 }
                 * f_mult
@@ -2388,6 +2423,11 @@ impl Engine {
                 self.record_action(o, ActionKind::Tackle);
                 self.agents[o].stats.rating += 0.1;
                 self.agents[c].stats.rating -= 0.03;
+                if rough || reckless {
+                    // Heavy physical treatment wears down and rattles the target even on clean hits.
+                    self.agents[c].energy = (self.agents[c].energy - if reckless { 0.022 } else { 0.012 }).max(0.15);
+                    self.agents[c].stats.rating -= 0.04;
+                }
                 self.agents[c].beaten_timer = 1.0;
                 self.agents[c].tackle_cd = 1.5;
                 self.agents[c].busy = 0.5;
@@ -2400,7 +2440,7 @@ impl Engine {
                     self.agents[o].busy = 0.3;
                     self.loose_ball(Some(o), (sp * ang.cos(), sp * ang.sin(), 0.0));
                 }
-                self.maybe_injure(c, 0.002);
+                self.maybe_injure(c, if reckless { 0.014 } else if rough { 0.006 } else { 0.002 });
                 return;
             }
             if !self.rng.chance(f64::from(clamp01(BEATEN() + 0.6 * (evade - tackle)))) {
@@ -2481,10 +2521,26 @@ impl Engine {
             self.agents[offender].stats.rating -= 0.05;
         }
         let strict = f32::from(self.cond.referee_strictness) / 100.0;
-        let booked = if self.agents[offender].yellow > 0 { 0.35 } else { 1.0 };
+        let provoked = self.beh(victim).provoke_player == Some(oid);
+        let rough = self.beh(offender).rough_up_player == Some(vid);
+        let reckless = self.beh(offender).reckless_player == Some(vid);
+        let booked = if self.agents[offender].yellow > 0 {
+            if provoked { 0.62 } else { 0.35 }
+        } else {
+            1.0
+        };
         let mut card_chance = (0.06 + 0.12 * strict + 0.06 * self.attr(offender, |a| a.aggression)) * booked * CARD_RATE();
         if tactical_foul {
             card_chance = card_chance.max(0.78 * booked);
+        }
+        if provoked {
+            card_chance *= 1.45;
+        }
+        if rough {
+            card_chance = (card_chance * 1.55).max(0.42 * booked);
+        }
+        if reckless {
+            card_chance = card_chance.max(0.88);
         }
         if self.has(offender, PlayerTrait::ArguesWithOfficials) {
             card_chance *= 1.25;
@@ -2498,11 +2554,17 @@ impl Engine {
             // Nothing given, nobody booked: play goes on.
             return;
         }
-        if self.rng.chance(f64::from(card_chance)) {
+        // Extreme reckless foul carries a severe straight-red risk!
+        if reckless && self.rng.chance(f64::from(0.32 + 0.28 * strict)) {
+            self.push_note(team, NoteKind::Tactical { text: format!("HORROR TACKLE! {} lunges recklessly into {} — straight red!", self.agents[offender].player.name, self.agents[victim].player.name) });
+            self.send_off(offender);
+            self.stoppage += 20.0;
+        } else if self.rng.chance(f64::from(card_chance)) {
             self.book(offender);
             self.stoppage += 10.0;
         }
-        self.maybe_injure(victim, 0.005);
+        let injure_p = if reckless { 0.048 } else if rough { 0.016 } else { 0.005 };
+        self.maybe_injure(victim, injure_p);
         if advantage && self.agents[victim].on_pitch {
             return;
         }
@@ -2865,17 +2927,46 @@ impl Engine {
             let def = 1 - attacking;
             let own_goal = self.goal_centre(attacking);
             let defenders: Vec<usize> = self.on_pitch(def).into_iter().filter(|&d| self.agents[d].slot.position != GK).collect();
+            // Explicit manager man-marking orders take priority over zonal marking
+            // and track the chosen opponent across the pitch (85m leash).
+            for &d in &defenders {
+                if pressers.contains(&d) || self.chasers.contains(&d) {
+                    continue;
+                }
+                if let Some(tid) = self.beh(d).mark_player {
+                    if let Some(o) = self
+                        .on_pitch(attacking)
+                        .into_iter()
+                        .find(|&o| self.agents[o].player.id == tid && Some(o) != carrier)
+                    {
+                        if dist(self.pos(o), own_goal) < 85.0 && !marks.iter().any(|m| m.1 == o) {
+                            let gap = if self.beh(d).mark_tight { 1.05 } else { 1.5 };
+                            marks.push((d, o, gap));
+                        }
+                    }
+                }
+            }
             let targets: Vec<(usize, (f32, f32))> = defenders.iter().map(|&d| (d, self.shape_target(d, false))).collect();
             let mut free: Vec<usize> = defenders
                 .iter()
                 .copied()
-                .filter(|&d| !matches!(self.agents[d].slot.position, CB | LB | RB) && !pressers.contains(&d) && !self.chasers.contains(&d))
+                .filter(|&d| {
+                    !matches!(self.agents[d].slot.position, CB | LB | RB)
+                        && !pressers.contains(&d)
+                        && !self.chasers.contains(&d)
+                        && !marks.iter().any(|m| m.0 == d)
+                })
                 .collect();
             let reach = if self.instr(def).advanced.track_runners { 40.0 } else { 34.0 };
             let mut threats: Vec<usize> = self
                 .on_pitch(attacking)
                 .into_iter()
-                .filter(|&o| Some(o) != carrier && self.agents[o].slot.position != GK && dist(self.pos(o), own_goal) < reach)
+                .filter(|&o| {
+                    Some(o) != carrier
+                        && self.agents[o].slot.position != GK
+                        && dist(self.pos(o), own_goal) < reach
+                        && !marks.iter().any(|m| m.1 == o)
+                })
                 .filter(|&o| !targets.iter().any(|&(_, t)| dist(t, self.pos(o)) < 3.0))
                 .collect();
             threats.sort_by(|&a, &b| dist(self.pos(a), own_goal).total_cmp(&dist(self.pos(b), own_goal)));
@@ -3001,7 +3092,8 @@ impl Engine {
                     if Some(o) != carrier && !man_marked.contains(&o) {
                         let op = self.pos(o);
                         let own = self.goal_centre(1 - team);
-                        if dist(op, own) < 45.0 {
+                        let leash = if self.beh(i).mark_player.is_some() { 85.0 } else { 45.0 };
+                        if dist(op, own) < leash {
                             man_marked.push(o);
                             let d = dist(op, own).max(0.1);
                             let shadow = self.beh(i).mark_player.is_none() && self.beh(i).mark_position.is_none();
@@ -3019,7 +3111,17 @@ impl Engine {
                     }
                 }
             }
-            let target = self.shape_target(i, !defending);
+            let mut target = self.shape_target(i, !defending);
+            // In possession, players ordered to Provoke or Isolate an opponent drift
+            // subtly toward that opponent's flank to seek direct 1v1 duels.
+            if !defending {
+                if let Some(tid) = self.beh(i).provoke_player.or(self.beh(i).isolate_player) {
+                    if let Some(o) = self.on_pitch(1 - team).into_iter().find(|&o| self.agents[o].player.id == tid) {
+                        let op = self.pos(o);
+                        target.1 = (target.1 * 0.55 + op.1 * 0.45).clamp(2.0, self.width() - 2.0);
+                    }
+                }
+            }
             let urgency = dist(self.pos(i), target);
             let speed = if urgency > 8.0 {
                 max * 0.85
