@@ -1172,6 +1172,9 @@ pub struct PlayerSearch {
     pub min_knowledge: Option<u8>,
     #[serde(default)]
     pub youth: bool,
+    /// Only players currently eligible for a Bosman pre-contract.
+    #[serde(default)]
+    pub bosman_only: bool,
     #[serde(default)]
     pub competition_id: Option<Id>,
     #[serde(default)]
@@ -1272,6 +1275,7 @@ pub fn player_matches(world: &World, career: &Career, q: &PlayerSearch, p: &crat
         && q.nationality.as_ref().is_none_or(|n| n.is_empty() || &p.person.nationality == n)
         && q.foot.is_none_or(|f| p.foot == f || p.foot == crate::model::Foot::Both)
         && (!q.youth || p.squad == SquadRole::Youth)
+        && (!q.bosman_only || market::pre_contract_allowed_for(world, p, career.club_id, today))
         && q.max_wage.is_none_or(|w| p.contract.as_ref().is_none_or(|c| c.wage_weekly <= w))
         && q.contract_months.is_none_or(|m| p.contract.as_ref().is_none_or(|c| today.days_until(c.expires) <= m * 31))
         && name.as_ref().is_none_or(|n| p.person.full_name().to_lowercase().contains(n.as_str()))

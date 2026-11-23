@@ -441,6 +441,9 @@ pub fn daily(world: &World, career: &mut Career) {
     if career.date.weekday() == 0 {
         new_managers(world, career);
     }
+    if career.date.weekday() == 1 || career.date.weekday() == 4 {
+        high_rep_world_events(world, career);
+    }
     if !career.seat.at_club() {
         return;
     }
@@ -717,6 +720,120 @@ fn new_managers(world: &World, career: &mut Career) {
         let fresh = career.profile.started.is_none_or(|d| d.days_until(career.date) <= 14);
         if fresh {
             put_manager(career, Kind::Honeymoon, "new in the job");
+        }
+    }
+}
+
+/// Random living-world events for high-reputation NPCs and clubs (active leagues
+/// and top clubs worldwide): tactical clashes, dressing-room friction, transfer
+/// speculation, media spotlights and star-player purple patches.
+fn high_rep_world_events(world: &World, career: &mut Career) {
+    let mut rng = career.rng(&format!("highrep-{}", career.date.to_days()));
+    if !rng.chance(0.28) {
+        return;
+    }
+    let clubs: Vec<&crate::model::Club> = world
+        .clubs
+        .iter()
+        .filter(|c| c.id != career.club_id && (c.reputation >= 72 || (tracked(world, career, c.id) && c.reputation >= 62)))
+        .collect();
+    if clubs.is_empty() {
+        return;
+    }
+    let club = clubs[rng.range_u32(0, clubs.len() as u32 - 1) as usize];
+    let stars: Vec<&Player> = world
+        .squad(club.id)
+        .filter(|p| p.squad == SquadRole::Senior && (p.ability >= 76 || p.hidden.personality.ambition >= 75))
+        .collect();
+    if stars.is_empty() {
+        return;
+    }
+    let p = stars[rng.range_u32(0, stars.len() as u32 - 1) as usize];
+    let name = p.person.full_name();
+    let cname = &club.name;
+    let mgr = world
+        .club_staff(club.id)
+        .find(|s| s.role == crate::model::StaffRole::Manager)
+        .map(|s| s.person.full_name())
+        .unwrap_or_else(|| format!("{cname} boss"));
+    let roll = rng.range_u32(0, 5);
+    match roll {
+        0 => {
+            // Training-ground tactical clash (free will & ambition)
+            put(world, career, p, Kind::Frustrated, 1.0, "training-ground clash over tactics", None);
+            career.talk.shift_mood(p.id, -8);
+            crate::career::news::press(
+                world,
+                career,
+                "Training-ground row",
+                &format!("Reports from {cname} suggest {name} and {mgr} exchanged sharp words during training over tactical instructions."),
+                vec![club.id],
+                vec![p.id],
+            );
+        }
+        1 => {
+            // Media spotlight / high-profile praise
+            put(world, career, p, Kind::MediaDarling, 1.0, "glowing national media profile", None);
+            career.talk.shift_mood(p.id, 6);
+            crate::career::news::press(
+                world,
+                career,
+                "Star in the spotlight",
+                &format!("National columnists have singled out {cname}'s {name} as one of the division's standout performers."),
+                vec![club.id],
+                vec![p.id],
+            );
+        }
+        2 => {
+            // Transfer rumours unsettling a high-rep star
+            put(world, career, p, Kind::Distracted, 1.0, "transfer speculation in the papers", None);
+            career.talk.shift_mood(p.id, -5);
+            crate::career::news::press(
+                world,
+                career,
+                "Transfer rumours swirl",
+                &format!("{name}'s representatives have refused to rule out a future move away from {cname}, sparking fresh speculation."),
+                vec![club.id],
+                vec![p.id],
+            );
+        }
+        3 => {
+            // Star answers critics with a point to prove
+            put(world, career, p, Kind::PointToProve, 1.0, "fired up after pundit criticism", None);
+            career.talk.shift_mood(p.id, 4);
+            crate::career::news::press(
+                world,
+                career,
+                "Point to prove",
+                &format!("{name} brushed off televised criticism this week, insisting his displays for {cname} will do the talking."),
+                vec![club.id],
+                vec![p.id],
+            );
+        }
+        4 => {
+            // Complacency at a big club
+            put(world, career, p, Kind::Complacent, 1.0, "comfortable at a big club", None);
+            crate::career::news::press(
+                world,
+                career,
+                "Questions over intensity",
+                &format!("Pundits have questioned whether {cname} and key figures like {name} have lost an edge in recent sessions."),
+                vec![club.id],
+                vec![p.id],
+            );
+        }
+        _ => {
+            // Inspired training display lifts squad belief
+            put(world, career, p, Kind::Inspired, 1.0, "electric week on the training pitch", None);
+            career.talk.shift_mood(p.id, 8);
+            crate::career::news::press(
+                world,
+                career,
+                "Setting the standard",
+                &format!("Sources at {cname} say {name} has been setting a relentless pace in training ahead of the next fixture."),
+                vec![club.id],
+                vec![p.id],
+            );
         }
     }
 }

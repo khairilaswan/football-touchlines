@@ -11,7 +11,7 @@ import MatchPlanTab from "./tactics/MatchPlanTab";
 import OppositionTab from "./tactics/OppositionTab";
 import SetPiecesTab from "./tactics/SetPiecesTab";
 import ShapeBoard from "./tactics/ShapeBoard";
-import { spotLabel } from "../../ui/pitchSpots";
+import { PITCH_SPOTS, spotLabel } from "../../ui/pitchSpots";
 import { PlayerLink } from "../../ui/GameNav";
 import { CustomRolePicker, FamiliarityParts, HeadToHead, LeanButtons, PaintZones, PhaseSetups, RunPicker, ShareTab } from "./tactics/TacticsPlus";
 
@@ -119,11 +119,66 @@ export default function TacticsPanel({ refresh, onPlayer }: { refresh: number; o
     commit({ ...tactic, plans, style: null });
   }
 
-  /** Drag a player to a new spot in one of the two shapes. */
+  /** Drag a player to a new spot in one of the two shapes, auto-updating the formation name. */
   function moveSlot(i: number, x: number, y: number) {
     const base: Slot[] = phase === "ip" ? view!.slots : view!.oop_slots;
-    const shape = base.map((s, k) => (k === i ? { ...s, x, y } : s));
-    commit(phase === "ip" ? { ...tactic, shape, style: null } : { ...tactic, oop_shape: shape, style: null });
+    const shape = base.map((s, k) => {
+      if (k !== i) return s;
+      // Keep goalkeeper as GK; infer outfield slot position from the nearest pitch spot.
+      if (s.position === "GK") return { ...s, x, y };
+      const outfieldSpots = PITCH_SPOTS.filter((p) => p.position !== "GK");
+      const near = outfieldSpots.reduce((best, p) => {
+        const da = Math.hypot((p.x - x) / 0.82, p.y - y);
+        const db = Math.hypot((best.x - x) / 0.82, best.y - y);
+        return da < db ? p : best;
+      }, outfieldSpots[0]);
+      return { ...s, x, y, position: near.position };
+    });
+
+    // Match the 10 outfield players against every known formation layout to pick the closest formation.
+    const outfield = shape.filter((s, k) => !(k === 0 && s.position === "GK"));
+    let bestFormation = phase === "ip" ? tactic.formation : (tactic.oop_formation ?? tactic.formation);
+    let bestScore = Number.POSITIVE_INFINITY;
+    for (const [name, layout] of catalogue!.layouts) {
+      const target = layout.filter((s, k) => !(k === 0 && s.position === "GK"));
+      if (target.length !== outfield.length) continue;
+      // Greedy minimum-distance assignment between dragged slots and canonical formation slots.
+      const used = new Array(target.length).fill(false);
+      let score = 0;
+      const pairs: [number, number, number][] = [];
+      for (let a = 0; a < outfield.length; a++) {
+        for (let b = 0; b < target.length; b++) {
+          const dx = (outfield[a].x - target[b].x) / 0.82;
+          const dy = outfield[a].y - target[b].y;
+          const posPenalty = outfield[a].position === target[b].position ? 0 : 0.04;
+          pairs.push([dx * dx + dy * dy + posPenalty, a, b]);
+        }
+      }
+      pairs.sort((p, q) => p[0] - q[0]);
+      const matchedA = new Array(outfield.length).fill(false);
+      let count = 0;
+      for (const [cost, a, b] of pairs) {
+        if (matchedA[a] || used[b]) continue;
+        matchedA[a] = true;
+        used[b] = true;
+        score += cost;
+        if (++count === outfield.length) break;
+      }
+      if (score < bestScore) {
+        bestScore = score;
+        bestFormation = name;
+      }
+    }
+
+    if (phase === "ip") {
+      const changedForm = bestFormation !== tactic.formation;
+      if (changedForm) setNote(`Formation updated to ${bestFormation}.`);
+      commit({ ...tactic, formation: bestFormation, shape, style: null });
+    } else {
+      const nextOop = bestFormation === tactic.formation ? null : bestFormation;
+      if (nextOop !== tactic.oop_formation) setNote(`Out-of-possession shape updated to ${bestFormation}.`);
+      commit({ ...tactic, oop_formation: nextOop, oop_shape: shape, style: null });
+    }
   }
 
   function applyStyle(styleName: string) {

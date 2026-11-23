@@ -256,6 +256,9 @@ export default function PlayerFinder({
         <label className="check">
           <input type="checkbox" checked={q.free_agents} onChange={(e) => set({ free_agents: e.target.checked })} /> Free agents
         </label>
+        <label className="check" data-tip="Players entering the final 6 months of their contract (or final month domestically in England) whom your club can approach on a Bosman pre-contract">
+          <input type="checkbox" checked={!!q.bosman_only} onChange={(e) => set({ bosman_only: e.target.checked })} /> Bosman eligible
+        </label>
         <label className="check">
           <input type="checkbox" checked={q.listed_only} onChange={(e) => set({ listed_only: e.target.checked })} /> Listed
         </label>

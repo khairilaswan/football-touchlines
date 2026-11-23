@@ -292,7 +292,7 @@ pub fn page(world: &World, career: &Career) -> Page {
         let score = match &f.result {
             Some(r) => {
                 let (gf, ga) = if f.home == me { (r.home_goals, r.away_goals) } else { (r.away_goals, r.home_goals) };
-                cell(format!("{gf}-{ga}")).tone(if gf > ga {
+                pages::mcell(format!("{gf}-{ga}"), f.id).tone(if gf > ga {
                     "good"
                 } else if gf < ga {
                     "bad"
@@ -300,7 +300,7 @@ pub fn page(world: &World, career: &Career) -> Page {
                     ""
                 })
             }
-            None => cell("To play"),
+            None => pages::mcell("v (Preview)", f.id),
         };
         let mut r = row(vec![cell(f.date.to_string()), ccell(world, opp), cell(if f.home == me { "Home" } else { "Away" }), score]);
         if can && f.result.is_none() && f.date > career.date {
@@ -314,8 +314,7 @@ pub fn page(world: &World, career: &Career) -> Page {
     if can && !dates.is_empty() {
         for id in suggestions(world, career, 16) {
             let Some(c) = world.club(id) else { continue };
-            let level = world.competition(c.competition_id).map(|k| k.name.clone()).unwrap_or_default();
-            ask.push(row(vec![ccell(world, id), cell(level), cell(world.nation_name(&c.nation)), cell(c.reputation.to_string())]).act(
+            ask.push(row(vec![ccell(world, id), pages::compcell(world, c.competition_id), pages::ncell(world, &c.nation), cell(c.reputation.to_string())]).act(
                 act("Arrange", "arrange").arg("opponent", id).input(select("date", "Date", date_opts.clone(), &date_opts[0].0)).input(select(
                     "venue",
                     "Venue",

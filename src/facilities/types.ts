@@ -81,6 +81,33 @@ export interface SituationRow {
   days_left: number;
 }
 
+export interface Statue {
+  id: number;
+  honouree: string;
+  role: string;
+  built_date: string;
+  cost: number;
+}
+
+export interface SatelliteAcademy {
+  id: number;
+  nation: string;
+  nation_name: string;
+  city: string;
+  built_date: string;
+  cost: number;
+  upkeep_weekly: number;
+}
+
+export interface SatelliteOption {
+  nation: string;
+  nation_name: string;
+  city: string;
+  youth_rating: number;
+  build_cost: number;
+  upkeep_weekly: number;
+}
+
 export interface FacilitiesView {
   club: string;
   seat: "owner" | "director" | "manager";
@@ -94,6 +121,11 @@ export interface FacilitiesView {
   proposals: ProposalRow[];
   situations: SituationRow[];
   projects: Project[];
+  statues?: Statue[];
+  satellites?: SatelliteAcademy[];
+  statue_cost?: number;
+  statue_candidates?: [string, string][];
+  satellite_options?: SatelliteOption[];
   log: [string, string][];
   training_factor: number;
   rules: string[];

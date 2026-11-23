@@ -7,7 +7,23 @@ import { Crowd } from "./crowd";
  * The crowd for a live match: follows the engine's events as they appear on
  * screen. Off when the player turned the crowd off in Options > Voice and sound.
  */
-export function useCrowd({ events, frame, playing, quiet, ended, fast }: { events: MatchEvent[]; frame: number; playing: boolean; quiet: boolean; ended: boolean; fast: boolean }) {
+export function useCrowd({
+  events,
+  frame,
+  playing,
+  quiet,
+  ended,
+  fast,
+  awayShare = 0.08,
+}: {
+  events: MatchEvent[];
+  frame: number;
+  playing: boolean;
+  quiet: boolean;
+  ended: boolean;
+  fast: boolean;
+  awayShare?: number;
+}) {
   const crowd = useRef<Crowd | null>(null);
   const seen = useRef(-1);
 
@@ -16,7 +32,7 @@ export function useCrowd({ events, frame, playing, quiet, ended, fast }: { event
     voiceApi
       .config()
       .then((c) => {
-        if (!gone && c.crowd && c.crowd_volume > 0) crowd.current = new Crowd(c.crowd_volume);
+        if (!gone && c.crowd && c.crowd_volume > 0) crowd.current = new Crowd(c.crowd_volume, awayShare);
       })
       .catch(() => {});
     return () => {

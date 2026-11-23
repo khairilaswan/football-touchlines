@@ -203,6 +203,15 @@ pub struct Cell {
     /// An international match: a click opens its details or preview.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub intl_match: Option<u32>,
+    /// A club fixture (Rule #13): a click opens its match details or preview.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fixture: Option<u32>,
+    /// A club competition (Rule #14): a click opens competition details.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub competition: Option<Id>,
+    /// An international competition edition key (Rule #14): a click opens its details.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub intl_comp: Option<String>,
     #[serde(skip_serializing_if = "String::is_empty")]
     pub tone: String,
     #[serde(skip_serializing_if = "String::is_empty")]
@@ -320,6 +329,27 @@ pub fn wcell(world: &World, career: &crate::career::Career, who: crate::talk::Wh
 /// A club's name that opens its page.
 pub fn ccell(world: &World, id: Id) -> Cell {
     Cell { text: world.club(id).map(|c| c.name.clone()).unwrap_or_else(|| "Unknown".into()), club: Some(id), ..Default::default() }
+}
+
+/// A club fixture score or "To play" cell that opens match details/preview (Rule #13).
+pub fn mcell(text: impl Into<String>, fixture_id: u32) -> Cell {
+    Cell { text: text.into(), fixture: Some(fixture_id), ..Default::default() }
+}
+
+/// A competition name that opens its details dialog (Rule #14).
+pub fn compcell(world: &World, id: Id) -> Cell {
+    Cell { text: world.competition(id).map(|c| c.name.clone()).unwrap_or_else(|| "Unknown".into()), competition: Some(id), ..Default::default() }
+}
+
+/// An international competition edition name that opens its details dialog (Rule #14).
+pub fn icompcell(text: impl Into<String>, key: impl Into<String>) -> Cell {
+    let key = key.into();
+    Cell { text: text.into(), intl_comp: (!key.is_empty() && key != "friendly").then_some(key), ..Default::default() }
+}
+
+/// A nation's name with its flag; both clickable.
+pub fn ncell(world: &World, code: &str) -> Cell {
+    Cell { text: world.nation_name(code), nation: Some(code.to_string()), ..Default::default() }
 }
 
 pub fn row(cells: Vec<Cell>) -> Row {

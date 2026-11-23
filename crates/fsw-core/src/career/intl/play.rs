@@ -367,13 +367,16 @@ fn apply(world: &mut World, career: &mut Career, i: usize, home: &TeamSheet, awa
     } else {
         0.6
     };
+    let total_att = (f64::from(capacity) * fill) as u32;
+    let away_att = if f.neutral { total_att / 2 } else { ((f64::from(total_att) * 0.08) as u32).max(200).min(total_att / 2) };
     career.intl.fixtures[i].result = Some(FixtureResult {
         home_goals: outcome.home_goals,
         away_goals: outcome.away_goals,
         extra_time: outcome.extra_time,
         penalties: outcome.penalties,
         goals,
-        attendance: (f64::from(capacity) * fill) as u32,
+        attendance: total_att,
+        away_attendance: away_att,
         stats: Some([0, 1].map(|t| crate::career::calendar::ResultStats::of(&outcome.stats[t]))),
         players,
         events,

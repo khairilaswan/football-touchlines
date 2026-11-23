@@ -934,8 +934,8 @@ td.score small.agg { display: block; font-size: 11px; }
 .commentary li.c-colour .c-speaker { font-style: normal; }
 .tt-action { color: var(--muted); font-style: italic; }
 
-/* Touchline dock under the pitch */
-.touchline-dock { display: grid; gap: 6px; padding: 8px 10px; }
+/* Touchline dock under the pitch — fixed height so switching tabs never resizes the pitch */
+.touchline-dock { display: grid; align-content: start; gap: 6px; padding: 8px 10px; height: clamp(220px, 28vh, 275px); overflow-y: auto; scrollbar-gutter: stable; }
 .dock-head { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 10px; align-items: center; }
 .dock-head h3 { margin: 0; }
 .dock-head .shout-meter { min-width: 0; }
@@ -1145,3 +1145,184 @@ th.sortable:hover, th.sortable.sorted { color: var(--accent); }
 ul.plain { list-style: none; padding: 0; margin: 0; }
 ul.plain li { padding: 2px 0; }
 ul.plain li.me { font-weight: 600; }
+
+/* Modal viewport safety & responsive tables (prevents off-screen popup clipping) */
+.modal-backdrop { padding: 16px; box-sizing: border-box; }
+.modal, .modal.wide, .modal.huge, .modal.profile { max-width: calc(100vw - 32px); box-sizing: border-box; }
+.table-scroll { overflow-x: auto; max-width: 100%; }
+.club-overview .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px; }
+
+/* In-game custom right-click context menu */
+.ctx-menu {
+  position: fixed;
+  z-index: 1200;
+  min-width: 205px;
+  max-width: 280px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 6px;
+  box-shadow: 0 12px 32px #00000066;
+  display: grid;
+  gap: 2px;
+}
+.ctx-menu-head {
+  padding: 4px 10px 6px;
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--muted);
+  border-bottom: 1px solid var(--border);
+  margin-bottom: 3px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ctx-menu button {
+  background: transparent;
+  color: var(--text);
+  border: none;
+  text-align: left;
+  padding: 7px 10px;
+  border-radius: 6px;
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+}
+.ctx-menu button:hover {
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  color: var(--accent);
+}
+
+/* Chat enhancements: NPC emotion/tone pills, manager tone selector, suggestions, language barrier, tok/s */
+.tone-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  margin-left: 6px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  color: var(--muted);
+}
+.tone-pill.tone-happy, .tone-pill.tone-encouraging { border-color: var(--accent); color: var(--accent); }
+.tone-pill.tone-angry, .tone-pill.tone-frustrated { border-color: var(--negative); color: var(--negative); }
+.tone-pill.tone-nervous, .tone-pill.tone-cautious { border-color: var(--bar-low); color: var(--bar-low); }
+.tone-pill.tone-assertive, .tone-pill.tone-passionate { border-color: var(--bar-high); color: var(--bar-high); }
+
+.lang-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 7px 11px;
+  border-radius: 8px;
+  font-size: 12px;
+  margin-bottom: 6px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--bar-low);
+}
+.lang-banner.lang-barrier { border-left-color: var(--negative); }
+
+.tone-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-bottom: 6px;
+}
+.tone-bar button.active {
+  background: var(--accent);
+  color: #fff;
+  border-color: var(--accent);
+}
+.suggestions-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-bottom: 6px;
+}
+.suggestion-chip {
+  font-size: 12px;
+  padding: 4px 9px;
+  border-radius: 999px;
+  background: var(--surface-2);
+  color: var(--text);
+  border: 1px solid var(--border);
+  text-align: left;
+  max-width: 100%;
+  cursor: pointer;
+}
+.suggestion-chip:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.tps-badge {
+  font-size: 11px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Holiday dialog & interactive calendar picker */
+.holiday-box { display: grid; gap: 12px; }
+.holiday-cal { display: grid; gap: 8px; padding: 10px; border-radius: 8px; background: var(--surface-2); border: 1px solid var(--border); }
+.holiday-cal-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; }
+.cal-dow { text-align: center; font-weight: 600; padding-bottom: 2px; }
+.cal-day {
+  padding: 6px 4px;
+  border-radius: 6px;
+  border: 1px solid transparent;
+  background: var(--surface);
+  color: var(--text);
+  font-size: 12px;
+  text-align: center;
+  cursor: pointer;
+}
+.cal-day:hover:not(:disabled) { border-color: var(--accent); }
+.cal-day.selected { background: var(--accent); color: #fff; font-weight: 700; }
+.cal-day.today { border-color: var(--accent); }
+.cal-day.in-range { background: color-mix(in srgb, var(--accent) 22%, var(--surface)); }
+.cal-day:disabled { opacity: 0.35; cursor: not-allowed; }
+.holiday-progress { display: grid; gap: 8px; }
+.holiday-results { max-height: 220px; overflow-y: auto; display: grid; gap: 4px; padding-top: 6px; border-top: 1px solid var(--border); }
+
+/* Competition detail dialog (Rule #14) */
+.comp-detail-body { display: grid; gap: 14px; }
+.comp-stats-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 12px; }
+.comp-stat-card { padding: 12px; border-radius: 8px; background: var(--surface-2); border: 1px solid var(--border); }
+.comp-stat-card h4 { margin: 0 0 8px; }
+.comp-rules-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px; }
+
+/* AI settings advanced options */
+.ai-advanced {
+  margin-top: 10px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+}
+.ai-advanced > summary { cursor: pointer; font-weight: 600; }
+.ai-adv-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  gap: 10px;
+  margin-top: 10px;
+}
+
+/* Editor visual face & kit/crest cards */
+.editor-visual-card { margin: 12px 0; }
+.editor-kits-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 12px; }
+.editor-kit-box { padding: 10px; border-radius: 8px; background: var(--surface-2); border: 1px solid var(--border); }
+.editor-kit-box input[type="color"] { width: 28px; height: 22px; padding: 0; border: 1px solid var(--border); border-radius: 4px; vertical-align: middle; cursor: pointer; }
+label.button { display: inline-flex; align-items: center; justify-content: center; padding: 6px 10px; border-radius: 6px; border: 1px solid var(--border); background: var(--surface-2); color: var(--text); font-size: 12px; font-weight: 600; }
+label.button:hover { border-color: var(--accent); color: var(--accent); }
+

@@ -58,7 +58,11 @@ import FacilitiesPanel from "../../facilities/FacilitiesPanel";
 import SituationAlert from "../../facilities/SituationAlert";
 import BoardPanel from "../../board/BoardPanel";
 import { CountUp, useScreenFade } from "../../ui/motion";
-import { GameNavProvider } from "../../ui/GameNav";
+import { ClubLink, CompetitionLink, GameNavProvider } from "../../ui/GameNav";
+import CompetitionDetailDialog from "../../ui/CompetitionDetailDialog";
+import HolidayDialog from "../../ui/HolidayDialog";
+import ContextMenu from "../../ui/ContextMenu";
+import { talkKindFor } from "../../npc/talkKind";
 import { NameIndexProvider } from "../../comms/names";
 import { NpcCardDialog } from "../../npc/NpcCard";
 import CommsPanel from "../../comms/CommsPanel";
@@ -133,6 +137,9 @@ export default function CareerScreen({
   const [npc, setNpc] = useState<Who | null>(null);
   const [manage, setManage] = useState<number | null>(null);
   const [clubPage, setClubPage] = useState<number | null>(null);
+  const [compDetail, setCompDetail] = useState<{ id: number | null; intlKey: string | null } | null>(null);
+  const [holidayOpen, setHolidayOpen] = useState(false);
+  const [quickChat, setQuickChat] = useState<TalkKind | null>(null);
   const [scoutClub, setScoutClub] = useState<number | null>(null);
   const [clubStamp, setClubStamp] = useState(0);
   const [saved, setSaved] = useState(false);
@@ -525,8 +532,15 @@ export default function CareerScreen({
         },
         openPlayer: setPlayer,
         openNpc: setNpc,
+        openCompetition: (id, intlKey) => setCompDetail({ id: id ?? null, intlKey: intlKey ?? null }),
+        openChat: (who) => {
+          const kind = talkKindFor(who);
+          if (kind) setQuickChat(kind);
+        },
+        openHoliday: () => setHolidayOpen(true),
       }}
     >
+    <ContextMenu onNavigate={(t) => setTab(t as Tab)} />
     <NameIndexProvider refresh={refresh}>
     <div className="shell career" style={clubVars(header.kit.primary, header.kit.secondary)}>
       <aside className="sidebar">
@@ -588,7 +602,7 @@ export default function CareerScreen({
             <div className="gh-title">
               <h1>{labels[tab] ?? "Home"}</h1>
               <small>
-                {header.club} · {header.competition}
+                <ClubLink id={header.club_id} name={header.club} /> · <CompetitionLink id={header.competition_id} name={header.competition} />
               </small>
             </div>
             <div className="gh-right">
@@ -918,6 +932,37 @@ export default function CareerScreen({
             </div>
           </div>
         </div>
+      )}
+      {compDetail && (
+        <CompetitionDetailDialog
+          competitionId={compDetail.id}
+          intlKey={compDetail.intlKey}
+          clubId={header.club_id}
+          onClose={() => setCompDetail(null)}
+        />
+      )}
+      {holidayOpen && (
+        <HolidayDialog
+          today={header.date}
+          onClose={() => setHolidayOpen(false)}
+          onDone={async () => {
+            try {
+              setHeader(await api.careerHeader());
+            } catch {
+              /* ignore */
+            }
+            setRefresh((n) => n + 1);
+          }}
+        />
+      )}
+      {quickChat && (
+        <ChatDialog
+          kind={quickChat}
+          onClose={(changed) => {
+            setQuickChat(null);
+            if (changed) setRefresh((n) => n + 1);
+          }}
+        />
       )}
     </div>
     </NameIndexProvider>

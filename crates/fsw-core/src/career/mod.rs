@@ -1147,7 +1147,8 @@ pub(crate) struct Prepared {
     pub away: TeamSheet,
     pub cond: MatchConditions,
     pub stadium: String,
-    pub capacity: u32,
+    pub attendance: u32,
+    pub away_attendance: u32,
     pub weather: Weather,
     /// Weather, pitch, temperature and the referee, as the screens show them.
     pub conditions: extra::conditions::Conditions,
@@ -1156,7 +1157,6 @@ pub(crate) struct Prepared {
     /// Both clubs' players at kick-off (read while the squad index is up, so
     /// the result needs no scan of every player in the world).
     squads: [Vec<Id>; 2],
-    rng: Rng,
 }
 
 pub(crate) fn prepare_fixture(world: &World, career: &Career, idx: usize) -> Prepared {
@@ -1232,14 +1232,14 @@ fn prepare_fixture_at(world: &World, career: &Career, idx: usize, light: bool) -
     };
     let manual = [human && fixture.home == career.club_id, human && fixture.away == career.club_id];
     let squads = [fixture.home, fixture.away].map(|c| world.squad(c).map(|p| p.id).collect());
-    Prepared { idx, home, away, cond, stadium: stadium_name, capacity, weather, conditions, manual, squads, rng }
+    let (attendance, away_attendance) = attendance(world, career, &fixture, capacity, &mut rng);
+    Prepared { idx, home, away, cond, stadium: stadium_name, attendance, away_attendance, weather, conditions, manual, squads }
 }
 
 pub(crate) fn conclude_fixture(world: &mut World, career: &mut Career, prep: Prepared, outcome: MatchOutcome) -> PlayedMatch {
-    let Prepared { idx, home, away, stadium, capacity, weather, conditions, squads, mut rng, .. } = prep;
+    let Prepared { idx, home, away, stadium, attendance, away_attendance, weather, conditions, squads, .. } = prep;
     let fixture = career.season.fixtures[idx].clone();
-    let attendance = attendance(world, career, &fixture, capacity, &mut rng);
-    apply_result(world, career, idx, &home, &away, &outcome, attendance, &squads);
+    apply_result(world, career, idx, &home, &away, &outcome, attendance, away_attendance, &squads);
     extra::referees::record(world, career, &fixture, &conditions, &outcome);
     span("finance after match", || extra::finance::after_fixture(world, career, &fixture, &outcome));
     confront::serve(career, &fixture);
@@ -1271,7 +1271,7 @@ pub(crate) fn finish_matchday(world: &mut World, career: &mut Career, pack: &Pac
     end_day(world, career, pack);
 }
 
-fn attendance(world: &World, career: &Career, f: &Fixture, capacity: u32, rng: &mut Rng) -> u32 {
+fn attendance(world: &World, career: &Career, f: &Fixture, capacity: u32, rng: &mut Rng) -> (u32, u32) {
     let home = world.club(f.home).unwrap();
     let away = world.club(f.away).unwrap();
     let t = crate::worldgen::tier_index(home.tier);
@@ -1283,10 +1283,34 @@ fn attendance(world: &World, career: &Career, f: &Fixture, capacity: u32, rng: &
         FixtureKind::Playoff => INTEREST_PLAYOFF(),
         FixtureKind::Friendly => INTEREST_FRIENDLY(),
     };
-    let base = f64::from(home.fan_base) * interest + f64::from(away.fan_base) * AWAY_FANS();
-    let base = if f.neutral { f64::from(home.fan_base + away.fan_base) * NEUTRAL_FANS() } else { base };
-    let demand = base * price_factor * rng.uniform(0.85, 1.1);
-    (demand as u32).min(capacity).max(MIN_CROWD())
+    let derby = home.rival_ids.contains(&away.id) || away.rival_ids.contains(&home.id);
+    let derby_boost = if derby { 1.2 } else { 1.0 };
+    let away_interest = match f.kind {
+        FixtureKind::Cup | FixtureKind::Playoff => AWAY_FANS() * 1.6,
+        FixtureKind::Friendly => AWAY_FANS() * 0.45,
+        FixtureKind::League => AWAY_FANS(),
+    } * derby_boost;
+    let base = if f.neutral {
+        f64::from(home.fan_base + away.fan_base) * NEUTRAL_FANS()
+    } else {
+        f64::from(home.fan_base) * interest * derby_boost + f64::from(away.fan_base) * away_interest
+    };
+    let factor = price_factor * rng.uniform(0.85, 1.1);
+    let total = ((base * factor) as u32).min(capacity).max(MIN_CROWD());
+    let away_att = if f.neutral {
+        let share = f64::from(away.fan_base) / f64::from((home.fan_base + away.fan_base).max(1));
+        ((f64::from(total) * share.clamp(0.32, 0.68)) as u32).min(total)
+    } else {
+        let alloc_cap = match f.kind {
+            FixtureKind::Cup | FixtureKind::Playoff => (f64::from(capacity) * 0.15) as u32,
+            FixtureKind::Friendly => (f64::from(capacity) * 0.08) as u32,
+            FixtureKind::League => (f64::from(capacity) * 0.10).min(3_200.0) as u32,
+        }
+        .max(150);
+        let away_demand = (f64::from(away.fan_base) * away_interest * factor) as u32;
+        away_demand.min(alloc_cap).min(total / 2).max(20.min(total / 4))
+    };
+    (total, away_att)
 }
 
 /// Who played and what happened to them, kept with every result for the
@@ -1345,6 +1369,7 @@ fn apply_result(
     away: &TeamSheet,
     outcome: &MatchOutcome,
     attendance: u32,
+    away_attendance: u32,
     squads: &[Vec<Id>; 2],
 ) {
     let fixture = career.season.fixtures[idx].clone();
@@ -1366,6 +1391,7 @@ fn apply_result(
         penalties: outcome.penalties,
         goals,
         attendance,
+        away_attendance,
         stats: Some([0, 1].map(|t| calendar::ResultStats::of(&outcome.stats[t]))),
         players,
         events,
@@ -1706,6 +1732,7 @@ fn end_day(world: &mut World, career: &mut Career, pack: &Pack) -> Option<i32> {
         archive::weekly(career);
         span("tactics_lab::weekly", || tactics_lab::weekly(world, career));
         span("statlab::detail::weekly", || statlab::detail::weekly(world, career));
+        span("talk::language_courses", || crate::talk::language_courses_weekly(world, career));
     }
     if today.weekday() == 0 {
         span("weekly_finances", || weekly_finances(world, career));

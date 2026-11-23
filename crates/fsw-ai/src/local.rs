@@ -131,6 +131,11 @@ impl Local {
     /// Starts the server with `slots` requests answered at once (one batch).
     /// Each slot gets the full `context`.
     pub async fn start_with(&mut self, m: &LocalModel, gpu_layers: u32, context: u32, slots: u32) -> Result<u16, String> {
+        self.start_with_threads(m, gpu_layers, context, slots, None).await
+    }
+
+    /// Starts the server with optional CPU thread count (`-t`).
+    pub async fn start_with_threads(&mut self, m: &LocalModel, gpu_layers: u32, context: u32, slots: u32, threads: Option<u32>) -> Result<u16, String> {
         let slots = slots.clamp(1, 16);
         if self.running() && self.model.as_deref() == Some(m.id.as_str()) {
             return Ok(self.port.unwrap());
@@ -146,8 +151,11 @@ impl Local {
         cmd.arg("-m")
             .arg(&model)
             .args(["--host", "127.0.0.1", "--port", &port.to_string(), "-c", &(context * slots).to_string(), "-ngl", &gpu_layers.to_string(), "--jinja"])
-            .args(["-np", &slots.to_string()])
-            .current_dir(exe.parent().unwrap_or(Path::new(".")))
+            .args(["-np", &slots.to_string()]);
+        if let Some(t) = threads.filter(|&t| t > 0) {
+            cmd.args(["-t", &t.to_string()]);
+        }
+        cmd.current_dir(exe.parent().unwrap_or(Path::new(".")))
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null())
             .kill_on_drop(true);

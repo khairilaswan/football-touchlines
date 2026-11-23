@@ -232,6 +232,84 @@ fn away(
     Ok(())
 }
 
+/// Holiday until a specific return date ("YYYY-MM-DD").
+pub fn holiday_until(world: &mut World, career: &mut Career, pack: &Pack, date_str: &str) -> Result<String, String> {
+    let target = Date::parse(date_str).ok_or("Pick a valid return date (YYYY-MM-DD).")?;
+    let days = career.date.days_until(target);
+    if days <= 0 {
+        return Err("Return date must be after today.".into());
+    }
+    holiday(world, career, pack, days.min(180))
+}
+
+/// Result of advancing a single day during an interactive (interruptible) vacation.
+#[derive(Debug, Clone, Serialize)]
+pub struct HolidayStep {
+    pub date: Date,
+    pub done: bool,
+    pub played_today: bool,
+    pub match_summary: Option<String>,
+    pub reason: Option<String>,
+}
+
+/// Advances one day of a holiday so the UI can show live progress and let the
+/// player click "Return immediately" at any moment.
+pub fn holiday_step(world: &mut World, career: &mut Career, pack: &Pack, until: Date) -> Result<HolidayStep, String> {
+    if career.sacked {
+        return Err("There is no club to leave in anyone's hands.".into());
+    }
+    if career.date >= until {
+        return Ok(HolidayStep { date: career.date, done: true, played_today: false, match_summary: None, reason: Some("You are back.".into()) });
+    }
+    let club = career.club_id;
+    let bids_before = career.market.deals.iter().filter(|d| d.open() && d.from == Some(club)).count();
+    let hurt_before: Vec<Id> = world.squad(club).filter(|p| career.players.get(&p.id).is_some_and(|s| s.injury_days >= 14)).map(|p| p.id).collect();
+    let (stop_bid, stop_injury) = (career.extra.worldhub.stop_on_bid, career.extra.worldhub.stop_on_injury);
+    let was = career.speed.skipping;
+    career.speed.skipping = true;
+    let mut played_today = false;
+    let mut match_summary = None;
+    let mut reason = None;
+    let mut done = false;
+    match career::advance_day(world, career, pack) {
+        Stop::MatchDay { .. } => {
+            let res = career::play_match(world, career, pack, false);
+            career.speed.skipping = was;
+            let pm = res?;
+            played_today = true;
+            let h = world.club(pm.fixture.home).map(|c| c.short_name.as_str()).unwrap_or("Home");
+            let a = world.club(pm.fixture.away).map(|c| c.short_name.as_str()).unwrap_or("Away");
+            match_summary = Some(format!("{h} {}-{} {a}", pm.outcome.home_goals, pm.outcome.away_goals));
+        }
+        Stop::SeasonEnd { .. } => {
+            career.speed.skipping = was;
+            done = true;
+            reason = Some("The season has ended, so you are called back.".into());
+        }
+        Stop::Sacked => {
+            career.speed.skipping = was;
+            done = true;
+            reason = Some("The board has called you back with bad news.".into());
+        }
+        Stop::Week { .. } => {
+            career.speed.skipping = was;
+        }
+    }
+    if !done && stop_bid && career.market.deals.iter().filter(|d| d.open() && d.from == Some(club)).count() > bids_before {
+        done = true;
+        reason = Some("A club has bid for one of your players, so you are called back.".into());
+    }
+    if !done && stop_injury && world.squad(club).any(|p| !hurt_before.contains(&p.id) && career.players.get(&p.id).is_some_and(|s| s.injury_days >= 14)) {
+        done = true;
+        reason = Some("A player has picked up a serious injury, so you are called back.".into());
+    }
+    if !done && career.date >= until {
+        done = true;
+        reason = Some("You are back.".into());
+    }
+    Ok(HolidayStep { date: career.date, done, played_today, match_summary, reason })
+}
+
 // ------------------------------------------------------------ page
 
 fn international_tab(world: &World, career: &Career) -> Vec<Block> {
@@ -561,7 +639,8 @@ pub fn page(world: &World, career: &Career, args: &Value) -> Page {
             actions(
                 "",
                 vec![
-                    act("Go on holiday", "holiday").input(number("days", "Days away", 7, 1, 90)).confirm("Your staff will run the club while you are away. Matches are played without you.").primary(),
+                    act("Go on holiday (choose days, date or calendar)", "holiday_picker").primary(),
+                    act("Quick holiday by days", "holiday").input(number("days", "Days away", 7, 1, 180)),
                     act("Change what calls me back", "settings").input(select("bid", "A bid for one of my players", opts(), &onoff(h.stop_on_bid))).input(select("injury", "A serious injury", opts(), &onoff(h.stop_on_injury))),
                 ],
             ),
@@ -587,6 +666,10 @@ pub fn page(world: &World, career: &Career, args: &Value) -> Page {
 pub fn run(world: &mut World, career: &mut Career, pack: &Pack, command: &str, args: &Value) -> Result<String, String> {
     match command {
         "holiday" => holiday(world, career, pack, pages::arg_i64(args, "days")?),
+        "holiday_until" => {
+            let date = args.get("date").and_then(|v| v.as_str()).ok_or("Missing return date.")?;
+            holiday_until(world, career, pack, date)
+        }
         "settings" => {
             career.extra.worldhub.stop_on_bid = args.get("bid").and_then(|v| v.as_str()) == Some("on");
             career.extra.worldhub.stop_on_injury = args.get("injury").and_then(|v| v.as_str()) == Some("on");

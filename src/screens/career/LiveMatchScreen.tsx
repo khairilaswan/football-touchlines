@@ -501,8 +501,9 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
   }, [frame, incident, dialog, replay, start.controls, side, name, teamName]);
 
   const ended = engineDone && frame >= frameCount - 1.01;
-  // The crowd: follows the events as they appear on screen.
-  useCrowd({ events, frame, playing, quiet: !!replay || atBreak, ended: fullTime, fast: speed >= 16 });
+  // The crowd: follows the events as they appear on screen, scaled by away support share.
+  const awayShare = start.attendance && start.attendance > 0 ? (start.away_attendance ?? 0) / start.attendance : 0.08;
+  useCrowd({ events, frame, playing, quiet: !!replay || atBreak, ended: fullTime, fast: speed >= 16, awayShare });
   useEffect(() => {
     if (!ended) return;
     setPlaying(false);
@@ -1138,6 +1139,7 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
     <>
       <p className="muted small live-venue">
         {start.stadium} · {start.competition}
+        {start.attendance ? ` · Crowd ${start.attendance.toLocaleString()}${start.away_attendance ? ` (${start.away_attendance.toLocaleString()} away)` : ""}` : ""}
         {!start.conditions && <> · weather: {start.weather}</>}
       </p>
       {start.conditions && <ConditionsStrip c={start.conditions} compact advice={false} />}

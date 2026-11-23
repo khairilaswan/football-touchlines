@@ -113,6 +113,27 @@ fn objections_of(p: &Player, position: Position, plan: &SlotPlan, ins: &Instruct
     v
 }
 
+/// Trust a player has in his current manager (-100 to 100). For the user's
+/// squad this is the real relationship; for AI-managed squads in active
+/// leagues it is derived from his morale, recent playing time, professionalism
+/// and the manager's reputation.
+fn manager_trust(world: &World, career: &Career, p: &Player) -> i8 {
+    if p.club_id == Some(career.club_id) && career.manages(career.club_id) {
+        return crate::talk::relations::get(world, career, Who::Player(p.id), Who::User).trust;
+    }
+    let mood = i32::from(career.talk.mood(p.id));
+    let mgr_rep = p
+        .club_id
+        .and_then(|c| world.club_staff(c).find(|s| s.role == crate::model::StaffRole::Manager))
+        .map(|m| i32::from(m.reputation))
+        .unwrap_or(50);
+    let apps = career.players.get(&p.id).map(|s| i32::from(s.apps)).unwrap_or(0);
+    let played_bonus = (apps.min(10) * 2) - 6;
+    let prof = (i32::from(p.hidden.personality.professionalism) - 50) / 3;
+    let raw = 25 + mood / 2 + (mgr_rep - 50) / 2 + played_bonus + prof;
+    raw.clamp(-100, 100) as i8
+}
+
 /// The objections of a club's line-up to its tactic. `lineup` holds the
 /// player in each slot.
 pub fn objections(
@@ -131,7 +152,7 @@ pub fn objections(
         if found.is_empty() {
             continue;
         }
-        let trust = crate::talk::relations::get(world, career, Who::Player(p.id), Who::User).trust;
+        let trust = manager_trust(world, career, p);
         for (refuse, why) in found {
             out.push(Objection {
                 slot: k as u8,

@@ -123,6 +123,27 @@ pub struct Talk {
     /// disliked (-1) personnel, keyed by [`Who::key`].
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub regard: BTreeMap<String, i8>,
+    /// Active language classes (club-paid or self-initiated) for players and staff.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub language_courses: Vec<LanguageCourse>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct LanguageCourse {
+    pub who: Who,
+    pub language: String,
+    pub club_paid: bool,
+    pub started: crate::date::Date,
+    pub weekly_cost: i64,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct LanguageClarity {
+    pub language: String,
+    pub fluency: u8,
+    /// "clear" (>= 70), "limited" (35..70), or "barrier" (< 35).
+    pub status: &'static str,
+    pub translator: Option<String>,
 }
 
 impl Talk {
@@ -247,4 +268,247 @@ pub fn position_word(p: crate::model::Position) -> &'static str {
 
 pub fn staff_word(r: StaffRole) -> String {
     r.title().to_lowercase()
+}
+
+/// Languages the human manager speaks fluently (club nation's primary language
+/// plus their own nationality's native language).
+pub fn manager_languages(world: &World, career: &Career) -> Vec<String> {
+    let mut out = Vec::new();
+    let club_nat = world.club_nation(career.club_id);
+    if !club_nat.is_empty() {
+        out.push(crate::attrs::native_language(club_nat).to_string());
+    }
+    if !career.profile.nationality.is_empty() {
+        let own = crate::attrs::native_language(&career.profile.nationality).to_string();
+        if !out.contains(&own) {
+            out.push(own);
+        }
+    }
+    if out.is_empty() {
+        out.push("English".into());
+    }
+    out
+}
+
+fn npc_languages(world: &World, who: Who) -> Vec<(String, u8)> {
+    match who {
+        Who::Player(id) => world
+            .player(id)
+            .map(|p| {
+                if p.languages.is_empty() {
+                    vec![(crate::attrs::native_language(&p.person.nationality).to_string(), 100)]
+                } else {
+                    p.languages.iter().map(|l| (l.name.clone(), l.level)).collect()
+                }
+            })
+            .unwrap_or_default(),
+        Who::Staff(id) => world
+            .staff
+            .iter()
+            .find(|s| s.id == id)
+            .map(|s| {
+                if s.profile.languages.is_empty() {
+                    vec![(crate::attrs::native_language(&s.person.nationality).to_string(), 100)]
+                } else {
+                    s.profile.languages.iter().map(|l| (l.name.clone(), l.level)).collect()
+                }
+            })
+            .unwrap_or_default(),
+        _ => vec![("English".into(), 100)],
+    }
+}
+
+/// Evaluates how clearly the manager and `who` can communicate based on shared
+/// language fluency, and looks for a bilingual teammate or coach to translate
+/// when there is a barrier.
+pub fn shared_language_clarity(world: &World, career: &Career, who: Who) -> LanguageClarity {
+    if !matches!(who, Who::Player(_) | Who::Staff(_)) {
+        return LanguageClarity { language: "English".into(), fluency: 100, status: "clear", translator: None };
+    }
+    let mgr_langs = manager_languages(world, career);
+    let npc_langs = npc_languages(world, who);
+    let mut best_lang = mgr_langs[0].clone();
+    let mut best_fluency = 0u8;
+    for ml in &mgr_langs {
+        if let Some((_, fl)) = npc_langs.iter().find(|(n, _)| n.eq_ignore_ascii_case(ml)) {
+            if *fl > best_fluency {
+                best_fluency = *fl;
+                best_lang = ml.clone();
+            }
+        }
+    }
+    let status = if best_fluency >= 70 {
+        "clear"
+    } else if best_fluency >= 35 {
+        "limited"
+    } else {
+        "barrier"
+    };
+    let translator = if status == "barrier" {
+        let npc_native = npc_langs.iter().max_by_key(|(_, f)| *f).map(|(n, _)| n.clone()).unwrap_or_default();
+        // Check staff first, then squad teammates at the user's club who speak both languages.
+        world
+            .club_staff(career.club_id)
+            .filter(|s| Who::Staff(s.id) != who)
+            .find(|s| {
+                let ls = npc_languages(world, Who::Staff(s.id));
+                ls.iter().any(|(n, f)| *f >= 65 && mgr_langs.iter().any(|m| m.eq_ignore_ascii_case(n)))
+                    && ls.iter().any(|(n, f)| *f >= 65 && n.eq_ignore_ascii_case(&npc_native))
+            })
+            .map(|s| format!("{} ({})", s.person.full_name(), s.role.title()))
+            .or_else(|| {
+                world
+                    .squad(career.club_id)
+                    .filter(|p| Who::Player(p.id) != who)
+                    .find(|p| {
+                        let ls = npc_languages(world, Who::Player(p.id));
+                        ls.iter().any(|(n, f)| *f >= 65 && mgr_langs.iter().any(|m| m.eq_ignore_ascii_case(n)))
+                            && ls.iter().any(|(n, f)| *f >= 65 && n.eq_ignore_ascii_case(&npc_native))
+                    })
+                    .map(|p| format!("{} (teammate)", p.person.full_name()))
+            })
+    } else {
+        None
+    };
+    LanguageClarity { language: best_lang, fluency: best_fluency, status, translator }
+}
+
+/// Enrolls a player or staff member in a language class (club-paid or self-funded).
+pub fn start_language_course(world: &mut World, career: &mut Career, who: Who, language: Option<&str>, club_paid: bool) -> Result<String, String> {
+    if !matches!(who, Who::Player(_) | Who::Staff(_)) {
+        return Err("Only players and staff can be enrolled in language classes.".into());
+    }
+    let club_lang = crate::attrs::native_language(world.club_nation(career.club_id)).to_string();
+    let lang = language.map(str::trim).filter(|s| !s.is_empty()).map(str::to_string).unwrap_or(club_lang);
+    let already_fluent = npc_languages(world, who).iter().any(|(n, f)| n.eq_ignore_ascii_case(&lang) && *f >= 75);
+    if already_fluent {
+        return Err(format!("{} already speaks {lang} fluently.", name(world, career, who)));
+    }
+    if career.talk.language_courses.iter().any(|c| c.who == who && c.language.eq_ignore_ascii_case(&lang)) {
+        return Err(format!("{} is already taking {lang} classes.", name(world, career, who)));
+    }
+    let weekly_cost = if club_paid { 600 } else { 0 };
+    career.talk.language_courses.push(LanguageCourse {
+        who,
+        language: lang.clone(),
+        club_paid,
+        started: career.date,
+        weekly_cost,
+    });
+    // Ensure the language entry exists on the person so progress shows immediately.
+    let ensure_lang = |langs: &mut Vec<crate::model::Language>| {
+        if !langs.iter().any(|l| l.name.eq_ignore_ascii_case(&lang)) {
+            langs.push(crate::model::Language { name: lang.clone(), level: 8 });
+        }
+    };
+    match who {
+        Who::Player(id) => {
+            if let Some(p) = world.players.iter_mut().find(|p| p.id == id) {
+                ensure_lang(&mut p.languages);
+            }
+            if club_paid {
+                career.talk.shift_mood(id, 4);
+                relations::adjust(career, who, Who::User, 3, 2, 0);
+            }
+        }
+        Who::Staff(id) => {
+            if let Some(s) = world.staff.iter_mut().find(|s| s.id == id) {
+                ensure_lang(&mut s.profile.languages);
+            }
+            if club_paid {
+                relations::adjust(career, who, Who::User, 3, 2, 0);
+            }
+        }
+        _ => {}
+    }
+    let person = name(world, career, who);
+    if club_paid {
+        Ok(format!("{person} has been enrolled in club-funded {lang} classes (£{weekly_cost}/wk)."))
+    } else {
+        Ok(format!("{person} has started studying {lang} independently."))
+    }
+}
+
+/// Weekly language learning tick: advances active courses, deducts club-paid fees,
+/// and lets professional/adaptable foreign NPCs self-enroll on their own initiative.
+pub fn language_courses_weekly(world: &mut World, career: &mut Career) {
+    let club = career.club_id;
+    let club_lang = crate::attrs::native_language(world.club_nation(club)).to_string();
+    // Self-initiated enrollment for professional players at the user's club who don't speak the local language.
+    let candidates: Vec<(Who, String)> = world
+        .squad(club)
+        .filter(|p| {
+            p.hidden.personality.professionalism >= 58
+                && !p.languages.iter().any(|l| l.name.eq_ignore_ascii_case(&club_lang) && l.level >= 65)
+                && !career.talk.language_courses.iter().any(|c| c.who == Who::Player(p.id) && c.language.eq_ignore_ascii_case(&club_lang))
+        })
+        .map(|p| (Who::Player(p.id), p.person.full_name()))
+        .collect();
+    let mut rng = crate::rng::Rng::new(career.seed).fork(&format!("lang-enroll-{}", career.date.to_days()));
+    for (who, pname) in candidates {
+        if rng.chance(0.08) {
+            let _ = start_language_course(world, career, who, Some(&club_lang), false);
+            career.message(
+                "Assistant manager",
+                &format!("{pname} taking {club_lang} classes"),
+                format!("{pname} has enrolled in {club_lang} classes off his own bat to settle in faster."),
+            );
+        }
+    }
+
+    let mut total_fee = 0i64;
+    let mut graduated: Vec<(Who, String)> = Vec::new();
+    let courses = career.talk.language_courses.clone();
+    for c in &courses {
+        let gain: u8 = if c.club_paid { 4 } else { 2 };
+        if c.club_paid {
+            total_fee += c.weekly_cost;
+        }
+        let mut new_fluency = 0u8;
+        match c.who {
+            Who::Player(id) => {
+                if let Some(p) = world.players.iter_mut().find(|p| p.id == id) {
+                    if let Some(l) = p.languages.iter_mut().find(|l| l.name.eq_ignore_ascii_case(&c.language)) {
+                        l.level = l.level.saturating_add(gain).min(95);
+                        new_fluency = l.level;
+                    } else {
+                        p.languages.push(crate::model::Language { name: c.language.clone(), level: 10 + gain });
+                        new_fluency = 10 + gain;
+                    }
+                }
+            }
+            Who::Staff(id) => {
+                if let Some(s) = world.staff.iter_mut().find(|s| s.id == id) {
+                    if let Some(l) = s.profile.languages.iter_mut().find(|l| l.name.eq_ignore_ascii_case(&c.language)) {
+                        l.level = l.level.saturating_add(gain).min(95);
+                        new_fluency = l.level;
+                    } else {
+                        s.profile.languages.push(crate::model::Language { name: c.language.clone(), level: 10 + gain });
+                        new_fluency = 10 + gain;
+                    }
+                }
+            }
+            _ => {}
+        }
+        if new_fluency >= 75 {
+            graduated.push((c.who, c.language.clone()));
+        }
+    }
+    if total_fee > 0 {
+        if let Some(cl) = world.clubs.iter_mut().find(|cl| cl.id == club) {
+            cl.finances.balance -= total_fee;
+        }
+    }
+    for (who, lang) in graduated {
+        career.talk.language_courses.retain(|c| !(c.who == who && c.language.eq_ignore_ascii_case(&lang)));
+        let person = name(world, career, who);
+        if let Who::Player(id) = who {
+            career.talk.shift_mood(id, 5);
+        }
+        career.message(
+            "Assistant manager",
+            &format!("{person} now speaks {lang}"),
+            format!("{person} has completed {lang} classes and can now communicate comfortably with the squad and staff."),
+        );
+    }
 }

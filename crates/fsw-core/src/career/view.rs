@@ -41,6 +41,7 @@ pub struct FixtureRow {
     pub penalties: Option<(u8, u8)>,
     pub extra_time: bool,
     pub attendance: Option<u32>,
+    pub away_attendance: Option<u32>,
     /// 1 or 2 for the legs of a two-legged tie.
     pub leg: u8,
     /// Aggregate score after a second leg (home side's, away side's).
@@ -402,6 +403,7 @@ pub fn fixture_row(world: &World, f: &Fixture) -> FixtureRow {
         penalties: f.result.as_ref().and_then(|r| r.penalties),
         extra_time: f.result.as_ref().map(|r| r.extra_time).unwrap_or(false),
         attendance: f.result.as_ref().map(|r| r.attendance),
+        away_attendance: f.result.as_ref().map(|r| r.away_attendance),
         leg: f.leg,
         aggregate: None,
         kickoff: super::tv::clock(f.ko()),
@@ -801,13 +803,26 @@ pub fn euro_ranking(world: &World) -> Vec<NationCoefficient> {
         .collect()
 }
 
-fn potential_hint(ability: u8, potential: u8, age: u32) -> String {
+fn potential_hint(ability: u8, potential: u8, age: u32, pos: crate::model::Position) -> String {
     let room = potential.saturating_sub(ability);
-    match (age, room) {
-        (0..=23, 15..) => "Could become much better".into(),
-        (0..=23, 6..=14) => "Still improving".into(),
-        (_, 0..=2) if age >= 31 => "Past their best".into(),
-        _ => "Near their peak".into(),
+    let (peak_start, peak_end) = match pos {
+        crate::model::Position::GK => (26, 33),
+        crate::model::Position::CB => (25, 31),
+        crate::model::Position::LW | crate::model::Position::RW => (23, 29),
+        _ => (24, 30),
+    };
+    if age > peak_end && room <= 2 {
+        "Past their peak".into()
+    } else if age <= 23 && room >= 15 {
+        "Could become much better".into()
+    } else if age <= 24 && room >= 6 {
+        "Still improving".into()
+    } else if room <= 3 && age >= peak_start && age <= peak_end {
+        "At their peak".into()
+    } else if room == 0 && age < peak_start {
+        "At their peak".into()
+    } else {
+        "Near their peak".into()
     }
 }
 
@@ -828,7 +843,7 @@ pub fn squad(world: &World, career: &Career, club_id: Id) -> Vec<SquadRow> {
                 other_positions: p.other_positions.clone(),
                 age,
                 ability: p.ability,
-                potential_hint: potential_hint(p.ability, p.hidden.potential, age),
+                potential_hint: potential_hint(p.ability, p.hidden.potential, age, p.position),
                 condition: s.condition,
                 freshness: career.training.players.get(&p.id).map(|t| super::training::Freshness::of(t.jaded)).unwrap_or(super::training::Freshness::Fresh),
                 injury_days: s.injury_days,
@@ -1462,8 +1477,11 @@ pub fn player_profile(world: &World, career: &Career, player_id: Id) -> Option<P
         personality.push("Scout the player to learn about their character".into());
     }
     let traits = p.traits.iter().map(|t| (*t, t.label())).collect();
-    let potential_hint =
-        if fogged && potential_range.is_none() { "Potential unknown until scouted".into() } else { potential_hint(p.ability, p.hidden.potential, detail.age) };
+    let potential_hint = if fogged && potential_range.is_none() {
+        "Potential unknown until scouted".into()
+    } else {
+        potential_hint(p.ability, p.hidden.potential, detail.age, p.position)
+    };
     if !hidden_known {
         // Character is not shown until scouted, so it is not sent either.
         let hd = &mut detail.player.hidden;
@@ -1496,5 +1514,352 @@ pub fn player_profile(world: &World, career: &Career, player_id: Id) -> Option<P
         weaknesses,
         personality,
         detail,
+    })
+}
+
+// ------------------------------------------------------------ Rule #14: Competition details
+
+#[derive(Debug, Clone, Serialize)]
+pub struct CompStatRow {
+    pub player_id: Id,
+    pub player: String,
+    pub club_id: Option<Id>,
+    pub club: String,
+    pub nation: String,
+    pub value: f32,
+    pub apps: u16,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct IntlStandingRow {
+    pub position: usize,
+    pub code: String,
+    pub name: String,
+    pub played: u16,
+    pub won: u16,
+    pub drawn: u16,
+    pub lost: u16,
+    pub goal_difference: i16,
+    pub points: u16,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct IntlCompGroup {
+    pub name: String,
+    pub rows: Vec<IntlStandingRow>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct PastWinnerRow {
+    pub season: i32,
+    pub winner: String,
+    pub club_id: Option<Id>,
+    pub nation_code: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct CompetitionDetail {
+    pub title: String,
+    pub subtitle: String,
+    pub kind: String,
+    pub nation: String,
+    pub nation_name: String,
+    pub intl_key: Option<String>,
+    pub competition_id: Option<Id>,
+    pub rules: Vec<(String, String)>,
+    pub table: Option<TableView>,
+    pub cup: Option<CupView>,
+    pub fixtures: Vec<FixtureRow>,
+    pub intl_groups: Vec<IntlCompGroup>,
+    pub intl_fixtures: Vec<FixtureRow>,
+    pub top_scorers: Vec<CompStatRow>,
+    pub top_assists: Vec<CompStatRow>,
+    pub top_rated: Vec<CompStatRow>,
+    pub past_winners: Vec<PastWinnerRow>,
+}
+
+/// Rule #14: full details (tables, groups, fixtures, stats, rules and past
+/// winners) for any club competition (league, domestic cup, Supereuro,
+/// Premieuro, Segundoeuro) or international edition (Globe Cup, Euro Crown,
+/// Euro Nations Series).
+pub fn competition_detail(world: &World, career: &Career, competition_id: Option<Id>, intl_key: Option<&str>) -> Option<CompetitionDetail> {
+    if let Some(key) = intl_key.filter(|k| !k.is_empty()) {
+        let intl = &career.intl;
+        let ed = intl.edition(key).or_else(|| intl.editions.iter().rev().find(|e| e.comp == key))?;
+        let mut intl_groups = Vec::new();
+        for st in &ed.stages {
+            for (gi, g) in st.groups.iter().enumerate() {
+                let rows = super::intl::table(intl, &ed.key, &st.key, gi as u8, &g.teams)
+                    .into_iter()
+                    .enumerate()
+                    .map(|(i, r)| IntlStandingRow {
+                        position: i + 1,
+                        code: r.code.clone(),
+                        name: super::intl::play::nation_name(world, &r.code),
+                        played: r.played,
+                        won: r.won,
+                        drawn: r.drawn,
+                        lost: r.lost,
+                        goal_difference: r.goals_for as i16 - r.goals_against as i16,
+                        points: r.points,
+                    })
+                    .collect();
+                let label = if st.name.is_empty() { g.name.clone() } else { format!("{} · {}", st.name, g.name) };
+                intl_groups.push(IntlCompGroup { name: label, rows });
+            }
+        }
+        let kit = |code: &str| {
+            let (p, s) = super::intl::data::colours(code);
+            KitView { primary: p, secondary: s, pattern: crate::model::KitPattern::Plain, crest: (crate::rng::hash_str(code) & 0xffff_ffff) as u32, code: code.into() }
+        };
+        let mut intl_fixtures: Vec<FixtureRow> = intl
+            .fixtures
+            .iter()
+            .filter(|f| f.edition == ed.key)
+            .map(|f| {
+                let r = f.result.as_ref();
+                FixtureRow {
+                    id: f.id,
+                    date: f.date,
+                    competition_id: 0,
+                    competition: ed.name.clone(),
+                    kind: if f.knockout { FixtureKind::Cup } else { FixtureKind::League },
+                    round_name: f.label.clone(),
+                    round: 0,
+                    home_id: 0,
+                    home: super::intl::play::nation_name(world, &f.home),
+                    home_kit: kit(&f.home),
+                    away_id: 0,
+                    away: super::intl::play::nation_name(world, &f.away),
+                    away_kit: kit(&f.away),
+                    neutral: f.neutral,
+                    venue: f.venue.clone(),
+                    home_goals: r.map(|r| r.home_goals),
+                    away_goals: r.map(|r| r.away_goals),
+                    penalties: r.and_then(|r| r.penalties),
+                    extra_time: r.is_some_and(|r| r.extra_time),
+                    attendance: r.map(|r| r.attendance),
+                    away_attendance: r.map(|r| r.away_attendance),
+                    leg: f.leg,
+                    aggregate: None,
+                    kickoff: "20:45".into(),
+                    kickoff_set: true,
+                }
+            })
+            .collect();
+        intl_fixtures.sort_by_key(|f| (f.date, f.id));
+        // Stats across this international edition.
+        let mut goals_by: std::collections::HashMap<Id, (u16, u16, u16, f32)> = std::collections::HashMap::new();
+        for f in intl.fixtures.iter().filter(|f| f.edition == ed.key) {
+            let Some(r) = &f.result else { continue };
+            for p in &r.players {
+                if p.5 > 0 {
+                    let e = goals_by.entry(p.0).or_default();
+                    e.2 += 1;
+                    e.3 += f32::from(p.6) / 10.0;
+                }
+            }
+            for g in &r.goals {
+                if !g.own_goal {
+                    goals_by.entry(g.player).or_default().0 += 1;
+                }
+                if let Some(a) = g.assist {
+                    goals_by.entry(a).or_default().1 += 1;
+                }
+            }
+        }
+        let make_stat = |pid: Id, val: f32, apps: u16| {
+            let p = world.player(pid);
+            CompStatRow {
+                player_id: pid,
+                player: p.map(|x| x.person.full_name()).unwrap_or_else(|| "Unknown".into()),
+                club_id: p.and_then(|x| x.club_id),
+                club: p.and_then(|x| x.club_id).and_then(|c| world.club(c)).map(|c| c.name.clone()).unwrap_or_else(|| "Free agent".into()),
+                nation: p.map(|x| x.person.nationality.clone()).unwrap_or_default(),
+                value: val,
+                apps,
+            }
+        };
+        let mut top_scorers: Vec<CompStatRow> = goals_by.iter().filter(|(_, v)| v.0 > 0).map(|(&id, v)| make_stat(id, f32::from(v.0), v.2)).collect();
+        top_scorers.sort_by(|a, b| b.value.partial_cmp(&a.value).unwrap_or(std::cmp::Ordering::Equal).then(a.apps.cmp(&b.apps)));
+        top_scorers.truncate(15);
+        let mut top_assists: Vec<CompStatRow> = goals_by.iter().filter(|(_, v)| v.1 > 0).map(|(&id, v)| make_stat(id, f32::from(v.1), v.2)).collect();
+        top_assists.sort_by(|a, b| b.value.partial_cmp(&a.value).unwrap_or(std::cmp::Ordering::Equal).then(a.apps.cmp(&b.apps)));
+        top_assists.truncate(15);
+        let mut top_rated: Vec<CompStatRow> = goals_by
+            .iter()
+            .filter(|(_, v)| v.2 >= 2)
+            .map(|(&id, v)| make_stat(id, (v.3 / f32::from(v.2) * 100.0).round() / 100.0, v.2))
+            .collect();
+        top_rated.sort_by(|a, b| b.value.partial_cmp(&a.value).unwrap_or(std::cmp::Ordering::Equal));
+        top_rated.truncate(15);
+        let past_winners: Vec<PastWinnerRow> = intl
+            .editions
+            .iter()
+            .filter(|e| e.comp == ed.comp && e.winner.is_some())
+            .map(|e| {
+                let code = e.winner.clone().unwrap();
+                PastWinnerRow { season: e.year, winner: super::intl::play::nation_name(world, &code), club_id: None, nation_code: Some(code) }
+            })
+            .collect();
+        let mut rules = vec![("Edition".into(), ed.name.clone()), ("Year".into(), ed.year.to_string())];
+        if !ed.hosts.is_empty() {
+            let hosts: Vec<String> = ed.hosts.iter().map(|c| super::intl::play::nation_name(world, c)).collect();
+            rules.push(("Hosts".into(), hosts.join(", ")));
+        }
+        if let Some(w) = &ed.winner {
+            rules.push(("Winner".into(), super::intl::play::nation_name(world, w)));
+        }
+        return Some(CompetitionDetail {
+            title: ed.name.clone(),
+            subtitle: "International competition".into(),
+            kind: "international".into(),
+            nation: String::new(),
+            nation_name: "International".into(),
+            intl_key: Some(ed.key.clone()),
+            competition_id: None,
+            rules,
+            table: None,
+            cup: None,
+            fixtures: Vec::new(),
+            intl_groups,
+            intl_fixtures,
+            top_scorers,
+            top_assists,
+            top_rated,
+            past_winners,
+        });
+    }
+
+    let id = competition_id?;
+    let comp = world.competition(id)?;
+    let nation_name = world.nation_name(&comp.nation);
+    let table_view = (comp.kind == CompetitionKind::League).then(|| table(world, career, id)).flatten();
+    let cup_view = (comp.kind == CompetitionKind::Cup).then(|| cups_for(world, career, Some(&nation_name)).into_iter().find(|c| c.competition_id == id)).flatten();
+    let fixtures = competition_fixtures(world, career, id);
+
+    // Aggregate competition-specific player stats from played fixtures.
+    let mut stats: std::collections::HashMap<Id, (u16, u16, u16, f32)> = std::collections::HashMap::new();
+    for f in career.season.fixtures.iter().filter(|f| f.competition_id == id) {
+        let Some(r) = &f.result else { continue };
+        for p in &r.players {
+            if p.5 > 0 {
+                let e = stats.entry(p.0).or_default();
+                e.2 += 1;
+                e.3 += f32::from(p.6) / 10.0;
+            }
+        }
+        for g in &r.goals {
+            if !g.own_goal {
+                stats.entry(g.player).or_default().0 += 1;
+            }
+            if let Some(a) = g.assist {
+                stats.entry(a).or_default().1 += 1;
+            }
+        }
+    }
+    let make_stat = |pid: Id, val: f32, apps: u16| {
+        let p = world.player(pid);
+        CompStatRow {
+            player_id: pid,
+            player: p.map(|x| x.person.full_name()).unwrap_or_else(|| "Unknown".into()),
+            club_id: p.and_then(|x| x.club_id),
+            club: p.and_then(|x| x.club_id).and_then(|c| world.club(c)).map(|c| c.name.clone()).unwrap_or_else(|| "Free agent".into()),
+            nation: p.map(|x| x.person.nationality.clone()).unwrap_or_default(),
+            value: val,
+            apps,
+        }
+    };
+    let mut top_scorers: Vec<CompStatRow> = stats.iter().filter(|(_, v)| v.0 > 0).map(|(&pid, v)| make_stat(pid, f32::from(v.0), v.2)).collect();
+    top_scorers.sort_by(|a, b| b.value.partial_cmp(&a.value).unwrap_or(std::cmp::Ordering::Equal).then(a.apps.cmp(&b.apps)));
+    top_scorers.truncate(20);
+    let mut top_assists: Vec<CompStatRow> = stats.iter().filter(|(_, v)| v.1 > 0).map(|(&pid, v)| make_stat(pid, f32::from(v.1), v.2)).collect();
+    top_assists.sort_by(|a, b| b.value.partial_cmp(&a.value).unwrap_or(std::cmp::Ordering::Equal).then(a.apps.cmp(&b.apps)));
+    top_assists.truncate(20);
+    let mut top_rated: Vec<CompStatRow> = stats
+        .iter()
+        .filter(|(_, v)| v.2 >= 3)
+        .map(|(&pid, v)| make_stat(pid, (v.3 / f32::from(v.2) * 100.0).round() / 100.0, v.2))
+        .collect();
+    top_rated.sort_by(|a, b| b.value.partial_cmp(&a.value).unwrap_or(std::cmp::Ordering::Equal));
+    top_rated.truncate(20);
+
+    let mut rules = vec![
+        ("Nation / Scope".into(), nation_name.clone()),
+        ("Kind".into(), format!("{:?}", comp.kind)),
+    ];
+    if comp.kind == CompetitionKind::League {
+        if let Some(t) = comp.tier {
+            rules.push(("Tier".into(), t.to_string()));
+        }
+        if let Some(sz) = comp.size {
+            rules.push(("Clubs".into(), sz.to_string()));
+        }
+        if comp.auto_promotion > 0 {
+            rules.push(("Automatic promotion".into(), format!("Top {}", comp.auto_promotion)));
+        }
+        if let Some((a, b)) = comp.playoff_places {
+            rules.push(("Play-off places".into(), format!("{a}–{b}")));
+        }
+        if comp.relegation > 0 {
+            rules.push(("Relegation".into(), format!("Bottom {}", comp.relegation)));
+        }
+    } else if comp.is_continental() {
+        rules.push(("Format".into(), "36-club League Phase + Knockouts".into()));
+    } else {
+        rules.push(("Format".into(), format!("{:?}", comp.format)));
+    }
+
+    let past_winners: Vec<PastWinnerRow> = career
+        .history
+        .iter()
+        .rev()
+        .filter_map(|h| {
+            let cid = h
+                .champions
+                .iter()
+                .chain(h.cup_winners.iter())
+                .find(|(comp_id, _)| *comp_id == id)
+                .map(|(_, club_id)| *club_id)?;
+            Some(PastWinnerRow {
+                season: h.year,
+                winner: world.club(cid).map(|c| c.name.clone()).unwrap_or_else(|| "Unknown".into()),
+                club_id: Some(cid),
+                nation_code: None,
+            })
+        })
+        .collect();
+
+    let subtitle = if comp.is_continental() {
+        "European club competition".into()
+    } else if comp.kind == CompetitionKind::League {
+        format!("{nation_name} · Tier {}", comp.tier.unwrap_or(1))
+    } else {
+        format!("{nation_name} · Cup")
+    };
+    Some(CompetitionDetail {
+        title: comp.name.clone(),
+        subtitle,
+        kind: if comp.is_continental() {
+            "continental".into()
+        } else if comp.kind == CompetitionKind::League {
+            "league".into()
+        } else {
+            "cup".into()
+        },
+        nation: comp.nation.clone(),
+        nation_name,
+        intl_key: None,
+        competition_id: Some(id),
+        rules,
+        table: table_view,
+        cup: cup_view,
+        fixtures,
+        intl_groups: Vec::new(),
+        intl_fixtures: Vec::new(),
+        top_scorers,
+        top_assists,
+        top_rated,
+        past_winners,
     })
 }

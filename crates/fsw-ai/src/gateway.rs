@@ -39,6 +39,8 @@ pub struct Completion {
     pub model: String,
     pub cached: bool,
     pub millis: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tokens_per_sec: Option<f32>,
 }
 
 #[derive(Debug, thiserror::Error, PartialEq)]
@@ -343,6 +345,9 @@ impl Gateway {
         match result {
             Ok(mut c) => {
                 c.millis = started.elapsed().as_millis() as u64;
+                if c.tokens_per_sec.is_none() && c.output_tokens > 0 && c.millis > 0 {
+                    c.tokens_per_sec = Some(((c.output_tokens as f64 / (c.millis as f64 / 1000.0)) * 10.0).round() as f32 / 10.0);
+                }
                 m.calls += 1;
                 m.session_in += c.input_tokens;
                 m.session_out += c.output_tokens;
@@ -427,6 +432,10 @@ impl Gateway {
         if text.trim().is_empty() {
             return Err(AiError::Http("empty reply".into()));
         }
+        let tps = v["timings"]["predicted_per_second"]
+            .as_f64()
+            .filter(|&x| x.is_finite() && x > 0.0)
+            .map(|x| (x * 10.0).round() as f32 / 10.0);
         Ok(Completion {
             text,
             input_tokens: v["usage"]["prompt_tokens"].as_u64().unwrap_or(0),
@@ -434,6 +443,7 @@ impl Gateway {
             model: v["model"].as_str().unwrap_or(&route.model).to_string(),
             cached: false,
             millis: 0,
+            tokens_per_sec: tps,
         })
     }
 
@@ -490,6 +500,7 @@ impl Gateway {
             model: v["model"].as_str().unwrap_or(&route.model).to_string(),
             cached: false,
             millis: 0,
+            tokens_per_sec: None,
         })
     }
 }

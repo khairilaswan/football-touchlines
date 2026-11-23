@@ -9,42 +9,92 @@ export interface FaceLook {
   face_seed?: number;
 }
 
-const SKIN = ["#f6d7c3", "#eac0a0", "#d49f7a", "#b57b55", "#8d5a3b", "#5e3b27"];
-const HAIR: Record<string, string> = {
+export const SKIN_TONES = ["#f6d7c3", "#eac0a0", "#d49f7a", "#b57b55", "#8d5a3b", "#5e3b27"];
+export const HAIR_COLOURS: Record<string, string> = {
   Brown: "#5a3b24",
   "Dark brown": "#3a2416",
   Black: "#1b1512",
+  "Jet black": "#110f0e",
   "Light brown": "#8a6240",
   Blond: "#d8b56a",
+  "Platinum blond": "#eadfa9",
   Ginger: "#b8582a",
+  Auburn: "#873522",
   Grey: "#9a9a96",
+  Silver: "#c8c9c4",
 };
-const STYLES = ["Short crop", "Buzz cut", "Crew cut", "Side parting", "Quiff", "Curly top", "Fade", "Shaved", "Messy fringe", "Afro", "Locs", "Twists", "Braids"];
-const BUILDS = ["slim", "lean", "athletic", "stocky", "powerful"];
+
+export const HAIR_STYLES = [
+  "Short crop",
+  "Buzz cut",
+  "Crew cut",
+  "Side parting",
+  "Quiff",
+  "Curly top",
+  "Fade",
+  "Shaved",
+  "Clean bald",
+  "Messy fringe",
+  "Textured crop",
+  "Curtains",
+  "Pompadour",
+  "Undercut",
+  "Mullet",
+  "Mohawk",
+  "Spiky",
+  "Comb-over",
+  "Headband",
+  "Slicked back",
+  "Receding",
+  "Afro",
+  "Cornrows",
+  "Locs",
+  "Dreadlocks",
+  "Twists",
+  "Braids",
+  "Long wavy",
+  "Ponytail",
+  "Long tied back",
+  "Man bun",
+];
+
+export const BUILDS = ["slim", "lean", "athletic", "stocky", "powerful"];
 
 /** A look for someone without one in the database (agents, reporters): stable per seed. */
 export function lookFromSeed(seed: number | string): FaceLook {
   const r = rng(`look-${seed}`);
   return {
     skin_tone: 1 + Math.floor(r() * 6),
-    hair_style: pick(r, [...STYLES, "Receding", "Slicked back", "Long tied back"]),
-    hair_colour: pick(r, Object.keys(HAIR)),
+    hair_style: pick(r, HAIR_STYLES),
+    hair_colour: pick(r, Object.keys(HAIR_COLOURS)),
     build: pick(r, BUILDS),
     face_seed: Math.floor(r() * 1e9),
   };
 }
 
-/** Hair drawn behind the head (long styles). */
+/** Hair drawn behind the head (long and volume styles). */
 function backHair(style: string, c: string) {
   switch (style) {
     case "Afro":
-      return <ellipse cx="50" cy="40" rx="34" ry="30" fill={c} />;
+      return <ellipse cx="50" cy="40" rx="35" ry="31" fill={c} />;
     case "Locs":
+    case "Dreadlocks":
     case "Braids":
     case "Twists":
-      return <path d="M18 40 Q18 12 50 10 Q82 12 82 40 V78 H72 V50 H28 V78 H18 Z" fill={c} />;
+      return <path d="M17 40 Q17 12 50 10 Q83 12 83 40 V82 H72 V50 H28 V82 H17 Z" fill={c} />;
+    case "Long wavy":
+      return <path d="M18 42 Q16 14 50 11 Q84 14 82 42 Q86 64 78 86 H68 Q72 64 70 48 H30 Q28 64 32 86 H22 Q14 64 18 42 Z" fill={c} />;
+    case "Mullet":
+      return <path d="M22 44 V82 Q34 86 34 72 V50 H66 V72 Q66 86 78 82 V44 Z" fill={c} />;
+    case "Ponytail":
+      return (
+        <g fill={c}>
+          <circle cx="50" cy="14" r="8" />
+          <path d="M58 14 Q76 20 78 52 Q68 48 64 26 Z" />
+        </g>
+      );
     case "Long tied back":
-      return <ellipse cx="50" cy="16" rx="10" ry="8" fill={c} />;
+      return <ellipse cx="50" cy="15" rx="11" ry="8" fill={c} />;
     case "Man bun":
       return <circle cx="50" cy="8" r="9" fill={c} />;
     default:
@@ -55,6 +105,8 @@ function backHair(style: string, c: string) {
 /** Hair drawn over the top of the head. */
 function topHair(style: string, c: string) {
   switch (style) {
+    case "Clean bald":
+      return <ellipse cx="44" cy="24" rx="8" ry="3" fill="#ffffff" opacity="0.22" />;
     case "Shaved":
       return <path d="M24 38 Q26 16 50 14 Q74 16 76 38 Q66 26 50 25 Q34 26 24 38 Z" fill={c} opacity="0.25" />;
     case "Buzz cut":
@@ -63,6 +115,47 @@ function topHair(style: string, c: string) {
       return <path d="M23 44 Q22 18 34 16 Q30 30 28 44 Z M77 44 Q78 18 66 16 Q70 30 72 44 Z" fill={c} />;
     case "Quiff":
       return <path d="M22 42 Q20 12 46 6 Q70 2 80 20 Q72 16 62 18 Q76 28 78 42 Q68 26 50 26 Q32 27 22 42 Z" fill={c} />;
+    case "Pompadour":
+      return <path d="M21 40 Q18 8 50 3 Q82 6 79 40 Q74 20 56 18 Q36 18 21 40 Z" fill={c} />;
+    case "Undercut":
+      return (
+        <>
+          <path d="M23 42 Q24 18 50 16 Q76 18 77 42 Q69 30 50 29 Q31 30 23 42 Z" fill={c} opacity="0.28" />
+          <path d="M28 28 Q30 7 54 7 Q74 9 74 27 Q62 20 48 21 Q36 22 28 28 Z" fill={c} />
+        </>
+      );
+    case "Curtains":
+      return (
+        <path
+          d="M21 48 Q19 12 50 10 Q81 12 79 48 Q71 36 66 26 Q56 20 50 28 Q44 20 34 26 Q29 36 21 48 Z"
+          fill={c}
+        />
+      );
+    case "Mohawk":
+      return (
+        <>
+          <path d="M24 40 Q26 17 50 15 Q74 17 76 40 Q66 28 50 27 Q34 28 24 40 Z" fill={c} opacity="0.22" />
+          <path d="M41 26 L43 5 L50 2 L57 5 L59 26 Q50 22 41 26 Z" fill={c} />
+        </>
+      );
+    case "Spiky":
+      return (
+        <path
+          d="M22 40 L24 20 L31 12 L37 19 L43 7 L50 16 L57 6 L63 18 L70 11 L76 20 L78 40 Q66 26 50 26 Q34 26 22 40 Z"
+          fill={c}
+        />
+      );
+    case "Comb-over":
+      return <path d="M22 42 Q22 14 48 12 Q78 12 78 40 Q70 25 56 22 L28 26 Q25 32 22 42 Z" fill={c} />;
+    case "Textured crop":
+      return <path d="M22 42 Q21 12 50 11 Q79 12 78 42 Q72 28 66 32 L60 26 L54 32 L46 26 L40 32 L34 27 L28 32 Z" fill={c} />;
+    case "Headband":
+      return (
+        <>
+          <path d="M22 42 Q20 11 50 10 Q80 11 78 42 Q70 25 50 25 Q30 25 22 42 Z" fill={c} />
+          <path d="M23 28 Q50 21 77 28" fill="none" stroke="#e8ecf0" strokeWidth="3.2" strokeLinecap="round" />
+        </>
+      );
     case "Curly top":
     case "Afro":
       return (
@@ -85,7 +178,17 @@ function topHair(style: string, c: string) {
           <path d="M30 26 Q34 10 50 10 Q66 10 70 26 Q60 22 50 22 Q40 22 30 26 Z" fill={c} />
         </>
       );
+    case "Cornrows":
+      return (
+        <g fill={c} stroke={shade(c, -0.35)} strokeWidth="1">
+          <path d="M22 42 Q20 12 50 10 Q80 12 78 42 Q70 24 50 24 Q30 24 22 42 Z" stroke="none" />
+          {[32, 41, 50, 59, 68].map((x) => (
+            <path key={x} d={`M${x} 13 Q${x} 20 ${x} 26`} fill="none" strokeWidth="2.2" strokeLinecap="round" />
+          ))}
+        </g>
+      );
     case "Locs":
+    case "Dreadlocks":
     case "Braids":
     case "Twists":
       return (
@@ -96,8 +199,10 @@ function topHair(style: string, c: string) {
           ))}
         </g>
       );
+    case "Mullet":
+      return <path d="M22 40 Q22 12 50 11 Q78 12 78 40 L72 28 Q50 22 28 28 Z" fill={c} />;
     default:
-      // Short crop, crew cut, tied back, man bun and the rest.
+      // Short crop, crew cut, tied back, man bun, ponytail, long wavy.
       return <path d="M22 42 Q20 12 50 11 Q80 12 78 42 Q70 25 50 25 Q30 25 22 42 Z" fill={c} />;
   }
 }
@@ -125,6 +230,7 @@ export default function Face({
   const id = useMemo(() => uid("face"), []);
   const f = useMemo(() => {
     const r = rng(look.face_seed ?? `${look.skin_tone}${look.hair_style}${look.hair_colour}`);
+    const facialRoll = r();
     return {
       eyeGap: 11 + r() * 4,
       eyeY: 50 + r() * 3,
@@ -135,8 +241,7 @@ export default function Face({
       mouthW: 8 + r() * 6,
       smile: (r() - 0.35) * 4,
       jaw: r(),
-      beard: r() < 0.22,
-      stubble: r() < 0.3,
+      beardKind: facialRoll < 0.16 ? "full" : facialRoll < 0.24 ? "goatee" : facialRoll < 0.31 ? "moustache" : facialRoll < 0.52 ? "stubble" : "none",
       ear: 5 + r() * 2,
     };
   }, [look.face_seed, look.skin_tone, look.hair_style, look.hair_colour]);
@@ -144,8 +249,8 @@ export default function Face({
   if (portrait) {
     return <img src={portrait} width={size} height={h} className="face portrait" alt={title ?? ""} style={{ objectFit: "cover", borderRadius: 8 }} />;
   }
-  const skin = SKIN[Math.min(5, Math.max(0, look.skin_tone - 1))];
-  const hair = HAIR[look.hair_colour] ?? "#3a2416";
+  const skin = SKIN_TONES[Math.min(5, Math.max(0, look.skin_tone - 1))];
+  const hair = HAIR_COLOURS[look.hair_colour] ?? "#3a2416";
   const wide = { slim: 0, lean: 1, athletic: 2, stocky: 4, powerful: 5 }[look.build] ?? 2;
   const headW = 25 + wide * 0.8;
   const jawW = headW - 6 + f.jaw * 4 + wide * 0.4;
@@ -169,12 +274,18 @@ export default function Face({
         <ellipse cx={50 - headW + 1} cy="52" rx={f.ear * 0.6} ry={f.ear} fill={skin} stroke={line} strokeWidth="0.8" />
         <ellipse cx={50 + headW - 1} cy="52" rx={f.ear * 0.6} ry={f.ear} fill={skin} stroke={line} strokeWidth="0.8" />
         <path d={head} fill={skin} stroke={line} strokeWidth="1" />
-        {(f.beard || f.stubble) && (
+        {(f.beardKind === "full" || f.beardKind === "stubble") && (
           <path
             d={`M${50 - jawW * 0.7} 62 Q${50 - jawW * 0.6} 80 ${50 - jawW * 0.5} 82 Q50 93 ${50 + jawW * 0.5} 82 Q${50 + jawW * 0.6} 80 ${50 + jawW * 0.7} 62 Q50 74 ${50 - jawW * 0.7} 62 Z`}
             fill={hair}
-            opacity={f.beard ? 0.85 : 0.25}
+            opacity={f.beardKind === "full" ? 0.85 : 0.25}
           />
+        )}
+        {f.beardKind === "goatee" && (
+          <path d="M42 74 Q50 88 58 74 Q54 80 50 80 Q46 80 42 74 Z" fill={hair} opacity="0.82" />
+        )}
+        {f.beardKind === "moustache" && (
+          <path d={`M${50 - f.mouthW * 0.65} ${f.eyeY + f.noseLen + 6} Q50 ${f.eyeY + f.noseLen + 3} ${50 + f.mouthW * 0.65} ${f.eyeY + f.noseLen + 6}`} stroke={hair} strokeWidth="2.8" fill="none" strokeLinecap="round" />
         )}
         {topHair(look.hair_style, hair)}
         {/* brows and eyes */}

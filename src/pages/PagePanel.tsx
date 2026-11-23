@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import Tabs from "../ui/Tabs";
 import Modal from "../ui/Modal";
-import { ClubLink, PlayerLink } from "../ui/GameNav";
+import { ClubLink, CompetitionLink, PlayerLink, useGameNav } from "../ui/GameNav";
 import { EntityLink } from "../ui/EntityCard";
 import { RichText } from "../comms/names";
 import ChatDialog from "../screens/career/ChatDialog";
@@ -31,6 +31,7 @@ import "../analytics/analytics.css";
  * buttons. `args` picks what the page shows (a player to compare, a search).
  */
 export default function PagePanel({ pageKey, refresh, onChange }: { pageKey: string; refresh: number; onChange: () => void | Promise<void> }) {
+  const nav = useGameNav();
   const [page, setPage] = useState<Page | null>(null);
   const [tab, setTab] = useState<string>("");
   const [error, setError] = useState<string | null>(null);
@@ -81,6 +82,12 @@ export default function PagePanel({ pageKey, refresh, onChange }: { pageKey: str
   const run = useCallback(
     async (a: Action, values: Record<string, unknown>) => {
       const args = { ...a.args, ...values };
+      // "holiday_picker" opens the interactive vacation modal (days, date, or calendar + immediate return).
+      if (a.command === "holiday_picker") {
+        setPending(null);
+        nav?.openHoliday?.();
+        return;
+      }
       // "talk" opens a conversation with someone straight from the page.
       if (a.command === "talk") {
         const kind = talkKindFor(args.who as Who);
@@ -202,10 +209,18 @@ function CellView({ c }: { c: Cell }) {
       <ClubLink id={c.club} name={c.text} />
     ) : c.nation !== undefined ? (
       <NationLink code={c.nation} name={c.text} />
+    ) : c.fixture !== undefined ? (
+      <MatchLink fixture={c.fixture} played={!c.text.includes("Preview") && c.text !== "v" && c.text !== "To play"}>
+        {c.text}
+      </MatchLink>
     ) : c.intl_match !== undefined ? (
       <MatchLink fixture={c.intl_match} intl played={c.text !== "v"}>
         {c.text}
       </MatchLink>
+    ) : c.competition !== undefined ? (
+      <CompetitionLink id={c.competition} name={c.text} />
+    ) : c.intl_comp !== undefined ? (
+      <CompetitionLink intlKey={c.intl_comp} name={c.text} />
     ) : c.who && c.who.kind !== "user" ? (
       <EntityLink kind={c.who.kind} id={c.who.id}>
         {c.text}

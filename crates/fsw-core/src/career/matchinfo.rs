@@ -546,6 +546,7 @@ pub fn intl_details(world: &World, career: &Career, id: u32) -> Option<MatchDeta
         penalties: r.and_then(|r| r.penalties),
         extra_time: r.is_some_and(|r| r.extra_time),
         attendance: r.map(|r| r.attendance),
+        away_attendance: r.map(|r| r.away_attendance),
         leg: f.leg,
         aggregate,
         kickoff: "20:45".into(),

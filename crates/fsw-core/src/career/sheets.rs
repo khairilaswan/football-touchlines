@@ -350,8 +350,8 @@ pub fn build_sheet(world: &World, career: &Career, club_id: Id, away: bool) -> T
         let players: Vec<Option<&Player>> = starters.iter().map(|s| s.and_then(by_id)).collect();
         ai_roles(&mut plans, &slots, &players);
     }
-    // Players who will not do as told drop the instruction.
-    if career.manages(club_id) {
+    // Players who will not do as told drop the instruction (all teams in active leagues).
+    if career.manages(club_id) || super::profile::is_active(world, career, club_id) {
         super::will::apply(world, career, &slots, &mut plans, &tactic.instructions, &starters);
     }
     let mut sheet_slots = Vec::new();

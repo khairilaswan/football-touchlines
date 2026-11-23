@@ -155,8 +155,43 @@ pub struct Grid {
 
 /// A page of a table: `columns` picks the cells, `filter` matches any cell text.
 pub fn grid(world: &World, table: Table, columns: &[String], filter: Option<&str>, offset: usize, limit: usize) -> Grid {
+    grid_sorted(world, table, columns, filter, offset, limit, None, false)
+}
+
+fn cmp_cell(a: &Value, b: &Value) -> std::cmp::Ordering {
+    match (a, b) {
+        (Value::Null, Value::Null) => std::cmp::Ordering::Equal,
+        (Value::Null, _) => std::cmp::Ordering::Greater,
+        (_, Value::Null) => std::cmp::Ordering::Less,
+        (Value::Number(x), Value::Number(y)) => {
+            let fx = x.as_f64().unwrap_or(0.0);
+            let fy = y.as_f64().unwrap_or(0.0);
+            fx.partial_cmp(&fy).unwrap_or(std::cmp::Ordering::Equal)
+        }
+        (Value::Bool(x), Value::Bool(y)) => x.cmp(y),
+        _ => {
+            let sx = a.as_str().map(|s| s.to_lowercase()).unwrap_or_else(|| a.to_string().to_lowercase());
+            let sy = b.as_str().map(|s| s.to_lowercase()).unwrap_or_else(|| b.to_string().to_lowercase());
+            sx.cmp(&sy)
+        }
+    }
+}
+
+/// A sorted page of a table. `sort_by` is a column path (e.g. `"ability"` or `"person.last_name"`).
+#[allow(clippy::too_many_arguments)]
+pub fn grid_sorted(
+    world: &World,
+    table: Table,
+    columns: &[String],
+    filter: Option<&str>,
+    offset: usize,
+    limit: usize,
+    sort_by: Option<&str>,
+    sort_desc: bool,
+) -> Grid {
     let needle = filter.map(|f| f.trim().to_lowercase()).filter(|f| !f.is_empty());
-    let mut rows: Vec<Vec<Value>> = Vec::new();
+    let sort_ptr = sort_by.filter(|s| !s.is_empty()).map(pointer);
+    let mut rows: Vec<(Value, Vec<Value>)> = Vec::new();
     for r in records(world, table) {
         let cells: Vec<Value> = columns.iter().map(|c| r.pointer(&pointer(c)).cloned().unwrap_or(Value::Null)).collect();
         if let Some(n) = &needle {
@@ -169,10 +204,17 @@ pub fn grid(world: &World, table: Table, columns: &[String], filter: Option<&str
                 continue;
             }
         }
-        rows.push(cells);
+        let key = sort_ptr.as_ref().and_then(|p| r.pointer(p).cloned()).unwrap_or(Value::Null);
+        rows.push((key, cells));
+    }
+    if sort_ptr.is_some() {
+        rows.sort_by(|(ka, _), (kb, _)| {
+            let ord = cmp_cell(ka, kb);
+            if sort_desc { ord.reverse() } else { ord }
+        });
     }
     let total = rows.len();
-    let rows = rows.into_iter().skip(offset).take(limit).collect();
+    let rows = rows.into_iter().skip(offset).take(limit).map(|(_, c)| c).collect();
     Grid { table, columns: columns.to_vec(), total, rows }
 }
 
@@ -513,6 +555,231 @@ pub fn check(world: &World, _pack: &Pack) -> Vec<String> {
 }
 
 // ------------------------------------------------------------- generators
+
+/// Adds a new record to any table (players, staff, clubs, stadiums, cities,
+/// regions, nations, owners, referees, agents, agencies, media outlets,
+/// journalists, competitions, associations) and returns its new id.
+pub fn add_record(world: &mut World, pack: &Pack, table: Table, seed: u64) -> Result<Id, String> {
+    let mut rng = crate::rng::Rng::new(seed ^ 0x51a7_c0de);
+    let new_id = match table {
+        Table::Players => {
+            let id = world.players.iter().map(|x| x.id).max().unwrap_or(0) + 1;
+            let today = world.today();
+            let factory = PlayerFactory::new(pack, today);
+            let nation = world.nations.first().map(|n| n.code.clone()).unwrap_or_else(|| "ENG".into());
+            let mut p = factory.player_in(&nation, &mut rng, id, 2, Position::CM, 65.0, 21, None, false);
+            p.person.first_name = "New".into();
+            p.person.last_name = format!("Player {id}");
+            world.players.push(p);
+            id
+        }
+        Table::Clubs => {
+            if let Some(comp_id) = world.competitions.iter().find(|c| c.kind == CompetitionKind::League).map(|c| c.id) {
+                if let Some(id) = crate::worldgen::editing::add_club(pack, world, comp_id, seed) {
+                    if let Some(c) = world.clubs.iter_mut().find(|c| c.id == id) {
+                        c.name = format!("New Club {id}");
+                        c.short_name = format!("New {id}");
+                    }
+                    world.meta.edited = true;
+                    return Ok(id);
+                }
+            }
+            let mut base = world.clubs.first().ok_or("no template club")?.clone();
+            let id = world.clubs.iter().map(|x| x.id).max().unwrap_or(0) + 1;
+            base.id = id;
+            base.name = format!("New Club {id}");
+            base.short_name = format!("New {id}");
+            world.clubs.push(base);
+            id
+        }
+        Table::Staff => {
+            let mut base = world.staff.first().ok_or("no template staff")?.clone();
+            let id = world.staff.iter().map(|x| x.id).max().unwrap_or(0) + 1;
+            base.id = id;
+            base.club_id = None;
+            base.person.first_name = "New".into();
+            base.person.last_name = format!("Staff {id}");
+            world.staff.push(base);
+            id
+        }
+        Table::Stadiums => {
+            let mut base = world.stadiums.first().ok_or("no template stadium")?.clone();
+            let id = world.stadiums.iter().map(|x| x.id).max().unwrap_or(0) + 1;
+            base.id = id;
+            base.name = format!("New Stadium {id}");
+            world.stadiums.push(base);
+            id
+        }
+        Table::Competitions => {
+            let mut base = world.competitions.first().ok_or("no template competition")?.clone();
+            let id = world.competitions.iter().map(|x| x.id).max().unwrap_or(0) + 1;
+            base.id = id;
+            base.name = format!("New Competition {id}");
+            base.short_name = format!("Comp {id}");
+            base.club_ids.clear();
+            world.competitions.push(base);
+            id
+        }
+        Table::Owners => {
+            let mut base = world.owners.first().ok_or("no template owner")?.clone();
+            let id = world.owners.iter().map(|x| x.id).max().unwrap_or(0) + 1;
+            base.id = id;
+            base.person.first_name = "New".into();
+            base.person.last_name = format!("Owner {id}");
+            world.owners.push(base);
+            id
+        }
+        Table::Referees => {
+            let mut base = world.referees.first().ok_or("no template referee")?.clone();
+            let id = world.referees.iter().map(|x| x.id).max().unwrap_or(0) + 1;
+            base.id = id;
+            base.person.first_name = "New".into();
+            base.person.last_name = format!("Referee {id}");
+            world.referees.push(base);
+            id
+        }
+        Table::Agents => {
+            let mut base = world.agents.first().ok_or("no template agent")?.clone();
+            let id = world.agents.iter().map(|x| x.id).max().unwrap_or(0) + 1;
+            base.id = id;
+            base.person.first_name = "New".into();
+            base.person.last_name = format!("Agent {id}");
+            world.agents.push(base);
+            id
+        }
+        Table::Agencies => {
+            let mut base = world.agencies.first().ok_or("no template agency")?.clone();
+            let id = world.agencies.iter().map(|x| x.id).max().unwrap_or(0) + 1;
+            base.id = id;
+            base.name = format!("New Agency {id}");
+            world.agencies.push(base);
+            id
+        }
+        Table::MediaOutlets => {
+            let mut base = world.media_outlets.first().ok_or("no template media outlet")?.clone();
+            let id = world.media_outlets.iter().map(|x| x.id).max().unwrap_or(0) + 1;
+            base.id = id;
+            base.name = format!("New Outlet {id}");
+            world.media_outlets.push(base);
+            id
+        }
+        Table::Journalists => {
+            let mut base = world.journalists.first().ok_or("no template journalist")?.clone();
+            let id = world.journalists.iter().map(|x| x.id).max().unwrap_or(0) + 1;
+            base.id = id;
+            base.person.first_name = "New".into();
+            base.person.last_name = format!("Journalist {id}");
+            world.journalists.push(base);
+            id
+        }
+        Table::Nations => {
+            let mut base = world.nations.first().ok_or("no template nation")?.clone();
+            let id = world.nations.iter().map(|x| x.id).max().unwrap_or(0) + 1;
+            base.id = id;
+            base.code = format!("N{:02}", id % 100);
+            base.name = format!("New Nation {id}");
+            world.nations.push(base);
+            id
+        }
+        Table::Regions => {
+            let mut base = world.regions.first().ok_or("no template region")?.clone();
+            let id = world.regions.iter().map(|x| x.id).max().unwrap_or(0) + 1;
+            base.id = id;
+            base.name = format!("New Region {id}");
+            world.regions.push(base);
+            id
+        }
+        Table::Cities => {
+            let mut base = world.cities.first().ok_or("no template city")?.clone();
+            let id = world.cities.iter().map(|x| x.id).max().unwrap_or(0) + 1;
+            base.id = id;
+            base.name = format!("New City {id}");
+            world.cities.push(base);
+            id
+        }
+        Table::Associations => {
+            let mut base = world.associations.first().ok_or("no template association")?.clone();
+            let id = world.associations.iter().map(|x| x.id).max().unwrap_or(0) + 1;
+            base.id = id;
+            base.name = format!("New Association {id}");
+            base.short_name = format!("NA{id}");
+            world.associations.push(base);
+            id
+        }
+    };
+    world.meta.edited = true;
+    Ok(new_id)
+}
+
+/// Duplicates an existing record in any table with a new id.
+pub fn duplicate_record(world: &mut World, table: Table, id: Id) -> Result<Id, String> {
+    let new_id = match table {
+        Table::Players => {
+            let mut x = world.player(id).ok_or("unknown player")?.clone();
+            x.id = world.players.iter().map(|r| r.id).max().unwrap_or(0) + 1;
+            x.person.last_name = format!("{} (Copy)", x.person.last_name);
+            let nid = x.id;
+            world.players.push(x);
+            nid
+        }
+        Table::Clubs => {
+            let mut x = world.club(id).ok_or("unknown club")?.clone();
+            x.id = world.clubs.iter().map(|r| r.id).max().unwrap_or(0) + 1;
+            x.name = format!("{} (Copy)", x.name);
+            let nid = x.id;
+            world.clubs.push(x);
+            nid
+        }
+        Table::Staff => {
+            let mut x = world.staff.iter().find(|r| r.id == id).ok_or("unknown staff")?.clone();
+            x.id = world.staff.iter().map(|r| r.id).max().unwrap_or(0) + 1;
+            x.person.last_name = format!("{} (Copy)", x.person.last_name);
+            let nid = x.id;
+            world.staff.push(x);
+            nid
+        }
+        Table::Stadiums => {
+            let mut x = world.stadiums.iter().find(|r| r.id == id).ok_or("unknown stadium")?.clone();
+            x.id = world.stadiums.iter().map(|r| r.id).max().unwrap_or(0) + 1;
+            x.name = format!("{} (Copy)", x.name);
+            let nid = x.id;
+            world.stadiums.push(x);
+            nid
+        }
+        Table::Cities => {
+            let mut x = world.cities.iter().find(|r| r.id == id).ok_or("unknown city")?.clone();
+            x.id = world.cities.iter().map(|r| r.id).max().unwrap_or(0) + 1;
+            x.name = format!("{} (Copy)", x.name);
+            let nid = x.id;
+            world.cities.push(x);
+            nid
+        }
+        _ => {
+            let mut val = record(world, table, id).ok_or("unknown record")?;
+            let max_id = records(world, table).iter().filter_map(|v| v.get("id").and_then(Value::as_u64)).max().unwrap_or(0) + 1;
+            if let Some(m) = val.as_object_mut() {
+                m.insert("id".into(), Value::from(max_id));
+            }
+            let nid = max_id as Id;
+            match table {
+                Table::Competitions => world.competitions.push(serde_json::from_value(val).map_err(|e| e.to_string())?),
+                Table::Owners => world.owners.push(serde_json::from_value(val).map_err(|e| e.to_string())?),
+                Table::Referees => world.referees.push(serde_json::from_value(val).map_err(|e| e.to_string())?),
+                Table::Agents => world.agents.push(serde_json::from_value(val).map_err(|e| e.to_string())?),
+                Table::Agencies => world.agencies.push(serde_json::from_value(val).map_err(|e| e.to_string())?),
+                Table::MediaOutlets => world.media_outlets.push(serde_json::from_value(val).map_err(|e| e.to_string())?),
+                Table::Journalists => world.journalists.push(serde_json::from_value(val).map_err(|e| e.to_string())?),
+                Table::Nations => world.nations.push(serde_json::from_value(val).map_err(|e| e.to_string())?),
+                Table::Regions => world.regions.push(serde_json::from_value(val).map_err(|e| e.to_string())?),
+                Table::Associations => world.associations.push(serde_json::from_value(val).map_err(|e| e.to_string())?),
+                _ => {}
+            }
+            nid
+        }
+    };
+    world.meta.edited = true;
+    Ok(new_id)
+}
 
 /// "New random player like this one": same position and club, similar age
 /// and ability. Returns the new id.

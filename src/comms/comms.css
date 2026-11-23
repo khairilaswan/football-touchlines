@@ -104,15 +104,21 @@ button.link.name-link.chat-name-link:hover {
   min-width: 12rem;
 }
 
-/* Conversations still going, shown on every career screen. */
+/* Conversations still going, shown on every career screen (sticky). */
 .open-chats {
+  position: sticky;
+  top: 6px;
+  z-index: 25;
   display: inline-flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 0.4rem;
-  padding: 0.2rem 0.5rem;
+  padding: 0.28rem 0.65rem;
+  margin-bottom: 8px;
+  background: var(--surface);
   border: 1px solid var(--accent, currentColor);
   border-radius: 999px;
+  box-shadow: 0 4px 14px #00000033;
 }
 .open-chats .open-chat {
   border-radius: 999px;

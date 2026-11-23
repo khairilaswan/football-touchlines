@@ -270,11 +270,140 @@ export default function AiSettings({ wizard, onClose }: { wizard?: boolean; onCl
               </button>
               {test && (
                 <span className="small">
-                  “{test.text}” <span className="muted">({test.model}, {(test.millis / 1000).toFixed(1)} s)</span>
+                  “{test.text}”{" "}
+                  <span className="muted">
+                    ({test.model}, {(test.millis / 1000).toFixed(1)} s{test.tokens_per_sec ? ` · ${test.tokens_per_sec.toFixed(1)} tok/s` : ""})
+                  </span>
                 </span>
               )}
             </div>
           </section>
+        )}
+
+        {cfg.mode !== "off" && !wizard && (
+          <details className="ai-advanced">
+            <summary className="small strong">Advanced AI options (context, GPU layers, threads, sampling)</summary>
+            <div className="ai-adv-grid">
+              {cfg.mode === "local" && (
+                <>
+                  <label className="field">
+                    <span>Context size (tokens)</span>
+                    <input
+                      type="number"
+                      min={2048}
+                      max={65536}
+                      step={1024}
+                      value={cfg.context}
+                      onChange={(e) => setCfg({ ...cfg, context: Math.max(2048, Number(e.target.value) || 8192) })}
+                    />
+                  </label>
+                  <label className="field">
+                    <span>GPU layers (99 = all, 0 = CPU)</span>
+                    <input
+                      type="number"
+                      min={0}
+                      max={99}
+                      value={cfg.gpu_layers}
+                      onChange={(e) => setCfg({ ...cfg, gpu_layers: Math.max(0, Math.min(99, Number(e.target.value) || 0)) })}
+                    />
+                  </label>
+                  <label className="field">
+                    <span>CPU threads (blank = auto)</span>
+                    <input
+                      type="number"
+                      min={1}
+                      max={64}
+                      value={cfg.threads ?? ""}
+                      onChange={(e) => setCfg({ ...cfg, threads: e.target.value.trim() ? Math.max(1, Number(e.target.value)) : null })}
+                    />
+                  </label>
+                </>
+              )}
+              <label className="field">
+                <span>Temperature (0.0–2.0)</span>
+                <input
+                  type="number"
+                  min={0}
+                  max={2}
+                  step={0.05}
+                  value={cfg.advanced.temperature ?? ""}
+                  placeholder="default"
+                  onChange={(e) =>
+                    setCfg({
+                      ...cfg,
+                      advanced: { ...cfg.advanced, temperature: e.target.value.trim() ? Number(e.target.value) : null },
+                    })
+                  }
+                />
+              </label>
+              <label className="field">
+                <span>Top-P (0.0–1.0)</span>
+                <input
+                  type="number"
+                  min={0}
+                  max={1}
+                  step={0.05}
+                  value={cfg.advanced.top_p ?? ""}
+                  placeholder="default"
+                  onChange={(e) =>
+                    setCfg({
+                      ...cfg,
+                      advanced: { ...cfg.advanced, top_p: e.target.value.trim() ? Number(e.target.value) : null },
+                    })
+                  }
+                />
+              </label>
+              <label className="field">
+                <span>Max reply tokens</span>
+                <input
+                  type="number"
+                  min={64}
+                  max={2048}
+                  step={32}
+                  value={cfg.advanced.max_reply_tokens ?? ""}
+                  placeholder="default"
+                  onChange={(e) =>
+                    setCfg({
+                      ...cfg,
+                      advanced: { ...cfg.advanced, max_reply_tokens: e.target.value.trim() ? Number(e.target.value) : null },
+                    })
+                  }
+                />
+              </label>
+              <label className="field">
+                <span>History turns sent (blank = all)</span>
+                <input
+                  type="number"
+                  min={2}
+                  max={50}
+                  value={cfg.advanced.history_turns ?? ""}
+                  placeholder="all"
+                  onChange={(e) =>
+                    setCfg({
+                      ...cfg,
+                      advanced: { ...cfg.advanced, history_turns: e.target.value.trim() ? Number(e.target.value) : null },
+                    })
+                  }
+                />
+              </label>
+              <label className="row tight small">
+                <input
+                  type="checkbox"
+                  checked={cfg.advanced.cache}
+                  onChange={(e) => setCfg({ ...cfg, advanced: { ...cfg.advanced, cache: e.target.checked } })}
+                />
+                <span>Reuse cached replies for identical prompts</span>
+              </label>
+              <label className="field" style={{ gridColumn: "1 / -1" }}>
+                <span>Extra system instructions</span>
+                <input
+                  value={cfg.advanced.system_prompt ?? ""}
+                  placeholder="Optional tone, language or style guidance…"
+                  onChange={(e) => setCfg({ ...cfg, advanced: { ...cfg.advanced, system_prompt: e.target.value } })}
+                />
+              </label>
+            </div>
+          </details>
         )}
 
         {error && <p className="error">{error}</p>}

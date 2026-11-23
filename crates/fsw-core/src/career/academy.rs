@@ -673,6 +673,27 @@ pub fn intake(world: &mut World, career: &mut Career, pack: &Pack, year: i32) {
             world.players.push(p);
             next_id += 1;
         }
+        // Overseas / out-of-city satellite youth academies feed local prospects into the intake.
+        if club == user && !career.facilities.satellites.is_empty() {
+            let sats = career.facilities.satellites.clone();
+            for sat in sats {
+                let n_prospects = if rng.chance(0.45) { 2 } else { 1 };
+                let yr_bonus = world.nations.iter().find(|n| n.code == sat.nation).map(|n| f64::from(n.record.youth_rating) / 25.0).unwrap_or(2.0);
+                for _ in 0..n_prospects {
+                    let pos = random_position(&mut rng);
+                    let age = rng.range_u32(15, 16);
+                    let target = PlayerFactory::tier_ability(tier) + league - 19.0 + rng.normal(0.0, 5.5) + yr_bonus;
+                    let mut p = factory.player_in(&sat.nation, &mut rng, next_id, tier, pos, target, age, Some(club), true);
+                    let lift = (gen * 3.0 + f64::from(recruit) + yr_bonus).round() as i32;
+                    p.hidden.potential = (i32::from(p.hidden.potential) + lift).clamp(i32::from(p.ability), 99) as u8;
+                    p.value = market_value(p.ability, p.hidden.potential, age) / 2;
+                    ids.push(p.id);
+                    career.players.insert(p.id, super::PlayerState::default());
+                    world.players.push(p);
+                    next_id += 1;
+                }
+            }
+        }
         // A golden generation has a standout.
         if Grade::from_roll(gen) == Grade::Golden {
             if let Some(best) = world.players.iter_mut().filter(|p| ids.contains(&p.id)).max_by_key(|p| p.hidden.potential) {

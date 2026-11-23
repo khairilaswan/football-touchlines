@@ -776,8 +776,31 @@ fn editor_grid(
     filter: Option<String>,
     offset: usize,
     limit: usize,
+    sort_by: Option<String>,
+    sort_desc: Option<bool>,
 ) -> Result<editor::Grid, String> {
-    with_world(&state, |w| editor::grid(w, table, &columns, filter.as_deref(), offset, limit))
+    with_world(&state, |w| editor::grid_sorted(w, table, &columns, filter.as_deref(), offset, limit, sort_by.as_deref(), sort_desc.unwrap_or(false)))
+}
+
+#[tauri::command(async)]
+fn editor_add(state: State<AppState>, table: Table) -> Result<Id, String> {
+    let seed = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos() as u64).unwrap_or(1);
+    edit(&state, |w, pack, in_career| {
+        if in_career && matches!(table, Table::Clubs | Table::Competitions) {
+            return Err("Clubs and competitions cannot be added during a career; edit the world before starting one.".into());
+        }
+        editor::add_record(w, pack, table, seed)
+    })
+}
+
+#[tauri::command(async)]
+fn editor_duplicate(state: State<AppState>, table: Table, id: Id) -> Result<Id, String> {
+    edit(&state, |w, _, in_career| {
+        if in_career && matches!(table, Table::Clubs | Table::Competitions) {
+            return Err("Clubs and competitions cannot be duplicated during a career; edit the world before starting one.".into());
+        }
+        editor::duplicate_record(w, table, id)
+    })
 }
 
 #[tauri::command(async)]
@@ -997,6 +1020,8 @@ pub fn run() {
             editor_info,
             editor_columns,
             editor_grid,
+            editor_add,
+            editor_duplicate,
             editor_record,
             editor_update,
             editor_generate,
@@ -1059,12 +1084,16 @@ pub fn run() {
             facilities::facilities_view,
             facilities::facilities_change,
             facilities::club_info,
+            facilities::facilities_request_statue,
+            facilities::facilities_request_satellite,
             pages::page_list,
             pages::page_view,
             pages::match_forecast,
             pages::match_details,
             pages::intl_match_details,
             pages::page_act,
+            pages::competition_detail,
+            pages::holiday_step,
             agenda::agenda_view,
             agenda::agenda_go,
             agenda::agenda_attend,
@@ -1100,6 +1129,7 @@ pub fn run() {
             ai::ai_detect,
             ai::talk_start,
             ai::talk_say,
+            ai::language_course_start,
             ai::match_talk,
             ai::match_talk_guest,
             whistle::match_whistle,

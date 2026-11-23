@@ -6,7 +6,8 @@ import Crest from "../../components/Crest";
 import Kit from "../../components/Kit";
 import Modal from "../../ui/Modal";
 import Tabs from "../../ui/Tabs";
-import { ClubLink, PlayerLink } from "../../ui/GameNav";
+import { ClubLink, CompetitionLink, PlayerLink } from "../../ui/GameNav";
+import { NationLink } from "../../intl/NationLink";
 import FixtureList from "./FixtureList";
 import { abilityText } from "./market";
 import { recruitApi } from "../../recruitment/api";
@@ -28,6 +29,7 @@ function Knowledge({ value }: { value: number }) {
 function PlayerTable({ rows, own, loanColumn }: { rows: ClubPlayer[]; own: boolean; loanColumn?: string }) {
   if (rows.length === 0) return <p className="muted">Nobody here.</p>;
   return (
+    <div className="table-scroll">
     <table>
       <thead>
         <tr>
@@ -68,7 +70,9 @@ function PlayerTable({ rows, own, loanColumn }: { rows: ClubPlayer[]; own: boole
               {p.other_positions.length > 0 && <small className="muted"> {p.other_positions.join(" ")}</small>}
             </td>
             <td className="num">{p.age}</td>
-            <td className="muted">{p.nationality}</td>
+            <td className="muted">
+              <NationLink code={p.nationality} name={p.nationality} />
+            </td>
             <td className="num">{abilityText(p)}</td>
             {!own && (
               <td>
@@ -86,6 +90,7 @@ function PlayerTable({ rows, own, loanColumn }: { rows: ClubPlayer[]; own: boole
         ))}
       </tbody>
     </table>
+    </div>
   );
 }
 
@@ -140,7 +145,7 @@ export default function ClubPage({ clubId, onClose, onScout }: { clubId: Id; onC
         <div>
           <h2>{club.name}</h2>
           <p className="muted">
-            “{club.nickname}” · {club.town}, {location.region} · founded {club.founded} · {page.competition}
+            “{club.nickname}” · {club.town}, {location.region} · founded {club.founded} · <CompetitionLink id={page.competition_id} name={page.competition} />
           </p>
         </div>
         <div className="push row tight">
@@ -334,7 +339,9 @@ export default function ClubPage({ clubId, onClose, onScout }: { clubId: Id; onC
                 </td>
                 <td>{roleName(s.role)}</td>
                 <td className="num">{s.age}</td>
-                <td className="muted">{s.nationality}</td>
+                <td className="muted">
+                  <NationLink code={s.nationality} name={s.nationality} />
+                </td>
                 <td className="num">{s.rating}</td>
                 <td className="num">{s.reputation}</td>
                 <td>{s.preferred_formation}</td>
@@ -535,7 +542,9 @@ function MatchList({ rows, clubId, empty }: { rows: FixtureRow[]; clubId: Id; em
               <td>
                 <ClubLink id={home ? f.away_id : f.home_id} name={home ? f.away : f.home} />
               </td>
-              <td className="muted small">{f.competition}</td>
+              <td className="muted small">
+                <CompetitionLink id={f.competition_id} name={f.competition} />
+              </td>
               <td className="num strong">
                 <MatchLink fixture={f.id} played={done}>{done ? scoreText(f) : "v"}</MatchLink>
               </td>

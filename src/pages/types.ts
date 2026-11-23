@@ -80,6 +80,12 @@ export interface Cell {
   nation?: string;
   /** An international match: a click opens its details. */
   intl_match?: number;
+  /** A club match (Rule #13): a click opens its details/preview. */
+  fixture?: number;
+  /** A club competition (Rule #14): a click opens its details. */
+  competition?: Id;
+  /** An international competition edition key (Rule #14). */
+  intl_comp?: string;
   tone?: Tone;
   tip?: string;
 }

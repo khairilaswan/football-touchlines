@@ -169,6 +169,8 @@ export interface PlayerSearch extends Search {
   include_own?: boolean;
   /** Only players who would come and whom the club can afford. */
   realistic?: boolean;
+  /** Only players currently eligible for a Bosman pre-contract approach by your club. */
+  bosman_only?: boolean;
 }
 
 export interface Paging {

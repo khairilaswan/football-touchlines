@@ -211,7 +211,7 @@ async fn ensure_local(ai: &AiState) -> Result<Option<u16>, String> {
         return Ok(Some(p));
     }
     let m = cfg.local_model.as_deref().and_then(|id| ai.catalogue.model(id)).ok_or("Pick a model for the AI engine first.")?.clone();
-    local.start_with(&m, cfg.gpu_layers, cfg.context, cfg.engine_slots()).await.map(Some)
+    local.start_with_threads(&m, cfg.gpu_layers, cfg.context, cfg.engine_slots(), cfg.threads).await.map(Some)
 }
 
 pub(crate) async fn ask(ai: &AiState, req: &Request) -> Result<fsw_ai::Completion, String> {
@@ -327,6 +327,7 @@ pub struct AiTest {
     text: String,
     model: String,
     millis: u64,
+    tokens_per_sec: Option<f32>,
 }
 
 #[tauri::command(async)]
@@ -344,7 +345,7 @@ pub async fn ai_test(ai: State<'_, AiState>, name: Option<String>) -> Result<AiT
     };
     let c = ask(&ai, &req).await?;
     let text = chat::parse_reply(&c.text).map(|r| r.reply).unwrap_or(c.text);
-    Ok(AiTest { text, model: c.model, millis: c.millis })
+    Ok(AiTest { text, model: c.model, millis: c.millis, tokens_per_sec: c.tokens_per_sec })
 }
 
 /// Model servers running on this PC (Ollama, LM Studio).
@@ -364,6 +365,7 @@ pub struct TalkView {
     /// Why the last reply used the template text, if AI was meant to answer.
     ai_note: Option<String>,
     prompt_tokens: Option<u32>,
+    tokens_per_sec: Option<f32>,
 }
 
 fn voice(cfg: &AiConfig) -> String {
@@ -382,7 +384,7 @@ pub fn talk_start(state: State<AppState>, ai: State<AiState>, kind: Kind, openin
         let conv = c.talk.conversations.iter().find(|x| x.id == id).unwrap().clone();
         Ok(chat::view(w, c, &conv))
     })?;
-    Ok(TalkView { view, voice: voice(&ai.config()), ai_note: None, prompt_tokens: None })
+    Ok(TalkView { view, voice: voice(&ai.config()), ai_note: None, prompt_tokens: None, tokens_per_sec: None })
 }
 
 #[tauri::command(async)]
@@ -408,52 +410,56 @@ pub async fn talk_say(
         chat::prepare_led(w, c, id, &text, approach, level, led)
     })?;
     let mut note = None;
+    let mut tps: Option<f32> = None;
     let reply = if cfg.mode == Mode::Off {
         None
     } else {
         let req = Request { system: plan.prompt.system.clone(), history: plan.prompt.history.clone(), user: plan.prompt.user.clone(), big: plan.prompt.big };
         match ask(&ai, &req).await {
-            Ok(c) => match chat::parse_reply(&c.text) {
-                Some(r) => {
-                    let text_of =
-                        |r: &chat::NpcReply| format!("{} {} {}", r.reply, r.aside.clone().unwrap_or_default(), r.question.clone().unwrap_or_default());
-                    // What they have already said in this chat.
-                    let earlier: Vec<String> = with_career(&state, |_, c, _| {
-                        Ok(c.talk
-                            .conversations
-                            .iter()
-                            .find(|x| x.id == id)
-                            .map(|x| x.turns.iter().filter(|t| !t.user).map(|t| t.text.clone()).collect())
-                            .unwrap_or_default())
-                    })?;
-                    let (mut r, bad) = grounded(&state, &ai, &req, r, text_of, chat::parse_reply, &earlier).await;
-                    // Sentences that only repeat an earlier line go; nothing new left means the game's own words.
-                    r.reply = fsw_core::talk::fresh::new_part(&r.reply, &earlier);
-                    if r.reply.is_empty() {
-                        r.reply = plan.fallback.clone();
-                    }
-                    if !bad.is_empty() {
-                        use fsw_core::talk::grounding::strip;
-                        r.reply = strip(&r.reply, &bad);
+            Ok(c) => {
+                tps = c.tokens_per_sec;
+                match chat::parse_reply(&c.text) {
+                    Some(r) => {
+                        let text_of =
+                            |r: &chat::NpcReply| format!("{} {} {}", r.reply, r.aside.clone().unwrap_or_default(), r.question.clone().unwrap_or_default());
+                        // What they have already said in this chat.
+                        let earlier: Vec<String> = with_career(&state, |_, c, _| {
+                            Ok(c.talk
+                                .conversations
+                                .iter()
+                                .find(|x| x.id == id)
+                                .map(|x| x.turns.iter().filter(|t| !t.user).map(|t| t.text.clone()).collect())
+                                .unwrap_or_default())
+                        })?;
+                        let (mut r, bad) = grounded(&state, &ai, &req, r, text_of, chat::parse_reply, &earlier).await;
+                        // Sentences that only repeat an earlier line go; nothing new left means the game's own words.
+                        r.reply = fsw_core::talk::fresh::new_part(&r.reply, &earlier);
                         if r.reply.is_empty() {
                             r.reply = plan.fallback.clone();
                         }
-                        r.aside = r.aside.map(|a| strip(&a, &bad)).filter(|a| !a.is_empty());
-                        r.question = r.question.map(|q| strip(&q, &bad)).filter(|q| !q.is_empty());
+                        if !bad.is_empty() {
+                            use fsw_core::talk::grounding::strip;
+                            r.reply = strip(&r.reply, &bad);
+                            if r.reply.is_empty() {
+                                r.reply = plan.fallback.clone();
+                            }
+                            r.aside = r.aside.map(|a| strip(&a, &bad)).filter(|a| !a.is_empty());
+                            r.question = r.question.map(|q| strip(&q, &bad)).filter(|q| !q.is_empty());
+                        }
+                        if plan.led
+                            && r.changes.is_some()
+                            && with_career(&state, |w, c, _| Ok(chat::verdict_readable(w, c, id, r.changes.as_ref().unwrap()))) == Ok(false)
+                        {
+                            note = Some("The AI's verdict could not be read, so nothing changed this turn.".to_string());
+                        }
+                        Some(r)
                     }
-                    if plan.led
-                        && r.changes.is_some()
-                        && with_career(&state, |w, c, _| Ok(chat::verdict_readable(w, c, id, r.changes.as_ref().unwrap()))) == Ok(false)
-                    {
-                        note = Some("The AI's verdict could not be read, so nothing changed this turn.".to_string());
+                    None => {
+                        note = Some("The AI's answer could not be read, so the classic reply was used.".to_string());
+                        None
                     }
-                    Some(r)
                 }
-                None => {
-                    note = Some("The AI's answer could not be read, so the classic reply was used.".to_string());
-                    None
-                }
-            },
+            }
             Err(e) => {
                 note = Some(format!("Classic reply used: {e}."));
                 None
@@ -487,14 +493,14 @@ pub async fn talk_say(
             });
         }
     }
-    Ok(TalkView { view, voice: voice(&cfg), ai_note: note, prompt_tokens: Some(plan.prompt.tokens) })
+    Ok(TalkView { view, voice: voice(&cfg), ai_note: note, prompt_tokens: Some(plan.prompt.tokens), tokens_per_sec: tps })
 }
 
 /// Picks who the player is talking to in a meeting (None: the whole room).
 #[tauri::command(async)]
 pub fn meeting_focus(state: State<AppState>, ai: State<AiState>, id: u32, who: Option<Who>) -> Result<TalkView, String> {
     let view = with_career(&state, |w, c, _| chat::pin(w, c, id, who))?;
-    Ok(TalkView { view, voice: voice(&ai.config()), ai_note: None, prompt_tokens: None })
+    Ok(TalkView { view, voice: voice(&ai.config()), ai_note: None, prompt_tokens: None, tokens_per_sec: None })
 }
 
 #[derive(Serialize)]
@@ -509,7 +515,7 @@ pub struct ActionDone {
 pub fn talk_action(state: State<AppState>, ai: State<AiState>, id: u32, action: Action) -> Result<ActionDone, String> {
     let done = with_career(&state, |w, c, _| actions::perform(w, c, id, action))?;
     Ok(ActionDone {
-        conversation: TalkView { view: done.conversation, voice: voice(&ai.config()), ai_note: None, prompt_tokens: None },
+        conversation: TalkView { view: done.conversation, voice: voice(&ai.config()), ai_note: None, prompt_tokens: None, tokens_per_sec: None },
         negotiation: done.negotiation,
     })
 }
@@ -517,7 +523,7 @@ pub fn talk_action(state: State<AppState>, ai: State<AiState>, id: u32, action: 
 #[tauri::command(async)]
 pub fn talk_finish(state: State<AppState>, ai: State<AiState>, id: u32) -> Result<TalkView, String> {
     let view = with_career(&state, |w, c, _| chat::finish(w, c, id))?;
-    Ok(TalkView { view, voice: voice(&ai.config()), ai_note: None, prompt_tokens: None })
+    Ok(TalkView { view, voice: voice(&ai.config()), ai_note: None, prompt_tokens: None, tokens_per_sec: None })
 }
 
 /// The player walks away from a talk face to face or a meeting before the
@@ -525,7 +531,7 @@ pub fn talk_finish(state: State<AppState>, ai: State<AiState>, id: u32) -> Resul
 #[tauri::command(async)]
 pub fn talk_walk_out(state: State<AppState>, ai: State<AiState>, id: u32) -> Result<TalkView, String> {
     let view = with_career(&state, |w, c, _| chat::walk_out(w, c, id))?;
-    Ok(TalkView { view, voice: voice(&ai.config()), ai_note: None, prompt_tokens: None })
+    Ok(TalkView { view, voice: voice(&ai.config()), ai_note: None, prompt_tokens: None, tokens_per_sec: None })
 }
 
 /// Raises an agenda item in a meeting under way.
@@ -536,7 +542,7 @@ pub fn meeting_raise(state: State<AppState>, ai: State<AiState>, id: u32, topic:
         let conv = c.talk.conversations.iter().find(|x| x.id == id).ok_or("no such conversation")?.clone();
         Ok(chat::view(w, c, &conv))
     })?;
-    Ok(TalkView { view, voice: voice(&ai.config()), ai_note: None, prompt_tokens: None })
+    Ok(TalkView { view, voice: voice(&ai.config()), ai_note: None, prompt_tokens: None, tokens_per_sec: None })
 }
 
 #[derive(Serialize)]
@@ -567,7 +573,13 @@ pub fn talk_get(state: State<AppState>, ai: State<AiState>, id: u32) -> Result<T
         let conv = c.talk.conversations.iter().find(|x| x.id == id).ok_or("no such conversation")?.clone();
         Ok(chat::view(w, c, &conv))
     })?;
-    Ok(TalkView { view, voice: voice(&ai.config()), ai_note: None, prompt_tokens: None })
+    Ok(TalkView { view, voice: voice(&ai.config()), ai_note: None, prompt_tokens: None, tokens_per_sec: None })
+}
+
+/// Enrolls a player or staff member in a language class (club-funded or self-initiated).
+#[tauri::command(async)]
+pub fn language_course_start(state: State<AppState>, who: Who, language: Option<String>, club_paid: bool) -> Result<String, String> {
+    with_career(&state, |w, c, _| talk::start_language_course(w, c, who, language.as_deref(), club_paid))
 }
 
 // --------------------------------------------------------- knowledge view

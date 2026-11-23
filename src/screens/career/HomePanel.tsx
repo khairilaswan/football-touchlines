@@ -1,7 +1,7 @@
 import { MatchLink } from "../../ui/MatchLink";
 import { CountUp } from "../../ui/motion";
 import { useEffect, useState } from "react";
-import { ClubLink } from "../../ui/GameNav";
+import { ClubLink, CompetitionLink } from "../../ui/GameNav";
 import { api, niceDate, ordinal, scoreText, koText } from "../../api";
 import type { CareerHeader, FixtureRow, Message, TableView } from "../../types";
 import Crest from "../../components/Crest";
@@ -108,7 +108,7 @@ export default function HomePanel({
                 </div>
               </div>
               <p className="muted small center-text">
-                {next.competition}, {next.round_name} · {niceDate(next.date)} · {koText(next)} · {next.venue}
+                <CompetitionLink id={next.competition_id} name={next.competition} />, {next.round_name} · {niceDate(next.date)} · {koText(next)} · {next.venue}
               </p>
             </>
           ) : (
@@ -126,7 +126,7 @@ export default function HomePanel({
             <span className="num"><CountUp value={conf} /></span>
           </div>
           <p className="muted small">
-            They expect a {ordinal(header.expected_position)} place finish in {header.competition}
+            They expect a {ordinal(header.expected_position)} place finish in <CompetitionLink id={header.competition_id} name={header.competition} />
             {header.position && header.played > 0 ? `; you are ${ordinal(header.position)}.` : "."}
           </p>
         </section>
@@ -184,7 +184,7 @@ export default function HomePanel({
         </section>
         <section>
           <h3>
-            {header.competition} <button className="link small" onClick={() => onTab("tables")}>Full table</button>
+            <CompetitionLink id={header.competition_id} name={header.competition} /> <button className="link small" onClick={() => onTab("tables")}>Full table</button>
           </h3>
           {slice && <LeagueTable table={slice} highlight={header.club_id} compact />}
         </section>

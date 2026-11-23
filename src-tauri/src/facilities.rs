@@ -35,3 +35,21 @@ pub(crate) fn club_info(state: State<AppState>) -> Result<ClubInfo, String> {
         facilities::club_info(w, c, p).ok_or_else(|| "No club.".to_string())
     })
 }
+
+#[tauri::command(async)]
+pub(crate) fn facilities_request_statue(state: State<AppState>, honouree: String, role: String) -> Result<FacilitiesResult, String> {
+    with_career(&state, |w, c, _| {
+        facilities::ensure(w, c);
+        let message = facilities::request_statue(w, c, &honouree, &role)?;
+        Ok(FacilitiesResult { message, view: facilities::view(w, c) })
+    })
+}
+
+#[tauri::command(async)]
+pub(crate) fn facilities_request_satellite(state: State<AppState>, nation: String, city: String) -> Result<FacilitiesResult, String> {
+    with_career(&state, |w, c, _| {
+        facilities::ensure(w, c);
+        let message = facilities::request_satellite_academy(w, c, &nation, &city)?;
+        Ok(FacilitiesResult { message, view: facilities::view(w, c) })
+    })
+}

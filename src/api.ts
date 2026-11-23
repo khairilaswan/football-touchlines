@@ -217,8 +217,10 @@ export const api = {
 
   editorInfo: () => invoke<EditorInfo>("editor_info"),
   editorColumns: (table: Table) => invoke<string[]>("editor_columns", { table }),
-  editorGrid: (table: Table, columns: string[], filter: string | null, offset: number, limit: number) =>
-    invoke<Grid>("editor_grid", { table, columns, filter, offset, limit }),
+  editorGrid: (table: Table, columns: string[], filter: string | null, offset: number, limit: number, sortBy?: string | null, sortDesc?: boolean) =>
+    invoke<Grid>("editor_grid", { table, columns, filter, offset, limit, sortBy: sortBy ?? null, sortDesc: !!sortDesc }),
+  editorAdd: (table: Table) => invoke<Id>("editor_add", { table }),
+  editorDuplicate: (table: Table, id: Id) => invoke<Id>("editor_duplicate", { table, id }),
   editorRecord: (table: Table, id: Id) => invoke<Record<string, unknown>>("editor_record", { table, id }),
   editorUpdate: (table: Table, id: Id, changes: [string, Cell][]) => invoke<EditResult>("editor_update", { table, id, changes }),
   editorGenerate: (action: string, id: Id) => invoke<string>("editor_generate", { action, id }),
@@ -228,6 +230,11 @@ export const api = {
   importCsv: (table: Table) => invoke<CsvImport | null>("import_csv", { table }),
   mergePack: (mode: MergeMode) => invoke<MergeReport | null>("merge_pack", { mode }),
   editorReport: () => invoke<Issue[]>("editor_report"),
+  competitionDetail: (competitionId: Id | null, intlKey: string | null) =>
+    invoke<import("./types").CompetitionDetail>("competition_detail", { competitionId, intlKey }),
+  holidayStep: (until: string) => invoke<import("./types").HolidayStep>("holiday_step", { until }),
+  languageCourseStart: (who: Who, language: string | null, clubPaid: boolean) =>
+    invoke<string>("language_course_start", { who, language, clubPaid }),
 
   aiSettings: () => invoke<AiSettings>("ai_settings"),
   aiSave: (config: AiConfig) => invoke<AiSettings>("ai_save", { config }),

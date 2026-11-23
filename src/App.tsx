@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { inDesktop } from "./api";
 import type { CareerHeader, Loaded, WorldSummary } from "./types";
 import StartScreen from "./screens/StartScreen";
@@ -12,6 +12,16 @@ export default function App() {
   const [loads, setLoads] = useState(0);
   /** Show the first-day tour when the career opens. */
   const [tour, setTour] = useState(false);
+
+  useEffect(() => {
+    const blockBrowserMenu = (e: MouseEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable)) return;
+      e.preventDefault();
+    };
+    window.addEventListener("contextmenu", blockBrowserMenu);
+    return () => window.removeEventListener("contextmenu", blockBrowserMenu);
+  }, []);
 
   if (!inDesktop) {
     return (

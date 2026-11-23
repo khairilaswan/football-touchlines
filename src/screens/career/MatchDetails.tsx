@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { api, niceDate, ordinal, scoreText } from "../../api";
 import type { MatchDetails, MatchLineupLine, ResultStatsView } from "../../types";
 import Modal from "../../ui/Modal";
-import { ClubLink, PlayerLink } from "../../ui/GameNav";
+import { ClubLink, CompetitionLink, PlayerLink } from "../../ui/GameNav";
 import { NationLink } from "../../intl/NationLink";
 import ConditionsStrip from "../../components/ConditionsStrip";
 import "./matchdetails.css";
@@ -72,9 +72,13 @@ export default function MatchDetailsDialog({ fixture, onClose, intl }: { fixture
             </div>
           </div>
           <p className="md-meta muted small">
-            {d.competition} · {f.round_name} · {d.day}
+            <CompetitionLink id={f.competition_id} name={d.competition} /> · {f.round_name} · {d.day}
             {d.played ? "" : `, ${d.kickoff}`} · {d.venue}
-            {d.played && f.attendance ? ` · Crowd ${f.attendance.toLocaleString()}` : d.capacity ? ` · Holds ${d.capacity.toLocaleString()}` : ""}
+            {d.played && f.attendance
+              ? ` · Crowd ${f.attendance.toLocaleString()}${f.away_attendance ? ` (${f.away_attendance.toLocaleString()} away)` : ""}`
+              : d.capacity
+                ? ` · Holds ${d.capacity.toLocaleString()}`
+                : ""}
           </p>
           {!d.played && d.kickoff_note && <p className="md-meta small muted">Kick-off: {d.kickoff_note}.</p>}
 

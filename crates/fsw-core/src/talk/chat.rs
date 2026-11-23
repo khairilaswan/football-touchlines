@@ -434,6 +434,12 @@ pub struct Unheard {
 }
 
 #[derive(Debug, Clone, Serialize)]
+pub struct SuggestedReply {
+    pub tone: String,
+    pub text: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
 pub struct ConversationView {
     #[serde(flatten)]
     pub conv: Conversation,
@@ -445,6 +451,68 @@ pub struct ConversationView {
     pub agenda_items: Vec<(agenda::Topic, String, String)>,
     /// People who would feel unheard if the player ended it now.
     pub unheard: Vec<Unheard>,
+    /// Shared language clarity: "clear", "limited", or "barrier".
+    pub language_status: String,
+    /// Human-readable note when there is a language barrier or translator.
+    pub language_note: Option<String>,
+    /// Active language course label for this NPC, if any.
+    pub language_course: Option<String>,
+    /// Quick tone-aware reply suggestions the user can click to send or edit.
+    pub suggested_replies: Vec<SuggestedReply>,
+}
+
+fn build_suggestions(world: &World, career: &Career, conv: &Conversation) -> Vec<SuggestedReply> {
+    if !conv.open {
+        return Vec::new();
+    }
+    let first = conv.with_name.split_whitespace().next().unwrap_or("mate");
+    match base_kind(conv) {
+        Kind::Player { player } => {
+            let mood = career.talk.mood(player);
+            let cond = career.players.get(&player).map(|s| s.condition).unwrap_or(1.0);
+            let mut out = vec![
+                SuggestedReply { tone: "encouraging".into(), text: format!("You've been working hard, {first} — keep pushing and your chance is there.") },
+                SuggestedReply { tone: "calm".into(), text: format!("How are you feeling about your role in the squad right now, {first}?") },
+                SuggestedReply { tone: "assertive".into(), text: format!("I need more intensity from you on the training pitch — stay late for extra training this week.") },
+            ];
+            if cond < 0.72 || mood < -10 {
+                out.push(SuggestedReply { tone: "warm".into(), text: format!("You look worn out, {first}. Take a short vacation for a few days and come back fresh.") });
+            } else {
+                out.push(SuggestedReply { tone: "passionate".into(), text: format!("We need big performances from you in the next games, {first} — step up and lead!") });
+            }
+            if super::shared_language_clarity(world, career, conv.with).status != "clear" {
+                out.push(SuggestedReply { tone: "calm".into(), text: format!("Let's get you enrolled in a club language course so communication gets easier.") });
+            }
+            out
+        }
+        Kind::Staff { .. } => vec![
+            SuggestedReply { tone: "calm".into(), text: "Give me an honest assessment of where we can improve before the next match.".into() },
+            SuggestedReply { tone: "encouraging".into(), text: "Great work on the training ground lately — keep raising the standard.".into() },
+            SuggestedReply { tone: "assertive".into(), text: "I want sharper preparation and clearer reports heading into this week.".into() },
+        ],
+        Kind::Agent { .. } => vec![
+            SuggestedReply { tone: "calm".into(), text: "Let's be realistic about wages and find a structure that works for both sides.".into() },
+            SuggestedReply { tone: "encouraging".into(), text: "Your client will be a central part of our project here — that's worth a lot.".into() },
+            SuggestedReply { tone: "assertive".into(), text: "We won't overpay. Come down on the demands or we move on to other targets.".into() },
+        ],
+        Kind::Owner { .. } => vec![
+            SuggestedReply { tone: "calm".into(), text: "We're building steadily on the pitch and keeping the finances healthy.".into() },
+            SuggestedReply { tone: "assertive".into(), text: "If we want to compete at the top, we need extra backing in the next window.".into() },
+            SuggestedReply { tone: "encouraging".into(), text: "The dressing room is right behind the plan — stick with us and results will follow.".into() },
+        ],
+        Kind::Press { .. } => vec![
+            SuggestedReply { tone: "calm".into(), text: "We take it one game at a time and stay focused on our own preparation.".into() },
+            SuggestedReply { tone: "encouraging".into(), text: "I'm proud of the lads' effort and the fans were brilliant as always.".into() },
+            SuggestedReply { tone: "cautious".into(), text: "I'm not going to comment on rumours or individual decisions today.".into() },
+            SuggestedReply { tone: "passionate".into(), text: "We showed real fight out there and we're ready to take on anyone!".into() },
+        ],
+        Kind::Team => vec![
+            SuggestedReply { tone: "encouraging".into(), text: "Believe in yourselves, lads — stick together and we'll get the results we deserve.".into() },
+            SuggestedReply { tone: "assertive".into(), text: "Standards have to be higher every single day in training and on match day.".into() },
+            SuggestedReply { tone: "calm".into(), text: "Keep our heads, trust the shape, and focus on doing the basics right.".into() },
+            SuggestedReply { tone: "passionate".into(), text: "Leave everything on the pitch for this badge — no excuses!".into() },
+        ],
+    }
 }
 
 pub fn view(world: &World, career: &Career, conv: &Conversation) -> ConversationView {
@@ -476,7 +544,34 @@ pub fn view(world: &World, career: &Career, conv: &Conversation) -> Conversation
         _ => vec![],
     };
     let unheard = super::early::unheard(world, career, conv).into_iter().map(|(who, name, _)| Unheard { who, name }).collect();
-    ConversationView { conv: conv.clone(), with_role, approaches, actions, agenda_items, unheard }
+    let lang = super::shared_language_clarity(world, career, conv.with);
+    let language_note = match lang.status {
+        "limited" => Some(format!("Limited {} ({}% fluency) — some nuance may be lost.", lang.language, lang.fluency)),
+        "barrier" => match &lang.translator {
+            Some(tr) => Some(format!("Language barrier ({} {}%) — {} is translating.", lang.language, lang.fluency, tr)),
+            None => Some(format!("Language barrier ({} {}%, no translator) — consider enrolling in classes.", lang.language, lang.fluency)),
+        },
+        _ => None,
+    };
+    let language_course = career
+        .talk
+        .language_courses
+        .iter()
+        .find(|c| c.who == conv.with)
+        .map(|c| format!("Studying {} ({})", c.language, if c.club_paid { "club-funded" } else { "self-funded" }));
+    let suggested_replies = build_suggestions(world, career, conv);
+    ConversationView {
+        conv: conv.clone(),
+        with_role,
+        approaches,
+        actions,
+        agenda_items,
+        unheard,
+        language_status: lang.status.into(),
+        language_note,
+        language_course,
+        suggested_replies,
+    }
 }
 
 // ------------------------------------------------------------------ start
@@ -1761,7 +1856,8 @@ pub fn apply_led(
     let phone = conv.method == Method::Phone;
     let mut o = if led { Outcome { key: "other", ..Outcome::default() } } else { resolve(world, career, &conv, a) };
     let fallback = template_reply(world, career, &conv, &o);
-    let said = user_line(&conv, text, a);
+    let (user_tone, clean_text) = parse_user_tone(text);
+    let said = user_line(&conv, clean_text, a);
     let mut npc_ends = false;
     // The model's verdict, read and capped (AI-led chats only).
     let mut led_patience = 0;
@@ -1771,6 +1867,35 @@ pub fn apply_led(
         if let Some(v) = verdict {
             led_patience = apply_verdict(world, career, i, &conv, &said, &v, &mut o, &mut npc_ends, &mut led_notes);
         }
+    }
+    // Manager tone nudge and natural-language directives (extra training, vacation, language course, mentoring).
+    if let Some(t) = user_tone {
+        match t {
+            "encouraging" | "warm" => {
+                o.mood += 1;
+                o.trust += 1;
+            }
+            "assertive" => {
+                o.respect += 1;
+            }
+            "passionate" => {
+                o.mood += 1;
+                o.respect += 1;
+            }
+            "cautious" => {
+                o.trust = o.trust.max(-1);
+            }
+            _ => {}
+        }
+    }
+    let lang = super::shared_language_clarity(world, career, conv.with);
+    if lang.status == "barrier" && lang.translator.is_none() {
+        o.mood /= 2;
+        o.trust /= 2;
+        led_notes.push(format!("Language barrier ({} {}%): parts of your message did not get through clearly.", lang.language, lang.fluency));
+    }
+    if let Some(dir_note) = apply_natural_directives(world, career, i, &conv, &said, user_tone) {
+        led_notes.push(dir_note);
     }
     let mut close = o.end;
 
@@ -2182,9 +2307,19 @@ pub fn apply_led(
         if a != Approach::Other && !c.used.contains(&a) {
             c.used.push(a);
         }
-        c.turns.push(Turn { user: true, text: said, tone: None, by_ai: false, note: None, speaker: None, pace: None, mood: None });
+        c.turns.push(Turn { user: true, text: said, tone: user_tone.map(str::to_string), by_ai: false, note: None, speaker: None, pace: None, mood: None });
         let speaker = c.room.as_ref().map(|_| conv.with_name.clone());
-        c.turns.push(Turn { user: false, text: reply, tone, by_ai, note: (!notes.is_empty()).then(|| notes.join(" ")), speaker, pace, mood: felt });
+        let npc_tone = tone.or_else(|| {
+            felt.map(|m| match m {
+                2 => "excited",
+                1 => "warm",
+                -1 => "annoyed",
+                -2 => "angry",
+                _ => "calm",
+            }
+            .to_string())
+        });
+        c.turns.push(Turn { user: false, text: reply, tone: npc_tone, by_ai, note: (!notes.is_empty()).then(|| notes.join(" ")), speaker, pace, mood: felt });
         c.turns.extend(extra_turns);
     }
     if close {
@@ -2198,6 +2333,134 @@ pub fn apply_led(
     }
     let c = career.talk.conversations.iter().find(|c| c.id == conv_id).unwrap().clone();
     Ok(view(world, career, &c))
+}
+
+/// Extracts an optional `[Tone: assertive]` prefix sent by the chat UI.
+fn parse_user_tone(text: &str) -> (Option<&str>, &str) {
+    let t = text.trim_start();
+    if let Some(rest) = t.strip_prefix("[Tone:") {
+        if let Some(end) = rest.find(']') {
+            let tone = rest[..end].trim();
+            let body = rest[end + 1..].trim_start();
+            if !tone.is_empty() {
+                return (Some(tone), body);
+            }
+        }
+    }
+    (None, text)
+}
+
+/// Follows natural-language management commands in one-to-one talks ("stay late
+/// for extra training", "take a vacation", "learn English / language class",
+/// "mentor the youngsters").
+fn apply_natural_directives(
+    world: &World,
+    career: &mut Career,
+    conv_idx: usize,
+    conv: &Conversation,
+    text: &str,
+    user_tone: Option<&str>,
+) -> Option<String> {
+    let low = text.to_lowercase();
+    let who = conv.with;
+    if !matches!(who, Who::Player(_) | Who::Staff(_)) {
+        return None;
+    }
+    let trust = relations::get(world, career, who, Who::User).trust;
+    let conv_id = conv.id;
+
+    // 1. Stay late / extra training
+    if low.contains("stay late") || low.contains("extra training") || low.contains("overtime") || low.contains("extra session") {
+        if let Who::Player(pid) = who {
+            let p = world.player(pid)?;
+            let prof = p.hidden.personality.professionalism;
+            let cond = career.players.get(&pid).map(|s| s.condition).unwrap_or(1.0);
+            let harsh = matches!(user_tone, Some("assertive" | "passionate"));
+            if cond < 0.45 {
+                career.talk.shift_mood(pid, -3);
+                return Some("✗ Pushed back: too fatigued for extra training right now.".into());
+            }
+            if trust >= 10 || prof >= 55 || harsh {
+                if let Some(st) = career.players.get_mut(&pid) {
+                    st.condition = (st.condition - 0.07).max(0.35);
+                }
+                if let Some(tp) = career.training.players.get_mut(&pid) {
+                    tp.jaded = (tp.jaded + 4.0).min(100.0);
+                }
+                let mood_delta = if prof >= 65 { 2 } else if harsh { -2 } else { 0 };
+                if mood_delta != 0 {
+                    career.talk.shift_mood(pid, mood_delta);
+                }
+                let msg = format!("{} agreed to stay late for extra training this week", p.person.full_name());
+                comms::commit(world, career, who, comms::CommitKind::Action, msg.clone(), Some(career.date.add_days(7)), Some(conv_id));
+                career.talk.conversations[conv_idx].log.push(LogEntry { kind: LogKind::Action, text: msg.clone() });
+                return Some(format!("✓ {msg}."));
+            } else {
+                career.talk.shift_mood(pid, -2);
+                return Some(format!("✗ {} pushed back on staying late (needs higher trust or professionalism).", p.person.first_name));
+            }
+        }
+    }
+
+    // 2. Take a vacation / rest / days off
+    if low.contains("take a vacation") || low.contains("take vacation") || low.contains("days off") || low.contains("take a break") || low.contains("rest now") {
+        if let Who::Player(pid) = who {
+            let days = if low.contains("week") { 7 } else { 3 };
+            let until = career.date.add_days(days);
+            if let Some(st) = career.players.get_mut(&pid) {
+                st.condition = (st.condition + 0.16).min(1.0);
+            }
+            if let Some(tp) = career.training.players.get_mut(&pid) {
+                tp.jaded = (tp.jaded - 18.0).max(0.0);
+            }
+            career.talk.shift_mood(pid, 6);
+            relations::adjust(career, who, Who::User, 4, 2, 0);
+            let msg = format!("Granted {days} days of rest/vacation (returns {})", super::day_text(until));
+            comms::commit(world, career, who, comms::CommitKind::Action, msg.clone(), Some(until), Some(conv_id));
+            career.talk.conversations[conv_idx].log.push(LogEntry { kind: LogKind::Action, text: msg.clone() });
+            return Some(format!("✓ {msg}."));
+        }
+    }
+
+    // 3. Language class / course
+    if low.contains("language class") || low.contains("language course") || low.contains("take lessons") || low.contains("learn english") || low.contains("learn the language") {
+        let club_lang = crate::attrs::native_language(world.club_nation(career.club_id)).to_string();
+        if !career.talk.language_courses.iter().any(|c| c.who == who && c.language.eq_ignore_ascii_case(&club_lang)) {
+            career.talk.language_courses.push(super::LanguageCourse {
+                who,
+                language: club_lang.clone(),
+                club_paid: true,
+                started: career.date,
+                weekly_cost: 600,
+            });
+            if let Who::Player(pid) = who {
+                career.talk.shift_mood(pid, 4);
+            }
+            relations::adjust(career, who, Who::User, 3, 2, 0);
+            let msg = format!("Enrolled in club-funded {club_lang} classes (£600/wk)");
+            comms::commit(world, career, who, comms::CommitKind::Action, msg.clone(), None, Some(conv_id));
+            career.talk.conversations[conv_idx].log.push(LogEntry { kind: LogKind::Action, text: msg.clone() });
+            return Some(format!("✓ {msg}."));
+        }
+        return Some(format!("Already taking {club_lang} classes."));
+    }
+
+    // 4. Mentor youngsters
+    if low.contains("mentor") || low.contains("help the young") || low.contains("guide the academy") {
+        if let Who::Player(pid) = who {
+            let p = world.player(pid)?;
+            if world.age(&p.person) >= 24 && (trust >= 0 || p.hidden.personality.professionalism >= 55) {
+                career.talk.shift_mood(pid, 3);
+                relations::adjust(career, who, Who::User, 2, 3, 0);
+                let msg = format!("{} agreed to mentor the younger players", p.person.full_name());
+                comms::commit(world, career, who, comms::CommitKind::Action, msg.clone(), None, Some(conv_id));
+                career.talk.conversations[conv_idx].log.push(LogEntry { kind: LogKind::Action, text: msg.clone() });
+                return Some(format!("✓ {msg}."));
+            }
+        }
+    }
+
+    None
 }
 
 /// Turns the model's verdict into this turn's outcome, inside the caps.

@@ -6,9 +6,10 @@ import Modal from "../ui/Modal";
 import Icon from "../ui/icons";
 import { facilitiesApi } from "./api";
 import type { ActionOption, FacilitiesChange, FacilitiesView, FacilityKind, FacilityRow, SituationAnswer, SituationRow } from "./types";
+import { NationLink } from "../intl/NationLink";
 import "./facilities.css";
 
-type Section = "all" | "situations" | "board" | "log";
+type Section = "all" | "legacy" | "situations" | "board" | "log";
 
 const CATEGORIES = {
   matchday: { label: "Matchday", icon: "fixtures" },
@@ -189,12 +190,27 @@ export default function FacilitiesPanel({ refresh, onChange }: { refresh: number
   const [error, setError] = useState<string | null>(null);
   const [confirm, setConfirm] = useState<{ f: FacilityRow; a: ActionOption } | null>(null);
   const [busy, setBusy] = useState(false);
+  const [statueName, setStatueName] = useState("");
+  const [statueRole, setStatueRole] = useState("Club Legend");
+  const [satNation, setSatNation] = useState("");
+  const [satCity, setSatCity] = useState("");
 
   useEffect(() => {
     facilitiesApi
       .view()
-      .then(setV)
+      .then((data) => {
+        setV(data);
+        if (!statueName && data.statue_candidates && data.statue_candidates.length > 0) {
+          setStatueName(data.statue_candidates[0][0]);
+          setStatueRole(data.statue_candidates[0][1]);
+        }
+        if (!satNation && data.satellite_options && data.satellite_options.length > 0) {
+          setSatNation(data.satellite_options[0].nation);
+          setSatCity(data.satellite_options[0].city);
+        }
+      })
       .catch((e) => setError(String(e)));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [refresh]);
 
   async function change(c: FacilitiesChange) {
@@ -203,6 +219,40 @@ export default function FacilitiesPanel({ refresh, onChange }: { refresh: number
     setBusy(true);
     try {
       const r = await facilitiesApi.change(c);
+      setV(r.view);
+      setNote(r.message);
+      onChange();
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function buildStatue() {
+    if (!statueName.trim()) return;
+    setError(null);
+    setNote(null);
+    setBusy(true);
+    try {
+      const r = await facilitiesApi.requestStatue(statueName.trim(), statueRole.trim() || "Club Legend");
+      setV(r.view);
+      setNote(r.message);
+      onChange();
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function buildSatellite() {
+    if (!satNation || !satCity.trim()) return;
+    setError(null);
+    setNote(null);
+    setBusy(true);
+    try {
+      const r = await facilitiesApi.requestSatellite(satNation, satCity.trim());
       setV(r.view);
       setNote(r.message);
       onChange();
@@ -276,11 +326,165 @@ export default function FacilitiesPanel({ refresh, onChange }: { refresh: number
         onChange={setSection}
         tabs={[
           ["all", "All facilities", v.facilities.length, "Level, condition and what you can do with each one"],
+          ["legacy", "Statues & academies", ((v.statues?.length ?? 0) + (v.satellites?.length ?? 0)) || undefined, "Build club statues and overseas satellite youth academies"],
           ["situations", "Problems", v.situations.length > 0 ? v.situations.length : undefined, "Problems people reported when you visited"],
           ["board", "Board requests", v.proposals.length > 0 ? v.proposals.length : undefined, "Big works go to the next board meeting"],
           ["log", "Work log"],
         ]}
       />
+
+      {section === "legacy" && (
+        <div className="fac-list">
+          <section className="card">
+            <h3>Club statues</h3>
+            <p className="small muted">
+              Honour legendary managers and players outside {v.stadium?.name ?? "the stadium"}. Statues boost club prestige and supporter pride.
+            </p>
+            {(v.statues?.length ?? 0) > 0 ? (
+              <table className="fac-table" style={{ marginBottom: 14 }}>
+                <thead>
+                  <tr>
+                    <th>Honouree</th>
+                    <th>Role</th>
+                    <th>Unveiled</th>
+                    <th className="num">Cost</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {(v.statues ?? []).map((st) => (
+                    <tr key={st.id}>
+                      <td><strong>{st.honouree}</strong></td>
+                      <td>{st.role}</td>
+                      <td className="nowrap">{niceDate(st.built_date)}</td>
+                      <td className="num">{money(st.cost)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            ) : (
+              <p className="muted small" style={{ marginBottom: 12 }}>No statues built outside the ground yet.</p>
+            )}
+            <div className="fac-controls">
+              {(v.statue_candidates?.length ?? 0) > 0 && (
+                <div>
+                  <label htmlFor="statue-candidate">Suggested legend</label>
+                  <select
+                    id="statue-candidate"
+                    value={statueName}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      const found = (v.statue_candidates ?? []).find(([n]) => n === val);
+                      setStatueName(val);
+                      if (found) setStatueRole(found[1]);
+                    }}
+                  >
+                    {(v.statue_candidates ?? []).map(([n, r]) => (
+                      <option key={`${n}-${r}`} value={n}>{n} ({r})</option>
+                    ))}
+                  </select>
+                </div>
+              )}
+              <div>
+                <label htmlFor="statue-name">Honouree name</label>
+                <input id="statue-name" value={statueName} onChange={(e) => setStatueName(e.target.value)} placeholder="Club legend name" />
+              </div>
+              <div>
+                <label htmlFor="statue-role">Inscription / role</label>
+                <input id="statue-role" value={statueRole} onChange={(e) => setStatueRole(e.target.value)} placeholder="e.g. Club Legend, Manager" />
+              </div>
+              <div style={{ alignSelf: "end" }}>
+                <button
+                  className="primary"
+                  disabled={busy || !statueName.trim() || !v.can_act}
+                  onClick={buildStatue}
+                  data-tip={v.can_act ? `Request a statue (${money(v.statue_cost ?? 350000)})` : "Only the manager, director or owner can request a statue"}
+                >
+                  Build statue ({money(v.statue_cost ?? 350000)})
+                </button>
+              </div>
+            </div>
+          </section>
+
+          <section className="card">
+            <h3>Overseas &amp; satellite youth academies</h3>
+            <p className="small muted">
+              Open youth academies in other cities or countries. Each satellite academy sends local prospects from that nation into your annual youth intake.
+            </p>
+            {(v.satellites?.length ?? 0) > 0 ? (
+              <table className="fac-table" style={{ marginBottom: 14 }}>
+                <thead>
+                  <tr>
+                    <th>Nation</th>
+                    <th>City</th>
+                    <th>Opened</th>
+                    <th className="num">Upkeep</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {(v.satellites ?? []).map((sat) => (
+                    <tr key={sat.id}>
+                      <td><NationLink code={sat.nation} name={sat.nation_name} /></td>
+                      <td><strong>{sat.city}</strong></td>
+                      <td className="nowrap">{niceDate(sat.built_date)}</td>
+                      <td className="num">{money(sat.upkeep_weekly)}/wk</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            ) : (
+              <p className="muted small" style={{ marginBottom: 12 }}>No overseas or satellite youth academies opened yet.</p>
+            )}
+            {(v.satellite_options?.length ?? 0) > 0 && (() => {
+              const opts = v.satellite_options ?? [];
+              const sel = opts.find((o) => o.nation === satNation) ?? opts[0];
+              return (
+                <div className="fac-controls">
+                  <div>
+                    <label htmlFor="sat-nation">Country</label>
+                    <select
+                      id="sat-nation"
+                      value={satNation}
+                      onChange={(e) => {
+                        const code = e.target.value;
+                        setSatNation(code);
+                        const found = opts.find((o) => o.nation === code);
+                        if (found) setSatCity(found.city);
+                      }}
+                    >
+                      {opts.map((o) => (
+                        <option key={o.nation} value={o.nation}>
+                          {o.nation_name} (Youth rating {o.youth_rating}) — {money(o.build_cost)}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label htmlFor="sat-city">City</label>
+                    <input id="sat-city" value={satCity} onChange={(e) => setSatCity(e.target.value)} placeholder="City name" />
+                  </div>
+                  <div style={{ alignSelf: "end" }}>
+                    <div className="small muted" style={{ marginBottom: 4 }}>
+                      {sel && (
+                        <>
+                          <NationLink code={sel.nation} name={sel.nation_name} /> · Youth {sel.youth_rating} · Upkeep {money(sel.upkeep_weekly)}/wk
+                        </>
+                      )}
+                    </div>
+                    <button
+                      className="primary"
+                      disabled={busy || !satNation || !satCity.trim() || !v.can_act}
+                      onClick={buildSatellite}
+                      data-tip={v.can_act ? "Request board funding to open this satellite youth academy" : "You cannot request academies in this role"}
+                    >
+                      Build academy ({sel ? money(sel.build_cost) : ""})
+                    </button>
+                  </div>
+                </div>
+              );
+            })()}
+          </section>
+        </div>
+      )}
 
       {section === "all" && (
         <>

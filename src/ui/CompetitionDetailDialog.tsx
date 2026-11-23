@@ -1,0 +1,432 @@
+import { useEffect, useState } from "react";
+import { api, niceDate } from "../api";
+import type { CompetitionDetail, CompStatRow, FixtureRow, Id } from "../types";
+import Modal from "./Modal";
+import Tabs from "./Tabs";
+import { ClubLink, PlayerLink } from "./GameNav";
+import { MatchLink } from "./MatchLink";
+import { NationLink } from "../intl/NationLink";
+import Flag from "../intl/Flag";
+import EuroBadge from "./EuroBadge";
+
+type TabKey = "table" | "fixtures" | "stats" | "rules";
+
+function StatTable({ title, rows, metric, decimals = 0 }: { title: string; rows: CompStatRow[]; metric: string; decimals?: number }) {
+  return (
+    <section className="comp-stat-card">
+      <h3>{title}</h3>
+      {rows.length === 0 ? (
+        <p className="muted small">No matches played yet.</p>
+      ) : (
+        <div className="table-scroll">
+          <table className="league compact">
+            <thead>
+              <tr>
+                <th className="num">#</th>
+                <th>Player</th>
+                <th>Club</th>
+                <th className="num">Apps</th>
+                <th className="num">{metric}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((r, i) => (
+                <tr key={r.player_id}>
+                  <td className="num">{i + 1}</td>
+                  <td>
+                    <span className="row tight">
+                      {r.nation && <Flag code={r.nation} size={11} />}
+                      <PlayerLink id={r.player_id} name={r.player} />
+                    </span>
+                  </td>
+                  <td>{r.club_id ? <ClubLink id={r.club_id} name={r.club} /> : r.club}</td>
+                  <td className="num">{r.apps}</td>
+                  <td className="num strong">{decimals > 0 ? r.value.toFixed(decimals) : r.value}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </section>
+  );
+}
+
+function FixturesTable({ rows, intl }: { rows: FixtureRow[]; intl: boolean }) {
+  const [filter, setFilter] = useState<"all" | "played" | "upcoming">("all");
+  const shown = rows.filter((f) => (filter === "played" ? f.home_goals !== null : filter === "upcoming" ? f.home_goals === null : true));
+  return (
+    <div>
+      <div className="row tight" style={{ marginBottom: 8 }}>
+        {(["all", "upcoming", "played"] as const).map((k) => (
+          <button key={k} type="button" className={`chip small ${filter === k ? "active" : ""}`} onClick={() => setFilter(k)}>
+            {k === "all" ? `All (${rows.length})` : k === "upcoming" ? "Upcoming" : "Results"}
+          </button>
+        ))}
+      </div>
+      {shown.length === 0 ? (
+        <p className="muted">No fixtures to display.</p>
+      ) : (
+        <div className="table-scroll">
+          <table className="league compact">
+            <thead>
+              <tr>
+                <th>Date</th>
+                <th>Round</th>
+                <th className="num">Home</th>
+                <th className="num">Score</th>
+                <th>Away</th>
+                <th className="num">Crowd</th>
+              </tr>
+            </thead>
+            <tbody>
+              {shown.slice(0, 120).map((f) => {
+                const played = f.home_goals !== null;
+                const scoreText = played
+                  ? `${f.home_goals}–${f.away_goals}${f.penalties ? ` (${f.penalties[0]}–${f.penalties[1]} p)` : f.extra_time ? " aet" : ""}`
+                  : "v";
+                return (
+                  <tr key={f.id}>
+                    <td className="muted small">{niceDate(f.date)}</td>
+                    <td className="muted small">{f.round_name}</td>
+                    <td className="num">
+                      {intl ? <NationLink code={f.home_kit.code} name={f.home} /> : <ClubLink id={f.home_id} name={f.home} />}
+                    </td>
+                    <td className="num strong">
+                      <MatchLink fixture={f.id} played={played} intl={intl}>
+                        {scoreText}
+                      </MatchLink>
+                    </td>
+                    <td>
+                      {intl ? <NationLink code={f.away_kit.code} name={f.away} /> : <ClubLink id={f.away_id} name={f.away} />}
+                    </td>
+                    <td className="num muted small">
+                      {f.attendance
+                        ? `${f.attendance.toLocaleString()}${f.away_attendance ? ` (${f.away_attendance.toLocaleString()} away)` : ""}`
+                        : ""}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/**
+ * Rule #14: Universal Competition Details modal for domestic leagues, domestic
+ * cups, European leagues (Supereuro, Premieuro, Segundoeuro), and international
+ * tournaments (Globe Cup, Euro Crown, Euro Nations Series).
+ */
+export default function CompetitionDetailDialog({
+  competitionId,
+  intlKey,
+  clubId,
+  onClose,
+}: {
+  competitionId: Id | null;
+  intlKey: string | null;
+  clubId: Id;
+  onClose: () => void;
+}) {
+  const [data, setData] = useState<CompetitionDetail | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [tab, setTab] = useState<TabKey>("table");
+
+  useEffect(() => {
+    setData(null);
+    setError(null);
+    api
+      .competitionDetail(competitionId, intlKey)
+      .then((d) => {
+        setData(d);
+        setTab("table");
+      })
+      .catch((e) => setError(String(e)));
+  }, [competitionId, intlKey]);
+
+  const intl = data?.kind === "international";
+  const allFixtures = intl ? (data?.intl_fixtures ?? []) : (data?.fixtures ?? []);
+
+  return (
+    <Modal onClose={onClose} size="profile">
+      {error ? (
+        <p className="error">{error}</p>
+      ) : !data ? (
+        <p className="muted">Loading competition details…</p>
+      ) : (
+        <>
+          <header className="page-head">
+            <div className="row tight">
+              {data.cup && data.cup.level > 0 && <EuroBadge level={data.cup.level} size={40} />}
+              {data.nation && data.nation !== "EUR" && data.nation !== "INT" && <Flag code={data.nation} size={28} />}
+              <div>
+                <h2>{data.title}</h2>
+                <p className="muted small">{data.subtitle}</p>
+              </div>
+            </div>
+          </header>
+
+          <Tabs
+            tabs={[
+              ["table", data.table ? "Table" : data.intl_groups.length > 0 ? "Groups & Tables" : data.cup?.league?.length ? "League Phase" : "Bracket & Rounds"],
+              ["fixtures", "Fixtures & Results", allFixtures.length],
+              ["stats", "Player Stats"],
+              ["rules", "Rules & Winners"],
+            ]}
+            value={tab}
+            onChange={(t) => setTab(t as TabKey)}
+            small
+          />
+
+          {tab === "table" && (
+            <div className="comp-detail-body">
+              {data.table && (
+                <div className="table-scroll">
+                  <table className="league">
+                    <thead>
+                      <tr>
+                        <th className="num">#</th>
+                        <th>Club</th>
+                        <th className="num">P</th>
+                        <th className="num">W</th>
+                        <th className="num">D</th>
+                        <th className="num">L</th>
+                        <th className="num">GF</th>
+                        <th className="num">GA</th>
+                        <th className="num">GD</th>
+                        <th className="num">Pts</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {data.table.rows.map((r) => (
+                        <tr key={r.club_id} className={`${r.zone ? `zone-${r.zone}` : ""} ${r.club_id === clubId ? "me" : ""}`}>
+                          <td className="num">{r.position}</td>
+                          <td>
+                            <ClubLink id={r.club_id} name={r.club} />
+                          </td>
+                          <td className="num">{r.played}</td>
+                          <td className="num">{r.won}</td>
+                          <td className="num">{r.drawn}</td>
+                          <td className="num">{r.lost}</td>
+                          <td className="num">{r.goals_for}</td>
+                          <td className="num">{r.goals_against}</td>
+                          <td className="num">{r.goal_difference > 0 ? `+${r.goal_difference}` : r.goal_difference}</td>
+                          <td className="num strong">{r.points}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+
+              {data.cup && data.cup.league.length > 0 && (
+                <section>
+                  <h3>League Phase (36 clubs)</h3>
+                  <div className="table-scroll">
+                    <table className="league compact">
+                      <thead>
+                        <tr>
+                          <th className="num">#</th>
+                          <th>Club</th>
+                          <th className="num">P</th>
+                          <th className="num">W</th>
+                          <th className="num">D</th>
+                          <th className="num">L</th>
+                          <th className="num">GF</th>
+                          <th className="num">GA</th>
+                          <th className="num">GD</th>
+                          <th className="num">Pts</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {data.cup.league.map((r) => (
+                          <tr key={r.club_id} className={`${r.zone ? `zone-${r.zone}` : ""} ${r.club_id === clubId ? "me" : ""}`}>
+                            <td className="num">{r.position}</td>
+                            <td>
+                              <ClubLink id={r.club_id} name={r.club} />
+                            </td>
+                            <td className="num">{r.played}</td>
+                            <td className="num">{r.won}</td>
+                            <td className="num">{r.drawn}</td>
+                            <td className="num">{r.lost}</td>
+                            <td className="num">{r.goals_for}</td>
+                            <td className="num">{r.goals_against}</td>
+                            <td className="num">{r.goal_difference > 0 ? `+${r.goal_difference}` : r.goal_difference}</td>
+                            <td className="num strong">{r.points}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </section>
+              )}
+
+              {data.cup && data.cup.groups.length > 0 && (
+                <div className="groups">
+                  {data.cup.groups.map((g) => (
+                    <section key={g.name}>
+                      <h3>{g.name}</h3>
+                      <div className="table-scroll">
+                        <table className="league compact">
+                          <thead>
+                            <tr>
+                              <th className="num">#</th>
+                              <th>Club</th>
+                              <th className="num">P</th>
+                              <th className="num">W</th>
+                              <th className="num">D</th>
+                              <th className="num">L</th>
+                              <th className="num">GD</th>
+                              <th className="num">Pts</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {g.rows.map((r) => (
+                              <tr key={r.club_id} className={r.club_id === clubId ? "me" : ""}>
+                                <td className="num">{r.position}</td>
+                                <td>
+                                  <ClubLink id={r.club_id} name={r.club} />
+                                </td>
+                                <td className="num">{r.played}</td>
+                                <td className="num">{r.won}</td>
+                                <td className="num">{r.drawn}</td>
+                                <td className="num">{r.lost}</td>
+                                <td className="num">{r.goal_difference > 0 ? `+${r.goal_difference}` : r.goal_difference}</td>
+                                <td className="num strong">{r.points}</td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    </section>
+                  ))}
+                </div>
+              )}
+
+              {data.cup && data.cup.rounds.length > 0 && (
+                <section>
+                  <h3>Rounds</h3>
+                  {data.cup.rounds.slice().reverse().map((rd) => (
+                    <div key={rd.name} style={{ marginBottom: 12 }}>
+                      <h4 className="muted small">
+                        {rd.name} · {niceDate(rd.date)}
+                      </h4>
+                      <FixturesTable rows={rd.fixtures} intl={false} />
+                    </div>
+                  ))}
+                </section>
+              )}
+
+              {data.intl_groups.length > 0 && (
+                <div className="groups">
+                  {data.intl_groups.map((g) => (
+                    <section key={g.name}>
+                      <h3>{g.name}</h3>
+                      <div className="table-scroll">
+                        <table className="league compact">
+                          <thead>
+                            <tr>
+                              <th className="num">#</th>
+                              <th>Nation</th>
+                              <th className="num">P</th>
+                              <th className="num">W</th>
+                              <th className="num">D</th>
+                              <th className="num">L</th>
+                              <th className="num">GD</th>
+                              <th className="num">Pts</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {g.rows.map((r) => (
+                              <tr key={r.code}>
+                                <td className="num">{r.position}</td>
+                                <td>
+                                  <NationLink code={r.code} name={r.name} />
+                                </td>
+                                <td className="num">{r.played}</td>
+                                <td className="num">{r.won}</td>
+                                <td className="num">{r.drawn}</td>
+                                <td className="num">{r.lost}</td>
+                                <td className="num">{r.goal_difference > 0 ? `+${r.goal_difference}` : r.goal_difference}</td>
+                                <td className="num strong">{r.points}</td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    </section>
+                  ))}
+                </div>
+              )}
+
+              {!data.table && (!data.cup || (data.cup.league.length === 0 && data.cup.groups.length === 0 && data.cup.rounds.length === 0)) && data.intl_groups.length === 0 && (
+                <FixturesTable rows={allFixtures} intl={intl} />
+              )}
+            </div>
+          )}
+
+          {tab === "fixtures" && <FixturesTable rows={allFixtures} intl={intl} />}
+
+          {tab === "stats" && (
+            <div className="comp-stats-grid">
+              <StatTable title="Top Scorers" rows={data.top_scorers} metric="Goals" />
+              <StatTable title="Top Assists" rows={data.top_assists} metric="Assists" />
+              <StatTable title="Highest Average Rating" rows={data.top_rated} metric="Avg" decimals={2} />
+            </div>
+          )}
+
+          {tab === "rules" && (
+            <div className="comp-rules-grid">
+              <section className="card">
+                <h3>Competition Details & Rules</h3>
+                <dl className="kv">
+                  {data.rules.map(([k, v]) => (
+                    <div key={k}>
+                      <dt>{k}</dt>
+                      <dd>{v}</dd>
+                    </div>
+                  ))}
+                </dl>
+              </section>
+              <section className="card">
+                <h3>Past Winners</h3>
+                {data.past_winners.length === 0 ? (
+                  <p className="muted small">No completed editions recorded yet.</p>
+                ) : (
+                  <table className="league compact">
+                    <thead>
+                      <tr>
+                        <th>Season</th>
+                        <th>Winner</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {data.past_winners.map((w, i) => (
+                        <tr key={i}>
+                          <td>{w.season}</td>
+                          <td>
+                            {w.club_id ? (
+                              <ClubLink id={w.club_id} name={w.winner} />
+                            ) : w.nation_code ? (
+                              <NationLink code={w.nation_code} name={w.winner} />
+                            ) : (
+                              w.winner
+                            )}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                )}
+              </section>
+            </div>
+          )}
+        </>
+      )}
+    </Modal>
+  );
+}

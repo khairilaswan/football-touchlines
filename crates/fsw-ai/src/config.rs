@@ -44,6 +44,9 @@ pub struct AiConfig {
     pub local_model: Option<String>,
     /// Layers offloaded to the GPU (99 = all).
     pub gpu_layers: u32,
+    /// CPU threads for local llama-server (None = auto).
+    #[serde(default)]
+    pub threads: Option<u32>,
     /// Tokens the built-in engine holds for each request it answers at once.
     pub context: u32,
     /// Set once older settings files have had their context raised to
@@ -121,6 +124,7 @@ impl Default for AiConfig {
             wizard_done: false,
             local_model: None,
             gpu_layers: 99,
+            threads: None,
             context: DEFAULT_CONTEXT,
             context_raised: true,
             provider: "anthropic".into(),

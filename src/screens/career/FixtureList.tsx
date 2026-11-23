@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { koText, niceDate, scoreText } from "../../api";
 import type { FixtureRow, Id } from "../../types";
-import { ClubLink } from "../../ui/GameNav";
+import { ClubLink, CompetitionLink } from "../../ui/GameNav";
 import MatchDetailsDialog from "./MatchDetails";
 
 /** A fixture's score (or "v") that opens the match details. */
@@ -29,6 +29,7 @@ export default function FixtureList({ rows, clubId, showCompetition = true }: { 
   return (
     <>
     {open !== null && <MatchDetailsDialog fixture={open} onClose={() => setOpen(null)} />}
+    <div className="table-scroll">
     <table className="fixtures">
       <thead>
         <tr>
@@ -73,7 +74,11 @@ export default function FixtureList({ rows, clubId, showCompetition = true }: { 
                   </small>
                 )}
               </td>
-              {showCompetition && <td className="muted">{f.competition}</td>}
+              {showCompetition && (
+                <td className="muted">
+                  <CompetitionLink id={f.competition_id} name={f.competition} />
+                </td>
+              )}
               <td className="muted">{f.round_name}</td>
               <td className={`num ${f.home_id === clubId ? "strong" : ""}`}>
                 <ClubLink id={f.home_id} name={f.home} />
@@ -86,12 +91,17 @@ export default function FixtureList({ rows, clubId, showCompetition = true }: { 
                 <ClubLink id={f.away_id} name={f.away} />
                 {f.neutral && <small className="muted"> at {f.venue}</small>}
               </td>
-              <td className="num muted">{f.attendance?.toLocaleString() ?? ""}</td>
+              <td className="num muted">
+                {f.attendance != null
+                  ? `${f.attendance.toLocaleString()}${f.away_attendance ? ` (${f.away_attendance.toLocaleString()} away)` : ""}`
+                  : ""}
+              </td>
             </tr>
           );
         })}
       </tbody>
     </table>
+    </div>
     </>
   );
 }

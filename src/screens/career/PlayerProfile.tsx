@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import PortraitFrame from "../../studio/PortraitFrame";
 import { useStudioArt } from "../../studio/art";
 import "../../recruitment/recruitment.css";
+import { NationLink } from "../../intl/NationLink";
 import { ClubLink } from "../../ui/GameNav";
 import { api, label, money, niceDate } from "../../api";
 import type {
@@ -180,6 +181,7 @@ export default function PlayerProfile({
 }) {
   const [p, setP] = useState<Profile | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const [portrait, setPortrait] = useState<string | null>(null);
   const banner = useStudioArt({ kind: "player", id: playerId }, "banner", true);
   const [tab, setTab] = useState<
@@ -191,8 +193,7 @@ export default function PlayerProfile({
   const [focusRole, setFocusRole] = useState<string>("");
   const [pds, setPds] = useState<PlayerPds | null>(null);
 
-  useEffect(() => {
-    setP(null);
+  const reload = () => {
     api
       .playerProfile(playerId)
       .then((x) => {
@@ -200,6 +201,12 @@ export default function PlayerProfile({
         setFocusRole(x?.roles[0]?.role ?? "");
       })
       .catch((e) => setError(String(e)));
+  };
+
+  useEffect(() => {
+    setP(null);
+    setNotice(null);
+    reload();
     setPds(null);
     pdsApi
       .player(playerId)
@@ -279,7 +286,7 @@ export default function PlayerProfile({
               )}
             </span>
             <span>Age {d.age}</span>
-            <span>{pl.person.nationality}</span>
+            <NationLink code={pl.person.nationality} name={pl.person.nationality} />
             <span
               data-tip={
                 pl.left_foot
@@ -331,13 +338,33 @@ export default function PlayerProfile({
               <span
                 data-tip={pl.languages
                   .map(
-                    (l) => `${l.name}: ${l.level === 100 ? "native" : l.level}`,
+                    (l) => `${l.name}: ${l.level === 100 ? "native" : `${l.level}%`}`,
                   )
                   .join("\n")}
               >
-                Speaks {pl.languages.map((l) => l.name).join(", ")}
+                Speaks {pl.languages.map((l) => `${l.name}${l.level < 100 ? ` (${l.level}%)` : ""}`).join(", ")}
               </span>
             )}
+            {p.own && (
+              <button
+                type="button"
+                className="secondary small"
+                onClick={async () => {
+                  try {
+                    const msg = await api.languageCourseStart({ kind: "player", id: playerId }, null, true);
+                    setError(null);
+                    setNotice(msg);
+                    reload();
+                  } catch (e) {
+                    setError(String(e));
+                  }
+                }}
+                data-tip="Enroll this player in club-funded classes for the local language (£600/wk)"
+              >
+                Language class
+              </button>
+            )}
+            {notice && <span className="tag good">{notice}</span>}
             {p.listed && <span className="tag warn">Transfer listed</span>}
             {p.loan_listed && <span className="tag">Loan listed</span>}
           </div>

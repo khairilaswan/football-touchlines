@@ -242,11 +242,44 @@ pub fn next_window_opens(date: Date) -> Date {
     }
 }
 
-/// True when a player may sign a pre-contract: in the last six months of a
-/// contract, from 1 January.
-fn pre_contract_allowed(p: &Player, today: Date) -> bool {
+/// True when a player may sign a Bosman pre-contract with `buyer_club`:
+/// - Foreign clubs may approach from 1 January (last 6 months of a contract ending 30 June).
+/// - Domestic clubs in England (`ENG`) must wait until 1 June (last 1 month) under FA rules;
+///   domestic clubs in other nations follow the 6-month Bosman window.
+pub(crate) fn pre_contract_allowed_for(world: &World, p: &Player, buyer_club: Id, today: Date) -> bool {
     let Some(c) = &p.contract else { return false };
-    p.loan.is_none() && today.month <= 6 && c.expires == Date::new(today.year, 6, 30)
+    if p.loan.is_some() || c.expires != Date::new(today.year, 6, 30) {
+        return false;
+    }
+    let seller_nation = p.club_id.map(|id| world.club_nation(id)).unwrap_or("");
+    let buyer_nation = world.club_nation(buyer_club);
+    let domestic = !seller_nation.is_empty() && seller_nation == buyer_nation;
+    if domestic && seller_nation == "ENG" {
+        today.month == 6
+    } else {
+        today.month <= 6
+    }
+}
+
+/// Tribunal / training compensation owed when signing an out-of-contract
+/// player aged under 24 from another club (Bosman U24 rule).
+pub(crate) fn u24_training_compensation(world: &World, p: &Player, seller_club: Option<Id>) -> i64 {
+    let Some(seller) = seller_club else { return 0 };
+    let age = world.age(&p.person);
+    if age >= 24 {
+        return 0;
+    }
+    let tier = club_tier(world, seller);
+    let base: i64 = match tier {
+        1 => 900_000,
+        2 => 400_000,
+        3 => 160_000,
+        4 => 75_000,
+        _ => 30_000,
+    };
+    let ability_mult = (f64::from(p.ability.saturating_sub(45)) / 25.0).clamp(0.4, 2.2);
+    let youth_mult = (f64::from(24 - age) / 5.0).clamp(0.5, 1.5);
+    round_fee(base as f64 * ability_mult * youth_mult)
 }
 
 // ------------------------------------------------------------- valuations
@@ -823,12 +856,12 @@ fn deal_mut(career: &mut Career, id: u32) -> Result<&mut Deal, String> {
     career.market.deals.iter_mut().find(|d| d.id == id).ok_or_else(|| "unknown deal".into())
 }
 
-fn kind_for(player: &Player, today: Date, loan: bool) -> DealKind {
+fn kind_for(world: &World, player: &Player, buyer_club: Id, today: Date, loan: bool) -> DealKind {
     if player.club_id.is_none() {
         DealKind::Free
     } else if loan {
         DealKind::Loan
-    } else if pre_contract_allowed(player, today) {
+    } else if pre_contract_allowed_for(world, player, buyer_club, today) {
         DealKind::PreContract
     } else {
         DealKind::Permanent
@@ -999,7 +1032,22 @@ fn complete(world: &mut World, career: &mut Career, deal_id: u32) {
                 }
             }
         }
-        DealKind::Free | DealKind::PreContract => {}
+        DealKind::PreContract => {
+            if let Some(seller) = d.from {
+                let comp = u24_training_compensation(world, &world.players[idx], Some(seller));
+                if comp > 0 {
+                    pay(world, career, d.to, comp, |l, v| l.transfers_out += v);
+                    receive(world, career, seller, comp);
+                    if let Some(c) = world.clubs.iter_mut().find(|c| c.id == d.to) {
+                        c.finances.transfer_budget -= comp;
+                    }
+                    if let Some(c) = world.clubs.iter_mut().find(|c| c.id == seller) {
+                        c.finances.transfer_budget += comp / 2;
+                    }
+                }
+            }
+        }
+        DealKind::Free => {}
     }
     // Recruitment results: signings and sales of the career's club.
     if d.to == career.club_id && d.kind != DealKind::Loan {
@@ -1121,17 +1169,35 @@ pub fn enquire(world: &World, career: &Career, player_id: Id) -> Result<Enquiry,
     if p.club_id == Some(club) {
         return Err("that player is already yours".into());
     }
-    let kind = kind_for(p, career.date, false);
-    let asking = if matches!(kind, DealKind::Free | DealKind::PreContract) { 0 } else { asking_price(world, career, p) };
+    let kind = kind_for(world, p, club, career.date, false);
+    let comp = if kind == DealKind::PreContract { u24_training_compensation(world, p, p.club_id) } else { 0 };
+    let asking = if kind == DealKind::Free {
+        0
+    } else if kind == DealKind::PreContract {
+        comp
+    } else {
+        asking_price(world, career, p)
+    };
     let parent = p.club_id.unwrap_or(0);
     let rank = ranked_seniors(world, parent).iter().position(|q| q.id == p.id).unwrap_or(30);
     let loan_available = p.club_id.is_some() && p.loan.is_none() && (career.market.loan_listed.contains(&p.id) || rank >= 14 || p.squad == SquadRole::Youth);
+    let domestic_eng_wait = p.loan.is_none()
+        && career.date.month < 6
+        && p.contract.as_ref().is_some_and(|c| c.expires == Date::new(career.date.year, 6, 30))
+        && p.club_id.is_some_and(|id| world.club_nation(id) == "ENG")
+        && world.club_nation(club) == "ENG";
     let (available, reason) = if p.loan.is_some() {
         (false, "Out on loan until the end of the loan.".to_string())
     } else if kind == DealKind::Free {
         (true, "A free agent: no fee, just a contract.".to_string())
     } else if kind == DealKind::PreContract {
-        (true, "The contract ends this summer: a pre-contract costs no fee.".to_string())
+        if comp > 0 {
+            (true, format!("Bosman pre-contract: joins 1 July (under-24 training compensation: {}).", money(comp)))
+        } else {
+            (true, "Bosman pre-contract: contract ends 30 June, joins free on 1 July.".to_string())
+        }
+    } else if domestic_eng_wait {
+        (true, "Contract ends 30 June: domestic pre-contracts open 1 June (or bid a fee now).".to_string())
     } else if career.market.listed.contains(&p.id) {
         (true, "Transfer listed: the club wants to sell.".to_string())
     } else if rank < 3 {
@@ -1179,7 +1245,7 @@ pub fn make_offer(world: &mut World, career: &mut Career, player_id: Id, loan: b
     if loan && p.club_id.is_none() {
         return Err("free agents cannot be loaned".into());
     }
-    let kind = kind_for(&p, career.date, loan);
+    let kind = kind_for(world, &p, club, career.date, loan);
     validate_offer(&offer, kind, career.date)?;
     super::extra::registration::permit_check(world, career, club, &p)?;
     super::extra::fairplay::signing_check(career, offer.fee)?;
@@ -1191,7 +1257,12 @@ pub fn make_offer(world: &mut World, career: &mut Career, player_id: Id, loan: b
     let id = new_deal(world, career, &p, club, kind, offer);
     if matches!(kind, DealKind::Free | DealKind::PreContract) {
         open_terms(world, career, id)?;
-        deal_mut(career, id)?.note = "No fee is due. Agree a contract with the player's agent.".into();
+        let comp = if kind == DealKind::PreContract { u24_training_compensation(world, &p, p.club_id) } else { 0 };
+        deal_mut(career, id)?.note = if comp > 0 {
+            format!("Bosman pre-contract (under-24 training compensation: {}). Agree terms with the agent.", money(comp))
+        } else {
+            "No fee is due. Agree a contract with the player's agent.".into()
+        };
         return Ok(id);
     }
     club_round(world, career, id)?;
@@ -1728,6 +1799,30 @@ pub fn daily(world: &mut World, career: &mut Career) {
             );
         }
     }
+    // Bosman pre-contract window opens on 1 January for players entering their final 6 months.
+    if career.seat.trades() && today.month == 1 && today.day == 1 {
+        let mut targets: Vec<&Player> = world
+            .players
+            .iter()
+            .filter(|p| p.club_id.is_some() && p.club_id != Some(career.club_id) && pre_contract_allowed_for(world, p, career.club_id, today))
+            .collect();
+        targets.sort_by(|a, b| b.ability.cmp(&a.ability).then(a.id.cmp(&b.id)));
+        let list: Vec<String> = targets
+            .into_iter()
+            .take(6)
+            .map(|p| format!("{} ({})", p.person.full_name(), club_name(world, p.club_id)))
+            .collect();
+        if !list.is_empty() {
+            career.message(
+                "Chief scout",
+                "Bosman pre-contract window open",
+                format!(
+                    "Players with contracts ending 30 June can now be approached on Bosman pre-contracts (foreign clubs from 1 January; domestic English clubs from 1 June). Notable targets available now: {}. Use the Bosman filter on Recruitment to browse all eligible players.",
+                    list.join(", ")
+                ),
+            );
+        }
+    }
     // Talks between AI clubs: those the window shut on, then today's steps.
     let window = window_closes(today);
     let mut rng = career.rng("market");
@@ -1969,14 +2064,14 @@ fn ai_plan(world: &World, career: &Career, club: Id, window: bool, ranks: &BTree
             continue;
         };
         let kind = if !window {
-            if pre_contract_allowed(p, today) {
+            if pre_contract_allowed_for(world, p, club, today) {
                 DealKind::PreContract
             } else {
                 continue;
             }
         } else if career.market.loan_listed.contains(&p.id) && tier >= club_tier(world, owner) {
             DealKind::Loan
-        } else if pre_contract_allowed(p, today) {
+        } else if pre_contract_allowed_for(world, p, club, today) {
             DealKind::PreContract
         } else {
             DealKind::Permanent
@@ -2046,7 +2141,7 @@ pub(crate) fn ai_bid(world: &mut World, career: &mut Career, club: Id, player_id
     let window = window_closes(today).is_some();
     let kind = match p.club_id {
         None => DealKind::Free,
-        Some(_) if pre_contract_allowed(&p, today) => DealKind::PreContract,
+        Some(_) if pre_contract_allowed_for(world, &p, club, today) => DealKind::PreContract,
         Some(_) if window => DealKind::Permanent,
         Some(_) => return Err("the transfer window is shut".into()),
     };

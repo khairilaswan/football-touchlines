@@ -133,13 +133,34 @@ export default function ChatDialog({ kind, opening, resumeId, onClose }: { kind:
     end.current?.scrollIntoView({ block: "end" });
   }, [view?.turns.length, busy]);
 
-  const say = async (words: string, approach: Approach | null) => {
+  const [userTone, setUserTone] = useState<"calm" | "encouraging" | "assertive" | "cautious" | "passionate">("calm");
+  const [langMsg, setLangMsg] = useState<string | null>(null);
+
+  const say = async (words: string, approach: Approach | null, overrideTone?: string) => {
     if (!view || busy || (!words.trim() && !approach)) return;
     bargeInNow();
     setBusy(true);
     setError(null);
+    const toneToUse = overrideTone ?? userTone;
+    const payload = words.trim() ? `[Tone: ${toneToUse}] ${words}` : words;
     try {
-      setView(await api.talkSay(view.id, words, approach));
+      setView(await api.talkSay(view.id, payload, approach));
+      setChanged(true);
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const enrollLanguage = async () => {
+    if (!view || busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const msg = await api.languageCourseStart(view.with, null, true);
+      setLangMsg(msg);
+      setView(await api.talkGet(view.id));
       setChanged(true);
     } catch (e) {
       setError(String(e));
@@ -357,6 +378,22 @@ export default function ChatDialog({ kind, opening, resumeId, onClose }: { kind:
               </div>
             )}
           </header>
+          {view?.language_note && (
+            <div className={`lang-banner lang-${view.language_status ?? "limited"}`}>
+              <span className="small">{view.language_note}</span>
+              {view.language_course ? (
+                <span className="tag">{view.language_course}</span>
+              ) : (
+                view.open &&
+                (view.with.kind === "player" || view.with.kind === "staff") && (
+                  <button type="button" className="secondary small" disabled={busy} onClick={enrollLanguage}>
+                    Send on club language class (£600/wk)
+                  </button>
+                )
+              )}
+            </div>
+          )}
+          {langMsg && <p className="small muted">{langMsg}</p>}
           <div className="transcript">
             {view?.turns.map((t, i) =>
               t.tone === "room" && !t.speaker ? (
@@ -369,6 +406,11 @@ export default function ChatDialog({ kind, opening, resumeId, onClose }: { kind:
                 <div className="turn-body">
                 <div className="bubble">
                   {!t.user && t.speaker && <span className="speaker"><MentionText text={t.speaker} preferred={preferredNames} /></span>}
+                  {t.tone && t.tone !== "aside" && t.tone !== "room" && (
+                    <span className={`tone-pill tone-${t.tone}`} title={t.user ? `Your tone: ${t.tone}` : `Emotion / tone: ${t.tone}`}>
+                      {t.tone}
+                    </span>
+                  )}
                   <MentionText text={t.text} preferred={preferredNames} />
                   {!t.user && t.by_ai && (
                     <span className="ai-mark" title="Worded by the AI">
@@ -395,7 +437,16 @@ export default function ChatDialog({ kind, opening, resumeId, onClose }: { kind:
             )}
             <div ref={end} />
           </div>
-          {view?.ai_note && <p className="small muted">{view.ai_note}</p>}
+          {(view?.ai_note || view?.tokens_per_sec) && (
+            <p className="small muted spread">
+              <span>{view?.ai_note ?? ""}</span>
+              {view?.tokens_per_sec ? (
+                <span className="tps-badge" title="LLM generation speed">
+                  {view.tokens_per_sec.toFixed(1)} tok/s{view.prompt_tokens ? ` · ${view.prompt_tokens} prompt tok` : ""}
+                </span>
+              ) : null}
+            </p>
+          )}
           {error && <p className="error">{error}</p>}
           {view?.open ? (
             <>
@@ -408,6 +459,36 @@ export default function ChatDialog({ kind, opening, resumeId, onClose }: { kind:
                     </button>
                   ))}
               </div>
+              <div className="tone-bar">
+                <span className="muted small">Your tone:</span>
+                {(["calm", "encouraging", "assertive", "cautious", "passionate"] as const).map((t) => (
+                  <button
+                    key={t}
+                    type="button"
+                    className={`chip small ${userTone === t ? "active" : ""}`}
+                    onClick={() => setUserTone(t)}
+                  >
+                    {t[0].toUpperCase() + t.slice(1)}
+                  </button>
+                ))}
+              </div>
+              {view.suggested_replies && view.suggested_replies.length > 0 && (
+                <div className="suggestions-bar">
+                  <span className="muted small">Suggestions:</span>
+                  {view.suggested_replies.map((s, idx) => (
+                    <button
+                      key={idx}
+                      type="button"
+                      className={`suggestion-chip ${s.tone === userTone ? "match" : ""}`}
+                      disabled={busy}
+                      onClick={() => say(s.text, null, s.tone)}
+                      title={`Send with ${s.tone} tone`}
+                    >
+                      <span className={`tone-pill tone-${s.tone}`}>{s.tone}</span> {s.text}
+                    </button>
+                  ))}
+                </div>
+              )}
               {room && (
                 <div className="talking-to">
                   <span className="muted small">Talking to</span>{" "}
@@ -424,7 +505,7 @@ export default function ChatDialog({ kind, opening, resumeId, onClose }: { kind:
                   <span className="small muted"> · Say a name, a role ("skipper", "coach") or click someone in the room. Talk about someone and they may chip in.</span>
                 </div>
               )}
-              <MentionInput onSubmit={(t) => say(t, null)} onTyping={bargeInNow} voiceInput={!!voiceCfg?.voice_input} disabled={busy} autoFocus placeholder={press ? "Answer in your own words…" : room ? "Speak to the room. Type @ and a name to ask someone in particular…" : "Say it in your own words. Type @ to mention a player, club, nation, agent or staff…"} />
+              <MentionInput onSubmit={(t) => say(t, null)} onTyping={bargeInNow} voiceInput={!!voiceCfg?.voice_input} disabled={busy} autoFocus placeholder={press ? "Answer in your own words…" : room ? "Speak to the room. Type @ and a name to ask someone in particular…" : "Say it in your own words (e.g. 'stay late for extra training', 'take a vacation now', or @mention)…"} />
               <div className="row tight end">
                 <button type="button" className="secondary" disabled={busy} onClick={askFinish} data-tip={endTip}>
                   {press ? "End the conference" : meeting ? "End the meeting" : "End the conversation"}

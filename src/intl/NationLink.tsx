@@ -30,7 +30,14 @@ export function NationLink({ code, name, flag = true, className }: { code: strin
     openPage("international", { nation: code });
   };
   return (
-    <button type="button" className={`link inline nation-link ${className ?? ""}`} onClick={open} data-tip="National team: squad, head coach, results and ranking">
+    <button
+      type="button"
+      className={`link inline nation-link ${className ?? ""}`}
+      data-ctx-nation={code}
+      data-ctx-label={typeof name === "string" ? name : code}
+      onClick={open}
+      data-tip="National team: squad, head coach, results and ranking"
+    >
       {flag && <Flag code={code} size={12} />}
       <span>{name}</span>
     </button>

@@ -66,7 +66,7 @@ fn fixtures_table(world: &World, intl: &Intl, title: &str, list: &[&IntlFixture]
         .map(|f| {
             let mut r = fixture_row(world, f, false);
             if with_comp {
-                r.cells.insert(1, cell(edition_label(intl, &f.edition)));
+                r.cells.insert(1, pages::icompcell(edition_label(intl, &f.edition), &f.edition));
             }
             r
         })
@@ -364,7 +364,7 @@ fn nation_tab(world: &World, career: &Career, pick: &str) -> Vec<Block> {
         out.push(ptable(
             "Head coach",
             &["Name", "Nationality", "Age"],
-            vec![row(vec![wcell(world, career, Who::Staff(c.id)), cell(nation_name(world, &c.person.nationality)), cell(world.age(&c.person).to_string())])],
+            vec![row(vec![wcell(world, career, Who::Staff(c.id)), ncell(world, &c.person.nationality), cell(world.age(&c.person).to_string())])],
             "",
         ));
     }
@@ -373,7 +373,7 @@ fn nation_tab(world: &World, career: &Career, pick: &str) -> Vec<Block> {
         .editions
         .iter()
         .filter(|e| e.winner.as_deref() == Some(pick) || e.runner_up.as_deref() == Some(pick))
-        .map(|e| row(vec![cell(e.name.clone()), cell(if e.winner.as_deref() == Some(pick) { "Winners" } else { "Runners-up" })]))
+        .map(|e| row(vec![pages::icompcell(e.name.clone(), &e.key), cell(if e.winner.as_deref() == Some(pick) { "Winners" } else { "Runners-up" })]))
         .collect();
     if !honours.is_empty() {
         out.push(ptable("Honours", &["Competition", "Finish"], honours, ""));

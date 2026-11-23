@@ -5,6 +5,7 @@ import type { CareerHeader, FixtureRow, MatchForecast } from "../../types";
 import ConditionsStrip from "../../components/ConditionsStrip";
 import Crest from "../../components/Crest";
 import Kit from "../../components/Kit";
+import { CompetitionLink } from "../../ui/GameNav";
 
 export default function PreMatch({
   fixture,
@@ -35,7 +36,7 @@ export default function PreMatch({
     <div className="modal-backdrop">
       <div className="modal prematch" role="dialog" aria-label="Match day">
         <p className="muted small">
-          {fixture.competition}, {fixture.round_name} · {niceDate(fixture.date)} · {koText(fixture)}
+          <CompetitionLink id={fixture.competition_id} name={fixture.competition} />, {fixture.round_name} · {niceDate(fixture.date)} · {koText(fixture)}
         </p>
         <div className="versus big-versus">
           <div>

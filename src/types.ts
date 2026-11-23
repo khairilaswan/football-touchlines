@@ -272,6 +272,7 @@ export interface FixtureRow {
   penalties: [number, number] | null;
   extra_time: boolean;
   attendance: number | null;
+  away_attendance?: number | null;
   /** 1 or 2 for the legs of a two-legged tie, 0 otherwise. */
   leg: number;
   /** Aggregate after a second leg: home side's, away side's. */
@@ -1415,6 +1416,7 @@ export interface AiConfig {
   wizard_done: boolean;
   local_model: string | null;
   gpu_layers: number;
+  threads?: number | null;
   context: number;
   provider: string;
   base_url: string | null;
@@ -1528,6 +1530,7 @@ export interface AiTest {
   text: string;
   model: string;
   millis: number;
+  tokens_per_sec?: number | null;
 }
 
 export type Who =
@@ -1701,9 +1704,14 @@ export interface TalkView {
   agenda_items: [import("./agenda/types").Topic, string, string][];
   /** People who would feel unheard if the talk ended now. */
   unheard: { who: Who; name: string }[];
+  language_status?: "clear" | "limited" | "barrier";
+  language_note?: string | null;
+  language_course?: string | null;
+  suggested_replies?: { tone: string; text: string }[];
   voice: "classic" | "local" | "online";
   ai_note: string | null;
   prompt_tokens: number | null;
+  tokens_per_sec?: number | null;
 }
 
 export interface TalkSummary {
@@ -2303,6 +2311,8 @@ export interface LiveStart {
   side: number;
   controls: boolean;
   stadium: string;
+  attendance?: number;
+  away_attendance?: number;
   weather: string;
   conditions?: MatchConditions;
   fps: number;
@@ -2314,6 +2324,68 @@ export interface LiveStart {
   snapshot: LiveSnapshot;
   /** The manager is serving a touchline ban and watches from the stands. */
   touchline_ban?: boolean;
+}
+
+export interface CompStatRow {
+  player_id: Id;
+  player: string;
+  club_id: Id | null;
+  club: string;
+  nation: string;
+  value: number;
+  apps: number;
+}
+
+export interface IntlStandingRow {
+  position: number;
+  code: string;
+  name: string;
+  played: number;
+  won: number;
+  drawn: number;
+  lost: number;
+  goal_difference: number;
+  points: number;
+}
+
+export interface IntlCompGroup {
+  name: string;
+  rows: IntlStandingRow[];
+}
+
+export interface PastWinnerRow {
+  season: number;
+  winner: string;
+  club_id: Id | null;
+  nation_code: string | null;
+}
+
+export interface CompetitionDetail {
+  title: string;
+  subtitle: string;
+  kind: "league" | "cup" | "continental" | "international";
+  nation: string;
+  nation_name: string;
+  intl_key: string | null;
+  competition_id: Id | null;
+  rules: [string, string][];
+  table: TableView | null;
+  cup: CupView | null;
+  fixtures: FixtureRow[];
+  intl_groups: IntlCompGroup[];
+  intl_fixtures: FixtureRow[];
+  top_scorers: CompStatRow[];
+  top_assists: CompStatRow[];
+  top_rated: CompStatRow[];
+  past_winners: PastWinnerRow[];
+}
+
+export interface HolidayStep {
+  date: string;
+  done: boolean;
+  played_today: boolean;
+  match_summary: string | null;
+  reason: string | null;
 }
 
 // ---- League statistics and the player profile (career/view.rs)

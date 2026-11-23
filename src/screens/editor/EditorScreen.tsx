@@ -1,8 +1,43 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { api, label } from "../../api";
 import type { Cell, EditorInfo, Grid, Id, Issue, MergeMode, Table } from "../../types";
+import Face, { BUILDS, HAIR_COLOURS, HAIR_STYLES, SKIN_TONES, lookFromSeed, type FaceLook } from "../../components/Face";
+import Kit, { type KitPattern } from "../../components/Kit";
+import Crest from "../../components/Crest";
+import { studioApi } from "../../studio/api";
+import { refreshArt, useStudioArt } from "../../studio/art";
+import type { Target } from "../../studio/types";
 
 const PAGE = 100;
+
+const KIT_PATTERNS: KitPattern[] = ["plain", "stripes", "hoops", "halves", "sash", "chevron", "pinstripes", "contrast_sleeves"];
+
+const SINGULAR: Record<Table, string> = {
+  clubs: "Club",
+  players: "Player",
+  staff: "Staff",
+  stadiums: "Stadium",
+  competitions: "Competition",
+  owners: "Owner",
+  referees: "Referee",
+  agents: "Agent",
+  agencies: "Agency",
+  media_outlets: "Media outlet",
+  journalists: "Journalist",
+  nations: "Nation",
+  regions: "Region",
+  cities: "City",
+  associations: "Association",
+};
+
+const PERSON_TARGET: Partial<Record<Table, "player" | "staff" | "owner" | "referee" | "agent" | "journalist">> = {
+  players: "player",
+  staff: "staff",
+  owners: "owner",
+  referees: "referee",
+  agents: "agent",
+  journalists: "journalist",
+};
 
 const DEFAULTS: Record<Table, string[]> = {
   clubs: ["name", "short_name", "town", "tier", "competition_id", "reputation", "fan_base", "finances.balance", "finances.wage_budget_weekly", "finances.transfer_budget"],
@@ -67,6 +102,8 @@ export default function EditorScreen({ inCareer = false, onChange }: { inCareer?
   const [allColumns, setAllColumns] = useState<string[]>([]);
   const [filter, setFilter] = useState("");
   const [page, setPage] = useState(0);
+  const [sortBy, setSortBy] = useState<string | null>(null);
+  const [sortDesc, setSortDesc] = useState(false);
   const [grid, setGrid] = useState<Grid | null>(null);
   const [editing, setEditing] = useState<{ id: Id; col: string; value: string } | null>(null);
   const [record, setRecord] = useState<Id | null>(null);
@@ -86,10 +123,10 @@ export default function EditorScreen({ inCareer = false, onChange }: { inCareer?
   const cols = useMemo(() => ["id", ...columns.filter((c) => c !== "id")], [columns]);
   const loadGrid = useCallback(() => {
     api
-      .editorGrid(table, cols, filter || null, page * PAGE, PAGE)
+      .editorGrid(table, cols, filter || null, page * PAGE, PAGE, sortBy, sortDesc)
       .then(setGrid)
       .catch((e) => setError(String(e)));
-  }, [table, cols, filter, page]);
+  }, [table, cols, filter, page, sortBy, sortDesc]);
   useEffect(() => {
     loadGrid();
   }, [loadGrid]);
@@ -98,6 +135,8 @@ export default function EditorScreen({ inCareer = false, onChange }: { inCareer?
     setTable(t);
     setColumns(DEFAULTS[t]);
     setPage(0);
+    setSortBy(null);
+    setSortDesc(false);
     setFilter("");
     setRecord(null);
     setPicking(false);
@@ -107,6 +146,16 @@ export default function EditorScreen({ inCareer = false, onChange }: { inCareer?
   useEffect(() => {
     api.editorColumns("clubs").then(setAllColumns);
   }, []);
+
+  const toggleSort = (col: string) => {
+    setPage(0);
+    if (sortBy === col) {
+      setSortDesc((d) => !d);
+    } else {
+      setSortBy(col);
+      setSortDesc(false);
+    }
+  };
 
   const changed = (msg: string, warn: string[] = []) => {
     setMessage(msg);
@@ -273,11 +322,26 @@ export default function EditorScreen({ inCareer = false, onChange }: { inCareer?
                 setPage(0);
               }}
             />
+            <button
+              className="primary"
+              onClick={async () => {
+                setError(null);
+                try {
+                  const newId = await api.editorAdd(table);
+                  changed(`Added new ${SINGULAR[table].toLowerCase()} (#${newId}).`);
+                  setRecord(newId);
+                } catch (err) {
+                  setError(String(err));
+                }
+              }}
+            >
+              + Add {SINGULAR[table]}
+            </button>
             <button className="secondary" onClick={() => setPicking((p) => !p)}>
               Columns
             </button>
             <span className="muted small">
-              {grid ? `${grid.total.toLocaleString()} records` : "Loading…"} · double-click a cell to edit
+              {grid ? `${grid.total.toLocaleString()} records` : "Loading…"} · click headers to sort · double-click a cell to edit
             </span>
             <span className="spacer" />
             <button className="secondary" disabled={page === 0} onClick={() => setPage(page - 1)}>
@@ -319,11 +383,20 @@ export default function EditorScreen({ inCareer = false, onChange }: { inCareer?
             <table className="grid">
               <thead>
                 <tr>
-                  {cols.map((c) => (
-                    <th key={c} title={c}>
-                      {c === "id" ? "Id" : colLabel(c)}
-                    </th>
-                  ))}
+                  {cols.map((c) => {
+                    const active = sortBy === c;
+                    return (
+                      <th
+                        key={c}
+                        title={`${c} — click to sort`}
+                        className={`sortable ${active ? "sorted" : ""}`}
+                        onClick={() => toggleSort(c)}
+                      >
+                        {c === "id" ? "Id" : colLabel(c)}
+                        {active ? (sortDesc ? " ▼" : " ▲") : ""}
+                      </th>
+                    );
+                  })}
                 </tr>
               </thead>
               <tbody>
@@ -379,6 +452,7 @@ export default function EditorScreen({ inCareer = false, onChange }: { inCareer?
           id={record}
           inCareer={inCareer}
           onClose={() => setRecord(null)}
+          onSelect={(newId) => setRecord(newId)}
           onSaved={(msg, warn) => changed(msg, warn)}
           onAction={(action, done) => run(() => api.editorGenerate(action, record), done)}
           onError={setError}
@@ -388,11 +462,25 @@ export default function EditorScreen({ inCareer = false, onChange }: { inCareer?
   );
 }
 
+function readAsDataUrl(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result));
+    reader.onerror = () => reject(new Error("Could not read image file."));
+    reader.readAsDataURL(file);
+  });
+}
+
+function hexOr(s: string, fallback: string): string {
+  return /^#[0-9a-fA-F]{6}$/.test(s.trim()) ? s.trim() : fallback;
+}
+
 function RecordForm({
   table,
   id,
   inCareer,
   onClose,
+  onSelect,
   onSaved,
   onAction,
   onError,
@@ -401,6 +489,7 @@ function RecordForm({
   id: Id;
   inCareer: boolean;
   onClose: () => void;
+  onSelect: (id: Id) => void;
   onSaved: (msg: string, warnings: string[]) => void;
   onAction: (action: string, done?: string) => void;
   onError: (e: string) => void;
@@ -408,11 +497,15 @@ function RecordForm({
   const [fields, setFields] = useState<[string, Cell][]>([]);
   const [edits, setEdits] = useState<Record<string, string>>({});
   const [title, setTitle] = useState("");
+  const [uploadMsg, setUploadMsg] = useState<string | null>(null);
+  const [uploading, setUploading] = useState(false);
+
   const load = useCallback(
     () =>
       api.editorRecord(table, id).then((r) => {
         setFields(flatten(r));
         setEdits({});
+        setUploadMsg(null);
         const person = r.person as Record<string, string> | undefined;
         setTitle(typeof r.name === "string" ? r.name : person ? `${person.first_name} ${person.last_name}` : `${table} ${id}`);
       }),
@@ -422,12 +515,69 @@ function RecordForm({
     load().catch((e) => onError(String(e)));
   }, [load, onError]);
 
+  const fieldMap = useMemo(() => new Map(fields), [fields]);
+  const val = (path: string, fallback = "") => edits[path] ?? show(fieldMap.get(path) ?? fallback);
+  const setField = (path: string, value: string) => setEdits((prev) => ({ ...prev, [path]: value }));
+
+  const personKind = PERSON_TARGET[table];
+  const studioTarget: Target | null = personKind
+    ? { kind: personKind, id }
+    : table === "clubs"
+      ? { kind: "club", id }
+      : null;
+  const studioSlot = table === "clubs" ? "crest" : "face";
+  const studioArt = useStudioArt(studioTarget, studioSlot);
+
+  const uploadImage = async (file: File | undefined) => {
+    if (!file || !studioTarget) return;
+    setUploading(true);
+    setUploadMsg(null);
+    try {
+      const dataUrl = await readAsDataUrl(file);
+      const view = await studioApi.upload(studioTarget, studioSlot, dataUrl, true);
+      const latest = [...view.pictures].sort((a, b) => b.created - a.created)[0];
+      if (latest) {
+        await studioApi.choose(studioTarget, studioSlot, latest.id);
+      }
+      refreshArt();
+      setUploadMsg(table === "clubs" ? "Club crest uploaded and applied." : "Portrait uploaded and applied.");
+    } catch (e) {
+      onError(String(e));
+    } finally {
+      setUploading(false);
+    }
+  };
+
+  const clearImage = async () => {
+    if (!studioTarget) return;
+    setUploading(true);
+    try {
+      await studioApi.choose(studioTarget, studioSlot, null);
+      refreshArt();
+      setUploadMsg("Reverted to generated artwork.");
+    } catch (e) {
+      onError(String(e));
+    } finally {
+      setUploading(false);
+    }
+  };
+
   const save = async () => {
     try {
       const changes = Object.entries(edits) as [string, Cell][];
       const r = await api.editorUpdate(table, id, changes);
       onSaved(`Saved ${changes.length} change${changes.length === 1 ? "" : "s"} to ${title}.`, r.warnings);
       await load();
+    } catch (e) {
+      onError(String(e));
+    }
+  };
+
+  const duplicate = async () => {
+    try {
+      const newId = await api.editorDuplicate(table, id);
+      onSaved(`Duplicated ${title} as #${newId}.`, []);
+      onSelect(newId);
     } catch (e) {
       onError(String(e));
     }
@@ -443,6 +593,66 @@ function RecordForm({
     return [...g.entries()];
   }, [fields]);
 
+  const hasAppearance = fieldMap.has("appearance.skin_tone");
+  const liveLook: FaceLook = hasAppearance
+    ? {
+        skin_tone: Math.max(1, Math.min(6, Number(val("appearance.skin_tone", "3")) || 3)),
+        hair_style: val("appearance.hair_style", "Short crop") || "Short crop",
+        hair_colour: val("appearance.hair_colour", "Brown") || "Brown",
+        build: val("appearance.build", "athletic") || "athletic",
+        face_seed: Number(val("appearance.face_seed", String(id))) || id,
+      }
+    : lookFromSeed(`${table}-${id}`);
+
+  const renderKitEditor = (prefix: "home_kit" | "away_kit", heading: string) => {
+    const primary = hexOr(val(`${prefix}.primary`, "#2b5caa"), "#2b5caa");
+    const secondary = hexOr(val(`${prefix}.secondary`, "#ffffff"), "#ffffff");
+    const shorts = hexOr(val(`${prefix}.shorts`, secondary), secondary);
+    const socks = hexOr(val(`${prefix}.socks`, primary), primary);
+    const pattern = (KIT_PATTERNS.includes(val(`${prefix}.pattern`, "plain") as KitPattern)
+      ? val(`${prefix}.pattern`, "plain")
+      : "plain") as KitPattern;
+
+    return (
+      <div className="editor-kit-box">
+        <div className="row tight">
+          <Kit primary={primary} secondary={secondary} pattern={pattern} size={64} />
+          <div>
+            <strong>{heading}</strong>
+            <div className="row tight" style={{ marginTop: 6, flexWrap: "wrap" }}>
+              <label className="small">
+                Primary{" "}
+                <input type="color" value={primary} onChange={(e) => setField(`${prefix}.primary`, e.target.value)} />
+              </label>
+              <label className="small">
+                Secondary{" "}
+                <input type="color" value={secondary} onChange={(e) => setField(`${prefix}.secondary`, e.target.value)} />
+              </label>
+              <label className="small">
+                Shorts{" "}
+                <input type="color" value={shorts} onChange={(e) => setField(`${prefix}.shorts`, e.target.value)} />
+              </label>
+              <label className="small">
+                Socks{" "}
+                <input type="color" value={socks} onChange={(e) => setField(`${prefix}.socks`, e.target.value)} />
+              </label>
+            </div>
+            <label className="field" style={{ marginTop: 6 }}>
+              <span className="small muted">Pattern</span>
+              <select value={pattern} onChange={(e) => setField(`${prefix}.pattern`, e.target.value)}>
+                {KIT_PATTERNS.map((p) => (
+                  <option key={p} value={p}>
+                    {label(p)}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
+        </div>
+      </div>
+    );
+  };
+
   return (
     <div className="drawer-backdrop" onClick={onClose}>
       <aside className="drawer wide" onClick={(e) => e.stopPropagation()}>
@@ -453,6 +663,9 @@ function RecordForm({
         <div className="row wrap tight">
           <button onClick={save} disabled={Object.keys(edits).length === 0}>
             Save {Object.keys(edits).length || ""} changes
+          </button>
+          <button className="secondary" onClick={duplicate}>
+            Duplicate
           </button>
           {table === "players" && (
             <>
@@ -494,6 +707,174 @@ function RecordForm({
             </button>
           )}
         </div>
+
+        {personKind && (
+          <section className="card editor-visual-card">
+            <h3>Face &amp; portrait editor</h3>
+            <div className="row wrap" style={{ alignItems: "flex-start", gap: 16 }}>
+              <div style={{ textAlign: "center" }}>
+                {studioArt ? (
+                  <img
+                    src={studioArt.url}
+                    alt={title}
+                    width={88}
+                    height={88}
+                    style={{ borderRadius: 12, objectFit: "cover", border: "1px solid var(--border)" }}
+                  />
+                ) : (
+                  <Face look={liveLook} size={88} />
+                )}
+                <div className="row tight" style={{ marginTop: 8, justifyContent: "center" }}>
+                  <label className="button secondary small" style={{ cursor: "pointer" }}>
+                    {uploading ? "Uploading…" : "Upload photo"}
+                    <input
+                      type="file"
+                      accept="image/*"
+                      style={{ display: "none" }}
+                      disabled={uploading}
+                      onChange={(e) => uploadImage(e.target.files?.[0])}
+                    />
+                  </label>
+                  {studioArt && (
+                    <button className="secondary small" disabled={uploading} onClick={clearImage}>
+                      Reset
+                    </button>
+                  )}
+                </div>
+              </div>
+              {hasAppearance && (
+                <div style={{ flex: 1, minWidth: 220 }}>
+                  <div className="form-grid">
+                    <label className="field">
+                      <span>Skin tone</span>
+                      <div className="row tight">
+                        {SKIN_TONES.map((hex, idx) => {
+                          const tone = idx + 1;
+                          return (
+                            <button
+                              key={tone}
+                              type="button"
+                              title={`Skin tone ${tone}`}
+                              onClick={() => setField("appearance.skin_tone", String(tone))}
+                              style={{
+                                width: 22,
+                                height: 22,
+                                padding: 0,
+                                borderRadius: "50%",
+                                background: hex,
+                                border: liveLook.skin_tone === tone ? "2px solid var(--accent)" : "1px solid var(--border)",
+                              }}
+                            />
+                          );
+                        })}
+                      </div>
+                    </label>
+                    <label className="field">
+                      <span>Hair style</span>
+                      <select
+                        value={liveLook.hair_style}
+                        onChange={(e) => setField("appearance.hair_style", e.target.value)}
+                      >
+                        {!HAIR_STYLES.includes(liveLook.hair_style) && (
+                          <option value={liveLook.hair_style}>{liveLook.hair_style}</option>
+                        )}
+                        {HAIR_STYLES.map((hs) => (
+                          <option key={hs} value={hs}>
+                            {hs}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    <label className="field">
+                      <span>Hair colour</span>
+                      <select
+                        value={liveLook.hair_colour}
+                        onChange={(e) => setField("appearance.hair_colour", e.target.value)}
+                      >
+                        {!(liveLook.hair_colour in HAIR_COLOURS) && (
+                          <option value={liveLook.hair_colour}>{liveLook.hair_colour}</option>
+                        )}
+                        {Object.keys(HAIR_COLOURS).map((hc) => (
+                          <option key={hc} value={hc}>
+                            {hc}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    <label className="field">
+                      <span>Build</span>
+                      <select value={liveLook.build} onChange={(e) => setField("appearance.build", e.target.value)}>
+                        {BUILDS.map((b) => (
+                          <option key={b} value={b}>
+                            {label(b)}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  </div>
+                  <div className="row tight" style={{ marginTop: 8 }}>
+                    <button
+                      type="button"
+                      className="secondary small"
+                      onClick={() => setField("appearance.face_seed", String(Math.floor(Math.random() * 9_000_000) + 1))}
+                    >
+                      Randomise facial features
+                    </button>
+                    <span className="muted small">Remember to click Save changes to keep face edits.</span>
+                  </div>
+                </div>
+              )}
+            </div>
+            {uploadMsg && <p className="small good" style={{ marginTop: 8 }}>{uploadMsg}</p>}
+          </section>
+        )}
+
+        {table === "clubs" && (
+          <section className="card editor-visual-card">
+            <h3>Club crest &amp; kit editor</h3>
+            <div className="row wrap" style={{ alignItems: "center", gap: 16, marginBottom: 12 }}>
+              <Crest
+                club={id}
+                seed={Number(val("crest_seed", String(id))) || id}
+                primary={hexOr(val("home_kit.primary", "#2b5caa"), "#2b5caa")}
+                secondary={hexOr(val("home_kit.secondary", "#ffffff"), "#ffffff")}
+                code={val("short_name", "")}
+                size={68}
+                title={title}
+              />
+              <div className="row tight wrap">
+                <label className="button secondary small" style={{ cursor: "pointer" }}>
+                  {uploading ? "Uploading…" : "Upload club crest"}
+                  <input
+                    type="file"
+                    accept="image/*"
+                    style={{ display: "none" }}
+                    disabled={uploading}
+                    onChange={(e) => uploadImage(e.target.files?.[0])}
+                  />
+                </label>
+                {studioArt && (
+                  <button className="secondary small" disabled={uploading} onClick={clearImage}>
+                    Revert crest
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="secondary small"
+                  onClick={() => setField("crest_seed", String(Math.floor(Math.random() * 9_000_000) + 1))}
+                >
+                  Randomise generated badge
+                </button>
+              </div>
+            </div>
+            <div className="editor-kits-grid">
+              {renderKitEditor("home_kit", "Home kit")}
+              {renderKitEditor("away_kit", "Away kit")}
+            </div>
+            {uploadMsg && <p className="small good" style={{ marginTop: 8 }}>{uploadMsg}</p>}
+          </section>
+        )}
+
         {groups.map(([head, list]) => (
           <section key={head || "main"}>
             {head && <h3>{label(head)}</h3>}

@@ -84,6 +84,9 @@ pub struct FixtureResult {
     pub penalties: Option<(u8, u8)>,
     pub goals: Vec<GoalNote>,
     pub attendance: u32,
+    /// Travelling away supporters included in `attendance`.
+    #[serde(default)]
+    pub away_attendance: u32,
     /// Both sides' numbers (home first), for the league-wide analytics.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stats: Option<[ResultStats; 2]>,

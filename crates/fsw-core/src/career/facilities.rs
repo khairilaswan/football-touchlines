@@ -328,6 +328,28 @@ pub enum Answer {
 }
 
 /// Saved with the career.
+/// A statue erected outside the stadium honouring a club legend.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct Statue {
+    pub id: u32,
+    pub honouree: String,
+    pub role: String,
+    pub built_date: Date,
+    pub cost: i64,
+}
+
+/// An overseas / out-of-city satellite youth academy producing local prospects.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct SatelliteAcademy {
+    pub id: u32,
+    pub nation: String,
+    pub nation_name: String,
+    pub city: String,
+    pub built_date: Date,
+    pub cost: i64,
+    pub upkeep_weekly: i64,
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 pub struct Facilities {
     /// The club these facilities belong to (0 until set up).
@@ -343,6 +365,10 @@ pub struct Facilities {
     pub proposals: Vec<Proposal>,
     #[serde(default)]
     pub situations: Vec<Situation>,
+    #[serde(default)]
+    pub statues: Vec<Statue>,
+    #[serde(default)]
+    pub satellites: Vec<SatelliteAcademy>,
     #[serde(default)]
     pub next_id: u32,
     /// Last day a visit could bring a situation.
@@ -1132,6 +1158,16 @@ pub struct SituationRow {
 }
 
 #[derive(Debug, Clone, Serialize)]
+pub struct SatelliteOption {
+    pub nation: String,
+    pub nation_name: String,
+    pub city: String,
+    pub youth_rating: u8,
+    pub build_cost: i64,
+    pub upkeep_weekly: i64,
+}
+
+#[derive(Debug, Clone, Serialize)]
 pub struct FacilitiesView {
     pub club: String,
     pub seat: &'static str,
@@ -1145,9 +1181,147 @@ pub struct FacilitiesView {
     pub proposals: Vec<ProposalRow>,
     pub situations: Vec<SituationRow>,
     pub projects: Vec<Project>,
+    pub statues: Vec<Statue>,
+    pub satellites: Vec<SatelliteAcademy>,
+    pub statue_cost: i64,
+    pub statue_candidates: Vec<(String, String)>,
+    pub satellite_options: Vec<SatelliteOption>,
     pub log: Vec<(Date, String)>,
     pub training_factor: f64,
     pub rules: Vec<String>,
+}
+
+pub fn statue_cost(world: &World, club: Id) -> i64 {
+    let t = tier_index(tier(world, club));
+    UNIT_COST()[t] * 2
+}
+
+pub fn satellite_cost(world: &World, club: Id, youth_rating: u8) -> (i64, i64) {
+    let t = tier_index(tier(world, club));
+    let mult = 0.7 + f64::from(youth_rating) / 100.0;
+    let build = ((UNIT_COST()[t] as f64 * 6.0 * mult) / 10_000.0).round() as i64 * 10_000;
+    let wk = ((UNIT_UPKEEP()[t] as f64 * 3.5 * mult) / 500.0).round() as i64 * 500;
+    (build.max(150_000), wk.max(1_500))
+}
+
+/// Request the board to build a statue outside the stadium honouring a club legend.
+pub fn request_statue(world: &mut World, career: &mut Career, honouree: &str, role: &str) -> Result<String, String> {
+    if !career.seat.at_club() || career.sacked {
+        return Err("You must be at a club to request a statue.".into());
+    }
+    let name = honouree.trim();
+    if name.is_empty() {
+        return Err("Enter who the statue should honour.".into());
+    }
+    let role = if role.trim().is_empty() { "Club Legend" } else { role.trim() };
+    if career.facilities.statues.iter().any(|s| s.honouree.eq_ignore_ascii_case(name)) {
+        return Err(format!("There is already a statue of {name} outside the stadium."));
+    }
+    if career.facilities.statues.len() >= 6 {
+        return Err("The stadium plaza already holds six statues.".into());
+    }
+    let club = career.club_id;
+    let cost = statue_cost(world, club);
+    let balance = world.club(club).map(|c| c.finances.balance).unwrap_or(0);
+    if balance < cost {
+        return Err(format!("The club needs {} in the bank to commission the statue.", money(cost)));
+    }
+    // Board approval check (owners approve directly; managers/directors need solid board confidence).
+    let board_conf = career.clubs.get(&club).map(|c| c.board_confidence).unwrap_or(60.0);
+    if !career.seat.owner && board_conf < 45.0 {
+        return Err("The board declined the statue request — improve board confidence first.".into());
+    }
+    if let Some(c) = world.clubs.iter_mut().find(|c| c.id == club) {
+        c.finances.balance -= cost;
+        c.fan_base = (f64::from(c.fan_base) * 1.02).round() as u32;
+        c.reputation = c.reputation.saturating_add(1).min(99);
+    }
+    if let Some(cs) = career.clubs.get_mut(&club) {
+        cs.ledger.fees_and_bonuses += cost;
+    }
+    career.facilities.next_id += 1;
+    let id = career.facilities.next_id;
+    let today = career.date;
+    career.facilities.statues.push(Statue { id, honouree: name.to_string(), role: role.to_string(), built_date: today, cost });
+    let msg = format!("Unveiled a bronze statue of {name} ({role}) outside the stadium ({}).", money(cost));
+    career.facilities.log.push((today, msg.clone()));
+    if career.facilities.log.len() > LOG_KEPT {
+        career.facilities.log.remove(0);
+    }
+    let cname = world.club(club).map(|c| c.name.clone()).unwrap_or_default();
+    crate::career::news::press(
+        world,
+        career,
+        "Statue unveiled",
+        &format!("{cname} have unveiled a permanent statue honouring {name} ({role}) outside the stadium to cheers from supporters."),
+        vec![club],
+        vec![],
+    );
+    Ok(msg)
+}
+
+/// Request the board to build a satellite youth academy in another country or city.
+pub fn request_satellite_academy(world: &mut World, career: &mut Career, nation: &str, city: &str) -> Result<String, String> {
+    if !career.seat.at_club() || career.sacked {
+        return Err("You must be at a club to request a satellite youth academy.".into());
+    }
+    let nation = nation.trim().to_uppercase();
+    let city = city.trim();
+    if nation.is_empty() || city.is_empty() {
+        return Err("Choose a country and city for the satellite youth academy.".into());
+    }
+    if career.facilities.satellites.len() >= 3 {
+        return Err("The club can operate at most three satellite youth academies.".into());
+    }
+    if career.facilities.satellites.iter().any(|s| s.nation == nation && s.city.eq_ignore_ascii_case(city)) {
+        return Err(format!("The club already runs a satellite academy in {city}."));
+    }
+    let club = career.club_id;
+    let yr = world.nations.iter().find(|n| n.code == nation).map(|n| n.record.youth_rating).unwrap_or(55);
+    let (cost, wk) = satellite_cost(world, club, yr);
+    let balance = world.club(club).map(|c| c.finances.balance).unwrap_or(0);
+    if balance < cost {
+        return Err(format!("The club needs {} to open a satellite academy in {city}.", money(cost)));
+    }
+    let board_conf = career.clubs.get(&club).map(|c| c.board_confidence).unwrap_or(60.0);
+    if !career.seat.owner && board_conf < 50.0 {
+        return Err("The board turned down the satellite academy proposal — earn stronger backing first.".into());
+    }
+    let nation_name = world.nation_name(&nation);
+    if let Some(c) = world.clubs.iter_mut().find(|c| c.id == club) {
+        c.finances.balance -= cost;
+        c.fan_base = (f64::from(c.fan_base) * 1.03).round() as u32;
+    }
+    if let Some(cs) = career.clubs.get_mut(&club) {
+        cs.ledger.fees_and_bonuses += cost;
+    }
+    career.facilities.next_id += 1;
+    let id = career.facilities.next_id;
+    let today = career.date;
+    career.facilities.satellites.push(SatelliteAcademy {
+        id,
+        nation: nation.clone(),
+        nation_name: nation_name.clone(),
+        city: city.to_string(),
+        built_date: today,
+        cost,
+        upkeep_weekly: wk,
+    });
+    let msg = format!("Opened satellite youth academy in {city}, {nation_name} ({} build, {}/wk upkeep).", money(cost), money(wk));
+    career.facilities.log.push((today, msg.clone()));
+    if career.facilities.log.len() > LOG_KEPT {
+        career.facilities.log.remove(0);
+    }
+    let cname = world.club(club).map(|c| c.name.clone()).unwrap_or_default();
+    crate::career::news::press(
+        world,
+        career,
+        "Overseas academy launched",
+        &format!("{cname} have opened a new satellite youth academy in {city}, {nation_name}, widening their talent pipeline."),
+        vec![club],
+        vec![],
+    );
+    Ok(msg)
 }
 
 fn meeting_text(career: &Career, id: Option<u32>) -> Option<String> {
@@ -1243,19 +1417,58 @@ pub fn view(world: &World, career: &Career) -> FacilitiesView {
     }
     let mut log = career.facilities.log.clone();
     log.reverse();
+    let mut statue_candidates: Vec<(String, String)> = Vec::new();
+    // Club icons / legends from chronicle or top senior players & manager.
+    let mut stars: Vec<&crate::model::Player> = world.squad(club).collect();
+    stars.sort_by(|a, b| b.ability.cmp(&a.ability));
+    for p in stars.into_iter().take(6) {
+        statue_candidates.push((p.person.full_name(), format!("Club Star ({:?})", p.position)));
+    }
+    if let Some(mgr_name) = career.profile.name() {
+        if !mgr_name.is_empty() {
+            statue_candidates.push((mgr_name, "Manager".into()));
+        }
+    }
+    let mut satellite_options: Vec<SatelliteOption> = Vec::new();
+    for n in &world.nations {
+        let city = world
+            .cities
+            .iter()
+            .filter(|c| c.nation == n.code)
+            .max_by_key(|c| c.population_k)
+            .map(|c| c.name.clone())
+            .unwrap_or_else(|| n.name.clone());
+        let yr = n.record.youth_rating.max(40);
+        let (build_cost, upkeep_weekly) = satellite_cost(world, club, yr);
+        satellite_options.push(SatelliteOption {
+            nation: n.code.clone(),
+            nation_name: n.name.clone(),
+            city,
+            youth_rating: yr,
+            build_cost,
+            upkeep_weekly,
+        });
+    }
+    satellite_options.sort_by(|a, b| b.youth_rating.cmp(&a.youth_rating).then(a.nation_name.cmp(&b.nation_name)));
+    let sat_upkeep: i64 = career.facilities.satellites.iter().map(|s| s.upkeep_weekly).sum();
     FacilitiesView {
         club: world.club(club).map(|c| c.name.clone()).unwrap_or_default(),
         seat,
         can_act,
         spot_limit: limit,
         balance: world.club(club).map(|c| c.finances.balance).unwrap_or(0),
-        upkeep_weekly: upkeep(world, career),
+        upkeep_weekly: upkeep(world, career) + sat_upkeep,
         training_ground: career.facilities.training_ground.clone(),
         stadium: world.club(club).and_then(|c| world.stadium(c.stadium_id)).cloned(),
         facilities,
         proposals,
         situations,
         projects: career.facilities.projects.clone(),
+        statues: career.facilities.statues.clone(),
+        satellites: career.facilities.satellites.clone(),
+        statue_cost: statue_cost(world, club),
+        statue_candidates,
+        satellite_options,
         log,
         training_factor: (training_factor(world, career, club) * 1000.0).round() / 1000.0,
         rules,

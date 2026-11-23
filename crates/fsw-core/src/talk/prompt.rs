@@ -247,6 +247,29 @@ pub fn persona(world: &World, career: &Career, who: Who) -> String {
     }
     let rel = relations::get(world, career, who, Who::User);
     s.push_str(&format!(" You are talking to {}; {}.", super::user_title(world, career), feeling(rel)));
+    let lang = super::shared_language_clarity(world, career, who);
+    match lang.status {
+        "limited" => {
+            s.push_str(&format!(
+                " Language note: your {} is still limited ({}% fluency) — speak in shorter, slightly broken sentences and occasionally search for a word.",
+                lang.language, lang.fluency
+            ));
+        }
+        "barrier" => {
+            if let Some(tr) = &lang.translator {
+                s.push_str(&format!(
+                    " Language note: you barely speak {} ({}% fluency), so {} is translating for you in this conversation.",
+                    lang.language, lang.fluency, tr
+                ));
+            } else {
+                s.push_str(&format!(
+                    " Language note: you speak almost no {} ({}% fluency) and there is no translator here — struggle visibly to understand and reply in very broken phrases or ask them to repeat slowly.",
+                    lang.language, lang.fluency
+                ));
+            }
+        }
+        _ => {}
+    }
     s
 }
 

@@ -54,3 +54,24 @@ pub(crate) fn match_forecast(state: State<AppState>, fixture: u32) -> Result<fsw
         Ok(fsw_core::career::extra::conditions::forecast(w, c, &f))
     })
 }
+
+/// Rule #14: full details (tables, groups, fixtures, stats, rules and past
+/// winners) for any club competition or international competition edition.
+#[tauri::command(async)]
+pub(crate) fn competition_detail(
+    state: State<AppState>,
+    competition_id: Option<fsw_core::model::Id>,
+    intl_key: Option<String>,
+) -> Result<fsw_core::career::view::CompetitionDetail, String> {
+    with_career(&state, |w, c, _| {
+        fsw_core::career::view::competition_detail(w, c, competition_id, intl_key.as_deref())
+            .ok_or_else(|| "Competition details not found.".to_string())
+    })
+}
+
+/// Advances a single day of an interruptible holiday so the player can return immediately at any time.
+#[tauri::command(async)]
+pub(crate) fn holiday_step(state: State<AppState>, until: String) -> Result<fsw_core::career::extra::worldhub::HolidayStep, String> {
+    let target = fsw_core::date::Date::parse(&until).ok_or("Invalid return date (YYYY-MM-DD).")?;
+    with_career(&state, |w, c, p| fsw_core::career::extra::worldhub::holiday_step(w, c, p, target))
+}

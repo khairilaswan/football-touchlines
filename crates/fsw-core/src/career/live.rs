@@ -83,6 +83,10 @@ pub struct LiveStart {
     pub side: u8,
     pub controls: bool,
     pub stadium: String,
+    #[serde(default)]
+    pub attendance: u32,
+    #[serde(default)]
+    pub away_attendance: u32,
     pub weather: Weather,
     /// Weather, pitch, temperature and the referee.
     pub conditions: super::extra::conditions::Conditions,
@@ -159,6 +163,8 @@ pub fn start(world: &World, career: &Career) -> Result<(LiveSession, LiveStart),
         side: side as u8,
         controls,
         stadium: prep.stadium.clone(),
+        attendance: prep.attendance,
+        away_attendance: prep.away_attendance,
         weather: prep.weather,
         conditions: prep.conditions.clone(),
         fps: live.fps(),
