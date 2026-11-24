@@ -16,11 +16,11 @@ export default function Background({
         const rows = list.filter((f) => f.group === g);
         if (rows.length === 0) return null;
         return (
-          <section key={g}>
+          <section key={g} className="bg-card">
             <h3>{g}</h3>
-            <dl className="facts">
+            <dl className="bg-facts">
               {rows.map((f) => (
-                <div key={f.label} style={{ display: "contents" }}>
+                <div key={f.label} className="bg-fact-row">
                   <dt>{f.label}</dt>
                   <dd>{f.value}</dd>
                 </div>

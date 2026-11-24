@@ -3081,6 +3081,8 @@ export interface ConfrontView {
   banned: boolean;
   blocked: string | null;
   ready_in: number;
+  cooldown_mins?: number;
+  last_minute?: number | null;
   log: Clash[];
   bans_left: number;
 }

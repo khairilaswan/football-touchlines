@@ -210,6 +210,16 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
   useEffect(() => {
     if (start.controls) api.matchConfrontView().then(setTouch).catch(() => undefined);
   }, [start.controls]);
+  // Expandable pitch & collapsible sidebars / bottom bar (persisted per user).
+  const [hideLeft, setHideLeft] = useState(() => localStorage.getItem("fsw.live.hideLeft") === "1");
+  const [hideRight, setHideRight] = useState(() => localStorage.getItem("fsw.live.hideRight") === "1");
+  const [hideBottom, setHideBottom] = useState(() => localStorage.getItem("fsw.live.hideBottom") === "1");
+  const [expanded, setExpanded] = useState(false);
+  useEffect(() => {
+    localStorage.setItem("fsw.live.hideLeft", hideLeft ? "1" : "0");
+    localStorage.setItem("fsw.live.hideRight", hideRight ? "1" : "0");
+    localStorage.setItem("fsw.live.hideBottom", hideBottom ? "1" : "0");
+  }, [hideLeft, hideRight, hideBottom]);
   // On a narrow window the right column folds into the left one's tabs.
   const [narrow, setNarrow] = useState(() => window.innerWidth <= 1280);
   useEffect(() => {
@@ -350,6 +360,17 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
     return s;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [frame, latest]);
+
+  // Keep "Around you" cooldown & refill state live as match minutes advance.
+  const latestClockMin = latest.minute + latest.stoppage;
+  useEffect(() => {
+    if (!start.controls || !touch) return;
+    if (touch.banned || touch.sent_off !== null) return;
+    if (touch.ready_in > 0 || touch.blocked) {
+      api.matchConfrontView().then(setTouch).catch(() => undefined);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [start.controls, latestClockMin]);
 
   // Shouts and talks: the pitch shows a banner as one is given, and a bubble
   // by each player it reached for a few match minutes. A shout lands at the
@@ -1925,10 +1946,79 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
   const tabWins = narrow ? [...leftWins, ...rightWins] : leftWins;
   const activeTab = tabWins.find((w) => w.id === leftTab) ?? tabWins[0];
   const GROW: WinId[] = ["commentary", "events", "scores", "ratings", "touchline"];
+  const showLeft = !expanded && !hideLeft && tabWins.length > 0;
+  const showRight = !expanded && !hideRight && !narrow && rightWins.length > 0;
+  const showBottom = !expanded && !hideBottom;
+  const toggleExpand = () => {
+    setExpanded((e) => !e);
+  };
 
   return (
-    <div className={`live ${tabWins.length === 0 ? "no-left" : ""} ${narrow || rightWins.length === 0 ? "no-right" : ""}`}>
+    <div className={`live ${!showLeft ? "no-left" : ""} ${!showRight ? "no-right" : ""} ${expanded ? "expanded" : ""} ${!showBottom ? "no-bottom" : ""}`}>
       <header className="live-top">
+        <div className="live-top-left" aria-label="Match layout controls">
+          <button
+            type="button"
+            className={`secondary small layout-btn ${expanded ? "active" : ""}`}
+            onClick={toggleExpand}
+            data-tip={expanded ? "Exit expanded pitch view" : "Expand match pitch (hides sidebars & bottom bar)"}
+            aria-pressed={expanded}
+          >
+            {expanded ? "⤢ Restore" : "⛶ Expand"}
+          </button>
+          {tabWins.length > 0 && (
+            <button
+              type="button"
+              className={`secondary small layout-btn ${showLeft ? "active" : ""}`}
+              onClick={() => {
+                if (expanded) {
+                  setExpanded(false);
+                  setHideLeft(false);
+                } else {
+                  setHideLeft((v) => !v);
+                }
+              }}
+              data-tip={showLeft ? "Hide left sidebar" : "Show left sidebar"}
+              aria-pressed={showLeft}
+            >
+              ◧
+            </button>
+          )}
+          {!narrow && rightWins.length > 0 && (
+            <button
+              type="button"
+              className={`secondary small layout-btn ${showRight ? "active" : ""}`}
+              onClick={() => {
+                if (expanded) {
+                  setExpanded(false);
+                  setHideRight(false);
+                } else {
+                  setHideRight((v) => !v);
+                }
+              }}
+              data-tip={showRight ? "Hide right sidebar" : "Show right sidebar"}
+              aria-pressed={showRight}
+            >
+              ◨
+            </button>
+          )}
+          <button
+            type="button"
+            className={`secondary small layout-btn ${showBottom ? "active" : ""}`}
+            onClick={() => {
+              if (expanded) {
+                setExpanded(false);
+                setHideBottom(false);
+              } else {
+                setHideBottom((v) => !v);
+              }
+            }}
+            data-tip={showBottom ? "Hide bottom bar" : "Show bottom bar"}
+            aria-pressed={showBottom}
+          >
+            ⬓
+          </button>
+        </div>
         <div className="team home">
           <span className="kit-dot" style={{ background: home.kit_primary, borderColor: home.kit_secondary }} />
           {home.name}
@@ -1996,7 +2086,7 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
       </header>
 
       <div className="live-body">
-        {tabWins.length > 0 && (
+        {showLeft && (
           <div className="live-col">
             <div className="live-panel">
               {tabWins.length > 1 ? (
@@ -2093,9 +2183,9 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
               </div>
             )}
             {eventPill && !varBanner && !flash && (
-              <div key={eventPill.key} className={`event-pill pill-${eventPill.tone}`} role="status">
-                <span className="event-pill-tag">{eventPill.tag}</span>
-                <span className="event-pill-detail">{eventPill.detail}</span>
+              <div key={eventPill.key} className={`pitch-event-pill pill-${eventPill.tone}`} role="status">
+                <span className="pitch-event-pill-tag">{eventPill.tag}</span>
+                <span className="pitch-event-pill-detail">{eventPill.detail}</span>
               </div>
             )}
             {replay && (
@@ -2114,17 +2204,19 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
               </div>
             )}
           </div>
-          <div className="ticker-line" aria-live="polite">
-            {lastLine ? (
-              <>
-                <span className="muted minute">{lastLine.minute}</span> {lastLine.speaker && <strong>🎙 {lastLine.speaker}: </strong>}
-                {lastLine.speaker ? <Spoken text={lastLine.text} /> : lastLine.text}
-              </>
-            ) : (
-              <span className="muted">Waiting for kick-off.</span>
-            )}
-          </div>
-          {frameCount > 1 && (
+          {!expanded && (
+            <div className="ticker-line" aria-live="polite">
+              {lastLine ? (
+                <>
+                  <span className="muted minute">{lastLine.minute}</span> {lastLine.speaker && <strong>🎙 {lastLine.speaker}: </strong>}
+                  {lastLine.speaker ? <Spoken text={lastLine.text} /> : lastLine.text}
+                </>
+              ) : (
+                <span className="muted">Waiting for kick-off.</span>
+              )}
+            </div>
+          )}
+          {showBottom && frameCount > 1 && (
             <Timeline
               frame={frame}
               total={frameCount}
@@ -2136,7 +2228,7 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
               onSeek={seek}
             />
           )}
-          {(() => {
+          {showBottom && (() => {
             const keyReplays = shownEvents.filter((e) => (e.kind.type === "goal" || e.kind.type === "red") && e.frame > 0);
             if (keyReplays.length === 0) return null;
             return (
@@ -2275,7 +2367,7 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
             <span className="spacer" />
             {error && <span className="error small">{error}</span>}
           </div>
-          {start.controls && (
+          {showBottom && start.controls && (
             <TouchlineDock
               snapshot={shown}
               side={side}
@@ -2294,10 +2386,10 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
               onTouch={setTouch}
             />
           )}
-          {reaction && <p className="reaction">{reaction}</p>}
+          {showBottom && reaction && <p className="reaction">{reaction}</p>}
         </div>
 
-        {!narrow && rightWins.length > 0 && (
+        {showRight && (
           <div className="live-col live-right">
             {rightWins.map((w) =>
               w.id === "venue" ? (

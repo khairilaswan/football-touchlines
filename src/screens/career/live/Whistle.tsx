@@ -64,7 +64,8 @@ export default function Whistle({
     }
   };
 
-  if (offers && offers.length === 0) {
+  const visibleOffers = (offers ?? []).filter((o) => o.act !== "shake_hands");
+  if (offers && visibleOffers.length === 0) {
     return (
       <p className="muted">
         Full-time actions are all switched off in the Developer Studio (AI
@@ -80,7 +81,7 @@ export default function Whistle({
           Before you go in. What you do here is seen by the players, the fans,
           the other bench and the press.
         </p>
-        {(offers ?? []).map((o) => (
+        {visibleOffers.map((o) => (
           <button
             key={o.act}
             className={chosen === o.act ? "on" : ""}

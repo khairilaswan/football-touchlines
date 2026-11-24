@@ -28,7 +28,7 @@ use crate::talk::Who;
 crate::knobs! {
     KNOBS in "whistle", group "ai", section "Full-time actions";
     /// 1 = the action is offered at the final whistle; 0 = it is hidden.
-    pub ON: [u8; 8] = [1, 1, 1, 1, 1, 1, 1, 1] => labels [
+    pub ON: [u8; 8] = [0, 1, 1, 1, 1, 1, 1, 1] => labels [
         "Shake the other manager's hand",
         "Refuse the handshake",
         "Have words with the other manager",
@@ -232,7 +232,7 @@ pub struct Offer {
 pub fn offers(session: &LiveSession) -> Vec<Offer> {
     Act::ALL
         .into_iter()
-        .filter(|a| a.on())
+        .filter(|a| *a != Act::ShakeHands && a.on())
         .map(|a| Offer { act: a, label: a.label().into(), blurb: a.blurb().into(), done: session.whistle_done(a), blocked: check(session, a).err() })
         .collect()
 }

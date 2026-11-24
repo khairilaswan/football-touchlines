@@ -8,7 +8,7 @@ import { answers, sayLines, shoutTone } from "../../../voice/say";
 import ChatFace from "../../../ui/ChatFace";
 import { EntityLink } from "../../../ui/EntityCard";
 import BenchChat from "./BenchChat";
-import Confront, { TouchStatus } from "./Confront";
+import Confront, { AroundMeter, TouchStatus } from "./Confront";
 
 /** What the manager bellows for each quick shout, so the players have words to answer. */
 const SHOUT_WORDS: Record<Shout, string[]> = {
@@ -138,7 +138,11 @@ export default function TouchlineDock({
           )}
           <TouchStatus view={touch} />
         </div>
-        <ShoutMeter snapshot={snapshot} side={side} />
+        {view === "around" ? (
+          <AroundMeter view={touch} nowMinute={snapshot.minute + snapshot.stoppage} />
+        ) : (
+          <ShoutMeter snapshot={snapshot} side={side} />
+        )}
         <div className="row tight">
           <button className="secondary small" onClick={() => onOpen("subs")} disabled={disabled} data-tip="Make a substitution">
             Subs {snapshot.subs_used[side]}/{snapshot.max_subs}
@@ -152,7 +156,17 @@ export default function TouchlineDock({
         </div>
       </div>
       {view === "bench" && <BenchChat snapshot={snapshot} disabled={!!benchDisabled} onSnapshot={onSnapshot} />}
-      {view === "around" && touch && onTouch && <Confront view={touch} minute={minute} disabled={disabled} onView={onTouch} onSnapshot={onSnapshot} onLine={onLine} />}
+      {view === "around" && touch && onTouch && (
+        <Confront
+          view={touch}
+          minute={minute}
+          nowMinute={snapshot.minute + snapshot.stoppage}
+          disabled={disabled}
+          onView={onTouch}
+          onSnapshot={onSnapshot}
+          onLine={onLine}
+        />
+      )}
       {view === "touchline" && stands && (
         <p className="stands-note small">
           {touch?.banned ? "🎟️ You are serving a touchline ban and watching from the stands." : "🟥 You have been sent to the stands."} No shouts from here: your assistant runs the

@@ -504,6 +504,12 @@ pub struct View {
     pub blocked: Option<String>,
     /// Match minutes until the next confrontation is possible.
     pub ready_in: u16,
+    /// Full cooldown length in match minutes (for the live refill meter).
+    #[serde(default)]
+    pub cooldown_mins: u16,
+    /// Match minute of the last confrontation, if any.
+    #[serde(default)]
+    pub last_minute: Option<f32>,
     pub log: Vec<Clash>,
     /// Bans still to serve after this match (not counting this one).
     pub bans_left: u8,
@@ -526,7 +532,8 @@ fn minute_now(session: &LiveSession) -> f32 {
 /// What the touchline panel shows.
 pub fn view(world: &World, career: &Career, session: &LiveSession) -> View {
     let t = session.touch();
-    let ready_in = t.last.map(|l| (l + COOLDOWN() as f32 - minute_now(session)).max(0.0).ceil() as u16).unwrap_or(0);
+    let cd = COOLDOWN().max(0) as u16;
+    let ready_in = t.last.map(|l| (l + f32::from(cd) - minute_now(session)).max(0.0).ceil() as u16).unwrap_or(0);
     let c = cast(world, career, session);
     let targets = Target::ALL
         .into_iter()
@@ -552,6 +559,8 @@ pub fn view(world: &World, career: &Career, session: &LiveSession) -> View {
         banned: t.banned,
         blocked: check(session, None).err(),
         ready_in,
+        cooldown_mins: cd,
+        last_minute: t.last,
         log: t.log.clone(),
         bans_left: career.extra.touchline.bans_left.saturating_sub(u8::from(t.banned)),
     }

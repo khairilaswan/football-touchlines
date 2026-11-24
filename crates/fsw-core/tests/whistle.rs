@@ -132,6 +132,7 @@ fn caps_hold_across_the_whole_whistle_and_keys_follow_the_action() {
 fn actions_can_be_switched_off_and_the_rules_work_without_ai() {
     let (mut world, mut c, pack) = setup(7104);
     let mut s = full_time(&mut world, &mut c, &pack);
+    assert!(!whistle::offers(&s).iter().any(|o| o.act == Act::ShakeHands), "shake hands is removed from At the whistle");
     assert!(whistle::offers(&s).iter().any(|o| o.act == Act::ThankOfficials));
     fsw_core::tuning::set("whistle.on.6", 0.0).unwrap();
     let off = whistle::offers(&s);
@@ -140,10 +141,10 @@ fn actions_can_be_switched_off_and_the_rules_work_without_ai() {
     assert!(!off.iter().any(|o| o.act == Act::ThankOfficials), "switched off: not offered");
     assert!(blocked.is_err());
     // The game's own rules, as with AI off.
-    let (scene, v) = whistle::classic(&world, &c, &s, Act::ShakeHands);
+    let (scene, v) = whistle::classic(&world, &c, &s, Act::ThankCrowd);
     assert!(!scene.is_empty());
-    whistle::record(&world, &c, &mut s, Act::ShakeHands, "", scene, Some(&v)).unwrap();
-    assert!(s.whistle()[0].effects.rival.0 >= 0);
+    whistle::record(&world, &c, &mut s, Act::ThankCrowd, "", scene, Some(&v)).unwrap();
+    assert!(s.whistle()[0].effects.fans >= 0);
     let (scene, v) = whistle::classic(&world, &c, &s, Act::ComplainOfficials);
     whistle::record(&world, &c, &mut s, Act::ComplainOfficials, "", scene, Some(&v)).unwrap();
     assert!(whistle::check(&s, Act::ThankOfficials).is_err(), "no thanks after a complaint");

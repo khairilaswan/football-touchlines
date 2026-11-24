@@ -151,7 +151,7 @@ export default function FullTime({
                   "whistle",
                   "At the whistle",
                   whistle.length ? "✓" : undefined,
-                  "Shake hands, thank the crowd, have a word with the referee...",
+                  "Thank the crowd, refuse a handshake, have a word with their manager or the officials...",
                 ] as [Tab, string, string?, string?],
                 [
                   "talk",

@@ -44,6 +44,31 @@ const RISK_TIP: Record<string, string> = {
   reckless: "Reckless: you could well be sent to the stands, and charged.",
 };
 
+/** Live refill meter for "Around you", matching the Touchline ShoutMeter. */
+export function AroundMeter({ view, nowMinute }: { view: ConfrontView | null; nowMinute: number }) {
+  if (!view) return null;
+  if (view.banned || view.sent_off !== null) {
+    return <span className="muted small">Watching from the stands</span>;
+  }
+  const cd = view.cooldown_mins ?? 3;
+  let remaining = view.ready_in;
+  if (view.last_minute != null && cd > 0) {
+    remaining = Math.max(0, view.last_minute + cd - nowMinute);
+  }
+  const pct = cd <= 0 || remaining <= 0 ? 100 : Math.max(0, Math.min(100, Math.round(((cd - remaining) / cd) * 100)));
+  const full = pct >= 100;
+  const minsLeft = Math.ceil(remaining);
+  const label = full ? "Ready" : `${pct}% · Ready in ${minsLeft}m`;
+  return (
+    <div className="shout-meter" data-tip={`Around you refills over ${cd} match minute${cd === 1 ? "" : "s"} between interactions.`}>
+      <div className="shout-bar" role="meter" aria-label="Around you readiness" aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct}>
+        <span className={full ? "full" : "part"} style={{ width: `${pct}%` }} />
+      </div>
+      <span className="muted small">{label}</span>
+    </div>
+  );
+}
+
 /**
  * Around the dugout during play: turn to the fourth official, the referee,
  * an assistant referee, the other manager or bench, your own fans, theirs
@@ -54,6 +79,7 @@ const RISK_TIP: Record<string, string> = {
 export default function Confront({
   view,
   minute,
+  nowMinute,
   disabled,
   onView,
   onSnapshot,
@@ -61,6 +87,7 @@ export default function Confront({
 }: {
   view: ConfrontView | null;
   minute: string;
+  nowMinute: number;
   disabled: boolean;
   onView: (v: ConfrontView) => void;
   onSnapshot: (s: LiveSnapshot) => void;
@@ -81,7 +108,12 @@ export default function Confront({
   if (view.targets.length === 0) return <p className="muted small">Touchline confrontations are switched off in the Developer Studio (AI words, Touchline confrontations).</p>;
   const t = view.targets.find((x) => x.target === target) ?? null;
   const ap = t?.approaches.find((x) => x.id === approach) ?? null;
-  const locked = disabled || !!view.blocked || busy;
+  const cd = view.cooldown_mins ?? 3;
+  const liveRemaining = view.last_minute != null && cd > 0 ? Math.max(0, view.last_minute + cd - nowMinute) : view.ready_in;
+  const inStands = view.banned || view.sent_off !== null;
+  const cooling = !inStands && liveRemaining > 0;
+  const activeBlocked = inStands ? view.blocked : cooling ? `Refilling — ready in ${Math.ceil(liveRemaining)} min.` : null;
+  const locked = disabled || !!activeBlocked || busy;
 
   const go = async () => {
     if (!t || !ap) return;
@@ -127,8 +159,8 @@ export default function Confront({
           </button>
         ))}
       </div>
-      {view.blocked && !disabled && <p className="muted small cf-blocked">{view.blocked}</p>}
-      {t && !view.blocked && (
+      {activeBlocked && !disabled && <p className="muted small cf-blocked">{activeBlocked}</p>}
+      {t && !activeBlocked && (
         <div className="cf-approaches">
           {t.approaches.map((x) => (
             <button
@@ -143,7 +175,7 @@ export default function Confront({
           ))}
         </div>
       )}
-      {t && ap && !view.blocked && (
+      {t && ap && !activeBlocked && (
         <form
           className="dock-say cf-say"
           onSubmit={(e) => {
