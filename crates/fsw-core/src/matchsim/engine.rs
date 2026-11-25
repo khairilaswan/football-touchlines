@@ -5,7 +5,7 @@
 //! fatigue, tactics, weather and the pitch size. The engine records a replay
 //! that the 2D viewer plays back; the viewer never changes the result.
 
-use super::analysis::{self, ActionKind, ActionRecord, MatchAnalysis, Phase, SetPieceRecord, ShotRecord};
+use super::analysis::{self, ActionKind, ActionRecord, MatchAnalysis, PassRecord, Phase, SetPieceRecord, ShotRecord, TouchRecord};
 use super::physics::{self, BallBody, PathPoint};
 use super::*;
 use crate::model::Position::{self, *};
@@ -522,6 +522,8 @@ struct LiveShot {
     at: (f32, f32),
     /// The set piece it came from.
     set_piece: Option<usize>,
+    /// Index in `an.passes` of the key pass that created this shot, if any.
+    key_pass_idx: Option<usize>,
 }
 
 enum ShotEnd {
@@ -645,6 +647,7 @@ struct Engine {
     step: u32,
     subs_used: [u8; 2],
     last_passer: Option<usize>,
+    last_pass_idx: Option<usize>,
     record: bool,
     /// Match clock when each team last won the ball, for transitions.
     won_at: [f32; 2],
@@ -887,6 +890,7 @@ impl Engine {
             step: 0,
             subs_used: [0; 2],
             last_passer: None,
+            last_pass_idx: None,
             record,
             won_at: [-100.0; 2],
             won_x: [0.0; 2],
@@ -1112,10 +1116,34 @@ impl Engine {
         self.an.actions.push(ActionRecord { team: team as u8, player, minute, x, y, kind });
         let pa = self.an.player(player, team as u8);
         match kind {
-            ActionKind::Tackle => pa.tackles += 1,
-            ActionKind::Interception => pa.interceptions += 1,
-            _ => {}
+            ActionKind::Tackle => {
+                pa.tackles += 1;
+                pa.poss_won += 1;
+            }
+            ActionKind::Interception => {
+                pa.interceptions += 1;
+                pa.poss_won += 1;
+            }
+            ActionKind::Foul => pa.fouls += 1,
+            ActionKind::Clearance => pa.clearances += 1,
         }
+    }
+
+    pub(super) fn record_touch(&mut self, i: usize) {
+        let team = self.agents[i].team;
+        let pos = self.pos(i);
+        let (x, y) = self.frame(team, pos);
+        let in_box = self.in_box(1 - team, pos);
+        let player = self.agents[i].player.id;
+        let minute = self.minute_now();
+        {
+            let pa = self.an.player(player, team as u8);
+            pa.touches += 1;
+            if in_box {
+                pa.touches_in_box += 1;
+            }
+        }
+        self.an.touches.push(TouchRecord { team: team as u8, player, minute, x, y, in_box });
     }
 
     /// Starts the record of a set piece.

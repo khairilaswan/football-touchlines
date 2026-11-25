@@ -24,6 +24,10 @@ import StateChips, { boostClass } from "../../pds/StateChips";
 import { iconOf } from "../../pds/icons";
 import type { PlayerPds } from "../../pds/types";
 import Visuals from "../../analytics/Visuals";
+import { anApi } from "../../analytics/api";
+import type { PlayerAnalysisView } from "../../analytics/types";
+import PlayerAnalysisPanel from "./analysis/PlayerAnalysisPanel";
+import PlayerMatchLog from "./analysis/PlayerMatchLog";
 
 export const COLUMNS: [string, string[]][] = [
   [
@@ -186,13 +190,16 @@ export default function PlayerProfile({
   const [portrait, setPortrait] = useState<string | null>(null);
   const banner = useStudioArt({ kind: "player", id: playerId }, "banner", true);
   const [tab, setTab] = useState<
-    "overview" | "charts" | "background" | "stats" | "history" | "contract" | "states"
+    "overview" | "analysis" | "matchlog" | "charts" | "background" | "stats" | "history" | "contract" | "states"
   >(
     "overview",
   );
   const [catalogue, setCatalogue] = useState<Catalogue | null>(null);
   const [focusRole, setFocusRole] = useState<string>("");
   const [pds, setPds] = useState<PlayerPds | null>(null);
+  const [analysis, setAnalysis] = useState<PlayerAnalysisView | null>(null);
+  const [analysisError, setAnalysisError] = useState<string | null>(null);
+  const [mapFixture, setMapFixture] = useState<number | null>(null);
 
   const reload = () => {
     api
@@ -207,6 +214,9 @@ export default function PlayerProfile({
   useEffect(() => {
     setP(null);
     setNotice(null);
+    setAnalysis(null);
+    setAnalysisError(null);
+    setMapFixture(null);
     reload();
     setPds(null);
     pdsApi
@@ -218,6 +228,20 @@ export default function PlayerProfile({
       .then(setPortrait)
       .catch(() => setPortrait(null));
   }, [playerId]);
+
+  useEffect(() => {
+    if ((tab !== "analysis" && tab !== "matchlog") || analysis !== null) return;
+    let live = true;
+    setAnalysisError(null);
+    anApi
+      .playerAnalysis(playerId)
+      .then((res) => live && setAnalysis(res))
+      .catch((e) => live && setAnalysisError(String(e)));
+    return () => {
+      live = false;
+    };
+  }, [tab, playerId, analysis]);
+
   useEffect(() => {
     api.tacticsCatalogue().then(setCatalogue);
   }, []);
@@ -399,6 +423,8 @@ export default function PlayerProfile({
         onChange={setTab}
         tabs={[
           ["overview", "Profile"],
+          ["analysis", "Analysis", undefined, "Pitch maps (xG, Chances, Touch, Heat, Pass, Position) and percentile radars"],
+          ["matchlog", "Match log", analysis?.match_log.length || totals.apps || undefined, "Match-by-match stats log across all competitions"],
           ["charts", "Charts", undefined, "Attribute shape, form, heat map and value trend"],
           ["background", "Background"],
           ["stats", "This season", totals.apps || undefined],
@@ -573,6 +599,36 @@ export default function PlayerProfile({
             </div>
           </div>
         </div>
+      )}
+
+      {tab === "analysis" && (
+        analysisError ? (
+          <p className="error">{analysisError}</p>
+        ) : analysis ? (
+          <PlayerAnalysisPanel
+            data={analysis}
+            initialFixture={mapFixture}
+            onClearInitialFixture={() => setMapFixture(null)}
+          />
+        ) : (
+          <p className="muted small">Building player analysis…</p>
+        )
+      )}
+
+      {tab === "matchlog" && (
+        analysisError ? (
+          <p className="error">{analysisError}</p>
+        ) : analysis ? (
+          <PlayerMatchLog
+            data={analysis}
+            onInspectMatch={(fixtureId) => {
+              setMapFixture(fixtureId);
+              setTab("analysis");
+            }}
+          />
+        ) : (
+          <p className="muted small">Loading match log…</p>
+        )
       )}
 
       {tab === "charts" && <Visuals page="player" args={{ player: playerId }} />}

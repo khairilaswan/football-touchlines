@@ -52,6 +52,22 @@ pub(crate) fn page_visuals(state: State<AppState>, page: String, args: Value) ->
     with_career(&state, |w, c, _| hub::visuals::page(w, c, &page, &args))
 }
 
+/// Opta-style player analysis: pitch maps, 6-page percentile radars and match log.
+#[tauri::command(async)]
+pub(crate) fn player_analysis(state: State<AppState>, player_id: fsw_core::model::Id) -> Result<hub::player_analysis::PlayerAnalysisView, String> {
+    with_career(&state, |w, c, _| hub::player_analysis::build(w, c, player_id))
+}
+
+/// Computes a second player's radars on the same peer scale as `player_id` for head-to-head Compare mode.
+#[tauri::command(async)]
+pub(crate) fn player_radar_compare(
+    state: State<AppState>,
+    player_id: fsw_core::model::Id,
+    other_id: fsw_core::model::Id,
+) -> Result<hub::player_analysis::CompareRadarView, String> {
+    with_career(&state, |w, c, _| hub::player_analysis::radar_compare(w, c, player_id, other_id))
+}
+
 #[tauri::command(async)]
 pub(crate) fn analytics_ask(state: State<AppState>, question: String) -> Result<Answer, String> {
     with_career(&state, |w, c, _| Ok(hub::ask::ask(w, c, &question)))

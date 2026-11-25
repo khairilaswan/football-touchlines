@@ -19,6 +19,8 @@ use crate::model::{Id, World};
 
 /// Matches that keep heat maps.
 pub const KEEP_HEAT: usize = 12;
+/// Matches that keep per-pass and per-touch coordinate arrays.
+pub const KEEP_EVENTS: usize = 45;
 /// Matches that keep their clips.
 pub const KEEP_CLIPS: usize = 6;
 /// Weekly snapshots kept (about three seasons).
@@ -70,6 +72,61 @@ pub struct DPlayer {
     pub red: bool,
     pub condition_after: f32,
     pub injured: bool,
+    pub shots_on_target: u16,
+    pub key_passes: u16,
+    pub xa: f32,
+    pub progressive: u16,
+    pub dribbles: u16,
+    pub dribbles_attempted: u16,
+    pub touches_in_box: u16,
+    pub aerials_won: u16,
+    pub aerials_lost: u16,
+    pub tackles_attempted: u16,
+    pub poss_won: u16,
+    pub fouls: u16,
+    pub clearances: u16,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct DChance {
+    pub us: bool,
+    pub creator: Id,
+    pub shooter: Id,
+    pub minute: u16,
+    pub x0: f32,
+    pub y0: f32,
+    pub x1: f32,
+    pub y1: f32,
+    pub xg: f32,
+    pub assist: bool,
+}
+
+/// Compact pass record for pass maps (coords quantized 0..=200 => 0.5% pitch).
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+pub struct DPass {
+    pub player: Id,
+    pub minute: u16,
+    pub x0: u8,
+    pub y0: u8,
+    pub x1: u8,
+    pub y1: u8,
+    /// Bit flags: 1 completed, 2 progressive, 4 key_pass, 8 assist.
+    pub flags: u8,
+}
+
+impl DPass {
+    pub const COMPLETED: u8 = 1;
+    pub const PROGRESSIVE: u8 = 2;
+    pub const KEY_PASS: u8 = 4;
+    pub const ASSIST: u8 = 8;
+
+    pub fn quant(v: f32) -> u8 {
+        (v.clamp(0.0, 1.0) * 200.0).round() as u8
+    }
+
+    pub fn dequant(v: u8) -> f32 {
+        f32::from(v) / 200.0
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -185,6 +242,13 @@ pub struct MatchDetail {
     pub opp_network: Vec<(Id, Id, u16)>,
     pub actions: Vec<DAction>,
     pub set_pieces: Vec<DSetPiece>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub chances: Vec<DChance>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub passes: Vec<DPass>,
+    /// Flat `[x0, y0, x1, y1, ...]` quantized 0..=200 touch points per player (ours).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub touches: Vec<(Id, Vec<u8>)>,
     pub teams: [DTeam; 2],
     pub heat: Option<DHeat>,
     pub talks: Vec<DTalk>,
@@ -315,9 +379,75 @@ pub(crate) fn build(
             red: l.red,
             condition_after: (l.condition_after * 100.0).round() / 100.0,
             injured: l.injury_days.is_some(),
+            shots_on_target: pa.map(|p| p.shots_on_target).unwrap_or(0),
+            key_passes: pa.map(|p| p.key_passes).unwrap_or(0),
+            xa: pa.map(|p| p.xa).unwrap_or(0.0),
+            progressive: pa.map(|p| p.progressive).unwrap_or(0),
+            dribbles: pa.map(|p| p.dribbles).unwrap_or(0),
+            dribbles_attempted: pa.map(|p| p.dribbles_attempted).unwrap_or(0),
+            touches_in_box: pa.map(|p| p.touches_in_box).unwrap_or(0),
+            aerials_won: pa.map(|p| p.aerials_won).unwrap_or(0),
+            aerials_lost: pa.map(|p| p.aerials_lost).unwrap_or(0),
+            tackles_attempted: pa.map(|p| p.tackles_attempted).unwrap_or(0),
+            poss_won: pa.map(|p| p.poss_won).unwrap_or(0),
+            fouls: pa.map(|p| p.fouls).unwrap_or(0),
+            clearances: pa.map(|p| p.clearances).unwrap_or(0),
         });
     }
     let actions = a.actions.iter().map(|r| DAction { us: us(r.team), player: r.player, minute: r.minute, x: r.x, y: r.y, kind: r.kind }).collect();
+    let chances = a
+        .passes
+        .iter()
+        .filter(|r| r.key_pass)
+        .map(|r| DChance {
+            us: us(r.team),
+            creator: r.player,
+            shooter: r.receiver.unwrap_or(0),
+            minute: r.minute,
+            x0: r.x0,
+            y0: r.y0,
+            x1: r.x1,
+            y1: r.y1,
+            xg: (r.shot_xg * 1000.0).round() / 1000.0,
+            assist: r.assist,
+        })
+        .collect();
+    let passes = a
+        .passes
+        .iter()
+        .filter(|r| us(r.team))
+        .map(|r| {
+            let mut flags = 0u8;
+            if r.completed {
+                flags |= DPass::COMPLETED;
+            }
+            if r.progressive {
+                flags |= DPass::PROGRESSIVE;
+            }
+            if r.key_pass {
+                flags |= DPass::KEY_PASS;
+            }
+            if r.assist {
+                flags |= DPass::ASSIST;
+            }
+            DPass {
+                player: r.player,
+                minute: r.minute,
+                x0: DPass::quant(r.x0),
+                y0: DPass::quant(r.y0),
+                x1: DPass::quant(r.x1),
+                y1: DPass::quant(r.y1),
+                flags,
+            }
+        })
+        .collect();
+    let mut touch_map: std::collections::BTreeMap<Id, Vec<u8>> = std::collections::BTreeMap::new();
+    for t in a.touches.iter().filter(|t| us(t.team)) {
+        let v = touch_map.entry(t.player).or_default();
+        v.push(DPass::quant(t.x));
+        v.push(DPass::quant(t.y));
+    }
+    let touches: Vec<(Id, Vec<u8>)> = touch_map.into_iter().collect();
     let set_pieces = a
         .set_pieces
         .iter()
@@ -404,6 +534,9 @@ pub(crate) fn build(
         opp_network: a.teams[1 - s].network.clone(),
         actions,
         set_pieces,
+        chances,
+        passes,
+        touches,
         teams: [team(s), team(1 - s)],
         heat: Some(heat),
         talks,
@@ -488,7 +621,7 @@ fn cut_clips(outcome: &MatchOutcome, side: u8, home: &TeamSheet, away: &TeamShee
     })
 }
 
-/// Drops heat maps and clips from older matches.
+/// Drops heat maps, dense spatial events and clips from older matches.
 pub(crate) fn prune(career: &mut Career) {
     let club = career.club_id;
     let mut seen = 0usize;
@@ -497,6 +630,10 @@ pub(crate) fn prune(career: &mut Career) {
             seen += 1;
             if seen > KEEP_HEAT {
                 d.heat = None;
+            }
+            if seen > KEEP_EVENTS {
+                d.passes.clear();
+                d.touches.clear();
             }
             if seen > KEEP_CLIPS {
                 d.clips = None;

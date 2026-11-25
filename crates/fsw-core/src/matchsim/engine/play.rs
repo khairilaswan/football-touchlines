@@ -850,10 +850,12 @@ impl Engine {
                 self.pressure(i, 3.0)
             );
         }
+        let team = self.agents[i].team;
+        let was_loose = matches!(self.ball, Ball::Free) && !(!self.kick.settled && self.kick.kind == KickKind::Pass && self.kick.team != team);
+        let prev_poss = self.possession_team;
         self.settle_kick(Some(i));
         self.settle_shot(ShotEnd::Off);
-        let team = self.agents[i].team;
-        if self.possession_team != team {
+        if prev_poss != team {
             count(9);
             // Won back within five seconds of losing a settled spell on the
             // ball, or taken off a settled opponent in their half. Brief
@@ -868,9 +870,12 @@ impl Engine {
             }
             self.won_at[team] = self.clock;
             self.won_x[team] = self.to_frac(team, self.agents[i].x);
+            if was_loose {
+                let id = self.agents[i].player.id;
+                self.an.player(id, team as u8).poss_won += 1;
+            }
         }
-        let id = self.agents[i].player.id;
-        self.an.player(id, team as u8).touches += 1;
+        self.record_touch(i);
         self.ball = Ball::Held(i);
         self.held_at = self.clock;
         self.no_shot_until = self.clock + if self.pressure(i, 2.2) > 0.25 { TURN_TIME() } else { 0.0 };
@@ -957,6 +962,7 @@ impl Engine {
                 );
             }
         }
+        let minute = self.minute_now();
         match by {
             Some(r) if self.agents[r].team == k.team && r != k.kicker && passed => {
                 self.received_at = self.clock;
@@ -966,38 +972,99 @@ impl Engine {
                 self.received_sideways = progress < 0.04 && (here.1 - k.from.1).abs() > 10.0;
                 self.received_by_full_back = matches!(self.agents[r].slot.position, LB | RB);
                 let (from_id, to_id) = (self.agents[k.kicker].player.id, self.agents[r].player.id);
-                let reached = self.to_frac(k.team, here.0);
-                let gained = reached - self.to_frac(k.team, k.from.0);
+                let (x0, y0) = self.frame(k.team, k.from);
+                let (x1, y1) = self.frame(k.team, here);
+                let gained = x1 - x0;
+                let progressive = gained >= 0.1 && x1 >= 0.4;
                 {
                     let pa = self.an.player(from_id, k.team as u8);
                     pa.passes_completed += 1;
-                    if gained >= 0.1 && reached >= 0.4 {
+                    if progressive {
                         pa.progressive += 1;
                     }
                 }
                 self.an.pass(k.team, from_id, to_id);
+                self.an.passes.push(PassRecord {
+                    team: k.team as u8,
+                    player: from_id,
+                    receiver: Some(to_id),
+                    minute,
+                    x0,
+                    y0,
+                    x1,
+                    y1,
+                    completed: true,
+                    progressive,
+                    key_pass: false,
+                    assist: false,
+                    shot_xg: 0.0,
+                });
                 self.stats[k.team].passes_completed += 1;
                 self.agents[k.kicker].stats.rating += 0.012;
                 self.last_passer = Some(k.kicker);
+                self.last_pass_idx = Some(self.an.passes.len() - 1);
             }
             Some(o) if self.agents[o].team != k.team => {
+                if passed {
+                    let from_id = self.agents[k.kicker].player.id;
+                    let (x0, y0) = self.frame(k.team, k.from);
+                    let (x1, y1) = self.frame(k.team, self.pos(o));
+                    self.an.passes.push(PassRecord {
+                        team: k.team as u8,
+                        player: from_id,
+                        receiver: None,
+                        minute,
+                        x0,
+                        y0,
+                        x1,
+                        y1,
+                        completed: false,
+                        progressive: false,
+                        key_pass: false,
+                        assist: false,
+                        shot_xg: 0.0,
+                    });
+                }
                 if k.kind == KickKind::Pass {
                     self.record_action(o, ActionKind::Interception);
                     self.agents[k.kicker].stats.rating -= 0.04;
                     self.agents[o].stats.rating += 0.05;
                 }
                 self.last_passer = None;
+                self.last_pass_idx = None;
             }
             Some(_) => {
                 if !passed {
                     self.last_passer = None;
+                    self.last_pass_idx = None;
                 }
             }
             None => {
+                if passed {
+                    let from_id = self.agents[k.kicker].player.id;
+                    let (x0, y0) = self.frame(k.team, k.from);
+                    let (x1, y1) = self.frame(k.team, self.ball_pos());
+                    self.an.passes.push(PassRecord {
+                        team: k.team as u8,
+                        player: from_id,
+                        receiver: None,
+                        minute,
+                        x0,
+                        y0,
+                        x1,
+                        y1,
+                        completed: false,
+                        progressive: false,
+                        key_pass: false,
+                        assist: false,
+                        shot_xg: 0.0,
+                    });
+                }
                 if k.kind == KickKind::Pass {
                     self.agents[k.kicker].stats.rating -= 0.03;
                 }
                 self.last_passer = None;
+                self.last_pass_idx = None;
             }
         }
     }
@@ -1008,6 +1075,16 @@ impl Engine {
         let goal = matches!(end, ShotEnd::Goal);
         let on_target = goal || matches!(end, ShotEnd::Saved(_));
         let player = self.agents[s.shooter].player.id;
+        if on_target {
+            self.an.player(player, s.team as u8).shots_on_target += 1;
+        }
+        if goal {
+            if let Some(idx) = s.key_pass_idx {
+                if let Some(pr) = self.an.passes.get_mut(idx) {
+                    pr.assist = true;
+                }
+            }
+        }
         if let Some(k) = s.set_piece {
             if let Some(r) = self.an.set_pieces.get_mut(k) {
                 r.shot = true;
@@ -1218,6 +1295,7 @@ impl Engine {
                 {
                     let pa = self.an.player(id, team as u8);
                     pa.shots += 1;
+                    pa.shots_on_target += 1;
                     pa.xg += xg_stat;
                 }
                 self.an.shots.push(ShotRecord {
@@ -1514,8 +1592,7 @@ impl Engine {
             if xg >= bar && self.rng.chance(p) {
                 self.settle_kick(Some(i));
                 self.last_touch = i;
-                let id = self.agents[i].player.id;
-                self.an.player(id, team as u8).touches += 1;
+                self.record_touch(i);
                 self.possession_team = team;
                 self.first_time = true;
                 count(17);
@@ -1658,6 +1735,16 @@ impl Engine {
         if self.offside_touch(w) {
             return true;
         }
+        if contested {
+            let wt = self.agents[w].team;
+            let wid = self.agents[w].player.id;
+            self.an.player(wid, wt as u8).aerials_won += 1;
+            if let Some(&loser) = up.iter().filter(|&&i| self.agents[i].team != wt).max_by(|&&a, &&b| self.aerial(a).total_cmp(&self.aerial(b))) {
+                let lid = self.agents[loser].player.id;
+                let lt = self.agents[loser].team as u8;
+                self.an.player(lid, lt).aerials_lost += 1;
+            }
+        }
         count(20);
         if TRACE.load(std::sync::atomic::Ordering::Relaxed) {
             eprintln!("  {:.1} HEADER", self.clock);
@@ -1769,8 +1856,7 @@ impl Engine {
         let team = self.agents[w].team;
         let k = self.kick;
         self.settle_kick(Some(w));
-        let id = self.agents[w].player.id;
-        self.an.player(id, team as u8).touches += 1;
+        self.record_touch(w);
         self.last_touch = w;
         let bp = self.ball_pos();
         let goal = self.goal_centre(team);
@@ -2318,9 +2404,21 @@ impl Engine {
             pa.shots += 1;
             pa.xg += xg_stat;
         }
+        let mut key_pass_idx = None;
         if let Some(a) = self.last_passer.filter(|&a| a != c && self.agents[a].team == team && !penalty) {
             let aid = self.agents[a].player.id;
-            self.an.player(aid, team as u8).key_passes += 1;
+            {
+                let pa = self.an.player(aid, team as u8);
+                pa.key_passes += 1;
+                pa.xa += xg_stat;
+            }
+            if let Some(idx) = self.last_pass_idx {
+                if let Some(pr) = self.an.passes.get_mut(idx).filter(|pr| pr.player == aid && usize::from(pr.team) == team) {
+                    pr.key_pass = true;
+                    pr.shot_xg = xg_stat;
+                    key_pass_idx = Some(idx);
+                }
+            }
         }
         let from = self.ball_pos();
         let z0 = if header { self.bz.max(1.3) } else { 0.1 };
@@ -2469,7 +2567,7 @@ impl Engine {
         self.launch(c, vel, KickKind::Shot, None, (goal.0, ty));
         self.bspin = shot_spin;
         self.last_passer = assist;
-        self.shot = Some(LiveShot { shooter: c, team, xg: xg_stat, minute, stoppage, frame, on_target, header, penalty, at, set_piece });
+        self.shot = Some(LiveShot { shooter: c, team, xg: xg_stat, minute, stoppage, frame, on_target, header, penalty, at, set_piece, key_pass_idx });
         self.keeper_reacts(1 - team, penalty);
     }
 
@@ -2640,11 +2738,17 @@ impl Engine {
                 * self.whistle(1 - team);
             let roll = self.rng.f64() as f32;
             if roll < foul {
+                let (oid, oteam) = (self.agents[o].player.id, self.agents[o].team as u8);
+                self.an.player(oid, oteam).tackles_attempted += 1;
                 self.foul(o, c);
                 return;
             }
             let win = clamp01(0.5 + 0.6 * (tackle - evade));
             if self.rng.chance(f64::from(win)) {
+                let (oid, oteam) = (self.agents[o].player.id, self.agents[o].team as u8);
+                self.an.player(oid, oteam).tackles_attempted += 1;
+                let (cid, cteam) = (self.agents[c].player.id, self.agents[c].team as u8);
+                self.an.player(cid, cteam).dribbles_attempted += 1;
                 self.record_action(o, ActionKind::Tackle);
                 self.agents[o].stats.rating += 0.1;
                 self.agents[c].stats.rating -= 0.03;
@@ -2681,8 +2785,14 @@ impl Engine {
             self.agents[o].tackle_cd = 3.0;
             self.agents[o].busy = 0.6;
             self.agents[c].stats.rating += 0.03;
+            let (oid, oteam) = (self.agents[o].player.id, self.agents[o].team as u8);
+            self.an.player(oid, oteam).tackles_attempted += 1;
             let (cid, cteam) = (self.agents[c].player.id, self.agents[c].team as u8);
-            self.an.player(cid, cteam).dribbles += 1;
+            {
+                let pa = self.an.player(cid, cteam);
+                pa.dribbles += 1;
+                pa.dribbles_attempted += 1;
+            }
             return;
         }
     }

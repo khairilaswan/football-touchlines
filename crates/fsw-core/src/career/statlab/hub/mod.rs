@@ -16,6 +16,7 @@ pub mod club;
 pub mod fsw;
 pub mod matches;
 pub mod opposition;
+pub mod player_analysis;
 pub mod players;
 pub mod team;
 pub mod visuals;

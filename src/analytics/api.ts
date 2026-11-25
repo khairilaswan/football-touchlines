@@ -1,9 +1,11 @@
 import { invoke } from "@tauri-apps/api/core";
-import type { Answer, Dashboard, Panel, SectionView } from "./types";
+import type { Answer, CompareRadarView, Dashboard, Panel, PlayerAnalysisView, SectionView } from "./types";
 
 export const anApi = {
   section: (section: string, tab: string, args: Record<string, unknown>) => invoke<SectionView>("analytics_section", { section, tab, args }),
   visuals: (page: string, args: Record<string, unknown>) => invoke<Panel[]>("page_visuals", { page, args }),
+  playerAnalysis: (playerId: number) => invoke<PlayerAnalysisView>("player_analysis", { playerId }),
+  playerRadarCompare: (playerId: number, otherId: number) => invoke<CompareRadarView>("player_radar_compare", { playerId, otherId }),
   ask: (question: string) => invoke<Answer>("analytics_ask", { question }),
   dashboard: () => invoke<Dashboard>("analytics_dashboard"),
   pin: (section: string, tab: string, panel: string, args: unknown, title: string) => invoke<void>("analytics_pin", { section, tab, panel, args, title }),

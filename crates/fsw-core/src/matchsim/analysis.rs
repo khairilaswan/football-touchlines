@@ -81,6 +81,27 @@ pub struct PlayerAnalysis {
     pub key_passes: u16,
     /// Defenders beaten with the ball.
     pub dribbles: u16,
+    #[serde(default)]
+    pub shots_on_target: u16,
+    /// Expected assists: xG of shots created by this player's key pass.
+    #[serde(default)]
+    pub xa: f32,
+    #[serde(default)]
+    pub dribbles_attempted: u16,
+    #[serde(default)]
+    pub touches_in_box: u16,
+    #[serde(default)]
+    pub aerials_won: u16,
+    #[serde(default)]
+    pub aerials_lost: u16,
+    #[serde(default)]
+    pub tackles_attempted: u16,
+    #[serde(default)]
+    pub poss_won: u16,
+    #[serde(default)]
+    pub fouls: u16,
+    #[serde(default)]
+    pub clearances: u16,
     #[serde(skip)]
     pub(crate) sums: [f32; 6],
     /// Last sampled position in metres and whether he was sprinting.
@@ -144,6 +165,40 @@ pub struct ActionRecord {
     pub kind: ActionKind,
 }
 
+/// One pass recorded for pass maps and chances-created maps (in the team's frame).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct PassRecord {
+    pub team: u8,
+    pub player: Id,
+    #[serde(default)]
+    pub receiver: Option<Id>,
+    pub minute: u16,
+    pub x0: f32,
+    pub y0: f32,
+    pub x1: f32,
+    pub y1: f32,
+    pub completed: bool,
+    #[serde(default)]
+    pub progressive: bool,
+    #[serde(default)]
+    pub key_pass: bool,
+    #[serde(default)]
+    pub assist: bool,
+    #[serde(default)]
+    pub shot_xg: f32,
+}
+
+/// One touch on the ball recorded for touch maps (in the team's frame).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct TouchRecord {
+    pub team: u8,
+    pub player: Id,
+    pub minute: u16,
+    pub x: f32,
+    pub y: f32,
+    pub in_box: bool,
+}
+
 /// One set piece and what came of it.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct SetPieceRecord {
@@ -166,6 +221,10 @@ pub struct MatchAnalysis {
     pub shots: Vec<ShotRecord>,
     pub actions: Vec<ActionRecord>,
     pub set_pieces: Vec<SetPieceRecord>,
+    #[serde(default)]
+    pub passes: Vec<PassRecord>,
+    #[serde(default)]
+    pub touches: Vec<TouchRecord>,
     /// Possession share in each third of the pitch, from the home side's
     /// view (own third first), as a percentage for the home side.
     pub field_tilt: f32,
@@ -212,6 +271,7 @@ impl MatchAnalysis {
                 p.avg_out = (xo / no, yo / no);
             }
             p.xg = (p.xg * 100.0).round() / 100.0;
+            p.xa = (p.xa * 100.0).round() / 100.0;
             p.distance = p.distance.round();
         }
         let final_third = [self.teams[0].zones[2], self.teams[1].zones[2]];
