@@ -183,11 +183,12 @@ const HUBS: HubSpec[] = [
     group: "matches",
     label: "Competitions",
     icon: "competitions",
-    tip: "All Club & National competitions, league tables, cups, international tournaments and referees",
+    tip: "All Club & National competitions, league tables, cups, analysis, international tournaments and referees",
     keys: [
       { key: "competitions", tabLabel: "All Competitions" },
       { key: "tables", tabLabel: "League Tables" },
       { key: "cups", tabLabel: "Cups & Europe" },
+      { key: "comp_analysis", tabLabel: "Analysis" },
       { key: "page:international", tabLabel: "International" },
       { key: "page:referees", tabLabel: "Referees" },
     ],
@@ -362,6 +363,7 @@ function rawScreens(header: CareerHeader): { group: string; item: NavItem }[] {
         { key: "fixtures", label: "Fixtures", tip: "Your matches this season, or every match in any league round by round" },
         { key: "tables", label: "Tables and stats", tip: "League tables, top scorers and statistics" },
         { key: "cups", label: "Cups", tip: "Domestic cup draws and European league phase & knockout brackets" },
+        { key: "comp_analysis", label: "Competition Analysis", tip: "Opta-style Player, Club and Nation stats across every league, cup and international competition" },
         { key: "saved", label: "Saved matches", tip: "Matches saved in full to rewatch in 2D with stats and ratings" },
       ],
     },
@@ -442,7 +444,7 @@ function rawScreens(header: CareerHeader): { group: string; item: NavItem }[] {
     g.items.push({ key: `page:${p.key}`, label: p.label, tip: p.tip, badge: count(p.badge) });
   }
   if (header.out_of_work) {
-    const keep = new Set<string>(["inbox", "profile", "news", "tables", "history", "page:jobs", "people"]);
+    const keep = new Set<string>(["inbox", "profile", "news", "tables", "comp_analysis", "history", "page:jobs", "people"]);
     for (const g of groups) g.items = g.items.filter((i) => !!i && keep.has(i.key));
   }
   return groups.flatMap((g) => g.items.filter((i): i is NavItem => !!i).map((item) => ({ group: g.key, item })));

@@ -67,6 +67,7 @@ const KickfeedAuthorDialog = lazy(() => import("../../kickfeed/KickfeedAuthorDia
 const CompetitionDetailDialog = lazy(() => import("../../ui/CompetitionDetailDialog"));
 const CompetitionsHub = lazy(() => import("./CompetitionsHub"));
 const CompetitionPage = lazy(() => import("./CompetitionPage"));
+const CompetitionAnalysisScreen = lazy(() => import("./analysis/CompetitionAnalysisScreen"));
 const PlayerCompareDialog = lazy(() => import("../../ui/PlayerCompareDialog"));
 const DeadlineDayDialog = lazy(() => import("./DeadlineDayDialog"));
 import { talkKindFor } from "../../npc/talkKind";
@@ -99,7 +100,7 @@ import { ReportDialog } from "../../agenda/MeetingReport";
 import { useMoveGuard } from "../../agenda/MoveGuard";
 import type { Ongoing, Report, Upcoming } from "../../agenda/types";
 
-export type Tab = "home" | "inbox" | "schedule" | "profile" | "news" | "calendar" | "squad" | "transfers" | "recruitment" | "tactics" | "training" | "competitions" | "fixtures" | "tables" | "cups" | "club" | "history" | "people" | "editor" | "job" | "staff" | "duties" | "stats" | "contacts" | "dynamics" | "states" | "academy" | "board" | "info" | "facilities" | "kickfeed" | "devstudio" | "saved" | "companies" | `page:${string}` | `an:${string}`;
+export type Tab = "home" | "inbox" | "schedule" | "profile" | "news" | "calendar" | "squad" | "transfers" | "recruitment" | "tactics" | "training" | "competitions" | "comp_analysis" | "fixtures" | "tables" | "cups" | "club" | "history" | "people" | "editor" | "job" | "staff" | "duties" | "stats" | "contacts" | "dynamics" | "states" | "academy" | "board" | "info" | "facilities" | "kickfeed" | "devstudio" | "saved" | "companies" | `page:${string}` | `an:${string}`;
 
 type Overlay =
   | { kind: "prematch" }
@@ -233,7 +234,7 @@ export default function CareerScreen({
 
   useEffect(() => {
     if (header.sacked && !header.out_of_work) setOverlay({ kind: "sacked" });
-    else if (header.out_of_work) setTab((t) => (t === "inbox" || t === "news" || t === "history" || t === "tables" || t === "profile" ? t : "page:jobs"));
+    else if (header.out_of_work) setTab((t) => (t === "inbox" || t === "news" || t === "history" || t === "tables" || t === "comp_analysis" || t === "profile" ? t : "page:jobs"));
   }, [header.sacked, header.out_of_work, header.club_id]);
 
   async function guard(label: string, task: () => Promise<void>) {
@@ -764,6 +765,7 @@ export default function CareerScreen({
                 onOpenCompetition={(id, intlKey) => setCompPage({ id, intlKey })}
               />
             ))}
+          {tab === "comp_analysis" && <CompetitionAnalysisScreen refresh={refresh} header={header} />}
           {tab === "fixtures" && <FixturesPanel refresh={refresh} clubId={header.club_id} competitionId={header.competition_id} />}
           {tab === "tables" && <TablesPanel refresh={refresh} header={header} onPlayer={setPlayer} />}
           {tab === "cups" && <CupsPanel refresh={refresh} clubId={header.club_id} />}

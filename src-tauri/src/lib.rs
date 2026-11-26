@@ -1083,6 +1083,7 @@ pub fn run() {
             statlab::page_visuals,
             statlab::player_analysis,
             statlab::player_radar_compare,
+            statlab::competition_analysis,
             statlab::analytics_ask,
             statlab::analytics_dashboard,
             statlab::analytics_pin,

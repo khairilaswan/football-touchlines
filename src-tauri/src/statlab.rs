@@ -68,6 +68,18 @@ pub(crate) fn player_radar_compare(
     with_career(&state, |w, c, _| hub::player_analysis::radar_compare(w, c, player_id, other_id))
 }
 
+/// Opta-style Competition Analysis ("STATS") across Players, Clubs and Nations for any league/cup/tournament.
+#[tauri::command(async)]
+pub(crate) fn competition_analysis(
+    state: State<AppState>,
+    comp_key: Option<String>,
+    entity: Option<String>,
+) -> Result<hub::competition_analysis::CompetitionAnalysisView, String> {
+    with_career(&state, |w, c, _| {
+        hub::competition_analysis::build(w, c, comp_key.as_deref(), entity.as_deref())
+    })
+}
+
 #[tauri::command(async)]
 pub(crate) fn analytics_ask(state: State<AppState>, question: String) -> Result<Answer, String> {
     with_career(&state, |w, c, _| Ok(hub::ask::ask(w, c, &question)))

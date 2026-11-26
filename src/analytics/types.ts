@@ -291,3 +291,168 @@ export interface CompareRadarView {
   radar_pages: RadarPage[];
 }
 
+// ----- Opta-style Competition Analysis ("STATS") (statlab/hub/competition_analysis.rs) -----
+
+export type StatsEntity = "players" | "clubs" | "nations";
+export type StatsCategory = "attacking" | "passing" | "defending" | "carrying" | "goalkeeping";
+
+export interface CompChoice {
+  key: string;
+  name: string;
+  short_name: string;
+  subtitle: string;
+  group: "overview" | "domestic_league" | "domestic_cup" | "continental" | "international" | "friendly" | string;
+  kind: string;
+  nation: string;
+  nation_name: string;
+  tier: number | null;
+  level: number;
+  user_in: boolean;
+  matches_played: number;
+  is_international: boolean;
+}
+
+export interface PlayerStatRow {
+  player_id: Id;
+  name: string;
+  position: string;
+  pos_group: "GK" | "DEF" | "MID" | "FWD" | string;
+  age: number;
+  club_id: Id | null;
+  club: string;
+  club_code: string;
+  kit: KitBadge | null;
+  nation: string;
+  nation_name: string;
+  is_user_club: boolean;
+
+  apps: number;
+  starts: number;
+  minutes: number;
+  avg_rating: number;
+  tracked_matches: number;
+
+  goals: number;
+  pen_goals: number;
+  np_goals: number;
+  xg: number;
+  np_xg: number;
+  shots: number;
+  np_shots: number;
+  shots_on_target: number;
+
+  passes: number;
+  passes_completed: number;
+  progressive_passes: number;
+  key_passes: number;
+  assists: number;
+  xa: number;
+
+  tackles: number;
+  tackles_attempted: number;
+  interceptions: number;
+  clearances: number;
+  poss_won: number;
+  aerials_won: number;
+  aerials_lost: number;
+  fouls: number;
+  yellow: number;
+  red: number;
+
+  touches: number;
+  touches_in_box: number;
+  dribbles: number;
+  dribbles_attempted: number;
+  distance_km: number;
+  sprints: number;
+
+  clean_sheets: number;
+  goals_conceded: number;
+  shots_faced: number;
+  saves: number;
+  xg_faced: number;
+}
+
+export interface TeamStatRow {
+  club_id: Id | null;
+  code: string;
+  name: string;
+  subtitle: string;
+  nation: string;
+  confed: string;
+  rank: number | null;
+  kit: KitBadge | null;
+  is_user: boolean;
+  players_count: number;
+
+  played: number;
+  won: number;
+  drawn: number;
+  lost: number;
+  minutes: number;
+
+  goals: number;
+  pen_goals: number;
+  np_goals: number;
+  xg: number;
+  np_xg: number;
+  shots: number;
+  np_shots: number;
+  shots_on_target: number;
+  corners: number;
+  goals_against: number;
+  xga: number;
+  shots_against: number;
+  sot_against: number;
+
+  possession: number;
+  passes: number;
+  passes_completed: number;
+  progressive_passes: number;
+  key_passes: number;
+  assists: number;
+  xa: number;
+
+  tackles: number;
+  tackles_attempted: number;
+  interceptions: number;
+  clearances: number;
+  poss_won: number;
+  aerials_won: number;
+  aerials_lost: number;
+  fouls: number;
+  yellow: number;
+  red: number;
+
+  touches: number;
+  touches_in_box: number;
+  dribbles: number;
+  dribbles_attempted: number;
+
+  clean_sheets: number;
+  shots_faced: number;
+  saves: number;
+  xg_faced: number;
+}
+
+export interface CompetitionAnalysisView {
+  season_label: string;
+  selected_key: string;
+  selected_name: string;
+  selected_subtitle: string;
+  selected_kind: string;
+  selected_nation: string;
+  selected_level: number;
+  is_international: boolean;
+  clubs_mode: "club_teams" | "club_representation" | string;
+  nations_mode: "national_teams" | "nationality_breakdown" | string;
+  matches_played: number;
+  user_club_id: Id;
+  user_nation: string | null;
+  competitions: CompChoice[];
+  players: PlayerStatRow[];
+  clubs: TeamStatRow[];
+  nations: TeamStatRow[];
+}
+
+

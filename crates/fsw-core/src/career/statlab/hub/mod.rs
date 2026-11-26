@@ -13,6 +13,7 @@
 
 pub mod ask;
 pub mod club;
+pub mod competition_analysis;
 pub mod fsw;
 pub mod matches;
 pub mod opposition;
