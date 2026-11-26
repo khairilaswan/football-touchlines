@@ -237,6 +237,7 @@
 .modal.profile { padding: 0 22px 22px; border-radius: 8px; width: min(1240px, 100%); height: min(940px, calc(100vh - 24px)); }
 .modal.profile > .close { color: var(--club-text, #fff); z-index: 2; top: 12px; right: 14px; }
 .modal.profile .profile-head {
+  display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 16px; align-items: center;
   margin: 0 -22px 0; padding: 18px 22px 16px; border-bottom: none;
   background: linear-gradient(100deg, var(--club) 0%, var(--club-deep) 75%); color: var(--club-text);
   border-radius: 8px 8px 0 0;
@@ -248,7 +249,7 @@
 .modal.profile .profile-head .profile-ability { background: #00000038; color: var(--club-text); }
 .modal.profile .profile-head .profile-ability .muted { color: var(--club-soft); }
 .modal.profile .profile-head .tag.warn { background: #ffd54a; color: #222; }
-.modal.profile .profile-head + .tabs { margin: 0 -22px 14px; padding: 0 22px; background: var(--surface-2); }
+.modal.profile .profile-head + .tabs { margin: -10px -22px 6px; padding: 0 22px; background: var(--surface-2); flex-wrap: wrap; }
 .modal.profile .attr-col h3, .modal.profile .profile-grid h3 { color: var(--text); }
 
 /* High contrast keeps its own colours instead of the club's. */

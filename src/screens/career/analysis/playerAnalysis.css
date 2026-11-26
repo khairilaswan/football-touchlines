@@ -85,12 +85,14 @@
   }
 }
 
+.pa-root section.pa-card,
 .pa-card {
   background: var(--pa-card-bg);
   border: 1px solid var(--border);
   border-radius: 8px;
   display: flex;
   flex-direction: column;
+  gap: 0;
   position: relative;
   min-width: 0;
 }
@@ -793,7 +795,10 @@
 
 /* ---------- Match Log Panel ---------- */
 
+.pa-root section.pa-ml-card,
 .pa-ml-card {
+  display: block;
+  gap: 0;
   background: var(--pa-card-bg);
   border: 1px solid var(--border);
   border-radius: 8px;
