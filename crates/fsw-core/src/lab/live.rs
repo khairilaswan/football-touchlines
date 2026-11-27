@@ -105,6 +105,8 @@ pub struct LabMatch {
     pitch: (f32, f32),
     periods: Vec<PeriodMark>,
     last: Option<LiveSnapshot>,
+    /// Every mark so far (steps hand theirs out; the finished match has them all).
+    marks: Vec<Mark>,
 }
 
 impl LabMatch {
@@ -137,6 +139,7 @@ impl LabMatch {
             pitch,
             periods: Vec::new(),
             last: None,
+            marks: Vec::new(),
         }
     }
 
@@ -291,6 +294,7 @@ impl LabMatch {
             (Vec::new(), Vec::new())
         };
         self.last = Some(snapshot.clone());
+        self.marks.extend(marks.iter().cloned());
         Step {
             frames: out_frames,
             frame_numbers: numbers,
@@ -328,7 +332,7 @@ impl LabMatch {
         }
         let snap = self.m.snapshot();
         let an = self.m.analysis();
-        let LabMatch { m, values, probe, mut tracker, events, notes, team, pitch, .. } = self;
+        let LabMatch { m, values, probe, mut tracker, events, notes, team, pitch, marks: mut all, .. } = self;
         let mut outcome = with_values(&values, || m.finish());
         let metrics = measure(&probe, &events, &notes, &team, pitch, &snap, true, outcome.penalties, Some(&an));
         let mut players = metrics::player_rows(&snap.players, Some(&an));
@@ -339,7 +343,8 @@ impl LabMatch {
             }
         }
         tracker.finish(&outcome);
-        let mut marks = tracker.take();
+        all.extend(tracker.take());
+        let mut marks = all;
         marks.sort_by_key(|m| m.frame);
         if !keep_replay {
             outcome.replay = None;

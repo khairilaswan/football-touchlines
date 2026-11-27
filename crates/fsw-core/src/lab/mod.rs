@@ -89,7 +89,14 @@ impl Setup {
 }
 
 /// Builds both sides and the segment of settings a match or run plays.
-pub fn segment(pool: &Pool, career: Option<&Career>, setup: &Setup, rules: &watch::Rules, id: u32, label: &str) -> Result<(live::Segment, [side::SideView; 2]), String> {
+pub fn segment(
+    pool: &Pool,
+    career: Option<&Career>,
+    setup: &Setup,
+    rules: &watch::Rules,
+    id: u32,
+    label: &str,
+) -> Result<(live::Segment, [side::SideView; 2]), String> {
     let squads = [pool.squad(&setup.home), pool.squad(&setup.away)];
     let name = |t: usize| {
         let s = setup.side(t);
@@ -150,7 +157,12 @@ pub const SWITCHES: &[Switch] = &[
         doc: "No injuries in matches, from running or from challenges.",
         knobs: &[("engine.injury_chance", 0.0), ("medical.match.prone_base", 0.0), ("medical.match.tired_base", 0.0), ("medical.match.tired_energy", 0.0)],
     },
-    Switch { id: "fouls", label: "Fouls", doc: "Challenges are never fouls, so no free kicks, penalties or cards from them.", knobs: &[("engine.foul_rate", 0.0)] },
+    Switch {
+        id: "fouls",
+        label: "Fouls",
+        doc: "Challenges are never fouls, so no free kicks, penalties or cards from them.",
+        knobs: &[("engine.foul_rate", 0.0)],
+    },
     Switch { id: "cards", label: "Cards", doc: "Fouls are still given but never booked.", knobs: &[("engine.card_rate", 0.0)] },
     Switch {
         id: "fatigue",

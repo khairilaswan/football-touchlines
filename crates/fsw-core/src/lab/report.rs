@@ -140,11 +140,28 @@ pub fn summary(rows: &[Row], g: &GroupInfo) -> GroupSummary {
         .map(|(i, d)| {
             let col = |scope: &str| stat(&rs.iter().map(|r| metrics::scoped_value(&r.metrics, i, scope)).collect::<Vec<_>>());
             let matched = col("match");
-            MetricSummary { id: d.id, home: col("home"), away: col("away"), matched, band: d.band, verdict: d.band.filter(|_| matched.n > 0).map(|b| verdict(matched.mean, b)) }
+            MetricSummary {
+                id: d.id,
+                home: col("home"),
+                away: col("away"),
+                matched,
+                band: d.band,
+                verdict: d.band.filter(|_| matched.n > 0).map(|b| verdict(matched.mean, b)),
+            }
         })
         .collect();
     let ms = if rs.is_empty() { 0.0 } else { rs.iter().map(|r| f64::from(r.ms)).sum::<f64>() / rs.len() as f64 };
-    GroupSummary { group: g.id, label: g.label.clone(), matches: rs.len() as u32, results, penalties, scores, metrics, marks: rs.iter().map(|r| r.marks).sum(), ms }
+    GroupSummary {
+        group: g.id,
+        label: g.label.clone(),
+        matches: rs.len() as u32,
+        results,
+        penalties,
+        scores,
+        metrics,
+        marks: rs.iter().map(|r| r.marks).sum(),
+        ms,
+    }
 }
 
 /// The paired difference b minus a for one metric.

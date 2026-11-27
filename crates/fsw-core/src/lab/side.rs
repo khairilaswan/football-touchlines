@@ -256,7 +256,11 @@ pub struct Ceiling {
 
 pub fn ceilings() -> Vec<Ceiling> {
     vec![
-        Ceiling { attr: "passing", at: 114, note: "Pass accuracy blends 75% passing and 25% technique and has an error floor: past a blend of about 114 more passing no longer helps." },
+        Ceiling {
+            attr: "passing",
+            at: 114,
+            note: "Pass accuracy blends 75% passing and 25% technique and has an error floor: past a blend of about 114 more passing no longer helps.",
+        },
         Ceiling { attr: "determination", at: 130, note: "Softens tiredness up to 130." },
         Ceiling { attr: "natural_fitness", at: 130, note: "Capped at 1.3 where it speeds recovery." },
         Ceiling { attr: "leadership", at: 100, note: "The leader's shout reads at most 100." },
@@ -564,7 +568,11 @@ pub fn build(pool: &Pool, career: Option<&Career>, side: &SideSetup, away: bool,
             let pick = auto.starters.get(k).copied().flatten().filter(|id| !used.contains(id)).or_else(|| {
                 auto.starters.iter().flatten().chain(auto.bench.iter()).copied().find(|id| !used.contains(id)).or_else(|| {
                     // A side short of players: anyone left, keepers last.
-                    squad.iter().filter(|p| !used.contains(&p.id)).min_by_key(|p| u8::from((p.position == Position::GK) != (slots[k].position == Position::GK))).map(|p| p.id)
+                    squad
+                        .iter()
+                        .filter(|p| !used.contains(&p.id))
+                        .min_by_key(|p| u8::from((p.position == Position::GK) != (slots[k].position == Position::GK)))
+                        .map(|p| p.id)
                 })
             });
             if let Some(id) = pick {
@@ -738,7 +746,13 @@ pub fn build(pool: &Pool, career: Option<&Career>, side: &SideSetup, away: bool,
             let lab = lab_player(p.id).map(|q| q.attributes.values()).unwrap_or_else(|| original.clone());
             let cap: Vec<u8> = original.iter().map(|v| cap(*v, synthetic)).collect();
             let lab_attrs = Attributes::from_values(&lab);
-            let club = p.club_id.and_then(|c| world.club(c)).map(|c| c.short_name.clone()).unwrap_or_else(|| if p.id >= VIRTUAL_BASE { "Lab".into() } else { "Free agent".into() });
+            let club = p.club_id.and_then(|c| world.club(c)).map(|c| c.short_name.clone()).unwrap_or_else(|| {
+                if p.id >= VIRTUAL_BASE {
+                    "Lab".into()
+                } else {
+                    "Free agent".into()
+                }
+            });
             let t = side.tweak(p.id).cloned();
             PoolPlayer {
                 id: p.id,
@@ -777,10 +791,7 @@ pub fn build(pool: &Pool, career: Option<&Career>, side: &SideSetup, away: bool,
     view_tactic.bench = bench.clone();
     let tactic_view = tactic_view(&squad, view_tactic, &slots, &oop, &plans, &lineup, &bench, opponent);
 
-    Ok(Built {
-        sheet,
-        view: SideView { name, short_name, kit, players, lineup, bench, tactic: tactic_view, xi_ability, xi_lab_ability, warnings },
-    })
+    Ok(Built { sheet, view: SideView { name, short_name, kit, players, lineup, bench, tactic: tactic_view, xi_ability, xi_lab_ability, warnings } })
 }
 
 fn short(name: &str) -> String {
@@ -883,9 +894,13 @@ fn tactic_view(
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum PlayerScope {
-    One { id: Id },
+    One {
+        id: Id,
+    },
     /// Every player whose natural position is one of these.
-    Positions { positions: Vec<Position> },
+    Positions {
+        positions: Vec<Position>,
+    },
     /// The eleven in the line-up.
     Lineup,
     /// Everyone in the squad.
@@ -906,8 +921,12 @@ pub enum AttrScope {
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Change {
     /// A share of the original value (100 = unchanged, 200 = double).
-    Percent { pct: f32 },
-    Value { value: u8 },
+    Percent {
+        pct: f32,
+    },
+    Value {
+        value: u8,
+    },
     /// Back to the original.
     Reset,
 }

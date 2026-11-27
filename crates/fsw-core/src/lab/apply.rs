@@ -229,17 +229,7 @@ pub fn preview_tactic(world: &World, career: &Career, side: &SideSetup, name: &s
     } else {
         None
     };
-    TacticPreview {
-        club_id,
-        club,
-        formation: side.tactic.formation.clone(),
-        name,
-        saved,
-        limit,
-        replaces,
-        allowed: problem.is_none(),
-        problem,
-    }
+    TacticPreview { club_id, club, formation: side.tactic.formation.clone(), name, saved, limit, replaces, allowed: problem.is_none(), problem }
 }
 
 fn clean_name(name: &str) -> String {

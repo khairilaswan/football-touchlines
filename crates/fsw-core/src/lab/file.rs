@@ -288,7 +288,8 @@ fn remap(s: &mut SideSetup, map: &BTreeMap<Id, Option<Id>>) {
 /// Matches a file to this world. Lab-made players from the file are added to
 /// `extras` under new ids.
 pub fn resolve(file: LabFile, world: &World, extras: &mut Extras) -> Resolved {
-    let mut out = Resolved { about: file.about.clone(), run: file.run.clone(), dashboard: file.dashboard.clone(), bands: file.bands.clone(), ..Default::default() };
+    let mut out =
+        Resolved { about: file.about.clone(), run: file.run.clone(), dashboard: file.dashboard.clone(), bands: file.bands.clone(), ..Default::default() };
     let same_world = file.world.as_ref().is_some_and(|w| w.same(world));
     if file.world.is_some() && !same_world {
         out.warnings.push("The file was saved in another world: players and clubs were matched by name.".into());
@@ -436,7 +437,18 @@ pub fn resolve(file: LabFile, world: &World, extras: &mut Extras) -> Resolved {
 
 /// A safe file name from a settings name.
 pub fn file_name(name: &str) -> String {
-    let mut s: String = name.chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else if c == ' ' { '-' } else { '_' }).collect();
+    let mut s: String = name
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                c
+            } else if c == ' ' {
+                '-'
+            } else {
+                '_'
+            }
+        })
+        .collect();
     s.truncate(60);
     if s.trim_matches(['-', '_']).is_empty() {
         s = "lab-settings".into();

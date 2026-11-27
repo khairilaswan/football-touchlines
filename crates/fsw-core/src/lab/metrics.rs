@@ -23,7 +23,11 @@ pub enum Combine {
     /// The home value (the away value is its mirror, e.g. field tilt).
     Home,
     /// sum(numerator) / sum(denominator) x scale.
-    Ratio { num: &'static str, den: &'static str, scale: f64 },
+    Ratio {
+        num: &'static str,
+        den: &'static str,
+        scale: f64,
+    },
 }
 
 /// One metric.
@@ -44,7 +48,16 @@ pub struct MetricDef {
     pub doc: &'static str,
 }
 
-const fn m(id: &'static str, label: &'static str, group: &'static str, unit: &'static str, dp: u8, combine: Combine, source: &'static str, doc: &'static str) -> MetricDef {
+const fn m(
+    id: &'static str,
+    label: &'static str,
+    group: &'static str,
+    unit: &'static str,
+    dp: u8,
+    combine: Combine,
+    source: &'static str,
+    doc: &'static str,
+) -> MetricDef {
     MetricDef { id, label, group, unit, dp, combine, band: None, source, doc }
 }
 
@@ -74,7 +87,20 @@ pub static CATALOGUE: &[MetricDef] = &[
     m("possession", "Possession", "Match", "pct", 0, Mean, "stats", "Share of time on the ball."),
     banded(m("passes", "Passes", "Match", "n", 0, Sum, "stats", "Passes tried."), 850.0, 1000.0),
     m("passes_completed", "Passes completed", "Match", "n", 0, Sum, "stats", "Passes that reached a team-mate."),
-    banded(m("pass_pct", "Pass completion", "Match", "pct", 1, ratio("passes_completed", "passes", 100.0), "stats", "Completed passes as a share of passes tried."), 80.0, 86.0),
+    banded(
+        m(
+            "pass_pct",
+            "Pass completion",
+            "Match",
+            "pct",
+            1,
+            ratio("passes_completed", "passes", 100.0),
+            "stats",
+            "Completed passes as a share of passes tried.",
+        ),
+        80.0,
+        86.0,
+    ),
     m("tackles", "Tackles", "Match", "n", 1, Sum, "stats", "Tackles won."),
     banded(m("fouls", "Fouls", "Match", "n", 1, Sum, "stats", "Fouls given."), 18.0, 26.0),
     banded(m("corners", "Corners", "Match", "n", 1, Sum, "stats", "Corners won."), 8.0, 12.0),
@@ -83,25 +109,96 @@ pub static CATALOGUE: &[MetricDef] = &[
     // Passing
     m("passes_short", "Short passes", "Passing", "n", 0, Sum, "analysis", "Passes under 15 m."),
     m("passes_short_lost", "Short passes lost", "Passing", "n", 0, Sum, "analysis", "Short passes that did not reach a team-mate (intercepted or out)."),
-    m("short_lost_pct", "Short passes lost %", "Passing", "pct", 1, ratio("passes_short_lost", "passes_short", 100.0), "analysis", "Share of short passes lost. Real football: the safest kind."),
+    m(
+        "short_lost_pct",
+        "Short passes lost %",
+        "Passing",
+        "pct",
+        1,
+        ratio("passes_short_lost", "passes_short", 100.0),
+        "analysis",
+        "Share of short passes lost. Real football: the safest kind.",
+    ),
     m("passes_medium", "Medium passes", "Passing", "n", 0, Sum, "analysis", "Passes of 15 to 30 m."),
     m("passes_medium_lost", "Medium passes lost", "Passing", "n", 0, Sum, "analysis", "Medium passes that did not reach a team-mate."),
-    m("medium_lost_pct", "Medium passes lost %", "Passing", "pct", 1, ratio("passes_medium_lost", "passes_medium", 100.0), "analysis", "Share of medium passes lost."),
+    m(
+        "medium_lost_pct",
+        "Medium passes lost %",
+        "Passing",
+        "pct",
+        1,
+        ratio("passes_medium_lost", "passes_medium", 100.0),
+        "analysis",
+        "Share of medium passes lost.",
+    ),
     m("passes_long", "Long passes", "Passing", "n", 0, Sum, "analysis", "Passes over 30 m."),
     m("passes_long_lost", "Long passes lost", "Passing", "n", 0, Sum, "analysis", "Long passes that did not reach a team-mate."),
     m("long_lost_pct", "Long passes lost %", "Passing", "pct", 1, ratio("passes_long_lost", "passes_long", 100.0), "analysis", "Share of long passes lost."),
-    banded(m("long_share", "Long ball share", "Passing", "pct", 1, ratio("passes_long", "passes_recorded", 100.0), "analysis", "Long passes as a share of all passes."), 7.0, 15.0),
+    banded(
+        m(
+            "long_share",
+            "Long ball share",
+            "Passing",
+            "pct",
+            1,
+            ratio("passes_long", "passes_recorded", 100.0),
+            "analysis",
+            "Long passes as a share of all passes.",
+        ),
+        7.0,
+        15.0,
+    ),
     m("passes_recorded", "Passes recorded", "Passing", "n", 0, Sum, "analysis", "Passes in the analysis (open play and set pieces)."),
     m("passes_own_third", "Passes from own third", "Passing", "n", 0, Sum, "analysis", "Passes started in the side's own third."),
     m("completed_own_third", "Completed from own third", "Passing", "n", 0, Sum, "analysis", "Of those, completed."),
-    banded(m("pct_own_third", "Completion from own third", "Passing", "pct", 1, ratio("completed_own_third", "passes_own_third", 100.0), "analysis", "Completion of passes started in the own third."), 88.0, 96.0),
+    banded(
+        m(
+            "pct_own_third",
+            "Completion from own third",
+            "Passing",
+            "pct",
+            1,
+            ratio("completed_own_third", "passes_own_third", 100.0),
+            "analysis",
+            "Completion of passes started in the own third.",
+        ),
+        88.0,
+        96.0,
+    ),
     m("passes_mid_third", "Passes from middle third", "Passing", "n", 0, Sum, "analysis", "Passes started in the middle third."),
     m("completed_mid_third", "Completed from middle third", "Passing", "n", 0, Sum, "analysis", "Of those, completed."),
-    m("pct_mid_third", "Completion from middle third", "Passing", "pct", 1, ratio("completed_mid_third", "passes_mid_third", 100.0), "analysis", "Completion of passes started in the middle third."),
+    m(
+        "pct_mid_third",
+        "Completion from middle third",
+        "Passing",
+        "pct",
+        1,
+        ratio("completed_mid_third", "passes_mid_third", 100.0),
+        "analysis",
+        "Completion of passes started in the middle third.",
+    ),
     m("passes_final_third", "Passes from final third", "Passing", "n", 0, Sum, "analysis", "Passes started in the final third."),
     m("completed_final_third", "Completed from final third", "Passing", "n", 0, Sum, "analysis", "Of those, completed."),
-    m("pct_final_third", "Completion from final third", "Passing", "pct", 1, ratio("completed_final_third", "passes_final_third", 100.0), "analysis", "Completion of passes started in the final third."),
-    m("progressive", "Progressive passes", "Passing", "n", 1, Sum, "analysis", "Completed passes that moved the ball a tenth of the pitch towards goal into the opponent's 60%."),
+    m(
+        "pct_final_third",
+        "Completion from final third",
+        "Passing",
+        "pct",
+        1,
+        ratio("completed_final_third", "passes_final_third", 100.0),
+        "analysis",
+        "Completion of passes started in the final third.",
+    ),
+    m(
+        "progressive",
+        "Progressive passes",
+        "Passing",
+        "n",
+        1,
+        Sum,
+        "analysis",
+        "Completed passes that moved the ball a tenth of the pitch towards goal into the opponent's 60%.",
+    ),
     m("key_passes", "Key passes", "Passing", "n", 1, Sum, "analysis", "Passes after which the receiver shot."),
     m("crosses", "Crosses", "Passing", "n", 1, Sum, "analysis", "Crosses tried."),
     m("cutbacks", "Cut-backs", "Passing", "n", 1, Sum, "analysis", "Cut-backs tried."),
@@ -113,7 +210,11 @@ pub static CATALOGUE: &[MetricDef] = &[
     m("live_possession", "Possession (frames)", "Possession", "pct", 1, Mean, "probe", "Share of frames on the ball, measured from player positions."),
     m("high_turnovers", "High turnovers", "Possession", "n", 1, Sum, "analysis", "Balls taken off a settled opponent in their half."),
     m("counter_press_wins", "Counter-press wins", "Possession", "n", 1, Sum, "analysis", "Balls won back within five seconds of losing them."),
-    banded(m("ppda", "PPDA", "Possession", "n", 1, Mean, "analysis", "Opponent passes in their own 60% per defensive action there: lower means a harder press."), 8.0, 15.0),
+    banded(
+        m("ppda", "PPDA", "Possession", "n", 1, Mean, "analysis", "Opponent passes in their own 60% per defensive action there: lower means a harder press."),
+        8.0,
+        15.0,
+    ),
     m("field_tilt", "Field tilt", "Possession", "pct", 1, Home, "analysis", "Share of final-third possession."),
     banded(m("ball_in_play", "Ball in play", "Possession", "pct", 1, Mean, "probe", "Share of match time with the ball moving."), 52.0, 66.0),
     banded(m("offsides", "Offsides", "Possession", "n", 1, Sum, "analysis", "Times caught offside."), 2.5, 6.0),
@@ -126,7 +227,20 @@ pub static CATALOGUE: &[MetricDef] = &[
     m("big_chances", "Big chances", "Shooting", "n", 2, Sum, "analysis", "Shots worth 0.35 xG or more."),
     m("big_chances_missed", "Big chances missed", "Shooting", "n", 2, Sum, "analysis", "Big chances not scored."),
     m("sp_goals", "Set-piece goals", "Shooting", "n", 2, Sum, "analysis", "Goals from corners, free kicks and throws (not penalties)."),
-    banded(m("sp_goal_share", "Set-piece goal share", "Shooting", "pct", 1, ratio("sp_goals_all", "goals", 100.0), "analysis", "Goals from set pieces and penalties as a share of all goals (real: about 28%)."), 20.0, 36.0),
+    banded(
+        m(
+            "sp_goal_share",
+            "Set-piece goal share",
+            "Shooting",
+            "pct",
+            1,
+            ratio("sp_goals_all", "goals", 100.0),
+            "analysis",
+            "Goals from set pieces and penalties as a share of all goals (real: about 28%).",
+        ),
+        20.0,
+        36.0,
+    ),
     m("sp_goals_all", "Dead-ball goals", "Shooting", "n", 2, Sum, "analysis", "Set-piece and penalty goals."),
     m("pen_goals", "Penalty goals", "Shooting", "n", 2, Sum, "events", "Goals from penalties."),
     m("counter_goals", "Counter-attack goals", "Shooting", "n", 2, Sum, "analysis", "Goals from counter-attacks."),
@@ -142,7 +256,20 @@ pub static CATALOGUE: &[MetricDef] = &[
     m("near5", "Defenders within 5 m", "Defending", "n", 2, Mean, "probe", "Out of possession: outfielders within 5 m of the ball."),
     m("near10", "Defenders within 10 m", "Defending", "n", 2, Mean, "probe", "Out of possession: outfielders within 10 m of the ball."),
     m("swarm", "Swarming", "Defending", "pct", 1, Mean, "probe", "Out of possession: four or more outfielders within 10 m of the ball."),
-    banded(m("st_own_third", "Strikers in own third", "Defending", "pct", 1, Mean, "probe", "Strikers inside their own third while the opponent has the ball there."), 0.0, 25.0),
+    banded(
+        m(
+            "st_own_third",
+            "Strikers in own third",
+            "Defending",
+            "pct",
+            1,
+            Mean,
+            "probe",
+            "Strikers inside their own third while the opponent has the ball there.",
+        ),
+        0.0,
+        25.0,
+    ),
     m("def_most_adv", "Defender most advanced", "Defending", "pct", 1, Mean, "probe", "In possession: a defender is the furthest forward."),
     m("st_behind_cb", "Striker behind centre-back", "Defending", "pct", 2, Mean, "probe", "In possession: a striker is deeper than a centre-back."),
     m("team_length", "Team length (in possession)", "Defending", "m", 1, Mean, "probe", "In possession: deepest to highest outfielder."),
@@ -150,10 +277,28 @@ pub static CATALOGUE: &[MetricDef] = &[
     // Goalkeepers
     m("saves", "Saves", "Goalkeepers", "n", 1, Sum, "events", "Saves made."),
     m("gk_depth_ip", "Keeper depth (in possession)", "Goalkeepers", "m", 1, Mean, "probe", "Keeper's distance from his goal line while his side has the ball."),
-    m("gk_depth_oop", "Keeper depth (out of possession)", "Goalkeepers", "m", 1, Mean, "probe", "Keeper's distance from his goal line while the opponent has the ball."),
+    m(
+        "gk_depth_oop",
+        "Keeper depth (out of possession)",
+        "Goalkeepers",
+        "m",
+        1,
+        Mean,
+        "probe",
+        "Keeper's distance from his goal line while the opponent has the ball.",
+    ),
     banded(m("gk_beyond25", "Keeper beyond 25 m", "Goalkeepers", "pct", 2, Mean, "probe", "Keeper more than 25 m from his line."), 0.0, 0.1),
     m("gk_out_box_calm", "Keeper out of box (calm)", "Goalkeepers", "pct", 2, Mean, "probe", "Keeper outside his box while the ball is more than 45 m away."),
-    m("gk_danger_off", "Keeper off line (danger)", "Goalkeepers", "pct", 1, Mean, "probe", "Keeper more than 6 m off his line while the opponent has the ball within 30 m of goal."),
+    m(
+        "gk_danger_off",
+        "Keeper off line (danger)",
+        "Goalkeepers",
+        "pct",
+        1,
+        Mean,
+        "probe",
+        "Keeper more than 6 m off his line while the opponent has the ball within 30 m of goal.",
+    ),
     // Physical
     banded(m("distance", "Distance per outfielder", "Physical", "km", 2, Mean, "probe", "Kilometres run per outfield player (from the frames)."), 10.0, 12.0),
     m("gk_distance", "Keeper distance", "Physical", "km", 2, Mean, "probe", "Kilometres run by the keepers."),
@@ -270,7 +415,17 @@ pub fn measure(i: &Inputs) -> Values {
         set("goal_diff", t, gd);
         set("win", t, if winner == Some(t) { 1.0 } else { 0.0 });
         set("draw", t, if i.score[0] == i.score[1] { 1.0 } else { 0.0 });
-        set("points", t, if gd > 0.0 { 3.0 } else if gd == 0.0 { 1.0 } else { 0.0 });
+        set(
+            "points",
+            t,
+            if gd > 0.0 {
+                3.0
+            } else if gd == 0.0 {
+                1.0
+            } else {
+                0.0
+            },
+        );
         set("xg", t, s.xg);
         set("shots", t, f32::from(s.shots));
         set("on_target", t, f32::from(s.on_target));
@@ -292,12 +447,24 @@ pub fn measure(i: &Inputs) -> Values {
         for p in &an.passes {
             let t = usize::from(p.team.min(1));
             let len = (((p.x1 - p.x0) * l).powi(2) + ((p.y1 - p.y0) * w).powi(2)).sqrt();
-            let band = if len < 15.0 { 0 } else if len <= 30.0 { 1 } else { 2 };
+            let band = if len < 15.0 {
+                0
+            } else if len <= 30.0 {
+                1
+            } else {
+                2
+            };
             c[t][band * 2] += 1.0;
             if !p.completed {
                 c[t][band * 2 + 1] += 1.0;
             }
-            let third = if p.x0 < 1.0 / 3.0 { 0 } else if p.x0 < 2.0 / 3.0 { 1 } else { 2 };
+            let third = if p.x0 < 1.0 / 3.0 {
+                0
+            } else if p.x0 < 2.0 / 3.0 {
+                1
+            } else {
+                2
+            };
             c[t][6 + third * 2] += 1.0;
             if p.completed {
                 c[t][7 + third * 2] += 1.0;
@@ -363,7 +530,8 @@ pub fn measure(i: &Inputs) -> Values {
             set("sprints", t, per[t][5]);
         }
         // Shots: where from, how, and the score when they were taken.
-        let goal_minutes: Vec<(u16, usize)> = i.events.iter().filter_map(|e| matches!(e.kind, EventKind::Goal { .. }).then_some((e.minute, usize::from(e.team.min(1))))).collect();
+        let goal_minutes: Vec<(u16, usize)> =
+            i.events.iter().filter_map(|e| matches!(e.kind, EventKind::Goal { .. }).then_some((e.minute, usize::from(e.team.min(1))))).collect();
         let mut sh = [[0f32; 12]; 2];
         for s in &an.shots {
             let t = usize::from(s.team.min(1));

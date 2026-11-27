@@ -61,19 +61,33 @@ pub static RULES: &[RuleDef] = &[
     rule("swarm", "Swarm round the ball", Odd, false, true, "Six or more outfielders of one side within 10 m of the ball for a second."),
     rule("same_spot", "Two players on one spot", Odd, false, true, "Two team-mates within 30 cm of each other for 2 s while the ball is in play."),
     rule("frozen", "Player frozen in play", Odd, false, true, "An outfielder standing still for 20 s while the ball is in play."),
-    rule("ball_stuck", "Ball stuck", Odd, false, true, "The ball does not move for 45 s."),
+    rule("ball_stuck", "Ball stuck", Odd, false, true, "The ball does not move for two minutes (longer than any stoppage should take)."),
     rule("lost_own_third", "Ball lost in own third", Info, false, false, "Possession lost in the side's own third (many a match)."),
     // The detector: things that cannot happen.
     rule("off_pitch", "Player off the pitch", Impossible, true, true, "A player more than 5 m outside the lines for a second while the ball is in play."),
     rule("superhuman", "Superhuman speed", Impossible, true, true, "Running above 12.5 m/s for 0.3 s by a player whose pace and acceleration are 100 or less."),
     rule("teleport", "Player jumped", Impossible, true, true, "A player moved more than 3 m in one frame (0.1 s) while the ball was in play."),
-    rule("nan_position", "Lost position", Impossible, true, true, "A player sat exactly on the corner of the pitch for 3 frames, far from the ball (a NaN position)."),
+    rule(
+        "nan_position",
+        "Lost position",
+        Impossible,
+        true,
+        true,
+        "A player sat exactly on the corner of the pitch for 3 frames, far from the ball (a NaN position).",
+    ),
     rule("ball_out_far", "Ball far out of play", Impossible, true, true, "The ball more than 15 m beyond the lines."),
     rule("ball_too_fast", "Ball too fast", Impossible, true, true, "The ball moving faster than 45 m/s for two frames."),
     rule("ball_too_high", "Ball too high", Impossible, true, true, "The ball more than 40 m up."),
     rule("sent_off_playing", "Sent-off player still on", Impossible, true, true, "A sent-off player still on the pitch 15 s later."),
     rule("score_mismatch", "Score does not add up", Impossible, true, true, "The final score differs from the goals in the events."),
-    rule("bad_numbers", "Broken numbers", Impossible, true, true, "A fitness, energy or rating that is not a number or out of range, or possession that does not add to 100."),
+    rule(
+        "bad_numbers",
+        "Broken numbers",
+        Impossible,
+        true,
+        true,
+        "A fitness, energy or rating that is not a number or out of range, or possession that does not add to 100.",
+    ),
     rule("goal_fest", "Ten or more goals", Odd, true, true, "A match with ten goals or more."),
     rule("no_shots", "No shots at all", Odd, true, true, "A whole match without a shot."),
     rule("passing_extreme", "Passing out of this world", Odd, true, true, "A side completing more than 97% or fewer than 45% of 100 or more passes."),
@@ -303,8 +317,10 @@ impl Tracker {
         if !self.on(id) {
             return;
         }
-        // One mark per rule and side every 10 seconds.
-        let gap = (10.0 * self.fps) as u32;
+        // One mark per rule and side every 10 seconds; odd shapes and
+        // positions (which last) once a minute, so they do not flood the list.
+        let odd_shape = rule_def(id).is_some_and(|d| d.severity == Odd && !d.detector);
+        let gap = ((if odd_shape { 60.0 } else { 10.0 }) * self.fps) as u32;
         if let Some(l) = self.last.iter_mut().find(|(r, t, _)| r == id && *t == team) {
             if frame < l.2 + gap && frame >= l.2 {
                 return;
@@ -441,10 +457,12 @@ impl Tracker {
                 self.ball_fast = 0;
             }
         }
-        if self.stuck.step(self.still_ball > 0, (45.0 * fps) as u32) {
-            self.mark("ball_stuck", frame, None, None, "The ball has not moved for 45 seconds.".into());
+        if self.stuck.step(self.still_ball > 0, (120.0 * fps) as u32) {
+            self.mark("ball_stuck", frame, None, None, "The ball has not moved for two minutes.".into());
         }
 
+        // Players are put back in place for a new period's kick-off.
+        let period_start = self.periods.iter().any(|pm| frame >= pm.frame && frame < pm.frame + 3);
         // Players.
         for k in 0..22 {
             let Some(q) = p(k) else {
@@ -470,7 +488,7 @@ impl Tracker {
                 let v = d * fps;
                 // A jump in open play (restarts reposition players on purpose).
                 let ball_moving_before = self.at(frame.saturating_sub(2)).zip(Some(pv)).is_some_and(|(a, b)| a[0] != b[0] || a[1] != b[1]);
-                if live && ball_moving_before && d > 3.0 {
+                if live && !period_start && ball_moving_before && d > 3.0 {
                     self.mark("teleport", frame, team, Some(id), format!("Moved {d:.1} m in a tenth of a second."));
                 }
                 let allowed = self.fast.contains(&id);
@@ -511,7 +529,13 @@ impl Tracker {
                     let d = depth(g);
                     let far = defending && d > 25.0;
                     if self.gk_far[team].step(far, 5) {
-                        self.mark("keeper_far", frame, Some(team as u8), Some(self.slot_player[team * 11]), format!("{d:.0} m off his line while the other side has the ball."));
+                        self.mark(
+                            "keeper_far",
+                            frame,
+                            Some(team as u8),
+                            Some(self.slot_player[team * 11]),
+                            format!("{d:.0} m off his line while the other side has the ball."),
+                        );
                     }
                     let out_box = d > 16.5 || (g.1 - w / 2.0).abs() > 20.15;
                     if self.gk_wander[team].step(ball_depth > 45.0 && out_box, (3.0 * fps) as u32) {
@@ -562,7 +586,9 @@ impl Tracker {
         match &n.kind {
             NoteKind::Corner { .. } => self.corners.push((n.team, n.frame)),
             NoteKind::Penalty { taker } => self.mark("penalty", n.frame, t, Some(*taker), "Penalty.".into()),
-            NoteKind::VarDisallowed { scorer, reason } => self.mark("var", n.frame, self.team_of(*scorer), Some(*scorer), format!("Goal disallowed: {reason}.")),
+            NoteKind::VarDisallowed { scorer, reason } => {
+                self.mark("var", n.frame, self.team_of(*scorer), Some(*scorer), format!("Goal disallowed: {reason}."))
+            }
             NoteKind::Woodwork { player, bar } => {
                 self.mark("woodwork", n.frame, self.team_of(*player), Some(*player), if *bar { "Off the bar.".into() } else { "Off the post.".into() })
             }

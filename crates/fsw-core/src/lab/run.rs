@@ -390,7 +390,8 @@ pub fn run(ctrl: Arc<Control>, job: Job) {
                         let i = metrics::index(&rule.metric)?;
                         let xs: Vec<f64> = st.rows.iter().filter(|r| r.group == group.id).map(|r| metrics::scoped_value(&r.metrics, i, &rule.scope)).collect();
                         let stat = report::stat(&xs);
-                        (stat.n >= rule.min_matches && stat.se <= rule.error).then(|| format!("{} settled at {:.3} ± {:.3} after {} matches.", rule.metric, stat.mean, stat.se, stat.n))
+                        (stat.n >= rule.min_matches && stat.se <= rule.error)
+                            .then(|| format!("{} settled at {:.3} ± {:.3} after {} matches.", rule.metric, stat.mean, stat.se, stat.n))
                     })
                 };
                 if let Some(m) = stop_mark {

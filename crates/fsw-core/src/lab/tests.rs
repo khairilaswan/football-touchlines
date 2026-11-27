@@ -148,12 +148,18 @@ fn extremes_stay_safe() {
 #[test]
 fn normal_matches_raise_no_impossible_marks() {
     let w = world();
-    let seg = seg_of(w, &[], &setup(w), 0);
+    let s = setup(w);
+    let pool = Pool { world: w, extras: &[] };
+    let all = Rules { on: RULES.iter().map(|r| r.id.to_string()).collect(), ..Default::default() };
+    let seg = segment(&pool, None, &s, &all, 0, "all rules").unwrap().0;
     let mut seen = Vec::new();
+    let mut marks = 0;
     for seed in 100..103 {
         let f = live::play(&seg, seed, false);
+        marks += f.marks.len();
         seen.extend(f.marks.into_iter().filter(|m| m.severity == Severity::Impossible).map(|m| (seed, m.rule, m.minute, m.text)));
     }
+    assert!(marks > 0, "no moment was bookmarked in three matches");
     assert!(seen.is_empty(), "the detector fired on normal matches: {seen:?}");
 }
 
@@ -244,7 +250,16 @@ fn files_round_trip_and_refuse_bad_input() {
     s.knobs.values.insert("engine.foul_rate".into(), 0.5);
     s.knobs.values.insert("engine.no_such_number".into(), 1.0);
     let extras = Extras::default();
-    let input = file::SaveInput { about: file::About { name: "Test".into(), ..Default::default() }, setup: &s, world: w, extras: &extras, rules: None, run: None, dashboard: None, bands: None };
+    let input = file::SaveInput {
+        about: file::About { name: "Test".into(), ..Default::default() },
+        setup: &s,
+        world: w,
+        extras: &extras,
+        rules: None,
+        run: None,
+        dashboard: None,
+        bands: None,
+    };
     let f = file::build(input, file::Parts::default());
     let text = file::to_text(&f).unwrap();
     let back = file::parse(&text).unwrap();
