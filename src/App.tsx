@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react";
 import { inDesktop } from "./api";
+import { refreshLayoutState, setLiveEdit } from "./layout/store";
 import type { CareerHeader, Loaded, WorldSummary } from "./types";
+import { usePrefs } from "./ui/prefs";
 import StartScreen from "./screens/StartScreen";
 import WorldScreen from "./screens/WorldScreen";
 import CareerScreen from "./screens/career/CareerScreen";
@@ -12,6 +14,15 @@ export default function App() {
   const [loads, setLoads] = useState(0);
   /** Show the first-day tour when the career opens. */
   const [tour, setTour] = useState(false);
+  const [prefs] = usePrefs();
+
+  useEffect(() => {
+    void refreshLayoutState();
+  }, [loads, career === null]);
+
+  useEffect(() => {
+    if (!prefs.devStudio) setLiveEdit(false);
+  }, [prefs.devStudio]);
 
   useEffect(() => {
     const blockBrowserMenu = (e: MouseEvent) => {
@@ -32,6 +43,7 @@ export default function App() {
     );
   }
   const exit = () => {
+    setLiveEdit(false);
     setCareer(null);
     setWorld(null);
   };

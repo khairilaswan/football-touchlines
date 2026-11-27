@@ -19,6 +19,8 @@ export interface NavSubTab {
 }
 
 export interface NavItem {
+  /** Stable config ID when driven by a custom layout. */
+  id?: string;
   key: Tab;
   label: string;
   tip: string;
@@ -28,6 +30,10 @@ export interface NavItem {
   more?: boolean;
   /** Related sub-pages rendered as clean horizontal pills at the top of the screen. */
   subtabs?: NavSubTab[];
+  /** Nested collapsible sub-menu items when this entry is a sub-menu folder. */
+  children?: NavItem[];
+  /** Whether a sub-menu starts expanded. */
+  defaultOpen?: boolean;
 }
 
 export interface NavGroup {
@@ -329,7 +335,7 @@ const OLD_GROUP: Record<string, string> = {
 const count = (n: number) => (n > 0 ? String(n) : undefined);
 
 /** Every raw screen this seat may open. */
-function rawScreens(header: CareerHeader): { group: string; item: NavItem }[] {
+export function rawScreens(header: CareerHeader): { group: string; item: NavItem }[] {
   const person = !!header.seat.person;
   const trades = header.seat.manager || !!header.seat.director;
   const groups: { key: string; items: (NavItem | false)[] }[] = [
@@ -497,50 +503,78 @@ export function navGroups(header: CareerHeader): NavGroup[] {
   return out.filter((g) => g.items.length > 0);
 }
 
-/** Checks whether a sidebar hub item owns the active tab (either directly or via a sub-tab). */
+/** Returns the first navigable screen key inside a nav item (descending into sub-menus). */
+export function firstLeafKey(item: NavItem): Tab {
+  if (item.children && item.children.length > 0) return firstLeafKey(item.children[0]);
+  return item.key;
+}
+
+/** Checks whether a sidebar hub or sub-menu item owns the active tab. */
 export function itemOwnsTab(item: NavItem, tab: Tab): boolean {
+  if (item.children && item.children.length > 0) {
+    return item.children.some((c) => itemOwnsTab(c, tab));
+  }
   return item.key === tab || !!item.subtabs?.some((s) => s.key === tab);
 }
 
-/** Returns the active hub if the current tab sits inside a multi-tab hub. */
+/** Returns the active leaf hub item if the current tab sits inside a hub (including inside sub-menus). */
 export function findHubForTab(groups: NavGroup[], tab: Tab): { group: NavGroup; item: NavItem } | null {
-  for (const g of groups) {
-    for (const it of g.items) {
-      if (itemOwnsTab(it, tab)) {
-        return { group: g, item: it };
+  const search = (items: NavItem[]): NavItem | null => {
+    for (const it of items) {
+      if (it.children && it.children.length > 0) {
+        const hit = search(it.children);
+        if (hit) return hit;
+      } else if (itemOwnsTab(it, tab)) {
+        return it;
       }
     }
+    return null;
+  };
+  for (const g of groups) {
+    const item = search(g.items);
+    if (item) return { group: g, item };
   }
   return null;
 }
 
-/** Every reachable screen (including all sub-tabs) for Ctrl+K, Assistant, Inbox and shortcuts. */
+/** Every reachable screen (including sub-menus and sub-tabs) for Ctrl+K, Assistant, Inbox and shortcuts. */
 export function allNavScreens(groups: NavGroup[]): FlatScreen[] {
   const out: FlatScreen[] = [];
-  for (const g of groups) {
-    for (const it of g.items) {
-      if (it.subtabs && it.subtabs.length > 1) {
+  const seen = new Set<string>();
+  const push = (entry: FlatScreen) => {
+    if (seen.has(entry.key)) return;
+    seen.add(entry.key);
+    out.push(entry);
+  };
+  const walk = (items: NavItem[], crumb: string) => {
+    for (const it of items) {
+      if (it.children && it.children.length > 0) {
+        walk(it.children, `${crumb} › ${it.label}`);
+      } else if (it.subtabs && it.subtabs.length > 1) {
         for (const s of it.subtabs) {
-          out.push({
+          push({
             key: s.key,
             label: s.key === it.key ? it.label : s.label,
-            where: `${g.label} › ${it.label}`,
+            where: `${crumb} › ${it.label}`,
             tip: s.tip,
             icon: s.key,
             badge: s.badge,
           });
         }
       } else {
-        out.push({
+        push({
           key: it.key,
           label: it.label,
-          where: g.label,
+          where: crumb,
           tip: it.tip,
           icon: it.icon ?? it.key,
           badge: it.badge,
         });
       }
     }
+  };
+  for (const g of groups) {
+    walk(g.items, g.label);
   }
   return out;
 }

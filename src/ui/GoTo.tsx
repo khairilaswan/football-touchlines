@@ -138,6 +138,7 @@ export default function GoTo({
   onGo,
   onAsk,
   onClose,
+  allScreens,
 }: {
   groups: NavGroup[];
   tools: GoToEntry[];
@@ -145,6 +146,7 @@ export default function GoTo({
   onGo: (t: Tab) => void;
   onAsk: (text: string) => void;
   onClose: () => void;
+  allScreens?: import("../screens/career/nav").FlatScreen[];
 }) {
   const [prefs, savePrefs] = usePrefs();
   const [q, setQ] = useState("");
@@ -155,7 +157,7 @@ export default function GoTo({
 
   const screens: GoToEntry[] = useMemo(
     () =>
-      allNavScreens(groups).map((s) => ({
+      (allScreens ?? allNavScreens(groups)).map((s) => ({
         key: s.key,
         label: s.label,
         where: s.where,
@@ -164,7 +166,7 @@ export default function GoTo({
         badge: s.badge,
         run: () => onGo(s.key),
       })),
-    [groups, onGo],
+    [groups, allScreens, onGo],
   );
 
   const shown = useMemo(() => {

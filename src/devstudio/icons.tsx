@@ -25,6 +25,9 @@ const PATHS: Record<string, string> = {
   copy: "M8 8h12v12H8zM4 16V4h12",
   match: "M13 2 4 14h7l-1 8 9-12h-7l1-8Z",
   studio: "M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M2 14h4M10 8h4M18 16h4",
+  layout: "M3 4h18v16H3zM9 4v16M9 11h12",
+  plus: "M12 5v14M5 12h14",
+  eye: "M2 12s4-7 10-7 10 7 10 7-4 7-10 7-10-7-10-7zM12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6z",
 };
 
 export default function StudioIcon({ name, size = 16 }: { name: string; size?: number }) {

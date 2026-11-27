@@ -1,0 +1,815 @@
+import { createModuleInstance, makeId } from "./catalog";
+import {
+  LAYOUT_SCHEMA_VERSION,
+  type ColSpan,
+  type CustomPageConfig,
+  type CustomPageTabConfig,
+  type LayoutConfig,
+  type LayoutPreset,
+  type MenuEntryConfig,
+  type MenuGroupConfig,
+  type MenuItemConfig,
+  type PageModuleConfig,
+  type ShellConfig,
+} from "./types";
+
+export const DEFAULT_SHELL: ShellConfig = {
+  layoutMode: "inherit",
+  sidebarWidth: 216,
+  menuMode: "inherit",
+  showClubBrand: true,
+  showSearch: true,
+  showPins: true,
+  showSidebarStats: true,
+  showSidebarTools: true,
+  showMenuModeSwitch: true,
+  showHeaderHistory: true,
+  showHeaderSubtitle: true,
+  showHeaderSave: true,
+  showHeaderDate: true,
+  showLocationBar: true,
+  contentDensity: "normal",
+  contentMaxWidth: null,
+  cardRadius: 6,
+  accentOverride: "",
+  sidebarBgOverride: "",
+};
+
+function item(
+  id: string,
+  target: string,
+  label: string,
+  icon: string,
+  tip: string,
+  subtabs?: { target: string; label?: string }[],
+): MenuItemConfig {
+  return {
+    kind: "item",
+    id,
+    target,
+    label,
+    icon,
+    tip,
+    subtabs: subtabs && subtabs.length > 0 ? subtabs : undefined,
+  };
+}
+
+/** Exact replica of the stock 6-pillar career menu from nav.ts. */
+export function createDefaultMenus(): MenuGroupConfig[] {
+  return [
+    {
+      id: "office",
+      label: "Office",
+      icon: "home",
+      tip: "Home desk, daily schedule & meetings, inbox, contacts and your career",
+      items: [
+        item("office-home", "home", "Home", "home", "Today's desk: next match, priority actions, inbox highlights, compact agenda and club pulse"),
+        item("office-schedule", "schedule", "Diary & Schedule", "schedule", "Your location, who is here with you, today's meetings, two-week planner and routines"),
+        item("office-inbox", "inbox", "Inbox", "inbox", "Every message, decision and deadline in one place"),
+        item(
+          "office-people",
+          "contacts",
+          "People & Talk",
+          "contacts",
+          "Talk to players, staff, agents, board or press — plus dressing-room grapevine",
+          [
+            { target: "contacts", label: "Contacts" },
+            { target: "page:grapevine", label: "Grapevine" },
+          ],
+        ),
+        item(
+          "office-career",
+          "job",
+          "My Career",
+          "profile",
+          "Your manager profile, role decisions and the Job Centre",
+          [
+            { target: "job", label: "My Job" },
+            { target: "profile", label: "Profile" },
+            { target: "page:jobs", label: "Job Centre" },
+          ],
+        ),
+      ],
+    },
+    {
+      id: "team",
+      label: "Team",
+      icon: "squad",
+      tip: "Squad, tactics, training, dressing room dynamics and youth academy",
+      items: [
+        item(
+          "team-squad",
+          "squad",
+          "Squad",
+          "squad",
+          "First-team squad, medical room, player states, registration, captaincy and discipline",
+          [
+            { target: "squad", label: "First Team" },
+            { target: "page:medical", label: "Medical" },
+            { target: "states", label: "Player States" },
+            { target: "page:registration", label: "Registration" },
+            { target: "page:captaincy", label: "Captaincy" },
+            { target: "page:discipline", label: "Discipline" },
+          ],
+        ),
+        item(
+          "team-tactics",
+          "tactics",
+          "Tactics",
+          "tactics",
+          "Formation, player roles, playing style and pre-match preparation",
+          [
+            { target: "tactics", label: "Pitch & Shape" },
+            { target: "page:style", label: "Style & Identity" },
+            { target: "page:roles", label: "Role Library" },
+            { target: "page:prep", label: "Match Prep" },
+          ],
+        ),
+        item(
+          "team-training",
+          "training",
+          "Training",
+          "training",
+          "Weekly training schedule, workload and individual player development",
+          [
+            { target: "training", label: "Weekly Plan" },
+            { target: "page:develop", label: "Development" },
+          ],
+        ),
+        item("team-dynamics", "dynamics", "Dynamics", "dynamics", "Dressing-room hierarchy, morale, social groups, mentoring, promises and Free Will pulse"),
+        item("team-academy", "academy", "Youth Academy", "academy", "Youth squad, academy coaches, facilities and yearly intake"),
+      ],
+    },
+    {
+      id: "matches",
+      label: "Matches",
+      icon: "fixtures",
+      tip: "Fixtures & calendar, all competitions and the analytics Data Hub",
+      items: [
+        item(
+          "matches-fixtures",
+          "fixtures",
+          "Fixtures & Calendar",
+          "fixtures",
+          "Season fixtures, monthly calendar, matchday hub, pre-season and saved replays",
+          [
+            { target: "fixtures", label: "Fixtures" },
+            { target: "calendar", label: "Calendar" },
+            { target: "page:matchday", label: "Matchday" },
+            { target: "page:preseason", label: "Pre-Season" },
+            { target: "saved", label: "Saved Replays" },
+          ],
+        ),
+        item(
+          "matches-competitions",
+          "competitions",
+          "Competitions",
+          "competitions",
+          "All Club & National competitions, league tables, cups, analysis, international tournaments and referees",
+          [
+            { target: "competitions", label: "All Competitions" },
+            { target: "tables", label: "League Tables" },
+            { target: "cups", label: "Cups & Europe" },
+            { target: "comp_analysis", label: "Analysis" },
+            { target: "page:international", label: "International" },
+            { target: "page:referees", label: "Referees" },
+          ],
+        ),
+        item(
+          "matches-datahub",
+          "an:dash",
+          "Data Hub",
+          "an:dash",
+          "Analytics dashboard, match/player/team/opposition reports, FSW Insights and Stat Finder",
+          [
+            { target: "an:dash", label: "Dashboard" },
+            { target: "an:match", label: "Match" },
+            { target: "an:player", label: "Player" },
+            { target: "an:team", label: "Team" },
+            { target: "an:opposition", label: "Opposition" },
+            { target: "an:club", label: "Club & Squad" },
+            { target: "an:fsw", label: "FSW Insights" },
+            { target: "stats", label: "Stat Finder" },
+            { target: "page:analytics", label: "Season Review" },
+          ],
+        ),
+      ],
+    },
+    {
+      id: "transfers",
+      label: "Transfers",
+      icon: "transfers",
+      tip: "Transfer market, scouting & recruitment, contracts and loans",
+      items: [
+        item(
+          "transfers-main",
+          "transfers",
+          "Transfers",
+          "transfers",
+          "Transfer market, active deal room, squad contracts and loan army",
+          [
+            { target: "transfers", label: "Market & Bids" },
+            { target: "page:deals", label: "Deal Room" },
+            { target: "page:contracts", label: "Contracts" },
+            { target: "page:loans", label: "Loans" },
+          ],
+        ),
+        item("transfers-scouting", "recruitment", "Scouting", "recruitment", "Scouting network, assignments, reports, shortlist and recruitment meeting"),
+      ],
+    },
+    {
+      id: "club",
+      label: "Club",
+      icon: "club",
+      tip: "Board & club info, finances & FFP, staff responsibilities and facilities",
+      items: [
+        item(
+          "club-board",
+          "board",
+          "Club & Board",
+          "board",
+          "Board confidence, objectives, club overview, long-term vision, clubhouse and history",
+          [
+            { target: "board", label: "Board" },
+            { target: "info", label: "Club Info" },
+            { target: "page:vision", label: "Vision" },
+            { target: "page:clubhouse", label: "Clubhouse" },
+            { target: "history", label: "History" },
+          ],
+        ),
+        item(
+          "club-finances",
+          "club",
+          "Finances",
+          "club",
+          "Budgets, sponsors, commercial income, financial statements and Fair Play",
+          [
+            { target: "club", label: "Overview & Sponsors" },
+            { target: "page:finances", label: "Finances" },
+            { target: "page:fairplay", label: "Fair Play" },
+          ],
+        ),
+        item(
+          "club-staff",
+          "staff",
+          "Staff",
+          "staff",
+          "Backroom team, staff responsibilities/delegation and coaching courses",
+          [
+            { target: "staff", label: "Staff List" },
+            { target: "duties", label: "Responsibilities" },
+            { target: "page:staffroom", label: "Staffroom" },
+          ],
+        ),
+        item("club-facilities", "facilities", "Facilities", "facilities", "Stadium, pitch, training ground, statues, foreign academies and upgrades"),
+      ],
+    },
+    {
+      id: "world",
+      label: "World",
+      icon: "group:world",
+      tip: "News, Kickfeed, world hub, awards and tools",
+      items: [
+        item("world-news", "news", "News", "news", "Match reports, transfer stories, rumours and headlines"),
+        item("world-kickfeed", "kickfeed", "Kickfeed", "kickfeed", "Football social network: players, fans, insiders, polls and your posts"),
+        item(
+          "world-hub",
+          "page:world",
+          "World & Awards",
+          "group:world",
+          "World Hub (go on holiday, rules & nations), awards, sponsor companies and simulation speed",
+          [
+            { target: "page:world", label: "World Hub" },
+            { target: "page:awards", label: "Awards" },
+            { target: "companies", label: "Companies" },
+            { target: "people", label: "Who Knows What" },
+            { target: "page:speed", label: "Game Speed" },
+          ],
+        ),
+        item(
+          "world-editor",
+          "editor",
+          "Editor",
+          "editor",
+          "Edit clubs, players, kits, crests, cities and the world database",
+          [
+            { target: "editor", label: "Database Editor" },
+            { target: "devstudio", label: "Developer Studio" },
+          ],
+        ),
+      ],
+    },
+  ];
+}
+
+/** Editable copy of the 3-zone "Today's Desk" Home screen. */
+export function createDefaultHomePage(): CustomPageConfig {
+  return {
+    id: "home",
+    title: "Home",
+    subtitle: "Today's Desk",
+    icon: "home",
+    tip: "Customizable manager home desk",
+    gap: "md",
+    tabs: [
+      {
+        id: "home-main",
+        label: "Today's Desk",
+        modules: [
+          { ...createModuleInstance("widget:greeting", { colSpan: 12 }), id: "home-greeting" },
+          { ...createModuleInstance("widget:next_match", { colSpan: 6 }), id: "home-next-match" },
+          { ...createModuleInstance("widget:actions", { colSpan: 6 }), id: "home-actions" },
+          { ...createModuleInstance("widget:inbox_priority", { colSpan: 6, opts: { limit: 4 } }), id: "home-inbox" },
+          { ...createModuleInstance("widget:league_mini", { colSpan: 6, opts: { rows: 5, around: true } }), id: "home-table" },
+          { ...createModuleInstance("widget:diary_today", { colSpan: 6, opts: { limit: 3 } }), id: "home-diary" },
+          { ...createModuleInstance("widget:club_pulse", { colSpan: 6 }), id: "home-pulse" },
+          { ...createModuleInstance("widget:open_chats", { colSpan: 6 }), id: "home-chats" },
+        ],
+      },
+    ],
+  };
+}
+
+export function createDefaultLayout(): LayoutConfig {
+  return {
+    version: LAYOUT_SCHEMA_VERSION,
+    name: "Game Default",
+    menus: createDefaultMenus(),
+    pages: {
+      home: createDefaultHomePage(),
+    },
+    customizeHome: false,
+    shell: { ...DEFAULT_SHELL },
+  };
+}
+
+export function cloneLayout(layout: LayoutConfig): LayoutConfig {
+  return JSON.parse(JSON.stringify(layout)) as LayoutConfig;
+}
+
+const VALID_SPANS: ColSpan[] = [3, 4, 6, 8, 9, 12];
+
+function clampSpan(v: unknown): ColSpan {
+  const n = Number(v);
+  return (VALID_SPANS.includes(n as ColSpan) ? n : 6) as ColSpan;
+}
+
+function normalizeModule(raw: unknown): PageModuleConfig | null {
+  if (!raw || typeof raw !== "object") return null;
+  const r = raw as Record<string, unknown>;
+  if (typeof r.moduleKey !== "string" || !r.moduleKey.trim()) return null;
+  return {
+    id: typeof r.id === "string" && r.id ? r.id : makeId("mod"),
+    moduleKey: r.moduleKey,
+    colSpan: clampSpan(r.colSpan),
+    title: typeof r.title === "string" && r.title.trim() ? r.title : undefined,
+    hideHeader: typeof r.hideHeader === "boolean" ? r.hideHeader : false,
+    compact: typeof r.compact === "boolean" ? r.compact : false,
+    maxHeight: typeof r.maxHeight === "number" && r.maxHeight >= 120 ? Math.min(2000, Math.round(r.maxHeight)) : null,
+    opts: r.opts && typeof r.opts === "object" && !Array.isArray(r.opts) ? (r.opts as Record<string, unknown>) : undefined,
+  };
+}
+
+function normalizeTab(raw: unknown, idx: number): CustomPageTabConfig {
+  const r = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : {};
+  const modules = Array.isArray(r.modules)
+    ? r.modules.map(normalizeModule).filter((m): m is PageModuleConfig => !!m)
+    : [];
+  return {
+    id: typeof r.id === "string" && r.id ? r.id : makeId("tab"),
+    label: typeof r.label === "string" && r.label.trim() ? r.label : `Tab ${idx + 1}`,
+    modules,
+  };
+}
+
+function normalizePage(id: string, raw: unknown): CustomPageConfig | null {
+  if (!raw || typeof raw !== "object") return null;
+  const r = raw as Record<string, unknown>;
+  const tabsRaw = Array.isArray(r.tabs) ? r.tabs : [];
+  const tabs = tabsRaw.length > 0 ? tabsRaw.map(normalizeTab) : [{ id: makeId("tab"), label: "Overview", modules: [] }];
+  const gap = r.gap === "sm" || r.gap === "md" || r.gap === "lg" ? r.gap : "md";
+  return {
+    id,
+    title: typeof r.title === "string" && r.title.trim() ? r.title : id,
+    subtitle: typeof r.subtitle === "string" ? r.subtitle : undefined,
+    icon: typeof r.icon === "string" && r.icon ? r.icon : "grid",
+    tip: typeof r.tip === "string" ? r.tip : undefined,
+    gap,
+    tabs,
+  };
+}
+
+function normalizeMenuItem(raw: unknown): MenuItemConfig | null {
+  if (!raw || typeof raw !== "object") return null;
+  const r = raw as Record<string, unknown>;
+  if (typeof r.target !== "string" || !r.target.trim()) return null;
+  const subtabs = Array.isArray(r.subtabs)
+    ? r.subtabs
+        .filter((s): s is Record<string, unknown> => !!s && typeof s === "object" && typeof (s as Record<string, unknown>).target === "string")
+        .map((s) => ({
+          target: String(s.target),
+          label: typeof s.label === "string" && s.label.trim() ? s.label : undefined,
+          hidden: typeof s.hidden === "boolean" ? s.hidden : undefined,
+        }))
+    : undefined;
+  return {
+    kind: "item",
+    id: typeof r.id === "string" && r.id ? r.id : makeId("itm"),
+    target: r.target,
+    label: typeof r.label === "string" && r.label.trim() ? r.label : undefined,
+    icon: typeof r.icon === "string" && r.icon ? r.icon : undefined,
+    tip: typeof r.tip === "string" ? r.tip : undefined,
+    hidden: typeof r.hidden === "boolean" ? r.hidden : undefined,
+    subtabs: subtabs && subtabs.length > 0 ? subtabs : undefined,
+  };
+}
+
+function normalizeMenuEntry(raw: unknown): MenuEntryConfig | null {
+  if (!raw || typeof raw !== "object") return null;
+  const r = raw as Record<string, unknown>;
+  if (r.kind === "submenu") {
+    const items = Array.isArray(r.items)
+      ? r.items.map(normalizeMenuItem).filter((i): i is MenuItemConfig => !!i)
+      : [];
+    return {
+      kind: "submenu",
+      id: typeof r.id === "string" && r.id ? r.id : makeId("sub"),
+      label: typeof r.label === "string" && r.label.trim() ? r.label : "Sub-menu",
+      icon: typeof r.icon === "string" && r.icon ? r.icon : "folder",
+      tip: typeof r.tip === "string" ? r.tip : undefined,
+      hidden: typeof r.hidden === "boolean" ? r.hidden : undefined,
+      defaultOpen: typeof r.defaultOpen === "boolean" ? r.defaultOpen : false,
+      items,
+    };
+  }
+  return normalizeMenuItem(raw);
+}
+
+function normalizeMenuGroup(raw: unknown, idx: number): MenuGroupConfig | null {
+  if (!raw || typeof raw !== "object") return null;
+  const r = raw as Record<string, unknown>;
+  const items = Array.isArray(r.items)
+    ? r.items.map(normalizeMenuEntry).filter((e): e is MenuEntryConfig => !!e)
+    : [];
+  return {
+    id: typeof r.id === "string" && r.id ? r.id : `group_${idx}`,
+    label: typeof r.label === "string" && r.label.trim() ? r.label : `Menu ${idx + 1}`,
+    icon: typeof r.icon === "string" && r.icon ? r.icon : "grid",
+    tip: typeof r.tip === "string" ? r.tip : "",
+    hidden: typeof r.hidden === "boolean" ? r.hidden : undefined,
+    items,
+  };
+}
+
+function normalizeShell(raw: unknown): ShellConfig {
+  const s = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : {};
+  const layoutMode =
+    s.layoutMode === "classic" ||
+    s.layoutMode === "topbar" ||
+    s.layoutMode === "compact" ||
+    s.layoutMode === "mirror" ||
+    s.layoutMode === "comfort"
+      ? s.layoutMode
+      : "inherit";
+  const menuMode = s.menuMode === "simple" || s.menuMode === "full" ? s.menuMode : "inherit";
+  const contentDensity =
+    s.contentDensity === "compact" || s.contentDensity === "comfortable" ? s.contentDensity : "normal";
+  const sidebarWidth =
+    typeof s.sidebarWidth === "number" && Number.isFinite(s.sidebarWidth)
+      ? Math.max(170, Math.min(340, Math.round(s.sidebarWidth)))
+      : DEFAULT_SHELL.sidebarWidth;
+  const cardRadius =
+    typeof s.cardRadius === "number" && Number.isFinite(s.cardRadius)
+      ? Math.max(0, Math.min(18, Math.round(s.cardRadius)))
+      : DEFAULT_SHELL.cardRadius;
+  const contentMaxWidth =
+    typeof s.contentMaxWidth === "number" && Number.isFinite(s.contentMaxWidth) && s.contentMaxWidth >= 800
+      ? Math.min(2400, Math.round(s.contentMaxWidth))
+      : null;
+
+  const bool = (k: keyof ShellConfig, def: boolean) => (typeof s[k] === "boolean" ? (s[k] as boolean) : def);
+  const hex = (v: unknown) => (typeof v === "string" && /^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/.test(v.trim()) ? v.trim() : "");
+
+  return {
+    layoutMode,
+    sidebarWidth,
+    menuMode,
+    showClubBrand: bool("showClubBrand", true),
+    showSearch: bool("showSearch", true),
+    showPins: bool("showPins", true),
+    showSidebarStats: bool("showSidebarStats", true),
+    showSidebarTools: bool("showSidebarTools", true),
+    showMenuModeSwitch: bool("showMenuModeSwitch", true),
+    showHeaderHistory: bool("showHeaderHistory", true),
+    showHeaderSubtitle: bool("showHeaderSubtitle", true),
+    showHeaderSave: bool("showHeaderSave", true),
+    showHeaderDate: bool("showHeaderDate", true),
+    showLocationBar: bool("showLocationBar", true),
+    contentDensity,
+    contentMaxWidth,
+    cardRadius,
+    accentOverride: hex(s.accentOverride),
+    sidebarBgOverride: hex(s.sidebarBgOverride),
+  };
+}
+
+/**
+ * Defensively normalizes any loaded or imported JSON into a valid `LayoutConfig`.
+ * Never throws and always guarantees valid menus, pages, and shell settings.
+ */
+export function normalizeLayout(raw: unknown): LayoutConfig {
+  const def = createDefaultLayout();
+  if (!raw || typeof raw !== "object") return def;
+  const r = raw as Record<string, unknown>;
+  const menus = Array.isArray(r.menus)
+    ? r.menus.map(normalizeMenuGroup).filter((g): g is MenuGroupConfig => !!g)
+    : def.menus;
+
+  const pages: Record<string, CustomPageConfig> = {};
+  if (r.pages && typeof r.pages === "object" && !Array.isArray(r.pages)) {
+    for (const [k, v] of Object.entries(r.pages as Record<string, unknown>)) {
+      const p = normalizePage(k, v);
+      if (p) pages[k] = p;
+    }
+  }
+  if (!pages.home) {
+    pages.home = createDefaultHomePage();
+  }
+
+  return {
+    version: LAYOUT_SCHEMA_VERSION,
+    name: typeof r.name === "string" ? r.name : undefined,
+    menus: menus.length > 0 ? menus : def.menus,
+    pages,
+    customizeHome: typeof r.customizeHome === "boolean" ? r.customizeHome : false,
+    shell: normalizeShell(r.shell),
+  };
+}
+
+/** Curated starter presets shipping with Developer Studio. */
+export function getBuiltinLayoutPresets(): LayoutPreset[] {
+  // 1. Game Default
+  const stock = createDefaultLayout();
+
+  // 2. Classic Manager (expanded sidebar with flat high-frequency football-manager layout)
+  const classicMenus = createDefaultMenus();
+  const classic: LayoutConfig = {
+    version: 1,
+    name: "Classic Manager",
+    menus: [
+      {
+        id: "core",
+        label: "Core Desk",
+        icon: "home",
+        tip: "Daily football management essentials",
+        items: [
+          item("cm-home", "home", "Home", "home", "Today's manager desk"),
+          item("cm-inbox", "inbox", "Inbox", "inbox", "Messages & decisions"),
+          item("cm-squad", "squad", "Squad", "squad", "First team squad", [
+            { target: "squad", label: "First Team" },
+            { target: "page:medical", label: "Medical" },
+            { target: "states", label: "Player States" },
+            { target: "page:registration", label: "Registration" },
+          ]),
+          item("cm-tactics", "tactics", "Tactics", "tactics", "Formation & roles", [
+            { target: "tactics", label: "Pitch & Shape" },
+            { target: "page:style", label: "Style" },
+            { target: "page:prep", label: "Match Prep" },
+          ]),
+          item("cm-training", "training", "Training", "training", "Weekly training", [
+            { target: "training", label: "Schedule" },
+            { target: "page:develop", label: "Development" },
+          ]),
+          item("cm-dynamics", "dynamics", "Dynamics", "dynamics", "Dressing room & morale"),
+          item("cm-fixtures", "fixtures", "Schedule", "fixtures", "Fixtures & calendar", [
+            { target: "fixtures", label: "Fixtures" },
+            { target: "calendar", label: "Calendar" },
+            { target: "schedule", label: "Daily Diary" },
+          ]),
+          item("cm-competitions", "competitions", "Competitions", "competitions", "Tables, cups & stats", [
+            { target: "competitions", label: "All Competitions" },
+            { target: "tables", label: "League Tables" },
+            { target: "cups", label: "Cups" },
+            { target: "comp_analysis", label: "Analysis" },
+          ]),
+        ],
+      },
+      {
+        id: "recruitment",
+        label: "Transfers & Youth",
+        icon: "transfers",
+        tip: "Transfers, scouting and academy",
+        items: [
+          item("cm-transfers", "transfers", "Transfers", "transfers", "Market, deals, contracts & loans", [
+            { target: "transfers", label: "Market" },
+            { target: "page:deals", label: "Deal Room" },
+            { target: "page:contracts", label: "Contracts" },
+            { target: "page:loans", label: "Loans" },
+          ]),
+          item("cm-scouting", "recruitment", "Scouting", "recruitment", "Scouting network & reports"),
+          item("cm-academy", "academy", "Youth Academy", "academy", "Academy & youth intake"),
+        ],
+      },
+      {
+        id: "club-ops",
+        label: "Club & World",
+        icon: "club",
+        tip: "Board, finances, staff, analytics and world",
+        items: [
+          {
+            kind: "submenu",
+            id: "cm-sub-club",
+            label: "Club Management",
+            icon: "board",
+            tip: "Board, finances, staff and facilities",
+            defaultOpen: false,
+            items: [
+              item("cm-board", "board", "Board & Vision", "board", "Board & club info", [
+                { target: "board", label: "Board" },
+                { target: "info", label: "Club Info" },
+                { target: "page:vision", label: "Vision" },
+                { target: "history", label: "History" },
+              ]),
+              item("cm-finances", "club", "Finances", "club", "Budgets & FFP", [
+                { target: "club", label: "Overview" },
+                { target: "page:finances", label: "Statements" },
+                { target: "page:fairplay", label: "Fair Play" },
+              ]),
+              item("cm-staff", "staff", "Staff & Duties", "staff", "Backroom staff", [
+                { target: "staff", label: "Staff" },
+                { target: "duties", label: "Responsibilities" },
+                { target: "page:staffroom", label: "Staffroom" },
+              ]),
+              item("cm-facilities", "facilities", "Facilities", "facilities", "Stadium & training ground"),
+            ],
+          },
+          ...classicMenus[2].items.filter((x) => x.kind === "item" && x.target === "an:dash"),
+          ...classicMenus[5].items,
+        ],
+      },
+    ],
+    pages: {
+      home: createDefaultHomePage(),
+    },
+    customizeHome: false,
+    shell: { ...DEFAULT_SHELL, menuMode: "full", sidebarWidth: 224 },
+  };
+
+  // 3. Matchday Command (demonstrates custom page + sub-menu + customized Home)
+  const matchdayPage: CustomPageConfig = {
+    id: "matchday-command",
+    title: "Matchday Command",
+    subtitle: "Pre-match checklist, live standings and key shortcuts",
+    icon: "bolt",
+    tip: "Custom Matchday Command dashboard",
+    gap: "md",
+    tabs: [
+      {
+        id: "md-overview",
+        label: "Briefing",
+        modules: [
+          { ...createModuleInstance("widget:next_match", { colSpan: 6 }), id: "md-next" },
+          { ...createModuleInstance("widget:actions", { colSpan: 6 }), id: "md-act" },
+          { ...createModuleInstance("widget:league_mini", { colSpan: 6, opts: { rows: 6, around: true } }), id: "md-tbl" },
+          { ...createModuleInstance("widget:recent_form", { colSpan: 6, opts: { limit: 6 } }), id: "md-form" },
+          {
+            ...createModuleInstance("widget:quick_links", {
+              colSpan: 12,
+              opts: {
+                links: [
+                  { target: "tactics", label: "Pitch & Tactics" },
+                  { target: "page:prep", label: "Match Prep" },
+                  { target: "page:medical", label: "Injury Report" },
+                  { target: "an:opposition", label: "Opposition Analysis" },
+                  { target: "squad", label: "First Team" },
+                ],
+              },
+            }),
+            id: "md-links",
+          },
+        ],
+      },
+      {
+        id: "md-prep",
+        label: "Match Prep",
+        modules: [{ ...createModuleInstance("page:prep", { colSpan: 12 }), id: "md-prep-page" }],
+      },
+    ],
+  };
+  const matchdayMenus = createDefaultMenus();
+  matchdayMenus[0].items.splice(1, 0, item("office-matchday-cmd", "custom:matchday-command", "Matchday Command", "bolt", "Custom matchday briefing workspace"));
+  const matchday: LayoutConfig = {
+    version: 1,
+    name: "Matchday Command",
+    menus: matchdayMenus,
+    pages: {
+      home: createDefaultHomePage(),
+      "matchday-command": matchdayPage,
+    },
+    customizeHome: true,
+    shell: { ...DEFAULT_SHELL },
+  };
+
+  // 4. Data Analyst Desk
+  const analystHome: CustomPageConfig = {
+    id: "home",
+    title: "Analyst Desk",
+    subtitle: "Data-first manager home screen",
+    icon: "an:dash",
+    tip: "Data Analyst Home",
+    gap: "md",
+    tabs: [
+      {
+        id: "an-home-main",
+        label: "Command",
+        modules: [
+          { ...createModuleInstance("widget:greeting", { colSpan: 12 }), id: "anh-greet" },
+          { ...createModuleInstance("analytics:ask", { colSpan: 12 }), id: "anh-ask" },
+          { ...createModuleInstance("widget:next_match", { colSpan: 6 }), id: "anh-next" },
+          { ...createModuleInstance("widget:league_mini", { colSpan: 6, opts: { rows: 6, around: true } }), id: "anh-tbl" },
+          { ...createModuleInstance("analytics:summary", { colSpan: 12 }), id: "anh-sum" },
+          { ...createModuleInstance("analytics:alerts", { colSpan: 6 }), id: "anh-alerts" },
+          { ...createModuleInstance("widget:inbox_priority", { colSpan: 6, opts: { limit: 5 } }), id: "anh-inbox" },
+          { ...createModuleInstance("analytics:pins", { colSpan: 12 }), id: "anh-pins" },
+        ],
+      },
+    ],
+  };
+  const analyst: LayoutConfig = {
+    version: 1,
+    name: "Data Analyst Desk",
+    menus: createDefaultMenus(),
+    pages: { home: analystHome },
+    customizeHome: true,
+    shell: { ...DEFAULT_SHELL, contentDensity: "compact" },
+  };
+
+  // 5. Compact Focus
+  const compactFocus: LayoutConfig = {
+    version: 1,
+    name: "Compact Focus",
+    menus: createDefaultMenus(),
+    pages: { home: createDefaultHomePage() },
+    customizeHome: false,
+    shell: {
+      ...DEFAULT_SHELL,
+      layoutMode: "compact",
+      contentDensity: "compact",
+      showSidebarStats: false,
+      showHeaderSubtitle: false,
+    },
+  };
+
+  return [
+    {
+      format: 1,
+      name: "Game Default (6-Pillar)",
+      description: "The standard Football Simworld 6-pillar layout with stock Today's Desk Home.",
+      author: "Football Simworld",
+      tags: ["default", "6-pillar"],
+      saved: "",
+      builtin: true,
+      layout: stock,
+    },
+    {
+      format: 1,
+      name: "Classic Manager",
+      description: "Expanded sidebar putting Home, Inbox, Squad, Tactics, Training & Fixtures up top with a collapsible Club sub-menu.",
+      author: "Football Simworld",
+      tags: ["classic", "expanded", "submenu"],
+      saved: "",
+      builtin: true,
+      layout: classic,
+    },
+    {
+      format: 1,
+      name: "Matchday Command",
+      description: "Adds a custom 2-tab 'Matchday Command' page to Office and enables editable Home widgets.",
+      author: "Football Simworld",
+      tags: ["custom-page", "widgets"],
+      saved: "",
+      builtin: true,
+      layout: matchday,
+    },
+    {
+      format: 1,
+      name: "Data Analyst Desk",
+      description: "Replaces Home with a data-first command desk featuring Ask Analyst, Summary Tiles, Alerts & Pinned Charts.",
+      author: "Football Simworld",
+      tags: ["analytics", "data-hub"],
+      saved: "",
+      builtin: true,
+      layout: analyst,
+    },
+    {
+      format: 1,
+      name: "Compact Focus",
+      description: "Icon-rail sidebar and tight density to maximize horizontal screen space for tactics and tables.",
+      author: "Football Simworld",
+      tags: ["compact", "minimal"],
+      saved: "",
+      builtin: true,
+      layout: compactFocus,
+    },
+  ];
+}

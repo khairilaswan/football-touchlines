@@ -5,22 +5,39 @@ import BenchView from "./BenchView";
 import CompareView from "./CompareView";
 import ExplainView from "./ExplainView";
 import StudioIcon from "./icons";
+import LayoutStudio from "./layout/LayoutStudio";
 import NumbersView from "./NumbersView";
 import PresetsView from "./PresetsView";
 import VoiceLab from "../voice/VoiceLab";
 import type { Studio } from "./types";
 import "./devstudio.css";
 
-type Section = "numbers" | "presets" | "bench" | "compare" | "explain" | "voice";
+type Section = "numbers" | "presets" | "bench" | "compare" | "explain" | "voice" | "layout";
+
+function consumeInitialSection(): Section {
+  try {
+    const raw = sessionStorage.getItem("fsw.devstudio.section");
+    if (raw) {
+      sessionStorage.removeItem("fsw.devstudio.section");
+      if (["numbers", "presets", "bench", "compare", "explain", "voice", "layout"].includes(raw)) {
+        return raw as Section;
+      }
+    }
+  } catch {
+    /* ignore */
+  }
+  return "numbers";
+}
 
 /**
  * The Developer Studio: every number the game plays by, live editing,
- * presets (the mod format), a match test bench, comparisons and an
- * explainer. Works in a career (header tabs) and from the title screen.
+ * presets (the mod format), a match test bench, comparisons, an explainer,
+ * voice lab, and the UI Layout Studio. Works in a career (header tabs) and
+ * from the title screen.
  */
 export default function DevStudio({ inCareer, onBack, today }: { inCareer: boolean; onBack?: () => void; today?: string }) {
   const [studio, setStudio] = useState<Studio | null>(null);
-  const [section, setSection] = useState<Section>("numbers");
+  const [section, setSection] = useState<Section>(consumeInitialSection);
   const [error, setError] = useState<string | null>(null);
   const [confirmReset, setConfirmReset] = useState(false);
 
@@ -28,6 +45,17 @@ export default function DevStudio({ inCareer, onBack, today }: { inCareer: boole
   useEffect(() => {
     load();
   }, [load]);
+
+  useEffect(() => {
+    const onSection = (e: Event) => {
+      const next = (e as CustomEvent).detail as Section | undefined;
+      if (next && ["numbers", "presets", "bench", "compare", "explain", "voice", "layout"].includes(next)) {
+        setSection(next);
+      }
+    };
+    window.addEventListener("fsw-devstudio-section", onSection);
+    return () => window.removeEventListener("fsw-devstudio-section", onSection);
+  }, []);
 
   // One number changed: patch it in place so the list does not jump.
   const onSet = useCallback(async (key: string, value: number) => {
@@ -67,6 +95,7 @@ export default function DevStudio({ inCareer, onBack, today }: { inCareer: boole
         ["compare", "Compare", undefined, "What differs between two presets"],
         ["explain", "Explain", undefined, "What tiredness, home, talks and prices do, in numbers"],
         ["voice", "Voice", undefined, "Hear anyone at the club in any tone and room, and see how the game clamps it"],
+        ["layout", "Layout Studio", undefined, "Customize menus, sub-menus, custom pages, modules, shell chrome and save/load layouts"],
       ]}
     />
   );
@@ -79,7 +108,7 @@ export default function DevStudio({ inCareer, onBack, today }: { inCareer: boole
             <StudioIcon name="studio" size={22} />
             <div>
               <h1>Developer Studio</h1>
-              <p className="muted small">Every number Football Simworld plays by.</p>
+              <p className="muted small">Every number and UI layout Football Simworld plays by.</p>
             </div>
           </div>
           {onBack && (
@@ -91,38 +120,41 @@ export default function DevStudio({ inCareer, onBack, today }: { inCareer: boole
       )}
       {!inCareer && tabs}
       {inCareer && tabs}
-      <div className="ds-status" role="status">
-        <span>
-          <strong>{studio.total}</strong> numbers in {studio.groups.length} categories
-        </span>
-        <span className={studio.changed ? "ds-changed-text" : "muted"}>
-          <strong>{studio.changed}</strong> changed
-        </span>
-        <span className="muted">{studio.preset ? <>Preset: <strong>{studio.preset}</strong></> : studio.changed ? "Custom numbers" : "Game defaults"}</span>
-        <span className="ds-status-fill" />
-        {error && <span className="error small">{error}</span>}
-        {confirmReset ? (
-          <>
-            <span className="small">Put all {studio.changed} back to the defaults?</span>
-            <button className="danger small" onClick={() => onReset().then(() => setConfirmReset(false))}>
-              Reset all
+      {section !== "layout" && (
+        <div className="ds-status" role="status">
+          <span>
+            <strong>{studio.total}</strong> numbers in {studio.groups.length} categories
+          </span>
+          <span className={studio.changed ? "ds-changed-text" : "muted"}>
+            <strong>{studio.changed}</strong> changed
+          </span>
+          <span className="muted">{studio.preset ? <>Preset: <strong>{studio.preset}</strong></> : studio.changed ? "Custom numbers" : "Game defaults"}</span>
+          <span className="ds-status-fill" />
+          {error && <span className="error small">{error}</span>}
+          {confirmReset ? (
+            <>
+              <span className="small">Put all {studio.changed} back to the defaults?</span>
+              <button className="danger small" onClick={() => onReset().then(() => setConfirmReset(false))}>
+                Reset all
+              </button>
+              <button className="link small" onClick={() => setConfirmReset(false)}>
+                Cancel
+              </button>
+            </>
+          ) : (
+            <button className="secondary small" disabled={!studio.changed} onClick={() => setConfirmReset(true)}>
+              <StudioIcon name="reset" size={13} /> Reset all
             </button>
-            <button className="link small" onClick={() => setConfirmReset(false)}>
-              Cancel
-            </button>
-          </>
-        ) : (
-          <button className="secondary small" disabled={!studio.changed} onClick={() => setConfirmReset(true)}>
-            <StudioIcon name="reset" size={13} /> Reset all
-          </button>
-        )}
-      </div>
+          )}
+        </div>
+      )}
       {section === "numbers" && <NumbersView studio={studio} onSet={onSet} onReset={onReset} />}
       {section === "presets" && <PresetsView studio={studio} onChanged={load} today={today} />}
       {section === "bench" && <BenchView studio={studio} inCareer={inCareer} />}
       {section === "compare" && <CompareView studio={studio} />}
       {section === "explain" && <ExplainView studio={studio} />}
       {section === "voice" && <VoiceLab />}
+      {section === "layout" && <LayoutStudio inCareer={inCareer} today={today} />}
     </div>
   );
 }

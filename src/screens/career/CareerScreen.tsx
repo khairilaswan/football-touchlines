@@ -1,84 +1,53 @@
-import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, money, niceDate, ordinal } from "../../api";
 import type { CareerHeader, LiveStart, Loaded, PlayedMatch, SavedMatchInfo, Stop } from "../../types";
 import Crest from "../../components/Crest";
 import PlayerProfile from "./PlayerProfile";
-import SavedMatchesPanel from "./SavedMatchesPanel";
-import CompaniesPanel from "./CompaniesPanel";
 import OptionsDialog from "../../ui/OptionsDialog";
 import Icon from "../../ui/icons";
-import PagePanel from "../../pages/PagePanel";
 import { pagesApi } from "../../pages/api";
-import { allNavScreens, findHubForTab, navGroups } from "./nav";
+import { findHubForTab } from "./nav";
 import SideMenu from "../../ui/SideMenu";
 import GoTo, { type GoToEntry, useRecentScreens } from "../../ui/GoTo";
-import HomePanel from "./HomePanel";
-import SchedulePanel from "../../agenda/SchedulePanel";
-import InboxPanel from "../../inbox/InboxPanel";
-import SquadPanel from "./SquadPanel";
-import TacticsPanel from "./TacticsPanel";
-import TrainingPanel from "./TrainingPanel";
-import FixturesPanel from "./FixturesPanel";
-import TablesPanel from "./TablesPanel";
-import CupsPanel from "./CupsPanel";
-import ClubPanel from "./ClubPanel";
-import HistoryPanel from "./HistoryPanel";
-import TransfersPanel from "./TransfersPanel";
 import { ProspectDialog } from "./market";
 import PreMatch from "./PreMatch";
 import MatchScreen from "./MatchScreen";
-import PeoplePanel from "./PeoplePanel";
 import AiSettings from "../AiSettings";
 import PortraitSettings from "../PortraitSettings";
 import StudioJobs from "../../studio/StudioJobs";
 import { minimised as studioMinimised, setMinimised as setStudioMinimised } from "../../studio/ui";
 import type { Target } from "../../studio/types";
-import RolePanel from "./RolePanel";
-import NewsPanel from "./NewsPanel";
-import CalendarPanel from "./CalendarPanel";
-import RecruitmentPanel, { ScoutClubDialog } from "./RecruitmentPanel";
+import { ScoutClubDialog } from "./RecruitmentPanel";
 import ClubPage from "./ClubPage";
-import StaffPanel from "../../staffing/StaffPanel";
-import ResponsibilitiesScreen from "../../duties/ResponsibilitiesScreen";
-import AnalyticsScreen, { type AnLink } from "../../analytics/AnalyticsScreen";
+import type { AnLink } from "../../analytics/AnalyticsScreen";
 import StudioDialog from "../../studio/StudioDialog";
-import DynamicsPanel from "../../dynamics/DynamicsPanel";
-import PdsPanel from "../../pds/PdsPanel";
 import { useKickfeedRunner } from "../../kickfeed/runner";
 import { useIdleWriting } from "../../speed/idle";
-import AcademyPanel from "../../academy/AcademyPanel";
-import InfoPanel from "../../facilities/InfoPanel";
-import FacilitiesPanel from "../../facilities/FacilitiesPanel";
 import SituationAlert from "../../facilities/SituationAlert";
-import BoardPanel from "../../board/BoardPanel";
 import { CountUp, useScreenFade } from "../../ui/motion";
 import { ClubLink, CompetitionLink, GameNavProvider } from "../../ui/GameNav";
 import HolidayDialog from "../../ui/HolidayDialog";
 import ContextMenu from "../../ui/ContextMenu";
+import { CareerModuleProvider } from "../../layout/context";
+import CustomPageView from "../../layout/CustomPageView";
+import LiveEditBar from "../../layout/LiveEditBar";
+import { resolveLayoutNav } from "../../layout/resolveNav";
+import ScreenRenderer from "../../layout/ScreenRenderer";
+import { getActiveLayout, refreshLayoutState, useLayoutStore } from "../../layout/store";
 
 const LiveMatchScreen = lazy(() => import("./LiveMatchScreen"));
-const EditorScreen = lazy(() => import("../editor/EditorScreen"));
 const StudioBrowser = lazy(() => import("../../studio/StudioBrowser"));
-const StatFinderScreen = lazy(() => import("../../statlab/StatFinderScreen"));
-const DashboardScreen = lazy(() => import("../../analytics/DashboardScreen"));
-const DevStudio = lazy(() => import("../../devstudio/DevStudio"));
-const KickfeedPanel = lazy(() => import("../../kickfeed/KickfeedPanel"));
 const KickfeedAuthorDialog = lazy(() => import("../../kickfeed/KickfeedAuthorDialog"));
 const CompetitionDetailDialog = lazy(() => import("../../ui/CompetitionDetailDialog"));
-const CompetitionsHub = lazy(() => import("./CompetitionsHub"));
-const CompetitionPage = lazy(() => import("./CompetitionPage"));
-const CompetitionAnalysisScreen = lazy(() => import("./analysis/CompetitionAnalysisScreen"));
 const PlayerCompareDialog = lazy(() => import("../../ui/PlayerCompareDialog"));
 const DeadlineDayDialog = lazy(() => import("./DeadlineDayDialog"));
 import { talkKindFor } from "../../npc/talkKind";
 import { NameIndexProvider } from "../../comms/names";
 import { NpcCardDialog } from "../../npc/NpcCard";
-import CommsPanel from "../../comms/CommsPanel";
 import ChatDialog from "./ChatDialog";
 import AssistantDock from "../../assistant/AssistantDock";
 import type { AssistantAction } from "../../assistant/types";
 import type { TalkKind, Who } from "../../types";
-import MyProfilePanel from "../../profile/MyProfilePanel";
 import Tour from "../../intro/Tour";
 import LocationBar from "../../agenda/LocationBar";
 import OpenChatsPill from "../../talk/OpenChatsPill";
@@ -100,7 +69,7 @@ import { ReportDialog } from "../../agenda/MeetingReport";
 import { useMoveGuard } from "../../agenda/MoveGuard";
 import type { Ongoing, Report, Upcoming } from "../../agenda/types";
 
-export type Tab = "home" | "inbox" | "schedule" | "profile" | "news" | "calendar" | "squad" | "transfers" | "recruitment" | "tactics" | "training" | "competitions" | "comp_analysis" | "fixtures" | "tables" | "cups" | "club" | "history" | "people" | "editor" | "job" | "staff" | "duties" | "stats" | "contacts" | "dynamics" | "states" | "academy" | "board" | "info" | "facilities" | "kickfeed" | "devstudio" | "saved" | "companies" | `page:${string}` | `an:${string}`;
+export type Tab = "home" | "inbox" | "schedule" | "profile" | "news" | "calendar" | "squad" | "transfers" | "recruitment" | "tactics" | "training" | "competitions" | "comp_analysis" | "fixtures" | "tables" | "cups" | "club" | "history" | "people" | "editor" | "job" | "staff" | "duties" | "stats" | "contacts" | "dynamics" | "states" | "academy" | "board" | "info" | "facilities" | "kickfeed" | "devstudio" | "saved" | "companies" | `page:${string}` | `an:${string}` | `custom:${string}`;
 
 type Overlay =
   | { kind: "prematch" }
@@ -388,11 +357,44 @@ export default function CareerScreen({
   const seat = header.person_name ? `${header.person_name}, ${header.seat_title.toLowerCase()}` : header.seat_title;
   const person = !!header.seat.person;
   const trades = header.seat.manager || !!header.seat.director;
-  const groups = navGroups(header);
-  const flatScreens = allNavScreens(groups);
+
+  const layoutStore = useLayoutStore();
+  useEffect(() => {
+    void refreshLayoutState();
+  }, []);
+  const activeLayout = getActiveLayout(layoutStore);
+  const shell = activeLayout.shell;
+  const liveEditActive = layoutStore.liveEdit && prefs.devStudio;
+
+  // Apply custom shell layout mode when set, restoring user's Options preference on unmount.
+  useEffect(() => {
+    const root = document.documentElement;
+    if (shell.layoutMode !== "inherit") {
+      root.dataset.layout = shell.layoutMode;
+    } else {
+      root.dataset.layout = prefs.layout;
+    }
+    return () => {
+      root.dataset.layout = prefs.layout;
+    };
+  }, [shell.layoutMode, prefs.layout]);
+
+  const { groups, reachable: flatScreens } = useMemo(
+    () => resolveLayoutNav(activeLayout, header, prefs.devStudio),
+    [activeLayout, header, prefs.devStudio],
+  );
   const screens = flatScreens.map((s) => s.key);
   const labels: Record<string, string> = Object.fromEntries(flatScreens.map((s) => [s.key, s.label]));
   const activeHub = findHubForTab(groups, tab);
+  const openLayoutStudio = useCallback(() => {
+    try {
+      sessionStorage.setItem("fsw.devstudio.section", "layout");
+    } catch {
+      /* ignore */
+    }
+    setTab("devstudio");
+    window.setTimeout(() => window.dispatchEvent(new CustomEvent("fsw-devstudio-section", { detail: "layout" })), 0);
+  }, []);
   /** The tools Go to (Ctrl+K) can open besides the screens. */
   const goToTools: GoToEntry[] = [
     { key: "tool:options", label: "Options", where: "Tools", icon: "tool:options", tip: "Themes, layouts, focused or expanded menu, help tips, AI and voice settings (Ctrl+,)", run: () => setOptionsOpen(true) },
@@ -588,72 +590,126 @@ export default function CareerScreen({
     );
   }
 
+  const shellVars: React.CSSProperties = {
+    ...clubVars(header.kit.primary, header.kit.secondary),
+    ["--custom-side-w" as string]: `${shell.sidebarWidth}px`,
+    ["--custom-card-radius" as string]: `${shell.cardRadius}px`,
+    ["--custom-content-max" as string]: shell.contentMaxWidth ? `${shell.contentMaxWidth}px` : "none",
+    ...(shell.accentOverride ? { ["--accent" as string]: shell.accentOverride } : {}),
+    ...(shell.sidebarBgOverride ? { ["--side-bg" as string]: shell.sidebarBgOverride } : {}),
+  };
+
+  const moduleCtx = {
+    header,
+    refresh,
+    busy: busy !== null,
+    trades,
+    screens,
+    anLink,
+    compPage,
+    setCompPage,
+    onTab: setTab,
+    onChange: reload,
+    onPlayer: setPlayer,
+    onManage: trades ? setManage : undefined,
+    onResume: setResume,
+    onContinue: proceed,
+    onDeadlineDay: () => setDeadlineOpen(true),
+    onOpenAnalytics: openAnalytics,
+    onWatchSaved: (m: { played: PlayedMatch; info: SavedMatchInfo }) => setOverlay({ kind: "match", played: m.played, watch: true, saved: m.info }),
+    onReadKickfeed: () => {
+      void api.careerHeader().then(setHeader);
+    },
+  };
+
+  const isCustomPage = tab.startsWith("custom:");
+  const isCustomHome = tab === "home" && activeLayout.customizeHome;
+
   return (
     <GameNavProvider value={navValue}>
+    <CareerModuleProvider value={moduleCtx}>
     <ContextMenu onNavigate={(t) => setTab(t as Tab)} ownPlayerIds={ownPlayerIds} onToast={setStepNote} />
     <NameIndexProvider refresh={refresh}>
-    <div className="shell career" style={clubVars(header.kit.primary, header.kit.secondary)}>
+    <div className={`shell career density-${shell.contentDensity} ${liveEditActive ? "has-live-edit" : ""}`} style={shellVars}>
       <aside className="sidebar">
-        <div className="brand club-brand">
-          <Crest club={header.club_id} seed={header.kit.crest} primary={header.kit.primary} secondary={header.kit.secondary} code={header.kit.code} size={34} />
-          <div>
-            <strong>{header.club}</strong>
-            <small>{seat}</small>
+        {shell.showClubBrand && (
+          <div className="brand club-brand">
+            <Crest club={header.club_id} seed={header.kit.crest} primary={header.kit.primary} secondary={header.kit.secondary} code={header.kit.code} size={34} />
+            <div>
+              <strong>{header.club}</strong>
+              <small>{seat}</small>
+            </div>
           </div>
-        </div>
-        <SideMenu groups={groups} tab={tab} onGo={setTab} onFind={() => setGoToOpen(true)} />
-        <div className="stats">
-          <div>
-            Season {header.season}/{String((header.season + 1) % 100).padStart(2, "0")}
+        )}
+        <SideMenu
+          groups={groups}
+          tab={tab}
+          onGo={setTab}
+          onFind={() => setGoToOpen(true)}
+          shell={shell}
+          liveEdit={liveEditActive}
+          onOpenMenuBuilder={openLayoutStudio}
+        />
+        {shell.showSidebarStats && (
+          <div className="stats">
+            <div>
+              Season {header.season}/{String((header.season + 1) % 100).padStart(2, "0")}
+            </div>
+            <div>{header.position && header.played > 0 ? `${ordinal(header.position)} after ${header.played}` : "Season not started"}</div>
+            <div>Board expects {ordinal(header.expected_position)}</div>
+            <div className={header.balance < 0 ? "negative" : ""}>Balance <CountUp value={header.balance} format={money} /></div>
+            {header.editor_used && <div className="tag warn">Editor used</div>}
           </div>
-          <div>{header.position && header.played > 0 ? `${ordinal(header.position)} after ${header.played}` : "Season not started"}</div>
-          <div>Board expects {ordinal(header.expected_position)}</div>
-          <div className={header.balance < 0 ? "negative" : ""}>Balance <CountUp value={header.balance} format={money} /></div>
-          {header.editor_used && <div className="tag warn">Editor used</div>}
-        </div>
-        <div className="aside-tools">
-          <button className="tool" onClick={() => setOptionsOpen(true)} data-tip="Options: themes, layouts, help tips and AI settings (Ctrl+,)" aria-label="Options">
-            <Icon name="tool:options" size={16} />
-            <span className="nav-label">Options</span>
-          </button>
-          <button className="tool" onClick={() => setSavesOpen(true)} data-tip="Saved games: slots, loading and autosave (Ctrl+Shift+S)" aria-label="Saved games">
-            <Icon name="tool:saves" size={16} />
-            <span className="nav-label">Saves</span>
-          </button>
-          <button className="tool" onClick={() => setKeysOpen(true)} data-tip="Every keyboard shortcut (?)" aria-label="Shortcuts">
-            <Icon name="tool:keys" size={16} />
-            <span className="nav-label">Keys</span>
-          </button>
-          <button className="tool" onClick={() => setAiOpen(true)} data-tip="AI chat: local or online AI for conversations" aria-label="AI chat">
-            <Icon name="tool:ai" size={16} />
-            <span className="nav-label">AI chat</span>
-          </button>
-          <button className="tool" onClick={() => openStudioHub()} data-tip="Image studio: AI and uploaded pictures for people, kits, crest and stadium" aria-label="Image studio">
-            <Icon name="tool:portraits" size={16} />
-            <span className="nav-label">Studio</span>
-          </button>
-          <button className="tool" onClick={exit} disabled={busy !== null} data-tip="Save the career and go back to the start" aria-label="Save and exit">
-            <Icon name="tool:exit" size={16} />
-            <span className="nav-label">Exit</span>
-          </button>
-        </div>
+        )}
+        {shell.showSidebarTools && (
+          <div className="aside-tools">
+            <button className="tool" onClick={() => setOptionsOpen(true)} data-tip="Options: themes, layouts, help tips and AI settings (Ctrl+,)" aria-label="Options">
+              <Icon name="tool:options" size={16} />
+              <span className="nav-label">Options</span>
+            </button>
+            <button className="tool" onClick={() => setSavesOpen(true)} data-tip="Saved games: slots, loading and autosave (Ctrl+Shift+S)" aria-label="Saved games">
+              <Icon name="tool:saves" size={16} />
+              <span className="nav-label">Saves</span>
+            </button>
+            <button className="tool" onClick={() => setKeysOpen(true)} data-tip="Every keyboard shortcut (?)" aria-label="Shortcuts">
+              <Icon name="tool:keys" size={16} />
+              <span className="nav-label">Keys</span>
+            </button>
+            <button className="tool" onClick={() => setAiOpen(true)} data-tip="AI chat: local or online AI for conversations" aria-label="AI chat">
+              <Icon name="tool:ai" size={16} />
+              <span className="nav-label">AI chat</span>
+            </button>
+            <button className="tool" onClick={() => openStudioHub()} data-tip="Image studio: AI and uploaded pictures for people, kits, crest and stadium" aria-label="Image studio">
+              <Icon name="tool:portraits" size={16} />
+              <span className="nav-label">Studio</span>
+            </button>
+            <button className="tool" onClick={exit} disabled={busy !== null} data-tip="Save the career and go back to the start" aria-label="Save and exit">
+              <Icon name="tool:exit" size={16} />
+              <span className="nav-label">Exit</span>
+            </button>
+          </div>
+        )}
       </aside>
       <div className="career-main">
         <header className="topbar game-header">
           <div className="gh-row">
-            <span className="history-nav">
-              <button className="gh-btn" onClick={history.back} disabled={!history.canBack} aria-label="Back" data-tip="Back to the last screen (Alt+← or Backspace)">
-                ‹
-              </button>
-              <button className="gh-btn" onClick={history.forward} disabled={!history.canForward} aria-label="Forward" data-tip="Forward again (Alt+→)">
-                ›
-              </button>
-            </span>
+            {shell.showHeaderHistory && (
+              <span className="history-nav">
+                <button className="gh-btn" onClick={history.back} disabled={!history.canBack} aria-label="Back" data-tip="Back to the last screen (Alt+← or Backspace)">
+                  ‹
+                </button>
+                <button className="gh-btn" onClick={history.forward} disabled={!history.canForward} aria-label="Forward" data-tip="Forward again (Alt+→)">
+                  ›
+                </button>
+              </span>
+            )}
             <div className="gh-title">
               <h1>{labels[tab] ?? "Home"}</h1>
-              <small>
-                <ClubLink id={header.club_id} name={header.club} /> · <CompetitionLink id={header.competition_id} name={header.competition} />
-              </small>
+              {shell.showHeaderSubtitle && (
+                <small>
+                  <ClubLink id={header.club_id} name={header.club} /> · <CompetitionLink id={header.competition_id} name={header.competition} />
+                </small>
+              )}
             </div>
             <div className="gh-right">
               {error && <span className="error small">{error}</span>}
@@ -662,30 +718,34 @@ export default function CareerScreen({
                   Deadline Day
                 </button>
               )}
-              <button
-                className={`gh-save ${saved ? "is-saved" : ""}`}
-                onClick={save}
-                disabled={busy !== null || over}
-                data-tip="Save the slot you are playing (Ctrl+S)"
-              >
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
-                  {saved ? (
-                    <path d="M5 13l4 4L19 7" />
-                  ) : (
-                    <>
-                      <path d="M5 4h11l3 3v13H5z" />
-                      <path d="M8 4v5h7V4M8 20v-6h8v6" />
-                    </>
-                  )}
-                </svg>
-                <span>{saved ? "Saved" : "Save"}</span>
-              </button>
-              <div className="gh-date">
-                <div className="gh-date-top">
-                  <strong>{niceDate(header.date)}</strong>
+              {shell.showHeaderSave && (
+                <button
+                  className={`gh-save ${saved ? "is-saved" : ""}`}
+                  onClick={save}
+                  disabled={busy !== null || over}
+                  data-tip="Save the slot you are playing (Ctrl+S)"
+                >
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+                    {saved ? (
+                      <path d="M5 13l4 4L19 7" />
+                    ) : (
+                      <>
+                        <path d="M5 4h11l3 3v13H5z" />
+                        <path d="M8 4v5h7V4M8 20v-6h8v6" />
+                      </>
+                    )}
+                  </svg>
+                  <span>{saved ? "Saved" : "Save"}</span>
+                </button>
+              )}
+              {shell.showHeaderDate && (
+                <div className="gh-date">
+                  <div className="gh-date-top">
+                    <strong>{niceDate(header.date)}</strong>
+                  </div>
+                  {header.next_fixture && <NextMatch f={header.next_fixture} clubId={header.club_id} today={header.date} />}
                 </div>
-                {header.next_fixture && <NextMatch f={header.next_fixture} clubId={header.club_id} today={header.date} />}
-              </div>
+              )}
               <button className="primary-action" onClick={proceed} disabled={busy !== null || over} data-tip="Space">
                 <span>{busy ?? (header.match_today && person ? "Go to match" : "Continue")}</span>
                 {!busy && (
@@ -720,7 +780,9 @@ export default function CareerScreen({
             ) : (
               <div className="gh-tabs" ref={setTabSlot} />
             )}
-            <LocationBar refresh={refresh} onChange={reload} onOpen={() => setTab("schedule")} onOngoing={setOngoing} />
+            {shell.showLocationBar && (
+              <LocationBar refresh={refresh} onChange={reload} onOpen={() => setTab("schedule")} onOngoing={setOngoing} />
+            )}
           </div>
         </header>
         <HeaderSlotProvider value={tabSlot}>
@@ -737,63 +799,15 @@ export default function CareerScreen({
           {activeHub?.item.subtabs && activeHub.item.subtabs.length > 1 && (
             <div className="child-tabs-slot" ref={setTabSlot} />
           )}
-          <Suspense fallback={<p className="muted">Loading…</p>}>
-          {tab === "home" && <HomePanel header={header} refresh={refresh} onTab={setTab} onChange={reload} onResume={setResume} />}
-          {tab === "schedule" && <SchedulePanel refresh={refresh} onChange={reload} onPlayer={setPlayer} />}
-          {tab === "profile" && <MyProfilePanel refresh={refresh} header={header} onTab={setTab} />}
-          {tab === "inbox" && <InboxPanel refresh={refresh} onChange={reload} screens={screens} onOpen={(s) => setTab(s as Tab)} />}
-          {tab === "news" && <NewsPanel refresh={refresh} onChange={reload} onPlayer={setPlayer} />}
-          {tab === "calendar" && <CalendarPanel refresh={refresh} onContinue={proceed} busy={busy !== null} />}
-          {tab === "squad" && (
-            <SquadPanel refresh={refresh} onPlayer={setPlayer} onManage={trades ? setManage : undefined} today={header.date} />
-          )}
-          {tab === "transfers" && <TransfersPanel header={header} refresh={refresh} onPlayer={setPlayer} onChange={reload} onDeadlineDay={() => setDeadlineOpen(true)} />}
-          {tab === "editor" && <EditorScreen inCareer onChange={reload} />}
-          {tab === "tactics" && <TacticsPanel refresh={refresh} onPlayer={setPlayer} />}
-          {tab === "training" && <TrainingPanel refresh={refresh} onPlayer={setPlayer} />}
-          {tab === "competitions" &&
-            (compPage ? (
-              <CompetitionPage
-                competitionId={compPage.id}
-                intlKey={compPage.intlKey}
-                clubId={header.club_id}
-                onBack={() => setCompPage(null)}
-              />
+          <div className="career-content-inner">
+            {isCustomPage ? (
+              <CustomPageView pageId={tab.slice("custom:".length)} liveEdit={liveEditActive} onGoDevStudio={openLayoutStudio} />
+            ) : isCustomHome ? (
+              <CustomPageView pageId="home" liveEdit={liveEditActive} onGoDevStudio={openLayoutStudio} />
             ) : (
-              <CompetitionsHub
-                refresh={refresh}
-                onOpenCompetition={(id, intlKey) => setCompPage({ id, intlKey })}
-              />
-            ))}
-          {tab === "comp_analysis" && <CompetitionAnalysisScreen refresh={refresh} header={header} />}
-          {tab === "fixtures" && <FixturesPanel refresh={refresh} clubId={header.club_id} competitionId={header.competition_id} />}
-          {tab === "tables" && <TablesPanel refresh={refresh} header={header} onPlayer={setPlayer} />}
-          {tab === "cups" && <CupsPanel refresh={refresh} clubId={header.club_id} />}
-          {tab === "companies" && (
-            <CompaniesPanel refresh={refresh} onLogo={(c) => window.dispatchEvent(new CustomEvent("fsw-studio-open", { detail: { target: { kind: "sponsor", id: c.id } } }))} />
-          )}
-          {tab === "saved" && <SavedMatchesPanel refresh={refresh} onWatch={(m) => setOverlay({ kind: "match", played: m.played, watch: true, saved: m.info })} />}
-          {tab === "club" && <ClubPanel refresh={refresh} header={header} onChange={reload} />}
-          {tab === "history" && <HistoryPanel refresh={refresh} />}
-          {tab === "people" && <PeoplePanel refresh={refresh} />}
-          {tab === "contacts" && <CommsPanel refresh={refresh} onChange={reload} />}
-          {tab === "job" && <RolePanel refresh={refresh} onChange={reload} />}
-          {tab === "recruitment" && <RecruitmentPanel header={header} refresh={refresh} onChange={reload} />}
-          {tab === "staff" && <StaffPanel refresh={refresh} onChange={reload} header={header} />}
-          {tab === "duties" && <ResponsibilitiesScreen refresh={refresh} onChange={reload} />}
-          {tab === "stats" && <StatFinderScreen refresh={refresh} onPlayer={setPlayer} />}
-          {tab === "an:dash" && <DashboardScreen refresh={refresh} onPlayer={setPlayer} ask={anLink?.section === "dash" ? anLink.ask : undefined} onOpen={openAnalytics} />}
-          {tab.startsWith("an:") && tab !== "an:dash" && <AnalyticsScreen section={tab.slice(3)} refresh={refresh} onPlayer={setPlayer} link={anLink?.section === tab.slice(3) ? anLink : null} onOpen={openAnalytics} />}
-          {tab === "dynamics" && <DynamicsPanel refresh={refresh} onChange={reload} />}
-          {tab === "states" && <PdsPanel refresh={refresh} />}
-          {tab === "devstudio" && <DevStudio inCareer today={header.date} />}
-          {tab === "kickfeed" && <KickfeedPanel refresh={refresh} onRead={() => api.careerHeader().then(setHeader)} />}
-          {tab === "academy" && <AcademyPanel refresh={refresh} onPlayer={setPlayer} onChange={reload} onTab={setTab} />}
-          {tab === "board" && <BoardPanel refresh={refresh} onChange={reload} />}
-          {tab === "info" && <InfoPanel refresh={refresh} onTab={setTab} />}
-          {tab === "facilities" && <FacilitiesPanel refresh={refresh} onChange={reload} />}
-          {tab.startsWith("page:") && <PagePanel pageKey={tab.slice(5)} refresh={refresh} onChange={reload} />}
-          </Suspense>
+              <ScreenRenderer screenKey={tab} />
+            )}
+          </div>
         </main>
         </HeaderSlotProvider>
         {!person && !header.sacked && <SituationAlert refresh={refresh} today={header.date} onChange={reload} onOpen={() => setTab("facilities")} />}
@@ -812,6 +826,9 @@ export default function CareerScreen({
           onChanged={reload}
           disabled={header.sacked}
         />
+        {liveEditActive && (
+          <LiveEditBar tab={tab} today={header.date} onTab={setTab} onOpenStudioLayout={openLayoutStudio} />
+        )}
       </div>
 
       {manage !== null && (
@@ -941,6 +958,7 @@ export default function CareerScreen({
       {goToOpen && (
         <GoTo
           groups={groups}
+          allScreens={flatScreens}
           recent={recent}
           tools={goToTools}
           onGo={(t) => {
@@ -1118,6 +1136,7 @@ export default function CareerScreen({
       )}
     </div>
     </NameIndexProvider>
+    </CareerModuleProvider>
     </GameNavProvider>
   );
 }

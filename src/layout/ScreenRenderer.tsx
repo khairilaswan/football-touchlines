@@ -1,0 +1,152 @@
+import { lazy, Suspense } from "react";
+import AcademyPanel from "../academy/AcademyPanel";
+import SchedulePanel from "../agenda/SchedulePanel";
+import AnalyticsScreen from "../analytics/AnalyticsScreen";
+import BoardPanel from "../board/BoardPanel";
+import CommsPanel from "../comms/CommsPanel";
+import ResponsibilitiesScreen from "../duties/ResponsibilitiesScreen";
+import DynamicsPanel from "../dynamics/DynamicsPanel";
+import FacilitiesPanel from "../facilities/FacilitiesPanel";
+import InfoPanel from "../facilities/InfoPanel";
+import InboxPanel from "../inbox/InboxPanel";
+import PagePanel from "../pages/PagePanel";
+import PdsPanel from "../pds/PdsPanel";
+import MyProfilePanel from "../profile/MyProfilePanel";
+import CalendarPanel from "../screens/career/CalendarPanel";
+import ClubPanel from "../screens/career/ClubPanel";
+import CompaniesPanel from "../screens/career/CompaniesPanel";
+import CupsPanel from "../screens/career/CupsPanel";
+import FixturesPanel from "../screens/career/FixturesPanel";
+import HistoryPanel from "../screens/career/HistoryPanel";
+import HomePanel from "../screens/career/HomePanel";
+import NewsPanel from "../screens/career/NewsPanel";
+import PeoplePanel from "../screens/career/PeoplePanel";
+import RecruitmentPanel from "../screens/career/RecruitmentPanel";
+import RolePanel from "../screens/career/RolePanel";
+import SavedMatchesPanel from "../screens/career/SavedMatchesPanel";
+import SquadPanel from "../screens/career/SquadPanel";
+import TablesPanel from "../screens/career/TablesPanel";
+import TacticsPanel from "../screens/career/TacticsPanel";
+import TrainingPanel from "../screens/career/TrainingPanel";
+import TransfersPanel from "../screens/career/TransfersPanel";
+import StaffPanel from "../staffing/StaffPanel";
+import type { Tab } from "../screens/career/CareerScreen";
+import { useCareerModule } from "./context";
+
+const EditorScreen = lazy(() => import("../screens/editor/EditorScreen"));
+const StatFinderScreen = lazy(() => import("../statlab/StatFinderScreen"));
+const DashboardScreen = lazy(() => import("../analytics/DashboardScreen"));
+const DevStudio = lazy(() => import("../devstudio/DevStudio"));
+const KickfeedPanel = lazy(() => import("../kickfeed/KickfeedPanel"));
+const CompetitionsHub = lazy(() => import("../screens/career/CompetitionsHub"));
+const CompetitionPage = lazy(() => import("../screens/career/CompetitionPage"));
+const CompetitionAnalysisScreen = lazy(() => import("../screens/career/analysis/CompetitionAnalysisScreen"));
+
+/**
+ * Single source of truth for rendering any built-in career screen or Rust `page:*` screen.
+ * Used both at the top level in CareerScreen and inside custom pages (as embedded modules).
+ */
+export default function ScreenRenderer({ screenKey }: { screenKey: Tab }) {
+  const ctx = useCareerModule();
+  if (!ctx) {
+    return (
+      <section className="card">
+        <h3>{screenKey}</h3>
+        <p className="muted small">Load a career to render live data for this screen.</p>
+      </section>
+    );
+  }
+
+  const {
+    header,
+    refresh,
+    busy,
+    trades,
+    screens,
+    anLink,
+    compPage,
+    setCompPage,
+    onTab,
+    onChange,
+    onPlayer,
+    onManage,
+    onResume,
+    onContinue,
+    onDeadlineDay,
+    onOpenAnalytics,
+    onWatchSaved,
+    onReadKickfeed,
+  } = ctx;
+
+  return (
+    <Suspense fallback={<p className="muted">Loading…</p>}>
+      {screenKey === "home" && <HomePanel header={header} refresh={refresh} onTab={onTab} onChange={onChange} onResume={onResume} />}
+      {screenKey === "schedule" && <SchedulePanel refresh={refresh} onChange={onChange} onPlayer={onPlayer} />}
+      {screenKey === "profile" && <MyProfilePanel refresh={refresh} header={header} onTab={onTab} />}
+      {screenKey === "inbox" && <InboxPanel refresh={refresh} onChange={onChange} screens={screens} onOpen={(s) => onTab(s as Tab)} />}
+      {screenKey === "news" && <NewsPanel refresh={refresh} onChange={onChange} onPlayer={onPlayer} />}
+      {screenKey === "calendar" && <CalendarPanel refresh={refresh} onContinue={onContinue} busy={busy} />}
+      {screenKey === "squad" && (
+        <SquadPanel refresh={refresh} onPlayer={onPlayer} onManage={trades ? onManage : undefined} today={header.date} />
+      )}
+      {screenKey === "transfers" && (
+        <TransfersPanel header={header} refresh={refresh} onPlayer={onPlayer} onChange={onChange} onDeadlineDay={onDeadlineDay} />
+      )}
+      {screenKey === "editor" && <EditorScreen inCareer onChange={onChange} />}
+      {screenKey === "tactics" && <TacticsPanel refresh={refresh} onPlayer={onPlayer} />}
+      {screenKey === "training" && <TrainingPanel refresh={refresh} onPlayer={onPlayer} />}
+      {screenKey === "competitions" &&
+        (compPage ? (
+          <CompetitionPage competitionId={compPage.id} intlKey={compPage.intlKey} clubId={header.club_id} onBack={() => setCompPage(null)} />
+        ) : (
+          <CompetitionsHub refresh={refresh} onOpenCompetition={(id, intlKey) => setCompPage({ id, intlKey })} />
+        ))}
+      {screenKey === "comp_analysis" && <CompetitionAnalysisScreen refresh={refresh} header={header} />}
+      {screenKey === "fixtures" && <FixturesPanel refresh={refresh} clubId={header.club_id} competitionId={header.competition_id} />}
+      {screenKey === "tables" && <TablesPanel refresh={refresh} header={header} onPlayer={onPlayer} />}
+      {screenKey === "cups" && <CupsPanel refresh={refresh} clubId={header.club_id} />}
+      {screenKey === "companies" && (
+        <CompaniesPanel
+          refresh={refresh}
+          onLogo={(c) => window.dispatchEvent(new CustomEvent("fsw-studio-open", { detail: { target: { kind: "sponsor", id: c.id } } }))}
+        />
+      )}
+      {screenKey === "saved" && <SavedMatchesPanel refresh={refresh} onWatch={onWatchSaved} />}
+      {screenKey === "club" && <ClubPanel refresh={refresh} header={header} onChange={onChange} />}
+      {screenKey === "history" && <HistoryPanel refresh={refresh} />}
+      {screenKey === "people" && <PeoplePanel refresh={refresh} />}
+      {screenKey === "contacts" && <CommsPanel refresh={refresh} onChange={onChange} />}
+      {screenKey === "job" && <RolePanel refresh={refresh} onChange={onChange} />}
+      {screenKey === "recruitment" && <RecruitmentPanel header={header} refresh={refresh} onChange={onChange} />}
+      {screenKey === "staff" && <StaffPanel refresh={refresh} onChange={onChange} header={header} />}
+      {screenKey === "duties" && <ResponsibilitiesScreen refresh={refresh} onChange={onChange} />}
+      {screenKey === "stats" && <StatFinderScreen refresh={refresh} onPlayer={onPlayer} />}
+      {screenKey === "an:dash" && (
+        <DashboardScreen
+          refresh={refresh}
+          onPlayer={onPlayer}
+          ask={anLink?.section === "dash" ? anLink.ask : undefined}
+          onOpen={onOpenAnalytics}
+        />
+      )}
+      {screenKey.startsWith("an:") && screenKey !== "an:dash" && (
+        <AnalyticsScreen
+          section={screenKey.slice(3)}
+          refresh={refresh}
+          onPlayer={onPlayer}
+          link={anLink?.section === screenKey.slice(3) ? anLink : null}
+          onOpen={onOpenAnalytics}
+        />
+      )}
+      {screenKey === "dynamics" && <DynamicsPanel refresh={refresh} onChange={onChange} />}
+      {screenKey === "states" && <PdsPanel refresh={refresh} />}
+      {screenKey === "devstudio" && <DevStudio inCareer today={header.date} />}
+      {screenKey === "kickfeed" && <KickfeedPanel refresh={refresh} onRead={onReadKickfeed} />}
+      {screenKey === "academy" && <AcademyPanel refresh={refresh} onPlayer={onPlayer} onChange={onChange} onTab={onTab} />}
+      {screenKey === "board" && <BoardPanel refresh={refresh} onChange={onChange} />}
+      {screenKey === "info" && <InfoPanel refresh={refresh} onTab={onTab} />}
+      {screenKey === "facilities" && <FacilitiesPanel refresh={refresh} onChange={onChange} />}
+      {screenKey.startsWith("page:") && <PagePanel pageKey={screenKey.slice(5)} refresh={refresh} onChange={onChange} />}
+    </Suspense>
+  );
+}

@@ -82,7 +82,7 @@ export default function StartScreen({ onReady, onStarted }: { onReady: (l: Loade
           </button>
           {prefs.devStudio && (
             <button className="link small" onClick={() => setMode("studio")}>
-              Developer Studio: game numbers, presets and mods
+              Developer Studio: numbers, UI layout studio, presets and mods
             </button>
           )}
         </div>

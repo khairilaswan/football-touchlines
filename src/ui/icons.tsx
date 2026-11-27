@@ -57,12 +57,23 @@ const PATHS: Record<string, string> = {
   "page:loans": "M4 9h13l-3-3M20 15H7l3 3M12 12h.01",
   "page:preseason": "M12 3v3M5.6 5.6l2.1 2.1M3 12h3M18 12h3M16.3 7.7l2.1-2.1M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8zM4 20h16",
   "page:fairplay": "M12 4v16M5 8h14M5 8l-2 6a3 3 0 0 0 6 0zM19 8l-2 6a3 3 0 0 0 6 0zM8 20h8",
+  folder: "M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z",
+  layout: "M3 4h18v16H3zM9 4v16M9 11h12",
+  grid: "M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z",
+  layers: "M12 3 3 8l9 5 9-5-9-5zM3 13l9 5 9-5M3 17l9 5 9-5",
+  star: "M12 3l2.8 5.7 6.2.9-4.5 4.4 1.1 6.2L12 17.3 6.4 20.2l1.1-6.2L3 9.6l6.2-.9z",
+  bookmark: "M6 4h12v17l-6-4-6 4z",
+  note: "M5 4h14v16H5zM9 9h6M9 13h6M9 17h4",
+  bolt: "M13 2 4 14h7l-1 8 9-12h-7l1-8z",
 };
+
+/** Every icon key available for menus, sub-menus, and custom pages. */
+export const ICON_NAMES: string[] = Object.keys(PATHS);
 
 export default function Icon({ name, size = 18 }: { name: string; size?: number }) {
   return (
     <svg className="icon" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.7} strokeLinecap="round" strokeLinejoin="round" aria-hidden>
-      <path d={PATHS[name] ?? (name.startsWith("page:") ? PATHS.staff : PATHS.home)} />
+      <path d={PATHS[name] ?? (name.startsWith("page:") ? PATHS.staff : name.startsWith("custom:") ? PATHS.grid : PATHS.home)} />
     </svg>
   );
 }

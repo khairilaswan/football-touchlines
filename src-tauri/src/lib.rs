@@ -16,6 +16,7 @@ mod inbox;
 mod intro;
 mod jobs;
 mod kickfeed;
+mod layout;
 mod office;
 mod pages;
 mod pds;
@@ -1204,6 +1205,17 @@ pub fn run() {
             devstudio::tuning_compare,
             devstudio::tuning_bench,
             devstudio::tuning_bench_vs,
+            layout::layout_load_state,
+            layout::layout_save_active,
+            layout::layout_clear_career_override,
+            layout::layout_reset_global,
+            layout::layout_presets_list,
+            layout::layout_preset_save,
+            layout::layout_preset_get,
+            layout::layout_preset_delete,
+            layout::layout_preset_export,
+            layout::layout_preset_import,
+            layout::layout_preset_import_json,
             workshop::tactics_plus,
             workshop::workshop_list,
             workshop::workshop_save,
@@ -1337,6 +1349,8 @@ pub fn run() {
             app.manage(save_state);
             app.manage(devstudio::TuningState::default());
             devstudio::init(app.handle());
+            app.manage(layout::LayoutState::default());
+            layout::init(app.handle());
             voice::init(app.handle());
             Ok(())
         })
