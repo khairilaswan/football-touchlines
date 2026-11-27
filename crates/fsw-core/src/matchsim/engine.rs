@@ -1756,8 +1756,8 @@ impl Engine {
         if killing {
             hold = hold.max(0.0) + 0.05;
         }
-        // Every kind of action (hold, shoot, cross, pass, dribble) gets one
-        // draw of decision noise, so none wins just by having more options.
+        // Holding on is a choice like any other, judged with the same error
+        // (it used to be the only one seen perfectly).
         let hold_noise = self.rng.normal(0.0, f64::from(noise_sd)) as f32;
         let mut best: (f32, u8, usize) = (hold + hold_noise, 0, c); // 0 hold
         let consider = |rng: &mut Rng, u: f32, kind: u8, idx: usize, best: &mut (f32, u8, usize)| {
@@ -2006,24 +2006,17 @@ impl Engine {
             }
             pass_options.push((u, m));
         }
-        // Which pass he picks is clouded by the same noise (a poor decision
-        // maker misreads which option is best), but the pass he picks then
-        // competes with the other actions on its own merit, with one draw.
-        let mut picked: Option<(f32, f32, usize)> = None;
+        // Every option is seen through the same haze: each pass, like every
+        // other action, is judged with its own error, and the player goes
+        // with whatever looks best to him.
+        let mut rng = std::mem::replace(&mut self.rng, Rng::new(0));
         for (u, m) in pass_options {
             if best_pass.is_none_or(|b| u > b.0) {
                 best_pass = Some((u, m));
             }
-            let seen = u + self.rng.normal(0.0, f64::from(noise_sd)) as f32;
-            if picked.is_none_or(|p| seen > p.0) {
-                picked = Some((seen, u, m));
-            }
-        }
-        if let Some((_, u, m)) = picked {
-            let mut rng = std::mem::replace(&mut self.rng, Rng::new(0));
             consider(&mut rng, u, 3, m, &mut best);
-            self.rng = rng;
         }
+        self.rng = rng;
 
         // Dribble forward.
         if !is_gk && !dead {
