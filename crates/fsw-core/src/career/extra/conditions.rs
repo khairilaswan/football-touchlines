@@ -151,7 +151,14 @@ pub fn style(r: &Referee) -> RefereeStyle {
         consistency: neutral_value(r.consistency),
         accuracy: accuracy.clamp(1.0, 99.0) as u8,
         home_bias: home_bias.round().clamp(1.0, 99.0) as u8,
+        var: 0,
     }
+}
+
+/// How well a referee's team works with video review, for a competition
+/// that has it.
+pub fn var_quality(r: Option<&Referee>) -> u8 {
+    r.map(|r| neutral_value(r.var)).unwrap_or(50).clamp(1, 99)
 }
 
 /// A referee's personality in a few words, and a line on what it means.

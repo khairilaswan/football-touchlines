@@ -253,14 +253,23 @@ impl Engine {
         const FREE: [Kind; 5] = [Kind::InTheZone, Kind::AdrenalineRush, Kind::OnSong, Kind::Inspired, Kind::HatTrickHero];
         const TIGHT: [Kind; 6] = [Kind::Rattled, Kind::NervousDebut, Kind::ContagiousFear, Kind::Deflated, Kind::BigGameNerves, Kind::PressureCooker];
         let a = &self.agents[i];
-        let has = |k: Kind| a.live.iter().any(|s| s.kind == k) || a.player.pds.states.iter().any(|s| s.kind == k);
+        let live = |k: Kind| a.live.iter().any(|s| s.kind == k);
+        let before = |k: Kind| a.player.pds.states.iter().any(|s| s.kind == k);
         // How much it shows depends on the role: a trequartista on song
         // roams far more than an anchor, who keeps his post.
         let kind = a.plan.role.temperament().index();
-        if TIGHT.iter().any(|&k| has(k)) {
-            (1.0 + (crate::pds::tuning::live::ROLE_TIGHT() - 1.0) * TIGHT_BY_ROLE()[kind]).clamp(0.1, 1.0)
-        } else if FREE.iter().any(|&k| has(k)) {
-            (1.0 + (crate::pds::tuning::live::ROLE_FREE() - 1.0) * PEAK_BY_ROLE()[kind]).clamp(1.0, 3.0)
+        let tight = (1.0 + (crate::pds::tuning::live::ROLE_TIGHT() - 1.0) * TIGHT_BY_ROLE()[kind]).clamp(0.1, 1.0);
+        let free = (1.0 + (crate::pds::tuning::live::ROLE_FREE() - 1.0) * PEAK_BY_ROLE()[kind]).clamp(1.0, 3.0);
+        // What happens in the match outweighs the state he brought into it:
+        // nerves before kick-off give way to a player in the zone.
+        if FREE.iter().any(|&k| live(k)) {
+            free
+        } else if TIGHT.iter().any(|&k| live(k)) {
+            tight
+        } else if TIGHT.iter().any(|&k| before(k)) {
+            tight
+        } else if FREE.iter().any(|&k| before(k)) {
+            free
         } else {
             1.0
         }

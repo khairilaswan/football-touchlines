@@ -261,6 +261,15 @@ pub struct RefereeStyle {
     /// Above 50 the home crowd gets to him; below 50 he leans the other way.
     #[serde(default = "fifty")]
     pub home_bias: u8,
+    /// Video review: 0 when the competition has none, otherwise how well the
+    /// VAR team uses it (1 to 99). It checks goals for offside and fouls in
+    /// the build-up, and penalty shouts the referee waved away.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub var: u8,
+}
+
+fn is_zero(v: &u8) -> bool {
+    *v == 0
 }
 
 fn fifty() -> u8 {
@@ -269,7 +278,7 @@ fn fifty() -> u8 {
 
 impl Default for RefereeStyle {
     fn default() -> Self {
-        RefereeStyle { whistle: 50, advantage: 50, consistency: 50, accuracy: 50, home_bias: 50 }
+        RefereeStyle { whistle: 50, advantage: 50, consistency: 50, accuracy: 50, home_bias: 50, var: 0 }
     }
 }
 

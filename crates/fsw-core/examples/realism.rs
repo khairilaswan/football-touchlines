@@ -5,21 +5,22 @@
 //! of cores. Set EFFORT=1 to play every fixture three times, with the home
 //! side on Standard, Push hard and Conserve, and see what each lever is
 //! worth. The quick sim's condition loss is shown next to the engine's.
+//! Top-flight matches have VAR, as the career gives them.
 use fsw_core::career::{self, sheets, Seat};
 use fsw_core::matchsim::realism::{self, RealismReport};
-use fsw_core::matchsim::{engine, quick, MatchConditions, TeamSheet, Weather};
+use fsw_core::matchsim::{engine, quick, MatchConditions, RefereeStyle, TeamSheet, Weather};
 use fsw_core::model::Position;
 use fsw_core::tactics::Amount;
 use fsw_core::{generate, Pack};
 
-fn conditions(seed: u64) -> MatchConditions {
+fn conditions(seed: u64, var: bool) -> MatchConditions {
     MatchConditions {
         pitch_length: 105.0,
         pitch_width: 68.0,
         weather: Weather::Clear,
         home_advantage: true,
         referee_strictness: 50,
-        referee: Default::default(),
+        referee: RefereeStyle { var: if var { 60 } else { 0 }, ..Default::default() },
         pitch: fsw_core::matchsim::NEUTRAL_PITCH,
         temperature: 14,
         knockout: false,
@@ -49,8 +50,8 @@ fn add(t: &mut Side, s: &Side) {
     t.quick_n += s.quick_n;
 }
 
-fn play(hs: &TeamSheet, as_: &TeamSheet, seed: u64) -> Side {
-    let cond = conditions(seed);
+fn play(hs: &TeamSheet, as_: &TeamSheet, seed: u64, var: bool) -> Side {
+    let cond = conditions(seed, var);
     let o = engine::simulate_with(hs, as_, &cond, true);
     let report = realism::measure(&o, hs, as_);
     let mut s = Side { report, goals_for: f64::from(o.home_goals), goals_against: f64::from(o.away_goals), ..Default::default() };
@@ -100,7 +101,7 @@ fn main() {
                             let mut hs = sheets::build_sheet(world, career, h, false);
                             let as_ = sheets::build_sheet(world, career, a, true);
                             hs.instructions.advanced.energy_effort = mode;
-                            add(&mut tot, &play(&hs, &as_, i as u64 * 7919 + 1));
+                            add(&mut tot, &play(&hs, &as_, i as u64 * 7919 + 1, tier == 1 && std::env::var("NOVAR").is_err()));
                         }
                         tot
                     })

@@ -1223,7 +1223,15 @@ fn prepare_fixture_at(world: &World, career: &Career, idx: usize, light: bool) -
         weather,
         home_advantage: !fixture.neutral,
         referee_strictness: strictness,
-        referee: official.map(extra::conditions::style).unwrap_or_default(),
+        referee: {
+            let mut style = official.map(extra::conditions::style).unwrap_or_default();
+            // VAR where the competition has it, or a cup tie at a ground that does.
+            let var = |c: Id| world.competition(c).is_some_and(|k| k.record.rules.registration.var);
+            if var(fixture.competition_id) || var(home_club.competition_id) {
+                style.var = extra::conditions::var_quality(official);
+            }
+            style
+        },
         pitch: conditions.pitch,
         temperature: conditions.temperature,
         knockout: fixture.knockout,
