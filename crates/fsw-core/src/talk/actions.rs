@@ -321,7 +321,7 @@ pub fn perform(world: &World, career: &mut Career, conv_id: u32, action: Action)
             let rel = relations::get(world, career, who, Who::User);
             let pt = career.training.players.entry(pid).or_default();
             let tired = pt.jaded > 0.68;
-            let willing = !tired && (p.hidden.personality.professionalism >= 10 || rel.trust >= 0);
+            let willing = !tired && (p.hidden.personality.professionalism >= 50 || rel.trust >= 0);
             if willing {
                 let n = crate::model::Attributes::NAMES.len();
                 if pt.progress.len() < n {
@@ -369,7 +369,7 @@ pub fn perform(world: &World, career: &mut Career, conv_id: u32, action: Action)
             let pid = target_player(&conv).ok_or("no player")?;
             let p = world.player(pid).ok_or("no player")?;
             let rel = relations::get(world, career, who, Who::User);
-            let willing = rel.trust >= -10 && (p.hidden.personality.controversy >= 7 || p.hidden.personality.professionalism >= 11 || rel.trust >= 15);
+            let willing = rel.trust >= -10 && (p.hidden.personality.controversy >= 60 || p.hidden.personality.professionalism >= 65 || rel.trust >= 15);
             if willing {
                 use crate::career::kickfeed::{self, Author, Draft, PostKind, Tone};
                 let cname = world.club(career.club_id).map(|c| c.name.as_str()).unwrap_or("the club");

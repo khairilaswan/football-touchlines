@@ -180,6 +180,14 @@ impl Engine {
     /// Stops play for a restart by `team` at `spot`, taken no sooner than
     /// `delay` seconds from now and once the taker is there.
     fn begin_restart(&mut self, kind: RestartKind, team: usize, spot: (f32, f32), taker: Option<usize>, delay: f32) {
+        if let Some(t) = self.taint.take() {
+            // The attack is over: an assistant who held his flag raises it
+            // now, and the restart becomes a free kick for offside.
+            if t.held && t.team == team && kind != RestartKind::KickOff && self.agents[t.player].on_pitch {
+                self.call_offside(t.team, t.player, t.spot, t.line_x, t.pass_frame);
+                return;
+            }
+        }
         self.settle_shot(ShotEnd::Off);
         self.settle_kick(None);
         let spot = (spot.0.clamp(0.3, self.length() - 0.3), spot.1.clamp(0.3, self.width() - 0.3));
@@ -202,6 +210,9 @@ impl Engine {
         self.dribble_target = None;
         self.set_piece = None;
         self.goal_kick = false;
+        if self.possession_team != team || kind == RestartKind::KickOff {
+            self.an.teams[team].possessions += 1;
+        }
         self.possession_team = team;
         for a in &mut self.agents {
             a.dive = None;
@@ -213,6 +224,11 @@ impl Engine {
                 wait *= 1.0 + 0.4 * self.waste(team);
             } else if behind && self.clock > 70.0 * 60.0 {
                 wait *= 0.7;
+            }
+            // A taker told to waste time takes his time over it when the
+            // side has something to hold on to.
+            if self.beh(taker).time_waste && !behind && self.clock > 45.0 * 60.0 {
+                wait *= 1.3;
             }
         }
         let right = self.y_frac(team, spot.1) > 0.5;
@@ -859,6 +875,10 @@ impl Engine {
         self.settle_shot(ShotEnd::Off);
         if prev_poss != team {
             count(9);
+            if self.taint.is_some_and(|t| t.team != team && !t.held) {
+                self.taint = None;
+            }
+            self.an.teams[team].possessions += 1;
             // Won back within five seconds of losing a settled spell on the
             // ball, or taken off a settled opponent in their half. Brief
             // touches in a scramble do not count.
@@ -911,6 +931,10 @@ impl Engine {
         }
         if self.has(i, PlayerTrait::DwellsOnBall) {
             self.decision_timer *= 1.35;
+        }
+        // Told to waste time: he dwells on it when his side is ahead.
+        if self.beh(i).time_waste && self.goals[team] > self.goals[1 - team] {
+            self.decision_timer *= 1.3;
         }
         let gk = self.agents[i].slot.position == GK;
         if gk && self.instr(team).distribution == crate::tactics::Distribution::QuickThrow {
@@ -1202,7 +1226,7 @@ impl Engine {
                 self.bvy = self.bvy * 0.5 + self.rng.normal(0.0, 2.0) as f32;
                 self.bvz *= 0.4;
                 let last = self.last_touch;
-                self.kick = Kick { kind: KickKind::Touch, settled: true, offside: 0, to: None, at: self.clock, ..self.kick };
+                self.kick = Kick { kind: KickKind::Touch, settled: true, offside: 0, tight: 0, held: 0, to: None, at: self.clock, ..self.kick };
                 self.last_touch = last;
                 self.refresh_path();
                 self.wake(0.25);
@@ -1260,22 +1284,39 @@ impl Engine {
             _ if self.agents[last].team == team => (last, false, false),
             _ => (last, true, false),
         };
-        // Genuine VAR review: a small share of tight open-play goals are ruled out for marginal offside or a foul in the build-up.
-        if !own_goal && !penalty && self.clock > 120.0 && self.rng.chance(0.045) {
+        // VAR checks every goal: an offside nobody flagged in the build-up,
+        // or (now and then) a foul or a handball the referee missed. Without
+        // VAR the goal stands and only the replays tell.
+        let var = self.cond.referee.var;
+        let taint = self.taint.take().filter(|t| t.team == team && !own_goal);
+        let ruled_out = match taint {
+            Some(t) if var > 0 => {
+                let name = self.agents[t.player].player.name.clone();
+                let cm = (t.margin * 100.0).round().max(1.0);
+                Some((format!("Offside in the build-up: {name} was {cm} cm off"), Some(t.spot)))
+            }
+            Some(t) => {
+                let name = self.agents[t.player].player.name.clone();
+                let text = format!("Replays show {name} was offside in the build-up, but the goal stands.");
+                self.push_note(1 - team, NoteKind::Tactical { text });
+                None
+            }
+            None if var > 0 && !own_goal && !penalty && self.rng.chance(f64::from(VAR_FOUL_RATE())) => {
+                let reason = if self.rng.chance(0.6) { "Foul in the build-up" } else { "Handball in the build-up" };
+                Some((reason.to_string(), None))
+            }
+            None => None,
+        };
+        if let Some((reason, at)) = ruled_out {
             self.settle_shot(ShotEnd::Off);
             let id = self.agents[scorer].player.id;
-            let reason = if self.rng.chance(0.65) {
-                "Marginal offside in the build-up".to_string()
-            } else {
-                "Foul in the build-up".to_string()
-            };
             self.push_note(team, NoteKind::VarDisallowed { scorer: id, reason });
             self.last_passer = None;
             self.kick.settled = true;
-            self.stoppage += 45.0;
+            self.stoppage += 60.0;
             let def = 1 - team;
-            let spot = (if def == 0 { 9.0 } else { self.length() - 9.0 }, self.width() / 2.0);
-            self.begin_restart(RestartKind::FreeKick, def, spot, self.keeper(def), 32.0);
+            let spot = at.unwrap_or((if def == 0 { 9.0 } else { self.length() - 9.0 }, self.width() / 2.0));
+            self.begin_restart(RestartKind::FreeKick, def, spot, None, 40.0);
             self.place_for_restart();
             return;
         }
@@ -1485,6 +1526,25 @@ impl Engine {
         if near.is_empty() {
             return false;
         }
+        // A direct free kick has to get over the wall, and the wall jumps.
+        if k.kind == KickKind::Shot && self.shot.is_some() && !self.wall.is_empty() && since < 1.2 && dist(bp, k.from) < 13.0 {
+            let wall = self.wall.clone();
+            for &(i, d) in &near {
+                if !wall.contains(&i) || self.agents[i].team == k.team || d > 0.8 {
+                    continue;
+                }
+                let reach = 1.8 + 0.45 * self.phys_attr(i, |a| a.jumping) + (f32::from(self.agents[i].player.height_cm) - 180.0) * 0.01;
+                if z < reach {
+                    let p = if z < reach - 0.3 { 0.9 } else { 0.55 };
+                    if self.rng.chance(p) {
+                        count(23);
+                        self.spend_action_energy(i, 0.6);
+                        self.deflect(i);
+                        return true;
+                    }
+                }
+            }
+        }
         if z > HEAD_LOW() {
             return self.aerial_contact(&near);
         }
@@ -1543,20 +1603,41 @@ impl Engine {
     /// as soon as he plays it.
     fn offside_touch(&mut self, i: usize) -> bool {
         let k = self.kick;
-        if i >= 32 || k.offside & (1 << i) == 0 || self.agents[i].team != k.team {
+        if i >= 32 || self.agents[i].team != k.team {
             return false;
         }
-        count(8);
-        self.an.teams[k.team].offsides += 1;
+        let bit = 1u32 << i;
         let spot = self.pos(i);
         let goal = (self.attack_goal_x(k.team), self.width() / 2.0);
+        let pass_frame = if self.record { k.step / FRAME_EVERY } else { 0 };
+        if k.offside & bit == 0 {
+            if k.tight & bit != 0 && self.taint.is_none() {
+                let held = k.held & bit != 0;
+                if held && dist(spot, goal) > 28.0 {
+                    // No danger yet: the flag goes up after all.
+                    self.call_offside(k.team, i, spot, k.line_x, pass_frame);
+                    return true;
+                }
+                let margin = self.tight_margin[i].max(0.01);
+                self.taint = Some(Taint { team: k.team, player: i, spot, margin, line_x: k.line_x, pass_frame, held });
+            }
+            return false;
+        }
+        self.call_offside(k.team, i, spot, k.line_x, pass_frame);
+        true
+    }
+
+    /// Offside against `i` of `team`: a free kick to the other side.
+    pub(super) fn call_offside(&mut self, team: usize, i: usize, spot: (f32, f32), line: f32, pass_frame: u32) {
+        count(8);
+        self.taint = None;
+        self.an.teams[team].offsides += 1;
+        let goal = (self.attack_goal_x(team), self.width() / 2.0);
         let chance = dist(spot, goal) < 20.0;
         let id = self.agents[i].player.id;
-        let pass_frame = if self.record { k.step / FRAME_EVERY } else { 0 };
-        self.push_note(k.team, NoteKind::Offside { player: id, chance, line: k.line_x, pass_frame });
-        self.begin_restart(RestartKind::FreeKick, 1 - k.team, spot, None, 18.0);
+        self.push_note(team, NoteKind::Offside { player: id, chance, line, pass_frame });
+        self.begin_restart(RestartKind::FreeKick, 1 - team, spot, None, 18.0);
         self.place_for_restart();
-        true
     }
 
     /// A player gets something on a ball on the ground or below head height.
@@ -1655,6 +1736,8 @@ impl Engine {
                 to: None,
                 target: (self.bx, self.by),
                 offside: 0,
+                tight: 0,
+                held: 0,
                 settled: true,
                 air: 0,
                 line_x: self.length() / 2.0,
@@ -1664,6 +1747,8 @@ impl Engine {
             self.kick.kind = KickKind::Touch;
             self.kick.settled = true;
             self.kick.offside = 0;
+            self.kick.tight = 0;
+            self.kick.held = 0;
             self.kick.to = None;
             self.kick.at = self.clock - 5.0;
         }
@@ -1863,14 +1948,43 @@ impl Engine {
         self.last_touch = w;
         let bp = self.ball_pos();
         let goal = self.goal_centre(team);
-        if dist(bp, goal) < 11.5 {
-            self.possession_team = team;
-            count(1);
-            self.shoot(w, true);
-            return;
+        let heading = self.attr(w, |a| a.heading);
+        let dg = dist(bp, goal);
+        if dg < 16.0 {
+            // At goal, or back across it to a teammate in a better spot:
+            // a knock-down is worth it only when his chance, times the
+            // chance of finding him, beats the header's.
+            let hx = self.header_xg(w);
+            let decisions = self.attr(w, |a| a.decisions);
+            let reach = 0.45 + 0.35 * heading;
+            let option = self
+                .on_pitch(team)
+                .into_iter()
+                .filter(|&m| m != w && self.agents[m].slot.position != GK && dist(self.pos(m), bp) < 9.0 && dist(self.pos(m), goal) < 14.0)
+                .map(|m| (m, self.shot_xg(m) * reach))
+                .max_by(|a, b| a.1.total_cmp(&b.1).then(b.0.cmp(&a.0)));
+            if let Some((m, v)) = option {
+                let seen = v * (1.0 + self.rng.normal(0.0, f64::from(0.3 * (1.1 - decisions))) as f32);
+                if seen > hx * 1.25 {
+                    self.possession_team = team;
+                    let mp = self.pos(m);
+                    let ang = (mp.1 - bp.1).atan2(mp.0 - bp.0) + self.rng.normal(0.0, f64::from(0.4 - 0.28 * heading)) as f32;
+                    let sp = (dist(mp, bp) * 0.85).clamp(4.0, 9.0);
+                    self.stats[team].passes += 1;
+                    let pid = self.agents[w].player.id;
+                    self.an.player(pid, team as u8).passes += 1;
+                    self.launch(w, (sp * ang.cos(), sp * ang.sin(), -1.0), KickKind::Pass, Some(m), mp);
+                    return;
+                }
+            }
+            if dg < 11.5 || hx > 0.035 {
+                self.possession_team = team;
+                count(1);
+                self.shoot(w, true);
+                return;
+            }
         }
         let own = (self.own_goal_x(team), self.width() / 2.0);
-        let heading = self.attr(w, |a| a.heading);
         if dist(bp, own) < 32.0 {
             // Up and away.
             if k.team != team {
@@ -2068,20 +2182,43 @@ impl Engine {
     /// Sends the ball on its way.
     fn launch(&mut self, kicker: usize, vel: (f32, f32, f32), kind: KickKind, to: Option<usize>, target: (f32, f32)) {
         let team = self.agents[kicker].team;
-        let mut offside = 0u32;
+        let (mut offside, mut tight, mut held) = (0u32, 0u32, 0u32);
         let mut line_x = self.length() / 2.0;
         if !self.no_offside && !self.throw {
             let line = self.offside_line(team);
             let bf = self.to_frac(team, self.bx);
             let at = line.max(bf);
             line_x = if team == 0 { at * self.length() } else { (1.0 - at) * self.length() };
+            let var = self.cond.referee.var > 0;
+            // The assistant judges by eye: the closer the call, the likelier
+            // he gets it wrong, and a runner going forward looks further
+            // ahead than he is (the flash-lag effect), so most errors flag
+            // a player who was onside.
+            let sd = 0.2 + 0.45 * (1.0 - f32::from(self.cond.referee.accuracy) / 100.0);
+            let dir = if team == 0 { 1.0 } else { -1.0 };
             for j in self.on_pitch(team) {
                 if j == kicker || j >= 32 {
                     continue;
                 }
                 let f = self.to_frac(team, self.agents[j].x);
-                if f > 0.5 && f > line + 0.004 && f > bf + 0.004 {
+                let margin = (f - at) * self.length();
+                if f <= 0.5 || margin < -2.0 {
+                    continue;
+                }
+                let lag = 0.05 * (self.agents[j].vx * dir).clamp(0.0, 6.0);
+                let seen = margin + lag + self.rng.normal(0.0, f64::from(sd)) as f32;
+                let truly = margin > 0.0;
+                // With VAR the assistant keeps his flag down on a tight call
+                // and lets the review settle it.
+                let flag_at = if var { 0.6 } else { 0.0 };
+                if seen > flag_at {
                     offside |= 1 << j;
+                } else if truly {
+                    tight |= 1 << j;
+                    self.tight_margin[j] = margin;
+                    if seen > 0.0 {
+                        held |= 1 << j;
+                    }
                 }
             }
         }
@@ -2120,7 +2257,7 @@ impl Engine {
                 (vel.0 * vel.0 + vel.1 * vel.1).sqrt()
             );
         }
-        self.kick = Kick { kind, kicker, team, from: (self.bx, self.by), at: self.clock, to, target, offside, settled: false, air, line_x, step: self.step };
+        self.kick = Kick { kind, kicker, team, from: (self.bx, self.by), at: self.clock, to, target, offside, tight, held, settled: false, air, line_x, step: self.step };
         self.last_touch = kicker;
         self.dribble_target = None;
         self.agents[kicker].busy = 0.25;
@@ -2140,29 +2277,36 @@ impl Engine {
         self.plan_now = true;
     }
 
-    /// Where to aim a pass: where the teammate will be, and a little ahead
-    /// of one who is running forward.
+    /// Where to aim a pass: where the teammate will be when it gets there,
+    /// and ahead of him only when he is running forward. A player standing
+    /// still, or coming short, gets it to feet; nobody is led towards the
+    /// goal he is running away from.
     pub(super) fn lead_point(&self, m: usize) -> (f32, f32) {
         let team = self.agents[m].team;
-        let lead = match self.agents[m].slot.position {
+        let dir = if team == 0 { 1.0 } else { -1.0 };
+        let base = match self.agents[m].slot.position {
             ST | LW | RW | AM => 3.0,
             _ => 1.0,
         };
+        let a = &self.agents[m];
+        let forward = a.vx * dir;
+        // How much of a forward run there is to lead: none when he is
+        // standing or checking back, all of it at a jog and quicker.
+        let running = ((forward - 1.0) / 3.0).clamp(0.0, 1.0);
         let (lead, follow) = match self.instr(team).reception {
-            Reception::Balanced => (lead, 0.7),
-            Reception::Feet => (lead * 0.3, 0.4),
+            Reception::Balanced => (base * running, 0.7),
+            Reception::Feet => (base * 0.3 * running, 0.4),
             Reception::Space => {
                 // Into the path of the runner: further ahead, but a ball in
                 // behind the back line is for the runner's pace to win, not
                 // a free run on goal.
-                let ahead = self.to_frac(team, self.agents[m].x) * self.length() + lead;
+                let ahead = self.to_frac(team, a.x) * self.length() + base;
                 let line = self.offside_line(team) * self.length();
-                (lead + (lead * 0.5 + 0.5).min((line - ahead).max(0.0)), 0.9)
+                ((base + (base * 0.5 + 0.5).min((line - ahead).max(0.0))) * running.max(0.35), 0.9)
             }
         };
-        let a = &self.agents[m];
         let t = (dist(self.ball_pos(), (a.x, a.y)) / 15.0).min(2.5);
-        let x = a.x + a.vx * t * follow + if team == 0 { lead } else { -lead };
+        let x = a.x + a.vx * t * follow + dir * lead;
         let y = a.y + a.vy * t * follow;
         (x.clamp(1.0, self.length() - 1.0), y.clamp(1.0, self.width() - 1.0))
     }
@@ -2239,37 +2383,73 @@ impl Engine {
         self.launch(c, vel, KickKind::Pass, Some(m), target);
     }
 
+    /// Gets rid of the ball. A keeper (and a long defensive throw) aims long
+    /// at a teammate, and that is a pass like any other. An outfielder in
+    /// trouble clears: high and far up the pitch, away from the middle and
+    /// towards a forward's channel when there is one, out for a throw when
+    /// he is hemmed in by the touchline. A clearance is not a pass, so it
+    /// is never booked as a misplaced one.
     pub(super) fn clear(&mut self, c: usize) {
         let team = self.agents[c].team;
         let p = self.pos(c);
-        // Prefer a long ball to the furthest forward teammate, or for a
-        // keeper, the furthest forward one its distribution aims at.
-        let aimed = self.agents[c].slot.position == GK && self.instr(team).gk_target != GkTarget::Any;
-        let weight = |m: usize| {
-            let f = self.to_frac(team, self.agents[m].x);
-            if aimed && self.keeper_target(team, m, f - 0.1) > 1.0 {
-                f + 1.0
-            } else {
-                f
+        let gk = self.agents[c].slot.position == GK;
+        if gk || self.throw {
+            // Long to the furthest forward teammate, or for a keeper, the
+            // furthest forward one its distribution aims at.
+            let aimed = gk && self.instr(team).gk_target != GkTarget::Any;
+            let weight = |m: usize| {
+                let f = self.to_frac(team, self.agents[m].x);
+                if aimed && self.keeper_target(team, m, f - 0.1) > 1.0 {
+                    f + 1.0
+                } else {
+                    f
+                }
+            };
+            let reach = if self.throw { 30.0 } else { 75.0 };
+            let target_mate = self
+                .on_pitch(team)
+                .into_iter()
+                .filter(|&m| m != c && dist(p, self.pos(m)) > 12.0 && dist(p, self.pos(m)) < reach)
+                .max_by(|&a, &b| weight(a).total_cmp(&weight(b)));
+            if let Some(m) = target_mate {
+                self.pass(c, m);
+                return;
             }
-        };
-        let reach = if self.throw { 30.0 } else { 200.0 };
-        let target_mate = self
-            .on_pitch(team)
-            .into_iter()
-            .filter(|&m| m != c && dist(p, self.pos(m)) > 12.0 && dist(p, self.pos(m)) < reach)
-            .max_by(|&a, &b| weight(a).total_cmp(&weight(b)));
-        if let Some(m) = target_mate {
-            self.pass(c, m);
-            return;
         }
         self.record_action(c, ActionKind::Clearance);
         let dir = if team == 0 { 1.0 } else { -1.0 };
-        let d = (38.0 + self.rng.normal(0.0, 5.0) as f32) * if self.throw { 0.5 } else { 1.0 };
-        let to = (p.0 + dir * d, p.1 + self.rng.normal(0.0, 10.0) as f32);
+        let (l, w) = (self.length(), self.width());
+        let power = 0.5 * self.phys_attr(c, |a| a.strength) + 0.5 * self.attr_or(c, |a| a.technique, |a| a.passing);
+        let clean = 0.6 * self.attr(c, |a| a.passing) + 0.4 * self.attr(c, |a| a.composure);
+        let pressure = self.pressure(c, 2.5).min(2.0);
+        // Hemmed in by the touchline in his own half: put it out for a throw.
+        let near_line = p.1 < 4.0 || p.1 > w - 4.0;
+        let to = if near_line && pressure > 0.4 && self.to_frac(team, p.0) < 0.45 {
+            let out = if p.1 < w / 2.0 { -3.0 } else { w + 3.0 };
+            (p.0 + dir * self.rng.uniform(6.0, 18.0) as f32, out)
+        } else {
+            let d = (32.0 + 18.0 * power + self.rng.normal(0.0, 5.0) as f32) * if self.throw { 0.5 } else { 1.0 };
+            // Towards the flank the ball is on, or a forward's channel.
+            let side = if p.1 < w / 2.0 { -1.0 } else { 1.0 };
+            let channel = self
+                .on_pitch(team)
+                .into_iter()
+                .filter(|&m| m != c && matches!(self.agents[m].slot.position, ST | LW | RW | AM))
+                .map(|m| self.pos(m))
+                .filter(|mp| (mp.0 - p.0) * dir > 20.0)
+                .min_by(|a, b| (a.1 - p.1).abs().total_cmp(&(b.1 - p.1).abs()));
+            let aim_y = match channel {
+                Some(mp) => mp.1 + self.rng.normal(0.0, 6.0) as f32,
+                None => w / 2.0 + side * w * 0.3 + self.rng.normal(0.0, 8.0) as f32,
+            };
+            let spray = (1.0 - clean).max(0.0) * 10.0 + 4.0 * pressure;
+            ((p.0 + dir * d).clamp(-2.0, l + 2.0), (aim_y + self.rng.normal(0.0, f64::from(spray)) as f32).clamp(-3.0, w + 3.0))
+        };
+        let d = dist(p, to).max(5.0);
         let ang = (to.1 - p.1).atan2(to.0 - p.0);
-        let elev = 0.65f32;
+        let elev = (0.62 + self.rng.uniform(-0.08, 0.12) as f32).min(0.8);
         let v = physics::loft_speed(d, elev);
+        self.spend_action_energy(c, 0.5);
         self.launch(c, (v * elev.cos() * ang.cos(), v * elev.cos() * ang.sin(), v * elev.sin()), KickKind::Clear, None, to);
     }
 
@@ -2363,7 +2543,7 @@ impl Engine {
     }
 
     pub(super) fn shoot(&mut self, c: usize, header: bool) {
-        let xg = if header { 0.06 + 0.1 * self.aerial(c) } else { self.shot_xg(c) };
+        let xg = if header { self.header_xg(c) } else { self.shot_xg(c) };
         self.shot_header = header;
         self.take_shot(c, xg, false);
     }
@@ -2849,10 +3029,18 @@ impl Engine {
             && self.to_frac(victim_team, spot.0) > 0.55
             && self.rng.chance(f64::from(ADVANTAGE_MAX() * f32::from(self.cond.referee.advantage) / 100.0));
         // A shout for a penalty a poor referee does not give.
-        let waved = styled && in_box && {
+        let mut waved = styled && in_box && {
             let miss = PENALTY_MISS() * (60.0 - f32::from(self.cond.referee.accuracy)).max(0.0) / 60.0;
             miss > 0.0 && self.rng.chance(f64::from(miss))
         };
+        let var = self.cond.referee.var;
+        if waved && var > 0 && self.rng.chance(f64::from(0.55 + 0.35 * f32::from(var) / 100.0)) {
+            // VAR sends him to the monitor, and he points to the spot.
+            waved = false;
+            self.stoppage += 60.0;
+            let text = format!("VAR review: the referee goes to the monitor and gives the penalty for the foul on {}.", self.agents[victim].player.name);
+            self.push_note(victim_team, NoteKind::Tactical { text });
+        }
         // Cynical professional foul stopping a fast breakaway in transition.
         let victim_progress = self.to_frac(victim_team, spot.0);
         let defenders_back = self
@@ -3165,6 +3353,9 @@ impl Engine {
         // Near goal both step in to close the carrier down; further out the
         // second holds off as cover.
         let mut cover_on = false;
+        // Pressers past the first two screen the carrier's nearest passing
+        // options: (defender, receiver whose lane he stands in).
+        let mut lanes: Vec<(usize, usize)> = Vec::new();
         if let Some(c) = carrier.filter(|&c| self.guard != Some(c)) {
             let def = 1 - self.agents[c].team;
             let pressing = f32::from(self.instr(def).pressing) / 100.0;
@@ -3301,11 +3492,38 @@ impl Engine {
                     pressers.insert(0, i);
                 }
             }
-            // At most one presser and one cover. Asking for more pressing
-            // brings the cover in tighter instead of sending a third man.
+            // One presser and one cover go to the ball. More pressing brings
+            // the cover in tighter, and sends the rest to cut off the
+            // carrier's nearest passes rather than pile onto him.
             cover_gap = (COVER_GAP() - 1.2 * count.saturating_sub(2) as f32).max(3.2);
             cover_on = !danger || dist(cp, self.goal_centre(attacking)) > 11.0;
-            pressers.truncate(2);
+            pressers.truncate(4);
+            if pressers.len() > 2 {
+                let mut options: Vec<usize> = self
+                    .on_pitch(1 - def)
+                    .into_iter()
+                    .filter(|&o| o != c && self.agents[o].slot.position != GK && dist(self.pos(o), cp) < 28.0)
+                    .collect();
+                options.sort_by(|&a, &b| dist(self.pos(a), cp).total_cmp(&dist(self.pos(b), cp)).then(a.cmp(&b)));
+                options.truncate(4);
+                for &d in &pressers[2..] {
+                    let dp = self.pos(d);
+                    let lane = |o: usize| {
+                        let op = self.pos(o);
+                        (cp.0 + (op.0 - cp.0) * 0.6, cp.1 + (op.1 - cp.1) * 0.6)
+                    };
+                    let pick = options
+                        .iter()
+                        .copied()
+                        .filter(|&o| !lanes.iter().any(|l| l.1 == o))
+                        .min_by(|&a, &b| dist(dp, lane(a)).total_cmp(&dist(dp, lane(b))).then(a.cmp(&b)));
+                    if let Some(o) = pick.filter(|&o| dist(dp, lane(o)) < 18.0) {
+                        lanes.push((d, o));
+                    }
+                }
+                let front: Vec<usize> = pressers[..2].to_vec();
+                pressers.retain(|d| front.contains(d) || lanes.iter().any(|l| l.0 == *d));
+            }
         }
         self.pressers = pressers.clone();
         let chase: Vec<(usize, (f32, f32))> = if self.ball == Ball::Free { self.pick_chasers() } else { Vec::new() };
@@ -3444,6 +3662,19 @@ impl Engine {
                     moves.push((i, spot, cover_spd));
                     continue;
                 }
+            }
+            if let (Some(&(_, o)), Some(c)) = (lanes.iter().find(|l| l.0 == i), carrier) {
+                // Screening a pass: in the lane between the carrier and his
+                // option, a step goal-side, ready to step onto the receiver.
+                let (cp, op) = (self.pos(c), self.pos(o));
+                let own = self.goal_centre(1 - team);
+                let mid = (cp.0 + (op.0 - cp.0) * 0.6, cp.1 + (op.1 - cp.1) * 0.6);
+                let d = dist(mid, own).max(0.1);
+                let spot = (mid.0 + (own.0 - mid.0) / d * 1.0, mid.1 + (own.1 - mid.1) / d * 1.0);
+                let gap = dist(self.pos(i), spot);
+                let speed = if gap > 5.0 { max * (0.8 + 0.1 * self.attr(i, |a| a.work_rate)) } else { (gap * 1.4).clamp(max * 0.3, max * 0.7) };
+                moves.push((i, spot, speed));
+                continue;
             }
             if pressers.contains(&i) {
                 if let Some(c) = carrier {
@@ -3753,6 +3984,19 @@ impl Engine {
         let now = self.clock;
         for i in 0..self.agents.len() {
             if !self.agents[i].on_pitch {
+                // Walking off.
+                let a = &mut self.agents[i];
+                if now < a.exit_until {
+                    let (dx, dy) = (a.exit_to.0 - a.x, a.exit_to.1 - a.y);
+                    let d = (dx * dx + dy * dy).sqrt();
+                    let sp = 1.4f32.min(d / DT);
+                    if d > 0.05 {
+                        a.vx = dx / d * sp;
+                        a.vy = dy / d * sp;
+                        a.x += a.vx * DT;
+                        a.y += a.vy * DT;
+                    }
+                }
                 continue;
             }
             let max = self.max_speed(i);
@@ -3849,6 +4093,14 @@ impl Engine {
 
     pub(super) fn tick(&mut self) {
         self.resolve_pending();
+        if let (Some(t), Ball::Held(c)) = (self.taint, self.ball) {
+            // The defending side has it: the attack is over, and an
+            // assistant who held his flag puts it up now.
+            if t.held && self.agents[c].team != t.team && self.restart.is_none() {
+                self.drop_ball();
+                self.call_offside(t.team, t.player, t.spot, t.line_x, t.pass_frame);
+            }
+        }
         self.refresh_phases();
         if TRACE.load(std::sync::atomic::Ordering::Relaxed) && self.step.is_multiple_of(5) && self.clock < 1500.0 && std::env::var("FSW_TICKS").is_ok() {
             let state = match self.ball {
@@ -3940,11 +4192,17 @@ impl Engine {
 
     fn record_frame(&mut self) {
         let dm = |v: f32| (v * 10.0).round().clamp(-32000.0, 32000.0) as i16;
+        let state = match self.ball {
+            Ball::Held(_) => 0,
+            Ball::Free => 1,
+            Ball::Dead => 2,
+        };
+        self.ball_state.push(state | ((self.possession_team.min(1) as u8) << 2));
         self.frames.push(dm(self.bx));
         self.frames.push(dm(self.by));
         self.frames.push(dm(self.bz));
         for a in self.agents.iter().take(22) {
-            if a.on_pitch {
+            if a.on_pitch || self.clock < a.exit_until {
                 self.frames.push(dm(a.x));
                 self.frames.push(dm(a.y));
             } else {

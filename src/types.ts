@@ -2998,6 +2998,8 @@ export interface RefereeStyle {
   consistency: number;
   accuracy: number;
   home_bias: number;
+  /** Video review: absent or 0 without VAR, otherwise its quality 1 to 99. */
+  var?: number;
 }
 
 /** Weather, temperature, pitch and referee for one match. */

@@ -185,7 +185,10 @@ impl Engine {
             .any(|m| usize::from(m.team) == other && m.kind == Kind::LeadersShout && minute - f32::from(m.minute) < catalyst::LEADER_SHOUT_GAP());
         // Only when the goal hurts: level or behind now.
         if let (false, true, Some((cap, lead))) = (recent, diff >= 0, self.leader(other)) {
-            if lead >= catalyst::LEADER_SHOUT_MIN() && self.pds_roll(cap, 0.5 + f32::from(lead.min(100)) / 200.0) {
+            // Whether the leader speaks up depends on how much of a leader he
+            // is, not on how easily he is moved (that favoured hotheads).
+            let speaks = 0.5 + f32::from(lead.min(100)) / 200.0;
+            if lead >= catalyst::LEADER_SHOUT_MIN() && self.rng.chance(f64::from(speaks.min(0.95))) {
                 let power = 0.6 + f32::from(lead.min(130)) / 100.0 * 0.5;
                 for i in self.on_pitch(other) {
                     if i != cap || lead >= 85 {
@@ -258,7 +261,9 @@ impl Engine {
 
     /// A big save.
     pub(super) fn pds_save(&mut self, keeper: usize, xg: f32) {
-        if xg >= 0.3 && self.pds_roll(keeper, t::RUSH() * 0.6) {
+        // `xg` is on the statistics scale, where a defended chance tops out
+        // near 0.2: anything from 0.15 (or a penalty) is a big save.
+        if xg >= 0.15 && self.pds_roll(keeper, t::RUSH() * 0.6) {
             self.pds_add(keeper, Kind::InTheZone, self.sens(keeper));
         }
     }

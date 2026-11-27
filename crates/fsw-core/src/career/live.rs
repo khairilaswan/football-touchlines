@@ -598,7 +598,7 @@ fn settle_scandal_orders(
 
     // High-professionalism teammates lose respect/morale over the scandal.
     for &pid in played_ids {
-        if world.player(pid).is_some_and(|p| p.hidden.personality.professionalism >= 13) {
+        if world.player(pid).is_some_and(|p| p.hidden.personality.professionalism >= 70) {
             career.talk.shift_mood(pid, -4);
         }
     }

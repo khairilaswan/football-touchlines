@@ -103,8 +103,9 @@ fn owner_runs_the_commercial_side_for_a_season() {
 
 #[test]
 fn the_board_signs_sponsors_for_a_manager() {
-    // A seed where an untouched manager lasts the season (staff changes moved the old one).
-    let (pack, mut world, club) = setup(49, 3);
+    // A seed where an untouched manager lasts the season (staff changes
+    // moved the old one, then match engine changes moved it again).
+    let (pack, mut world, club) = setup(46, 3);
     let mut c = career::new_career(&mut world, club, Seat::club(false, true)).unwrap();
     season(&mut world, &mut c, &pack, |_, _| {});
     assert!(commercial::act(&mut world, &mut c, CommercialAction::Reject { offer_id: 1 }).is_err(), "only the owner decides");

@@ -49,6 +49,9 @@ pub struct TeamAnalysis {
     /// Open-play passes played from the team's own 60% of the pitch (for
     /// the opponent's PPDA).
     pub build_passes: u16,
+    /// Spells on the ball the team started: balls won in open play and
+    /// restarts awarded after the other side had it.
+    pub possessions: u16,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
