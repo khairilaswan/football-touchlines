@@ -632,8 +632,10 @@ function summary(s: Sample, w: Who, score: [number, number], recent: number[]): 
   const ps = (s.players ?? []).filter((p) => p.on_pitch);
   const best = [...ps].sort((a, b) => b.rating - a.rating)[0];
   if (best && best.rating >= 7.4) opts.push(`${w.name(best.id)} has been the standout player so far.`);
-  const tired = ps.filter((p) => p.energy < 0.45).sort((a, b) => a.energy - b.energy)[0];
+  const tired = ps.filter((p) => p.fitness < 0.45).sort((a, b) => a.fitness - b.fitness)[0];
   if (tired && s.minute >= 55) opts.push(`${w.name(tired.id)} is blowing hard. He could do with a breather.`);
+  const redlining = ps.find((p) => p.overdrafting);
+  if (redlining && s.minute >= 25) opts.push(`${w.name(redlining.id)} is digging deep on empty energy — pushing through the red.`);
   const booked = ps.filter((p) => p.yellow > 0);
   if (booked.length && s.minute >= 30) opts.push(`${w.name(booked[0].id)} is walking a tightrope on a yellow card.`);
   if (score[0] === score[1] && s.minute >= 30) opts.push(`Still ${score[0]}–${score[1]}. This needs a moment of quality.`);

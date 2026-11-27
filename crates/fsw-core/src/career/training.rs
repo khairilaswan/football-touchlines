@@ -74,6 +74,10 @@ pub mod day {
         pub SHARPNESS_MATCH: f32 = 0.25;
         /// Condition a Recovery session gives back.
         pub RECOVERY_BONUS: f32 = 0.03;
+        /// Daily fitness recovered overnight before natural fitness adds to it.
+        pub DAILY_RECOVERY_BASE: f32 = 0.06 => [0.0, 0.3];
+        /// Extra daily fitness recovered overnight per point of natural fitness (0 to 1).
+        pub DAILY_RECOVERY_NF: f32 = 0.07 => [0.0, 0.3];
         /// Training never takes condition below this.
         pub MIN_CONDITION: f32 = 0.2;
         /// Days out for an overload injury in training (from, to).

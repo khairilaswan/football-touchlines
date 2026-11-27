@@ -166,7 +166,7 @@ export function TeamInstructions({
   const advChoice = <K extends keyof Advanced>(k: K, label: string, options: [Advanced[K] & (string | number), string, string?][], tip?: string) => (
     <div className="instr" data-tip={tip}>
       <span>{label}</span>
-      <Seg value={adv[k] as Advanced[K] & (string | number)} disabled={disabled} onChange={(v) => setAdv(k, v)} options={options} />
+      <Seg value={(adv[k] ?? (k === "energy_effort" ? "standard" : adv[k])) as Advanced[K] & (string | number)} disabled={disabled} onChange={(v) => setAdv(k, v)} options={options} />
     </div>
   );
   const lean = (k: "compactness" | "vertical_compactness" | "defensive_width", label: string, less: string, more: string, tip: string) =>
@@ -378,6 +378,16 @@ export function TeamInstructions({
         ["zonal", "Zonal", "Guard areas and pass runners on"],
         ["man", "Man", "Follow an opponent each"],
       ])}
+      {advChoice(
+        "energy_effort",
+        "Energy effort",
+        [
+          ["less", "Conserve", "Pace sprints, refill energy faster, and avoid overdrafting"],
+          ["standard", "Auto", "Spend burst energy on decisive runs and duels, conserve in lulls"],
+          ["more", "Push hard", "Spend burst energy aggressively and overdraft on empty (heavy fitness & injury cost)"],
+        ],
+        "Controls how aggressively the team spends its short-burst energy meter.",
+      )}
       {advChoice("press_zone", "Press hardest", [
         ["everywhere", "Everywhere"],
         ["wide", "Out wide", "Trap the ball near the touchline"],
@@ -416,6 +426,7 @@ const LEANS: [keyof PlayerInstructions, string, string, string, string][] = [
   ["pressing", "pressing", "Closing down", "Less", "More"],
   ["tackling", "tackling", "Tackling", "Ease off", "Harder"],
   ["through_balls", "through_balls", "Through balls", "Fewer", "More"],
+  ["effort", "effort", "Energy effort", "Conserve", "Push hard"],
 ];
 
 /** Areas a player can be told to stay in with the ball (own frame, x to their goal). */
@@ -610,7 +621,7 @@ export function PlanEditor({
           <div className="instr" key={k}>
             <span>{label}</span>
             <Seg
-              value={pi[k] as number}
+              value={(pi[k] as number | undefined) ?? 0}
               disabled={disabled}
               onChange={(v) => setPi(k, v as never)}
               options={[

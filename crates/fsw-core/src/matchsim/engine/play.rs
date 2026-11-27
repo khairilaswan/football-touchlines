@@ -125,7 +125,7 @@ impl Engine {
     }
 
     fn head_reach(&self, i: usize) -> f32 {
-        1.95 + 0.55 * self.attr(i, |a| a.jumping) + (f32::from(self.agents[i].player.height_cm) - 180.0) * 0.008
+        1.95 + 0.55 * self.phys_attr(i, |a| a.jumping) + (f32::from(self.agents[i].player.height_cm) - 180.0) * 0.008
     }
 
     // ----- kick-offs and restarts ------------------------------------------------
@@ -147,6 +147,8 @@ impl Engine {
             a.tx = p.0;
             a.ty = p.1;
             a.tspeed = 0.0;
+            a.want_burst = false;
+            a.overdrafting = false;
             a.busy = 0.0;
             a.dive = None;
         }
@@ -1528,7 +1530,7 @@ impl Engine {
             let weights: Vec<f64> = cands
                 .iter()
                 .map(|&(i, d)| {
-                    let skill = 0.4 * self.attr(i, |a| a.first_touch) + 0.3 * self.attr(i, |a| a.strength) + 0.3 * self.attr(i, |a| a.acceleration);
+                    let skill = 0.4 * self.attr(i, |a| a.first_touch) + 0.3 * self.phys_attr(i, |a| a.strength) + 0.3 * self.move_attr(i, |a| a.acceleration);
                     f64::from((1.5 - d) * (0.5 + skill))
                 })
                 .collect();
@@ -1853,6 +1855,7 @@ impl Engine {
 
     /// A header: at goal, clear, or on to a teammate.
     fn head(&mut self, w: usize) {
+        self.spend_action_energy(w, 0.9);
         let team = self.agents[w].team;
         let k = self.kick;
         self.settle_kick(Some(w));
@@ -2057,6 +2060,7 @@ impl Engine {
         a.dive = Some((kx, ty));
         a.dive_at = self.clock + react;
         a.dive_until = self.clock + t + 0.3;
+        self.spend_action_energy(k, 1.2);
     }
 
     // ----- kicks -----------------------------------------------------------------------
@@ -2438,7 +2442,8 @@ impl Engine {
         };
         let skill = 0.85 * raw + 0.15 * self.attr_or(c, |a| a.technique, |a| a.finishing);
         let composure = self.attr(c, |a| a.composure);
-        let power = 0.5 * self.attr(c, |a| a.long_shots) + 0.5 * self.attr(c, |a| a.strength);
+        let power = 0.5 * self.attr(c, |a| a.long_shots) + 0.5 * self.phys_attr(c, |a| a.strength);
+        self.spend_action_energy(c, 0.75);
         let places = self.has(c, PlayerTrait::PlacesShots);
         let powers = self.has(c, PlayerTrait::PowersShots);
         // Which side, and how close to the post he dares.
@@ -2583,6 +2588,7 @@ impl Engine {
             a.tx = p.0;
             a.ty = p.1;
             a.tspeed = 0.0;
+            a.want_burst = false;
             if self.decision_timer <= 0.0 {
                 self.decide(c);
             }
@@ -2606,6 +2612,7 @@ impl Engine {
             let d = dist(p, g).max(0.1);
             (p.0 + (g.0 - p.0) / d * step, p.1 + (g.1 - p.1) / d * step * 0.4)
         });
+        let effort = self.effort_mode(c);
         let mut speed = self.max_speed(c) * (CARRY_SPEED() + 0.25 * self.attr(c, |a| a.dribbling));
         // A defender standing in the way slows the carrier to a shuffle.
         let p = self.pos(c);
@@ -2615,16 +2622,21 @@ impl Engine {
         });
         if blocked {
             speed *= 0.35;
+        } else if effort < 0 && self.agents[c].burst < 0.06 {
+            speed = speed.min((energy::SPRINT_SPEED() - 0.15).max(2.5));
         }
         // A keeper with the ball in his hands walks.
-        if self.keeper_in_box(c) {
+        let keeper_hold = self.keeper_in_box(c);
+        if keeper_hold {
             speed = speed.min(2.5);
         }
         let (l, w) = (self.length(), self.width());
+        let sprint_thr = energy::SPRINT_SPEED();
         let a = &mut self.agents[c];
         a.tx = target.0.clamp(1.0, l - 1.0);
         a.ty = target.1.clamp(1.0, w - 1.0);
         a.tspeed = speed;
+        a.want_burst = !blocked && !keeper_hold && effort >= 0 && speed > sprint_thr * 0.92;
     }
 
     pub(super) fn challenges(&mut self, c: usize) {
@@ -2640,6 +2652,7 @@ impl Engine {
         if let Some(k) = self.keeper(1 - team) {
             if dist(self.pos(k), p) < 1.6 && self.agents[k].tackle_cd <= 0.0 && self.in_box(1 - team, self.pos(k)) {
                 self.agents[k].tackle_cd = 1.5;
+                self.spend_action_energy(k, 0.8);
                 let win = (0.3 + 0.45 * self.attr(k, |a| a.one_on_ones) - 0.2 * self.attr(c, |a| a.composure)).clamp(0.05, 0.9);
                 if self.rng.chance(f64::from(win)) {
                     self.agents[k].stats.rating += 0.2;
@@ -2692,7 +2705,9 @@ impl Engine {
                 let hothead = (1.38 - 0.55 * comp - 0.38 * disc).clamp(0.32, 1.35);
                 attempt *= 1.0 + 0.55 * hothead;
                 f_mult *= 1.0 + 0.68 * hothead;
-                self.agents[o].energy = (self.agents[o].energy - 0.004 * hothead).max(0.15);
+                self.agents[o].fitness = (self.agents[o].fitness - 0.004 * hothead).max(MIN_ENERGY());
+                let cap = energy_cap(self.agents[o].fitness);
+                self.agents[o].burst = (self.agents[o].burst - 0.015 * hothead).max(0.0).min(cap);
             }
             if self.beh(c).draw_fouls && self.to_frac(team, p.0) > 0.52 {
                 f_mult *= 1.42;
@@ -2719,7 +2734,9 @@ impl Engine {
             self.agents[o].tackle_cd = 2.5;
             let tackle = self.attr(o, |a| a.tackling);
             let tricks = if self.has(c, PlayerTrait::TriesTricks) { 0.04 } else { 0.0 };
-            let evade = 0.5 * self.attr(c, |a| a.dribbling) + 0.3 * self.attr(c, |a| a.balance) + 0.2 * self.attr(c, |a| a.strength) + tricks;
+            let evade = 0.5 * self.attr(c, |a| a.dribbling) + 0.3 * self.phys_attr(c, |a| a.balance) + 0.2 * self.phys_attr(c, |a| a.strength) + tricks;
+            self.spend_action_energy(o, 1.0);
+            self.spend_action_energy(c, 0.7);
             // Counter-risk of DrawFouls: diving in front of a strict referee can earn a booking!
             if self.beh(c).draw_fouls && self.to_frac(team, p.0) > 0.58 {
                 let strict = f32::from(self.cond.referee_strictness) / 100.0;
@@ -2754,7 +2771,9 @@ impl Engine {
                 self.agents[c].stats.rating -= 0.03;
                 if rough || reckless {
                     // Heavy physical treatment wears down and rattles the target even on clean hits.
-                    self.agents[c].energy = (self.agents[c].energy - if reckless { 0.022 } else { 0.012 }).max(0.15);
+                    self.agents[c].fitness = (self.agents[c].fitness - if reckless { 0.022 } else { 0.012 }).max(MIN_ENERGY());
+                    let cap = energy_cap(self.agents[c].fitness);
+                    self.agents[c].burst = (self.agents[c].burst - if reckless { 0.08 } else { 0.04 }).max(0.0).min(cap);
                     self.agents[c].stats.rating -= 0.04;
                 }
                 self.agents[c].beaten_timer = 1.0;
@@ -2955,7 +2974,7 @@ impl Engine {
     pub(super) fn penalty(&mut self, team: usize) {
         let order = self.sheets[team].takers.penalty_list();
         // An exhausted or rattled first choice hands the ball to the next in line.
-        let fit = |e: &Self, i: usize| e.agents[i].energy > 0.35 && e.agents[i].mood > -0.4;
+        let fit = |e: &Self, i: usize| e.agents[i].fitness > 0.35 && e.agents[i].mood > -0.4;
         let listed: Vec<usize> = order.into_iter().filter_map(|id| self.designated(team, Some(id))).collect();
         let first = listed.iter().copied().find(|&i| fit(self, i)).or_else(|| listed.first().copied());
         let taker = first.or_else(|| {
@@ -3544,8 +3563,17 @@ impl Engine {
                 }
             }
             let urgency = dist(self.pos(i), target);
-            let speed = if urgency > 8.0 {
-                max * 0.85
+            let effort = self.effort_mode(i);
+            let transitioning = (!defending && self.just_won(team)) || (defending && self.just_lost(team));
+            let cruise = (energy::SPRINT_SPEED() - 0.15).max(2.5);
+            let mut speed = if effort > 0 && urgency > 5.5 {
+                max * 0.94
+            } else if urgency > 8.0 {
+                if defending || transitioning {
+                    max * 0.88
+                } else {
+                    max * 0.82
+                }
             } else if defending {
                 (urgency * 1.6).min(max * 0.85)
             } else if showing {
@@ -3553,6 +3581,19 @@ impl Engine {
             } else {
                 (urgency * 0.9).min(max * 0.6)
             };
+            // Automatic & touchline energy conservation during routine off-ball repositioning:
+            // let players cruise in the refill zone so they enter decisive moments with energy.
+            let cap = energy_cap(self.agents[i].fitness);
+            let low_burst = self.agents[i].burst < cap * 0.42;
+            if effort < 0 && !(defending && urgency > 14.0) {
+                speed = speed.min(cruise);
+            } else if effort == 0 && !transitioning {
+                if !defending && low_burst {
+                    speed = speed.min(cruise);
+                } else if defending && urgency <= 10.0 && self.agents[i].burst <= 0.04 {
+                    speed = speed.min(cruise);
+                }
+            }
             moves.push((i, target, speed));
         }
 
@@ -3608,11 +3649,30 @@ impl Engine {
             }
         }
 
-        for (i, target, speed) in moves {
+        let sprint_thr = energy::SPRINT_SPEED();
+        let cruise_cap = (sprint_thr - 0.15).max(2.5);
+        for (i, target, mut speed) in moves {
+            let effort = self.effort_mode(i);
+            let max = self.max_speed(i);
+            let urgent = chase.iter().any(|c| c.0 == i)
+                || pressers.contains(&i)
+                || marks.iter().any(|m| m.0 == i)
+                || (!dead && self.agents[i].team != attacking && dist(self.pos(i), target) > 10.0)
+                || (!dead && self.agents[i].team == attacking && self.just_won(self.agents[i].team));
+            if effort > 0 && urgent && !dead {
+                speed = (speed * 1.08).min(max);
+            } else if effort < 0 && !dead && self.agents[i].burst < 0.06 {
+                // Conserving players never overdraft: cap at jog/refill speed once energy is low.
+                speed = speed.min(cruise_cap);
+            }
+            let wants = !dead
+                && effort >= 0
+                && (speed > sprint_thr * 0.94 || (urgent && speed >= max * 0.84 && dist(self.pos(i), target) > 2.2));
             let a = &mut self.agents[i];
             a.tx = target.0;
             a.ty = target.1;
             a.tspeed = speed;
+            a.want_burst = wants;
         }
     }
 
@@ -3696,8 +3756,9 @@ impl Engine {
                 continue;
             }
             let max = self.max_speed(i);
-            let quick = self.attr(i, |a| a.acceleration);
-            let agile = self.attr(i, |a| a.agility);
+            let quick = self.move_attr(i, |a| a.acceleration);
+            let agile = self.move_attr(i, |a| a.agility);
+            let dive_phys = self.energy_phys_mult(i);
             let a = &mut self.agents[i];
             if let Some(to) = a.dive {
                 if now > a.dive_until {
@@ -3707,7 +3768,7 @@ impl Engine {
                     // A dive: one burst, no steering.
                     let (dx, dy) = (to.0 - a.x, to.1 - a.y);
                     let d = (dx * dx + dy * dy).sqrt();
-                    let sp = 5.2 + 2.8 * agile;
+                    let sp = (5.2 + 2.8 * agile) * dive_phys;
                     if d > 0.05 {
                         let step = (sp * DT).min(d);
                         a.x += dx / d * step;

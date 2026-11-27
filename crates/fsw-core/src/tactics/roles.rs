@@ -674,6 +674,9 @@ impl Role {
                 v.push("stay_forward");
             }
         }
+        if self.family() != 0 {
+            v.push("effort");
+        }
         v
     }
 }
@@ -1045,6 +1048,8 @@ pub struct PlayerInstructions {
     pub draw_fouls: bool,
     /// Shield the ball near corners and run down the clock late in games (risks time-wasting yellow).
     pub time_waste: bool,
+    /// Energy effort lean: conserve (-1), automatic (0), or push hard / burst (1).
+    pub effort: Lean,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -1108,7 +1113,7 @@ impl SlotPlan {
         }
         let pi = &mut plan.instructions;
         for v in
-            [&mut pi.shooting, &mut pi.dribbling, &mut pi.passing, &mut pi.crossing, &mut pi.forward_runs, &mut pi.width, &mut pi.pressing, &mut pi.tackling]
+            [&mut pi.shooting, &mut pi.dribbling, &mut pi.passing, &mut pi.crossing, &mut pi.forward_runs, &mut pi.width, &mut pi.pressing, &mut pi.tackling, &mut pi.effort]
         {
             *v = (*v).clamp(-1, 1);
         }
@@ -1251,6 +1256,8 @@ pub struct Behaviour {
     pub isolate_player: Option<Id>,
     pub draw_fouls: bool,
     pub time_waste: bool,
+    /// Energy effort lean: -1 conserve, 0 auto, 1 push hard.
+    pub effort: i8,
 }
 
 impl Behaviour {
@@ -1302,6 +1309,7 @@ impl Behaviour {
             isolate_player: None,
             draw_fouls: false,
             time_waste: false,
+            effort: 0,
         }
     }
 
@@ -1421,6 +1429,7 @@ impl Behaviour {
         b.isolate_player = pi.isolate_player;
         b.draw_fouls = pi.draw_fouls;
         b.time_waste = pi.time_waste;
+        b.effort = pi.effort.signum();
     }
 }
 

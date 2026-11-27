@@ -51,13 +51,17 @@ pub enum PlayerOrder {
     TimeWaste,
     /// Swap flanks with the opposite wide player.
     SwitchWings,
+    /// Spend burst energy aggressively and push through fatigue (will overdraft if enabled).
+    PushHard,
+    /// Pace himself and avoid burning burst energy or overdrafting.
+    ConserveEnergy,
     /// Back to the instructions he had before any orders.
     Clear,
 }
 
 impl PlayerOrder {
     /// The orders without a target, in the order the screen offers them.
-    pub const SIMPLE: [PlayerOrder; 13] = [
+    pub const SIMPLE: [PlayerOrder; 15] = [
         PlayerOrder::ShootOnSight,
         PlayerOrder::TakeThemOn,
         PlayerOrder::KeepItSimple,
@@ -67,6 +71,8 @@ impl PlayerOrder {
         PlayerOrder::PressMore,
         PlayerOrder::TackleHarder,
         PlayerOrder::EaseOff,
+        PlayerOrder::PushHard,
+        PlayerOrder::ConserveEnergy,
         PlayerOrder::DrawFouls,
         PlayerOrder::TimeWaste,
         PlayerOrder::SwitchWings,
@@ -88,6 +94,8 @@ impl PlayerOrder {
             PlayerOrder::PressMore => "Press more",
             PlayerOrder::TackleHarder => "Get stuck in",
             PlayerOrder::EaseOff => "Ease off the tackles",
+            PlayerOrder::PushHard => "Push hard (burst)",
+            PlayerOrder::ConserveEnergy => "Conserve energy",
             PlayerOrder::KeepItSimple => "Keep it simple",
             PlayerOrder::TakeThemOn => "Take them on",
             PlayerOrder::DrawFouls => "Look for fouls",
@@ -112,6 +120,8 @@ impl PlayerOrder {
             PlayerOrder::PressMore => "Closes the ball down harder and sooner.",
             PlayerOrder::TackleHarder => "Goes into tackles harder (more fouls and cards too).",
             PlayerOrder::EaseOff => "Stays on his feet: fewer fouls, a useful order for a player on a booking.",
+            PlayerOrder::PushHard => "Pushes at full burst intensity and will overdraft on empty energy (heavy fitness drain and injury risk).",
+            PlayerOrder::ConserveEnergy => "Paces his sprints, avoids overdrafting, and refills energy faster between phases.",
             PlayerOrder::KeepItSimple => "Plays the safe pass and does not dribble.",
             PlayerOrder::TakeThemOn => "Runs at defenders whenever he can.",
             PlayerOrder::DrawFouls => "Seeks contact and goes down easily near the box (risks a booking for diving).",
@@ -167,6 +177,8 @@ impl PlayerOrder {
             PlayerOrder::PressMore => pi.pressing = 1,
             PlayerOrder::TackleHarder => pi.tackling = 1,
             PlayerOrder::EaseOff => pi.tackling = -1,
+            PlayerOrder::PushHard => pi.effort = 1,
+            PlayerOrder::ConserveEnergy => pi.effort = -1,
             PlayerOrder::KeepItSimple => {
                 pi.passing = -1;
                 pi.dribbling = -1;

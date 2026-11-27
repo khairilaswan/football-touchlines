@@ -15,6 +15,8 @@ const SIMPLE: [Simple, string, string][] = [
   ["press_more", "Press more", "Closes the ball down harder and sooner."],
   ["tackle_harder", "Get stuck in", "Goes into tackles harder (more fouls and cards too)."],
   ["ease_off", "Ease off the tackles", "Stays on his feet: fewer fouls, useful for a player on a booking."],
+  ["push_hard", "Push hard (burst)", "Spends burst energy aggressively and will overdraft on empty energy (heavy fitness & injury cost)."],
+  ["conserve_energy", "Conserve energy", "Paces sprints, avoids overdrafting, and refills energy faster between phases."],
   ["switch_wings", "Switch wings", "Swaps flanks with the opposite wide player."],
 ];
 

@@ -135,3 +135,37 @@ fn only_the_manager_changes_training() {
     let v = training::view(&world, &c);
     assert!(!v.editable && v.delegate);
 }
+
+#[test]
+fn daily_recovery_scales_with_natural_fitness() {
+    let (pack, mut world, mut c) = start(2030);
+    // Pick two free agents so neither plays a match or club training session,
+    // and give them identical stamina/fitness but contrasting natural_fitness.
+    let pair: Vec<Id> = world.players.iter().filter(|p| p.club_id.is_none()).take(2).map(|p| p.id).collect();
+    assert_eq!(pair.len(), 2, "expected free agents in generated world");
+    let (high_nf, low_nf) = (pair[0], pair[1]);
+    for (id, nf) in [(high_nf, 95u8), (low_nf, 20u8)] {
+        let p = world.players.iter_mut().find(|p| p.id == id).unwrap();
+        p.attributes.stamina = 60;
+        p.attributes.natural_fitness = nf;
+        c.players.entry(id).or_default().condition = 0.20;
+        c.players.entry(id).or_default().injury_days = 0;
+    }
+    let start_date = c.date;
+    let mut guard = 0;
+    while c.date <= start_date && guard < 10 {
+        guard += 1;
+        match career::advance(&mut world, &mut c, &pack) {
+            Stop::MatchDay { .. } => {
+                career::play_match(&mut world, &mut c, &pack, false).unwrap();
+            }
+            Stop::Week { .. } => {}
+            Stop::SeasonEnd { .. } | Stop::Sacked => break,
+        }
+    }
+    assert!(c.date > start_date);
+    let c_high = c.players[&high_nf].condition;
+    let c_low = c.players[&low_nf].condition;
+    assert!(c_high > c_low + 0.05, "higher natural_fitness should recover faster overnight: high={c_high:.3}, low={c_low:.3}");
+}
+

@@ -282,8 +282,8 @@ pub fn read_game(world: &World, career: &Career, session: &LiveSession, staff: I
             Some(format!("there's not much in it on chances ({:.1} to {:.1} xG)", us.xg, them.xg))
         }
     };
-    let mut tired: Vec<_> = mine.iter().filter(|p| p.energy < 0.6 && p.position != Position::GK).collect();
-    tired.sort_by(|a, b| a.energy.total_cmp(&b.energy));
+    let mut tired: Vec<_> = mine.iter().filter(|p| p.fitness < 0.6 && p.position != Position::GK).collect();
+    tired.sort_by(|a, b| a.fitness.total_cmp(&b.fitness));
     let sub_fact = || -> Option<String> {
         if snap.subs_used[side] >= snap.max_subs {
             return Some("we've no changes left".into());
@@ -291,7 +291,7 @@ pub fn read_game(world: &World, career: &Career, session: &LiveSession, staff: I
         if let Some(t) = tired.first() {
             let pos = t.position;
             return Some(match best_for(&subs, pos) {
-                Some(b) => format!("{} is running on empty ({}% left); {} could come on for him", name(t.id), (t.energy * 100.0).round(), name(b.id)),
+                Some(b) => format!("{} is running on empty ({}% fitness left); {} could come on for him", name(t.id), (t.fitness * 100.0).round(), name(b.id)),
                 None => format!("{} is running on empty but there's nobody like-for-like on the bench", name(t.id)),
             });
         }
@@ -348,9 +348,13 @@ pub fn read_game(world: &World, career: &Career, session: &LiveSession, staff: I
         }
         Topic::Fitness => {
             for p in tired.iter().take(2) {
-                facts.push(format!("{} is at {}% energy", name(p.id), (p.energy * 100.0).round()));
+                let extra = if p.overdrafting { ", overdrafting" } else { "" };
+                facts.push(format!("{} is at {}% fitness ({}% energy{})", name(p.id), (p.fitness * 100.0).round(), (p.energy * 100.0).round(), extra));
             }
-            if tired.is_empty() {
+            for p in mine.iter().filter(|p| p.overdrafting && p.fitness >= 0.6).take(1) {
+                facts.push(format!("{} is redlining on empty energy ({}% fitness)", name(p.id), (p.fitness * 100.0).round()));
+            }
+            if tired.is_empty() && !mine.iter().any(|p| p.overdrafting) {
                 facts.push("everyone's holding up physically".into());
             }
             for p in mine.iter().filter(|p| p.injured) {

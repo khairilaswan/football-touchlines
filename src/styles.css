@@ -558,8 +558,12 @@ button.nav { align-items: center; }
 .ticker .tick.flash { background: #2e9e5b33; }
 .ticker .comp { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; margin-top: 6px; }
 .ratings td { padding: 3px 6px; font-size: 12px; }
-.energy { display: inline-block; width: 38px; height: 6px; background: var(--surface-2); border-radius: 3px; overflow: hidden; vertical-align: middle; }
+.energy { position: relative; display: inline-block; width: 42px; height: 7px; background: var(--surface-2); border-radius: 3px; overflow: hidden; vertical-align: middle; }
 .energy > span { display: block; height: 100%; }
+.energy .fit-cap { position: absolute; inset: 0 auto 0 0; opacity: 0.32; }
+.energy .burst-fill { position: relative; z-index: 1; transition: width 0.2s linear; }
+.energy.overdraft { box-shadow: 0 0 0 1px #ef4444; animation: overdraft-pulse 0.9s ease-in-out infinite; }
+@keyframes overdraft-pulse { 0%, 100% { box-shadow: 0 0 0 1px #ef4444; } 50% { box-shadow: 0 0 6px 1px #ef4444cc; } }
 .stat-bars { display: grid; gap: 6px; }
 .stat-bar { display: grid; grid-template-columns: 44px 1fr 44px; gap: 6px; align-items: center; font-size: 12px; }
 .stat-bar .lbl { grid-column: 1 / -1; text-align: center; color: var(--muted); font-size: 11px; margin-bottom: -4px; }
@@ -941,8 +945,10 @@ td.score small.agg { display: block; font-size: 11px; }
 .dock-head .shout-meter { min-width: 0; }
 .dock-head .shout-meter .muted { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: block; }
 .dock-body { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); gap: 8px; align-items: center; }
-.dock-shouts { display: flex; flex-wrap: wrap; gap: 4px; }
+.dock-shouts { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
 .dock-shouts button { flex: 1 1 auto; padding: 4px 6px; }
+.dock-effort { display: inline-flex; align-items: center; gap: 3px; margin-left: 4px; padding-left: 6px; border-left: 1px solid var(--border); }
+.dock-effort button { flex: 0 0 auto; padding: 3px 6px; }
 .dock-say { display: grid; grid-template-columns: minmax(80px, 140px) minmax(0, 1fr) auto; gap: 4px; }
 .dock-say input, .dock-say select { min-width: 0; }
 .dock-log { max-height: 92px; overflow: auto; font-size: 12px; display: grid; gap: 4px; border-top: 1px solid var(--border); padding-top: 4px; }
@@ -993,8 +999,10 @@ td.score small.agg { display: block; font-size: 11px; }
   .dock-log { max-height: 56px; }
   .ticker-line { min-height: 0; padding: 4px 8px; }
 }
-.slot .slot-energy { display: block; width: 26px; height: 3px; background: #0005; border-radius: 2px; overflow: hidden; margin-top: 1px; }
+.slot .slot-energy { position: relative; display: block; width: 26px; height: 4px; background: #0005; border-radius: 2px; overflow: hidden; margin-top: 1px; }
 .slot .slot-energy > span { display: block; height: 100%; }
+.slot .slot-energy .fit-cap { position: absolute; inset: 0 auto 0 0; opacity: 0.35; }
+.slot .slot-energy .burst-fill { position: relative; z-index: 1; }
 .touch-shape .small-pitch { width: 100%; }
 .live .feed-mode { flex-shrink: 0; align-self: flex-start; }
 .dock-say { grid-template-columns: minmax(90px, 120px) minmax(0, 1fr) auto; }

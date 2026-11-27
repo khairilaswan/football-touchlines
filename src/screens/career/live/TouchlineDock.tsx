@@ -115,6 +115,31 @@ export default function TouchlineDock({
     return opts[Math.floor(Math.random() * opts.length)];
   };
 
+  const teamEffort = snapshot.instructions[side]?.advanced?.energy_effort ?? "standard";
+  async function setTeamEffort(effort: "less" | "standard" | "more") {
+    if (busy || disabled || effort === teamEffort) return;
+    setBusy(true);
+    setNote(null);
+    try {
+      const ins = snapshot.instructions[side];
+      const next = { ...ins, advanced: { ...ins.advanced, energy_effort: effort } };
+      const r = await api.matchCommand({ type: "instructions", instructions: next });
+      onSnapshot(r.snapshot);
+      const msg =
+        effort === "more"
+          ? "Energy effort: Push hard — players will burn bursts aggressively and overdraft on empty."
+          : effort === "less"
+            ? "Energy effort: Conserve — players will pace sprints and avoid overdrafting."
+            : "Energy effort: Auto — players will budget bursts automatically.";
+      setNote(msg);
+      onLine(msg);
+    } catch (e) {
+      setNote(String(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
   return (
     <div className="live-panel touchline-dock">
       <div className="dock-head">
@@ -181,6 +206,27 @@ export default function TouchlineDock({
               {label}
             </button>
           ))}
+          <span className="dock-effort" role="group" aria-label="Team energy effort">
+            <span className="muted small">Effort:</span>
+            {(
+              [
+                ["less", "Conserve", "Pace sprints, refill energy faster, and avoid overdrafting"],
+                ["standard", "Auto", "Automatic burst budgeting: sprint on decisive plays, refill in lulls"],
+                ["more", "Push hard", "Burn burst energy aggressively and overdraft on empty (heavy fitness & injury cost)"],
+              ] as const
+            ).map(([val, label, tip]) => (
+              <button
+                key={val}
+                type="button"
+                className={`chip small ${teamEffort === val ? "active" : ""}`}
+                disabled={disabled || busy}
+                data-tip={tip}
+                onClick={() => setTeamEffort(val)}
+              >
+                {label}
+              </button>
+            ))}
+          </span>
         </div>
         <form
           className="dock-say"

@@ -559,6 +559,8 @@ export type PlayerOrder =
         | "draw_fouls"
         | "time_waste"
         | "switch_wings"
+        | "push_hard"
+        | "conserve_energy"
         | "clear";
     };
 
@@ -608,6 +610,8 @@ export interface Advanced {
   track_runners: boolean;
   defend_zone: DefendZone;
   painted?: Painted;
+  /** How aggressively players spend short-burst energy ("less" = Conserve, "standard" = Auto, "more" = Push hard). */
+  energy_effort?: Amount;
 }
 
 export type ScoreState = "any" | "winning" | "drawing" | "losing" | "winning_by2" | "losing_by2" | "not_winning" | "not_losing";
@@ -748,6 +752,8 @@ export interface PlayerInstructions {
   zone: MoveZone | null;
   /** A run drawn on the board. */
   run?: CustomRun | null;
+  /** Energy effort lean: -1 conserve, 0 auto, 1 push hard. */
+  effort?: number;
 }
 
 export interface SlotPlan {
@@ -2203,7 +2209,14 @@ export interface LivePlayer {
   ip_slot: Slot;
   oop_slot: Slot;
   on_pitch: boolean;
+  /** Match fitness (condition), 0 to 1. */
+  fitness: number;
+  /** Short-burst explosive energy, 0 to energy_cap. */
   energy: number;
+  /** Maximum short-burst energy this player can currently refill to. */
+  energy_cap: number;
+  /** True when energy is empty and the player is pushing through on overdraft. */
+  overdrafting?: boolean;
   rating: number;
   goals: number;
   assists: number;

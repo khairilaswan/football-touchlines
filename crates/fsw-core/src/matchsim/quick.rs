@@ -41,7 +41,17 @@ fn player_rating(p: &MatchPlayer, slot: &Slot) -> f64 {
     } else {
         5.0
     };
-    (base - familiar) * (0.8 + 0.2 * f64::from(p.condition))
+    let nf_raw = if p.attributes.natural_fitness > 0 { p.attributes.natural_fitness } else { p.attributes.stamina };
+    let stam = f64::from(p.attributes.stamina) / 100.0;
+    let nf = f64::from(nf_raw) / 100.0;
+    let energy_cap = (f64::from(p.condition) + f64::from(super::engine::energy::CAP_HEADROOM())).clamp(0.15, 1.0);
+    let impact = f64::from(super::engine::energy::MOVEMENT_IMPACT() + super::engine::energy::PHYSICAL_IMPACT());
+    let cycle = if impact > 0.0 {
+        1.0 + 0.04 * (0.5 * stam + 0.5 * nf - 0.55) * energy_cap
+    } else {
+        1.0
+    };
+    (base - familiar) * (0.8 + 0.2 * f64::from(p.condition)) * cycle
 }
 
 struct Strength {
@@ -822,7 +832,19 @@ pub fn simulate(home: &TeamSheet, away: &TeamSheet, cond: &MatchConditions) -> M
             }
             l.rating = (rating.clamp(3.0, 10.0) * 10.0).round() / 10.0;
             let stamina = f32::from(p.attributes.stamina) / 100.0;
-            let drain = (0.22 + 0.12 * f32::from(side.sheet.instructions.pressing) / 100.0) * (1.3 - 0.5 * stamina) * f32::from(minutes) / 90.0;
+            let nf_raw = if p.attributes.natural_fitness > 0 { p.attributes.natural_fitness } else { p.attributes.stamina };
+            let nf = f32::from(nf_raw) / 100.0;
+            let effort_mult = match side.sheet.instructions.advanced.energy_effort {
+                Amount::Less => 0.86,
+                Amount::Standard => 1.0,
+                Amount::More => 1.0 + 0.22 * (0.5 + 0.5 * super::engine::energy::OVERDRAFT()),
+            };
+            let drain = (0.22 + 0.12 * f32::from(side.sheet.instructions.pressing) / 100.0)
+                * (1.3 - 0.5 * stamina)
+                * (1.08 - 0.15 * nf)
+                * effort_mult
+                * f32::from(minutes)
+                / 90.0;
             l.condition_after = (p.condition - drain).max(0.2);
             players.push(l.clone());
         }

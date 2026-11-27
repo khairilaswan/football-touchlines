@@ -51,25 +51,59 @@ export default function ExplainView({ studio }: { studio: Studio }) {
 type V = (key: string, fallback: number) => number;
 
 function PlayerLevel({ v }: { v: V }) {
-  const [energy, setEnergy] = useState(0.7);
+  const [fitness, setFitness] = useState(0.75);
+  const [energy, setEnergy] = useState(0.65);
+  const [stamina, setStamina] = useState(65);
+  const [natFit, setNatFit] = useState(65);
   const [det, setDet] = useState(60);
   const [home, setHome] = useState(true);
   const [team, setTeam] = useState(0.3);
   const [me, setMe] = useState(0);
   const [pace, setPace] = useState(70);
+  const [overdraft, setOverdraft] = useState(false);
+
+  const cap = Math.min(1, Math.max(v("engine.min_energy", 0.15), fitness + v("engine.energy.cap_headroom", 0)));
+  const effEnergy = Math.min(energy, cap);
+  const rawPower = Math.min(1, Math.max(0, 0.35 * effEnergy + 0.65 * Math.min(1, effEnergy / 0.45)));
+  const odSetting = v("engine.energy.overdraft", 1);
+  const detScale = Math.min(1.15, Math.max(0.85, 0.85 + 0.3 * (det / 100)));
+  const odPower = overdraft && odSetting > 0 ? Math.min(1, odSetting * v("engine.energy.overdraft_power_keep", 0.65) * detScale) : 0;
+  const energyPower = Math.max(rawPower, odPower);
+
+  const moveImpact = v("engine.energy.movement_impact", 0.22);
+  const physImpact = v("engine.energy.physical_impact", 0.22);
+  const burstBoost = v("engine.energy.burst_boost", 0.05);
+  const moveMult = moveImpact <= 0 && burstBoost <= 0 ? 1 : Math.max(0.4, 1 - moveImpact + (moveImpact + burstBoost) * energyPower);
+  const physMult = physImpact <= 0 ? 1 : Math.max(0.4, 1 - physImpact + (physImpact + burstBoost) * energyPower);
+
+  const stamMult = Math.min(1.8, Math.max(0.4, v("engine.energy.stamina_drain_base", 1.45) - v("engine.energy.stamina_drain_cut", 0.85) * (stamina / 100)));
+  const sprintDrain = v("engine.energy.drain_sprint", 0.085) * stamMult;
+  const sprintSecs = sprintDrain > 0 ? cap / sprintDrain : Infinity;
+
+  const nfMult = Math.max(0.1, v("engine.energy.nf_refill_base", 0.55) + v("engine.energy.nf_refill_gain", 0.9) * (natFit / 100));
+  const walkRefill = v("engine.energy.refill_rate", 0.036) * nfMult;
+  const refillSecs = walkRefill > 0 ? cap / walkRefill : Infinity;
+
   const soften = Math.min(1.3, Math.max(0.5, 1 - v("pds.live.determination_soften", 0.35) * (det / 100 - 0.5) * 2));
-  const fatigue = 1 - v("engine.fatigue_loss", 0.22) * (1 - energy) * soften;
+  const fatigue = 1 - v("engine.fatigue_loss", 0.22) * (1 - fitness) * soften;
   const homeF = home ? v("engine.home_advantage", 1.015) : 1;
   const moodF = 1 + v("engine.mood_effect", 0.03) * (team + me);
   const total = fatigue * homeF * moodF;
-  const speed = (v("engine.speed_base", 5.2) + v("engine.speed_pace", 3.6) * (pace / 100)) * (v("engine.speed_tired", 0.7) + v("engine.speed_energy", 0.3) * energy);
+  const speed = (v("engine.speed_base", 5.2) + v("engine.speed_pace", 3.6) * (pace / 100)) * (v("engine.speed_tired", 0.7) + v("engine.speed_energy", 0.3) * fitness) * moveMult;
+  const dailyRec = (v("training.day.daily_recovery_base", 0.06) + v("training.day.daily_recovery_nf", 0.07) * (natFit / 100)) * 100;
+
   return (
     <section className="ds-card">
-      <h3 className="ds-card-title">A player's level on the day</h3>
-      <p className="muted small">Every attribute in a match is multiplied by these. Change the numbers in the Numbers tab and this updates.</p>
+      <h3 className="ds-card-title">A player's level, fitness and short-burst energy</h3>
+      <p className="muted small">
+        Fitness caps your short-burst Energy (plus cap headroom). Stamina slows Energy drain; Natural Fitness speeds Energy refill and overnight Fitness recovery.
+      </p>
       <div className="ds-calc">
         <div className="ds-calc-inputs">
-          <Slider label="Energy" value={energy} min={0} max={1} step={0.01} onChange={setEnergy} show={`${Math.round(energy * 100)}%`} />
+          <Slider label="Match fitness" value={fitness} min={0.15} max={1} step={0.01} onChange={setFitness} show={`${Math.round(fitness * 100)}%`} />
+          <Slider label="Burst energy" value={effEnergy} min={0} max={cap} step={0.01} onChange={setEnergy} show={`${Math.round(effEnergy * 100)}% / ${Math.round(cap * 100)}%`} />
+          <Slider label="Stamina" value={stamina} min={1} max={100} step={1} onChange={setStamina} show={String(stamina)} />
+          <Slider label="Natural fitness" value={natFit} min={1} max={100} step={1} onChange={setNatFit} show={String(natFit)} />
           <Slider label="Determination" value={det} min={1} max={100} step={1} onChange={setDet} show={String(det)} />
           <Slider label="Team mood" value={team} min={-1} max={1} step={0.05} onChange={setTeam} show={team.toFixed(2)} />
           <Slider label="Own mood" value={me} min={-1} max={1} step={0.05} onChange={setMe} show={me.toFixed(2)} />
@@ -86,18 +120,42 @@ function PlayerLevel({ v }: { v: V }) {
             </div>
             <span />
           </label>
+          <label className="ds-calc-input">
+            <span>Overdrafting</span>
+            <div className="ds-segment">
+              <button className={!overdraft ? "active" : ""} onClick={() => setOverdraft(false)}>
+                Normal
+              </button>
+              <button className={overdraft ? "active" : ""} onClick={() => setOverdraft(true)}>
+                Redlining
+              </button>
+            </div>
+            <span />
+          </label>
         </div>
         <div className="ds-calc-out">
-          <Bar label="Tiredness" value={(fatigue - 1) * 100} note={`determination softens it ×${soften.toFixed(2)}`} />
+          <Bar label="Fitness drag" value={(fatigue - 1) * 100} note={`determination softens it ×${soften.toFixed(2)}`} />
+          <Bar label="Energy → movement" value={(moveMult - 1) * 100} note="pace, accel, agility" />
+          <Bar label="Energy → physicals" value={(physMult - 1) * 100} note={physImpact > 0 ? "strength, jump, balance, dives" : "off (movement-only)"} />
           <Bar label="Home advantage" value={(homeF - 1) * 100} />
           <Bar label="Mood (talks and shouts)" value={(moodF - 1) * 100} />
           <div className="ds-total">
-            <span>Level today</span>
+            <span>Base attribute level</span>
             <strong className="num">{(total * 100).toFixed(1)}%</strong>
           </div>
           <div className="ds-total small">
-            <span>Top speed</span>
+            <span>Top sprint speed</span>
             <strong className="num">{speed.toFixed(2)} m/s</strong>
+          </div>
+          <div className="ds-total small">
+            <span>Full burst duration / walk refill</span>
+            <strong className="num">
+              {Number.isFinite(sprintSecs) ? `${sprintSecs.toFixed(1)}s` : "∞"} / {Number.isFinite(refillSecs) ? `${refillSecs.toFixed(1)}s` : "∞"}
+            </strong>
+          </div>
+          <div className="ds-total small">
+            <span>Overnight fitness recovery</span>
+            <strong className="num">+{dailyRec.toFixed(1)}% / day</strong>
           </div>
         </div>
       </div>

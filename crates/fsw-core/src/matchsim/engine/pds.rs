@@ -164,7 +164,10 @@ impl Engine {
         if minute >= t::SECOND_WIND_MINUTE() && (0..=1).contains(&diff) {
             for i in self.on_pitch(team) {
                 if self.pds_add(i, Kind::SecondWind, 1.0) {
-                    self.agents[i].energy = (self.agents[i].energy + t::SECOND_WIND_ENERGY()).min(1.0);
+                    self.agents[i].fitness = (self.agents[i].fitness + t::SECOND_WIND_ENERGY()).min(1.0);
+                    let cap = energy_cap(self.agents[i].fitness);
+                    self.agents[i].burst = (self.agents[i].burst + t::SECOND_WIND_ENERGY() * 2.5).min(cap);
+                    self.agents[i].burst_cd = 0.0;
                 }
             }
         }
@@ -264,7 +267,7 @@ impl Engine {
     pub(super) fn pds_sub_on(&mut self, i: usize) {
         self.agents[i].live.clear();
         self.pds_refresh(i);
-        if self.agents[i].energy >= 0.85 {
+        if self.agents[i].fitness >= 0.85 {
             self.pds_add(i, Kind::FreshLegsSub, 1.0);
         }
         if self.agents[i].player.pds.debut {

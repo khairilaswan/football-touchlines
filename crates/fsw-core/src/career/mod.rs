@@ -1690,8 +1690,9 @@ fn end_day(world: &mut World, career: &mut Career, pack: &Pack) -> Option<i32> {
     // Daily recovery. Only players with something to recover from wake up.
     for p in &world.players {
         if let Some(s) = career.players.get_mut(&p.id).filter(|s| s.condition < 1.0 || s.injury_days > 0) {
-            let stamina = f32::from(p.attributes.stamina) / 100.0;
-            s.condition = (s.condition + 0.07 + 0.05 * stamina).min(1.0);
+            let nf_raw = if p.attributes.natural_fitness > 0 { p.attributes.natural_fitness } else { p.attributes.stamina };
+            let nf = f32::from(nf_raw) / 100.0;
+            s.condition = (s.condition + training::day::DAILY_RECOVERY_BASE() + training::day::DAILY_RECOVERY_NF() * nf).min(1.0);
             if s.injury_days > 0 {
                 s.injury_days -= 1;
                 if s.injury_days == 0 {

@@ -36,7 +36,7 @@ import Timeline, { STRIP_SECONDS } from "./live/Timeline";
 import Heatmap, { heatGrid, paintHeat, slotTracker } from "./live/Heatmap";
 import OrderDialog from "./live/OrderDialog";
 import Modal from "../../ui/Modal";
-import TouchlineDialog, { energyColour, SHOUTS, type Talks, type TouchTab } from "./live/TouchlineDialog";
+import TouchlineDialog, { EnergyMeter, energyTip, SHOUTS, type Talks, type TouchTab } from "./live/TouchlineDialog";
 import { NO_TALKS } from "./live/TeamTalk";
 import FullTime from "./live/FullTime";
 import { TouchRecord, TouchStatus } from "./live/Confront";
@@ -1064,7 +1064,10 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
         inkColor: ink(fill),
         number: p?.player.number ?? i + 1,
         isCarrier,
+        fitness: lp?.fitness ?? 1,
         energy: lp?.energy ?? 1,
+        energyCap: lp?.energy_cap ?? 1,
+        overdrafting: lp?.overdrafting ?? false,
         diving,
         label,
       });
@@ -1603,10 +1606,8 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
                     </td>
                   )}
                   {o.energy !== false && (
-                    <td data-tip={`Energy ${Math.round(p.energy * 100)}%`}>
-                      <span className="energy">
-                        <span style={{ width: `${p.energy * 100}%`, background: energyColour(p.energy) }} />
-                      </span>
+                    <td data-tip={energyTip(p)}>
+                      <EnergyMeter p={p} />
                     </td>
                   )}
                   {o.rating !== false && <td className="num strong">{p.rating.toFixed(1)}</td>}
@@ -1893,10 +1894,8 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
                               {p.injured && <span className="negative"> +</span>}
                               {p.states && <LiveStateIcons kinds={p.states} lookup={pdsCat} />}
                             </td>
-                            <td data-tip={`Energy ${Math.round(p.energy * 100)}%`}>
-                              <span className="energy">
-                                <span style={{ width: `${p.energy * 100}%`, background: energyColour(p.energy) }} />
-                              </span>
+                            <td data-tip={energyTip(p)}>
+                              <EnergyMeter p={p} />
                             </td>
                             <td className="num strong">{p.rating.toFixed(1)}</td>
                             <td>

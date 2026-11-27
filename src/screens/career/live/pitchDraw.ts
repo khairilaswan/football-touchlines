@@ -529,12 +529,15 @@ export function drawPlayer2D(
     inkColor: string;
     number: number;
     isCarrier: boolean;
+    fitness: number;
     energy: number;
+    energyCap?: number;
+    overdrafting?: boolean;
     diving: boolean;
     label?: string | null;
   },
 ) {
-  const { x, y, r, angle, fill, edge, inkColor, number, isCarrier, energy, diving, label } = opts;
+  const { x, y, r, angle, fill, edge, inkColor, number, isCarrier, fitness, energy, energyCap = 1, overdrafting = false, diving, label } = opts;
   ctx.save();
 
   // Possession halo under the ball carrier.
@@ -546,13 +549,31 @@ export function drawPlayer2D(
     ctx.stroke();
   }
 
-  // Tiredness stamina arc (shown when energy drops below 68%).
-  if (energy < 0.68) {
-    const col = energy < 0.35 ? "#ef4444" : "#f59e0b";
+  // Overdraft redline ring when pushing past empty burst energy.
+  if (overdrafting) {
     ctx.beginPath();
-    ctx.arc(x, y, r * 1.24, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * Math.max(0.06, energy));
+    ctx.arc(x, y, r * 1.38, 0, Math.PI * 2);
+    ctx.strokeStyle = "rgba(239, 68, 68, 0.92)";
+    ctx.lineWidth = Math.max(1.8, r * 0.22);
+    ctx.setLineDash([r * 0.55, r * 0.35]);
+    ctx.stroke();
+    ctx.setLineDash([]);
+  }
+
+  // Tiredness fitness arc (shown when match fitness drops below 68%).
+  if (fitness < 0.68) {
+    const col = fitness < 0.35 ? "#ef4444" : "#f59e0b";
+    ctx.beginPath();
+    ctx.arc(x, y, r * 1.24, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * Math.max(0.06, fitness));
     ctx.strokeStyle = col;
     ctx.lineWidth = Math.max(1.5, r * 0.2);
+    ctx.stroke();
+  } else if (!overdrafting && energy < 0.22 && energyCap > 0.35) {
+    // Catching breath arc after a heavy burst when fit overall.
+    ctx.beginPath();
+    ctx.arc(x, y, r * 1.24, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * Math.max(0.06, energy));
+    ctx.strokeStyle = "rgba(56, 189, 248, 0.85)";
+    ctx.lineWidth = Math.max(1.4, r * 0.18);
     ctx.stroke();
   }
 

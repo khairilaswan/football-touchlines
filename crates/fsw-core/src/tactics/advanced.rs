@@ -96,6 +96,8 @@ pub struct Advanced {
     /// Zones painted on the pitch: where to press, what to protect.
     #[serde(skip_serializing_if = "super::zones::Painted::is_empty")]
     pub painted: super::zones::Painted,
+    /// How aggressively players spend short-burst energy (Less = Conserve, Standard = Auto, More = All-out).
+    pub energy_effort: Amount,
 }
 
 choice!(
@@ -202,6 +204,7 @@ impl Advanced {
         n += usize::from(self.trigger_sideways) + usize::from(self.trigger_full_back);
         n += self.partnerships.len();
         n += usize::from(!self.painted.press.is_empty()) + usize::from(!self.painted.protect.is_empty());
+        n += usize::from(self.energy_effort != d.energy_effort);
         n
     }
 }
@@ -274,6 +277,7 @@ impl PlanPreset {
                 ins.time_wasting = true;
                 ins.advanced.rest_defence = ins.advanced.rest_defence.max(5);
                 ins.advanced.compactness = 1;
+                ins.advanced.energy_effort = Amount::Less;
             }
             PlanPreset::ChaseGoal => {
                 ins.mentality = ins.mentality.max(85);
@@ -283,6 +287,7 @@ impl PlanPreset {
                 ins.time_wasting = false;
                 ins.advanced.box_presence = Amount::More;
                 ins.advanced.rest_defence = 0;
+                ins.advanced.energy_effort = Amount::More;
             }
             PlanPreset::TenMen => {
                 ins.mentality = up(ins.mentality, -10);
@@ -299,6 +304,7 @@ impl PlanPreset {
             PlanPreset::ExtraTime => {
                 ins.pressing = up(ins.pressing, -20);
                 ins.tempo = up(ins.tempo, -10);
+                ins.advanced.energy_effort = Amount::Less;
             }
             PlanPreset::KeepBall => {
                 ins.tempo = ins.tempo.min(25);
@@ -317,6 +323,7 @@ impl PlanPreset {
                 ins.pressing = ins.pressing.max(80);
                 ins.line_height = ins.line_height.max(70);
                 ins.on_loss = super::OnLoss::CounterPress;
+                ins.advanced.energy_effort = Amount::More;
             }
         }
     }

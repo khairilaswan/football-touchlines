@@ -37,7 +37,11 @@ export function LivePlayerCard({ k, live, catalogue }: { k: Known; live?: LivePl
             Rating <strong>{live.rating.toFixed(1)}</strong>
           </span>
           <span>
+            Fitness <strong>{Math.round(live.fitness * 100)}%</strong>
+          </span>
+          <span>
             Energy <strong>{Math.round(live.energy * 100)}%</strong>
+            {live.overdrafting && <span className="negative"> ⚠</span>}
           </span>
           {live.goals > 0 && <span>Goals {live.goals}</span>}
           {live.assists > 0 && <span>Assists {live.assists}</span>}

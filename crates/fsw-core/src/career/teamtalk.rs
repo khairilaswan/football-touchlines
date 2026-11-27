@@ -428,8 +428,11 @@ pub(crate) fn talk_scene(world: &World, career: &Career, session: &LiveSession, 
         if p.yellow > 0 {
             s.push_str(", on a yellow card");
         }
-        if p.energy < 0.55 {
+        if p.fitness < 0.55 {
             s.push_str(", legs going");
+        }
+        if p.overdrafting {
+            s.push_str(", running on empty");
         }
         s
     };

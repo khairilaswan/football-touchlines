@@ -235,6 +235,8 @@ fn parse_order_kind(kind: &str, target: Option<Id>) -> Option<crate::tactics::Pl
         "draw_fouls" | "dive" | "go_down" => Some(O::DrawFouls),
         "time_waste" | "waste_time" | "kill_clock" => Some(O::TimeWaste),
         "switch_wings" | "swap_wings" => Some(O::SwitchWings),
+        "push_hard" | "burst" | "all_out" | "give_everything" => Some(O::PushHard),
+        "conserve_energy" | "conserve" | "save_legs" | "pace_yourself" => Some(O::ConserveEnergy),
         "clear" | "reset" => Some(O::Clear),
         _ => None,
     }
@@ -325,6 +327,10 @@ pub fn parse_natural_orders(
         Some(O::KeepItSimple)
     } else if low.contains("get stuck in") || low.contains("tackle harder") {
         Some(O::TackleHarder)
+    } else if low.contains("conserve energy") || low.contains("save your legs") || low.contains("save legs") || low.contains("pace yourself") {
+        Some(O::ConserveEnergy)
+    } else if low.contains("push hard") || low.contains("empty the tank") || low.contains("give everything") || low.contains("go all out") {
+        Some(O::PushHard)
     } else {
         None
     };

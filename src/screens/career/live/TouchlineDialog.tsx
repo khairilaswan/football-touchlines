@@ -28,6 +28,37 @@ export function energyColour(e: number) {
   return e > 0.7 ? "#2e9e5b" : e > 0.5 ? "#c9a227" : "#c94a3f";
 }
 
+export function burstColour(e: number, cap: number, overdrafting?: boolean) {
+  if (overdrafting) return "#ef4444";
+  const ratio = cap > 0.01 ? e / cap : 0;
+  return ratio > 0.55 ? "#38bdf8" : ratio > 0.25 ? "#f59e0b" : "#ef4444";
+}
+
+export function energyTip(p: Pick<LivePlayer, "fitness" | "energy" | "energy_cap" | "overdrafting">) {
+  const fit = Math.round(p.fitness * 100);
+  const en = Math.round(p.energy * 100);
+  const cap = Math.round((p.energy_cap ?? p.fitness) * 100);
+  return `Fitness ${fit}% · Energy ${en}% (cap ${cap}%)${p.overdrafting ? " · ⚠ Overdrafting (draining fitness & injury risk)" : ""}`;
+}
+
+export function EnergyMeter({
+  p,
+  className = "energy",
+}: {
+  p: Pick<LivePlayer, "fitness" | "energy" | "energy_cap" | "overdrafting">;
+  className?: string;
+}) {
+  const fit = Math.max(0, Math.min(1, p.fitness));
+  const en = Math.max(0, Math.min(1, p.energy));
+  const cap = Math.max(0, Math.min(1, p.energy_cap ?? fit));
+  return (
+    <span className={`${className}${p.overdrafting ? " overdraft" : ""}`}>
+      <span className="fit-cap" style={{ width: `${fit * 100}%`, background: energyColour(fit) }} />
+      <span className="burst-fill" style={{ width: `${en * 100}%`, background: burstColour(en, cap, p.overdrafting) }} />
+    </span>
+  );
+}
+
 /** Assigns the players on the pitch to the slots of a new formation. */
 export function autoAssign(slots: Position[], players: { id: Id; position: Position; natural: Position }[]): (Id | null)[] {
   const left = [...players];
@@ -78,6 +109,7 @@ const NEUTRAL: PlayerInstructions = {
   shadow_playmaker: false,
   cover_full_back: false,
   zone: null,
+  effort: 0,
 };
 
 const GROUP: Record<Position, string> = { GK: "gk", LB: "def", CB: "def", RB: "def", DM: "mid", CM: "mid", AM: "mid", LW: "att", RW: "att", ST: "att" };
@@ -308,8 +340,8 @@ export default function TouchlineDialog({
                         {p.yellow > 0 && <span className="card-y" data-tip="Booked" />}
                         {queued && <span className="sub-out-tag"> ▼ off for {surname(queued[1])}</span>}
                       </span>
-                      <span className="energy" data-tip={`Energy ${Math.round(p.energy * 100)}%`}>
-                        <span style={{ width: `${p.energy * 100}%`, background: energyColour(p.energy) }} />
+                      <span data-tip={energyTip(p)}>
+                        <EnergyMeter p={p} />
                       </span>
                       <strong data-tip="Match rating so far">{p.rating.toFixed(1)}</strong>
                     </button>
@@ -526,11 +558,7 @@ export default function TouchlineDialog({
                       <span className={`pos pos-${s.position}`}>{s.position}</span>
                       {role && p && <span className="role-chip">{roleShort(role.name)}</span>}
                       <small>{id !== null ? surname(id) : "—"}</small>
-                      {p && (
-                        <span className="slot-energy">
-                          <span style={{ width: `${p.energy * 100}%`, background: energyColour(p.energy) }} />
-                        </span>
-                      )}
+                      {p && <EnergyMeter p={p} className="slot-energy" />}
                     </>
                   ),
                 };

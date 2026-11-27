@@ -74,6 +74,55 @@ crate::knobs! {
     SHOUT_FADE: f32 = 0.93;
 }
 
+/// Short-burst energy meter: explosive physical power in short bursts,
+/// capped by current match fitness (plus optional DevStudio headroom),
+/// drained by sprints/duels (resisted by stamina) and refilled in lulls
+/// (driven by natural fitness).
+pub(crate) mod energy {
+    crate::knobs! {
+        KNOBS in "engine.energy", group "match", section "Energy and bursts";
+        /// How far above current match fitness the energy cap can reach (0 = hard cap at fitness; 0.2 = 20% above fitness; 1 = always 0-100%).
+        pub CAP_HEADROOM: f32 = 0.0 => [0.0, 1.0];
+        /// Energy drained per second during an all-out sprint, before stamina scaling.
+        pub DRAIN_SPRINT: f32 = 0.085 => [0.0, 0.4];
+        /// Energy spent on an explosive action (tackle lunge, aerial leap, power shot, keeper dive), before stamina scaling.
+        pub DRAIN_ACTION: f32 = 0.045 => [0.0, 0.25];
+        /// Energy drain multiplier before stamina cuts it.
+        pub STAMINA_DRAIN_BASE: f32 = 1.45 => [0.5, 2.5];
+        /// How much stamina (0 to 1) cuts energy drain.
+        pub STAMINA_DRAIN_CUT: f32 = 0.85 => [0.0, 1.4];
+        /// Base energy refilled per second while standing or walking, before natural fitness scaling.
+        pub REFILL_RATE: f32 = 0.036 => [0.0, 0.25];
+        /// Energy refill multiplier before natural fitness adds to it.
+        pub NF_REFILL_BASE: f32 = 0.55 => [0.1, 2.0];
+        /// How much natural fitness (0 to 1) speeds up energy refill.
+        pub NF_REFILL_GAIN: f32 = 0.90 => [0.0, 2.0];
+        /// Seconds after a sprint or explosive action before energy begins refilling (shortened by natural fitness).
+        pub REFILL_DELAY: f32 = 1.25 => [0.0, 6.0];
+        /// Running speed (m/s) above which energy drains instead of refilling.
+        pub SPRINT_SPEED: f32 = 4.8 => [2.5, 7.5];
+        /// How much an empty energy bar cuts explosive movement (pace, acceleration, agility).
+        pub MOVEMENT_IMPACT: f32 = 0.22 => [0.0, 0.6];
+        /// How much an empty energy bar cuts non-movement physicals (strength, jumping, balance, shot power, keeper dives). Set to 0 for movement-only.
+        pub PHYSICAL_IMPACT: f32 = 0.22 => [0.0, 0.6];
+        /// Extra peak physical power when energy is full.
+        pub BURST_BOOST: f32 = 0.05 => [0.0, 0.25];
+        /// Allow pushing past empty energy by burning match fitness (0 = off / throttle only, 1 = full overdrafting).
+        pub OVERDRAFT: f32 = 1.0 => [0.0, 1.0];
+        /// Share of explosive physical power retained while overdrafting on empty energy.
+        pub OVERDRAFT_POWER_KEEP: f32 = 0.65 => [0.0, 1.0];
+        /// Match fitness drain multiplier while overdrafting on empty energy.
+        pub OVERDRAFT_FITNESS_MULT: f32 = 3.5 => [1.0, 10.0];
+        /// Match injury chance multiplier while overdrafting on empty energy.
+        pub OVERDRAFT_INJURY_MULT: f32 = 2.5 => [1.0, 8.0];
+    }
+}
+
+/// Maximum short-burst energy a player can currently refill to, given their match fitness.
+pub(super) fn energy_cap(fitness: f32) -> f32 {
+    (fitness + energy::CAP_HEADROOM()).clamp(MIN_ENERGY(), 1.0)
+}
+
 crate::knobs! {
     GROUND in "engine.ground", group "match", section "Referees and the pitch";
     /// Fouls whistled by the fussiest referee (whistle 100) are x (1 + this); the most lenient (0) x (1 - this).
@@ -362,7 +411,16 @@ struct Agent {
     player: MatchPlayer,
     x: f32,
     y: f32,
-    energy: f32,
+    /// Match fitness (condition), MIN_ENERGY..=1.0.
+    fitness: f32,
+    /// Short-burst explosive energy, 0..=energy_cap(fitness).
+    burst: f32,
+    /// Seconds left before energy begins refilling after a sprint or explosive action.
+    burst_cd: f32,
+    /// True when the player's current movement plan demands sprint/burst effort.
+    want_burst: bool,
+    /// True when burst energy is empty and the player is pushing through on overdraft.
+    overdrafting: bool,
     on_pitch: bool,
     yellow: u8,
     beaten_timer: f32,
@@ -786,6 +844,7 @@ impl Engine {
                 let plan = plan_at(sheet, k);
                 let oop_slot = sheet.oop_slot(k);
                 let behaviour = behaviour_for(player, slot.position, oop_slot.position, &plan);
+                let fit = player.condition.clamp(0.3, 1.0);
                 agents.push(Agent {
                     plan,
                     behaviour,
@@ -796,7 +855,11 @@ impl Engine {
                     player: player.clone(),
                     x: 0.0,
                     y: 0.0,
-                    energy: player.condition.clamp(0.3, 1.0),
+                    fitness: fit,
+                    burst: energy_cap(fit),
+                    burst_cd: 0.0,
+                    want_burst: false,
+                    overdrafting: false,
                     on_pitch: true,
                     yellow: 0,
                     beaten_timer: 0.0,
@@ -1016,20 +1079,115 @@ impl Engine {
     // ----- attributes -------------------------------------------------------
 
     /// An attribute as 0 to 1 (above 1 when Performance Dynamics states
-    /// lift it past 100), scaled by fatigue and home advantage. Determined
+    /// lift it past 100), scaled by match fitness and home advantage. Determined
     /// players lose less to tiredness.
     fn attr(&self, i: usize, f: impl Fn(&Attributes) -> u8) -> f32 {
         let a = &self.agents[i];
         let base = f32::from(f(&a.eff)) / 100.0;
         let det = if a.eff.determination == 0 { 0.5 } else { f32::from(a.eff.determination.min(130)) / 100.0 };
         let soften = (1.0 - crate::pds::tuning::live::DETERMINATION_SOFTEN() * (det - 0.5) * 2.0).clamp(0.5, 1.3);
-        let fatigue = 1.0 - FATIGUE_LOSS() * (1.0 - a.energy) * soften;
+        let fatigue = 1.0 - FATIGUE_LOSS() * (1.0 - a.fitness) * soften;
         let home = if a.team == 0 && self.cond.home_advantage { HOME_ADVANTAGE() } else { 1.0 };
         let mood = self.mood[a.team] + a.mood;
         if mood != 0.0 {
             return base * fatigue * home * (1.0 + MOOD_EFFECT() * mood);
         }
         base * fatigue * home
+    }
+
+    /// Natural fitness on a 0..1.3 scale (falls back to stamina for old saves without it).
+    fn natural_fitness(a: &Agent) -> f32 {
+        let raw = if a.eff.natural_fitness > 0 { a.eff.natural_fitness } else { a.eff.stamina.max(50) };
+        (f32::from(raw) / 100.0).min(1.3)
+    }
+
+    /// Player's active energy effort setting: -1 conserve, 0 automatic, +1 push hard / all-out.
+    /// Individual player instruction overrides the team-wide effort lever.
+    pub(super) fn effort_mode(&self, i: usize) -> i8 {
+        let ind = self.agents[i].behaviour.effort;
+        if ind != 0 {
+            return ind.signum();
+        }
+        match self.instr(self.agents[i].team).advanced.energy_effort {
+            Amount::Less => -1,
+            Amount::Standard => 0,
+            Amount::More => 1,
+        }
+    }
+
+    /// Effective short-burst energy power (0 to 1) driving explosive physical output.
+    /// When energy is empty and overdrafting is active, determined players retain
+    /// part of their explosive output at heavy fitness and injury cost.
+    pub(super) fn energy_power(&self, i: usize) -> f32 {
+        let a = &self.agents[i];
+        let raw = (0.35 * a.burst + 0.65 * (a.burst / 0.45).min(1.0)).clamp(0.0, 1.0);
+        if a.overdrafting && energy::OVERDRAFT() > 0.0 {
+            let det = if a.eff.determination == 0 { 0.5 } else { f32::from(a.eff.determination.min(130)) / 100.0 };
+            let det_scale = (0.85 + 0.3 * det).clamp(0.85, 1.15);
+            let od = (energy::OVERDRAFT() * energy::OVERDRAFT_POWER_KEEP() * det_scale).clamp(0.0, 1.0);
+            raw.max(od)
+        } else {
+            raw
+        }
+    }
+
+    /// Multiplier for explosive movement attributes (pace, acceleration, agility).
+    pub(super) fn energy_move_mult(&self, i: usize) -> f32 {
+        let impact = energy::MOVEMENT_IMPACT();
+        let boost = energy::BURST_BOOST();
+        if impact <= 0.0 && boost <= 0.0 {
+            return 1.0;
+        }
+        let p = self.energy_power(i);
+        (1.0 - impact + (impact + boost) * p).max(0.4)
+    }
+
+    /// Multiplier for non-movement physical attributes (strength, jumping, balance, shot power, keeper dives).
+    pub(super) fn energy_phys_mult(&self, i: usize) -> f32 {
+        let impact = energy::PHYSICAL_IMPACT();
+        if impact <= 0.0 {
+            return 1.0;
+        }
+        let boost = energy::BURST_BOOST();
+        let p = self.energy_power(i);
+        (1.0 - impact + (impact + boost) * p).max(0.4)
+    }
+
+    /// Explosive movement attribute (acceleration, agility) scaled by burst energy.
+    pub(super) fn move_attr(&self, i: usize, f: impl Fn(&Attributes) -> u8) -> f32 {
+        self.attr(i, f) * self.energy_move_mult(i)
+    }
+
+    /// Explosive physical contest attribute (strength, jumping, balance) scaled by burst energy.
+    pub(super) fn phys_attr(&self, i: usize, f: impl Fn(&Attributes) -> u8) -> f32 {
+        self.attr(i, f) * self.energy_phys_mult(i)
+    }
+
+    /// Spends a discrete chunk of short-burst energy on an explosive action
+    /// (tackle lunge, aerial leap, power shot, keeper dive). Stamina resists
+    /// the drain; emptying the bar spills into match fitness when overdrafting.
+    pub(super) fn spend_action_energy(&mut self, i: usize, scale: f32) {
+        if !self.agents[i].on_pitch || energy::DRAIN_ACTION() <= 0.0 {
+            return;
+        }
+        let effort = self.effort_mode(i);
+        let stamina = (f32::from(self.agents[i].eff.stamina) / 100.0).min(1.3);
+        let stam_mult = (energy::STAMINA_DRAIN_BASE() - energy::STAMINA_DRAIN_CUT() * stamina).clamp(0.4, 1.8);
+        let cost = energy::DRAIN_ACTION() * scale * stam_mult;
+        let nf = Self::natural_fitness(&self.agents[i]);
+        let cd = (energy::REFILL_DELAY() * (1.3 - 0.6 * nf)).clamp(0.0, 6.0);
+        let a = &mut self.agents[i];
+        if a.burst >= cost {
+            a.burst -= cost;
+        } else {
+            let shortfall = cost - a.burst;
+            a.burst = 0.0;
+            if energy::OVERDRAFT() > 0.0 && effort >= 0 {
+                a.overdrafting = true;
+                a.fitness = (a.fitness - shortfall * 0.12 * energy::OVERDRAFT() * energy::OVERDRAFT_FITNESS_MULT()).max(MIN_ENERGY());
+            }
+        }
+        a.burst_cd = a.burst_cd.max(cd);
     }
 
     fn beh(&self, i: usize) -> &Behaviour {
@@ -1185,7 +1343,7 @@ impl Engine {
     fn max_speed(&self, i: usize) -> f32 {
         let pace = self.attr(i, |a| a.pace);
         let snow = if self.cond.weather == Weather::Snow { SNOW_SPEED() } else { 1.0 };
-        (SPEED_BASE() + SPEED_PACE() * pace) * (SPEED_TIRED() + SPEED_ENERGY() * self.agents[i].energy) * snow
+        (SPEED_BASE() + SPEED_PACE() * pace) * (SPEED_TIRED() + SPEED_ENERGY() * self.agents[i].fitness) * self.energy_move_mult(i) * snow
     }
 
     // ----- events -----------------------------------------------------------
@@ -1285,7 +1443,11 @@ impl Engine {
         self.period_length = length;
         self.stoppage = self.rng.range_i64(if length > HALF_SECONDS - 1.0 { 1 } else { 0 }, if length > 1000.0 { 5 } else { 2 }) as f32 * 60.0;
         for a in &mut self.agents {
-            a.energy = (a.energy + 0.06).min(1.0);
+            a.fitness = (a.fitness + 0.06).min(1.0);
+            a.burst = energy_cap(a.fitness);
+            a.burst_cd = 0.0;
+            a.want_burst = false;
+            a.overdrafting = false;
         }
         self.kickoff(kicking_team);
         self.mark_period();
@@ -1397,7 +1559,7 @@ impl Engine {
         // wrong choices, more so when tired.
         let conc = self.attr(c, |a| a.concentration);
         let late = (self.clock / (90.0 * 60.0)).min(1.2);
-        noise_sd *= 1.0 + crate::pds::tuning::live::LAPSE() * (0.65 - conc).max(0.0) * late * (1.4 - self.agents[c].energy);
+        noise_sd *= 1.0 + crate::pds::tuning::live::LAPSE() * (0.65 - conc).max(0.0) * late * (1.4 - self.agents[c].fitness);
         if instr.creative_freedom != 50 {
             noise_sd *= 0.7 + 0.6 * f32::from(instr.creative_freedom) / 100.0;
         }
@@ -1733,7 +1895,7 @@ impl Engine {
                     lane < 3.0 && t > 0.0 && self.agents[o].beaten_timer <= 0.0
                 })
                 .count() as i32;
-            let one = clamp01(0.15 + 0.35 * self.attr(c, |a| a.dribbling) + 0.1 * self.attr(c, |a| a.agility)) * (0.7 + 0.3 * foot);
+            let one = clamp01(0.15 + 0.35 * self.attr(c, |a| a.dribbling) + 0.1 * self.move_attr(c, |a| a.agility)) * (0.7 + 0.3 * foot);
             // Running with the ball while a man snaps at the heels is a risk too.
             let beat = if in_front == 0 { 0.95 } else { one.powi(in_front) } * (1.0 - 0.6 * closing);
             let mut u = beat * (self.threat(team, ahead) * (0.9 + 0.2 * mentality) + KEEP_VALUE) - (1.0 - beat) * self.threat(1 - team, p) * 0.6;
@@ -2029,7 +2191,7 @@ impl Engine {
             }
         }
         // Opponents close to the receiver contest the ball on arrival.
-        let receiver_skill = 0.5 * self.attr(m, |a| a.first_touch) + 0.3 * self.attr(m, |a| a.strength) + 0.2 * self.attr(m, |a| a.composure);
+        let receiver_skill = 0.5 * self.attr(m, |a| a.first_touch) + 0.3 * self.phys_attr(m, |a| a.strength) + 0.2 * self.attr(m, |a| a.composure);
         for o in self.on_pitch(1 - team) {
             let dd = dist(self.pos(o), target);
             if dd < 4.0 {
@@ -2132,7 +2294,7 @@ impl Engine {
 
     fn aerial(&self, i: usize) -> f32 {
         let h = (f32::from(self.agents[i].player.height_cm) - 170.0) / 30.0;
-        0.45 * self.attr(i, |a| a.heading) + 0.35 * self.attr(i, |a| a.jumping) + 0.2 * clamp01(h)
+        0.45 * self.attr(i, |a| a.heading) + 0.35 * self.phys_attr(i, |a| a.jumping) + 0.2 * clamp01(h)
     }
 
     // ----- defending ------------------------------------------------------------
@@ -2218,7 +2380,16 @@ impl Engine {
         }
         let prone = f32::from(self.agents[i].player.injury_proneness) / 100.0;
         let ground = (1.0 + PITCH_INJURY() * self.pitch_gap()).max(0.5);
-        let chance = base * (injury_risk::PRONE_BASE() + prone) * (injury_risk::TIRED_BASE() - injury_risk::TIRED_ENERGY() * self.agents[i].energy) * ground;
+        let od_risk = if self.agents[i].overdrafting && energy::OVERDRAFT() > 0.0 {
+            1.0 + energy::OVERDRAFT() * (energy::OVERDRAFT_INJURY_MULT() - 1.0)
+        } else {
+            1.0
+        };
+        let chance = base
+            * (injury_risk::PRONE_BASE() + prone)
+            * (injury_risk::TIRED_BASE() - injury_risk::TIRED_ENERGY() * self.agents[i].fitness)
+            * ground
+            * od_risk;
         if self.rng.chance(f64::from(chance)) {
             let days = injury_days(self.rng.f64());
             self.agents[i].stats.injury_days = Some(days);
@@ -2227,12 +2398,14 @@ impl Engine {
             self.push_event(team as u8, EventKind::Injury { player: id });
             if self.manual[team] && !self.bench_treats_injuries(team) {
                 // The manager decides; until then the player carries on, hurt.
-                self.agents[i].energy *= 0.5;
+                self.agents[i].fitness *= 0.5;
+                self.agents[i].burst = (self.agents[i].burst * 0.5).min(energy_cap(self.agents[i].fitness));
                 self.pending_injury.push((i, self.clock + INJURY_GRACE()));
                 self.halt = Some(Incident { kind: IncidentKind::Injury, team: team as u8, player: id });
             } else if !self.substitute(i) {
-                // No substitutes left: the injured player limps on at half energy.
-                self.agents[i].energy *= 0.5;
+                // No substitutes left: the injured player limps on at half fitness.
+                self.agents[i].fitness *= 0.5;
+                self.agents[i].burst = (self.agents[i].burst * 0.5).min(energy_cap(self.agents[i].fitness));
             }
         }
     }
@@ -2741,23 +2914,88 @@ impl Engine {
             self.pds_minute();
         }
         let heat = if self.cond.weather == Weather::Hot { HEAT_DRAIN() } else { 1.0 } * (1.0 + PITCH_DRAIN() * self.pitch_gap().max(0.0));
+        let dead = self.ball == Ball::Dead;
+        let sprint_thr = energy::SPRINT_SPEED();
         for i in 0..self.agents.len() {
             if !self.agents[i].on_pitch {
                 continue;
             }
+            let team = self.agents[i].team;
+            let effort = self.effort_mode(i);
+            let fire = self.fire[team];
             let stamina = (f32::from(self.agents[i].eff.stamina) / 100.0).min(1.3);
-            let pressing = f32::from(self.instr(self.agents[i].team).pressing) / 100.0;
+            let nf = Self::natural_fitness(&self.agents[i]);
+            let pressing = f32::from(self.instr(team).pressing) / 100.0;
             let spd = (self.agents[i].vx * self.agents[i].vx + self.agents[i].vy * self.agents[i].vy).sqrt();
             let is_gk = self.agents[i].slot.position == GK;
-            // Movement-driven stamina expenditure: jogging costs moderate energy,
-            // high-speed sprinting (> 4.8 m/s) drains legs noticeably faster.
+            let want_burst = self.agents[i].want_burst;
+
+            // --- Short-burst Energy meter (drains on sprints, refills in lulls) ---
+            let cap = energy_cap(self.agents[i].fitness);
+            let sprinting = !dead && (spd > sprint_thr || (want_burst && spd > sprint_thr * 0.78));
+            if sprinting {
+                let intensity = if spd > sprint_thr {
+                    (0.35 + (spd - sprint_thr) / 3.2).clamp(0.35, 1.35)
+                } else {
+                    0.65
+                };
+                let stam_mult = (energy::STAMINA_DRAIN_BASE() - energy::STAMINA_DRAIN_CUT() * stamina).clamp(0.4, 1.8);
+                let burst_pos = if is_gk { 0.45 } else { 1.0 };
+                let drain = energy::DRAIN_SPRINT() * intensity * stam_mult * heat * burst_pos * DT;
+                let a = &mut self.agents[i];
+                if a.burst >= drain {
+                    a.burst -= drain;
+                    a.overdrafting = false;
+                } else {
+                    a.burst = 0.0;
+                    let allow_od = energy::OVERDRAFT() > 0.0
+                        && effort >= 0
+                        && a.fitness > MIN_ENERGY() + 0.01
+                        && (effort > 0 || want_burst || fire > 0.25);
+                    a.overdrafting = allow_od;
+                }
+                let cd = (energy::REFILL_DELAY() * (1.3 - 0.6 * nf)).clamp(0.0, 6.0);
+                a.burst_cd = a.burst_cd.max(cd);
+            } else {
+                let a = &mut self.agents[i];
+                a.overdrafting = false;
+                a.burst_cd = (a.burst_cd - DT).max(0.0);
+                if a.burst_cd <= 0.0 && a.burst < cap {
+                    let mut rest = if dead {
+                        1.35
+                    } else if spd <= 1.8 {
+                        1.0
+                    } else {
+                        (1.0 - (spd - 1.8) / (sprint_thr - 1.8).max(0.5)).clamp(0.0, 1.0)
+                    };
+                    if effort < 0 {
+                        rest *= 1.15;
+                    }
+                    let nf_mult = (energy::NF_REFILL_BASE() + energy::NF_REFILL_GAIN() * nf).max(0.1);
+                    let env = 1.0 / heat.max(1.0);
+                    a.burst = (a.burst + energy::REFILL_RATE() * rest * nf_mult * env * DT).min(cap);
+                }
+            }
+
+            // --- 90-minute Match Fitness (condition) drain ---
+            // Movement-driven stamina expenditure: jogging costs moderate fitness,
+            // high-speed sprinting and overdrafting drain legs noticeably faster.
             let jog_load = (spd / 7.5).clamp(0.0, 1.4) * 0.0022;
-            let sprint_excess = (spd - 4.8).max(0.0);
+            let sprint_excess = (spd - sprint_thr).max(0.0);
             let sprint_load = sprint_excess * sprint_excess * 0.00085;
             let pos_scale = if is_gk { 0.35 } else { 1.0 };
             let raw_minute = (DRAIN_BASE() * 1.15 + DRAIN_PRESSING() * pressing * 1.35 + jog_load + sprint_load) * pos_scale;
-            let per_minute = raw_minute * (DRAIN_STAMINA_BASE() - DRAIN_STAMINA_CUT() * stamina) * heat;
-            self.agents[i].energy = (self.agents[i].energy - per_minute * DT / 60.0).max(MIN_ENERGY());
+            let od_mult = if self.agents[i].overdrafting && energy::OVERDRAFT() > 0.0 {
+                1.0 + energy::OVERDRAFT() * (energy::OVERDRAFT_FITNESS_MULT() - 1.0)
+            } else {
+                1.0
+            };
+            let per_minute = raw_minute * (DRAIN_STAMINA_BASE() - DRAIN_STAMINA_CUT() * stamina) * heat * od_mult;
+            self.agents[i].fitness = (self.agents[i].fitness - per_minute * DT / 60.0).max(MIN_ENERGY());
+            let new_cap = energy_cap(self.agents[i].fitness);
+            if self.agents[i].burst > new_cap {
+                self.agents[i].burst = new_cap;
+            }
             if self.step.is_multiple_of(10 * HZ) {
                 self.maybe_injure(i, INJURY_CHANCE());
             }
@@ -2894,7 +3132,7 @@ impl Engine {
             let ours = self.on_pitch(team).len();
             let theirs = self.on_pitch(1 - team).len();
             let outfield: Vec<usize> = self.on_pitch(team).into_iter().filter(|&i| self.agents[i].slot.position != GK).collect();
-            let energy = outfield.iter().map(|&i| self.agents[i].energy).sum::<f32>() / outfield.len().max(1) as f32;
+            let energy = outfield.iter().map(|&i| self.agents[i].fitness).sum::<f32>() / outfield.len().max(1) as f32;
             let weather = format!("{:?}", self.cond.weather).to_lowercase();
             let opp_formation = self.sheets[1 - team].formation.clone();
             for (k, rule) in plan.rules.iter().enumerate() {
@@ -3001,11 +3239,14 @@ impl Engine {
         if self.an.teams[1 - team].crosses >= 12 && ins.cross_engagement != CrossEngagement::Stop {
             say(&mut out, "Their crosses keep coming in: tell the wide players to stop them.".into(), PlanPreset::None, None);
         }
-        let mut tired: Vec<usize> = self.on_pitch(team).into_iter().filter(|&i| self.agents[i].energy < 0.45 && self.agents[i].slot.position != GK).collect();
-        tired.sort_by(|&a, &b| self.agents[a].energy.total_cmp(&self.agents[b].energy));
+        let mut tired: Vec<usize> = self.on_pitch(team).into_iter().filter(|&i| self.agents[i].fitness < 0.45 && self.agents[i].slot.position != GK).collect();
+        tired.sort_by(|&a, &b| self.agents[a].fitness.total_cmp(&self.agents[b].fitness));
         if let Some(&i) = tired.first() {
             let p = &self.agents[i].player;
             say(&mut out, format!("{} is out on their feet: consider a change.", p.name), PlanPreset::None, Some(p.id));
+        } else if let Some(i) = self.on_pitch(team).into_iter().find(|&i| self.agents[i].overdrafting && self.agents[i].fitness < 0.6 && self.agents[i].slot.position != GK) {
+            let p = &self.agents[i].player;
+            say(&mut out, format!("{} is redlining on empty energy: ease his effort or bring him off.", p.name), PlanPreset::None, Some(p.id));
         }
         if let Some(i) = self
             .on_pitch(team)
@@ -3049,12 +3290,14 @@ impl Engine {
                     ins.directness = up(ins.directness, 15);
                     ins.shots = Amount::More;
                     ins.pressing = up(ins.pressing, 10);
+                    ins.advanced.energy_effort = Amount::More;
                 }
                 (1, 1) => ins.mentality = ins.mentality.min(40),
                 (d, _) if d > 0 => {
                     ins.mentality = ins.mentality.min(25);
                     ins.engagement = up(ins.engagement, -15);
                     ins.time_wasting = true;
+                    ins.advanced.energy_effort = Amount::Less;
                 }
                 _ => {}
             }
@@ -3086,8 +3329,8 @@ impl Engine {
             let tired = self
                 .on_pitch(team)
                 .into_iter()
-                .filter(|&i| self.agents[i].slot.position != GK && self.agents[i].energy < threshold)
-                .min_by(|&a, &b| self.agents[a].energy.total_cmp(&self.agents[b].energy));
+                .filter(|&i| self.agents[i].slot.position != GK && self.agents[i].fitness < threshold)
+                .min_by(|&a, &b| self.agents[a].fitness.total_cmp(&self.agents[b].fitness));
             if let Some(i) = tired {
                 self.substitute(i);
             }
@@ -3130,7 +3373,7 @@ impl Engine {
                 continue;
             }
             let noise = if blur > 0.0 { (self.rng.f64() as f32 - 0.5) * 2.0 * blur } else { 0.0 };
-            seen.push((i, self.agents[i].energy + noise));
+            seen.push((i, self.agents[i].fitness + noise));
         }
         let Some((i, _)) = seen.into_iter().filter(|(_, e)| *e < threshold).min_by(|a, b| a.1.total_cmp(&b.1)) else { return };
         let off = self.agents[i].player.name.clone();
@@ -3239,7 +3482,7 @@ impl Engine {
             .on_pitch(team)
             .into_iter()
             .filter(|&i| self.agents[i].slot.position == DM || (self.agents[i].slot.position == CB && centre_backs > 2))
-            .min_by(|&a, &b| self.agents[a].energy.total_cmp(&self.agents[b].energy));
+            .min_by(|&a, &b| self.agents[a].fitness.total_cmp(&self.agents[b].fitness));
         let Some(i) = off else { return false };
         self.bring_on(i, new);
         // The newcomer plays as a second striker in the holding player's lane.
@@ -3301,7 +3544,11 @@ impl Engine {
         shadow.team = team;
         self.agents.push(shadow);
         let a = &mut self.agents[i];
-        a.energy = new.condition.clamp(0.3, 1.0);
+        a.fitness = (new.condition.clamp(0.3, 1.0) - legs).max(0.3);
+        a.burst = energy_cap(a.fitness);
+        a.burst_cd = 0.0;
+        a.want_burst = false;
+        a.overdrafting = false;
         a.player = new;
         a.yellow = 0;
         a.stats = Line { rating: 6.0, ..Line::default() };
@@ -3310,7 +3557,6 @@ impl Engine {
         a.beaten_timer = 0.0;
         a.tackle_cd = 0.0;
         a.mood = lift;
-        a.energy = (a.energy - legs).max(0.3);
         a.busy = 0.0;
         a.dive = None;
         a.run = 0.0;
@@ -3380,7 +3626,7 @@ impl Engine {
                     + 0.08 * self.attr(k, |a| a.finishing)
                     + 0.1 * self.attr(k, |a| a.penalty_taking)
                     + 0.08 * self.attr(k, |a| a.composure)
-                    + 0.05 * (a.energy - 0.6)
+                    + 0.05 * (a.fitness - 0.6)
                     + 0.03 * a.mood;
                 // A keeper who has studied the takers (set-piece work) guesses better.
                 let prep = 0.9 + 0.1 * self.sheets[1 - team].drill.set_pieces;
@@ -3430,7 +3676,7 @@ impl Engine {
                 yellow: a.yellow.min(2),
                 red: a.stats.red,
                 injury_days: a.stats.injury_days,
-                condition_after: a.energy,
+                condition_after: a.fitness,
             });
         }
         let extra_time = self.period > 2;
@@ -3736,7 +3982,15 @@ pub struct LivePlayer {
     pub ip_slot: Slot,
     pub oop_slot: Slot,
     pub on_pitch: bool,
+    /// Match fitness (condition), 0 to 1.
+    pub fitness: f32,
+    /// Short-burst explosive energy, 0 to `energy_cap`.
     pub energy: f32,
+    /// Maximum energy this player can currently refill to.
+    pub energy_cap: f32,
+    /// True when energy is empty and the player is pushing through on overdraft.
+    #[serde(default)]
+    pub overdrafting: bool,
     pub rating: f32,
     pub goals: u8,
     pub assists: u8,
@@ -4008,7 +4262,10 @@ impl LiveMatch {
                 ip_slot: a.slot,
                 oop_slot: a.oop_slot,
                 on_pitch: a.on_pitch,
-                energy: a.energy,
+                fitness: a.fitness,
+                energy: a.burst,
+                energy_cap: energy_cap(a.fitness),
+                overdrafting: a.overdrafting,
                 rating: (match_rating(a, e.goals).clamp(3.0, 10.0) * 10.0).round() / 10.0,
                 goals: a.stats.goals,
                 assists: a.stats.assists,
@@ -5436,5 +5693,174 @@ mod tests {
         e.clock = 80.0 * 60.0;
         e.ai_tactics();
         assert_eq!(e.sheets[0].instructions.mentality, 50, "a human-managed side is left alone");
+    }
+
+    #[test]
+    fn energy_cap_and_devstudio_headroom() {
+        use crate::tuning::{self, TuningSet, Values};
+        assert!((energy_cap(0.65) - 0.65).abs() < 1e-5, "hard cap at fitness by default");
+
+        let mut plus25 = TuningSet::default();
+        plus25.values.insert("engine.energy.cap_headroom".into(), 0.25);
+        tuning::with_values(&Values::of(&plus25), || {
+            assert!((energy_cap(0.65) - 0.90).abs() < 1e-5, "+25% headroom above fitness");
+            assert!((energy_cap(0.90) - 1.0).abs() < 1e-5, "clamped at 100%");
+        });
+
+        let mut always_full = TuningSet::default();
+        always_full.values.insert("engine.energy.cap_headroom".into(), 1.0);
+        tuning::with_values(&Values::of(&always_full), || {
+            assert!((energy_cap(0.40) - 1.0).abs() < 1e-5, "always 0-100% when headroom = 1");
+        });
+    }
+
+    #[test]
+    fn energy_drains_by_stamina_and_refills_by_natural_fitness() {
+        let (a, b) = (sheet(1), sheet(2));
+        let mut e = Engine::new(a, b, conditions(11), false);
+        e.ball = Ball::Free;
+        // Compare two outfield players sprinting identically: agent 1 (high stamina) vs agent 2 (low stamina).
+        e.agents[1].eff.stamina = 90;
+        e.agents[2].eff.stamina = 30;
+        e.agents[1].fitness = 0.85;
+        e.agents[2].fitness = 0.85;
+        e.agents[1].burst = 0.85;
+        e.agents[2].burst = 0.85;
+        e.agents[1].vx = 7.5;
+        e.agents[2].vx = 7.5;
+        e.agents[1].want_burst = true;
+        e.agents[2].want_burst = true;
+        for _ in 0..16 {
+            e.step += 1;
+            e.drain_energy();
+        }
+        assert!(e.agents[1].burst < 0.85 && e.agents[2].burst < 0.85, "sprinting drains burst energy");
+        assert!(
+            e.agents[1].burst > e.agents[2].burst + 0.05,
+            "high stamina drains slower: high={} low={}",
+            e.agents[1].burst,
+            e.agents[2].burst
+        );
+
+        // Now empty both and walk: high natural fitness refills noticeably faster and stops at fitness cap.
+        e.agents[1].eff.natural_fitness = 92;
+        e.agents[2].eff.natural_fitness = 30;
+        e.agents[1].fitness = 0.70;
+        e.agents[2].fitness = 0.70;
+        e.agents[1].burst = 0.0;
+        e.agents[2].burst = 0.0;
+        e.agents[1].burst_cd = 0.0;
+        e.agents[2].burst_cd = 0.0;
+        e.agents[1].vx = 1.0;
+        e.agents[2].vx = 1.0;
+        e.agents[1].want_burst = false;
+        e.agents[2].want_burst = false;
+        for _ in 0..40 {
+            e.step += 1;
+            e.drain_energy();
+        }
+        assert!(
+            e.agents[1].burst > e.agents[2].burst + 0.05,
+            "high natural fitness refills faster: high={} low={}",
+            e.agents[1].burst,
+            e.agents[2].burst
+        );
+        // Long rest refills up to fitness hard cap and never exceeds it.
+        for _ in 0..200 {
+            e.step += 1;
+            e.drain_energy();
+        }
+        assert!(e.agents[1].burst <= e.agents[1].fitness + 1e-4, "hard cap respected");
+        assert!(e.agents[1].burst >= e.agents[1].fitness - 0.02, "refilled to cap");
+    }
+
+    #[test]
+    fn energy_scales_all_physicals_and_overdraft_is_tunable() {
+        use crate::tuning::{self, TuningSet, Values};
+        let (a, b) = (sheet(1), sheet(2));
+        let mut e = Engine::new(a, b, conditions(12), false);
+        e.ball = Ball::Free;
+        e.agents[1].fitness = 0.90;
+        e.agents[1].burst = 0.90;
+        let full_speed = e.max_speed(1);
+        let full_strength = e.phys_attr(1, |x| x.strength);
+        let full_accel = e.move_attr(1, |x| x.acceleration);
+
+        e.agents[1].burst = 0.0;
+        e.agents[1].overdrafting = false;
+        let empty_speed = e.max_speed(1);
+        let empty_strength = e.phys_attr(1, |x| x.strength);
+        let empty_accel = e.move_attr(1, |x| x.acceleration);
+        assert!(full_speed > empty_speed * 1.15, "empty energy cuts sprint speed");
+        assert!(full_accel > empty_accel * 1.15, "empty energy cuts acceleration");
+        assert!(full_strength > empty_strength * 1.15, "empty energy cuts physical power by default");
+
+        // Setting physical_impact = 0 in DevStudio makes Energy movement-only.
+        let mut move_only = TuningSet::default();
+        move_only.values.insert("engine.energy.physical_impact".into(), 0.0);
+        tuning::with_values(&Values::of(&move_only), || {
+            let s_empty = e.phys_attr(1, |x| x.strength);
+            e.agents[1].burst = 0.90;
+            let s_full = e.phys_attr(1, |x| x.strength);
+            assert!((s_empty - s_full).abs() < 1e-5, "physical_impact=0 disables non-movement scaling");
+        });
+
+        // Overdrafting: pushing on empty energy activates overdraft and burns extra fitness.
+        let mut e_od = Engine::new(sheet(1), sheet(2), conditions(13), false);
+        let mut e_conserve = Engine::new(sheet(1), sheet(2), conditions(13), false);
+        e_od.ball = Ball::Free;
+        e_conserve.ball = Ball::Free;
+        e_od.sheets[0].instructions.advanced.energy_effort = Amount::More;
+        e_conserve.sheets[0].instructions.advanced.energy_effort = Amount::Less;
+        for eng in [&mut e_od, &mut e_conserve] {
+            eng.agents[1].fitness = 0.80;
+            eng.agents[1].burst = 0.0;
+            eng.agents[1].vx = 6.5;
+            eng.agents[1].want_burst = true;
+        }
+        for _ in 0..160 {
+            e_od.step += 1;
+            e_od.drain_energy();
+            e_conserve.step += 1;
+            e_conserve.drain_energy();
+        }
+        assert!(e_od.agents[1].overdrafting, "PushHard enters overdraft on empty energy");
+        assert!(!e_conserve.agents[1].overdrafting, "Conserve never enters overdraft");
+        let od_loss = 0.80 - e_od.agents[1].fitness;
+        let conserve_loss = 0.80 - e_conserve.agents[1].fitness;
+        assert!(
+            od_loss > conserve_loss * 2.5 && e_od.agents[1].fitness < e_conserve.agents[1].fitness - 0.005,
+            "overdrafting drains fitness faster: od={} (loss={:.4}) conserve={} (loss={:.4})",
+            e_od.agents[1].fitness,
+            od_loss,
+            e_conserve.agents[1].fitness,
+            conserve_loss
+        );
+
+        // Turning OVERDRAFT off in DevStudio disables overdrafting even on PushHard.
+        let mut no_od = TuningSet::default();
+        no_od.values.insert("engine.energy.overdraft".into(), 0.0);
+        tuning::with_values(&Values::of(&no_od), || {
+            e_od.step += 1;
+            e_od.drain_energy();
+            assert!(!e_od.agents[1].overdrafting, "overdraft=0 disables overdrafting");
+        });
+    }
+
+    #[test]
+    fn live_match_snapshot_and_effort_orders_work() {
+        let mut m = LiveMatch::new(with_bench(1), with_bench(2), conditions(21), [true, false]);
+        let p_id = m.snapshot().players.iter().find(|p| p.team == 0 && p.position != GK).unwrap().id;
+        m.command(0, MatchCommand::Order { player: p_id, order: crate::tactics::PlayerOrder::PushHard }).unwrap();
+        let snap1 = m.snapshot();
+        let lp1 = snap1.players.iter().find(|p| p.id == p_id).unwrap();
+        assert_eq!(lp1.instructions.effort, 1);
+        assert!(lp1.energy <= lp1.energy_cap + 1e-5);
+        assert!((lp1.energy_cap - lp1.fitness).abs() < 1e-5);
+
+        m.command(0, MatchCommand::Order { player: p_id, order: crate::tactics::PlayerOrder::ConserveEnergy }).unwrap();
+        let snap2 = m.snapshot();
+        let lp2 = snap2.players.iter().find(|p| p.id == p_id).unwrap();
+        assert_eq!(lp2.instructions.effort, -1);
     }
 }

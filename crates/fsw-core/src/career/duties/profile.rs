@@ -143,7 +143,7 @@ pub fn options(duty: Duty) -> Vec<Opt> {
                 60,
                 "min",
             ),
-            num("tired_below", "Replace players below", "A player whose energy falls below this comes off.", 40, 95, 75, "%"),
+            num("tired_below", "Replace players below", "A player whose fitness falls below this comes off.", 40, 95, 75, "%"),
             num("max_subs", "Most changes", "The bench never makes more substitutions than this; the rest are yours.", 1, 5, 5, "subs"),
             toggle("keep_one", "Keep one change for an injury", "Until late on, one substitution is held back in case someone gets hurt.", true),
         ],
