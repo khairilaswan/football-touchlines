@@ -1447,7 +1447,11 @@ pub(crate) fn winners(career: &Career) -> Vec<(Id, Id)> {
 pub(crate) fn maybe_busy(career: &Career, club: Id) -> Vec<Date> {
     let mut out = Vec::new();
     for c in career.season.euro.iter().filter(|c| c.winner.is_none() && c.entrants.contains(&club)) {
-        if !still_in(career, c, club) {
+        // A club with a bye, or whose tie is over, in a round still being
+        // played goes on (or down to the competition below) once the round
+        // is settled.
+        let settling = c.qualifying.iter().any(|r| r.drawn && !r.done && r.entrants.contains(&club));
+        if !settling && !still_in(career, c, club) {
             continue;
         }
         for r in c.qualifying.iter().chain(&c.knockout).filter(|r| !r.drawn) {
