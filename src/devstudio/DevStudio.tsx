@@ -6,20 +6,21 @@ import CompareView from "./CompareView";
 import ExplainView from "./ExplainView";
 import StudioIcon from "./icons";
 import LayoutStudio from "./layout/LayoutStudio";
+import MatchLab from "./lab/MatchLab";
 import NumbersView from "./NumbersView";
 import PresetsView from "./PresetsView";
 import VoiceLab from "../voice/VoiceLab";
 import type { Studio } from "./types";
 import "./devstudio.css";
 
-type Section = "numbers" | "presets" | "bench" | "compare" | "explain" | "voice" | "layout";
+type Section = "numbers" | "presets" | "bench" | "lab" | "compare" | "explain" | "voice" | "layout";
 
 function consumeInitialSection(): Section {
   try {
     const raw = sessionStorage.getItem("fsw.devstudio.section");
     if (raw) {
       sessionStorage.removeItem("fsw.devstudio.section");
-      if (["numbers", "presets", "bench", "compare", "explain", "voice", "layout"].includes(raw)) {
+      if (["numbers", "presets", "bench", "lab", "compare", "explain", "voice", "layout"].includes(raw)) {
         return raw as Section;
       }
     }
@@ -49,7 +50,7 @@ export default function DevStudio({ inCareer, onBack, today }: { inCareer: boole
   useEffect(() => {
     const onSection = (e: Event) => {
       const next = (e as CustomEvent).detail as Section | undefined;
-      if (next && ["numbers", "presets", "bench", "compare", "explain", "voice", "layout"].includes(next)) {
+      if (next && ["numbers", "presets", "bench", "lab", "compare", "explain", "voice", "layout"].includes(next)) {
         setSection(next);
       }
     };
@@ -92,6 +93,7 @@ export default function DevStudio({ inCareer, onBack, today }: { inCareer: boole
         ["numbers", "Numbers", studio.changed || undefined, "Every gameplay number, by category"],
         ["presets", "Presets and mods", undefined, "Save, load, import and export whole sets of numbers"],
         ["bench", "Test bench", undefined, "Play the same matches with the defaults and with your numbers"],
+        ["lab", "Match lab", undefined, "Any two sides, every setting and the engine's numbers: watch one match at any speed or run hundreds"],
         ["compare", "Compare", undefined, "What differs between two presets"],
         ["explain", "Explain", undefined, "What tiredness, home, talks and prices do, in numbers"],
         ["voice", "Voice", undefined, "Hear anyone at the club in any tone and room, and see how the game clamps it"],
@@ -151,6 +153,7 @@ export default function DevStudio({ inCareer, onBack, today }: { inCareer: boole
       {section === "numbers" && <NumbersView studio={studio} onSet={onSet} onReset={onReset} />}
       {section === "presets" && <PresetsView studio={studio} onChanged={load} today={today} />}
       {section === "bench" && <BenchView studio={studio} inCareer={inCareer} />}
+      {section === "lab" && <MatchLab studio={studio} onStudioChanged={load} today={today} />}
       {section === "compare" && <CompareView studio={studio} />}
       {section === "explain" && <ExplainView studio={studio} />}
       {section === "voice" && <VoiceLab />}

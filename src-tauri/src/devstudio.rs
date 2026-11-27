@@ -45,13 +45,13 @@ impl TuningState {
         Ok(d)
     }
 
-    fn save(&self) -> Result<(), String> {
+    pub(crate) fn save(&self) -> Result<(), String> {
         let active = Active { preset: self.preset.lock().map_err(|e| e.to_string())?.clone(), set: tuning::current() };
         let text = serde_json::to_string_pretty(&active).map_err(|e| e.to_string())?;
         std::fs::write(self.dir()?.join("active.json"), text).map_err(|e| e.to_string())
     }
 
-    fn set_preset(&self, name: Option<String>) {
+    pub(crate) fn set_preset(&self, name: Option<String>) {
         if let Ok(mut p) = self.preset.lock() {
             *p = name;
         }

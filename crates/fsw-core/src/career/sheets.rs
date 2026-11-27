@@ -237,7 +237,7 @@ pub fn adapt_to_opponent(world: &World, sheet: &mut TeamSheet, opp: &TeamSheet) 
 
 /// An AI manager drops a style role a player does badly for the standard
 /// role of the position.
-fn ai_roles(plans: &mut [SlotPlan], slots: &[crate::tactics::Slot], players: &[Option<&Player>]) {
+pub(crate) fn ai_roles(plans: &mut [SlotPlan], slots: &[crate::tactics::Slot], players: &[Option<&Player>]) {
     for (k, plan) in plans.iter_mut().enumerate() {
         let (Some(p), Some(slot)) = (players.get(k).copied().flatten(), slots.get(k)) else { continue };
         let standard = default_role(slot.position);
