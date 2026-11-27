@@ -16,6 +16,7 @@ mod inbox;
 mod intro;
 mod jobs;
 mod kickfeed;
+mod lab;
 mod layout;
 mod office;
 mod pages;
@@ -1205,6 +1206,44 @@ pub fn run() {
             devstudio::tuning_compare,
             devstudio::tuning_bench,
             devstudio::tuning_bench_vs,
+            lab::lab_catalogue,
+            lab::lab_open,
+            lab::lab_view,
+            lab::lab_close,
+            lab::lab_clubs,
+            lab::lab_players,
+            lab::lab_pick_club,
+            lab::lab_custom,
+            lab::lab_synthetic,
+            lab::lab_copy_player,
+            lab::lab_set_side,
+            lab::lab_edit,
+            lab::lab_bulk,
+            lab::lab_tweak,
+            lab::lab_swap,
+            lab::lab_update,
+            lab::lab_live_start,
+            lab::lab_live_step,
+            lab::lab_live_command,
+            lab::lab_live_finish,
+            lab::lab_run_start,
+            lab::lab_run_poll,
+            lab::lab_run_stop,
+            lab::lab_run_change,
+            lab::lab_run_report,
+            lab::lab_run_export,
+            lab::lab_run_spec,
+            lab::lab_replay,
+            lab::lab_settings_list,
+            lab::lab_settings_save,
+            lab::lab_settings_load,
+            lab::lab_settings_delete,
+            lab::lab_settings_export,
+            lab::lab_settings_import,
+            lab::lab_apply_preview,
+            lab::lab_apply,
+            lab::lab_undo_list,
+            lab::lab_undo,
             layout::layout_load_state,
             layout::layout_save_active,
             layout::layout_clear_career_override,
@@ -1348,6 +1387,7 @@ pub fn run() {
             *save_state.settings.lock().expect("fresh lock") = saves::load_settings(app.handle());
             app.manage(save_state);
             app.manage(devstudio::TuningState::default());
+            app.manage(lab::LabState::default());
             devstudio::init(app.handle());
             app.manage(layout::LayoutState::default());
             layout::init(app.handle());

@@ -9,6 +9,7 @@ pub mod database;
 pub mod date;
 pub mod db;
 pub mod editor;
+pub mod lab;
 pub mod matchsim;
 pub mod model;
 pub mod names;

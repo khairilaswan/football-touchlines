@@ -180,6 +180,18 @@ fn current_path(state: &State<AppState>) -> Result<PathBuf, String> {
     state.career_path.lock().map_err(|e| e.to_string())?.clone().ok_or_else(|| "This career has no save file.".to_string())
 }
 
+/// Writes a named backup slot of the running career without switching to
+/// it (the game carries on from the slot it was playing). Returns its path.
+pub(crate) fn backup_slot(state: &State<AppState>, label: &str) -> Result<String, String> {
+    let current = current_path(state)?;
+    let target = slots_dir(&current).join(format!("slot-{}-{}.fsw", slug(label), now()));
+    let w = state.world.lock().map_err(|e| e.to_string())?;
+    let c = state.career.lock().map_err(|e| e.to_string())?;
+    let (Some(world), Some(career)) = (w.as_ref(), c.as_ref()) else { return Err("No career is running".into()) };
+    write(&target, world, career, label, false)?;
+    Ok(target.display().to_string())
+}
+
 /// Writes the slot being played.
 pub(crate) fn save_current(state: &State<AppState>) -> Result<(), String> {
     let Ok(path) = current_path(state) else { return Ok(()) };
