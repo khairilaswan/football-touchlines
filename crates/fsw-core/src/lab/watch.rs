@@ -78,7 +78,14 @@ pub static RULES: &[RuleDef] = &[
     rule("ball_out_far", "Ball far out of play", Impossible, true, true, "The ball more than 15 m beyond the lines."),
     rule("ball_too_fast", "Ball too fast", Impossible, true, true, "The ball moving faster than 45 m/s for two frames."),
     rule("ball_too_high", "Ball too high", Impossible, true, true, "The ball more than 40 m up."),
-    rule("sent_off_playing", "Sent-off player still on", Impossible, true, true, "A sent-off player still on the pitch 15 s later."),
+    rule(
+        "sent_off_playing",
+        "Sent-off player still on",
+        Impossible,
+        true,
+        true,
+        "A sent-off player still on the pitch 25 s later (walking off takes a few seconds).",
+    ),
     rule("score_mismatch", "Score does not add up", Impossible, true, true, "The final score differs from the goals in the events."),
     rule(
         "bad_numbers",
@@ -221,6 +228,9 @@ pub struct Tracker {
     nan: [Episode; 22],
     pairs: Vec<(usize, usize, Episode)>,
     reds: Vec<(Id, u32)>,
+    /// Players sent off or injured, from the frame it happened: they may
+    /// walk to the touchline before their slot shows them off the pitch.
+    leaving: Vec<(Id, u32)>,
     corners: Vec<(u8, u32)>,
     shots: Vec<(Id, u8, u32, f32, f32)>,
     score: [u8; 2],
@@ -278,6 +288,7 @@ impl Tracker {
             nan: [Episode::default(); 22],
             pairs: (0..2).flat_map(|t| (1..11).flat_map(move |a| ((a + 1)..11).map(move |b| (t * 11 + a, t * 11 + b, Episode::default())))).collect(),
             reds: Vec::new(),
+            leaving: Vec::new(),
             corners: Vec::new(),
             shots: Vec::new(),
             score: [0, 0],
@@ -381,6 +392,18 @@ impl Tracker {
 
     /// Reads new frames, then the events and notes that came with them.
     pub fn feed(&mut self, frames: &[i16], events: &[MatchEvent], notes: &[Note]) {
+        // Who leaves the pitch in these frames is known before reading them,
+        // so a long step checks a sent-off or injured player from the right frame.
+        for e in events {
+            match &e.kind {
+                EventKind::Red { player } => {
+                    self.reds.push((*player, e.frame));
+                    self.leaving.push((*player, e.frame));
+                }
+                EventKind::Injury { player } => self.leaving.push((*player, e.frame)),
+                _ => {}
+            }
+        }
         for f in frames.chunks_exact(self.frame_len) {
             self.read_frame(f);
         }
@@ -471,8 +494,11 @@ impl Tracker {
             };
             let id = self.slot_player[k];
             let team = Some((k / 11) as u8);
+            // Walking off after a red card or an injury is not "off the pitch" or "frozen".
+            let walk = (30.0 * fps) as u32;
+            let walking_off = self.leaving.iter().any(|(who, at)| *who == id && frame >= *at && frame < at + walk);
             let outside = q.0 < -5.0 || q.0 > l + 5.0 || q.1 < -5.0 || q.1 > w + 5.0;
-            if self.off[k].step(live && outside, fps as u32) {
+            if self.off[k].step(live && outside && !walking_off, fps as u32) {
                 self.mark("off_pitch", frame, team, Some(id), format!("At ({:.0}, {:.0}) m, outside the pitch.", q.0, q.1));
             }
             let far_from_ball = ((q.0 - b.0).powi(2) + (q.1 - b.1).powi(2)).sqrt() > 3.0;
@@ -495,7 +521,7 @@ impl Tracker {
                 if self.quick[k].step(!allowed && v > 12.5 && d <= 2.0, 3) {
                     self.mark("superhuman", frame, team, Some(id), format!("Running at {v:.1} m/s ({:.0} km/h).", v * 3.6));
                 }
-                if k % 11 != 0 && self.frozen[k].step(live && v < 0.05, (20.0 * fps) as u32) {
+                if k % 11 != 0 && self.frozen[k].step(live && v < 0.05 && !walking_off, (20.0 * fps) as u32) {
                     self.mark("frozen", frame, team, Some(id), "Has not moved for 20 seconds while the ball is in play.".into());
                 }
             }
@@ -563,13 +589,13 @@ impl Tracker {
                 }
             }
         }
-        // A sent-off player still on.
-        let gap = (15.0 * fps) as u32;
+        // A sent-off player still on (he may take a few seconds to walk off).
+        let gap = (25.0 * fps) as u32;
         let due: Vec<Id> = self.reds.iter().filter(|(_, at)| *at + gap == frame).map(|(id, _)| *id).collect();
         for id in due {
             if let Some(k) = self.slot_player.iter().position(|x| *x == id) {
                 if p(k).is_some() {
-                    self.mark("sent_off_playing", frame, Some((k / 11) as u8), Some(id), "Still on the pitch 15 seconds after a red card.".into());
+                    self.mark("sent_off_playing", frame, Some((k / 11) as u8), Some(id), "Still on the pitch 25 seconds after a red card.".into());
                 }
             }
         }
@@ -636,10 +662,7 @@ impl Tracker {
                     .unwrap_or(0.0);
                 self.shots.push((*player, team, e.frame, dist, *xg));
             }
-            EventKind::Red { player } => {
-                self.reds.push((*player, e.frame));
-                self.mark("red_card", e.frame, self.team_of(*player), Some(*player), "Sent off.".into());
-            }
+            EventKind::Red { player } => self.mark("red_card", e.frame, self.team_of(*player), Some(*player), "Sent off.".into()),
             EventKind::Injury { player } => self.mark("injury", e.frame, self.team_of(*player), Some(*player), "Injured.".into()),
             _ => {}
         }
