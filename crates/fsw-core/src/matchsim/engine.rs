@@ -118,6 +118,43 @@ pub(crate) mod energy {
     }
 }
 
+/// The players of one side on the pitch: a small copyable list that reads
+/// like a slice (on-pitch players are always among the first 22 agents).
+#[derive(Clone, Copy)]
+pub(super) struct Roster {
+    ids: [usize; 11],
+    len: usize,
+}
+
+impl std::ops::Deref for Roster {
+    type Target = [usize];
+    fn deref(&self) -> &[usize] {
+        &self.ids[..self.len]
+    }
+}
+
+impl std::ops::DerefMut for Roster {
+    fn deref_mut(&mut self) -> &mut [usize] {
+        &mut self.ids[..self.len]
+    }
+}
+
+impl IntoIterator for Roster {
+    type Item = usize;
+    type IntoIter = std::iter::Take<std::array::IntoIter<usize, 11>>;
+    fn into_iter(self) -> Self::IntoIter {
+        self.ids.into_iter().take(self.len)
+    }
+}
+
+impl<'a> IntoIterator for &'a Roster {
+    type Item = &'a usize;
+    type IntoIter = std::slice::Iter<'a, usize>;
+    fn into_iter(self) -> Self::IntoIter {
+        self.ids[..self.len].iter()
+    }
+}
+
 /// Maximum short-burst energy a player can currently refill to, given their match fitness.
 pub(super) fn energy_cap(fitness: f32) -> f32 {
     (fitness + energy::CAP_HEADROOM()).clamp(MIN_ENERGY(), 1.0)
@@ -701,6 +738,8 @@ struct Engine {
     stats: [TeamStats; 2],
     events: Vec<MatchEvent>,
     frames: Vec<i16>,
+    /// The ball's state in each recorded frame (see `Replay::ball_state`).
+    ball_state: Vec<u8>,
     periods: Vec<PeriodMark>,
     step: u32,
     subs_used: [u8; 2],
@@ -949,6 +988,7 @@ impl Engine {
             stats: [TeamStats::default(), TeamStats::default()],
             events: Vec::new(),
             frames: Vec::new(),
+            ball_state: Vec::new(),
             periods: Vec::new(),
             step: 0,
             subs_used: [0; 2],
@@ -1381,8 +1421,17 @@ impl Engine {
 
     // ----- set pieces -------------------------------------------------------
 
-    fn on_pitch(&self, team: usize) -> Vec<usize> {
-        (0..self.agents.len()).filter(|&i| self.agents[i].team == team && self.agents[i].on_pitch).collect()
+    /// The side's players on the pitch, without allocating: the engine
+    /// asks this thousands of times a match.
+    fn on_pitch(&self, team: usize) -> Roster {
+        let mut r = Roster { ids: [0; 11], len: 0 };
+        for (i, a) in self.agents.iter().enumerate().take(22) {
+            if a.team == team && a.on_pitch && r.len < 11 {
+                r.ids[r.len] = i;
+                r.len += 1;
+            }
+        }
+        r
     }
 
     fn keeper(&self, team: usize) -> Option<usize> {
@@ -1623,7 +1672,10 @@ impl Engine {
             // Shield it and wait for runners.
             hold *= 1.4;
         }
-        let mut best: (f32, u8, usize) = (hold, 0, c); // 0 hold
+        // Every kind of action (hold, shoot, cross, pass, dribble) gets one
+        // draw of decision noise, so none wins just by having more options.
+        let hold_noise = self.rng.normal(0.0, f64::from(noise_sd)) as f32;
+        let mut best: (f32, u8, usize) = (hold + hold_noise, 0, c); // 0 hold
         let consider = |rng: &mut Rng, u: f32, kind: u8, idx: usize, best: &mut (f32, u8, usize)| {
             let u = u + rng.normal(0.0, f64::from(noise_sd)) as f32;
             if u > best.0 {
@@ -1870,10 +1922,20 @@ impl Engine {
             }
             pass_options.push((u, m));
         }
+        // Which pass he picks is clouded by the same noise (a poor decision
+        // maker misreads which option is best), but the pass he picks then
+        // competes with the other actions on its own merit, with one draw.
+        let mut picked: Option<(f32, f32, usize)> = None;
         for (u, m) in pass_options {
             if best_pass.is_none_or(|b| u > b.0) {
                 best_pass = Some((u, m));
             }
+            let seen = u + self.rng.normal(0.0, f64::from(noise_sd)) as f32;
+            if picked.is_none_or(|p| seen > p.0) {
+                picked = Some((seen, u, m));
+            }
+        }
+        if let Some((_, u, m)) = picked {
             let mut rng = std::mem::replace(&mut self.rng, Rng::new(0));
             consider(&mut rng, u, 3, m, &mut best);
             self.rng = rng;
@@ -3601,7 +3663,7 @@ impl Engine {
     fn penalty_shootout(&mut self) -> (u8, u8) {
         let mut score = [0u8; 2];
         let takers: [Vec<usize>; 2] = [0, 1].map(|t| {
-            let mut v = self.on_pitch(t);
+            let mut v = self.on_pitch(t).to_vec();
             v.sort_by(|&a, &b| {
                 (self.attr(b, |x| x.finishing) + self.attr(b, |x| x.composure)).total_cmp(&(self.attr(a, |x| x.finishing) + self.attr(a, |x| x.composure)))
             });
@@ -3689,6 +3751,7 @@ impl Engine {
                 frame_len: 3 + 2 * 22,
                 frames: std::mem::take(&mut self.frames),
                 periods: std::mem::take(&mut self.periods),
+                ball_state: std::mem::take(&mut self.ball_state),
                 slot_players,
             })
         } else {

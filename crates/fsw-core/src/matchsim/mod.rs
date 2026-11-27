@@ -9,6 +9,7 @@ pub mod analysis;
 pub mod engine;
 pub mod physics;
 pub mod quick;
+pub mod realism;
 
 use serde::{Deserialize, Serialize};
 
@@ -353,6 +354,11 @@ pub struct Replay {
     /// Where each period starts, for showing the match clock.
     #[serde(default)]
     pub periods: Vec<PeriodMark>,
+    /// The ball's state in each frame: the low two bits are 0 when a player
+    /// has it, 1 when it is loose or in flight and 2 when it is dead; bit 2
+    /// is the side in possession (0 home, 1 away). Older replays have none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ball_state: Vec<u8>,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]

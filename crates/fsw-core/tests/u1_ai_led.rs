@@ -39,7 +39,7 @@ fn team_talk_verdicts_are_capped_per_break() {
     let side = session.side();
     let before = session.snapshot().mood[side];
     // A wildly generous verdict: the line cap and the break cap hold.
-    let v = TalkVerdict { tone: Some(Shout::FireUp), team_mood: 50.0, fire: 3.0, focus: -2.0, players: vec![] };
+    let v = TalkVerdict { tone: Some(Shout::FireUp), team_mood: 50.0, fire: 3.0, focus: -2.0, players: vec![], ..Default::default() };
     let l = match_ai::apply_talk(&world, &c, &mut session, Phase::PreMatch, None, &v).unwrap();
     assert!(!l.line.is_empty());
     let after = session.snapshot().mood[side];

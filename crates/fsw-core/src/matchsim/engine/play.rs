@@ -202,6 +202,9 @@ impl Engine {
         self.dribble_target = None;
         self.set_piece = None;
         self.goal_kick = false;
+        if self.possession_team != team || kind == RestartKind::KickOff {
+            self.an.teams[team].possessions += 1;
+        }
         self.possession_team = team;
         for a in &mut self.agents {
             a.dive = None;
@@ -859,6 +862,7 @@ impl Engine {
         self.settle_shot(ShotEnd::Off);
         if prev_poss != team {
             count(9);
+            self.an.teams[team].possessions += 1;
             // Won back within five seconds of losing a settled spell on the
             // ball, or taken off a settled opponent in their half. Brief
             // touches in a scramble do not count.
@@ -1484,6 +1488,25 @@ impl Engine {
         }
         if near.is_empty() {
             return false;
+        }
+        // A direct free kick has to get over the wall, and the wall jumps.
+        if k.kind == KickKind::Shot && self.shot.is_some() && !self.wall.is_empty() && since < 1.2 && dist(bp, k.from) < 13.0 {
+            let wall = self.wall.clone();
+            for &(i, d) in &near {
+                if !wall.contains(&i) || self.agents[i].team == k.team || d > 0.8 {
+                    continue;
+                }
+                let reach = 1.8 + 0.45 * self.phys_attr(i, |a| a.jumping) + (f32::from(self.agents[i].player.height_cm) - 180.0) * 0.01;
+                if z < reach {
+                    let p = if z < reach - 0.3 { 0.9 } else { 0.55 };
+                    if self.rng.chance(p) {
+                        count(23);
+                        self.spend_action_energy(i, 0.6);
+                        self.deflect(i);
+                        return true;
+                    }
+                }
+            }
         }
         if z > HEAD_LOW() {
             return self.aerial_contact(&near);
@@ -2140,29 +2163,36 @@ impl Engine {
         self.plan_now = true;
     }
 
-    /// Where to aim a pass: where the teammate will be, and a little ahead
-    /// of one who is running forward.
+    /// Where to aim a pass: where the teammate will be when it gets there,
+    /// and ahead of him only when he is running forward. A player standing
+    /// still, or coming short, gets it to feet; nobody is led towards the
+    /// goal he is running away from.
     pub(super) fn lead_point(&self, m: usize) -> (f32, f32) {
         let team = self.agents[m].team;
-        let lead = match self.agents[m].slot.position {
+        let dir = if team == 0 { 1.0 } else { -1.0 };
+        let base = match self.agents[m].slot.position {
             ST | LW | RW | AM => 3.0,
             _ => 1.0,
         };
+        let a = &self.agents[m];
+        let forward = a.vx * dir;
+        // How much of a forward run there is to lead: none when he is
+        // standing or checking back, all of it at a jog and quicker.
+        let running = ((forward - 1.0) / 3.0).clamp(0.0, 1.0);
         let (lead, follow) = match self.instr(team).reception {
-            Reception::Balanced => (lead, 0.7),
-            Reception::Feet => (lead * 0.3, 0.4),
+            Reception::Balanced => (base * running, 0.7),
+            Reception::Feet => (base * 0.3 * running, 0.4),
             Reception::Space => {
                 // Into the path of the runner: further ahead, but a ball in
                 // behind the back line is for the runner's pace to win, not
                 // a free run on goal.
-                let ahead = self.to_frac(team, self.agents[m].x) * self.length() + lead;
+                let ahead = self.to_frac(team, a.x) * self.length() + base;
                 let line = self.offside_line(team) * self.length();
-                (lead + (lead * 0.5 + 0.5).min((line - ahead).max(0.0)), 0.9)
+                ((base + (base * 0.5 + 0.5).min((line - ahead).max(0.0))) * running.max(0.35), 0.9)
             }
         };
-        let a = &self.agents[m];
         let t = (dist(self.ball_pos(), (a.x, a.y)) / 15.0).min(2.5);
-        let x = a.x + a.vx * t * follow + if team == 0 { lead } else { -lead };
+        let x = a.x + a.vx * t * follow + dir * lead;
         let y = a.y + a.vy * t * follow;
         (x.clamp(1.0, self.length() - 1.0), y.clamp(1.0, self.width() - 1.0))
     }
@@ -2239,37 +2269,73 @@ impl Engine {
         self.launch(c, vel, KickKind::Pass, Some(m), target);
     }
 
+    /// Gets rid of the ball. A keeper (and a long defensive throw) aims long
+    /// at a teammate, and that is a pass like any other. An outfielder in
+    /// trouble clears: high and far up the pitch, away from the middle and
+    /// towards a forward's channel when there is one, out for a throw when
+    /// he is hemmed in by the touchline. A clearance is not a pass, so it
+    /// is never booked as a misplaced one.
     pub(super) fn clear(&mut self, c: usize) {
         let team = self.agents[c].team;
         let p = self.pos(c);
-        // Prefer a long ball to the furthest forward teammate, or for a
-        // keeper, the furthest forward one its distribution aims at.
-        let aimed = self.agents[c].slot.position == GK && self.instr(team).gk_target != GkTarget::Any;
-        let weight = |m: usize| {
-            let f = self.to_frac(team, self.agents[m].x);
-            if aimed && self.keeper_target(team, m, f - 0.1) > 1.0 {
-                f + 1.0
-            } else {
-                f
+        let gk = self.agents[c].slot.position == GK;
+        if gk || self.throw {
+            // Long to the furthest forward teammate, or for a keeper, the
+            // furthest forward one its distribution aims at.
+            let aimed = gk && self.instr(team).gk_target != GkTarget::Any;
+            let weight = |m: usize| {
+                let f = self.to_frac(team, self.agents[m].x);
+                if aimed && self.keeper_target(team, m, f - 0.1) > 1.0 {
+                    f + 1.0
+                } else {
+                    f
+                }
+            };
+            let reach = if self.throw { 30.0 } else { 75.0 };
+            let target_mate = self
+                .on_pitch(team)
+                .into_iter()
+                .filter(|&m| m != c && dist(p, self.pos(m)) > 12.0 && dist(p, self.pos(m)) < reach)
+                .max_by(|&a, &b| weight(a).total_cmp(&weight(b)));
+            if let Some(m) = target_mate {
+                self.pass(c, m);
+                return;
             }
-        };
-        let reach = if self.throw { 30.0 } else { 200.0 };
-        let target_mate = self
-            .on_pitch(team)
-            .into_iter()
-            .filter(|&m| m != c && dist(p, self.pos(m)) > 12.0 && dist(p, self.pos(m)) < reach)
-            .max_by(|&a, &b| weight(a).total_cmp(&weight(b)));
-        if let Some(m) = target_mate {
-            self.pass(c, m);
-            return;
         }
         self.record_action(c, ActionKind::Clearance);
         let dir = if team == 0 { 1.0 } else { -1.0 };
-        let d = (38.0 + self.rng.normal(0.0, 5.0) as f32) * if self.throw { 0.5 } else { 1.0 };
-        let to = (p.0 + dir * d, p.1 + self.rng.normal(0.0, 10.0) as f32);
+        let (l, w) = (self.length(), self.width());
+        let power = 0.5 * self.phys_attr(c, |a| a.strength) + 0.5 * self.attr_or(c, |a| a.technique, |a| a.passing);
+        let clean = 0.6 * self.attr(c, |a| a.passing) + 0.4 * self.attr(c, |a| a.composure);
+        let pressure = self.pressure(c, 2.5).min(2.0);
+        // Hemmed in by the touchline in his own half: put it out for a throw.
+        let near_line = p.1 < 4.0 || p.1 > w - 4.0;
+        let to = if near_line && pressure > 0.4 && self.to_frac(team, p.0) < 0.45 {
+            let out = if p.1 < w / 2.0 { -3.0 } else { w + 3.0 };
+            (p.0 + dir * self.rng.uniform(6.0, 18.0) as f32, out)
+        } else {
+            let d = (32.0 + 18.0 * power + self.rng.normal(0.0, 5.0) as f32) * if self.throw { 0.5 } else { 1.0 };
+            // Towards the flank the ball is on, or a forward's channel.
+            let side = if p.1 < w / 2.0 { -1.0 } else { 1.0 };
+            let channel = self
+                .on_pitch(team)
+                .into_iter()
+                .filter(|&m| m != c && matches!(self.agents[m].slot.position, ST | LW | RW | AM))
+                .map(|m| self.pos(m))
+                .filter(|mp| (mp.0 - p.0) * dir > 20.0)
+                .min_by(|a, b| (a.1 - p.1).abs().total_cmp(&(b.1 - p.1).abs()));
+            let aim_y = match channel {
+                Some(mp) => mp.1 + self.rng.normal(0.0, 6.0) as f32,
+                None => w / 2.0 + side * w * 0.3 + self.rng.normal(0.0, 8.0) as f32,
+            };
+            let spray = (1.0 - clean).max(0.0) * 10.0 + 4.0 * pressure;
+            ((p.0 + dir * d).clamp(-2.0, l + 2.0), (aim_y + self.rng.normal(0.0, f64::from(spray)) as f32).clamp(-3.0, w + 3.0))
+        };
+        let d = dist(p, to).max(5.0);
         let ang = (to.1 - p.1).atan2(to.0 - p.0);
-        let elev = 0.65f32;
+        let elev = (0.62 + self.rng.uniform(-0.08, 0.12) as f32).min(0.8);
         let v = physics::loft_speed(d, elev);
+        self.spend_action_energy(c, 0.5);
         self.launch(c, (v * elev.cos() * ang.cos(), v * elev.cos() * ang.sin(), v * elev.sin()), KickKind::Clear, None, to);
     }
 
@@ -3940,6 +4006,12 @@ impl Engine {
 
     fn record_frame(&mut self) {
         let dm = |v: f32| (v * 10.0).round().clamp(-32000.0, 32000.0) as i16;
+        let state = match self.ball {
+            Ball::Held(_) => 0,
+            Ball::Free => 1,
+            Ball::Dead => 2,
+        };
+        self.ball_state.push(state | ((self.possession_team.min(1) as u8) << 2));
         self.frames.push(dm(self.bx));
         self.frames.push(dm(self.by));
         self.frames.push(dm(self.bz));
