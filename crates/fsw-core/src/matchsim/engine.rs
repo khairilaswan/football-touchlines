@@ -379,6 +379,9 @@ crate::knobs! {
     QUICK_THROW_HOLD: f32 = 0.5 => [0.2, 2.0];
     /// Furthest a quick throw goes, in metres.
     QUICK_THROW_REACH: f32 = 38.0 => [15.0, 50.0];
+    /// Share of goal kicks a keeper told to mix it sends long, before his
+    /// side's style and the opponent's press are counted.
+    GOAL_KICK_LONG: f32 = 0.45 => [0.0, 1.0];
 }
 
 crate::knobs! {
@@ -461,6 +464,12 @@ crate::knobs! {
     BLOCK_REACH: f32 = 0.95;
     /// Calibration: how often a defender gets a block in when the shot is not straight at him.
     BLOCK_RATE: f32 = 1.0;
+    /// Metres further a defender who reads a shot as it is shaped can
+    /// stretch or slide to block it, once he has had time to move.
+    BLOCK_SLIDE: f32 = 0.8;
+    /// Share of blocked shots that glance on past the defender instead of
+    /// coming back off him.
+    BLOCK_GLANCE: f32 = 0.35;
 }
 /// Calibration: what simply having the ball is worth, next to the threat of
 /// where it is. Higher makes sides keep it; lower makes them force it forward.
@@ -493,8 +502,13 @@ crate::knobs! {
     CARRY_SPEED: f32 = 0.48;
     /// Within this many metres of goal defenders mark attackers man for man.
     MARK_ZONE: f32 = 27.0;
+    /// How deep (share of the pitch from their own goal line) centre-forwards
+    /// hold when their side defends deep: the top of the block, ready to
+    /// press the ball back out or to break. A defensive mentality and a
+    /// tracking role bring them deeper.
+    FORWARD_HOLD: f32 = 0.40;
     /// Calibration: how often a challenge is a foul.
-    FOUL_RATE: f32 = 4.5;
+    FOUL_RATE: f32 = 1.8;
     /// Calibration: how much rarer fouls are inside the box.
     BOX_FOUL: f32 = 0.06;
     /// Calibration: how often a foul is a card.
@@ -1801,6 +1815,12 @@ impl Engine {
             self.clear(c);
             return;
         }
+        // A goal kick, mixed: some go long, as often as the side's style and
+        // the opponent's press make worth it.
+        if is_gk && goal_kick && instr.distribution == Distribution::Mixed && self.rng.chance(f64::from(self.goal_kick_long(team))) {
+            self.clear(c);
+            return;
+        }
         // Long to the target man, or a quick throw to start a counter.
         if is_gk && self.pressure(c, 2.0) < 0.9 {
             let to = match instr.distribution {
@@ -2339,6 +2359,25 @@ impl Engine {
             })
     }
 
+    /// How likely a keeper told to mix his distribution is to send a goal
+    /// kick long: more for a direct side or against a high press, less for
+    /// one that builds from the back.
+    fn goal_kick_long(&self, team: usize) -> f32 {
+        let instr = self.instr(team);
+        let directness = f32::from(instr.directness) / 100.0;
+        let press = f32::from(self.instr(1 - team).pressing) / 100.0;
+        let mut p = GOAL_KICK_LONG() + 0.35 * (directness - 0.5) + 0.3 * (press - 0.5);
+        p += match instr.build_up {
+            BuildUp::PlayThrough => -0.2,
+            BuildUp::Bypass => 0.25,
+            BuildUp::Balanced => 0.0,
+        };
+        if instr.advanced.keeper_in_build_up {
+            p -= 0.15;
+        }
+        p.clamp(0.05, 0.95)
+    }
+
     /// The keeper's preference for a teammate, from the distribution target.
     fn keeper_target(&self, team: usize, m: usize, progress: f32) -> f32 {
         let pos = self.agents[m].slot.position;
@@ -2778,6 +2817,16 @@ impl Engine {
         deeper < usize::from(n)
     }
 
+    /// How deep a centre-forward holds when his side defends deep, as a
+    /// share of the pitch from his own goal line.
+    fn forward_hold(&self, i: usize) -> f32 {
+        let team = self.agents[i].team;
+        let instr = self.instr(team);
+        let mentality = f32::from(instr.mentality) / 100.0;
+        let line = f32::from(instr.line_height) / 100.0;
+        (FORWARD_HOLD() + 0.12 * (mentality - 0.5) + 0.05 * (line - 0.5) + self.beh(i).defend_x).clamp(0.2, 0.5)
+    }
+
     /// Where a player wants to stand, from their slot, the ball and tactics.
     fn shape_target(&self, i: usize, in_possession: bool) -> (f32, f32) {
         let team = self.agents[i].team;
@@ -3124,7 +3173,12 @@ impl Engine {
                 // The back line keeps a few yards between itself and the
                 // ball, so that a runner has to go past somebody.
                 let cushion = if matches!(pos, CB | LB | RB) { -0.045 } else { 0.03 };
-                fx = fx.min(ball_frac + cushion).max(0.04);
+                // The centre-forwards are the top of the block: with the ball
+                // deep in their own half they hold around the edge of it,
+                // to cut off the ball back and to break, rather than run
+                // back into their own box.
+                let floor = if pos == ST { self.forward_hold(i) } else { 0.0 };
+                fx = fx.min((ball_frac + cushion).max(floor)).max(0.04);
             }
             fx = fx.clamp(0.04, 0.96);
         }
@@ -5808,8 +5862,14 @@ mod tests {
         ins("tight marking", &|i| i.tight_marking = true);
         // The detailed instructions.
         let adv = |name: &str, f: &dyn Fn(&mut Advanced)| check(name, &|s| f(&mut s.instructions.advanced));
-        adv("switch play more", &|a| a.switch_play = Amount::More);
-        adv("switch play less", &|a| a.switch_play = Amount::Less);
+        // A switch of play is a long ball across the pitch, a handful a
+        // match: it takes more than six matches for the instruction to show.
+        let base12 = fingerprint_n(&base_a, &b, 12);
+        for (name, amount) in [("switch play more", Amount::More), ("switch play less", Amount::Less)] {
+            let mut a = base_a.clone();
+            a.instructions.advanced.switch_play = amount;
+            assert_ne!(fingerprint_n(&a, &b, 12), base12, "{name} changed nothing");
+        }
         adv("half-spaces", &|a| a.half_spaces = true);
         adv("third-man runs", &|a| a.third_man_runs = true);
         adv("overload left", &|a| a.overload = Overload::Left);
