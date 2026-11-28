@@ -2347,36 +2347,50 @@ impl Engine {
         // How much of a forward run there is to lead: none when he is
         // standing or checking back, all of it at a jog and quicker.
         let running = ((forward - 1.0) / 3.0).clamp(0.0, 1.0);
-        let (lead, follow) = match self.instr(team).reception {
-            Reception::Balanced => (base * running, 0.7),
-            Reception::Feet => (base * 0.3 * running, 0.4),
+        // `stride`: how much of his run he is played into when he is only
+        // jogging. A man at full tilt is always played into his stride.
+        let (lead, stride, flat_out) = match self.instr(team).reception {
+            Reception::Balanced => (base * running, 0.5, 1.0),
+            Reception::Feet => (base * 0.3 * running, 0.0, 0.7),
             Reception::Space => {
                 // Into the path of the runner: further ahead, but a ball in
                 // behind the back line is for the runner's pace to win, not
                 // a free run on goal.
                 let ahead = self.to_frac(team, a.x) * self.length() + base;
                 let line = self.offside_line(team) * self.length();
-                ((base + (base * 0.5 + 0.5).min((line - ahead).max(0.0))) * running.max(0.35), 0.9)
+                ((base + (base * 0.5 + 0.5).min((line - ahead).max(0.0))) * running.max(0.35), 1.0, 1.0)
             }
         };
-        let t = (dist(self.ball_pos(), (a.x, a.y)) / 15.0).min(2.5);
-        let x = a.x + a.vx * t * follow + dir * lead;
-        let y = a.y + a.vy * t * follow;
+        // Where he will be when it gets there. One standing or jogging pulls
+        // up as it is played and takes it to feet; the faster he is going,
+        // the more of his run the ball has to be played into.
+        let d = dist(self.ball_pos(), (a.x, a.y));
+        let t = if d > 28.0 { d / 15.0 } else { self.ground_time(team, d) }.min(2.5);
+        let s = a.vx.hypot(a.vy);
+        let on = ((s - 2.0) / 3.0).clamp(0.0, 1.0);
+        let keep = stride + (flat_out - stride) * on;
+        let go = s * t;
+        let stop = (s * s / 14.0).min(go);
+        let ahead = stop + (go - stop) * keep;
+        let (ux, uy) = if s > 0.1 { (a.vx / s, a.vy / s) } else { (0.0, 0.0) };
+        let x = a.x + ux * ahead + dir * lead;
+        let y = a.y + uy * ahead;
         (x.clamp(1.0, self.length() - 1.0), y.clamp(1.0, self.width() - 1.0))
+    }
+
+    /// Roughly how long a pass along the ground of `d` metres from `team`
+    /// takes to get there.
+    fn ground_time(&self, team: usize, d: f32) -> f32 {
+        let tempo = f32::from(self.instr(team).tempo) / 100.0;
+        let arrive = 6.5 + 3.5 * tempo + if d > 18.0 { 1.5 } else { 0.0 };
+        let v0 = (arrive * arrive + 2.0 * 1.2 * self.friction() * d).sqrt();
+        2.0 * d / (v0 + arrive)
     }
 
     pub(super) fn pass(&mut self, c: usize, m: usize) {
         let team = self.agents[c].team;
         let from = self.ball_pos();
-        let raw_feet = self.pos(m);
-        let lead = self.lead_point(m);
-        let raw_d = dist(from, raw_feet).max(1.0);
-        // Simple short passes go cleanly to feet rather than over-leading a jogging teammate.
-        let target = if raw_d < 12.0 && self.instr(team).reception != Reception::Space {
-            (raw_feet.0 * 0.72 + lead.0 * 0.28, raw_feet.1 * 0.72 + lead.1 * 0.28)
-        } else {
-            lead
-        };
+        let target = self.lead_point(m);
         let d = dist(from, target).max(1.0);
         self.stats[team].passes += 1;
         self.note_pass(c, m, target);
@@ -3306,7 +3320,6 @@ impl Engine {
     /// from now, the point, and whether he gets there before the ball.
     fn intercept(&self, i: usize, max_z: f32) -> (f32, (f32, f32), bool) {
         let a = &self.agents[i];
-        let sp = self.max_speed(i) * 0.93;
         let lag = (a.react_at - self.clock).max(0.0) + 0.2;
         let t0 = self.clock - self.path_at;
         let (l, w) = (self.length(), self.width());
@@ -3322,12 +3335,50 @@ impl Engine {
             if p.z > max_z {
                 continue;
             }
-            let need = (dist((a.x, a.y), (p.x, p.y)) - 0.7).max(0.0) / sp + lag;
+            let need = self.reach_time(i, (p.x, p.y), 0.7) + lag;
             if need <= p.t - t0 {
                 return (p.t - t0, (p.x, p.y), true);
             }
         }
-        (dist((a.x, a.y), last) / sp + lag, last, false)
+        (self.reach_time(i, last, 0.0) + lag, last, false)
+    }
+
+    /// Seconds `i` needs to get within `reach` of `to`, from where he is and
+    /// the way he is moving. As in the movement model he has to swing his
+    /// momentum round before he can run at it: a man running the wrong way
+    /// has to stop first, and one already running that way is there sooner.
+    fn reach_time(&self, i: usize, to: (f32, f32), reach: f32) -> f32 {
+        let a = &self.agents[i];
+        let (dx, dy) = (to.0 - a.x, to.1 - a.y);
+        let full = (dx * dx + dy * dy).sqrt();
+        let d = full - reach;
+        if d <= 0.0 {
+            return 0.0;
+        }
+        let (ux, uy) = (dx / full, dy / full);
+        let vmax = self.max_speed(i).max(0.5) * 0.93;
+        let agile = self.move_attr(i, |x| x.agility);
+        let mut acc = 2.6 + 3.2 * self.move_attr(i, |x| x.acceleration) + agile;
+        let along = a.vx * ux + a.vy * uy;
+        let cur = a.vx.hypot(a.vy);
+        if cur > 1.8 {
+            let align = (along / cur).clamp(-1.0, 1.0);
+            if align < 0.35 {
+                acc *= 1.0 - ((0.35 - align) / 1.35).clamp(0.0, 1.0) * (0.36 - 0.12 * agile);
+            }
+        }
+        // The change of velocity he needs.
+        let (cx, cy) = (vmax * ux - a.vx, vmax * uy - a.vy);
+        let dv = (cx * cx + cy * cy).sqrt();
+        // Swinging the velocity round to full speed at the target, while
+        // the speed towards it climbs from `along` to full.
+        let t1 = dv / acc;
+        let s1 = 0.5 * (along + vmax) * t1;
+        if s1 >= d && t1 > 1e-3 {
+            let ap = ((vmax - along) / t1).max(0.1);
+            return ((-along + (along * along + 2.0 * ap * d).max(0.0).sqrt()) / ap).max(0.0);
+        }
+        t1 + (d - s1) / vmax
     }
 
     /// Who goes for a free ball, and where each of them runs to.

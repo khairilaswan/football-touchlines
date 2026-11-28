@@ -8,8 +8,12 @@ use fsw_core::model::{Id, StaffRole, World};
 use fsw_core::{generate, Pack};
 
 fn setup() -> (Pack, World, Career, Id) {
+    setup_seed(2026)
+}
+
+fn setup_seed(seed: u64) -> (Pack, World, Career, Id) {
     let pack = Pack::england();
-    let mut world = generate(&pack, 2026);
+    let mut world = generate(&pack, seed);
     let club = world.clubs.iter().filter(|c| c.tier == 2).max_by_key(|c| c.reputation).unwrap().id;
     let career = career::new_career(&mut world, club, Seat::club(false, true)).unwrap();
     (pack, world, career, club)
@@ -113,7 +117,9 @@ fn staff_can_be_hired_and_released() {
 
 #[test]
 fn every_club_has_a_page_and_history_after_a_season() {
-    let (pack, mut world, mut c, club) = setup();
+    // A seed where an untouched manager lasts the season (match engine
+    // changes moved the old one).
+    let (pack, mut world, mut c, club) = setup_seed(2028);
     for x in world.clubs.iter().map(|x| x.id).collect::<Vec<_>>() {
         let page = club_page::club_page(&world, &c, &pack, x).expect("a page");
         assert!(!page.squad.is_empty());
