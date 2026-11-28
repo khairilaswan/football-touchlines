@@ -126,6 +126,34 @@ impl Engine {
         }
     }
 
+    /// Where a ball the other side has crossed or lofted towards `k`'s goal
+    /// will come down to be played, once he has read its flight: he sets
+    /// himself for the header or the volley there, not for where the ball
+    /// happens to be in the air. He reads it a few tenths of a second after
+    /// it is struck, a good keeper sooner.
+    pub(super) fn keeper_read(&self, k: usize) -> Option<(f32, f32)> {
+        let team = self.agents[k].team;
+        let kick = self.kick;
+        if self.ball != Ball::Free || kick.team == team || !(kick.kind == KickKind::Cross || kick.air == 1) {
+            return None;
+        }
+        let read = (0.45 - 0.25 * self.attr(k, |a| a.gk_positioning)).max(0.1);
+        let w = ((self.clock - kick.at) / read).clamp(0.0, 1.0);
+        if w <= 0.0 {
+            return None;
+        }
+        let own = self.goal_centre(1 - team);
+        let now = self.clock - self.path_at;
+        let ahead: Vec<&PathPoint> = self.path.iter().filter(|p| p.t >= now).collect();
+        // Where it drops to head height, else (a low cross) where it comes
+        // nearest his goal.
+        let down = ahead.windows(2).find(|w| w[1].z < w[0].z && w[1].z <= 2.6 && dist((w[1].x, w[1].y), own) < 24.0).map(|w| w[1]);
+        let p = down.or_else(|| {
+            ahead.iter().copied().filter(|p| p.z <= 2.6 && dist((p.x, p.y), own) < 24.0).min_by(|a, b| dist((a.x, a.y), own).total_cmp(&dist((b.x, b.y), own)))
+        })?;
+        Some((self.bx + (p.x - self.bx) * w, self.by + (p.y - self.by) * w))
+    }
+
     fn refresh_path(&mut self) {
         self.path = self.body().path(self.friction(), 6.0, 0.1);
         self.path_at = self.clock;
@@ -609,8 +637,28 @@ impl Engine {
                 (n, RestartKind::FreeKickShot) => usize::from(n),
                 (n, _) => usize::from(n).min(3),
             };
-            let u = ((goal.0 - spot.0) / d_goal, (goal.1 - spot.1) / d_goal);
+            // The wall takes the near-post side: its end man stands on the
+            // line from the ball to just outside the near post, and it
+            // builds in towards the middle. From straight in front it takes
+            // one side and the keeper the other.
+            let mid = w / 2.0;
+            let half = GOAL_WIDTH / 2.0;
+            let near = if (spot.1 - mid).abs() < 1.0 {
+                if self.rng.chance(0.5) {
+                    1.0
+                } else {
+                    -1.0
+                }
+            } else {
+                (spot.1 - mid).signum()
+            };
+            let post = (goal.0, mid + near * (half + 0.3));
+            let dp = dist(spot, post).max(1.0);
+            let u = ((post.0 - spot.0) / dp, (post.1 - spot.1) / dp);
             let c = (spot.0 + u.0 * TEN_YARDS(), spot.1 + u.1 * TEN_YARDS());
+            // Across the line of the kick, towards the middle of the goal.
+            let across = (-u.1, u.0);
+            let inward = if across.0 * (goal.0 - c.0) + across.1 * (mid - c.1) >= 0.0 { across } else { (u.1, -u.0) };
             let mut wall: Vec<usize> =
                 self.on_pitch(def).into_iter().filter(|&i| self.agents[i].slot.position != GK && !up.contains(&i) && spots[i].is_none()).collect();
             if wall.len() < n {
@@ -619,16 +667,16 @@ impl Engine {
             wall.sort_by(|&a, &b| dist(self.pos(a), c).total_cmp(&dist(self.pos(b), c)));
             wall.truncate(n);
             for (j, &i) in wall.iter().enumerate() {
-                let off = (j as f32 - (n as f32 - 1.0) / 2.0) * 0.75;
-                spots[i] = Some((c.0 - u.1 * off, c.1 + u.0 * off));
+                let off = j as f32 * 0.75;
+                spots[i] = Some((c.0 + inward.0 * off, c.1 + inward.1 * off));
+            }
+            // The keeper takes the far side, a little across from the
+            // middle: near enough to get to the one that comes over the wall.
+            if let Some(gk) = self.keeper(def) {
+                let shift = if (spot.1 - mid).abs() < 2.0 { 0.8 } else { 1.15 };
+                spots[gk] = Some((gx - dir * 1.4, mid - near * shift));
             }
             self.wall = wall;
-            // GK aligns toward the far post (away from the wall's near-post coverage).
-            if let Some(gk) = self.keeper(def) {
-                let far_side = if spot.1 < w / 2.0 { 1.0 } else { -1.0 };
-                let shift = if (spot.1 - w / 2.0).abs() < 2.0 { 0.8 } else { 1.15 };
-                spots[gk] = Some((gx - dir * 1.4, (w / 2.0 + far_side * shift).clamp(w / 2.0 - 2.6, w / 2.0 + 2.6)));
-            }
             // Non-wall, non-counter defenders hold a crisp horizontal offside line
             // along the 18-yard edge (for non-cross free kicks).
             if r.kind != RestartKind::FreeKickCross {
@@ -2103,7 +2151,7 @@ impl Engine {
         let b = self.body();
         let d = dist(self.pos(k), (b.x, b.y));
         let top = 2.3 + 0.5 * self.attr(k, |a| a.aerial_reach);
-        let mut reach = if diving { 1.25 } else { 0.9 };
+        let mut reach = if diving { 1.15 } else { 0.9 };
         if b.z > top {
             return false;
         }
@@ -2122,10 +2170,17 @@ impl Engine {
         }
         let handling = self.attr(k, |a| a.handling);
         let reflexes = self.attr(k, |a| a.reflexes);
-        let stretch = d / reach;
+        // How far he has to stretch is how far from him the ball passes,
+        // not how far off it is when it first comes within reach: a shot
+        // straight at him is in reach a metre before it gets to him.
+        let kp = self.pos(k);
+        let (rx, ry) = (kp.0 - b.x, kp.1 - b.y);
+        let vh = b.vx.hypot(b.vy);
+        let pass_by = if vh > 1.0 && rx * b.vx + ry * b.vy > 0.0 { ((rx * b.vy - ry * b.vx) / vh).abs() } else { d };
+        let stretch = pass_by / reach;
         if shot {
-            let stop = (SAVE_BASE() - 0.25 * stretch * stretch - 0.01 * (v - 18.0).max(0.0)) * (0.75 + 0.3 * (0.5 * handling + 0.5 * reflexes));
-            if !self.rng.chance(f64::from(stop.clamp(0.12, 0.98))) {
+            let stop = (SAVE_BASE() - SAVE_STRETCH() * stretch.powf(2.5) - 0.012 * (v - 18.0).max(0.0)) * (0.8 + 0.25 * (0.5 * handling + 0.5 * reflexes));
+            if !self.rng.chance(f64::from(stop.clamp(0.1, 0.98))) {
                 // Gets a hand to it and no more: it loses its pace and
                 // may go anywhere, the net included.
                 self.bvx *= 0.6;
@@ -2137,7 +2192,9 @@ impl Engine {
                 self.refresh_path();
                 return false;
             }
-            self.settle_shot(ShotEnd::Saved(k));
+            // One he turns away that was going wide anyway is no save.
+            let heading_in = self.shot.is_some_and(|s| self.would_score(b, s.team));
+            self.settle_shot(if heading_in { ShotEnd::Saved(k) } else { ShotEnd::Off });
         } else if kick.team != team {
             self.agents[k].stats.rating += 0.05;
         }
@@ -2201,12 +2258,14 @@ impl Engine {
         let mut ty = y + self.rng.normal(0.0, f64::from((0.25 * (1.0 - posn)).max(0.01))) as f32;
         let mut react = (0.11 + 0.2 * (1.0 - reflexes)).max(0.05);
         if penalty {
-            // He has to guess before the ball is struck.
-            react = 0.0;
-            let reads = 0.36 + 0.16 * (0.5 * reflexes + 0.5 * posn) * (0.9 + 0.1 * self.sheets[team].drill.set_pieces);
+            // He has to guess before the ball is struck, and now and then
+            // he stands his ground. He goes as it is struck: the push-off
+            // takes a moment.
+            react = 0.1;
+            let reads = 0.33 + 0.16 * (0.5 * reflexes + 0.5 * posn) * (0.9 + 0.1 * self.sheets[team].drill.set_pieces);
             let side = if y >= mid { 1.0 } else { -1.0 };
             let side = if self.rng.chance(f64::from(reads)) { side } else { -side };
-            ty = mid + side * 1.7;
+            ty = if self.rng.chance(0.06) { mid } else { mid + side * 2.6 };
         } else {
             // Bodies in the way hide the ball.
             let bp = self.ball_pos();
@@ -2221,8 +2280,14 @@ impl Engine {
                 .min(2) as f32;
             react += 0.06 * unsighted;
         }
+        // How far across he gets: a dive covers so much, and a shot from
+        // further out gives him time for a step or two first.
+        let agile = self.move_attr(k, |a| a.agility);
+        let speed = DIVE_SPEED() * (0.8 + 0.4 * agile);
+        let travel = DIVE_TRAVEL() * (0.85 + 0.3 * agile);
+        let travel = travel + KEEPER_STEP() * (t - react - travel / speed).max(0.0);
         let a = &mut self.agents[k];
-        a.dive = Some((kx, ty));
+        a.dive = Some((kx, a.y + (ty - a.y).clamp(-travel, travel)));
         a.dive_at = self.clock + react;
         a.dive_until = self.clock + t + 0.3;
         self.spend_action_energy(k, 1.2);
@@ -2646,8 +2711,7 @@ impl Engine {
         let header = std::mem::take(&mut self.shot_header);
         let free_kick = std::mem::take(&mut self.shot_free_kick);
         let first_time = std::mem::take(&mut self.first_time);
-        let scale = if penalty { 1.0 } else { FINISH_SCALE() };
-        let xg_stat = (xg * scale).min(0.8);
+        let xg_stat = if penalty { xg } else { self.xg_stat(c, header, free_kick) };
         self.stats[team].shots += 1;
         self.stats[team].xg += xg_stat;
         let id = self.agents[c].player.id;
@@ -2719,21 +2783,32 @@ impl Engine {
             (1.35 + 0.9 * (1.0 - skill)).clamp(1.2, 2.4)
         } else if close_tap_in {
             (0.95 + 1.1 * (1.0 - skill)).clamp(0.85, 2.1)
+        } else if penalty {
+            // From the spot he has time to pick his corner.
+            (0.5 + 1.0 * (1.0 - skill) - if places { 0.15 } else { 0.0 }).clamp(0.4, 1.5)
+        } else if header {
+            // A header can't be steered into the corner like a shot with
+            // the foot: he goes for the goal well inside the post.
+            (0.8 + 1.2 * (1.0 - skill)).clamp(0.7, 2.0)
         } else {
             (0.45 + 1.5 * (1.0 - skill) - if places { 0.25 } else { 0.0 } + if powers { 0.3 } else { 0.0 }).clamp(0.3, 2.2)
         };
-        let ty = goal.1 + side * (half - margin);
+        // A penalty taker now and then goes down the middle.
+        let ty = if penalty && self.rng.chance(0.1) { goal.1 } else { goal.1 + side * (half - margin) };
         let mut tz = if open_goal || close_tap_in {
             self.rng.uniform(0.22, 0.72) as f32
+        } else if penalty && self.rng.chance(0.3) {
+            self.rng.uniform(1.2, 1.9) as f32
         } else if self.rng.chance(0.3) {
             self.rng.uniform(1.3, 2.0) as f32
         } else {
             self.rng.uniform(0.15, 1.0) as f32
         };
         let mut speed = if header {
-            10.0 + 7.0 * skill
+            // A header redirects the ball: part of its pace is the cross's.
+            (8.0 + 6.0 * skill + 0.35 * self.body().speed3()).min(24.0)
         } else if penalty {
-            21.0 + 5.0 * power
+            22.0 + 6.0 * power
         } else if open_goal && d < 12.0 {
             14.5 + 5.5 * skill
         } else {
@@ -2784,6 +2859,10 @@ impl Engine {
             sigma *= 1.5;
         }
         if penalty {
+            // From the spot, with all the time in the world.
+            sigma *= 0.2;
+        } else if free_kick {
+            // A dead ball he has placed and stepped back from.
             sigma *= 0.5;
         }
         if first_time {
@@ -2796,9 +2875,15 @@ impl Engine {
             sigma *= 0.9;
         }
         // The further out, the harder it is to pick a corner.
-        sigma *= 1.0 + 0.025 * (d - 10.0).clamp(0.0, 20.0);
+        sigma *= 1.0 + 0.012 * (d - 10.0).clamp(0.0, 20.0);
         let ang = (ty - from.1).atan2(goal.0 - from.0) + self.rng.normal(0.0, f64::from(sigma)) as f32;
-        let lift_sd = if open_goal || close_tap_in { 0.45 * sigma } else { 0.8 * sigma };
+        let lift_sd = if free_kick {
+            0.3 * sigma
+        } else if open_goal || close_tap_in || penalty {
+            0.45 * sigma
+        } else {
+            0.6 * sigma
+        };
         let vz = physics::lift_for(dd, z0, speed, tz) + self.rng.normal(0.0, f64::from(lift_sd)) as f32 * speed;
         self.bz = z0;
         let vel = (speed * ang.cos(), speed * ang.sin(), vz);
@@ -3451,8 +3536,12 @@ impl Engine {
                 let opp_t = best_out[1 - team].map(|b| b.1).unwrap_or(99.0);
                 let own_def_t = best_out[team].map(|b| b.1).unwrap_or(99.0);
                 let six_yard = dx_g <= 7.0 && dy_m <= 9.8;
+                // In his six-yard box his hands win a ball he gets to level
+                // with a forward; further out he has to be there first. A
+                // ball he can't reach, or a forward will get to first, he
+                // leaves and sets himself for the header instead.
                 let should_come = if in_box {
-                    (ok || six_yard) && (six_yard || (t + 0.35 < opp_t && t + 0.15 < own_def_t))
+                    ok && if six_yard { t < opp_t + 0.1 } else { t + 0.35 < opp_t && t + 0.15 < own_def_t }
                 } else {
                     // Sweeper-keeper outside the box: only rush if decisively beating everyone.
                     ok && t + 0.70 < opp_t && t + 0.45 < own_def_t
@@ -3505,8 +3594,13 @@ impl Engine {
             }
         }
         if let Some(g) = self.claim.filter(|&g| self.agents[g].on_pitch && !out.iter().any(|x| x.0 == g)) {
-            let (_, p, ok) = self.intercept(g, 2.6);
-            out.push((g, if ok { p } else { k.target }));
+            // He called for it, but he stays on his line once it is plain
+            // that he won't get there, or that a forward will get there first.
+            let (t, p, ok) = self.intercept(g, 2.6);
+            let opp_t = best_out[1 - self.agents[g].team].map(|b| b.1).unwrap_or(99.0);
+            if ok && t < opp_t + 0.2 {
+                out.push((g, p));
+            }
         }
         let crossed = k.kind == KickKind::Cross;
         out.into_iter()
@@ -4179,6 +4273,9 @@ impl Engine {
             let urgency = dist(self.pos(i), target);
             let effort = self.effort_mode(i);
             let transitioning = (!defending && self.just_won(team)) || (defending && self.just_lost(team));
+            // A keeper with the ball near his goal sets himself with a few
+            // quick steps, not a jog across.
+            let keeper_set = self.agents[i].slot.position == GK && dist(self.ball_pos(), self.goal_centre(1 - team)) < 35.0;
             let cruise = (energy::SPRINT_SPEED() - 0.15).max(2.5);
             let mut speed = if effort > 0 && urgency > 5.5 {
                 max * 0.94
@@ -4188,6 +4285,8 @@ impl Engine {
                 } else {
                     max * 0.82
                 }
+            } else if defending && keeper_set {
+                (urgency * 3.0).min(max * 0.85)
             } else if defending {
                 (urgency * 1.6).min(max * 0.85)
             } else if showing {
@@ -4195,7 +4294,9 @@ impl Engine {
             } else {
                 (urgency * 0.9).min(max * 0.6)
             };
-            speed = speed.min(self.shape_pace(i, target, defending, transitioning));
+            if !(defending && keeper_set) {
+                speed = speed.min(self.shape_pace(i, target, defending, transitioning));
+            }
             // Automatic & touchline energy conservation during routine off-ball repositioning:
             // let players cruise in the refill zone so they enter decisive moments with energy.
             let cap = energy_cap(self.agents[i].fitness);
@@ -4397,7 +4498,7 @@ impl Engine {
                     // A dive: one burst, no steering.
                     let (dx, dy) = (to.0 - a.x, to.1 - a.y);
                     let d = (dx * dx + dy * dy).sqrt();
-                    let sp = (5.2 + 2.8 * agile) * dive_phys;
+                    let sp = DIVE_SPEED() * (0.8 + 0.4 * agile) * dive_phys;
                     if d > 0.05 {
                         let step = (sp * DT).min(d);
                         a.x += dx / d * step;
