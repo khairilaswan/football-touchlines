@@ -507,6 +507,24 @@ crate::knobs! {
     /// press the ball back out or to break. A defensive mentality and a
     /// tracking role bring them deeper.
     FORWARD_HOLD: f32 = 0.40;
+    /// Metres from his own goal within which the ball is close enough for
+    /// a player caught upfield to sprint back flat out; further away he
+    /// runs back less hard, and a midfielder or forward jogs.
+    RECOVERY_DANGER: f32 = 30.0;
+    /// Seconds' start a player wants over the nearest opponent when he
+    /// goes for a free ball. With more than that in hand he runs only as
+    /// hard as he needs to; with less, it is a race and he goes flat out.
+    CHASE_MARGIN: f32 = 0.8;
+    /// How many of the other side can be goal-side of the ball when it is
+    /// won for the forwards still to sprint on the break: with fewer back
+    /// it is a counter, with more the side builds instead.
+    BREAK_BACK: f32 = 7.0;
+    /// Metres the back line drops off when nobody is closing down the man
+    /// on the ball and he could play it in behind them.
+    LINE_DROP: f32 = 6.0;
+    /// Metres the back line steps up together when the man on the ball is
+    /// closed down, has his back to goal or has just had it played back.
+    LINE_STEP: f32 = 3.0;
     /// Calibration: how often a challenge is a foul.
     FOUL_RATE: f32 = 1.8;
     /// Calibration: how much rarer fouls are inside the box.
@@ -752,6 +770,9 @@ struct LiveShot {
     set_piece: Option<usize>,
     /// Index in `an.passes` of the key pass that created this shot, if any.
     key_pass_idx: Option<usize>,
+    /// An outfield player has got something on it. It is still the
+    /// shooter's if it goes in; otherwise it goes down as blocked.
+    blocked: bool,
 }
 
 enum ShotEnd {
@@ -2817,6 +2838,50 @@ impl Engine {
         deeper < usize::from(n)
     }
 
+    /// How far a defending side's back line steps up (+) or drops off (-)
+    /// from where the ball's position puts it, as a share of the pitch.
+    /// With nobody closing down the man on the ball, facing their goal with
+    /// the ball in front of them, they drop off to take away the space in
+    /// behind, more against a passer who can find it. Once he is closed
+    /// down, turned away from their goal or has just had it played back,
+    /// they step up together and squeeze the space between the lines.
+    fn line_shift(&self, def: usize) -> f32 {
+        let Ball::Held(c) = self.ball else { return 0.0 };
+        if self.agents[c].team == def || self.agents[c].slot.position == GK {
+            return 0.0;
+        }
+        let l = self.length();
+        let ball = self.to_frac(def, self.agents[c].x);
+        if ball > 0.7 {
+            return 0.0;
+        }
+        // His speed towards our goal: running away from it, his back is to it.
+        let towards = if self.attack_goal_x(1 - def) > self.agents[c].x { self.agents[c].vx } else { -self.agents[c].vx };
+        let turned = towards < -1.0;
+        let fresh = self.clock - self.received_at;
+        let back = self.received_back && fresh < 2.5;
+        let free = (1.0 - self.pressure(c, 4.0)).clamp(0.0, 1.0);
+        let (mut drop, mut step) = (LINE_DROP(), LINE_STEP());
+        match self.instr(def).line_behaviour {
+            LineBehaviour::StepUp => {
+                drop *= 0.6;
+                step *= 1.4;
+            }
+            LineBehaviour::DropOff => {
+                drop *= 1.3;
+                step *= 0.6;
+            }
+            LineBehaviour::Balanced => {}
+        }
+        let shift = if turned || back {
+            step
+        } else {
+            let eye = self.attr(c, |a| a.passing).max(self.attr(c, |a| a.vision));
+            step * (1.0 - free) - drop * free * (0.5 + 0.5 * eye)
+        };
+        shift / l
+    }
+
     /// How deep a centre-forward holds when his side defends deep, as a
     /// share of the pitch from his own goal line.
     fn forward_hold(&self, i: usize) -> f32 {
@@ -2906,6 +2971,18 @@ impl Engine {
                 LineBehaviour::StepUp if matches!(slot.position, CB | LB | RB) && ball_frac > 0.35 => fx += 0.025,
                 LineBehaviour::DropOff if matches!(slot.position, CB | LB | RB) && ball_frac > 0.3 => fx -= 0.03,
                 _ => {}
+            }
+            // The back line moves as one with the pressure on the ball, and
+            // the midfield goes with it to keep the space between them.
+            let unit = match pos {
+                CB | LB | RB => 1.0,
+                DM => 0.7,
+                CM => 0.5,
+                _ => 0.0,
+            };
+            if unit > 0.0 {
+                let shift = self.line_shift(team) * unit;
+                fx = if shift < 0.0 { (fx + shift).max(fx.min(0.1)) } else { (fx + shift).min((ball_frac - 4.0 / self.length()).max(fx)) };
             }
             // Pressing the keeper's short options: the front players push up
             // onto the defenders.
