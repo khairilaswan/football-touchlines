@@ -1115,6 +1115,9 @@ impl Engine {
     /// Books a shot once it is known how it ended.
     fn settle_shot(&mut self, end: ShotEnd) {
         let Some(s) = self.shot.take() else { return };
+        // A shot an outfield player got something on is a blocked shot,
+        // whoever plays the ball next, unless it still goes in.
+        let end = if s.blocked && !matches!(end, ShotEnd::Goal) { ShotEnd::Blocked } else { end };
         let goal = matches!(end, ShotEnd::Goal);
         let on_target = goal || matches!(end, ShotEnd::Saved(_));
         let player = self.agents[s.shooter].player.id;
@@ -1536,6 +1539,11 @@ impl Engine {
             if i == k.kicker && since < if k.kind == KickKind::Touch { 0.3 } else { 0.9 } {
                 continue;
             }
+            // A keeper in his area deals with a shot with his hands (see
+            // `keeper_contact`); one it is out of reach of cannot block it.
+            if shot && a.team != k.team && self.keeper_in_box(i) {
+                continue;
+            }
             let d = dist((a.x, a.y), bp);
             if d < 1.4 || (shot && a.team != k.team && d < 1.4 + BLOCK_SLIDE()) {
                 near.push((i, d));
@@ -1788,8 +1796,11 @@ impl Engine {
         let team = self.agents[i].team;
         let mut back = 0.0f32;
         let mut glance = false;
-        if self.shot.is_some_and(|s| s.team != team) {
-            self.settle_shot(ShotEnd::Blocked);
+        let blocking = self.shot.is_some_and(|s| s.team != team);
+        if let Some(s) = self.shot.as_mut().filter(|s| s.team != team) {
+            // The shot is not over: if it goes in off him it is still the
+            // shooter's goal, as it would be in any match report.
+            s.blocked = true;
             self.agents[i].stats.rating += 0.06;
             // A blocked shot mostly comes back off the defender; now and then
             // it glances on past him, well wide of where it was going.
@@ -1816,6 +1827,12 @@ impl Engine {
         let vz = self.rng.uniform(0.0, 3.0) as f32;
         self.agents[i].busy = 0.3;
         self.loose_ball(Some(i), (sp * ang.cos(), sp * ang.sin(), vz));
+        // The keeper has to react again to a shot that has changed course,
+        // unless he is already on his way down.
+        let set = self.keeper(team).is_some_and(|k| !self.diving(k) && self.agents[k].busy <= 0.0);
+        if blocking && set {
+            self.keeper_reacts(team, false);
+        }
     }
 
     /// The ball at head height among players.
@@ -2789,7 +2806,8 @@ impl Engine {
         self.launch(c, vel, KickKind::Shot, None, (goal.0, ty));
         self.bspin = shot_spin;
         self.last_passer = assist;
-        self.shot = Some(LiveShot { shooter: c, team, xg: xg_stat, minute, stoppage, frame, on_target, header, penalty, at, set_piece, key_pass_idx });
+        self.shot =
+            Some(LiveShot { shooter: c, team, xg: xg_stat, minute, stoppage, frame, on_target, header, penalty, at, set_piece, key_pass_idx, blocked: false });
         self.keeper_reacts(1 - team, penalty);
     }
 
@@ -3313,7 +3331,7 @@ impl Engine {
     }
 
     /// Who goes for a free ball, and where each of them runs to.
-    fn pick_chasers(&mut self) -> Vec<(usize, (f32, f32))> {
+    fn pick_chasers(&mut self) -> Vec<(usize, (f32, f32), f32)> {
         if self.clock - self.path_at > 0.8 {
             self.refresh_path();
         }
@@ -3322,6 +3340,11 @@ impl Engine {
         let lofted = self.bz > HEAD_LOW() || self.bvz > 2.0;
         let mut out: Vec<(usize, (f32, f32))> = Vec::new();
         let mut best_out: [Option<(usize, f32, (f32, f32), bool)>; 2] = [None; 2];
+        // Whether the ball is running out of play before anyone can get to
+        // it, and the soonest each side can get to it if not.
+        let (l, w) = (self.length(), self.width());
+        let going_out = k.kind != KickKind::Shot && self.path.last().is_some_and(|p| p.x < -0.5 || p.x > l + 0.5 || p.y < -0.5 || p.y > w + 0.5);
+        let mut first = [f32::INFINITY; 2];
         // (idx, raw_t, intercept_pt, ok, in_box, dx_from_goal, dy_from_mid)
         let mut gk_cand: [Option<(usize, f32, (f32, f32), bool, bool, f32, f32)>; 2] = [None; 2];
         for i in 0..self.agents.len().min(22) {
@@ -3357,8 +3380,14 @@ impl Engine {
                 let in_sweep = sweep > 0.25 && dx_g <= (16.5 + 3.5 * sweep) && dy_m <= 19.0;
                 if in_box || in_sweep {
                     gk_cand[team] = Some((i, t, p, ok, in_box, dx_g, dy_m));
+                    if ok || !going_out {
+                        first[team] = first[team].min(t);
+                    }
                 }
                 continue;
+            }
+            if ok || !going_out {
+                first[team] = first[team].min(t);
             }
             let rank = t + if ok { 0.0 } else { 4.0 };
             if best_out[team].is_none_or(|b| rank < b.1) {
@@ -3428,7 +3457,40 @@ impl Engine {
             let (_, p, ok) = self.intercept(g, 2.6);
             out.push((g, if ok { p } else { k.target }));
         }
-        out
+        let crossed = k.kind == KickKind::Cross;
+        out.into_iter()
+            .map(|(i, p)| {
+                let max = self.max_speed(i);
+                let pace =
+                    if crossed || self.agents[i].slot.position == GK { max } else { self.chase_pace(i, p, lofted, going_out, first[1 - self.agents[i].team]) };
+                (i, p, pace)
+            })
+            .collect()
+    }
+
+    /// How hard a player runs for a free ball. When it is a race he goes
+    /// flat out. A man who will be there well before anyone from the other
+    /// side (`theirs`, the soonest they can get to it) runs only as hard as
+    /// he needs to and arrives with time on the ball; if he eases off too
+    /// much the race tightens, and he speeds up again. A ball running out
+    /// of play that nobody can reach he follows at a run.
+    fn chase_pace(&self, i: usize, p: (f32, f32), lofted: bool, going_out: bool, theirs: f32) -> f32 {
+        let max = self.max_speed(i);
+        let max_z = if lofted { self.head_reach(i) } else { HEAD_LOW() };
+        let (t, _, ok) = self.intercept(i, max_z);
+        let margin = CHASE_MARGIN();
+        let floor = (JOG_SPEED() * self.graft(i)).min(max);
+        if !ok && going_out {
+            return (floor * 1.5).min(max);
+        }
+        if theirs - t <= margin {
+            return max;
+        }
+        let a = &self.agents[i];
+        let lag = (a.react_at - self.clock).max(0.0) + 0.2;
+        let run = (dist((a.x, a.y), p) - 0.7).max(0.0);
+        let time = (theirs - margin - lag).max(0.1);
+        (run / time / 0.93 * 1.1).clamp(floor, max)
     }
 
     pub(super) fn move_players(&mut self) {
@@ -3470,27 +3532,101 @@ impl Engine {
             let needed_behind = dist(target, own) < dist(bp, own) + 4.0;
             let caught_out = dist(p, own) > dist(bp, own) - 2.0;
             if needed_behind && caught_out && (urgency > 4.0 - 8.0 * (graft - 1.0) || transitioning) {
-                // A player whose legs have gone (or who is carrying a knock)
-                // may already be jogging at his top speed.
-                return (urgency * 1.4).clamp(jog, (max * (0.9 * graft).min(0.97)).max(jog));
+                // How hard he runs back depends on the danger and on his
+                // job: with the ball near his goal, or the other side
+                // breaking at it, he gets back as fast as he can; with it
+                // far away a midfielder or a forward jogs back into the
+                // shape. A player whose legs have gone (or who is carrying
+                // a knock) may already be jogging at his top speed.
+                let sprint = (max * (0.9 * graft).min(0.97)).max(jog);
+                let top = jog + (sprint - jog) * self.recovery_need(i, transitioning);
+                return (urgency * 1.4).clamp(jog, top);
             }
             // Sliding with the play near the ball is quick, but it is not a sprint.
             return (urgency * 1.2).max(jog.min(urgency * 0.9)).min(hurry);
         }
-        // In possession, the break after winning it is the time to go.
+        // In possession, the break after winning it is the time to go, if
+        // there is a break on and he is one of those whose job is to go.
         let ahead = self.to_frac(team, p.0) > self.to_frac(team, bp.0);
         if transitioning && ahead {
-            return max * (0.88 * graft).min(0.97);
+            let need = self.break_need(i);
+            if need > 0.0 {
+                let sprint = max * (0.88 * graft).min(0.97);
+                let top = jog + (sprint - jog) * need;
+                return (urgency * 1.4).clamp(jog.min(urgency), top.max(hurry));
+            }
         }
         // A run: the third man going beyond, or a forward attacking the
         // space on the last defender's shoulder.
         let fwd = (self.to_frac(team, target.0) - self.to_frac(team, p.0)) * self.length();
         let third_man = self.runner[team].is_some_and(|(r, until)| r == i && self.clock < until);
         let on_line = self.to_frac(team, target.0) > self.offside_line(team) - 0.04 - 0.3 * (graft - 1.0);
-        if fwd > 4.0 && (third_man || on_line) {
-            return max * (0.85 * graft).min(0.95);
+        if fwd > 4.0 && (third_man || (on_line && self.pass_on(i, target))) {
+            let sprint = max * (0.85 * graft).min(0.95);
+            return (urgency * 1.6).clamp(jog, sprint.max(jog));
         }
         (urgency * 1.0).max(jog.min(urgency * 0.9)).min(hurry)
+    }
+
+    /// How much a recovery run matters, 0 (jog back) to 1 (flat out): the
+    /// danger, from how near the ball is to his goal and whether the other
+    /// side is breaking, times how much his job is to be behind the ball.
+    fn recovery_need(&self, i: usize, transitioning: bool) -> f32 {
+        let team = self.agents[i].team;
+        let bd = dist(self.ball_pos(), self.goal_centre(1 - team));
+        let danger = RECOVERY_DANGER();
+        let near = ((danger + 25.0 - bd) / 25.0).clamp(0.0, 1.0);
+        let breaking = if transitioning { 0.4 * ((danger + 50.0 - bd) / 30.0).clamp(0.0, 1.0) } else { 0.0 };
+        let (job, floor) = match self.agents[i].slot.position {
+            GK | CB | LB | RB | DM => (1.0, 0.35),
+            CM => (0.85, 0.15),
+            AM | LW | RW => (0.6, 0.0),
+            ST => (0.3, 0.0),
+        };
+        // A role that tracks back takes the job more seriously.
+        let job = job + (-4.0 * self.beh(i).defend_x).max(0.0);
+        ((near + breaking).min(1.0) * job * self.graft(i)).clamp(floor, 1.0)
+    }
+
+    /// Whether a team-mate on the ball could play a pass into a run to
+    /// `to`: he has it under control, nobody is on top of him, and the run
+    /// is within his range. A forward times his run in behind for that
+    /// moment rather than setting off while the ball is still being won.
+    fn pass_on(&self, i: usize, to: (f32, f32)) -> bool {
+        let Ball::Held(c) = self.ball else { return false };
+        if c == i || self.agents[c].team != self.agents[i].team {
+            return false;
+        }
+        let range = 25.0 + 20.0 * self.attr(c, |a| a.passing).max(self.attr(c, |a| a.vision));
+        self.clock - self.held_at > 0.3 && self.pressure(c, 3.0) < 0.5 && dist(self.pos(c), to) < range
+    }
+
+    /// How much a player in possession just after winning the ball needs to
+    /// sprint forward, 0 (he moves up into the shape) to 1 (flat out). It
+    /// is a counter-attack when few of the other side are goal-side of the
+    /// ball; most balls won in midfield find them still in shape behind
+    /// it. The forwards break first, then the midfielders who get forward;
+    /// centre-backs step up rather than sprint.
+    fn break_need(&self, i: usize) -> f32 {
+        let team = self.agents[i].team;
+        let g = self.goal_centre(team);
+        let bd = dist(self.ball_pos(), g);
+        let back = self.on_pitch(1 - team).into_iter().filter(|&o| self.agents[o].slot.position != GK && dist(self.pos(o), g) < bd).count() as f32;
+        let mut on = ((BREAK_BACK() - back) / 3.0).clamp(0.0, 1.0);
+        match self.instr(team).on_win {
+            OnWin::Counter => on = (on + 0.25 * (0.5 + self.sheets[team].drill.transition)).min(1.0),
+            OnWin::HoldShape => on *= 0.5,
+            OnWin::Balanced => {}
+        }
+        let job = match self.agents[i].slot.position {
+            ST | LW | RW | AM => 1.0,
+            CM => 0.7,
+            LB | RB => 0.45,
+            DM => 0.3,
+            GK | CB => 0.0,
+        };
+        let job = job + 0.3 * self.beh(i).runs;
+        (on * job * self.graft(i)).clamp(0.0, 1.0)
     }
 
     /// Speed for staying with a man: his pace, plus enough to close the gap.
@@ -3709,7 +3845,7 @@ impl Engine {
             }
         }
         self.pressers = pressers.clone();
-        let chase: Vec<(usize, (f32, f32))> = if self.ball == Ball::Free { self.pick_chasers() } else { Vec::new() };
+        let chase: Vec<(usize, (f32, f32), f32)> = if self.ball == Ball::Free { self.pick_chasers() } else { Vec::new() };
         self.chasers = chase.iter().map(|c| c.0).collect();
 
         // Cover the gaps: an attacker near goal whom no defender's zone already
@@ -3828,8 +3964,8 @@ impl Engine {
                 }
                 continue;
             }
-            if let Some(&(_, p)) = chase.iter().find(|c| c.0 == i) {
-                moves.push((i, p, max));
+            if let Some(&(_, p, pace)) = chase.iter().find(|c| c.0 == i) {
+                moves.push((i, p, pace));
                 continue;
             }
             // A player who has not yet seen where the ball went carries on.
