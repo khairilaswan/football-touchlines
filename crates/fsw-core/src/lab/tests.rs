@@ -315,3 +315,43 @@ fn ceilings_name_real_attributes() {
         seen.push(c.attr);
     }
 }
+
+#[test]
+fn moments_after_a_substitution_name_the_player_on() {
+    use crate::matchsim::EventKind;
+    let w = world();
+    let s = setup(w);
+    let pool = Pool { world: w, extras: &[] };
+    let all = Rules { on: RULES.iter().map(|r| r.id.to_string()).collect(), ..Default::default() };
+    let seg = segment(&pool, None, &s, &all, 0, "all rules").unwrap().0;
+    let (mut subs, mut checked) = (0, 0);
+    let mut wrong = Vec::new();
+    for seed in 100..106 {
+        // Background runs play in long steps, so most substitutions fall inside one.
+        let f = live::play(&seg, seed, false);
+        let changes: Vec<(u32, Id, Id)> = f
+            .outcome
+            .events
+            .iter()
+            .filter_map(|e| match e.kind {
+                EventKind::Substitution { off, on } => Some((e.frame, off, on)),
+                _ => None,
+            })
+            .collect();
+        subs += changes.len();
+        for m in &f.marks {
+            let Some(p) = m.player else { continue };
+            for &(at, off, on) in &changes {
+                if (p == off && m.frame > at) || (p == on && m.frame < at) {
+                    wrong.push((seed, m.rule.clone(), m.minute, p));
+                }
+                if m.frame > at && (p == on || p == off) {
+                    checked += 1;
+                }
+            }
+        }
+    }
+    assert!(subs > 0, "no substitutions in six matches");
+    assert!(checked > 0, "no moment named a player after a substitution in six matches");
+    assert!(wrong.is_empty(), "moments named a player who was not on: {wrong:?}");
+}
