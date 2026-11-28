@@ -9,7 +9,7 @@ use super::metrics::{self, PlayerRow};
 use super::probe::Probe;
 use super::side::Mood;
 use super::watch::{Mark, Rules, Tracker};
-use crate::matchsim::engine::{LiveChunk, LiveMatch, LiveSnapshot, MatchCommand, Note};
+use crate::matchsim::engine::{LiveChunk, LiveMatch, LiveSnapshot, MatchCommand, Note, SlotPositions};
 use crate::matchsim::{MatchAnalysis, MatchConditions, MatchEvent, MatchOutcome, PeriodMark, Replay, TeamSheet};
 use crate::model::{Id, Position};
 use crate::tuning::{with_values, Values};
@@ -81,12 +81,20 @@ pub struct Finished {
     pub marks: Vec<Mark>,
 }
 
-fn positions(sheets: &[TeamSheet; 2]) -> [[Position; 11]; 2] {
+/// The probe's slot positions: a keeper in each side's first slot, and an
+/// empty slot read as a midfielder.
+fn probe_positions(slots: &SlotPositions) -> [[Position; 11]; 2] {
     let mut out = [[Position::CM; 11]; 2];
-    for (t, s) in sheets.iter().enumerate() {
-        for k in 0..11 {
-            out[t][k] = s.slots.get(k).map(|x| x.position).unwrap_or(if k == 0 { Position::GK } else { Position::CM });
+    for (row, side) in out.iter_mut().zip(slots) {
+        if side.iter().all(Option::is_none) {
+            continue;
         }
+        for (o, s) in row.iter_mut().zip(side) {
+            if let Some(p) = s {
+                *o = *p;
+            }
+        }
+        row[0] = Position::GK;
     }
     out
 }
@@ -127,7 +135,7 @@ impl LabMatch {
         let (fps, fl) = (m.fps(), m.frame_len());
         let team = seg.sheets.iter().enumerate().flat_map(|(t, s)| s.starters.iter().chain(&s.bench).map(move |p| (p.id, t))).collect();
         LabMatch {
-            probe: Probe::new(pitch.0, pitch.1, fps, fl, positions(&seg.sheets)),
+            probe: Probe::new(pitch.0, pitch.1, fps, fl, probe_positions(&m.slot_positions())),
             tracker: Tracker::new(&seg.rules, &seg.sheets, pitch, fps, fl),
             m,
             values,
@@ -191,23 +199,32 @@ impl LabMatch {
     }
 
     fn refresh(&mut self, snap: &LiveSnapshot) {
-        let mut pos = [[Position::CM; 11]; 2];
+        let mut slots: SlotPositions = [[None; 11]; 2];
         for p in snap.players.iter() {
             if let Some(s) = p.slot {
                 let s = usize::from(s);
                 if s < 22 {
-                    pos[s / 11][s % 11] = p.position;
+                    slots[s / 11][s % 11] = Some(p.position);
                 }
             }
         }
-        for (t, row) in pos.iter_mut().enumerate() {
-            if snap.players.iter().all(|p| p.slot.map(|s| usize::from(s) / 11) != Some(t)) {
-                continue;
-            }
-            row[0] = Position::GK;
-        }
-        self.probe.set_positions(pos);
+        self.probe.set_positions(probe_positions(&slots));
         self.tracker.set_players(&snap.players);
+    }
+
+    /// Feeds a step's frames to the probe, with each change of positions
+    /// from the frame it shows in, so the numbers do not depend on how long
+    /// the steps are.
+    fn feed_probe(&mut self, chunk: &LiveChunk) {
+        let fl = self.frame_len();
+        let mut from = 0;
+        for (frame, slots) in &chunk.shapes {
+            let to = (frame.saturating_sub(chunk.first_frame) as usize * fl).clamp(from, chunk.frames.len());
+            self.probe.feed(&chunk.frames[from..to]);
+            self.probe.set_positions(probe_positions(slots));
+            from = to;
+        }
+        self.probe.feed(&chunk.frames[from..]);
     }
 
     /// The numbers so far.
@@ -239,7 +256,7 @@ impl LabMatch {
             self.clock += s;
             let fl = self.frame_len();
             let n = (chunk.frames.len() / fl) as u32;
-            self.probe.feed(&chunk.frames);
+            self.feed_probe(&chunk);
             self.tracker.add_periods(&chunk.periods);
             self.tracker.feed(&chunk.frames, &chunk.events, &chunk.notes);
             self.refresh(&chunk.snapshot);

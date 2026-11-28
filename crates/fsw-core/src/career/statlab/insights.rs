@@ -195,7 +195,8 @@ fn facts(s: &Summary, window: (u16, u16)) -> Vec<(Fact, u32)> {
         }
         if s.n >= 3 && s.l == s.n {
             out.push((Fact::AllLost, s.n));
-        } else if s.n >= 4 && s.w == 0 {
+        } else if s.n >= 4 && s.w == 0 && s.l > 0 {
+            // All draws reads as unbeaten (as the query's headline says).
             out.push((Fact::NeverWon, s.n));
         }
     }

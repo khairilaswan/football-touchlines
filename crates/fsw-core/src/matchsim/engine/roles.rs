@@ -216,7 +216,7 @@ impl Engine {
     }
 
     /// The deepest outfield teammate other than `i`.
-    fn deepest_other(&self, team: usize, i: usize) -> Option<f32> {
+    pub(super) fn deepest_other(&self, team: usize, i: usize) -> Option<f32> {
         self.on_pitch(team).into_iter().filter(|&j| j != i && self.agents[j].slot.position != GK).map(|j| self.to_frac(team, self.agents[j].x)).reduce(f32::min)
     }
 

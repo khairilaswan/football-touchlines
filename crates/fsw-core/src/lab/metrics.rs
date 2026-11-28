@@ -208,7 +208,7 @@ pub static CATALOGUE: &[MetricDef] = &[
     // Possession and pressing
     m("possession_lost", "Possession lost", "Possession", "n", 0, Sum, "probe", "Times the ball went from this side to the other (from the frames)."),
     m("live_possession", "Possession (frames)", "Possession", "pct", 1, Mean, "probe", "Share of frames on the ball, measured from player positions."),
-    m("high_turnovers", "High turnovers", "Possession", "n", 1, Sum, "analysis", "Balls taken off a settled opponent in their half."),
+    m("high_turnovers", "High turnovers", "Possession", "n", 1, Sum, "analysis", "Balls taken off a settled opponent within 40 m of their goal."),
     m("counter_press_wins", "Counter-press wins", "Possession", "n", 1, Sum, "analysis", "Balls won back within five seconds of losing them."),
     banded(
         m("ppda", "PPDA", "Possession", "n", 1, Mean, "analysis", "Opponent passes in their own 60% per defensive action there: lower means a harder press."),

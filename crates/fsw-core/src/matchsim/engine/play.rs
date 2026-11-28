@@ -952,7 +952,8 @@ impl Engine {
             if self.clock > 1.0 && theirs < 5.0 && ours >= 3.0 {
                 self.an.teams[team].counter_press_wins += 1;
             }
-            if self.clock > 1.0 && theirs >= 3.0 && self.to_frac(team, self.agents[i].x) > 0.5 {
+            // A high turnover, as Opta counts it: within 40 m of their goal.
+            if self.clock > 1.0 && theirs >= 3.0 && (1.0 - self.to_frac(team, self.agents[i].x)) * self.length() < 40.0 {
                 self.an.teams[team].high_turnovers += 1;
             }
             self.won_at[team] = self.clock;
@@ -3793,6 +3794,191 @@ impl Engine {
         (need * 1.15).clamp(WALK_SPEED(), cap.max(WALK_SPEED()))
     }
 
+    /// Where defender `i` stands to mark `o`: `gap` metres goal-side of
+    /// him and leaning to the side the ball is on, a step ahead of where he
+    /// is going. While an opponent has the ball at his feet, a defender of
+    /// the back line does not follow his man back past the line it holds:
+    /// a forward who goes beyond it is offside.
+    pub(super) fn mark_spot(&self, i: usize, o: usize, gap: f32, cap: Option<f32>) -> (f32, f32) {
+        let team = self.agents[i].team;
+        let own = self.goal_centre(1 - team);
+        let oa = &self.agents[o];
+        let op = (oa.x + oa.vx * 0.3, oa.y + oa.vy * 0.3);
+        let unit = |v: (f32, f32)| {
+            let n = v.0.hypot(v.1);
+            if n > 0.1 {
+                (v.0 / n, v.1 / n)
+            } else {
+                (0.0, 0.0)
+            }
+        };
+        let g = unit((own.0 - op.0, own.1 - op.1));
+        let bp = self.ball_pos();
+        let to_ball = unit((bp.0 - op.0, bp.1 - op.1));
+        let u = unit((0.75 * g.0 + 0.25 * to_ball.0, 0.75 * g.1 + 0.25 * to_ball.1));
+        let u = if u == (0.0, 0.0) { g } else { u };
+        let mut spot = (op.0 + u.0 * gap, op.1 + u.1 * gap);
+        if matches!(self.agents[i].slot.position, CB | LB | RB) && matches!(self.ball, Ball::Held(_) | Ball::Dead) {
+            let ball = self.to_frac(team, self.def_ref(team).0);
+            // A team-mate already deeper than the line plays the forwards
+            // on: then he goes with his man as far as that.
+            let deepest = self.deepest_other(team, i).unwrap_or(1.0);
+            let hold = (self.hold_line(ball).min((ball - 0.045).max(0.04)) - 0.5 / self.length()).min(deepest);
+            if self.to_frac(team, spot.0) < hold {
+                spot.0 = self.to_x(team, hold);
+            }
+        }
+        if let Some(cap) = cap {
+            if self.to_frac(team, spot.0) > cap {
+                spot.0 = self.to_x(team, cap);
+            }
+        }
+        // A midfielder in his own half stays goal-side of the ball: a man
+        // behind it he screens from in front, cutting off the ball back.
+        let ball = self.to_frac(team, self.def_ref(team).0);
+        if !self.beh(i).outlet && self.in_midfield(i, self.agents[i].oop_slot.x, ball) {
+            spot = self.goal_side(team, spot);
+        }
+        spot
+    }
+
+    /// The defending side's marking picture: who picks up whom among the
+    /// opponents off the ball, as (defender, attacker, gap in metres
+    /// goal-side). Players already busy (closing down, going for the ball,
+    /// screening a pass) and those with a marking order of their own are
+    /// left out, and so are the attackers already taken.
+    ///
+    /// Zonal: a defender takes an opponent who is within reach of the spot
+    /// he guards in the shape, and lets him go to the next man when he
+    /// leaves it. Man: he takes the opponent nearest to him and to his
+    /// place, from further, and goes with him. Mixed: the back line zonal,
+    /// the midfield and forwards man for man. The most dangerous opponents
+    /// are picked up first, and a pair holds while it still makes sense.
+    fn assign_marks(&self, def: usize, carrier: Option<usize>, busy: &[usize], fixed: &[(usize, usize, f32)]) -> Vec<(usize, usize, f32, Option<f32>)> {
+        let att = 1 - def;
+        let instr = self.instr(def);
+        let adv = &instr.advanced;
+        let own_goal = self.goal_centre(att);
+        let ball_frac = self.to_frac(def, self.def_ref(def).0);
+        let deep = ball_frac < 0.4;
+        let defenders: Vec<usize> = self
+            .on_pitch(def)
+            .into_iter()
+            .filter(|&d| {
+                let b = self.beh(d);
+                self.agents[d].slot.position != GK
+                    && !busy.contains(&d)
+                    && !fixed.iter().any(|m| m.0 == d)
+                    && !b.outlet
+                    && b.def_movement != crate::tactics::DefMovement::Sweep
+                    && self.mark_target(d).is_none()
+            })
+            .collect();
+        // Marking orders by position or on the playmaker are kept for those players.
+        let ordered: Vec<usize> = self.on_pitch(def).into_iter().filter(|&d| !busy.contains(&d)).filter_map(|d| self.mark_target(d)).collect();
+        // Opponents far upfield of the ball are no danger yet.
+        let ahead = (ball_frac + MARK_AHEAD() / self.length()).max(35.0 / self.length());
+        let attackers: Vec<usize> = self
+            .on_pitch(att)
+            .into_iter()
+            .filter(|&o| Some(o) != carrier && self.agents[o].slot.position != GK && !fixed.iter().any(|m| m.1 == o) && !ordered.contains(&o))
+            .filter(|&o| self.to_frac(def, self.agents[o].x) < ahead)
+            .collect();
+        let mut pairs: Vec<(f32, usize, usize)> = Vec::new();
+        let mut caps: Vec<Option<f32>> = vec![None; self.agents.len()];
+        for &d in &defenders {
+            let spot = self.shape_target(d, false);
+            let dp = self.pos(d);
+            let b = self.beh(d);
+            let back = matches!(self.agents[d].slot.position, CB | LB | RB);
+            let striker = self.agents[d].slot.position == ST;
+            let man = match adv.marking {
+                MarkingScheme::Zonal => false,
+                MarkingScheme::Man => true,
+                MarkingScheme::Mixed => !back,
+            };
+            if !man {
+                // A zonal defender steps out of his space only so far to
+                // meet a man: past that he stays goal-side, in front of it.
+                caps[d] = Some(self.to_frac(def, spot.0) + ZONE_STEP() / self.length());
+            }
+            let mut reach = if man { MAN_REACH() } else { ZONE_REACH() };
+            if deep {
+                reach *= 1.3;
+            }
+            if b.mark_tight || instr.tight_marking {
+                reach *= 1.2;
+            }
+            if adv.track_runners && !back {
+                reach *= 1.15;
+            }
+            if !adv.painted.protect.is_empty() {
+                let (tx, ty) = (self.to_frac(def, spot.0), self.y_frac(def, spot.1));
+                if adv.painted.protect.contains(&crate::tactics::zones::cell(tx, ty)) {
+                    reach *= crate::tactics::zones::PROTECT_MARK();
+                }
+            }
+            for &o in &attackers {
+                let op = self.pos(o);
+                if striker && self.to_frac(def, op.0) * self.length() < FORWARD_DROP() {
+                    // Deep in his own half a striker leaves the man to the
+                    // midfield and stays up for the ball out.
+                    continue;
+                }
+                let mut r = reach;
+                if self.opp_order(o).is_some_and(|x| x.tight) {
+                    r *= 1.2;
+                }
+                let from_spot = dist(op, spot);
+                let mut cost = if man { 0.5 * from_spot + 0.5 * dist(op, dp) } else { from_spot };
+                let had = self.marking.get(d).copied().flatten() == Some(o);
+                if had {
+                    // Holds on to his man a little longer than he would pick him up.
+                    r *= if man { 1.5 } else { 1.25 };
+                }
+                if cost > r {
+                    continue;
+                }
+                if had {
+                    // And a team-mate takes him over only if clearly better placed.
+                    cost -= MARK_STICK();
+                }
+                // Those nearest goal are picked up first.
+                cost += 0.08 * dist(op, own_goal);
+                pairs.push((cost, d, o));
+            }
+        }
+        pairs.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)).then(a.2.cmp(&b.2)));
+        let mut out: Vec<(usize, usize, f32, Option<f32>)> = Vec::new();
+        for (_, d, o) in pairs {
+            if out.iter().any(|m| m.0 == d || m.1 == o) {
+                continue;
+            }
+            let b = self.beh(d);
+            // How close he stands to his man: tight in and around the box,
+            // closer for a good marker or when told to mark tightly.
+            let near_goal = dist(self.pos(o), own_goal) < MARK_ZONE();
+            let mut gap = if near_goal {
+                0.9
+            } else if deep {
+                1.0
+            } else {
+                2.0
+            };
+            gap *= (1.25 - 0.5 * self.attr(d, |a| a.marking)).clamp(0.6, 1.3);
+            if b.mark_tight || instr.tight_marking || self.opp_order(o).is_some_and(|x| x.tight) {
+                gap *= 0.6;
+            }
+            match adv.marking {
+                MarkingScheme::Zonal => gap *= 1.1,
+                MarkingScheme::Man => gap *= 0.88,
+                MarkingScheme::Mixed => {}
+            }
+            out.push((d, o, gap, caps[d]));
+        }
+        out
+    }
+
     /// Decides where every player wants to go and how fast.
     fn plan_moves(&mut self) {
         let carrier = match self.ball {
@@ -3820,8 +4006,9 @@ impl Engine {
             let mut by_dist: Vec<usize> = self.on_pitch(def).into_iter().filter(|&i| self.agents[i].slot.position != GK).collect();
             let cp = self.pos(c);
             // Zonal pressing discipline:
-            // - Keep hysteresis small (-1.5m) so pressers hand off when the carrier
-            //   dribbles into a teammate's zone instead of chasing across the pitch.
+            // - The man already pressing keeps the job unless a team-mate is
+            //   clearly better placed (PRESS_STICK), so that nobody sprints,
+            //   stops and hands over every few steps.
             // - Penalize leaving one's tactical zone far behind (>15m).
             // - Protect Centre-Backs from being dragged into midfield unless the
             //   carrier is right in front of the penalty area (<= 22m).
@@ -3834,7 +4021,7 @@ impl Engine {
                     d += 14.0;
                 }
                 if e.pressers.contains(&i) {
-                    d -= 1.5;
+                    d -= PRESS_STICK();
                 }
                 let home = e.shape_target(i, false);
                 let zone_d = dist(cp, home);
@@ -3993,11 +4180,17 @@ impl Engine {
         let chase: Vec<(usize, (f32, f32), f32)> = if self.ball == Ball::Free { self.pick_chasers() } else { Vec::new() };
         self.chasers = chase.iter().map(|c| c.0).collect();
 
-        // Cover the gaps: an attacker near goal whom no defender's zone already
-        // covers (typically a player between the lines) is picked up by the
-        // nearest free midfielder. The back line keeps its shape.
+        // Who marks whom. A manager's order to mark a man comes first, then
+        // the side's marking: a zonal defender picks up whoever comes into
+        // the space he guards and passes him on when he leaves it, a
+        // man-marker picks a man and goes with him. Each man is picked up
+        // by one defender; the rest guard their spaces.
         let mut marks: Vec<(usize, usize, f32)> = Vec::new();
-        if carrier.is_some() || self.ball == Ball::Free {
+        // Men picked up further from goal: the marker keeps an eye on him
+        // from his place in the shape rather than chasing his every step.
+        let mut loose: Vec<(usize, usize, f32)> = Vec::new();
+        let mut caps: Vec<Option<f32>> = vec![None; self.agents.len()];
+        if carrier.is_some() || self.ball == Ball::Free || dead {
             let def = 1 - attacking;
             let own_goal = self.goal_centre(attacking);
             let defenders: Vec<usize> = self.on_pitch(def).into_iter().filter(|&d| self.agents[d].slot.position != GK).collect();
@@ -4020,60 +4213,19 @@ impl Engine {
                     }
                 }
             }
-            let targets: Vec<(usize, (f32, f32))> = defenders.iter().map(|&d| (d, self.shape_target(d, false))).collect();
-            // The centre-forwards stay up unless their role has them track.
-            let mut free: Vec<usize> = defenders
-                .iter()
-                .copied()
-                .filter(|&d| {
-                    !matches!(self.agents[d].slot.position, CB | LB | RB)
-                        && !(self.agents[d].slot.position == ST && self.beh(d).defend_x >= 0.0)
-                        && !pressers.contains(&d)
-                        && !self.chasers.contains(&d)
-                        && !marks.iter().any(|m| m.0 == d)
-                })
-                .collect();
-            let reach = if self.instr(def).advanced.track_runners { 40.0 } else { 34.0 };
-            let mut threats: Vec<usize> = self
-                .on_pitch(attacking)
-                .into_iter()
-                .filter(|&o| {
-                    Some(o) != carrier
-                        && self.agents[o].slot.position != GK
-                        && dist(self.pos(o), own_goal) < reach
-                        && !marks.iter().any(|m| m.1 == o)
-                })
-                .filter(|&o| !targets.iter().any(|&(_, t)| dist(t, self.pos(o)) < 3.0))
-                .collect();
-            threats.sort_by(|&a, &b| dist(self.pos(a), own_goal).total_cmp(&dist(self.pos(b), own_goal)));
-            for o in threats {
-                let op = self.pos(o);
-                let best = free.iter().enumerate().map(|(k, &d)| (k, dist(self.pos(d), op))).filter(|&(_, dd)| dd < 20.0).min_by(|a, b| a.1.total_cmp(&b.1));
-                if let Some((k, _)) = best {
-                    marks.push((free.remove(k), o, 1.5));
-                }
-            }
-            // In and around the box defenders mark men, not space: each
-            // attacker there is picked up goal-side by the nearest defender.
-            let mut spare: Vec<usize> =
-                defenders.iter().copied().filter(|&d| !pressers.contains(&d) && !self.chasers.contains(&d) && !marks.iter().any(|m| m.0 == d)).collect();
-            let mut danger: Vec<usize> = self
-                .on_pitch(attacking)
-                .into_iter()
-                .filter(|&o| {
-                    Some(o) != carrier && self.agents[o].slot.position != GK && dist(self.pos(o), own_goal) < MARK_ZONE() && !marks.iter().any(|m| m.1 == o)
-                })
-                .collect();
-            danger.sort_by(|&a, &b| dist(self.pos(a), own_goal).total_cmp(&dist(self.pos(b), own_goal)));
-            for o in danger {
-                let op = self.pos(o);
-                let best = spare.iter().enumerate().map(|(k, &d)| (k, dist(self.pos(d), op))).filter(|&(_, dd)| dd < 9.0).min_by(|a, b| a.1.total_cmp(&b.1));
-                if let Some((k, _)) = best {
-                    marks.push((spare.remove(k), o, 0.9));
+            let busy: Vec<usize> = pressers.iter().chain(self.chasers.iter()).chain(lanes.iter().map(|l| &l.0)).copied().collect();
+            for (d, o, gap, cap) in self.assign_marks(def, carrier, &busy, &marks) {
+                caps[d] = cap;
+                if dist(self.pos(o), own_goal) < MARK_ZONE() {
+                    marks.push((d, o, gap));
+                } else {
+                    loose.push((d, o, gap));
                 }
             }
         }
-        let mut man_marked: Vec<usize> = marks.iter().map(|m| m.1).collect();
+        let picked: Vec<Option<usize>> = (0..self.agents.len()).map(|i| marks.iter().chain(loose.iter()).find(|m| m.0 == i).map(|m| m.1)).collect();
+        self.marking = picked;
+        let mut man_marked: Vec<usize> = marks.iter().chain(loose.iter()).map(|m| m.1).collect();
 
         // Decide every movement from the same picture, so neither side
         // reacts to the other's newer positions.
@@ -4179,11 +4331,7 @@ impl Engine {
             }
             let defending = team != attacking;
             if let Some(&(_, o, gap)) = marks.iter().find(|m| m.0 == i) {
-                let op = self.pos(o);
-                let own = self.goal_centre(1 - team);
-                let d = dist(op, own).max(0.1);
-                let oa = &self.agents[o];
-                let spot = (op.0 + oa.vx * 0.3 + (own.0 - op.0) / d * gap, op.1 + oa.vy * 0.3 + (own.1 - op.1) / d * gap);
+                let spot = self.mark_spot(i, o, gap, caps[i]);
                 let speed = self.follow_pace(i, o, spot, max * 0.95);
                 moves.push((i, spot, speed));
                 continue;
@@ -4216,7 +4364,10 @@ impl Engine {
                     }
                 }
             }
-            let mut target = self.shape_target(i, !defending);
+            let mut target = match loose.iter().find(|m| m.0 == i) {
+                Some(&(_, o, gap)) => self.mark_spot(i, o, gap, caps[i]),
+                None => self.shape_target(i, !defending),
+            };
             let mut showing = false;
             // In possession, players ordered to Provoke or Isolate an opponent drift
             // subtly toward that opponent's flank to seek direct 1v1 duels.
@@ -4407,7 +4558,10 @@ impl Engine {
             let t = match self.spots.get(i).copied().flatten() {
                 Some(p) => p,
                 None if i == taker => self.ref_point(),
-                None => self.restart_clamp(i, self.shape_target(i, team == kicking)),
+                None => match self.marking.get(i).copied().flatten() {
+                    Some(o) if team != kicking => self.restart_clamp(i, self.mark_spot(i, o, 1.2, None)),
+                    _ => self.restart_clamp(i, self.shape_target(i, team == kicking)),
+                },
             };
             let fixed = i == taker || self.wall.contains(&i) || self.agents[i].slot.position == GK;
             at.push((i, t, fixed));

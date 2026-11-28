@@ -420,7 +420,7 @@ crate::knobs! {
     /// changes hands.
     SHAPE_SHIFT: f32 = 4.0;
     /// Calibration: how keen players are to shoot rather than keep the ball.
-    SHOT_WILLINGNESS: f32 = 0.3;
+    SHOT_WILLINGNESS: f32 = 0.36;
     /// Calibration: shots below this expected-goal value are not taken.
     MIN_SHOT_XG: f32 = 0.025;
     /// Calibration: interception strength on passes.
@@ -480,6 +480,43 @@ crate::knobs! {
     /// Share of blocked shots that glance on past the defender instead of
     /// coming back off him.
     BLOCK_GLANCE: f32 = 0.35;
+}
+crate::knobs! {
+    DEFEND in "engine.defend", group "match", section "Defending";
+    /// Metres midfielders keep goal-side of the ball once it is in their
+    /// own half (further up the pitch they may stand level with it).
+    GOAL_SIDE: f32 = 2.0;
+    /// While the ball is around the box the back line holds at this share
+    /// of the ball's distance from the goal line (between 4.5 and 14 m),
+    /// rather than following the forwards back onto the goal line.
+    HOLD_LINE: f32 = 0.6;
+    /// Fewest metres between the back line and the midfield in front of it.
+    LINE_GAP_MIN: f32 = 4.0;
+    /// Metres from the spot he guards within which a zonal defender picks up
+    /// an opponent (a third more with the ball near his goal).
+    ZONE_REACH: f32 = 10.0;
+    /// Metres within which a man-marker picks up an opponent, judged half
+    /// from where he stands and half from his place in the shape.
+    MAN_REACH: f32 = 16.0;
+    /// Metres a zonal defender steps out of the space he guards, towards
+    /// the halfway line, to meet a man; past that he stays in front of it.
+    ZONE_STEP: f32 = 3.0;
+    /// Metres beyond the ball (towards the halfway line) within which an
+    /// opponent is picked up at all; further off he is no danger yet.
+    MARK_AHEAD: f32 = 20.0;
+    /// Metres' preference a defender gives the man he already has, so that
+    /// pairs hold until a runner is passed on.
+    MARK_STICK: f32 = 6.0;
+    /// How much narrower the block gets with the ball around its own box
+    /// (0 keeps its width): there it covers the goal, not the touchlines.
+    BOX_NARROW: f32 = 0.25;
+    /// Metres' preference the player already closing the carrier down
+    /// keeps, so that he sees the job through instead of handing it to a
+    /// team-mate every few steps.
+    PRESS_STICK: f32 = 4.0;
+    /// Metres from his own goal inside which a striker no longer follows a
+    /// man: there he hands him on to the midfield and stays up as an outlet.
+    FORWARD_DROP: f32 = 35.0;
 }
 /// Calibration: what simply having the ball is worth, next to the threat of
 /// where it is. Higher makes sides keep it; lower makes them force it forward.
@@ -866,6 +903,9 @@ struct Engine {
     no_shot_until: f32,
     /// Who was closing the carrier down a moment ago: they stay on the job.
     pressers: Vec<usize>,
+    /// The man each defender picked up at the last look, if any: he sticks
+    /// with him until he is passed on.
+    marking: Vec<Option<usize>>,
     /// The restart play is waiting for, and where players stand for it.
     restart: Option<Restart>,
     spots: Vec<Option<(f32, f32)>>,
@@ -1143,6 +1183,7 @@ impl Engine {
             held_at: 0.0,
             no_shot_until: 0.0,
             pressers: Vec::new(),
+            marking: Vec::new(),
             restart: None,
             spots: Vec::new(),
             wall: Vec::new(),
@@ -2925,6 +2966,60 @@ impl Engine {
         shift / l
     }
 
+    /// Where play is for `team` defending: the ball, or once they have
+    /// read a pass from the other side, where it is going. They move with
+    /// the pass rather than wait for it to arrive.
+    pub(super) fn def_ref(&self, team: usize) -> (f32, f32) {
+        let play = self.ref_point();
+        if self.ball != Ball::Free || self.kick.team == team || self.kick.kind != KickKind::Pass {
+            return play;
+        }
+        let w = ((self.clock - self.kick.at - 0.25) / 0.35).clamp(0.0, 1.0);
+        let t = self.kick.target;
+        (play.0 + (t.0 - play.0) * w, play.1 + (t.1 - play.1) * w)
+    }
+
+    /// Whether an outfielder out of possession defends in the midfield
+    /// line: everyone between the back line and the centre-forwards, and a
+    /// winger up front once the ball is in his own third.
+    fn in_midfield(&self, i: usize, slot_x: f32, ball: f32) -> bool {
+        let pos = self.agents[i].slot.position;
+        !matches!(pos, GK | CB | LB | RB | ST) && (slot_x < 0.6 || ball < 0.33)
+    }
+
+    /// Brings a midfielder's spot `p` goal-side of the ball for `team`
+    /// defending: in its own half no further from the middle of its goal
+    /// than the ball is, less GOAL_SIDE metres. Up to the halfway line and
+    /// past it the limit eases off until he may stand level with the ball.
+    /// He never comes back past a few yards in front of the back line.
+    pub(super) fn goal_side(&self, team: usize, p: (f32, f32)) -> (f32, f32) {
+        let own = self.goal_centre(1 - team);
+        let ball = self.def_ref(team);
+        let frac = self.to_frac(team, ball.0);
+        let t = ((frac - 0.45) / 0.15).clamp(0.0, 1.0);
+        if t >= 1.0 {
+            return p;
+        }
+        let floor = (self.hold_line(frac) * self.length() + LINE_GAP_MIN()).max(8.0);
+        let r = (dist(ball, own) - GOAL_SIDE() + (GOAL_SIDE() + 3.0) * t).max(floor);
+        let d = dist(p, own);
+        let mut q = if d > r { (own.0 + (p.0 - own.0) * r / d, own.1 + (p.1 - own.1) * r / d) } else { p };
+        let deep = self.to_frac(team, q.0) * self.length();
+        if deep < floor {
+            q.0 = self.to_x(team, floor / self.length());
+        }
+        q
+    }
+
+    /// How deep the back line holds, as a share of the pitch from its goal
+    /// line, with the ball `ball` from it: around the box the line holds
+    /// about level with the penalty spot, and comes back towards the goal
+    /// only as the ball does.
+    fn hold_line(&self, ball: f32) -> f32 {
+        let l = self.length();
+        (HOLD_LINE() * ball * l).clamp(4.5, 14.0) / l
+    }
+
     /// How deep a centre-forward holds when his side defends deep, as a
     /// share of the pitch from his own goal line.
     fn forward_hold(&self, i: usize) -> f32 {
@@ -2952,7 +3047,7 @@ impl Engine {
         let mentality = f32::from(instr.mentality) / 100.0;
         let line = f32::from(instr.line_height) / 100.0;
         let width = f32::from(instr.width) / 100.0;
-        let play = self.ref_point();
+        let play = if in_possession { self.ref_point() } else { self.def_ref(team) };
         let ball_frac = self.to_frac(team, play.0);
         let ball_yfrac = if team == 0 { play.1 / self.width() } else { 1.0 - play.1 / self.width() };
 
@@ -3124,6 +3219,7 @@ impl Engine {
             if adv.defend_zone == DefendZone::Centre {
                 spread *= 0.9;
             }
+            spread *= 1.0 - BOX_NARROW() * ((0.36 - ball_frac) / 0.2).clamp(0.0, 1.0);
             let mut oy = 0.5 + (slot.y - 0.5) * spread + (ball_yfrac - 0.5) * 0.38 * (1.0 + 0.25 * c);
             if adv.defensive_width != 0 && matches!(pos, CB | LB | RB) {
                 oy = 0.5 + (oy - 0.5) * (1.0 + 0.06 * f32::from(adv.defensive_width));
@@ -3297,15 +3393,27 @@ impl Engine {
             // Defenders stay goal-side of the ball when defending; an outlet
             // stays up for the counter.
             if !in_possession && !b.outlet {
+                let back = matches!(pos, CB | LB | RB);
+                let midfield = self.in_midfield(i, slot.x, ball_frac);
                 // The back line keeps a few yards between itself and the
-                // ball, so that a runner has to go past somebody.
-                let cushion = if matches!(pos, CB | LB | RB) { -0.045 } else { 0.03 };
+                // ball, so that a runner has to go past somebody. (The
+                // midfield gets goal-side of it in its own half: see below.)
+                let cushion = if back { -0.045 } else { 0.03 };
                 // The centre-forwards are the top of the block: with the ball
                 // deep in their own half they hold around the edge of it,
                 // to cut off the ball back and to break, rather than run
                 // back into their own box.
                 let floor = if pos == ST { self.forward_hold(i) } else { 0.0 };
                 fx = fx.min((ball_frac + cushion).max(floor)).max(0.04);
+                // Around the box the back line holds its line instead of
+                // backing off onto its own goal line, and the midfield keeps
+                // a few yards in front of it.
+                let hold = self.hold_line(ball_frac);
+                if back {
+                    fx = fx.max(hold).min((ball_frac - 0.045).max(0.04));
+                } else if midfield {
+                    fx = fx.max(hold + LINE_GAP_MIN() / self.length());
+                }
             }
             fx = fx.clamp(0.04, 0.96);
         }
@@ -3326,6 +3434,12 @@ impl Engine {
             }
         }
         let mut target = (self.to_x(team, fx), self.y_for(team, fy.clamp(0.02, 0.98)));
+        // In its own half the midfield gets goal-side of the ball: nearer
+        // the goal than the ball is, tucking in when the ball is central
+        // and dropping off when it is wide.
+        if !in_possession && !b.outlet && slot.position != GK && self.in_midfield(i, slot.x, ball_frac) {
+            target = self.goal_side(team, target);
+        }
 
         // Cover a teammate: stand between them and goal, a little off.
         if !in_possession && slot.position != GK {
@@ -3340,51 +3454,6 @@ impl Engine {
             }
         }
 
-        // Mark the nearest opponent near the zone when defending.
-        if !in_possession && slot.position != GK {
-            let own_goal = self.goal_centre(1 - team);
-            // Mark tighter, and from further, when the ball is near goal.
-            let deep = ball_frac < 0.4;
-            let (mut radius, mut gap) = if deep { (13.0, 1.0) } else { (9.0, 2.0) };
-            // Good markers stick closer to their man.
-            gap *= (1.25 - 0.5 * self.attr(i, |a| a.marking)).clamp(0.6, 1.3);
-            if b.mark_tight || instr.tight_marking {
-                radius *= 1.2;
-                gap *= 0.6;
-            }
-            if !adv.painted.protect.is_empty() {
-                let (tx, ty) = (self.to_frac(team, target.0), self.y_frac(team, target.1));
-                if adv.painted.protect.contains(&crate::tactics::zones::cell(tx, ty)) {
-                    radius *= crate::tactics::zones::PROTECT_MARK();
-                }
-            }
-            match adv.marking {
-                MarkingScheme::Zonal => {
-                    radius *= 0.88;
-                    gap *= 1.1;
-                }
-                MarkingScheme::Man => {
-                    radius *= 1.18;
-                    gap *= 0.88;
-                }
-                MarkingScheme::Mixed => {}
-            }
-            let carrier = match self.ball {
-                Ball::Held(c) => Some(c),
-                _ => None,
-            };
-            if let Some(o) = self.nearest(1 - team, target, carrier).filter(|_| !b.outlet && b.def_movement != crate::tactics::DefMovement::Sweep) {
-                if self.opp_order(o).is_some_and(|x| x.tight) && !(b.mark_tight || instr.tight_marking) {
-                    radius *= 1.2;
-                    gap *= 0.6;
-                }
-                let op = self.pos(o);
-                if dist(op, target) < radius {
-                    let d = dist(op, own_goal).max(0.1);
-                    target = (op.0 + (own_goal.0 - op.0) / d * gap, op.1 + (own_goal.1 - op.1) / d * gap);
-                }
-            }
-        }
         target
     }
 
@@ -4824,7 +4893,17 @@ pub struct LiveChunk {
     /// Play stopped for an injury or a sending-off.
     pub incident: Option<Incident>,
     pub finished: bool,
+    /// Each change of the 22 slots' positions during the step (a
+    /// substitution, a change of shape, a sending-off): the first frame it
+    /// shows in, and every slot's position from then on (`None` with nobody
+    /// on the pitch there). Read in-process only, so not sent on.
+    #[serde(skip)]
+    pub shapes: Vec<(u32, SlotPositions)>,
 }
+
+/// The position of each of the 22 replay slots, by side, or `None` with
+/// nobody on the pitch in it.
+pub type SlotPositions = [[Option<Position>; 11]; 2];
 
 /// A match that runs step by step, so a manager can change things as it
 /// goes. Without commands it plays out exactly like [`simulate`].
@@ -4943,8 +5022,18 @@ impl LiveMatch {
         let target = self.e.clock + seconds.max(0.0);
         let mut at_break = false;
         let mut incident = None;
+        let mut shape = self.slot_positions();
+        let mut shapes = Vec::new();
         while !self.finished && self.e.clock < target {
+            let at = (self.e.frames.len() / self.frame_len()) as u32;
             self.e.tick();
+            let now = self.slot_positions();
+            if now != shape {
+                // A frame is written at the end of a tick, so the change
+                // shows from this tick's frame on.
+                shapes.push((at, now));
+                shape = now;
+            }
             if let Some(i) = self.e.halt.take() {
                 incident = Some(i);
                 break;
@@ -4969,7 +5058,18 @@ impl LiveMatch {
         self.notes_sent = self.e.notes.len();
         let periods = self.e.periods[self.periods_sent..].to_vec();
         self.periods_sent = self.e.periods.len();
-        LiveChunk { frames, first_frame, events, notes, periods, snapshot: self.snapshot(), at_break, incident, finished: self.finished }
+        LiveChunk { frames, first_frame, events, notes, periods, snapshot: self.snapshot(), at_break, incident, finished: self.finished, shapes }
+    }
+
+    /// Where each replay slot plays now (as [`LivePlayer::position`] gives it).
+    pub fn slot_positions(&self) -> SlotPositions {
+        let mut out = [[None; 11]; 2];
+        for (k, a) in self.e.agents.iter().take(22).enumerate() {
+            if a.on_pitch {
+                out[k / 11][k % 11] = Some(a.slot.position);
+            }
+        }
+        out
     }
 
     pub fn snapshot(&self) -> LiveSnapshot {
