@@ -160,6 +160,7 @@ pub(super) static BLOCKS: &[Block] = &[
     crate::matchsim::engine::one_to_one::KNOBS::ALL,
     crate::matchsim::engine::touchline::KNOBS::ALL,
     crate::matchsim::engine::play::PITCH::ALL,
+    crate::matchsim::engine::play::TACKLING::ALL,
     crate::career::teamtalk::sub_word::KNOBS::ALL,
     crate::career::dynamics::happy::KNOBS::ALL,
     crate::career::dynamics::happy::SQUAD::ALL,

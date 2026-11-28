@@ -20,6 +20,19 @@ crate::knobs! {
 use crate::model::PlayerTrait;
 
 crate::knobs! {
+    TACKLING in "engine.tackle", group "match", section "Tackling";
+    /// Metres a jockeying defender holds off the man on the ball, until he
+    /// picks his moment to go in.
+    CONTAIN: f32 = 1.4;
+    /// How readily a defender within reach goes in when the ball is there
+    /// to be won (a second).
+    LUNGE: f32 = 1.3;
+    /// How much likelier a challenge from behind is a foul than one
+    /// front-on; one from the side is in between.
+    FOUL_BEHIND: f32 = 2.4;
+}
+
+crate::knobs! {
     KNOBS in "engine.play", group "match", section "Ball contact and reach";
     /// How close the ball must come for a player expecting it to play it.
     CONTROL_REACH: f32 = 1.0;
@@ -1513,6 +1526,7 @@ impl Engine {
         let bp = self.ball_pos();
         let k = self.kick;
         let since = self.clock - k.at;
+        let shot = k.kind == KickKind::Shot && self.shot.is_some();
         let mut near: Vec<(usize, f32)> = Vec::new();
         for i in 0..self.agents.len().min(22) {
             let a = &self.agents[i];
@@ -1523,7 +1537,7 @@ impl Engine {
                 continue;
             }
             let d = dist((a.x, a.y), bp);
-            if d < 1.4 {
+            if d < 1.4 || (shot && a.team != k.team && d < 1.4 + BLOCK_SLIDE()) {
                 near.push((i, d));
             }
         }
@@ -1555,8 +1569,11 @@ impl Engine {
         let mut cands: Vec<(usize, f32)> = Vec::new();
         for &(i, d) in &near {
             let reach = if k.kind == KickKind::Shot && self.agents[i].team != k.team && self.shot.is_some() && since >= 0.05 {
-                // Anyone near a shot's path throws himself at it.
-                BLOCK_REACH()
+                // Anyone near a shot's path throws himself at it. One who
+                // read it as it was shaped, and has had a moment to move,
+                // stretches or slides further.
+                let ready = ((since + 0.05) / 0.35).clamp(0.0, 1.0);
+                BLOCK_REACH() + BLOCK_SLIDE() * self.anticipation(i) * ready
             } else if since < 0.3 && self.agents[i].team != k.team && k.kind != KickKind::Touch {
                 // Too close to the kick to do anything but be hit by it, and
                 // only a man the ball is played into can be hit.
@@ -1595,7 +1612,8 @@ impl Engine {
                 .iter()
                 .map(|&(i, d)| {
                     let skill = 0.4 * self.attr(i, |a| a.first_touch) + 0.3 * self.phys_attr(i, |a| a.strength) + 0.3 * self.move_attr(i, |a| a.acceleration);
-                    f64::from((1.5 - d) * (0.5 + skill))
+                    // A sliding blocker can be further away than the rest.
+                    f64::from((1.5 - d).max(0.1) * (0.5 + skill))
                 })
                 .collect();
             cands[self.rng.weighted_index(&weights)]
@@ -1759,6 +1777,7 @@ impl Engine {
         self.guard = None;
         self.dead_ball = false;
         self.throw = false;
+        self.claim = None;
         self.dribble_target = None;
         self.refresh_path();
         self.wake(0.2);
@@ -1768,11 +1787,17 @@ impl Engine {
     fn deflect(&mut self, i: usize) {
         let team = self.agents[i].team;
         let mut back = 0.0f32;
+        let mut glance = false;
         if self.shot.is_some_and(|s| s.team != team) {
             self.settle_shot(ShotEnd::Blocked);
             self.agents[i].stats.rating += 0.06;
-            // A blocked shot comes back off the defender, not on through him.
-            back = std::f32::consts::PI;
+            // A blocked shot mostly comes back off the defender; now and then
+            // it glances on past him, well wide of where it was going.
+            if self.rng.chance(f64::from(BLOCK_GLANCE())) {
+                glance = true;
+            } else {
+                back = std::f32::consts::PI;
+            }
         }
         count(19);
         if TRACE.load(std::sync::atomic::Ordering::Relaxed) {
@@ -1781,8 +1806,13 @@ impl Engine {
         self.settle_kick(Some(i));
         let b = self.body();
         let v = b.speed();
-        let ang = b.vy.atan2(b.vx) + back + if back > 0.0 { self.rng.uniform(-1.3, 1.3) } else { self.rng.uniform(-2.0, 2.0) } as f32;
-        let sp = v * self.rng.uniform(0.15, 0.45) as f32;
+        let ang = if glance {
+            let off = self.rng.uniform(0.5, 1.2) as f32;
+            b.vy.atan2(b.vx) + if self.rng.chance(0.5) { off } else { -off }
+        } else {
+            b.vy.atan2(b.vx) + back + if back > 0.0 { self.rng.uniform(-1.3, 1.3) } else { self.rng.uniform(-2.0, 2.0) } as f32
+        };
+        let sp = v * if glance { self.rng.uniform(0.3, 0.6) } else { self.rng.uniform(0.15, 0.45) } as f32;
         let vz = self.rng.uniform(0.0, 3.0) as f32;
         self.agents[i].busy = 0.3;
         self.loose_ball(Some(i), (sp * ang.cos(), sp * ang.sin(), vz));
@@ -2185,6 +2215,9 @@ impl Engine {
 
     /// Sends the ball on its way.
     fn launch(&mut self, kicker: usize, vel: (f32, f32, f32), kind: KickKind, to: Option<usize>, target: (f32, f32)) {
+        // A keeper's call to come for a cross is for that ball only: once
+        // anyone else plays it, he judges the next one afresh.
+        self.claim = None;
         let team = self.agents[kicker].team;
         let (mut offside, mut tight, mut held) = (0u32, 0u32, 0u32);
         let mut line_x = self.length() / 2.0;
@@ -2823,6 +2856,42 @@ impl Engine {
         a.want_burst = !blocked && !keeper_hold && effort >= 0 && speed > sprint_thr * 0.92;
     }
 
+    /// Where a challenger stands against the man on the ball: 0 front-on,
+    /// between him and the goal; 1 from the side; 2 from behind.
+    fn challenge_side(&self, o: usize, c: usize) -> usize {
+        let p = self.pos(c);
+        let g = self.goal_centre(self.agents[c].team);
+        let op = self.pos(o);
+        let (od, gd) = (dist(op, p).max(0.1), dist(p, g).max(0.1));
+        let cos = ((op.0 - p.0) * (g.0 - p.0) + (op.1 - p.1) * (g.1 - p.1)) / (od * gd);
+        if cos > 0.5 {
+            0
+        } else if cos < -0.3 {
+            2
+        } else {
+            1
+        }
+    }
+
+    /// How loose the ball is on its carrier: low with it under his body,
+    /// higher while he is still bringing it under control, and higher when
+    /// he runs with it and it is a stride ahead of him.
+    fn exposure(&self, c: usize) -> f32 {
+        let a = &self.agents[c];
+        let speed = (a.vx * a.vx + a.vy * a.vy).sqrt();
+        let since = self.clock - self.held_at;
+        let control = if since < RECEIVE_GRACE() + 0.8 { 0.1 + 0.45 * (1.0 - self.attr(c, |x| x.first_touch)) } else { 0.0 };
+        let run = ((speed - 2.0) / 4.0).clamp(0.0, 1.0) * (0.6 - 0.35 * self.attr(c, |x| x.dribbling));
+        (0.12 + control + run).clamp(0.05, 1.0)
+    }
+
+    /// Whether `o` is the last defender between the carrier and the goal.
+    fn last_man(&self, o: usize, c: usize) -> bool {
+        let own = self.goal_centre(self.agents[c].team);
+        let cd = dist(self.pos(c), own);
+        !self.on_pitch(self.agents[o].team).into_iter().any(|m| m != o && self.agents[m].slot.position != GK && dist(self.pos(m), own) < cd - 1.0)
+    }
+
     pub(super) fn challenges(&mut self, c: usize) {
         let team = self.agents[c].team;
         let p = self.pos(c);
@@ -2854,13 +2923,31 @@ impl Engine {
             if gap > 1.8 {
                 continue;
             }
-            // The chance of going in during this tick: a lunge from a
-            // distance now and then, but a carrier who comes within reach of
-            // a defender facing him has a challenge on his hands.
-            let mut attempt = (0.03 + 0.03 * pressing + 0.02 * self.attr(o, |a| a.aggression)) * (DT / 0.25) * TACKLE_RATE();
-            if gap < 1.0 {
-                attempt = attempt.max(CLOSE_TACKLE());
-            }
+            // Where he comes from: front-on (between the man and the goal),
+            // from the side, or from behind.
+            let side = self.challenge_side(o, c);
+            // How loose the ball is on the carrier right now.
+            let expo = self.exposure(c);
+            // Going in. A carrier who runs into a defender has a duel on his
+            // hands. From arm's length a defender who reads the game waits
+            // for the ball to be there to win; a rash one goes anyway, and so
+            // does one told to press. The last man, and a defender in his own
+            // box, think twice.
+            let aggression = self.attr(o, |a| a.aggression);
+            let mut attempt = if gap < 1.0 {
+                CLOSE_TACKLE()
+            } else {
+                let read = 0.5 * self.attr(o, |a| a.decisions) + 0.5 * self.anticipation(o);
+                let want = expo * (0.5 + read) + (0.15 + 0.25 * aggression + 0.15 * pressing) * (1.1 - read);
+                let mut care = 1.0;
+                if self.last_man(o, c) {
+                    care *= 0.6;
+                }
+                if self.in_box(1 - team, p) {
+                    care *= 0.8;
+                }
+                (LUNGE() * want * care * DT).min(0.5)
+            } * TACKLE_RATE();
             let (mut t_mult, mut f_mult) = self.tackle_lean(o);
             if let Some(x) = self.opp_order(c) {
                 let (t, f) = match x.tackle.signum() {
@@ -2910,7 +2997,6 @@ impl Engine {
             }
             // Defenders take more care inside their own box.
             let in_box = self.in_box(1 - team, p);
-            self.stats[1 - team].tackles += 1;
             count(4);
             if TRACE.load(std::sync::atomic::Ordering::Relaxed) {
                 eprintln!("  {:.1} TACKLE", self.clock);
@@ -2932,7 +3018,16 @@ impl Engine {
                     return;
                 }
             }
-            let foul = (0.12 + 0.12 * self.attr(o, |a| a.aggression) - 0.1 * tackle).max(0.03)
+            // From behind he goes through the man more often than the ball;
+            // a ball he can see is a clean tackle.
+            let angle = match side {
+                0 => 1.0,
+                1 => 0.5 + 0.5 * FOUL_BEHIND(),
+                _ => FOUL_BEHIND(),
+            };
+            let foul = (0.12 + 0.12 * aggression - 0.1 * tackle).max(0.03)
+                * angle
+                * (1.25 - 0.6 * expo)
                 * if in_box { BOX_FOUL() } else { 1.0 }
                 * f_mult
                 * FOUL_RATE()
@@ -2944,12 +3039,15 @@ impl Engine {
                 self.foul(o, c);
                 return;
             }
-            let win = clamp01(0.5 + 0.6 * (tackle - evade));
+            let win = clamp01(0.55 + 0.6 * (tackle - evade) + 0.4 * (expo - 0.3) + [0.05, 0.0, -0.1][side]);
             if self.rng.chance(f64::from(win)) {
                 let (oid, oteam) = (self.agents[o].player.id, self.agents[o].team as u8);
                 self.an.player(oid, oteam).tackles_attempted += 1;
                 let (cid, cteam) = (self.agents[c].player.id, self.agents[c].team as u8);
                 self.an.player(cid, cteam).dribbles_attempted += 1;
+                // A tackle, as the statisticians count it: the ball taken
+                // off the man, whoever ends up with it.
+                self.stats[1 - team].tackles += 1;
                 self.record_action(o, ActionKind::Tackle);
                 self.agents[o].stats.rating += 0.1;
                 self.agents[c].stats.rating -= 0.03;
@@ -3642,11 +3740,13 @@ impl Engine {
                 }
             }
             let targets: Vec<(usize, (f32, f32))> = defenders.iter().map(|&d| (d, self.shape_target(d, false))).collect();
+            // The centre-forwards stay up unless their role has them track.
             let mut free: Vec<usize> = defenders
                 .iter()
                 .copied()
                 .filter(|&d| {
                     !matches!(self.agents[d].slot.position, CB | LB | RB)
+                        && !(self.agents[d].slot.position == ST && self.beh(d).defend_x >= 0.0)
                         && !pressers.contains(&d)
                         && !self.chasers.contains(&d)
                         && !marks.iter().any(|m| m.0 == d)
@@ -3777,7 +3877,11 @@ impl Engine {
                     let lead = if goal_side { 0.12 } else { (apart / max.max(1.0) + 0.25).min(1.1) };
                     let cp = (ca.x + ca.vx * lead, ca.y + ca.vy * lead);
                     let d = dist(cp, own).max(0.1);
-                    let gap = if goal_side { (apart - JOCKEY()).clamp(0.85, 5.5).min(d - 0.5).max(0.35) } else { 1.2 };
+                    // He jockeys at arm's length and goes in when the moment
+                    // comes (see `challenges`); near goal he gets tighter to
+                    // stop the shot.
+                    let hold = if d < 22.0 { CONTAIN() * 0.75 } else { CONTAIN() };
+                    let gap = if goal_side { (apart - JOCKEY()).clamp(hold, 5.5).min(d - 0.5).max(0.35) } else { 1.2 };
                     let spot = (cp.0 + (own.0 - cp.0) / d * gap, cp.1 + (own.1 - cp.1) / d * gap);
                     let drill = 0.85 + 0.15 * self.sheets[team].drill.pressing;
                     let push = 1.0 + 0.25 * EFFORT_PRESS() * f32::from(self.effort_mode(i));
