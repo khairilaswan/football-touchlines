@@ -423,8 +423,6 @@ crate::knobs! {
     SHOT_WILLINGNESS: f32 = 0.3;
     /// Calibration: shots below this expected-goal value are not taken.
     MIN_SHOT_XG: f32 = 0.025;
-    /// Calibration: scales open-play finishing to match real conversion rates.
-    FINISH_SCALE: f32 = 0.34;
     /// Calibration: interception strength on passes.
     INTERCEPT: f32 = 0.1;
     /// Calibration: how strongly a defender contests a pass he can reach.
@@ -440,7 +438,19 @@ crate::knobs! {
     /// Calibration: how far a poor cross lands from where it was aimed, in metres.
     CROSS_SPREAD: f32 = 7.5;
     /// Calibration: how surely a keeper stops a shot he gets his hands to.
-    SAVE_BASE: f32 = 1.32;
+    SAVE_BASE: f32 = 1.08;
+    /// How much harder a shot is to keep out the further the keeper has to
+    /// stretch for it. At full stretch he gets his fingertips to it, and it
+    /// can still go in.
+    SAVE_STRETCH: f32 = 0.55;
+    /// Metres an average keeper's body travels sideways in a dive. His hands
+    /// reach a metre or so beyond it.
+    DIVE_TRAVEL: f32 = 1.35;
+    /// Metres a second an average keeper's body moves in a dive.
+    DIVE_SPEED: f32 = 4.0;
+    /// Metres a second a keeper moves across his goal before he dives, when
+    /// a shot from further out gives him the time.
+    KEEPER_STEP: f32 = 2.5;
     /// Calibration: how surely a defender who can reach a ground pass's line in
     /// time is expected to cut it out.
     INTERCEPT_GROUND: f32 = 1.0;
@@ -1762,8 +1772,11 @@ impl Engine {
         let open_mult = if open { 1.65 } else { 1.0 };
         let base = (0.3 * open_mult * (-(d - 11.0) * 0.1).exp() * (angle / 0.64).powf(0.7)).min(cap);
         let pressure = self.pressure(i, 2.5);
-        // Outfield defenders inside the cone between ball and posts block.
-        let mut blockers = 0.0f32;
+        // Outfield defenders between the ball and the goal block the share
+        // of it they cover. A man right in front of the shooter covers all
+        // of it; one standing deep, where the angle has opened out, only
+        // the metre or so he can get a body or a leg to.
+        let mut through = 1.0f32;
         for o in self.on_pitch(1 - team) {
             if self.agents[o].slot.position == GK {
                 continue;
@@ -1771,13 +1784,12 @@ impl Engine {
             let op = self.pos(o);
             let (lane, t) = segment_distance(op, p, (gx, gy));
             if t > 0.02 && t < 0.98 {
-                let half_width_there = half * t + 0.6;
-                if lane < half_width_there {
-                    blockers += 1.0 - 0.5 * (lane / half_width_there);
-                }
+                let open = (half * t).max(0.3);
+                let covered = ((lane + 0.55).min(open) - (lane - 0.55).max(-open)).max(0.0) / (2.0 * open);
+                through *= 1.0 - covered.min(0.9);
             }
         }
-        (base * (1.0 - 0.5 * pressure).max(0.25) * 0.5f32.powf(blockers)).clamp(0.003, cap)
+        (base * (1.0 - 0.5 * pressure).max(0.25) * through).clamp(0.003, cap)
     }
 
     /// The chance a header from here goes in, by distance, angle and how
@@ -1793,6 +1805,37 @@ impl Engine {
         let base = 0.34 * (-(d - 5.0).max(0.0) * 0.17).exp() * (angle / 0.9).min(1.4).powf(0.6);
         let pressure = self.pressure(i, 2.0).min(2.0);
         (base * (1.0 - 0.35 * pressure).max(0.35)).clamp(0.005, 0.55)
+    }
+
+    /// The expected-goals value the statistics show for a shot by `c` from
+    /// where the ball is: the share of shots like it that go in in real
+    /// football. It goes by the distance, the angle of goal he can see,
+    /// head or foot, how tightly he is challenged and whether the keeper is
+    /// there to beat, and like any xG it ignores who takes the shot. Open
+    /// play, central: about 0.4 from 6 m, 0.15 from the penalty spot, 0.07
+    /// from the edge of the box and 0.03 from 25 m. A header is worth about
+    /// half a shot with the foot from the same spot.
+    pub(super) fn xg_stat(&self, c: usize, header: bool, free_kick: bool) -> f32 {
+        let team = self.agents[c].team;
+        let p = self.ball_pos();
+        let (gx, gy) = self.goal_centre(team);
+        let d = dist(p, (gx, gy)).max(1.0);
+        if free_kick {
+            // A direct free kick: about 0.09 from 20 m, 0.06 from 25 m.
+            return (0.1 * (-(d - 18.0).max(0.0) * 0.07).exp()).clamp(0.02, 0.1);
+        }
+        let dx = (gx - p.0).abs().max(0.3);
+        let half = GOAL_WIDTH / 2.0;
+        let angle = (((p.1 - gy + half) / dx).atan() - ((p.1 - gy - half) / dx).atan()).abs();
+        let mut logit = -2.54 + 2.3 * angle - 0.064 * d;
+        if header {
+            logit -= 0.9;
+        }
+        logit -= 0.35 * self.pressure(c, 2.0).min(2.0);
+        if self.open_goal(team, p) {
+            logit += 1.6;
+        }
+        (1.0 / (1.0 + (-logit).exp())).clamp(0.005, 0.95)
     }
 
     fn decide(&mut self, c: usize) {
@@ -3223,8 +3266,15 @@ impl Engine {
             }
             // Standard angle-bisector positioning: stay between ball and goal centre,
             // strictly clamped inside the posts (±3.1m) so keepers never wander outside the near post.
+            // For a ball in the air into his box, the ball is where it will come down.
+            let read = if in_possession { None } else { self.keeper_read(i) };
+            let play = read.unwrap_or(play);
             let ball_dist = dist(play, own).max(1.0);
-            let stand_out = if in_possession {
+            let stand_out = if read.is_some() {
+                // Set for a header or a volley from there: near his line, a
+                // step out for one from further away.
+                (0.6 + 0.12 * ball_dist).clamp(1.0, 2.4)
+            } else if in_possession {
                 let sweep_out = if adv.keeper_in_build_up && ball_frac < 0.4 { 10.5 } else { 4.0 + 7.5 * ball_frac + 5.0 * b.sweep.max(0.0) };
                 sweep_out.clamp(2.5, 16.5)
             } else {

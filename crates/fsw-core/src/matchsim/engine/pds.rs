@@ -261,9 +261,9 @@ impl Engine {
 
     /// A big save.
     pub(super) fn pds_save(&mut self, keeper: usize, xg: f32) {
-        // `xg` is on the statistics scale, where a defended chance tops out
-        // near 0.2: anything from 0.15 (or a penalty) is a big save.
-        if xg >= 0.15 && self.pds_roll(keeper, t::RUSH() * 0.6) {
+        // `xg` is on the statistics scale: anything from 0.3 (or a
+        // penalty) is a big save.
+        if xg >= 0.3 && self.pds_roll(keeper, t::RUSH() * 0.6) {
             self.pds_add(keeper, Kind::InTheZone, self.sens(keeper));
         }
     }
