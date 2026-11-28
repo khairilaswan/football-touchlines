@@ -303,3 +303,15 @@ fn player_edits_apply_clipped_and_undo() {
     assert_eq!(after.ability, before.ability);
     assert_eq!(after.value, before.value);
 }
+
+#[test]
+fn ceilings_name_real_attributes() {
+    let names = Attributes::NAMES;
+    let mut seen = Vec::new();
+    for c in side::ceilings() {
+        assert!(names.contains(&c.attr), "{} is not an attribute", c.attr);
+        assert!(!seen.contains(&c.attr), "{} is listed twice", c.attr);
+        assert!((100..=200).contains(&c.at), "{} ceiling {} is outside 100 to 200", c.attr, c.at);
+        seen.push(c.attr);
+    }
+}

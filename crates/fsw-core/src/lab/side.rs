@@ -255,15 +255,45 @@ pub struct Ceiling {
 }
 
 pub fn ceilings() -> Vec<Ceiling> {
+    // Measured on the V3 engine with default numbers. Ceilings apply to the
+    // value the engine plays (attribute x tiredness x home x mood), so a tired
+    // player reaches them later. Attributes with no ceiling under 150
+    // (composure, dribbling, agility, aerial reach, one-on-ones, vision,
+    // reflexes and handling for shots) are left out.
     vec![
         Ceiling {
             attr: "passing",
-            at: 114,
-            note: "Pass accuracy blends 75% passing and 25% technique and has an error floor: past a blend of about 114 more passing no longer helps.",
+            at: 135,
+            note: "Pass direction stops improving at a blend of about 114 (75% passing, 25% technique); length, pace and the passer's judgement keep improving to about 135.",
         },
-        Ceiling { attr: "determination", at: 130, note: "Softens tiredness up to 130." },
+        Ceiling {
+            attr: "finishing",
+            at: 137,
+            note: "Aiming nearer the post stops at about 110 (open goals 117); shot error keeps falling to about 137.",
+        },
+        Ceiling { attr: "long_shots", at: 137, note: "Aiming nearer the post stops at about 110; shot error keeps falling to about 137." },
+        Ceiling { attr: "heading", at: 137, note: "Aiming a header nearer the post stops at about 108; shot error keeps falling to about 137." },
+        Ceiling { attr: "penalty_taking", at: 137, note: "Aiming nearer the post stops at about 110; shot error keeps falling to about 137." },
+        Ceiling { attr: "free_kick_taking", at: 137, note: "Aiming nearer the post stops at about 110; shot error keeps falling to about 137." },
+        Ceiling {
+            attr: "first_touch",
+            at: 138,
+            note: "Clean control tops out at about 100 (99%); above that it only cuts how exposed he is while settling the ball, to about 138.",
+        },
+        Ceiling { attr: "marking", at: 130, note: "The gap when marking tightly stops shrinking at 130." },
+        Ceiling {
+            attr: "determination",
+            at: 130,
+            note: "Softening tiredness reaches its floor (loss halved) at 121; power kept when running on empty stops at 100; the comeback lift grows to 130.",
+        },
+        Ceiling {
+            attr: "leadership",
+            at: 130,
+            note: "His chance to speak up tops out (95%) at 90; clearing rattled, fear, nerves or deflation reads at most 100; shout strength grows to 130.",
+        },
         Ceiling { attr: "natural_fitness", at: 130, note: "Capped at 1.3 where it speeds recovery." },
-        Ceiling { attr: "leadership", at: 100, note: "The leader's shout reads at most 100." },
+        Ceiling { attr: "stamina", at: 130, note: "Sprint and action energy drain stop improving at 124; the engine reads stamina up to 130." },
+        Ceiling { attr: "gk_positioning", at: 140, note: "Dive aim stops improving at 96; reading a cross keeps improving to 140." },
     ]
 }
 
