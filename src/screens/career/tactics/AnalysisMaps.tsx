@@ -201,7 +201,7 @@ export default function AnalysisMaps({ view }: { view: AnalysisView }) {
         <span>Switches {t.switches}</span>
         <span>Through balls {t.through_balls}</span>
         <span data-tip="Balls won within five seconds of losing them">Counter-press wins {t.counter_press_wins}</span>
-        <span data-tip="Balls won in the opponent's half">High turnovers {t.high_turnovers}</span>
+        <span data-tip="Balls won within 40 m of the opponent's goal">High turnovers {t.high_turnovers}</span>
         <span>Offside {t.offsides}</span>
       </div>
       {mode === "shots" && <p className="muted small">Filled: goal. Ringed: on target. Faint: off target. Bigger circles were better chances.</p>}

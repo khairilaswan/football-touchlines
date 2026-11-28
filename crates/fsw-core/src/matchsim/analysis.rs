@@ -41,7 +41,7 @@ pub struct TeamAnalysis {
     pub offsides: u16,
     /// Balls won back within five seconds of losing a settled spell on the ball.
     pub counter_press_wins: u16,
-    /// Balls taken off a settled opponent in their half.
+    /// Balls taken off a settled opponent within 40 m of their goal.
     pub high_turnovers: u16,
     /// Team heatmap split by who had the ball (keeper left out).
     pub heat_in: Vec<u16>,
