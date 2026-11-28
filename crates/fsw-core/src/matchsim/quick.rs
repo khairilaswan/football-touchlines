@@ -14,7 +14,7 @@ use crate::worldgen::ability_for;
 crate::knobs! {
     KNOBS in "quick", group "match", section "Instant results";
     /// Expected goals for each side between two equal teams, before home advantage and form.
-    BASE_XG: f64 = 1.30;
+    BASE_XG: f64 = 1.35;
     /// Goal-expectation ratio per point of team-strength difference.
     STRENGTH_K: f64 = 0.04;
 }
@@ -32,7 +32,7 @@ fn poisson(rng: &mut Rng, lambda: f64) -> u8 {
     }
 }
 
-fn player_rating(p: &MatchPlayer, slot: &Slot) -> f64 {
+fn player_rating(p: &MatchPlayer, slot: &Slot, fitness: f32) -> f64 {
     let base = f64::from(ability_for(slot.position, &p.attributes));
     let familiar = if p.natural_position == slot.position {
         0.0
@@ -44,14 +44,50 @@ fn player_rating(p: &MatchPlayer, slot: &Slot) -> f64 {
     let nf_raw = if p.attributes.natural_fitness > 0 { p.attributes.natural_fitness } else { p.attributes.stamina };
     let stam = f64::from(p.attributes.stamina) / 100.0;
     let nf = f64::from(nf_raw) / 100.0;
-    let energy_cap = (f64::from(p.condition) + f64::from(super::engine::energy::CAP_HEADROOM())).clamp(0.15, 1.0);
+    let energy_cap = (f64::from(fitness) + f64::from(super::engine::energy::CAP_HEADROOM())).clamp(0.15, 1.0);
     let impact = f64::from(super::engine::energy::MOVEMENT_IMPACT() + super::engine::energy::PHYSICAL_IMPACT());
     let cycle = if impact > 0.0 {
         1.0 + 0.04 * (0.5 * stam + 0.5 * nf - 0.55) * energy_cap
     } else {
         1.0
     };
-    (base - familiar) * (0.8 + 0.2 * f64::from(p.condition)) * cycle
+    (base - familiar) * f64::from(super::engine::fatigue_factor(fitness)) * cycle
+}
+
+/// The running an ordinary shift in a position brings, as the full engine
+/// plays it on Auto: kilometres per minute, and the mean of (speed - 4 m/s)
+/// squared (how much of it is fast).
+fn shift(pos: Position) -> (f32, f32) {
+    match pos {
+        GK => (0.035, 0.021),
+        CB => (0.101, 0.150),
+        LB | RB => (0.117, 0.280),
+        DM => (0.119, 0.347),
+        CM => (0.125, 0.414),
+        AM => (0.138, 0.597),
+        LW | RW => (0.137, 0.676),
+        ST => (0.143, 0.826),
+    }
+}
+
+/// Condition a player loses per minute in a position: the engine's
+/// work-based drain fed an ordinary shift there, run harder or easier by
+/// his work rate and the effort asked of the side. `luck` is how much more
+/// or less than usual the game asks of him.
+fn drain_rate(p: &MatchPlayer, pos: Position, sheet: &TeamSheet, heat: f32, luck: f32) -> f32 {
+    let (km, fast2) = shift(pos);
+    let effort = match sheet.instructions.advanced.energy_effort {
+        Amount::Less => -1,
+        Amount::Standard => 0,
+        Amount::More => 1,
+    };
+    let g = super::engine::graft_for(f32::from(p.attributes.work_rate) / 100.0, effort) - 1.0;
+    // Working harder adds a little distance and a lot of fast running.
+    let km = km * (1.0 + 0.35 * g);
+    let fast2 = fast2 * (1.0 + 2.7 * g).max(0.2);
+    let stamina = (f32::from(p.attributes.stamina) / 100.0).min(1.3);
+    let pressing = f32::from(sheet.instructions.pressing) / 100.0;
+    super::engine::work_drain(pos == GK, pressing, km, fast2, stamina, heat) * luck
 }
 
 struct Strength {
@@ -60,10 +96,13 @@ struct Strength {
     midfield: f64,
 }
 
-fn strength(sheet: &TeamSheet) -> Strength {
+/// A side's strength from the players on the pitch and how tired they are.
+fn strength<'a>(xi: impl Iterator<Item = (Slot, &'a MatchPlayer, f32)>) -> Strength {
     let (mut att, mut def, mut mid) = ((0.0, 0.0), (0.0, 0.0), (0.0, 0.0));
-    for (slot, p) in sheet.slots.iter().zip(&sheet.starters) {
-        let r = player_rating(p, slot);
+    let mut n = 0usize;
+    for (slot, p, fitness) in xi {
+        n += 1;
+        let r = player_rating(p, &slot, fitness);
         let (wa, wd, wm) = match slot.position {
             GK => (0.0, 2.5, 0.0),
             CB => (0.2, 1.5, 0.3),
@@ -79,7 +118,7 @@ fn strength(sheet: &TeamSheet) -> Strength {
         mid = (mid.0 + r * wm, mid.1 + wm);
     }
     // A side with fewer than eleven players is weaker everywhere.
-    let missing = 11usize.saturating_sub(sheet.starters.len()) as f64 * 3.0;
+    let missing = 11usize.saturating_sub(n) as f64 * 3.0;
     let avg = |(s, w): (f64, f64)| if w > 0.0 { s / w - missing } else { 20.0 };
     Strength { attack: avg(att), defence: avg(def), midfield: avg(mid) }
 }
@@ -479,8 +518,6 @@ pub fn simulate(home: &TeamSheet, away: &TeamSheet, cond: &MatchConditions) -> M
         None => away,
     };
     let mut rng = Rng::new(cond.seed ^ 0x9e37_79b9_7f4a_7c15);
-    let sh = strength(home);
-    let sa = strength(away);
     let mh = f64::from(home.instructions.mentality) / 100.0;
     let ma = f64::from(away.instructions.mentality) / 100.0;
     let home_adv = if cond.home_advantage { 1.12 } else { 1.0 };
@@ -493,15 +530,19 @@ pub fn simulate(home: &TeamSheet, away: &TeamSheet, cond: &MatchConditions) -> M
     // A poor pitch takes a little away from both attacks.
     let gap = (f64::from(super::NEUTRAL_PITCH) - f64::from(cond.pitch.min(100))) / 100.0;
     let weather = weather * (1.0 - 0.15 * gap.max(0.0));
-    // Each side's chance creation: its attack and midfield against the
-    // other's defence and midfield; mentality trades safety for chances.
-    let edge_h = (sh.attack - sa.defence) * 0.6 + (sh.midfield - sa.midfield) * 0.4;
-    let edge_a = (sa.attack - sh.defence) * 0.6 + (sa.midfield - sh.midfield) * 0.4;
     let (att_h, conc_h) = tactical(home, away);
     let (att_a, conc_a) = tactical(away, home);
-    let xg_h = BASE_XG() * (STRENGTH_K() * edge_h).exp() * home_adv * weather * (0.88 + 0.24 * mh) * (1.06 - 0.12 * (1.0 - ma)) * att_h * conc_a;
-    let xg_a = BASE_XG() * (STRENGTH_K() * edge_a).exp() * away_adv * weather * (0.88 + 0.24 * ma) * (1.06 - 0.12 * (1.0 - mh)) * att_a * conc_h;
-    let xg = [xg_h.clamp(0.15, 4.5), xg_a.clamp(0.15, 4.5)];
+    // Each side's chance creation, as expected goals over a full match at
+    // the strengths of the two elevens on the pitch now: its attack and
+    // midfield against the other's defence and midfield; mentality trades
+    // safety for chances.
+    let expected = |sh: &Strength, sa: &Strength| -> [f64; 2] {
+        let edge_h = (sh.attack - sa.defence) * 0.6 + (sh.midfield - sa.midfield) * 0.4;
+        let edge_a = (sa.attack - sh.defence) * 0.6 + (sa.midfield - sh.midfield) * 0.4;
+        let xg_h = BASE_XG() * (STRENGTH_K() * edge_h).exp() * home_adv * weather * (0.88 + 0.24 * mh) * (1.06 - 0.12 * (1.0 - ma)) * att_h * conc_a;
+        let xg_a = BASE_XG() * (STRENGTH_K() * edge_a).exp() * away_adv * weather * (0.88 + 0.24 * ma) * (1.06 - 0.12 * (1.0 - mh)) * att_a * conc_h;
+        [xg_h.clamp(0.15, 4.5), xg_a.clamp(0.15, 4.5)]
+    };
 
     let mut sides: [Side; 2] = [home, away].map(|sheet| Side {
         sheet,
@@ -529,6 +570,18 @@ pub fn simulate(home: &TeamSheet, away: &TeamSheet, cond: &MatchConditions) -> M
             l.team = t as u8;
         }
     }
+    // What a minute on the pitch takes out of each player (condition_after
+    // carries his condition through the match), the same work-based drain as
+    // the full engine.
+    let heat = if cond.weather == Weather::Hot { super::engine::HEAT_DRAIN() } else { 1.0 } * (1.0 + super::engine::PITCH_DRAIN() * gap.max(0.0) as f32);
+    let mut rate: [Vec<f32>; 2] = [vec![0.0; sides[0].lines.len()], vec![0.0; sides[1].lines.len()]];
+    for (t, side) in sides.iter().enumerate() {
+        for &(si, p) in &side.on_pitch {
+            let k = side.lines.iter().position(|l| l.id == p.id).expect("starter has a line");
+            rate[t][k] = drain_rate(p, slot_of(side.sheet, si).position, side.sheet, heat, luck(&mut rng));
+        }
+    }
+    let kickoff = [strength_now(&sides[0]), strength_now(&sides[1])];
 
     let mut events: Vec<MatchEvent> = vec![MatchEvent { minute: 1, stoppage: 0, team: 2, frame: 0, kind: EventKind::Kickoff }];
     let mut goals = [0u8; 2];
@@ -543,10 +596,7 @@ pub fn simulate(home: &TeamSheet, away: &TeamSheet, cond: &MatchConditions) -> M
         kind: u8, // 0 goal, 1 yellow, 2 red, 3 injury, 4 sub
     }
     let mut incidents: Vec<Incident> = Vec::new();
-    for (t, &team_xg) in xg.iter().enumerate() {
-        for _ in 0..poisson(&mut rng, team_xg) {
-            incidents.push(Incident { minute: rng.range_i64(1, 90) as u16, team: t, kind: 0 });
-        }
+    for t in 0..2 {
         // A fussy referee books more; one the crowd gets to books the visitors more.
         let r = &cond.referee;
         let fussy = 1.0 + 0.3 * (f64::from(r.whistle) - 50.0) / 50.0;
@@ -562,170 +612,228 @@ pub fn simulate(home: &TeamSheet, away: &TeamSheet, cond: &MatchConditions) -> M
         if rng.chance(0.14 * (1.0 + 1.5 * gap).max(0.5)) {
             incidents.push(Incident { minute: rng.range_i64(1, 90) as u16, team: t, kind: 3 });
         }
-        for m in [58u16, 68, 76] {
-            if rng.chance(0.85) {
-                incidents.push(Incident { minute: m + rng.range_i64(0, 6) as u16, team: t, kind: 4 });
-            }
+        // The bench looks over its tired players every few minutes from 55.
+        for m in (55u16..=88).step_by(3) {
+            incidents.push(Incident { minute: m, team: t, kind: 4 });
         }
     }
     incidents.sort_by_key(|i| (i.minute, i.kind));
+    let mut queue = incidents.into_iter().peekable();
     let mut sent_off: [usize; 2] = [0, 0];
 
     let push = |events: &mut Vec<MatchEvent>, minute: u16, team: usize, kind: EventKind| {
         events.push(MatchEvent { minute, stoppage: 0, team: team as u8, frame: 0, kind });
     };
     let mut half_time_pushed = false;
-    for inc in incidents {
-        if !half_time_pushed && inc.minute > 45 {
-            push(&mut events, 45, 2, EventKind::HalfTime);
-            half_time_pushed = true;
+    // The match in six spells of fifteen minutes. Each spell's chances come
+    // from the two sides as they are at its start: tired legs, fresh
+    // substitutes and anyone sent off all count.
+    let mut clock = 0u16;
+    let mut xg = [0.0f64; 2];
+    let mut tired_sub_at: [Option<u16>; 2] = [None; 2];
+    for spell in 0..6u16 {
+        let (from, to) = (spell * 15 + 1, spell * 15 + 15);
+        wear(&mut sides, &rate, clock, from - 1);
+        clock = from - 1;
+        let rates = expected(&strength_now(&sides[0]), &strength_now(&sides[1]));
+        let mut now: Vec<Incident> = Vec::new();
+        for (t, r) in rates.iter().enumerate() {
+            let lambda = r * 15.0 / 90.0;
+            xg[t] += lambda;
+            for _ in 0..poisson(&mut rng, lambda) {
+                now.push(Incident { minute: rng.range_i64(i64::from(from), i64::from(to)) as u16, team: t, kind: 0 });
+            }
         }
-        let t = inc.team;
-        let side = &mut sides[t];
-        match inc.kind {
-            0 => {
-                let weights: Vec<f64> =
-                    side.on_pitch.iter().map(|&(si, p)| scorer_weight(&slot_of(side.sheet, si), p) * f64::from(behaviour(side.sheet, si).shoot)).collect();
-                if weights.iter().sum::<f64>() <= 0.0 {
-                    continue;
+        while let Some(inc) = queue.next_if(|i| i.minute <= to) {
+            now.push(inc);
+        }
+        now.sort_by_key(|i| (i.minute, i.kind));
+        for inc in now {
+            wear(&mut sides, &rate, clock, inc.minute);
+            clock = clock.max(inc.minute);
+            if !half_time_pushed && inc.minute > 45 {
+                push(&mut events, 45, 2, EventKind::HalfTime);
+                half_time_pushed = true;
+            }
+            let t = inc.team;
+            let side = &mut sides[t];
+            match inc.kind {
+                0 => {
+                    let weights: Vec<f64> =
+                        side.on_pitch.iter().map(|&(si, p)| scorer_weight(&slot_of(side.sheet, si), p) * f64::from(behaviour(side.sheet, si).shoot)).collect();
+                    if weights.iter().sum::<f64>() <= 0.0 {
+                        continue;
+                    }
+                    let k = rng.weighted_index(&weights);
+                    let mut scorer = side.on_pitch[k].1.id;
+                    let assist = if rng.chance(0.72) {
+                        let aw: Vec<f64> = side
+                            .on_pitch
+                            .iter()
+                            .map(|&(si, p)| {
+                                if p.id == scorer {
+                                    0.0
+                                } else {
+                                    let b = behaviour(side.sheet, si);
+                                    assist_weight(&slot_of(side.sheet, si), p) * f64::from(b.target.max(b.cross))
+                                }
+                            })
+                            .collect();
+                        if aw.iter().sum::<f64>() > 0.0 {
+                            Some(side.on_pitch[rng.weighted_index(&aw)].1.id)
+                        } else {
+                            None
+                        }
+                    } else {
+                        None
+                    };
+                    let penalty = rng.chance(0.09);
+                    if penalty {
+                        // The first choice on the pitch takes it.
+                        if let Some(id) = side.sheet.takers.penalty_list().into_iter().find(|id| side.on_pitch.iter().any(|(_, p)| p.id == *id)) {
+                            scorer = id;
+                        }
+                    }
+                    let assist = assist.filter(|a| *a != scorer);
+                    goals[t] += 1;
+                    line(side, scorer).goals += 1;
+                    line(side, scorer).rating += 1.0;
+                    if let Some(a) = assist {
+                        line(side, a).assists += 1;
+                        line(side, a).rating += 0.6;
+                    }
+                    let xgv = if penalty { 0.76 } else { 0.1 + rng.f64() as f32 * 0.4 };
+                    push(&mut events, inc.minute, t, EventKind::Shot { player: scorer, on_target: true, xg: xgv });
+                    push(&mut events, inc.minute, t, EventKind::Goal { scorer, assist, penalty, own_goal: false });
                 }
-                let k = rng.weighted_index(&weights);
-                let mut scorer = side.on_pitch[k].1.id;
-                let assist = if rng.chance(0.72) {
-                    let aw: Vec<f64> = side
+                1 | 2 => {
+                    let candidates: Vec<f64> = side
                         .on_pitch
                         .iter()
                         .map(|&(si, p)| {
-                            if p.id == scorer {
-                                0.0
+                            let pos = slot_of(side.sheet, si).position;
+                            if pos == GK {
+                                0.1
                             } else {
-                                let b = behaviour(side.sheet, si);
-                                assist_weight(&slot_of(side.sheet, si), p) * f64::from(b.target.max(b.cross))
+                                let booked = side.lines.iter().any(|l| l.id == p.id && l.yellow > 0);
+                                (0.4 + f64::from(p.attributes.aggression) / 100.0) * if booked { 0.2 } else { 1.0 }
                             }
                         })
                         .collect();
-                    if aw.iter().sum::<f64>() > 0.0 {
-                        Some(side.on_pitch[rng.weighted_index(&aw)].1.id)
-                    } else {
-                        None
+                    if candidates.is_empty() {
+                        continue;
                     }
-                } else {
-                    None
-                };
-                let penalty = rng.chance(0.09);
-                if penalty {
-                    // The first choice on the pitch takes it.
-                    if let Some(id) = side.sheet.takers.penalty_list().into_iter().find(|id| side.on_pitch.iter().any(|(_, p)| p.id == *id)) {
-                        scorer = id;
-                    }
-                }
-                let assist = assist.filter(|a| *a != scorer);
-                goals[t] += 1;
-                line(side, scorer).goals += 1;
-                line(side, scorer).rating += 1.0;
-                if let Some(a) = assist {
-                    line(side, a).assists += 1;
-                    line(side, a).rating += 0.6;
-                }
-                let xgv = if penalty { 0.76 } else { 0.1 + rng.f64() as f32 * 0.4 };
-                push(&mut events, inc.minute, t, EventKind::Shot { player: scorer, on_target: true, xg: xgv });
-                push(&mut events, inc.minute, t, EventKind::Goal { scorer, assist, penalty, own_goal: false });
-            }
-            1 | 2 => {
-                let candidates: Vec<f64> = side
-                    .on_pitch
-                    .iter()
-                    .map(|&(si, p)| {
-                        let pos = slot_of(side.sheet, si).position;
-                        if pos == GK {
-                            0.1
-                        } else {
-                            let booked = side.lines.iter().any(|l| l.id == p.id && l.yellow > 0);
-                            (0.4 + f64::from(p.attributes.aggression) / 100.0) * if booked { 0.2 } else { 1.0 }
-                        }
-                    })
-                    .collect();
-                if candidates.is_empty() {
-                    continue;
-                }
-                let k = rng.weighted_index(&candidates);
-                let id = side.on_pitch[k].1.id;
-                let l = line(side, id);
-                let second_yellow = inc.kind == 1 && l.yellow == 1;
-                if inc.kind == 1 {
-                    l.yellow += 1;
-                    l.rating -= 0.3;
-                    stats[t].yellow += 1;
-                    push(&mut events, inc.minute, t, EventKind::Yellow { player: id });
-                }
-                if inc.kind == 2 || second_yellow {
+                    let k = rng.weighted_index(&candidates);
+                    let id = side.on_pitch[k].1.id;
                     let l = line(side, id);
-                    l.red = true;
-                    l.rating -= 1.5;
-                    l.minutes = inc.minute;
-                    stats[t].red += 1;
-                    side.on_pitch.remove(k);
-                    sent_off[t] += 1;
-                    push(&mut events, inc.minute, t, EventKind::Red { player: id });
+                    let second_yellow = inc.kind == 1 && l.yellow == 1;
+                    if inc.kind == 1 {
+                        l.yellow += 1;
+                        l.rating -= 0.3;
+                        stats[t].yellow += 1;
+                        push(&mut events, inc.minute, t, EventKind::Yellow { player: id });
+                    }
+                    if inc.kind == 2 || second_yellow {
+                        let l = line(side, id);
+                        l.red = true;
+                        l.rating -= 1.5;
+                        l.minutes = inc.minute;
+                        stats[t].red += 1;
+                        side.on_pitch.remove(k);
+                        sent_off[t] += 1;
+                        push(&mut events, inc.minute, t, EventKind::Red { player: id });
+                    }
                 }
-            }
-            3 | 4 => {
-                if side.on_pitch.is_empty() {
-                    continue;
-                }
-                let injured = inc.kind == 3;
-                let k = if injured {
-                    rng.range_i64(0, side.on_pitch.len() as i64 - 1) as usize
-                } else {
-                    // Tiredest outfield player.
-                    match side
-                        .on_pitch
+                3 | 4 => {
+                    if side.on_pitch.is_empty() {
+                        continue;
+                    }
+                    let injured = inc.kind == 3;
+                    let k = if injured {
+                        rng.range_i64(0, side.on_pitch.len() as i64 - 1) as usize
+                    } else {
+                        // The bench's check on its tired players, by the same
+                        // rules as a computer manager in the full engine: fresh
+                        // legs come on when they are worth more than one of the
+                        // three most tired players, a few minutes apart, and the
+                        // last change is kept back until late on.
+                        let minute = f32::from(inc.minute);
+                        if tired_sub_at[t].is_some_and(|m| f32::from(inc.minute - m) < super::engine::AI_SUB_GAP()) {
+                            continue;
+                        }
+                        if subs_used[t] + 1 >= super::engine::MAX_SUBS() && minute < super::engine::touchline::KEEP_ONE_UNTIL() {
+                            continue;
+                        }
+                        let condition = |id: Id| side.lines.iter().find(|l| l.id == id).map_or(1.0, |l| l.condition_after);
+                        let used: Vec<Id> =
+                            side.lines.iter().filter(|l| l.minutes > 0 || side.on_pitch.iter().any(|(_, p)| p.id == l.id)).map(|l| l.id).collect();
+                        let mut tired: Vec<usize> = (0..side.on_pitch.len()).filter(|&k| slot_of(side.sheet, side.on_pitch[k].0).position != GK).collect();
+                        tired.sort_by(|&a, &b| condition(side.on_pitch[a].1.id).total_cmp(&condition(side.on_pitch[b].1.id)).then(a.cmp(&b)));
+                        let worth = |k: usize| {
+                            let (si, p) = side.on_pitch[k];
+                            let pos = slot_of(side.sheet, si).position;
+                            let ability = |q: &MatchPlayer| f32::from(ability_for(pos, &q.attributes)) - if q.natural_position == pos { 0.0 } else { 5.0 };
+                            let fresh = side
+                                .sheet
+                                .bench
+                                .iter()
+                                .filter(|q| !used.contains(&q.id) && q.natural_position != GK)
+                                .max_by_key(|q| ability_for(pos, &q.attributes));
+                            fresh.is_some_and(|q| super::engine::fresh_legs_pay(ability(p), condition(p.id), ability(q), q.condition, minute))
+                        };
+                        match tired.into_iter().take(3).find(|&k| worth(k)) {
+                            Some(k) => k,
+                            None => continue,
+                        }
+                    };
+                    let (si, off) = side.on_pitch[k];
+                    if injured {
+                        let days = injury_days(rng.f64());
+                        line(side, off.id).injury_days = Some(days);
+                        push(&mut events, inc.minute, t, EventKind::Injury { player: off.id });
+                    }
+                    if subs_used[t] >= super::engine::MAX_SUBS() {
+                        if injured {
+                            line(side, off.id).minutes = inc.minute;
+                            side.on_pitch.remove(k);
+                        }
+                        continue;
+                    }
+                    let pos = slot_of(side.sheet, si).position;
+                    let used: Vec<Id> = side.lines.iter().filter(|l| l.minutes > 0 || side.on_pitch.iter().any(|(_, p)| p.id == l.id)).map(|l| l.id).collect();
+                    let pick = side
+                        .sheet
+                        .bench
                         .iter()
-                        .enumerate()
-                        .filter(|(_, (si, _))| slot_of(side.sheet, *si).position != GK)
-                        .min_by(|a, b| a.1 .1.attributes.stamina.cmp(&b.1 .1.attributes.stamina))
-                    {
-                        Some((k, _)) => k,
-                        None => continue,
+                        .filter(|p| !used.contains(&p.id) && (p.natural_position == GK) == (pos == GK))
+                        .max_by_key(|p| ability_for(pos, &p.attributes));
+                    let Some(on) = pick else {
+                        if injured {
+                            line(side, off.id).minutes = inc.minute;
+                            side.on_pitch.remove(k);
+                        }
+                        continue;
+                    };
+                    subs_used[t] += 1;
+                    if !injured {
+                        tired_sub_at[t] = Some(inc.minute);
                     }
-                };
-                let (si, off) = side.on_pitch[k];
-                if injured {
-                    let days = injury_days(rng.f64());
-                    line(side, off.id).injury_days = Some(days);
-                    push(&mut events, inc.minute, t, EventKind::Injury { player: off.id });
+                    line(side, off.id).minutes = inc.minute.max(1);
+                    // Bench players have minutes set at full time from this marker.
+                    line(side, on.id).minutes = 1000 + inc.minute;
+                    let fresh = side.lines.iter().position(|l| l.id == on.id).expect("bench player has a line");
+                    rate[t][fresh] = drain_rate(on, pos, side.sheet, heat, luck(&mut rng));
+                    side.on_pitch[k] = (si, on);
+                    push(&mut events, inc.minute, t, EventKind::Substitution { off: off.id, on: on.id });
                 }
-                if subs_used[t] >= 5 {
-                    if injured {
-                        line(side, off.id).minutes = inc.minute;
-                        side.on_pitch.remove(k);
-                    }
-                    continue;
-                }
-                let pos = slot_of(side.sheet, si).position;
-                let used: Vec<Id> = side.lines.iter().filter(|l| l.minutes > 0 || side.on_pitch.iter().any(|(_, p)| p.id == l.id)).map(|l| l.id).collect();
-                let pick = side
-                    .sheet
-                    .bench
-                    .iter()
-                    .filter(|p| !used.contains(&p.id) && (p.natural_position == GK) == (pos == GK))
-                    .max_by_key(|p| ability_for(pos, &p.attributes));
-                let Some(on) = pick else {
-                    if injured {
-                        line(side, off.id).minutes = inc.minute;
-                        side.on_pitch.remove(k);
-                    }
-                    continue;
-                };
-                subs_used[t] += 1;
-                line(side, off.id).minutes = inc.minute.max(1);
-                // Bench players have minutes set at full time from this marker.
-                line(side, on.id).minutes = 1000 + inc.minute;
-                side.on_pitch[k] = (si, on);
-                push(&mut events, inc.minute, t, EventKind::Substitution { off: off.id, on: on.id });
+                _ => {}
             }
-            _ => {}
         }
+    }
+    wear(&mut sides, &rate, clock, 90);
+    // Stoppage time at the end of the second half.
+    for (t, side) in sides.iter_mut().enumerate() {
+        run_minutes(side, &rate[t], 3.0);
     }
     if !half_time_pushed {
         push(&mut events, 45, 2, EventKind::HalfTime);
@@ -736,8 +844,15 @@ pub fn simulate(home: &TeamSheet, away: &TeamSheet, cond: &MatchConditions) -> M
     if cond.knockout && cond.tie_level(goals[0], goals[1]) {
         extra_time = true;
         push(&mut events, 90, 2, EventKind::ExtraTime);
+        for side in sides.iter_mut() {
+            recover(side);
+        }
+        let rates = expected(&strength_now(&sides[0]), &strength_now(&sides[1]));
+        for (t, side) in sides.iter_mut().enumerate() {
+            run_minutes(side, &rate[t], 30.0);
+        }
         for t in 0..2 {
-            for _ in 0..poisson(&mut rng, xg[t] / 3.2) {
+            for _ in 0..poisson(&mut rng, rates[t] / 3.2) {
                 let side = &mut sides[t];
                 let weights: Vec<f64> = side.on_pitch.iter().map(|&(si, p)| scorer_weight(&slot_of(side.sheet, si), p)).collect();
                 if weights.iter().sum::<f64>() <= 0.0 {
@@ -776,7 +891,7 @@ pub fn simulate(home: &TeamSheet, away: &TeamSheet, cond: &MatchConditions) -> M
     events.sort_by_key(|e| e.minute);
 
     // Team stats from expected goals and strength.
-    let mid_share = 0.5 + ((sh.midfield - sa.midfield) * 0.012).clamp(-0.15, 0.15) + (if cond.home_advantage { 0.02 } else { 0.0 });
+    let mid_share = 0.5 + ((kickoff[0].midfield - kickoff[1].midfield) * 0.012).clamp(-0.15, 0.15) + (if cond.home_advantage { 0.02 } else { 0.0 });
     for t in 0..2 {
         let share = if t == 0 { mid_share } else { 1.0 - mid_share };
         let s = &mut stats[t];
@@ -831,21 +946,6 @@ pub fn simulate(home: &TeamSheet, away: &TeamSheet, cond: &MatchConditions) -> M
                 rating -= 0.15 * f32::from(ga);
             }
             l.rating = (rating.clamp(3.0, 10.0) * 10.0).round() / 10.0;
-            let stamina = f32::from(p.attributes.stamina) / 100.0;
-            let nf_raw = if p.attributes.natural_fitness > 0 { p.attributes.natural_fitness } else { p.attributes.stamina };
-            let nf = f32::from(nf_raw) / 100.0;
-            let effort_mult = match side.sheet.instructions.advanced.energy_effort {
-                Amount::Less => 0.86,
-                Amount::Standard => 1.0,
-                Amount::More => 1.0 + 0.22 * (0.5 + 0.5 * super::engine::energy::OVERDRAFT()),
-            };
-            let drain = (0.22 + 0.12 * f32::from(side.sheet.instructions.pressing) / 100.0)
-                * (1.3 - 0.5 * stamina)
-                * (1.08 - 0.15 * nf)
-                * effort_mult
-                * f32::from(minutes)
-                / 90.0;
-            l.condition_after = (p.condition - drain).max(0.2);
             players.push(l.clone());
         }
     }
@@ -862,6 +962,55 @@ pub fn simulate(home: &TeamSheet, away: &TeamSheet, cond: &MatchConditions) -> M
         analysis: None,
         pds: Vec::new(),
         notes: Vec::new(),
+    }
+}
+
+/// How much more or less than usual a game asks of one player.
+fn luck(rng: &mut Rng) -> f32 {
+    (1.0 + rng.normal(0.0, 0.06) as f32).clamp(0.85, 1.15)
+}
+
+/// A side's strength from the players on the pitch now, as tired as they are.
+fn strength_now(side: &Side) -> Strength {
+    strength(side.on_pitch.iter().map(|&(si, p)| {
+        let fitness = side.lines.iter().find(|l| l.id == p.id).map_or(p.condition, |l| l.condition_after);
+        (slot_of(side.sheet, si), p, fitness)
+    }))
+}
+
+/// Wears the players on the pitch down by `minutes` of work.
+fn run_minutes(side: &mut Side, rate: &[f32], minutes: f32) {
+    for &(_, p) in &side.on_pitch {
+        if let Some(k) = side.lines.iter().position(|l| l.id == p.id) {
+            let l = &mut side.lines[k];
+            l.condition_after = (l.condition_after - rate[k] * minutes).max(super::engine::MIN_ENERGY());
+        }
+    }
+}
+
+/// The break before the second half or extra time gives a little back.
+fn recover(side: &mut Side) {
+    for &(_, p) in &side.on_pitch {
+        if let Some(l) = side.lines.iter_mut().find(|l| l.id == p.id) {
+            l.condition_after = (l.condition_after + super::engine::BREAK_RECOVERY()).min(1.0);
+        }
+    }
+}
+
+/// Plays the minutes after `from` up to `to` for both sides. Going past
+/// 45 adds the first half's stoppage time and the half-time break.
+fn wear(sides: &mut [Side; 2], rate: &[Vec<f32>; 2], from: u16, to: u16) {
+    if to <= from {
+        return;
+    }
+    for (t, side) in sides.iter_mut().enumerate() {
+        if from <= 45 && to > 45 {
+            run_minutes(side, &rate[t], f32::from(45 - from) + 2.0);
+            recover(side);
+            run_minutes(side, &rate[t], f32::from(to - 45));
+        } else {
+            run_minutes(side, &rate[t], f32::from(to - from));
+        }
     }
 }
 

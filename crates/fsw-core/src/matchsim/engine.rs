@@ -28,8 +28,13 @@ crate::knobs! {
     HOME_ADVANTAGE: f32 = 1.015;
     /// Each point of team plus player mood (-1..+1 each) changes every attribute by this share.
     MOOD_EFFECT: f32 = 0.03;
-    /// Share of an attribute lost when a player's energy is empty (softened by determination).
-    FATIGUE_LOSS: f32 = 0.22;
+    /// Share of every attribute lost to tiredness at the fatigue a full 90
+    /// minutes usually brings (softened by determination). Tiredness is
+    /// slight early on and grows quicker as the legs go.
+    pub(super) FATIGUE_LOSS: f32 = 0.12;
+    /// Extra share lost from physical attributes (acceleration, agility,
+    /// strength, jumping, balance) on top of FATIGUE_LOSS.
+    pub(super) PHYS_FATIGUE: f32 = 0.14;
     /// Top speed in m/s: base + pace x this.
     SPEED_BASE: f32 = 5.2;
     /// Top speed added per point of pace (0 to 1).
@@ -49,17 +54,37 @@ crate::knobs! {
     /// Extra pass error in snow.
     SNOW_PASS: f32 = 0.07;
     /// Energy drains this much faster in hot weather.
-    HEAT_DRAIN: f32 = 1.25;
-    /// Energy lost per minute: (base + pressing x DRAIN_PRESSING) x (DRAIN_STAMINA_BASE - DRAIN_STAMINA_CUT x stamina).
-    DRAIN_BASE: f32 = 0.0034;
-    /// Extra energy drain per minute at full pressing.
-    DRAIN_PRESSING: f32 = 0.0016;
+    pub(super) HEAT_DRAIN: f32 = 1.25;
+    /// Match fitness lost per minute just for being out there, before the
+    /// running. All of the drain is x (DRAIN_STAMINA_BASE - DRAIN_STAMINA_CUT x stamina).
+    DRAIN_BASE: f32 = 0.0012;
+    /// Extra fitness lost per minute at full pressing (the duels and the
+    /// stop-start of a press), besides the extra running it brings.
+    DRAIN_PRESSING: f32 = 0.0004;
+    /// Fitness lost per kilometre run.
+    DRAIN_DISTANCE: f32 = 0.012;
+    /// Fitness lost per minute for each (m/s above DRAIN_FAST_FROM) squared:
+    /// running fast costs far more than jogging.
+    DRAIN_FAST: f32 = 0.003;
+    /// Speed in m/s above which running costs extra.
+    DRAIN_FAST_FROM: f32 = 4.0;
+    /// Fitness a player gets back at half-time and before extra time.
+    pub(super) BREAK_RECOVERY: f32 = 0.03;
     /// Drain multiplier before stamina.
     DRAIN_STAMINA_BASE: f32 = 1.45;
     /// How much stamina cuts the drain.
     DRAIN_STAMINA_CUT: f32 = 0.75;
+    /// How much harder a player told to push hard works off the ball (and
+    /// how much less one told to conserve does): his jogging pace, recovery
+    /// runs, runs in behind and closing down.
+    pub(super) EFFORT_GRAFT: f32 = 0.12;
+    /// How much a player's work rate changes his work off the ball.
+    pub(super) GRAFT_WORK_RATE: f32 = 0.25;
+    /// How much further out a side told to push hard starts closing the
+    /// ball down (and how much less far one told to conserve does).
+    pub(super) EFFORT_PRESS: f32 = 0.18;
     /// Energy never falls below this.
-    MIN_ENERGY: f32 = 0.15;
+    pub(super) MIN_ENERGY: f32 = 0.15;
     /// Chance every 10 seconds that a player picks up an injury running (before proneness).
     INJURY_CHANCE: f32 = 0.000_01;
     /// Match rating lost for a booking.
@@ -92,7 +117,7 @@ pub(crate) mod energy {
         /// How much stamina (0 to 1) cuts energy drain.
         pub STAMINA_DRAIN_CUT: f32 = 0.85 => [0.0, 1.4];
         /// Base energy refilled per second while standing or walking, before natural fitness scaling.
-        pub REFILL_RATE: f32 = 0.036 => [0.0, 0.25];
+        pub REFILL_RATE: f32 = 0.02 => [0.0, 0.25];
         /// Energy refill multiplier before natural fitness adds to it.
         pub NF_REFILL_BASE: f32 = 0.55 => [0.1, 2.0];
         /// How much natural fitness (0 to 1) speeds up energy refill.
@@ -100,7 +125,7 @@ pub(crate) mod energy {
         /// Seconds after a sprint or explosive action before energy begins refilling (shortened by natural fitness).
         pub REFILL_DELAY: f32 = 1.25 => [0.0, 6.0];
         /// Running speed (m/s) above which energy drains instead of refilling.
-        pub SPRINT_SPEED: f32 = 4.8 => [2.5, 7.5];
+        pub SPRINT_SPEED: f32 = 5.5 => [2.5, 7.5];
         /// How much an empty energy bar cuts explosive movement (pace, acceleration, agility).
         pub MOVEMENT_IMPACT: f32 = 0.22 => [0.0, 0.6];
         /// How much an empty energy bar cuts non-movement physicals (strength, jumping, balance, shot power, keeper dives). Set to 0 for movement-only.
@@ -153,6 +178,49 @@ impl<'a> IntoIterator for &'a Roster {
     fn into_iter(self) -> Self::IntoIter {
         self.ids[..self.len].iter()
     }
+}
+
+/// How tired a player is from his match fitness: 0 when fresh, 0.3 at a
+/// fitness of 0.7 (about what a full 90 minutes costs), and growing faster
+/// than the fitness falls, so tiredness shows mainly late on.
+pub(super) fn tiredness(fitness: f32) -> f32 {
+    let t = (1.0 - fitness).max(0.0);
+    t * (0.5 + 0.5 * t / 0.3)
+}
+
+/// Match fitness a player loses per minute: a little for being out there
+/// (more in a pressing side), more for every metre he runs and far more for
+/// running fast. `km_per_min` is his running, and `fast2` the mean of
+/// (speed - DRAIN_FAST_FROM) squared over the minute, in (m/s) squared. The
+/// engine feeds it each player's own running; the quick model the running
+/// an ordinary shift in his position brings.
+pub(super) fn work_drain(keeper: bool, pressing: f32, km_per_min: f32, fast2: f32, stamina: f32, heat: f32) -> f32 {
+    let base = if keeper { DRAIN_BASE() * 0.5 } else { DRAIN_BASE() + DRAIN_PRESSING() * pressing };
+    let raw_minute = base + DRAIN_DISTANCE() * km_per_min + DRAIN_FAST() * fast2;
+    raw_minute * (DRAIN_STAMINA_BASE() - DRAIN_STAMINA_CUT() * stamina) * heat
+}
+
+/// What tiredness leaves of a player overall: every attribute loses a
+/// share, and the physical ones (about a third of what makes a player good)
+/// lose more.
+pub(super) fn fatigue_factor(fitness: f32) -> f32 {
+    1.0 - (FATIGUE_LOSS() + 0.35 * PHYS_FATIGUE()) * tiredness(fitness) / 0.3
+}
+
+/// Whether fresh legs are worth a change: the substitute, fresh, is worth
+/// more than the tired player now, by a margin for the disruption that is
+/// larger before the hour. A deep bench changes tired players sooner, a
+/// thin one keeps them on longer. Abilities are for the position he would play.
+pub(super) fn fresh_legs_pay(tired_ability: f32, tired_fitness: f32, fresh_ability: f32, fresh_condition: f32, minute: f32) -> bool {
+    let margin = AI_SUB_MARGIN() + AI_SUB_EARLY() * (70.0 - minute).max(0.0);
+    fresh_ability * fatigue_factor(fresh_condition) > tired_ability * fatigue_factor(tired_fitness) * (1.0 + margin)
+}
+
+/// How hard a player works off the ball, 1.0 being an ordinary shift: his
+/// work rate (0 to 1) and the effort asked of him (-1 conserve, 0 auto,
+/// +1 push hard).
+pub(super) fn graft_for(work_rate: f32, effort: i8) -> f32 {
+    1.0 + GRAFT_WORK_RATE() * (work_rate.min(1.0) - 0.6) + EFFORT_GRAFT() * f32::from(effort)
 }
 
 /// Maximum short-burst energy a player can currently refill to, given their match fitness.
@@ -316,7 +384,20 @@ crate::knobs! {
 crate::knobs! {
     KNOBS in "engine", group "match", section "Engine core";
     /// Substitutions each side may make in a match.
-    MAX_SUBS: u8 = 5;
+    pub(super) MAX_SUBS: u8 = 5;
+    /// How much more a fresh substitute must be worth than the tired player
+    /// he would replace (each player's ability for the position times what
+    /// tiredness leaves of it) before a computer manager makes the change.
+    pub(super) AI_SUB_MARGIN: f32 = 0.03;
+    /// The extra margin for each minute before 70: a manager holds his
+    /// changes for later needs, so changes for tiredness rarely come before
+    /// the hour.
+    pub(super) AI_SUB_EARLY: f32 = 0.006;
+    /// Minutes a computer manager waits between changes for tired players.
+    pub(super) AI_SUB_GAP: f32 = 6.0;
+    /// Average outfield condition below which a computer manager tells
+    /// his side to save its legs.
+    AI_TIRED_LEGS: f32 = 0.74;
     /// Seconds between shouts for one side before a new shout has full effect.
     SHOUT_GAP: f32 = 15.0 * 60.0;
     /// Match minutes of warming up before a substitute is fully sharp.
@@ -860,6 +941,8 @@ struct Engine {
     start_instr: [Instructions; 2],
     /// An AI side has made its attacking substitution.
     ai_sub_done: [bool; 2],
+    /// When each computer manager last changed a tired player, in seconds.
+    ai_tired_sub_at: [f32; 2],
     /// Performance Dynamics states that started and ended.
     pds_marks: Vec<PdsMark>,
     /// Each side's instructions in the build-up, progression and final
@@ -1085,6 +1168,7 @@ impl Engine {
             plan_subs_done: [Vec::new(), Vec::new()],
             start_instr: [Instructions::default(), Instructions::default()],
             ai_sub_done: [false; 2],
+            ai_tired_sub_at: [f32::NEG_INFINITY; 2],
             pds_marks: Vec::new(),
             phased: [None, None],
         };
@@ -1184,7 +1268,7 @@ impl Engine {
         let base = f32::from(f(&a.eff)) / 100.0;
         let det = if a.eff.determination == 0 { 0.5 } else { f32::from(a.eff.determination.min(130)) / 100.0 };
         let soften = (1.0 - crate::pds::tuning::live::DETERMINATION_SOFTEN() * (det - 0.5) * 2.0).clamp(0.5, 1.3);
-        let fatigue = 1.0 - FATIGUE_LOSS() * (1.0 - a.fitness) * soften;
+        let fatigue = 1.0 - FATIGUE_LOSS() * tiredness(a.fitness) / 0.3 * soften;
         let home = if a.team == 0 && self.cond.home_advantage { HOME_ADVANTAGE() } else { 1.0 };
         let mood = self.mood[a.team] + a.mood;
         if mood != 0.0 {
@@ -1253,12 +1337,17 @@ impl Engine {
 
     /// Explosive movement attribute (acceleration, agility) scaled by burst energy.
     pub(super) fn move_attr(&self, i: usize, f: impl Fn(&Attributes) -> u8) -> f32 {
-        self.attr(i, f) * self.energy_move_mult(i)
+        self.attr(i, f) * self.energy_move_mult(i) * self.phys_fatigue(i)
+    }
+
+    /// The extra toll tiredness takes on physical attributes.
+    fn phys_fatigue(&self, i: usize) -> f32 {
+        1.0 - PHYS_FATIGUE() * tiredness(self.agents[i].fitness) / 0.3
     }
 
     /// Explosive physical contest attribute (strength, jumping, balance) scaled by burst energy.
     pub(super) fn phys_attr(&self, i: usize, f: impl Fn(&Attributes) -> u8) -> f32 {
-        self.attr(i, f) * self.energy_phys_mult(i)
+        self.attr(i, f) * self.energy_phys_mult(i) * self.phys_fatigue(i)
     }
 
     /// Spends a discrete chunk of short-burst energy on an explosive action
@@ -1442,7 +1531,8 @@ impl Engine {
     fn max_speed(&self, i: usize) -> f32 {
         let pace = self.attr(i, |a| a.pace);
         let snow = if self.cond.weather == Weather::Snow { SNOW_SPEED() } else { 1.0 };
-        (SPEED_BASE() + SPEED_PACE() * pace) * (SPEED_TIRED() + SPEED_ENERGY() * self.agents[i].fitness) * self.energy_move_mult(i) * snow
+        let legs = SPEED_TIRED() + SPEED_ENERGY() * (1.0 - tiredness(self.agents[i].fitness));
+        (SPEED_BASE() + SPEED_PACE() * pace) * legs * self.energy_move_mult(i) * snow
     }
 
     // ----- events -----------------------------------------------------------
@@ -1551,7 +1641,7 @@ impl Engine {
         self.period_length = length;
         self.stoppage = self.rng.range_i64(if length > HALF_SECONDS - 1.0 { 1 } else { 0 }, if length > 1000.0 { 5 } else { 2 }) as f32 * 60.0;
         for a in &mut self.agents {
-            a.fitness = (a.fitness + 0.06).min(1.0);
+            a.fitness = (a.fitness + BREAK_RECOVERY()).min(1.0);
             a.burst = energy_cap(a.fitness);
             a.burst_cd = 0.0;
             a.want_burst = false;
@@ -3204,20 +3294,18 @@ impl Engine {
                 }
             }
 
-            // --- 90-minute Match Fitness (condition) drain ---
-            // Movement-driven stamina expenditure: jogging costs moderate fitness,
-            // high-speed sprinting and overdrafting drain legs noticeably faster.
-            let jog_load = (spd / 7.5).clamp(0.0, 1.4) * 0.0022;
-            let sprint_excess = (spd - sprint_thr).max(0.0);
-            let sprint_load = sprint_excess * sprint_excess * 0.00085;
-            let pos_scale = if is_gk { 0.35 } else { 1.0 };
-            let raw_minute = (DRAIN_BASE() * 1.15 + DRAIN_PRESSING() * pressing * 1.35 + jog_load + sprint_load) * pos_scale;
+            // --- 90-minute match fitness: it follows the work done ---
+            // Being out there costs a little, every metre run costs more, and
+            // running fast costs far more again, so a side that runs and
+            // presses harder tires sooner, and one that saves its legs keeps
+            // them. A keeper's lighter load comes from his lighter running.
+            let fast = (spd - DRAIN_FAST_FROM()).max(0.0);
             let od_mult = if self.agents[i].overdrafting && energy::OVERDRAFT() > 0.0 {
                 1.0 + energy::OVERDRAFT() * (energy::OVERDRAFT_FITNESS_MULT() - 1.0)
             } else {
                 1.0
             };
-            let per_minute = raw_minute * (DRAIN_STAMINA_BASE() - DRAIN_STAMINA_CUT() * stamina) * heat * od_mult;
+            let per_minute = work_drain(is_gk, pressing, spd * 0.06, fast * fast, stamina, heat) * od_mult;
             self.agents[i].fitness = (self.agents[i].fitness - per_minute * DT / 60.0).max(MIN_ENERGY());
             let new_cap = energy_cap(self.agents[i].fitness);
             if self.agents[i].burst > new_cap {
@@ -3517,7 +3605,7 @@ impl Engine {
             };
             let outfield: Vec<usize> = self.on_pitch(team).into_iter().filter(|&i| self.agents[i].slot.position != GK).collect();
             let legs = outfield.iter().map(|&i| self.agents[i].fitness).sum::<f32>() / outfield.len().max(1) as f32;
-            let tired = legs < 0.5;
+            let tired = legs < AI_TIRED_LEGS();
             let now = (stance, men.signum(), tired);
             if self.ai_stance[team] == now {
                 continue;
@@ -3592,6 +3680,12 @@ impl Engine {
                 format!("{name} reorganise after the red card and sit deeper.")
             } else if men.signum() != before.1 && men > 0 {
                 format!("{name} push on against ten men.")
+            } else if stance == before.0 && tired != before.2 {
+                // Only their legs changed.
+                if !tired || self.sheets[team].instructions.advanced.energy_effort != Amount::Less {
+                    continue;
+                }
+                format!("{name} are tiring and start to save their legs.")
             } else {
                 match stance {
                     AiStance::Chase => format!("{name} push more men forward in search of a goal."),
@@ -3695,7 +3789,8 @@ impl Engine {
     }
 
     fn substitutions(&mut self) {
-        let minute = self.clock / 60.0;
+        // The minute on the scoreboard.
+        let minute = f32::from(self.minute().0);
         for team in 0..2 {
             if self.manual[team] {
                 self.bench_subs(team);
@@ -3722,14 +3817,34 @@ impl Engine {
                     continue;
                 }
             }
-            let threshold = if minute > 75.0 { 0.62 } else { 0.52 };
-            let tired = self
-                .on_pitch(team)
-                .into_iter()
-                .filter(|&i| self.agents[i].slot.position != GK && self.agents[i].fitness < threshold)
-                .min_by(|&a, &b| self.agents[a].fitness.total_cmp(&self.agents[b].fitness));
-            if let Some(i) = tired {
-                self.substitute(i);
+            // Fresh legs, when they are worth more than a tired player: the
+            // three who have faded most are weighed against the best man on
+            // the bench for their place. The changes come a few minutes apart,
+            // and the last one is kept back for an injury until late on.
+            if self.clock - self.ai_tired_sub_at[team] < AI_SUB_GAP() * 60.0 {
+                continue;
+            }
+            if self.subs_used[team] + 1 >= MAX_SUBS() && minute < touchline::KEEP_ONE_UNTIL() {
+                continue;
+            }
+            let mut tired: Vec<usize> = self.on_pitch(team).into_iter().filter(|&i| self.agents[i].slot.position != GK).collect();
+            tired.sort_by(|&a, &b| self.agents[a].fitness.total_cmp(&self.agents[b].fitness).then(a.cmp(&b)));
+            let used: Vec<Id> = self.agents.iter().filter(|a| a.team == team).map(|a| a.player.id).collect();
+            let worth = |i: usize| {
+                let a = &self.agents[i];
+                let pos = a.slot.position;
+                let ability = |p: &MatchPlayer| f32::from(crate::worldgen::ability_for(pos, &p.attributes)) - if p.natural_position == pos { 0.0 } else { 6.0 };
+                let fresh = self.sheets[team]
+                    .bench
+                    .iter()
+                    .filter(|p| !used.contains(&p.id) && p.natural_position != GK)
+                    .max_by(|x, y| sub_fit(x, pos).total_cmp(&sub_fit(y, pos)));
+                fresh.is_some_and(|p| fresh_legs_pay(ability(&a.player), a.fitness, ability(p), p.condition, minute))
+            };
+            if let Some(i) = tired.into_iter().take(3).find(|&i| worth(i)) {
+                if self.substitute(i) {
+                    self.ai_tired_sub_at[team] = self.clock;
+                }
             }
         }
     }
@@ -5072,7 +5187,7 @@ impl LiveMatch {
                     who: "Your assistant".into(),
                     skill: 50,
                     from_minute: 60,
-                    tired_below: 55,
+                    tired_below: 75,
                     max_subs: MAX_SUBS(),
                     keep_one: true,
                     ..Default::default()
@@ -6206,7 +6321,7 @@ mod tests {
         e.agents[2].vx = 1.0;
         e.agents[1].want_burst = false;
         e.agents[2].want_burst = false;
-        for _ in 0..40 {
+        for _ in 0..60 {
             e.step += 1;
             e.drain_energy();
         }

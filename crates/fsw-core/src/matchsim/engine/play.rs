@@ -23,6 +23,10 @@ crate::knobs! {
     KNOBS in "engine.play", group "match", section "Ball contact and reach";
     /// How close the ball must come for a player expecting it to play it.
     CONTROL_REACH: f32 = 1.0;
+    /// Easy jogging pace off the ball, in metres per second.
+    JOG_SPEED: f32 = 3.0;
+    /// Walking pace, for getting into place while the ball is dead.
+    WALK_SPEED: f32 = 1.5;
     /// How close for a player who has seen it coming but is not going for it.
     AWARE_REACH: f32 = 0.75;
     /// The same for a defender near his own goal.
@@ -3337,6 +3341,79 @@ impl Engine {
         self.integrate();
     }
 
+    /// How hard a player works off the ball, 1.0 being an ordinary shift:
+    /// his work rate, and the effort his manager has asked of him. Working
+    /// harder means more running, and more running costs fitness.
+    pub(super) fn graft(&self, i: usize) -> f32 {
+        super::graft_for(self.attr(i, |a| a.work_rate), self.effort_mode(i))
+    }
+
+    /// How fast an off-ball player needs to go to his spot in the shape.
+    /// Most of a match is walking and jogging: players hurry when the ball
+    /// is near, when the ball has got behind them, or in the seconds after
+    /// it changes hands, and otherwise jog across with the play. A side
+    /// working harder jogs quicker, gets back sooner and makes more runs.
+    fn shape_pace(&self, i: usize, target: (f32, f32), defending: bool, transitioning: bool) -> f32 {
+        let team = self.agents[i].team;
+        let max = self.max_speed(i);
+        let graft = self.graft(i);
+        let p = self.pos(i);
+        let bp = self.ball_pos();
+        let own = self.goal_centre(1 - team);
+        let urgency = dist(p, target);
+        // Near the ball every yard counts.
+        let near = ((26.0 - dist(p, bp)) / 16.0).clamp(0.0, 1.0);
+        let jog = (JOG_SPEED() * graft).min(max);
+        let hurry = jog + (max * (0.72 * graft).min(0.85) - jog).max(0.0) * near;
+        if defending {
+            // His place is between the ball and goal but the ball has got
+            // past him: a recovery run. A forward whose place is up the
+            // pitch has no need to race back.
+            let needed_behind = dist(target, own) < dist(bp, own) + 4.0;
+            let caught_out = dist(p, own) > dist(bp, own) - 2.0;
+            if needed_behind && caught_out && (urgency > 4.0 - 8.0 * (graft - 1.0) || transitioning) {
+                // A player whose legs have gone (or who is carrying a knock)
+                // may already be jogging at his top speed.
+                return (urgency * 1.4).clamp(jog, (max * (0.9 * graft).min(0.97)).max(jog));
+            }
+            // Sliding with the play near the ball is quick, but it is not a sprint.
+            return (urgency * 1.2).max(jog.min(urgency * 0.9)).min(hurry);
+        }
+        // In possession, the break after winning it is the time to go.
+        let ahead = self.to_frac(team, p.0) > self.to_frac(team, bp.0);
+        if transitioning && ahead {
+            return max * (0.88 * graft).min(0.97);
+        }
+        // A run: the third man going beyond, or a forward attacking the
+        // space on the last defender's shoulder.
+        let fwd = (self.to_frac(team, target.0) - self.to_frac(team, p.0)) * self.length();
+        let third_man = self.runner[team].is_some_and(|(r, until)| r == i && self.clock < until);
+        let on_line = self.to_frac(team, target.0) > self.offside_line(team) - 0.04 - 0.3 * (graft - 1.0);
+        if fwd > 4.0 && (third_man || on_line) {
+            return max * (0.85 * graft).min(0.95);
+        }
+        (urgency * 1.0).max(jog.min(urgency * 0.9)).min(hurry)
+    }
+
+    /// Speed for staying with a man: his pace, plus enough to close the gap.
+    fn follow_pace(&self, i: usize, o: usize, spot: (f32, f32), cap: f32) -> f32 {
+        let theirs = self.agents[o].vx.hypot(self.agents[o].vy);
+        let gap = dist(self.pos(i), spot);
+        (theirs + 1.2 * gap).clamp(cap.min(1.5), cap)
+    }
+
+    /// While the ball is dead, players walk to their places, and only hurry
+    /// if they would not otherwise get there in time.
+    fn restart_pace(&self, i: usize, to: (f32, f32), cap: f32) -> f32 {
+        let d = dist(self.pos(i), to);
+        if d < 0.4 {
+            return cap.min(1.0);
+        }
+        let left = self.restart.as_ref().map(|r| r.ready_at - self.clock).unwrap_or(0.0);
+        let need = d / (left - 0.5).max(0.8);
+        (need * 1.15).clamp(WALK_SPEED(), cap.max(WALK_SPEED()))
+    }
+
     /// Decides where every player wants to go and how fast.
     fn plan_moves(&mut self) {
         let carrier = match self.ball {
@@ -3468,6 +3545,14 @@ impl Engine {
                 if adv.double_wide && wide && self.to_frac(def, cp.0) < 0.5 {
                     count += 1;
                 }
+                // A side working hard closes down from further away; one
+                // saving its legs lets the ball come to it.
+                let effort = match adv.energy_effort {
+                    Amount::Less => -1.0,
+                    Amount::Standard => 0.0,
+                    Amount::More => 1.0,
+                };
+                range *= 1.0 + EFFORT_PRESS() * effort;
                 count = count.min(4);
             }
             // Opposition instructions on the carrier.
@@ -3628,14 +3713,18 @@ impl Engine {
                 let spot = self.spots.get(i).copied().flatten();
                 let (taker, kicking) = self.restart.as_ref().map(|r| (r.taker, r.team)).unwrap_or((usize::MAX, team));
                 if i == taker {
-                    moves.push((i, spot.unwrap_or(self.ref_point()), max * 0.8));
+                    let to = spot.unwrap_or(self.ref_point());
+                    let speed = self.restart_pace(i, to, max * 0.8);
+                    moves.push((i, to, speed));
                 } else if let Some(p) = spot {
-                    moves.push((i, p, max * 0.7));
+                    let speed = self.restart_pace(i, p, max * 0.7);
+                    moves.push((i, p, speed));
                 } else {
                     let t = self.shape_target(i, team == kicking);
                     let t = self.restart_clamp(i, t);
                     let urgency = dist(self.pos(i), t);
-                    moves.push((i, t, (urgency * 0.6).min(max * 0.6)));
+                    let speed = self.restart_pace(i, t, (urgency * 0.6).min(max * 0.6));
+                    moves.push((i, t, speed));
                 }
                 continue;
             }
@@ -3691,7 +3780,8 @@ impl Engine {
                     let gap = if goal_side { (apart - JOCKEY()).clamp(0.85, 5.5).min(d - 0.5).max(0.35) } else { 1.2 };
                     let spot = (cp.0 + (own.0 - cp.0) / d * gap, cp.1 + (own.1 - cp.1) / d * gap);
                     let drill = 0.85 + 0.15 * self.sheets[team].drill.pressing;
-                    let base = max * (0.84 + 0.14 * self.attr(i, |a| a.work_rate)) * drill;
+                    let push = 1.0 + 0.25 * EFFORT_PRESS() * f32::from(self.effort_mode(i));
+                    let base = (max * (0.84 + 0.14 * self.attr(i, |a| a.work_rate)) * drill * push).min(max);
                     let speed = if goal_side && apart < 5.0 {
                         let jockey_scale = 0.46 + 0.44 * ((apart - 1.5).max(0.0) / 3.5).min(1.0);
                         base * jockey_scale
@@ -3709,7 +3799,8 @@ impl Engine {
                 let d = dist(op, own).max(0.1);
                 let oa = &self.agents[o];
                 let spot = (op.0 + oa.vx * 0.3 + (own.0 - op.0) / d * gap, op.1 + oa.vy * 0.3 + (own.1 - op.1) / d * gap);
-                moves.push((i, spot, max * 0.95));
+                let speed = self.follow_pace(i, o, spot, max * 0.95);
+                moves.push((i, spot, speed));
                 continue;
             }
             // A man-marking job from the player's instructions. Never pile onto
@@ -3733,7 +3824,8 @@ impl Engine {
                                 1.7
                             };
                             let spot = (op.0 + (own.0 - op.0) / d * gap, op.1 + (own.1 - op.1) / d * gap);
-                            moves.push((i, spot, max * 0.9));
+                            let speed = self.follow_pace(i, o, spot, max * 0.9);
+                            moves.push((i, spot, speed));
                             continue;
                         }
                     }
@@ -3812,6 +3904,7 @@ impl Engine {
             } else {
                 (urgency * 0.9).min(max * 0.6)
             };
+            speed = speed.min(self.shape_pace(i, target, defending, transitioning));
             // Automatic & touchline energy conservation during routine off-ball repositioning:
             // let players cruise in the refill zone so they enter decisive moments with energy.
             let cap = energy_cap(self.agents[i].fitness);
@@ -3966,13 +4059,14 @@ impl Engine {
         }
         for (i, t, _) in at {
             let max = self.max_speed(i);
-            let speed = if i == taker {
+            let mut speed = if i == taker {
                 max * 0.8
             } else if self.spots.get(i).copied().flatten().is_some() {
                 max * 0.7
             } else {
                 (dist(self.pos(i), t) * 0.6).min(max * 0.6)
             };
+            speed = self.restart_pace(i, t, speed);
             moves.push((i, t, speed));
         }
     }
