@@ -2,10 +2,11 @@
 // Fastest (numbers only), with rewind over what has been played, live
 // statistics, bookmarks that can pause the match, and both touchlines.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { Shout } from "../../types";
+import type { Catalogue as TacticsCatalogue, LivePlayer, Shout, SlotPlan } from "../../types";
 import Dashboard, { DashConfig } from "./Dashboard";
 import LabPitch, { DEFAULT_OVERLAYS, Overlays } from "./LabPitch";
 import { labApi } from "./labApi";
+import PlanDialog, { instructionCount, roleWords } from "./PlanDialog";
 import type { Final, LabCatalogue, LabView, Mark, MatchEvent, Step, Values, WatchStart } from "./labTypes";
 
 export const SPEEDS: (number | "fastest")[] = [0.25, 0.5, 1, 2, 4, 8, 16, 32, 64, 128, 256, "fastest"];
@@ -52,9 +53,12 @@ export default function WatchPanel({
   onDash,
   onError,
   width,
+  tcat,
 }: {
   lab: LabView;
   cat: LabCatalogue;
+  /** The game's roles, for changing a player's roles and instructions live. */
+  tcat: TacticsCatalogue | null;
   dash: DashConfig;
   onDash: (c: DashConfig) => void;
   onError: (e: string | null) => void;
@@ -381,6 +385,10 @@ export default function WatchPanel({
                 on={on.map((p) => ({ id: p.id, label: `${p.number} ${name(p.id)} (${Math.round(p.fitness * 100)}%)` }))}
                 bench={off.map((p) => ({ id: p.id, label: `${p.number} ${p.short}` }))}
                 mentality={snap.instructions[t].mentality}
+                players={on}
+                name={name}
+                tcat={tcat}
+                onPlan={(player, plan) => command(t, { type: "plan", player, plan })}
                 onSub={(offId, onId) => command(t, { type: "substitute", off: offId, on: onId })}
                 onShout={(s) => command(t, { type: "shout", shout: s, team_talk: false })}
                 onMentality={(v) => command(t, { type: "instructions", instructions: { ...snap.instructions[t], mentality: v } })}
@@ -403,6 +411,10 @@ function Touchline({
   on,
   bench,
   mentality,
+  players,
+  name,
+  tcat,
+  onPlan,
   onSub,
   onShout,
   onMentality,
@@ -412,6 +424,11 @@ function Touchline({
   on: { id: number; label: string }[];
   bench: { id: number; label: string }[];
   mentality: number;
+  /** The side's players on the pitch now. */
+  players: LivePlayer[];
+  name: (id: number) => string;
+  tcat: TacticsCatalogue | null;
+  onPlan: (player: number, plan: SlotPlan) => void;
   onSub: (off: number, on: number) => void;
   onShout: (s: Shout) => void;
   onMentality: (v: number) => void;
@@ -419,7 +436,9 @@ function Touchline({
   const [off, setOff] = useState<number | "">("");
   const [inn, setInn] = useState<number | "">("");
   const [m, setM] = useState(mentality);
+  const [planFor, setPlanFor] = useState<number | null>(null);
   useEffect(() => setM(mentality), [mentality]);
+  const planPlayer = planFor !== null ? players.find((p) => p.id === planFor) : undefined;
   return (
     <div className="lab-touchline">
       <h4>
@@ -453,6 +472,35 @@ function Touchline({
           </button>
         ))}
       </div>
+      {tcat && (
+        <div className="lab-row wrap">
+          <select value="" onChange={(e) => e.target.value && setPlanFor(Number(e.target.value))} title="Change a player's roles with and without the ball, and his player instructions">
+            <option value="">Roles and instructions…</option>
+            {players.map((p) => {
+              const plan = planOf(p);
+              const n = instructionCount(plan);
+              return (
+                <option key={p.id} value={p.id}>
+                  {p.position} {name(p.id)}: {roleWords(plan, tcat)}
+                  {n > 0 ? ` (${n} PI)` : ""}
+                </option>
+              );
+            })}
+          </select>
+        </div>
+      )}
+      {planPlayer && tcat && (
+        <PlanDialog
+          title={`${title}: ${planPlayer.position} ${name(planPlayer.id)}, roles and player instructions`}
+          plan={planOf(planPlayer)}
+          tcat={tcat}
+          slot={planPlayer.ip_slot}
+          oopPosition={planPlayer.oop_slot.position}
+          applyLabel={`Apply to ${name(planPlayer.id)}`}
+          onApply={(plan) => onPlan(planPlayer.id, plan)}
+          onClose={() => setPlanFor(null)}
+        />
+      )}
       <label className="lab-slider">
         <span>Mentality</span>
         <input type="range" min={0} max={100} value={m} onChange={(e) => setM(Number(e.target.value))} onMouseUp={() => m !== mentality && onMentality(m)} onKeyUp={() => m !== mentality && onMentality(m)} />
@@ -461,6 +509,9 @@ function Touchline({
     </div>
   );
 }
+
+/** A live player's roles and instructions, as a slot plan (as the game's touchline reads them). */
+const planOf = (p: LivePlayer): SlotPlan => ({ role: p.role, oop_role: p.oop_role, instructions: p.instructions });
 
 export function PlayerTable({ rows, name, names }: { rows: Step["players"]; name: (id: number) => string; names: [string, string] }) {
   const cols: [string, string, number][] = [

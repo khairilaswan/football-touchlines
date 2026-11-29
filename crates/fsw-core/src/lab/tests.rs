@@ -425,3 +425,50 @@ fn a_wall_at_a_free_kick_is_not_a_swarm() {
     assert_eq!(swarms(false), 0, "a wall round a dead ball was taken for a swarm");
     assert_eq!(swarms(true), 1, "six round the ball in play went unnoticed");
 }
+
+#[test]
+fn player_roles_and_instructions_reach_the_match() {
+    use crate::matchsim::engine::MatchCommand;
+    use crate::model::Position;
+    use crate::tactics::roles::{default_role, Role};
+    use crate::tactics::SlotPlan;
+    let w = world();
+    let base = seg_of(w, &[], &setup(w), 0);
+    // Every outfielder shoots more and presses harder, and the striker plays
+    // a role that is not his position's standard one.
+    let mut s = setup(w);
+    let slots = s.home.tactic.slots();
+    let mut plans = s.home.tactic.slot_plans();
+    for (p, sl) in plans.iter_mut().zip(&slots) {
+        if sl.position != Position::GK {
+            p.instructions.shooting = 1;
+            p.instructions.pressing = 1;
+        }
+    }
+    let k = slots.iter().rposition(|sl| sl.position != Position::GK).unwrap();
+    let pos = slots[k].position;
+    let alt = Role::ALL.iter().copied().find(|r| r.fits(pos) && r.in_possession() && *r != default_role(pos)).expect("a second role");
+    plans[k].role = alt;
+    s.home.tactic.plans = plans;
+    s.home.auto_roles = false;
+    let seg = seg_of(w, &[], &s, 0);
+    let sheet = &seg.sheets[0];
+    for (p, sl) in sheet.plans.iter().zip(&sheet.slots) {
+        if sl.position != Position::GK {
+            assert_eq!((p.instructions.shooting, p.instructions.pressing), (1, 1), "a player instruction did not reach the match");
+        }
+    }
+    assert!(sheet.plans.iter().any(|p| p.role == alt), "the picked role did not reach the match");
+    // They change how the match is played.
+    assert_ne!(live::play(&seg, 42, false).metrics, live::play(&base, 42, false).metrics, "player instructions changed nothing");
+    // And a watched match takes a new plan for a player from the touchline.
+    let mut m = LabMatch::new(&base, 42);
+    m.step(60.0, Frames::None, false);
+    let p = m.snapshot().players.into_iter().find(|p| p.team == 0 && p.on_pitch && p.position != Position::GK).unwrap();
+    let mut plan = SlotPlan::new(p.role, Some(p.oop_role));
+    plan.instructions = p.instructions.clone();
+    plan.instructions.dribbling = 1;
+    m.command(0, MatchCommand::Plan { player: p.id, plan }).expect("plan command");
+    let after = m.snapshot().players.into_iter().find(|q| q.id == p.id).unwrap();
+    assert_eq!(after.instructions.dribbling, 1, "the touchline's player instruction did not take");
+}
