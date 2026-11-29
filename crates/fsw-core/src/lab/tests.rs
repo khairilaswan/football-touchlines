@@ -389,3 +389,39 @@ fn ball_placed_twice_for_a_new_half_is_not_a_fast_ball() {
     // The same two jumps in play still count.
     assert_eq!(fast(&[]), 1, "a ball jumping twice in play went unnoticed");
 }
+
+#[test]
+fn a_wall_at_a_free_kick_is_not_a_swarm() {
+    use super::watch::Tracker;
+    let w = world();
+    let seg = seg_of(w, &[], &setup(w), 0);
+    let all = Rules { on: RULES.iter().map(|r| r.id.to_string()).collect(), ..Default::default() };
+    // Home's number 9 on the ball 15 m from goal, six away outfielders
+    // within 10 m of it, everyone else well away. `rolling` moves the ball
+    // (and its taker) a little each frame, so it is in play.
+    let frames = |rolling: bool| {
+        let mut out = Vec::new();
+        for k in 0..40i16 {
+            let bx = if rolling { 900 + k } else { 900 };
+            out.extend([bx, 340, 0]);
+            for s in 0..22i16 {
+                let (x, y) = match s {
+                    9 => (bx, 345),
+                    12..=17 => (870 + 10 * (s - 12), 300),
+                    11 => (1030, 340),
+                    _ if s < 11 => (200 + 30 * s, 100 + 40 * (s % 5)),
+                    _ => (400 + 30 * (s - 11), 600),
+                };
+                out.extend([x, y]);
+            }
+        }
+        out
+    };
+    let swarms = |rolling: bool| {
+        let mut t = Tracker::new(&all, &seg.sheets, (105.0, 68.0), 10.0, 47);
+        t.feed(&frames(rolling), &[], &[]);
+        t.take().iter().filter(|m| m.rule == "swarm").count()
+    };
+    assert_eq!(swarms(false), 0, "a wall round a dead ball was taken for a swarm");
+    assert_eq!(swarms(true), 1, "six round the ball in play went unnoticed");
+}

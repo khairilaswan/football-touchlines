@@ -600,7 +600,8 @@ impl Tracker {
                 if self.st_box[team].step(defending && in_box.is_some(), (2.0 * fps) as u32) {
                     self.mark("striker_own_box", frame, Some(team as u8), in_box, "A striker deep in his own box.".into());
                 }
-                if self.swarm[team].step(defending && near >= 6, fps as u32) {
+                // Only in play: a wall or markers at a set piece crowd the ball by design.
+                if self.swarm[team].step(defending && live && near >= 6, fps as u32) {
                     self.mark("swarm", frame, Some(team as u8), None, format!("{near} outfielders within 10 m of the ball."));
                 }
             }
