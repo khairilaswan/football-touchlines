@@ -55,6 +55,8 @@ function preferredExts(): [string, string] {
 }
 
 let ctx: AudioContext | null = null;
+/** Every crowd that has not been stopped yet. */
+const live = new Set<Crowd>();
 const decodedCache = new Map<StemKey, AudioBuffer>();
 const loadingCache = new Map<StemKey, Promise<AudioBuffer | null>>();
 
@@ -92,6 +94,14 @@ function loadStem(c: AudioContext, key: StemKey): Promise<AudioBuffer | null> {
   return p;
 }
 
+/**
+ * Stops every crowd still playing. A safety net for when a match screen
+ * closes: no crowd may outlive the match it belongs to.
+ */
+export function stopAllCrowds() {
+  for (const c of [...live]) c.stop();
+}
+
 export class Crowd {
   private c: AudioContext;
   private out: GainNode;
@@ -118,6 +128,7 @@ export class Crowd {
    */
   constructor(volume: number, awayShare = 0.08, atmosphere = 1.0) {
     this.c = audio();
+    live.add(this);
     this.volume = volume;
     this.awayShare = Math.min(0.65, Math.max(0.04, awayShare));
     this.atmosphere = Math.min(1.4, Math.max(0.85, atmosphere));
@@ -208,6 +219,7 @@ export class Crowd {
   }
 
   setVolume(v: number) {
+    if (this.stopped) return;
     this.volume = v;
     if (this.c.state === "suspended" && v > 0) void this.c.resume();
     this.out.gain.setTargetAtTime(this.hushed ? v * 0.3 : v, this.c.currentTime, 0.25);
@@ -327,6 +339,7 @@ export class Crowd {
 
   /** The referee's whistle: `blasts` short peeps, or one long one. */
   whistle(blasts: number, long = false) {
+    if (this.stopped) return;
     const t0 = this.c.currentTime;
     for (let b = 0; b < blasts; b++) {
       const t = t0 + b * 0.42;
@@ -479,6 +492,7 @@ export class Crowd {
   stop() {
     if (this.stopped) return;
     this.stopped = true;
+    live.delete(this);
     window.clearInterval(this.timer);
     const t = this.c.currentTime;
     this.out.gain.setTargetAtTime(0, t, 0.5);
@@ -500,6 +514,8 @@ export class Crowd {
       this.bedSrcs = [];
       this.lfos = [];
       this.out.disconnect();
+      // Nothing left to hear: let the audio device rest until the next match.
+      if (live.size === 0 && this.c.state === "running") void this.c.suspend();
     }, 2500);
   }
 }
