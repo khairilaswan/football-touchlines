@@ -26,6 +26,7 @@ import {
   type PitchFx,
   type WarmingSub,
 } from "./live/pitchDraw";
+import { hull, teamShape, type Pt, type TeamShape } from "./live/teamShape";
 import { buildCommentary, DEFAULT_MOMENTS, keyFrames, MOMENT_CHOICES, type Line, type MomentKind, type OffsideMark, type Sample, type Who } from "./live/commentary";
 import { drawOffsideLine } from "./live/offside";
 import TouchlineDock from "./live/TouchlineDock";
@@ -158,6 +159,8 @@ function StatBars({ stats, home, away, rows: only }: { stats: [TeamStats, TeamSt
 type Flash = { title: string; sub: string; tone: "goal" | "red" | "penalty" | "ft"; key: number };
 type Replay = { from: number; to: number; label: string; offside?: OffsideMark };
 type DialogState = { tab: TouchTab; notice: string | null; preselectOff: Id | null; resume: boolean };
+/** What the Block view shows: nothing, both defensive lines, or one or both blocks. */
+type BlockView = "off" | "lines" | "mine" | "theirs" | "both";
 
 /** How often, in milliseconds, the screen around the pitch catches up while the match plays. */
 const SCREEN_MS = 100;
@@ -263,7 +266,17 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
     const v = localStorage.getItem("fsw.names");
     return v === "all" || v === "off" ? v : "auto";
   });
-  const [tacOverlay, setTacOverlay] = useState<boolean>(() => localStorage.getItem("fsw.tac_overlay") === "1");
+  // The team block on the pitch: off, both defensive lines only (the old
+  // "Lines" switch), or the block of my team, theirs, or both.
+  const [blockView, setBlockView] = useState<BlockView>(() => {
+    const v = localStorage.getItem("fsw.block_view");
+    if (v === "off" || v === "lines" || v === "mine" || v === "theirs" || v === "both") return v;
+    return localStorage.getItem("fsw.tac_overlay") === "1" ? "lines" : "off";
+  });
+  const tacOverlay = blockView !== "off";
+  // The block's numbers, eased over about a second of match time so they
+  // can be read while play goes on.
+  const blockEase = useRef<{ frame: number; v: ([number, number, number] | null)[] } | null>(null);
   const camRef = useRef<{ x: number; y: number } | null>(null);
   const officialsRef = useRef<OfficialsState>(createOfficialsState(start.pitch_length, start.pitch_width));
   const pitchHitsRef = useRef<{ id: Id; x: number; y: number; r: number }[]>([]);
@@ -305,8 +318,8 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
   }, [nameMode]);
 
   useEffect(() => {
-    localStorage.setItem("fsw.tac_overlay", tacOverlay ? "1" : "0");
-  }, [tacOverlay]);
+    localStorage.setItem("fsw.block_view", blockView);
+  }, [blockView]);
 
   // The commentary team's colour follows the AI's intensity setting.
   useEffect(() => {
@@ -794,6 +807,8 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
 
     // Broadcast Zoom camera (1.45x) smoothly tracking ball with clamped bounds.
     ctx.save();
+    // Where the pitch sits on screen (the zoom camera moves and scales it).
+    let cam = { tx: 0, ty: 0, z: 1 };
     if (cameraMode === "zoom") {
       const zoom = 1.45;
       const targetX = bx;
@@ -808,6 +823,7 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
       const ty = Math.max(minTy, Math.min(0, cssH / 2 - cy * zoom));
       ctx.translate(tx, ty);
       ctx.scale(zoom, zoom);
+      cam = { tx, ty, z: zoom };
     } else {
       camRef.current = null;
     }
@@ -910,15 +926,49 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
       lastHolderTeamRef.current = curTeam;
     }
 
-    // Optional live tactical overlay: dashed defensive line heights + targeted order tethers (man-mark / provoke / rough-up).
+    // Optional live tactical overlay: each side's block (hull, defensive line and its numbers) or both defensive lines only, plus targeted order tethers (man-mark / provoke / rough-up).
+    let blocks: { team: 0 | 1; shape: TeamShape; colour: string }[] = [];
     if (tacOverlay) {
-      const homeOutfield = coords.slice(1, 11).filter((c): c is NonNullable<typeof c> => c !== null);
-      const awayOutfield = coords.slice(12, 22).filter((c): c is NonNullable<typeof c> => c !== null);
-      const homeLineX =
-        homeOutfield.length > 0 ? (flip ? Math.max(...homeOutfield.map((c) => c.x)) : Math.min(...homeOutfield.map((c) => c.x))) : null;
-      const awayLineX =
-        awayOutfield.length > 0 ? (flip ? Math.min(...awayOutfield.map((c) => c.x)) : Math.max(...awayOutfield.map((c) => c.x))) : null;
-      drawTacticalLines(ctx, homeLineX, awayLineX, oy, W * sy, home.kit_primary, awayPrimary);
+      // Each side's block from its outfielders, in the picture's metres: the
+      // home side defends the left end until the teams change ends.
+      const shapeFor = (team: 0 | 1) => {
+        const pts: Pt[] = [];
+        for (let i = team * 11 + 1; i < team * 11 + 11; i++) {
+          const c = coords[i];
+          if (c) pts.push([c.xm, c.ym]);
+        }
+        return teamShape(pts, (team === 0) !== flip, L);
+      };
+      const shapes = [shapeFor(0), shapeFor(1)];
+      const colours = [home.kit_primary, awayPrimary];
+      const shows = (team: 0 | 1) =>
+        blockView === "both" || (blockView === "mine" && team === side) || (blockView === "theirs" && team !== side);
+      blocks = ([0, 1] as const).flatMap((team) => {
+        const shape = shapes[team];
+        return shape && shows(team) ? [{ team, shape, colour: colours[team] }] : [];
+      });
+      for (const b of blocks) {
+        const h = hull(b.shape.pts);
+        ctx.beginPath();
+        h.forEach((q, i) => (i === 0 ? ctx.moveTo(ox + q[0] * sx, oy + q[1] * sy) : ctx.lineTo(ox + q[0] * sx, oy + q[1] * sy)));
+        ctx.closePath();
+        ctx.save();
+        ctx.fillStyle = b.colour;
+        ctx.globalAlpha = 0.14;
+        ctx.fill();
+        ctx.globalAlpha = 0.6;
+        ctx.strokeStyle = b.colour;
+        ctx.lineWidth = 1.4;
+        ctx.stroke();
+        ctx.restore();
+      }
+      // The defensive lines: both in "Lines", else those of the blocks shown.
+      const lineX = (team: 0 | 1) => {
+        const shape = shapes[team];
+        if (!shape || (blockView !== "lines" && !shows(team))) return null;
+        return ox + shape.line * sx;
+      };
+      drawTacticalLines(ctx, lineX(0), lineX(1), oy, W * sy, home.kit_primary, awayPrimary);
 
       const activeTargets = new Map<Id, { target: Id; kind: string }>();
       for (const om of latest.orders ?? []) {
@@ -1241,8 +1291,46 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
     ctx.fillText(homeRight ? `${home.short_name} →` : `← ${home.short_name}`, ox + 6, 4);
     ctx.textAlign = "right";
     ctx.fillText(homeRight ? `← ${away.short_name}` : `${away.short_name} →`, cssW - ox - 6, 4);
+    ctx.textAlign = "left";
+
+    // The blocks' numbers, in screen space so they stay readable in Zoom
+    // mode: the home side's along the top touchline, the away side's along
+    // the bottom one, each at its own defensive line.
+    const prevEase = blockEase.current;
+    const easing = playing && !replay && prevEase !== null && viewFrame >= prevEase.frame && viewFrame - prevEase.frame < fps * 3;
+    const a = easing ? 1 - Math.exp(-(viewFrame - prevEase.frame) / fps) : 1;
+    const eased: ([number, number, number] | null)[] = [null, null];
+    for (const b of blocks) {
+      const raw: [number, number, number] = [b.shape.lineHeight, b.shape.length, b.shape.width];
+      const was = easing ? prevEase.v[b.team] : null;
+      const v = was ? (raw.map((x, k) => was[k] + a * (x - was[k])) as [number, number, number]) : raw;
+      eased[b.team] = v;
+      // The kit-coloured dot says whose block it is.
+      const label = `Line ${v[0].toFixed(0)} m · ${v[1].toFixed(0)} m deep · ${v[2].toFixed(0)} m wide`;
+      const fs = Math.max(10, Math.min(12, Math.round(cssH / 40)));
+      ctx.font = `600 ${fs}px system-ui, sans-serif`;
+      ctx.textBaseline = "middle";
+      const chip = fs * 0.7;
+      const tw = ctx.measureText(label).width + chip + 14;
+      const th = fs + 8;
+      const lineX = cam.tx + (ox + b.shape.line * sx) * cam.z;
+      const edgeY = cam.ty + (b.team === 0 ? oy + 3 : oy + W * sy - 3 - th / cam.z) * cam.z;
+      const lx = Math.min(Math.max(lineX - tw / 2, 4), cssW - tw - 4);
+      const ly = Math.min(Math.max(edgeY, 24), cssH - th - 4);
+      ctx.fillStyle = "rgba(10, 16, 24, 0.66)";
+      ctx.beginPath();
+      ctx.roundRect(lx, ly, tw, th, th / 2);
+      ctx.fill();
+      ctx.fillStyle = b.colour;
+      ctx.beginPath();
+      ctx.arc(lx + 6 + chip / 2, ly + th / 2, chip / 2, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = "#f1f5f9";
+      ctx.fillText(label, lx + 10 + chip, ly + th / 2 + 0.5);
     }
-  }, [viewFrame, replay, frameCount, events, notes, home, away, known, shown, start, fl, trails, marks, box, periods, speech, liveHeatGrid, cameraMode, nameMode, tacOverlay, playing, atBreak, speed, varBanner, triggerCrowd]);
+    blockEase.current = blocks.length > 0 ? { frame: viewFrame, v: eased } : null;
+    }
+  }, [viewFrame, replay, frameCount, events, notes, home, away, known, shown, start, fl, trails, marks, box, periods, speech, liveHeatGrid, cameraMode, nameMode, tacOverlay, blockView, side, playing, atBreak, speed, varBanner, triggerCrowd]);
 
   const shownEvents = events.filter((e) => e.frame <= frame);
   const score = [0, 0];
@@ -2350,9 +2438,15 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
                 <option value={`${1 - side}r`}>{(side === 0 ? away : home).short_name}: last 15 min</option>
               </select>
             </label>
-            <label className="check small" data-tip="Show dashed defensive line heights for both sides on the pitch.">
-              <input type="checkbox" checked={tacOverlay} onChange={(e) => setTacOverlay(e.target.checked)} />
-              Lines
+            <label className="check small" data-tip="Show each side's block on the pitch: how high its defensive line stands, and how deep and wide the team is. Lines shows both defensive lines only. Any setting also shows your man-marking and other targeted orders.">
+              <span>Block</span>
+              <select value={blockView} onChange={(e) => setBlockView(e.target.value as BlockView)} aria-label="Team block on the pitch">
+                <option value="off">Off</option>
+                <option value="lines">Lines only</option>
+                <option value="mine">{mine.short_name}</option>
+                <option value="theirs">{(side === 0 ? away : home).short_name}</option>
+                <option value="both">Both</option>
+              </select>
             </label>
             <label className="check small" data-tip="Show where each player has run over the last few seconds.">
               <input type="checkbox" checked={trails} onChange={(e) => setTrails(e.target.checked)} />
