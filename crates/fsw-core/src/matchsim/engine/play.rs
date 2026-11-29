@@ -2235,22 +2235,87 @@ impl Engine {
         true
     }
 
+    /// Where the ball's path crosses a goal line between the posts and
+    /// under the bar, if it does: the side whose goal it is, and how many
+    /// seconds from now, and where along the line.
+    pub(super) fn path_into_goal(&self) -> Option<(usize, f32, f32)> {
+        let now = self.clock - self.path_at;
+        let mid = self.width() / 2.0;
+        let mut prev: Option<&PathPoint> = None;
+        for p in self.path.iter().filter(|p| p.t >= now) {
+            if let Some(q) = prev {
+                for d in 0..2 {
+                    let gx = self.own_goal_x(d);
+                    if (q.x - gx) * (p.x - gx) <= 0.0 && (p.x - q.x).abs() > 1e-6 {
+                        let f = (gx - q.x) / (p.x - q.x);
+                        let (y, z) = (q.y + (p.y - q.y) * f, q.z + (p.z - q.z) * f);
+                        if (y - mid).abs() < GOAL_WIDTH / 2.0 && z < GOAL_HEIGHT {
+                            return Some((d, q.t + (p.t - q.t) * f - now, y));
+                        }
+                        return None;
+                    }
+                }
+            }
+            prev = Some(p);
+        }
+        None
+    }
+
+    /// A ball on its way into the net that nobody shot (a clearance or a
+    /// cross that carries on, a pass or a touch that runs in): the keeper
+    /// deals with it as he would with a shot. One he has time to run to,
+    /// he goes and collects; one that is on him, he saves.
+    fn guard_goal(&mut self) {
+        if self.shot.is_some() || self.guard_at == self.path_at {
+            return;
+        }
+        self.guard_at = self.path_at;
+        let Some((d, t, _)) = self.path_into_goal() else { return };
+        let Some(k) = self.keeper(d) else { return };
+        let mine = self.kick.kicker == k && self.clock - self.kick.at < 0.9;
+        if mine || self.agents[k].dive.is_some() || self.agents[k].busy > 0.0 {
+            return;
+        }
+        if t < 1.5 {
+            self.keeper_reacts(d, false);
+        }
+    }
+
     /// The keeper sees a shot coming and goes for it.
     fn keeper_reacts(&mut self, team: usize, penalty: bool) {
         let Some(k) = self.keeper(team) else { return };
-        let kx = self.agents[k].x;
+        let mut kx = self.agents[k].x;
         let from_x = self.bx;
+        let now = self.clock - self.path_at;
         // Where the ball passes the keeper's depth.
         let mut hit: Option<(f32, f32, f32)> = None;
-        for p in &self.path {
+        for p in self.path.iter().filter(|p| p.t >= now) {
             if (p.x - kx) * (from_x - kx) <= 0.0 {
-                hit = Some((p.t, p.y, p.z));
+                hit = Some((p.t - now, p.y, p.z));
                 break;
             }
         }
-        let Some((t, y, z)) = hit else { return };
+        let going_in = self.path_into_goal().filter(|g| g.0 == team);
+        if hit.is_none() && !penalty {
+            // Already goal-side of him (a ball across the face of goal):
+            // he goes for where it crosses the line.
+            if let Some((_, tc, yc)) = going_in {
+                kx = self.own_goal_x(team) + if team == 0 { 0.3 } else { -0.3 };
+                hit = Some((tc, yc, 0.0));
+            }
+        }
+        let Some((mut t, mut y, z)) = hit else { return };
         let mid = self.width() / 2.0;
-        if !penalty && ((y - mid).abs() > GOAL_WIDTH / 2.0 + 1.2 || z > 3.2) {
+        let top = 2.3 + 0.5 * self.attr(k, |a| a.aerial_reach);
+        if !penalty && z > top && going_in.is_some() {
+            // Over his head and dropping in behind him: he goes back for
+            // it, to where it comes down within his reach.
+            let gx = self.own_goal_x(team);
+            let back = self.path.iter().find(|p| p.t >= now && (p.x - kx) * (from_x - kx) <= 0.0 && (p.x - gx) * (kx - gx) >= 0.0 && p.z <= top);
+            if let Some(p) = back {
+                (t, y, kx) = (p.t - now, p.y, p.x);
+            }
+        } else if !penalty && ((y - mid).abs() > GOAL_WIDTH / 2.0 + 1.2 || z > 3.2) {
             // Going wide: he watches it.
             return;
         }
@@ -2577,7 +2642,19 @@ impl Engine {
                 None => w / 2.0 + side * w * 0.3 + self.rng.normal(0.0, 8.0) as f32,
             };
             let spray = (1.0 - clean).max(0.0) * 10.0 + 4.0 * pressure;
-            ((p.0 + dir * d).clamp(-2.0, l + 2.0), (aim_y + self.rng.normal(0.0, f64::from(spray)) as f32).clamp(-3.0, w + 3.0))
+            let mut x = p.0 + dir * d;
+            let mut y = aim_y + self.rng.normal(0.0, f64::from(spray)) as f32;
+            // Far upfield it goes into the corner for the forwards to
+            // chase, not at the goal.
+            let near_line = self.attack_goal_x(team) - dir * 6.0;
+            if self.to_frac(team, p.0) > 0.5 && (x - near_line) * dir > 0.0 {
+                x = self.attack_goal_x(team) - dir * self.rng.uniform(3.0, 10.0) as f32;
+                if (y - w / 2.0).abs() < 14.0 {
+                    let side = if p.1 < w / 2.0 { -1.0 } else { 1.0 };
+                    y = w / 2.0 + side * self.rng.uniform(14.0, 28.0) as f32;
+                }
+            }
+            (x.clamp(-2.0, l + 2.0), y.clamp(-3.0, w + 3.0))
         };
         let d = dist(p, to).max(5.0);
         let ang = (to.1 - p.1).atan2(to.0 - p.0);
@@ -2875,8 +2952,14 @@ impl Engine {
         if places {
             sigma *= 0.9;
         }
-        // The further out, the harder it is to pick a corner.
-        sigma *= 1.0 + 0.012 * (d - 10.0).clamp(0.0, 20.0);
+        // From outside the box a player shoots with his body set and a
+        // full swing, so his miss at the goal grows far less than the
+        // distance: real long shots are on target about as often as
+        // shots from the edge of the box.
+        sigma *= 1.0 + 0.012 * (d.min(16.5) - 10.0).max(0.0);
+        if d > 16.5 {
+            sigma *= (16.5 / d).powf(LONG_SHOT_SET());
+        }
         let ang = (ty - from.1).atan2(goal.0 - from.0) + self.rng.normal(0.0, f64::from(sigma)) as f32;
         let lift_sd = if free_kick {
             0.3 * sigma
@@ -3402,6 +3485,38 @@ impl Engine {
 
     // ----- movement -----------------------------------------------------------------------
 
+    /// For a keeper and a ball running into his goal: the point of its
+    /// path in his box where he can gather it with the most time to
+    /// spare, and the seconds from now it gets there.
+    fn safe_take(&self, k: usize) -> Option<(f32, (f32, f32))> {
+        let team = self.agents[k].team;
+        let lag = (self.agents[k].react_at - self.clock).max(0.0) + 0.2;
+        let t0 = self.clock - self.path_at;
+        // He has to get there before a forward does.
+        let first_opp =
+            self.on_pitch(1 - team).into_iter().map(|o| self.intercept(o, self.head_reach(o))).filter(|x| x.2).map(|x| x.0).fold(f32::INFINITY, f32::min);
+        let mut best: Option<(f32, f32, (f32, f32))> = None;
+        for p in self.path.iter().filter(|p| p.t >= t0) {
+            if p.t - t0 > first_opp - 0.15 {
+                break;
+            }
+            // In his box and in front of the line.
+            let gx = self.own_goal_x(team);
+            let front = if gx < self.length() / 2.0 { p.x > gx + 0.3 } else { p.x < gx - 0.3 };
+            if !front || !self.in_box(team, (p.x, p.y)) {
+                continue;
+            }
+            if p.z > 1.9 {
+                continue;
+            }
+            let spare = p.t - t0 - self.reach_time(k, (p.x, p.y), 0.5) - lag;
+            if spare > 0.2 && best.is_none_or(|b| spare > b.0) {
+                best = Some((spare, p.t - t0, (p.x, p.y)));
+            }
+        }
+        best.map(|b| (b.1, b.2))
+    }
+
     /// The earliest point of the ball's path a player can get to: seconds
     /// from now, the point, and whether he gets there before the ball.
     fn intercept(&self, i: usize, max_z: f32) -> (f32, (f32, f32), bool) {
@@ -3481,6 +3596,9 @@ impl Engine {
         // it, and the soonest each side can get to it if not.
         let (l, w) = (self.length(), self.width());
         let going_out = k.kind != KickKind::Shot && self.path.last().is_some_and(|p| p.x < -0.5 || p.x > l + 0.5 || p.y < -0.5 || p.y > w + 0.5);
+        // A ball running into a goal is not going out for the side whose
+        // goal it is: they have to stop it.
+        let into_goal = if k.kind != KickKind::Shot { self.path_into_goal().map(|g| g.0) } else { None };
         let mut first = [f32::INFINITY; 2];
         // (idx, raw_t, intercept_pt, ok, in_box, dx_from_goal, dy_from_mid)
         let mut gk_cand: [Option<(usize, f32, (f32, f32), bool, bool, f32, f32)>; 2] = [None; 2];
@@ -3503,8 +3621,20 @@ impl Engine {
             } else {
                 HEAD_LOW()
             };
-            let (t, p, ok) = self.intercept(i, max_z);
+            let (mut t, mut p, mut ok) = self.intercept(i, max_z);
             let team = a.team;
+            if gk && into_goal == Some(team) {
+                // Going in: he takes it where he is surest of it, in his
+                // box, low enough to gather, with the most time to spare.
+                if let Some(safe) = self.safe_take(i) {
+                    (t, p, ok) = (safe.0, safe.1, true);
+                }
+            }
+            if gk && !self.in_box(team, p) {
+                // Outside his box he can't use his hands: the ball has to
+                // be at his feet, or his head, like anyone else's.
+                (t, p, ok) = self.intercept(i, if lofted { self.head_reach(i) } else { HEAD_LOW() });
+            }
             if gk {
                 // Strict GK box discipline: stay in/around the penalty area and
                 // never sprint 20-26m into midfield for contested loose balls.
@@ -3517,13 +3647,13 @@ impl Engine {
                 let in_sweep = sweep > 0.25 && dx_g <= (16.5 + 3.5 * sweep) && dy_m <= 19.0;
                 if in_box || in_sweep {
                     gk_cand[team] = Some((i, t, p, ok, in_box, dx_g, dy_m));
-                    if ok || !going_out {
+                    if ok || !going_out || into_goal == Some(team) {
                         first[team] = first[team].min(t);
                     }
                 }
                 continue;
             }
-            if ok || !going_out {
+            if ok || !going_out || into_goal == Some(team) {
                 first[team] = first[team].min(t);
             }
             let rank = t + if ok { 0.0 } else { 4.0 };
@@ -3541,7 +3671,10 @@ impl Engine {
                 // with a forward; further out he has to be there first. A
                 // ball he can't reach, or a forward will get to first, he
                 // leaves and sets himself for the header instead.
-                let should_come = if in_box {
+                let should_come = if into_goal == Some(team) {
+                    // Going in: if he can get to it, it is his.
+                    ok
+                } else if in_box {
                     ok && if six_yard { t < opp_t + 0.1 } else { t + 0.35 < opp_t && t + 0.15 < own_def_t }
                 } else {
                     // Sweeper-keeper outside the box: only rush if decisively beating everyone.
@@ -4781,6 +4914,9 @@ impl Engine {
             Ball::Dead => self.dead_ball_step(),
             Ball::Free => {
                 self.fly();
+                if self.ball == Ball::Free {
+                    self.guard_goal();
+                }
                 if self.ball == Ball::Free && matches!(self.kick.kind, KickKind::Pass | KickKind::Cross) && !self.kick.settled {
                     self.possession_time[self.kick.team] += DT;
                 }

@@ -103,12 +103,17 @@ fn owner_runs_the_commercial_side_for_a_season() {
 
 #[test]
 fn the_board_signs_sponsors_for_a_manager() {
-    // A seed where an untouched manager lasts the season (staff changes
-    // moved the old one, then match engine changes moved it again, three
-    // times).
     let (pack, mut world, club) = setup(49, 3);
     let mut c = career::new_career(&mut world, club, Seat::club(false, true)).unwrap();
-    season(&mut world, &mut c, &pack, |_, _| {});
+    // This test is about sponsors, not results: keep the board patient so a
+    // bad run of form cannot end the season early. (It used to hunt for a
+    // seed where an untouched manager lasted the season, and every match
+    // engine change moved that seed.)
+    season(&mut world, &mut c, &pack, |_, c| {
+        if let Some(cs) = c.clubs.get_mut(&club) {
+            cs.board_confidence = cs.board_confidence.max(60.0);
+        }
+    });
     assert!(commercial::act(&mut world, &mut c, CommercialAction::Reject { offer_id: 1 }).is_err(), "only the owner decides");
     // Deals that ended in the first season were replaced.
     let today = c.date;
