@@ -6,6 +6,7 @@ import Modal from "../../ui/Modal";
 import { TeamInstructions } from "../../screens/career/tactics/controls";
 import type { Catalogue as TacticsCatalogue, Instructions, SlotPlan, Tactic } from "../../types";
 import { labApi } from "./labApi";
+import PlanDialog, { instructionCount, NO_INSTRUCTIONS, roleWords } from "./PlanDialog";
 import type { AttrScope, Change, ClubRow, Id, LabCatalogue, LabView, PlayerRow, PlayerScope, PoolPlayer, Position, SideSetup, SideView, Tweak } from "./labTypes";
 
 type Busy = <T>(p: Promise<T>) => Promise<T | undefined>;
@@ -38,6 +39,8 @@ export default function SidePanel({
   const [showTactic, setShowTactic] = useState(false);
   const [phase, setPhase] = useState<"in" | "transition" | "out">("in");
   const [showMore, setShowMore] = useState(false);
+  /** The slot whose roles and player instructions are open. */
+  const [planSlot, setPlanSlot] = useState<number | null>(null);
   useEffect(() => setSource(side.source.kind), [side.source.kind]);
 
   const players = view?.players ?? [];
@@ -45,6 +48,7 @@ export default function SidePanel({
   const setSide = (next: SideSetup) => run(labApi.setSide(team, next));
   const tactic = view?.tactic.tactic ?? side.tactic;
   const slots = view?.tactic.slots ?? [];
+  const oopSlots = view?.tactic.oop_slots ?? [];
   const lineup = view?.lineup ?? [];
   const bench = view?.bench ?? [];
   const plans = view?.tactic.tactic.plans ?? side.tactic.plans;
@@ -62,10 +66,16 @@ export default function SidePanel({
     next[k] = id;
     setSide({ ...side, lineup: next, bench: bench.filter((b) => b !== id) });
   }
+  const planAt = (k: number): SlotPlan =>
+    plans[k] ?? { role: tcat?.defaults.find(([p]) => p === slots[k]?.position)?.[1] ?? roles.find((r) => r.positions.includes(slots[k]?.position))?.role ?? "", oop_role: null, instructions: { ...NO_INSTRUCTIONS } };
+  /** A slot's roles and instructions; a hand-picked role turns AI roles off so it stays. */
+  function setPlan(k: number, plan: SlotPlan, rolesChanged: boolean) {
+    const ps: SlotPlan[] = slots.map((_, i) => planAt(i));
+    ps[k] = plan;
+    setTactic({ ...tactic, plans: ps, style: null }, rolesChanged);
+  }
   function setRole(k: number, role: string) {
-    const ps: SlotPlan[] = slots.map((_, i) => plans[i] ?? ({ role, oop_role: null, instructions: {} } as unknown as SlotPlan));
-    ps[k] = { ...ps[k], role, custom: null };
-    setTactic({ ...tactic, plans: ps, style: null }, true);
+    setPlan(k, { ...planAt(k), role, custom: null }, true);
   }
   function setBench(ids: Id[]) {
     setSide({ ...side, lineup: [...lineup], bench: ids });
@@ -177,7 +187,8 @@ export default function SidePanel({
           const id = lineup[k] ?? null;
           const p = id !== null ? byId.get(id) : undefined;
           const plan = plans[k];
-          const fits = roles.filter((r) => r.positions.includes(s.position));
+          const fits = roles.filter((r) => r.positions.includes(s.position) && r.phase !== "out_of_possession");
+          const pis = instructionCount(plan);
           return (
             <div key={k} className={`lab-slot ${p?.edited ? "edited" : ""}`}>
               <span className="lab-pos">{s.position}</span>
@@ -190,7 +201,7 @@ export default function SidePanel({
                 ))}
               </select>
               {fits.length > 0 && (
-                <select className="lab-role" value={plan?.role ?? ""} onChange={(e) => setRole(k, e.target.value)} title="Role">
+                <select className="lab-role" value={plan?.role ?? ""} onChange={(e) => setRole(k, e.target.value)} title={`Role: ${roleWords(plan, tcat)}`}>
                   {fits.map((r) => (
                     <option key={r.role} value={r.role} title={r.description}>
                       {r.name}
@@ -198,11 +209,22 @@ export default function SidePanel({
                   ))}
                 </select>
               )}
-              {p && (
+              {fits.length === 0 && <span />}
+              <button
+                className={`link small lab-pi ${pis > 0 ? "set" : ""}`}
+                disabled={!tcat}
+                onClick={() => setPlanSlot(k)}
+                title={`Roles with and without the ball, and player instructions${pis > 0 ? ` (${pis} set)` : ""}`}
+              >
+                PI{pis > 0 && ` ${pis}`}
+              </button>
+              {p ? (
                 <button className="link small" onClick={() => setEditing(p.id)} title="Edit attributes">
                   {p.lab_ability}
                   {p.edited && "*"}
                 </button>
+              ) : (
+                <span />
               )}
             </div>
           );
@@ -288,6 +310,22 @@ export default function SidePanel({
           </div>
           <TeamInstructions value={tactic.instructions} phase={phase} onChange={(next: Instructions, commit: boolean) => commit && setTactic({ ...tactic, instructions: next, style: null })} />
         </Modal>
+      )}
+      {planSlot !== null && tcat && slots[planSlot] && (
+        <PlanDialog
+          title={`${view?.name ?? sideTitle}: ${slots[planSlot].position}${lineup[planSlot] != null ? ` ${byId.get(lineup[planSlot]!)?.name ?? ""}` : ""}, roles and player instructions`}
+          plan={planAt(planSlot)}
+          tcat={tcat}
+          slot={slots[planSlot]}
+          oopPosition={oopSlots[planSlot]?.position ?? slots[planSlot].position}
+          ratings={lineup[planSlot] != null ? view?.tactic.role_ratings[lineup[planSlot]!] : undefined}
+          likes={lineup[planSlot] != null ? view?.tactic.likes[lineup[planSlot]!] : undefined}
+          dislikes={lineup[planSlot] != null ? view?.tactic.dislikes[lineup[planSlot]!] : undefined}
+          opponents={view?.tactic.opponent?.players}
+          teammates={slots.map((s, k) => ({ slot: k, label: `${s.position} ${lineup[k] != null ? (byId.get(lineup[k]!)?.name ?? "") : ""}`.trim() })).filter((t) => t.slot !== planSlot)}
+          onApply={(next, rolesChanged) => setPlan(planSlot, next, rolesChanged)}
+          onClose={() => setPlanSlot(null)}
+        />
       )}
       {editing !== null && byId.get(editing) && <PlayerEditor team={team} player={byId.get(editing)!} cat={cat} side={side} run={run} onClose={() => setEditing(null)} />}
     </section>
