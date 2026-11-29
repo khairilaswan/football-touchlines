@@ -51,7 +51,10 @@ fn check_finished(world: &World, c: &Career, cup: &EuroCup) {
     let lp: Vec<&&Fixture> = fixtures.iter().filter(|f| Stage::of_round(f.round) == Stage::League).collect();
     assert_eq!(lp.len(), cup.size * 4, "{name}: league phase matches");
     let pot_of: BTreeMap<Id, usize> = cup.pots.iter().enumerate().flat_map(|(i, p)| p.iter().map(move |&c| (c, i))).collect();
+    // A nation with more than half of a pot cannot be kept apart.
+    let crowded = fsw_core::career::euro::crowded_nations(world, &cup.pots);
     let mut same_nation = 0;
+    let mut avoidable = 0;
     for &club in &cup.league_clubs {
         let mine: Vec<&&&Fixture> = lp.iter().filter(|f| f.home == club || f.away == club).collect();
         assert_eq!(mine.len(), 8, "{name}: {} plays {} league phase matches", world.club(club).unwrap().name, mine.len());
@@ -62,6 +65,9 @@ fn check_finished(world: &World, c: &Career, cup: &EuroCup) {
             per_pot[pot_of[o]] += 1;
             if world.club_nation(*o) == world.club_nation(club) {
                 same_nation += 1;
+                if !crowded.contains(world.club_nation(club)) {
+                    avoidable += 1;
+                }
             }
         }
         assert_eq!(per_pot, [2, 2, 2, 2], "{name}: two from each pot");
@@ -79,7 +85,7 @@ fn check_finished(world: &World, c: &Career, cup: &EuroCup) {
     // is counted twice here).
     assert!(same_nation <= cup.size * 2, "{name}: {same_nation} same-nation games");
     if cup.level == 1 {
-        assert_eq!(same_nation, 0, "{name}: same-nation games in the Supereuro League");
+        assert_eq!(avoidable, 0, "{name}: same-nation games in the Supereuro League");
     }
     assert_eq!(cup.standings.len(), cup.size);
     // Knockout: play-offs 9th-24th, round of 16 with the top eight.

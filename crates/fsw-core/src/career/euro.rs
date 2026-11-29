@@ -1006,18 +1006,36 @@ fn step_qualifying(world: &World, career: &mut Career, ci: usize) -> bool {
     progress
 }
 
+/// Nations with more than half of some pot: their clubs cannot all be
+/// kept apart, since each club plays two from its own pot and every pot
+/// club takes two of them.
+pub fn crowded_nations(world: &World, pots: &[Vec<Id>]) -> BTreeSet<String> {
+    let mut out = BTreeSet::new();
+    for pot in pots {
+        let mut n: BTreeMap<&str, usize> = BTreeMap::new();
+        for &c in pot {
+            *n.entry(world.club_nation(c)).or_default() += 1;
+        }
+        out.extend(n.into_iter().filter(|&(_, k)| 2 * k > pot.len()).map(|(nation, _)| nation.to_string()));
+    }
+    out
+}
+
 /// League phase opponents: two from each pot, one at home and one away,
 /// none from the club's own nation and at most two from any other nation
-/// (relaxed only when the clubs on offer leave no other way).
+/// (relaxed only when the clubs on offer leave no other way). `strict`: 3
+/// keeps both rules, 2 only the first, 1 lets clubs of a nation that
+/// crowds a pot meet each other, 0 drops both.
 fn league_pairings(world: &World, pots: &[Vec<Id>], rng: &mut Rng, strict: u8) -> Option<Vec<(Id, Id)>> {
     let nation = |id: Id| world.club_nation(id).to_string();
+    let crowded = crowded_nations(world, pots);
     let mut games: Vec<(Id, Id)> = Vec::new();
     let mut vs: BTreeMap<(Id, String), u8> = BTreeMap::new();
     let ok = |vs: &BTreeMap<(Id, String), u8>, a: Id, b: Id| {
-        if strict >= 1 && nation(a) == nation(b) {
+        if nation(a) == nation(b) && (strict >= 2 || (strict == 1 && !crowded.contains(&nation(a)))) {
             return false;
         }
-        strict < 2 || (vs.get(&(a, nation(b))).copied().unwrap_or(0) < 2 && vs.get(&(b, nation(a))).copied().unwrap_or(0) < 2)
+        strict < 3 || (vs.get(&(a, nation(b))).copied().unwrap_or(0) < 2 && vs.get(&(b, nation(a))).copied().unwrap_or(0) < 2)
     };
     let add = |vs: &mut BTreeMap<(Id, String), u8>, games: &mut Vec<(Id, Id)>, h: Id, a: Id| {
         *vs.entry((h, nation(a))).or_default() += 1;
@@ -1180,8 +1198,14 @@ fn step_league(world: &World, career: &mut Career, ci: usize) -> bool {
         let pots: Vec<Vec<Id>> = by_coeff.chunks(per).map(|c| c.to_vec()).collect();
         let mut rng = career.rng(&format!("euro-league-{comp}"));
         let mut schedule = None;
-        'outer: for strict in [2u8, 1, 0] {
-            for _ in 0..if strict == 1 { 150 } else { 30 } {
+        let crowded = !crowded_nations(world, &pots).is_empty();
+        'outer: for strict in [3u8, 2, 1, 0] {
+            let tries = match strict {
+                3 | 0 => 30,
+                1 if !crowded => 0,
+                _ => 150,
+            };
+            for _ in 0..tries {
                 if let Some(games) = league_pairings(world, &pots, &mut rng, strict) {
                     if let Some(days) = matchdays(&by_coeff, &games, MATCHDAYS, &mut rng) {
                         schedule = Some(days);
