@@ -174,7 +174,7 @@ export default function MatchLab({ studio, onStudioChanged, today }: { studio: S
       </div>
 
       <div hidden={tab !== "watch"}>
-        <WatchPanel lab={lab} cat={cat} dash={dash} onDash={onDash} onError={onError} width={Math.min(width - 300, 980)} />
+        <WatchPanel lab={lab} cat={cat} dash={dash} onDash={onDash} onError={onError} width={Math.min(width - 300, 980)} tcat={tcat} />
       </div>
       <div hidden={tab !== "runs"}>
         <RunPanel lab={lab} cat={cat} knobs={studio.knobs} remembered={remembered} dash={dash} onDash={onDash} onError={onError} width={width} runSpec={runSpec} />
