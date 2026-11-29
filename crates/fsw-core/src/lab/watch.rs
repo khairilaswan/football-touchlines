@@ -481,7 +481,13 @@ impl Tracker {
         if self.ball_high.step(b.2 > 40.0, 1) {
             self.mark("ball_too_high", frame, None, None, format!("The ball is {:.0} m up.", b.2));
         }
-        if let Some(pv) = &prev {
+        // Players are put back in place for a new period's kick-off, and the
+        // ball too: it can be placed for a restart on the half's last frame
+        // and then on the centre spot, two jumps that are not a flight.
+        let period_start = self.periods.iter().any(|pm| frame >= pm.frame && frame < pm.frame + 3);
+        if period_start {
+            self.ball_fast = 0;
+        } else if let Some(pv) = &prev {
             let v = ((f32::from(f[0] - pv[0])).powi(2) + (f32::from(f[1] - pv[1])).powi(2) + (f32::from(f[2] - pv[2])).powi(2)).sqrt() / 10.0 * fps;
             if v > 45.0 {
                 self.ball_fast += 1;
@@ -496,8 +502,6 @@ impl Tracker {
             self.mark("ball_stuck", frame, None, None, "The ball has not moved for two minutes.".into());
         }
 
-        // Players are put back in place for a new period's kick-off.
-        let period_start = self.periods.iter().any(|pm| frame >= pm.frame && frame < pm.frame + 3);
         // Players.
         for k in 0..22 {
             let Some(q) = p(k) else {
