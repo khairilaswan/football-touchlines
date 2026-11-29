@@ -482,9 +482,13 @@ crate::knobs! {
     /// Metres further a defender who reads a shot as it is shaped can
     /// stretch or slide to block it, once he has had time to move.
     BLOCK_SLIDE: f32 = 0.8;
-    /// Share of blocked shots that glance on past the defender instead of
-    /// coming back off him.
-    BLOCK_GLANCE: f32 = 0.35;
+    /// How much of its speed into a player's body a ball keeps coming
+    /// straight back off it.
+    BLOCK_BOUNCE: f32 = 0.35;
+    /// How much of its speed along a player's body a ball keeps when it
+    /// catches the side of him. A ball that grips the surface it skims
+    /// starts to spin and keeps three fifths.
+    BLOCK_GRIP: f32 = 0.65;
 }
 crate::knobs! {
     DEFEND in "engine.defend", group "match", section "Defending";
@@ -538,6 +542,12 @@ crate::knobs! {
     /// Closest two team-mates stand to each other while waiting for a restart
     /// (a wall excepted).
     RESTART_GAP: f32 = 2.4;
+    /// How far, in metres, a player shifts about his spot while the ball
+    /// is dead and waits to be played.
+    RESTART_DRIFT: f32 = 0.5;
+    /// How far an attacker in the box moves about at a corner or a free
+    /// kick into the box, to lose his marker.
+    RESTART_JOSTLE: f32 = 1.5;
     /// Calibration: how much more willing players are to try their luck from
     /// outside the box than the chance deserves.
     LONG_SHOT: f32 = 2.0;
@@ -916,6 +926,9 @@ struct Engine {
     /// The restart play is waiting for, and where players stand for it.
     restart: Option<Restart>,
     spots: Vec<Option<(f32, f32)>>,
+    /// At a corner or a free kick into the box: the attacker each
+    /// man-marker is on, so he stays with him as he moves about.
+    sp_marks: Vec<Option<usize>>,
     /// The defenders standing in the wall for the restart, shoulder to shoulder.
     wall: Vec<usize>,
     /// The taker of a dead ball, whom nobody may challenge.
@@ -1194,6 +1207,7 @@ impl Engine {
             marking: Vec::new(),
             restart: None,
             spots: Vec::new(),
+            sp_marks: Vec::new(),
             wall: Vec::new(),
             guard: None,
             dead_ball: false,

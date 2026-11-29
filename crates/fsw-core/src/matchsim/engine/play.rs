@@ -39,7 +39,7 @@ crate::knobs! {
     /// Easy jogging pace off the ball, in metres per second.
     JOG_SPEED: f32 = 3.0;
     /// Walking pace, for getting into place while the ball is dead.
-    WALK_SPEED: f32 = 1.5;
+    WALK_SPEED: f32 = 1.0;
     /// How close for a player who has seen it coming but is not going for it.
     AWARE_REACH: f32 = 0.75;
     /// The same for a defender near his own goal.
@@ -290,6 +290,7 @@ impl Engine {
             option: None,
         });
         self.spots = vec![None; self.agents.len()];
+        self.sp_marks = vec![None; self.agents.len()];
         self.plan_now = true;
     }
 
@@ -360,7 +361,9 @@ impl Engine {
                 };
                 const ZONES: [(f32, f32); 10] =
                     [(1.0, -3.4), (1.0, 3.4), (5.5, 0.0), (5.5, -3.2), (5.5, 3.2), (5.5, -6.4), (5.5, 6.4), (9.0, -3.0), (9.0, 3.0), (12.0, 0.0)];
-                let runners: Vec<(f32, f32)> = self.on_pitch(team).into_iter().filter_map(|i| spots[i]).collect();
+                let runner_ids: Vec<usize> = self.on_pitch(team).into_iter().filter(|&i| spots[i].is_some()).collect();
+                let runners: Vec<(f32, f32)> = runner_ids.iter().filter_map(|&i| spots[i]).collect();
+                let mut sp_marks = vec![None; self.agents.len()];
                 let markers: Vec<usize> =
                     self.on_pitch(def).into_iter().filter(|&i| self.agents[i].slot.position != GK && !up.contains(&i) && spots[i].is_some()).collect();
                 let mut taken = vec![false; runners.len()];
@@ -377,6 +380,7 @@ impl Engine {
                             let (rx, ry) = runners[k];
                             let d = dist((rx, ry), (gx, w / 2.0)).max(0.1);
                             spots[i] = Some((rx + (gx - rx) / d * 0.9, ry + (w / 2.0 - ry) / d * 0.9));
+                            sp_marks[i] = Some(runner_ids[k]);
                         }
                         None => {
                             let (depth, off) = ZONES[n % ZONES.len()];
@@ -387,6 +391,7 @@ impl Engine {
                 for &i in &up {
                     spots[i] = Some((l / 2.0 - dir * 4.0, self.agents[i].y));
                 }
+                self.sp_marks = sp_marks;
             }
             RestartKind::Penalty => {
                 let edge = gx - dir * 17.5;
@@ -813,6 +818,7 @@ impl Engine {
     fn take_restart(&mut self, r: Restart) {
         self.restart = None;
         self.spots = Vec::new();
+        self.sp_marks = Vec::new();
         let (t, team) = (r.taker, r.team);
         self.bx = r.spot.0;
         self.by = r.spot.1;
@@ -1579,6 +1585,9 @@ impl Engine {
         let k = self.kick;
         let since = self.clock - k.at;
         let shot = k.kind == KickKind::Shot && self.shot.is_some();
+        // A shot, or a cross still on its way up from the boot: a defender
+        // in its way throws a leg or his body at it.
+        let blockable = shot || (k.kind == KickKind::Cross && !k.settled && since < 0.6);
         let mut near: Vec<(usize, f32)> = Vec::new();
         for i in 0..self.agents.len().min(22) {
             let a = &self.agents[i];
@@ -1594,7 +1603,7 @@ impl Engine {
                 continue;
             }
             let d = dist((a.x, a.y), bp);
-            if d < 1.4 || (shot && a.team != k.team && d < 1.4 + BLOCK_SLIDE()) {
+            if d < 1.4 || (blockable && a.team != k.team && d < 1.4 + BLOCK_SLIDE()) {
                 near.push((i, d));
             }
         }
@@ -1625,7 +1634,7 @@ impl Engine {
         }
         let mut cands: Vec<(usize, f32)> = Vec::new();
         for &(i, d) in &near {
-            let reach = if k.kind == KickKind::Shot && self.agents[i].team != k.team && self.shot.is_some() && since >= 0.05 {
+            let reach = if blockable && self.agents[i].team != k.team && since >= 0.05 {
                 // Anyone near a shot's path throws himself at it. One who
                 // read it as it was shaped, and has had a moment to move,
                 // stretches or slides further.
@@ -1840,24 +1849,18 @@ impl Engine {
         self.wake(0.2);
     }
 
-    /// The ball strikes a player and comes off him anywhere.
+    /// The ball strikes a player and comes off him. His body is a rounded
+    /// post to it: struck square, the ball comes back off him; struck on
+    /// the side, it glances on, wide of where it was going and keeping much
+    /// of its pace. Where across him it hits is anyone's guess.
     fn deflect(&mut self, i: usize) {
         let team = self.agents[i].team;
-        let mut back = 0.0f32;
-        let mut glance = false;
         let blocking = self.shot.is_some_and(|s| s.team != team);
         if let Some(s) = self.shot.as_mut().filter(|s| s.team != team) {
             // The shot is not over: if it goes in off him it is still the
             // shooter's goal, as it would be in any match report.
             s.blocked = true;
             self.agents[i].stats.rating += 0.06;
-            // A blocked shot mostly comes back off the defender; now and then
-            // it glances on past him, well wide of where it was going.
-            if self.rng.chance(f64::from(BLOCK_GLANCE())) {
-                glance = true;
-            } else {
-                back = std::f32::consts::PI;
-            }
         }
         count(19);
         if TRACE.load(std::sync::atomic::Ordering::Relaxed) {
@@ -1866,13 +1869,18 @@ impl Engine {
         self.settle_kick(Some(i));
         let b = self.body();
         let v = b.speed();
-        let ang = if glance {
-            let off = self.rng.uniform(0.5, 1.2) as f32;
-            b.vy.atan2(b.vx) + if self.rng.chance(0.5) { off } else { -off }
-        } else {
-            b.vy.atan2(b.vx) + back + if back > 0.0 { self.rng.uniform(-1.3, 1.3) } else { self.rng.uniform(-2.0, 2.0) } as f32
-        };
-        let sp = v * if glance { self.rng.uniform(0.3, 0.6) } else { self.rng.uniform(0.15, 0.45) } as f32;
+        // `side`: the sine of the angle between the ball's path and the
+        // surface it meets. Square on is 0, a graze is 1.
+        let side = self.rng.uniform(-1.0, 1.0) as f32;
+        let square = (1.0 - side * side).sqrt();
+        let bounce = BLOCK_BOUNCE() * self.rng.uniform(0.7, 1.3) as f32;
+        let grip = BLOCK_GRIP() * self.rng.uniform(0.85, 1.15) as f32;
+        // Off the surface it comes back with `bounce` of the speed into it,
+        // and along it carries on with `grip` of the speed along it.
+        let on = grip * side * side - bounce * square * square;
+        let across = side * square * (bounce + grip);
+        let ang = b.vy.atan2(b.vx) + across.atan2(on);
+        let sp = v * on.hypot(across);
         let vz = self.rng.uniform(0.0, 3.0) as f32;
         self.agents[i].busy = 0.3;
         self.loose_ball(Some(i), (sp * ang.cos(), sp * ang.sin(), vz));
@@ -2553,7 +2561,11 @@ impl Engine {
                 let (lane, t) = segment_distance(self.pos(o), from, target);
                 lane < 1.1 && t > 0.1 && t < 0.8
             });
-        let lofted = long || d > 28.0 || blocked || self.throw;
+        // A ball back towards his own goal goes along the ground, however
+        // far, unless there is a man to get it over.
+        let dir = if team == 0 { 1.0 } else { -1.0 };
+        let back = (from.0 - target.0) * dir > 0.5 * d;
+        let lofted = ((long || d > 28.0) && !back) || blocked || self.throw;
         let ang = (target.1 - from.1).atan2(target.0 - from.0) + self.rng.normal(0.0, f64::from(sigma)) as f32;
         let vel = if lofted {
             let elev: f32 = if self.throw {
@@ -2623,9 +2635,15 @@ impl Engine {
         let pressure = self.pressure(c, 2.5).min(2.0);
         // Hemmed in by the touchline in his own half: put it out for a throw.
         let near_line = p.1 < 4.0 || p.1 > w - 4.0;
+        // Hemmed in by his own byline, wide of the goal: behind for a corner
+        // rather than across the face of his goal.
+        let byline = self.to_frac(team, p.0) * l < 5.0 && (p.1 - w / 2.0).abs() > 10.0;
         let to = if near_line && pressure > 0.4 && self.to_frac(team, p.0) < 0.45 {
             let out = if p.1 < w / 2.0 { -3.0 } else { w + 3.0 };
             (p.0 + dir * self.rng.uniform(6.0, 18.0) as f32, out)
+        } else if byline && pressure > 0.4 {
+            let wide = if p.1 < w / 2.0 { -1.0 } else { 1.0 };
+            (self.own_goal_x(team) - dir * 3.0, p.1 + wide * self.rng.uniform(1.0, 6.0) as f32)
         } else {
             let d = (32.0 + 18.0 * power + self.rng.normal(0.0, 5.0) as f32) * if self.throw { 0.5 } else { 1.0 };
             // Towards the flank the ball is on, or a forward's channel.
@@ -3915,6 +3933,46 @@ impl Engine {
         (theirs + 1.2 * gap).clamp(cap.min(1.5), cap)
     }
 
+    /// While the ball is dead nobody stands like a statue: players shift
+    /// about their spot, check their shoulder and take a few steps, and in
+    /// the box at a corner the attackers jostle and move to lose their
+    /// markers (who go with them). A back line keeps its depth.
+    fn restart_drift(&self, i: usize, t: (f32, f32)) -> (f32, f32) {
+        let Some(r) = &self.restart else { return t };
+        if self.sp_marks.get(i).copied().flatten().is_some() {
+            return t;
+        }
+        let a = &self.agents[i];
+        let team = a.team;
+        let goal = (self.attack_goal_x(r.team), self.width() / 2.0);
+        let crowded = matches!(r.kind, RestartKind::Corner | RestartKind::FreeKickCross | RestartKind::LongThrow) && dist(t, goal) < 20.0;
+        let (mut rx, ry, pace) = if crowded && team == r.team {
+            (RESTART_JOSTLE(), RESTART_JOSTLE() * 1.2, 0.7)
+        } else if crowded {
+            (0.6, 0.7, 0.6)
+        } else {
+            (RESTART_DRIFT() * 0.8, RESTART_DRIFT(), 0.35)
+        };
+        // At a free kick a defender in the line, and anyone level with it,
+        // holds his depth: the line decides who is offside.
+        if matches!(r.kind, RestartKind::FreeKick | RestartKind::FreeKickShort | RestartKind::FreeKickCross | RestartKind::FreeKickShot) {
+            rx = rx.min(0.4);
+        }
+        // Each player has his own rhythm, and it is new at every restart.
+        let seed = (i as f32 * 2.399 + r.ready_at * 0.131).fract() * std::f32::consts::TAU;
+        let s = self.clock;
+        let off = (rx * (pace * s + seed).sin(), ry * (pace * 0.83 * s + 1.7 * seed).sin());
+        let mut p = (t.0 + off.0, t.1 + off.1);
+        if r.kind == RestartKind::KickOff {
+            // Each side stays in its own half.
+            let half = self.length() / 2.0;
+            let own_left = self.own_goal_x(team) < half;
+            p.0 = if own_left { p.0.min(half - 0.5) } else { p.0.max(half + 0.5) };
+        }
+        let p = (p.0.clamp(0.5, self.length() - 0.5), p.1.clamp(0.5, self.width() - 0.5));
+        self.restart_clamp(i, p)
+    }
+
     /// While the ball is dead, players walk to their places, and only hurry
     /// if they would not otherwise get there in time.
     fn restart_pace(&self, i: usize, to: (f32, f32), cap: f32) -> f32 {
@@ -4688,10 +4746,18 @@ impl Engine {
                 continue;
             }
             let team = self.agents[i].team;
-            let t = match self.spots.get(i).copied().flatten() {
-                Some(p) => p,
-                None if i == taker => self.ref_point(),
-                None => match self.marking.get(i).copied().flatten() {
+            let man = self.sp_marks.get(i).copied().flatten().filter(|&o| self.agents[o].on_pitch);
+            let t = match (self.spots.get(i).copied().flatten(), man) {
+                // A man-marker at a corner goes where his man goes, goal-side.
+                (Some(_), Some(m)) => {
+                    let o = self.pos(m);
+                    let goal = (self.own_goal_x(team), self.width() / 2.0);
+                    let d = dist(o, goal).max(0.1);
+                    (o.0 + (goal.0 - o.0) / d * 0.9, o.1 + (goal.1 - o.1) / d * 0.9)
+                }
+                (Some(p), None) => p,
+                (None, _) if i == taker => self.ref_point(),
+                (None, _) => match self.marking.get(i).copied().flatten() {
                     Some(o) if team != kicking => self.restart_clamp(i, self.mark_spot(i, o, 1.2, None)),
                     _ => self.restart_clamp(i, self.shape_target(i, team == kicking)),
                 },
@@ -4736,7 +4802,8 @@ impl Engine {
                 break;
             }
         }
-        for (i, t, _) in at {
+        for (i, t, fixed) in at {
+            let t = if fixed { t } else { self.restart_drift(i, t) };
             let max = self.max_speed(i);
             let mut speed = if i == taker {
                 max * 0.8
