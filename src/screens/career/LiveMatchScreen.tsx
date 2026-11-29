@@ -250,7 +250,10 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
   const pendingReplay = useRef<(Replay & { at: number }) | null>(null);
   const lastSeen = useRef(0);
   const [crowdVol, setCrowdVol] = useState<number>(() => {
-    const raw = Number(localStorage.getItem("fsw.crowd.vol"));
+    // Nothing saved yet reads as null, and Number(null) is 0: a new player
+    // would start with a silent crowd.
+    const saved = localStorage.getItem("fsw.crowd.vol");
+    const raw = saved === null || saved.trim() === "" ? NaN : Number(saved);
     return Number.isFinite(raw) && raw >= 0 && raw <= 1 ? raw : 0.6;
   });
   const [crowdMuted, setCrowdMuted] = useState<boolean>(() => localStorage.getItem("fsw.crowd.muted") === "1");

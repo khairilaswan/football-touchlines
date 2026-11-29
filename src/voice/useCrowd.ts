@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef } from "react";
 import type { MatchEvent, Note } from "../types";
-import { voiceApi } from "./api";
-import { Crowd, type CrowdMoment, type PitchSfx } from "./crowd";
+import { voiceApi, type VoiceConfig } from "./api";
+import { Crowd, stopAllCrowds, type CrowdMoment, type PitchSfx } from "./crowd";
 
 /**
  * The crowd for a live match: follows the engine's events and notes as they
@@ -40,39 +40,43 @@ export function useCrowd({
 }) {
   const crowd = useRef<Crowd | null>(null);
   const seen = useRef(-1);
+  // The latest settings, for the voice settings answer that arrives later.
+  const latest = useRef({ volume, muted, awayShare, atmosphere });
+  latest.current = { volume, muted, awayShare, atmosphere };
+
+  // One crowd per match. Both the volume and the voice settings answer can
+  // start it, whichever comes first; the other then only sets the volume.
+  // Starting a second one would leave the first playing after the match.
+  const start = useCallback((vol: number) => {
+    if (crowd.current) return;
+    crowd.current = new Crowd(vol, latest.current.awayShare, latest.current.atmosphere);
+  }, []);
 
   useEffect(() => {
     let gone = false;
-    voiceApi
-      .config()
-      .then((c) => {
-        if (gone) return;
-        const initialVol = volume ?? (c.crowd ? c.crowd_volume : 0);
-        if (c.crowd || volume !== undefined) {
-          crowd.current = new Crowd(muted ? 0 : initialVol, awayShare, atmosphere);
-        }
-      })
-      .catch(() => {
-        if (!gone && volume !== undefined) {
-          crowd.current = new Crowd(muted ? 0 : volume, awayShare, atmosphere);
-        }
-      });
+    // Anything an earlier match screen left behind.
+    stopAllCrowds();
+    const fromConfig = (c: VoiceConfig | null) => {
+      if (gone || crowd.current) return;
+      const { volume: v, muted: m } = latest.current;
+      if (v === undefined && !c?.crowd) return;
+      start(m ? 0 : (v ?? c?.crowd_volume ?? 0));
+    };
+    voiceApi.config().then(fromConfig, () => fromConfig(null));
     return () => {
       gone = true;
       crowd.current?.stop();
       crowd.current = null;
+      stopAllCrowds();
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [start]);
 
   useEffect(() => {
     if (volume === undefined && !muted) return;
-    if (!crowd.current && !muted && (volume ?? 0) > 0) {
-      crowd.current = new Crowd(volume ?? 0.55, awayShare, atmosphere);
-      return;
-    }
-    crowd.current?.setVolume(muted ? 0 : (volume ?? 0.55));
-  }, [volume, muted, awayShare, atmosphere]);
+    const v = muted ? 0 : (volume ?? 0.55);
+    if (crowd.current) crowd.current.setVolume(v);
+    else if (v > 0) start(v);
+  }, [volume, muted, start]);
 
   useEffect(() => {
     crowd.current?.setMatchContext(minute, scoreDiff);
