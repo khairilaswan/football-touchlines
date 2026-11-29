@@ -355,3 +355,73 @@ fn moments_after_a_substitution_name_the_player_on() {
     assert!(checked > 0, "no moment named a player after a substitution in six matches");
     assert!(wrong.is_empty(), "moments named a player who was not on: {wrong:?}");
 }
+
+#[test]
+fn ball_placed_twice_for_a_new_half_is_not_a_fast_ball() {
+    use super::watch::Tracker;
+    use crate::matchsim::PeriodMark;
+    let w = world();
+    let seg = seg_of(w, &[], &setup(w), 0);
+    let all = Rules { on: RULES.iter().map(|r| r.id.to_string()).collect(), ..Default::default() };
+    // Still players, and the ball still on the centre spot except where given.
+    let frames = |jumps: &[(usize, (i16, i16))]| {
+        let mut out = Vec::new();
+        for k in 0..40 {
+            let ball = jumps.iter().find(|j| j.0 == k).map(|j| j.1).unwrap_or((525, 340));
+            out.extend([ball.0, ball.1, 0]);
+            for s in 0..22i16 {
+                out.extend([100 + 40 * s, 100 + 20 * (s % 11)]);
+            }
+        }
+        out
+    };
+    // The half ends with the ball placed for a goal kick, then it goes on the
+    // centre spot for the kick-off on the next frame.
+    let placed = frames(&[(19, (995, 290))]);
+    let fast = |periods: &[PeriodMark]| {
+        let mut t = Tracker::new(&all, &seg.sheets, (105.0, 68.0), 10.0, 47);
+        t.add_periods(periods);
+        t.feed(&placed, &[], &[]);
+        t.take().iter().filter(|m| m.rule == "ball_too_fast").count()
+    };
+    let half = PeriodMark { frame: 20, start_minute: 45, length_minutes: 45 };
+    assert_eq!(fast(&[half]), 0, "two placements for a new half were taken for a fast ball");
+    // The same two jumps in play still count.
+    assert_eq!(fast(&[]), 1, "a ball jumping twice in play went unnoticed");
+}
+
+#[test]
+fn a_wall_at_a_free_kick_is_not_a_swarm() {
+    use super::watch::Tracker;
+    let w = world();
+    let seg = seg_of(w, &[], &setup(w), 0);
+    let all = Rules { on: RULES.iter().map(|r| r.id.to_string()).collect(), ..Default::default() };
+    // Home's number 9 on the ball 15 m from goal, six away outfielders
+    // within 10 m of it, everyone else well away. `rolling` moves the ball
+    // (and its taker) a little each frame, so it is in play.
+    let frames = |rolling: bool| {
+        let mut out = Vec::new();
+        for k in 0..40i16 {
+            let bx = if rolling { 900 + k } else { 900 };
+            out.extend([bx, 340, 0]);
+            for s in 0..22i16 {
+                let (x, y) = match s {
+                    9 => (bx, 345),
+                    12..=17 => (870 + 10 * (s - 12), 300),
+                    11 => (1030, 340),
+                    _ if s < 11 => (200 + 30 * s, 100 + 40 * (s % 5)),
+                    _ => (400 + 30 * (s - 11), 600),
+                };
+                out.extend([x, y]);
+            }
+        }
+        out
+    };
+    let swarms = |rolling: bool| {
+        let mut t = Tracker::new(&all, &seg.sheets, (105.0, 68.0), 10.0, 47);
+        t.feed(&frames(rolling), &[], &[]);
+        t.take().iter().filter(|m| m.rule == "swarm").count()
+    };
+    assert_eq!(swarms(false), 0, "a wall round a dead ball was taken for a swarm");
+    assert_eq!(swarms(true), 1, "six round the ball in play went unnoticed");
+}
