@@ -394,6 +394,9 @@ impl Tracker {
     pub fn feed(&mut self, frames: &[i16], events: &[MatchEvent], notes: &[Note]) {
         // Who leaves the pitch in these frames is known before reading them,
         // so a long step checks a sent-off or injured player from the right frame.
+        // Substitutions are known the same way, so a moment after one names
+        // the player who came on, however long the step.
+        let mut subs = Vec::new();
         for e in events {
             match &e.kind {
                 EventKind::Red { player } => {
@@ -401,10 +404,19 @@ impl Tracker {
                     self.leaving.push((*player, e.frame));
                 }
                 EventKind::Injury { player } => self.leaving.push((*player, e.frame)),
+                EventKind::Substitution { off, on } => subs.push((e.frame, *off, *on)),
                 _ => {}
             }
         }
+        subs.sort_by_key(|s| s.0);
+        let mut next = 0;
         for f in frames.chunks_exact(self.frame_len) {
+            while let Some(&(_, off, on)) = subs.get(next).filter(|s| s.0 <= self.frame) {
+                if let Some(s) = self.slot_player.iter_mut().find(|id| **id == off) {
+                    *s = on;
+                }
+                next += 1;
+            }
             self.read_frame(f);
         }
         for n in notes {
