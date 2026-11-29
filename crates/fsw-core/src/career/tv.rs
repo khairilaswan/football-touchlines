@@ -370,13 +370,98 @@ fn fits(career: &Career, i: usize, date: Date) -> bool {
     true
 }
 
+/// Whether `club`'s matches other than fixture `i`, and the dates it may
+/// still have to play on, all keep `rest` days clear of `date`.
+fn rested(career: &Career, i: usize, club: Id, date: Date, rest: i64) -> bool {
+    let others = career.season.fixtures.iter().enumerate().filter(|(j, g)| *j != i && (g.home == club || g.away == club)).map(|(_, g)| g.date);
+    others.chain(maybe_busy(career, club)).all(|d| date.days_until(d).abs() >= rest)
+}
+
+/// League matches that a European tie (or any other match) has since been
+/// drawn on top of: a club cannot play twice within two days, so the
+/// league moves its match to the nearest day in the week that leaves both
+/// clubs their rest, or failing that puts it back to a free day later on,
+/// as leagues do for their clubs in Europe. Returns the user's fixtures
+/// that moved (id, old date).
+fn make_room(career: &mut Career) -> Vec<(u32, Date)> {
+    let soon = career.date.add_days(1);
+    let user = career.club_id;
+    // Each club's matches in date order, to find two within two days.
+    let mut by_club: BTreeMap<Id, Vec<(Date, usize)>> = BTreeMap::new();
+    for (i, f) in career.season.fixtures.iter().enumerate() {
+        by_club.entry(f.home).or_default().push((f.date, i));
+        by_club.entry(f.away).or_default().push((f.date, i));
+    }
+    let movable = |i: usize| {
+        let f = &career.season.fixtures[i];
+        f.kind == FixtureKind::League && f.result.is_none() && f.date > soon
+    };
+    let mut clashing: Vec<usize> = Vec::new();
+    for days in by_club.values_mut() {
+        days.sort_unstable();
+        for w in days.windows(2) {
+            if w[0].0.days_until(w[1].0) < 2 {
+                // The league match gives way, the later one if both are.
+                if let Some(i) = [w[1].1, w[0].1].into_iter().find(|&i| movable(i)) {
+                    clashing.push(i);
+                }
+            }
+        }
+    }
+    clashing.sort_unstable();
+    clashing.dedup();
+    let mut moved = Vec::new();
+    for i in clashing {
+        let f = &career.season.fixtures[i];
+        let (home, away, base, comp) = (f.home, f.away, f.date, f.competition_id);
+        // An earlier move may have settled it.
+        let apart = |club: Id| {
+            career.season.fixtures.iter().enumerate().all(|(j, g)| j == i || (g.home != club && g.away != club) || base.days_until(g.date).abs() >= 2)
+        };
+        if apart(home) && apart(away) {
+            continue;
+        }
+        let last = career.season.fixtures.iter().filter(|g| g.competition_id == comp).map(|g| g.date).max().unwrap_or(base);
+        let near = [2i64, -2, 3, -3, 4, -4, 5, -5, 6, -6];
+        let tries = near.iter().map(|&k| (k, REST)).chain(near.iter().map(|&k| (k, 2))).chain((7..=56).map(|k| (k, REST)));
+        let free = |k: i64, rest: i64| {
+            let d = base.add_days(k);
+            d > soon && d < last && rested(career, i, home, d, rest) && rested(career, i, away, d, rest)
+        };
+        let Some(day) = tries.into_iter().find(|&(k, rest)| free(k, rest)).map(|(k, _)| base.add_days(k)) else { continue };
+        let f = &mut career.season.fixtures[i];
+        f.date = day;
+        // Its time is set now, so the broadcasters' picks leave it there.
+        f.kickoff = default_kickoff(day);
+        if f.home == user || f.away == user {
+            moved.push((f.id, base));
+        }
+    }
+    moved
+}
+
 fn diary_busy(career: &Career, a: Date, b: Date) -> bool {
     career.agenda.entries.iter().any(|e| (e.date == a || e.date == b) && e.status == super::agenda::Status::Planned && e.kind != super::agenda::Kind::Travel)
 }
 
 /// Tells the user when their match moved, and runs the picks.
 pub fn daily(world: &World, career: &mut Career) {
+    let room = make_room(career);
     let moved = pick(world, career);
+    for &(id, old) in &room {
+        let Some(f) = career.season.fixtures.iter().find(|f| f.id == id).cloned() else { continue };
+        let club = career.club_id;
+        let opp = if f.home == club { f.away } else { f.home };
+        let opp_name = world.club(opp).map(|c| c.name.clone()).unwrap_or_default();
+        let comp = world.competition(f.competition_id).map(|c| c.name.clone()).unwrap_or_default();
+        let venue = if f.home == club { "at home to" } else { "away to" };
+        let when = format!("{} {} {}", weekday_name(f.date), f.date, clock(f.ko()));
+        let body = format!(
+            "Our {comp} match {venue} {opp_name} has been moved from {} {old} to {when}, so that no club plays twice within two days. Travel, training and the diary follow the new date.",
+            weekday_name(old)
+        );
+        career.message("League office", &format!("Fixture moved: {opp_name}"), body);
+    }
     for (id, old) in moved {
         let Some(f) = career.season.fixtures.iter().find(|f| f.id == id).cloned() else { continue };
         let club = career.club_id;
