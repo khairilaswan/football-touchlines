@@ -3,6 +3,7 @@
 // trails, names) and the moments the lab bookmarked.
 import { useEffect, useRef } from "react";
 import { drawPitch, fitPitch, pxScale } from "../../screens/career/live/pitchDraw";
+import { hull, teamShape, type Pt } from "../../screens/career/live/teamShape";
 
 export interface Overlays {
   lines: boolean;
@@ -13,26 +14,6 @@ export interface Overlays {
 }
 
 export const DEFAULT_OVERLAYS: Overlays = { lines: true, block: false, trails: false, names: false, numbers: true };
-
-function hull(points: [number, number][]): [number, number][] {
-  const p = [...points].sort((a, b) => a[0] - b[0] || a[1] - b[1]);
-  if (p.length < 3) return p;
-  const cross = (o: [number, number], a: [number, number], b: [number, number]) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
-  const lower: [number, number][] = [];
-  for (const q of p) {
-    while (lower.length >= 2 && cross(lower[lower.length - 2], lower[lower.length - 1], q) <= 0) lower.pop();
-    lower.push(q);
-  }
-  const upper: [number, number][] = [];
-  for (let i = p.length - 1; i >= 0; i--) {
-    const q = p[i];
-    while (upper.length >= 2 && cross(upper[upper.length - 2], upper[upper.length - 1], q) <= 0) upper.pop();
-    upper.push(q);
-  }
-  upper.pop();
-  lower.pop();
-  return lower.concat(upper);
-}
 
 /** Text colour that reads on a kit colour. */
 function ink(hex: string): string {
@@ -55,17 +36,13 @@ export function slotPos(frame: number[] | null, k: number): [number, number] | n
 export function shapeOf(frame: number[] | null, team: 0 | 1, L: number) {
   if (!frame) return null;
   const gk = slotPos(frame, team * 11);
-  const pts: [number, number][] = [];
+  const pts: Pt[] = [];
   for (let k = 1; k < 11; k++) {
     const q = slotPos(frame, team * 11 + k);
     if (q) pts.push(q);
   }
-  if (pts.length < 3) return null;
-  const xs = pts.map((p) => p[0]);
-  const ys = pts.map((p) => p[1]);
   const defendsLeft = gk ? gk[0] < L / 2 : team === 0;
-  const line = defendsLeft ? Math.min(...xs) : Math.max(...xs);
-  return { length: Math.max(...xs) - Math.min(...xs), width: Math.max(...ys) - Math.min(...ys), line, lineHeight: defendsLeft ? line : L - line, pts, defendsLeft };
+  return teamShape(pts, defendsLeft, L);
 }
 
 export default function LabPitch({
