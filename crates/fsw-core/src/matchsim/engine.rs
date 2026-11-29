@@ -431,6 +431,11 @@ crate::knobs! {
     PASS_ERROR: f32 = 0.018;
     /// Calibration: the direction error of the best finishers, in radians.
     SHOT_ERROR: f32 = 0.135;
+    /// How much a shooter's angle of error shrinks with distance beyond
+    /// the box, as he sets himself for a long shot: 0 keeps the angle, so
+    /// his miss at the goal grows with the distance; 1 keeps the miss at
+    /// the goal what it is from the edge of the box.
+    LONG_SHOT_SET: f32 = 1.0;
     /// Calibration: how often a first touch gets away from a player.
     TOUCH_ERROR: f32 = 0.22;
     /// Calibration: how long players take on the ball before the next decision.
@@ -895,6 +900,8 @@ struct Engine {
     /// Where the free ball will go, and the clock time that was worked out.
     path: Vec<PathPoint>,
     path_at: f32,
+    /// The path the keepers last checked for a ball going in.
+    guard_at: f32,
     /// Players going for the free ball.
     chasers: Vec<usize>,
     /// When the carrier got the ball under control.
@@ -1179,6 +1186,7 @@ impl Engine {
             },
             path: Vec::new(),
             path_at: 0.0,
+            guard_at: -1.0,
             chasers: Vec::new(),
             held_at: 0.0,
             no_shot_until: 0.0,
