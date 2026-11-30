@@ -47,6 +47,24 @@ export default function ChatDialog({ kind, opening, resumeId, onClose }: { kind:
   const [neg, setNeg] = useState<number | null>(null);
   const [leave, setLeave] = useState<ActionDef | null>(null);
   const [days, setDays] = useState(3);
+  const [expanded, setExpanded] = useState(() => {
+    try {
+      return localStorage.getItem("fsw.chat.expanded") === "1";
+    } catch {
+      return false;
+    }
+  });
+  const toggleExpand = () => {
+    setExpanded((v) => {
+      const next = !v;
+      try {
+        localStorage.setItem("fsw.chat.expanded", next ? "1" : "0");
+      } catch {
+        /* ignore */
+      }
+      return next;
+    });
+  };
   const end = useRef<HTMLDivElement>(null);
   // The voice: new lines are read aloud as they arrive (subtitles stay on screen).
   const [voiceCfg, setVoiceCfg] = useState<VoiceConfig | null>(null);
@@ -331,7 +349,16 @@ export default function ChatDialog({ kind, opening, resumeId, onClose }: { kind:
 
   return (
     <div className="modal-backdrop" onMouseDown={(e) => e.target === e.currentTarget && walkAway()}>
-      <div className="modal huge chat chat2" role="dialog" aria-label="Conversation">
+      <div className={`modal huge chat chat2 ${expanded ? "expanded" : ""}`} role="dialog" aria-label="Conversation">
+        <button
+          type="button"
+          className="modal-expand"
+          onClick={toggleExpand}
+          aria-label={expanded ? "Restore chat size" : "Expand chat window"}
+          title={expanded ? "Restore chat size" : "Expand chat window"}
+        >
+          {expanded ? "⤡" : "⤢"}
+        </button>
         <button className="close" onClick={walkAway} aria-label="Close">
           ×
         </button>

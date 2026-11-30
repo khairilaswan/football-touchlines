@@ -1,5 +1,6 @@
 /* Communication: chat with mentions, contacts, contract talks. Classes are prefixed or scoped to avoid clashes. */
 .modal.chat.chat2 { align-content: stretch; display: grid; grid-template-columns: minmax(0, 1fr) 280px; gap: 16px; height: min(720px, calc(100vh - 32px)); min-height: 0; grid-template-rows: minmax(0, 1fr); overflow: visible; }
+.modal.chat.chat2.expanded { grid-template-columns: minmax(0, 1fr) 340px; }
 .chat2 .chat-main { display: flex; flex-direction: column; gap: 8px; min-height: 0; }
 .chat2 .chat-main > .transcript { flex: 1; min-height: 120px; }
 .chat2 .chat-main h2 { margin: 0; }

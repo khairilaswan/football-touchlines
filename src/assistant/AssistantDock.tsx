@@ -156,6 +156,24 @@ export default function AssistantDock({
 }) {
   const storeKey = `${PREFS}.log.${logKey}`;
   const [open, setOpen] = useState(loadOpen);
+  const [expanded, setExpanded] = useState(() => {
+    try {
+      return localStorage.getItem("fsw.assistant.expanded") === "1";
+    } catch {
+      return false;
+    }
+  });
+  const toggleExpand = () => {
+    setExpanded((v) => {
+      const next = !v;
+      try {
+        localStorage.setItem("fsw.assistant.expanded", next ? "1" : "0");
+      } catch {
+        /* ignore */
+      }
+      return next;
+    });
+  };
   const [log, setLog] = useState<AssistantLine[]>(() => loadLog(storeKey));
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
@@ -371,7 +389,7 @@ export default function AssistantDock({
   }
 
   return (
-    <section className="assistant-dock" aria-label="Assistant">
+    <section className={`assistant-dock ${expanded ? "expanded" : ""}`} aria-label="Assistant">
       <header className="assistant-head">
         <span className="assistant-dot" aria-hidden />
         <strong>Assistant</strong>
@@ -382,6 +400,15 @@ export default function AssistantDock({
         </button>
         <button className="link small" onClick={() => setLog([])} data-tip="Clear this conversation">
           Clear
+        </button>
+        <button
+          type="button"
+          className="secondary assistant-toggle"
+          onClick={toggleExpand}
+          data-tip={expanded ? "Restore assistant height" : "Expand assistant chat"}
+          aria-label={expanded ? "Restore assistant height" : "Expand assistant chat"}
+        >
+          {expanded ? "⤡" : "⤢"}
         </button>
         <button className="secondary assistant-toggle" onClick={() => setOpen(false)} data-tip="Hide the assistant (Esc)" aria-label="Hide the assistant">
           ▾

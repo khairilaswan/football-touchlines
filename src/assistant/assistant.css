@@ -9,7 +9,9 @@
   min-height: 0;
   flex-shrink: 0;
   box-shadow: 0 -4px 14px #0000000f;
+  transition: height 0.16s ease;
 }
+.assistant-dock.expanded { height: min(72vh, 680px); }
 .assistant-dock.closed { height: auto; }
 
 .assistant-bar {
