@@ -1,9 +1,25 @@
+import { useState } from "react";
 import { DEFAULT_SHELL } from "../../layout/defaults";
 import { updateLayout } from "../../layout/store";
 import type { LayoutConfig, ShellConfig } from "../../layout/types";
+import {
+  LAYOUTS,
+  THEMES,
+  V2_COLORS,
+  V2_LAYOUTS,
+  builtinThemeDefaults,
+  loadDevThemeDefaults,
+  resetThemeToDevDefaults,
+  saveDevThemeDefaults,
+  type DevThemeDefaults,
+  type V2ColorId,
+  type V2LayoutId,
+} from "../../ui/prefs";
 
 export default function ShellBuilder({ layout }: { layout: LayoutConfig }) {
   const s = layout.shell;
+  const [themeDef, setThemeDef] = useState<DevThemeDefaults>(() => loadDevThemeDefaults());
+  const [themeSavedMsg, setThemeSavedMsg] = useState<string | null>(null);
 
   const setShell = <K extends keyof ShellConfig>(key: K, value: ShellConfig[K]) => {
     updateLayout((draft) => {
@@ -17,10 +33,139 @@ export default function ShellBuilder({ layout }: { layout: LayoutConfig }) {
     });
   };
 
+  const updateThemeDef = <K extends keyof DevThemeDefaults>(key: K, value: DevThemeDefaults[K]) => {
+    setThemeDef((prev) => ({ ...prev, [key]: value }));
+    setThemeSavedMsg(null);
+  };
+
+  const saveThemeDefault = (applyNow: boolean) => {
+    saveDevThemeDefaults(themeDef);
+    if (applyNow) {
+      resetThemeToDevDefaults();
+      setThemeSavedMsg("Saved as default and applied immediately.");
+    } else {
+      setThemeSavedMsg("Saved as default for new sessions and Options resets.");
+    }
+  };
+
+  const factoryResetThemeDefault = () => {
+    const base = builtinThemeDefaults();
+    setThemeDef(base);
+    saveDevThemeDefaults(base);
+    setThemeSavedMsg("Restored built-in defaults (Theme V2 · Floodlight Telemetry · Floodlight Mint).");
+  };
+
   const previewMode = s.layoutMode === "inherit" ? "classic" : s.layoutMode;
 
   return (
     <div className="ls-shell-builder">
+      {/* DEFAULT THEME & UI VERSION (V1 / V2) */}
+      <section className="ds-card">
+        <div className="spread">
+          <div>
+            <h3 className="ds-card-title">Default Theme &amp; UI Version (V1 / V2)</h3>
+            <p className="muted small">
+              Configure which theme version, layout, and colour palette the game defaults to. Players can still override these in Options.
+            </p>
+          </div>
+          <div className="row tight">
+            <button type="button" className="secondary small" onClick={factoryResetThemeDefault}>
+              Factory reset
+            </button>
+            <button type="button" className="secondary small" onClick={() => saveThemeDefault(false)}>
+              Save as default
+            </button>
+            <button type="button" className="small" onClick={() => saveThemeDefault(true)}>
+              Save &amp; apply now
+            </button>
+          </div>
+        </div>
+
+        <div className="ls-shell-grid" style={{ marginTop: 12 }}>
+          <div className="lp-mod-form">
+            <div className="lp-field">
+              <span className="lp-field-label">Default UI version</span>
+              <div className="ds-segment">
+                <button
+                  type="button"
+                  className={themeDef.uiVersion === "v2" ? "active" : ""}
+                  onClick={() => updateThemeDef("uiVersion", "v2")}
+                >
+                  Theme V2 (Floodlight POV)
+                </button>
+                <button
+                  type="button"
+                  className={themeDef.uiVersion === "v1" ? "active" : ""}
+                  onClick={() => updateThemeDef("uiVersion", "v1")}
+                >
+                  Theme V1 (Classic)
+                </button>
+              </div>
+            </div>
+
+            <label className="lp-field">
+              <span className="lp-field-label">Default V2 layout</span>
+              <select
+                value={themeDef.v2Layout}
+                onChange={(e) => updateThemeDef("v2Layout", e.target.value as V2LayoutId)}
+              >
+                {V2_LAYOUTS.map((l) => (
+                  <option key={l.id} value={l.id}>
+                    {l.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+
+            <label className="lp-field">
+              <span className="lp-field-label">Default V2 colour palette</span>
+              <select
+                value={themeDef.v2Color}
+                onChange={(e) => updateThemeDef("v2Color", e.target.value as V2ColorId)}
+              >
+                {V2_COLORS.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
+
+          <div className="lp-mod-form">
+            <label className="lp-field">
+              <span className="lp-field-label">Default V1 colour theme</span>
+              <select
+                value={themeDef.theme}
+                onChange={(e) => updateThemeDef("theme", e.target.value)}
+              >
+                {THEMES.map((t) => (
+                  <option key={t.id} value={t.id}>
+                    {t.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+
+            <label className="lp-field">
+              <span className="lp-field-label">Default V1 shell layout</span>
+              <select
+                value={themeDef.layout}
+                onChange={(e) => updateThemeDef("layout", e.target.value)}
+              >
+                {LAYOUTS.map((l) => (
+                  <option key={l.id} value={l.id}>
+                    {l.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+
+            {themeSavedMsg && <p className="small muted" style={{ margin: "4px 0 0" }}>{themeSavedMsg}</p>}
+          </div>
+        </div>
+      </section>
+
       {/* LIVE MINI SHELL WIREFRAME PREVIEW */}
       <section className="ds-card ls-wire-card">
         <div className="spread">

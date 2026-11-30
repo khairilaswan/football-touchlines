@@ -23,9 +23,57 @@ export const LAYOUTS: { id: string; name: string; description: string }[] = [
   { id: "comfort", name: "Comfort", description: "Larger text and more space between rows." },
 ];
 
-export interface Prefs {
+export type UiVersion = "v1" | "v2";
+export type V2LayoutId = "telemetry" | "bento" | "broadcast";
+export type V2ColorId = "floodlight" | "midnight" | "royal" | "claret" | "contrast";
+
+/** Theme V2 layouts (all preserve the interactive multi-location Manager POV). */
+export const V2_LAYOUTS: { id: V2LayoutId; name: string; description: string }[] = [
+  {
+    id: "telemetry",
+    name: "Floodlight Telemetry",
+    description: "Full-bleed photorealistic POV stage with crisp obsidian glass HUD, bottom-left Who's Here bar, and telemetry rail.",
+  },
+  {
+    id: "bento",
+    name: "Executive Bento",
+    description: "Interactive POV room paired with structured dark bento cards for Next Match, Priority Inbox, Diary and Club Pulse.",
+  },
+  {
+    id: "broadcast",
+    name: "Broadcast Deck",
+    description: "Cinematic widescreen POV viewport with floating smoked-glass chrome, slanted matchday pill, and compact lower-third dock.",
+  },
+];
+
+/** Theme V2 color palettes (5 curated palettes usable with every V2 layout). */
+export const V2_COLORS: { id: V2ColorId; name: string; swatch: [string, string, string] }[] = [
+  { id: "floodlight", name: "Floodlight Mint", swatch: ["#090d0c", "#34d399", "#f59e0b"] },
+  { id: "midnight", name: "Midnight Cyan", swatch: ["#070d19", "#38bdf8", "#2ee89a"] },
+  { id: "royal", name: "Royal Amethyst", swatch: ["#0e0a1f", "#a78bfa", "#f472b6"] },
+  { id: "claret", name: "Claret Gold", swatch: ["#160b0f", "#fb7185", "#fbbf24"] },
+  { id: "contrast", name: "High Contrast", swatch: ["#000000", "#ffd400", "#00ff9d"] },
+];
+
+export interface DevThemeDefaults {
+  uiVersion: UiVersion;
   theme: string;
   layout: string;
+  v2Layout: V2LayoutId;
+  v2Color: V2ColorId;
+}
+
+export interface Prefs {
+  /** Theme generation: "v1" (classic themes & desk) or "v2" (Floodlight Telemetry + POV office world). */
+  uiVersion: UiVersion;
+  /** V1 colour theme. */
+  theme: string;
+  /** V1 shell layout. */
+  layout: string;
+  /** V2 layout variant (3 layouts, all keeping the POV mechanism). */
+  v2Layout: V2LayoutId;
+  /** V2 colour scheme (5 palettes). */
+  v2Color: V2ColorId;
   /** Show hover help on settings and stats. */
   tips: boolean;
   /** Offer Undo for a few seconds after leaving a screen. */
@@ -50,19 +98,69 @@ export interface Prefs {
 export type MotionPref = "system" | "full" | "reduce";
 
 const KEY = "fsw.prefs";
+const DEV_DEFAULTS_KEY = "fsw.dev.themeDefaults";
 
 function systemDark() {
   return typeof window !== "undefined" && window.matchMedia?.("(prefers-color-scheme: dark)").matches;
 }
 
+export function builtinThemeDefaults(): DevThemeDefaults {
+  return {
+    uiVersion: "v2",
+    theme: systemDark() ? "floodlight" : "pitch",
+    layout: "classic",
+    v2Layout: "telemetry",
+    v2Color: "floodlight",
+  };
+}
+
+export function loadDevThemeDefaults(): DevThemeDefaults {
+  const base = builtinThemeDefaults();
+  try {
+    const raw = localStorage.getItem(DEV_DEFAULTS_KEY);
+    if (!raw) return base;
+    const d = { ...base, ...JSON.parse(raw) } as DevThemeDefaults;
+    if (d.uiVersion !== "v1" && d.uiVersion !== "v2") d.uiVersion = base.uiVersion;
+    if (!THEMES.some((t) => t.id === d.theme)) d.theme = base.theme;
+    if (!LAYOUTS.some((l) => l.id === d.layout)) d.layout = base.layout;
+    if (!V2_LAYOUTS.some((l) => l.id === d.v2Layout)) d.v2Layout = base.v2Layout;
+    if (!V2_COLORS.some((c) => c.id === d.v2Color)) d.v2Color = base.v2Color;
+    return d;
+  } catch {
+    return base;
+  }
+}
+
+export function saveDevThemeDefaults(d: DevThemeDefaults) {
+  localStorage.setItem(DEV_DEFAULTS_KEY, JSON.stringify(d));
+}
+
 export function loadPrefs(): Prefs {
-  const fallback: Prefs = { theme: systemDark() ? "floodlight" : "pitch", layout: "classic", tips: true, undo: true, confirmMove: true, confirmWalkOut: true, devStudio: true, menu: "simple", pins: [], motion: "system" };
+  const dev = loadDevThemeDefaults();
+  const fallback: Prefs = {
+    uiVersion: dev.uiVersion,
+    theme: dev.theme,
+    layout: dev.layout,
+    v2Layout: dev.v2Layout,
+    v2Color: dev.v2Color,
+    tips: true,
+    undo: true,
+    confirmMove: true,
+    confirmWalkOut: true,
+    devStudio: true,
+    menu: "simple",
+    pins: [],
+    motion: "system",
+  };
   try {
     const raw = localStorage.getItem(KEY);
     if (!raw) return fallback;
     const p = { ...fallback, ...JSON.parse(raw) } as Prefs;
+    if (p.uiVersion !== "v1" && p.uiVersion !== "v2") p.uiVersion = fallback.uiVersion;
     if (!THEMES.some((t) => t.id === p.theme)) p.theme = fallback.theme;
-    if (!LAYOUTS.some((l) => l.id === p.layout)) p.layout = "classic";
+    if (!LAYOUTS.some((l) => l.id === p.layout)) p.layout = fallback.layout;
+    if (!V2_LAYOUTS.some((l) => l.id === p.v2Layout)) p.v2Layout = fallback.v2Layout;
+    if (!V2_COLORS.some((c) => c.id === p.v2Color)) p.v2Color = fallback.v2Color;
     if (p.menu !== "simple" && p.menu !== "full") p.menu = "simple";
     if (!Array.isArray(p.pins)) p.pins = [];
     p.pins = p.pins.filter((k) => typeof k === "string").slice(0, 12);
@@ -75,10 +173,15 @@ export function loadPrefs(): Prefs {
 
 export function applyPrefs(p: Prefs) {
   const root = document.documentElement;
+  root.dataset.uiVersion = p.uiVersion;
+  root.dataset.v2Layout = p.v2Layout;
+  root.dataset.v2Color = p.v2Color;
   root.dataset.theme = p.theme;
-  root.dataset.layout = p.layout;
+  // V2 always uses the sleek topbar navigation menu across the top of the screen,
+  // while switching back to V1 immediately restores the user's chosen V1 layout.
+  root.dataset.layout = p.uiVersion === "v2" ? "topbar" : p.layout;
   root.dataset.tips = p.tips ? "on" : "off";
-  root.style.colorScheme = THEMES.find((t) => t.id === p.theme)?.dark ? "dark" : "light";
+  root.style.colorScheme = p.uiVersion === "v2" ? "dark" : THEMES.find((t) => t.id === p.theme)?.dark ? "dark" : "light";
   current = p;
   root.dataset.motion = motionOff(p) ? "reduce" : "full";
 }
@@ -112,6 +215,19 @@ export function savePrefs(p: Prefs) {
   localStorage.setItem(KEY, JSON.stringify(p));
   applyPrefs(p);
   listeners.forEach((l) => l(p));
+}
+
+export function resetThemeToDevDefaults() {
+  const cur = loadPrefs();
+  const dev = loadDevThemeDefaults();
+  savePrefs({
+    ...cur,
+    uiVersion: dev.uiVersion,
+    theme: dev.theme,
+    layout: dev.layout,
+    v2Layout: dev.v2Layout,
+    v2Color: dev.v2Color,
+  });
 }
 
 export function usePrefs(): [Prefs, (p: Prefs) => void] {

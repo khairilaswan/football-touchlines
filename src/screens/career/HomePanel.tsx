@@ -8,9 +8,11 @@ import type { CareerHeader, FixtureRow, Message, TableView, TalkKind } from "../
 import { ClubLink, CompetitionLink } from "../../ui/GameNav";
 import { MatchLink } from "../../ui/MatchLink";
 import { CountUp } from "../../ui/motion";
+import { usePrefs } from "../../ui/prefs";
 import type { Tab } from "./CareerScreen";
 import ChatDialog from "./ChatDialog";
 import LeagueTable from "./LeagueTable";
+import PortalV2 from "./PortalV2";
 
 function confidenceWord(c: number) {
   if (c >= 80) return "Delighted";
@@ -30,25 +32,35 @@ function formOutcome(f: FixtureRow, clubId: number): "W" | "D" | "L" {
   return "D";
 }
 
-/**
- * Calm, action-first 3-zone "Today's Desk" Home screen:
- *   Zone 1 (Top Hero): Next Match + Priority Action Needed
- *   Zone 2 (Left Col): Priority Inbox + Compact Today's Diary (+ Open Chats only when active)
- *   Zone 3 (Right Col): League Snapshot + Club Pulse (Board, Recent Form, Balance)
- */
-export default function HomePanel({
-  header,
-  refresh,
-  onTab,
-  onChange,
-  onResume,
-}: {
+type HomePanelProps = {
   header: CareerHeader;
   refresh: number;
   onTab: (t: Tab) => void;
   onChange: () => void;
   onResume: (c: { id: number; kind: TalkKind }) => void;
-}) {
+};
+
+export default function HomePanel(props: HomePanelProps) {
+  const [prefs] = usePrefs();
+  if (prefs.uiVersion === "v2") {
+    return <PortalV2 {...props} />;
+  }
+  return <HomePanelV1 {...props} />;
+}
+
+/**
+ * Calm, action-first 3-zone "Today's Desk" Home screen (Theme V1):
+ *   Zone 1 (Top Hero): Next Match + Priority Action Needed
+ *   Zone 2 (Left Col): Priority Inbox + Compact Today's Diary (+ Open Chats only when active)
+ *   Zone 3 (Right Col): League Snapshot + Club Pulse (Board, Recent Form, Balance)
+ */
+function HomePanelV1({
+  header,
+  refresh,
+  onTab,
+  onChange,
+  onResume,
+}: HomePanelProps) {
   const chats = useOpenChats();
   const person = !!header.seat.person;
   const first = header.person_name?.split(/[ ,]/)[0];

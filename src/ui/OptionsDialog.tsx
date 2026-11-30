@@ -1,7 +1,7 @@
 import { useState } from "react";
 import Modal from "./Modal";
 import Tabs from "./Tabs";
-import { LAYOUTS, THEMES, motionReduced, usePrefs } from "./prefs";
+import { LAYOUTS, THEMES, V2_COLORS, V2_LAYOUTS, motionReduced, resetThemeToDevDefaults, usePrefs } from "./prefs";
 import AiSetup from "../intro/AiSetup";
 import VoiceSettings from "../voice/VoiceSettings";
 
@@ -38,34 +38,114 @@ export default function OptionsDialog({ onClose, onShortcuts, name }: { onClose:
       {tab === "look" && (
       <>
       <section>
-        <h3>Theme</h3>
-        <div className="theme-grid">
-          {THEMES.map((t) => (
-            <button key={t.id} className={`theme-pick ${prefs.theme === t.id ? "active" : ""}`} onClick={() => save({ ...prefs, theme: t.id })} aria-pressed={prefs.theme === t.id}>
-              <span className="theme-swatch" style={{ background: t.swatch[0] }}>
-                <span style={{ background: t.swatch[1] }} />
-                <span style={{ background: t.swatch[2] }} />
-              </span>
-              {t.name}
-            </button>
-          ))}
+        <div className="spread" style={{ marginBottom: 8 }}>
+          <h3 style={{ margin: 0 }}>Theme Version</h3>
+          <button
+            type="button"
+            className="secondary small"
+            onClick={() => resetThemeToDevDefaults()}
+            title="Restore the default theme configured in Dev Studio"
+          >
+            Reset to default
+          </button>
+        </div>
+        <div className="v2-version-bar" role="radiogroup" aria-label="Theme Version">
+          <button
+            type="button"
+            className={`v2-version-card ${prefs.uiVersion === "v2" ? "active" : ""}`}
+            aria-pressed={prefs.uiVersion === "v2"}
+            onClick={() => save({ ...prefs, uiVersion: "v2" })}
+          >
+            <strong>Theme V2 — Floodlight POV</strong>
+            <small className="muted">
+              Photorealistic interactive Manager&apos;s Office &amp; club locations, top navigation bar, 3 POV layouts and 5 telemetry palettes.
+            </small>
+          </button>
+          <button
+            type="button"
+            className={`v2-version-card ${prefs.uiVersion === "v1" ? "active" : ""}`}
+            aria-pressed={prefs.uiVersion === "v1"}
+            onClick={() => save({ ...prefs, uiVersion: "v1" })}
+          >
+            <strong>Theme V1 — Classic</strong>
+            <small className="muted">
+              Original Today&apos;s Desk portal with all 10 classic colour themes and 5 shell layouts.
+            </small>
+          </button>
         </div>
       </section>
-      <section>
-        <h3>Layout</h3>
-        <div className="layout-grid">
-          {LAYOUTS.map((l) => (
-            <button key={l.id} className={`layout-pick ${prefs.layout === l.id ? "active" : ""}`} onClick={() => save({ ...prefs, layout: l.id })} aria-pressed={prefs.layout === l.id}>
-              <span className={`layout-thumb thumb-${l.id}`}>
-                <i />
-                <b />
-              </span>
-              <strong>{l.name}</strong>
-              <small className="muted">{l.description}</small>
-            </button>
-          ))}
-        </div>
-      </section>
+
+      {prefs.uiVersion === "v2" ? (
+        <>
+          <section>
+            <h3>V2 Colour Palette</h3>
+            <div className="theme-grid">
+              {V2_COLORS.map((c) => (
+                <button
+                  key={c.id}
+                  className={`theme-pick ${prefs.v2Color === c.id ? "active" : ""}`}
+                  onClick={() => save({ ...prefs, v2Color: c.id })}
+                  aria-pressed={prefs.v2Color === c.id}
+                >
+                  <span className="theme-swatch" style={{ background: c.swatch[0] }}>
+                    <span style={{ background: c.swatch[1] }} />
+                    <span style={{ background: c.swatch[2] }} />
+                  </span>
+                  {c.name}
+                </button>
+              ))}
+            </div>
+          </section>
+          <section>
+            <h3>V2 Layout (Interactive POV)</h3>
+            <div className="layout-grid">
+              {V2_LAYOUTS.map((l) => (
+                <button
+                  key={l.id}
+                  className={`layout-pick ${prefs.v2Layout === l.id ? "active" : ""}`}
+                  onClick={() => save({ ...prefs, v2Layout: l.id })}
+                  aria-pressed={prefs.v2Layout === l.id}
+                >
+                  <strong>{l.name}</strong>
+                  <small className="muted">{l.description}</small>
+                </button>
+              ))}
+            </div>
+          </section>
+        </>
+      ) : (
+        <>
+          <section>
+            <h3>Theme (V1)</h3>
+            <div className="theme-grid">
+              {THEMES.map((t) => (
+                <button key={t.id} className={`theme-pick ${prefs.theme === t.id ? "active" : ""}`} onClick={() => save({ ...prefs, theme: t.id })} aria-pressed={prefs.theme === t.id}>
+                  <span className="theme-swatch" style={{ background: t.swatch[0] }}>
+                    <span style={{ background: t.swatch[1] }} />
+                    <span style={{ background: t.swatch[2] }} />
+                  </span>
+                  {t.name}
+                </button>
+              ))}
+            </div>
+          </section>
+          <section>
+            <h3>Layout (V1)</h3>
+            <div className="layout-grid">
+              {LAYOUTS.map((l) => (
+                <button key={l.id} className={`layout-pick ${prefs.layout === l.id ? "active" : ""}`} onClick={() => save({ ...prefs, layout: l.id })} aria-pressed={prefs.layout === l.id}>
+                  <span className={`layout-thumb thumb-${l.id}`}>
+                    <i />
+                    <b />
+                  </span>
+                  <strong>{l.name}</strong>
+                  <small className="muted">{l.description}</small>
+                </button>
+              ))}
+            </div>
+          </section>
+        </>
+      )}
       <section>
         <h3>Menu</h3>
         <div className="row tight" role="group" aria-label="Menu">
