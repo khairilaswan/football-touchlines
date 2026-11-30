@@ -2618,6 +2618,8 @@ export interface CompetitionLine {
 export interface PlayerProfile {
   detail: PlayerDetail;
   own: boolean;
+  scout_ready?: string | null;
+  has_scout_report?: boolean;
   condition: number;
   injury_days: number;
   suspended: number;

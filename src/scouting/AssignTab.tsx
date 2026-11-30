@@ -151,59 +151,80 @@ export function AssignmentsTab({ canAct, onAssign, onOpen, view, reloadView }: {
       </Intro>
       {error && <p className="error small">{error}</p>}
       <Panel title="Assignments">
-        {view.assignments.length === 0 ? (
+        {view.assignments.length === 0 && view.pending.length === 0 ? (
           <Empty>No scout is out right now.</Empty>
         ) : (
-          <table className="sc-table">
-            <thead>
-              <tr>
-                <th>Scout</th>
-                <th>Where</th>
-                <th>Brief</th>
-                <th className="num">Watched</th>
-                <th>Until</th>
-                <th></th>
-              </tr>
-            </thead>
-            <tbody>
-              {view.assignments.map((a) => (
-                <tr key={a.id}>
-                  <td>
-                    <strong><EntityLink kind="staff" id={a.scout_id}>{a.scout}</EntityLink></strong>
-                  </td>
-                  <td>{a.focus_text}</td>
-                  <td className="small">{briefText(a.brief)}</td>
-                  <td className="num">{a.watched}</td>
-                  <td className="small">{a.until ? niceDate(a.until, false) : "Open"}</td>
-                  <td>
-                    {canAct && (
-                      <button
-                        className="small secondary"
-                        onClick={() =>
-                          recruitApi
-                            .cancel(a.id)
-                            .then(reloadView)
-                            .catch((e) => setError(String(e)))
-                        }
-                      >
-                        Stop
-                      </button>
-                    )}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        )}
-        {view.pending.length > 0 && (
-          <p className="small">
-            <span className="muted">Full reports being written: </span>
-            {view.pending.map(([id, name, ready]) => (
-              <span key={id} className="sc-tag">
-                <PlayerLink id={id} name={name} /> due {niceDate(ready, false)}
-              </span>
-            ))}
-          </p>
+          <>
+            {view.assignments.length > 0 && (
+              <table className="sc-table">
+                <thead>
+                  <tr>
+                    <th>Scout</th>
+                    <th>Where</th>
+                    <th>Brief</th>
+                    <th className="num">Watched</th>
+                    <th>Until</th>
+                    <th></th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {view.assignments.map((a) => (
+                    <tr key={a.id}>
+                      <td>
+                        <strong><EntityLink kind="staff" id={a.scout_id}>{a.scout}</EntityLink></strong>
+                      </td>
+                      <td>{a.focus_text}</td>
+                      <td className="small">{briefText(a.brief)}</td>
+                      <td className="num">{a.watched}</td>
+                      <td className="small">{a.until ? niceDate(a.until, false) : "Open"}</td>
+                      <td>
+                        {canAct && (
+                          <button
+                            className="small secondary"
+                            onClick={() =>
+                              recruitApi
+                                .cancel(a.id)
+                                .then(reloadView)
+                                .catch((e) => setError(String(e)))
+                            }
+                          >
+                            Stop
+                          </button>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+            {view.pending.length > 0 && (
+              <div style={{ marginTop: view.assignments.length > 0 ? 12 : 0 }}>
+                <h4 className="small muted" style={{ margin: "0 0 6px" }}>Individual player reports in progress</h4>
+                <table className="sc-table">
+                  <thead>
+                    <tr>
+                      <th>Player</th>
+                      <th>Status</th>
+                      <th>Report due</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {view.pending.map(([id, name, ready]) => (
+                      <tr key={id}>
+                        <td>
+                          <strong><PlayerLink id={id} name={name} /></strong>
+                        </td>
+                        <td>
+                          <span className="sc-tag">Scouting in progress</span>
+                        </td>
+                        <td className="small">{niceDate(ready, false)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </>
         )}
       </Panel>
 

@@ -30,6 +30,7 @@ import { anApi } from "../../analytics/api";
 import type { PlayerAnalysisView } from "../../analytics/types";
 import PlayerAnalysisPanel from "./analysis/PlayerAnalysisPanel";
 import PlayerMatchLog from "./analysis/PlayerMatchLog";
+import ReportDialog from "../../scouting/ReportDialog";
 
 export const COLUMNS: [string, string[]][] = [
   [
@@ -190,6 +191,7 @@ export default function PlayerProfile({
   const [p, setP] = useState<Profile | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [reportOpen, setReportOpen] = useState(false);
   const [portrait, setPortrait] = useState<string | null>(null);
   const banner = useStudioArt({ kind: "player", id: playerId }, "banner", true);
   const [tab, setTab] = useState<
@@ -392,24 +394,44 @@ export default function PlayerProfile({
                 Language class
               </button>
             )}
-            {!p.own && p.knowledge < 100 && (
-              <button
-                type="button"
-                className="secondary small"
-                onClick={async () => {
-                  try {
-                    const due = await api.scoutPlayer(playerId);
-                    setError(null);
-                    setNotice(`Scouting started — report due ${niceDate(due, false)}`);
-                    reload();
-                  } catch (e) {
-                    setError(String(e));
-                  }
-                }}
-                data-tip="Send a scout to watch this player and reveal their attributes & potential"
-              >
-                Scout player
-              </button>
+            {!p.own && (
+              p.scout_ready ? (
+                <button
+                  type="button"
+                  className="secondary small"
+                  disabled
+                  data-tip={`A scout is currently watching this player. Full report due ${niceDate(p.scout_ready, false)}.`}
+                >
+                  Scouting (due {niceDate(p.scout_ready, false)})
+                </button>
+              ) : p.has_scout_report || p.knowledge >= 100 ? (
+                <button
+                  type="button"
+                  className="secondary small"
+                  onClick={() => setReportOpen(true)}
+                  data-tip="Open the full scouting report on this player"
+                >
+                  Open scout report
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  className="secondary small"
+                  onClick={async () => {
+                    try {
+                      const due = await api.scoutPlayer(playerId);
+                      setError(null);
+                      setNotice(`Scouting started — report due ${niceDate(due, false)}`);
+                      reload();
+                    } catch (e) {
+                      setError(String(e));
+                    }
+                  }}
+                  data-tip="Send a scout to watch this player and reveal their attributes & potential"
+                >
+                  Scout player
+                </button>
+              )
             )}
             <CompareFollowButtons playerId={playerId} playerName={`${pl.person.first_name} ${pl.person.last_name}`} />
             {notice && <span className="tag good">{notice}</span>}
@@ -924,6 +946,13 @@ export default function PlayerProfile({
             )}
           </div>
         </div>
+      )}
+      {reportOpen && (
+        <ReportDialog
+          playerId={playerId}
+          onClose={() => setReportOpen(false)}
+          onTalks={onManage}
+        />
       )}
     </Modal>
   );

@@ -1353,6 +1353,10 @@ pub struct PlayerProfile {
     pub traits: Vec<(crate::model::PlayerTrait, &'static str)>,
     /// Hidden attributes and character are known (own player or scouted well).
     pub hidden_known: bool,
+    /// Pending single-player scout report due date, if scouting is currently underway.
+    pub scout_ready: Option<Date>,
+    /// True once the club has a completed scout report/opinion on this player.
+    pub has_scout_report: bool,
 }
 
 /// Everything the player profile shows, from the career's point of view.
@@ -1492,9 +1496,21 @@ pub fn player_profile(world: &World, career: &Career, player_id: Id) -> Option<P
         hd.consistency = 0;
         hd.injury_proneness = 0;
     }
+    let scout_ready = career
+        .market
+        .scouting
+        .iter()
+        .find(|r| r.player_id == player_id && r.ready > career.date)
+        .map(|r| r.ready);
+    let has_scout_report = !own
+        && (career.scouting.opinions.iter().any(|o| o.player == player_id)
+            || career.recruit.reports.iter().any(|r| r.player_id == player_id)
+            || knowledge >= 100);
     Some(PlayerProfile {
         traits,
         hidden_known,
+        scout_ready,
+        has_scout_report,
         potential_hint,
         knowledge,
         attribute_ranges,
