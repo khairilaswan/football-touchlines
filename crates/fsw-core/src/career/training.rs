@@ -1712,8 +1712,12 @@ fn season_start(career: &Career) -> Option<Date> {
 }
 
 /// Share of a full season's minutes played so far, 0 to 1.
+/// Includes partial match-experience credit from U18 and U21/Reserves fixtures (U3.1, U3.2).
 fn play_share(career: &Career, id: Id, today: Date, start: Option<Date>) -> f64 {
-    let minutes = career.players.get(&id).map(|s| s.minutes).unwrap_or(0);
+    let senior_mins = career.players.get(&id).map(|s| s.minutes).unwrap_or(0);
+    let u18_mins = u32::from(career.extra.develop.youth_lines.get(&id).map(|l| l.apps).unwrap_or(0)) * 50;
+    let u21_mins = u32::from(career.extra.develop.u21_lines.get(&id).map(|l| l.apps).unwrap_or(0)) * 65;
+    let minutes = senior_mins + u18_mins + u21_mins;
     let Some(start) = start else { return 0.5 };
     let weeks = (start.days_until(today) as f64 / 7.0).max(0.0);
     if weeks < 3.0 {
