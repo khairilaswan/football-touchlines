@@ -1570,7 +1570,8 @@ export type Who =
   | { kind: "owner"; id: Id }
   | { kind: "agent"; id: Id }
   | { kind: "journalist"; id: Id }
-  | { kind: "referee"; id: Id };
+  | { kind: "referee"; id: Id }
+  | { kind: "guardian"; id: Id };
 
 export type TalkKind =
   | { kind: "press"; fixture: number | null }
@@ -1578,7 +1579,8 @@ export type TalkKind =
   | { kind: "player"; player: Id }
   | { kind: "staff"; staff: Id }
   | { kind: "owner"; owner: Id }
-  | { kind: "team" };
+  | { kind: "team" }
+  | { kind: "guardian"; player: Id };
 
 export type Approach =
   | "promise_minutes"

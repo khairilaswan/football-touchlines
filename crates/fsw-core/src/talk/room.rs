@@ -38,7 +38,7 @@ pub fn person(world: &World, who: Who) -> Option<&Person> {
         Who::Agent(i) => world.agents.iter().find(|x| x.id == i).map(|x| &x.person),
         Who::Journalist(i) => world.journalists.iter().find(|x| x.id == i).map(|x| &x.person),
         Who::Referee(i) => world.referees.iter().find(|x| x.id == i).map(|x| &x.person),
-        Who::User => None,
+        Who::User | Who::Guardian(_) => None,
     }
 }
 

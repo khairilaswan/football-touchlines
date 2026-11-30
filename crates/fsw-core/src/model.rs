@@ -602,6 +602,35 @@ impl Attributes {
     }
 }
 
+/// How a player develops and ages relative to his position's typical curve.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum DevelopmentCurve {
+    /// Hits ceiling early (20-22), peaks 22-26, declines slightly earlier.
+    EarlyBloomer,
+    #[default]
+    Standard,
+    /// Keeps developing strongly into 25-27 and peaks later (27-31).
+    LateBloomer,
+    /// Holds peak 2-4 years longer into the mid-30s.
+    Longevity,
+}
+
+impl DevelopmentCurve {
+    /// Deterministic curve for players loaded from older saves where the field defaulted.
+    pub fn effective(self, player_id: Id) -> Self {
+        if self != Self::Standard {
+            return self;
+        }
+        match player_id % 10 {
+            0 | 1 => Self::EarlyBloomer,
+            2 | 3 => Self::LateBloomer,
+            4 => Self::Longevity,
+            _ => Self::Standard,
+        }
+    }
+}
+
 /// Traits the player cannot see directly; revealed through scouting later.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
 pub struct HiddenTraits {
@@ -617,6 +646,9 @@ pub struct HiddenTraits {
     /// How quickly the player gets comfortable in new positions.
     #[serde(default)]
     pub versatility: u8,
+    /// Individual development/aging archetype (early bloomer, standard, late bloomer, longevity).
+    #[serde(default)]
+    pub development_curve: DevelopmentCurve,
     /// Character. Flattened so older saves (which kept professionalism,
     /// ambition, temperament and loyalty here) load unchanged.
     #[serde(flatten)]

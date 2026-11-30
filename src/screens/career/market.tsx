@@ -529,13 +529,49 @@ export function ProspectDialog({
               />
             ))}
 
-            {p.own && <OwnPlayer p={p} today={today} onDone={load} onError={setError} onNote={setNote} />}
+            {p.own ? (
+              <OwnPlayer p={p} today={today} onDone={load} onError={setError} onNote={setNote} />
+            ) : (
+              <ExternalTalk p={p} onDone={load} />
+            )}
             {note && <p className="small good">{note}</p>}
             {error && <p className="error small">{error}</p>}
           </>
         )}
       </div>
     </div>
+  );
+}
+
+/** Talk / approach options for players at other clubs or free agents (U1.4). */
+function ExternalTalk({ p, onDone }: { p: Prospect; onDone: () => void }) {
+  const [chat, setChat] = useState<TalkKind | null>(null);
+  return (
+    <section>
+      <h3>Approach &amp; Talk</h3>
+      <div className="row wrap tight">
+        <button className="secondary" onClick={() => setChat({ kind: "player", player: p.player.id })}>
+          Talk to him
+        </button>
+        <button className="secondary" onClick={() => setChat({ kind: "agent", player: p.player.id })}>
+          Call his agent
+        </button>
+        {p.player.age <= 19 && (
+          <button className="secondary" onClick={() => setChat({ kind: "guardian", player: p.player.id })}>
+            Talk to his parents
+          </button>
+        )}
+      </div>
+      {chat && (
+        <ChatDialog
+          kind={chat}
+          onClose={(changed) => {
+            setChat(null);
+            if (changed) onDone();
+          }}
+        />
+      )}
+    </section>
   );
 }
 
@@ -590,6 +626,11 @@ function OwnPlayer({
         <button className="secondary" onClick={() => setChat({ kind: "agent", player: p.player.id })}>
           Call his agent
         </button>
+        {p.player.age <= 19 && (
+          <button className="secondary" onClick={() => setChat({ kind: "guardian", player: p.player.id })}>
+            Talk to his parents
+          </button>
+        )}
       </div>
       {chat && (
         <ChatDialog

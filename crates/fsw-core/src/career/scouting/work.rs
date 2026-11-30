@@ -59,12 +59,150 @@ fn weekly(world: &mut World, career: &mut Career) {
     }
     network::spend(world, career, "Scouts on the road", cost);
     network::weekly(world, career, &worked);
+    discover_unloaded_nations(world, career);
     run_focuses(world, career);
     if career.scouting.delegate {
         delegate_assignments(world, career);
     }
     people::judge_calls(world, career);
     let _ = club_id;
+}
+
+/// On-demand prospect discovery for scouts sent to nations that have no
+/// generated clubs in the save (U2.6). Generates a bounded number of fresh
+/// 16-21yo free-agent / amateur prospects on the fly.
+fn discover_unloaded_nations(world: &mut World, career: &mut Career) {
+    let today = career.date;
+    let assignments: Vec<(Id, String, Option<Position>)> = career
+        .recruit
+        .assignments
+        .iter()
+        .filter_map(|a| match &a.focus {
+            recruit::Focus::Nation { code } if !world.clubs.iter().any(|c| c.nation == *code) => {
+                Some((a.scout_id, code.clone(), a.brief.position))
+            }
+            _ => None,
+        })
+        .collect();
+    if assignments.is_empty() {
+        return;
+    }
+    let club_tier = tier(world, career);
+    for (scout_id, code, wanted_pos) in assignments {
+        // Anti-bloat guardrail: cap unattached prospects per unloaded nation.
+        let existing = world.players.iter().filter(|p| p.club_id.is_none() && p.person.nationality == code).count();
+        if existing >= 8 {
+            continue;
+        }
+        let Some(scout) = world.staff.iter().find(|s| s.id == scout_id).cloned() else { continue };
+        let mut rng = Rng::new(career.seed ^ hash_str(&format!("discover-{today}-{scout_id}-{code}")));
+        let jp = f64::from(scout.attributes.judging_potential) / 100.0;
+        let chance = (0.20 + 0.20 * jp).clamp(0.15, 0.45);
+        if !rng.chance(chance) {
+            continue;
+        }
+        // Pick name from existing players of that nationality if any, otherwise from the world pool.
+        let pool: Vec<&Player> = world.players.iter().filter(|p| p.person.nationality == code).collect();
+        let fallback_pool: Vec<&Player> = if pool.is_empty() { world.players.iter().collect() } else { pool };
+        if fallback_pool.is_empty() {
+            continue;
+        }
+        let first = rng.pick(&fallback_pool).person.first_name.clone();
+        let last = rng.pick(&fallback_pool).person.last_name.clone();
+        let pos = wanted_pos.unwrap_or_else(|| {
+            *rng.pick(&[
+                Position::GK,
+                Position::CB,
+                Position::LB,
+                Position::RB,
+                Position::DM,
+                Position::CM,
+                Position::AM,
+                Position::LW,
+                Position::RW,
+                Position::ST,
+            ])
+        });
+        let age = rng.range_u32(16, 21);
+        let birth = crate::date::Date::new(today.year - age as i32, rng.range_u32(1, 12) as u8, rng.range_u32(1, 28) as u8);
+        let base_target = [56.0, 50.0, 45.0, 40.0, 35.0][club_tier.min(4)] + rng.normal(0.0, 6.0);
+        let attributes = crate::worldgen::players::attributes_for(&mut rng, pos, base_target.clamp(28.0, 74.0), age);
+        let ability = crate::worldgen::ability_for(pos, &attributes);
+        let pot_boost = rng.normal(14.0 + jp * 8.0, 7.0).clamp(4.0, 32.0);
+        let potential = (f64::from(ability) + pot_boost).round().clamp(f64::from(ability), 94.0) as u8;
+        let next_id = world.players.iter().map(|p| p.id).max().unwrap_or(0) + 1;
+        let curve = [
+            crate::model::DevelopmentCurve::EarlyBloomer,
+            crate::model::DevelopmentCurve::Standard,
+            crate::model::DevelopmentCurve::LateBloomer,
+            crate::model::DevelopmentCurve::Longevity,
+        ][rng.weighted_index(&[0.20, 0.45, 0.25, 0.10])];
+        let trait_ = |rng: &mut Rng, mean: f64| rng.normal(mean, 18.0).round().clamp(1.0, 100.0) as u8;
+        let mut appearance = rng.pick(&fallback_pool).appearance.clone();
+        appearance.face_seed = rng.next_u64();
+        let mut player = Player {
+            id: next_id,
+            person: crate::model::Person {
+                first_name: first,
+                last_name: last,
+                birth_date: birth,
+                nationality: code.clone(),
+                aliases: Vec::new(),
+                identity: Default::default(),
+            },
+            club_id: None,
+            squad: crate::model::SquadRole::Senior,
+            position: pos,
+            other_positions: Vec::new(),
+            foot: crate::model::Foot::Right,
+            ability,
+            attributes,
+            hidden: crate::model::HiddenTraits {
+                potential,
+                consistency: trait_(&mut rng, 55.0),
+                injury_proneness: trait_(&mut rng, 35.0),
+                development_curve: curve,
+                personality: crate::model::Personality {
+                    professionalism: trait_(&mut rng, 58.0),
+                    ambition: trait_(&mut rng, 60.0),
+                    temperament: trait_(&mut rng, 55.0),
+                    loyalty: trait_(&mut rng, 50.0),
+                    ..Default::default()
+                },
+                ..Default::default()
+            },
+            appearance,
+            contract: None,
+            agent_id: None,
+            value: 0,
+            loan: None,
+            left_foot: 0,
+            right_foot: 0,
+            familiarity: Default::default(),
+            traits: Vec::new(),
+            reputation: Default::default(),
+            caps: 0,
+            languages: Vec::new(),
+            record: Default::default(),
+        };
+        crate::attrs::fill_new_player(&mut player, &rng.fork("attrs"), (club_tier + 1) as u8, None, age);
+        player.value = crate::worldgen::market_value_with_rep(&player, age, None);
+        crate::database::fill_dna(&mut player.appearance, age, true);
+        let pname = player.person.full_name();
+        let nation_name = world.nation_name(&code);
+        let p_clone = player.clone();
+        world.players.push(player);
+        let know = career.recruit.knowledge.entry(next_id).or_insert(0);
+        *know = (*know).max(45);
+        opinion::form(world, career, Some(scout_id), &p_clone, false, &[]);
+        career.message(
+            &scout.person.full_name(),
+            &format!("Prospect discovered in {nation_name}"),
+            format!(
+                "While scouting {nation_name}, I spotted {pname} ({age}, {pos:?}), an unattached prospect who could develop well. A first report is on your scouting desk."
+            ),
+        );
+    }
 }
 
 /// The nations an assignment covers.

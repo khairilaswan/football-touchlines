@@ -51,6 +51,8 @@ pub enum Who {
     Agent(Id),
     Journalist(Id),
     Referee(Id),
+    /// Parent or guardian representing a youth / U19 player (id = player id).
+    Guardian(Id),
 }
 
 impl Who {
@@ -63,6 +65,7 @@ impl Who {
             Who::Agent(i) => format!("agent:{i}"),
             Who::Journalist(i) => format!("journalist:{i}"),
             Who::Referee(i) => format!("referee:{i}"),
+            Who::Guardian(i) => format!("guardian:{i}"),
         }
     }
 }
@@ -179,6 +182,10 @@ pub fn name(world: &World, career: &Career, who: Who) -> String {
         Who::Agent(i) => world.agents.iter().find(|a| a.id == i).map(|a| a.person.full_name()),
         Who::Journalist(i) => world.journalists.iter().find(|j| j.id == i).map(|j| j.person.full_name()),
         Who::Referee(i) => world.referees.iter().find(|r| r.id == i).map(|r| r.person.full_name()),
+        Who::Guardian(i) => world.player(i).map(|p| {
+            let title = if i % 2 == 0 { "Mr." } else { "Mrs." };
+            format!("{title} {}", p.person.last_name)
+        }),
     }
     .unwrap_or_else(|| "someone".into())
 }
@@ -249,6 +256,10 @@ pub fn role_text(world: &World, career: &Career, who: Who) -> String {
             format!("football reporter for {}", outlet.unwrap_or_else(|| "a local paper".into()))
         }
         Who::Referee(_) => "referee".into(),
+        Who::Guardian(i) => match world.player(i) {
+            Some(p) => format!("parent and guardian of {}", p.person.full_name()),
+            None => "player's parent".into(),
+        },
     }
 }
 

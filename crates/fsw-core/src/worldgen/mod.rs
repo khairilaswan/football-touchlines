@@ -9,7 +9,7 @@ pub(crate) mod others;
 mod people;
 pub(crate) mod players;
 
-pub use players::{ability_for, market_value, wage_for};
+pub use players::{ability_for, market_value, market_value_for, market_value_with_rep, wage_for};
 
 use std::collections::HashSet;
 

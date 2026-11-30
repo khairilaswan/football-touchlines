@@ -97,7 +97,7 @@ impl Mention {
 
 pub fn of_who(world: &World, career: &Career, who: Who) -> Option<Mention> {
     let (kind, id) = match who {
-        Who::User => return None,
+        Who::User | Who::Guardian(_) => return None,
         Who::Player(i) => (MentionKind::Player, i),
         Who::Staff(i) => (MentionKind::Staff, i),
         Who::Owner(i) => (MentionKind::Owner, i),

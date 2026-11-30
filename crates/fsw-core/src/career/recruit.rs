@@ -293,7 +293,7 @@ pub(crate) fn in_focus(world: &World, focus: &Focus, p: &Player) -> bool {
         Focus::FreeAgents => p.club_id.is_none(),
         Focus::Youth => world.age(&p.person) <= 19,
         Focus::Everywhere => true,
-        Focus::Nation { code } => club.is_some_and(|c| &c.nation == code),
+        Focus::Nation { code } => club.is_some_and(|c| &c.nation == code) || (p.club_id.is_none() && &p.person.nationality == code),
         // Watched at the match itself.
         Focus::Match { .. } => false,
         Focus::Tournament { key, nation } => super::scouting::view::in_tournament(world, key, nation.as_deref(), p),
@@ -501,7 +501,7 @@ pub fn assign_days(world: &World, career: &mut Career, scout_id: Id, focus: Focu
             world.club(*id).ok_or("unknown club")?;
         }
         Focus::Region { name } if !world.clubs.iter().any(|c| &c.region == name) => return Err("no clubs in that region".into()),
-        Focus::Nation { code } if !world.clubs.iter().any(|c| &c.nation == code) => return Err("no clubs in that nation".into()),
+        Focus::Nation { code } if !world.nations.iter().any(|n| &n.code == code) => return Err("unknown nation".into()),
         Focus::Match { fixture } => {
             let f = career.season.fixtures.iter().find(|f| f.id == *fixture).ok_or("unknown match")?;
             if f.result.is_some() || f.date <= career.date {

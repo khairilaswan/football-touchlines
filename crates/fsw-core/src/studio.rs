@@ -55,7 +55,7 @@ impl Target {
     pub fn from_who(w: Who) -> Target {
         match w {
             Who::User => Target::User,
-            Who::Player(i) => Target::Player(i),
+            Who::Player(i) | Who::Guardian(i) => Target::Player(i),
             Who::Staff(i) => Target::Staff(i),
             Who::Owner(i) => Target::Owner(i),
             Who::Agent(i) => Target::Agent(i),

@@ -55,6 +55,10 @@ pub enum Kind {
     },
     /// A team meeting with the whole senior squad.
     Team,
+    /// Parent or guardian of a youth / U19 player.
+    Guardian {
+        player: Id,
+    },
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
@@ -139,6 +143,8 @@ impl Approach {
             (Kind::Staff { .. }, Approach::Criticise) => "Criticise their work",
             (Kind::Team, Approach::Praise) => "Praise the team",
             (Kind::Owner { .. }, Approach::Confident) => "Sound confident",
+            (Kind::Guardian { .. }, Approach::SellProject) => "Pitch the academy pathway",
+            (Kind::Guardian { .. }, Approach::Reassure) => "Reassure about welfare & education",
             _ => self.label(),
         }
     }
@@ -153,6 +159,7 @@ pub fn approaches(kind: Kind) -> Vec<Approach> {
         Kind::Staff { .. } => vec![AskReport, ScoutRequest, ChallengeRating, DiscussTactics, Praise, Criticise, Goodbye],
         Kind::Owner { .. } => vec![Confident, AskSupport, AskBudget, Goodbye],
         Kind::Team => vec![Motivate, Demand, Praise, DiscussTactics, Goodbye],
+        Kind::Guardian { .. } => vec![SellProject, Reassure, AskFuture, Flatter, Goodbye],
     }
 }
 
@@ -512,6 +519,11 @@ fn build_suggestions(world: &World, career: &Career, conv: &Conversation) -> Vec
             SuggestedReply { tone: "calm".into(), text: "Keep our heads, trust the shape, and focus on doing the basics right.".into() },
             SuggestedReply { tone: "passionate".into(), text: "Leave everything on the pitch for this badge — no excuses!".into() },
         ],
+        Kind::Guardian { .. } => vec![
+            SuggestedReply { tone: "encouraging".into(), text: "We have a clear pathway into the first team and top-class youth coaching for your son.".into() },
+            SuggestedReply { tone: "calm".into(), text: "His education, welfare, and settling in properly come first for us — we'll look after him.".into() },
+            SuggestedReply { tone: "cautious".into(), text: "Tell me what matters most to your family when thinking about his next step.".into() },
+        ],
     }
 }
 
@@ -658,6 +670,22 @@ pub fn captain(world: &World, career: &Career) -> Option<Id> {
         .map(|p| p.id)
 }
 
+/// Whether approaching an external player directly is permitted under football rules
+/// (free agent, last 6 months of contract / Bosman, or accepted transfer bid).
+pub(crate) fn external_approach_legal(world: &World, career: &Career, player: Id) -> bool {
+    let Some(p) = world.player(player) else { return false };
+    if p.club_id.is_none() || p.club_id == Some(career.club_id) {
+        return true;
+    }
+    let bosman = p.contract.as_ref().is_some_and(|c| career.date.days_until(c.expires) <= 185);
+    let bid_accepted = career
+        .market
+        .deals
+        .iter()
+        .any(|d| d.player_id == player && d.to == career.club_id && d.stage == Stage::PersonalTerms);
+    bosman || bid_accepted
+}
+
 fn begin(world: &World, career: &mut Career, kind: Kind, opening: Opening, checks: bool) -> Result<u32, String> {
     if career.sacked {
         return Err("This career is over.".into());
@@ -685,22 +713,51 @@ fn begin(world: &World, career: &mut Career, kind: Kind, opening: Opening, check
         return Err("Send that as a message rather than a conversation.".into());
     }
     let user = career.club_id;
+    let mut tapping_up_note: Option<String> = None;
     let with = match kind {
         Kind::Player { player } => {
             let p = world.player(player).ok_or("unknown player")?;
-            if p.club_id != Some(user) {
-                return Err("You can only call in your own players.".into());
+            if p.club_id != Some(user) && !external_approach_legal(world, career, player) {
+                // Informal off-the-record approach: carries a small leak risk!
+                let mut rng = Rng::new(career.seed ^ hash_str(&format!("tapup-{}-{player}", career.date)));
+                let loyalty = f64::from(p.hidden.personality.loyalty) / 100.0;
+                if rng.chance((0.12 + 0.25 * loyalty).clamp(0.10, 0.40)) {
+                    let cname = p.club_id.and_then(|c| world.club(c)).map(|c| c.name.clone()).unwrap_or_else(|| "his club".into());
+                    let pname = p.person.full_name();
+                    career.message(
+                        "League disciplinary",
+                        "Tapping-up warning",
+                        format!("{cname} have complained after reports of an unauthorised approach to {pname}. Be careful — repeat approaches risk a fine and soured transfer relations."),
+                    );
+                    tapping_up_note = Some(format!("Word leaked to {cname} about this informal approach."));
+                }
             }
             Who::Player(player)
         }
         Kind::Agent { player } => {
             let p = world.player(player).ok_or("unknown player")?;
-            let ours = p.club_id == Some(user) && p.loan.is_none();
-            let dealing = career.market.deals.iter().any(|d| d.player_id == player && d.to == user && d.open());
-            if !ours && !dealing {
-                return Err("You can call an agent about your own players or a player you are signing.".into());
-            }
             Who::Agent(p.agent_id.ok_or("He has no agent and handles his own affairs.")?)
+        }
+        Kind::Guardian { player } => {
+            let p = world.player(player).ok_or("unknown player")?;
+            let age = p.person.birth_date.age_on(career.date);
+            if age > 19 && p.squad != SquadRole::Youth {
+                return Err("He is a senior player and handles his own career rather than through his parents.".into());
+            }
+            if p.club_id != Some(user) && !external_approach_legal(world, career, player) {
+                let mut rng = Rng::new(career.seed ^ hash_str(&format!("tapup-guard-{}-{player}", career.date)));
+                if rng.chance(0.15) {
+                    let cname = p.club_id.and_then(|c| world.club(c)).map(|c| c.name.clone()).unwrap_or_else(|| "his academy".into());
+                    let pname = p.person.full_name();
+                    career.message(
+                        "Youth compliance",
+                        "Academy approach reported",
+                        format!("{cname} raised concerns after hearing of an informal call to {pname}'s family."),
+                    );
+                    tapping_up_note = Some(format!("{cname} caught wind of the family call."));
+                }
+            }
+            Who::Guardian(player)
         }
         Kind::Staff { staff } => {
             let s = world.staff.iter().find(|s| s.id == staff).ok_or("unknown staff member")?;
@@ -797,6 +854,9 @@ fn begin(world: &World, career: &mut Career, kind: Kind, opening: Opening, check
     for r in &fit.reasons {
         conv.log.push(LogEntry { kind: LogKind::Info, text: r.clone() });
     }
+    if let Some(note) = tapping_up_note {
+        conv.log.push(LogEntry { kind: LogKind::Warning, text: note });
+    }
 
     // Will they talk at all?
     if checks && !matches!(kind, Kind::Press { .. } | Kind::Team) {
@@ -869,6 +929,10 @@ fn begin(world: &World, career: &mut Career, kind: Kind, opening: Opening, check
         Kind::Staff { .. } => fill(pick(if conv.request.is_some() { "staff_open_request" } else { "staff_open" }, &mut rng), world, career, &conv, "", ""),
         Kind::Owner { .. } => fill(pick(if conv.request.is_some() { "owner_open_request" } else { "owner_open" }, &mut rng), world, career, &conv, "", ""),
         Kind::Team => fill(pick("team_open", &mut rng), world, career, &conv, "", ""),
+        Kind::Guardian { player } => {
+            let pname = world.player(player).map(|p| p.person.first_name.clone()).unwrap_or_else(|| "my son".into());
+            format!("Thanks for calling. We always want what's best for {pname} — what did you have in mind?")
+        }
         Kind::Press { .. } => {
             conv.questions = questions(world, career, &mut rng);
             career.talk.press_due = None;
@@ -1051,6 +1115,17 @@ pub fn classify(kind: Kind, text: &str) -> Approach {
                 Approach::Motivate
             } else {
                 Approach::Other
+            }
+        }
+        Kind::Guardian { .. } => {
+            if has(&["pathway", "first team", "academy", "project", "develop", "coaching", "plan"]) {
+                Approach::SellProject
+            } else if has(&["school", "education", "welfare", "look after", "home", "settle", "family", "support"]) {
+                Approach::Reassure
+            } else if has(&["future", "stay", "leave", "join", "move", "interest"]) {
+                Approach::AskFuture
+            } else {
+                Approach::Flatter
             }
         }
         Kind::Press { .. } => {
@@ -1485,6 +1560,20 @@ fn resolve(world: &World, career: &Career, conv: &Conversation, a: Approach) -> 
                 _ => {}
             }
         }
+        Kind::Guardian { .. } => match a {
+            Approach::SellProject | Approach::Reassure => {
+                o.trust = 3;
+                o.respect = 2;
+                o.key = "reassure";
+            }
+            Approach::Flatter => {
+                o.trust = 2;
+                o.key = "flatter";
+            }
+            _ => {
+                o.key = "other";
+            }
+        },
         Kind::Press { .. } => {
             o.key = match a {
                 Approach::Confident => {
@@ -2644,18 +2733,121 @@ fn apply_verdict(
             super::memory::remember(career, who, super::memory::Kind::Talk, &[Who::User], mem, e, 6);
         }
     }
-    // Promises.
+    // Contract / pay-rise interest welcomed in chat (U1.1).
+    if v.contract_interest {
+        let msg = match conv.kind {
+            Kind::Staff { .. } => format!("{} is open to a pay rise — use 'Offer a pay rise' to formalise it.", conv.with_name),
+            _ => format!("{} is open to improved terms — open Contract Talks to put a formal offer on the table.", conv.with_name),
+        };
+        notes.push(msg.clone());
+        career.talk.conversations[i].log.push(LogEntry { kind: LogKind::Info, text: msg });
+    }
+    // Promises (U1.3): support structured drop/sell/sign/contract/no_sale promises across all chat kinds.
     if let Some(p) = v.promise.as_deref() {
-        let minutes = matches!(p.to_lowercase().as_str(), "playing_time" | "playing time" | "more football" | "minutes");
+        let low = p.trim().to_lowercase();
+        let minutes = matches!(low.as_str(), "playing_time" | "playing time" | "more football" | "minutes");
         if minutes && matches!(conv.kind, Kind::Player { .. }) {
             if !conv.promised {
                 o.promise = true;
             }
         } else if !minutes {
-            let text = capitalise(p.trim().trim_end_matches('.'));
+            let resolve_squad_player = |raw_name: &str| -> Option<Id> {
+                let needle = raw_name.trim().trim_start_matches('@').to_lowercase();
+                if let Some(m) = conv.mentions.iter().rev().find(|m| {
+                    m.kind == mentions::MentionKind::Player
+                        && (needle.is_empty() || m.label.to_lowercase().contains(&needle))
+                }) {
+                    return Some(m.id);
+                }
+                if !needle.is_empty() {
+                    if let Some(pl) = world
+                        .squad(career.club_id)
+                        .find(|pl| pl.person.full_name().to_lowercase().contains(&needle) || pl.person.last_name.to_lowercase() == needle)
+                    {
+                        return Some(pl.id);
+                    }
+                }
+                match conv.kind {
+                    Kind::Player { player } | Kind::Agent { player } | Kind::Guardian { player } => Some(player),
+                    _ => None,
+                }
+            };
+            let parse_pos = |raw: &str| -> Option<crate::model::Position> {
+                use crate::model::Position::*;
+                match raw.trim().to_lowercase().as_str() {
+                    "gk" | "goalkeeper" | "keeper" => Some(GK),
+                    "cb" | "centre-back" | "center-back" | "centre back" | "defender" => Some(CB),
+                    "lb" | "left-back" | "left back" => Some(LB),
+                    "rb" | "right-back" | "right back" => Some(RB),
+                    "dm" | "defensive midfielder" | "holding midfielder" => Some(DM),
+                    "cm" | "midfielder" | "central midfielder" => Some(CM),
+                    "am" | "attacking midfielder" | "number 10" => Some(AM),
+                    "lw" | "left winger" | "winger" => Some(LW),
+                    "rw" | "right winger" => Some(RW),
+                    "st" | "striker" | "forward" | "centre-forward" => Some(ST),
+                    _ => None,
+                }
+            };
+            let (text, due, spec) = if let Some(rest) = low.strip_prefix("drop:").or_else(|| low.strip_prefix("bench:")) {
+                if let Some(tid) = resolve_squad_player(rest) {
+                    let tname = world.player(tid).map(|x| x.person.full_name()).unwrap_or_else(|| capitalise(rest));
+                    let apps_then = career.players.get(&tid).map(|s| s.apps).unwrap_or(0);
+                    let games_then = u32::from(league_games(career));
+                    (
+                        format!("Drop {tname} for the next 3 league matches"),
+                        Some(career.date.add_days(35)),
+                        Some(comms::PromiseSpec::DropPlayer { target: tid, games_then, apps_then, games: 3 }),
+                    )
+                } else {
+                    (capitalise(p.trim().trim_end_matches('.')), Some(career.date.add_days(35)), None)
+                }
+            } else if let Some(rest) = low.strip_prefix("sell:") {
+                if let Some(tid) = resolve_squad_player(rest) {
+                    let tname = world.player(tid).map(|x| x.person.full_name()).unwrap_or_else(|| capitalise(rest));
+                    (
+                        format!("Sell {tname}"),
+                        Some(career.date.add_days(90)),
+                        Some(comms::PromiseSpec::SellPlayer { target: tid }),
+                    )
+                } else {
+                    (capitalise(p.trim().trim_end_matches('.')), Some(career.date.add_days(90)), None)
+                }
+            } else if let Some(rest) = low.strip_prefix("sign:") {
+                if let Some(pos) = parse_pos(rest) {
+                    (
+                        format!("Sign a new {pos:?}"),
+                        Some(career.date.add_days(90)),
+                        Some(comms::PromiseSpec::SignPosition { position: pos }),
+                    )
+                } else {
+                    (capitalise(p.trim().trim_end_matches('.')), Some(career.date.add_days(90)), None)
+                }
+            } else if matches!(low.as_str(), "new_contract" | "new contract" | "pay rise" | "raise") {
+                if let Some(tid) = resolve_squad_player("") {
+                    (
+                        "A new contract offer within 30 days".to_string(),
+                        Some(career.date.add_days(30)),
+                        Some(comms::PromiseSpec::NewContract { player: tid }),
+                    )
+                } else {
+                    ("An improved contract offer within 30 days".to_string(), Some(career.date.add_days(30)), None)
+                }
+            } else if matches!(low.as_str(), "no_sale" | "not to sell" | "keep") {
+                if let Some(tid) = resolve_squad_player("") {
+                    (
+                        "Not to sell him before the window shuts".to_string(),
+                        Some(career.date.add_days(60)),
+                        Some(comms::PromiseSpec::NoSale { player: tid }),
+                    )
+                } else {
+                    (capitalise(p.trim().trim_end_matches('.')), Some(career.date.add_days(60)), None)
+                }
+            } else {
+                (capitalise(p.trim().trim_end_matches('.')), Some(career.date.add_days(60)), None)
+            };
             let already = career.talk.comms.commitments.iter().any(|c| c.who == who && c.conv == Some(conv.id) && c.text == text);
             if !already {
-                comms::commit(world, career, who, comms::CommitKind::Promise, text.clone(), Some(career.date.add_days(60)), Some(conv.id));
+                comms::commit_with_spec(world, career, who, comms::CommitKind::Promise, text.clone(), due, Some(conv.id), spec);
                 career.talk.conversations[i].log.push(LogEntry { kind: LogKind::Promise, text: text.clone() });
                 notes.push(format!("You promised: {}.", text.to_lowercase()));
             }
@@ -2680,6 +2872,16 @@ fn apply_verdict(
                 if let Some(m) = player.filter(|m| career.scouting.opinions.iter().any(|x| x.player == m.id && x.scout == Some(staff))) {
                     o.second_look = Some(m.id);
                     o.subject = m.label.clone();
+                }
+            }
+            "shortlist" if career.seat.trades() => {
+                if let Some(m) = player.filter(|m| world.player(m.id).is_some_and(|p| p.club_id != Some(career.club_id))) {
+                    if !career.market.shortlist.contains(&m.id) {
+                        career.market.shortlist.push(m.id);
+                        let msg = format!("Added {} to the transfer shortlist.", m.label);
+                        notes.push(msg.clone());
+                        career.talk.conversations[i].log.push(LogEntry { kind: LogKind::Action, text: msg });
+                    }
                 }
             }
             _ => {}
@@ -2838,6 +3040,7 @@ fn close(world: &World, career: &mut Career, conv_id: u32, cut_short: bool) -> R
         },
         Kind::Owner { .. } => "how the club is doing",
         Kind::Team => "the team in a meeting",
+        Kind::Guardian { .. } => "their son's future and development",
     };
     let mut result: Vec<String> = Vec::new();
     match c.mood_moved.cmp(&0) {

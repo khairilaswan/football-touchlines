@@ -134,7 +134,7 @@ fn pick<'a>(list: &[&'a str], h: u64, salt: u64) -> &'a str {
 
 fn personality(world: &World, who: Who) -> Option<&Personality> {
     match who {
-        Who::Player(i) => world.player(i).map(|x| &x.hidden.personality),
+        Who::Player(i) | Who::Guardian(i) => world.player(i).map(|x| &x.hidden.personality),
         Who::Staff(i) => world.staff.iter().find(|x| x.id == i).map(|x| &x.personality),
         Who::Owner(i) => world.owner(i).map(|x| &x.personality),
         Who::Agent(i) => world.agents.iter().find(|x| x.id == i).map(|x| &x.personality),

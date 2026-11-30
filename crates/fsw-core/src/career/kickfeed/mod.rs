@@ -68,7 +68,7 @@ impl Author {
     pub fn of(who: Who) -> Author {
         match who {
             Who::User => Author::User,
-            Who::Player(i) => Author::Player(i),
+            Who::Player(i) | Who::Guardian(i) => Author::Player(i),
             Who::Staff(i) => Author::Staff(i),
             Who::Owner(i) => Author::Owner(i),
             Who::Agent(i) => Author::Agent(i),

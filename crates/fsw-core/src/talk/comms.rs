@@ -230,12 +230,31 @@ pub struct Commitment {
     /// The conversation it came from.
     #[serde(default)]
     pub conv: Option<u32>,
+    /// Optional structured rule so the game can verify and settle this promise automatically.
+    #[serde(default)]
+    pub spec: Option<PromiseSpec>,
+}
+
+/// Machine-checkable promise specification (U1.3).
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum PromiseSpec {
+    /// Drop `target` from the side for the next `games` league matches.
+    DropPlayer { target: Id, games_then: u32, apps_then: u16, games: u8 },
+    /// Sell / move on `target` before the due date.
+    SellPlayer { target: Id },
+    /// Sign a player who can play `position` before the due date.
+    SignPosition { position: crate::model::Position },
+    /// Open contract talks for `player` before the due date.
+    NewContract { player: Id },
+    /// Do not sell `player` before the due date.
+    NoSale { player: Id },
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum CommitKind {
-    /// A promise: more football, a new contract, not to sell.
+    /// A promise: more football, a new contract, not to sell, drop/sell a player, sign a position.
     Promise,
     /// Something done there and then: leave granted, a scout sent.
     Action,
@@ -817,9 +836,68 @@ pub fn daily(world: &World, career: &mut Career) {
     }
 
     // Promises.
+    let league_games = career
+        .season
+        .fixtures
+        .iter()
+        .filter(|f| f.result.is_some() && (f.home == club || f.away == club) && world.competition(f.competition_id).is_some_and(|x| x.kind == crate::model::CompetitionKind::League))
+        .count() as u32;
     let mut changes: Vec<(usize, CommitStatus)> = Vec::new();
     for (i, c) in career.talk.comms.commitments.iter().enumerate() {
         if c.status != CommitStatus::Open {
+            continue;
+        }
+        if let Some(spec) = c.spec {
+            match spec {
+                PromiseSpec::DropPlayer { target, games_then, apps_then, games } => {
+                    let apps_now = career.players.get(&target).map(|s| s.apps).unwrap_or(0);
+                    let gone = world.player(target).is_none_or(|x| x.club_id != Some(club));
+                    if apps_now > apps_then {
+                        changes.push((i, CommitStatus::Broken));
+                    } else if gone || league_games >= games_then + u32::from(games) || c.due.is_some_and(|d| d < today) {
+                        changes.push((i, CommitStatus::Kept));
+                    }
+                }
+                PromiseSpec::SellPlayer { target } => {
+                    let gone = world.player(target).is_none_or(|x| x.club_id != Some(club));
+                    if gone {
+                        changes.push((i, CommitStatus::Kept));
+                    } else if c.due.is_some_and(|d| d < today) {
+                        // If the manager at least transfer-listed him, treat as Done; otherwise Broken.
+                        let listed = career.market.listed.contains(&target);
+                        changes.push((i, if listed { CommitStatus::Done } else { CommitStatus::Broken }));
+                    }
+                }
+                PromiseSpec::SignPosition { position } => {
+                    let signed = career.market.deals.iter().any(|d| {
+                        d.to == club
+                            && d.stage == crate::career::market::Stage::Done
+                            && d.updated >= c.made
+                            && world.player(d.player_id).is_some_and(|p| p.position == position || p.other_positions.contains(&position))
+                    });
+                    if signed {
+                        changes.push((i, CommitStatus::Kept));
+                    } else if c.due.is_some_and(|d| d < today) {
+                        changes.push((i, CommitStatus::Broken));
+                    }
+                }
+                PromiseSpec::NewContract { player } => {
+                    let offered = career.talk.negotiations.iter().any(|n| n.player == player && n.opened >= c.made && !n.rounds.is_empty());
+                    if offered {
+                        changes.push((i, CommitStatus::Kept));
+                    } else if c.due.is_some_and(|d| d < today) {
+                        changes.push((i, CommitStatus::Broken));
+                    }
+                }
+                PromiseSpec::NoSale { player } => {
+                    let gone = world.player(player).is_some_and(|x| x.club_id != Some(club));
+                    if gone {
+                        changes.push((i, CommitStatus::Broken));
+                    } else if c.due.is_some_and(|d| d < today) {
+                        changes.push((i, CommitStatus::Kept));
+                    }
+                }
+            }
             continue;
         }
         let Who::Player(p) = c.who else {
@@ -1032,6 +1110,19 @@ pub fn decline_request(career: &mut Career, id: u32) -> Result<(), String> {
 // ------------------------------------------------------------ commitments
 
 pub fn commit(world: &World, career: &mut Career, who: Who, kind: CommitKind, text: String, due: Option<Date>, conv: Option<u32>) -> u32 {
+    commit_with_spec(world, career, who, kind, text, due, conv, None)
+}
+
+pub fn commit_with_spec(
+    world: &World,
+    career: &mut Career,
+    who: Who,
+    kind: CommitKind,
+    text: String,
+    due: Option<Date>,
+    conv: Option<u32>,
+    spec: Option<PromiseSpec>,
+) -> u32 {
     let id = career.talk.comms.next_commit;
     career.talk.comms.next_commit += 1;
     let status = if kind == CommitKind::Action && due.is_none() { CommitStatus::Done } else { CommitStatus::Open };
@@ -1042,7 +1133,7 @@ pub fn commit(world: &World, career: &mut Career, who: Who, kind: CommitKind, te
         CommitKind::Action => (super::memory::Kind::Talk, 1, 3),
     };
     super::memory::remember(career, who, mk, &[Who::User], &format!("you said: {}", text.to_lowercase()), e, i);
-    career.talk.comms.commitments.push(Commitment { id, who, who_name, kind, text, made: career.date, due, status, conv });
+    career.talk.comms.commitments.push(Commitment { id, who, who_name, kind, text, made: career.date, due, status, conv, spec });
     id
 }
 

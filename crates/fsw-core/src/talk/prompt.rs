@@ -69,6 +69,7 @@ pub fn personality(world: &World, who: Who) -> Option<&crate::model::Personality
         Who::Agent(i) => world.agents.iter().find(|x| x.id == i).map(|x| &x.personality),
         Who::Journalist(i) => world.journalists.iter().find(|x| x.id == i).map(|x| &x.personality),
         Who::Referee(i) => world.referees.iter().find(|x| x.id == i).map(|x| &x.personality),
+        Who::Guardian(i) => world.player(i).map(|x| &x.hidden.personality),
         Who::User => None,
     }
 }
@@ -167,11 +168,18 @@ fn role_words(world: &World, who: Who) -> Vec<&'static str> {
                     .collect()
             })
             .unwrap_or_default(),
+        Who::Guardian(_) => vec!["protective", "focused on their child's development and welfare"],
         _ => vec![],
     }
 }
 
 fn person_line(world: &World, who: Who) -> Option<(String, u32, String)> {
+    if let Who::Guardian(i) = who {
+        let p = world.player(i)?;
+        let title = if i % 2 == 0 { "Mr." } else { "Mrs." };
+        let nation = world.nations.iter().find(|n| n.code == p.person.nationality).map(|n| n.name.clone()).unwrap_or_else(|| p.person.nationality.clone());
+        return Some((format!("{title} {}", p.person.last_name), world.age(&p.person) + 27, nation));
+    }
     let p = match who {
         Who::Player(i) => world.player(i).map(|x| &x.person),
         Who::Staff(i) => world.staff.iter().find(|x| x.id == i).map(|x| &x.person),
@@ -179,7 +187,7 @@ fn person_line(world: &World, who: Who) -> Option<(String, u32, String)> {
         Who::Agent(i) => world.agents.iter().find(|x| x.id == i).map(|x| &x.person),
         Who::Journalist(i) => world.journalists.iter().find(|x| x.id == i).map(|x| &x.person),
         Who::Referee(i) => world.referees.iter().find(|x| x.id == i).map(|x| &x.person),
-        Who::User => None,
+        Who::User | Who::Guardian(_) => None,
     }?;
     let nation = world.nations.iter().find(|n| n.code == p.nationality).map(|n| n.name.clone()).unwrap_or_else(|| p.nationality.clone());
     Some((p.full_name(), world.age(p), nation))
@@ -218,6 +226,7 @@ pub fn persona(world: &World, career: &Career, who: Who) -> String {
         Who::Agent(_) => "smoothly, always selling",
         Who::Journalist(_) => "briskly, asking pointed questions",
         Who::Owner(_) => "like a businessman",
+        Who::Guardian(_) => "thoughtfully and protectively, like a parent looking out for their son",
         _ => "plainly",
     };
     s.push_str(&format!(" You speak {style}."));
@@ -276,6 +285,7 @@ pub fn persona(world: &World, career: &Career, who: Who) -> String {
 /// About 50 tokens: who, where and why.
 fn scene(world: &World, career: &Career, conv: &Conversation) -> String {
     let date = career.date;
+    let user_club = world.club(career.club_id).map(|c| c.name.as_str()).unwrap_or("the club");
     match conv.kind {
         Kind::Press { fixture } => {
             let about = fixture.and_then(|f| career.fixture(f)).map(|f| {
@@ -285,12 +295,45 @@ fn scene(world: &World, career: &Career, conv: &Conversation) -> String {
             format!("Scene: a press conference on {date}{}. You ask the manager questions for your story.", about.unwrap_or_default())
         }
         Kind::Agent { player } => {
-            let p = world.player(player).map(|p| p.person.full_name()).unwrap_or_default();
+            let p_obj = world.player(player);
+            let p = p_obj.map(|p| p.person.full_name()).unwrap_or_default();
+            let ours = p_obj.is_some_and(|x| x.club_id == Some(career.club_id) && x.loan.is_none());
             let deal = career.market.deals.iter().find(|d| d.player_id == player && d.to == career.club_id && d.open());
-            let why = if deal.is_some() { "personal terms for a move" } else { "a new contract" };
-            format!("Scene: a phone call on {date} about {why} for your client {p}. Wages are agreed by offers, not in this chat.")
+            let why = if deal.is_some() {
+                format!("personal terms for a move for your client {p}")
+            } else if ours {
+                format!("a new contract or future plans for your client {p}")
+            } else {
+                format!("an exploratory recruitment enquiry from {user_club} about your client {p} (discuss his interest, ambitions, and what role would tempt him)")
+            };
+            format!("Scene: a phone call on {date} about {why}. Welcome genuine pay-rise or contract interest and ask for formal terms on the table.")
         }
-        Kind::Player { .. } => format!("Scene: {} on {date}{}.", setting(conv, "a one-to-one chat"), about(conv)),
+        Kind::Player { player } => {
+            let p_obj = world.player(player);
+            let ours = p_obj.is_some_and(|x| x.club_id == Some(career.club_id));
+            if ours {
+                format!("Scene: {} on {date}{}.", setting(conv, "a one-to-one chat"), about(conv))
+            } else {
+                let legal = super::chat::external_approach_legal(world, career, player);
+                if legal {
+                    format!("Scene: a recruitment conversation on {date} with {user_club} about potentially joining them{}.", about(conv))
+                } else {
+                    let their_club = p_obj.and_then(|x| x.club_id).and_then(|c| world.club(c)).map(|c| c.name.as_str()).unwrap_or("your club");
+                    format!("Scene: a quiet, off-the-record approach on {date} from {user_club} while you are under contract at {their_club}. Weigh their pitch against your loyalty and the risk of it leaking.")
+                }
+            }
+        }
+        Kind::Guardian { player } => {
+            let p_obj = world.player(player);
+            let pname = p_obj.map(|p| p.person.full_name()).unwrap_or_else(|| "your son".into());
+            let ours = p_obj.is_some_and(|x| x.club_id == Some(career.club_id));
+            if ours {
+                format!("Scene: {} on {date} about your son {pname}'s development, welfare, and pathway at {user_club}.", setting(conv, "a family chat"))
+            } else {
+                let their_club = p_obj.and_then(|x| x.club_id).and_then(|c| world.club(c)).map(|c| c.name.as_str()).unwrap_or("his current club");
+                format!("Scene: {} on {date} where {user_club} are sounding you out about your son {pname} (currently at {their_club}). You care deeply about his first-team pathway, academy coaching, education, and staying settled.", setting(conv, "an informal family call"))
+            }
+        }
         Kind::Staff { .. } => format!("Scene: {} with a colleague on {date}{}.", setting(conv, "a work chat"), about(conv)),
         Kind::Owner { .. } => format!("Scene: {} with the club owner on {date}{}.", setting(conv, "a meeting in the owner's office"), about(conv)),
         Kind::Team => format!("Scene: a team meeting with the whole squad on {date}{}. You are the captain and answer for the dressing room.", about(conv)),
@@ -401,6 +444,13 @@ fn club_lines(world: &World, career: &Career, who: Who) -> Vec<String> {
     }
     if let Who::Staff(id) = who {
         out.extend(crate::career::academy::talk_lines(world, career, id));
+        // Manager, DoF, Assistant and Scouts know real squad needs and transfer targets (U1.2).
+        if let Some(s) = world.staff.iter().find(|s| s.id == id) {
+            use crate::model::StaffRole::*;
+            if matches!(s.role, Manager | AssistantManager | DirectorOfFootball | ChiefScout | Scout) {
+                out.extend(crate::career::market::recruitment_briefing(world, career, club_id));
+            }
+        }
     }
     out
 }
@@ -424,7 +474,24 @@ fn focus(world: &World, career: &Career, conv: &Conversation) -> (Vec<Who>, Vec<
             }
             (vec![Who::Player(player)], clubs, vec![Topic::Transfer, Topic::Contract, Topic::Morale])
         }
-        Kind::Player { player } => (vec![Who::Player(player), Who::User], vec![user_club], vec![Topic::Morale, Topic::Promise, Topic::Result, Topic::Injury]),
+        Kind::Player { player } => {
+            let mut clubs = vec![user_club];
+            if let Some(c) = world.player(player).and_then(|p| p.club_id) {
+                if c != user_club {
+                    clubs.push(c);
+                }
+            }
+            (vec![Who::Player(player), Who::User], clubs, vec![Topic::Morale, Topic::Promise, Topic::Result, Topic::Injury, Topic::Transfer])
+        }
+        Kind::Guardian { player } => {
+            let mut clubs = vec![user_club];
+            if let Some(c) = world.player(player).and_then(|p| p.club_id) {
+                if c != user_club {
+                    clubs.push(c);
+                }
+            }
+            (vec![Who::Player(player), Who::User], clubs, vec![Topic::Academy, Topic::Transfer, Topic::Morale, Topic::Promise])
+        }
         Kind::Staff { .. } | Kind::Team => {
             let mut people: Vec<Who> = conv.mentions.iter().filter_map(|m| m.who()).collect();
             people.push(Who::User);
@@ -488,7 +555,7 @@ fn base_rules(first_name: &str) -> String {
          react to exactly what was just said, use your voice and habits, and now and then bring in something of your own life. \
          Never repeat a sentence, opening or idea you have already used in this chat; start each reply differently. \
          Use only the facts above and do not invent fees, wages, injuries or people. {ground}\
-         {}Facts marked [keep] stay secret. You cannot change money, contracts or results directly. ",
+         {}Facts marked [keep] stay secret. If offered a pay rise or new contract, react naturally as a real person (pleased, keen, cautious, or negotiating based on your character and happiness — do not unrealistically refuse a raise unless you truly want to leave or distrust them) and ask for formal terms on the table; do not invent exact £ figures yourself. ",
         if ground.is_empty() { "" } else { " " }
     )
 }
@@ -501,12 +568,13 @@ fn rules(first_name: &str, intents: &str) -> String {
 }
 
 /// How a player at the club stands: his happiness factors, his promises,
-/// and how he sees the manager. The model needs these to judge a talk.
+/// and how he sees the user. The model needs these to judge a talk.
 pub(crate) fn situation(world: &World, career: &Career, who: Who) -> String {
     let mut out = Vec::new();
+    let user_label = super::user_title(world, career);
     let rel = relations::get(world, career, who, Who::User);
     out.push(format!(
-        "Your relationship with the manager: {}; respect: {}.",
+        "Your relationship with {user_label}: {}; respect: {}.",
         rel_word(rel.trust),
         match rel.respect {
             40.. => "high",
@@ -517,8 +585,8 @@ pub(crate) fn situation(world: &World, career: &Career, who: Who) -> String {
         }
     ));
     match career.talk.regard_of(who) {
-        1 => out.push("The manager is one of your favoured people.".into()),
-        -1 => out.push("The manager is one of the people you dislike.".into()),
+        1 => out.push(format!("{user_label} is one of your favoured people.")),
+        -1 => out.push(format!("{user_label} is one of the people you dislike.")),
         _ => {}
     }
     if let Who::Player(i) = who {

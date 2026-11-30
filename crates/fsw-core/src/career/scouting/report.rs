@@ -460,18 +460,25 @@ fn projection(world: &World, career: &Career, p: &Player, head: Option<&Opinion>
     let k = f64::from(recruit::knowledge(world, career, p));
     let seen = f64::from(career.scouting.seen_live.get(&p.id).copied().unwrap_or(0).min(4));
     let unsure = (1.0 - k / 130.0) * (1.0 - seen * 0.08);
+    let pos_shift = crate::career::training::position_peak_offset(p.position);
+    let (_, grow_shift, decl_shift) = crate::career::training::curve_offsets(p.hidden.development_curve.effective(p.id));
+    let decline_start = (30 + pos_shift + decl_shift).clamp(27, 37) as u32;
+    let grow_cap = (28 + grow_shift + (pos_shift / 2)).clamp(24, 31) as u32;
     let year = career.season.year;
     (0..=3)
         .map(|y| {
             let a = age + y;
-            let share = match age {
-                0..=18 => [0.0, 0.35, 0.6, 0.8][y as usize],
-                19..=21 => [0.0, 0.3, 0.55, 0.75][y as usize],
-                22..=24 => [0.0, 0.3, 0.5, 0.65][y as usize],
-                25..=28 => [0.0, 0.3, 0.5, 0.6][y as usize],
-                _ => 0.0,
+            let share = if age > grow_cap {
+                0.0
+            } else {
+                match age {
+                    0..=18 => [0.0, 0.35, 0.6, 0.8][y as usize],
+                    19..=21 => [0.0, 0.3, 0.55, 0.75][y as usize],
+                    22..=24 => [0.0, 0.3, 0.5, 0.65][y as usize],
+                    _ => [0.0, 0.25, 0.45, 0.55][y as usize],
+                }
             };
-            let decline = if a >= 31 { f64::from(a - 30) * 1.4 } else { 0.0 };
+            let decline = if a >= decline_start { f64::from(a - decline_start + 1) * 1.3 } else { 0.0 };
             let mid = now + (pot_mid - now).max(0.0) * share - decline;
             let spread = (f64::from(hi - lo) / 2.0 + 1.0 + f64::from(y) * 2.5) * unsure + 1.0;
             Projection {

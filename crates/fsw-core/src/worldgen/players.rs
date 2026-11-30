@@ -106,7 +106,7 @@ pub fn ability_for(pos: Position, attributes: &Attributes) -> u8 {
     clamp_u8(sum / weight - 4.0, 1, 99)
 }
 
-fn attributes_for(rng: &mut Rng, pos: Position, target: f64, age: u32) -> Attributes {
+pub(crate) fn attributes_for(rng: &mut Rng, pos: Position, target: f64, age: u32) -> Attributes {
     let mut values = Vec::with_capacity(Attributes::NAMES.len());
     for name in &Attributes::NAMES[..Attributes::CORE] {
         let mut v = match emphasis(pos, name) {
@@ -195,10 +195,17 @@ fn potential(rng: &mut Rng, ability: u8, age: u32) -> u8 {
 
 fn hidden(rng: &mut Rng, ability: u8, age: u32) -> HiddenTraits {
     let trait_ = |rng: &mut Rng, mean: f64| clamp_u8(rng.normal(mean, 18.0), 1, 100);
+    let curve = [
+        DevelopmentCurve::EarlyBloomer,
+        DevelopmentCurve::Standard,
+        DevelopmentCurve::LateBloomer,
+        DevelopmentCurve::Longevity,
+    ][rng.weighted_index(&[0.18, 0.52, 0.18, 0.12])];
     HiddenTraits {
         potential: potential(rng, ability, age),
         consistency: trait_(rng, 55.0),
         injury_proneness: trait_(rng, 35.0),
+        development_curve: curve,
         personality: Personality {
             professionalism: trait_(rng, 55.0),
             ambition: trait_(rng, 55.0),
@@ -222,16 +229,16 @@ pub(crate) mod value {
     crate::knobs! {
         KNOBS in "value", group "transfers", section "Player value";
         /// Value of a player of ability VALUE_AT_ABILITY, in pounds.
-        pub BASE: f64 = 25_000.0;
+        pub BASE: f64 = 65_000.0;
         pub VALUE_AT_ABILITY: f64 = 40.0;
         /// Value grows by this factor for each point of ability.
-        pub PER_POINT: f64 = 1.18;
+        pub PER_POINT: f64 = 1.20;
         /// Youngsters (21 and under) and prime-age players (22 to 28): value x (1 + potential headroom / this).
-        pub HEADROOM_YOUNG: f64 = 25.0;
-        pub HEADROOM_PRIME: f64 = 40.0;
+        pub HEADROOM_YOUNG: f64 = 14.0;
+        pub HEADROOM_PRIME: f64 = 28.0;
         /// Value multiplier at 29 to 31, and at 32 and over.
-        pub VETERAN: f64 = 0.75;
-        pub OLD: f64 = 0.45;
+        pub VETERAN: f64 = 0.78;
+        pub OLD: f64 = 0.48;
     }
 }
 
@@ -245,6 +252,45 @@ pub fn market_value(ability: u8, potential: u8, age: u32) -> i64 {
         _ => value::OLD(),
     };
     round_money(base * age_factor)
+}
+
+/// Position market premium: attackers command higher transfer fees than goalkeepers.
+pub fn position_value_mult(pos: Position) -> f64 {
+    match pos {
+        Position::ST => 1.20,
+        Position::LW | Position::RW | Position::AM => 1.15,
+        Position::CM | Position::DM | Position::CB => 1.00,
+        Position::LB | Position::RB => 0.92,
+        Position::GK => 0.80,
+    }
+}
+
+/// Realistic market value incorporating position, player reputation, club reputation,
+/// international caps, and youth status.
+pub fn market_value_with_rep(p: &Player, age: u32, club_rep: Option<u8>) -> i64 {
+    let base = market_value(p.ability, p.hidden.potential, age) as f64;
+    let pos_mult = position_value_mult(p.position);
+    let p_rep = p.reputation.current.max(p.reputation.world);
+    let player_mult = if p_rep > 0 { 0.85 + 0.55 * (f64::from(p_rep) / 100.0) } else { 1.0 };
+    let club_mult = club_rep.map(|r| 0.80 + 0.60 * (f64::from(r) / 100.0)).unwrap_or(0.85);
+    let rep_mult = (player_mult * club_mult).clamp(0.65, 1.85);
+    let caps_mult = 1.0 + (f64::from(p.caps.min(50)) / 50.0) * 0.12;
+    let youth_mult = if p.squad == SquadRole::Youth {
+        if p.hidden.potential >= 75 {
+            0.90
+        } else {
+            0.75
+        }
+    } else {
+        1.0
+    };
+    round_money(base * pos_mult * rep_mult * caps_mult * youth_mult)
+}
+
+/// Convenience wrapper looking up the player's owning club reputation from `world`.
+pub fn market_value_for(world: &World, p: &Player, age: u32) -> i64 {
+    let club_rep = p.club_id.and_then(|id| world.club(id)).map(|c| c.reputation);
+    market_value_with_rep(p, age, club_rep)
 }
 
 pub(crate) struct PlayerSpec {
@@ -325,6 +371,8 @@ pub(crate) fn make_player(g: &Gen, rng: &mut Rng, id: Id, spec: PlayerSpec) -> P
     // A separate stream, so the draws above are the same as before the expansion.
     let works_in = spec.club_id.map(|_| g.pack.info.nation_code.clone());
     crate::attrs::fill_new_player(&mut player, &rng.fork("attrs"), spec.tier as u8 + 1, works_in.as_deref(), spec.age);
+    let tier_rep = [78u8, 62, 50, 40, 28][spec.tier.min(4)];
+    player.value = market_value_with_rep(&player, spec.age, spec.club_id.map(|_| tier_rep));
     // Visual DNA comes from the face seed alone, so no draws change.
     crate::database::fill_dna(&mut player.appearance, spec.age, true);
     player

@@ -69,6 +69,7 @@ pub enum Change {
     SquadMorale,
     BoardConfidence,
     Promise,
+    ContractInterest,
     ViewOfYou,
     Action,
     ExtraTraining,
@@ -89,6 +90,7 @@ impl Change {
             Change::SquadMorale => "squad_morale",
             Change::BoardConfidence => "board_confidence",
             Change::Promise => "promise",
+            Change::ContractInterest => "contract_interest",
             Change::ViewOfYou => "view_of_you",
             Change::Action => "action",
             Change::ExtraTraining => "extra_training",
@@ -103,11 +105,12 @@ impl Change {
 pub fn allowed(kind: Kind) -> Vec<Change> {
     use Change::*;
     match kind {
-        Kind::Player { .. } => vec![Morale, Happiness, Relationship, Respect, Patience, Promise, ViewOfYou, ExtraTraining, KickfeedPost, Share, Close],
-        Kind::Agent { .. } => vec![Relationship, Respect, Patience, WageDemand, Share, Close],
-        Kind::Staff { .. } => vec![Relationship, Respect, Patience, ViewOfYou, Action, Share, Close],
-        Kind::Owner { .. } => vec![Relationship, Respect, Patience, BoardConfidence, Close],
-        Kind::Team => vec![SquadMorale, Patience, ExtraTraining, Close],
+        Kind::Player { .. } => vec![Morale, Happiness, Relationship, Respect, Patience, Promise, ContractInterest, ViewOfYou, ExtraTraining, KickfeedPost, Share, Close],
+        Kind::Agent { .. } => vec![Relationship, Respect, Patience, WageDemand, Promise, ContractInterest, Share, Close],
+        Kind::Staff { .. } => vec![Relationship, Respect, Patience, Promise, ContractInterest, ViewOfYou, Action, Share, Close],
+        Kind::Owner { .. } => vec![Relationship, Respect, Patience, BoardConfidence, Promise, Close],
+        Kind::Team => vec![SquadMorale, Patience, Promise, ExtraTraining, Close],
+        Kind::Guardian { .. } => vec![Relationship, Respect, Patience, Promise, Share, Close],
         Kind::Press { .. } => vec![],
     }
 }
@@ -124,11 +127,13 @@ pub struct KickfeedDraft {
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Verdict {
     pub nums: BTreeMap<Change, f64>,
-    /// "playing_time", or a short promise in words.
+    /// "playing_time", "drop:<name>", "sell:<name>", "sign:<pos>", "new_contract", "no_sale", or a short promise in words.
     pub promise: Option<String>,
+    /// True when the NPC welcomed a pay rise / new contract offer and wants formal terms tabled.
+    pub contract_interest: bool,
     /// "favoured", "disliked" or "neutral".
     pub view_of_you: Option<String>,
-    /// "scout" or "second_look" (staff, about someone mentioned).
+    /// "scout", "second_look", or "shortlist" (staff, about someone mentioned).
     pub action: Option<String>,
     /// Extra training session agreed to today ("finishing", "passing", "defending", "fitness", "set_pieces", "general").
     pub extra_training: Option<String>,
@@ -174,6 +179,13 @@ pub fn read(raw: &Value, kind: Kind) -> Option<Verdict> {
         }
         match c {
             Change::Promise => v.promise = Some(text(val)?),
+            Change::ContractInterest => {
+                v.contract_interest = match val {
+                    Value::Bool(b) => *b,
+                    Value::String(s) => matches!(s.trim().to_lowercase().as_str(), "true" | "yes" | "open" | "interested"),
+                    _ => false,
+                };
+            }
             Change::ViewOfYou => {
                 let t = text(val)?.to_lowercase();
                 if !["favoured", "disliked", "neutral"].contains(&t.as_str()) {
@@ -183,7 +195,7 @@ pub fn read(raw: &Value, kind: Kind) -> Option<Verdict> {
             }
             Change::Action => {
                 let t = text(val)?.to_lowercase();
-                if !["scout", "second_look"].contains(&t.as_str()) {
+                if !["scout", "second_look", "shortlist"].contains(&t.as_str()) {
                     return None;
                 }
                 v.action = Some(t);
@@ -295,17 +307,18 @@ pub fn instructions(conv: &Conversation, shareable: &[u32]) -> String {
         let line = match c {
             Change::Morale => format!("\"morale\": {} (how this changes your mood right now)", range(*c)),
             Change::Happiness => format!("\"happiness\": {} (a lasting change in how happy you are at the club; only for things that really matter)", range(*c)),
-            Change::Relationship => format!("\"relationship\": {} (how much you trust and like the manager)", range(*c)),
+            Change::Relationship => format!("\"relationship\": {} (how much you trust and like them)", range(*c)),
             Change::Respect => format!("\"respect\": {} (how much you respect them as a professional)", range(*c)),
             Change::Patience => format!("\"patience\": {} (+ if you are enjoying the talk, - if it is wearing thin)", range(*c)),
             Change::WageDemand => format!("\"wage_demand\": {} (percent; negative = you soften your client's wage demand, positive = you push it up)", range(*c)),
             Change::SquadMorale => format!("\"squad_morale\": {} (the whole squad's mood)", range(*c)),
-            Change::BoardConfidence => format!("\"board_confidence\": {} (the board's confidence in the manager)", range(*c)),
-            Change::Promise => "\"promise\": \"playing_time\" if the manager clearly promised you more football, or a few words for another clear promise they made; else null".into(),
-            Change::ViewOfYou => "\"view_of_you\": \"favoured\" / \"disliked\" only when this talk truly changes whether the manager is one of your favoured or disliked people; else null".into(),
-            Change::Action => "\"action\": \"scout\" if asked to scout a player or club mentioned and you are a scout, \"second_look\" if asked to look again at a player you rated; else null".into(),
-            Change::ExtraTraining => "\"extra_training\": \"finishing\"|\"passing\"|\"defending\"|\"fitness\"|\"set_pieces\"|\"general\" ONLY if the manager asked to stay back for extra training today AND you agree (refuse in character and use null if tired, unhappy or unwilling); else null".into(),
-            Change::KickfeedPost => "\"kickfeed_post\": {\"caption\": \"your KickFeed post text\", \"photo_scene\": \"optional candid photo scene description, e.g. practising free kicks on the training pitch, or smiling with his partner at a cafe\"} ONLY if the manager asked you to post or share a photo on KickFeed AND you agree based on your personality and trust (private/annoyed players can politely decline and use null); else null".into(),
+            Change::BoardConfidence => format!("\"board_confidence\": {} (the board's confidence in them)", range(*c)),
+            Change::Promise => "\"promise\": if they made a clear promise, use \"playing_time\" (more football for you), \"drop:<Player Name>\" (drop a player), \"sell:<Player Name>\" (sell a player), \"sign:<Position>\" (sign a position like ST/CB/LB/GK), \"new_contract\", \"no_sale\", or a few words for another clear promise; else null".into(),
+            Change::ContractInterest => "\"contract_interest\": true if they offered you a pay rise or new contract and you welcome it / want a formal offer put on the table; else false".into(),
+            Change::ViewOfYou => "\"view_of_you\": \"favoured\" / \"disliked\" only when this talk truly changes whether they are one of your favoured or disliked people; else null".into(),
+            Change::Action => "\"action\": \"scout\" if asked to scout a player or club mentioned and you are a scout, \"second_look\" if asked to look again at a player you rated, \"shortlist\" if you agree to add a mentioned target to the shortlist; else null".into(),
+            Change::ExtraTraining => "\"extra_training\": \"finishing\"|\"passing\"|\"defending\"|\"fitness\"|\"set_pieces\"|\"general\" ONLY if asked to stay back for extra training today AND you agree (refuse in character and use null if tired, unhappy or unwilling); else null".into(),
+            Change::KickfeedPost => "\"kickfeed_post\": {\"caption\": \"your KickFeed post text\", \"photo_scene\": \"optional candid photo scene description, e.g. practising free kicks on the training pitch, or smiling with his partner at a cafe\"} ONLY if asked to post or share a photo on KickFeed AND you agree based on your personality and trust (private/annoyed players can politely decline and use null); else null".into(),
             Change::Share if !shareable.is_empty() => "\"share\": the id of a fact marked [may share] if you decide to tell it; else null".into(),
             Change::Share => continue,
             Change::Close => "\"close\": \"goodbye\" when the talk has naturally ended, \"walk_out\" if you have had enough and leave; else null".into(),
@@ -313,7 +326,7 @@ pub fn instructions(conv: &Conversation, shareable: &[u32]) -> String {
         lines.push(format!("  {line}"));
     }
     format!(
-        "You decide how you react to the manager, from who you are, what you know, how you feel and the whole conversation so far. \
+        "You decide how you react, from who you are, what you know, how you feel and the whole conversation so far. \
          Judge what they meant, not single words: a mixed or sarcastic line is not praise. Repeating the same thing again works less each time. \
          Then say what changed. Use 0 or leave a key out when nothing changed; most replies change little, big swings are for big moments. \
          Allowed changes:\n{}\n\

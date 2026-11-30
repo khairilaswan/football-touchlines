@@ -28,11 +28,11 @@ use serde::{Deserialize, Serialize};
 
 use crate::date::Date;
 use crate::matchsim::{Drill, MatchOutcome, TeamSheet};
-use crate::model::{Attributes, Id, Player, Position, SquadRole, StaffRole, World};
+use crate::model::{Attributes, DevelopmentCurve, Id, Player, Position, StaffRole, World};
 use crate::rng::Rng;
 use crate::tactics::roles::default_role;
 use crate::tactics::Role;
-use crate::worldgen::{ability_for, market_value};
+use crate::worldgen::{ability_for, market_value_with_rep};
 
 use super::Career;
 
@@ -1570,18 +1570,123 @@ fn ai_match_effects(world: &World, career: &Career, sheet: &mut TeamSheet) {
 
 // ---------------------------------------------------------------- weeks
 
-/// Expected yearly change of a player's attributes, before the season's own
-/// luck: the old end-of-season step, spread over the year.
+/// Position-specific peak/decline age offset relative to standard strikers/attacking mids.
+pub(crate) fn position_peak_offset(pos: Position) -> i32 {
+    match pos {
+        Position::GK => 4,
+        Position::CB | Position::DM | Position::CM => 2,
+        Position::ST | Position::AM => 0,
+        Position::LW | Position::RW | Position::LB | Position::RB => -1,
+    }
+}
+
+/// (early_growth_mult, growth_end_shift, decline_start_shift) for a development archetype.
+pub(crate) fn curve_offsets(curve: DevelopmentCurve) -> (f64, i32, i32) {
+    match curve {
+        DevelopmentCurve::EarlyBloomer => (1.25, -2, -2),
+        DevelopmentCurve::Standard => (1.00, 0, 0),
+        DevelopmentCurve::LateBloomer => (0.85, 3, 1),
+        DevelopmentCurve::Longevity => (0.95, 1, 3),
+    }
+}
+
+fn trait_norm(v: u8) -> f64 {
+    if v == 0 {
+        0.5
+    } else {
+        f64::from(v) / 100.0
+    }
+}
+
+/// PDS growth multiplier from active player and team mental/emotional states.
+fn pds_growth_factor(career: &Career, player_id: Id, club_id: Option<Id>, declining: bool) -> f64 {
+    if career.pds.off {
+        return 1.0;
+    }
+    use crate::pds::Kind;
+    let mut delta = 0.0f64;
+    if let Some(states) = career.pds.players.get(&player_id) {
+        for s in states {
+            if declining {
+                match s.kind {
+                    Kind::Burnout | Kind::FearOfInjury | Kind::Exiled | Kind::Hungover => delta += 0.14,
+                    Kind::LastDance | Kind::Inspired | Kind::PointToProve | Kind::Motivated => delta -= 0.14,
+                    _ => {}
+                }
+            } else {
+                match s.kind {
+                    Kind::MentorsWord | Kind::Inspired | Kind::PointToProve => delta += 0.16,
+                    Kind::Motivated | Kind::SettledIn | Kind::FaithRestored | Kind::ConfidenceBoost | Kind::Buzzing => delta += 0.10,
+                    Kind::Burnout | Kind::Exiled | Kind::Homesick | Kind::WantsOut => delta -= 0.24,
+                    Kind::Distracted | Kind::Complacent | Kind::Hungover | Kind::FearOfInjury | Kind::Frustrated | Kind::Unsettled => delta -= 0.14,
+                    _ => {}
+                }
+            }
+        }
+    }
+    if let Some(states) = club_id.and_then(|c| career.pds.teams.get(&c)) {
+        for s in states {
+            if !declining {
+                match s.kind {
+                    Kind::GoldenGeneration => delta += 0.18,
+                    Kind::UnitedDressingRoom | Kind::Momentum => delta += 0.08,
+                    Kind::DividedDressingRoom | Kind::HolidayMode => delta -= 0.12,
+                    _ => {}
+                }
+            }
+        }
+    }
+    if declining {
+        (1.0 + delta).clamp(0.75, 1.30)
+    } else {
+        (1.0 + delta).clamp(0.50, 1.35)
+    }
+}
+
+/// Expected yearly change of a player's attributes, before weekly training
+/// modifiers: varies by position peak window, individual development archetype,
+/// personality/mental attributes, playing time, and a modest season luck roll.
 fn yearly_change(p: &Player, age: u32, play: f64, luck: f64) -> f64 {
     let headroom = f64::from(p.hidden.potential.saturating_sub(p.ability));
-    let professional = f64::from(p.hidden.personality.professionalism) / 100.0;
-    match age {
-        0..=21 => headroom * (0.15 + 0.25 * luck) * (0.55 + 0.3 * play + 0.15 * professional),
-        22..=24 => headroom * (0.08 + 0.22 * luck) * (0.6 + 0.4 * play),
-        25..=29 => 0.2 + 1.0 * (luck - 0.5) * 2.0,
-        30..=31 => -2.0 * luck,
-        32..=33 => -(1.0 + 2.5 * luck),
-        _ => -(2.0 + 3.0 * luck),
+    let prof = trait_norm(p.hidden.personality.professionalism);
+    let amb = trait_norm(p.hidden.personality.ambition);
+    let det = f64::from(p.attributes.determination.max(1)) / 100.0;
+    let wr = f64::from(p.attributes.work_rate.max(1)) / 100.0;
+    let res = trait_norm(p.hidden.personality.resilience);
+
+    let curve = p.hidden.development_curve.effective(p.id);
+    let pos_shift = position_peak_offset(p.position);
+    let (early_mult, grow_shift, decl_shift) = curve_offsets(curve);
+
+    let fast_end = (21 + grow_shift + (pos_shift / 2)).clamp(19, 25);
+    let slow_end = (24 + grow_shift + (pos_shift / 2)).clamp(22, 28);
+    let decline_start = (30 + pos_shift + decl_shift).clamp(27, 37);
+
+    // Personality & mental attributes dominate growth rate (0.55x..1.50x);
+    // luck provides modest seasonal variance (0.85x..1.15x) instead of overshadowing traits.
+    let drive = 0.55 + 0.35 * prof + 0.25 * amb + 0.20 * det + 0.15 * wr;
+    let luck_mult = 0.85 + 0.30 * luck;
+    let age_i = age as i32;
+
+    if age_i <= fast_end {
+        headroom * 0.27 * early_mult * luck_mult * drive * (0.60 + 0.40 * play)
+    } else if age_i <= slow_end {
+        headroom * 0.18 * luck_mult * drive * (0.55 + 0.45 * play)
+    } else if age_i < decline_start {
+        // Peak plateau: ambitious/professional players with remaining headroom can still
+        // squeeze out late gains; otherwise gentle stability.
+        let late_gain = if headroom > 0.0 { headroom * 0.05 * drive * play } else { 0.0 };
+        late_gain + 0.25 * (prof - 0.5) + 0.6 * (luck - 0.5)
+    } else {
+        // Decline: professionalism and resilience help hold off the drop.
+        let resist = (1.20 - 0.30 * prof - 0.15 * res).clamp(0.65, 1.25);
+        let years_past = age_i - decline_start;
+        let base_drop = match years_past {
+            0..=1 => 0.7 + 1.1 * luck,
+            2..=3 => 1.3 + 1.8 * luck,
+            _ => 2.1 + 2.4 * luck,
+        };
+        -(base_drop * resist)
     }
 }
 
@@ -1632,6 +1737,7 @@ pub fn weekly(world: &mut World, career: &mut Career) {
     // The training ground and equipment (1.0 at the tier's usual level).
     let facility_factor = super::facilities::training_factor(world, career, club);
     let academy: std::collections::BTreeSet<Id> = world.squad(club).filter(|p| super::academy::trains_in_academy(career, p)).map(|p| p.id).collect();
+    let club_reps: BTreeMap<Id, u8> = world.clubs.iter().map(|c| (c.id, c.reputation)).collect();
     let seed = career.seed;
     let mut report = std::mem::take(&mut career.training.current);
     report.week_ending = Some(today);
@@ -1647,16 +1753,24 @@ pub fn weekly(world: &mut World, career: &mut Career) {
         let age = p.person.birth_date.age_on(today);
         let luck = Rng::new(seed).fork(&format!("dev-{year}-{}", p.id)).f64();
         let play = play_share(career, p.id, today, start);
-        let weekly = yearly_change(p, age, play, luck) / 52.0;
-        let declining = weekly < 0.0;
-        // Determination drives growth; natural fitness slows the physical decline.
+        let base_weekly = yearly_change(p, age, play, luck) / 52.0;
+        let declining = base_weekly < 0.0;
+        let pds_mult = pds_growth_factor(career, p.id, p.club_id, declining);
+        let weekly = base_weekly * pds_mult;
+        // Determination & curiosity boost growth; natural fitness slows physical decline.
         let det = f64::from(p.attributes.determination.max(1));
+        let cur = trait_norm(p.hidden.personality.curiosity);
         let nf = f64::from(p.attributes.natural_fitness.max(1));
         let personal = |name: &str| -> f64 {
             if !declining {
-                0.9 + 0.2 * det / 100.0
+                let base = 0.85 + 0.30 * det / 100.0;
+                if MENTAL.contains(&name) {
+                    base * (0.90 + 0.25 * cur)
+                } else {
+                    base
+                }
             } else if PHYSICAL.contains(&name) {
-                1.2 - 0.4 * nf / 100.0
+                1.25 - 0.50 * nf / 100.0
             } else {
                 1.0
             }
@@ -1754,15 +1868,14 @@ pub fn weekly(world: &mut World, career: &mut Career) {
             p.attributes = Attributes::from_values(&values.iter().map(|v| *v as u8).collect::<Vec<_>>());
             p.ability = ability_for(p.position, &p.attributes);
             p.hidden.potential = p.hidden.potential.max(p.ability);
-            p.value = market_value(p.ability, p.hidden.potential, age);
-            if p.squad == SquadRole::Youth {
-                p.value /= 2;
-            }
+            let club_rep = p.club_id.and_then(|cid| club_reps.get(&cid).copied());
+            p.value = market_value_with_rep(p, age, club_rep);
         }
     }
     // ...then every other player in the world, each on his own with his own
     // dice, on all cores.
     let career_ref = &*career;
+    let club_reps_ref = &club_reps;
     crate::par::each_mut(&mut world.players, 256, |p| {
         if p.club_id == Some(club) {
             return;
@@ -1771,16 +1884,24 @@ pub fn weekly(world: &mut World, career: &mut Career) {
         let age = p.person.birth_date.age_on(today);
         let luck = Rng::new(seed).fork(&format!("dev-{year}-{}", p.id)).f64();
         let play = play_share(career, p.id, today, start);
-        let weekly = yearly_change(p, age, play, luck) / 52.0;
-        let declining = weekly < 0.0;
-        // Determination drives growth; natural fitness slows the physical decline.
+        let base_weekly = yearly_change(p, age, play, luck) / 52.0;
+        let declining = base_weekly < 0.0;
+        let pds_mult = pds_growth_factor(career, p.id, p.club_id, declining);
+        let weekly = base_weekly * pds_mult;
+        // Determination & curiosity boost growth; natural fitness slows physical decline.
         let det = f64::from(p.attributes.determination.max(1));
+        let cur = trait_norm(p.hidden.personality.curiosity);
         let nf = f64::from(p.attributes.natural_fitness.max(1));
         let personal = |name: &str| -> f64 {
             if !declining {
-                0.9 + 0.2 * det / 100.0
+                let base = 0.85 + 0.30 * det / 100.0;
+                if MENTAL.contains(&name) {
+                    base * (0.90 + 0.25 * cur)
+                } else {
+                    base
+                }
             } else if PHYSICAL.contains(&name) {
-                1.2 - 0.4 * nf / 100.0
+                1.25 - 0.50 * nf / 100.0
             } else {
                 1.0
             }
@@ -1810,10 +1931,8 @@ pub fn weekly(world: &mut World, career: &mut Career) {
             p.attributes = Attributes::from_values(&values.iter().map(|v| *v as u8).collect::<Vec<_>>());
             p.ability = ability_for(p.position, &p.attributes);
             p.hidden.potential = p.hidden.potential.max(p.ability);
-            p.value = market_value(p.ability, p.hidden.potential, age);
-            if p.squad == SquadRole::Youth {
-                p.value /= 2;
-            }
+            let club_rep = p.club_id.and_then(|cid| club_reps_ref.get(&cid).copied());
+            p.value = market_value_with_rep(p, age, club_rep);
         }
     });
     let ids: Vec<Id> = report.changes.iter().map(|c| c.0).chain(report.injuries.iter().map(|c| c.0)).chain(report.learned.iter().map(|c| c.0)).collect();

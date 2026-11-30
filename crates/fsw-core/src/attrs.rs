@@ -945,7 +945,7 @@ pub fn sheet(world: &World, who: crate::talk::Who) -> Vec<SheetGroup> {
                 character(&r.personality),
             ]
         }
-        Who::Player(id) => world.player(id).map(|p| vec![character(&p.hidden.personality)]).unwrap_or_default(),
+        Who::Player(id) | Who::Guardian(id) => world.player(id).map(|p| vec![character(&p.hidden.personality)]).unwrap_or_default(),
         Who::User => Vec::new(),
     }
 }

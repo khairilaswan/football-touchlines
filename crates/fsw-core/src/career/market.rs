@@ -2153,6 +2153,101 @@ fn ai_plan(world: &World, career: &Career, club: Id, window: bool, ranks: &BTree
     plan
 }
 
+/// Concise, grounded recruitment briefing (squad needs + real in-world target names)
+/// injected into Manager, DoF, and Scout chat prompts so they never claim to have
+/// no transfer targets when asked (U1.2).
+pub(crate) fn recruitment_briefing(world: &World, career: &Career, club: Id) -> Vec<String> {
+    let mut out = Vec::new();
+    let seniors: Vec<&Player> = ranked_seniors(world, club);
+    if seniors.is_empty() {
+        return out;
+    }
+    let n = seniors.len().clamp(1, 11);
+    let level = seniors.iter().take(n).map(|p| f64::from(p.ability)).sum::<f64>() / n as f64;
+    let budget = world.club(club).map(|c| c.finances.transfer_budget).unwrap_or(0).max(0);
+    let room = wage_room(world, club).max(0);
+    if let Some((pos, upgrade)) = need_position(&seniors, level) {
+        let kind = if upgrade { "first-team upgrade" } else { "squad depth" };
+        out.push(format!(
+            "- Squad recruitment priority: {pos:?} ({kind}). Transfer budget: {}, spare wage room: {}/wk.",
+            money(budget),
+            money(room)
+        ));
+    } else {
+        out.push(format!(
+            "- Squad recruitment: balanced overall, open to opportunistic upgrades. Transfer budget: {}, spare wage room: {}/wk.",
+            money(budget),
+            money(room)
+        ));
+    }
+    let mut picked: Vec<Id> = Vec::new();
+    // 1. Existing shortlist first.
+    for &id in &career.market.shortlist {
+        if world.player(id).is_some_and(|p| p.club_id != Some(club)) && !picked.contains(&id) {
+            picked.push(id);
+        }
+        if picked.len() >= 3 {
+            break;
+        }
+    }
+    // 2. Top-rated scouted opinions.
+    if picked.len() < 4 {
+        let mut ops: Vec<(u8, Id)> = career
+            .scouting
+            .opinions
+            .iter()
+            .filter(|o| world.player(o.player).is_some_and(|p| p.club_id != Some(club)))
+            .map(|o| (o.ability.max(o.potential), o.player))
+            .collect();
+        ops.sort_by(|a, b| b.0.cmp(&a.0));
+        for (_, id) in ops {
+            if !picked.contains(&id) {
+                picked.push(id);
+            }
+            if picked.len() >= 4 {
+                break;
+            }
+        }
+    }
+    // 3. Live AI recruitment plan targets (always gives grounded names even on Day 1!).
+    if picked.len() < 5 {
+        let ranks: BTreeMap<Id, Vec<Id>> = BTreeMap::new();
+        let plan = ai_plan(world, career, club, true, &ranks, room.max(5_000));
+        for (id, _) in plan.targets {
+            if !picked.contains(&id) {
+                picked.push(id);
+            }
+            if picked.len() >= 5 {
+                break;
+            }
+        }
+    }
+    if !picked.is_empty() {
+        let items: Vec<String> = picked
+            .into_iter()
+            .filter_map(|id| {
+                let p = world.player(id)?;
+                let age = p.person.birth_date.age_on(career.date);
+                let club_str = p
+                    .club_id
+                    .and_then(|c| world.club(c))
+                    .map(|c| c.short_name.as_str())
+                    .unwrap_or("Free agent");
+                let fee = if p.club_id.is_some() {
+                    format!("~{}", money(asking_price(world, career, p)))
+                } else {
+                    "free".into()
+                };
+                Some(format!("{} ({}, {:?}, {}, {})", p.person.full_name(), age, p.position, club_str, fee))
+            })
+            .collect();
+        if !items.is_empty() {
+            out.push(format!("- Transfer targets you like right now: {}.", items.join("; ")));
+        }
+    }
+    out
+}
+
 /// Makes a director's planned moves, in club order. Directors earlier in
 /// the order may have taken a target or filled the squad since the plan was
 /// made, so each move is checked again against the world as it is now.

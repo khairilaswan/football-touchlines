@@ -292,8 +292,13 @@ pub fn overview(world: &World, career: &Career) -> Overview {
             Some((name, if nations.is_empty() { vec![home.clone()] } else { nations }, region))
         })
         .collect();
-    let mut nations: Vec<NationView> = world
-        .league_nations()
+    let mut nation_codes: Vec<String> = world.league_nations();
+    for n in &world.nations {
+        if !n.code.is_empty() && !nation_codes.contains(&n.code) {
+            nation_codes.push(n.code.clone());
+        }
+    }
+    let mut nations: Vec<NationView> = nation_codes
         .into_iter()
         .filter(|n| !n.is_empty())
         .map(|code| {

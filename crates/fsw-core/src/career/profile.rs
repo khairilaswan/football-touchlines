@@ -405,6 +405,7 @@ fn role_of(world: &World, career: &Career, who: Who) -> String {
         Who::Agent(_) => "Agent".into(),
         Who::Journalist(_) => "Journalist".into(),
         Who::Referee(_) => "Referee".into(),
+        Who::Guardian(_) => "Parent / Guardian".into(),
         Who::User => {
             let _ = career;
             String::new()

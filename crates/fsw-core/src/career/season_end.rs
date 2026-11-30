@@ -3,7 +3,7 @@
 
 use std::collections::BTreeMap;
 
-use crate::model::{CompetitionKind, Id, Player, Position, SquadRole, World};
+use crate::model::{CompetitionKind, DevelopmentCurve, Id, Player, Position, SquadRole, World};
 use crate::pack::Pack;
 use crate::rng::Rng;
 use crate::worldgen::{tier_index, wage_for, PlayerFactory};
@@ -291,7 +291,8 @@ pub(super) fn rollover(world: &mut World, career: &mut Career, pack: &Pack) {
         career.message("Club secretary", "Contracts", format!("{user_renewed} expiring contracts were renewed. {left}"));
     }
 
-    // Development, ageing and retirement.
+    // Development, dynamic potential, ageing and retirement.
+    let club_reps: std::collections::BTreeMap<Id, u8> = world.clubs.iter().map(|c| (c.id, c.reputation)).collect();
     let mut retired: Vec<Id> = Vec::new();
     let me = match career.seat.person {
         Some(super::roles::PersonSeat::Footballer { id }) => Some(id),
@@ -299,6 +300,43 @@ pub(super) fn rollover(world: &mut World, career: &mut Career, pack: &Pack) {
     };
     for p in world.players.iter_mut() {
         let age = p.person.birth_date.age_on(today);
+        // Dynamic potential (U2.5): bounded upward breakouts for standout young performers
+        // and downward erosion from wasted developmental years or long-term injuries.
+        let stats = career.players.get(&p.id);
+        let apps = stats.map(|s| s.apps).unwrap_or(0);
+        let mins = stats.map(|s| s.minutes).unwrap_or(0);
+        let avg_rating = stats.filter(|s| s.apps > 0).map(|s| s.rating_sum / f32::from(s.apps)).unwrap_or(0.0);
+        let long_inj = career.pds.long_injured.contains(&p.id);
+        let pds_list = career.pds.players.get(&p.id);
+        let milestone = pds_list.is_some_and(|v| {
+            v.iter().any(|s| matches!(s.kind, crate::pds::Kind::TournamentHero | crate::pds::Kind::LegendNight | crate::pds::Kind::HatTrickHero))
+        });
+        let wasted_state = pds_list.is_some_and(|v| {
+            v.iter().any(|s| matches!(s.kind, crate::pds::Kind::Exiled | crate::pds::Kind::Complacent | crate::pds::Kind::Burnout))
+        });
+        let prof = p.hidden.personality.professionalism;
+        let amb = p.hidden.personality.ambition;
+        let mut pot_delta: i32 = 0;
+        let curve = p.hidden.development_curve.effective(p.id);
+        let breakout_age_cap = if curve == DevelopmentCurve::LateBloomer { 26 } else { 23 };
+        if age <= breakout_age_cap && mins >= 1200 && avg_rating >= 7.15 && (prof >= 55 || amb >= 60) {
+            if rng.chance(if avg_rating >= 7.5 || milestone { 0.45 } else { 0.25 }) {
+                pot_delta += if avg_rating >= 7.6 || milestone { 2 } else { 1 };
+            }
+        }
+        if long_inj && rng.chance(0.45) {
+            pot_delta -= if age >= 26 { 2 } else { 1 };
+        }
+        if (19..=23).contains(&age) && p.squad == SquadRole::Senior && apps <= 3 && (wasted_state || prof < 45) && rng.chance(0.35) {
+            pot_delta -= 1;
+        }
+        if pot_delta != 0 {
+            let floor = i32::from(p.ability);
+            p.hidden.potential = (i32::from(p.hidden.potential) + pot_delta).clamp(floor, 99) as u8;
+        }
+        let club_rep = p.club_id.and_then(|cid| club_reps.get(&cid).copied());
+        p.value = crate::worldgen::market_value_with_rep(p, age, club_rep);
+
         // Growth and decline happen week by week in training.
         let retire = match age {
             0..=32 => false,

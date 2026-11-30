@@ -38,6 +38,12 @@ pub enum Action {
     ExtraTraining,
     /// Ask the player to share a post/photo on KickFeed (he may accept or decline).
     RequestKickfeedPost,
+    /// Add a mentioned external player to the transfer shortlist.
+    ShortlistPlayer {
+        player: Id,
+    },
+    /// Promise a staff member a pay rise / improved contract.
+    PromiseStaffRaise,
 }
 
 /// An action the screen can offer, and whether it can be used now.
@@ -157,22 +163,42 @@ pub fn available(world: &World, career: &Career, conv: &chat::Conversation) -> V
         }
     }
     if let Kind::Staff { staff } = conv.kind {
+        let who = Who::Staff(staff);
+        let raise_block = (!career.seat.owner && !career.seat.director)
+            .then(|| "The owner or director decides staff pay rises.".to_string())
+            .or_else(|| has_open(career, who, "An improved contract").then(|| "You already promised a pay rise.".to_string()));
+        out.push(def(
+            Action::PromiseStaffRaise,
+            "Offer a pay rise",
+            "Promise improved terms and a contract renewal (boosts trust and loyalty).",
+            None,
+            raise_block,
+        ));
         let scout = world.staff.iter().find(|s| s.id == staff).is_some_and(|s| s.role == crate::model::StaffRole::Scout);
-        if scout {
-            for m in conv.mentions.iter().rev().take(4) {
-                match m.kind {
-                    MentionKind::Player if world.player(m.id).is_some_and(|p| p.club_id != Some(career.club_id)) => {
-                        out.push(def(Action::ScoutPlayer { player: m.id }, format!("Scout {}", m.label), "A report on this player.", None, seat_block.clone()))
+        for m in conv.mentions.iter().rev().take(4) {
+            match m.kind {
+                MentionKind::Player if world.player(m.id).is_some_and(|p| p.club_id != Some(career.club_id)) => {
+                    if !career.market.shortlist.contains(&m.id) {
+                        out.push(def(
+                            Action::ShortlistPlayer { player: m.id },
+                            format!("Shortlist {}", m.label),
+                            "Add this target to your transfer shortlist.",
+                            None,
+                            seat_block.clone(),
+                        ));
                     }
-                    MentionKind::Club if m.id != career.club_id => out.push(def(
-                        Action::ScoutClub { club: m.id },
-                        format!("Watch {} for two months", m.label),
-                        "Reports on their squad.",
-                        None,
-                        seat_block.clone(),
-                    )),
-                    _ => {}
+                    if scout {
+                        out.push(def(Action::ScoutPlayer { player: m.id }, format!("Scout {}", m.label), "A report on this player.", None, seat_block.clone()));
+                    }
                 }
+                MentionKind::Club if scout && m.id != career.club_id => out.push(def(
+                    Action::ScoutClub { club: m.id },
+                    format!("Watch {} for two months", m.label),
+                    "Reports on their squad.",
+                    None,
+                    seat_block.clone(),
+                )),
+                _ => {}
             }
         }
     }
@@ -398,6 +424,29 @@ pub fn perform(world: &World, career: &mut Career, conv_id: u32, action: Action)
                     "Declined to post on KickFeed",
                 );
             }
+        }
+        Action::ShortlistPlayer { player } => {
+            if !career.market.shortlist.contains(&player) {
+                career.market.shortlist.push(player);
+            }
+            let pname = world.player(player).map(|p| p.person.full_name()).unwrap_or_default();
+            let text = format!("Added {pname} to the transfer shortlist");
+            comms::commit(world, career, who, CommitKind::Action, text.clone(), None, Some(conv_id));
+            log(career, conv_id, LogKind::Action, &format!("Let's put {pname} on our transfer shortlist."), "Done — I'll keep a close eye on him.", &text);
+        }
+        Action::PromiseStaffRaise => {
+            let text = "An improved contract and pay rise".to_string();
+            let due = today.add_days(30);
+            comms::commit(world, career, who, CommitKind::Promise, text.clone(), Some(due), Some(conv_id));
+            relations::adjust(career, who, Who::User, scaled(5, conv.fit), scaled(3, conv.fit), 0);
+            log(
+                career,
+                conv_id,
+                LogKind::Promise,
+                "You've earned a pay rise. We'll draw up improved terms for you.",
+                "That means a lot — thank you. Send the paperwork over when it's ready.",
+                &format!("Promised: {text}"),
+            );
         }
     }
     let c = career.talk.conversations.iter().find(|c| c.id == conv_id).cloned().ok_or("no such conversation")?;
