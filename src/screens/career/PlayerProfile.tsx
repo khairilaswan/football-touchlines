@@ -392,6 +392,25 @@ export default function PlayerProfile({
                 Language class
               </button>
             )}
+            {!p.own && p.knowledge < 100 && (
+              <button
+                type="button"
+                className="secondary small"
+                onClick={async () => {
+                  try {
+                    const due = await api.scoutPlayer(playerId);
+                    setError(null);
+                    setNotice(`Scouting started — report due ${niceDate(due, false)}`);
+                    reload();
+                  } catch (e) {
+                    setError(String(e));
+                  }
+                }}
+                data-tip="Send a scout to watch this player and reveal their attributes & potential"
+              >
+                Scout player
+              </button>
+            )}
             <CompareFollowButtons playerId={playerId} playerName={`${pl.person.first_name} ${pl.person.last_name}`} />
             {notice && <span className="tag good">{notice}</span>}
             {p.listed && <span className="tag warn">Transfer listed</span>}

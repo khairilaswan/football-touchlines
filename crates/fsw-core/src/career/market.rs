@@ -1840,8 +1840,14 @@ pub fn daily(world: &mut World, career: &mut Career) {
     for id in cold {
         collapse(career, id, "Talks went cold.".into());
     }
-    // Finished scout reports.
-    let ready: Vec<Id> = career.market.scouting.iter().filter(|r| r.ready == today).map(|r| r.player_id).collect();
+    // Finished scout reports (use <= today so skipped days never drop the inbox alert).
+    let ready: Vec<Id> = career
+        .market
+        .scouting
+        .iter()
+        .filter(|r| r.ready <= today && !career.scouting.opinions.iter().any(|o| o.player == r.player_id && o.date >= r.ready))
+        .map(|r| r.player_id)
+        .collect();
     for id in ready {
         if let Some(p) = world.player(id) {
             let name = p.person.full_name();
@@ -2782,7 +2788,12 @@ pub fn prospect(world: &World, career: &Career, player_id: Id) -> Result<Prospec
         player: market_player(world, career, p),
         enquiry,
         enquiry_error,
-        scout_ready: career.market.scouting.iter().find(|r| r.player_id == player_id).map(|r| r.ready),
+        scout_ready: career
+            .market
+            .scouting
+            .iter()
+            .find(|r| r.player_id == player_id && r.ready > career.date)
+            .map(|r| r.ready),
         renewal: if own && career.seat.trades() { renewal_demand(world, career, player_id).ok() } else { None },
         own,
         loan: p.loan.clone(),

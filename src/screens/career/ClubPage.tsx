@@ -1,6 +1,6 @@
 import { MatchLink } from "../../ui/MatchLink";
 import { useEffect, useState } from "react";
-import { label, money, niceDate, ordinal, scoreText } from "../../api";
+import { api, label, money, niceDate, ordinal, scoreText } from "../../api";
 import type { FixtureRow, Id } from "../../types";
 import Crest from "../../components/Crest";
 import Kit from "../../components/Kit";
@@ -28,9 +28,12 @@ function Knowledge({ value }: { value: number }) {
 }
 
 function PlayerTable({ rows, own, loanColumn }: { rows: ClubPlayer[]; own: boolean; loanColumn?: string }) {
+  const [scouted, setScouted] = useState<Record<number, string>>({});
+  const [scoutErr, setScoutErr] = useState<string | null>(null);
   if (rows.length === 0) return <p className="muted">Nobody here.</p>;
   return (
     <div className="table-scroll">
+    {scoutErr && <p className="error small">{scoutErr}</p>}
     <table>
       <thead>
         <tr>
@@ -77,7 +80,28 @@ function PlayerTable({ rows, own, loanColumn }: { rows: ClubPlayer[]; own: boole
             <td className="num">{abilityText(p)}</td>
             {!own && (
               <td>
-                <Knowledge value={p.knowledge} />
+                <div className="row tight">
+                  <Knowledge value={p.knowledge} />
+                  {p.knowledge < 100 && (
+                    <button
+                      type="button"
+                      className="secondary small"
+                      disabled={!!scouted[p.id]}
+                      onClick={async () => {
+                        try {
+                          const due = await api.scoutPlayer(p.id);
+                          setScoutErr(null);
+                          setScouted((s) => ({ ...s, [p.id]: due }));
+                        } catch (e) {
+                          setScoutErr(String(e));
+                        }
+                      }}
+                      data-tip={scouted[p.id] ? `Scout report due ${niceDate(scouted[p.id], false)}` : `Send a scout to watch ${p.name}`}
+                    >
+                      {scouted[p.id] ? "Scouting" : "Scout"}
+                    </button>
+                  )}
+                </div>
               </td>
             )}
             <td className="num">{p.apps}</td>
