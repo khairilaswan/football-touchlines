@@ -374,18 +374,171 @@ pub fn page(world: &World, career: &Career) -> Page {
     } else {
         vec![note("Work permits are not needed in this division.")]
     };
+    // Squad numbers tab (assign/auto-assign 1..=99 before registration or anytime a player joins).
+    let mut all_squad: Vec<&Player> = world.squad(club).collect();
+    all_squad.sort_by(|a, b| {
+        let sa = if a.squad == SquadRole::Senior { 0 } else { 1 };
+        let sb = if b.squad == SquadRole::Senior { 0 } else { 1 };
+        let na = a.contract.as_ref().and_then(|c| c.squad_number).unwrap_or(100);
+        let nb = b.contract.as_ref().and_then(|c| c.squad_number).unwrap_or(100);
+        sa.cmp(&sb).then(na.cmp(&nb)).then(b.ability.cmp(&a.ability)).then(a.id.cmp(&b.id))
+    });
+    let num_rows: Vec<pages::Row> = all_squad
+        .into_iter()
+        .map(|p| {
+            let cur = p.contract.as_ref().and_then(|c| c.squad_number);
+            let cur_str = cur.map(|n| format!("#{n}")).unwrap_or_else(|| "Unassigned".into());
+            let mut rw = row(vec![
+                pcell(world, p.id),
+                cell(format!("{:?}", p.position)),
+                cell(if p.squad == SquadRole::Senior { "Senior" } else { "Youth" }),
+                cell(cur_str).tone(if cur.is_some() { "good" } else { "warn" }),
+            ]);
+            if career.seat.at_club() && !career.sacked {
+                rw = rw.act(
+                    act("Set #", "set_number")
+                        .arg("player", p.id)
+                        .input(pages::number("number", "Shirt number (1-99)", i64::from(cur.unwrap_or(1)), 1, 99)),
+                );
+            }
+            rw
+        })
+        .collect();
+    let numbers_blocks = vec![
+        note("Assign squad shirt numbers (1–99) before registering your squad, or use Auto-assign to fill missing numbers by position."),
+        pages::actions("Quick actions", vec![act("Auto-assign missing numbers", "auto_numbers")]),
+        table("Squad numbers", &["Player", "Pos", "Squad", "Shirt #"], num_rows, "No players at the club."),
+    ];
     Page {
         title: "Squad registration".into(),
-        intro: "Who is registered to play, and the rules on homegrown and foreign players.".into(),
-        tabs: vec![tab("squad", "Registered squad", first).badge(badge(world, career)), tab("permits", "Work permits", permit_blocks)],
+        intro: "Who is registered to play, squad shirt numbers, and the rules on homegrown and foreign players.".into(),
+        tabs: vec![
+            tab("squad", "Registered squad", first).badge(badge(world, career)),
+            tab("numbers", "Squad numbers", numbers_blocks),
+            tab("permits", "Work permits", permit_blocks),
+        ],
         ..Default::default()
     }
+}
+
+fn set_number(world: &mut World, career: &mut Career, player_id: Id, num: u8) -> Result<String, String> {
+    if !career.seat.at_club() || career.sacked {
+        return Err("Only club management can assign squad numbers.".into());
+    }
+    if !(1..=99).contains(&num) {
+        return Err("Shirt number must be between 1 and 99.".into());
+    }
+    let club = career.club_id;
+    // Clear the number from any teammate currently wearing it.
+    let mut swapped_from: Option<String> = None;
+    for p in world.players.iter_mut().filter(|p| p.club_id == Some(club) && p.id != player_id) {
+        if let Some(c) = p.contract.as_mut() {
+            if c.squad_number == Some(num) {
+                c.squad_number = None;
+                swapped_from = Some(p.person.full_name());
+            }
+        }
+    }
+    let Some(p) = world.players.iter_mut().find(|p| p.id == player_id && p.club_id == Some(club)) else {
+        return Err("Player is not at your club.".into());
+    };
+    let name = p.person.full_name();
+    if let Some(c) = p.contract.as_mut() {
+        c.squad_number = Some(num);
+    } else {
+        p.contract = Some(crate::model::Contract {
+            wage_weekly: 0,
+            expires: career.date.add_days(365),
+            squad_number: Some(num),
+            release_clause: None,
+            terms: Default::default(),
+        });
+    }
+    // Classic #9 / #10 / #1 boost for key players.
+    if (num == 1 && p.position == crate::model::Position::GK)
+        || (matches!(num, 9 | 10) && matches!(p.position, crate::model::Position::ST | crate::model::Position::AM))
+    {
+        career.talk.shift_mood(player_id, 2);
+    }
+    Ok(match swapped_from {
+        Some(other) => format!("{name} assigned #{num} (unassigned from {other})."),
+        None => format!("{name} assigned #{num}."),
+    })
+}
+
+fn auto_numbers(world: &mut World, career: &mut Career) -> Result<String, String> {
+    if !career.seat.at_club() || career.sacked {
+        return Err("Only club management can assign squad numbers.".into());
+    }
+    let club = career.club_id;
+    let mut used: BTreeSet<u8> = world
+        .players
+        .iter()
+        .filter(|p| p.club_id == Some(club))
+        .filter_map(|p| p.contract.as_ref().and_then(|c| c.squad_number))
+        .collect();
+    let mut order: Vec<(Id, u8, crate::model::Position, u8)> = world
+        .players
+        .iter()
+        .filter(|p| p.club_id == Some(club) && p.contract.as_ref().and_then(|c| c.squad_number).is_none())
+        .map(|p| (p.id, if p.squad == SquadRole::Senior { 0 } else { 1 }, p.position, p.ability))
+        .collect();
+    order.sort_by(|a, b| a.1.cmp(&b.1).then(b.3.cmp(&a.3)).then(a.0.cmp(&b.0)));
+    let mut assigned = 0usize;
+    for (pid, _, pos, _) in order {
+        use crate::model::Position::*;
+        let prefs: &[u8] = match pos {
+            GK => &[1, 13, 23, 30],
+            RB => &[2, 12, 22],
+            LB => &[3, 15, 25],
+            CB => &[4, 5, 6, 14, 16],
+            DM => &[6, 4, 16, 18],
+            CM => &[8, 6, 14, 18, 20],
+            AM => &[10, 8, 20, 21],
+            LW => &[11, 7, 17, 19],
+            RW => &[7, 11, 17, 21],
+            ST => &[9, 10, 19, 29],
+        };
+        let pick = prefs
+            .iter()
+            .copied()
+            .find(|n| !used.contains(n))
+            .or_else(|| (1u8..=99).find(|n| !used.contains(n)));
+        if let Some(n) = pick {
+            used.insert(n);
+            if let Some(p) = world.players.iter_mut().find(|x| x.id == pid) {
+                if let Some(c) = p.contract.as_mut() {
+                    c.squad_number = Some(n);
+                } else {
+                    p.contract = Some(crate::model::Contract {
+                        wage_weekly: 0,
+                        expires: career.date.add_days(365),
+                        squad_number: Some(n),
+                        release_clause: None,
+                        terms: Default::default(),
+                    });
+                }
+                assigned += 1;
+            }
+        }
+    }
+    Ok(if assigned == 0 {
+        "Every player already has a squad number.".into()
+    } else {
+        format!("Assigned squad numbers to {assigned} players.")
+    })
 }
 
 pub fn run(world: &mut World, career: &mut Career, command: &str, args: &Value) -> Result<String, String> {
     match command {
         "set" => set(world, career, pages::arg_id(args, "player")?, args.get("on").and_then(|v| v.as_bool()).unwrap_or(true)),
         "appeal" => appeal(world, career, pages::arg_id(args, "player")?),
+        "set_number" => {
+            let pid = pages::arg_id(args, "player")?;
+            let n = args.get("number").and_then(|v| v.as_i64()).or_else(|| args.get("number").and_then(|v| v.as_str()).and_then(|s| s.parse().ok())).ok_or("Missing shirt number.")?;
+            set_number(world, career, pid, n.clamp(1, 99) as u8)
+        }
+        "auto_numbers" => auto_numbers(world, career),
         _ => Err("Unknown registration command.".into()),
     }
 }

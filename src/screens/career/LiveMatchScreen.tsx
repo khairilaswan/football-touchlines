@@ -1957,7 +1957,15 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
                 </div>}
               </>
             );
-      case "ratings":
+      case "ratings": {
+        const subMapOn = new Map<Id, string>();
+        const subMapOff = new Map<Id, string>();
+        for (const ev of shownEvents) {
+          if (ev.kind.type === "substitution") {
+            subMapOn.set(ev.kind.on, eventMinute(ev));
+            subMapOff.set(ev.kind.off, eventMinute(ev));
+          }
+        }
         return (o.side === "mine" ? [side] : o.side === "theirs" ? [1 - side] : [0, 1]).map((t) => (
                 <div key={t}>
                   <h3 className="row tight spread">
@@ -1969,9 +1977,12 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
                   <table className="ratings">
                     <tbody>
                       {shown.players
-                        .filter((p) => p.team === t && p.minutes > 0)
+                        .filter((p) => p.team === t && (p.minutes > 0 || subMapOn.has(p.id) || subMapOff.has(p.id)))
                         .sort((a, b) => Number(b.on_pitch) - Number(a.on_pitch))
-                        .map((p) => (
+                        .map((p) => {
+                          const onMin = subMapOn.get(p.id);
+                          const offMin = subMapOff.get(p.id);
+                          return (
                           <tr key={`${p.id}-${p.on_pitch}`} className={p.on_pitch ? "" : "muted"}>
                             <td>
                               <span className={`pos pos-${p.position}`}>{p.position}</span>
@@ -1979,6 +1990,8 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
                             <td className="num muted">{p.number}</td>
                             <td>
                               {pn(p.id, short(p.id))}
+                              {onMin && <span className="sub-badge sub-on" title={`Came on at ${onMin}`}>▲ {onMin}</span>}
+                              {offMin && <span className="sub-badge sub-off" title={`Subbed off at ${offMin}`}>▼ {offMin}</span>}
                               {p.goals > 0 && " ⚽".repeat(p.goals)}
                               {p.yellow > 0 && <span className="card-y" />}
                               {p.red && <span className="card-r" />}
@@ -2004,11 +2017,13 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
                               )}
                             </td>
                           </tr>
-                        ))}
+                          );
+                        })}
                     </tbody>
                   </table>
                 </div>
               ));
+      }
       case "table":
         return baseTable ? <LiveTableView base={baseTable} results={liveResults} highlight={mine.club_id} around={o.around ? 3 : undefined} /> : null;
       case "team":
@@ -2294,18 +2309,55 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
               </div>
             )}
           </div>
-          {!expanded && (
-            <div className="ticker-line" aria-live="polite">
-              {lastLine ? (
-                <>
-                  <span className="muted minute">{lastLine.minute}</span> {lastLine.speaker && <strong>🎙 {lastLine.speaker}: </strong>}
-                  {lastLine.speaker ? <Spoken text={lastLine.text} /> : lastLine.text}
-                </>
+          <div className={`ticker-line ${expanded ? "expanded-ticker" : ""}`} aria-live="polite">
+            {expanded ? (
+              shownLines.length > 0 ? (
+                <div className="ticker-stack">
+                  {shownLines.slice(-2).map((ln, idx) => (
+                    <div key={`${ln.frame}-${idx}`} className={idx === 0 && shownLines.length > 1 ? "ticker-prev muted" : "ticker-curr"}>
+                      <span className="muted minute">{ln.minute}</span>{" "}
+                      {ln.speaker && <strong>🎙 {ln.speaker}: </strong>}
+                      {ln.speaker ? <Spoken text={ln.text} /> : ln.text}
+                    </div>
+                  ))}
+                </div>
               ) : (
                 <span className="muted">Waiting for kick-off.</span>
-              )}
-            </div>
-          )}
+              )
+            ) : lastLine ? (
+              <>
+                <span className="muted minute">{lastLine.minute}</span> {lastLine.speaker && <strong>🎙 {lastLine.speaker}: </strong>}
+                {lastLine.speaker ? <Spoken text={lastLine.text} /> : lastLine.text}
+              </>
+            ) : (
+              <span className="muted">Waiting for kick-off.</span>
+            )}
+          </div>
+          {(() => {
+            const subEvents = shownEvents.filter((e) => e.kind.type === "substitution");
+            if (subEvents.length === 0) return null;
+            const byTeam = [0, 1].map((t) => subEvents.filter((e) => e.team === t));
+            return (
+              <div className="live-subs-strip" aria-label="Substitutions made">
+                {[0, 1].map((t) =>
+                  byTeam[t].length === 0 ? null : (
+                    <div key={t} className="live-subs-team">
+                      <span className="live-subs-label">{teamName(t)}:</span>
+                      {byTeam[t].map((e, i) =>
+                        e.kind.type === "substitution" ? (
+                          <span key={`${e.frame}-${i}`} className="live-sub-chip">
+                            <span className="muted">{eventMinute(e)}</span>{" "}
+                            <span className="sub-on">▲ {short(e.kind.on)}</span>{" "}
+                            <span className="sub-off">▼ {short(e.kind.off)}</span>
+                          </span>
+                        ) : null,
+                      )}
+                    </div>
+                  ),
+                )}
+              </div>
+            );
+          })()}
           {showBottom && frameCount > 1 && (
             <Timeline
               frame={frame}

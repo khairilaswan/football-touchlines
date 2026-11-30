@@ -57,7 +57,7 @@ export interface FlatScreen {
 
 /** The 6 clean main groups, in menu order. */
 export const GROUPS: { key: string; label: string; icon: string; tip: string }[] = [
-  { key: "office", label: "Office", icon: "home", tip: "Home desk, daily schedule & meetings, inbox, contacts and your career" },
+  { key: "office", label: "Portal", icon: "home", tip: "Current location desk, daily schedule & meetings, inbox, contacts and your career" },
   { key: "team", label: "Team", icon: "squad", tip: "Squad, tactics, training, dressing room dynamics and youth academy" },
   { key: "matches", label: "Matches", icon: "fixtures", tip: "Fixtures & calendar, all competitions and the analytics Data Hub" },
   { key: "transfers", label: "Transfers", icon: "transfers", tip: "Transfer market, scouting & recruitment, contracts and loans" },

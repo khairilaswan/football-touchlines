@@ -1743,13 +1743,20 @@ pub fn exercise_option(world: &mut World, career: &mut Career, player_id: Id) ->
 
 /// Starts a scout's report on a player.
 pub fn scout(world: &World, career: &mut Career, player_id: Id) -> Result<Date, String> {
-    let club = user_check(career)?;
+    if career.sacked {
+        return Err("the career is over".into());
+    }
+    if !career.seat.at_club() {
+        return Err("you need to be at a club to scout players".into());
+    }
+    let club = career.club_id;
     world.player(player_id).ok_or("unknown player")?;
-    if let Some(r) = career.market.scouting.iter().find(|r| r.player_id == player_id) {
+    if let Some(r) = career.market.scouting.iter().find(|r| r.player_id == player_id && r.ready > career.date) {
         return Ok(r.ready);
     }
     let scouts = world.club_staff(club).filter(|s| s.role.base() == StaffRole::Scout).count() as i64;
     let ready = career.date.add_days((10 - 3 * scouts).clamp(3, 10));
+    career.market.scouting.retain(|r| r.player_id != player_id);
     career.market.scouting.push(ScoutReport { player_id, ready });
     Ok(ready)
 }

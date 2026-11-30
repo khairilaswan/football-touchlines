@@ -58,7 +58,7 @@ export default function OptionsDialog({ onClose, onShortcuts, name }: { onClose:
           >
             <strong>Theme V2 — Floodlight POV</strong>
             <small className="muted">
-              Photorealistic interactive Manager&apos;s Office &amp; club locations, top navigation bar, 3 POV layouts and 5 telemetry palettes.
+              Photorealistic interactive Manager&apos;s Office &amp; club locations, topbar or left-sidebar navigation, 4 POV layouts and 5 telemetry palettes.
             </small>
           </button>
           <button
@@ -146,6 +146,30 @@ export default function OptionsDialog({ onClose, onShortcuts, name }: { onClose:
           </section>
         </>
       )}
+      <section>
+        <h3>Attribute Scale</h3>
+        <div className="row tight" role="radiogroup" aria-label="Attribute Scale">
+          <button
+            type="button"
+            className={prefs.attrScale !== "20" ? "" : "secondary"}
+            aria-pressed={prefs.attrScale !== "20"}
+            onClick={() => save({ ...prefs, attrScale: "100" })}
+          >
+            0–100 (Standard)
+          </button>
+          <button
+            type="button"
+            className={prefs.attrScale === "20" ? "" : "secondary"}
+            aria-pressed={prefs.attrScale === "20"}
+            onClick={() => save({ ...prefs, attrScale: "20" })}
+          >
+            0–20 (FM Style)
+          </button>
+        </div>
+        <p className="small muted">
+          0–20 keeps the exact ratio (1–5 = 1, 6–10 = 2, …, 86–90 = 18, 91–95 = 19, 96–100 = 20). Underlying simulation ratings are unchanged.
+        </p>
+      </section>
       <section>
         <h3>Menu</h3>
         <div className="row tight" role="group" aria-label="Menu">

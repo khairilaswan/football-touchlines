@@ -655,8 +655,9 @@ fn monthly_awards(world: &World, career: &mut Career) {
         [usize::from(month_start.month) - 1];
     let comp = world.competition(league).map(|c| c.short_name.clone()).unwrap_or_default();
 
-    // Player: best average rating over at least three games, goals and assists as a tiebreak.
+    // Player & Young Player (U21): best average rating over at least three games.
     let mut best: Option<(Id, f32, u16, u16, u16)> = None;
+    let mut best_young: Option<(Id, f32, u16, u16, u16)> = None;
     for (&p, now) in &current {
         let was = base.get(&p).copied().unwrap_or_default();
         let apps = now.apps.saturating_sub(was.apps);
@@ -670,20 +671,57 @@ fn monthly_awards(world: &World, career: &mut Career) {
         if best.is_none_or(|b| score > b.1 + 0.05 * f32::from(b.3 + b.4)) {
             best = Some((p, avg, apps, goals, assists));
         }
+        let is_young = world.player(p).is_some_and(|x| x.person.birth_date.age_on(today) <= 21);
+        if is_young && best_young.is_none_or(|b| score > b.1 + 0.05 * f32::from(b.3 + b.4)) {
+            best_young = Some((p, avg, apps, goals, assists));
+        }
     }
+    let month_label = format!("{month_name} {}", month_start.year);
     if let Some((p, avg, apps, goals, assists)) = best {
         let club = world.player(p).and_then(|x| x.club_id).unwrap_or(0);
         let name = player_name(world, p);
+        let cname = club_name(world, club);
+        let detail = format!("{avg:.2} avg ({apps} games, {goals}G {assists}A)");
+        career.extra.awards.monthly.push(super::extra::awards::MonthlyAward {
+            month: month_label.clone(),
+            competition: comp.clone(),
+            award: "Player of the Month".into(),
+            winner: name.clone(),
+            club: cname.clone(),
+            detail: detail.clone(),
+        });
         career.news.push(
             today,
             Category::Award,
             format!("{name} is {comp} Player of the Month"),
-            format!("{name} of {} averaged {avg:.2} over {apps} games in {month_name}, with {goals} goals and {assists} assists.", club_name(world, club)),
+            format!("{name} of {cname} averaged {avg:.2} over {apps} games in {month_name}, with {goals} goals and {assists} assists."),
             "League office".into(),
             vec![club],
             vec![p],
             if club == career.club_id { 4 } else { 3 },
         );
+        if club == career.club_id {
+            career.talk.shift_mood(p, 5);
+            career.message("League office", "Player of the Month!", format!("{name} has been named {comp} Player of the Month for {month_name} ({detail})."));
+        }
+    }
+    if let Some((p, avg, apps, goals, assists)) = best_young {
+        let club = world.player(p).and_then(|x| x.club_id).unwrap_or(0);
+        let name = player_name(world, p);
+        let cname = club_name(world, club);
+        let detail = format!("{avg:.2} avg ({apps} games, {goals}G {assists}A)");
+        career.extra.awards.monthly.push(super::extra::awards::MonthlyAward {
+            month: month_label.clone(),
+            competition: comp.clone(),
+            award: "Young Player of the Month".into(),
+            winner: name.clone(),
+            club: cname.clone(),
+            detail: detail.clone(),
+        });
+        if club == career.club_id {
+            career.talk.shift_mood(p, 4);
+            career.message("League office", "Young Player of the Month!", format!("{name} has been named {comp} Young Player of the Month for {month_name} ({detail})."));
+        }
     }
 
     // Manager: most league points in the month.
@@ -713,6 +751,15 @@ fn monthly_awards(world: &World, career: &mut Career) {
         } else {
             world.club_staff(club).find(|s| s.role == StaffRole::Manager).map(|s| s.person.full_name()).unwrap_or_else(|| "The manager".into())
         };
+        let cname = club_name(world, club);
+        career.extra.awards.monthly.push(super::extra::awards::MonthlyAward {
+            month: month_label,
+            competition: comp.clone(),
+            award: "Manager of the Month".into(),
+            winner: manager.clone(),
+            club: cname.clone(),
+            detail: format!("{pts} pts from {games} games"),
+        });
         let headline = if manager == "You" {
             format!("You are {comp} Manager of the Month")
         } else {
@@ -722,7 +769,7 @@ fn monthly_awards(world: &World, career: &mut Career) {
             today,
             Category::Award,
             headline,
-            format!("{} took {pts} points from {games} league games in {month_name}.", club_name(world, club)),
+            format!("{cname} took {pts} points from {games} league games in {month_name}."),
             "League office".into(),
             vec![club],
             vec![],

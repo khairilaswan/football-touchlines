@@ -221,10 +221,22 @@ pub struct Review {
     pub verdict: String,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct MonthlyAward {
+    pub month: String,
+    pub competition: String,
+    pub award: String,
+    pub winner: String,
+    pub club: String,
+    pub detail: String,
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 pub struct Awards {
     #[serde(default)]
     pub reviews: Vec<Review>,
+    #[serde(default)]
+    pub monthly: Vec<MonthlyAward>,
 }
 
 fn player_name(world: &World, id: Id) -> String {
@@ -796,6 +808,28 @@ pub fn page(world: &World, career: &Career, args: &Value) -> Page {
         }
     }
     tabs.push(tab("race", "Race so far", race(world, career)));
+    let monthly_rows: Vec<Row> = career
+        .extra
+        .awards
+        .monthly
+        .iter()
+        .rev()
+        .map(|m| {
+            row(vec![
+                cell(m.month.clone()),
+                cell(m.competition.clone()),
+                cell(m.award.clone()),
+                cell(m.winner.clone()).tone(if m.winner == "You" { "good" } else { "" }),
+                cell(m.club.clone()),
+                cell(m.detail.clone()),
+            ])
+        })
+        .collect();
+    tabs.push(tab(
+        "monthly",
+        "Monthly awards",
+        vec![table("Monthly league awards", &["Month", "League", "Award", "Winner", "Club", "Notes"], monthly_rows, "Monthly awards are announced on the 1st of each month from September to May.")],
+    ));
     let past: Vec<Row> = reviews
         .iter()
         .rev()

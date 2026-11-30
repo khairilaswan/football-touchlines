@@ -348,12 +348,21 @@ fn staff_of(world: &World, id: Id) -> Option<&Staff> {
 pub fn daily(world: &World, career: &mut Career) {
     let today = career.date;
     let club = career.club_id;
-    // Single-player reports asked for from the player screen.
-    let ready: Vec<Id> = career.market.scouting.iter().filter(|r| r.ready == today).map(|r| r.player_id).collect();
+    // Single-player reports asked for from the player screen (use <= today so skipped days never drop a report).
+    let ready: Vec<Id> = career
+        .market
+        .scouting
+        .iter()
+        .filter(|r| r.ready <= today && !career.scouting.opinions.iter().any(|o| o.player == r.player_id && o.date >= r.ready))
+        .map(|r| r.player_id)
+        .collect();
     for id in ready {
         let scout = world.club_staff(club).filter(|s| s.role.base() == StaffRole::Scout).max_by_key(|s| (s.attributes.judging_ability, s.id));
         learn(career, id, 100);
         put_report(career, id, scout.map(|s| (s.id, s.person.full_name())), None);
+        if let Some(p) = world.player(id) {
+            super::scouting::opinion::form(world, career, scout.map(|s| s.id), p, false, &[]);
+        }
     }
     // Scouts who left the club drop their assignments; finished ones end.
     let mut ended = Vec::new();

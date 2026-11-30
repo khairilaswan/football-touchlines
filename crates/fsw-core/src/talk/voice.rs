@@ -53,7 +53,7 @@ const ANY: &[&str] = &[
     "you quote an old coach you once worked under",
     "you use the odd word from your home language",
     "you are fond of old football sayings, half joking",
-    "you say 'honestly' a lot",
+    "you get straight to the point",
     "you like to sum things up in one blunt line at the end",
     "you call the player 'boss' or 'gaffer'",
     "you think out loud",

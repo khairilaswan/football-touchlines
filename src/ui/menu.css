@@ -81,11 +81,13 @@
 [data-layout="topbar"] .shell.career .sidebar .menu-simple .nav-items { display: flex; align-items: center; padding: 0 6px 0 2px; margin: 0; border-left: none; }
 [data-layout="topbar"] .shell.career .sidebar .menu-simple .nav-items ul { display: flex; flex-wrap: wrap; }
 [data-layout="topbar"] .shell.career .sidebar button.nav.nav-head { padding: 4px 8px; font-size: 12.5px; }
-[data-layout="topbar"] .shell.career .sidebar button.nav.nav-head.here { box-shadow: inset 0 -3px 0 var(--accent); }
+[data-layout="topbar"] .shell.career .sidebar button.nav.nav-head.here { background: color-mix(in srgb, var(--accent) 16%, transparent); color: var(--accent); box-shadow: inset 0 -3px 0 var(--accent); }
+[data-layout="topbar"] .shell.career .sidebar button.nav.active { background: color-mix(in srgb, var(--accent) 22%, var(--side-bg-2)); color: var(--side-text); box-shadow: inset 0 -3px 0 var(--accent); font-weight: 700; }
 [data-layout="topbar"] .shell.career .sidebar .nav-chev { display: none; }
 [data-layout="topbar"] .shell.career .sidebar .nav-more { width: auto; padding: 4px 6px; }
 [data-layout="topbar"] .shell.career .sidebar .nav-more .nav-label { margin: 0; }
 [data-layout="topbar"] .shell.career .sidebar .nav-pin { display: none !important; }
+[data-layout="topbar"] .shell.career .sidebar .nav-row:hover button.nav .badge { margin-right: 0; }
 [data-layout="topbar"] .shell.career .sidebar .menu-mode { display: none; }
 [data-layout="topbar"] .shell.career .sidebar .nav-find kbd { display: none; }
 [data-layout="topbar"] .shell.career .sidebar .nav-pins .nav-group-label { display: none; }

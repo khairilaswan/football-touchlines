@@ -59,9 +59,9 @@ export function createDefaultMenus(): MenuGroupConfig[] {
   return [
     {
       id: "office",
-      label: "Office",
+      label: "Portal",
       icon: "home",
-      tip: "Home desk, daily schedule & meetings, inbox, contacts and your career",
+      tip: "Current location desk, daily schedule & meetings, inbox, contacts and your career",
       items: [
         item("office-home", "home", "Home", "home", "Today's desk: next match, priority actions, inbox highlights, compact agenda and club pulse"),
         item("office-schedule", "schedule", "Diary & Schedule", "schedule", "Your location, who is here with you, today's meetings, two-week planner and routines"),

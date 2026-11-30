@@ -24,8 +24,18 @@ export const LAYOUTS: { id: string; name: string; description: string }[] = [
 ];
 
 export type UiVersion = "v1" | "v2";
-export type V2LayoutId = "telemetry" | "bento" | "broadcast";
+export type V2LayoutId = "telemetry" | "bento" | "broadcast" | "sidebar";
 export type V2ColorId = "floodlight" | "midnight" | "royal" | "claret" | "contrast";
+export type AttrScale = "100" | "20";
+
+/** Format a 0–100 attribute according to the user's preferred scale (0–100 or 0–20 FM style: 1-5=1, 6-10=2, ..., 96-100=20). */
+export function formatAttr(value: number, scale?: AttrScale): number {
+  const s = scale ?? loadPrefs().attrScale;
+  if (s !== "20") return Math.round(value);
+  const v = Math.round(value);
+  if (v <= 0) return 0;
+  return Math.min(20, Math.ceil(v / 5));
+}
 
 /** Theme V2 layouts (all preserve the interactive multi-location Manager POV). */
 export const V2_LAYOUTS: { id: V2LayoutId; name: string; description: string }[] = [
@@ -43,6 +53,11 @@ export const V2_LAYOUTS: { id: V2LayoutId; name: string; description: string }[]
     id: "broadcast",
     name: "Broadcast Deck",
     description: "Cinematic widescreen POV viewport with floating smoked-glass chrome, slanted matchday pill, and compact lower-third dock.",
+  },
+  {
+    id: "sidebar",
+    name: "Sidebar POV",
+    description: "Classic left-hand navigation menu paired with the full interactive Theme V2 Manager POV stage and dark telemetry chrome.",
   },
 ];
 
@@ -70,10 +85,12 @@ export interface Prefs {
   theme: string;
   /** V1 shell layout. */
   layout: string;
-  /** V2 layout variant (3 layouts, all keeping the POV mechanism). */
+  /** V2 layout variant (4 layouts, all keeping the POV mechanism). */
   v2Layout: V2LayoutId;
   /** V2 colour scheme (5 palettes). */
   v2Color: V2ColorId;
+  /** Attribute display scale: "100" (0-100) or "20" (0-20 FM style). */
+  attrScale: AttrScale;
   /** Show hover help on settings and stats. */
   tips: boolean;
   /** Offer Undo for a few seconds after leaving a screen. */
@@ -143,6 +160,7 @@ export function loadPrefs(): Prefs {
     layout: dev.layout,
     v2Layout: dev.v2Layout,
     v2Color: dev.v2Color,
+    attrScale: "100",
     tips: true,
     undo: true,
     confirmMove: true,
@@ -161,6 +179,7 @@ export function loadPrefs(): Prefs {
     if (!LAYOUTS.some((l) => l.id === p.layout)) p.layout = fallback.layout;
     if (!V2_LAYOUTS.some((l) => l.id === p.v2Layout)) p.v2Layout = fallback.v2Layout;
     if (!V2_COLORS.some((c) => c.id === p.v2Color)) p.v2Color = fallback.v2Color;
+    if (p.attrScale !== "100" && p.attrScale !== "20") p.attrScale = "100";
     if (p.menu !== "simple" && p.menu !== "full") p.menu = "simple";
     if (!Array.isArray(p.pins)) p.pins = [];
     p.pins = p.pins.filter((k) => typeof k === "string").slice(0, 12);
@@ -177,9 +196,9 @@ export function applyPrefs(p: Prefs) {
   root.dataset.v2Layout = p.v2Layout;
   root.dataset.v2Color = p.v2Color;
   root.dataset.theme = p.theme;
-  // V2 always uses the sleek topbar navigation menu across the top of the screen,
-  // while switching back to V1 immediately restores the user's chosen V1 layout.
-  root.dataset.layout = p.uiVersion === "v2" ? "topbar" : p.layout;
+  // V2 uses the sleek topbar navigation menu by default, except in "sidebar" POV mode
+  // which preserves the classic left-hand navigation menu alongside the V2 POV stage.
+  root.dataset.layout = p.uiVersion === "v2" ? (p.v2Layout === "sidebar" ? "classic" : "topbar") : p.layout;
   root.dataset.tips = p.tips ? "on" : "off";
   root.style.colorScheme = p.uiVersion === "v2" ? "dark" : THEMES.find((t) => t.id === p.theme)?.dark ? "dark" : "light";
   current = p;

@@ -1,4 +1,5 @@
 import "./attributes.css";
+import { formatAttr, usePrefs } from "../ui/prefs";
 
 /** Mirrors fsw-core attrs::SheetGroup. */
 export interface SheetRow {
@@ -27,6 +28,7 @@ function tier(v: number) {
 
 /** Ratings, preferences and character of a person, in groups. */
 export default function AttributeSheet({ groups }: { groups: SheetGroup[] }) {
+  const [prefs] = usePrefs();
   const shown = groups.filter((g) => g.rows.length > 0);
   if (shown.length === 0) return null;
   return (
@@ -45,7 +47,7 @@ export default function AttributeSheet({ groups }: { groups: SheetGroup[] }) {
             >
               <span>{r.label}</span>
               {r.value !== null ? (
-                <span className={`v ${tier(r.value)}`}>{r.value}</span>
+                <span className={`v ${tier(r.value)}`}>{formatAttr(r.value, prefs.attrScale)}</span>
               ) : (
                 <span className="txt">{r.text}</span>
               )}

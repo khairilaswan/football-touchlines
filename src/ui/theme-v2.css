@@ -149,6 +149,16 @@
   box-shadow: 0 4px 20px rgba(0, 0, 0, 0.4);
 }
 
+[data-ui-version="v2"][data-v2-layout="sidebar"] .shell.career > aside.sidebar {
+  border-bottom: none;
+  border-right: 1px solid var(--border);
+  box-shadow: 4px 0 24px rgba(0, 0, 0, 0.45);
+}
+
+[data-ui-version="v2"][data-v2-layout="sidebar"] .v2-stage {
+  height: clamp(540px, 72vh, 780px);
+}
+
 [data-ui-version="v2"] .career-main > header.game-header {
   background:
     linear-gradient(90deg, color-mix(in srgb, var(--accent) 14%, var(--surface)) 0%, var(--surface) 45%, var(--bg) 100%);

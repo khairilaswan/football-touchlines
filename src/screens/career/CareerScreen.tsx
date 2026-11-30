@@ -366,23 +366,68 @@ export default function CareerScreen({
   const shell = activeLayout.shell;
   const liveEditActive = layoutStore.liveEdit && prefs.devStudio;
 
-  // Apply custom shell layout mode when set, restoring user's Options preference on unmount.
+  // Apply custom shell layout mode when set, respecting Theme V2 topbar vs sidebar POV.
+  const effectiveLayout =
+    prefs.uiVersion === "v2"
+      ? prefs.v2Layout === "sidebar"
+        ? "classic"
+        : "topbar"
+      : prefs.layout;
   useEffect(() => {
     const root = document.documentElement;
     if (shell.layoutMode !== "inherit") {
       root.dataset.layout = shell.layoutMode;
     } else {
-      root.dataset.layout = prefs.layout;
+      root.dataset.layout = effectiveLayout;
     }
     return () => {
-      root.dataset.layout = prefs.layout;
+      root.dataset.layout = effectiveLayout;
     };
-  }, [shell.layoutMode, prefs.layout]);
+  }, [shell.layoutMode, effectiveLayout]);
 
-  const { groups, reachable: flatScreens } = useMemo(
-    () => resolveLayoutNav(activeLayout, header, prefs.devStudio),
-    [activeLayout, header, prefs.devStudio],
-  );
+  const [homePlaceLabel, setHomePlaceLabel] = useState<string>("Office");
+  useEffect(() => {
+    let live = true;
+    const PLACE_NAV_LABEL: Record<string, string> = {
+      office: "Office",
+      training_ground: "Training Ground",
+      academy: "Academy",
+      boardroom: "Boardroom",
+      press_room: "Press Room",
+      stadium: "Stadium",
+      home: "Home",
+      hotel: "Away",
+    };
+    agendaApi
+      .view()
+      .then((v) => {
+        if (!live) return;
+        const lbl = PLACE_NAV_LABEL[v.place] ?? "Office";
+        setHomePlaceLabel(lbl);
+      })
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, [refresh, header.date]);
+
+  const { groups, reachable: flatScreens } = useMemo(() => {
+    const base = resolveLayoutNav(activeLayout, header, prefs.devStudio);
+    const renameHome = (items: typeof base.groups[number]["items"]): typeof base.groups[number]["items"] =>
+      items.map((it) => ({
+        ...it,
+        label: it.key === "home" ? homePlaceLabel : it.label,
+        children: it.children ? renameHome(it.children) : undefined,
+      }));
+    return {
+      groups: base.groups.map((g) => ({
+        ...g,
+        label: g.key === "office" || g.label === "Office" ? "Portal" : g.label,
+        items: renameHome(g.items),
+      })),
+      reachable: base.reachable.map((s) => (s.key === "home" ? { ...s, label: homePlaceLabel } : s)),
+    };
+  }, [activeLayout, header, prefs.devStudio, homePlaceLabel]);
   const screens = flatScreens.map((s) => s.key);
   const labels: Record<string, string> = Object.fromEntries(flatScreens.map((s) => [s.key, s.label]));
   const activeHub = findHubForTab(groups, tab);

@@ -553,7 +553,7 @@ fn base_rules(first_name: &str) -> String {
     format!(
         "Reply as {first_name} in one to three short sentences of British English. Be a real person, never an assistant: show feeling and opinions, \
          react to exactly what was just said, use your voice and habits, and now and then bring in something of your own life. \
-         Never repeat a sentence, opening or idea you have already used in this chat; start each reply differently. \
+         Never repeat a sentence, opening or idea you have already used in this chat; start each reply differently, and avoid filler openers like 'Honestly'. \
          Use only the facts above and do not invent fees, wages, injuries or people. {ground}\
          {}Facts marked [keep] stay secret. If offered a pay rise or new contract, react naturally as a real person (pleased, keen, cautious, or negotiating based on your character and happiness — do not unrealistically refuse a raise unless you truly want to leave or distrust them) and ask for formal terms on the table; do not invent exact £ figures yourself. ",
         if ground.is_empty() { "" } else { " " }

@@ -15,6 +15,8 @@ import type {
 } from "../../types";
 import Face from "../../components/Face";
 import Modal from "../../ui/Modal";
+import { formatAttr, usePrefs } from "../../ui/prefs";
+import "../../attributes/attributes.css";
 import { clubVars } from "../../ui/clubColours";
 import Tabs from "../../ui/Tabs";
 import Background from "../../components/Background";
@@ -184,6 +186,7 @@ export default function PlayerProfile({
   onManage?: (id: Id) => void;
   onContact?: (kind: TalkKind) => void;
 }) {
+  const [prefs] = usePrefs();
   const [p, setP] = useState<Profile | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -484,20 +487,43 @@ export default function PlayerProfile({
                       {fog?.[n] ? (
                         <span
                           className={`v range ${tier(a[n])}`}
-                          data-tip={`Somewhere between ${fog[n][0]} and ${fog[n][1]}`}
+                          data-tip={`Somewhere between ${formatAttr(fog[n][0], prefs.attrScale)} and ${formatAttr(fog[n][1], prefs.attrScale)}`}
                         >
-                          {fog[n][0]}–{fog[n][1]}
+                          {formatAttr(fog[n][0], prefs.attrScale)}–{formatAttr(fog[n][1], prefs.attrScale)}
                         </span>
                       ) : (
                         (() => {
                           const e = pds?.effective?.[n];
-                          const boosted = e !== undefined && e !== a[n];
+                          const delta = e !== undefined ? e - a[n] : 0;
+                          const boosted = delta !== 0;
+                          const arrow =
+                            delta >= 6
+                              ? { sym: "▲", cls: "strong-up" }
+                              : delta > 0
+                                ? { sym: "↗", cls: "up" }
+                                : delta <= -6
+                                  ? { sym: "▼", cls: "strong-down" }
+                                  : delta < 0
+                                    ? { sym: "↘", cls: "down" }
+                                    : null;
+                          const shownVal = formatAttr(boosted ? e! : a[n], prefs.attrScale);
+                          const baseVal = formatAttr(a[n], prefs.attrScale);
+                          const sign = delta > 0 ? "+" : "";
                           return (
                             <span
                               className={`v ${tier(a[n])} ${boostClass(a[n], e)}`}
-                              data-tip={boosted ? `${e} now (${a[n]} normally), from: ${pds!.states.map((s) => s.name).join(", ")}` : undefined}
+                              data-tip={
+                                boosted
+                                  ? `${shownVal} now (base ${baseVal}, ${sign}${delta} raw) — from: ${pds!.states.map((s) => s.name).join(", ")}`
+                                  : undefined
+                              }
                             >
-                              {boosted ? e : a[n]}
+                              {arrow && (
+                                <span className={`attr-arrow ${arrow.cls}`} aria-hidden="true">
+                                  {arrow.sym}
+                                </span>
+                              )}
+                              {shownVal}
                             </span>
                           );
                         })()

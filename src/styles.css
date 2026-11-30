@@ -159,9 +159,12 @@ dd { margin: 0; }
 
 /* Player drawer */
 .drawer-backdrop { position: fixed; inset: 0; background: #00000055; display: flex; justify-content: flex-end; }
-.drawer { width: min(440px, 100vw); height: 100%; overflow: auto; background: var(--surface); border-left: 1px solid var(--border); padding: 20px; position: relative; }
-.drawer h2 { font-size: 20px; padding-right: 32px; }
+.drawer { width: min(440px, 100vw); height: 100%; overflow: auto; background: var(--surface); border-left: 1px solid var(--border); padding: 20px; position: relative; transition: width 0.16s ease; }
+.drawer.expanded { width: min(1100px, 96vw); }
+.drawer h2 { font-size: 20px; padding-right: 64px; }
 .drawer .close { position: absolute; top: 14px; right: 14px; background: none; border: none; color: var(--muted); font-size: 22px; padding: 0 6px; }
+.drawer .drawer-expand { position: absolute; top: 15px; right: 44px; background: none; border: none; color: var(--muted); font-size: 16px; padding: 2px 6px; cursor: pointer; border-radius: 4px; }
+.drawer .drawer-expand:hover { color: var(--text); background: var(--surface-2); }
 .facts { margin-top: 12px; }
 .bar { display: grid; grid-template-columns: 130px 1fr 28px; gap: 8px; align-items: center; padding: 2px 0; }
 .track { height: 6px; border-radius: 3px; background: var(--surface-2); overflow: hidden; }
@@ -194,8 +197,13 @@ select { font: inherit; color: var(--text); background: var(--surface); border: 
 
 .modal-backdrop { position: fixed; inset: 0; background: #00000066; display: grid; place-items: center; z-index: 20; padding: 16px; }
 .modal { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 22px; width: min(520px, 100%); position: relative; display: grid; gap: 10px; }
+.modal.expanded { width: calc(100vw - 24px) !important; max-width: none !important; height: calc(100vh - 24px) !important; max-height: none !important; }
 .modal p { margin: 0; }
 .modal .close { position: absolute; top: 10px; right: 10px; background: none; border: none; color: var(--muted); font-size: 22px; }
+.modal .modal-expand { position: absolute; top: 11px; right: 42px; background: none; border: none; color: var(--muted); font-size: 16px; padding: 2px 6px; cursor: pointer; z-index: 2; border-radius: 4px; }
+.modal .modal-expand:hover { color: var(--text); background: var(--surface-2); }
+.modal.profile > .modal-expand { color: var(--club-text, #fff); top: 13px; right: 46px; }
+.modal.profile > .modal-expand:hover { background: rgba(255, 255, 255, 0.14); }
 .seat-list { display: grid; gap: 8px; }
 .seat { display: flex; gap: 10px; align-items: flex-start; border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; cursor: pointer; }
 .seat.active { border-color: var(--accent); box-shadow: inset 3px 0 0 var(--accent); }
@@ -636,6 +644,16 @@ input[type="range"], input[type="checkbox"], input[type="radio"] { accent-color:
 .canvas-wrap { position: relative; }
 .ticker-line { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 6px 10px; font-size: 13px; line-height: 1.35; min-height: 32px; }
 .ticker-line .minute { font-variant-numeric: tabular-nums; margin-right: 6px; }
+.ticker-line.expanded-ticker { background: color-mix(in srgb, var(--surface) 92%, transparent); border-color: color-mix(in srgb, var(--accent) 40%, var(--border)); padding: 8px 12px; }
+.ticker-stack { display: grid; gap: 3px; }
+.ticker-prev { font-size: 12px; opacity: 0.78; }
+.sub-badge { display: inline-block; margin-left: 5px; font-size: 10px; font-weight: 600; font-variant-numeric: tabular-nums; padding: 0 4px; border-radius: 4px; }
+.sub-on { color: #22c55e; }
+.sub-off { color: #f87171; }
+.live-subs-strip { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; padding: 5px 10px; background: var(--surface); border: 1px solid var(--border); border-radius: 8px; font-size: 12px; }
+.live-subs-team { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.live-subs-label { font-weight: 600; color: var(--muted); }
+.live-sub-chip { display: inline-flex; gap: 4px; align-items: center; padding: 1px 6px; border-radius: 5px; background: var(--surface-2); border: 1px solid var(--border); }
 .commentary li { line-height: 1.35; }
 .commentary li.c-goal { background: color-mix(in srgb, var(--accent) 18%, transparent); font-weight: 600; border-radius: 4px; }
 .commentary li.c-red { background: #c94a3f2e; font-weight: 600; border-radius: 4px; }

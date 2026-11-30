@@ -3,6 +3,7 @@ import { api, label, money } from "../api";
 import type { Id, PlayerDetail } from "../types";
 import Face from "./Face";
 import Background from "./Background";
+import { formatAttr, usePrefs, type AttrScale } from "../ui/prefs";
 
 const GROUPS: [string, string[]][] = [
   [
@@ -75,7 +76,7 @@ const GROUPS: [string, string[]][] = [
   ],
 ];
 
-function Bar({ name, value }: { name: string; value: number }) {
+function Bar({ name, value, scale }: { name: string; value: number; scale: AttrScale }) {
   const tone = value >= 75 ? "high" : value >= 50 ? "mid" : "low";
   return (
     <div className="bar">
@@ -83,7 +84,7 @@ function Bar({ name, value }: { name: string; value: number }) {
       <span className="track">
         <span className={`fill ${tone}`} style={{ width: `${value}%` }} />
       </span>
-      <span className="num">{value}</span>
+      <span className="num">{formatAttr(value, scale)}</span>
     </div>
   );
 }
@@ -95,6 +96,8 @@ export default function PlayerDrawer({
   playerId: Id;
   onClose: () => void;
 }) {
+  const [prefs] = usePrefs();
+  const [expanded, setExpanded] = useState(false);
   const [d, setD] = useState<PlayerDetail | null>(null);
 
   const [portrait, setPortrait] = useState<string | null>(null);
@@ -117,10 +120,19 @@ export default function PlayerDrawer({
   return (
     <div className="drawer-backdrop" onClick={onClose}>
       <aside
-        className="drawer"
+        className={`drawer ${expanded ? "expanded" : ""}`}
         onClick={(e) => e.stopPropagation()}
         aria-label="Player details"
       >
+        <button
+          type="button"
+          className="drawer-expand"
+          onClick={() => setExpanded((v) => !v)}
+          aria-label={expanded ? "Restore drawer width" : "Expand drawer"}
+          title={expanded ? "Restore drawer width" : "Expand drawer"}
+        >
+          {expanded ? "⤡" : "⤢"}
+        </button>
         <button className="close" onClick={onClose} aria-label="Close">
           ×
         </button>
@@ -179,7 +191,7 @@ export default function PlayerDrawer({
               <section key={group}>
                 <h3>{group}</h3>
                 {names.map((n) => (
-                  <Bar key={n} name={n} value={d.player.attributes[n]} />
+                  <Bar key={n} name={n} value={d.player.attributes[n]} scale={prefs.attrScale} />
                 ))}
               </section>
             ))}
@@ -194,7 +206,7 @@ export default function PlayerDrawer({
                 through scouting.
               </p>
               {Object.entries(d.player.hidden).map(([k, v]) => (
-                <Bar key={k} name={k} value={v} />
+                <Bar key={k} name={k} value={v} scale={prefs.attrScale} />
               ))}
             </section>
           </>

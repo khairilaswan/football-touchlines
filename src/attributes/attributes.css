@@ -26,3 +26,14 @@
   font-variant-numeric: tabular-nums;
   font-weight: 600;
 }
+.attr-arrow {
+  display: inline-block;
+  margin-right: 4px;
+  font-size: 10px;
+  line-height: 1;
+  vertical-align: middle;
+}
+.attr-arrow.strong-up { color: #22c55e; }
+.attr-arrow.up { color: #4ade80; }
+.attr-arrow.down { color: #fb923c; }
+.attr-arrow.strong-down { color: #ef4444; }

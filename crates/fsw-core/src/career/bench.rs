@@ -282,19 +282,35 @@ pub fn read_game(world: &World, career: &Career, session: &LiveSession, staff: I
             Some(format!("there's not much in it on chances ({:.1} to {:.1} xG)", us.xg, them.xg))
         }
     };
-    let mut tired: Vec<_> = mine.iter().filter(|p| p.fitness < 0.6 && p.position != Position::GK).collect();
-    tired.sort_by(|a, b| a.fitness.total_cmp(&b.fitness));
+    // Tiered fatigue: <= 65% (or overdrafting) is urgent; <= 72% after 60' warrants fresh legs (U4.2).
+    let tired_bar: f32 = if minute >= 60 { 0.72 } else { 0.65 };
+    let mut tired: Vec<_> = mine
+        .iter()
+        .filter(|p| p.position != Position::GK && (p.fitness <= tired_bar || p.overdrafting))
+        .collect();
+    tired.sort_by(|a, b| a.fitness.total_cmp(&b.fitness).then(a.energy.total_cmp(&b.energy)));
     let sub_fact = || -> Option<String> {
         if snap.subs_used[side] >= snap.max_subs {
             return Some("we've no changes left".into());
         }
-        if let Some(t) = tired.first() {
-            let pos = t.position;
-            return Some(match best_for(&subs, pos) {
-                Some(b) => format!("{} is running on empty ({}% fitness left); {} could come on for him", name(t.id), (t.fitness * 100.0).round(), name(b.id)),
-                None => format!("{} is running on empty but there's nobody like-for-like on the bench", name(t.id)),
+        // 1. Injured player always comes off first.
+        if let Some(inj) = mine.iter().find(|p| p.injured) {
+            return Some(match best_for(&subs, inj.position) {
+                Some(b) => format!("{} is carrying a knock — get {} on for him straight away", name(inj.id), name(b.id)),
+                None => format!("{} is carrying a knock and needs to come off", name(inj.id)),
             });
         }
+        // 2. Fatigued / overdrafting outfielder.
+        if let Some(t) = tired.first() {
+            let pos = t.position;
+            let pct = (t.fitness * 100.0).round();
+            let urgency = if t.fitness <= 0.62 || t.overdrafting { "running on empty" } else { "tiring" };
+            return Some(match best_for(&subs, pos) {
+                Some(b) => format!("{} is {urgency} ({pct}% fitness); {} could come on for fresh legs", name(t.id), name(b.id)),
+                None => format!("{} is {urgency} ({pct}% fitness) — worth bringing fresh legs on", name(t.id)),
+            });
+        }
+        // 3. Chasing a goal from 55'.
         if diff < 0 && minute >= 55 {
             if let Some(f) =
                 subs.iter().filter(|p| is_forward(p.natural_position)).max_by_key(|p| crate::worldgen::ability_for(p.natural_position, &p.attributes))
@@ -306,19 +322,49 @@ pub fn read_game(world: &World, career: &Career, session: &LiveSession, staff: I
                 });
             }
         }
-        if diff > 0 && minute >= 70 {
+        // 4. Cruising by 3+ from 70' (rest a key player) or protecting a lead from 72'.
+        if diff >= 3 && minute >= 70 {
+            if let Some(star) = mine.iter().filter(|p| p.position != Position::GK).min_by(|a, b| a.fitness.total_cmp(&b.fitness)) {
+                if let Some(b) = best_for(&subs, star.position) {
+                    return Some(format!("game's won — we can rest {} ({}% fitness) and give {} minutes", name(star.id), (star.fitness * 100.0).round(), name(b.id)));
+                }
+            }
+        }
+        if diff > 0 && minute >= 72 {
             if let Some(d) = subs.iter().filter(|p| matches!(p.natural_position, Position::CB | Position::DM)).max_by_key(|p| p.attributes.tackling) {
                 return Some(format!("to see it out, {} would shore us up", name(d.id)));
             }
         }
+        // 5. Poor outfielder from 35'.
         if let Some(r) =
-            mine.iter().filter(|p| p.position != Position::GK && minute >= 30).min_by(|a, b| a.rating.total_cmp(&b.rating)).filter(|p| p.rating < 6.3)
+            mine.iter().filter(|p| p.position != Position::GK && minute >= 35).min_by(|a, b| a.rating.total_cmp(&b.rating)).filter(|p| p.rating < 6.3)
         {
             return Some(format!("{} is having a poor game ({:.1}); worth thinking about", name(r.id), r.rating));
         }
-        Some("nobody needs to come off yet; I'd hold the changes".into())
+        // 6. Late game (75'+) with unused subs: always recommend fresh legs for the most fatigued outfielder.
+        if minute >= 75 {
+            if let Some(low) = mine.iter().filter(|p| p.position != Position::GK).min_by(|a, b| a.fitness.total_cmp(&b.fitness)) {
+                let pct = (low.fitness * 100.0).round();
+                return Some(match best_for(&subs, low.position) {
+                    Some(b) => format!("late on with subs left — {} is down to {pct}% fitness; {} would give us fresh legs", name(low.id), name(b.id)),
+                    None => format!("late on with subs left — {} ({pct}% fitness) is the most fatigued outfielder", name(low.id)),
+                });
+            }
+        }
+        Some("everyone's still sharp enough; I'd hold the changes for now".into())
     };
-    let booked = || mine.iter().find(|p| p.yellow > 0).map(|p| format!("{} is on a yellow, one rash tackle and we're down to ten", name(p.id)));
+    // Smart yellow-card risk (U4.2): defenders/DMs on a yellow are high risk; strikers/wingers rarely get a 2nd yellow unless hot-headed/dirty.
+    let booked = || {
+        mine.iter()
+            .filter(|p| p.yellow > 0 && p.position != Position::GK)
+            .find(|p| {
+                let is_def = matches!(p.position, Position::CB | Position::DM | Position::LB | Position::RB);
+                let is_mid = matches!(p.position, Position::CM);
+                let dirty_or_hot = world.player(p.id).is_some_and(|x| x.hidden.dirtiness >= 70 || x.hidden.personality.temperament <= 35);
+                is_def || (is_mid && (dirty_or_hot || p.fitness < 0.70)) || dirty_or_hot
+            })
+            .map(|p| format!("{} is on a yellow in a high-tackle role — one late challenge and we're down to ten", name(p.id)))
+    };
     let suggestion = || snap.suggestions[side].first().map(|s| s.text.trim_end_matches('.').to_string());
     match topic {
         Topic::General => {
@@ -351,7 +397,7 @@ pub fn read_game(world: &World, career: &Career, session: &LiveSession, staff: I
                 let extra = if p.overdrafting { ", overdrafting" } else { "" };
                 facts.push(format!("{} is at {}% fitness ({}% energy{})", name(p.id), (p.fitness * 100.0).round(), (p.energy * 100.0).round(), extra));
             }
-            for p in mine.iter().filter(|p| p.overdrafting && p.fitness >= 0.6).take(1) {
+            for p in mine.iter().filter(|p| p.overdrafting && p.fitness > tired_bar).take(1) {
                 facts.push(format!("{} is redlining on empty energy ({}% fitness)", name(p.id), (p.fitness * 100.0).round()));
             }
             if tired.is_empty() && !mine.iter().any(|p| p.overdrafting) {
@@ -382,11 +428,15 @@ pub fn read_game(world: &World, career: &Career, session: &LiveSession, staff: I
         Topic::Keeper => {
             if let Some(gk) = mine.iter().find(|p| p.position == Position::GK) {
                 facts.push(format!("{} has a {:.1} rating so far", name(gk.id), gk.rating));
+                if gk.injured || gk.rating < 5.5 {
+                    if let Some(g) = subs.iter().find(|p| p.natural_position == Position::GK) {
+                        facts.push(format!("{} is struggling — {} is ready on the bench if we need to switch keepers", name(gk.id), name(g.id)));
+                    }
+                } else {
+                    facts.push(format!("{} is doing fine in goal, no reason to touch the keeper", name(gk.id)));
+                }
             }
             facts.push(format!("they've had {} on target and scored {}", them.on_target, snap.score[1 - side]));
-            if let Some(g) = subs.iter().find(|p| p.natural_position == Position::GK) {
-                facts.push(format!("{} is on the bench if we need him", name(g.id)));
-            }
         }
     }
     // A poor reader of the game only picks up the obvious.
@@ -427,7 +477,7 @@ pub fn staff_classic(world: &World, staff: Id, facts: &[String], seed: &str) -> 
     let Some(s) = world.staff.iter().find(|s| s.id == staff) else { return facts.join(". ") };
     let p = &s.personality;
     let (open, close): (&[&str], &[&str]) = if v(p.self_confidence) >= 65 || v(p.independence) >= 70 {
-        (&["Honestly, boss?", "I'll be straight with you.", "Right."], &["That's what I'd do.", "Your call, but I'm sure of it.", ""])
+        (&["Straight up, boss:", "I'll be blunt.", "Right."], &["That's what I'd do.", "Your call, but I'm sure of it.", ""])
     } else if v(p.self_confidence) < 40 {
         (&["I might be wrong, but", "Hard to say, gaffer, but", "Er, from here,"], &["Just my view.", "If that helps.", ""])
     } else if v(p.extroversion) >= 65 {
@@ -586,7 +636,7 @@ pub fn bench_prompt(
     );
     match who {
         Who::Staff(_) => system.push_str(
-            "You sit next to the manager in the dugout. He leans over to ask you something. Answer in one to three short spoken sentences, over the noise of the crowd, in your own way. Use only these observations of yours, and do not invent others: ",
+            "You sit next to the manager in the dugout. He leans over to ask you something. Answer in one to three short spoken sentences, over the noise of the crowd, in your own way. Never suggest substituting a healthy goalkeeper unless he is injured or playing catastrophically (< 5.5). Use only these observations of yours, and do not invent others: ",
         ),
         _ => system.push_str("You are a substitute on the bench. The manager talks to you. Answer as yourself in one or two short spoken sentences; you may start with a short action in square brackets. What you know: "),
     }
@@ -596,10 +646,10 @@ pub fn bench_prompt(
         system.push_str(&format!(" What happens has been decided: \"{landed}\" Match it."));
     }
     if ask == Ask::Ready {
-        system.push_str(" He asks if you're ready: answer honestly from what you know about your warm-up and fitness.");
+        system.push_str(" He asks if you're ready: answer directly from what you know about your warm-up and fitness.");
     }
     system.push_str(
-        " Answer the manager's newest question itself: pick the observations that fit it, not all of them. Talk like real football people: natural, specific, never generic. No narration outside brackets, no lists. Never mention being an AI.",
+        " Answer the manager's newest question itself: pick the observations that fit it, not all of them. Talk like real football people: natural, specific, never generic, and avoid filler openers like 'Honestly'. No narration outside brackets, no lists. Never mention being an AI.",
     );
     // Earlier lines go in as a record, never as the model's own turns:
     // small models copy their earlier replies word for word otherwise.
