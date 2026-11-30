@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { api } from "../../api";
 import type { Approach, TalkKind, TalkView } from "../../types";
 import type { Topic } from "../../agenda/types";
@@ -347,8 +348,8 @@ export default function ChatDialog({ kind, opening, resumeId, onClose }: { kind:
   };
   const moodOf = (w: Who): number | undefined => (w.kind === "user" ? undefined : lastMood.get(`${w.kind}:${w.id}`));
 
-  return (
-    <div className="modal-backdrop" onMouseDown={(e) => e.target === e.currentTarget && walkAway()}>
+  return createPortal(
+    <div className="modal-backdrop chat-backdrop" onMouseDown={(e) => e.target === e.currentTarget && walkAway()}>
       <div className={`modal huge chat chat2 ${expanded ? "expanded" : ""}`} role="dialog" aria-label="Conversation">
         <button
           type="button"
@@ -804,7 +805,8 @@ export default function ChatDialog({ kind, opening, resumeId, onClose }: { kind:
           }}
         />
       )}
-    </div>
+    </div>,
+    document.body,
   );
 }
 

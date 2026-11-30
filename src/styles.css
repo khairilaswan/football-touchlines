@@ -158,7 +158,7 @@ dd { margin: 0; }
 .tabs button.active { color: var(--text); border-bottom-color: var(--accent); font-weight: 600; }
 
 /* Player drawer */
-.drawer-backdrop { position: fixed; inset: 0; background: #00000055; display: flex; justify-content: flex-end; }
+.drawer-backdrop { position: fixed; inset: 0; background: #00000055; display: flex; justify-content: flex-end; z-index: 750; }
 .drawer { width: min(440px, 100vw); height: 100%; overflow: auto; background: var(--surface); border-left: 1px solid var(--border); padding: 20px; position: relative; transition: width 0.16s ease; }
 .drawer.expanded { width: min(1100px, 96vw); }
 .drawer h2 { font-size: 20px; padding-right: 64px; }
@@ -195,7 +195,8 @@ select { font: inherit; color: var(--text); background: var(--surface); border: 
 .tag.bad { background: #b3261e22; color: var(--negative); }
 .tag.warn { background: #c9a22733; }
 
-.modal-backdrop { position: fixed; inset: 0; background: #00000066; display: grid; place-items: center; z-index: 20; padding: 16px; }
+.modal-backdrop { position: fixed; inset: 0; background: #00000066; display: grid; place-items: center; z-index: 820; padding: 16px; }
+.modal-backdrop.chat-backdrop { z-index: 810; }
 .modal { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 22px; width: min(520px, 100%); position: relative; display: grid; gap: 10px; }
 .modal.expanded { width: calc(100vw - 24px) !important; max-width: none !important; height: calc(100vh - 24px) !important; max-height: none !important; }
 .modal p { margin: 0; }

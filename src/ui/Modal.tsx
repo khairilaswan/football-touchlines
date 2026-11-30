@@ -1,4 +1,5 @@
 import { CSSProperties, ReactNode, useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 
 /** A dialog over the screen; Escape or the backdrop closes it. */
 export default function Modal({
@@ -39,7 +40,7 @@ export default function Modal({
     window.addEventListener("keydown", key);
     return () => window.removeEventListener("keydown", key);
   }, [onClose]);
-  return (
+  return createPortal(
     <div ref={backdrop} className="modal-backdrop" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
       <div
         className={`modal ${size ?? ""} ${className ?? ""} ${expanded ? "expanded" : ""}`}
@@ -65,6 +66,7 @@ export default function Modal({
         {children}
         {footer && <div className="row end">{footer}</div>}
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }
