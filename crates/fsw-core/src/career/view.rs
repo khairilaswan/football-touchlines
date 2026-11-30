@@ -1357,6 +1357,8 @@ pub struct PlayerProfile {
     pub scout_ready: Option<Date>,
     /// True once the club has a completed scout report/opinion on this player.
     pub has_scout_report: bool,
+    /// Recent per-attribute training trend (-2..=+2) for FM-style progress arrows.
+    pub training_deltas: std::collections::BTreeMap<&'static str, i8>,
 }
 
 /// Everything the player profile shows, from the career's point of view.
@@ -1506,11 +1508,33 @@ pub fn player_profile(world: &World, career: &Career, player_id: Id) -> Option<P
         && (career.scouting.opinions.iter().any(|o| o.player == player_id)
             || career.recruit.reports.iter().any(|r| r.player_id == player_id)
             || knowledge >= 100);
+    let mut training_deltas = std::collections::BTreeMap::new();
+    if own {
+        if let Some(pt) = career.training.players.get(&player_id) {
+            for (&attr_name, &prog) in crate::model::Attributes::NAMES.iter().zip(pt.progress.iter()) {
+                let d: i8 = if prog >= 0.45 {
+                    2
+                } else if prog >= 0.12 {
+                    1
+                } else if prog <= -0.45 {
+                    -2
+                } else if prog <= -0.12 {
+                    -1
+                } else {
+                    0
+                };
+                if d != 0 {
+                    training_deltas.insert(attr_name, d);
+                }
+            }
+        }
+    }
     Some(PlayerProfile {
         traits,
         hidden_known,
         scout_ready,
         has_scout_report,
+        training_deltas,
         potential_hint,
         knowledge,
         attribute_ranges,

@@ -6,6 +6,7 @@ import Face from "../components/Face";
 import { ClubLink } from "./GameNav";
 import { NationLink } from "../intl/NationLink";
 import { recruitApi } from "../recruitment/api";
+import { formatAttr, usePrefs } from "./prefs";
 
 const RADAR_AXES: [string, (a: Record<string, number>) => number][] = [
   ["Pace", (a) => Math.round(((a.pace ?? 50) + (a.acceleration ?? 50)) / 2)],
@@ -57,6 +58,7 @@ export default function PlayerCompareDialog({
   initialPlayerBId?: Id | null;
   onClose: () => void;
 }) {
+  const [prefs] = usePrefs();
   const [a, setA] = useState<PlayerProfile | null>(null);
   const [b, setB] = useState<PlayerProfile | null>(null);
   const [query, setQuery] = useState("");
@@ -267,8 +269,8 @@ export default function PlayerCompareDialog({
                   <td className="num">{b.detail.player.appearance.height_cm} cm · {b.detail.player.foot}</td>
                 </tr>
                 {COMPARE_ATTRS.map((k) => {
-                  const va = aAttrs[k] ?? 0;
-                  const vb = bAttrs[k] ?? 0;
+                  const va = formatAttr(aAttrs[k] ?? 0, prefs.attrScale);
+                  const vb = formatAttr(bAttrs[k] ?? 0, prefs.attrScale);
                   const diff = va - vb;
                   return (
                     <tr key={k}>

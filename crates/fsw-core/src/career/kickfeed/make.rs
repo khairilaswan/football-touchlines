@@ -1060,6 +1060,74 @@ pub fn after_match(world: &World, career: &mut Career, f: &Fixture, outcome: &Ma
             publish(world, career, d);
         }
     }
+    // Viral U5 signature match moments -> pundit/fan Kickfeed buzz.
+    let mut viral_posts = 0u8;
+    for note in &outcome.notes {
+        if viral_posts >= 2 {
+            break;
+        }
+        use crate::matchsim::engine::NoteKind as NK;
+        let maybe_line: Option<(Id, String, Tone, u8)> = match &note.kind {
+            NK::OlympicGoal { taker } => Some((
+                *taker,
+                format!("AN OLYMPIC GOAL directly from the corner flag by {} in {}! Pure magic. #GoalOfTheSeason", first(world, Who::Player(*taker)), score),
+                Tone::Happy,
+                8,
+            )),
+            NK::Panenka { taker, scored: true } => Some((
+                *taker,
+                format!("Ice in the veins! {} just pulled off a Panenka penalty in {}. Unbelievable nerve.", first(world, Who::Player(*taker)), score),
+                Tone::Happy,
+                7,
+            )),
+            NK::Panenka { taker, scored: false } => Some((
+                *taker,
+                format!("{} tried a Panenka in {} and the keeper caught it standing still... you cannot live that down.", first(world, Who::Player(*taker)), score),
+                Tone::Funny,
+                7,
+            )),
+            NK::ScorpionKick { shooter } => Some((
+                *shooter,
+                format!("Did {} seriously just attempt a scorpion kick in {}?! Instant highlight reel.", first(world, Who::Player(*shooter)), score),
+                Tone::Happy,
+                7,
+            )),
+            NK::BicycleKick { shooter } => Some((
+                *shooter,
+                format!("Overhead bicycle kick attempt from {} in {} — the whole stadium gasped!", first(world, Who::Player(*shooter)), score),
+                Tone::Happy,
+                6,
+            )),
+            NK::Nutmeg { attacker, defender } => Some((
+                *attacker,
+                format!("Filthy nutmeg from {} on {} in {}! Someone check on the defender.", first(world, Who::Player(*attacker)), first(world, Who::Player(*defender)), score),
+                Tone::Funny,
+                5,
+            )),
+            NK::GoalLineClearance { defender } => Some((
+                *defender,
+                format!("Heroic goal-line clearance by {} in {}! Worth a goal on its own.", first(world, Who::Player(*defender)), score),
+                Tone::Happy,
+                6,
+            )),
+            NK::DoubleSave { keeper } => Some((
+                *keeper,
+                format!("Sensational double save by {} in {}! Brick wall between the sticks.", first(world, Who::Player(*keeper)), score),
+                Tone::Happy,
+                6,
+            )),
+            _ => None,
+        };
+        if let Some((pid, text, tone, imp)) = maybe_line {
+            let d = Draft::new(Author::Club(club), K::Goal, tone, text, imp)
+                .at(ft + 25 + u16::from(viral_posts) * 35)
+                .tag(Author::Player(pid))
+                .fixture(f.id)
+                .topic(format!("Match highlight in {score}"));
+            publish(world, career, d);
+            viral_posts += 1;
+        }
+    }
     // A journalist's verdict.
     if let Some(j) = pick_journalist(world, &mut rng) {
         let verdict = match gf.cmp(&ga) {

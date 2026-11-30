@@ -724,6 +724,53 @@ fn monthly_awards(world: &World, career: &mut Career) {
         }
     }
 
+    // Goal of the Month: best scorer weighted by technique, flair, and long shots.
+    let mut best_goal: Option<(Id, f32, u16)> = None;
+    for (&p, now) in &current {
+        let was = base.get(&p).copied().unwrap_or_default();
+        let goals = now.goals.saturating_sub(was.goals);
+        if goals == 0 {
+            continue;
+        }
+        let Some(pl) = world.player(p) else { continue };
+        let flair_score = f32::from(pl.attributes.technique) * 0.4
+            + f32::from(pl.attributes.flair) * 0.35
+            + f32::from(pl.attributes.long_shots) * 0.25
+            + f32::from(goals).min(5.0) * 4.5
+            + ((p.wrapping_mul(31).wrapping_add(u32::from(month_start.month) * 17)) % 19) as f32;
+        if best_goal.is_none_or(|b| flair_score > b.1) {
+            best_goal = Some((p, flair_score, goals));
+        }
+    }
+    if let Some((p, _, goals)) = best_goal {
+        let club = world.player(p).and_then(|x| x.club_id).unwrap_or(0);
+        let name = player_name(world, p);
+        let cname = club_name(world, club);
+        let detail = format!("Voted best strike ({goals} goal{} in {month_name})", if goals == 1 { "" } else { "s" });
+        career.extra.awards.monthly.push(super::extra::awards::MonthlyAward {
+            month: month_label.clone(),
+            competition: comp.clone(),
+            award: "Goal of the Month".into(),
+            winner: name.clone(),
+            club: cname.clone(),
+            detail: detail.clone(),
+        });
+        career.news.push(
+            today,
+            Category::Award,
+            format!("{name} wins {comp} Goal of the Month"),
+            format!("{name} of {cname} has claimed the {month_name} Goal of the Month award."),
+            "League office".into(),
+            vec![club],
+            vec![p],
+            if club == career.club_id { 4 } else { 2 },
+        );
+        if club == career.club_id {
+            career.talk.shift_mood(p, 3);
+            career.message("League office", "Goal of the Month!", format!("{name} won {comp} Goal of the Month for {month_name}!"));
+        }
+    }
+
     // Manager: most league points in the month.
     let clubs = league_clubs(world, career);
     let mut points: BTreeMap<Id, (u16, i32, u16)> = BTreeMap::new();

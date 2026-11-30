@@ -433,6 +433,38 @@ export default function PlayerProfile({
                 </button>
               )
             )}
+            {!p.own && onContact && (
+              <>
+                <button
+                  type="button"
+                  className="secondary small"
+                  onClick={() => onContact({ kind: "player", player: playerId })}
+                  data-tip="Approach this player directly (legal for Bosman/free agents; risky tapping-up otherwise)"
+                >
+                  Approach player
+                </button>
+                {d.agent && (
+                  <button
+                    type="button"
+                    className="secondary small"
+                    onClick={() => onContact({ kind: "agent", player: playerId })}
+                    data-tip={`Sound out ${d.agent} on interest and wage expectations`}
+                  >
+                    Call agent
+                  </button>
+                )}
+                {d.age <= 19 && (
+                  <button
+                    type="button"
+                    className="secondary small"
+                    onClick={() => onContact({ kind: "guardian", player: playerId })}
+                    data-tip="Speak with the player's parent/guardian about pathway and welfare"
+                  >
+                    Talk to parent
+                  </button>
+                )}
+              </>
+            )}
             <CompareFollowButtons playerId={playerId} playerName={`${pl.person.first_name} ${pl.person.last_name}`} />
             {notice && <span className="tag good">{notice}</span>}
             {p.listed && <span className="tag warn">Transfer listed</span>}
@@ -535,29 +567,42 @@ export default function PlayerProfile({
                       ) : (
                         (() => {
                           const e = pds?.effective?.[n];
-                          const delta = e !== undefined ? e - a[n] : 0;
-                          const boosted = delta !== 0;
+                          const pdsDelta = e !== undefined ? e - a[n] : 0;
+                          const trainDelta = p.training_deltas?.[n] ?? 0;
+                          const boosted = pdsDelta !== 0;
+                          const combinedScore = pdsDelta + trainDelta * 3;
                           const arrow =
-                            delta >= 6
+                            combinedScore >= 6
                               ? { sym: "▲", cls: "strong-up" }
-                              : delta > 0
+                              : combinedScore > 0
                                 ? { sym: "↗", cls: "up" }
-                                : delta <= -6
+                                : combinedScore <= -6
                                   ? { sym: "▼", cls: "strong-down" }
-                                  : delta < 0
+                                  : combinedScore < 0
                                     ? { sym: "↘", cls: "down" }
                                     : null;
                           const shownVal = formatAttr(boosted ? e! : a[n], prefs.attrScale);
                           const baseVal = formatAttr(a[n], prefs.attrScale);
-                          const sign = delta > 0 ? "+" : "";
+                          const parts: string[] = [];
+                          if (trainDelta !== 0) {
+                            const tLabel =
+                              trainDelta >= 2
+                                ? "rising strongly"
+                                : trainDelta > 0
+                                  ? "rising"
+                                  : trainDelta <= -2
+                                    ? "declining sharply"
+                                    : "dipping";
+                            parts.push(`Training: ${tLabel}`);
+                          }
+                          if (boosted) {
+                            const sign = pdsDelta > 0 ? "+" : "";
+                            parts.push(`PDS: ${shownVal} now (base ${baseVal}, ${sign}${pdsDelta} raw) from ${pds!.states.map((s) => s.name).join(", ")}`);
+                          }
                           return (
                             <span
                               className={`v ${tier(a[n])} ${boostClass(a[n], e)}`}
-                              data-tip={
-                                boosted
-                                  ? `${shownVal} now (base ${baseVal}, ${sign}${delta} raw) — from: ${pds!.states.map((s) => s.name).join(", ")}`
-                                  : undefined
-                              }
+                              data-tip={parts.length > 0 ? parts.join(" · ") : undefined}
                             >
                               {arrow && (
                                 <span className={`attr-arrow ${arrow.cls}`} aria-hidden="true">
