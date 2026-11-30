@@ -1868,6 +1868,14 @@ fn finish(career: &mut Career, id: u32, status: Status, text: String) {
 
 // ------------------------------------------------------------ continue
 
+/// Structured details when someone knocks on the manager's office door.
+#[derive(Debug, Clone, Serialize)]
+pub struct KnockInfo {
+    pub who: crate::talk::Who,
+    pub request_id: u32,
+    pub name: String,
+}
+
 /// What Continue did.
 #[derive(Debug, Clone, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -1879,6 +1887,9 @@ pub enum Step {
         entry: Option<u32>,
         /// A meeting for the player to hold now.
         hold: bool,
+        /// Optional office-door knock details so the UI can show action buttons.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        knock: Option<KnockInfo>,
     },
     /// Something is coming up. Continue stops once to say what, where and
     /// when; Continue again goes to it.
@@ -2076,8 +2087,8 @@ pub fn next(world: &mut World, career: &mut Career, pack: &crate::pack::Pack) ->
     refresh(career);
     crate::talk::life::ensure_plans(world, career);
     // Someone at the office door stops the day once.
-    if let Some(text) = crate::talk::initiative::knock(world, career) {
-        return Step::Event { text, entry: None, hold: false };
+    if let Some((text, who, request_id, name)) = crate::talk::initiative::knock_detail(world, career) {
+        return Step::Event { text, entry: None, hold: false, knock: Some(KnockInfo { who, request_id, name }) };
     }
     // After the match, the clock is at the final whistle.
     if let Some(end) = match_today(career, career.date).filter(|f| f.result.is_some()).map(|f| f.ko() + 115) {
@@ -2113,7 +2124,7 @@ pub fn next(world: &mut World, career: &mut Career, pack: &crate::pack::Pack) ->
                     "You arrive at {}{how} and take your seat in the directors' box for the game against {opp}. The result comes in at the end of the day.",
                     v.town
                 );
-                return Step::Event { text, entry: None, hold: false };
+                return Step::Event { text, entry: None, hold: false, knock: None };
             }
             Next::Entry(e) => {
                 if !e.announced {
@@ -2156,10 +2167,11 @@ pub fn next(world: &mut World, career: &mut Career, pack: &crate::pack::Pack) ->
                                 text: format!("{left}{} at the {}, {at}{how}. {}", e.kind.title(), place.title().to_lowercase(), h.text),
                                 entry: Some(e.id),
                                 hold: false,
+                                knock: None,
                             },
                             Err(t) => {
                                 finish(career, e.id, Status::Missed, t.clone());
-                                Step::Event { text: t, entry: Some(e.id), hold: false }
+                                Step::Event { text: t, entry: Some(e.id), hold: false, knock: None }
                             }
                         };
                     }
@@ -2171,6 +2183,7 @@ pub fn next(world: &mut World, career: &mut Career, pack: &crate::pack::Pack) ->
                             text: format!("{left}{} at the {}, {at}{how}. Everyone is waiting.", e.kind.title(), place.title().to_lowercase()),
                             entry: Some(e.id),
                             hold: true,
+                            knock: None,
                         };
                     }
                     Kind::Training | Kind::Academy => match attend(world, career) {
@@ -2205,7 +2218,7 @@ pub fn next(world: &mut World, career: &mut Career, pack: &crate::pack::Pack) ->
                     }
                     _ => String::new(),
                 };
-                return Step::Event { text: format!("{left}{text}"), entry: Some(e.id), hold: false };
+                return Step::Event { text: format!("{left}{text}"), entry: Some(e.id), hold: false, knock: None };
             }
         }
     }
@@ -2241,6 +2254,7 @@ pub fn next(world: &mut World, career: &mut Career, pack: &crate::pack::Pack) ->
             ),
             entry: None,
             hold: false,
+            knock: None,
         };
     }
     Step::Day { stop: super::advance_day(world, career, pack) }

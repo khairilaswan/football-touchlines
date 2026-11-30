@@ -640,26 +640,42 @@ export interface OfficialsState {
   refAngle: number;
   ar1X: number;
   ar2X: number;
+  /** Low-pass smoothed centre of play so the referee reads phases instead of chasing every pass. */
+  playX: number;
+  playY: number;
+  /** Previous ball position (metres) for ball-velocity passing-lane sidestep detection. */
+  prevBx: number;
+  prevBy: number;
   lastFrame: number;
   lastFlip: boolean;
 }
 
 export function createOfficialsState(L: number, W: number): OfficialsState {
   return {
-    refX: L * 0.46,
-    refY: W * 0.58,
+    refX: L * 0.45,
+    refY: W * 0.56,
     refAngle: 0,
     ar1X: L * 0.62,
     ar2X: L * 0.38,
+    playX: L * 0.5,
+    playY: W * 0.5,
+    prevBx: L * 0.5,
+    prevBy: W * 0.5,
     lastFrame: -1,
     lastFlip: false,
   };
 }
 
 /**
- * Smoothly advances the Referee (FIFA diagonal system of control, velocity-limited,
- * ZERO teleporting!) and the 2 Assistant Referees tracking the actual 2nd-last
- * defender offside line on their respective halves.
+ * Smoothly advances the Referee using the real-life FIFA Diagonal System of Control:
+ * - Works a flexible bottom-left <-> top-right diagonal keeping play between
+ *   himself and the lead Assistant Referee.
+ * - Tracks a smoothed centre of play with a comfortable viewing pocket (~11-19m)
+ *   and natural walk/jog/sprint gait (NO artificial repulsion ring around the ball).
+ * - Takes a small 2.5-3.2m perpendicular sidestep only when a fast pass travels
+ *   directly through his spot.
+ * - Holds the diagonal corner/edge of the penalty area during box play and
+ *   moves calmly to standard FIFA spots on set pieces.
  */
 export function stepOfficials(
   st: OfficialsState,
@@ -677,38 +693,123 @@ export function stepOfficials(
     leftOffsideLineX: number;
     /** Optional spot (foul / card / penalty) the referee jogs close to. */
     incidentSpot?: { x: number; y: number } | null;
+    /** Optional active set-piece kind for standard FIFA positioning. */
+    setPiece?: "corner" | "free_kick" | "penalty" | "goal_kick" | "kickoff" | null;
   },
 ): OfficialsState {
-  const { bxM, byM, L, W, viewFrame, fps, flip, rightOffsideLineX, leftOffsideLineX, incidentSpot } = opts;
+  const { bxM, byM, L, W, viewFrame, fps, flip, rightOffsideLineX, leftOffsideLineX, incidentSpot, setPiece } = opts;
 
-  // Smooth diagonal-system target: continuous across mid-pitch (no sign-flip jump!).
-  const u = Math.max(0, Math.min(1, bxM / L));
-  const diagY = W * (0.76 - 0.52 * u); // diagonal from bottom-left to top-right
+  // Snap cleanly on initial frame, scrub/seek jumps (> 2.5s), or half-time end-change.
+  const df = Math.abs(viewFrame - st.lastFrame);
+  const dt = st.lastFrame < 0 || df > fps * 2.5 || flip !== st.lastFlip ? -1 : Math.min(0.25, Math.max(0.008, df / Math.max(1, fps)));
+
+  // Smooth the centre of play (~1.1s time constant) so quick sideways passes don't jerk the ref.
+  if (dt < 0) {
+    st.playX = bxM;
+    st.playY = byM;
+    st.prevBx = bxM;
+    st.prevBy = byM;
+  } else {
+    const alpha = Math.min(1, dt * 1.15);
+    st.playX += (bxM - st.playX) * alpha;
+    st.playY += (byM - st.playY) * alpha;
+  }
+
+  // Ball velocity (m/s) for passing-lane awareness.
+  const bvx = dt > 0 ? (bxM - st.prevBx) / dt : 0;
+  const bvy = dt > 0 ? (byM - st.prevBy) / dt : 0;
+  const bSpd = Math.hypot(bvx, bvy);
+  st.prevBx = bxM;
+  st.prevBy = byM;
+
+  // FIFA flexible diagonal: bottom-left (0.20L, 0.72W) <-> top-right (0.80L, 0.28W).
+  const u = Math.max(0, Math.min(1, st.playX / L));
+  const diagY = W * (0.72 - 0.44 * u);
+
   let targetRefX: number;
   let targetRefY: number;
+
   if (incidentSpot) {
+    // Walk/jog up to ~4m from the foul/card spot to manage players.
     const dx = st.refX - incidentSpot.x;
     const dy = st.refY - incidentSpot.y;
     const d = Math.hypot(dx, dy) || 1;
-    targetRefX = Math.max(3, Math.min(L - 3, incidentSpot.x + (dx / d) * 3.6));
-    targetRefY = Math.max(3, Math.min(W - 3, incidentSpot.y + (dy / d) * 3.6));
+    targetRefX = Math.max(4, Math.min(L - 4, incidentSpot.x + (dx / d) * 4.0));
+    targetRefY = Math.max(4, Math.min(W - 4, incidentSpot.y + (dy / d) * 4.0));
+  } else if (setPiece === "penalty") {
+    // Outside the penalty area, off to the diagonal side of the penalty arc.
+    const rightEnd = bxM > L * 0.5;
+    targetRefX = rightEnd ? L - 19.5 : 19.5;
+    targetRefY = rightEnd ? W * 0.34 : W * 0.66;
+  } else if (setPiece === "corner") {
+    // Edge of the penalty area on the opposite/diagonal side with clear view of goalmouth & AR.
+    const rightEnd = bxM > L * 0.5;
+    const topCorner = byM < W * 0.5;
+    targetRefX = rightEnd ? L - 18.0 : 18.0;
+    targetRefY = topCorner ? W * 0.68 : W * 0.32;
+  } else if (setPiece === "goal_kick") {
+    // Midfield third on the diagonal side, ready for the drop zone.
+    const rightEnd = bxM > L * 0.5;
+    targetRefX = rightEnd ? L * 0.58 : L * 0.42;
+    targetRefY = rightEnd ? W * 0.44 : W * 0.56;
+  } else if (setPiece === "kickoff") {
+    targetRefX = L * 0.46;
+    targetRefY = W * 0.60;
   } else {
-    // Trail play slightly behind & on the diagonal side opposite the touchline of the ball.
-    const behindX = (0.5 - u) * 14.0;
-    const idealX = bxM + behindX * 0.55;
-    const idealY = byM * 0.45 + diagY * 0.55;
-    // Keep at least 7.5m clear of the ball so he stays out of passing lanes.
-    const dx = idealX - bxM;
-    const dy = idealY - byM;
-    const distBall = Math.hypot(dx, dy);
-    if (distBall < 8.5) {
-      const ang = distBall > 0.2 ? Math.atan2(dy, dx) : Math.atan2(diagY - byM, L * 0.5 - bxM);
-      targetRefX = bxM + Math.cos(ang) * 9.5;
-      targetRefY = byM + Math.sin(ang) * 9.5;
+    // Open play: stay slightly behind/inside play on the diagonal, keeping play between ref & AR.
+    const inRightBox = st.playX > L - 18 && Math.abs(st.playY - W * 0.5) < 22;
+    const inLeftBox = st.playX < 18 && Math.abs(st.playY - W * 0.5) < 22;
+    if (inRightBox) {
+      // Hold near the top-left corner/edge of the right penalty area.
+      targetRefX = L - 19.5;
+      targetRefY = W * 0.27;
+    } else if (inLeftBox) {
+      // Hold near the bottom-right corner/edge of the left penalty area.
+      targetRefX = 19.5;
+      targetRefY = W * 0.73;
     } else {
-      targetRefX = idealX;
-      targetRefY = idealY;
+      // Trail ~10-14m behind/central of smoothed play along the flexible diagonal.
+      const trailX = (0.5 - u) * 18.0;
+      const idealX = Math.max(14, Math.min(L - 14, st.playX + trailX * 0.65));
+      const idealY = Math.max(8, Math.min(W - 8, diagY * 0.68 + st.playY * 0.32));
+
+      // Viewing-pocket deadzone: if already 10-20m from the ball and reasonably near the
+      // diagonal pocket, hold calmly instead of micro-adjusting every frame.
+      const curBallD = Math.hypot(st.refX - bxM, st.refY - byM);
+      const curIdealD = Math.hypot(st.refX - idealX, st.refY - idealY);
+      if (curBallD >= 9.5 && curBallD <= 21.0 && curIdealD < 7.5) {
+        targetRefX = st.refX + (idealX - st.refX) * 0.25;
+        targetRefY = st.refY + (idealY - st.refY) * 0.25;
+      } else {
+        targetRefX = idealX;
+        targetRefY = idealY;
+      }
     }
+
+    // Passing-lane sidestep (ONLY if the ball is actually coming straight at the referee
+    // or passes within 3.2m): step ~2.8m perpendicularly out of the lane—never flee 9.5m!
+    const toRefX = st.refX - bxM;
+    const toRefY = st.refY - byM;
+    const distNow = Math.hypot(toRefX, toRefY);
+    if (bSpd > 4.0 && distNow < 16.0) {
+      const ux = bvx / bSpd;
+      const uy = bvy / bSpd;
+      const along = toRefX * ux + toRefY * uy;
+      if (along > 0 && along < 14.0) {
+        const perp = -toRefX * uy + toRefY * ux; // signed distance from ball ray
+        if (Math.abs(perp) < 2.6) {
+          const side = perp >= 0 ? 1 : -1;
+          targetRefX = st.refX + -uy * side * 3.0;
+          targetRefY = st.refY + ux * side * 3.0;
+        }
+      }
+    } else if (distNow < 3.4) {
+      // Gentle sidestep if play dribbles right onto his toes.
+      const ang = distNow > 0.2 ? Math.atan2(toRefY, toRefX) : Math.atan2(diagY - byM, L * 0.5 - bxM);
+      targetRefX = bxM + Math.cos(ang) * 4.2;
+      targetRefY = byM + Math.sin(ang) * 4.2;
+    }
+
     targetRefX = Math.max(5, Math.min(L - 5, targetRefX));
     targetRefY = Math.max(5, Math.min(W - 5, targetRefY));
   }
@@ -718,9 +819,6 @@ export function stepOfficials(
   // Linesman 2 (bottom-left): tracks deeper of left-side 2nd-last defender or ball, clamped [0.4 .. L/2].
   const targetAr2X = Math.min(L * 0.5, Math.max(0.4, Math.min(leftOffsideLineX, bxM)));
 
-  // Snap cleanly on initial frame, scrub/seek jumps (> 2s), or half-time end-change.
-  const df = Math.abs(viewFrame - st.lastFrame);
-  const dt = st.lastFrame < 0 || df > fps * 2.5 || flip !== st.lastFlip ? -1 : Math.min(0.25, Math.max(0.008, df / Math.max(1, fps)));
   if (dt < 0) {
     st.refX = targetRefX;
     st.refY = targetRefY;
@@ -728,31 +826,32 @@ export function stepOfficials(
     st.ar2X = targetAr2X;
     st.refAngle = Math.atan2(byM - st.refY, bxM - st.refX);
   } else {
-    // Velocity-limited smooth step for referee (max ~7.6 m/s sprint)
+    // Natural referee gait: walk (<4m), jog (4-14m), sprint (>14m on counter-attacks).
     const rdx = targetRefX - st.refX;
     const rdy = targetRefY - st.refY;
     const rd = Math.hypot(rdx, rdy);
-    const maxStep = 7.6 * dt;
-    const step = Math.min(rd * Math.min(1, dt * 3.8), maxStep);
-    if (rd > 0.05) {
+    const gaitSpeed = incidentSpot ? 5.2 : rd > 14 ? 6.8 : rd > 4.5 ? 4.2 : 2.1;
+    const maxStep = gaitSpeed * dt;
+    const step = Math.min(rd * Math.min(1, dt * 2.4), maxStep);
+    if (rd > 0.12) {
       st.refX += (rdx / rd) * step;
       st.refY += (rdy / rd) * step;
     }
-    // Smoothly turn to face the ball (or incident spot)
+    // Smoothly turn to face the ball (or incident spot).
     const lookX = incidentSpot ? incidentSpot.x : bxM;
     const lookY = incidentSpot ? incidentSpot.y : byM;
     const wantAng = Math.atan2(lookY - st.refY, lookX - st.refX);
     let diff = wantAng - st.refAngle;
     while (diff > Math.PI) diff -= Math.PI * 2;
     while (diff < -Math.PI) diff += Math.PI * 2;
-    st.refAngle += diff * Math.min(1, dt * 7);
+    st.refAngle += diff * Math.min(1, dt * 5.5);
 
-    // Velocity-limited smooth sprint for both linesmen (max ~8.5 m/s)
-    const arMax = 8.5 * dt;
+    // Velocity-limited smooth sprint for both linesmen (max ~8.2 m/s).
+    const arMax = 8.2 * dt;
     const move1 = targetAr1X - st.ar1X;
-    st.ar1X += Math.sign(move1) * Math.min(Math.abs(move1) * Math.min(1, dt * 5.2), arMax);
+    st.ar1X += Math.sign(move1) * Math.min(Math.abs(move1) * Math.min(1, dt * 5.0), arMax);
     const move2 = targetAr2X - st.ar2X;
-    st.ar2X += Math.sign(move2) * Math.min(Math.abs(move2) * Math.min(1, dt * 5.2), arMax);
+    st.ar2X += Math.sign(move2) * Math.min(Math.abs(move2) * Math.min(1, dt * 5.0), arMax);
   }
   st.lastFrame = viewFrame;
   st.lastFlip = flip;

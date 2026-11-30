@@ -28,7 +28,7 @@ import {
 } from "./live/pitchDraw";
 import { hull, teamShape, type Pt, type TeamShape } from "./live/teamShape";
 import { buildCommentary, DEFAULT_MOMENTS, keyFrames, MOMENT_CHOICES, type Line, type MomentKind, type OffsideMark, type Sample, type Who } from "./live/commentary";
-import { drawOffsideLine } from "./live/offside";
+import { drawLiveOffsideLine, drawOffsideLine } from "./live/offside";
 import TouchlineDock from "./live/TouchlineDock";
 import { Spoken } from "./live/TeamTalk";
 import LiveTableView, { type LiveResult } from "./live/LiveTable";
@@ -273,6 +273,27 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
     if (v === "off" || v === "lines" || v === "mine" || v === "theirs" || v === "both") return v;
     return localStorage.getItem("fsw.tac_overlay") === "1" ? "lines" : "off";
   });
+  const [offsideView, setOffsideView] = useState<"off" | "attacking" | "both">(() => {
+    const v = localStorage.getItem("fsw.offside_view");
+    return v === "attacking" || v === "both" ? v : "off";
+  });
+  type TickerPos = "below" | "bottom-center" | "bottom-left" | "bottom-right" | "top-center" | "top-left" | "top-right" | "hidden";
+  const [tickerPos, setTickerPos] = useState<TickerPos>(() => {
+    const v = localStorage.getItem("fsw.ticker_pos");
+    if (
+      v === "below" ||
+      v === "bottom-center" ||
+      v === "bottom-left" ||
+      v === "bottom-right" ||
+      v === "top-center" ||
+      v === "top-left" ||
+      v === "top-right" ||
+      v === "hidden"
+    ) {
+      return v;
+    }
+    return "below";
+  });
   const tacOverlay = blockView !== "off";
   // The block's numbers, eased over about a second of match time so they
   // can be read while play goes on.
@@ -312,6 +333,14 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
   useEffect(() => {
     localStorage.setItem("fsw.cam", cameraMode);
   }, [cameraMode]);
+
+  useEffect(() => {
+    localStorage.setItem("fsw.offside_view", offsideView);
+  }, [offsideView]);
+
+  useEffect(() => {
+    localStorage.setItem("fsw.ticker_pos", tickerPos);
+  }, [tickerPos]);
 
   useEffect(() => {
     localStorage.setItem("fsw.names", nameMode);
@@ -655,6 +684,27 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
   }, [frame, incident, dialog, replay, start.controls, side, name, teamName]);
 
   const ended = engineDone && frame >= frameCount - 1.01;
+  // Spacebar toggles pause/play during live match (and skips active replay),
+  // ignored while typing or when a modal/dialog is open.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.code !== "Space" && e.key !== " ") return;
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      const el = document.activeElement as HTMLElement | null;
+      if (el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.tagName === "SELECT" || el.isContentEditable)) return;
+      if (dialog || winOpen || fullTime || ordering !== null || momentsOpen || incident !== null) return;
+      if (ended || atBreak) return;
+      e.preventDefault();
+      if (replay) {
+        setReplay(null);
+      } else {
+        setPreMatch(false);
+        setPlaying((p) => !p);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [dialog, winOpen, fullTime, ordering, momentsOpen, incident, ended, atBreak, replay]);
   // The crowd: follows events & notes as they appear on screen, scaled by away support share & atmosphere.
   const awayShare = start.attendance && start.attendance > 0 ? (start.away_attendance ?? 0) / start.attendance : 0.08;
   const atmoMult =
@@ -1086,6 +1136,13 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
         : 0;
     const recentOffsideNote = notes.find((n) => n.kind.type === "offside" && viewFrame >= n.frame && viewFrame <= n.frame + fps * 3.8);
     const offsideSide: "right" | "left" | null = recentOffsideNote ? (bm >= L * 0.5 ? "right" : "left") : null;
+    const recentSetPieceNote = notes.find(
+      (n) =>
+        (n.kind.type === "corner" || n.kind.type === "free_kick" || n.kind.type === "penalty" || n.kind.type === "goal_kick") &&
+        viewFrame >= n.frame &&
+        viewFrame <= n.frame + fps * 3.2,
+    );
+    const setPiece = recentSetPieceNote ? (recentSetPieceNote.kind.type as "corner" | "free_kick" | "penalty" | "goal_kick") : viewFrame < fps * 1.5 ? "kickoff" : null;
 
     const officials = stepOfficials(officialsRef.current, {
       bxM: bm,
@@ -1098,6 +1155,7 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
       rightOffsideLineX,
       leftOffsideLineX,
       incidentSpot,
+      setPiece,
     });
     drawOfficials(ctx, officials, { L, W, ox, oy, sx, sy, r, offsideSide, whistlePulse });
 
@@ -1144,6 +1202,42 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
         diving,
         label,
       });
+    }
+    // Live toggleable FIFA Law 11 offside line(s)
+    if (offsideView !== "off" && !replay?.offside) {
+      const rightLaw11X = Math.max(L * 0.5, rightOffsideLineX, bm);
+      const leftLaw11X = Math.min(L * 0.5, leftOffsideLineX, bm);
+      const carrierTeam = carrierIdx >= 0 ? coords[carrierIdx]?.team ?? lastHolderTeamRef.current : lastHolderTeamRef.current;
+      const showRight = offsideView === "both" || carrierTeam === leftDefTeam || (carrierTeam === null && bm >= L * 0.5);
+      const showLeft = offsideView === "both" || carrierTeam === rightDefTeam || (carrierTeam === null && bm < L * 0.5);
+      if (showRight) {
+        const offsideAttackers = coords
+          .filter((c): c is NonNullable<typeof c> => c !== null && c.team === leftDefTeam && !c.gk && c.xm > rightLaw11X + 0.15)
+          .map((c) => ({ x: c.x, y: c.y }));
+        drawLiveOffsideLine(ctx, {
+          x: ox + rightLaw11X * sx,
+          topY: oy,
+          botY: oy + W * sy,
+          r,
+          colour: "rgba(255, 214, 10, 0.85)",
+          label: offsideView === "both" ? "OFFSIDE" : "OFFSIDE LINE",
+          offsidePlayers: offsideAttackers,
+        });
+      }
+      if (showLeft) {
+        const offsideAttackers = coords
+          .filter((c): c is NonNullable<typeof c> => c !== null && c.team === rightDefTeam && !c.gk && c.xm < leftLaw11X - 0.15)
+          .map((c) => ({ x: c.x, y: c.y }));
+        drawLiveOffsideLine(ctx, {
+          x: ox + leftLaw11X * sx,
+          topY: oy,
+          botY: oy + W * sy,
+          r,
+          colour: "rgba(96, 200, 255, 0.82)",
+          label: offsideView === "both" ? "OFFSIDE" : "OFFSIDE LINE",
+          offsidePlayers: offsideAttackers,
+        });
+      }
     }
     // In an offside replay: the line when the ball was played, and the man.
     if (replay?.offside && viewFrame >= replay.offside.pass - fps * 0.5) {
@@ -1350,7 +1444,7 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
     }
     blockEase.current = blocks.length > 0 ? { frame: viewFrame, v: eased } : null;
     }
-  }, [viewFrame, replay, frameCount, events, notes, home, away, known, shown, start, fl, trails, marks, box, periods, speech, liveHeatGrid, cameraMode, nameMode, tacOverlay, blockView, side, playing, atBreak, speed, varBanner, triggerCrowd]);
+  }, [viewFrame, replay, frameCount, events, notes, home, away, known, shown, start, fl, trails, marks, box, periods, speech, liveHeatGrid, cameraMode, nameMode, tacOverlay, blockView, offsideView, side, playing, atBreak, speed, varBanner, triggerCrowd]);
 
   const shownEvents = events.filter((e) => e.frame <= frame);
   const score = [0, 0];
@@ -1516,14 +1610,26 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
         players: snap?.players ?? null,
       });
     }
+    const homePos = baseTable?.rows.findIndex((r) => r.club_id === home.club_id);
+    const awayPos = baseTable?.rows.findIndex((r) => r.club_id === away.club_id);
+    const playerMeta: Record<number, { goals?: number; assists?: number; apps?: number; age?: number; position?: string }> = {};
+    for (const [id, k] of known.entries()) {
+      playerMeta[id] = {
+        position: k.player.natural_position,
+      };
+    }
     return buildCommentary(events, notes, samples, fps, who, start.pitch_length, start.pitch_width, {
       stadium: start.stadium,
       weather: String(start.weather),
       competition: start.competition,
       formations: [home.formation, away.formation],
+      referee: start.conditions?.referee_name,
+      attendance: start.attendance,
+      positions: [homePos !== undefined && homePos >= 0 ? homePos + 1 : null, awayPos !== undefined && awayPos >= 0 ? awayPos + 1 : null],
+      playerMeta,
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [events, notes, latest, fps, who, fl, periods, start]);
+  }, [events, notes, latest, fps, who, fl, periods, start, baseTable, known]);
   // Who had the ball in each stretch of the match, for the timeline.
   const strip = useMemo(() => {
     const data = frames.current;
@@ -2328,31 +2434,45 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
                 <span>{flash.sub}</span>
               </div>
             )}
-          </div>
-          <div className={`ticker-line ${expanded ? "expanded-ticker" : ""}`} aria-live="polite">
-            {expanded ? (
-              shownLines.length > 0 ? (
-                <div className="ticker-stack">
-                  {shownLines.slice(-2).map((ln, idx) => (
-                    <div key={`${ln.frame}-${idx}`} className={idx === 0 && shownLines.length > 1 ? "ticker-prev muted" : "ticker-curr"}>
-                      <span className="muted minute">{ln.minute}</span>{" "}
-                      {ln.speaker && <strong>🎙 {ln.speaker}: </strong>}
-                      {ln.speaker ? <Spoken text={ln.text} /> : ln.text}
-                    </div>
-                  ))}
-                </div>
-              ) : (
-                <span className="muted">Waiting for kick-off.</span>
-              )
-            ) : lastLine ? (
-              <>
-                <span className="muted minute">{lastLine.minute}</span> {lastLine.speaker && <strong>🎙 {lastLine.speaker}: </strong>}
-                {lastLine.speaker ? <Spoken text={lastLine.text} /> : lastLine.text}
-              </>
-            ) : (
-              <span className="muted">Waiting for kick-off.</span>
+            {tickerPos !== "below" && tickerPos !== "hidden" && (
+              <div className={`ticker-overlay pos-${tickerPos}`} aria-live="polite">
+                {lastLine ? (
+                  <>
+                    <span className="muted minute">{lastLine.minute}</span> {lastLine.speaker && <strong>🎙 {lastLine.speaker}: </strong>}
+                    {lastLine.speaker ? <Spoken text={lastLine.text} /> : lastLine.text}
+                  </>
+                ) : (
+                  <span className="muted">Waiting for kick-off.</span>
+                )}
+              </div>
             )}
           </div>
+          {tickerPos === "below" && (
+            <div className={`ticker-line ${expanded ? "expanded-ticker" : ""}`} aria-live="polite">
+              {expanded ? (
+                shownLines.length > 0 ? (
+                  <div className="ticker-stack">
+                    {shownLines.slice(-2).map((ln, idx) => (
+                      <div key={`${ln.frame}-${idx}`} className={idx === 0 && shownLines.length > 1 ? "ticker-prev muted" : "ticker-curr"}>
+                        <span className="muted minute">{ln.minute}</span>{" "}
+                        {ln.speaker && <strong>🎙 {ln.speaker}: </strong>}
+                        {ln.speaker ? <Spoken text={ln.text} /> : ln.text}
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <span className="muted">Waiting for kick-off.</span>
+                )
+              ) : lastLine ? (
+                <>
+                  <span className="muted minute">{lastLine.minute}</span> {lastLine.speaker && <strong>🎙 {lastLine.speaker}: </strong>}
+                  {lastLine.speaker ? <Spoken text={lastLine.text} /> : lastLine.text}
+                </>
+              ) : (
+                <span className="muted">Waiting for kick-off.</span>
+              )}
+            </div>
+          )}
           {(() => {
             const subEvents = shownEvents.filter((e) => e.kind.type === "substitution");
             if (subEvents.length === 0) return null;
@@ -2518,6 +2638,27 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
                 <option value="mine">{mine.short_name}</option>
                 <option value="theirs">{(side === 0 ? away : home).short_name}</option>
                 <option value="both">Both</option>
+              </select>
+            </label>
+            <label className="check small" data-tip="Show the live FIFA Law 11 offside line(s) and highlight attackers in an offside position.">
+              <span>Offside</span>
+              <select value={offsideView} onChange={(e) => setOffsideView(e.target.value as "off" | "attacking" | "both")} aria-label="Show live offside line">
+                <option value="off">Off</option>
+                <option value="attacking">Attacking</option>
+                <option value="both">Both halves</option>
+              </select>
+            </label>
+            <label className="check small" data-tip="Choose where the live commentary ticker is shown.">
+              <span>Ticker</span>
+              <select value={tickerPos} onChange={(e) => setTickerPos(e.target.value as TickerPos)} aria-label="Commentary ticker location">
+                <option value="below">Below pitch</option>
+                <option value="bottom-center">Bottom center</option>
+                <option value="bottom-left">Bottom left</option>
+                <option value="bottom-right">Bottom right</option>
+                <option value="top-center">Top center</option>
+                <option value="top-left">Top left</option>
+                <option value="top-right">Top right</option>
+                <option value="hidden">Hidden</option>
               </select>
             </label>
             <label className="check small" data-tip="Show where each player has run over the last few seconds.">

@@ -2,13 +2,14 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { api, koText, money, niceDate, ordinal } from "../../api";
 import { agendaApi } from "../../agenda/api";
 import { useMoveGuard } from "../../agenda/MoveGuard";
-import { PLACE_TITLE, duration, type AgendaView, type PersonHere, type Place, type Word } from "../../agenda/types";
+import { PLACE_TITLE, duration, type AgendaView, type Place } from "../../agenda/types";
 import Crest from "../../components/Crest";
 import Modal from "../../ui/Modal";
 import { ClubLink, CompetitionLink } from "../../ui/GameNav";
 import { MatchLink } from "../../ui/MatchLink";
 import { motionReduced, usePrefs } from "../../ui/prefs";
 import type { CareerHeader, Message, TableView, TalkKind } from "../../types";
+import { talkKindFor } from "../../npc/talkKind";
 import type { Tab } from "./CareerScreen";
 import ChatDialog from "./ChatDialog";
 
@@ -117,13 +118,6 @@ const RAIL_SCENES: SceneId[] = [
   "home",
 ];
 
-const QUICK_WORDS: [Word, string][] = [
-  ["encourage", "Encourage"],
-  ["praise", "Praise"],
-  ["ask_how", "Ask how they're doing"],
-  ["challenge", "Challenge"],
-];
-
 export default function PortalV2({
   header,
   refresh,
@@ -147,9 +141,7 @@ export default function PortalV2({
   const [virtualScene, setVirtualScene] = useState<SceneId | null>(null);
   const [doorOpen, setDoorOpen] = useState(false);
   const [pressOpen, setPressOpen] = useState(false);
-  const [activePerson, setActivePerson] = useState<PersonHere | null>(null);
-  const [wordResult, setWordResult] = useState<string | null>(null);
-  const [wordBusy, setWordBusy] = useState(false);
+  const [personChat, setPersonChat] = useState<TalkKind | null>(null);
   const [parallax, setParallax] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
 
   useEffect(() => {
@@ -165,6 +157,9 @@ export default function PortalV2({
   // Real place comes from agenda when available; virtualScene handles Club Shop or non-agenda preview.
   const activeScene: SceneId = virtualScene ?? (agenda?.active ? agenda.now.place : "office");
   const meta = SCENE_META[activeScene] ?? SCENE_META.office;
+  useEffect(() => {
+    window.dispatchEvent(new CustomEvent("fsw-place-changed", { detail: { place: activeScene, title: meta.title } }));
+  }, [activeScene, meta.title]);
   const unreadCount = useMemo(() => inbox.filter((m) => !m.read).length, [inbox]);
   const next = header.next_fixture;
   const conf = Math.round(header.board_confidence);
@@ -208,20 +203,6 @@ export default function PortalV2({
         onChange();
       },
     });
-  }
-
-  async function sayWord(who: PersonHere["who"], word: Word) {
-    setWordBusy(true);
-    try {
-      const res = await agendaApi.word(who, word);
-      setAgenda(res.view);
-      setWordResult(res.message || "Spoken.");
-      onChange();
-    } catch (e) {
-      setWordResult(String(e));
-    } finally {
-      setWordBusy(false);
-    }
   }
 
   const onMouseMove = (e: React.MouseEvent<HTMLDivElement>) => {
@@ -586,53 +567,15 @@ export default function PortalV2({
         </Modal>
       )}
 
-      {/* Quick Talk Modal when clicking a person in "Who's Here" */}
-      {activePerson && (
-        <Modal
-          title={`${activePerson.name} — ${activePerson.role}`}
-          onClose={() => {
-            setActivePerson(null);
-            setWordResult(null);
+      {/* Direct conversation window when clicking a person in "Who's Here" */}
+      {personChat && (
+        <ChatDialog
+          kind={personChat}
+          onClose={(changed) => {
+            setPersonChat(null);
+            if (changed) onChange();
           }}
-        >
-          <p className="small muted" style={{ marginTop: 0 }}>
-            Currently at {meta.title}. Have a quick word right here, or open full People &amp; Talk.
-          </p>
-          {wordResult ? (
-            <div className="card" style={{ padding: 12 }}>
-              <p style={{ margin: 0 }}>{wordResult}</p>
-            </div>
-          ) : (
-            <div className="row" style={{ marginTop: 8 }}>
-              {QUICK_WORDS.map(([w, label]) => (
-                <button
-                  key={w}
-                  type="button"
-                  disabled={wordBusy || activePerson.spoken}
-                  onClick={() => void sayWord(activePerson.who, w)}
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
-          )}
-          {activePerson.spoken && !wordResult && (
-            <p className="small muted">You have already had a word with {activePerson.name} today.</p>
-          )}
-          <div className="row end" style={{ marginTop: 14 }}>
-            <button
-              type="button"
-              className="secondary"
-              onClick={() => {
-                setActivePerson(null);
-                setWordResult(null);
-                onTab("contacts");
-              }}
-            >
-              Open People &amp; Talk →
-            </button>
-          </div>
-        </Modal>
+        />
       )}
 
       {/* PRIMARY POV COLUMN */}
@@ -717,8 +660,9 @@ export default function PortalV2({
                       type="button"
                       className="v2-person-chip"
                       onClick={() => {
-                        setWordResult(null);
-                        setActivePerson(p);
+                        const tk = talkKindFor(p.who);
+                        if (tk) setPersonChat(tk);
+                        else onTab("contacts");
                       }}
                     >
                       <span className="v2-person-avatar">

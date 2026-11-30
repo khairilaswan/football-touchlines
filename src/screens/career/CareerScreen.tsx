@@ -42,12 +42,14 @@ const CompetitionDetailDialog = lazy(() => import("../../ui/CompetitionDetailDia
 const PlayerCompareDialog = lazy(() => import("../../ui/PlayerCompareDialog"));
 const DeadlineDayDialog = lazy(() => import("./DeadlineDayDialog"));
 import { talkKindFor } from "../../npc/talkKind";
+import { commsApi } from "../../comms/api";
 import { NameIndexProvider } from "../../comms/names";
 import { NpcCardDialog } from "../../npc/NpcCard";
 import ChatDialog from "./ChatDialog";
 import AssistantDock from "../../assistant/AssistantDock";
 import type { AssistantAction } from "../../assistant/types";
 import type { TalkKind, Who } from "../../types";
+import type { KnockInfo } from "../../agenda/types";
 import Tour from "../../intro/Tour";
 import LocationBar from "../../agenda/LocationBar";
 import OpenChatsPill from "../../talk/OpenChatsPill";
@@ -185,6 +187,8 @@ export default function CareerScreen({
   // Each new screen fades in.
   useScreenFade(contentRef, tab);
   const [stepNote, setStepNote] = useState<string | null>(null);
+  const [stepKnock, setStepKnock] = useState<KnockInfo | null>(null);
+  const [knockChat, setKnockChat] = useState<TalkKind | null>(null);
   /** Continue stopped to say what is next. */
   const [upcoming, setUpcoming] = useState<Upcoming | null>(null);
   /** Continue stopped because a meeting is under way. */
@@ -238,6 +242,7 @@ export default function CareerScreen({
       setSaved(false);
       const s = res.step;
       setStepNote(s.kind === "event" ? s.text : null);
+      setStepKnock(s.kind === "event" ? (s.knock ?? null) : null);
       if (s.kind === "upcoming") setUpcoming(s);
       else if (s.kind === "in_progress") setOngoing(s);
       else if (s.kind === "match") setOverlay({ kind: "prematch" });
@@ -385,29 +390,45 @@ export default function CareerScreen({
     };
   }, [shell.layoutMode, effectiveLayout]);
 
-  const [homePlaceLabel, setHomePlaceLabel] = useState<string>("Office");
+  const [homePlaceLabel, setHomePlaceLabel] = useState<string>("Club Office");
   useEffect(() => {
     let live = true;
     const PLACE_NAV_LABEL: Record<string, string> = {
-      office: "Office",
+      office: "Club Office",
       training_ground: "Training Ground",
-      academy: "Academy",
+      academy: "Youth Academy",
       boardroom: "Boardroom",
       press_room: "Press Room",
       stadium: "Stadium",
       home: "Home",
       hotel: "Away",
+      club_shop: "Club Shop",
     };
-    agendaApi
-      .view()
-      .then((v) => {
-        if (!live) return;
-        const lbl = PLACE_NAV_LABEL[v.place] ?? "Office";
-        setHomePlaceLabel(lbl);
-      })
-      .catch(() => {});
+    const fetchPlace = () => {
+      agendaApi
+        .view()
+        .then((v) => {
+          if (!live) return;
+          const lbl = PLACE_NAV_LABEL[v.now.place] ?? "Club Office";
+          setHomePlaceLabel(lbl);
+        })
+        .catch(() => {});
+    };
+    fetchPlace();
+    const onPlaceChanged = (e: Event) => {
+      const detail = (e as CustomEvent<{ place?: string; title?: string }>).detail;
+      if (detail?.title) {
+        setHomePlaceLabel(detail.title);
+      } else if (detail?.place && PLACE_NAV_LABEL[detail.place]) {
+        setHomePlaceLabel(PLACE_NAV_LABEL[detail.place]);
+      } else {
+        fetchPlace();
+      }
+    };
+    window.addEventListener("fsw-place-changed", onPlaceChanged);
     return () => {
       live = false;
+      window.removeEventListener("fsw-place-changed", onPlaceChanged);
     };
   }, [refresh, header.date]);
 
@@ -416,7 +437,8 @@ export default function CareerScreen({
     const renameHome = (items: typeof base.groups[number]["items"]): typeof base.groups[number]["items"] =>
       items.map((it) => ({
         ...it,
-        label: it.key === "home" ? homePlaceLabel : it.label,
+        // Sidebar always reads "Location"; the topbar page header dynamically shows the active place.
+        label: it.key === "home" ? "Location" : it.label,
         children: it.children ? renameHome(it.children) : undefined,
       }));
     return {
@@ -835,11 +857,71 @@ export default function CareerScreen({
           <OpenChatsPill onResume={(c) => setResume({ id: c.id, kind: c.kind })} />
           {stepNote && (
             <div className="step-note" role="status">
-              <span>{stepNote}</span>
-              <button className="link small" onClick={() => setStepNote(null)} aria-label="Dismiss">
+              <div style={{ display: "grid", gap: 8, flex: 1 }}>
+                <span>{stepNote}</span>
+                {stepKnock && (
+                  <div className="row tight" style={{ flexWrap: "wrap" }}>
+                    <button
+                      type="button"
+                      className="small"
+                      onClick={() => {
+                        const tk = talkKindFor(stepKnock.who);
+                        setStepNote(null);
+                        setStepKnock(null);
+                        if (tk) setKnockChat(tk);
+                        else setTab("contacts");
+                      }}
+                    >
+                      Talk face to face
+                    </button>
+                    <button
+                      type="button"
+                      className="secondary small"
+                      onClick={async () => {
+                        const reqId = stepKnock.request_id;
+                        setStepNote(null);
+                        setStepKnock(null);
+                        await commsApi.declineRequest(reqId).catch(() => {});
+                        reload();
+                      }}
+                      data-tip="Turn them away (costs a little trust)"
+                    >
+                      Turn away
+                    </button>
+                    <button
+                      type="button"
+                      className="link small"
+                      onClick={() => {
+                        setStepNote(null);
+                        setStepKnock(null);
+                        setTab("contacts");
+                      }}
+                    >
+                      Contacts
+                    </button>
+                  </div>
+                )}
+              </div>
+              <button
+                className="link small"
+                onClick={() => {
+                  setStepNote(null);
+                  setStepKnock(null);
+                }}
+                aria-label="Dismiss"
+              >
                 ×
               </button>
             </div>
+          )}
+          {knockChat && (
+            <ChatDialog
+              kind={knockChat}
+              onClose={(changed) => {
+                setKnockChat(null);
+                if (changed) reload();
+              }}
+            />
           )}
           {activeHub?.item.subtabs && activeHub.item.subtabs.length > 1 && (
             <div className="child-tabs-slot" ref={setTabSlot} />

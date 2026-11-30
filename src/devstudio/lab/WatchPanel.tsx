@@ -195,6 +195,21 @@ export default function WatchPanel({
     return () => cancelAnimationFrame(raf);
   }, [playing, start, fetchMore]);
 
+  // Spacebar toggles pause/play in Match Lab watch view.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.code !== "Space" && e.key !== " ") return;
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      const el = document.activeElement as HTMLElement | null;
+      if (el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.tagName === "SELECT" || el.isContentEditable)) return;
+      if (!start) return;
+      e.preventDefault();
+      setPlaying((p) => !p);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [start]);
+
   // The frame on show: the nearest received one at or before the position.
   const frame = useMemo(() => {
     if (!order.current.length) return null;

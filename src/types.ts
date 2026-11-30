@@ -843,6 +843,8 @@ export interface RoleEntry {
   movement: string;
   /** Board arrows: [forward, outward, "ball" | "def"] in pitch fractions. */
   arrows: [number, number, "ball" | "def"][];
+  /** Built-in role tendencies per instruction key ("-1"/"0"/"1" or enum name). */
+  defaults?: Record<string, string>;
   positions: Position[];
 }
 

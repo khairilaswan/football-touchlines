@@ -76,6 +76,11 @@ export interface Setting {
   weather: string;
   competition: string;
   formations: [string, string];
+  referee?: string;
+  attendance?: number;
+  managers?: [string | null, string | null];
+  positions?: [number | null, number | null];
+  playerMeta?: Record<number, { goals?: number; assists?: number; apps?: number; age?: number; position?: string }>;
 }
 
 const minuteOf = (m: number, s: number) => (s > 0 ? `${m}+${s}'` : `${m}'`);
@@ -736,6 +741,14 @@ export function buildCommentary(
   let lastOut = -Infinity;
   let stoppageSaid = new Set<number>();
   let saidLate = false;
+  const usedFacts = new Set<string>();
+  let lastFactAt = -Infinity;
+  // Dead-ball windows (goal kicks, throw-ins, corners, free kicks) are ideal moments
+  // for broadcast-style stats and background nuggets about the game, teams, players & staff.
+  const deadBallNotes = notes
+    .filter((n) => n.kind.type === "goal_kick" || n.kind.type === "throw_in" || n.kind.type === "corner" || n.kind.type === "free_kick")
+    .sort((a, b) => a.frame - b.frame);
+  let di = 0;
   // Share of time each side has had the ball in the opponent's half lately.
   const territory: number[] = [];
   for (const s of samples) {
@@ -745,6 +758,8 @@ export function buildCommentary(
     }
     while (ki < keyAt.length && keyAt[ki] <= s.frame) ki++;
     while (gi < goals.length && goals[gi].frame <= s.frame) now[goals[gi++].team]++;
+    while (di < deadBallNotes.length && deadBallNotes[di].frame < s.frame - fps * 2) di++;
+    const recentDead = di < deadBallNotes.length && Math.abs(deadBallNotes[di].frame - s.frame) <= fps * 2.5 ? deadBallNotes[di] : null;
     const sinceEvent = ki > 0 ? sec(s.frame) - sec(keyAt[ki - 1]) : Infinity;
     const untilEvent = ki < keyAt.length ? sec(keyAt[ki]) - sec(s.frame) : Infinity;
     const sinceLine = sec(s.frame) - sec(lastLine);
@@ -775,10 +790,22 @@ export function buildCommentary(
       continue;
     }
 
+    // Dead-ball broadcast nugget: during a goal kick, throw-in, corner or free kick,
+    // drop a suitable stat/info line about the match, teams, players, manager or referee.
+    if (recentDead && s.minute >= 5 && sec(s.frame) - lastFactAt >= 210 && untilEvent > 2) {
+      const nugget = deadBallNugget(recentDead.kind.type, s, w, now, setting, usedFacts);
+      if (nugget) {
+        lastFactAt = sec(s.frame);
+        push(nugget, "analysis", "analysis");
+        prev = s;
+        continue;
+      }
+    }
+
     // A word on how it is going, about every eight minutes.
     if (s.stoppage === 0 && s.minute >= 8 && s.minute >= lastSummary + 8 && sinceEvent > 8 && untilEvent > 4) {
       lastSummary = s.minute;
-      const text = summary(s, w, now, territory.slice(-90));
+      const text = summary(s, w, now, territory.slice(-90), setting, usedFacts);
       if (text) {
         push(text, "analysis", "analysis");
         continue;
@@ -898,8 +925,157 @@ function quietLine(s: Sample, w: Who, team: number, score: [number, number], len
   return pick(s.frame, options[z]) + tail;
 }
 
+/**
+ * Picks a fresh, contextually appropriate stat or background nugget during a
+ * dead ball (goal kick, throw-in, corner, free kick) — never repeating a fact key.
+ */
+function deadBallNugget(
+  kind: string,
+  s: Sample,
+  w: Who,
+  score: [number, number],
+  setting: Setting | undefined,
+  used: Set<string>,
+): string | null {
+  const candidates: [string, string][] = [];
+  const add = (key: string, text: string) => {
+    if (!used.has(key)) candidates.push([key, text]);
+  };
+  const ps = (s.players ?? []).filter((p) => p.on_pitch);
+
+  // Context-specific facts first (matched to the dead-ball type)
+  if (kind === "goal_kick") {
+    if (score[0] === 0 || score[1] === 0) {
+      const cleanTeam = score[1] === 0 ? 0 : 1;
+      const gk = ps.find((p) => p.team === cleanTeam && p.position === "GK");
+      if (gk && s.minute >= 35) {
+        add(
+          `gk_clean_${cleanTeam}`,
+          `${w.name(gk.id)} is still on for a clean sheet here — ${w.team(cleanTeam)} have kept ${w.team(1 - cleanTeam)} quiet so far.`,
+        );
+      }
+    }
+    if (s.stats) {
+      const [h, a] = s.stats;
+      const hAcc = h.passes > 0 ? Math.round((h.passes_completed / h.passes) * 100) : 0;
+      const aAcc = a.passes > 0 ? Math.round((a.passes_completed / a.passes) * 100) : 0;
+      if (h.passes >= 60 && a.passes >= 60) {
+        add(
+          "pass_acc",
+          `Pass completion so far: ${w.team(0)} at ${hAcc}% (${h.passes_completed}/${h.passes}), ${w.team(1)} at ${aAcc}% (${a.passes_completed}/${a.passes}).`,
+        );
+      }
+    }
+  } else if (kind === "corner" && s.stats) {
+    const [h, a] = s.stats;
+    if (h.corners + a.corners >= 4) {
+      add("corners_tally", `Corner count now ${w.team(0)} ${h.corners}, ${w.team(1)} ${a.corners} — plenty of set-piece pressure.`);
+    }
+  } else if (kind === "free_kick" && s.stats) {
+    const [h, a] = s.stats;
+    if (setting?.referee && h.fouls + a.fouls >= 6) {
+      add(
+        "ref_fouls",
+        `Referee ${setting.referee} has blown for ${h.fouls + a.fouls} fouls already (${w.team(0)} ${h.fouls}, ${w.team(1)} ${a.fouls}).`,
+      );
+    }
+  }
+
+  // General match / player / manager / venue / table nuggets suitable for any stoppage
+  if (setting?.attendance && setting.attendance > 0) {
+    add(
+      "attendance",
+      `Official crowd at ${setting.stadium}: ${setting.attendance.toLocaleString()} in attendance for this ${setting.competition} clash.`,
+    );
+  }
+  if (setting?.managers) {
+    const [hm, am] = setting.managers;
+    if (hm && am) {
+      add(
+        "managers_duel",
+        `Tactical battle on the touchline: ${hm}'s ${setting.formations[0]} up against ${am}'s ${setting.formations[1]}.`,
+      );
+    }
+  }
+  if (setting?.positions) {
+    const [hp, ap] = setting.positions;
+    if (hp && ap) {
+      add(
+        "table_positions",
+        `${w.team(0)} came into today sitting ${ordinal(hp)} in the table, with ${w.team(1)} in ${ordinal(ap)}.`,
+      );
+    }
+  }
+  if (setting?.playerMeta && ps.length > 0) {
+    // Highlight a player on the pitch with notable season goals or youth/experience
+    const scorer = ps
+      .map((p) => ({ p, m: setting.playerMeta?.[p.id] }))
+      .filter((x) => (x.m?.goals ?? 0) >= 4)
+      .sort((a, b) => (b.m?.goals ?? 0) - (a.m?.goals ?? 0))[0];
+    if (scorer) {
+      add(
+        `season_goals_${scorer.p.id}`,
+        `${w.name(scorer.p.id)} came into this match with ${scorer.m!.goals} goals already this season — always a danger man.`,
+      );
+    }
+    const creator = ps
+      .map((p) => ({ p, m: setting.playerMeta?.[p.id] }))
+      .filter((x) => (x.m?.assists ?? 0) >= 3)
+      .sort((a, b) => (b.m?.assists ?? 0) - (a.m?.assists ?? 0))[0];
+    if (creator) {
+      add(
+        `season_assists_${creator.p.id}`,
+        `${w.name(creator.p.id)} has been a key supply line this campaign with ${creator.m!.assists} assists to his name.`,
+      );
+    }
+    const youngster = ps
+      .map((p) => ({ p, m: setting.playerMeta?.[p.id] }))
+      .filter((x) => x.m?.age !== undefined && x.m.age <= 19)
+      .sort((a, b) => (a.m?.age ?? 99) - (b.m?.age ?? 99))[0];
+    if (youngster) {
+      add(
+        `youngster_${youngster.p.id}`,
+        `Still only ${youngster.m!.age}, ${w.name(youngster.p.id)} is getting valuable minutes out there for ${w.team(youngster.p.team)}.`,
+      );
+    }
+  }
+  if (s.stats) {
+    const [h, a] = s.stats;
+    if (h.tackles + a.tackles >= 14 && s.minute >= 25) {
+      add("tackles_tally", `Committed stuff in the duels: ${w.team(0)} have won ${h.tackles} tackles to ${w.team(1)}'s ${a.tackles}.`);
+    }
+    if (h.xg + a.xg >= 1.2 && s.minute >= 30) {
+      add("xg_check", `On expected goals it stands at ${w.team(0)} ${h.xg.toFixed(2)} – ${a.xg.toFixed(2)} ${w.team(1)}.`);
+    }
+  }
+  if (ps.length > 0 && s.minute >= 35) {
+    const best = [...ps].sort((a, b) => b.rating - a.rating)[0];
+    if (best && best.rating >= 7.2) {
+      add(`top_rated_${Math.floor(s.minute / 25)}`, `${w.name(best.id)} has been the pick of the bunch so far (rated ${best.rating.toFixed(1)}).`);
+    }
+    const freshest = [...ps].filter((p) => p.position !== "GK").sort((a, b) => a.fitness - b.fitness)[0];
+    if (freshest && freshest.fitness < 0.72 && s.minute >= 55) {
+      add(`fatigue_watch_${freshest.id}`, `${w.name(freshest.id)} has put in a real shift — fitness down to ${Math.round(freshest.fitness * 100)}%.`);
+    }
+  }
+
+  if (candidates.length === 0) return null;
+  const chosen = candidates[Math.imul((s.frame + 131) ^ 0x9e3779b9, 2654435761) >>> 0 % candidates.length] ?? candidates[0];
+  const idx = ((Math.imul((s.frame + 131) ^ 0x9e3779b9, 2654435761) >>> 0) % candidates.length);
+  const [key, text] = candidates[idx] ?? chosen;
+  used.add(key);
+  return text;
+}
+
 /** How the game is going: possession, shots, who is on top lately, who stands out, who is tiring. */
-function summary(s: Sample, w: Who, score: [number, number], recent: number[]): string | null {
+function summary(
+  s: Sample,
+  w: Who,
+  score: [number, number],
+  recent: number[],
+  setting?: Setting,
+  used?: Set<string>,
+): string | null {
   const parts: string[] = [];
   const opts: string[] = [];
   if (s.possession) {
@@ -929,6 +1105,10 @@ function summary(s: Sample, w: Who, score: [number, number], recent: number[]): 
   const booked = ps.filter((p) => p.yellow > 0);
   if (booked.length && s.minute >= 30) opts.push(`${w.name(booked[0].id)} is walking a tightrope on a yellow card.`);
   if (score[0] === score[1] && s.minute >= 30) opts.push(`Still ${score[0]}–${score[1]}. This needs a moment of quality.`);
+  if (setting && used) {
+    const extra = deadBallNugget("lull", s, w, score, setting, used);
+    if (extra) opts.push(extra);
+  }
   if (!opts.length) return null;
   parts.push(pick(s.frame, opts));
   if (opts.length > 2) parts.push(pick(s.frame, opts.filter((o) => o !== parts[0]), 3));

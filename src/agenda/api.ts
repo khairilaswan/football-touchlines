@@ -4,7 +4,13 @@ import type { AgendaResult, AgendaView, Booking, Candidate, Destination, Kind, P
 
 export const agendaApi = {
   view: () => invoke<AgendaView>("agenda_view"),
-  go: (place: Place) => invoke<AgendaResult>("agenda_go", { place }),
+  go: async (place: Place) => {
+    const res = await invoke<AgendaResult>("agenda_go", { place });
+    if (typeof window !== "undefined") {
+      window.dispatchEvent(new CustomEvent("fsw-place-changed", { detail: { place: res.view.now.place } }));
+    }
+    return res;
+  },
   attend: () => invoke<AgendaResult>("agenda_attend"),
   word: (who: Who, word: Word) => invoke<AgendaResult>("agenda_word", { who, word }),
   candidates: (kind: Kind) => invoke<Candidate[]>("agenda_candidates", { kind }),

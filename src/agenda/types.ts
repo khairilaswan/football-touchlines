@@ -119,8 +119,14 @@ export interface Report {
 }
 
 /** What Continue did. */
+export interface KnockInfo {
+  who: Who;
+  request_id: number;
+  name: string;
+}
+
 export type Step =
-  | { kind: "event"; text: string; entry: number | null; hold: boolean }
+  | { kind: "event"; text: string; entry: number | null; hold: boolean; knock?: KnockInfo }
   | ({ kind: "upcoming" } & Upcoming)
   | { kind: "match"; fixture_id: number }
   | ({ kind: "in_progress" } & Ongoing)

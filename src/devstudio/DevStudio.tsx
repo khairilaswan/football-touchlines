@@ -7,20 +7,21 @@ import ExplainView from "./ExplainView";
 import StudioIcon from "./icons";
 import LayoutStudio from "./layout/LayoutStudio";
 import MatchLab from "./lab/MatchLab";
+import MatchSoundView from "./MatchSoundView";
 import NumbersView from "./NumbersView";
 import PresetsView from "./PresetsView";
 import VoiceLab from "../voice/VoiceLab";
 import type { Studio } from "./types";
 import "./devstudio.css";
 
-type Section = "numbers" | "presets" | "bench" | "lab" | "compare" | "explain" | "voice" | "layout";
+type Section = "numbers" | "presets" | "bench" | "lab" | "compare" | "explain" | "voice" | "sound" | "layout";
 
 function consumeInitialSection(): Section {
   try {
     const raw = sessionStorage.getItem("fsw.devstudio.section");
     if (raw) {
       sessionStorage.removeItem("fsw.devstudio.section");
-      if (["numbers", "presets", "bench", "lab", "compare", "explain", "voice", "layout"].includes(raw)) {
+      if (["numbers", "presets", "bench", "lab", "compare", "explain", "voice", "sound", "layout"].includes(raw)) {
         return raw as Section;
       }
     }
@@ -33,7 +34,7 @@ function consumeInitialSection(): Section {
 /**
  * The Developer Studio: every number the game plays by, live editing,
  * presets (the mod format), a match test bench, comparisons, an explainer,
- * voice lab, and the UI Layout Studio. Works in a career (header tabs) and
+ * voice lab, match sound studio, and the UI Layout Studio. Works in a career (header tabs) and
  * from the title screen.
  */
 export default function DevStudio({ inCareer, onBack, today }: { inCareer: boolean; onBack?: () => void; today?: string }) {
@@ -50,7 +51,7 @@ export default function DevStudio({ inCareer, onBack, today }: { inCareer: boole
   useEffect(() => {
     const onSection = (e: Event) => {
       const next = (e as CustomEvent).detail as Section | undefined;
-      if (next && ["numbers", "presets", "bench", "lab", "compare", "explain", "voice", "layout"].includes(next)) {
+      if (next && ["numbers", "presets", "bench", "lab", "compare", "explain", "voice", "sound", "layout"].includes(next)) {
         setSection(next);
       }
     };
@@ -97,6 +98,7 @@ export default function DevStudio({ inCareer, onBack, today }: { inCareer: boole
         ["compare", "Compare", undefined, "What differs between two presets"],
         ["explain", "Explain", undefined, "What tiredness, home, talks and prices do, in numbers"],
         ["voice", "Voice", undefined, "Hear anyone at the club in any tone and room, and see how the game clamps it"],
+        ["sound", "Match sound", undefined, "Upload or choose sounds for every match occasion and tune crowd & SFX mix"],
         ["layout", "Layout Studio", undefined, "Customize menus, sub-menus, custom pages, modules, shell chrome and save/load layouts"],
       ]}
     />
@@ -122,7 +124,7 @@ export default function DevStudio({ inCareer, onBack, today }: { inCareer: boole
       )}
       {!inCareer && tabs}
       {inCareer && tabs}
-      {section !== "layout" && (
+      {section !== "layout" && section !== "sound" && (
         <div className="ds-status" role="status">
           <span>
             <strong>{studio.total}</strong> numbers in {studio.groups.length} categories
@@ -157,6 +159,7 @@ export default function DevStudio({ inCareer, onBack, today }: { inCareer: boole
       {section === "compare" && <CompareView studio={studio} />}
       {section === "explain" && <ExplainView studio={studio} />}
       {section === "voice" && <VoiceLab />}
+      {section === "sound" && <MatchSoundView />}
       {section === "layout" && <LayoutStudio inCareer={inCareer} today={today} />}
     </div>
   );

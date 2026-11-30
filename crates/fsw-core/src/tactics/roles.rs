@@ -164,6 +164,9 @@ pub struct RoleInfo {
     /// pitch fractions, where outward is towards the near touchline and
     /// kind is "ball" (with the ball) or "def" (without it).
     pub arrows: Vec<(f32, f32, &'static str)>,
+    /// Built-in role tendencies per instruction key ("-1"/"0"/"1" or enum name)
+    /// so the tactics UI can outline which option is the role's default.
+    pub defaults: std::collections::BTreeMap<&'static str, String>,
 }
 
 /// Which family of slot a position belongs to.
@@ -631,7 +634,87 @@ impl Role {
             allows: self.allows(),
             movement: self.movement_text(),
             arrows: self.arrows(),
+            defaults: self.instruction_defaults(),
         }
+    }
+
+    /// Computes this role's built-in instruction tendencies from its actual
+    /// match-engine `Behaviour` profile so the tactics UI can outline which
+    /// option is the role's default.
+    pub fn instruction_defaults(self) -> std::collections::BTreeMap<&'static str, String> {
+        let pos = match self.family() {
+            0 => GK,
+            1 => CB,
+            2 => LB,
+            3 => DM,
+            4 => CM,
+            5 => AM,
+            6 => LW,
+            _ => ST,
+        };
+        let base = Behaviour::neutral(pos);
+        let mut b = base;
+        if self.in_possession() {
+            in_possession(self, &mut b);
+        }
+        if self.out_of_possession() {
+            out_of_possession(self, &mut b);
+        }
+        let mut out = std::collections::BTreeMap::new();
+        let lean = |val: f32, hi: f32, lo: f32| -> String {
+            if val > hi {
+                "1".into()
+            } else if val < lo {
+                "-1".into()
+            } else {
+                "0".into()
+            }
+        };
+        if self.in_possession() {
+            out.insert("shooting", lean(b.shoot, 1.12, 0.88));
+            out.insert("dribbling", lean(b.dribble, 1.12, 0.88));
+            let pass = if b.risk > 1.12 {
+                "1"
+            } else if b.short > 1.12 || b.risk < 0.88 {
+                "-1"
+            } else {
+                "0"
+            };
+            out.insert("passing", pass.into());
+            out.insert("crossing", lean(b.cross, 1.12, 0.88));
+            let fwd = if b.runs > base.runs + 0.15 || b.advance > 0.06 {
+                "1"
+            } else if b.stay_back || b.runs < base.runs - 0.15 || b.advance < -0.04 {
+                "-1"
+            } else {
+                "0"
+            };
+            out.insert("forward_runs", fwd.into());
+            out.insert("width", lean(b.width, 0.04, -0.04));
+            out.insert("through_balls", lean(b.through, 1.12, 0.88));
+            let dd = if b.cut_inside > 0.2 {
+                "cut_inside"
+            } else if b.cut_inside < -0.2 {
+                "run_wide"
+            } else {
+                "standard"
+            };
+            out.insert("dribble_direction", dd.into());
+            let cf = if b.cross_from > 0.15 {
+                "byline"
+            } else if b.cross_from < -0.15 {
+                "deep"
+            } else {
+                "standard"
+            };
+            out.insert("cross_from", cf.into());
+        }
+        if self.out_of_possession() {
+            out.insert("pressing", lean(b.press, 0.12, -0.12));
+            out.insert("tackling", lean(b.tackle, 1.12, 0.88));
+        }
+        out.insert("effort", b.effort.to_string());
+        out
     }
 
     /// The individual instructions that make sense for the role.

@@ -106,8 +106,8 @@ crate::knobs! {
 pub(crate) mod energy {
     crate::knobs! {
         KNOBS in "engine.energy", group "match", section "Energy and bursts";
-        /// How far above current match fitness the energy cap can reach (0 = hard cap at fitness; 0.2 = 20% above fitness; 1 = always 0-100%).
-        pub CAP_HEADROOM: f32 = 0.0 => [0.0, 1.0];
+        /// How far above current match fitness the energy cap can reach (0 = hard cap at fitness; 0.15 = 15% above fitness; 1 = always 0-100%).
+        pub CAP_HEADROOM: f32 = 0.15 => [0.0, 1.0];
         /// Energy drained per second during an all-out sprint, before stamina scaling.
         pub DRAIN_SPRINT: f32 = 0.085 => [0.0, 0.4];
         /// Energy spent on an explosive action (tackle lunge, aerial leap, power shot, keeper dive), before stamina scaling.
@@ -2277,8 +2277,23 @@ impl Engine {
         if !is_gk && !dead {
             // Carry towards goal; cutting inside or down the line on request.
             let lean = (0.15 + 0.3 * b.cut_inside).clamp(-0.4, 0.6);
+            let dir_x = if team == 0 { 1.0 } else { -1.0 };
             let ahead_y = (p.1 + (goal.1 - p.1) * lean).clamp(1.0, self.width() - 1.0);
-            let ahead = (p.0 + if team == 0 { 7.0 } else { -7.0 }, ahead_y);
+            let probe = (p.0 + dir_x * 16.0, ahead_y);
+            // Distance to the nearest unbeaten opponent in the forward corridor (up to 16m).
+            let mut clear_ahead = 16.0_f32;
+            for o in self.on_pitch(1 - team) {
+                if self.agents[o].beaten_timer > 0.0 {
+                    continue;
+                }
+                let op = self.pos(o);
+                let (lane, t) = segment_distance(op, p, probe);
+                if lane < 3.2 && t > 0.0 {
+                    clear_ahead = clear_ahead.min(t * 16.0);
+                }
+            }
+            let carry_step = if clear_ahead > 11.0 { 10.5 } else { 7.0 };
+            let ahead = ((p.0 + dir_x * carry_step).clamp(1.5, self.length() - 1.5), ahead_y);
             // Every defender in front and close by has to be beaten.
             let in_front = self
                 .on_pitch(1 - team)
@@ -2297,6 +2312,11 @@ impl Engine {
                 u *= b.dribble;
                 if in_front > 0 {
                     u *= TAKE_ON();
+                } else if clear_ahead >= 9.5 && frac > 0.3 {
+                    // Acres of open space ahead: encourage attacking carriers to drive into it.
+                    let space_boost = 1.0 + 0.28 * ((clear_ahead - 8.5) / 7.5).clamp(0.0, 1.0);
+                    let counter_boost = if self.just_won(team) { 1.12 } else { 1.0 };
+                    u *= space_boost * counter_boost;
                 }
                 match instr.dribbling {
                     Amount::More => u *= 1.25,
@@ -6725,7 +6745,15 @@ mod tests {
     #[test]
     fn energy_cap_and_devstudio_headroom() {
         use crate::tuning::{self, TuningSet, Values};
-        assert!((energy_cap(0.65) - 0.65).abs() < 1e-5, "hard cap at fitness by default");
+        // Default headroom is 0.15 so a 79% fitness player can still reach 94% short-burst energy.
+        assert!((energy_cap(0.79) - 0.94).abs() < 1e-5, "+15% headroom above fitness by default");
+        assert!((energy_cap(0.65) - 0.80).abs() < 1e-5, "+15% headroom at 65% fitness");
+
+        let mut hard = TuningSet::default();
+        hard.values.insert("engine.energy.cap_headroom".into(), 0.0);
+        tuning::with_values(&Values::of(&hard), || {
+            assert!((energy_cap(0.65) - 0.65).abs() < 1e-5, "hard cap at fitness when headroom = 0");
+        });
 
         let mut plus25 = TuningSet::default();
         plus25.values.insert("engine.energy.cap_headroom".into(), 0.25);
@@ -6883,7 +6911,7 @@ mod tests {
         let lp1 = snap1.players.iter().find(|p| p.id == p_id).unwrap();
         assert_eq!(lp1.instructions.effort, 1);
         assert!(lp1.energy <= lp1.energy_cap + 1e-5);
-        assert!((lp1.energy_cap - lp1.fitness).abs() < 1e-5);
+        assert!((lp1.energy_cap - energy_cap(lp1.fitness)).abs() < 1e-5);
 
         m.command(0, MatchCommand::Order { player: p_id, order: crate::tactics::PlayerOrder::ConserveEnergy }).unwrap();
         let snap2 = m.snapshot();

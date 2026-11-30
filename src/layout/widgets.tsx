@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { api, koText, money, niceDate, ordinal, scoreText } from "../api";
 import { agendaApi } from "../agenda/api";
-import { PLACE_TITLE, clockOf, type AgendaView } from "../agenda/types";
+import { PLACE_TITLE, SLOT_TITLE, clockOf, type AgendaView } from "../agenda/types";
 import { anApi } from "../analytics/api";
 import { AnalystBadge, AskBox, PanelCard } from "../analytics/AnalyticsScreen";
 import type { Dashboard } from "../analytics/types";
@@ -141,6 +141,8 @@ function NextMatchWidget({ mod }: { mod: PageModuleConfig }) {
 function ActionsWidget({ mod }: { mod: PageModuleConfig }) {
   const ctx = useCareerModule();
   const [press, setPress] = useState(false);
+  const [pressConvId, setPressConvId] = useState<number | null>(null);
+  const [pressBusy, setPressBusy] = useState(false);
   const [agenda, setAgenda] = useState<AgendaView | null>(null);
   const person = !!ctx?.header.seat.person;
 
@@ -154,15 +156,37 @@ function ActionsWidget({ mod }: { mod: PageModuleConfig }) {
 
   if (!ctx) return <PreviewStub mod={mod} />;
   const { header, onTab, onChange } = ctx;
-  const actionCount = (header.press_due ? 1 : 0) + header.inbox_decisions + (agenda?.ongoing ? 1 : 0);
+  const plannedPress = (agenda?.today ?? []).find((e) => e.status === "planned" && e.kind === "press_conference") ?? null;
+  const actionCount = (header.press_due || plannedPress ? 1 : 0) + header.inbox_decisions + (agenda?.ongoing ? 1 : 0);
+
+  const startPress = async () => {
+    if (plannedPress) {
+      setPressBusy(true);
+      try {
+        const res = await agendaApi.openMeeting(plannedPress.id);
+        setAgenda(res.view);
+        setPressConvId(res.conv);
+        setPress(true);
+        return;
+      } catch {
+        // Fallback to direct press dialog
+      } finally {
+        setPressBusy(false);
+      }
+    }
+    setPressConvId(null);
+    setPress(true);
+  };
 
   return (
     <section className={`card home-action-card ${actionCount > 0 ? "has-action" : "all-clear"}`}>
       {press && (
         <ChatDialog
           kind={{ kind: "press", fixture: null }}
+          resumeId={pressConvId ?? undefined}
           onClose={(changed) => {
             setPress(false);
+            setPressConvId(null);
             if (changed) void onChange();
           }}
         />
@@ -172,15 +196,58 @@ function ActionsWidget({ mod }: { mod: PageModuleConfig }) {
         {actionCount === 0 && <span className="tag good">All clear ✓</span>}
       </div>
       <div className="home-action-list">
-        {header.press_due && (
+        {(header.press_due || plannedPress) && (
           <div className="home-action-row">
             <div>
               <strong>Press conference waiting</strong>
-              <div className="muted small">Reporters want your reaction — shapes squad & board mood.</div>
+              <div className="muted small">
+                {plannedPress
+                  ? `${SLOT_TITLE[plannedPress.slot]} · ${PLACE_TITLE[plannedPress.place]} — shapes squad & board mood.`
+                  : "Reporters want your reaction — shapes squad & board mood."}
+              </div>
             </div>
-            <button className="small" onClick={() => setPress(true)}>
-              Face press
-            </button>
+            <div className="row tight">
+              <button className="small" disabled={pressBusy} onClick={() => void startPress()}>
+                Face press
+              </button>
+              {plannedPress && (
+                <>
+                  <button
+                    className="link small"
+                    disabled={pressBusy}
+                    onClick={async () => {
+                      setPressBusy(true);
+                      try {
+                        const r = await agendaApi.handOver(plannedPress.id);
+                        setAgenda(r.view);
+                        void onChange();
+                      } finally {
+                        setPressBusy(false);
+                      }
+                    }}
+                    data-tip="Send your assistant to run the press conference"
+                  >
+                    Hand over
+                  </button>
+                  <button
+                    className="link small"
+                    disabled={pressBusy}
+                    onClick={async () => {
+                      setPressBusy(true);
+                      try {
+                        const r = await agendaApi.cancel(plannedPress.id);
+                        setAgenda(r.view);
+                        void onChange();
+                      } finally {
+                        setPressBusy(false);
+                      }
+                    }}
+                  >
+                    Call off
+                  </button>
+                </>
+              )}
+            </div>
           </div>
         )}
         {agenda?.ongoing && (

@@ -164,7 +164,8 @@ pub fn walk_ins(career: &Career) -> Vec<Who> {
 }
 
 /// The knock on the door, once, while the player is in the office.
-pub fn knock(world: &World, career: &mut Career) -> Option<String> {
+/// Returns `(message, who, request_id, display_name)`.
+pub fn knock_detail(world: &World, career: &mut Career) -> Option<(String, Who, u32, String)> {
     if !agenda::active(career) || agenda::place(career) != agenda::Place::Office {
         return None;
     }
@@ -174,7 +175,13 @@ pub fn knock(world: &World, career: &mut Career) -> Option<String> {
     let r = r.clone();
     let n = name(world, career, r.from);
     let why = r.reason.trim_start_matches("Came to your office: ");
-    Some(format!("{n} knocks on your office door: \"{why}\" They are here now: talk to them face to face, or turn them away in Contacts."))
+    let text = format!("{n} knocks on your office door: \"{why}\" They are here now: talk to them face to face, or turn them away in Contacts.");
+    Some((text, r.from, r.id, n))
+}
+
+/// The knock on the door, once, while the player is in the office.
+pub fn knock(world: &World, career: &mut Career) -> Option<String> {
+    knock_detail(world, career).map(|x| x.0)
 }
 
 /// A short line on where someone stands with the player, for NPC cards and

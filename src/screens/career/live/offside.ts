@@ -41,3 +41,49 @@ export function drawOffsideLine(
   ctx.fillText("OFFSIDE LINE", x, 18);
   ctx.restore();
 }
+
+/**
+ * Draws a live toggleable FIFA Law 11 offside line across the pitch,
+ * plus subtle amber rings around attackers currently in an offside position.
+ */
+export function drawLiveOffsideLine(
+  ctx: CanvasRenderingContext2D,
+  opts: {
+    x: number;
+    topY: number;
+    botY: number;
+    r: number;
+    colour: string;
+    label?: string;
+    offsidePlayers?: { x: number; y: number }[];
+  },
+) {
+  const { x, topY, botY, r, colour, label, offsidePlayers } = opts;
+  ctx.save();
+  ctx.setLineDash([6, 5]);
+  ctx.lineWidth = Math.max(1.5, r * 0.22);
+  ctx.strokeStyle = colour;
+  ctx.beginPath();
+  ctx.moveTo(x, topY);
+  ctx.lineTo(x, botY);
+  ctx.stroke();
+  ctx.setLineDash([]);
+  if (label) {
+    ctx.font = `600 ${Math.max(9, Math.round(r * 0.85))}px system-ui, sans-serif`;
+    ctx.fillStyle = colour;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "top";
+    ctx.fillText(label, x, topY + 6);
+  }
+  if (offsidePlayers && offsidePlayers.length > 0) {
+    ctx.strokeStyle = "rgba(255, 196, 36, 0.92)";
+    ctx.lineWidth = Math.max(1.6, r * 0.24);
+    for (const p of offsidePlayers) {
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, r * 1.65, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+  }
+  ctx.restore();
+}
+

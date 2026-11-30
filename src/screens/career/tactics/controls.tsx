@@ -6,19 +6,27 @@ export function Seg<T extends string | number>({
   options,
   onChange,
   disabled,
+  roleDefault,
 }: {
   value: T;
   options: [T, string, string?][];
   onChange: (v: T) => void;
   disabled?: boolean;
+  /** Optional role built-in default value to outline so the user sees what the role naturally does. */
+  roleDefault?: T;
 }) {
   return (
     <span className="seg">
-      {options.map(([v, text, tip]) => (
-        <button key={String(v)} className={v === value ? "on" : ""} disabled={disabled} onClick={() => onChange(v)} data-tip={tip} aria-pressed={v === value}>
-          {text}
-        </button>
-      ))}
+      {options.map(([v, text, tip]) => {
+        const isRoleDef = roleDefault !== undefined && v === roleDefault;
+        const cls = `${v === value ? "on" : ""}${isRoleDef ? " role-default-opt" : ""}`.trim();
+        const fullTip = isRoleDef ? (tip ? `${tip} · Role default` : "Role's built-in default tendency") : tip;
+        return (
+          <button key={String(v)} className={cls} disabled={disabled} onClick={() => onChange(v)} data-tip={fullTip} aria-pressed={v === value}>
+            {text}
+          </button>
+        );
+      })}
     </span>
   );
 }
@@ -593,6 +601,11 @@ export function PlanEditor({
   const oopRole = plan.oop_role ?? (ip && ip.phase === "both" && ip.positions.includes(oopPosition) ? plan.role : (defaults.find(([p]) => p === oopPosition)?.[1] ?? plan.role));
   const oop = roles.find((r) => r.role === oopRole);
   const allows = new Set([...(ip?.allows ?? []), ...(oop?.allows ?? [])]);
+  const roleDefaults: Record<string, string> = { ...(ip?.defaults ?? {}), ...(oop?.defaults ?? {}) };
+  const leanDefault = (key: string): number | undefined => {
+    const raw = roleDefaults[key];
+    return raw === "-1" ? -1 : raw === "1" ? 1 : raw === "0" ? 0 : undefined;
+  };
   const setPi = <K extends keyof PlayerInstructions>(k: K, v: PlayerInstructions[K]) => onChange({ ...plan, instructions: { ...plan.instructions, [k]: v } });
   const isKeeper = position === "GK";
   const pi = plan.instructions;
@@ -617,11 +630,12 @@ export function PlanEditor({
       )}
       <h3>Player instructions</h3>
       <div className="instr-grid">
-        {LEANS.filter(([, key]) => allows.has(key)).map(([k, , label, less, more]) => (
+        {LEANS.filter(([, key]) => allows.has(key)).map(([k, key, label, less, more]) => (
           <div className="instr" key={k}>
             <span>{label}</span>
             <Seg
               value={(pi[k] as number | undefined) ?? 0}
+              roleDefault={leanDefault(key)}
               disabled={disabled}
               onChange={(v) => setPi(k, v as never)}
               options={[
@@ -637,6 +651,7 @@ export function PlanEditor({
             <span>On the ball</span>
             <Seg
               value={pi.dribble_direction}
+              roleDefault={(roleDefaults.dribble_direction as PlayerInstructions["dribble_direction"]) ?? "standard"}
               disabled={disabled}
               onChange={(v) => setPi("dribble_direction", v)}
               options={[
@@ -652,6 +667,7 @@ export function PlanEditor({
             <span>Cross from</span>
             <Seg
               value={pi.cross_from}
+              roleDefault={(roleDefaults.cross_from as PlayerInstructions["cross_from"]) ?? "standard"}
               disabled={disabled}
               onChange={(v) => setPi("cross_from", v)}
               options={[

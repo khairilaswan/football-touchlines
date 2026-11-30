@@ -2505,7 +2505,12 @@ impl Engine {
         let (ux, uy) = if s > 0.1 { (a.vx / s, a.vy / s) } else { (0.0, 0.0) };
         let x = a.x + ux * ahead + dir * lead;
         let y = a.y + uy * ahead;
-        (x.clamp(1.0, self.length() - 1.0), y.clamp(1.0, self.width() - 1.0))
+        // Touchline awareness: pros lead wide runners inside the pitch rather than
+        // onto the white paint, keeping a 2.6m inward buffer for balls into space.
+        let (l, w) = (self.length(), self.width());
+        let margin_y = if s > 1.2 || lead.abs() > 0.5 { 2.6 } else { 1.4 };
+        let margin_x = if s > 1.2 || lead.abs() > 0.5 { 2.0 } else { 1.2 };
+        (x.clamp(margin_x, l - margin_x), y.clamp(margin_y, w - margin_y))
     }
 
     /// Roughly how long a pass along the ground of `d` metres from `team`
@@ -2632,7 +2637,23 @@ impl Engine {
         let dir = if team == 0 { 1.0 } else { -1.0 };
         let back = (from.0 - target.0) * dir > 0.5 * d;
         let lofted = ((long || d > 28.0) && !back) || blocked || self.throw;
-        let ang = (target.1 - from.1).atan2(target.0 - from.0) + self.rng.normal(0.0, f64::from(sigma)) as f32;
+        let base_ang = (target.1 - from.1).atan2(target.0 - from.0);
+        let mut err = self.rng.normal(0.0, f64::from(sigma)) as f32;
+        // Touchline awareness: when passing toward a flank near either touchline,
+        // pros consciously err on the inside so routine passes don't drift out for throw-ins.
+        let w = self.width();
+        let near_top = target.1 < 7.0;
+        let near_bot = target.1 > w - 7.0;
+        if (near_top || near_bot) && !self.throw {
+            let test_y = from.1 + d * (base_ang + err).sin();
+            let pushes_out = (near_top && test_y < target.1) || (near_bot && test_y > target.1);
+            if pushes_out {
+                // Skilled passers under low pressure strongly avoid spraying passes over the touchline.
+                let keep_in = (0.28 + 0.32 * (1.0 - skill) + 0.12 * pr).clamp(0.25, 0.72);
+                err *= keep_in;
+            }
+        }
+        let ang = base_ang + err;
         let vel = if lofted {
             let elev: f32 = if self.throw {
                 0.42
@@ -2648,7 +2669,12 @@ impl Engine {
             (v * elev.cos() * ang.cos(), v * elev.cos() * ang.sin(), v * elev.sin())
         } else {
             let tempo = f32::from(self.instr(team).tempo) / 100.0;
-            let arrive = 6.5 + 3.5 * tempo + if d > 18.0 { 1.5 } else { 0.0 };
+            let mut arrive = 6.5 + 3.5 * tempo + if d > 18.0 { 1.5 } else { 0.0 };
+            // Cushion passes heading toward a touchline so the ball dies in play.
+            let heading_out = (near_top && ang.sin() < -0.15) || (near_bot && ang.sin() > 0.15);
+            if heading_out {
+                arrive = (arrive - 1.8).max(5.0);
+            }
             let speed_sd = if d < 12.0 && pr < 0.3 {
                 (0.014 + 0.028 * (1.0 - skill)).max(0.005)
             } else {
@@ -3157,9 +3183,31 @@ impl Engine {
             (p.0 + (g.0 - p.0) / d * step, p.1 + (g.1 - p.1) / d * step * 0.4)
         });
         let effort = self.effort_mode(c);
-        let mut speed = self.max_speed(c) * (CARRY_SPEED() + 0.25 * self.attr(c, |a| a.dribbling));
-        // A defender standing in the way slows the carrier to a shuffle.
         let p = self.pos(c);
+        // Open-space "knock & run": when there are acres of grass ahead, a carrier
+        // pushes the ball forward and sprints (~85-92% max speed) instead of jogging
+        // at close-control dribble pace. Once a defender closes within ~5m, he slows
+        // back to close control.
+        let td = dist(p, target).max(0.1);
+        let probe = (p.0 + (target.0 - p.0) / td * 16.0, p.1 + (target.1 - p.1) / td * 16.0);
+        let mut space_ahead = 16.0_f32;
+        for o in self.on_pitch(1 - team) {
+            if self.agents[o].beaten_timer > 0.0 {
+                continue;
+            }
+            let op = self.pos(o);
+            let (lane, t) = segment_distance(op, p, probe);
+            if lane < 3.4 && t > 0.0 {
+                space_ahead = space_ahead.min(t * 16.0);
+            }
+        }
+        let drib = self.attr(c, |a| a.dribbling);
+        let pace = self.attr(c, |a| a.pace);
+        let close_fac = CARRY_SPEED() + 0.25 * drib;
+        let open_fac = (0.82 + 0.11 * (0.5 * drib + 0.5 * pace)).clamp(close_fac, 0.94);
+        let openness = ((space_ahead - 5.0) / 8.0).clamp(0.0, 1.0);
+        let mut speed = self.max_speed(c) * (close_fac + (open_fac - close_fac) * openness);
+        // A defender standing in the way slows the carrier to a shuffle.
         let blocked = self.on_pitch(1 - team).into_iter().any(|o| {
             let op = self.pos(o);
             dist(op, p) < 2.5 && dist(op, target) < dist(p, target) && self.agents[o].beaten_timer <= 0.0
@@ -3947,6 +3995,21 @@ impl Engine {
         let (t, _, ok) = self.intercept(i, max_z);
         let margin = CHASE_MARGIN();
         let floor = (JOG_SPEED() * self.graft(i)).min(max);
+        let is_target = !self.kick.settled && self.kick.to == Some(i) && matches!(self.kick.kind, KickKind::Pass | KickKind::Cross);
+        if going_out && is_target {
+            // Intended pass receiver: spend short-burst energy to sprint and keep a wide/overhit
+            // pass from rolling out for a throw-in!
+            let can_boost = self.agents[i].burst > 0.08 && self.effort_mode(i) >= 0;
+            if ok {
+                return if can_boost { max * 1.06 } else { max };
+            }
+            // Even if slightly short at base speed, burst-sprint if reasonably reachable.
+            let gap = dist(self.pos(i), p);
+            if can_boost && gap < 16.0 {
+                return max * 1.08;
+            }
+            return (floor * 1.5).min(max);
+        }
         if !ok && going_out {
             return (floor * 1.5).min(max);
         }
@@ -5068,7 +5131,8 @@ impl Engine {
             } else {
                 let (dx, dy) = (a.tx - a.x, a.ty - a.y);
                 let d = (dx * dx + dy * dy).sqrt();
-                let want = a.tspeed.min(max).min((2.0 * 7.0 * d).sqrt());
+                let cap_spd = if a.burst > 0.08 && a.tspeed > max { max * 1.08 } else { max };
+                let want = a.tspeed.min(cap_spd).min((2.0 * 7.0 * d).sqrt());
                 let (wx, wy) = if d > 0.05 { (dx / d * want, dy / d * want) } else { (0.0, 0.0) };
                 let (ax, ay) = (wx - a.vx, wy - a.vy);
                 let da = (ax * ax + ay * ay).sqrt();

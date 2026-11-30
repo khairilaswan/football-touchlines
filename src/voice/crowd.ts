@@ -94,6 +94,36 @@ function loadStem(c: AudioContext, key: StemKey): Promise<AudioBuffer | null> {
   return p;
 }
 
+import { getSlotConfig, loadCustomClip, loadMatchSoundConfig, type SoundOccasion } from "./matchSoundConfig";
+
+const customDecodedCache = new Map<SoundOccasion, AudioBuffer | null>();
+
+export function clearCustomAudioCache(id?: SoundOccasion) {
+  if (id) customDecodedCache.delete(id);
+  else customDecodedCache.clear();
+}
+
+if (typeof window !== "undefined") {
+  window.addEventListener("fsw-match-sound-changed", () => customDecodedCache.clear());
+}
+
+async function loadCustomBuffer(c: AudioContext, id: SoundOccasion): Promise<AudioBuffer | null> {
+  if (customDecodedCache.has(id)) return customDecodedCache.get(id) ?? null;
+  const clip = await loadCustomClip(id);
+  if (!clip) {
+    customDecodedCache.set(id, null);
+    return null;
+  }
+  try {
+    const buf = await c.decodeAudioData(clip.data.slice(0));
+    customDecodedCache.set(id, buf);
+    return buf;
+  } catch {
+    customDecodedCache.set(id, null);
+    return null;
+  }
+}
+
 /**
  * Stops every crowd still playing. A safety net for when a match screen
  * closes: no crowd may outlive the match it belongs to.
@@ -136,7 +166,9 @@ export class Crowd {
     this.out.gain.value = 0;
     this.out.connect(this.c.destination);
     this.bed = this.c.createGain();
-    this.bed.gain.value = 0.46 * this.atmosphere;
+    const cfg = loadMatchSoundConfig();
+    const ambSlot = getSlotConfig(cfg, "ambient");
+    this.bed.gain.value = ambSlot.muted ? 0 : 0.46 * this.atmosphere * cfg.mix.ambientGain * ambSlot.volume;
     this.bed.connect(this.out);
 
     // Pre-generate 0.5s white noise buffer for subtle pitch micro-SFX (kick/net).
@@ -147,17 +179,22 @@ export class Crowd {
 
     this.nextSwellAt = this.c.currentTime + 8 + Math.random() * 7;
 
-    // Preload all royalty-free stems and start a two-layer phase-drifting ambient bed
-    // so the stadium atmosphere breathes organically and never sounds like a short loop.
+    // Preload all royalty-free stems (or custom ambient clip if uploaded) and start a two-layer
+    // phase-drifting ambient bed so the stadium atmosphere breathes organically.
+    void loadCustomBuffer(this.c, "ambient").then((customAmb) => {
+      if (customAmb && !this.stopped && this.bedSrcs.length === 0) {
+        this.startAmbientLayers(customAmb);
+      }
+    });
     (Object.keys(STEM_BASE) as StemKey[]).forEach((k) => {
       void loadStem(this.c, k).then((buf) => {
-        if (k === "ambient" && buf && !this.stopped && this.bedSrcs.length === 0) {
+        if (k === "ambient" && buf && !this.stopped && this.bedSrcs.length === 0 && !ambSlot.customName) {
           this.startAmbientLayers(buf);
         }
       });
     });
 
-    this.out.gain.setTargetAtTime(volume, this.c.currentTime, 0.8);
+    this.out.gain.setTargetAtTime(volume * cfg.mix.masterGain, this.c.currentTime, 0.8);
 
     // Tension settles smoothly while respecting active ducking windows (`duckUntil`),
     // and triggers subtle organic stadium swells so the crowd feels genuinely alive.
@@ -286,19 +323,43 @@ export class Crowd {
     this.bed.gain.setTargetAtTime(0.44 * this.atmosphere, t + holdSeconds, 0.85);
   }
 
+  private playCustomBuffer(buf: AudioBuffer, gain: number, rate = 1) {
+    if (this.stopped) return;
+    const t = this.c.currentTime;
+    const src = this.c.createBufferSource();
+    src.buffer = buf;
+    src.playbackRate.value = Math.max(0.5, Math.min(2, rate));
+    const g = this.c.createGain();
+    g.gain.setValueAtTime(Math.max(0.0001, gain), t);
+    src.connect(g).connect(this.out);
+    src.start(t);
+  }
+
   /** Subtle Web Audio micro-SFX for leather strikes, post clangs, and net swishes. */
   sfx(kind: PitchSfx) {
     if (this.stopped || this.hushed || this.volume <= 0.02) return;
+    const cfg = loadMatchSoundConfig();
+    const slotId: SoundOccasion = kind === "kick" ? "sfx_kick" : kind === "post" ? "sfx_post" : "sfx_net";
+    const slot = getSlotConfig(cfg, slotId);
+    if (slot.muted || cfg.mix.sfxGain <= 0.01) return;
+    if (slot.cooldownMs > 0 && !this.cooledDown(`slot:${slotId}`, slot.cooldownMs / 1000)) return;
+    const gainScale = cfg.mix.sfxGain * slot.volume;
+    if (slot.customName) {
+      void loadCustomBuffer(this.c, slotId).then((buf) => {
+        if (buf) this.playCustomBuffer(buf, 0.7 * gainScale, slot.pitch);
+      });
+      return;
+    }
     const t = this.c.currentTime;
     if (kind === "kick") {
       // Leather thump: short pitch-dropped sine + soft low-passed transient.
       const osc = this.c.createOscillator();
       osc.type = "sine";
-      osc.frequency.setValueAtTime(125, t);
-      osc.frequency.exponentialRampToValueAtTime(44, t + 0.065);
+      osc.frequency.setValueAtTime(125 * slot.pitch, t);
+      osc.frequency.exponentialRampToValueAtTime(44 * slot.pitch, t + 0.065);
       const g = this.c.createGain();
       g.gain.setValueAtTime(0.0001, t);
-      g.gain.linearRampToValueAtTime(0.22, t + 0.006);
+      g.gain.linearRampToValueAtTime(0.22 * gainScale, t + 0.006);
       g.gain.exponentialRampToValueAtTime(0.0001, t + 0.085);
       osc.connect(g).connect(this.out);
       osc.start(t);
@@ -312,9 +373,9 @@ export class Crowd {
       ] as const) {
         const osc = this.c.createOscillator();
         osc.type = "triangle";
-        osc.frequency.setValueAtTime(freq, t);
+        osc.frequency.setValueAtTime(freq * slot.pitch, t);
         const g = this.c.createGain();
-        g.gain.setValueAtTime(amp, t);
+        g.gain.setValueAtTime(amp * gainScale, t);
         g.gain.exponentialRampToValueAtTime(0.0001, t + 0.42);
         osc.connect(g).connect(this.out);
         osc.start(t);
@@ -326,11 +387,11 @@ export class Crowd {
       src.buffer = this.noiseBuf;
       const bp = this.c.createBiquadFilter();
       bp.type = "bandpass";
-      bp.frequency.setValueAtTime(1650, t);
+      bp.frequency.setValueAtTime(1650 * slot.pitch, t);
       bp.Q.value = 1.4;
       const g = this.c.createGain();
       g.gain.setValueAtTime(0.0001, t);
-      g.gain.linearRampToValueAtTime(0.18, t + 0.03);
+      g.gain.linearRampToValueAtTime(0.18 * gainScale, t + 0.03);
       g.gain.exponentialRampToValueAtTime(0.0001, t + 0.24);
       src.connect(bp).connect(g).connect(this.out);
       src.start(t, 0, 0.26);
@@ -340,13 +401,23 @@ export class Crowd {
   /** The referee's whistle: `blasts` short peeps, or one long one. */
   whistle(blasts: number, long = false) {
     if (this.stopped) return;
+    const cfg = loadMatchSoundConfig();
+    const slot = getSlotConfig(cfg, "sfx_whistle");
+    if (slot.muted || cfg.mix.sfxGain <= 0.01) return;
+    const gainScale = cfg.mix.sfxGain * slot.volume;
+    if (slot.customName) {
+      void loadCustomBuffer(this.c, "sfx_whistle").then((buf) => {
+        if (buf) this.playCustomBuffer(buf, 0.75 * gainScale, slot.pitch);
+      });
+      return;
+    }
     const t0 = this.c.currentTime;
     for (let b = 0; b < blasts; b++) {
       const t = t0 + b * 0.42;
       const len = long && b === blasts - 1 ? 0.85 : 0.25;
       const o = this.c.createOscillator();
       o.type = "triangle";
-      o.frequency.value = 2880;
+      o.frequency.value = 2880 * slot.pitch;
       const lfo = this.c.createOscillator();
       lfo.frequency.value = 29;
       const depth = this.c.createGain();
@@ -354,8 +425,8 @@ export class Crowd {
       lfo.connect(depth).connect(o.frequency);
       const g = this.c.createGain();
       g.gain.setValueAtTime(0.0001, t);
-      g.gain.exponentialRampToValueAtTime(0.14, t + 0.02);
-      g.gain.setValueAtTime(0.14, t + len - 0.04);
+      g.gain.exponentialRampToValueAtTime(0.14 * gainScale, t + 0.02);
+      g.gain.setValueAtTime(0.14 * gainScale, t + len - 0.04);
       g.gain.exponentialRampToValueAtTime(0.0001, t + len);
       o.connect(g).connect(this.out);
       o.start(t);
@@ -377,8 +448,18 @@ export class Crowd {
   moment(m: CrowdMoment, fast = false) {
     if (this.stopped) return;
     if (fast && !["goal_home", "goal_away", "half_time", "full_time", "red", "penalty_home", "penalty_away"].includes(m)) return;
+    const cfg = loadMatchSoundConfig();
+    const slot = getSlotConfig(cfg, m);
+    if (slot.muted) return;
+    if (slot.cooldownMs > 0 && !this.cooledDown(`slot:${m}`, slot.cooldownMs / 1000)) return;
+    if (slot.customName) {
+      void loadCustomBuffer(this.c, m).then((buf) => {
+        if (buf) this.playCustomBuffer(buf, 0.9 * slot.volume * cfg.mix.reactivity, slot.pitch);
+      });
+      return;
+    }
     const awayBoost = 0.65 + this.awayShare * 1.1;
-    const jitter = () => 0.96 + Math.random() * 0.09;
+    const jitter = () => (0.96 + Math.random() * 0.09) * slot.pitch;
     switch (m) {
       case "goal_home":
         // Massive home stadium roar + net swish + prolonged applause.
@@ -519,3 +600,43 @@ export class Crowd {
     }, 2500);
   }
 }
+
+/** Plays a short one-shot preview of any match engine sound occasion (used in Dev Studio). */
+export async function previewMatchSound(occasion: SoundOccasion): Promise<void> {
+  const c = audio();
+  const cfg = loadMatchSoundConfig();
+  const slot = getSlotConfig(cfg, occasion);
+  if (slot.muted) return;
+  const master = Math.max(0.05, cfg.mix.masterGain * slot.volume);
+  const custom = await loadCustomBuffer(c, occasion);
+  if (custom) {
+    const src = c.createBufferSource();
+    src.buffer = custom;
+    src.playbackRate.value = Math.max(0.5, Math.min(2, slot.pitch));
+    const g = c.createGain();
+    g.gain.value = Math.min(1.5, 0.8 * master);
+    src.connect(g).connect(c.destination);
+    src.start(c.currentTime, 0, Math.min(custom.duration, 4.5));
+    return;
+  }
+  const tmp = new Crowd(0.7, 0.12, 1.0);
+  if (occasion === "ambient") {
+    window.setTimeout(() => tmp.stop(), 2400);
+  } else if (occasion === "sfx_kick") {
+    tmp.sfx("kick");
+    window.setTimeout(() => tmp.stop(), 400);
+  } else if (occasion === "sfx_post") {
+    tmp.sfx("post");
+    window.setTimeout(() => tmp.stop(), 650);
+  } else if (occasion === "sfx_net") {
+    tmp.sfx("net");
+    window.setTimeout(() => tmp.stop(), 500);
+  } else if (occasion === "sfx_whistle") {
+    tmp.whistle(1, false);
+    window.setTimeout(() => tmp.stop(), 700);
+  } else {
+    tmp.moment(occasion as CrowdMoment, false);
+    window.setTimeout(() => tmp.stop(), 2600);
+  }
+}
+
