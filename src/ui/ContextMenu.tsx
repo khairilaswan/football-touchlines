@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { api } from "../api";
+import { api, niceDate } from "../api";
 import type { Id } from "../types";
 import { useGameNav } from "./GameNav";
 import { openPage } from "../intl/NationLink";
@@ -102,7 +102,13 @@ export default function ContextMenu({
             action: () => {
               void api
                 .scoutPlayer(pid)
-                .then((msg) => onToast?.(msg || `Scout assigned to watch ${label}.`))
+                .then((due) =>
+                  onToast?.(
+                    due
+                      ? `Scout assigned to watch ${label} — report due ${niceDate(due, false)} (see Transfers → Scouting).`
+                      : `Scout assigned to watch ${label}.`,
+                  ),
+                )
                 .catch((err) => onToast?.(String(err)));
             },
           });

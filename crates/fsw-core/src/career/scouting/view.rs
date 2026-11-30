@@ -207,7 +207,8 @@ pub fn counts(career: &Career) -> Counts {
         intel: career.scouting.intel.iter().filter(|i| !i.seen || i.open).count(),
         focus_new: career.scouting.focuses.iter().map(|f| f.fresh.len()).sum(),
         shortlist: career.market.shortlist.len(),
-        assignments: career.recruit.assignments.len(),
+        assignments: career.recruit.assignments.len()
+            + career.market.scouting.iter().filter(|r| r.ready > career.date).count(),
     }
 }
 
