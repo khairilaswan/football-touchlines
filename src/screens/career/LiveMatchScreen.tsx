@@ -574,6 +574,26 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
             offside: { player: k.player, line: k.line, pass: k.pass_frame },
           };
         }
+      } else if (k.type === "nutmeg") {
+        setEventPill({ tag: "NUTMEG!", detail: `${short(k.attacker)} megs ${short(k.defender)}`, tone: "set", key: n.frame * 10 + 21 });
+      } else if (k.type === "panenka") {
+        setEventPill({ tag: "PANENKA!", detail: k.scored ? `${short(k.taker)} ice-cold chip!` : `${short(k.taker)} caught out!`, tone: k.scored ? "set" : "card", key: n.frame * 10 + 22 });
+      } else if (k.type === "olympic_goal") {
+        setEventPill({ tag: "OLYMPIC GOAL!", detail: `${short(k.taker)} direct from corner!`, tone: "set", key: n.frame * 10 + 23 });
+      } else if (k.type === "bicycle_kick") {
+        setEventPill({ tag: "BICYCLE KICK!", detail: `${short(k.shooter)} overhead effort`, tone: "set", key: n.frame * 10 + 24 });
+      } else if (k.type === "scorpion_kick") {
+        setEventPill({ tag: "SCORPION KICK!", detail: `${short(k.shooter)} outrageous volley`, tone: "set", key: n.frame * 10 + 25 });
+      } else if (k.type === "double_save") {
+        setEventPill({ tag: "DOUBLE SAVE!", detail: `${short(k.keeper)} denies the rebound!`, tone: "set", key: n.frame * 10 + 26 });
+      } else if (k.type === "goal_line_clearance") {
+        setEventPill({ tag: "OFF THE LINE!", detail: `Heroic clearance by ${short(k.defender)}`, tone: "set", key: n.frame * 10 + 27 });
+      } else if (k.type === "simulation") {
+        setEventPill({ tag: "DIVE!", detail: `${short(k.player)} booked for simulation`, tone: "card", key: n.frame * 10 + 28 });
+      } else if (k.type === "shirt_pull") {
+        setEventPill({ tag: "SHIRT PULL", detail: `${short(k.offender)} halts ${short(k.victim)}`, tone: "card", key: n.frame * 10 + 29 });
+      } else if (k.type === "hospital_pass") {
+        setEventPill({ tag: "HOSPITAL PASS", detail: `${short(k.passer)} leaves ${short(k.victim)} exposed`, tone: "foul", key: n.frame * 10 + 30 });
       }
     }
     const pr = pendingReplay.current;

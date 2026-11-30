@@ -2123,7 +2123,36 @@ export type NoteKind =
   /** A throw-in restart along the touchline. */
   | { type: "throw_in"; taker: Id; long: boolean }
   /** A goal kick restart from the six-yard box. */
-  | { type: "goal_kick"; taker: Id };
+  | { type: "goal_kick"; taker: Id }
+  // ---- U5 Signature Football Moves ----
+  | { type: "one_two"; passer: Id; partner: Id }
+  | { type: "hospital_pass"; passer: Id; victim: Id }
+  | { type: "nutmeg"; attacker: Id; defender: Id }
+  | { type: "shepherding"; defender: Id; attacker: Id }
+  | { type: "near_post_flick"; flicker: Id; target: Id }
+  | { type: "panenka"; taker: Id; scored: boolean }
+  | { type: "olympic_goal"; taker: Id }
+  | { type: "third_man_run"; passer: Id; layoff: Id; runner: Id }
+  | { type: "dummy_leave"; dummy: Id; receiver: Id }
+  | { type: "trivela"; passer: Id; target: Id }
+  | { type: "switch_of_play"; passer: Id; target: Id }
+  | { type: "backheel"; passer: Id; target: Id }
+  | { type: "cruyff_turn"; attacker: Id; defender: Id }
+  | { type: "corner_shielding"; player: Id }
+  | { type: "cut_back"; passer: Id; target: Id }
+  | { type: "chip_shot"; shooter: Id }
+  | { type: "bicycle_kick"; shooter: Id }
+  | { type: "scorpion_kick"; shooter: Id }
+  | { type: "quick_free_kick"; taker: Id; target: Id }
+  | { type: "under_wall_free_kick"; taker: Id; blocked_by_excluder: boolean }
+  | { type: "goal_line_clearance"; defender: Id }
+  | { type: "offside_trap"; line_leader: Id; caught: Id }
+  | { type: "sweeper_clearance"; keeper: Id }
+  | { type: "double_save"; keeper: Id }
+  | { type: "quick_counter_dist"; keeper: Id; target: Id }
+  | { type: "simulation"; player: Id; booked: boolean }
+  | { type: "shirt_pull"; offender: Id; victim: Id }
+  | { type: "keeper_mind_games"; keeper: Id; taker: Id };
 
 export interface CompetitionHubEntry {
   competition_id: Id | null;

@@ -426,6 +426,296 @@ export function buildCommentary(
           kind: "play",
         });
         break;
+      case "one_two":
+        lines.push({
+          ...at,
+          text: pick(n.frame, [
+            `Lovely one-two between ${w.name(k.passer)} and ${w.short(k.partner)}! That slices right through the defence.`,
+            `Crisp give-and-go! ${w.name(k.passer)} plays it into ${w.short(k.partner)} and sprints onto the return ball.`,
+          ]),
+          tone: "chance",
+          kind: "play",
+        });
+        break;
+      case "hospital_pass":
+        lines.push({
+          ...at,
+          text: pick(n.frame, [
+            `Oh, that's a hospital pass from ${w.name(k.passer)} — ${w.short(k.victim)} is immediately clattered!`,
+            `${w.name(k.passer)} leaves ${w.short(k.victim)} completely exposed with a short ball into heavy pressure.`,
+          ]),
+          tone: "yellow",
+          kind: "play",
+        });
+        break;
+      case "nutmeg":
+        lines.push({
+          ...at,
+          text: pick(n.frame, [
+            `MEGS! ${w.name(k.attacker)} slips it right through ${w.short(k.defender)}'s legs — the crowd loves it!`,
+            `Audacious nutmeg by ${w.name(k.attacker)} on ${w.short(k.defender)}! Pure street football.`,
+          ]),
+          tone: "chance",
+          kind: "play",
+        });
+        break;
+      case "shepherding":
+        lines.push({
+          ...at,
+          text: pick(n.frame, [
+            `Textbook shepherding from ${w.name(k.defender)}, showing ${w.short(k.attacker)} down the line with nowhere to go.`,
+            `Smart defending by ${w.name(k.defender)} — angles his body well and forces ${w.short(k.attacker)} wide.`,
+          ]),
+          tone: "play",
+          kind: "play",
+        });
+        break;
+      case "near_post_flick":
+        lines.push({
+          ...at,
+          text: pick(n.frame, [
+            `Glancing near-post flick from ${w.name(k.flicker)} across the face of goal towards ${w.short(k.target)}!`,
+            `${w.name(k.flicker)} wins the near-post header and flicks it on for ${w.short(k.target)}!`,
+          ]),
+          tone: "chance",
+          kind: "chance",
+        });
+        break;
+      case "panenka":
+        lines.push({
+          ...at,
+          text: k.scored
+            ? `A PANENKA! ${w.name(k.taker)} ice-cold chips it straight down the middle as the keeper dives out of the way!`
+            : `OH NO! ${w.name(k.taker)} tries a Panenka down the middle — and the keeper reads it and catches it standing still!`,
+          tone: k.scored ? "goal" : "save",
+          kind: "goal",
+        });
+        break;
+      case "olympic_goal":
+        lines.push({
+          ...at,
+          text: `AN OLYMPIC GOAL!! ${w.name(k.taker)} has curled that straight into the net directly from the corner flag! Unbelievable!`,
+          tone: "goal",
+          kind: "goal",
+        });
+        break;
+      case "third_man_run":
+        lines.push({
+          ...at,
+          text: pick(n.frame, [
+            `Brilliant third-man combination! ${w.short(k.passer)} into ${w.short(k.layoff)}, first-time lay-off to release ${w.name(k.runner)}!`,
+            `Modern positional play at its best — ${w.short(k.layoff)} cushions the lay-off and sends ${w.name(k.runner)} streaming through!`,
+          ]),
+          tone: "chance",
+          kind: "play",
+        });
+        break;
+      case "dummy_leave":
+        lines.push({
+          ...at,
+          text: pick(n.frame, [
+            `Clever dummy by ${w.name(k.dummy)}! Lets it run right through his legs to ${w.short(k.receiver)}!`,
+            `Smart step-over leave from ${w.name(k.dummy)} — freezes the marker and opens space for ${w.short(k.receiver)}.`,
+          ]),
+          tone: "chance",
+          kind: "play",
+        });
+        break;
+      case "trivela":
+        lines.push({
+          ...at,
+          text: pick(n.frame, [
+            `Gorgeous trivela from ${w.name(k.passer)}! Bends it with the outside of the boot toward ${w.short(k.target)}.`,
+            `Outside of the boot from ${w.name(k.passer)} — sublime technique to pick out ${w.short(k.target)}!`,
+          ]),
+          tone: "chance",
+          kind: "play",
+        });
+        break;
+      case "switch_of_play":
+        lines.push({
+          ...at,
+          text: pick(n.frame, [
+            `Hollywood diagonal from ${w.name(k.passer)}! Switches the play all the way across to ${w.short(k.target)}.`,
+            `Crisp cross-field switch by ${w.name(k.passer)} to find ${w.short(k.target)} in acres of space.`,
+          ]),
+          tone: "play",
+          kind: "play",
+        });
+        break;
+      case "backheel":
+        lines.push({
+          ...at,
+          text: pick(n.frame, [
+            `Cheeky backheel from ${w.name(k.passer)} to tee up ${w.short(k.target)}!`,
+            `Flair in the final third — ${w.name(k.passer)} flicks a backheel into ${w.short(k.target)}'s path!`,
+          ]),
+          tone: "chance",
+          kind: "play",
+        });
+        break;
+      case "cruyff_turn":
+        lines.push({
+          ...at,
+          text: pick(n.frame, [
+            `Cruyff turn by ${w.name(k.attacker)}! Sends ${w.short(k.defender)} sliding past into thin air!`,
+            `Sharp chop-back from ${w.name(k.attacker)} — leaves ${w.short(k.defender)} completely wrong-footed!`,
+          ]),
+          tone: "chance",
+          kind: "play",
+        });
+        break;
+      case "corner_shielding":
+        lines.push({
+          ...at,
+          text: pick(n.frame, [
+            `Game management from ${w.name(k.player)}, shielding the ball by the corner flag to eat up precious seconds.`,
+            `${w.name(k.player)} backs into his marker near the corner flag — textbook late-game clock management.`,
+          ]),
+          tone: "play",
+          kind: "play",
+        });
+        break;
+      case "cut_back":
+        lines.push({
+          ...at,
+          text: pick(n.frame, [
+            `Dangerous cut-back from the byline by ${w.name(k.passer)} towards ${w.short(k.target)} at the penalty spot!`,
+            `${w.name(k.passer)} gets to the byline and pulls it back cleanly for ${w.short(k.target)}!`,
+          ]),
+          tone: "chance",
+          kind: "chance",
+        });
+        break;
+      case "chip_shot":
+        lines.push({
+          ...at,
+          text: pick(n.frame, [
+            `Delicate chip from ${w.name(k.shooter)} over the rushing goalkeeper!`,
+            `${w.name(k.shooter)} spots the keeper off his line and tries an audacious lob!`,
+          ]),
+          tone: "chance",
+          kind: "chance",
+        });
+        break;
+      case "bicycle_kick":
+        lines.push({
+          ...at,
+          text: `ACROBATIC BICYCLE KICK BY ${w.name(k.shooter)}!! Overhead effort — the stadium holds its breath!`,
+          tone: "chance",
+          kind: "chance",
+        });
+        break;
+      case "scorpion_kick":
+        lines.push({
+          ...at,
+          text: `A SCORPION KICK!! ${w.name(k.shooter)} throws himself forward with an outrageous backheel volley!`,
+          tone: "chance",
+          kind: "chance",
+        });
+        break;
+      case "quick_free_kick":
+        lines.push({
+          ...at,
+          text: pick(n.frame, [
+            `Quick free kick taken by ${w.name(k.taker)}! Catches the defence napping and finds ${w.short(k.target)}!`,
+            `Smart awareness from ${w.name(k.taker)} — plays the free kick early to ${w.short(k.target)} before the wall can set.`,
+          ]),
+          tone: "set_piece",
+          kind: "play",
+        });
+        break;
+      case "under_wall_free_kick":
+        lines.push({
+          ...at,
+          text: k.blocked_by_excluder
+            ? `${w.name(k.taker)} tries to slip the free kick under the jumping wall — but the draft excluder lying behind blocks it cleanly!`
+            : `CLEVER! ${w.name(k.taker)} drills a low daisy-cutter straight underneath the jumping wall!`,
+          tone: k.blocked_by_excluder ? "save" : "chance",
+          kind: "chance",
+        });
+        break;
+      case "goal_line_clearance":
+        lines.push({
+          ...at,
+          text: `HEROIC GOAL-LINE CLEARANCE!! ${w.name(k.defender)} throws himself back to hook it off the very line!`,
+          tone: "save",
+          kind: "chance",
+        });
+        break;
+      case "offside_trap":
+        lines.push({
+          ...at,
+          text: pick(n.frame, [
+            `Textbook offside trap! ${w.name(k.line_leader)} marshals the back line to step up in unison and catch ${w.short(k.caught)}.`,
+            `Synchronised step-up led by ${w.name(k.line_leader)} — ${w.short(k.caught)} is left stranded offside.`,
+          ]),
+          tone: "play",
+          kind: "play",
+        });
+        break;
+      case "sweeper_clearance":
+        lines.push({
+          ...at,
+          text: pick(n.frame, [
+            `Brave sweeper-keeping from ${w.name(k.keeper)}, racing well outside his box to clear the danger!`,
+            `${w.name(k.keeper)} reads the ball over the top and sprints out like an extra centre-back to clear!`,
+          ]),
+          tone: "save",
+          kind: "play",
+        });
+        break;
+      case "double_save":
+        lines.push({
+          ...at,
+          text: `SENSATIONAL DOUBLE SAVE BY ${w.name(k.keeper)}!! Springs right back up to deny the rebound too!`,
+          tone: "save",
+          kind: "chance",
+        });
+        break;
+      case "quick_counter_dist":
+        lines.push({
+          ...at,
+          text: pick(n.frame, [
+            `Rapid counter-attack distribution from ${w.name(k.keeper)} — launches it straight out to ${w.short(k.target)}!`,
+            `${w.name(k.keeper)} wastes no time and fires a quick side-volley forward to spring ${w.short(k.target)}!`,
+          ]),
+          tone: "chance",
+          kind: "play",
+        });
+        break;
+      case "simulation":
+        lines.push({
+          ...at,
+          text: k.booked
+            ? `DIVE! The referee isn't buying it — ${w.name(k.player)} goes into the book for simulation!`
+            : `Controversial tumble in the box by ${w.name(k.player)}!`,
+          tone: "yellow",
+          kind: "card",
+        });
+        break;
+      case "shirt_pull":
+        lines.push({
+          ...at,
+          text: pick(n.frame, [
+            `Blatant shirt pull by ${w.name(k.offender)} on ${w.short(k.victim)} to halt the break!`,
+            `${w.name(k.offender)} grabs a fistful of ${w.short(k.victim)}'s jersey — cynical tactical foul!`,
+          ]),
+          tone: "yellow",
+          kind: "card",
+        });
+        break;
+      case "keeper_mind_games":
+        lines.push({
+          ...at,
+          text: pick(n.frame, [
+            `Mind games on the line! ${w.name(k.keeper)} points and dances along the goal line to unsettle ${w.short(k.taker)}.`,
+            `${w.name(k.keeper)} tries to get inside ${w.short(k.taker)}'s head before the spot kick.`,
+          ]),
+          tone: "set_piece",
+          kind: "chance",
+        });
+        break;
     }
   }
   lines.sort((a, b) => a.frame - b.frame);

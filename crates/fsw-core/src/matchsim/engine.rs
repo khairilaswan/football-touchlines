@@ -1007,6 +1007,18 @@ struct Engine {
     tight_margin: [f32; 32],
     /// The set piece being delivered, for the aerial duel when it lands.
     set_piece: Option<SetPiece>,
+    /// Active one-two / third-man sequence: `(original_passer, receiver, expires_at)`.
+    one_two: Option<(usize, usize, f32)>,
+    /// Recent risky short pass under heavy pressure: `(passer, receiver, expires_at)`.
+    last_hospital: Option<(usize, usize, f32)>,
+    /// Match clock of each team's last keeper save, for double-save detection.
+    last_save_at: [f32; 2],
+    /// Taker index if a Panenka penalty is currently in flight.
+    pending_panenka: Option<usize>,
+    /// Taker index if an intentional Olympic corner is currently in flight.
+    pending_olympic: Option<usize>,
+    /// Cooldown timestamp for non-rare flavour move notes so commentary stays crisp.
+    last_flavour_note: f32,
     /// The next decision of the keeper holding the ball is a goal kick.
     goal_kick: bool,
     /// AI managers' in-match changes already made, per side.
@@ -1256,6 +1268,12 @@ impl Engine {
             taint: None,
             tight_margin: [0.0; 32],
             set_piece: None,
+            one_two: None,
+            last_hospital: None,
+            last_save_at: [-100.0; 2],
+            pending_panenka: None,
+            pending_olympic: None,
+            last_flavour_note: -100.0,
             goal_kick: false,
             ai_stance: [(AiStance::Start, 0, false); 2],
             ai_base: [None, None],
@@ -4750,6 +4768,140 @@ pub enum NoteKind {
     },
     /// A goal kick awarded to `team`.
     GoalKick {
+        taker: Id,
+    },
+    // ---- U5 Signature Football Moves ----
+    /// A crisp one-two (give-and-go) wall pass slicing past markers.
+    OneTwo {
+        passer: Id,
+        partner: Id,
+    },
+    /// A risky under-hit pass that leaves a teammate immediately clattered.
+    HospitalPass {
+        passer: Id,
+        victim: Id,
+    },
+    /// A flair nutmeg slipped through a defender's legs.
+    Nutmeg {
+        attacker: Id,
+        defender: Id,
+    },
+    /// Disciplined defensive shepherding forcing the attacker wide / onto weak foot.
+    Shepherding {
+        defender: Id,
+        attacker: Id,
+    },
+    /// A glancing near-post flick-on header across the face of goal.
+    NearPostFlick {
+        flicker: Id,
+        target: Id,
+    },
+    /// A daring Panenka chipped penalty down the centre.
+    Panenka {
+        taker: Id,
+        scored: bool,
+    },
+    /// An Olympic goal curled directly in from the corner flag.
+    OlympicGoal {
+        taker: Id,
+    },
+    /// A third-man run: lay-off and immediate release to a runner in behind.
+    ThirdManRun {
+        passer: Id,
+        layoff: Id,
+        runner: Id,
+    },
+    /// A clever dummy / step-over leave letting the ball run to a teammate.
+    DummyLeave {
+        dummy: Id,
+        receiver: Id,
+    },
+    /// A curling outside-of-the-boot trivela pass or cross.
+    Trivela {
+        passer: Id,
+        target: Id,
+    },
+    /// A 40m+ Hollywood diagonal switch of play to the far touchline.
+    SwitchOfPlay {
+        passer: Id,
+        target: Id,
+    },
+    /// A cheeky backheel lay-off in the final third.
+    Backheel {
+        passer: Id,
+        target: Id,
+    },
+    /// A sharp Cruyff turn / chop-back sending a defender sliding past.
+    CruyffTurn {
+        attacker: Id,
+        defender: Id,
+    },
+    /// Late-game shielding near the corner flag to burn clock.
+    CornerShielding {
+        player: Id,
+    },
+    /// A high-xG byline cut-back pulled across to the penalty spot.
+    CutBack {
+        passer: Id,
+        target: Id,
+    },
+    /// A delicate chip / lob over a rushing goalkeeper.
+    ChipShot {
+        shooter: Id,
+    },
+    /// An acrobatic bicycle / overhead kick attempt.
+    BicycleKick {
+        shooter: Id,
+    },
+    /// An ultra-rare scorpion kick / backheel volley attempt.
+    ScorpionKick {
+        shooter: Id,
+    },
+    /// A quick free kick taken before the defence can set its wall.
+    QuickFreeKick {
+        taker: Id,
+        target: Id,
+    },
+    /// A low daisy-cutter free kick under a jumping wall (or blocked by a draft excluder).
+    UnderWallFreeKick {
+        taker: Id,
+        blocked_by_excluder: bool,
+    },
+    /// A heroic last-ditch goal-line clearance by an outfield defender.
+    GoalLineClearance {
+        defender: Id,
+    },
+    /// A coordinated defensive line step-up catching the attacker offside.
+    OffsideTrap {
+        line_leader: Id,
+        caught: Id,
+    },
+    /// A sweeper-keeper racing outside the box to clear danger.
+    SweeperClearance {
+        keeper: Id,
+    },
+    /// A sensational double save by the goalkeeper in quick succession.
+    DoubleSave {
+        keeper: Id,
+    },
+    /// Quick half-volley or rapid throw counter-attack distribution by the keeper.
+    QuickCounterDist {
+        keeper: Id,
+        target: Id,
+    },
+    /// Simulation / diving in the box (booked for diving or controversial call).
+    Simulation {
+        player: Id,
+        booked: bool,
+    },
+    /// A cynical shirt pull in midfield to halt a break.
+    ShirtPull {
+        offender: Id,
+        victim: Id,
+    },
+    /// Goalkeeper mind games before a penalty kick.
+    KeeperMindGames {
+        keeper: Id,
         taker: Id,
     },
 }

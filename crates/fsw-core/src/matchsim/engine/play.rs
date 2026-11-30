@@ -770,21 +770,32 @@ impl Engine {
             RestartKind::Corner => {
                 self.no_offside = true;
                 self.record_set_piece(team, RoutineKind::Corner, r.routine.as_ref().map(|x| x.name.clone()));
-                match &r.routine {
-                    None => {
-                        // No routine: an ordinary cross, but the defenders
-                        // still mark the way they were told to.
-                        self.set_piece = Some(SetPiece { team, kind: RoutineKind::Corner, right: r.right, delivery: Delivery::Mixed });
-                        self.cross(t);
-                    }
-                    Some(rt) if rt.delivery == Delivery::Short && r.option.is_some_and(|o| self.agents[o].on_pitch && o != t) => {
-                        self.pass(t, r.option.unwrap_or(t));
-                    }
-                    Some(rt) => {
-                        self.set_piece = Some(SetPiece { team, kind: RoutineKind::Corner, right: r.right, delivery: rt.delivery });
-                        let aim = self.delivery_point(team, rt.delivery, r.spot.1);
-                        let accuracy = self.cross_accuracy(t);
-                        self.deliver(t, aim, accuracy, self.cross_speed(team));
+                // Rare intentional Olympic goal attempt by elite corner specialists.
+                let elite_corner = self.attr(t, |a| a.corners) >= 0.82 && self.attr_or(t, |a| a.technique, |a| a.corners) >= 0.80;
+                if elite_corner && self.rng.chance(0.025) {
+                    self.set_piece = Some(SetPiece { team, kind: RoutineKind::Corner, right: r.right, delivery: Delivery::FarPost });
+                    self.pending_olympic = Some(t);
+                    let gx = self.attack_goal_x(team);
+                    let far_y = self.width() / 2.0 + if r.spot.1 < self.width() / 2.0 { 2.8 } else { -2.8 };
+                    let accuracy = (self.cross_accuracy(t) + 0.08).min(0.96);
+                    self.deliver(t, (gx, far_y), accuracy, (self.cross_speed(team) + 2.5).min(24.0));
+                } else {
+                    match &r.routine {
+                        None => {
+                            // No routine: an ordinary cross, but the defenders
+                            // still mark the way they were told to.
+                            self.set_piece = Some(SetPiece { team, kind: RoutineKind::Corner, right: r.right, delivery: Delivery::Mixed });
+                            self.cross(t);
+                        }
+                        Some(rt) if rt.delivery == Delivery::Short && r.option.is_some_and(|o| self.agents[o].on_pitch && o != t) => {
+                            self.pass(t, r.option.unwrap_or(t));
+                        }
+                        Some(rt) => {
+                            self.set_piece = Some(SetPiece { team, kind: RoutineKind::Corner, right: r.right, delivery: rt.delivery });
+                            let aim = self.delivery_point(team, rt.delivery, r.spot.1);
+                            let accuracy = self.cross_accuracy(t);
+                            self.deliver(t, aim, accuracy, self.cross_speed(team));
+                        }
                     }
                 }
             }
@@ -794,6 +805,10 @@ impl Engine {
                     self.record_set_piece(team, RoutineKind::FreeKick, Some(rt.name.clone()));
                 }
                 if let Some(o) = r.option.filter(|&o| self.agents[o].on_pitch && o != t) {
+                    if self.to_frac(team, r.spot.0) > 0.45 && self.attr(t, |a| a.decisions) >= 0.68 && self.rng.chance(0.22) {
+                        let (tid, oid) = (self.agents[t].player.id, self.agents[o].player.id);
+                        self.push_note(team, NoteKind::QuickFreeKick { taker: tid, target: oid });
+                    }
                     self.pass(t, o);
                 }
             }
@@ -813,12 +828,37 @@ impl Engine {
                     0 => 4.0,
                     n => f32::from(n),
                 };
-                let xg = (0.045 + 0.04 * self.attr(t, |a| a.free_kick_taking)) * (1.0 + 0.06 * (4.0 - wall));
+                let fk_skill = self.attr(t, |a| a.free_kick_taking);
+                let flair = self.attr(t, |a| a.flair);
+                if fk_skill >= 0.72 && flair >= 0.70 && self.rng.chance(0.14) {
+                    // Under-the-wall daisy-cutter; well-drilled defences deploy a draft excluder.
+                    let excluder_chance = (0.35 + 0.45 * self.sheets[1 - team].drill.set_pieces).clamp(0.25, 0.82);
+                    let tid = self.agents[t].player.id;
+                    if self.rng.chance(f64::from(excluder_chance)) {
+                        self.push_note(team, NoteKind::UnderWallFreeKick { taker: tid, blocked_by_excluder: true });
+                        let ang = self.rng.uniform(0.0, std::f64::consts::TAU) as f32;
+                        self.loose_ball(Some(t), (6.0 * ang.cos(), 6.0 * ang.sin(), 0.4));
+                        return;
+                    }
+                    self.push_note(team, NoteKind::UnderWallFreeKick { taker: tid, blocked_by_excluder: false });
+                    let xg = (0.065 + 0.05 * fk_skill).min(0.14);
+                    self.shot_free_kick = true;
+                    self.take_shot(t, xg, false);
+                    return;
+                }
+                let xg = (0.045 + 0.04 * fk_skill) * (1.0 + 0.06 * (4.0 - wall));
                 self.shot_free_kick = true;
                 self.take_shot(t, xg, false);
             }
             RestartKind::Penalty => {
                 count(3);
+                if let Some(k) = self.keeper(1 - team) {
+                    let ecc = self.attr_or(k, |a| a.eccentricity, |a| a.aggression);
+                    if ecc >= 0.65 && self.rng.chance(0.22) {
+                        let (kid, tid) = (self.agents[k].player.id, self.agents[t].player.id);
+                        self.push_note(1 - team, NoteKind::KeeperMindGames { keeper: kid, taker: tid });
+                    }
+                }
                 self.take_shot(t, 0.76, true);
             }
         }
@@ -1296,11 +1336,21 @@ impl Engine {
             self.place_for_restart();
             return;
         }
+        let panenka_taker = self.pending_panenka.take();
+        let olympic_taker = self.pending_olympic.take();
         if shot.is_some_and(|s| s.team == team) {
             self.settle_shot(ShotEnd::Goal);
+            if let Some(pt) = panenka_taker.filter(|&p| p == scorer) {
+                let tid = self.agents[pt].player.id;
+                self.push_note(team, NoteKind::Panenka { taker: tid, scored: true });
+            }
         } else {
             self.settle_shot(ShotEnd::Off);
             if !own_goal {
+                if olympic_taker.is_some_and(|ot| ot == scorer) || self.set_piece.is_some_and(|sp| sp.kind == RoutineKind::Corner) {
+                    let tid = self.agents[scorer].player.id;
+                    self.push_note(team, NoteKind::OlympicGoal { taker: tid });
+                }
                 // Direct goal from a whipped cross, corner, or deflection off an attacker:
                 // credit it as a shot on target & goal in analytics (Opta/FIFA standard).
                 let id = self.agents[scorer].player.id;
@@ -1624,6 +1674,19 @@ impl Engine {
         let goal = (self.attack_goal_x(team), self.width() / 2.0);
         let chance = dist(spot, goal) < 20.0;
         let id = self.agents[i].player.id;
+        // Credit a disciplined defensive line step-up when playing a high line.
+        let def_team = 1 - team;
+        if self.instr(def_team).engagement >= 60 && self.rng.chance(0.35) {
+            if let Some(leader) = self
+                .on_pitch(def_team)
+                .into_iter()
+                .filter(|&d| matches!(self.agents[d].slot.position, CB | LB | RB))
+                .max_by(|&a, &b| self.attr(a, |x| x.positioning).total_cmp(&self.attr(b, |x| x.positioning)))
+            {
+                let lid = self.agents[leader].player.id;
+                self.push_note(def_team, NoteKind::OffsideTrap { line_leader: lid, caught: id });
+            }
+        }
         self.push_note(team, NoteKind::Offside { player: id, chance, line, pass_frame });
         self.begin_restart(RestartKind::FreeKick, 1 - team, spot, None, 18.0);
         self.place_for_restart();
@@ -1650,6 +1713,14 @@ impl Engine {
                     // Lunged and missed.
                     self.agents[i].busy = 0.2;
                     return false;
+                }
+            }
+            if shot && theirs && self.agents[i].slot.position != GK {
+                let own_goal = self.goal_centre(1 - team);
+                if dist(self.pos(i), own_goal) < 3.6 && self.shot.is_some_and(|s| self.would_score(b, s.team)) {
+                    let did = self.agents[i].player.id;
+                    self.agents[i].stats.rating += 0.35;
+                    self.push_note(team, NoteKind::GoalLineClearance { defender: did });
                 }
             }
             self.deflect(i);
@@ -1973,14 +2044,21 @@ impl Engine {
                 .map(|m| (m, self.shot_xg(m) * reach))
                 .max_by(|a, b| a.1.total_cmp(&b.1).then(b.0.cmp(&a.0)));
             if let Some((m, v)) = option {
+                let near_post = self.set_piece.is_some_and(|sp| sp.delivery == Delivery::NearPost)
+                    || (bp.1 - goal.1).abs() > 2.2;
                 let seen = v * (1.0 + self.rng.normal(0.0, f64::from(0.3 * (1.1 - decisions))) as f32);
-                if seen > hx * 1.25 {
+                let threshold = if near_post { hx * 0.9 } else { hx * 1.25 };
+                if seen > threshold {
                     self.possession_team = team;
                     let mp = self.pos(m);
                     let ang = (mp.1 - bp.1).atan2(mp.0 - bp.0) + self.rng.normal(0.0, f64::from(0.4 - 0.28 * heading)) as f32;
                     let sp = (dist(mp, bp) * 0.85).clamp(4.0, 9.0);
                     self.stats[team].passes += 1;
                     let pid = self.agents[w].player.id;
+                    let mid = self.agents[m].player.id;
+                    if near_post {
+                        self.push_note(team, NoteKind::NearPostFlick { flicker: pid, target: mid });
+                    }
                     self.an.player(pid, team as u8).passes += 1;
                     self.launch(w, (sp * ang.cos(), sp * ang.sin(), -1.0), KickKind::Pass, Some(m), mp);
                     return;
@@ -2104,6 +2182,18 @@ impl Engine {
             }
             // One he turns away that was going wide anyway is no save.
             let heading_in = self.shot.is_some_and(|s| self.would_score(b, s.team));
+            if let Some(pt) = self.pending_panenka.take() {
+                let tid = self.agents[pt].player.id;
+                self.push_note(1 - team, NoteKind::Panenka { taker: tid, scored: false });
+            }
+            if heading_in {
+                if self.clock - self.last_save_at[team] <= 5.5 {
+                    let kid = self.agents[k].player.id;
+                    self.agents[k].stats.rating += 0.3;
+                    self.push_note(team, NoteKind::DoubleSave { keeper: kid });
+                }
+                self.last_save_at[team] = self.clock;
+            }
             self.settle_shot(if heading_in { ShotEnd::Saved(k) } else { ShotEnd::Off });
         } else if kick.team != team {
             self.agents[k].stats.rating += 0.05;
@@ -2438,6 +2528,81 @@ impl Engine {
         let skill = if gk { self.attr(c, |a| a.kicking) } else { 0.75 * self.attr(c, |a| a.passing) + 0.25 * self.attr_or(c, |a| a.technique, |a| a.passing) };
         let long = d > 30.0;
         let pr = self.pressure(c, 2.5).min(2.0);
+        // ---- U5 Signature Passing Moves ----
+        let (cid, mid) = (self.agents[c].player.id, self.agents[m].player.id);
+        let can_flavour = self.clock - self.last_flavour_note >= 4.0;
+        // 1. One-Two (give-and-go) or Third-Man Run completion.
+        let mut fired_move = false;
+        if let Some((orig, recv, exp)) = self.one_two {
+            if c == recv && self.clock <= exp && self.agents[orig].on_pitch && self.agents[orig].team == team {
+                let oid = self.agents[orig].player.id;
+                if m == orig && self.to_frac(team, self.agents[m].x) > self.to_frac(team, from.0) + 0.02 {
+                    self.push_note(team, NoteKind::OneTwo { passer: oid, partner: cid });
+                    self.last_flavour_note = self.clock;
+                    fired_move = true;
+                } else if m != orig && self.to_frac(team, self.agents[m].x) > self.to_frac(team, from.0) + 0.06 && can_flavour && self.rng.chance(0.45) {
+                    self.push_note(team, NoteKind::ThirdManRun { passer: oid, layoff: cid, runner: mid });
+                    self.last_flavour_note = self.clock;
+                    fired_move = true;
+                }
+            }
+            self.one_two = None;
+        }
+        // Start a potential one-two / third-man sequence on a crisp short pass in the attacking half.
+        if !gk && !fired_move && d >= 4.0 && d <= 15.0 && self.to_frac(team, from.0) >= 0.45 {
+            let vision = self.attr(c, |a| a.vision);
+            let teamwork = self.attr(c, |a| a.teamwork);
+            if vision + teamwork >= 1.25 {
+                self.one_two = Some((c, m, self.clock + 2.8));
+            }
+        }
+        // 2. Quick counter-attack distribution by the goalkeeper.
+        if gk && d >= 32.0 && self.clock - self.won_at[team] <= 3.5 && self.to_frac(team, target.0) >= 0.45 && self.rng.chance(0.45) {
+            self.push_note(team, NoteKind::QuickCounterDist { keeper: cid, target: mid });
+            self.last_flavour_note = self.clock;
+            fired_move = true;
+        }
+        // 3. Cut-back from the byline into the penalty-spot danger zone.
+        if !gk && !fired_move && self.to_frac(team, from.0) >= 0.87 && (from.1 - self.width() / 2.0).abs() >= 9.0 && (target.1 - self.width() / 2.0).abs() <= 11.5 && self.to_frac(team, target.0) < self.to_frac(team, from.0) - 0.025 {
+            self.push_note(team, NoteKind::CutBack { passer: cid, target: mid });
+            self.last_flavour_note = self.clock;
+            fired_move = true;
+        }
+        // 4. Switch of play (Hollywood diagonal 38m+).
+        if !gk && !fired_move && can_flavour && d >= 38.0 && (from.1 - target.1).abs() >= 28.0 && skill >= 0.65 && self.rng.chance(0.42) {
+            self.push_note(team, NoteKind::SwitchOfPlay { passer: cid, target: mid });
+            self.last_flavour_note = self.clock;
+            fired_move = true;
+        }
+        // 5. Flair passes in the attacking third: Backheel, Trivela, Dummy/Step-over leave.
+        if !gk && !fired_move && can_flavour && self.to_frac(team, from.0) >= 0.62 {
+            let flair = self.attr(c, |a| a.flair);
+            let tech = self.attr_or(c, |a| a.technique, |a| a.passing);
+            if flair >= 0.72 && tech >= 0.68 {
+                if d <= 9.5 && self.rng.chance(0.06) {
+                    self.push_note(team, NoteKind::Backheel { passer: cid, target: mid });
+                    self.last_flavour_note = self.clock;
+                } else if (14.0..=34.0).contains(&d) && (from.1 - self.width() / 2.0).abs() >= 10.0 && self.rng.chance(0.07) {
+                    self.push_note(team, NoteKind::Trivela { passer: cid, target: mid });
+                    self.last_flavour_note = self.clock;
+                } else if d >= 10.0 && d <= 26.0 && self.rng.chance(0.05) {
+                    if let Some(dummier) = self.on_pitch(team).into_iter().find(|&j| {
+                        j != c && j != m && {
+                            let (lane, t) = segment_distance(self.pos(j), from, target);
+                            lane < 2.2 && t > 0.25 && t < 0.75
+                        }
+                    }) {
+                        let did = self.agents[dummier].player.id;
+                        self.push_note(team, NoteKind::DummyLeave { dummy: did, receiver: mid });
+                        self.last_flavour_note = self.clock;
+                    }
+                }
+            }
+        }
+        // 6. Track risky short passes into heavy pressure for Hospital Pass detection.
+        if !gk && d <= 16.0 && self.pressure(m, 2.8) >= 0.75 && (pr >= 0.55 || self.attr(c, |a| a.composure) < 0.58) {
+            self.last_hospital = Some((c, m, self.clock + 1.8));
+        }
         let mut sigma = (PASS_ERROR() + 0.085 * (1.0 - skill)).max(PASS_ERROR() * 0.35) * (1.0 + 0.5 * pr);
         // Simple short passes under low pressure are far crisper than 25m balls.
         if d < 14.0 && pr < 0.35 {
@@ -2505,6 +2670,10 @@ impl Engine {
         let team = self.agents[c].team;
         let p = self.pos(c);
         let gk = self.agents[c].slot.position == GK;
+        if gk && !self.in_box(team, p) {
+            let kid = self.agents[c].player.id;
+            self.push_note(team, NoteKind::SweeperClearance { keeper: kid });
+        }
         if gk || self.throw {
             // Long to the furthest forward teammate, or for a keeper, the
             // furthest forward one its distribution aims at.
@@ -2790,9 +2959,43 @@ impl Engine {
         } else {
             (0.45 + 1.5 * (1.0 - skill) - if places { 0.25 } else { 0.0 } + if powers { 0.3 } else { 0.0 }).clamp(0.3, 2.2)
         };
-        // A penalty taker now and then goes down the middle.
-        let ty = if penalty && self.rng.chance(0.1) { goal.1 } else { goal.1 + side * (half - margin) };
-        let mut tz = if open_goal || close_tap_in {
+        // A penalty taker now and then goes down the middle, or attempts an audacious Panenka.
+        let flair = self.attr(c, |a| a.flair);
+        let panenka = penalty && flair >= 0.76 && composure >= 0.76 && self.rng.chance(0.09);
+        let chip = !header
+            && !penalty
+            && !free_kick
+            && !open_goal
+            && off_line > 5.0
+            && d < 22.0
+            && composure >= 0.70
+            && self.attr_or(c, |a| a.technique, |a| a.finishing) >= 0.70
+            && self.rng.chance(0.32);
+        let mut acro_power = 0.0f32;
+        if header && self.bz >= 1.45 && flair >= 0.74 && self.move_attr(c, |a| a.agility) >= 0.72 {
+            if self.rng.chance(0.009) {
+                self.push_note(team, NoteKind::ScorpionKick { shooter: id });
+                acro_power = 3.0;
+            } else if self.rng.chance(0.045) {
+                self.push_note(team, NoteKind::BicycleKick { shooter: id });
+                acro_power = 3.5;
+            }
+        }
+        if panenka {
+            self.pending_panenka = Some(c);
+        } else if chip {
+            self.push_note(team, NoteKind::ChipShot { shooter: id });
+        }
+        let ty = if panenka || (penalty && self.rng.chance(0.1)) {
+            goal.1
+        } else {
+            goal.1 + side * (half - margin)
+        };
+        let mut tz = if panenka {
+            1.45
+        } else if chip {
+            2.05
+        } else if open_goal || close_tap_in {
             self.rng.uniform(0.22, 0.72) as f32
         } else if penalty && self.rng.chance(0.3) {
             self.rng.uniform(1.2, 1.9) as f32
@@ -2801,9 +3004,13 @@ impl Engine {
         } else {
             self.rng.uniform(0.15, 1.0) as f32
         };
-        let mut speed = if header {
+        let mut speed = if panenka {
+            11.5
+        } else if chip {
+            13.5
+        } else if header {
             // A header redirects the ball: part of its pace is the cross's.
-            (8.0 + 6.0 * skill + 0.35 * self.body().speed3()).min(24.0)
+            (8.0 + 6.0 * skill + 0.35 * self.body().speed3() + acro_power).min(24.0)
         } else if penalty {
             22.0 + 6.0 * power
         } else if open_goal && d < 12.0 {
@@ -3165,6 +3372,14 @@ impl Engine {
                 self.an.player(oid, oteam).tackles_attempted += 1;
                 let (cid, cteam) = (self.agents[c].player.id, self.agents[c].team as u8);
                 self.an.player(cid, cteam).dribbles_attempted += 1;
+                // Hospital pass: receiver immediately dispossessed/clattered after a risky short pass.
+                if let Some((hp_passer, hp_recv, hp_exp)) = self.last_hospital {
+                    if hp_recv == c && self.clock <= hp_exp && self.agents[hp_passer].team == team {
+                        let pid = self.agents[hp_passer].player.id;
+                        self.push_note(team, NoteKind::HospitalPass { passer: pid, victim: cid });
+                    }
+                    self.last_hospital = None;
+                }
                 // A tackle, as the statisticians count it: the ball taken
                 // off the man, whoever ends up with it.
                 self.stats[1 - team].tackles += 1;
@@ -3196,6 +3411,20 @@ impl Engine {
             if !self.rng.chance(f64::from(clamp01(BEATEN() + 0.6 * (evade - tackle)))) {
                 // Neither wins it: the defender stays on his feet and in
                 // the way, and the carrier has to think again.
+                // Late-game corner-flag shielding when protecting a narrow lead.
+                let cp = self.pos(c);
+                let mid_y = self.width() / 2.0;
+                if self.clock >= 84.0 * 60.0
+                    && self.goals[team] == self.goals[1 - team] + 1
+                    && self.to_frac(team, cp.0) >= 0.86
+                    && (cp.1 - mid_y).abs() >= 22.0
+                    && self.phys_attr(c, |a| a.strength) >= 0.62
+                    && self.clock - self.last_flavour_note >= 8.0
+                {
+                    let cid = self.agents[c].player.id;
+                    self.push_note(team, NoteKind::CornerShielding { player: cid });
+                    self.last_flavour_note = self.clock;
+                }
                 self.agents[o].tackle_cd = 1.2;
                 self.agents[c].busy = 0.25;
                 self.decision_timer = self.decision_timer.min(0.2);
@@ -3213,6 +3442,25 @@ impl Engine {
                 let pa = self.an.player(cid, cteam);
                 pa.dribbles += 1;
                 pa.dribbles_attempted += 1;
+            }
+            // Flair 1v1 take-on highlights: Nutmeg or Cruyff turn.
+            let flair = self.attr(c, |a| a.flair);
+            let tricks = self.has(c, PlayerTrait::TriesTricks);
+            let drib = self.attr(c, |a| a.dribbling);
+            if (flair >= 0.70 || tricks) && drib >= 0.66 && self.clock - self.last_flavour_note >= 4.0 {
+                let megs_p = if tricks { 0.16 } else { 0.10 };
+                if self.rng.chance(megs_p) {
+                    self.agents[c].stats.rating += 0.08;
+                    self.push_note(team, NoteKind::Nutmeg { attacker: cid, defender: oid });
+                    self.last_flavour_note = self.clock;
+                } else if self.to_frac(team, self.agents[c].x) >= 0.72
+                    && self.move_attr(c, |a| a.agility) >= 0.70
+                    && self.rng.chance(0.09)
+                {
+                    self.agents[c].stats.rating += 0.06;
+                    self.push_note(team, NoteKind::CruyffTurn { attacker: cid, defender: oid });
+                    self.last_flavour_note = self.clock;
+                }
             }
             return;
         }
@@ -3274,9 +3522,30 @@ impl Engine {
         if advantage {
             self.push_note(team, NoteKind::Advantage { offender: oid, victim: vid });
         } else if waved {
-            self.push_note(victim_team, NoteKind::PenaltyWaved { victim: vid });
+            let disc = self.agents[victim].player.discipline;
+            let diver = (disc > 0 && disc < 45) || self.attr(victim, |a| a.flair) >= 0.78;
+            if diver && self.rng.chance(0.22) {
+                self.push_note(victim_team, NoteKind::Simulation { player: vid, booked: true });
+                self.agents[victim].yellow += 1;
+                self.agents[victim].stats.rating -= 0.25;
+                let (minute, stoppage) = self.minute();
+                let frame = if self.record { self.step / FRAME_EVERY } else { 0 };
+                self.events.push(MatchEvent {
+                    minute,
+                    stoppage,
+                    frame,
+                    team: victim_team as u8,
+                    kind: EventKind::Yellow { player: vid },
+                });
+            } else {
+                self.push_note(victim_team, NoteKind::PenaltyWaved { victim: vid });
+            }
         } else if tactical_foul {
-            self.push_note(team, NoteKind::TacticalFoul { offender: oid, victim: vid });
+            if self.rng.chance(0.35) {
+                self.push_note(team, NoteKind::ShirtPull { offender: oid, victim: vid });
+            } else {
+                self.push_note(team, NoteKind::TacticalFoul { offender: oid, victim: vid });
+            }
         } else {
             self.push_note(team, NoteKind::Foul { offender: oid, victim: vid });
         }
@@ -4407,7 +4676,26 @@ impl Engine {
                     // stop the shot.
                     let hold = if d < 22.0 { CONTAIN() * 0.75 } else { CONTAIN() };
                     let gap = if goal_side { (apart - JOCKEY()).clamp(hold, 5.5).min(d - 0.5).max(0.35) } else { 1.2 };
-                    let spot = (cp.0 + (own.0 - cp.0) / d * gap, cp.1 + (own.1 - cp.1) / d * gap);
+                    // Smart defenders angle slightly inside to shepherd the carrier toward the touchline.
+                    let mid_y = self.width() / 2.0;
+                    let smart_def = self.attr(i, |a| a.positioning) >= 0.68 && self.attr(i, |a| a.decisions) >= 0.65;
+                    let shepherd_y = if goal_side && smart_def && (cp.1 - mid_y).abs() > 8.0 {
+                        if cp.1 > mid_y { -0.75 } else { 0.75 }
+                    } else {
+                        0.0
+                    };
+                    let spot = (cp.0 + (own.0 - cp.0) / d * gap, (cp.1 + (own.1 - cp.1) / d * gap + shepherd_y).clamp(1.0, self.width() - 1.0));
+                    if goal_side
+                        && smart_def
+                        && apart < 3.6
+                        && (cp.1 < 7.0 || cp.1 > self.width() - 7.0)
+                        && self.clock - self.last_flavour_note >= 12.0
+                        && self.rng.chance(0.012)
+                    {
+                        let (did, cid) = (self.agents[i].player.id, ca.player.id);
+                        self.push_note(team, NoteKind::Shepherding { defender: did, attacker: cid });
+                        self.last_flavour_note = self.clock;
+                    }
                     let drill = 0.85 + 0.15 * self.sheets[team].drill.pressing;
                     let push = 1.0 + 0.25 * EFFORT_PRESS() * f32::from(self.effort_mode(i));
                     let base = (max * (0.84 + 0.14 * self.attr(i, |a| a.work_rate)) * drill * push).min(max);
