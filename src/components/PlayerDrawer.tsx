@@ -124,10 +124,10 @@ export default function PlayerDrawer({
         onClick={(e) => e.stopPropagation()}
         aria-label="Player details"
       >
-        <div className="modal-win-actions">
+        <div className="modal-controls">
           <button
             type="button"
-            className="modal-win-btn"
+            className="modal-ctrl"
             onClick={() => setExpanded((v) => !v)}
             aria-label={expanded ? "Restore drawer width" : "Expand drawer"}
             title={expanded ? "Restore drawer width" : "Expand drawer"}
@@ -158,7 +158,7 @@ export default function PlayerDrawer({
           </button>
           <button
             type="button"
-            className="modal-win-btn modal-win-close"
+            className="modal-ctrl close"
             onClick={onClose}
             aria-label="Close"
             title="Close"

@@ -213,6 +213,19 @@ select { font: inherit; color: var(--text); background: var(--surface); border: 
 }
 .modal-controls .modal-ctrl:hover { background: var(--surface-2); color: var(--text); border-color: var(--accent); }
 .modal-controls .modal-ctrl.close:hover { border-color: var(--negative); color: var(--negative); }
+.modal > .close {
+  position: absolute; top: 10px; right: 12px; z-index: 5;
+  width: 28px; height: 28px; padding: 0; margin: 0;
+  display: inline-flex; align-items: center; justify-content: center;
+  background: color-mix(in srgb, var(--surface-2) 80%, transparent);
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  color: var(--muted);
+  font-size: 18px; line-height: 1;
+  cursor: pointer;
+  transition: background 0.14s, color 0.14s, border-color 0.14s;
+}
+.modal > .close:hover { background: var(--surface-2); border-color: var(--negative); color: var(--negative); }
 .modal.profile > .modal-controls { top: 12px; right: 14px; }
 .modal.profile > .modal-controls .modal-ctrl {
   background: rgba(0, 0, 0, 0.28);
