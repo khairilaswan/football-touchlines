@@ -1049,6 +1049,15 @@ fn standings_rows(world: &World, table_map: &BTreeMap<Id, YouthStanding>, suffix
         .collect()
 }
 
+pub fn page_for(world: &World, career: &Career, key: &str, args: &Value) -> Page {
+    match key {
+        "u21" => page_u21(world, career),
+        "u18" => page_u18(world, career),
+        "youth_comps" => page_youth_comps(world, career),
+        _ => page(world, career, args),
+    }
+}
+
 pub fn page(world: &World, career: &Career, args: &Value) -> Page {
     let d = &career.extra.develop;
     let can = can_coach(career);
@@ -1139,7 +1148,17 @@ pub fn page(world: &World, career: &Career, args: &Value) -> Page {
     let log = d.log.iter().rev().map(|(date, t)| row(vec![cell(date.to_string()), cell(t.clone())])).collect();
     moves.push(table("Results", &["Date", "What happened"], log, "No extra work has finished yet."));
 
-    // Tab 2: Youth (U18) League, Tactics, Attend & Scholarships -> Pro Contracts (U3.1, U3.4)
+    Page {
+        title: "Development".into(),
+        intro: "Individual player development: teach or unlearn preferred moves.".into(),
+        tabs: vec![tab("moves", "Preferred moves", moves).badge(0)],
+        ..Default::default()
+    }
+}
+
+fn page_u18(world: &World, career: &Career) -> Page {
+    let d = &career.extra.develop;
+    let club = career.club_id;
     let results = d
         .youth_matches
         .iter()
@@ -1219,7 +1238,20 @@ pub fn page(world: &World, career: &Career, args: &Value) -> Page {
         table("Scholarships & First Pro Contracts", &["Player", "Pos", "Age", "Contract Status"], scholar_rows, "No players in the academy."),
     ];
 
-    // Tab 3: U21 / Reserves League & Senior Availability (U3.2)
+    Page {
+        title: "U18 Squad".into(),
+        intro: "Divisional U18 League standings, recent results, player stats, scholarships and first pro contracts.".into(),
+        tabs: vec![tab("youth", "U18 League & Squad", youth_tab)],
+        ..Default::default()
+    }
+}
+
+fn page_u21(world: &World, career: &Career) -> Page {
+    let d = &career.extra.develop;
+    let can = can_coach(career);
+    let club = career.club_id;
+    let mut squad: Vec<&Player> = world.squad(club).filter(|p| p.squad == SquadRole::Senior).collect();
+    squad.sort_by(|a, b| b.ability.cmp(&a.ability).then(a.id.cmp(&b.id)));
     let u21_results = d
         .u21_matches
         .iter()
@@ -1265,7 +1297,17 @@ pub fn page(world: &World, career: &Career, args: &Value) -> Page {
         table("Senior Availability for U21s", &["Player", "Pos", "Age", "Sharpness", "Status"], avail_rows, "No senior players."),
     ];
 
-    // Tab 4: Youth Cups, Continental Youth League & Youth Internationals (U3.1, U3.3)
+    Page {
+        title: "U21 / Reserves".into(),
+        intro: "U21 / Reserves league standings, recent results and senior player availability.".into(),
+        tabs: vec![tab("u21", "U21 / Reserves", u21_tab)],
+        ..Default::default()
+    }
+}
+
+fn page_youth_comps(world: &World, career: &Career) -> Page {
+    let d = &career.extra.develop;
+    let club = career.club_id;
     let cup_rows: Vec<crate::career::pages::Row> = d
         .youth_cup
         .as_ref()
@@ -1327,14 +1369,9 @@ pub fn page(world: &World, career: &Career, args: &Value) -> Page {
     ];
 
     Page {
-        title: "Development".into(),
-        intro: "Preferred moves, U18 League & Youth Cup, U21/Reserves, Youth Internationals, and First Pro Contracts.".into(),
-        tabs: vec![
-            tab("moves", "Preferred moves", moves).badge(0),
-            tab("youth", "Youth (U18)", youth_tab),
-            tab("u21", "U21 / Reserves", u21_tab),
-            tab("cups", "Youth Cups & Intl", cups_tab),
-        ],
+        title: "Youth Competitions".into(),
+        intro: "National Youth Cup, Continental Youth League, youth international caps and youth honours.".into(),
+        tabs: vec![tab("cups", "Youth Cups & Intl", cups_tab)],
         ..Default::default()
     }
 }

@@ -95,7 +95,7 @@ export function createDefaultMenus(): MenuGroupConfig[] {
       id: "team",
       label: "Team",
       icon: "squad",
-      tip: "Squad, tactics, training, dressing room dynamics and youth academy",
+      tip: "First-team squad, tactics, training and dressing room dynamics",
       items: [
         item(
           "team-squad",
@@ -137,7 +137,18 @@ export function createDefaultMenus(): MenuGroupConfig[] {
           ],
         ),
         item("team-dynamics", "dynamics", "Dynamics", "dynamics", "Dressing-room hierarchy, morale, social groups, mentoring, promises and Free Will pulse"),
-        item("team-academy", "academy", "Youth Academy", "academy", "Youth squad, academy coaches, facilities and yearly intake"),
+      ],
+    },
+    {
+      id: "youth",
+      label: "Academy & Reserves",
+      icon: "academy",
+      tip: "Youth academy, U21/Reserves, U18 squad and youth competitions",
+      items: [
+        item("youth-academy", "academy", "Youth Academy", "academy", "Youth squad, academy coaches, facilities and yearly intake"),
+        item("youth-u21", "page:u21", "U21 / Reserves", "squad", "U21 / Reserves league table, results and senior player availability"),
+        item("youth-u18", "page:u18", "U18 Squad", "academy", "U18 League table, results, player stats, scholarships and pro contracts"),
+        item("youth-comps", "page:youth_comps", "Youth Competitions", "cups", "National Youth Cup, Continental Youth League, youth caps and honours"),
       ],
     },
     {
@@ -513,6 +524,21 @@ function normalizeShell(raw: unknown): ShellConfig {
   };
 }
 
+function menuHasAnyTarget(menus: MenuGroupConfig[], targets: Set<string>): boolean {
+  for (const g of menus) {
+    for (const e of g.items) {
+      if (e.kind === "submenu") {
+        for (const it of e.items) {
+          if (targets.has(it.target) || it.subtabs?.some((st) => targets.has(st.target))) return true;
+        }
+      } else {
+        if (targets.has(e.target) || e.subtabs?.some((st) => targets.has(st.target))) return true;
+      }
+    }
+  }
+  return false;
+}
+
 /**
  * Defensively normalizes any loaded or imported JSON into a valid `LayoutConfig`.
  * Never throws and always guarantees valid menus, pages, and shell settings.
@@ -521,9 +547,31 @@ export function normalizeLayout(raw: unknown): LayoutConfig {
   const def = createDefaultLayout();
   if (!raw || typeof raw !== "object") return def;
   const r = raw as Record<string, unknown>;
-  const menus = Array.isArray(r.menus)
+  const rawVersion = typeof r.version === "number" ? r.version : 1;
+  let menus = Array.isArray(r.menus)
     ? r.menus.map(normalizeMenuGroup).filter((g): g is MenuGroupConfig => !!g)
     : def.menus;
+
+  // v1 -> v2: introduce dedicated Academy & Reserves group if the layout doesn't place the new youth pages yet.
+  if (rawVersion < 2 && menus.length > 0 && !menus.some((g) => g.id === "youth")) {
+    const youthTargets = new Set(["page:u21", "page:u18", "page:youth_comps"]);
+    if (!menuHasAnyTarget(menus, youthTargets)) {
+      const defYouth = def.menus.find((g) => g.id === "youth");
+      if (defYouth) {
+        menus = menus.map((g) =>
+          g.id === "team"
+            ? {
+                ...g,
+                items: g.items.filter((e) => !(e.kind === "item" && e.id === "team-academy" && e.target === "academy")),
+              }
+            : g,
+        );
+        const teamIdx = menus.findIndex((g) => g.id === "team");
+        const insertAt = teamIdx >= 0 ? teamIdx + 1 : Math.min(2, menus.length);
+        menus.splice(insertAt, 0, defYouth);
+      }
+    }
+  }
 
   const pages: Record<string, CustomPageConfig> = {};
   if (r.pages && typeof r.pages === "object" && !Array.isArray(r.pages)) {
@@ -607,7 +655,12 @@ export function getBuiltinLayoutPresets(): LayoutPreset[] {
             { target: "page:loans", label: "Loans" },
           ]),
           item("cm-scouting", "recruitment", "Scouting", "recruitment", "Scouting network & reports"),
-          item("cm-academy", "academy", "Youth Academy", "academy", "Academy & youth intake"),
+          item("cm-academy", "academy", "Academy & Reserves", "academy", "Academy, U21/Reserves, U18 squad and youth competitions", [
+            { target: "academy", label: "Youth Academy" },
+            { target: "page:u21", label: "U21 / Reserves" },
+            { target: "page:u18", label: "U18 Squad" },
+            { target: "page:youth_comps", label: "Youth Competitions" },
+          ]),
         ],
       },
       {

@@ -1,6 +1,6 @@
 import type { ColSpan, CustomPageConfig, PageModuleConfig } from "./types";
 
-export type ScreenCategory = "office" | "team" | "matches" | "analytics" | "transfers" | "club" | "world" | "developer";
+export type ScreenCategory = "office" | "team" | "youth" | "matches" | "analytics" | "transfers" | "club" | "world" | "developer";
 
 export interface BuiltInScreenDef {
   key: string;
@@ -56,9 +56,14 @@ export const BUILTIN_SCREENS: BuiltInScreenDef[] = [
   { key: "page:roles", label: "Role Library", category: "team", icon: "tactics", tip: "Tactical role definitions and player fits", kind: "core-page" },
   { key: "page:prep", label: "Match Prep", category: "team", icon: "fixtures", tip: "Pre-match preparation, drills and opponent focus", kind: "core-page" },
   { key: "training", label: "Training", category: "team", icon: "training", tip: "Weekly training schedule, workload and development", kind: "screen", large: true },
-  { key: "page:develop", label: "Development", category: "team", icon: "training", tip: "Individual player development, traits and progress", kind: "core-page" },
+  { key: "page:develop", label: "Development", category: "team", icon: "training", tip: "Individual player development and preferred moves", kind: "core-page" },
   { key: "dynamics", label: "Dynamics", category: "team", icon: "dynamics", tip: "Dressing-room hierarchy, morale, social groups, mentoring and promises", kind: "screen", large: true },
-  { key: "academy", label: "Youth Academy", category: "team", icon: "academy", tip: "Youth squad, academy coaches, facilities and yearly intake", kind: "screen", large: true },
+
+  // Academy & Reserves
+  { key: "academy", label: "Youth Academy", category: "youth", icon: "academy", tip: "Youth squad, academy coaches, facilities and yearly intake", kind: "screen", large: true },
+  { key: "page:u21", label: "U21 / Reserves", category: "youth", icon: "squad", tip: "U21 / Reserves league table, results and senior player availability", kind: "core-page" },
+  { key: "page:u18", label: "U18 Squad", category: "youth", icon: "academy", tip: "U18 League table, results, player stats, scholarships and pro contracts", kind: "core-page" },
+  { key: "page:youth_comps", label: "Youth Competitions", category: "youth", icon: "cups", tip: "National Youth Cup, Continental Youth League, youth caps and honours", kind: "core-page" },
 
   // Matches
   { key: "fixtures", label: "Fixtures", category: "matches", icon: "fixtures", tip: "Your matches this season and league rounds", kind: "screen", large: true },

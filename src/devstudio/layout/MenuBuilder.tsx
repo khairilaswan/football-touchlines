@@ -19,6 +19,7 @@ type DragItem =
 const CATEGORY_LABELS: Record<string, string> = {
   office: "Office",
   team: "Team",
+  youth: "Academy & Reserves",
   matches: "Matches",
   analytics: "Data Hub / Analytics",
   transfers: "Transfers",

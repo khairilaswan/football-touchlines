@@ -55,10 +55,11 @@ export interface FlatScreen {
   badge?: string;
 }
 
-/** The 6 clean main groups, in menu order. */
+/** The 7 clean main groups, in menu order. */
 export const GROUPS: { key: string; label: string; icon: string; tip: string }[] = [
   { key: "office", label: "Portal", icon: "home", tip: "Current location desk, daily schedule & meetings, inbox, contacts and your career" },
-  { key: "team", label: "Team", icon: "squad", tip: "Squad, tactics, training, dressing room dynamics and youth academy" },
+  { key: "team", label: "Team", icon: "squad", tip: "First-team squad, tactics, training and dressing room dynamics" },
+  { key: "youth", label: "Academy & Reserves", icon: "academy", tip: "Youth academy, U21/Reserves, U18 squad and youth competitions" },
   { key: "matches", label: "Matches", icon: "fixtures", tip: "Fixtures & calendar, all competitions and the analytics Data Hub" },
   { key: "transfers", label: "Transfers", icon: "transfers", tip: "Transfer market, scouting & recruitment, contracts and loans" },
   { key: "club", label: "Club", icon: "club", tip: "Board & club info, finances & FFP, staff responsibilities and facilities" },
@@ -163,15 +164,37 @@ const HUBS: HubSpec[] = [
     tip: "Dressing-room hierarchy, morale, social groups, mentoring, promises and Free Will pulse",
     keys: [{ key: "dynamics" }],
   },
+  // ---- 3. Academy & Reserves
   {
-    group: "team",
+    group: "youth",
     label: "Youth Academy",
     icon: "academy",
     tip: "Youth squad, academy coaches, facilities and yearly intake",
     keys: [{ key: "academy" }],
   },
+  {
+    group: "youth",
+    label: "U21 / Reserves",
+    icon: "squad",
+    tip: "U21 / Reserves league table, recent results and senior player availability",
+    keys: [{ key: "page:u21" }],
+  },
+  {
+    group: "youth",
+    label: "U18 Squad",
+    icon: "academy",
+    tip: "U18 League table, results, player stats, scholarships, pro contracts and match controls",
+    keys: [{ key: "page:u18" }],
+  },
+  {
+    group: "youth",
+    label: "Youth Competitions",
+    icon: "cups",
+    tip: "National Youth Cup, Continental Youth League, youth international caps and youth honours",
+    keys: [{ key: "page:youth_comps" }],
+  },
 
-  // ---- 3. Matches
+  // ---- 4. Matches
   {
     group: "matches",
     label: "Fixtures & Calendar",
@@ -325,6 +348,7 @@ const HUBS: HubSpec[] = [
 const OLD_GROUP: Record<string, string> = {
   office: "office",
   team: "team",
+  youth: "youth",
   matches: "matches",
   analytics: "matches",
   club: "club",
@@ -358,6 +382,11 @@ export function rawScreens(header: CareerHeader): { group: string; item: NavItem
         !person && { key: "states", label: "Player states", tip: "Performance Dynamics: who is lifted or down right now and why" },
         (header.seat.manager || !person) && { key: "tactics", label: "Tactics", tip: "Formation, roles and team instructions" },
         !person && { key: "training", label: "Training", tip: "Weekly plan, workload and each player's development" },
+      ],
+    },
+    {
+      key: "youth",
+      items: [
         !person && { key: "academy", label: "Youth academy", tip: "Youngsters, youth coaches, facilities and the yearly intake" },
       ],
     },

@@ -157,7 +157,10 @@ pub fn pages(world: &World, career: &Career) -> Vec<PageInfo> {
         "Appoint the club captain, vice-captain and third captain, see the set-piece leaders, and pass messages to the squad through the captain.",
         captaincy::badge(world, career),
     ));
-    v.push(info("develop", "Development", "team", "Preferred moves and the youth team's matches.", 0));
+    v.push(info("develop", "Development", "team", "Preferred moves and individual player lessons.", 0));
+    v.push(info("u21", "U21 / Reserves", "youth", "U21 / Reserves league table, recent results and senior player availability.", 0));
+    v.push(info("u18", "U18 Squad", "youth", "U18 League table, results, player stats, scholarships and first pro contracts.", 0));
+    v.push(info("youth_comps", "Youth Competitions", "youth", "National Youth Cup, Continental Youth League, youth international caps and honours.", 0));
     v.push(info("discipline", "Discipline", "team", "Incidents, fines and the code of conduct.", discipline::badge(career)));
     v.push(info("loans", "Loans", "team", "Your players at other clubs, recalls and who should go out next.", 0));
     v.push(info("matchday", "Match centre", "matches", "The next opponent, team talks, mind games and the cup draws.", matchday::badge(career)));
@@ -268,7 +271,7 @@ pub fn view(world: &World, career: &Career, key: &str, args: &Value) -> Result<P
         "loans" => loans::page(world, career),
         "fairplay" => fairplay::page(world, career),
         "matchday" => matchday::page(world, career, args),
-        "develop" => develop::page(world, career, args),
+        "develop" | "u21" | "u18" | "youth_comps" => develop::page_for(world, career, key, args),
         "discipline" => discipline::page(world, career),
         "staffroom" => staffroom::page(world, career),
         "deals" => deals::page(world, career),
@@ -299,7 +302,7 @@ pub fn act(world: &mut World, career: &mut Career, pack: &Pack, key: &str, comma
         "loans" => loans::run(world, career, command, args),
         "fairplay" => fairplay::run(world, career, command, args),
         "matchday" => matchday::run(world, career, command, args),
-        "develop" => develop::run(world, career, command, args),
+        "develop" | "u21" | "u18" | "youth_comps" => develop::run(world, career, command, args),
         "discipline" => discipline::run(world, career, command, args),
         "staffroom" => staffroom::run(world, career, command, args),
         "deals" => deals::run(world, career, command, args),

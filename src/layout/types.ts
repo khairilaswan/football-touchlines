@@ -9,7 +9,7 @@
  *     density, card radius, optional color overrides)
  */
 
-export const LAYOUT_SCHEMA_VERSION = 1;
+export const LAYOUT_SCHEMA_VERSION = 2;
 
 export type LayoutScope = "global" | "career";
 
@@ -128,7 +128,7 @@ export interface ShellConfig {
 }
 
 export interface LayoutConfig {
-  version: 1;
+  version: number;
   name?: string;
   menus: MenuGroupConfig[];
   pages: Record<string, CustomPageConfig>;
