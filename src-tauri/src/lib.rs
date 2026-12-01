@@ -381,34 +381,34 @@ fn last_match(state: State<AppState>) -> Result<Option<PlayedMatch>, String> {
 }
 
 #[tauri::command(async)]
-fn squad(state: State<AppState>, club_id: Option<Id>) -> Result<Vec<view::SquadRow>, String> {
-    with_career(&state, |w, c, _| Ok(view::squad(w, c, club_id.unwrap_or(c.club_id))))
+fn squad(state: State<AppState>, club_id: Option<Id>, team: Option<String>) -> Result<Vec<view::SquadRow>, String> {
+    with_career(&state, |w, c, _| Ok(view::squad_for(w, c, club_id.unwrap_or(c.club_id), team.as_deref())))
 }
 
 #[tauri::command(async)]
-fn tactic_view(state: State<AppState>) -> Result<view::TacticView, String> {
-    with_career(&state, |w, c, _| Ok(view::tactic(w, c)))
+fn tactic_view(state: State<AppState>, team: Option<String>) -> Result<view::TacticView, String> {
+    with_career(&state, |w, c, _| Ok(view::tactic_for(w, c, team.as_deref())))
 }
 
 #[tauri::command(async)]
-fn set_tactic(state: State<AppState>, tactic: Tactic) -> Result<view::TacticView, String> {
+fn set_tactic(state: State<AppState>, tactic: Tactic, team: Option<String>) -> Result<view::TacticView, String> {
     with_career(&state, |w, c, _| {
-        career::set_tactic(c, tactic)?;
-        Ok(view::tactic(w, c))
+        career::set_tactic_for(c, team.as_deref(), tactic)?;
+        Ok(view::tactic_for(w, c, team.as_deref()))
     })
 }
 
 /// Saves, loads or deletes a named tactic (`action` is save, load or delete).
 #[tauri::command(async)]
-fn saved_tactic(state: State<AppState>, action: String, name: String) -> Result<view::TacticView, String> {
+fn saved_tactic(state: State<AppState>, action: String, name: String, team: Option<String>) -> Result<view::TacticView, String> {
     with_career(&state, |w, c, _| {
         match action.as_str() {
             "save" => career::save_tactic(c, &name)?,
-            "load" => career::load_tactic(c, &name)?,
+            "load" => career::load_tactic_for(c, team.as_deref(), &name)?,
             "delete" => career::delete_tactic(c, &name)?,
             _ => return Err("unknown action".into()),
         }
-        Ok(view::tactic(w, c))
+        Ok(view::tactic_for(w, c, team.as_deref()))
     })
 }
 
@@ -491,15 +491,15 @@ fn match_analysis(state: State<AppState>) -> Result<tactics_lab::AnalysisView, S
 }
 
 #[tauri::command(async)]
-fn training_view(state: State<AppState>) -> Result<fsw_core::career::training::TrainingView, String> {
-    with_career(&state, |w, c, _| Ok(fsw_core::career::training::view(w, c)))
+fn training_view(state: State<AppState>, team: Option<String>) -> Result<fsw_core::career::training::TrainingView, String> {
+    with_career(&state, |w, c, _| Ok(fsw_core::career::training::view_for(w, c, team.as_deref())))
 }
 
 #[tauri::command(async)]
-fn training_change(state: State<AppState>, change: fsw_core::career::training::Change) -> Result<fsw_core::career::training::TrainingView, String> {
+fn training_change(state: State<AppState>, change: fsw_core::career::training::Change, team: Option<String>) -> Result<fsw_core::career::training::TrainingView, String> {
     with_career(&state, |w, c, _| {
-        fsw_core::career::training::apply(w, c, change)?;
-        Ok(fsw_core::career::training::view(w, c))
+        fsw_core::career::training::apply_for(w, c, team.as_deref(), change)?;
+        Ok(fsw_core::career::training::view_for(w, c, team.as_deref()))
     })
 }
 

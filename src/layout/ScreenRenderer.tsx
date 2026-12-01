@@ -1,5 +1,6 @@
 import { lazy, Suspense } from "react";
-import AcademyPanel from "../academy/AcademyPanel";
+const AcademyPanel = lazy(() => import("../academy/AcademyPanel"));
+const YouthTeamHub = lazy(() => import("../screens/career/YouthTeamHub"));
 import SchedulePanel from "../agenda/SchedulePanel";
 import AnalyticsScreen from "../analytics/AnalyticsScreen";
 import BoardPanel from "../board/BoardPanel";
@@ -146,7 +147,15 @@ export default function ScreenRenderer({ screenKey }: { screenKey: Tab }) {
       {screenKey === "board" && <BoardPanel refresh={refresh} onChange={onChange} />}
       {screenKey === "info" && <InfoPanel refresh={refresh} onTab={onTab} />}
       {screenKey === "facilities" && <FacilitiesPanel refresh={refresh} onChange={onChange} />}
-      {screenKey.startsWith("page:") && <PagePanel pageKey={screenKey.slice(5)} refresh={refresh} onChange={onChange} />}
+      {screenKey === "page:u21" && (
+        <YouthTeamHub team="reserve" refresh={refresh} onPlayer={onPlayer} onManage={trades ? onManage : undefined} onChange={onChange} today={header.date} />
+      )}
+      {screenKey === "page:u18" && (
+        <YouthTeamHub team="youth" refresh={refresh} onPlayer={onPlayer} onManage={trades ? onManage : undefined} onChange={onChange} today={header.date} />
+      )}
+      {screenKey.startsWith("page:") && screenKey !== "page:u21" && screenKey !== "page:u18" && (
+        <PagePanel pageKey={screenKey.slice(5)} refresh={refresh} onChange={onChange} />
+      )}
     </Suspense>
   );
 }

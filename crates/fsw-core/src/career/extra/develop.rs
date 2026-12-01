@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::career::pages::{self, act, card, cards, cell, fact, facts, note, pcell, row, select, tab, table, Block, Card, Page};
+use crate::career::pages::{self, act, card, cards, cell, fact, facts, note, pcell, row, select, tab, table, Block, Page};
 use crate::career::Career;
 use crate::date::Date;
 use crate::model::{Id, Player, PlayerTrait, Position, SquadRole, StaffRole, World};
@@ -255,6 +255,16 @@ pub struct Develop {
     pub u21_config: YouthTeamConfig,
     #[serde(default)]
     pub u18_config: YouthTeamConfig,
+    /// Full Tactic structs for U21 / Reserves and U18 Squad (mirrors first team when None).
+    #[serde(default)]
+    pub u21_tactic: Option<crate::tactics::Tactic>,
+    #[serde(default)]
+    pub u18_tactic: Option<crate::tactics::Tactic>,
+    /// Full weekly Training plans for U21 / Reserves and U18 Squad.
+    #[serde(default)]
+    pub u21_training: Option<crate::career::training::Training>,
+    #[serde(default)]
+    pub u18_training: Option<crate::career::training::Training>,
     /// Mirror first-team tactic in the academy so youths build tactical familiarity (U3.1).
     #[serde(default = "default_true")]
     pub mirror_tactic: bool,
@@ -1305,238 +1315,6 @@ fn upcoming_fixtures(
     (rows, next_summary)
 }
 
-fn pos_line(pos: Position) -> u8 {
-    match pos {
-        Position::GK => 0,
-        Position::LB | Position::CB | Position::RB => 1,
-        Position::DM | Position::CM | Position::AM => 2,
-        Position::LW | Position::RW | Position::ST => 3,
-    }
-}
-
-fn pick_xi_for_formation<'a>(pool: &[&'a Player], formation: &str) -> Vec<(Position, Option<&'a Player>)> {
-    let slots = crate::tactics::formation_slots(formation);
-    let mut used = BTreeSet::new();
-    let mut out = Vec::with_capacity(slots.len());
-    for slot in &slots {
-        // 1. Natural position match; 2. Secondary position match; 3. Same line; 4. Best remaining.
-        let pick = pool
-            .iter()
-            .copied()
-            .filter(|p| !used.contains(&p.id))
-            .max_by_key(|p| {
-                let fit: i32 = if p.position == slot.position {
-                    300
-                } else if p.other_positions.contains(&slot.position) {
-                    200
-                } else if pos_line(p.position) == pos_line(slot.position) && (p.position == Position::GK) == (slot.position == Position::GK) {
-                    100
-                } else if (p.position == Position::GK) == (slot.position == Position::GK) {
-                    0
-                } else {
-                    -200
-                };
-                (fit + i32::from(p.ability), std::cmp::Reverse(p.id))
-            });
-        if let Some(p) = pick {
-            used.insert(p.id);
-        }
-        out.push((slot.position, pick));
-    }
-    out
-}
-
-fn lineup_block(title: &str, xi: &[(Position, Option<&Player>)]) -> Block {
-    let mut lines: Vec<Vec<Card>> = vec![Vec::new(), Vec::new(), Vec::new(), Vec::new()];
-    for &(slot_pos, player) in xi {
-        let idx = usize::from(pos_line(slot_pos));
-        let c = match player {
-            Some(p) => card(format!("{slot_pos:?}"), p.person.last_name.clone(), format!("Ab {}", p.ability)).player(p.id),
-            None => card(format!("{slot_pos:?}"), "—", "Unfilled"),
-        };
-        lines[idx].push(c);
-    }
-    lines.retain(|l| !l.is_empty());
-    Block::Lineup { title: title.into(), lines }
-}
-
-fn tactics_tab(world: &World, career: &Career, team_key: &str, cfg: &YouthTeamConfig, pool: &[&Player], can: bool) -> Vec<Block> {
-    let active_formation = if cfg.mirror_tactic { first_team_formation(career) } else { cfg.formation.as_str() };
-    let xi = pick_xi_for_formation(pool, active_formation);
-    let xi_rows: Vec<crate::career::pages::Row> = xi
-        .iter()
-        .map(|&(slot_pos, player)| match player {
-            Some(p) => {
-                let cond = career.players.get(&p.id).map(|s| (s.condition * 100.0).round() as u32).unwrap_or(100);
-                let sharp = career.training.players.get(&p.id).map(|t| (t.sharpness * 100.0).round() as u32).unwrap_or(60);
-                let fit = if p.position == slot_pos {
-                    "Natural"
-                } else if p.other_positions.contains(&slot_pos) {
-                    "Accomplished"
-                } else {
-                    "Out of pos"
-                };
-                row(vec![
-                    cell(format!("{slot_pos:?}")),
-                    pcell(world, p.id),
-                    cell(format!("{:?}", p.position)),
-                    cell(world.age(&p.person).to_string()),
-                    cell(p.ability.to_string()),
-                    cell(format!("{cond}%")),
-                    cell(format!("{sharp}%")),
-                    cell(fit).tone(if fit == "Natural" { "good" } else if fit == "Out of pos" { "bad" } else { "" }),
-                ])
-            }
-            None => row(vec![
-                cell(format!("{slot_pos:?}")),
-                cell("—"),
-                cell("—"),
-                cell("—"),
-                cell("—"),
-                cell("—"),
-                cell("—"),
-                cell("Needs player").tone("bad"),
-            ]),
-        })
-        .collect();
-
-    let formation_opts: Vec<(String, String)> = crate::tactics::FORMATIONS.iter().map(|&f| (f.to_string(), f.to_string())).collect();
-    let mentality_opts: Vec<(String, String)> = MENTALITIES.iter().map(|&m| (m.to_string(), m.to_string())).collect();
-    let coach_lock = cfg.delegated.then(|| "Delegated to coach. Take control to customize.".to_string());
-    let mirror_lock = if cfg.delegated {
-        coach_lock.clone()
-    } else if cfg.mirror_tactic {
-        Some("Disable 'Mirror first-team tactic' to pick a custom shape.".to_string())
-    } else {
-        None
-    };
-
-    let mut controls = Vec::new();
-    if can {
-        controls.push(
-            act(if cfg.delegated { "Take tactical control" } else { "Delegate to coach ✓" }, "toggle_delegate")
-                .arg("team", team_key),
-        );
-        controls.push(
-            act(
-                if cfg.mirror_tactic { "Mirror first-team tactic: ON" } else { "Mirror first-team tactic: OFF" },
-                "toggle_team_mirror",
-            )
-            .arg("team", team_key)
-            .off(coach_lock.clone()),
-        );
-        controls.push(
-            act("Set formation", "set_formation")
-                .arg("team", team_key)
-                .input(select("formation", "Formation", formation_opts, &cfg.formation))
-                .off(mirror_lock.clone()),
-        );
-        controls.push(
-            act("Set mentality", "set_mentality")
-                .arg("team", team_key)
-                .input(select("mentality", "Mentality", mentality_opts, &cfg.mentality))
-                .off(mirror_lock),
-        );
-    }
-
-    let mut blocks = vec![
-        facts(
-            "Tactical Setup",
-            vec![
-                fact("Control", if cfg.delegated { "Delegated to Coach" } else { "Manager Control" }),
-                fact("Active Formation", format!("{active_formation}{}", if cfg.mirror_tactic { " (Mirrored)" } else { "" })),
-                fact("Mentality", if cfg.mirror_tactic { "Matches First Team".into() } else { cfg.mentality.clone() }),
-                fact("Tactical Familiarity", if cfg.mirror_tactic { "Building first-team familiarity" } else { "Custom youth/reserve shape" }),
-            ],
-        ),
-    ];
-    if !controls.is_empty() {
-        blocks.push(crate::career::pages::actions("Tactical Controls", controls));
-    }
-    blocks.push(lineup_block(&format!("Projected Starting XI ({active_formation})"), &xi));
-    blocks.push(table(
-        "Projected XI Details",
-        &["Slot", "Player", "Pos", "Age", "Ab", "Cond", "Sharp", "Fit"],
-        xi_rows,
-        "No players available to form a starting XI.",
-    ));
-    blocks
-}
-
-fn training_tab(world: &World, career: &Career, team_key: &str, cfg: &YouthTeamConfig, pool: &[&Player], can: bool) -> Vec<Block> {
-    let focus_opts: Vec<(String, String)> = TRAINING_FOCUSES.iter().map(|&f| (f.to_string(), f.to_string())).collect();
-    let intensity_opts: Vec<(String, String)> = TRAINING_INTENSITIES.iter().map(|&i| (i.to_string(), i.to_string())).collect();
-    let coaches = world
-        .staff
-        .iter()
-        .filter(|s| {
-            s.club_id == Some(career.club_id)
-                && matches!(
-                    s.role,
-                    StaffRole::HeadOfYouthDevelopment | StaffRole::YouthCoach | StaffRole::Coach | StaffRole::AssistantManager
-                )
-        })
-        .count();
-
-    let rows: Vec<crate::career::pages::Row> = pool
-        .iter()
-        .map(|p| {
-            let cond = career.players.get(&p.id).map(|s| (s.condition * 100.0).round() as u32).unwrap_or(100);
-            let sharp = career.training.players.get(&p.id).map(|t| (t.sharpness * 100.0).round() as u32).unwrap_or(60);
-            let inj = career.players.get(&p.id).map(|s| s.injury_days).unwrap_or(0);
-            let status = if inj > 0 {
-                format!("Injured ({inj}d)")
-            } else if sharp < 55 {
-                "Needs match sharpness".into()
-            } else if cond < 70 {
-                "Fatigued".into()
-            } else {
-                "Training well".into()
-            };
-            row(vec![
-                pcell(world, p.id),
-                cell(format!("{:?}", p.position)),
-                cell(world.age(&p.person).to_string()),
-                cell(p.ability.to_string()),
-                cell(p.hidden.potential.to_string()),
-                cell(format!("{cond}%")),
-                cell(format!("{sharp}%")),
-                cell(status).tone(if inj > 0 { "bad" } else if sharp >= 70 && cond >= 75 { "good" } else { "" }),
-            ])
-        })
-        .collect();
-
-    let mut blocks = vec![
-        facts(
-            "Weekly Training Plan",
-            vec![
-                fact("Control", if cfg.delegated { "Coach-Led (Delegated)" } else { "Manager-Led" }),
-                fact("Weekly Focus", cfg.training_focus.clone()),
-                fact("Intensity", cfg.training_intensity.clone()),
-                fact("Coaches Available", coaches.to_string()),
-            ],
-        ),
-    ];
-    if can {
-        blocks.push(crate::career::pages::actions(
-            "Training Controls",
-            vec![
-                act("Update training plan", "set_training")
-                    .arg("team", team_key)
-                    .input(select("focus", "Weekly Focus", focus_opts, &cfg.training_focus))
-                    .input(select("intensity", "Intensity", intensity_opts, &cfg.training_intensity)),
-            ],
-        ));
-    }
-    blocks.push(table(
-        "Squad Readiness & Development",
-        &["Player", "Pos", "Age", "Ab", "Pot", "Cond", "Sharp", "Status"],
-        rows,
-        "No players currently in this squad.",
-    ));
-    blocks
-}
-
 fn staff_tab(world: &World, career: &Career) -> Vec<Block> {
     let mut staff: Vec<&crate::model::Staff> = world
         .staff
@@ -1784,13 +1562,7 @@ fn page_u18(world: &World, career: &Career) -> Page {
         ),
     ];
 
-    // Tab 2: Tactics
-    let tac_tab = tactics_tab(world, career, "u18", cfg, &kids, can);
-
-    // Tab 3: Training
-    let tr_tab = training_tab(world, career, "u18", cfg, &kids, can);
-
-    // Tab 4: Fixtures & Table
+    // Fixtures & Table
     let (upcoming_rows, next_match) = upcoming_fixtures(world, career, 5, 0, d.youth_matches.len(), "U18", "U18 League");
     let results: Vec<crate::career::pages::Row> = d
         .youth_matches
@@ -1839,13 +1611,11 @@ fn page_u18(world: &World, career: &Career) -> Page {
     fix_tab.push(table("Recent U18 Results", &["Date", "", "Opponent", "Score", "Scorers"], results, "No U18 matches played yet this season."));
 
     Page {
-        title: "U18 Squad".into(),
-        intro: "Manage your Under-18 squad, tactics, training plan, divisional U18 League fixtures and scholarships.".into(),
+        title: "U18 Operations & Fixtures".into(),
+        intro: "Divisional U18 League table, upcoming fixtures, squad movement, scholarships and coaching staff.".into(),
         tabs: vec![
-            tab("squad", "Squad", squad_tab),
-            tab("tactics", "Tactics", tac_tab),
-            tab("training", "Training", tr_tab),
             tab("fixtures", "Fixtures & Table", fix_tab),
+            tab("squad", "Movement & Contracts", squad_tab),
             tab("staff", "Staff", staff_tab(world, career)),
         ],
         ..Default::default()
@@ -1862,20 +1632,6 @@ fn page_u21(world: &World, career: &Career) -> Page {
     res.sort_by(|a, b| b.ability.cmp(&a.ability).then(a.id.cmp(&b.id)));
     let mut seniors: Vec<&Player> = world.squad(club).filter(|p| p.squad == SquadRole::Senior).collect();
     seniors.sort_by(|a, b| b.ability.cmp(&a.ability).then(a.id.cmp(&b.id)));
-
-    // Pool for projected XI & training: toggled-available seniors + Reserve squad (plus top U18s if < 11).
-    let mut xi_pool: Vec<&Player> = seniors.iter().copied().filter(|p| d.u21_available.contains(&p.id)).collect();
-    xi_pool.extend(res.iter().copied());
-    if xi_pool.len() < 11 {
-        let mut kids = youth(world, club);
-        kids.sort_by(|a, b| b.ability.cmp(&a.ability).then(a.id.cmp(&b.id)));
-        for k in kids {
-            if xi_pool.len() >= 18 {
-                break;
-            }
-            xi_pool.push(k);
-        }
-    }
 
     let avg_age = if res.is_empty() {
         0.0
@@ -1972,13 +1728,7 @@ fn page_u21(world: &World, career: &Career) -> Page {
         ),
     ];
 
-    // Tab 2: Tactics
-    let tac_tab = tactics_tab(world, career, "u21", cfg, &xi_pool, can);
-
-    // Tab 3: Training
-    let tr_tab = training_tab(world, career, "u21", cfg, &res, can);
-
-    // Tab 4: Fixtures & Table
+    // Fixtures & Table
     let (upcoming_rows, next_match) = upcoming_fixtures(world, career, 0, 3, d.u21_matches.len(), "U21", "U21 / Reserves League");
     let u21_results: Vec<crate::career::pages::Row> = d
         .u21_matches
@@ -2026,13 +1776,11 @@ fn page_u21(world: &World, career: &Career) -> Page {
     fix_tab.push(table("Recent U21 Results", &["Date", "", "Opponent", "Score", "Scorers"], u21_results, "No U21 matches played yet this season."));
 
     Page {
-        title: "U21 / Reserves".into(),
-        intro: "Manage your U21 / Reserves squad, senior sharpness availability, tactics, training and league campaign.".into(),
+        title: "U21 / Reserves Operations & Fixtures".into(),
+        intro: "U21 / Reserves league table, upcoming fixtures, senior sharpness availability, squad movement and staff.".into(),
         tabs: vec![
-            tab("squad", "Squad", squad_tab),
-            tab("tactics", "Tactics", tac_tab),
-            tab("training", "Training", tr_tab),
             tab("fixtures", "Fixtures & Table", fix_tab),
+            tab("squad", "Availability & Movement", squad_tab),
             tab("staff", "Staff", staff_tab(world, career)),
         ],
         ..Default::default()

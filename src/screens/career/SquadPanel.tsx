@@ -195,11 +195,13 @@ export default function SquadPanel({
   onPlayer,
   onManage,
   today,
+  team,
 }: {
   refresh: number;
   onPlayer: (id: Id) => void;
   onManage?: (id: Id) => void;
   today?: string;
+  team?: "senior" | "reserve" | "youth";
 }) {
   const [rows, setRows] = useState<SquadRow[]>([]);
   const [tactic, setTactic] = useState<TacticView | null>(null);
@@ -216,9 +218,9 @@ export default function SquadPanel({
   const colsRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    api.squad().then(setRows);
+    api.squad(undefined, team).then(setRows);
     api
-      .tacticView()
+      .tacticView(team)
       .then(setTactic)
       .catch(() => setTactic(null));
     pdsApi
@@ -229,7 +231,7 @@ export default function SquadPanel({
       .squadMoods()
       .then((m) => setMoods(new Map(m)))
       .catch(() => setMoods(new Map()));
-  }, [refresh]);
+  }, [refresh, team]);
 
   useEffect(() => {
     if (!colsOpen) return;

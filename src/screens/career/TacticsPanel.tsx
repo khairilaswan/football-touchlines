@@ -28,7 +28,15 @@ export const PARTNER_KINDS: [PartnerKind, string, string][] = [
 ];
 type Phase = "ip" | "oop";
 
-export default function TacticsPanel({ refresh, onPlayer }: { refresh: number; onPlayer?: (id: Id) => void }) {
+export default function TacticsPanel({
+  refresh,
+  onPlayer,
+  team,
+}: {
+  refresh: number;
+  onPlayer?: (id: Id) => void;
+  team?: "senior" | "reserve" | "youth";
+}) {
   const [view, setView] = useState<TacticView | null>(null);
   const [catalogue, setCatalogue] = useState<Catalogue | null>(null);
   const [squad, setSquad] = useState<SquadRow[]>([]);
@@ -51,12 +59,12 @@ export default function TacticsPanel({ refresh, onPlayer }: { refresh: number; o
   const [partnerKind, setPartnerKind] = useState<PartnerKind>("one_two");
   const [note, setNote] = useState<string | null>(null);
   const [competition, setCompetition] = useState<Id | undefined>(undefined);
-  const reloadView = () => api.tacticView().then(setView).catch((e) => setError(String(e)));
+  const reloadView = () => api.tacticView(team).then(setView).catch((e) => setError(String(e)));
 
   useEffect(() => {
-    api.tacticView().then(setView).catch((e) => setError(String(e)));
-    api.squad().then(setSquad);
-  }, [refresh]);
+    api.tacticView(team).then(setView).catch((e) => setError(String(e)));
+    api.squad(undefined, team).then(setSquad);
+  }, [refresh, team]);
   useEffect(() => {
     api.tacticsCatalogue().then(setCatalogue);
     api.careerHeader().then((h) => setCompetition(h.competition_id)).catch(() => {});
@@ -86,7 +94,7 @@ export default function TacticsPanel({ refresh, onPlayer }: { refresh: number; o
       setPending(false);
     }
   }
-  const commit = (next: Tactic) => run(api.setTactic(next));
+  const commit = (next: Tactic) => run(api.setTactic(next, team));
 
   const setInstructions = (next: Instructions, now: boolean) => {
     const t = { ...tactic, instructions: next, style: null };
@@ -305,10 +313,10 @@ export default function TacticsPanel({ refresh, onPlayer }: { refresh: number; o
         <span className="muted small">Saved tactics ({view.saved.length}/{catalogue.max_saved})</span>
         {view.saved.map((n) => (
           <span key={n} className="chip-group">
-            <button className="secondary small" disabled={disabled} onClick={() => run(api.savedTactic("load", n))} data-tip="Switch to this tactic. The current one is not kept unless saved.">
+            <button className="secondary small" disabled={disabled} onClick={() => run(api.savedTactic("load", n, team))} data-tip="Switch to this tactic. The current one is not kept unless saved.">
               {n}
             </button>
-            <button className="secondary small" disabled={disabled} onClick={() => run(api.savedTactic("delete", n))} aria-label={`Delete ${n}`} data-tip="Delete this saved tactic">
+            <button className="secondary small" disabled={disabled} onClick={() => run(api.savedTactic("delete", n, team))} aria-label={`Delete ${n}`} data-tip="Delete this saved tactic">
               ✕
             </button>
           </span>
@@ -318,7 +326,7 @@ export default function TacticsPanel({ refresh, onPlayer }: { refresh: number; o
             className="row tight"
             onSubmit={(e) => {
               e.preventDefault();
-              if (saveName.trim()) run(api.savedTactic("save", saveName.trim())).then(() => setSaveName(""));
+              if (saveName.trim()) run(api.savedTactic("save", saveName.trim(), team)).then(() => setSaveName(""));
             }}
           >
             <input value={saveName} maxLength={24} placeholder="Name this tactic" onChange={(e) => setSaveName(e.target.value)} aria-label="Tactic name" />

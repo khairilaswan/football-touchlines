@@ -2089,7 +2089,18 @@ pub enum Change {
     Mentor { player: Id, mentor: Option<Id> },
 }
 
+fn default_team_training(club: Id) -> Training {
+    let mut t = Training::default();
+    t.club_id = Some(club);
+    t.delegate = true;
+    t
+}
+
 pub fn apply(world: &World, career: &mut Career, change: Change) -> Result<(), String> {
+    apply_for(world, career, None, change)
+}
+
+pub fn apply_for(world: &World, career: &mut Career, team: Option<&str>, change: Change) -> Result<(), String> {
     if !editable(career) {
         return Err("only the manager runs training".into());
     }
@@ -2097,7 +2108,11 @@ pub fn apply(world: &World, career: &mut Career, change: Change) -> Result<(), S
     let club = career.club_id;
     let player =
         |id: Id| -> Result<&Player, String> { world.player(id).filter(|p| p.club_id == Some(club)).ok_or_else(|| "not one of your players".to_string()) };
-    let t = &mut career.training;
+    let t = match team {
+        Some("reserve") => career.extra.develop.u21_training.get_or_insert_with(|| default_team_training(club)),
+        Some("youth") => career.extra.develop.u18_training.get_or_insert_with(|| default_team_training(club)),
+        _ => &mut career.training,
+    };
     match change {
         Change::Session { day, slot, session } => {
             let (d, s) = (usize::from(day), usize::from(slot));
@@ -2295,14 +2310,41 @@ pub struct TrainingView {
 }
 
 pub fn view(world: &World, career: &Career) -> TrainingView {
+    view_for(world, career, None)
+}
+
+pub fn view_for(world: &World, career: &Career, team: Option<&str>) -> TrainingView {
     let club = career.club_id;
     let base = baseline();
     let fallback;
-    let t = if career.training.club_id == Some(club) {
-        &career.training
-    } else {
-        fallback = Training::default();
-        &fallback
+    let role_filter = match team {
+        Some("reserve") => Some(crate::model::SquadRole::Reserve),
+        Some("youth") => Some(crate::model::SquadRole::Youth),
+        _ => None,
+    };
+    let t = match team {
+        Some("reserve") => match career.extra.develop.u21_training.as_ref() {
+            Some(tr) => tr,
+            None => {
+                fallback = default_team_training(club);
+                &fallback
+            }
+        },
+        Some("youth") => match career.extra.develop.u18_training.as_ref() {
+            Some(tr) => tr,
+            None => {
+                fallback = default_team_training(club);
+                &fallback
+            }
+        },
+        _ => {
+            if career.training.club_id == Some(club) {
+                &career.training
+            } else {
+                fallback = Training::default();
+                &fallback
+            }
+        }
     };
     let fresh = PlayerTraining::new(base);
     let medical = physio_factor(world, club);
@@ -2326,6 +2368,10 @@ pub fn view(world: &World, career: &Career) -> TrainingView {
         .collect();
     let mut players: Vec<TrainingPlayer> = world
         .squad(club)
+        .filter(|p| match role_filter {
+            Some(role) => p.squad == role,
+            None => p.squad == crate::model::SquadRole::Senior || p.squad == crate::model::SquadRole::Youth,
+        })
         .map(|p| {
             let pt = t.players.get(&p.id).unwrap_or(&fresh);
             let state = career.players.get(&p.id).cloned().unwrap_or_default();

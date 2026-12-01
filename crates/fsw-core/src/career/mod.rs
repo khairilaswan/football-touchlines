@@ -2249,13 +2249,48 @@ pub fn delete_tactic(career: &mut Career, name: &str) -> Result<(), String> {
 
 /// Sets the player's tactic (manager seat).
 pub fn set_tactic(career: &mut Career, tactic: Tactic) -> Result<(), String> {
+    set_tactic_for(career, None, tactic)
+}
+
+/// Sets the tactic for First Team (`None` / `"senior"`), U21 / Reserves (`"reserve"`), or U18 Squad (`"youth"`).
+pub fn set_tactic_for(career: &mut Career, team: Option<&str>, tactic: Tactic) -> Result<(), String> {
     if !career.seat.manager {
         return Err("only the manager sets tactics".into());
     }
     let tactic = tactic.validated()?;
-    let club = career.club_id;
-    career.clubs.get_mut(&club).ok_or("no club")?.tactic = tactic;
+    match team {
+        Some("reserve") => {
+            career.extra.develop.u21_config.formation = tactic.formation.clone();
+            career.extra.develop.u21_config.mirror_tactic = false;
+            career.extra.develop.u21_config.delegated = false;
+            career.extra.develop.u21_tactic = Some(tactic);
+        }
+        Some("youth") => {
+            career.extra.develop.u18_config.formation = tactic.formation.clone();
+            career.extra.develop.u18_config.mirror_tactic = false;
+            career.extra.develop.u18_config.delegated = false;
+            career.extra.develop.mirror_tactic = false;
+            career.extra.develop.u18_tactic = Some(tactic);
+        }
+        _ => {
+            let club = career.club_id;
+            career.clubs.get_mut(&club).ok_or("no club")?.tactic = tactic;
+        }
+    }
     Ok(())
+}
+
+/// Loads a saved tactic into the specified team (`None` / `"senior"`, `"reserve"`, or `"youth"`).
+pub fn load_tactic_for(career: &mut Career, team: Option<&str>, name: &str) -> Result<(), String> {
+    if !career.seat.manager {
+        return Err("only the manager sets tactics".into());
+    }
+    let cs = career.clubs.get(&career.club_id).ok_or("no club")?;
+    let saved = cs.saved_tactics.iter().find(|t| t.name == name).ok_or("no tactic of that name")?.tactic.clone();
+    match team {
+        Some("reserve") | Some("youth") => set_tactic_for(career, team, saved),
+        _ => load_tactic(career, name),
+    }
 }
 
 impl Default for TeamSheet {

@@ -223,6 +223,7 @@ pub struct SquadRow {
     pub wage: i64,
     pub contract_expires: Option<Date>,
     pub youth: bool,
+    pub squad_role: SquadRole,
     pub value: i64,
     pub listed: bool,
     pub loan_listed: bool,
@@ -858,6 +859,7 @@ pub fn squad(world: &World, career: &Career, club_id: Id) -> Vec<SquadRow> {
                 wage: p.contract.as_ref().map(|c| c.wage_weekly).unwrap_or(0),
                 contract_expires: p.contract.as_ref().map(|c| c.expires),
                 youth: p.squad == SquadRole::Youth,
+                squad_role: p.squad,
                 value: p.value,
                 listed: career.market.listed.contains(&p.id),
                 loan_listed: career.market.loan_listed.contains(&p.id),
@@ -879,29 +881,145 @@ pub fn squad(world: &World, career: &Career, club_id: Id) -> Vec<SquadRow> {
     rows
 }
 
+pub fn squad_for(world: &World, career: &Career, club_id: Id, team: Option<&str>) -> Vec<SquadRow> {
+    let all = squad(world, career, club_id);
+    match team {
+        Some("reserve") => all
+            .into_iter()
+            .filter(|r| r.loaned_to.is_none() && (r.squad_role == SquadRole::Reserve || (club_id == career.club_id && career.extra.develop.u21_available.contains(&r.id))))
+            .collect(),
+        Some("youth") => all.into_iter().filter(|r| r.loaned_to.is_none() && r.squad_role == SquadRole::Youth).collect(),
+        _ => all,
+    }
+}
+
 fn pos_order(p: Position) -> u8 {
     Position::ALL.iter().position(|x| *x == p).unwrap_or(0) as u8
 }
 
 pub fn tactic(world: &World, career: &Career) -> TacticView {
+    tactic_for(world, career, None)
+}
+
+pub fn tactic_for(world: &World, career: &Career, team: Option<&str>) -> TacticView {
     let club = career.club_id;
-    let tactic = super::sheets::club_tactic(world, career, club);
-    let sheet = super::sheets::build_sheet(world, career, club, false);
-    let slots = tactic.slots();
-    // Map the sheet back onto formation slots (sheets drop empty slots).
-    let mut lineup: Vec<Option<Id>> = vec![None; slots.len()];
-    let mut used = vec![false; sheet.slots.len()];
-    for (i, slot) in slots.iter().enumerate() {
-        if let Some(k) = (0..sheet.slots.len()).find(|&k| !used[k] && sheet.slots[k] == *slot) {
-            used[k] = true;
-            lineup[i] = Some(sheet.starters[k].id);
+    let role_filter = match team {
+        Some("reserve") => Some(SquadRole::Reserve),
+        Some("youth") => Some(SquadRole::Youth),
+        _ => None,
+    };
+
+    let (mut tactic, lineup, bench, squad_pool): (crate::tactics::Tactic, Vec<Option<Id>>, Vec<Id>, Vec<&crate::model::Player>) = match role_filter {
+        None => {
+            let tactic = super::sheets::club_tactic(world, career, club);
+            let sheet = super::sheets::build_sheet(world, career, club, false);
+            let slots = tactic.slots();
+            let mut lineup: Vec<Option<Id>> = vec![None; slots.len()];
+            let mut used = vec![false; sheet.slots.len()];
+            for (i, slot) in slots.iter().enumerate() {
+                if let Some(k) = (0..sheet.slots.len()).find(|&k| !used[k] && sheet.slots[k] == *slot) {
+                    used[k] = true;
+                    lineup[i] = Some(sheet.starters[k].id);
+                }
+            }
+            let squad: Vec<&crate::model::Player> = world.squad(club).filter(|p| p.club_id == Some(club)).collect();
+            (tactic, lineup, sheet.bench.iter().map(|p| p.id).collect(), squad)
         }
-    }
-    let mut tactic = tactic;
+        Some(role) => {
+            let stored = if role == SquadRole::Reserve {
+                &career.extra.develop.u21_tactic
+            } else {
+                &career.extra.develop.u18_tactic
+            };
+            let mirror = if role == SquadRole::Reserve {
+                career.extra.develop.u21_config.mirror_tactic
+            } else {
+                career.extra.develop.u18_config.mirror_tactic
+            };
+            let mut tactic = if let Some(t) = stored {
+                t.clone()
+            } else {
+                let mut base = super::sheets::club_tactic(world, career, club);
+                base.lineup.clear();
+                base.bench.clear();
+                base.auto_select = true;
+                if !mirror {
+                    let form = if role == SquadRole::Reserve {
+                        &career.extra.develop.u21_config.formation
+                    } else {
+                        &career.extra.develop.u18_config.formation
+                    };
+                    if FORMATIONS.contains(&form.as_str()) {
+                        base.formation = form.clone();
+                    }
+                }
+                base
+            };
+            let mut pool: Vec<&crate::model::Player> = world
+                .squad(club)
+                .filter(|p| {
+                    p.club_id == Some(club)
+                        && (p.squad == role || (role == SquadRole::Reserve && career.extra.develop.u21_available.contains(&p.id)))
+                })
+                .collect();
+            pool.sort_by(|a, b| b.ability.cmp(&a.ability).then(a.id.cmp(&b.id)));
+            let slots = tactic.slots();
+            let mut lineup: Vec<Option<Id>> = vec![None; slots.len()];
+            let mut used: std::collections::BTreeSet<Id> = std::collections::BTreeSet::new();
+            for (i, slot_pick) in tactic.lineup.iter().enumerate() {
+                if i < lineup.len() {
+                    if let Some(pid) = slot_pick {
+                        if pool.iter().any(|p| p.id == *pid) && used.insert(*pid) {
+                            lineup[i] = Some(*pid);
+                        }
+                    }
+                }
+            }
+            for (i, slot) in slots.iter().enumerate() {
+                if lineup[i].is_some() {
+                    continue;
+                }
+                if let Some(p) = pool.iter().copied().filter(|p| !used.contains(&p.id)).max_by_key(|p| {
+                    let fit: i32 = if p.position == slot.position {
+                        300
+                    } else if p.other_positions.contains(&slot.position) {
+                        200
+                    } else if (p.position == Position::GK) == (slot.position == Position::GK) {
+                        50
+                    } else {
+                        -200
+                    };
+                    (fit + i32::from(p.ability), std::cmp::Reverse(p.id))
+                }) {
+                    used.insert(p.id);
+                    lineup[i] = Some(p.id);
+                }
+            }
+            let mut bench: Vec<Id> = Vec::new();
+            for &pid in &tactic.bench {
+                if bench.len() < 7 && pool.iter().any(|p| p.id == pid) && used.insert(pid) {
+                    bench.push(pid);
+                }
+            }
+            for p in &pool {
+                if bench.len() >= 7 {
+                    break;
+                }
+                if used.insert(p.id) {
+                    bench.push(p.id);
+                }
+            }
+            tactic.lineup = lineup.clone();
+            tactic.bench = bench.clone();
+            (tactic, lineup, bench, pool)
+        }
+    };
+
+    let slots = tactic.slots();
     tactic.plans = tactic.slot_plans();
     let oop_slots = tactic.oop_slots();
     let role_ratings =
-        world.squad(club).map(|p| (p.id, crate::tactics::Role::ALL.iter().map(|&r| (r, crate::tactics::roles::role_rating(p, r))).collect())).collect();
+        squad_pool.iter().map(|p| (p.id, crate::tactics::Role::ALL.iter().map(|&r| (r, crate::tactics::roles::role_rating(p, r))).collect())).collect();
     let t = &career.training;
     let familiarity = super::training::team_familiarity(t, &tactic.formation, tactic.oop_formation.as_deref());
     let role_familiarity = lineup
@@ -918,6 +1036,7 @@ pub fn tactic(world: &World, career: &Career) -> TacticView {
         let c = world.club(opp)?;
         let mut players: Vec<OpponentPlayer> = world
             .squad(opp)
+            .filter(|p| role_filter.map(|r| p.squad == r).unwrap_or(true))
             .map(|p| OpponentPlayer {
                 id: p.id,
                 name: p.person.full_name(),
@@ -931,10 +1050,9 @@ pub fn tactic(world: &World, career: &Career) -> TacticView {
     });
     let chemistry = crate::tactics::chemistry::links(&slots, &oop_slots, &tactic.plans);
     let objections = super::will::objections(world, career, &slots, &tactic.plans, &tactic.instructions, &lineup);
-    let squad: Vec<&crate::model::Player> = world.squad(club).filter(|p| p.club_id == Some(club)).collect();
-    let likes = squad.iter().map(|p| (p.id, p.record.preferred_roles.clone())).collect();
-    let dislikes = squad.iter().map(|p| (p.id, crate::tactics::roles::dislikes(p))).collect();
-    let fit = squad_fit(world, career, &slots, &oop_slots, &tactic.plans, &lineup, &squad);
+    let likes = squad_pool.iter().map(|p| (p.id, p.record.preferred_roles.clone())).collect();
+    let dislikes = squad_pool.iter().map(|p| (p.id, crate::tactics::roles::dislikes(p))).collect();
+    let fit = squad_fit(world, career, &slots, &oop_slots, &tactic.plans, &lineup, &squad_pool);
     TacticView {
         chemistry,
         objections,
@@ -948,7 +1066,7 @@ pub fn tactic(world: &World, career: &Career) -> TacticView {
         slots,
         oop_slots,
         lineup,
-        bench: sheet.bench.iter().map(|p| p.id).collect(),
+        bench,
         editable: career.seat.manager,
         familiarity,
         role_familiarity,

@@ -99,7 +99,15 @@ function ratioTone(r: number): "low" | "mid" | "high" {
   return r > 1.3 || r < 0.6 ? "low" : r > 1.15 ? "mid" : "high";
 }
 
-export default function TrainingPanel({ refresh, onPlayer }: { refresh: number; onPlayer?: (id: Id) => void }) {
+export default function TrainingPanel({
+  refresh,
+  onPlayer,
+  team,
+}: {
+  refresh: number;
+  onPlayer?: (id: Id) => void;
+  team?: "senior" | "reserve" | "youth";
+}) {
   const [view, setView] = useState<TrainingView | null>(null);
   const [catalogue, setCatalogue] = useState<Catalogue | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -109,10 +117,10 @@ export default function TrainingPanel({ refresh, onPlayer }: { refresh: number; 
 
   useEffect(() => {
     api
-      .trainingView()
+      .trainingView(team)
       .then(setView)
       .catch((e) => setError(String(e)));
-  }, [refresh]);
+  }, [refresh, team]);
   useEffect(() => {
     api.tacticsCatalogue().then(setCatalogue);
   }, []);
@@ -125,7 +133,7 @@ export default function TrainingPanel({ refresh, onPlayer }: { refresh: number; 
     setPending(true);
     setError(null);
     try {
-      setView(await api.trainingChange(c));
+      setView(await api.trainingChange(c, team));
     } catch (e) {
       setError(String(e));
     } finally {

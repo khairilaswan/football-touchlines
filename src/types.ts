@@ -403,6 +403,8 @@ export interface NationCoefficient {
 
 export type Freshness = "fresh" | "tiring" | "jaded";
 
+export type TeamScope = "senior" | "reserve" | "youth";
+
 export interface SquadRow {
   id: Id;
   name: string;
@@ -425,6 +427,7 @@ export interface SquadRow {
   wage: number;
   contract_expires: string | null;
   youth: boolean;
+  squad_role?: TeamScope;
   value: number;
   listed: boolean;
   loan_listed: boolean;
