@@ -2047,6 +2047,50 @@ pub fn trip_home_choice(world: &World, career: &mut Career, choice: &str) -> Res
     }
 }
 
+/// Schedules a post-match press conference in today's diary right after the final whistle
+/// so pressing Continue shows a reminder popup just like pre-match press conferences.
+pub(crate) fn ensure_post_match_press(career: &mut Career, fixture_id: u32, start_min: u16) {
+    if !active(career) || !career.seat.manager || super::duties::delegated(career, super::duties::Duty::PressConferences) {
+        return;
+    }
+    if career.agenda.entries.iter().any(|e| e.kind == Kind::PressConference && e.fixture == Some(fixture_id)) {
+        return;
+    }
+    career.agenda.next_id += 1;
+    let id = career.agenda.next_id;
+    career.agenda.entries.push(Entry {
+        id,
+        date: career.date,
+        slot: Slot::Evening,
+        kind: Kind::PressConference,
+        invitees: Vec::new(),
+        urgent: false,
+        routine: false,
+        auto: true,
+        status: Status::Planned,
+        outcome: None,
+        alerted: false,
+        club: None,
+        fixture: Some(fixture_id),
+        reached: false,
+        minute: Some(start_min.clamp(DAY_START, DAY_END - 30)),
+        at: None,
+        announced: false,
+        conv: None,
+        warned: false,
+        report: None,
+    });
+}
+
+/// Marks any open post-match press conference agenda entry as done (when handled via Inbox or expired).
+pub(crate) fn clear_post_match_press(career: &mut Career, fixture_id: u32) {
+    for e in career.agenda.entries.iter_mut() {
+        if e.kind == Kind::PressConference && e.fixture == Some(fixture_id) && e.status == Status::Planned {
+            e.status = Status::Done;
+        }
+    }
+}
+
 /// The reminder Continue shows before an entry.
 fn upcoming_for(world: &World, career: &Career, e: &Entry) -> Upcoming {
     let dest = entry_town(world, career, e);
@@ -2059,6 +2103,36 @@ fn upcoming_for(world: &World, career: &Career, e: &Entry) -> Upcoming {
     };
     let title = match (e.kind, &dest) {
         (Kind::Trip | Kind::Travel, Some(d)) => format!("{} ({})", e.kind.title(), d.town),
+        (Kind::PressConference, _) => {
+            if let Some(fid) = e.fixture {
+                let opp = career
+                    .season
+                    .fixtures
+                    .iter()
+                    .find(|f| f.id == fid)
+                    .map(|f| if f.home == career.club_id { f.away } else { f.home })
+                    .and_then(|id| world.club(id))
+                    .map(|c| c.short_name.clone());
+                match opp {
+                    Some(name) => format!("Post-match press conference — vs {name}"),
+                    None => "Post-match press conference".into(),
+                }
+            } else {
+                let tomorrow = e.date.add_days(1);
+                let opp = career
+                    .season
+                    .fixtures
+                    .iter()
+                    .find(|f| f.date == tomorrow && (f.home == career.club_id || f.away == career.club_id))
+                    .map(|f| if f.home == career.club_id { f.away } else { f.home })
+                    .and_then(|id| world.club(id))
+                    .map(|c| c.short_name.clone());
+                match opp {
+                    Some(name) => format!("Pre-match press conference — {name}"),
+                    None => "Pre-match press conference".into(),
+                }
+            }
+        }
         _ => e.kind.title().to_string(),
     };
     Upcoming {
@@ -3711,7 +3785,16 @@ pub(crate) fn calendar_entries(career: &Career, from: Date, to: Date) -> Vec<(Da
             if e.auto && e.status == Status::Planned {
                 detail.push_str(", held for you unless you take it");
             }
-            (e.date, e.kind.title().to_string(), detail, e.kind.meeting())
+            let title = if e.kind == Kind::PressConference {
+                if e.fixture.is_some() {
+                    "Post-match press conference".to_string()
+                } else {
+                    "Pre-match press conference".to_string()
+                }
+            } else {
+                e.kind.title().to_string()
+            };
+            (e.date, title, detail, e.kind.meeting())
         })
         .collect()
 }

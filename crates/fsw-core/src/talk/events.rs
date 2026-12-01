@@ -53,6 +53,7 @@ pub fn on_result(world: &World, career: &mut Career, idx: usize, outcome: &Match
         career.talk.add(today, d);
         if career.seat.manager {
             career.talk.press_due = Some(f.id);
+            crate::career::agenda::ensure_post_match_press(career, f.id, f.ko() + 125);
         }
         super::memory::after_match(world, career, &f, outcome);
 
@@ -120,9 +121,70 @@ pub fn mood_word(m: i8) -> &'static str {
     }
 }
 
+/// Expire any post-match press conference from a previous day with hybrid consequences:
+/// first/normal skip -> assistant quietly steps in; big match or repeat no-show -> media snub story.
+fn expire_stale_press(world: &World, career: &mut Career) {
+    let Some(fid) = career.talk.press_due else { return };
+    let today = career.date;
+    let fixture = career.season.fixtures.iter().find(|f| f.id == fid).cloned();
+    let stale = fixture.as_ref().is_none_or(|f| f.date < today);
+    if !stale {
+        return;
+    }
+    career.talk.press_due = None;
+    crate::career::agenda::clear_post_match_press(career, fid);
+    if !career.seat.manager || crate::career::duties::delegated(career, crate::career::duties::Duty::PressConferences) {
+        return;
+    }
+    let Some(f) = fixture else { return };
+    let user = career.club_id;
+    let opp_id = if f.home == user { f.away } else { f.home };
+    let opp = world.club(opp_id).map(|c| c.short_name.clone()).unwrap_or_else(|| "the opposition".into());
+    let gd = f
+        .result
+        .as_ref()
+        .map(|r| {
+            if f.home == user {
+                i32::from(r.home_goals) - i32::from(r.away_goals)
+            } else {
+                i32::from(r.away_goals) - i32::from(r.home_goals)
+            }
+        })
+        .unwrap_or(0);
+    let is_rival = world.club(user).is_some_and(|c| c.rival_ids.contains(&opp_id));
+    let big_match = f.knockout || is_rival || gd <= -3;
+    let repeat_snub = career.talk.press_snubs >= 1;
+    career.talk.press_snubs = career.talk.press_snubs.saturating_add(1);
+    if big_match || repeat_snub {
+        crate::career::news::club_story(
+            world,
+            career,
+            crate::career::news::Category::Press,
+            &format!("Manager skips post-match press duties after {opp} clash"),
+            &format!("Reporters were left waiting after the {opp} match as the manager bypassed the press room without comment."),
+            40,
+        );
+        if let Some(cs) = career.clubs.get_mut(&user) {
+            cs.board_confidence = (cs.board_confidence - 1.5).clamp(0.0, 100.0);
+        }
+        career.message(
+            "Press office",
+            &format!("Missed post-match press conference ({opp})"),
+            format!("You didn't attend the post-match press conference after the {opp} game before the reporters left. The local press have picked up on the snub."),
+        );
+    } else {
+        career.message(
+            "Assistant manager",
+            &format!("Covered post-match press ({opp})"),
+            format!("You didn't make it to the press room after the {opp} game, so I stepped in before the reporters packed up and kept things calm."),
+        );
+    }
+}
+
 /// End of each day, after the market.
 pub fn daily(world: &World, career: &mut Career) {
     let today = career.date;
+    expire_stale_press(world, career);
     next_fixture_fact(world, career);
     transfer_facts(world, career);
     super::negotiate::daily(world, career);

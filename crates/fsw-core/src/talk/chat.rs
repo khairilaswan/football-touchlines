@@ -903,7 +903,9 @@ fn begin(world: &World, career: &mut Career, kind: Kind, opening: Opening, check
     // A press conference: a room of reporters.
     if let Kind::Press { fixture } = kind {
         if let Some(p) = super::press::open(world, career, fixture, id) {
-            career.talk.press_due = None;
+            if let Some(fid) = career.talk.press_due.take() {
+                crate::career::agenda::clear_post_match_press(career, fid);
+            }
             if let Some(r) = p.asker() {
                 conv.with = Who::Journalist(r.id);
                 conv.with_name = r.name.clone();
@@ -939,7 +941,9 @@ fn begin(world: &World, career: &mut Career, kind: Kind, opening: Opening, check
         }
         Kind::Press { .. } => {
             conv.questions = questions(world, career, &mut rng);
-            career.talk.press_due = None;
+            if let Some(fid) = career.talk.press_due.take() {
+                crate::career::agenda::clear_post_match_press(career, fid);
+            }
             conv.questions.remove(0)
         }
     };

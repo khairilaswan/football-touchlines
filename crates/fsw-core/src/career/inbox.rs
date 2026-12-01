@@ -349,25 +349,33 @@ pub fn decisions(world: &World, career: &Career) -> Vec<Item> {
             "Deal with it",
         ));
     }
-    if career.talk.press_due.is_some()
-        && career.seat.manager
-        && !super::duties::delegated(career, super::duties::Duty::PressConferences)
-    {
-        out.push(with_action(
-            item(
-                "press".into(),
-                Kind::Decision,
-                Category::Media,
-                today,
-                Some(today),
-                "Press office".into(),
-                "The press are waiting".into(),
-                "Reporters want your thoughts on the last match. What you say reaches the dressing room and the board.".into(),
-                today,
-            ),
-            "home",
-            "Face the press",
-        ));
+    if let Some(fid) = career.talk.press_due {
+        let f = career.season.fixtures.iter().find(|x| x.id == fid);
+        if career.seat.manager
+            && !super::duties::delegated(career, super::duties::Duty::PressConferences)
+            && f.is_some_and(|x| x.date == today)
+        {
+            let opp = f
+                .map(|x| if x.home == career.club_id { x.away } else { x.home })
+                .and_then(|id| world.club(id))
+                .map(|c| c.short_name.clone())
+                .unwrap_or_else(|| "the last match".into());
+            out.push(with_action(
+                item(
+                    "press".into(),
+                    Kind::Decision,
+                    Category::Media,
+                    today,
+                    Some(today),
+                    "Press office".into(),
+                    format!("Post-match press conference — vs {opp}"),
+                    format!("Reporters are waiting in the press room after the {opp} match. What you say reaches the dressing room and the board. Leaving without answering expires at midnight."),
+                    today,
+                ),
+                "home",
+                "Face the press",
+            ));
+        }
     }
     out
 }
@@ -520,8 +528,8 @@ pub fn apply(career: &mut Career, change: Change) -> Result<(), String> {
         Change::ReadAll => career.inbox.iter_mut().for_each(|m| m.read = true),
         Change::ArchiveRead => career.inbox.iter_mut().filter(|m| m.read && !m.flagged).for_each(|m| m.archived = true),
         Change::SendAssistantPress => {
-            if career.talk.press_due.is_some() {
-                career.talk.press_due = None;
+            if let Some(fid) = career.talk.press_due.take() {
+                super::agenda::clear_post_match_press(career, fid);
                 career.message(
                     "Assistant manager",
                     "Press conference handled",

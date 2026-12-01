@@ -97,6 +97,9 @@ pub struct Talk {
     /// The fixture whose press conference is on offer.
     #[serde(default)]
     pub press_due: Option<u32>,
+    /// Number of post-match press conferences skipped/expired without attending.
+    #[serde(default)]
+    pub press_snubs: u16,
     /// Where the player is, who asked for a word, promises made, public posts.
     #[serde(default)]
     pub comms: comms::Comms,

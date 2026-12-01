@@ -131,7 +131,7 @@ pub fn events(world: &World, career: &Career, from: Date, to: Date) -> Vec<Calen
         e.fixture = Some(super::view::fixture_row(world, f));
         out.push(e);
         if manager && f.result.is_none() {
-            out.push(ev(f.date, EventKind::Press, "Press conference", "Reporters want a word after the match.", true));
+            out.push(ev(f.date, EventKind::Press, format!("Post-match press conference ({other})"), format!("Reporters want a word after the {other} match."), true));
         }
     }
 
