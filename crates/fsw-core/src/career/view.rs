@@ -449,7 +449,9 @@ pub fn header(world: &World, career: &Career) -> CareerHeader {
         window_open: super::market::window_closes(career.date).is_some(),
         bids_waiting: career.market.deals.iter().filter(|d| d.stage == super::market::Stage::AwaitingUser).count(),
         editor_used: career.editor_used,
-        press_due: career.talk.press_due.is_some() && career.seat.manager,
+        press_due: career.talk.press_due.is_some()
+            && career.seat.manager
+            && !super::duties::delegated(career, super::duties::Duty::PressConferences),
         seat_title: career.seat.title().to_string(),
         person_name: super::roles::me(career).map(|w| crate::talk::name(world, career, w)).or_else(|| career.profile.name()),
         decisions: super::roles::view::role_view(world, career).offers.len(),

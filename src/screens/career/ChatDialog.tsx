@@ -351,18 +351,30 @@ export default function ChatDialog({ kind, opening, resumeId, onClose }: { kind:
   return createPortal(
     <div className="modal-backdrop chat-backdrop" onMouseDown={(e) => e.target === e.currentTarget && walkAway()}>
       <div className={`modal huge chat chat2 ${expanded ? "expanded" : ""}`} role="dialog" aria-label="Conversation">
-        <button
-          type="button"
-          className="modal-expand"
-          onClick={toggleExpand}
-          aria-label={expanded ? "Restore chat size" : "Expand chat window"}
-          title={expanded ? "Restore chat size" : "Expand chat window"}
-        >
-          {expanded ? "⤡" : "⤢"}
-        </button>
-        <button className="close" onClick={walkAway} aria-label="Close">
-          ×
-        </button>
+        <div className="modal-controls">
+          <button
+            type="button"
+            className="modal-ctrl modal-expand"
+            onClick={toggleExpand}
+            aria-label={expanded ? "Restore chat size" : "Expand chat window"}
+            title={expanded ? "Restore chat size" : "Expand chat window"}
+          >
+            {expanded ? (
+              <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="M6 2v4H2M10 14v-4h4M2 6l4-4M14 10l-4 4" />
+              </svg>
+            ) : (
+              <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="M10 2h4v4M6 14H2v-4M14 2l-4.5 4.5M2 14l4.5-4.5" />
+              </svg>
+            )}
+          </button>
+          <button type="button" className="modal-ctrl close" onClick={walkAway} aria-label="Close" title="Close">
+            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.85" strokeLinecap="round" aria-hidden="true">
+              <path d="M3.5 3.5l9 9M12.5 3.5l-9 9" />
+            </svg>
+          </button>
+        </div>
         <div className="chat-main">
           <header>
             <span className="muted small">

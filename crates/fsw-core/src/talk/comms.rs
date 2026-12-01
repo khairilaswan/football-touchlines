@@ -235,7 +235,24 @@ pub struct Commitment {
     pub spec: Option<PromiseSpec>,
 }
 
-/// Machine-checkable promise specification (U1.3).
+/// Metric tracked for conditional performance-target promises (U7.5).
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum TargetMetric {
+    Goals,
+    Assists,
+    CleanSheets,
+}
+
+/// Reward promised when a conditional performance target is hit (U7.5).
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum TargetReward {
+    NewContract,
+    StartingSpot,
+}
+
+/// Machine-checkable promise specification (U1.3, U7.5).
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum PromiseSpec {
@@ -249,6 +266,16 @@ pub enum PromiseSpec {
     NewContract { player: Id },
     /// Do not sell `player` before the due date.
     NoSale { player: Id },
+    /// Conditional target: e.g. score `target` goals in `games` appearances for `reward`.
+    PerformanceTarget {
+        player: Id,
+        metric: TargetMetric,
+        target: u16,
+        games: u16,
+        apps_then: u16,
+        metric_then: u16,
+        reward: TargetReward,
+    },
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
@@ -843,6 +870,7 @@ pub fn daily(world: &World, career: &mut Career) {
         .filter(|f| f.result.is_some() && (f.home == club || f.away == club) && world.competition(f.competition_id).is_some_and(|x| x.kind == crate::model::CompetitionKind::League))
         .count() as u32;
     let mut changes: Vec<(usize, CommitStatus)> = Vec::new();
+    let mut target_hits: Vec<(Id, String, u16, u16, &'static str, TargetReward)> = Vec::new();
     for (i, c) in career.talk.comms.commitments.iter().enumerate() {
         if c.status != CommitStatus::Open {
             continue;
@@ -895,6 +923,40 @@ pub fn daily(world: &World, career: &mut Career) {
                         changes.push((i, CommitStatus::Broken));
                     } else if c.due.is_some_and(|d| d < today) {
                         changes.push((i, CommitStatus::Kept));
+                    }
+                }
+                PromiseSpec::PerformanceTarget { player, metric, target, games, apps_then, metric_then, reward } => {
+                    let gone = world.player(player).is_some_and(|x| x.club_id != Some(club));
+                    if gone {
+                        changes.push((i, CommitStatus::Done));
+                    } else {
+                        let st = career.players.get(&player);
+                        let apps_now = st.map(|s| s.apps).unwrap_or(apps_then);
+                        let metric_now = match metric {
+                            TargetMetric::Goals => st.map(|s| s.goals).unwrap_or(metric_then),
+                            TargetMetric::Assists => st.map(|s| s.assists).unwrap_or(metric_then),
+                            TargetMetric::CleanSheets => career
+                                .season
+                                .stats
+                                .values()
+                                .filter_map(|m| m.get(&player))
+                                .map(|l| l.clean_sheets)
+                                .sum::<u16>(),
+                        };
+                        let gained = metric_now.saturating_sub(metric_then);
+                        let played = apps_now.saturating_sub(apps_then);
+                        if gained >= target {
+                            changes.push((i, CommitStatus::Kept));
+                            let pname = world.player(player).map(|p| p.person.full_name()).unwrap_or_else(|| "The player".into());
+                            let mword = match metric {
+                                TargetMetric::Goals => "goals",
+                                TargetMetric::Assists => "assists",
+                                TargetMetric::CleanSheets => "clean sheets",
+                            };
+                            target_hits.push((player, pname, gained, played.max(1), mword, reward));
+                        } else if played >= games || c.due.is_some_and(|d| d < today) {
+                            changes.push((i, CommitStatus::Done));
+                        }
                     }
                 }
             }
@@ -974,6 +1036,29 @@ pub fn daily(world: &World, career: &mut Career) {
                 }
                 _ => {}
             }
+        }
+    }
+    for (player, pname, gained, played, mword, reward) in target_hits {
+        let rmsg = match reward {
+            TargetReward::NewContract => "Remember our agreement about a new contract — I'm ready to sit down whenever you are.",
+            TargetReward::StartingSpot => "I've earned my place in the starting eleven, boss.",
+        };
+        career.message(
+            &pname,
+            "Target reached!",
+            format!("Boss, that's {gained} {mword} in {played} games. {rmsg}"),
+        );
+        if reward == TargetReward::NewContract {
+            commit_with_spec(
+                world,
+                career,
+                Who::Player(player),
+                CommitKind::Promise,
+                "A new contract (target achieved)".into(),
+                Some(today.add_days(30)),
+                None,
+                Some(PromiseSpec::NewContract { player }),
+            );
         }
     }
 

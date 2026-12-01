@@ -117,7 +117,7 @@ export default function CompetitionDetailDialog({
   const followId = competitionId ?? (intlKey ? Array.from(intlKey).reduce((acc, ch) => acc * 31 + ch.charCodeAt(0), 7) : null);
 
   return (
-    <Modal onClose={onClose} size="profile">
+    <Modal onClose={onClose} size="profile" expandable={!onOpenFullPage}>
       {error ? (
         <p className="error">{error}</p>
       ) : !data ? (

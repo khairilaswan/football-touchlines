@@ -73,6 +73,7 @@ pub enum Change {
     ViewOfYou,
     Action,
     ExtraTraining,
+    TrainingAdjust,
     KickfeedPost,
     Share,
     Close,
@@ -94,6 +95,7 @@ impl Change {
             Change::ViewOfYou => "view_of_you",
             Change::Action => "action",
             Change::ExtraTraining => "extra_training",
+            Change::TrainingAdjust => "training_adjust",
             Change::KickfeedPost => "kickfeed_post",
             Change::Share => "share",
             Change::Close => "close",
@@ -107,7 +109,7 @@ pub fn allowed(kind: Kind) -> Vec<Change> {
     match kind {
         Kind::Player { .. } => vec![Morale, Happiness, Relationship, Respect, Patience, Promise, ContractInterest, ViewOfYou, ExtraTraining, KickfeedPost, Share, Close],
         Kind::Agent { .. } => vec![Relationship, Respect, Patience, WageDemand, Promise, ContractInterest, Share, Close],
-        Kind::Staff { .. } => vec![Relationship, Respect, Patience, Promise, ContractInterest, ViewOfYou, Action, Share, Close],
+        Kind::Staff { .. } => vec![Relationship, Respect, Patience, Promise, ContractInterest, ViewOfYou, Action, TrainingAdjust, Share, Close],
         Kind::Owner { .. } => vec![Relationship, Respect, Patience, BoardConfidence, Promise, Close],
         Kind::Team => vec![SquadMorale, Patience, Promise, ExtraTraining, Close],
         Kind::Guardian { .. } => vec![Relationship, Respect, Patience, Promise, Share, Close],
@@ -127,7 +129,7 @@ pub struct KickfeedDraft {
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Verdict {
     pub nums: BTreeMap<Change, f64>,
-    /// "playing_time", "drop:<name>", "sell:<name>", "sign:<pos>", "new_contract", "no_sale", or a short promise in words.
+    /// "playing_time", "drop:<name>", "sell:<name>", "sign:<pos>", "new_contract", "no_sale", "target:<metric>:<n>:<games>:<reward>", or a short promise in words.
     pub promise: Option<String>,
     /// True when the NPC welcomed a pay rise / new contract offer and wants formal terms tabled.
     pub contract_interest: bool,
@@ -137,6 +139,8 @@ pub struct Verdict {
     pub action: Option<String>,
     /// Extra training session agreed to today ("finishing", "passing", "defending", "fitness", "set_pieces", "general").
     pub extra_training: Option<String>,
+    /// Staff training adjustment agreed to in chat ("recovery", "light_technical", "set_pieces", "tactical", "rest_tired").
+    pub training_adjust: Option<String>,
     /// A KickFeed post (with optional photo scene) the player agreed to publish right now.
     pub kickfeed_post: Option<KickfeedDraft>,
     /// A fact id marked [may share].
@@ -211,6 +215,18 @@ pub fn read(raw: &Value, kind: Kind) -> Option<Verdict> {
                     _ => "general",
                 };
                 v.extra_training = Some(clean.into());
+            }
+            Change::TrainingAdjust => {
+                let t = text(val)?.to_lowercase().replace(' ', "_");
+                let clean = match t.as_str() {
+                    "recovery" | "rest" | "lighter" => "recovery",
+                    "light_technical" | "technical" | "ball_work" => "light_technical",
+                    "set_pieces" | "set_piece" => "set_pieces",
+                    "tactical" | "tactics" | "shape" => "tactical",
+                    "rest_tired" | "rest_players" => "rest_tired",
+                    _ => continue,
+                };
+                v.training_adjust = Some(clean.into());
             }
             Change::KickfeedPost => {
                 if let Some(o) = val.as_object() {
@@ -313,11 +329,12 @@ pub fn instructions(conv: &Conversation, shareable: &[u32]) -> String {
             Change::WageDemand => format!("\"wage_demand\": {} (percent; negative = you soften your client's wage demand, positive = you push it up)", range(*c)),
             Change::SquadMorale => format!("\"squad_morale\": {} (the whole squad's mood)", range(*c)),
             Change::BoardConfidence => format!("\"board_confidence\": {} (the board's confidence in them)", range(*c)),
-            Change::Promise => "\"promise\": if they made a clear promise, use \"playing_time\" (more football for you), \"drop:<Player Name>\" (drop a player), \"sell:<Player Name>\" (sell a player), \"sign:<Position>\" (sign a position like ST/CB/LB/GK), \"new_contract\", \"no_sale\", or a few words for another clear promise; else null".into(),
-            Change::ContractInterest => "\"contract_interest\": true if they offered you a pay rise or new contract and you welcome it / want a formal offer put on the table; else false".into(),
+            Change::Promise => "\"promise\": if they made a clear promise, use \"playing_time\", \"drop:<Player Name>\", \"sell:<Player Name>\", \"sign:<Position>\", \"new_contract\", \"no_sale\", or for a conditional target like '3 goals in 10 games for a new contract' use \"target:goals:3:10:new_contract\" (metrics: goals|assists|clean_sheets; rewards: new_contract|starting_spot), or a few words for another clear promise; else null".into(),
+            Change::ContractInterest => "\"contract_interest\": true if they offered you a pay rise or new contract and you welcome it (also set \"promise\": \"new_contract\" if they committed to offering a deal soon); else false".into(),
             Change::ViewOfYou => "\"view_of_you\": \"favoured\" / \"disliked\" only when this talk truly changes whether they are one of your favoured or disliked people; else null".into(),
             Change::Action => "\"action\": \"scout\" if asked to scout a player or club mentioned and you are a scout, \"second_look\" if asked to look again at a player you rated, \"shortlist\" if you agree to add a mentioned target to the shortlist; else null".into(),
             Change::ExtraTraining => "\"extra_training\": \"finishing\"|\"passing\"|\"defending\"|\"fitness\"|\"set_pieces\"|\"general\" ONLY if asked to stay back for extra training today AND you agree (refuse in character and use null if tired, unhappy or unwilling); else null".into(),
+            Change::TrainingAdjust => "\"training_adjust\": \"recovery\"|\"light_technical\"|\"set_pieces\"|\"tactical\"|\"rest_tired\" ONLY when the manager explicitly approves a training/recovery adjustment you suggested (e.g. 'ok, do it'); else null".into(),
             Change::KickfeedPost => "\"kickfeed_post\": {\"caption\": \"your KickFeed post text\", \"photo_scene\": \"optional candid photo scene description, e.g. practising free kicks on the training pitch, or smiling with his partner at a cafe\"} ONLY if asked to post or share a photo on KickFeed AND you agree based on your personality and trust (private/annoyed players can politely decline and use null); else null".into(),
             Change::Share if !shareable.is_empty() => "\"share\": the id of a fact marked [may share] if you decide to tell it; else null".into(),
             Change::Share => continue,
@@ -333,6 +350,44 @@ pub fn instructions(conv: &Conversation, shareable: &[u32]) -> String {
          Answer with JSON only: {{\"reply\": \"...\", \"tone\": \"calm|warm|annoyed|angry|evasive|excited\", \"pace\": \"slow|normal|fast\", \"changes\": {{...}}}}.",
         lines.join("\n")
     )
+}
+
+/// Strips leaked JSON verdict key-value fragments (e.g. `"morale": -2, "happiness": -1, "patience": -2`)
+/// from a spoken AI reply and attempts to recover them as a `serde_json::Value` object.
+pub fn strip_leaked_verdict(raw: &str) -> (String, Option<Value>) {
+    const KEYS: &[&str] = &[
+        "\"morale\":",
+        "\"happiness\":",
+        "\"relationship\":",
+        "\"respect\":",
+        "\"patience\":",
+        "\"wage_demand\":",
+        "\"squad_morale\":",
+        "\"board_confidence\":",
+        "\"changes\":",
+    ];
+    let lower = raw.to_lowercase();
+    let mut cut: Option<usize> = None;
+    for k in KEYS {
+        if let Some(pos) = lower.find(k) {
+            cut = Some(cut.map_or(pos, |c| c.min(pos)));
+        }
+    }
+    let Some(pos) = cut else {
+        return (raw.trim().to_string(), None);
+    };
+    // Back up slightly if there's an opening `{` or `VERDICT:` right before the key.
+    let prefix = raw[..pos].trim_end();
+    let clean = prefix
+        .trim_end_matches('{')
+        .trim_end_matches("VERDICT:")
+        .trim_end_matches("verdict:")
+        .trim()
+        .to_string();
+    let tail = raw[pos..].trim().trim_end_matches('}').trim();
+    let candidate = format!("{{{tail}}}");
+    let recovered = serde_json::from_str::<Value>(&candidate).ok();
+    (clean, recovered)
 }
 
 /// Adds `x` to the chat's running total for a change.

@@ -2006,8 +2006,16 @@ pub fn apply_led(
     // The model's verdict, read and capped (AI-led chats only).
     let mut led_patience = 0;
     let mut led_notes: Vec<String> = Vec::new();
+    let (sanitized_reply, recovered_changes) = ai
+        .as_ref()
+        .map(|r| super::verdict::strip_leaked_verdict(&r.reply))
+        .unwrap_or_default();
     if led {
-        let verdict = ai.as_ref().and_then(|r| r.changes.as_ref()).and_then(|c| super::verdict::read(c, conv.kind));
+        let verdict = ai
+            .as_ref()
+            .and_then(|r| r.changes.as_ref())
+            .or(recovered_changes.as_ref())
+            .and_then(|c| super::verdict::read(c, conv.kind));
         if let Some(v) = verdict {
             led_patience = apply_verdict(world, career, i, &conv, &said, &v, &mut o, &mut npc_ends, &mut led_notes);
         }
@@ -2226,7 +2234,9 @@ pub fn apply_led(
 
     // The transcript.
     let by_ai = ai.is_some();
-    let mut reply = ai.as_ref().map(|r| r.reply.trim().chars().take(700).collect::<String>()).filter(|s| !s.is_empty()).unwrap_or(fallback.clone());
+    let mut reply = (!sanitized_reply.is_empty())
+        .then(|| sanitized_reply.chars().take(700).collect::<String>())
+        .unwrap_or(fallback.clone());
     let aside_text = ai.as_ref().and_then(|r| r.aside.clone());
     let pace = ai.as_ref().and_then(|r| r.pace.clone());
     let tone = ai.and_then(|r| r.tone);
@@ -2733,7 +2743,66 @@ fn apply_verdict(
             super::memory::remember(career, who, super::memory::Kind::Talk, &[Who::User], mem, e, 6);
         }
     }
-    // Contract / pay-rise interest welcomed in chat (U1.1).
+    // Staff training adjustment agreed to in chat (U7.2).
+    if let Some(adj) = v.training_adjust.as_deref() {
+        if matches!(conv.kind, Kind::Staff { .. }) {
+            let mut summary_msg = String::new();
+            match adj {
+                "recovery" | "light_technical" => {
+                    let tom_idx = usize::from(career.date.add_days(1).weekday());
+                    if let Some(day) = career.training.schedule.get_mut(tom_idx) {
+                        let s = if adj == "recovery" {
+                            crate::career::training::Session::Recovery
+                        } else {
+                            crate::career::training::Session::BallMastery
+                        };
+                        day[0] = s;
+                        day[1] = crate::career::training::Session::Rest;
+                    }
+                    summary_msg = if adj == "recovery" {
+                        "Training updated: tomorrow's sessions switched to Recovery & Rest.".into()
+                    } else {
+                        "Training updated: tomorrow's sessions switched to Ball Mastery (Light Technical) & Rest.".into()
+                    };
+                }
+                "set_pieces" => {
+                    let tom_idx = usize::from(career.date.add_days(1).weekday());
+                    if let Some(day) = career.training.schedule.get_mut(tom_idx) {
+                        day[0] = crate::career::training::Session::SetPieces;
+                    }
+                    summary_msg = "Training updated: tomorrow morning switched to Set Pieces.".into();
+                }
+                "tactical" => {
+                    let tom_idx = usize::from(career.date.add_days(1).weekday());
+                    if let Some(day) = career.training.schedule.get_mut(tom_idx) {
+                        day[0] = crate::career::training::Session::Shape;
+                    }
+                    summary_msg = "Training updated: tomorrow morning switched to Tactical Shape.".into();
+                }
+                "rest_tired" => {
+                    let mut rested = 0usize;
+                    let tired_ids: Vec<Id> = world
+                        .squad(career.club_id)
+                        .filter(|p| career.players.get(&p.id).is_some_and(|s| s.condition < 0.82 && s.injury_days == 0))
+                        .map(|p| p.id)
+                        .collect();
+                    for pid in tired_ids {
+                        if let Some(pt) = career.training.players.get_mut(&pid) {
+                            pt.load = crate::career::training::PlayerLoad::Light;
+                            rested += 1;
+                        }
+                    }
+                    summary_msg = format!("Training updated: {rested} fatigued player(s) moved to Light load.");
+                }
+                _ => {}
+            }
+            if !summary_msg.is_empty() {
+                notes.push(summary_msg.clone());
+                career.talk.conversations[i].log.push(LogEntry { kind: LogKind::Action, text: summary_msg });
+            }
+        }
+    }
+    // Contract / pay-rise interest welcomed in chat (U1.1 + U7.3 auto-promise).
     if v.contract_interest {
         let msg = match conv.kind {
             Kind::Staff { .. } => format!("{} is open to a pay rise — use 'Offer a pay rise' to formalise it.", conv.with_name),
@@ -2741,14 +2810,107 @@ fn apply_verdict(
         };
         notes.push(msg.clone());
         career.talk.conversations[i].log.push(LogEntry { kind: LogKind::Info, text: msg });
+        // If the manager explicitly committed to offering a new deal soon and the LLM left promise null, log it!
+        if v.promise.is_none() {
+            let low_said = said.to_lowercase();
+            let committed = ["will", "soon", "promise", "offer", "sort", "give you", "new contract", "new deal"]
+                .iter()
+                .any(|w| low_said.contains(w));
+            if committed {
+                if let Kind::Player { player } | Kind::Agent { player } = conv.kind {
+                    let already = career.talk.comms.commitments.iter().any(|c| {
+                        c.status == comms::CommitStatus::Open
+                            && matches!(c.spec, Some(comms::PromiseSpec::NewContract { player: p }) if p == player)
+                    });
+                    if !already {
+                        let due = career.date.add_days(30);
+                        let label = "Offer a new contract".to_string();
+                        comms::commit_with_spec(
+                            world,
+                            career,
+                            conv.with,
+                            comms::CommitKind::Promise,
+                            label.clone(),
+                            Some(due),
+                            Some(conv.id),
+                            Some(comms::PromiseSpec::NewContract { player }),
+                        );
+                        notes.push(format!("Promise logged: {label} (due {}).", due));
+                        career.talk.conversations[i].log.push(LogEntry { kind: LogKind::Promise, text: label });
+                    }
+                }
+            }
+        }
     }
-    // Promises (U1.3): support structured drop/sell/sign/contract/no_sale promises across all chat kinds.
+    // Promises (U1.3 + U7.5): support structured drop/sell/sign/contract/no_sale/target promises across all chat kinds.
     if let Some(p) = v.promise.as_deref() {
         let low = p.trim().to_lowercase();
         let minutes = matches!(low.as_str(), "playing_time" | "playing time" | "more football" | "minutes");
         if minutes && matches!(conv.kind, Kind::Player { .. }) {
             if !conv.promised {
                 o.promise = true;
+            }
+        } else if low.starts_with("target:") {
+            if let Kind::Player { player } | Kind::Agent { player } = conv.kind {
+                let parts: Vec<&str> = low.split(':').collect();
+                if parts.len() >= 5 {
+                    let metric = match parts[1] {
+                        "assists" => comms::TargetMetric::Assists,
+                        "clean_sheets" | "cleansheets" => comms::TargetMetric::CleanSheets,
+                        _ => comms::TargetMetric::Goals,
+                    };
+                    let target = parts[2].parse::<u16>().unwrap_or(3).clamp(1, 30);
+                    let games = parts[3].parse::<u16>().unwrap_or(10).clamp(1, 38);
+                    let reward = if parts[4].contains("start") {
+                        comms::TargetReward::StartingSpot
+                    } else {
+                        comms::TargetReward::NewContract
+                    };
+                    let st = career.players.get(&player);
+                    let apps_then = st.map(|s| s.apps).unwrap_or(0);
+                    let metric_then = match metric {
+                        comms::TargetMetric::Goals => st.map(|s| s.goals).unwrap_or(0),
+                        comms::TargetMetric::Assists => st.map(|s| s.assists).unwrap_or(0),
+                        comms::TargetMetric::CleanSheets => career
+                            .season
+                            .stats
+                            .values()
+                            .filter_map(|m| m.get(&player))
+                            .map(|l| l.clean_sheets)
+                            .sum::<u16>(),
+                    };
+                    let mword = match metric {
+                        comms::TargetMetric::Goals => "goals",
+                        comms::TargetMetric::Assists => "assists",
+                        comms::TargetMetric::CleanSheets => "clean sheets",
+                    };
+                    let rword = match reward {
+                        comms::TargetReward::NewContract => "new contract",
+                        comms::TargetReward::StartingSpot => "starting spot",
+                    };
+                    let label = format!("Hit {target} {mword} in {games} games for a {rword}");
+                    let due = career.date.add_days(i64::from(games) * 14 + 30);
+                    comms::commit_with_spec(
+                        world,
+                        career,
+                        Who::Player(player),
+                        comms::CommitKind::Promise,
+                        label.clone(),
+                        Some(due),
+                        Some(conv.id),
+                        Some(comms::PromiseSpec::PerformanceTarget {
+                            player,
+                            metric,
+                            target,
+                            games,
+                            apps_then,
+                            metric_then,
+                            reward,
+                        }),
+                    );
+                    notes.push(format!("Conditional promise logged: {label}."));
+                    career.talk.conversations[i].log.push(LogEntry { kind: LogKind::Promise, text: label });
+                }
             }
         } else if !minutes {
             let resolve_squad_player = |raw_name: &str| -> Option<Id> {

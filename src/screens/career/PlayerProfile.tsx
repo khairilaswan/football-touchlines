@@ -619,7 +619,7 @@ export default function PlayerProfile({
                 </div>
               ))}
             </div>
-            <div className="two-col" style={{ marginTop: 14 }}>
+            <div className="two-col profile-sw" style={{ marginTop: 14 }}>
               <div>
                 <h3>Strengths</h3>
                 <ul className="trait-list">
@@ -639,6 +639,54 @@ export default function PlayerProfile({
                     <li className="muted">No obvious weakness</li>
                   )}
                 </ul>
+              </div>
+            </div>
+            <div className="profile-expanded-extras">
+              <div className="profile-extra-card">
+                <h3>This season</h3>
+                <table className="compact">
+                  <thead>
+                    <tr>
+                      <th>Comp</th>
+                      <th className="num">Apps</th>
+                      <th className="num">Mins</th>
+                      <th className="num">G</th>
+                      <th className="num">A</th>
+                      <th className="num">Avg</th>
+                      <th className="num">CS</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {p.season.length === 0 ? (
+                      <tr>
+                        <td colSpan={7} className="muted small">
+                          No appearances yet this season.
+                        </td>
+                      </tr>
+                    ) : (
+                      p.season.map((l) => (
+                        <tr key={l.competition_id}>
+                          <td>
+                            <CompetitionLink id={l.competition_id} name={l.competition} />
+                          </td>
+                          <td className="num">
+                            {l.apps}
+                            <small className="muted">({l.starts})</small>
+                          </td>
+                          <td className="num">{l.minutes}</td>
+                          <td className="num">{l.goals}</td>
+                          <td className="num">{l.assists}</td>
+                          <td className="num strong">{l.average_rating?.toFixed(2) ?? "–"}</td>
+                          <td className="num">{l.clean_sheets}</td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              </div>
+              <div className="profile-extra-card profile-extra-chart">
+                <h3>Form &amp; trend</h3>
+                <Visuals page="player" args={{ player: playerId }} />
               </div>
             </div>
           </div>

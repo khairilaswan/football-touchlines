@@ -349,7 +349,10 @@ pub fn decisions(world: &World, career: &Career) -> Vec<Item> {
             "Deal with it",
         ));
     }
-    if career.talk.press_due.is_some() && career.seat.manager {
+    if career.talk.press_due.is_some()
+        && career.seat.manager
+        && !super::duties::delegated(career, super::duties::Duty::PressConferences)
+    {
         out.push(with_action(
             item(
                 "press".into(),

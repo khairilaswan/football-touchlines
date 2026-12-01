@@ -1164,7 +1164,15 @@ fn staff_evening(world: &World, career: &mut Career, id: Id, role: StaffRole, rn
     let day = weekday(today);
     match pick {
         Study => {
-            let topic = *rng.pick(&["pressing triggers", "set pieces", "build-up play", "the next opponent", "recovery sessions"]);
+            let has_tired = world
+                .squad(career.club_id)
+                .filter(|p| p.squad == crate::model::SquadRole::Senior && p.loan.is_none())
+                .any(|p| career.players.get(&p.id).is_some_and(|s| s.condition < 0.82 && s.injury_days == 0));
+            let topic = if has_tired {
+                *rng.pick(&["pressing triggers", "set pieces", "build-up play", "the next opponent", "recovery sessions"])
+            } else {
+                *rng.pick(&["pressing triggers", "set pieces", "build-up play", "the next opponent"])
+            };
             memory::remember(career, who, MemKind::Activity, &[], &format!("studied {topic}"), 1, 2);
             let heard = rng.chance(0.3).then_some(Heard::Staff);
             log(career, Act { d: today, who, a: Study, with: vec![], note: format!("Spent {day} evening studying {topic}"), heard, reported: false });

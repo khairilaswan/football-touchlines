@@ -49,20 +49,32 @@ export default function Modal({
         aria-label={typeof title === "string" ? title : undefined}
       >
         {title && <h2>{title}</h2>}
-        {canExpand && (
-          <button
-            type="button"
-            className="modal-expand"
-            aria-label={expanded ? "Restore window size" : "Expand window"}
-            title={expanded ? "Restore window size" : "Expand window"}
-            onClick={() => setExpanded((v) => !v)}
-          >
-            {expanded ? "⤡" : "⤢"}
+        <div className="modal-controls">
+          {canExpand && (
+            <button
+              type="button"
+              className="modal-ctrl modal-expand"
+              aria-label={expanded ? "Restore window size" : "Expand window"}
+              title={expanded ? "Restore window size" : "Expand window"}
+              onClick={() => setExpanded((v) => !v)}
+            >
+              {expanded ? (
+                <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <path d="M6 2v4H2M10 14v-4h4M2 6l4-4M14 10l-4 4" />
+                </svg>
+              ) : (
+                <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <path d="M10 2h4v4M6 14H2v-4M14 2l-4.5 4.5M2 14l4.5-4.5" />
+                </svg>
+              )}
+            </button>
+          )}
+          <button type="button" className="modal-ctrl close" aria-label="Close" title="Close" onClick={onClose}>
+            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.85" strokeLinecap="round" aria-hidden="true">
+              <path d="M3.5 3.5l9 9M12.5 3.5l-9 9" />
+            </svg>
           </button>
-        )}
-        <button className="close" aria-label="Close" onClick={onClose}>
-          ×
-        </button>
+        </div>
         {children}
         {footer && <div className="row end">{footer}</div>}
       </div>
