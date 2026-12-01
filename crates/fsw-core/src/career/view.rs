@@ -1361,6 +1361,8 @@ pub struct PlayerProfile {
     pub has_scout_report: bool,
     /// Recent per-attribute training trend (-2..=+2) for FM-style progress arrows.
     pub training_deltas: std::collections::BTreeMap<&'static str, i8>,
+    /// Youth international caps earned in U17/U19/Spring tournaments.
+    pub youth_caps: u16,
 }
 
 /// Everything the player profile shows, from the career's point of view.
@@ -1537,6 +1539,7 @@ pub fn player_profile(world: &World, career: &Career, player_id: Id) -> Option<P
         scout_ready,
         has_scout_report,
         training_deltas,
+        youth_caps: career.extra.develop.youth_caps.get(&player_id).copied().unwrap_or(0),
         potential_hint,
         knowledge,
         attribute_ranges,

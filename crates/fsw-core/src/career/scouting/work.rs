@@ -97,7 +97,8 @@ fn discover_unloaded_nations(world: &mut World, career: &mut Career) {
         let Some(scout) = world.staff.iter().find(|s| s.id == scout_id).cloned() else { continue };
         let mut rng = Rng::new(career.seed ^ hash_str(&format!("discover-{today}-{scout_id}-{code}")));
         let jp = f64::from(scout.attributes.judging_potential) / 100.0;
-        let chance = (0.20 + 0.20 * jp).clamp(0.15, 0.45);
+        let adapt = f64::from(scout.personality.adaptability.max(1)) / 100.0;
+        let chance = (0.16 + 0.18 * jp + 0.10 * adapt).clamp(0.15, 0.48);
         if !rng.chance(chance) {
             continue;
         }

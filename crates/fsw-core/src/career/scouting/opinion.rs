@@ -157,7 +157,13 @@ fn note_for(world: &World, p: &Player, rec: Rec, ability: f64, potential: f64, l
         Rec::Monitor => format!("{first} is one for the future. Keep an eye on him."),
         Rec::Avoid => format!("{first} isn't at our level. I wouldn't spend the money."),
     };
-    format!("{seen}{line}")
+    let curve_hint = match p.hidden.development_curve.effective(p.id) {
+        crate::model::DevelopmentCurve::EarlyBloomer if age <= 24 => " Looks mature already and may be close to his ceiling.",
+        crate::model::DevelopmentCurve::LateBloomer if age <= 25 => " Raw in spells, but his best years may still be ahead of him.",
+        crate::model::DevelopmentCurve::Longevity if age >= 24 => " Keeps himself in great shape — looks built to last well into his thirties.",
+        _ => "",
+    };
+    format!("{seen}{line}{curve_hint}")
 }
 
 /// All opinions on a player, most confident first.

@@ -2623,6 +2623,7 @@ export interface PlayerProfile {
   scout_ready?: string | null;
   has_scout_report?: boolean;
   training_deltas?: Record<string, number>;
+  youth_caps?: number;
   condition: number;
   injury_days: number;
   suspended: number;

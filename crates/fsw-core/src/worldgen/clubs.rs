@@ -356,7 +356,7 @@ pub(super) fn set_club_finances(world: &mut World, id: Id, rng: &mut Rng) {
         let t = tier_index(club.tier);
         let rep = f64::from(club.reputation) / 60.0;
         let money = strength_scale(strength, 1.12);
-        let (tlo, thi) = [(8e6, 60e6), (8e5, 8e6), (1e5, 1.2e6), (0.0, 2.5e5), (0.0, 4e4)][t];
+        let (tlo, thi) = [(15e6, 110e6), (1.5e6, 15e6), (2e5, 2.2e6), (0.0, 4.5e5), (0.0, 8e4)][t];
         let (blo, bhi) = [(-20e6, 80e6), (-8e6, 15e6), (-1.5e6, 3e6), (-5e5, 1e6), (-5e4, 2e5)][t];
         club.finances = Finances {
             balance: round_money(rng.uniform(blo, bhi).abs() * money) * if rng.chance(0.25) { -1 } else { 1 },

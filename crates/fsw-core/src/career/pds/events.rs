@@ -233,6 +233,7 @@ pub fn after_match(world: &World, career: &mut Career, fixture: &Fixture, home: 
             }
             if l.injury_days.is_some_and(|d| d >= t::form::LONG_INJURY()) {
                 career.pds.long_injured.insert(l.id);
+                career.pds.season_long_injured.insert(l.id);
             }
             if fixture.knockout && l.rating >= t::peak::TOURNAMENT_RATING() && l.minutes >= 45 {
                 let key = format!("{}:{}", l.id, fixture.competition_id);

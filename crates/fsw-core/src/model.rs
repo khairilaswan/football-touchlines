@@ -649,6 +649,9 @@ pub struct HiddenTraits {
     /// Individual development/aging archetype (early bloomer, standard, late bloomer, longevity).
     #[serde(default)]
     pub development_curve: DevelopmentCurve,
+    /// Cumulative dynamic potential shift over the player's career (bounded -10..=+8, U2.5).
+    #[serde(default)]
+    pub potential_shift: i8,
     /// Character. Flattened so older saves (which kept professionalism,
     /// ambition, temperament and loyalty here) load unchanged.
     #[serde(flatten)]

@@ -12,7 +12,7 @@ use serde_json::Value;
 use crate::date::Date;
 use crate::model::*;
 use crate::pack::Pack;
-use crate::worldgen::{ability_for, market_value, PlayerFactory};
+use crate::worldgen::{ability_for, PlayerFactory};
 
 pub const PACK_FORMAT: &str = "fsw-world-pack";
 pub const PACK_VERSION: u32 = 1;
@@ -370,10 +370,7 @@ fn apply(world: &mut World, table: Table, id: Id, changes: &[(String, Value)]) -
                 warnings.push(format!("{} is {age}: an unusual age for a player.", p.person.full_name()));
             }
             if changes.iter().all(|(k, _)| k != "value") {
-                p.value = market_value(p.ability, p.hidden.potential, age);
-                if p.squad == SquadRole::Youth {
-                    p.value /= 2;
-                }
+                p.value = crate::worldgen::market_value_for(world, &p, age);
             }
             *world.players.iter_mut().find(|x| x.id == id).unwrap() = p;
         }

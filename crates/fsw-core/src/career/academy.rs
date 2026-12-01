@@ -26,7 +26,7 @@ use crate::date::Date;
 use crate::model::{Id, Player, Position, SquadRole, Staff, StaffRole, World};
 use crate::pack::Pack;
 use crate::rng::Rng;
-use crate::worldgen::{market_value, tier_index, wage_for, PlayerFactory};
+use crate::worldgen::{tier_index, wage_for, PlayerFactory};
 
 use super::training::{self, Session};
 use super::Career;
@@ -600,13 +600,14 @@ pub fn top_up(world: &mut World, career: &mut Career, pack: &Pack) -> Vec<Id> {
     use Position::*;
     let spread = [GK, CB, CM, ST, LB, RB, CB, DM, AM, LW, RW, CM, ST, GK, CB, CM];
     let mut ids = Vec::new();
+    let club_rep = world.club(club).map(|c| c.reputation);
     for i in 0..START_FILL().saturating_sub(have) {
         let pos = spread[i % spread.len()];
         let age = rng.range_u32(15, 18);
         // Older youngsters are a little further on.
         let target = PlayerFactory::tier_ability(tier) + league - 22.0 + 2.5 * f64::from(age - 15) + rng.normal(0.0, 6.0);
         let mut p = factory.player_in(&nation, &mut rng, next_id, tier, pos, target, age, Some(club), true);
-        p.value = market_value(p.ability, p.hidden.potential, age) / 2;
+        p.value = crate::worldgen::market_value_with_rep(&p, age, club_rep);
         ids.push(p.id);
         career.players.insert(p.id, super::PlayerState::default());
         world.players.push(p);
@@ -639,10 +640,10 @@ pub fn intake(world: &mut World, career: &mut Career, pack: &Pack, year: i32) {
     let today = career.date;
     let factory = PlayerFactory::new(pack, today);
     let mut next_id = world.players.iter().map(|p| p.id).max().unwrap_or(0) + 1;
-    let clubs: Vec<(Id, u8, String)> = world.clubs.iter().filter(|c| has_academy(world, c.id)).map(|c| (c.id, c.tier, c.nation.clone())).collect();
+    let clubs: Vec<(Id, u8, String, u8)> = world.clubs.iter().filter(|c| has_academy(world, c.id)).map(|c| (c.id, c.tier, c.nation.clone(), c.reputation)).collect();
     let user = career.club_id;
     let mut mine = Vec::new();
-    for (club, tier, nation) in clubs {
+    for (club, tier, nation, club_rep) in clubs {
         let league = f64::from(world.league_strength(club));
         let mut rng = Rng::new(career.seed).fork(&format!("intake-{year}-{club}"));
         let recruit = delta(world, career, club, Facility::Recruitment);
@@ -667,7 +668,7 @@ pub fn intake(world: &mut World, career: &mut Career, pack: &Pack, year: i32) {
             let mut p = factory.player_in(&nation, &mut rng, next_id, tier, pos, target, age, Some(club), true);
             let lift = (gen * 3.0 + f64::from(recruit)).round() as i32 + school_lift;
             p.hidden.potential = (i32::from(p.hidden.potential) + lift).clamp(i32::from(p.ability), 99) as u8;
-            p.value = market_value(p.ability, p.hidden.potential, age) / 2;
+            p.value = crate::worldgen::market_value_with_rep(&p, age, Some(club_rep));
             ids.push(p.id);
             career.players.insert(p.id, super::PlayerState::default());
             world.players.push(p);
@@ -686,7 +687,7 @@ pub fn intake(world: &mut World, career: &mut Career, pack: &Pack, year: i32) {
                     let mut p = factory.player_in(&sat.nation, &mut rng, next_id, tier, pos, target, age, Some(club), true);
                     let lift = (gen * 3.0 + f64::from(recruit) + yr_bonus).round() as i32;
                     p.hidden.potential = (i32::from(p.hidden.potential) + lift).clamp(i32::from(p.ability), 99) as u8;
-                    p.value = market_value(p.ability, p.hidden.potential, age) / 2;
+                    p.value = crate::worldgen::market_value_with_rep(&p, age, Some(club_rep));
                     ids.push(p.id);
                     career.players.insert(p.id, super::PlayerState::default());
                     world.players.push(p);
@@ -698,7 +699,7 @@ pub fn intake(world: &mut World, career: &mut Career, pack: &Pack, year: i32) {
         if Grade::from_roll(gen) == Grade::Golden {
             if let Some(best) = world.players.iter_mut().filter(|p| ids.contains(&p.id)).max_by_key(|p| p.hidden.potential) {
                 best.hidden.potential = best.hidden.potential.saturating_add(6).min(99);
-                best.value = market_value(best.ability, best.hidden.potential, 16) / 2;
+                best.value = crate::worldgen::market_value_with_rep(best, 16, Some(club_rep));
             }
         }
         if club == user {
@@ -964,6 +965,7 @@ pub fn apply(world: &mut World, career: &mut Career, change: Change) -> Result<S
                 return Err("The manager or director decides who joins the senior squad.".into());
             }
             youth_at_club(world, career, player_id)?;
+            let club_rep = world.club(club).map(|c| c.reputation);
             let tier = world.club(club).map(|c| c.tier).unwrap_or(4);
             let year = career.date.year + if career.date.month > 6 { 2 } else { 1 };
             let p = world.players.iter_mut().find(|p| p.id == player_id).unwrap();
@@ -973,7 +975,7 @@ pub fn apply(world: &mut World, career: &mut Career, change: Change) -> Result<S
                 c.expires = c.expires.max(Date::new(year, 6, 30));
             }
             let age = p.person.birth_date.age_on(career.date);
-            p.value = market_value(p.ability, p.hidden.potential, age);
+            p.value = crate::worldgen::market_value_with_rep(p, age, club_rep);
             let name = p.person.full_name();
             career.academy.with_first_team.remove(&player_id);
             note(career, format!("{name} was promoted to the senior squad."));

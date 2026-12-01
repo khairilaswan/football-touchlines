@@ -33,6 +33,7 @@ const TITLE: Record<TalkKind["kind"], string> = {
   staff: "Staff",
   owner: "Owner",
   team: "Team meeting",
+  guardian: "Parent / Guardian",
 };
 
 /**

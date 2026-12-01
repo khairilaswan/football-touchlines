@@ -328,7 +328,7 @@ export default function PlayerProfile({
                 ? `L ${pl.left_foot} · R ${pl.right_foot}`
                 : `${label(pl.foot)} foot`}
             </span>
-            {onContact && (
+            {p.own && onContact && (
               <button
                 className="secondary small"
                 onClick={() => onContact({ kind: "player", player: playerId })}
@@ -362,6 +362,11 @@ export default function PlayerProfile({
             {(pl.caps ?? 0) > 0 && (
               <span data-tip="Senior international appearances">
                 {pl.caps} caps
+              </span>
+            )}
+            {(p.youth_caps ?? 0) > 0 && (
+              <span data-tip="Youth international appearances (U17/U19/Spring tournaments)">
+                {p.youth_caps} youth caps
               </span>
             )}
             {pl.languages && pl.languages.length > 0 && (
@@ -453,17 +458,17 @@ export default function PlayerProfile({
                     Call agent
                   </button>
                 )}
-                {d.age <= 19 && (
-                  <button
-                    type="button"
-                    className="secondary small"
-                    onClick={() => onContact({ kind: "guardian", player: playerId })}
-                    data-tip="Speak with the player's parent/guardian about pathway and welfare"
-                  >
-                    Talk to parent
-                  </button>
-                )}
               </>
+            )}
+            {d.age <= 19 && onContact && (
+              <button
+                type="button"
+                className="secondary small"
+                onClick={() => onContact({ kind: "guardian", player: playerId })}
+                data-tip="Speak with the player's parent/guardian about pathway and welfare"
+              >
+                Talk to parent
+              </button>
             )}
             <CompareFollowButtons playerId={playerId} playerName={`${pl.person.first_name} ${pl.person.last_name}`} />
             {notice && <span className="tag good">{notice}</span>}

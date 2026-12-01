@@ -78,11 +78,11 @@ crate::knobs! {
     /// Normal ticket price by tier, in pounds.
     pub BASE_TICKET: [i64; 5] = [40, 26, 21, 14, 8] => labels ["Tier 1", "Tier 2", "Tier 3", "Tier 4", "Tier 5"];
     /// Weekly central (TV) payment by tier.
-    pub(crate) TV_WEEKLY: [i64; 5] = [200_000, 20_000, 4_000, 2_000, 0] => labels ["Tier 1", "Tier 2", "Tier 3", "Tier 4", "Tier 5"];
+    pub(crate) TV_WEEKLY: [i64; 5] = [380_000, 40_000, 8_000, 4_000, 0] => labels ["Tier 1", "Tier 2", "Tier 3", "Tier 4", "Tier 5"];
     /// Weekly commercial income per supporter, by tier.
     pub(crate) COMMERCIAL_PER_FAN: [f64; 5] = [1.0, 0.25, 0.1, 0.05, 0.02] => labels ["Tier 1", "Tier 2", "Tier 3", "Tier 4", "Tier 5"];
     /// League prize pot by tier, shared on a sliding scale.
-    pub(crate) PRIZE_POT: [i64; 5] = [60_000_000, 6_000_000, 1_500_000, 600_000, 60_000] => labels ["Tier 1", "Tier 2", "Tier 3", "Tier 4", "Tier 5"];
+    pub(crate) PRIZE_POT: [i64; 5] = [110_000_000, 12_000_000, 3_000_000, 1_100_000, 120_000] => labels ["Tier 1", "Tier 2", "Tier 3", "Tier 4", "Tier 5"];
     /// Attendance: ticket demand x (normal price / price) ^ PRICE_ELASTICITY, kept between these limits.
     PRICE_ELASTICITY: f64 = 0.7;
     PRICE_EFFECT: (f64, f64) = (0.3, 1.6);

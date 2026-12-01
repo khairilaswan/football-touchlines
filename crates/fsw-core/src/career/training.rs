@@ -1397,6 +1397,15 @@ pub fn after_match(career: &mut Career, sheet: &TeamSheet, won: bool, outcome: &
         *fam = (*fam + 0.03).min(1.0);
     }
     let date = career.date;
+    let nf_of = |id: Id| -> f32 {
+        sheet
+            .starters
+            .iter()
+            .chain(sheet.bench.iter())
+            .find(|p| p.id == id)
+            .map(|p| f32::from(p.attributes.natural_fitness.max(1)) / 100.0)
+            .unwrap_or(0.5)
+    };
     let t = &mut career.training;
     for line in &outcome.players {
         if let Some(pt) = t.players.get_mut(&line.id) {
@@ -1410,7 +1419,8 @@ pub fn after_match(career: &mut Career, sheet: &TeamSheet, won: bool, outcome: &
             }
             if line.minutes > 0 {
                 let congested = pt.last_match.is_some_and(|d| d.days_until(date) <= jaded::CONGESTED_DAYS());
-                let add = jaded::PER_MATCH() * share.min(1.3) * if congested { 1.0 + jaded::CONGESTED_EXTRA() } else { 1.0 };
+                let nf_mult = (1.25 - 0.50 * nf_of(line.id)).clamp(0.75, 1.25);
+                let add = jaded::PER_MATCH() * share.min(1.3) * nf_mult * if congested { 1.0 + jaded::CONGESTED_EXTRA() } else { 1.0 };
                 pt.jaded = (pt.jaded + add).min(1.0);
                 pt.last_match = Some(date);
             }
@@ -1841,7 +1851,12 @@ pub fn weekly(world: &mut World, career: &mut Career) {
             // A new position.
             if let Some((pos, prog)) = pt.learn {
                 let versatility = f64::from(p.hidden.versatility.max(1));
-                let speed = 0.035 * (0.6 + 0.4 * f64::from(p.attributes.decisions) / 100.0) * volume.max(0.3) * (0.75 + 0.5 * versatility / 100.0);
+                let coop = trait_norm(p.hidden.personality.cooperativeness);
+                let speed = 0.035
+                    * (0.6 + 0.4 * f64::from(p.attributes.decisions) / 100.0)
+                    * volume.max(0.3)
+                    * (0.75 + 0.5 * versatility / 100.0)
+                    * (0.85 + 0.30 * coop);
                 let near = Unit::for_position(pos) == Unit::for_position(p.position);
                 let next = prog + (speed * if near { 1.4 } else { 1.0 }) as f32;
                 if next >= 1.0 {
@@ -1858,9 +1873,11 @@ pub fn weekly(world: &mut World, career: &mut Career) {
                     }
                 }
             }
-            // Mentoring rubs off.
+            // Mentoring rubs off (cooperative youngsters absorb more from mentors).
             if let Some((prof, _)) = mentor {
-                if prof > p.hidden.personality.professionalism && rng.chance(0.25) {
+                let coop = trait_norm(p.hidden.personality.cooperativeness);
+                let rub_chance = (0.15 + 0.25 * coop).clamp(0.15, 0.40);
+                if prof > p.hidden.personality.professionalism && rng.chance(rub_chance) {
                     p.hidden.personality.professionalism += 1;
                 }
             }

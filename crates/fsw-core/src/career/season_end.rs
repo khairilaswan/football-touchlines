@@ -306,13 +306,18 @@ pub(super) fn rollover(world: &mut World, career: &mut Career, pack: &Pack) {
         let apps = stats.map(|s| s.apps).unwrap_or(0);
         let mins = stats.map(|s| s.minutes).unwrap_or(0);
         let avg_rating = stats.filter(|s| s.apps > 0).map(|s| s.rating_sum / f32::from(s.apps)).unwrap_or(0.0);
-        let long_inj = career.pds.long_injured.contains(&p.id);
+        let long_inj = career.pds.season_long_injured.contains(&p.id) || career.pds.long_injured.contains(&p.id);
         let pds_list = career.pds.players.get(&p.id);
-        let milestone = pds_list.is_some_and(|v| {
-            v.iter().any(|s| matches!(s.kind, crate::pds::Kind::TournamentHero | crate::pds::Kind::LegendNight | crate::pds::Kind::HatTrickHero))
-        });
+        let team_golden = p
+            .club_id
+            .and_then(|cid| career.pds.teams.get(&cid))
+            .is_some_and(|v| v.iter().any(|s| s.kind == crate::pds::Kind::GoldenGeneration));
+        let milestone = team_golden
+            || pds_list.is_some_and(|v| {
+                v.iter().any(|s| matches!(s.kind, crate::pds::Kind::TournamentHero | crate::pds::Kind::LegendNight | crate::pds::Kind::HatTrickHero))
+            });
         let wasted_state = pds_list.is_some_and(|v| {
-            v.iter().any(|s| matches!(s.kind, crate::pds::Kind::Exiled | crate::pds::Kind::Complacent | crate::pds::Kind::Burnout))
+            v.iter().any(|s| matches!(s.kind, crate::pds::Kind::Exiled | crate::pds::Kind::Complacent | crate::pds::Kind::Burnout | crate::pds::Kind::WantsOut))
         });
         let prof = p.hidden.personality.professionalism;
         let amb = p.hidden.personality.ambition;
@@ -331,8 +336,14 @@ pub(super) fn rollover(world: &mut World, career: &mut Career, pack: &Pack) {
             pot_delta -= 1;
         }
         if pot_delta != 0 {
-            let floor = i32::from(p.ability);
-            p.hidden.potential = (i32::from(p.hidden.potential) + pot_delta).clamp(floor, 99) as u8;
+            let cur_shift = i32::from(p.hidden.potential_shift);
+            let next_shift = (cur_shift + pot_delta).clamp(-10, 8);
+            let applied = next_shift - cur_shift;
+            if applied != 0 {
+                let floor = i32::from(p.ability);
+                p.hidden.potential = (i32::from(p.hidden.potential) + applied).clamp(floor, 99) as u8;
+                p.hidden.potential_shift = next_shift as i8;
+            }
         }
         let club_rep = p.club_id.and_then(|cid| club_reps.get(&cid).copied());
         p.value = crate::worldgen::market_value_with_rep(p, age, club_rep);
@@ -349,6 +360,7 @@ pub(super) fn rollover(world: &mut World, career: &mut Career, pack: &Pack) {
             retired.push(p.id);
         }
     }
+    career.pds.season_long_injured.clear();
     let user_retired: Vec<String> = world.players.iter().filter(|p| retired.contains(&p.id) && p.club_id == Some(user)).map(|p| p.person.full_name()).collect();
     super::extra::staffroom::players_retiring(world, career, &retired);
     super::extra::tactics_plus::retiring(world, career, &retired);

@@ -153,6 +153,9 @@ pub struct Pds {
     /// Players out for a long time, to notice when they return.
     #[serde(default)]
     pub long_injured: BTreeSet<Id>,
+    /// Players who suffered a long-term injury at any point this season (cleared at season rollover, U2.5).
+    #[serde(default)]
+    pub season_long_injured: BTreeSet<Id>,
     /// Strong cup performances this season: (player, competition) -> count.
     #[serde(default)]
     pub cup_form: BTreeMap<String, u8>,
