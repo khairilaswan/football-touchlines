@@ -240,7 +240,7 @@ pub fn club_page(world: &World, career: &Career, pack: &Pack, club_id: Id) -> Op
         let row = player_row(world, career, p);
         match p.squad {
             SquadRole::Senior => squad.push(row),
-            SquadRole::Youth => youth.push(row),
+            SquadRole::Reserve | SquadRole::Youth => youth.push(row),
         }
     }
     for list in [&mut squad, &mut youth] {

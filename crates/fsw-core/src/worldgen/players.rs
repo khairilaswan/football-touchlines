@@ -13,12 +13,16 @@ crate::knobs! {
     pub(crate) TIER_ABILITY: [f64; 5] = [66.0, 58.0, 52.0, 47.0, 41.0];
     /// Senior squad size by tier.
     SENIOR_SQUAD: [usize; 5] = [27, 26, 25, 24, 22];
-    /// Youth squad size by tier (0: no youth squad).
+    /// U21 / Reserves squad size by tier (0: no separate reserve squad).
+    RESERVE_SQUAD: [usize; 5] = [18, 15, 12, 0, 0];
+    /// Youth (U18) squad size by tier (0: no youth squad).
     YOUTH_SQUAD: [usize; 5] = [18, 16, 15, 14, 0];
     /// How likely a generated player is foreign, by tier (1 = normal).
     FOREIGN_MULT: [f64; 5] = [2.0, 1.4, 1.0, 0.8, 0.6];
     /// Weekly wage of a player at the tier's target ability, by tier; each point of ability above or below scales it by 1.09.
     WAGE_BASE: [f64; 5] = [22_000.0, 6_500.0, 2_400.0, 1_200.0, 350.0];
+    /// Weekly U21 / Reserves wage by tier.
+    RESERVE_WAGE: [f64; 5] = [3_500.0, 1_400.0, 650.0, 250.0, 120.0];
     /// Weekly youth-team wage by tier.
     YOUTH_WAGE: [f64; 5] = [1_500.0, 600.0, 300.0, 150.0, 80.0];
     /// Free agents in the home nation at the start.
@@ -308,7 +312,7 @@ pub(crate) fn make_player(g: &Gen, rng: &mut Rng, id: Id, spec: PlayerSpec) -> P
     // A young senior is still short of the player he will become: start him
     // below the level so that his growth carries him to it, not past it.
     let unripe = match (spec.squad, spec.age) {
-        (SquadRole::Youth, _) => 0.0,
+        (SquadRole::Youth | SquadRole::Reserve, _) => 0.0,
         (_, 0..=18) => 9.0,
         (_, 19) => 8.0,
         (_, 20) => 6.5,
@@ -324,6 +328,7 @@ pub(crate) fn make_player(g: &Gen, rng: &mut Rng, id: Id, spec: PlayerSpec) -> P
         let t = spec.tier;
         let wage = match spec.squad {
             SquadRole::Senior => WAGE_BASE()[t] * 1.09f64.powf(f64::from(ability) - TIER_ABILITY()[t]) * rng.uniform(0.8, 1.25),
+            SquadRole::Reserve => RESERVE_WAGE()[t] * rng.uniform(0.75, 1.35),
             SquadRole::Youth => YOUTH_WAGE()[t] * rng.uniform(0.7, 1.3),
         };
         let years = match spec.age {
@@ -342,6 +347,8 @@ pub(crate) fn make_player(g: &Gen, rng: &mut Rng, id: Id, spec: PlayerSpec) -> P
     let mut value = market_value(ability, hidden.potential, spec.age);
     if spec.squad == SquadRole::Youth {
         value /= 2;
+    } else if spec.squad == SquadRole::Reserve {
+        value = (value * 3) / 4;
     }
     let mut player = Player {
         id,
@@ -385,7 +392,7 @@ fn club_strength(reputation: u8, t: usize, league: i8) -> f64 {
     (f64::from(reputation) - [78.0, 62.0, 50.0, 40.0, 28.0][t] - super::clubs::strength_reputation(league)) * 0.25
 }
 
-/// Background leagues carry no youth squads.
+/// Background leagues carry no youth or reserve squads.
 fn youth_size(world: &World, club: &Club) -> usize {
     let playable = world.competition(club.competition_id).map(|c| c.playable).unwrap_or(true);
     if playable {
@@ -395,11 +402,23 @@ fn youth_size(world: &World, club: &Club) -> usize {
     }
 }
 
+fn reserve_size(world: &World, club: &Club) -> usize {
+    let playable = world.competition(club.competition_id).map(|c| c.playable).unwrap_or(true);
+    if playable {
+        RESERVE_SQUAD()[tier_index(club.tier)]
+    } else {
+        0
+    }
+}
+
 pub(super) fn generate_players(g: &mut Gen, world: &mut World) {
     let root = g.root.fork("players");
-    let clubs: Vec<(Id, u8, u8, String, usize, i8)> =
-        world.clubs.iter().map(|c| (c.id, c.tier, c.reputation, c.nation.clone(), youth_size(world, c), world.league_strength(c.id))).collect();
-    for (club_id, tier, reputation, nation, youth, league) in clubs {
+    let clubs: Vec<(Id, u8, u8, String, usize, usize, i8)> = world
+        .clubs
+        .iter()
+        .map(|c| (c.id, c.tier, c.reputation, c.nation.clone(), reserve_size(world, c), youth_size(world, c), world.league_strength(c.id)))
+        .collect();
+    for (club_id, tier, reputation, nation, reserves, youth, league) in clubs {
         g.use_nation(&nation);
         let t = tier_index(tier);
         let mut rng = root.fork(&format!("club-{club_id}"));
@@ -418,6 +437,13 @@ pub(super) fn generate_players(g: &mut Gen, world: &mut World) {
             let target = rng.normal(level - 16.0 - f64::from(18 - age) * 2.0, 6.0);
             let id = world.players.len() as Id + 1;
             let spec = PlayerSpec { tier: t, position, target, age, club_id: Some(club_id), squad: SquadRole::Youth, number: None };
+            world.players.push(make_player(g, &mut rng, id, spec));
+        }
+        for &position in SQUAD_TEMPLATE.iter().take(reserves) {
+            let age = rng.range_u32(18, 21);
+            let target = rng.normal(level + club_strength * 0.5 - 10.0 - f64::from(21 - age) * 1.5, 5.5);
+            let id = world.players.len() as Id + 1;
+            let spec = PlayerSpec { tier: t, position, target, age, club_id: Some(club_id), squad: SquadRole::Reserve, number: None };
             world.players.push(make_player(g, &mut rng, id, spec));
         }
     }
@@ -446,6 +472,7 @@ pub(super) fn generate_players(g: &mut Gen, world: &mut World) {
 pub(super) fn club_squad(g: &Gen, world: &mut World, rng: &mut Rng, club_id: Id) {
     let Some(club) = world.club(club_id) else { return };
     let t = tier_index(club.tier);
+    let reserves = reserve_size(world, club);
     let youth = youth_size(world, club);
     let league = world.league_strength(club_id);
     let club_strength = club_strength(club.reputation, t, league);
@@ -462,6 +489,13 @@ pub(super) fn club_squad(g: &Gen, world: &mut World, rng: &mut Rng, club_id: Id)
         let age = rng.range_u32(15, 18);
         let target = rng.normal(level - 16.0 - f64::from(18 - age) * 2.0, 6.0);
         let spec = PlayerSpec { tier: t, position, target, age, club_id: Some(club_id), squad: SquadRole::Youth, number: None };
+        world.players.push(make_player(g, rng, next, spec));
+        next += 1;
+    }
+    for &position in SQUAD_TEMPLATE.iter().take(reserves) {
+        let age = rng.range_u32(18, 21);
+        let target = rng.normal(level + club_strength * 0.5 - 10.0 - f64::from(21 - age) * 1.5, 5.5);
+        let spec = PlayerSpec { tier: t, position, target, age, club_id: Some(club_id), squad: SquadRole::Reserve, number: None };
         world.players.push(make_player(g, rng, next, spec));
         next += 1;
     }

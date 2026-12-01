@@ -355,6 +355,7 @@ pub(super) fn assign_agents(g: &mut Gen, world: &mut World) {
         let t = p.club_id.and_then(|id| tiers.get(&id).copied()).unwrap_or(3);
         let chance = match p.squad {
             SquadRole::Senior => AGENT_CHANCE()[t],
+            SquadRole::Reserve => AGENT_CHANCE()[t] * 0.65,
             SquadRole::Youth if world.meta.start_date.year - p.person.birth_date.year >= 17 => 0.3,
             SquadRole::Youth => 0.0,
         };

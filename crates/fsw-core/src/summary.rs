@@ -228,7 +228,7 @@ pub fn club_detail(world: &World, club_id: Id) -> Option<ClubDetail> {
         let row = player_row(world, p);
         match p.squad {
             SquadRole::Senior => squad.push(row),
-            SquadRole::Youth => youth.push(row),
+            SquadRole::Reserve | SquadRole::Youth => youth.push(row),
         }
     }
     for list in [&mut squad, &mut youth] {

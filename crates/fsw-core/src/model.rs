@@ -865,6 +865,7 @@ pub struct Loan {
 #[serde(rename_all = "snake_case")]
 pub enum SquadRole {
     Senior,
+    Reserve,
     Youth,
 }
 
