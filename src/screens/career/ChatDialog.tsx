@@ -486,6 +486,15 @@ export default function ChatDialog({ kind, opening, resumeId, onClose }: { kind:
                   )}
                 </div>
                 {t.note && <div className="turn-note"><MentionText text={t.note} preferred={preferredNames} /></div>}
+                {t.deltas && t.deltas.length > 0 && (
+                  <div className="turn-deltas" aria-label="Reaction changes">
+                    {t.deltas.map(([label, val], di) => (
+                      <span key={di} className={`turn-delta-pill ${val > 0 ? "pos" : "neg"}`}>
+                        {label} {val > 0 ? `+${val}` : val}
+                      </span>
+                    ))}
+                  </div>
+                )}
                 </div>
               </div>
               ),

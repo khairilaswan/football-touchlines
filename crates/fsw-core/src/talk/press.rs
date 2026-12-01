@@ -922,9 +922,9 @@ pub fn opening(p: &Presser) -> Vec<Turn> {
             _ => "Eight",
         }
     );
-    out.push(Turn { user: false, text: line, tone: Some("room".into()), by_ai: false, note: None, speaker: None, pace: None, mood: None });
+    out.push(Turn { user: false, text: line, tone: Some("room".into()), by_ai: false, note: None, speaker: None, pace: None, mood: None, deltas: Vec::new() });
     if let (Some(q), Some(r)) = (&p.current, p.asker()) {
-        out.push(Turn { user: false, text: q.text.clone(), tone: None, by_ai: false, note: None, speaker: Some(speaker(r)), pace: None, mood: None });
+        out.push(Turn { user: false, text: q.text.clone(), tone: None, by_ai: false, note: None, speaker: Some(speaker(r)), pace: None, mood: None, deltas: Vec::new() });
     }
     out
 }
@@ -1667,7 +1667,7 @@ pub fn apply(
     let mut stance_saved = None;
     {
         let c = &mut career.talk.conversations[i];
-        c.turns.push(Turn { user: true, text: ans.said.clone(), tone: None, by_ai: false, note: None, speaker: None, pace: None, mood: None });
+        c.turns.push(Turn { user: true, text: ans.said.clone(), tone: None, by_ai: false, note: None, speaker: None, pace: None, mood: None, deltas: Vec::new() });
         c.turns.push(Turn {
             user: false,
             text: reaction,
@@ -1677,9 +1677,10 @@ pub fn apply(
             speaker: Some(speaker(&r)),
             pace: None,
             mood: None,
+            deltas: Vec::new(),
         });
         if let Some(room) = &ans.room {
-            c.turns.push(Turn { user: false, text: room.clone(), tone: Some("room".into()), by_ai: false, note: None, speaker: None, pace: None, mood: None });
+            c.turns.push(Turn { user: false, text: room.clone(), tone: Some("room".into()), by_ai: false, note: None, speaker: None, pace: None, mood: None, deltas: Vec::new() });
         }
         c.quotes.push((a, ans.said.clone()));
         if a != Approach::Other && !c.used.contains(&a) {
@@ -1735,6 +1736,7 @@ pub fn apply(
                     speaker: Some("Press officer".into()),
                     pace: None,
                     mood: None,
+                    deltas: Vec::new(),
                 });
             }
             c.turns.push(Turn {
@@ -1746,6 +1748,7 @@ pub fn apply(
                 speaker: Some(speaker(&nr)),
                 pace: None,
                 mood: None,
+                deltas: Vec::new(),
             });
             c.with = Who::Journalist(nr.id);
             c.with_name = nr.name.clone();
@@ -1771,6 +1774,7 @@ pub fn apply(
             speaker: Some("Press officer".into()),
             pace: None,
             mood: None,
+            deltas: Vec::new(),
         });
         return chat::finish(world, career, conv_id);
     }

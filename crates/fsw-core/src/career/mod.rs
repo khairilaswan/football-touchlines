@@ -1602,6 +1602,7 @@ fn apply_result(
     }
     pds::after_match(world, career, &fixture, home, away, outcome);
     kickfeed::after_match(world, career, &fixture, outcome);
+    news::viral_match_highlights(world, career, &fixture, outcome);
 }
 
 fn friendly_result(world: &mut World, career: &mut Career, fixture: &Fixture, home: &TeamSheet, away: &TeamSheet, outcome: &MatchOutcome, attendance: u32) {

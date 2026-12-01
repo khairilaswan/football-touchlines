@@ -124,18 +124,51 @@ export default function PlayerDrawer({
         onClick={(e) => e.stopPropagation()}
         aria-label="Player details"
       >
-        <button
-          type="button"
-          className="drawer-expand"
-          onClick={() => setExpanded((v) => !v)}
-          aria-label={expanded ? "Restore drawer width" : "Expand drawer"}
-          title={expanded ? "Restore drawer width" : "Expand drawer"}
-        >
-          {expanded ? "⤡" : "⤢"}
-        </button>
-        <button className="close" onClick={onClose} aria-label="Close">
-          ×
-        </button>
+        <div className="modal-win-actions">
+          <button
+            type="button"
+            className="modal-win-btn"
+            onClick={() => setExpanded((v) => !v)}
+            aria-label={expanded ? "Restore drawer width" : "Expand drawer"}
+            title={expanded ? "Restore drawer width" : "Expand drawer"}
+          >
+            {expanded ? (
+              <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <polyline points="6 2 6 6 2 6" />
+                <line x1="2" y1="2" x2="6" y2="6" />
+                <polyline points="10 14 10 10 14 10" />
+                <line x1="14" y1="14" x2="10" y2="10" />
+                <polyline points="10 2 10 6 14 6" />
+                <line x1="14" y1="2" x2="10" y2="6" />
+                <polyline points="6 14 6 10 2 10" />
+                <line x1="2" y1="14" x2="6" y2="10" />
+              </svg>
+            ) : (
+              <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <polyline points="10 2 14 2 14 6" />
+                <line x1="9.5" y1="6.5" x2="14" y2="2" />
+                <polyline points="6 14 2 14 2 10" />
+                <line x1="6.5" y1="9.5" x2="2" y2="14" />
+                <polyline points="2 6 2 2 6 2" />
+                <line x1="6.5" y1="6.5" x2="2" y2="2" />
+                <polyline points="14 10 14 14 10 14" />
+                <line x1="9.5" y1="9.5" x2="14" y2="14" />
+              </svg>
+            )}
+          </button>
+          <button
+            type="button"
+            className="modal-win-btn modal-win-close"
+            onClick={onClose}
+            aria-label="Close"
+            title="Close"
+          >
+            <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" aria-hidden="true">
+              <line x1="3.5" y1="3.5" x2="12.5" y2="12.5" />
+              <line x1="12.5" y1="3.5" x2="3.5" y2="12.5" />
+            </svg>
+          </button>
+        </div>
         {!d ? (
           <p className="muted">Loading player…</p>
         ) : (

@@ -1621,6 +1621,8 @@ export interface Turn {
   speaker: string | null;
   /** How they took it, -2 (angry) to 2 (delighted), for the mood ring. */
   mood?: number | null;
+  /** Compact stat-shift pills (e.g. ["Morale", -2], ["Respect", 1]) rendered below the bubble. */
+  deltas?: [string, number][];
 }
 
 /** Someone in a meeting. */
@@ -2624,6 +2626,7 @@ export interface PlayerProfile {
   has_scout_report?: boolean;
   training_deltas?: Record<string, number>;
   youth_caps?: number;
+  awards_won?: number;
   condition: number;
   injury_days: number;
   suspended: number;

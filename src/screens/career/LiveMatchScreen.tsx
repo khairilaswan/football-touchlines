@@ -618,7 +618,12 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
       } else if (k.type === "goal_line_clearance") {
         setEventPill({ tag: "OFF THE LINE!", detail: `Heroic clearance by ${short(k.defender)}`, tone: "set", key: n.frame * 10 + 27 });
       } else if (k.type === "simulation") {
-        setEventPill({ tag: "DIVE!", detail: `${short(k.player)} booked for simulation`, tone: "card", key: n.frame * 10 + 28 });
+        setEventPill({
+          tag: k.booked ? "DIVE!" : "CONTROVERSIAL PENALTY!",
+          detail: k.booked ? `${short(k.player)} booked for simulation` : `${short(k.player)} goes down softly — penalty given!`,
+          tone: k.booked ? "card" : "foul",
+          key: n.frame * 10 + 28,
+        });
       } else if (k.type === "shirt_pull") {
         setEventPill({ tag: "SHIRT PULL", detail: `${short(k.offender)} halts ${short(k.victim)}`, tone: "card", key: n.frame * 10 + 29 });
       } else if (k.type === "hospital_pass") {
@@ -728,6 +733,29 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
     volume: crowdVol,
     muted: crowdMuted,
   });
+
+  // Crowd gasp/roar cues for rare U5 signature football moves.
+  const viralCrowdSeen = useRef(0);
+  useEffect(() => {
+    const from = viralCrowdSeen.current;
+    if (frame <= from) return;
+    viralCrowdSeen.current = frame;
+    if (!playing || replay || atBreak || fullTime || speed >= 16) return;
+    for (const n of notes) {
+      if (n.frame <= from || n.frame > frame) continue;
+      const k = n.kind;
+      if (k.type === "olympic_goal" || k.type === "bicycle_kick" || k.type === "scorpion_kick" || k.type === "goal_line_clearance" || k.type === "double_save") {
+        triggerCrowd("var_roar");
+        break;
+      } else if (k.type === "panenka") {
+        triggerCrowd(k.scored ? "var_roar" : "var_boo");
+        break;
+      } else if (k.type === "nutmeg") {
+        triggerCrowd("steal_home");
+        break;
+      }
+    }
+  }, [frame, notes, playing, replay, atBreak, fullTime, speed, triggerCrowd]);
 
   // VAR check drama overlay on key goals, red cards, and genuine VAR-disallowed strikes.
   useEffect(() => {

@@ -185,6 +185,9 @@ pub struct Turn {
     /// mood ring round their picture. None: no reaction to show.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mood: Option<i8>,
+    /// Compact stat-shift pills (e.g. ("Morale", -2), ("Respect", 1)) shown below the bubble (U7.6 Slide 6).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub deltas: Vec<(String, i32)>,
 }
 
 /// How someone took an exchange, from what it moved: -2 (angry) to +2
@@ -873,6 +876,7 @@ fn begin(world: &World, career: &mut Career, kind: Kind, opening: Opening, check
                 speaker: None,
                 pace: None,
                 mood: Some(-1),
+                deltas: Vec::new(),
             });
             conv.summary = Some(w.reason);
             push_conv(career, conv);
@@ -941,7 +945,7 @@ fn begin(world: &World, career: &mut Career, kind: Kind, opening: Opening, check
     };
     let opening_line = if method == Method::Phone && !matches!(kind, Kind::Press { .. }) { format!("Hello? {opening_line}") } else { opening_line };
     let note = conv.log.iter().find(|l| l.kind == LogKind::Warning).map(|l| l.text.clone());
-    conv.turns.push(Turn { user: false, text: opening_line, tone: None, by_ai: false, note, speaker: None, pace: None, mood: None });
+    conv.turns.push(Turn { user: false, text: opening_line, tone: None, by_ai: false, note, speaker: None, pace: None, mood: None, deltas: Vec::new() });
     push_conv(career, conv);
     Ok(id)
 }
@@ -959,11 +963,11 @@ fn push_conv(career: &mut Career, conv: Conversation) {
 pub fn note_in(career: &mut Career, conv_id: u32, user_line: Option<String>, reply: Option<String>, log: Option<LogEntry>) {
     let Some(c) = career.talk.conversations.iter_mut().find(|c| c.id == conv_id && c.open) else { return };
     if let Some(u) = user_line {
-        c.turns.push(Turn { user: true, text: u, tone: None, by_ai: false, note: None, speaker: None, pace: None, mood: None });
+        c.turns.push(Turn { user: true, text: u, tone: None, by_ai: false, note: None, speaker: None, pace: None, mood: None, deltas: Vec::new() });
     }
     if let Some(r) = reply {
         let note = log.as_ref().map(|l| l.text.clone()).filter(|t| *t != r);
-        c.turns.push(Turn { user: false, text: r, tone: None, by_ai: false, note, speaker: None, pace: None, mood: None });
+        c.turns.push(Turn { user: false, text: r, tone: None, by_ai: false, note, speaker: None, pace: None, mood: None, deltas: Vec::new() });
     }
     if let Some(l) = log {
         c.log.push(l);
@@ -2339,6 +2343,7 @@ pub fn apply_led(
                             speaker: Some(lname.clone()),
                             pace: None,
                             mood: Some(-1),
+                            deltas: Vec::new(),
                         });
                         rm::cost(world, career, lead, Reaction::Nudge, title.as_deref());
                         career.talk.conversations[i].state = Some("wants to wrap up".into());
@@ -2367,6 +2372,7 @@ pub fn apply_led(
                             speaker: Some(lname.clone()),
                             pace: None,
                             mood: Some(-2),
+                            deltas: Vec::new(),
                         });
                         let ids: Vec<Who> = live.iter().map(|m| m.who).collect();
                         for w in ids {
@@ -2452,6 +2458,7 @@ pub fn apply_led(
                     speaker: Some(m.name.clone()),
                     pace: None,
                     mood: Some(asd.mood.signum() as i8),
+                    deltas: Vec::new(),
                 },
             );
         }
@@ -2461,7 +2468,7 @@ pub fn apply_led(
         if a != Approach::Other && !c.used.contains(&a) {
             c.used.push(a);
         }
-        c.turns.push(Turn { user: true, text: said, tone: user_tone.map(str::to_string), by_ai: false, note: None, speaker: None, pace: None, mood: None });
+        c.turns.push(Turn { user: true, text: said, tone: user_tone.map(str::to_string), by_ai: false, note: None, speaker: None, pace: None, mood: None, deltas: Vec::new() });
         let speaker = c.room.as_ref().map(|_| conv.with_name.clone());
         let npc_tone = tone.or_else(|| {
             felt.map(|m| match m {
@@ -2473,7 +2480,34 @@ pub fn apply_led(
             }
             .to_string())
         });
-        c.turns.push(Turn { user: false, text: reply, tone: npc_tone, by_ai, note: (!notes.is_empty()).then(|| notes.join(" ")), speaker, pace, mood: felt });
+        let mut turn_deltas: Vec<(String, i32)> = Vec::new();
+        if o.mood != 0 {
+            turn_deltas.push(("Morale".into(), o.mood));
+        }
+        if o.trust != 0 {
+            turn_deltas.push(("Relationship".into(), o.trust));
+        }
+        if o.respect != 0 {
+            turn_deltas.push(("Respect".into(), o.respect));
+        }
+        if o.squad != 0 {
+            turn_deltas.push(("Squad Morale".into(), o.squad));
+        }
+        let b_shift = o.board.round() as i32;
+        if b_shift != 0 {
+            turn_deltas.push(("Board".into(), b_shift));
+        }
+        c.turns.push(Turn {
+            user: false,
+            text: reply,
+            tone: npc_tone,
+            by_ai,
+            note: (!notes.is_empty()).then(|| notes.join(" ")),
+            speaker,
+            pace,
+            mood: felt,
+            deltas: turn_deltas,
+        });
         c.turns.extend(extra_turns);
     }
     if close {
@@ -2909,7 +2943,24 @@ fn apply_verdict(
                         }),
                     );
                     notes.push(format!("Conditional promise logged: {label}."));
-                    career.talk.conversations[i].log.push(LogEntry { kind: LogKind::Promise, text: label });
+                    career.talk.conversations[i].log.push(LogEntry { kind: LogKind::Promise, text: label.clone() });
+                    if !career.pds.off {
+                        let list = career.pds.players.entry(player).or_default();
+                        if !list.iter().any(|s| s.kind == crate::pds::Kind::PointToProve) {
+                            list.push(crate::career::pds::State {
+                                kind: crate::pds::Kind::PointToProve,
+                                stacks: 1,
+                                power: 1.0,
+                                from: career.date,
+                                until: Some(career.date.add_days(35)),
+                                matches: Some(games.min(255) as u8),
+                                cause: format!("chasing {label}"),
+                                known: true,
+                                with: None,
+                                by: None,
+                            });
+                        }
+                    }
                 }
             }
         } else if !minutes {
@@ -3475,6 +3526,7 @@ pub fn walk_out(world: &World, career: &mut Career, conv_id: u32) -> Result<Conv
             speaker: None,
             pace: None,
             mood: None,
+            deltas: Vec::new(),
         });
     }
     close(world, career, conv_id, true)
@@ -3614,7 +3666,7 @@ pub fn open_meeting(world: &World, career: &mut Career, e: &agenda::Entry) -> Re
         _ => "staff_open",
     };
     let line = fill(pick(key, &mut rng), world, career, &conv, "", "");
-    conv.turns.push(Turn { user: false, text: line, tone: None, by_ai: false, note: None, speaker: Some(lead_name), pace: None, mood: None });
+    conv.turns.push(Turn { user: false, text: line, tone: None, by_ai: false, note: None, speaker: Some(lead_name), pace: None, mood: None, deltas: Vec::new() });
     push_conv(career, conv);
     agenda::spend_talk(career, agenda::MEETING_HALF());
     Ok(id)
@@ -3641,8 +3693,8 @@ fn base_kind(conv: &Conversation) -> Kind {
 pub fn note_raised(career: &mut Career, conv_id: u32, item: &str, outcome: &str) {
     let Some(c) = career.talk.conversations.iter_mut().find(|c| c.id == conv_id && c.open) else { return };
     let speaker = c.room.as_ref().and_then(|r| r.members.iter().find(|m| m.who == r.lead).map(|m| m.name.clone()));
-    c.turns.push(Turn { user: true, text: format!("On the agenda: {item}."), tone: None, by_ai: false, note: None, speaker: None, pace: None, mood: None });
-    c.turns.push(Turn { user: false, text: outcome.to_string(), tone: None, by_ai: false, note: None, speaker, pace: None, mood: None });
+    c.turns.push(Turn { user: true, text: format!("On the agenda: {item}."), tone: None, by_ai: false, note: None, speaker: None, pace: None, mood: None, deltas: Vec::new() });
+    c.turns.push(Turn { user: false, text: outcome.to_string(), tone: None, by_ai: false, note: None, speaker, pace: None, mood: None, deltas: Vec::new() });
     c.log.push(LogEntry { kind: LogKind::Action, text: format!("{item}: {outcome}") });
     if let Some(r) = c.room.as_mut() {
         r.raised = Some(outcome.to_string());

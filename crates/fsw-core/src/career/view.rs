@@ -1363,6 +1363,8 @@ pub struct PlayerProfile {
     pub training_deltas: std::collections::BTreeMap<&'static str, i8>,
     /// Youth international caps earned in U17/U19/Spring tournaments.
     pub youth_caps: u16,
+    /// Career monthly + seasonal individual awards won.
+    pub awards_won: u16,
 }
 
 /// Everything the player profile shows, from the career's point of view.
@@ -1540,6 +1542,25 @@ pub fn player_profile(world: &World, career: &Career, player_id: Id) -> Option<P
         has_scout_report,
         training_deltas,
         youth_caps: career.extra.develop.youth_caps.get(&player_id).copied().unwrap_or(0),
+        awards_won: {
+            let full = real.person.full_name();
+            let monthly = career
+                .extra
+                .awards
+                .monthly
+                .iter()
+                .filter(|a| a.award != "Manager of the Month" && a.winner == full)
+                .count();
+            let seasonal = career
+                .extra
+                .awards
+                .reviews
+                .iter()
+                .flat_map(|r| r.awards.iter().chain(r.club_awards.iter()))
+                .filter(|a| a.winner().is_some_and(|w| w.player == Some(player_id)))
+                .count();
+            (monthly + seasonal).min(u16::MAX as usize) as u16
+        },
         potential_hint,
         knowledge,
         attribute_ranges,

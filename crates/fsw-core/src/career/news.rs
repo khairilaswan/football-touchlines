@@ -704,6 +704,7 @@ fn monthly_awards(world: &World, career: &mut Career) {
             career.talk.shift_mood(p, 5);
             career.message("League office", "Player of the Month!", format!("{name} has been named {comp} Player of the Month for {month_name} ({detail})."));
         }
+        grant_award_boost(career, p, today, &format!("named {comp} Player of the Month"));
     }
     if let Some((p, avg, apps, goals, assists)) = best_young {
         let club = world.player(p).and_then(|x| x.club_id).unwrap_or(0);
@@ -722,6 +723,7 @@ fn monthly_awards(world: &World, career: &mut Career) {
             career.talk.shift_mood(p, 4);
             career.message("League office", "Young Player of the Month!", format!("{name} has been named {comp} Young Player of the Month for {month_name} ({detail})."));
         }
+        grant_award_boost(career, p, today, &format!("named {comp} Young Player of the Month"));
     }
 
     // Goal of the Month: best scorer weighted by technique, flair, and long shots.
@@ -769,6 +771,7 @@ fn monthly_awards(world: &World, career: &mut Career) {
             career.talk.shift_mood(p, 3);
             career.message("League office", "Goal of the Month!", format!("{name} won {comp} Goal of the Month for {month_name}!"));
         }
+        grant_award_boost(career, p, today, &format!("won {comp} Goal of the Month"));
     }
 
     // Manager: most league points in the month.
@@ -824,6 +827,85 @@ fn monthly_awards(world: &World, career: &mut Career) {
         );
         if manager == "You" {
             career.message("League office", "Manager of the Month", format!("Congratulations: you are the {comp} Manager of the Month for {month_name}."));
+        }
+    }
+}
+
+fn grant_award_boost(career: &mut Career, player_id: Id, today: Date, cause: &str) {
+    if career.pds.off {
+        return;
+    }
+    let list = career.pds.players.entry(player_id).or_default();
+    if !list.iter().any(|s| s.kind == crate::pds::Kind::ConfidenceBoost) {
+        list.push(crate::career::pds::State {
+            kind: crate::pds::Kind::ConfidenceBoost,
+            stacks: 1,
+            power: 1.0,
+            from: today,
+            until: Some(today.add_days(14)),
+            matches: None,
+            cause: cause.into(),
+            known: true,
+            with: None,
+            by: None,
+        });
+    }
+}
+
+/// Publish a league news headline for ultra-rare U5 viral goals (Olympic Goal, Scorpion Kick, Bicycle Kick, Panenka).
+pub fn viral_match_highlights(world: &World, career: &mut Career, fixture: &super::Fixture, outcome: &crate::matchsim::MatchOutcome) {
+    use crate::matchsim::engine::NoteKind as NK;
+    let today = career.date;
+    let score = format!("{} {}-{} {}", short(world, fixture.home), outcome.home_goals, outcome.away_goals, short(world, fixture.away));
+    for note in &outcome.notes {
+        let hit: Option<(Id, String, String)> = match &note.kind {
+            NK::OlympicGoal { taker } => {
+                let name = player_name(world, *taker);
+                Some((
+                    *taker,
+                    format!("{name} scores directly from a corner!"),
+                    format!("A moment of pure magic in {score}: {name} whipped a corner straight into the far top corner for an unforgettable Olympic goal."),
+                ))
+            }
+            NK::ScorpionKick { shooter } => {
+                let name = player_name(world, *shooter);
+                Some((
+                    *shooter,
+                    format!("Outrageous scorpion kick by {name}!"),
+                    format!("{name} produced a once-in-a-lifetime backheel scorpion volley during {score}, leaving the stadium stunned."),
+                ))
+            }
+            NK::BicycleKick { shooter } => {
+                let name = player_name(world, *shooter);
+                Some((
+                    *shooter,
+                    format!("{name} lights up {score} with an overhead kick"),
+                    format!("{name} rose acrobatically for a stunning bicycle kick in {score} — an instant Goal of the Season contender."),
+                ))
+            }
+            NK::Panenka { taker, scored: true } => {
+                let name = player_name(world, *taker);
+                Some((
+                    *taker,
+                    format!("Ice-cold Panenka from {name} in {score}"),
+                    format!("{name} showed remarkable nerve from the penalty spot in {score}, delicately chipping a Panenka straight down the middle."),
+                ))
+            }
+            _ => None,
+        };
+        if let Some((pid, headline, body)) = hit {
+            let club = world.player(pid).and_then(|p| p.club_id).unwrap_or(fixture.home);
+            career.news.push(
+                today,
+                Category::Match,
+                headline,
+                body,
+                "Matchday desk".into(),
+                vec![fixture.home, fixture.away],
+                vec![pid],
+                if club == career.club_id { 4 } else { 3 },
+            );
+            break;
         }
     }
 }

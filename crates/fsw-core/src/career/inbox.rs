@@ -489,6 +489,8 @@ pub enum Change {
     ReadAll,
     /// Files every read message that is not flagged.
     ArchiveRead,
+    /// Sends the assistant manager to handle the waiting press conference (U7.6 Slide 1).
+    SendAssistantPress,
 }
 
 pub fn apply(career: &mut Career, change: Change) -> Result<(), String> {
@@ -517,6 +519,16 @@ pub fn apply(career: &mut Career, change: Change) -> Result<(), String> {
         }
         Change::ReadAll => career.inbox.iter_mut().for_each(|m| m.read = true),
         Change::ArchiveRead => career.inbox.iter_mut().filter(|m| m.read && !m.flagged).for_each(|m| m.archived = true),
+        Change::SendAssistantPress => {
+            if career.talk.press_due.is_some() {
+                career.talk.press_due = None;
+                career.message(
+                    "Assistant manager",
+                    "Press conference handled",
+                    "I stepped in with the press for you and kept everything calm and on message.".into(),
+                );
+            }
+        }
     }
     Ok(())
 }

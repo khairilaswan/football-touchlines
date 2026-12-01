@@ -37,4 +37,5 @@ export type InboxChange =
   | { kind: "flag"; id: number; flagged: boolean }
   | { kind: "archive"; id: number; archived: boolean }
   | { kind: "read_all" }
-  | { kind: "archive_read" };
+  | { kind: "archive_read" }
+  | { kind: "send_assistant_press" };

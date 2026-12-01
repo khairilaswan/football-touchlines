@@ -324,6 +324,16 @@ export default function InboxPanel({
                     {current.action ?? "Go there"}
                   </button>
                 )}
+                {current.key === "press" && (
+                  <button
+                    type="button"
+                    className="secondary"
+                    onClick={() => change({ kind: "send_assistant_press" })}
+                    data-tip="Let your assistant manager handle this press conference"
+                  >
+                    Send Assistant
+                  </button>
+                )}
                 {current.message_id !== null && (
                   <>
                     <button className="secondary" onClick={() => flag(current)} data-tip="S">

@@ -369,6 +369,11 @@ export default function PlayerProfile({
                 {p.youth_caps} youth caps
               </span>
             )}
+            {(p.awards_won ?? 0) > 0 && (
+              <span data-tip="Individual monthly & seasonal league awards won">
+                🏆 {p.awards_won} {p.awards_won === 1 ? "award" : "awards"}
+              </span>
+            )}
             {pl.languages && pl.languages.length > 0 && (
               <span
                 data-tip={pl.languages

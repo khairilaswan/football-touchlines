@@ -399,6 +399,10 @@ table.grid td input { width: 100%; min-width: 80px; font-size: 12px; padding: 2p
 .bubble { padding: 8px 12px; border-radius: 12px; background: var(--surface); border: 1px solid var(--border); line-height: 1.4; position: relative; }
 .turn.me .bubble { background: var(--accent); color: #fff; border-color: var(--accent); }
 .turn-note { font-size: 12px; color: var(--muted); font-style: italic; }
+.turn-deltas { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 5px; }
+.turn-delta-pill { font-size: 11px; font-weight: 600; padding: 2px 7px; border-radius: 999px; letter-spacing: 0.01em; }
+.turn-delta-pill.pos { background: color-mix(in srgb, var(--positive, #22c55e) 16%, transparent); color: var(--positive, #22c55e); border: 1px solid color-mix(in srgb, var(--positive, #22c55e) 35%, transparent); }
+.turn-delta-pill.neg { background: color-mix(in srgb, var(--negative, #ef4444) 16%, transparent); color: var(--negative, #ef4444); border: 1px solid color-mix(in srgb, var(--negative, #ef4444) 35%, transparent); }
 .ai-mark { font-size: 9px; letter-spacing: .05em; margin-left: 6px; padding: 0 4px; border-radius: 4px; border: 1px solid var(--border); color: var(--muted); vertical-align: middle; }
 .chat-input input { flex: 1; min-width: 0; }
 .voice-local, .voice-online { border-color: var(--accent); color: var(--accent); }

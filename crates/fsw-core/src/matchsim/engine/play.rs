@@ -3386,7 +3386,8 @@ impl Engine {
             if self.beh(c).draw_fouls && self.to_frac(team, p.0) > 0.58 {
                 let strict = f32::from(self.cond.referee_strictness) / 100.0;
                 if self.rng.chance(f64::from(0.035 + 0.055 * strict)) {
-                    self.push_note(team, NoteKind::Tactical { text: format!("{} is caught diving — yellow card for simulation!", self.agents[c].player.name) });
+                    let cid = self.agents[c].player.id;
+                    self.push_note(team, NoteKind::Simulation { player: cid, booked: true });
                     self.book(c);
                     self.begin_restart(RestartKind::FreeKick, 1 - team, p, None, 20.0);
                     self.place_for_restart();
@@ -3567,6 +3568,7 @@ impl Engine {
             .filter(|&i| i != offender && self.agents[i].slot.position != GK && self.to_frac(victim_team, self.agents[i].x) > victim_progress)
             .count();
         let tactical_foul = !in_box && !advantage && !waved && victim_progress > 0.45 && victim_progress < 0.80 && defenders_back <= 1;
+        let mut waved = waved;
         if advantage {
             self.push_note(team, NoteKind::Advantage { offender: oid, victim: vid });
         } else if waved {
@@ -3585,6 +3587,10 @@ impl Engine {
                     team: victim_team as u8,
                     kind: EventKind::Yellow { player: vid },
                 });
+            } else if diver && in_box && self.rng.chance(0.08) {
+                // Rare controversial dive that fools the referee into pointing to the spot!
+                waved = false;
+                self.push_note(victim_team, NoteKind::Simulation { player: vid, booked: false });
             } else {
                 self.push_note(victim_team, NoteKind::PenaltyWaved { victim: vid });
             }

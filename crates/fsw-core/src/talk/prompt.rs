@@ -589,7 +589,8 @@ pub(crate) fn situation(world: &World, career: &Career, who: Who) -> String {
         -1 => out.push(format!("{user_label} is one of the people you dislike.")),
         _ => {}
     }
-    if let Who::Player(i) = who {
+    match who {
+        Who::Player(i) => {
         if let Some(p) = world.player(i).filter(|p| p.club_id == Some(career.club_id)) {
             let ctx = crate::career::dynamics::Context::new(world, career);
             let mut f = crate::career::dynamics::factors(world, career, &ctx, p);
@@ -627,7 +628,33 @@ pub(crate) fn situation(world: &World, career: &Career, who: Who) -> String {
                 .iter()
                 .filter(|c| c.who == who && c.kind == super::comms::CommitKind::Promise && c.status == super::comms::CommitStatus::Open)
                 .take(3)
-                .map(|c| cut(&c.text, 70))
+                .map(|c| {
+                    let base = cut(&c.text, 70);
+                    if let Some(super::comms::PromiseSpec::PerformanceTarget { player, metric, target, games, apps_then, metric_then, .. }) = c.spec {
+                        let st = career.players.get(&player);
+                        let apps_now = st.map(|s| s.apps).unwrap_or(0).saturating_sub(apps_then);
+                        let val_now = match metric {
+                            super::comms::TargetMetric::Goals => st.map(|s| s.goals).unwrap_or(0),
+                            super::comms::TargetMetric::Assists => st.map(|s| s.assists).unwrap_or(0),
+                            super::comms::TargetMetric::CleanSheets => career
+                                .season
+                                .stats
+                                .values()
+                                .filter_map(|t| t.get(&player))
+                                .map(|l| l.clean_sheets)
+                                .sum(),
+                        }
+                        .saturating_sub(metric_then);
+                        let unit = match metric {
+                            super::comms::TargetMetric::Goals => "goals",
+                            super::comms::TargetMetric::Assists => "assists",
+                            super::comms::TargetMetric::CleanSheets => "clean sheets",
+                        };
+                        format!("{base} (progress so far: {val_now}/{target} {unit} in {apps_now}/{games} games)")
+                    } else {
+                        base
+                    }
+                })
                 .collect();
             if !open.is_empty() {
                 out.push(format!("Promises the manager made you, still open: {}.", open.join("; ")));
@@ -642,6 +669,39 @@ pub(crate) fn situation(world: &World, career: &Career, who: Who) -> String {
                 }
             }
         }
+        }
+        Who::Staff(_) => {
+            // Ground staff talks in actual squad fitness and tomorrow's training schedule (U7.1).
+            let mut tired: Vec<(f32, String)> = world
+                .squad(career.club_id)
+                .filter_map(|p| {
+                    let cond = career.players.get(&p.id).map(|s| s.condition).unwrap_or(1.0);
+                    let jaded = career.training.players.get(&p.id).map(|t| t.jaded).unwrap_or(0.0);
+                    if cond < 0.82 || jaded >= 0.55 {
+                        Some((cond, format!("{} ({}% fitness)", p.person.full_name(), (cond * 100.0).round() as u32)))
+                    } else {
+                        None
+                    }
+                })
+                .collect();
+            tired.sort_by(|a, b| a.0.total_cmp(&b.0));
+            if tired.is_empty() {
+                out.push("Squad fitness: all senior players are fresh (82%+ fitness) — do not invent tired players.".into());
+            } else {
+                let list: Vec<String> = tired.into_iter().take(5).map(|(_, s)| s).collect();
+                out.push(format!("Currently fatigued players: {}.", list.join(", ")));
+            }
+            let tomorrow_wd = usize::from(career.date.add_days(1).weekday()) % 7;
+            if let Some(day) = career.training.schedule.get(tomorrow_wd) {
+                let sessions: Vec<String> = day.iter().map(|s| format!("{s:?}")).collect();
+                if sessions.is_empty() {
+                    out.push("Tomorrow's training schedule: Rest day.".into());
+                } else {
+                    out.push(format!("Tomorrow's scheduled training: {}.", sessions.join(", ")));
+                }
+            }
+        }
+        _ => {}
     }
     out.join(" ")
 }
