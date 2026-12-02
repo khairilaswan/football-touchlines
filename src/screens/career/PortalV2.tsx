@@ -502,7 +502,7 @@ export default function PortalV2({
     ];
   }, [activeScene, header, next, unreadCount, conf, onTab]);
 
-  const isBento = prefs.v2Layout === "bento";
+  const isBento = prefs.uiVersion === "v3" ? prefs.v3Layout === "bento" : prefs.v2Layout === "bento";
   const topSlice = useMemo(() => {
     if (!table) return [];
     const idx = table.rows.findIndex((r) => r.club_id === header.club_id);

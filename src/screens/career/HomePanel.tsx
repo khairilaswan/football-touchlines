@@ -44,7 +44,7 @@ type HomePanelProps = {
 export default function HomePanel(props: HomePanelProps) {
   const [prefs] = usePrefs();
   if (prefs.uiVersion === "v3") {
-    return <PortalV3 {...props} />;
+    return prefs.v3Layout === "portal" ? <PortalV3 {...props} /> : <PortalV2 {...props} />;
   }
   if (prefs.uiVersion === "v2") {
     return <PortalV2 {...props} />;

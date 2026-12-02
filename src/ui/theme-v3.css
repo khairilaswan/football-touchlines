@@ -153,6 +153,13 @@
   --v3-glow-2: rgba(229, 25, 130, 0.12);
   --v3-tile-border-active: #a855f7;
   --v3-tile-bg-active: linear-gradient(180deg, rgba(168, 85, 247, 0.16) 0%, rgba(23, 22, 34, 0.96) 100%);
+
+  /* Native V3 glass tokens for Location Parallax POV layouts */
+  --v2-accent-2: #a855f7;
+  --v2-glow: rgba(229, 25, 130, 0.24);
+  --v2-glass: rgba(15, 14, 26, 0.84);
+  --v2-glass-border: rgba(168, 85, 247, 0.34);
+  --v2-spec: rgba(255, 255, 255, 0.14);
 }
 
 [data-ui-version="v3"][data-v3-accent="emerald"] {
@@ -177,6 +184,10 @@
   --v3-glow-2: rgba(14, 165, 233, 0.10);
   --v3-tile-border-active: #10b981;
   --v3-tile-bg-active: linear-gradient(180deg, rgba(16, 185, 129, 0.16) 0%, rgba(17, 26, 26, 0.96) 100%);
+  --v2-accent-2: #38bdf8;
+  --v2-glow: rgba(16, 185, 129, 0.24);
+  --v2-glass: rgba(10, 18, 18, 0.84);
+  --v2-glass-border: rgba(16, 185, 129, 0.32);
 }
 
 [data-ui-version="v3"][data-v3-accent="cobalt"] {
@@ -201,6 +212,10 @@
   --v3-glow-2: rgba(124, 58, 237, 0.12);
   --v3-tile-border-active: #60a5fa;
   --v3-tile-bg-active: linear-gradient(180deg, rgba(59, 130, 246, 0.18) 0%, rgba(18, 23, 40, 0.96) 100%);
+  --v2-accent-2: #8b5cf6;
+  --v2-glow: rgba(59, 130, 246, 0.25);
+  --v2-glass: rgba(11, 15, 28, 0.85);
+  --v2-glass-border: rgba(96, 165, 250, 0.32);
 }
 
 [data-ui-version="v3"][data-v3-accent="gold"] {
@@ -225,6 +240,10 @@
   --v3-glow-2: rgba(225, 29, 72, 0.11);
   --v3-tile-border-active: #f59e0b;
   --v3-tile-bg-active: linear-gradient(180deg, rgba(245, 158, 11, 0.16) 0%, rgba(26, 22, 28, 0.96) 100%);
+  --v2-accent-2: #fbbf24;
+  --v2-glow: rgba(245, 158, 11, 0.22);
+  --v2-glass: rgba(18, 14, 20, 0.85);
+  --v2-glass-border: rgba(245, 158, 11, 0.32);
 }
 
 [data-ui-version="v3"][data-v3-accent="contrast"] {
@@ -250,6 +269,10 @@
   --v3-glow-2: transparent;
   --v3-tile-border-active: #ffd400;
   --v3-tile-bg-active: #16160a;
+  --v2-accent-2: #00ff9d;
+  --v2-glow: rgba(255, 212, 0, 0.22);
+  --v2-glass: rgba(0, 0, 0, 0.90);
+  --v2-glass-border: rgba(255, 212, 0, 0.55);
 }
 
 /* ----- Scaling Modes (Default / Detailed / Condensed) ----- */
@@ -2590,6 +2613,112 @@
 .v3-instr-popover button.selected {
   background: var(--v3-violet);
   color: #ffffff;
+}
+
+/* =====================================================================
+   LOCATION PARALLAX POV IN THEME V3 (telemetry / bento / broadcast)
+   ===================================================================== */
+[data-ui-version="v3"] .v2-stage {
+  height: clamp(540px, calc(100vh - 205px), 780px);
+  border-radius: 12px;
+  border: 1px solid var(--v2-glass-border);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.14),
+    0 24px 54px -18px rgba(0, 0, 0, 0.88);
+}
+
+[data-ui-version="v3"][data-v3-layout="broadcast"] .v2-stage {
+  height: clamp(580px, calc(100vh - 190px), 820px);
+  border-radius: 14px;
+}
+
+[data-ui-version="v3"][data-v3-layout="broadcast"] .v2-pill-slant {
+  border-radius: 4px;
+  transform: skewX(-8deg);
+}
+
+[data-ui-version="v3"][data-v3-layout="broadcast"] .v2-pill-slant > * {
+  transform: skewX(8deg);
+}
+
+[data-ui-version="v3"] .v2-hotspot-kicker {
+  color: var(--v3-title-accent);
+}
+
+[data-ui-version="v3"] .v2-hotspot-icon {
+  background: color-mix(in srgb, var(--v3-violet) 22%, transparent);
+  border-color: color-mix(in srgb, var(--v3-violet) 52%, transparent);
+}
+
+[data-ui-version="v3"] .v2-hotspot:hover .v2-hotspot-card {
+  border-color: var(--v3-tile-border-active);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.22),
+    0 0 0 1px var(--v3-tile-border-active),
+    0 14px 32px rgba(0, 0, 0, 0.78);
+}
+
+[data-ui-version="v3"] .v2-hotspot-badge {
+  background: var(--v3-cta);
+  color: var(--v3-cta-text);
+}
+
+[data-ui-version="v3"] .v2-dock-head {
+  color: var(--v3-title-accent);
+}
+
+[data-ui-version="v3"] .v2-location-rail {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--v3-radius);
+}
+
+[data-ui-version="v3"] .v2-loc-btn {
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  color: var(--muted);
+}
+
+[data-ui-version="v3"] .v2-loc-btn:hover {
+  color: #ffffff;
+  border-color: var(--v3-violet);
+}
+
+[data-ui-version="v3"] .v2-loc-btn.active {
+  background: var(--v3-violet-soft);
+  border-color: var(--v3-violet);
+  color: #ffffff;
+  box-shadow: 0 0 16px -6px var(--v3-violet);
+}
+
+[data-ui-version="v3"] .v2-loc-count {
+  background: var(--v3-violet);
+  color: #ffffff;
+}
+
+[data-ui-version="v3"] .v2-bento-card {
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.025) 0%, transparent 26%),
+    var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--v3-radius);
+}
+
+[data-ui-version="v3"] .v2-bento-head {
+  color: var(--v3-title-accent);
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--border);
+}
+
+[data-ui-version="v3"] .v2-door-card {
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+}
+
+[data-ui-version="v3"] .v2-door-card:hover,
+[data-ui-version="v3"] .v2-door-card.current {
+  border-color: var(--v3-violet);
+  box-shadow: inset 3px 0 0 var(--v3-violet);
 }
 
 /* =====================================================================

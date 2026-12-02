@@ -26,6 +26,7 @@ export const LAYOUTS: { id: string; name: string; description: string }[] = [
 export type UiVersion = "v1" | "v2" | "v3";
 export type V2LayoutId = "telemetry" | "bento" | "broadcast" | "sidebar";
 export type V2ColorId = "floodlight" | "midnight" | "royal" | "claret" | "contrast";
+export type V3LayoutId = "portal" | "telemetry" | "bento" | "broadcast";
 export type V3ScalingMode = "default" | "detailed" | "condensed";
 export type V3AccentId = "magenta" | "emerald" | "cobalt" | "gold" | "contrast";
 export type V3HeaderStyle = "club" | "obsidian";
@@ -39,6 +40,30 @@ export function formatAttr(value: number, scale?: AttrScale): number {
   if (v <= 0) return 0;
   return Math.min(20, Math.ceil(v / 5));
 }
+
+/** Theme V3 Home layouts (Modern 4-column Portal + all 3 interactive Location Parallax POV layouts). */
+export const V3_LAYOUTS: { id: V3LayoutId; name: string; description: string }[] = [
+  {
+    id: "portal",
+    name: "Modern Portal",
+    description: "4-column obsidian bento dashboard with Messages, News, Fixture Schedule, League Table, Player Stats and Telemetry Rail.",
+  },
+  {
+    id: "telemetry",
+    name: "Location Parallax POV",
+    description: "Full-bleed photorealistic multi-location Manager POV stage with mouse parallax, diegetic hotspots, Who's Here bar and travel rail.",
+  },
+  {
+    id: "bento",
+    name: "Parallax POV + Bento Rail",
+    description: "Interactive photorealistic Location Parallax stage paired with structured V3 obsidian cards for Next Match, Priority Inbox and League Snapshot.",
+  },
+  {
+    id: "broadcast",
+    name: "Broadcast Parallax Deck",
+    description: "Cinematic widescreen Location Parallax viewport with smoked obsidian glass chrome, slanted matchday pills and compact lower-third dock.",
+  },
+];
 
 /** Theme V3 scaling / information density modes. */
 export const V3_SCALINGS: { id: V3ScalingMode; name: string; description: string }[] = [
@@ -113,6 +138,7 @@ export interface DevThemeDefaults {
   layout: string;
   v2Layout: V2LayoutId;
   v2Color: V2ColorId;
+  v3Layout: V3LayoutId;
   v3Scaling: V3ScalingMode;
   v3Accent: V3AccentId;
   v3Header: V3HeaderStyle;
@@ -129,6 +155,8 @@ export interface Prefs {
   v2Layout: V2LayoutId;
   /** V2 colour scheme (5 palettes). */
   v2Color: V2ColorId;
+  /** V3 Home layout (Modern Portal or Location Parallax POV variants). */
+  v3Layout: V3LayoutId;
   /** V3 density / scaling mode (Default, Detailed, Condensed). */
   v3Scaling: V3ScalingMode;
   /** V3 accent palette. */
@@ -174,6 +202,7 @@ export function builtinThemeDefaults(): DevThemeDefaults {
     layout: "classic",
     v2Layout: "telemetry",
     v2Color: "floodlight",
+    v3Layout: "portal",
     v3Scaling: "default",
     v3Accent: "magenta",
     v3Header: "club",
@@ -191,6 +220,7 @@ export function loadDevThemeDefaults(): DevThemeDefaults {
     if (!LAYOUTS.some((l) => l.id === d.layout)) d.layout = base.layout;
     if (!V2_LAYOUTS.some((l) => l.id === d.v2Layout)) d.v2Layout = base.v2Layout;
     if (!V2_COLORS.some((c) => c.id === d.v2Color)) d.v2Color = base.v2Color;
+    if (!V3_LAYOUTS.some((l) => l.id === d.v3Layout)) d.v3Layout = base.v3Layout;
     if (!V3_SCALINGS.some((s) => s.id === d.v3Scaling)) d.v3Scaling = base.v3Scaling;
     if (!V3_ACCENTS.some((a) => a.id === d.v3Accent)) d.v3Accent = base.v3Accent;
     if (!V3_HEADER_STYLES.some((h) => h.id === d.v3Header)) d.v3Header = base.v3Header;
@@ -212,6 +242,7 @@ export function loadPrefs(): Prefs {
     layout: dev.layout,
     v2Layout: dev.v2Layout,
     v2Color: dev.v2Color,
+    v3Layout: dev.v3Layout,
     v3Scaling: dev.v3Scaling,
     v3Accent: dev.v3Accent,
     v3Header: dev.v3Header,
@@ -234,6 +265,7 @@ export function loadPrefs(): Prefs {
     if (!LAYOUTS.some((l) => l.id === p.layout)) p.layout = fallback.layout;
     if (!V2_LAYOUTS.some((l) => l.id === p.v2Layout)) p.v2Layout = fallback.v2Layout;
     if (!V2_COLORS.some((c) => c.id === p.v2Color)) p.v2Color = fallback.v2Color;
+    if (!V3_LAYOUTS.some((l) => l.id === p.v3Layout)) p.v3Layout = fallback.v3Layout;
     if (!V3_SCALINGS.some((s) => s.id === p.v3Scaling)) p.v3Scaling = fallback.v3Scaling;
     if (!V3_ACCENTS.some((a) => a.id === p.v3Accent)) p.v3Accent = fallback.v3Accent;
     if (!V3_HEADER_STYLES.some((h) => h.id === p.v3Header)) p.v3Header = fallback.v3Header;
@@ -253,6 +285,7 @@ export function applyPrefs(p: Prefs) {
   root.dataset.uiVersion = p.uiVersion;
   root.dataset.v2Layout = p.v2Layout;
   root.dataset.v2Color = p.v2Color;
+  root.dataset.v3Layout = p.v3Layout;
   root.dataset.v3Scaling = p.v3Scaling;
   root.dataset.v3Accent = p.v3Accent;
   root.dataset.v3Header = p.v3Header;
@@ -318,6 +351,7 @@ export function resetThemeToDevDefaults() {
     layout: dev.layout,
     v2Layout: dev.v2Layout,
     v2Color: dev.v2Color,
+    v3Layout: dev.v3Layout,
     v3Scaling: dev.v3Scaling,
     v3Accent: dev.v3Accent,
     v3Header: dev.v3Header,

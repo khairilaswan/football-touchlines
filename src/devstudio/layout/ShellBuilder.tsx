@@ -9,6 +9,7 @@ import {
   V2_LAYOUTS,
   V3_ACCENTS,
   V3_HEADER_STYLES,
+  V3_LAYOUTS,
   V3_SCALINGS,
   builtinThemeDefaults,
   loadDevThemeDefaults,
@@ -19,6 +20,7 @@ import {
   type V2LayoutId,
   type V3AccentId,
   type V3HeaderStyle,
+  type V3LayoutId,
   type V3ScalingMode,
 } from "../../ui/prefs";
 
@@ -115,6 +117,20 @@ export default function ShellBuilder({ layout }: { layout: LayoutConfig }) {
                 </button>
               </div>
             </div>
+
+            <label className="lp-field">
+              <span className="lp-field-label">Default V3 home layout</span>
+              <select
+                value={themeDef.v3Layout}
+                onChange={(e) => updateThemeDef("v3Layout", e.target.value as V3LayoutId)}
+              >
+                {V3_LAYOUTS.map((l) => (
+                  <option key={l.id} value={l.id}>
+                    {l.name}
+                  </option>
+                ))}
+              </select>
+            </label>
 
             <label className="lp-field">
               <span className="lp-field-label">Default V3 scaling mode</span>

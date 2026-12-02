@@ -9,6 +9,7 @@ import {
   V3_ACCENTS,
   V3_ATTR_PREVIEW,
   V3_HEADER_STYLES,
+  V3_LAYOUTS,
   V3_SCALINGS,
   motionReduced,
   resetThemeToDevDefaults,
@@ -73,7 +74,7 @@ export default function OptionsDialog({ onClose, onShortcuts, name }: { onClose:
               <span className="v3-ver-badge">NEW</span>
             </span>
             <small className="muted">
-              Sleek obsidian-indigo tile portal, dual-tier club navigation &amp; bookmarks, vertical competition cards, dual-pitch tactics and visual instruction tiles.
+              Sleek obsidian-indigo tile portal or interactive Location Parallax POV, dual-tier club navigation, vertical competition cards, dual-pitch tactics and visual instruction tiles.
             </small>
           </button>
           <button
@@ -103,6 +104,24 @@ export default function OptionsDialog({ onClose, onShortcuts, name }: { onClose:
 
       {prefs.uiVersion === "v3" ? (
         <>
+          <section className="v3-opt-group">
+            <h3>V3 Home Layout</h3>
+            <div className="layout-grid">
+              {V3_LAYOUTS.map((l) => (
+                <button
+                  key={l.id}
+                  type="button"
+                  className={`layout-pick ${prefs.v3Layout === l.id ? "active" : ""}`}
+                  onClick={() => save({ ...prefs, v3Layout: l.id })}
+                  aria-pressed={prefs.v3Layout === l.id}
+                >
+                  <strong>{l.name}</strong>
+                  <small className="muted">{l.description}</small>
+                </button>
+              ))}
+            </div>
+          </section>
+
           <section className="v3-opt-group">
             <h3>Scaling Mode</h3>
             <div className="v3-scale-seg" role="radiogroup" aria-label="Scaling Mode">
