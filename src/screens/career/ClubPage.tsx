@@ -328,7 +328,13 @@ export default function ClubPage({ clubId, onClose, onScout }: { clubId: Id; onC
         <>
           <h3>First team</h3>
           <PlayerTable rows={page.squad} own={page.own} />
-          <h3>Academy</h3>
+          {(page.reserves?.length ?? 0) > 0 && (
+            <>
+              <h3>U21 / Reserves</h3>
+              <PlayerTable rows={page.reserves!} own={page.own} />
+            </>
+          )}
+          <h3>Academy (U18)</h3>
           <PlayerTable rows={page.youth} own={page.own} />
           {page.squad.some((p) => p.loan_club) && <p className="muted small">Players with a club in the last column are here on loan.</p>}
           {page.loaned_out.length > 0 && (

@@ -179,6 +179,7 @@ pub struct ClubDetail {
     pub owner: Option<OwnerView>,
     pub rivals: Vec<(Id, String)>,
     pub squad: Vec<PlayerRow>,
+    pub reserves: Vec<PlayerRow>,
     pub youth: Vec<PlayerRow>,
     pub staff: Vec<StaffRow>,
     pub wage_bill_weekly: i64,
@@ -223,15 +224,17 @@ fn position_order(p: Position) -> usize {
 pub fn club_detail(world: &World, club_id: Id) -> Option<ClubDetail> {
     let club = world.club(club_id)?.clone();
     let mut squad: Vec<PlayerRow> = Vec::new();
+    let mut reserves: Vec<PlayerRow> = Vec::new();
     let mut youth: Vec<PlayerRow> = Vec::new();
     for p in world.squad(club_id) {
         let row = player_row(world, p);
         match p.squad {
             SquadRole::Senior => squad.push(row),
-            SquadRole::Reserve | SquadRole::Youth => youth.push(row),
+            SquadRole::Reserve => reserves.push(row),
+            SquadRole::Youth => youth.push(row),
         }
     }
-    for list in [&mut squad, &mut youth] {
+    for list in [&mut squad, &mut reserves, &mut youth] {
         list.sort_by(|a, b| position_order(a.position).cmp(&position_order(b.position)).then(b.ability.cmp(&a.ability)));
     }
     let staff: Vec<StaffRow> = world
@@ -271,6 +274,7 @@ pub fn club_detail(world: &World, club_id: Id) -> Option<ClubDetail> {
         crest: crate::model::crest_seed32(club.crest_seed),
         club,
         squad,
+        reserves,
         youth,
         staff,
         wage_bill_weekly,

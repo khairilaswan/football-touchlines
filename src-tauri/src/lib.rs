@@ -178,6 +178,8 @@ fn load_save(state: State<AppState>, save_state: State<saves::SaveState>, path: 
     let (mut world, mut career) = db::load_career(&path).map_err(|e| e.to_string())?;
     // Older worlds: the two continental cups become the three European ones.
     career::euro::upgrade(&mut world);
+    // Older worlds: populate U21 / Reserve squads for playable clubs if none exist yet.
+    fsw_core::worldgen::backfill_reserves(&mut world, &state.pack);
     // Careers saved before the commercial department existed get one now.
     if let Some(c) = career.as_mut().filter(|c| c.seat.at_club()) {
         career::commercial::setup(&world, c, &state.pack);

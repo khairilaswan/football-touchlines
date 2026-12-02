@@ -1145,7 +1145,7 @@ fn complete(world: &mut World, career: &mut Career, deal_id: u32) {
             release_clause: terms.release_clause,
             terms: ct,
         });
-        if p.squad == SquadRole::Youth && p.person.birth_date.age_on(today) >= 18 {
+        if matches!(p.squad, SquadRole::Reserve) || (p.squad == SquadRole::Youth && p.person.birth_date.age_on(today) >= 18) {
             p.squad = SquadRole::Senior;
         }
     }
@@ -1238,7 +1238,8 @@ pub fn enquire(world: &World, career: &Career, player_id: Id) -> Result<Enquiry,
     };
     let parent = p.club_id.unwrap_or(0);
     let rank = ranked_seniors(world, parent).iter().position(|q| q.id == p.id).unwrap_or(30);
-    let loan_available = p.club_id.is_some() && p.loan.is_none() && (career.market.loan_listed.contains(&p.id) || rank >= 14 || p.squad == SquadRole::Youth);
+    let loan_available =
+        p.club_id.is_some() && p.loan.is_none() && (career.market.loan_listed.contains(&p.id) || rank >= 14 || matches!(p.squad, SquadRole::Youth | SquadRole::Reserve));
     let domestic_eng_wait = p.loan.is_none()
         && career.date.month < 6
         && p.contract.as_ref().is_some_and(|c| c.expires == Date::new(career.date.year, 6, 30))
@@ -2112,7 +2113,7 @@ fn ai_plan(world: &World, career: &Career, club: Id, window: bool, ranks: &BTree
     let busy_now: std::collections::HashSet<Id> =
         career.market.deals.iter().filter(|d| d.open() && (d.stage != Stage::ClubTalks || d.to == club)).map(|d| d.player_id).collect();
     for p in &world.players {
-        if p.squad != SquadRole::Senior || p.club_id == Some(club) || p.loan.is_some() {
+        if p.squad == SquadRole::Youth || p.club_id == Some(club) || p.loan.is_some() {
             continue;
         }
         if p.position != pos && !p.other_positions.contains(&pos) {

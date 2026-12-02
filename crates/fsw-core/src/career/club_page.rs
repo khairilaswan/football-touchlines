@@ -139,6 +139,7 @@ pub struct ClubPage {
     pub squad_value: i64,
     pub average_age: f32,
     pub squad: Vec<ClubPlayer>,
+    pub reserves: Vec<ClubPlayer>,
     pub youth: Vec<ClubPlayer>,
     pub loaned_out: Vec<ClubPlayer>,
     pub staff: Vec<ClubStaffRow>,
@@ -235,15 +236,17 @@ pub fn club_page(world: &World, career: &Career, pack: &Pack, club_id: Id) -> Op
         }
     });
     let mut squad = Vec::new();
+    let mut reserves = Vec::new();
     let mut youth = Vec::new();
     for p in world.squad(club_id) {
         let row = player_row(world, career, p);
         match p.squad {
             SquadRole::Senior => squad.push(row),
-            SquadRole::Reserve | SquadRole::Youth => youth.push(row),
+            SquadRole::Reserve => reserves.push(row),
+            SquadRole::Youth => youth.push(row),
         }
     }
-    for list in [&mut squad, &mut youth] {
+    for list in [&mut squad, &mut reserves, &mut youth] {
         list.sort_by(|a, b| {
             position_order(a.market.position)
                 .cmp(&position_order(b.market.position))
@@ -449,6 +452,7 @@ pub fn club_page(world: &World, career: &Career, pack: &Pack, club_id: Id) -> Op
         squad_value,
         average_age: (average_age * 10.0).round() / 10.0,
         squad,
+        reserves,
         youth,
         loaned_out,
         staff,

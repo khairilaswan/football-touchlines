@@ -336,6 +336,7 @@ export interface ClubPage {
   squad_value: number;
   average_age: number;
   squad: ClubPlayer[];
+  reserves?: ClubPlayer[];
   youth: ClubPlayer[];
   loaned_out: ClubPlayer[];
   staff: ClubStaffRow[];

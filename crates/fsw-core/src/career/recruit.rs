@@ -1283,7 +1283,7 @@ pub fn player_matches(world: &World, career: &Career, q: &PlayerSearch, p: &crat
         && q.club_id.is_none_or(|id| p.club_id == Some(id))
         && q.nationality.as_ref().is_none_or(|n| n.is_empty() || &p.person.nationality == n)
         && q.foot.is_none_or(|f| p.foot == f || p.foot == crate::model::Foot::Both)
-        && (!q.youth || p.squad == SquadRole::Youth)
+        && (!q.youth || matches!(p.squad, SquadRole::Youth | SquadRole::Reserve))
         && (!q.bosman_only || market::pre_contract_allowed_for(world, p, career.club_id, today))
         && q.max_wage.is_none_or(|w| p.contract.as_ref().is_none_or(|c| c.wage_weekly <= w))
         && q.contract_months.is_none_or(|m| p.contract.as_ref().is_none_or(|c| today.days_until(c.expires) <= m * 31))

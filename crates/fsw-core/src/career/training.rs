@@ -1022,7 +1022,18 @@ pub fn daily(world: &mut World, career: &mut Career) {
     let ids: Vec<Id> = world.squad(club).map(|p| p.id).collect();
     let mut sessions_today: Vec<Session> = plan.sessions.iter().copied().filter(|s| *s != Session::Rest).collect();
     let mut injuries = Vec::new();
-    // Academy players follow the academy's week, with no match-day changes.
+    // Academy & Reserve team plans (fall back to academy/first-team schedule when unset).
+    let wd = usize::from(today.weekday());
+    let u21_plan = career.extra.develop.u21_training.as_ref().map(|tr| {
+        let sess = tr.schedule[wd];
+        DayPlan { date: today, sessions: sess, changed: Vec::new(), match_today: None, after_match: false, load: sess.iter().map(|s| s.load()).sum() }
+    });
+    let u18_plan = career.extra.develop.u18_training.as_ref().map(|tr| {
+        let sess = tr.schedule[wd];
+        DayPlan { date: today, sessions: sess, changed: Vec::new(), match_today: None, after_match: false, load: sess.iter().map(|s| s.load()).sum() }
+    });
+    let u21_intensity = career.extra.develop.u21_training.as_ref().map(|tr| tr.intensity);
+    let u18_intensity = career.extra.develop.u18_training.as_ref().map(|tr| tr.intensity);
     let academy_sessions = super::academy::sessions_on(career, today);
     let academy_plan = DayPlan {
         date: today,
@@ -1036,13 +1047,36 @@ pub fn daily(world: &mut World, career: &mut Career) {
         let p = world.player(id).unwrap();
         let unit = unit_of(&career.training, p);
         let played = career.training.players[&id].played_on == Some(yesterday);
-        let day = if super::academy::trains_in_academy(career, p) { &academy_plan } else { &plan };
+        let day = match p.squad {
+            crate::model::SquadRole::Reserve => u21_plan.as_ref().unwrap_or(&plan),
+            crate::model::SquadRole::Youth => {
+                if let Some(ref p18) = u18_plan {
+                    p18
+                } else if super::academy::trains_in_academy(career, p) {
+                    &academy_plan
+                } else {
+                    &plan
+                }
+            }
+            crate::model::SquadRole::Senior => &plan,
+        };
         let (sessions, load, trained) = player_day(career, p, day, played);
         let proneness = f32::from(p.hidden.injury_proneness);
-        let focus_idx = career.training.players[&id].focus.as_ref().and_then(|f| Attributes::NAMES.iter().position(|n| n == f));
+        let team_focus = match p.squad {
+            crate::model::SquadRole::Reserve => career.extra.develop.u21_training.as_ref().and_then(|tr| tr.players.get(&id)).and_then(|pt| pt.focus.as_ref()),
+            crate::model::SquadRole::Youth => career.extra.develop.u18_training.as_ref().and_then(|tr| tr.players.get(&id)).and_then(|pt| pt.focus.as_ref()),
+            crate::model::SquadRole::Senior => None,
+        };
+        let focus_idx = team_focus
+            .or(career.training.players[&id].focus.as_ref())
+            .and_then(|f| Attributes::NAMES.iter().position(|n| n == f));
         let role_key = role_of(career, p).info().key;
         let condition = career.players.get(&id).map(|s| s.condition).unwrap_or(1.0);
-        let intensity = career.training.intensity;
+        let intensity = match p.squad {
+            crate::model::SquadRole::Reserve => u21_intensity.unwrap_or(career.training.intensity),
+            crate::model::SquadRole::Youth => u18_intensity.unwrap_or(career.training.intensity),
+            crate::model::SquadRole::Senior => career.training.intensity,
+        };
         let pt = career.training.players.get_mut(&id).unwrap();
         pt.work.resize(Attributes::NAMES.len(), 0.0);
         // Work for this week's growth.
@@ -2373,9 +2407,11 @@ pub fn view_for(world: &World, career: &Career, team: Option<&str>) -> TrainingV
             None => p.squad == crate::model::SquadRole::Senior || p.squad == crate::model::SquadRole::Youth,
         })
         .map(|p| {
-            let pt = t.players.get(&p.id).unwrap_or(&fresh);
+            let live_pt = career.training.players.get(&p.id).unwrap_or(&fresh);
+            let team_pt = t.players.get(&p.id);
+            let pt = team_pt.unwrap_or(live_pt);
             let state = career.players.get(&p.id).cloned().unwrap_or_default();
-            let ratio = if pt.chronic > 0.05 { pt.acute / pt.chronic } else { 1.0 };
+            let ratio = if live_pt.chronic > 0.05 { live_pt.acute / live_pt.chronic } else { 1.0 };
             let day = injury_chance(ratio, state.condition, t.intensity, pt.load, f32::from(p.hidden.injury_proneness), medical);
             let risk_week = 1.0 - (1.0 - day).powi(6);
             let risk = if state.injury_days > 0 {
@@ -2389,7 +2425,7 @@ pub fn view_for(world: &World, career: &Career, team: Option<&str>) -> TrainingV
             };
             let role = pt.role.unwrap_or_else(|| role_of(career, p));
             let age = world.age(&p.person);
-            let verdict = verdict(pt.season_change, age, p);
+            let verdict = verdict(live_pt.season_change, age, p);
             TrainingPlayer {
                 id: p.id,
                 name: p.person.full_name(),
@@ -2400,23 +2436,23 @@ pub fn view_for(world: &World, career: &Career, team: Option<&str>) -> TrainingV
                 unit: unit_of(t, p),
                 unit_set: pt.unit.is_some(),
                 load: pt.load,
-                focus: pt.focus.clone(),
+                focus: pt.focus.clone().or_else(|| live_pt.focus.clone()),
                 role,
                 role_set: pt.role.is_some(),
                 learn: pt.learn,
                 mentor: pt.mentor,
                 condition: state.condition,
-                sharpness: pt.sharpness,
-                freshness: Freshness::of(pt.jaded),
+                sharpness: live_pt.sharpness,
+                freshness: Freshness::of(live_pt.jaded),
                 injury_days: state.injury_days,
-                acute: pt.acute,
-                chronic: pt.chronic,
+                acute: live_pt.acute,
+                chronic: live_pt.chronic,
                 ratio,
                 risk_week,
                 risk: risk.into(),
-                last_load: pt.last_load,
-                season_change: pt.season_change,
-                attributes: Attributes::NAMES.iter().zip(p.attributes.values()).zip(pt.progress.iter()).map(|((n, v), pr)| (n.to_string(), v, *pr)).collect(),
+                last_load: live_pt.last_load,
+                season_change: live_pt.season_change,
+                attributes: Attributes::NAMES.iter().zip(p.attributes.values()).zip(live_pt.progress.iter()).map(|((n, v), pr)| (n.to_string(), v, *pr)).collect(),
                 verdict,
             }
         })

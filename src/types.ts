@@ -159,6 +159,7 @@ export interface ClubDetail {
   owner: OwnerView | null;
   rivals: [Id, string][];
   squad: PlayerRow[];
+  reserves?: PlayerRow[];
   youth: PlayerRow[];
   staff: StaffRow[];
   wage_bill_weekly: number;

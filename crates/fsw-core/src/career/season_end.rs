@@ -227,20 +227,24 @@ pub(super) fn rollover(world: &mut World, career: &mut Career, pack: &Pack) {
         }
     }
     for i in 0..world.players.len() {
-        let (club, expired, age, ability, youth) = {
+        let (club, expired, age, ability, potential, squad_role) = {
             let p = &world.players[i];
             let expired = p.contract.as_ref().map(|c| c.expires < today).unwrap_or(false);
-            (p.club_id, expired, world.age(&p.person), p.ability, p.squad == SquadRole::Youth)
+            (p.club_id, expired, world.age(&p.person), p.ability, p.hidden.potential, p.squad)
         };
         let Some(club) = club else { continue };
         if !expired {
             continue;
         }
+        let youth = squad_role == SquadRole::Youth;
+        let reserve = squad_role == SquadRole::Reserve;
         let keep = if youth {
             true
         } else if club == user && career.seat.trades() {
             // The manager renews contracts himself during the season.
             false
+        } else if reserve {
+            age <= 22 && (potential >= median(club) + 2 || ability + 8 >= median(club)) && rng.chance(AI_RENEW())
         } else if club == user {
             ability + 4 >= median(club) && age < 34
         } else {
@@ -258,7 +262,7 @@ pub(super) fn rollover(world: &mut World, career: &mut Career, pack: &Pack) {
             };
             if let Some(c) = p.contract.as_mut() {
                 c.expires = crate::date::Date::new(today.year + years - 1, 6, 30);
-                if !youth {
+                if !youth && !reserve {
                     c.wage_weekly = c.wage_weekly.max(wage_for(tier, p.ability) * 9 / 10);
                 }
             }
@@ -272,6 +276,7 @@ pub(super) fn rollover(world: &mut World, career: &mut Career, pack: &Pack) {
             released.push((p.id, club));
             p.club_id = None;
             p.contract = None;
+            p.squad = SquadRole::Senior;
         }
     }
     super::staffing::rollover(world, career);
@@ -372,17 +377,23 @@ pub(super) fn rollover(world: &mut World, career: &mut Career, pack: &Pack) {
         career.message("Club secretary", "Retirements", format!("Retired: {}.", user_retired.join(", ")));
     }
 
-    // Youth: graduates and a new intake.
+    // Youth (U18) -> U21 / Reserves or Senior graduation at age 19, and Reserve aging-out at 22+.
+    let club_has_reserves: std::collections::BTreeSet<Id> = world
+        .clubs
+        .iter()
+        .filter(|c| c.tier <= 3 && world.competition(c.competition_id).map(|l| l.playable).unwrap_or(true))
+        .map(|c| c.id)
+        .collect();
     let mut graduates_user = Vec::new();
+    let mut u21_grads_user = Vec::new();
+    let mut reserve_promoted_user = Vec::new();
     for p in world.players.iter_mut() {
-        if p.squad != SquadRole::Youth {
-            continue;
-        }
+        let Some(club) = p.club_id else { continue };
         let age = p.person.birth_date.age_on(today);
-        if age >= 19 {
-            let Some(club) = p.club_id else { continue };
+        if p.squad == SquadRole::Youth && age >= 19 {
             let tier = 4u8; // graduates sign a modest first deal
-            if p.ability + 10 >= median(club) || p.hidden.potential >= median(club) + 5 {
+            let has_res = club_has_reserves.contains(&club);
+            if p.ability + 4 >= median(club) || (!has_res && (p.ability + 10 >= median(club) || p.hidden.potential >= median(club) + 5)) {
                 p.squad = SquadRole::Senior;
                 if let Some(c) = p.contract.as_mut() {
                     c.wage_weekly = c.wage_weekly.max(wage_for(tier, p.ability) / 2);
@@ -391,6 +402,26 @@ pub(super) fn rollover(world: &mut World, career: &mut Career, pack: &Pack) {
                 if club == user {
                     graduates_user.push(p.person.full_name());
                 }
+            } else if has_res && (p.ability + 12 >= median(club) || p.hidden.potential >= median(club) + 3) {
+                p.squad = SquadRole::Reserve;
+                if let Some(c) = p.contract.as_mut() {
+                    c.wage_weekly = c.wage_weekly.max(wage_for(tier, p.ability) / 3);
+                    c.expires = crate::date::Date::new(today.year + 2, 6, 30);
+                }
+                if club == user {
+                    u21_grads_user.push(p.person.full_name());
+                }
+            } else {
+                p.club_id = None;
+                p.contract = None;
+                p.squad = SquadRole::Senior;
+            }
+        } else if p.squad == SquadRole::Reserve && age >= 22 {
+            if club == user || p.ability + 6 >= median(club) || p.hidden.potential >= median(club) + 6 {
+                p.squad = SquadRole::Senior;
+                if club == user {
+                    reserve_promoted_user.push(p.person.full_name());
+                }
             } else {
                 p.club_id = None;
                 p.contract = None;
@@ -398,9 +429,23 @@ pub(super) fn rollover(world: &mut World, career: &mut Career, pack: &Pack) {
             }
         }
     }
-    if !graduates_user.is_empty() {
+    if !graduates_user.is_empty() || !u21_grads_user.is_empty() {
         let from = super::academy::head(world, career, user).map(|s| s.person.full_name()).unwrap_or_else(|| "Youth coach".into());
-        career.message(&from, "Academy graduates", format!("Promoted to the senior squad at nineteen: {}.", graduates_user.join(", ")));
+        let mut parts = Vec::new();
+        if !graduates_user.is_empty() {
+            parts.push(format!("Promoted to the first team at nineteen: {}.", graduates_user.join(", ")));
+        }
+        if !u21_grads_user.is_empty() {
+            parts.push(format!("Moved up to U21 / Reserves at nineteen: {}.", u21_grads_user.join(", ")));
+        }
+        career.message(&from, "Academy graduates", parts.join(" "));
+    }
+    if !reserve_promoted_user.is_empty() {
+        career.message(
+            "U21 Coach",
+            "U21 / Reserves graduates",
+            format!("Aged out of U21s and moved to the senior squad (review for first team, loan, or transfer): {}.", reserve_promoted_user.join(", ")),
+        );
     }
     // An intake day that never ran this season (older saves) runs now.
     super::academy::catch_up(world, career, pack);

@@ -279,14 +279,16 @@ pub fn market_value_with_rep(p: &Player, age: u32, club_rep: Option<u8>) -> i64 
     let club_mult = club_rep.map(|r| 0.80 + 0.60 * (f64::from(r) / 100.0)).unwrap_or(0.85);
     let rep_mult = (player_mult * club_mult).clamp(0.65, 1.85);
     let caps_mult = 1.0 + (f64::from(p.caps.min(50)) / 50.0) * 0.12;
-    let youth_mult = if p.squad == SquadRole::Youth {
-        if p.hidden.potential >= 75 {
-            0.90
-        } else {
-            0.75
+    let youth_mult = match p.squad {
+        SquadRole::Youth => {
+            if p.hidden.potential >= 75 {
+                0.90
+            } else {
+                0.75
+            }
         }
-    } else {
-        1.0
+        SquadRole::Reserve => 0.75,
+        SquadRole::Senior => 1.0,
     };
     round_money(base * pos_mult * rep_mult * caps_mult * youth_mult)
 }
@@ -404,11 +406,63 @@ fn youth_size(world: &World, club: &Club) -> usize {
 
 fn reserve_size(world: &World, club: &Club) -> usize {
     let playable = world.competition(club.competition_id).map(|c| c.playable).unwrap_or(true);
-    if playable {
-        RESERVE_SQUAD()[tier_index(club.tier)]
+    if !playable {
+        return 0;
+    }
+    let base = RESERVE_SQUAD()[tier_index(club.tier)];
+    if base == 0 {
+        return 0;
+    }
+    let rep_adj: i32 = if club.reputation >= 80 {
+        3
+    } else if club.reputation >= 68 {
+        1
+    } else if club.reputation < 52 {
+        -3
     } else {
         0
+    };
+    (base as i32 + rep_adj).clamp(10, 22) as usize
+}
+
+/// One-time migration for saves created before U21 / Reserve squads existed:
+/// if no club in the world has any `SquadRole::Reserve` players, populate them for playable clubs.
+pub fn backfill_reserves(world: &mut World, pack: &crate::pack::Pack) -> usize {
+    if world.players.iter().any(|p| p.squad == SquadRole::Reserve) {
+        return 0;
     }
+    let today = world.meta.current_date.unwrap_or(world.meta.start_date);
+    let factory = super::PlayerFactory::new(pack, today);
+    let mut next_id = world.players.iter().map(|p| p.id).max().unwrap_or(0) + 1;
+    let mut rng = Rng::new(world.meta.seed ^ crate::rng::hash_str("backfill-reserves-v1"));
+    let clubs: Vec<(Id, u8, u8, String, usize, i8)> = world
+        .clubs
+        .iter()
+        .map(|c| (c.id, c.tier, c.reputation, c.nation.clone(), reserve_size(world, c), world.league_strength(c.id)))
+        .filter(|c| c.4 > 0)
+        .collect();
+    let mut added = 0usize;
+    for (club_id, tier, reputation, nation, count, league) in clubs {
+        let t = tier_index(tier);
+        let cs = club_strength(reputation, t, league);
+        let level = TIER_ABILITY()[t] + f64::from(league);
+        for &position in SQUAD_TEMPLATE.iter().take(count) {
+            let age = rng.range_u32(18, 21);
+            let target = rng.normal(level + cs * 0.5 - 10.0 - f64::from(21 - age) * 1.5, 5.5);
+            let mut p = factory.player_in(&nation, &mut rng, next_id, tier, position, target, age, Some(club_id), false);
+            p.squad = SquadRole::Reserve;
+            if let Some(c) = p.contract.as_mut() {
+                let wage = RESERVE_WAGE()[t] * rng.uniform(0.75, 1.35);
+                c.wage_weekly = ((wage / 50.0).round() as i64 * 50).max(50);
+                c.squad_number = None;
+            }
+            p.value = (p.value * 3) / 4;
+            world.players.push(p);
+            next_id += 1;
+            added += 1;
+        }
+    }
+    added
 }
 
 pub(super) fn generate_players(g: &mut Gen, world: &mut World) {

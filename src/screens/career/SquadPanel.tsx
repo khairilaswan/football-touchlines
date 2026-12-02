@@ -131,7 +131,7 @@ function contractTags(p: SquadRow) {
 }
 
 type View = "overview" | "depth" | "fitness" | "stats" | "contracts" | "charts";
-type Filter = "all" | "first" | "picked" | "unpicked" | "youth" | "loans";
+type Filter = "all" | "first" | "reserves" | "picked" | "unpicked" | "youth" | "loans";
 type PosGroup = "all" | "GK" | "DEF" | "MID" | "FWD";
 type StatusFilter = "all" | "available" | "unavailable" | "listed" | "expiring";
 
@@ -209,7 +209,7 @@ export default function SquadPanel({
   const [moods, setMoods] = useState<Map<Id, number>>(new Map());
   const [states, setStates] = useState<Record<string, StateView[]>>({});
   const [view, setView] = useState<View>("overview");
-  const [filter, setFilter] = useState<Filter>("all");
+  const [filter, setFilter] = useState<Filter>(() => (team && team !== "senior" ? "all" : "first"));
   const [posFilter, setPosFilter] = useState<PosGroup>("all");
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
   const [query, setQuery] = useState("");
@@ -312,8 +312,10 @@ export default function SquadPanel({
   const sorted = useMemo(() => {
     const q = query.trim().toLowerCase();
     const r = rows.filter((p) => {
-      if (filter === "first" && (p.youth || !!p.loaned_to)) return false;
-      if (filter === "youth" && !p.youth) return false;
+      const role = p.squad_role ?? (p.youth ? "youth" : "senior");
+      if (filter === "first" && (role !== "senior" || !!p.loaned_to)) return false;
+      if (filter === "reserves" && role !== "reserve") return false;
+      if (filter === "youth" && role !== "youth") return false;
       if (filter === "loans" && !p.loaned_to && !p.loan_from) return false;
       if (filter === "picked" && !pickedMap.has(p.id)) return false;
       if (filter === "unpicked" && pickedMap.has(p.id)) return false;
@@ -500,12 +502,23 @@ export default function SquadPanel({
           </div>
 
           <select value={filter} onChange={(e) => setFilter(e.target.value as Filter)} aria-label="Squad group">
-            <option value="all">Everyone</option>
-            <option value="first">First team</option>
-            <option value="picked">Picked (XI & Bench)</option>
-            <option value="unpicked">Not in matchday squad</option>
-            <option value="youth">Youth</option>
-            <option value="loans">Loans in and out</option>
+            {team && team !== "senior" ? (
+              <>
+                <option value="all">Full squad</option>
+                <option value="picked">Picked (XI & Bench)</option>
+                <option value="unpicked">Not in matchday squad</option>
+              </>
+            ) : (
+              <>
+                <option value="first">First team</option>
+                <option value="all">Everyone (Club-wide)</option>
+                <option value="picked">Picked (XI & Bench)</option>
+                <option value="unpicked">Not in matchday squad</option>
+                <option value="reserves">U21 / Reserves</option>
+                <option value="youth">Youth (U18)</option>
+                <option value="loans">Loans in and out</option>
+              </>
+            )}
           </select>
 
           <select value={posFilter} onChange={(e) => setPosFilter(e.target.value as PosGroup)} aria-label="Position line">

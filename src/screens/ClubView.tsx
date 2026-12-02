@@ -4,7 +4,7 @@ import type { ClubDetail, Id, PlayerRow } from "../types";
 import Crest from "../components/Crest";
 import Kit from "../components/Kit";
 
-type Tab = "squad" | "youth" | "staff";
+type Tab = "squad" | "reserves" | "youth" | "staff";
 
 function PlayerTable({ rows, onPlayer }: { rows: PlayerRow[]; onPlayer: (id: Id) => void }) {
   return (
@@ -174,14 +174,28 @@ export default function ClubView({
       </div>
 
       <nav className="tabs" role="tablist">
-        {(["squad", "youth", "staff"] as Tab[]).map((t) => (
+        {(["squad", "reserves", "youth", "staff"] as Tab[]).map((t) => (
           <button key={t} role="tab" aria-selected={tab === t} className={tab === t ? "active" : ""} onClick={() => setTab(t)}>
-            {label(t)} ({t === "squad" ? detail.squad.length : t === "youth" ? detail.youth.length : detail.staff.length})
+            {t === "reserves" ? "U21 / Reserves" : label(t)} (
+            {t === "squad"
+              ? detail.squad.length
+              : t === "reserves"
+                ? (detail.reserves?.length ?? 0)
+                : t === "youth"
+                  ? detail.youth.length
+                  : detail.staff.length}
+            )
           </button>
         ))}
       </nav>
 
       {tab === "squad" && <PlayerTable rows={detail.squad} onPlayer={onPlayer} />}
+      {tab === "reserves" &&
+        ((detail.reserves?.length ?? 0) > 0 ? (
+          <PlayerTable rows={detail.reserves!} onPlayer={onPlayer} />
+        ) : (
+          <p className="muted">This club does not run a separate U21 / Reserves squad.</p>
+        ))}
       {tab === "youth" &&
         (detail.youth.length ? (
           <PlayerTable rows={detail.youth} onPlayer={onPlayer} />
