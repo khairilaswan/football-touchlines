@@ -147,13 +147,15 @@ export default function TrainingPanel({
   const fam = view.familiarity.find(([f]) => f === view.formation)?.[1] ?? 0;
   const player = view.players.find((p) => p.id === picked) ?? null;
 
+  const isSubTeam = !!team && team !== "senior";
+
   return (
     <div className="training">
       <div className="page-head">
         <div>
-          <h1>Training</h1>
+          {!isSubTeam && <h1>Training</h1>}
           <p className="muted">
-            {view.delegate ? "Your assistant is running training" : "You are running training"} · {view.plan_name} · {label(view.intensity)} intensity
+            {view.delegate ? "Your coach is running training" : "You are running training"} · {view.plan_name} · {label(view.intensity)} intensity
           </p>
         </div>
         <span className="spacer" />

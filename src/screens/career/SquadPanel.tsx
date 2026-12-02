@@ -464,28 +464,28 @@ export default function SquadPanel({
   const hasFilters = filter !== "all" || posFilter !== "all" || statusFilter !== "all" || query.trim() !== "";
   const trailingExtras = activeExtras.filter((c) => c.key !== "picked");
 
+  const isSubTeam = !!team && team !== "senior";
+  const tabs: [View, string, (string | number)?, string?][] = [
+    ["overview", "Overview"],
+    ["depth", "Depth chart", undefined, "Visual squad planner: 1st choice, 2nd choice and top youth prospect at every position"],
+    ["fitness", "Fitness and status", counts.injured + counts.banned || undefined],
+    ["stats", "Season stats"],
+    ["contracts", "Contracts"],
+  ];
+  if (!isSubTeam) {
+    tabs.push(["charts", "Charts", undefined, "Happiness and hierarchy map, and every contract on a timeline"]);
+  }
+
   return (
     <>
       <header className="page-head spread">
-        <h1>Squad</h1>
+        {!isSubTeam && <h1>Squad</h1>}
         <span className="muted">
           {rows.length} players · wages {money(rows.reduce((s, p) => s + p.wage, 0))} / wk · {counts.injured} injured · {counts.banned} suspended
         </span>
       </header>
       <div className="squad-tools">
-        <Tabs
-          header
-          value={view}
-          onChange={setView}
-          tabs={[
-            ["overview", "Overview"],
-            ["depth", "Depth chart", undefined, "Visual squad planner: 1st choice, 2nd choice and top youth prospect at every position"],
-            ["fitness", "Fitness and status", counts.injured + counts.banned || undefined],
-            ["stats", "Season stats"],
-            ["contracts", "Contracts"],
-            ["charts", "Charts", undefined, "Happiness and hierarchy map, and every contract on a timeline"],
-          ]}
-        />
+        <Tabs header value={view} onChange={setView} tabs={tabs} />
       </div>
 
       {view !== "charts" && view !== "depth" && (
@@ -586,8 +586,8 @@ export default function SquadPanel({
       )}
 
       {view === "depth" && <SquadDepthPanel rows={rows} today={today} refresh={refresh} />}
-      {view === "charts" && <Visuals page="squad" refresh={rows.length} onPlayer={onPlayer} />}
-      {view === "contracts" && <Visuals page="squad" only={["contracts"]} refresh={rows.length} onPlayer={onPlayer} />}
+      {view === "charts" && !isSubTeam && <Visuals page="squad" refresh={rows.length} onPlayer={onPlayer} />}
+      {view === "contracts" && !isSubTeam && <Visuals page="squad" only={["contracts"]} refresh={rows.length} onPlayer={onPlayer} />}
       {view !== "charts" && view !== "depth" && (
         <table>
           <thead>

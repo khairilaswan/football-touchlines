@@ -406,6 +406,16 @@ export type Freshness = "fresh" | "tiring" | "jaded";
 
 export type TeamScope = "senior" | "reserve" | "youth";
 
+export interface YouthTeamConfig {
+  delegated: boolean;
+  mirror_tactic: boolean;
+  formation: string;
+  mentality: string;
+  training_focus: string;
+  training_intensity: string;
+  attend_next: boolean;
+}
+
 export interface SquadRow {
   id: Id;
   name: string;

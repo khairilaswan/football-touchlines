@@ -2293,6 +2293,45 @@ pub fn load_tactic_for(career: &mut Career, team: Option<&str>, name: &str) -> R
     }
 }
 
+/// Saves the specified team's active tactic under `name` in the club's saved tactics list.
+pub fn save_tactic_for(career: &mut Career, team: Option<&str>, name: &str) -> Result<(), String> {
+    if !career.seat.manager {
+        return Err("only the manager sets tactics".into());
+    }
+    let name = name.trim();
+    if name.is_empty() || name.len() > 24 {
+        return Err("give the tactic a short name".into());
+    }
+    let mut tactic = match team {
+        Some("reserve") => career
+            .extra
+            .develop
+            .u21_tactic
+            .clone()
+            .unwrap_or_else(|| career.clubs[&career.club_id].tactic.clone()),
+        Some("youth") => career
+            .extra
+            .develop
+            .u18_tactic
+            .clone()
+            .unwrap_or_else(|| career.clubs[&career.club_id].tactic.clone()),
+        _ => return save_tactic(career, name),
+    };
+    tactic.lineup.clear();
+    tactic.bench.clear();
+    tactic.auto_select = true;
+    let cs = career.clubs.get_mut(&career.club_id).ok_or("no club")?;
+    let full = cs.saved_tactics.len() >= crate::tactics::MAX_SAVED();
+    match cs.saved_tactics.iter_mut().find(|t| t.name == name) {
+        Some(t) => t.tactic = tactic,
+        None if full => {
+            return Err(format!("only {} tactics can be kept; delete one first", crate::tactics::MAX_SAVED()));
+        }
+        None => cs.saved_tactics.push(crate::tactics::SavedTactic { name: name.to_string(), tactic }),
+    }
+    Ok(())
+}
+
 impl Default for TeamSheet {
     fn default() -> Self {
         TeamSheet {

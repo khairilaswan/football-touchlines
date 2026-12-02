@@ -981,8 +981,17 @@ fn k_of_slot_valid(slot: u8) -> bool {
 /// opposition instructions and set-piece marking jobs stay behind: they
 /// belong to one squad.
 pub fn export_tactic(career: &Career, name: &str) -> Result<String, String> {
+    export_tactic_for(career, None, name)
+}
+
+pub fn export_tactic_for(career: &Career, team: Option<&str>, name: &str) -> Result<String, String> {
     let cs = career.clubs.get(&career.club_id).ok_or("no club")?;
-    let t = shareable(&cs.tactic);
+    let src = match team {
+        Some("reserve") => career.extra.develop.u21_tactic.as_ref().unwrap_or(&cs.tactic),
+        Some("youth") => career.extra.develop.u18_tactic.as_ref().unwrap_or(&cs.tactic),
+        _ => &cs.tactic,
+    };
+    let t = shareable(src);
     let doc = serde_json::json!({ "fsw_tactic": 1, "name": name, "tactic": t });
     serde_json::to_string_pretty(&doc).map_err(|e| e.to_string())
 }
@@ -1004,6 +1013,10 @@ pub fn shareable(tactic: &Tactic) -> Tactic {
 /// Reads a tactic exported with [`export_tactic`]; the club's line-up and
 /// takers are kept.
 pub fn import_tactic(career: &mut Career, text: &str) -> Result<String, String> {
+    import_tactic_for(career, None, text)
+}
+
+pub fn import_tactic_for(career: &mut Career, team: Option<&str>, text: &str) -> Result<String, String> {
     let v: serde_json::Value = serde_json::from_str(text.trim()).map_err(|_| "that is not a tactic file".to_string())?;
     if v.get("fsw_tactic").and_then(|x| x.as_u64()).is_none() {
         return Err("that is not a tactic file".into());
@@ -1011,13 +1024,26 @@ pub fn import_tactic(career: &mut Career, text: &str) -> Result<String, String> 
     let name = v.get("name").and_then(|x| x.as_str()).unwrap_or("Imported tactic").to_string();
     let t: Tactic =
         serde_json::from_value(v.get("tactic").cloned().ok_or("the file has no tactic")?).map_err(|e| format!("the tactic could not be read: {e}"))?;
-    let club = career.club_id;
-    let cs = career.clubs.get_mut(&club).ok_or("no club")?;
-    let keep = cs.tactic.clone();
-    let mut t = Tactic { lineup: keep.lineup, bench: keep.bench, auto_select: keep.auto_select, takers: keep.takers, ..t }.validated()?;
-    t.opposition.retain(|o| o.player.is_none());
-    cs.tactic = t;
-    Ok(name)
+    match team {
+        Some("reserve") | Some("youth") => {
+            let mut next = t.validated()?;
+            next.lineup.clear();
+            next.bench.clear();
+            next.auto_select = true;
+            next.opposition.retain(|o| o.player.is_none());
+            super::set_tactic_for(career, team, next)?;
+            Ok(name)
+        }
+        _ => {
+            let club = career.club_id;
+            let cs = career.clubs.get_mut(&club).ok_or("no club")?;
+            let keep = cs.tactic.clone();
+            let mut t = Tactic { lineup: keep.lineup, bench: keep.bench, auto_select: keep.auto_select, takers: keep.takers, ..t }.validated()?;
+            t.opposition.retain(|o| o.player.is_none());
+            cs.tactic = t;
+            Ok(name)
+        }
+    }
 }
 
 // ------------------------------------------------------------ the players

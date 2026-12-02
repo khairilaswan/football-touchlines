@@ -468,6 +468,44 @@ fn pick_scorers(rng: &mut Rng, eleven: &[&Player], gf: u8) -> Vec<Id> {
     scorers
 }
 
+fn tactic_mentality_mods(tactic: Option<&crate::tactics::Tactic>, cfg: &YouthTeamConfig, mirror: bool) -> (f64, f64) {
+    if let Some(t) = tactic {
+        // Mentality runs 0 (very defensive) .. 50 (balanced) .. 100 (very attacking).
+        let delta = (f64::from(t.instructions.mentality) - 50.0) / 50.0;
+        (delta * 0.24, delta * 0.18)
+    } else if !mirror {
+        mentality_goal_mods(&cfg.mentality)
+    } else {
+        (0.0, 0.0)
+    }
+}
+
+fn apply_manual_lineup<'a>(sorted_pool: Vec<&'a Player>, tactic: Option<&crate::tactics::Tactic>) -> Vec<&'a Player> {
+    let mut eleven: Vec<&'a Player> = Vec::with_capacity(11);
+    let mut seen: BTreeSet<Id> = BTreeSet::new();
+    if let Some(t) = tactic.filter(|t| !t.auto_select) {
+        for pid in t.lineup.iter().flatten() {
+            if eleven.len() >= 11 {
+                break;
+            }
+            if let Some(&p) = sorted_pool.iter().find(|p| p.id == *pid) {
+                if seen.insert(p.id) {
+                    eleven.push(p);
+                }
+            }
+        }
+    }
+    for p in sorted_pool {
+        if eleven.len() >= 11 {
+            break;
+        }
+        if seen.insert(p.id) {
+            eleven.push(p);
+        }
+    }
+    eleven
+}
+
 /// Full divisional U18 League matchday on Saturdays (Sept–Apr) (U3.1).
 fn u18_league_round(world: &World, career: &mut Career) {
     let club = career.club_id;
@@ -481,9 +519,10 @@ fn u18_league_round(world: &World, career: &mut Career) {
     let mut rng = Rng::new(career.seed ^ hash_str(&format!("u18-round-{today}")));
     let pairs = pair_round(&div_clubs, round);
     let cfg = career.extra.develop.u18_config.clone();
+    let team_tactic = career.extra.develop.u18_tactic.clone();
     let attended = career.extra.develop.attend_next || cfg.attend_next;
-    let mirror = career.extra.develop.mirror_tactic && cfg.mirror_tactic;
-    let (m_att, m_def) = if !mirror { mentality_goal_mods(&cfg.mentality) } else { (0.0, 0.0) };
+    let mirror = career.extra.develop.mirror_tactic && cfg.mirror_tactic && team_tactic.is_none();
+    let (m_att, m_def) = tactic_mentality_mods(team_tactic.as_ref(), &cfg, mirror);
     let mut user_match: Option<(Id, bool, u8, u8)> = None;
 
     for (h, a) in pairs {
@@ -508,13 +547,12 @@ fn u18_league_round(world: &World, career: &mut Career) {
     }
 
     let Some((opponent, home, gf, ga)) = user_match else { return };
-    let kids = youth(world, club);
+    let mut kids = youth(world, club);
     if kids.is_empty() {
         return;
     }
-    let mut eleven: Vec<&Player> = kids;
-    eleven.sort_by(|a, b| b.ability.cmp(&a.ability).then(a.id.cmp(&b.id)));
-    eleven.truncate(11);
+    kids.sort_by(|a, b| b.ability.cmp(&a.ability).then(a.id.cmp(&b.id)));
+    let eleven = apply_manual_lineup(kids, team_tactic.as_ref());
     let scorers = pick_scorers(&mut rng, &eleven, gf);
     let result = (gf as i32 - ga as i32).signum();
     let sharp_gain = if cfg.training_focus == "Match Sharpness" { 0.10 } else { 0.06 };
@@ -590,7 +628,9 @@ fn u21_league_round(world: &World, career: &mut Career) {
     let mut rng = Rng::new(career.seed ^ hash_str(&format!("u21-round-{today}")));
     let pairs = pair_round(&div_clubs, round + 3);
     let cfg = career.extra.develop.u21_config.clone();
-    let (m_att, m_def) = if !cfg.mirror_tactic { mentality_goal_mods(&cfg.mentality) } else { (0.0, 0.0) };
+    let team_tactic = career.extra.develop.u21_tactic.clone();
+    let mirror = cfg.mirror_tactic && team_tactic.is_none();
+    let (m_att, m_def) = tactic_mentality_mods(team_tactic.as_ref(), &cfg, mirror);
     let mut user_match: Option<(Id, bool, u8, u8)> = None;
 
     for (h, a) in pairs {
@@ -659,7 +699,7 @@ fn u21_league_round(world: &World, career: &mut Career) {
         };
         prio(b).cmp(&prio(a)).then(b.ability.cmp(&a.ability)).then(a.id.cmp(&b.id))
     });
-    pool.truncate(11);
+    let pool = apply_manual_lineup(pool, team_tactic.as_ref());
     let scorers = pick_scorers(&mut rng, &pool, gf);
     let result = (gf as i32 - ga as i32).signum();
     let sharp_gain = if cfg.training_focus == "Match Sharpness" { 0.16 } else { 0.12 };
@@ -1858,10 +1898,17 @@ fn page_youth_comps(world: &World, career: &Career) -> Page {
     }
 }
 
+pub fn team_config(career: &Career, team: &str) -> YouthTeamConfig {
+    match team {
+        "reserve" | "u21" => career.extra.develop.u21_config.clone(),
+        _ => career.extra.develop.u18_config.clone(),
+    }
+}
+
 fn team_cfg_mut<'a>(career: &'a mut Career, team: &str) -> Result<(&'a mut YouthTeamConfig, &'static str), String> {
     match team {
-        "u21" => Ok((&mut career.extra.develop.u21_config, "U21 / Reserves")),
-        "u18" => Ok((&mut career.extra.develop.u18_config, "U18 Squad")),
+        "u21" | "reserve" => Ok((&mut career.extra.develop.u21_config, "U21 / Reserves")),
+        "u18" | "youth" => Ok((&mut career.extra.develop.u18_config, "U18 Squad")),
         _ => Err("Unknown youth/reserve team.".into()),
     }
 }
@@ -1935,8 +1982,13 @@ pub fn run(world: &mut World, career: &mut Career, command: &str, args: &Value) 
             let (cfg, label) = team_cfg_mut(career, team)?;
             cfg.mirror_tactic = !cfg.mirror_tactic;
             let on = cfg.mirror_tactic;
-            if team == "u18" {
+            if matches!(team, "u18" | "youth") {
                 career.extra.develop.mirror_tactic = on;
+                if on {
+                    career.extra.develop.u18_tactic = None;
+                }
+            } else if on {
+                career.extra.develop.u21_tactic = None;
             }
             Ok(if on {
                 format!("{label} will mirror your first-team tactic.")

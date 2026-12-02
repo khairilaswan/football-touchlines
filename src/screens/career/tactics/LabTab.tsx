@@ -17,6 +17,7 @@ export default function LabTab({
   onPlayer,
   onImported,
   headToHead,
+  team,
 }: {
   /** The head-to-head preview and counter builder. */
   headToHead?: ReactNode;
@@ -27,6 +28,7 @@ export default function LabTab({
   reload: (l?: LabView) => void;
   onPlayer?: (id: Id) => void;
   onImported: (p: Promise<unknown>) => void;
+  team?: "senior" | "reserve" | "youth";
 }) {
   const [part, setPart] = useState<Part>("opponent");
   const [test, setTest] = useState<TestReport | null>(null);
@@ -317,7 +319,7 @@ export default function LabTab({
                   className="secondary small"
                   onClick={() =>
                     api
-                      .tacticExport(tactic.style ?? tactic.formation)
+                      .tacticExport(tactic.style ?? tactic.formation, team)
                       .then((t) => {
                         setText(t);
                         navigator.clipboard?.writeText(t).catch(() => undefined);
@@ -328,7 +330,7 @@ export default function LabTab({
                 >
                   Export
                 </button>
-                <button className="secondary small" disabled={disabled || !text.trim()} onClick={() => onImported(api.tacticImport(text))}>
+                <button className="secondary small" disabled={disabled || !text.trim()} onClick={() => onImported(api.tacticImport(text, team))}>
                   Import
                 </button>
               </div>

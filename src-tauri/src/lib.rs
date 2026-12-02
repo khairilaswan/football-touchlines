@@ -405,7 +405,7 @@ fn set_tactic(state: State<AppState>, tactic: Tactic, team: Option<String>) -> R
 fn saved_tactic(state: State<AppState>, action: String, name: String, team: Option<String>) -> Result<view::TacticView, String> {
     with_career(&state, |w, c, _| {
         match action.as_str() {
-            "save" => career::save_tactic(c, &name)?,
+            "save" => career::save_tactic_for(c, team.as_deref(), &name)?,
             "load" => career::load_tactic_for(c, team.as_deref(), &name)?,
             "delete" => career::delete_tactic(c, &name)?,
             _ => return Err("unknown action".into()),
@@ -469,16 +469,21 @@ fn set_piece_advice(state: State<AppState>) -> Result<SetPieceAdvice, String> {
 }
 
 #[tauri::command(async)]
-fn tactic_export(state: State<AppState>, name: String) -> Result<String, String> {
-    with_career(&state, |_, c, _| tactics_lab::export_tactic(c, &name))
+fn tactic_export(state: State<AppState>, name: String, team: Option<String>) -> Result<String, String> {
+    with_career(&state, |_, c, _| tactics_lab::export_tactic_for(c, team.as_deref(), &name))
 }
 
 #[tauri::command(async)]
-fn tactic_import(state: State<AppState>, text: String) -> Result<view::TacticView, String> {
+fn tactic_import(state: State<AppState>, text: String, team: Option<String>) -> Result<view::TacticView, String> {
     with_career(&state, |w, c, _| {
-        tactics_lab::import_tactic(c, &text)?;
-        Ok(view::tactic(w, c))
+        tactics_lab::import_tactic_for(c, team.as_deref(), &text)?;
+        Ok(view::tactic_for(w, c, team.as_deref()))
     })
+}
+
+#[tauri::command(async)]
+fn youth_team_config(state: State<AppState>, team: String) -> Result<fsw_core::career::extra::develop::YouthTeamConfig, String> {
+    with_career(&state, |_, c, _| Ok(fsw_core::career::extra::develop::team_config(c, &team)))
 }
 
 #[tauri::command(async)]
@@ -1000,6 +1005,7 @@ pub fn run() {
             set_piece_advice,
             tactic_export,
             tactic_import,
+            youth_team_config,
             promise_role,
             match_analysis,
             saved_tactic,

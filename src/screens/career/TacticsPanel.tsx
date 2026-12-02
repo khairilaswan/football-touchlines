@@ -269,10 +269,12 @@ export default function TacticsPanel({
     </select>
   );
 
+  const isSubTeam = !!team && team !== "senior";
+
   return (
     <>
       <header className="page-head spread">
-        <h1>Tactics</h1>
+        {!isSubTeam && <h1>Tactics</h1>}
         <div className="row tight" style={{ flexWrap: "wrap" }}>
           {!editable && <span className="muted">The manager picks the team. You can see the plan here.</span>}
           <label className="field" data-tip="A complete way of playing: shape, instructions and roles. Your line-up stays when the shape is the same.">
@@ -335,7 +337,7 @@ export default function TacticsPanel({
             </button>
           </form>
         )}
-        {editable && <LeanButtons disabled={disabled} onDone={(m) => (setNote(m), reloadView())} />}
+        {editable && !isSubTeam && <LeanButtons disabled={disabled} onDone={(m) => (setNote(m), reloadView())} />}
         {note && <span className="muted small">{note}</span>}
         {error && <span className="error">{error}</span>}
       </div>
@@ -658,7 +660,16 @@ export default function TacticsPanel({
       )}
       {tab === "in" && <PhaseSetups value={tactic.instructions} disabled={disabled} onChange={(i) => setInstructions(i, true)} />}
       {tab === "out" && <PaintZones value={tactic.instructions} disabled={disabled} onChange={(i) => setInstructions(i, true)} />}
-      {tab === "share" && <ShareTab library={view.custom_roles ?? []} onChanged={reloadView} />}
+      {tab === "share" &&
+        (isSubTeam ? (
+          <section className="card">
+            <p className="muted">
+              To export or import tactics for this squad safely without altering your First Team tactic, use the <strong>Lab → Compare &amp; Share</strong> tab or save/load from the <strong>Saved tactics</strong> bar above.
+            </p>
+          </section>
+        ) : (
+          <ShareTab library={view.custom_roles ?? []} onChanged={reloadView} />
+        ))}
 
       {tab === "set_pieces" && <SetPiecesTab tactic={tactic} slots={slots} lineup={lineup} squad={squad} disabled={disabled} commit={commit} opponents={view.opponent?.players} stats={lab?.routines} />}
 
@@ -682,12 +693,13 @@ export default function TacticsPanel({
           <LabTab
             lab={lab}
             tactic={tactic}
+            team={team}
             disabled={disabled}
             commit={commit}
             onPlayer={onPlayer}
             reload={(l) => (l ? setLab(l) : api.tacticsLab().then(setLab))}
             onImported={(p) => run(p as Promise<TacticView>)}
-            headToHead={<HeadToHead competition={competition} disabled={disabled} onApplied={reloadView} />}
+            headToHead={isSubTeam ? undefined : <HeadToHead competition={competition} disabled={disabled} onApplied={reloadView} />}
           />
         ) : (
           <p className="muted">The analyst is working…</p>
