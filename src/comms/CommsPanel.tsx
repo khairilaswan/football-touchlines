@@ -1,15 +1,23 @@
 import { useEffect, useState } from "react";
-import { money, niceDate } from "../api";
+import { listen } from "@tauri-apps/api/event";
+import { api, money, niceDate } from "../api";
 import Tabs from "../ui/Tabs";
+import Modal from "../ui/Modal";
 import ChatDialog from "../screens/career/ChatDialog";
 import { commsApi, METHOD_LABEL, PLACE_LABEL, SUBJECT_LABEL, whoKey } from "./api";
 import NegotiationDialog from "./NegotiationDialog";
 import StartTalkDialog from "./StartTalkDialog";
 import { LIVE, type CommsView, type Contact, type Opening } from "./types";
-import type { TalkKind } from "../types";
+import type { Id, TalkKind, TalkSummary } from "../types";
 import "./comms.css";
 
-type View = "people" | "requests" | "promises" | "contracts" | "public";
+type View = "people" | "requests" | "promises" | "contracts" | "public" | "history";
+
+const MEDIATE_PRESETS = [
+  "Clear the air between you two",
+  "Set up a mentoring partnership",
+  "Talk through your positional competition",
+];
 
 const GROUPS: [Contact["group"], string][] = [
   ["board", "Board"],
@@ -28,7 +36,7 @@ function moodWord(m: number | null) {
 }
 
 /**
- * People, requests, promises, contract talks and public posts in one place.
+ * People, requests, promises, contract talks, public posts and past talks in one place.
  * Pick someone and choose how to reach them: in person, by phone, through
  * someone else, on social media or through the press.
  */
@@ -37,8 +45,14 @@ export default function CommsPanel({ refresh, onChange }: { refresh: number; onC
   const [tab, setTab] = useState<View>("people");
   const [filter, setFilter] = useState("");
   const [contact, setContact] = useState<{ c: Contact; initial?: Partial<Opening> } | null>(null);
-  const [chat, setChat] = useState<{ kind: TalkKind; opening?: Opening } | null>(null);
+  const [chat, setChat] = useState<{ kind: TalkKind; opening?: Opening; resumeId?: number } | null>(null);
   const [neg, setNeg] = useState<number | null>(null);
+  const [talks, setTalks] = useState<TalkSummary[]>([]);
+  const [mediateOpen, setMediateOpen] = useState(false);
+  const [medA, setMedA] = useState<Id | "">("");
+  const [medB, setMedB] = useState<Id | "">("");
+  const [medReason, setMedReason] = useState(MEDIATE_PRESETS[0]);
+  const [medBusy, setMedBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [stamp, setStamp] = useState(0);
 
@@ -47,7 +61,28 @@ export default function CommsPanel({ refresh, onChange }: { refresh: number; onC
       .view()
       .then(setView)
       .catch((e) => setError(String(e)));
+    api
+      .talkList()
+      .then(setTalks)
+      .catch(() => {});
   }, [refresh, stamp]);
+
+  useEffect(() => {
+    let alive = true;
+    const unlisten = listen<number>("talk-changed", () => {
+      if (!alive) return;
+      api
+        .talkList()
+        .then((list) => {
+          if (alive) setTalks(list);
+        })
+        .catch(() => {});
+    });
+    return () => {
+      alive = false;
+      unlisten.then((fn) => fn()).catch(() => {});
+    };
+  }, []);
 
   const reload = () => {
     setStamp((s) => s + 1);
@@ -59,7 +94,36 @@ export default function CommsPanel({ refresh, onChange }: { refresh: number; onC
   const byWho = (w: Contact["who"]) => view.contacts.find((c) => whoKey(c.who) === whoKey(w));
   const live = view.negotiations.filter((n) => LIVE.includes(n.status));
   const openPromises = view.commitments.filter((c) => c.status === "open");
+  const openTalks = talks.filter((t) => t.open && t.kind.kind !== "press");
+  const squadPlayers = view.contacts
+    .filter((c) => c.group === "squad" && c.who.kind === "player")
+    .map((c) => ({ id: (c.who as { kind: "player"; id: Id }).id, name: c.name, role: c.role, mood: c.mood }));
   const q = filter.trim().toLowerCase();
+
+  const openMediationModal = () => {
+    setError(null);
+    if (squadPlayers.length >= 2) {
+      setMedA(squadPlayers[0].id);
+      setMedB(squadPlayers[1].id);
+    }
+    setMedReason(MEDIATE_PRESETS[0]);
+    setMediateOpen(true);
+  };
+
+  const launchMediation = async () => {
+    if (medA === "" || medB === "" || medA === medB || medBusy) return;
+    setMedBusy(true);
+    setError(null);
+    try {
+      const started = await api.talkStartMediation(medA, medB, medReason.trim() || null);
+      setMediateOpen(false);
+      setChat({ kind: started.kind, resumeId: started.id });
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      setMedBusy(false);
+    }
+  };
 
   return (
     <>
@@ -77,6 +141,7 @@ export default function CommsPanel({ refresh, onChange }: { refresh: number; onC
           ["promises", "Promises and actions", openPromises.length || undefined],
           ["contracts", "Contract talks", live.length || undefined],
           ["public", "Public posts"],
+          ["history", "Past talks", openTalks.length || undefined, "Resume open talks or review transcripts of past conversations"],
         ]}
         value={tab}
         onChange={setTab}
@@ -86,6 +151,11 @@ export default function CommsPanel({ refresh, onChange }: { refresh: number; onC
         <>
           <div className="row tight wrap">
             <input className="grow" placeholder="Find someone…" value={filter} onChange={(e) => setFilter(e.target.value)} />
+            {squadPlayers.length >= 2 && (
+              <button type="button" className="secondary" onClick={openMediationModal} data-tip="Bring two squad players into your office together to clear the air or pair them up for mentoring.">
+                Mediate / Pair up
+              </button>
+            )}
             {view.can_meet_team && (
               <button onClick={() => setChat({ kind: { kind: "team" }, opening: { method: "team_meeting", subject: "performance", urgent: false } })} data-tip="Talk to the whole senior squad. Best at the training ground.">
                 Call a team meeting
@@ -274,6 +344,95 @@ export default function CommsPanel({ refresh, onChange }: { refresh: number; onC
         </section>
       )}
 
+      {tab === "history" && (
+        <section className="card">
+          <h3>Past talks</h3>
+          <p className="small muted">Open conversations can be picked up where you left off; closed conversations can be reviewed any time.</p>
+          {talks.length === 0 && <p className="small muted">No conversations recorded yet.</p>}
+          <table className="contacts">
+            <tbody>
+              {talks.map((t) => (
+                <tr key={t.id}>
+                  <td>
+                    <strong>{t.with_name}</strong>{" "}
+                    <span className={`tag ${t.open ? "warn" : ""}`}>{t.open ? "Open" : "Closed"}</span>
+                    {t.summary && <div className="small muted">{t.summary}</div>}
+                  </td>
+                  <td className="small muted">{niceDate(t.date, false)}</td>
+                  <td className="end">
+                    <button
+                      type="button"
+                      className={t.open ? "small" : "secondary small"}
+                      onClick={() => setChat({ kind: t.kind, resumeId: t.id })}
+                    >
+                      {t.open ? "Resume" : "View"}
+                    </button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </section>
+      )}
+
+      {mediateOpen && (
+        <Modal
+          title="Mediate / Pair up two players"
+          onClose={() => setMediateOpen(false)}
+          footer={
+            <>
+              <button type="button" className="secondary" onClick={() => setMediateOpen(false)}>
+                Cancel
+              </button>
+              <button type="button" disabled={medBusy || medA === "" || medB === "" || medA === medB} onClick={launchMediation}>
+                {medBusy ? "Starting…" : "Call them in"}
+              </button>
+            </>
+          }
+        >
+          <p className="small muted">Bring two squad players into your office together to settle a disagreement, set up mentoring, or talk through competition for a place.</p>
+          <div className="row wrap tight">
+            <label className="neg-field grow">
+              <span>First player</span>
+              <select value={medA} onChange={(e) => setMedA(Number(e.target.value))}>
+                {squadPlayers.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.name} ({p.role})
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="neg-field grow">
+              <span>Second player</span>
+              <select value={medB} onChange={(e) => setMedB(Number(e.target.value))}>
+                {squadPlayers.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.name} ({p.role})
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
+          {medA !== "" && medA === medB && <p className="small warn-text">Pick two different players.</p>}
+          <div className="mediate-presets">
+            {MEDIATE_PRESETS.map((preset) => (
+              <button
+                key={preset}
+                type="button"
+                className={`chip small ${medReason === preset ? "active" : ""}`}
+                onClick={() => setMedReason(preset)}
+              >
+                {preset}
+              </button>
+            ))}
+          </div>
+          <label className="neg-field">
+            <span>Reason / focus</span>
+            <input value={medReason} maxLength={160} onChange={(e) => setMedReason(e.target.value)} placeholder="What do you want them to work through?" />
+          </label>
+        </Modal>
+      )}
+
       {contact && (
         <StartTalkDialog
           contact={contact.c}
@@ -294,6 +453,7 @@ export default function CommsPanel({ refresh, onChange }: { refresh: number; onC
         <ChatDialog
           kind={chat.kind}
           opening={chat.opening}
+          resumeId={chat.resumeId}
           onClose={(changed) => {
             setChat(null);
             if (changed) reload();

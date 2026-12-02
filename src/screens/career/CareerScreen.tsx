@@ -55,7 +55,7 @@ import LocationBar from "../../agenda/LocationBar";
 import OpenChatsPill from "../../talk/OpenChatsPill";
 import NextMatch from "./NextMatch";
 import V3TopBar from "./V3TopBar";
-import { clearChats } from "../../talk/openChats";
+import { clearChats, syncOpenChats } from "../../talk/openChats";
 import SavesDialog from "../../saves/SavesDialog";
 import ShortcutsHelp from "../../shortcuts/ShortcutsHelp";
 import { useCareerKeys } from "../../shortcuts/useCareerKeys";
@@ -170,9 +170,10 @@ export default function CareerScreen({
   const openStudioHub = () => window.dispatchEvent(new CustomEvent("fsw-studio-open"));
   const [optionsOpen, setOptionsOpen] = useState(false);
   const [talk, setTalk] = useState<TalkKind | null>(null);
-  // Open conversations belong to one career: start this one with none.
+  // Open conversations belong to one career: reset and hydrate any open talks saved in this career.
   useEffect(() => {
     clearChats();
+    api.talkList().then(syncOpenChats).catch(() => {});
   }, []);
 
   /** A conversation the player left open and has picked up again. */

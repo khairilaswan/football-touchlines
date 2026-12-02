@@ -146,3 +146,7 @@
 .modal.chat.chat2 .chat-who { display: flex; align-items: center; gap: 10px; }
 .modal.chat.chat2 .chat-who h2 { margin: 0; }
 .modal.chat.chat2 .member-who { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
+.room-list li.unheard .member-pick { border-color: var(--bar-low); }
+.room-list .unheard-tag { white-space: nowrap; font-size: 11px; }
+.press-room .reporter-act { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; }
+.press-room .call-on-btn { font-size: 11px; padding: 2px 7px; white-space: nowrap; }

@@ -1416,11 +1416,21 @@ pub fn send(world: &World, career: &mut Career, msg: Message) -> Result<Sent, St
         let replies = fan_replies(msg.tone, &to_name, &mut rng);
         let id = career.talk.comms.next_post;
         career.talk.comms.next_post += 1;
-        let p = Post { id, date: career.date, method: msg.method, about: Some(msg.to), about_name: Some(to_name.clone()), text, likes, replies };
+        let p = Post { id, date: career.date, method: msg.method, about: Some(msg.to), about_name: Some(to_name.clone()), text: text.clone(), likes, replies };
         career.talk.comms.posts.push(p.clone());
         let n = career.talk.comms.posts.len();
         if n > KEEP_POSTS {
             career.talk.comms.posts.drain(0..n - KEEP_POSTS);
+        }
+        if msg.method == Method::SocialMedia {
+            use crate::career::kickfeed::{self, Author, Draft as KfDraft, PostKind, Tone as KfTone};
+            let kf_tone = match msg.tone {
+                Tone::Criticise => KfTone::Angry,
+                Tone::Demand => KfTone::Critical,
+                Tone::Praise | Tone::Wishes | Tone::Support | Tone::Encourage => KfTone::Happy,
+            };
+            let kf = KfDraft::new(Author::Club(career.club_id), PostKind::Social, kf_tone, text, 3).topic("manager post");
+            kickfeed::publish(world, career, kf);
         }
         post = Some(p);
     }

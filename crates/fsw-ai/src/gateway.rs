@@ -263,6 +263,107 @@ impl Gateway {
         self.complete_in(cfg, cat, route, req, Lane::Talk).await
     }
 
+    /// Sends a conversation request while streaming accumulated text deltas to `on_text`
+    /// on OpenAI-compatible endpoints (llama.cpp, Ollama, LM Studio, OpenAI, etc., C1.14).
+    /// Falls back cleanly to non-streaming for Anthropic or cached hits.
+    pub async fn complete_streaming<F>(&self, cfg: &AiConfig, cat: &Catalogue, route: Route, req: &Request, mut on_text: F) -> Result<Completion, AiError>
+    where
+        F: FnMut(&str) + Send,
+    {
+        if route.kind != ProviderKind::Openai {
+            return self.complete_in(cfg, cat, route, req, Lane::Talk).await;
+        }
+        if self.over_budget(cfg, &route) {
+            return Err(AiError::Budget);
+        }
+        let adv = &cfg.advanced;
+        let tuned;
+        let req = if adv.system_prompt.trim().is_empty() && adv.history_turns.is_none() {
+            req
+        } else {
+            let mut r = req.clone();
+            if !adv.system_prompt.trim().is_empty() {
+                r.system = format!("{}\n\nThe player's own instructions (style only; the rules above still apply):\n{}", r.system, adv.system_prompt.trim());
+            }
+            if let Some(n) = adv.history_turns {
+                let keep = r.history.len().saturating_sub(n as usize);
+                r.history.drain(..keep);
+            }
+            tuned = r;
+            &tuned
+        };
+        let key = Self::cache_key(&route, req) ^ {
+            let mut h = std::collections::hash_map::DefaultHasher::new();
+            serde_json::to_string(adv).unwrap_or_default().hash(&mut h);
+            h.finish()
+        };
+        if let Some(c) = self.cache.lock().unwrap().0.get(&key).cloned().filter(|_| adv.cache) {
+            self.meter.lock().unwrap().cache_hits += 1;
+            return Ok(Completion { cached: true, millis: 0, ..c });
+        }
+        let slots = if cfg.mode == Mode::Local { cfg.engine_slots() } else { cfg.parallel.clamp(1, 16) } as usize;
+        let _turn = self.slots.take(slots, None).await;
+        let started = std::time::Instant::now();
+        let timeout = Duration::from_secs(if route.local { cfg.timeout_secs.max(60) } else { cfg.timeout_secs.max(5) });
+        let reserve = adv.max_reply_tokens.unwrap_or(if adv.thinking { 2048 } else { 512 });
+        let room = |limit: u32| (limit.saturating_sub(reserve) as f64 * 0.9) as u32;
+        let sized;
+        let req = if cfg.mode == Mode::Local && cfg.context > 0 && crate::fit::tokens(req) > room(cfg.context) {
+            sized = crate::fit::fit(req, room(cfg.context));
+            &sized
+        } else {
+            req
+        };
+        let call = async {
+            match self.openai_stream(&route, req, adv, &mut on_text).await {
+                Err(AiError::Http(e)) if crate::fit::is_overflow(&e) => {
+                    let limit = crate::fit::overflow_limit(&e).unwrap_or_else(|| crate::fit::tokens(req) * 3 / 4);
+                    self.openai_stream(&route, &crate::fit::fit(req, room(limit)), adv, &mut on_text).await
+                }
+                r => r,
+            }
+        };
+        let result = match tokio::time::timeout(timeout, call).await {
+            Ok(r) => r,
+            Err(_) => Err(AiError::Timeout),
+        };
+        let mut m = self.meter.lock().unwrap();
+        match result {
+            Ok(mut c) => {
+                c.millis = started.elapsed().as_millis() as u64;
+                if c.tokens_per_sec.is_none() && c.output_tokens > 0 && c.millis > 0 {
+                    c.tokens_per_sec = Some(((c.output_tokens as f64 / (c.millis as f64 / 1000.0)) * 10.0).round() as f32 / 10.0);
+                }
+                m.calls += 1;
+                m.session_in += c.input_tokens;
+                m.session_out += c.output_tokens;
+                m.season_in += c.input_tokens;
+                m.season_out += c.output_tokens;
+                if let Some((pi, po)) = cat.price(&route.provider, &route.model) {
+                    let cost = (c.input_tokens as f64 * pi + c.output_tokens as f64 * po) / 1e6;
+                    m.session_cost += cost;
+                    m.season_cost += cost;
+                }
+                m.last_error = None;
+                drop(m);
+                let mut cache = self.cache.lock().unwrap();
+                cache.0.insert(key, c.clone());
+                cache.1.push_back(key);
+                if cache.1.len() > CACHE_SIZE {
+                    if let Some(old) = cache.1.pop_front() {
+                        cache.0.remove(&old);
+                    }
+                }
+                Ok(c)
+            }
+            Err(e) => {
+                m.failures += 1;
+                m.last_error = Some(e.to_string());
+                Err(e)
+            }
+        }
+    }
+
     /// Sends a request in a lane (see the module notes).
     pub async fn complete_in(&self, cfg: &AiConfig, cat: &Catalogue, route: Route, req: &Request, lane: Lane) -> Result<Completion, AiError> {
         if self.over_budget(cfg, &route) {
@@ -393,13 +494,13 @@ impl Gateway {
         Ok(v)
     }
 
-    async fn openai(&self, route: &Route, req: &Request, adv: &Advanced) -> Result<Completion, AiError> {
+    fn openai_body(route: &Route, req: &Request, adv: &Advanced, stream: bool) -> Value {
         let mut messages = vec![json!({"role": "system", "content": req.system})];
         for (user, text) in &req.history {
             messages.push(json!({"role": if *user { "user" } else { "assistant" }, "content": text}));
         }
         messages.push(json!({"role": "user", "content": req.user}));
-        let mut body = json!({"model": route.model, "messages": messages, "stream": false});
+        let mut body = json!({"model": route.model, "messages": messages, "stream": stream});
         if route.provider == "openai" {
             body["max_completion_tokens"] = json!(adv.max_reply_tokens.unwrap_or(1024));
             if adv.thinking {
@@ -422,6 +523,11 @@ impl Gateway {
         if let Some(p) = adv.top_p {
             body["top_p"] = json!(p.clamp(0.0, 1.0));
         }
+        body
+    }
+
+    async fn openai(&self, route: &Route, req: &Request, adv: &Advanced) -> Result<Completion, AiError> {
+        let body = Self::openai_body(route, req, adv, false);
         let mut headers = Vec::new();
         if let Some(k) = &route.key {
             headers.push(("Authorization", format!("Bearer {k}")));
@@ -445,6 +551,70 @@ impl Gateway {
             millis: 0,
             tokens_per_sec: tps,
         })
+    }
+
+    async fn openai_stream<F: FnMut(&str)>(&self, route: &Route, req: &Request, adv: &Advanced, on_text: &mut F) -> Result<Completion, AiError> {
+        use futures_util::StreamExt;
+        let body = Self::openai_body(route, req, adv, true);
+        let url = format!("{}/chat/completions", route.base_url.trim_end_matches('/'));
+        let mut r = self.http.post(&url).json(&body);
+        if let Some(k) = &route.key {
+            r = r.header("Authorization", format!("Bearer {k}"));
+        }
+        let resp = r.send().await.map_err(|e| if e.is_timeout() { AiError::Timeout } else { AiError::Http(format!("could not reach {url}: {e}")) })?;
+        let status = resp.status();
+        if !status.is_success() {
+            let v: Value = resp.json().await.unwrap_or_default();
+            let msg = v["error"]["message"].as_str().or(v["error"].as_str()).unwrap_or("request failed");
+            return Err(AiError::Http(format!("{status}: {msg}")));
+        }
+        let mut text = String::new();
+        let mut buf = String::new();
+        let mut input_tokens = 0u64;
+        let mut output_tokens = 0u64;
+        let mut model = route.model.clone();
+        let mut tps: Option<f32> = None;
+        let mut stream = resp.bytes_stream();
+        while let Some(chunk) = stream.next().await {
+            let bytes = chunk.map_err(|e| AiError::Http(format!("stream read error: {e}")))?;
+            buf.push_str(&String::from_utf8_lossy(&bytes));
+            while let Some(nl) = buf.find('\n') {
+                let line = buf[..nl].trim().to_string();
+                buf.drain(..=nl);
+                let Some(data) = line.strip_prefix("data:").map(str::trim) else { continue };
+                if data.is_empty() || data == "[DONE]" {
+                    continue;
+                }
+                let Ok(v) = serde_json::from_str::<Value>(data) else { continue };
+                if let Some(m) = v["model"].as_str() {
+                    model = m.to_string();
+                }
+                if let Some(u) = v.get("usage") {
+                    if let Some(i) = u["prompt_tokens"].as_u64() {
+                        input_tokens = i;
+                    }
+                    if let Some(o) = u["completion_tokens"].as_u64() {
+                        output_tokens = o;
+                    }
+                }
+                if let Some(p) = v["timings"]["predicted_per_second"].as_f64().filter(|&x| x.is_finite() && x > 0.0) {
+                    tps = Some((p * 10.0).round() as f32 / 10.0);
+                }
+                if let Some(delta) = v["choices"][0]["delta"]["content"].as_str() {
+                    if !delta.is_empty() {
+                        text.push_str(delta);
+                        on_text(&text);
+                    }
+                }
+            }
+        }
+        if text.trim().is_empty() {
+            return Err(AiError::Http("empty reply".into()));
+        }
+        if output_tokens == 0 {
+            output_tokens = (text.len() as u64 / 4).max(1);
+        }
+        Ok(Completion { text, input_tokens, output_tokens, model, cached: false, millis: 0, tokens_per_sec: tps })
     }
 
     /// The Anthropic Messages API over plain HTTP.
@@ -528,4 +698,53 @@ pub async fn detect_local(http: &reqwest::Client, cat: &Catalogue) -> Vec<Found>
         out.push(Found { provider: p.id.clone(), base_url: p.base_url.clone(), models });
     }
     out
+}
+
+/// Incrementally extracts the spoken `"reply"` field from a streaming JSON
+/// response so the UI can render live dialogue while hiding JSON keys and the
+/// trailing `"changes"` verdict object (C1.14).
+pub fn extract_reply_prefix(raw: &str) -> Option<String> {
+    let key_idx = raw.find("\"reply\"")?;
+    let after_key = &raw[key_idx + "\"reply\"".len()..];
+    let colon = after_key.find(':')?;
+    let after_colon = after_key[colon + 1..].trim_start();
+    let body = after_colon.strip_prefix('"')?;
+    let mut out = String::with_capacity(body.len());
+    let mut chars = body.chars();
+    while let Some(c) = chars.next() {
+        match c {
+            '"' => break,
+            '\\' => match chars.next() {
+                Some('n') => out.push('\n'),
+                Some('r') => {}
+                Some('t') => out.push('\t'),
+                Some('"') => out.push('"'),
+                Some('\\') => out.push('\\'),
+                Some('/') => out.push('/'),
+                Some(other) => out.push(other),
+                None => break, // incomplete escape at end of chunk
+            },
+            other => out.push(other),
+        }
+    }
+    if out.is_empty() {
+        None
+    } else {
+        Some(out)
+    }
+}
+
+#[cfg(test)]
+mod stream_tests {
+    use super::extract_reply_prefix;
+
+    #[test]
+    fn extracts_partial_and_complete_reply_hiding_changes() {
+        assert_eq!(extract_reply_prefix("{\"rep"), None);
+        assert_eq!(extract_reply_prefix("{\"reply\": \"Boss, I'm"), Some("Boss, I'm".into()));
+        assert_eq!(
+            extract_reply_prefix("{\"reply\": \"Boss, \\\"honestly\\\" I want to start.\", \"changes\": {\"morale\": 2}}"),
+            Some("Boss, \"honestly\" I want to start.".into())
+        );
+    }
 }

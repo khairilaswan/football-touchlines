@@ -254,7 +254,8 @@ export const api = {
   aiStop: () => invoke<AiSettings>("ai_stop"),
   aiTest: (name?: string) => invoke<AiTest>("ai_test", { name: name ?? null }),
   talkStart: (kind: TalkKind) => invoke<TalkView>("talk_start", { kind }),
-  talkSay: (id: number, text: string, approach: Approach | null) => invoke<TalkView>("talk_say", { id, text, approach }),
+  talkSay: (id: number, text: string, approach: Approach | null, tone?: string | null) =>
+    invoke<TalkView>("talk_say", { id, text, approach, tone: tone ?? null }),
   talkSuggestReplies: (id: number) => invoke<import("./types").SuggestedReply[]>("talk_suggest_replies", { id }),
   talkFinish: (id: number) => invoke<TalkView>("talk_finish", { id }),
   /** Walk away from a talk face to face or a meeting before the end. */
@@ -262,6 +263,11 @@ export const api = {
   /** Raise an agenda item in a meeting under way. */
   meetingRaise: (id: number, topic: import("./agenda/types").Topic) => invoke<TalkView>("meeting_raise", { id, topic }),
   meetingFocus: (id: number, who: import("./types").Who | null) => invoke<TalkView>("meeting_focus", { id, who }),
+  /** Call on a specific journalist next in an open press conference. */
+  pressPickReporter: (id: number, reporterIdx: number) => invoke<TalkView>("press_pick_reporter", { id, reporterIdx }),
+  /** Start a two-player mediation / mentoring meeting in the manager's office. */
+  talkStartMediation: (playerA: Id, playerB: Id, reason?: string | null) =>
+    invoke<TalkView>("talk_start_mediation", { playerA, playerB, reason: reason ?? null }),
   talkList: () => invoke<TalkSummary[]>("talk_list"),
   talkGet: (id: number) => invoke<TalkView>("talk_get", { id }),
   knowledgePeople: (query: string) => invoke<Person[]>("knowledge_people", { query }),

@@ -922,9 +922,9 @@ pub fn opening(p: &Presser) -> Vec<Turn> {
             _ => "Eight",
         }
     );
-    out.push(Turn { user: false, text: line, tone: Some("room".into()), by_ai: false, note: None, speaker: None, pace: None, mood: None, deltas: Vec::new() });
+    out.push(Turn { user: false, text: line, tone: Some("room".into()), by_ai: false, note: None, speaker: None, pace: None, mood: None, deltas: Vec::new(), quote: None });
     if let (Some(q), Some(r)) = (&p.current, p.asker()) {
-        out.push(Turn { user: false, text: q.text.clone(), tone: None, by_ai: false, note: None, speaker: Some(speaker(r)), pace: None, mood: None, deltas: Vec::new() });
+        out.push(Turn { user: false, text: q.text.clone(), tone: None, by_ai: false, note: None, speaker: Some(speaker(r)), pace: None, mood: None, deltas: Vec::new(), quote: q.quote.clone() });
     }
     out
 }
@@ -1144,7 +1144,8 @@ fn answer_with(world: &World, career: &Career, conv: &Conversation, text: &str, 
     let p = conv.presser.as_ref()?;
     let q = p.current.clone()?;
     let r = p.reporters.get(q.by)?.clone();
-    let said = chat::press_line(text, a);
+    let (_, clean) = chat::parse_user_tone(text);
+    let said = chat::press_line(clean, a);
     let mut rng = Rng::new(career.seed ^ hash_str(&format!("press-{}-{}", conv.id, conv.turns.len())));
     let mut ans = Answer {
         approach: a,
@@ -1248,7 +1249,8 @@ fn answer_with(world: &World, career: &Career, conv: &Conversation, text: &str, 
                 short_quote(&old.text, 90)
             )
         };
-        ans.next = Some(Question { by, angle: Angle::Callback, text: t, about: q.about, follow_up: true, quote: Some(old.text.clone()) });
+        let quote_meta = format!("{} ({}) — \"{}\"", super::day_text(old.date), old.outlet, old.text);
+        ans.next = Some(Question { by, angle: Angle::Callback, text: t, about: q.about, follow_up: true, quote: Some(quote_meta) });
         ans.follow_up = true;
     } else if let Some(fq) = match follow {
         None => follow_up(&p2, a, &said, &q, &mut rng),
@@ -1516,10 +1518,11 @@ pub fn led_plan(world: &World, career: &Career, conv: &Conversation, text: &str,
         system.push_str(&format!("\nThe conference so far:\n{}", so_far.join("\n")));
     }
     let history: Vec<(bool, String)> = Vec::new();
+    let (_, clean_text) = chat::parse_user_tone(text);
     let user = format!(
         "The manager answers {}: \"{}\"\nNow write only the reporters' side as JSON. Do not answer for him or add to his answer.",
         r.name,
-        short_quote(&mentions::plain(text.trim()), 600)
+        short_quote(&mentions::plain(clean_text.trim()), 600)
     );
     let tokens = estimate(&system) + estimate(&user) + 12;
     Some(Plan {
@@ -1552,6 +1555,7 @@ pub fn apply(
 ) -> Result<ConversationView, String> {
     let i = career.talk.conversations.iter().position(|c| c.id == conv_id && c.open).ok_or("That conversation has ended.")?;
     let conv = career.talk.conversations[i].clone();
+    let (_, clean_text) = chat::parse_user_tone(text);
     // AI-led with an answer from the model: its verdict decides (a broken
     // one changes nothing). Otherwise the rules read the words.
     let verdict = match (&ai, led) {
@@ -1560,13 +1564,13 @@ pub fn apply(
     };
     let a = match &verdict {
         Some(v) => approach.filter(|a| *a == Approach::Goodbye).or(v.as_ref().and_then(|v| v.read_as)).unwrap_or(Approach::Calm),
-        None => approach.unwrap_or_else(|| if text.trim().is_empty() { Approach::Calm } else { chat::classify(conv.kind, text) }),
+        None => approach.unwrap_or_else(|| if clean_text.trim().is_empty() { Approach::Calm } else { chat::classify(conv.kind, clean_text) }),
     };
     if a == Approach::Goodbye {
         return chat::finish(world, career, conv_id);
     }
     let follow = verdict.as_ref().map(|v| v.as_ref().is_some_and(|v| v.follow_up));
-    let mut ans = answer_with(world, career, &conv, text, a, follow).ok_or("The press conference is over.")?;
+    let mut ans = answer_with(world, career, &conv, clean_text, a, follow).ok_or("The press conference is over.")?;
     let mut angle = None;
     let mut board_cap = None;
     if let Some(v) = &verdict {
@@ -1667,7 +1671,7 @@ pub fn apply(
     let mut stance_saved = None;
     {
         let c = &mut career.talk.conversations[i];
-        c.turns.push(Turn { user: true, text: ans.said.clone(), tone: None, by_ai: false, note: None, speaker: None, pace: None, mood: None, deltas: Vec::new() });
+        c.turns.push(Turn { user: true, text: ans.said.clone(), tone: None, by_ai: false, note: None, speaker: None, pace: None, mood: None, deltas: Vec::new(), quote: None });
         c.turns.push(Turn {
             user: false,
             text: reaction,
@@ -1678,9 +1682,46 @@ pub fn apply(
             pace: None,
             mood: None,
             deltas: Vec::new(),
+            quote: None,
         });
         if let Some(room) = &ans.room {
-            c.turns.push(Turn { user: false, text: room.clone(), tone: Some("room".into()), by_ai: false, note: None, speaker: None, pace: None, mood: None, deltas: Vec::new() });
+            c.turns.push(Turn { user: false, text: room.clone(), tone: Some("room".into()), by_ai: false, note: None, speaker: None, pace: None, mood: None, deltas: Vec::new(), quote: None });
+        }
+        // Journalist cross-talk: on heated/bold/blaming answers, another reporter chimes in (C1.21).
+        let fiery = matches!(a, Approach::BlamePlayers | Approach::MindGames | Approach::Confident) || ans.caught.is_some();
+        if fiery && p.reporters.len() > 1 && rng.chance(if ans.caught.is_some() { 0.7 } else { 0.35 }) {
+            let other = p
+                .reporters
+                .iter()
+                .enumerate()
+                .filter(|(idx, _)| *idx != q.by)
+                .max_by_key(|(_, rep)| match rep.style {
+                    Style::Tabloid => 4,
+                    Style::Hostile => 3,
+                    Style::Probing => 2,
+                    _ => 1,
+                })
+                .map(|(_, rep)| rep);
+            if let Some(orep) = other {
+                let quip = match a {
+                    Approach::BlamePlayers => pick(&mut rng, &["That's going straight on the back page.", "Won't go down quietly in that dressing room.", "Strong words about your own players."]),
+                    Approach::MindGames => pick(&mut rng, &["They'll be pinning that on the away dressing-room wall.", "Plenty of spice ahead of kick-off now.", "Fighting talk — let's see if they bite."]),
+                    Approach::Confident => pick(&mut rng, &["We'll keep a note of that quote for May.", "Big promise for the supporters there.", "Bold — let's see if the pitch matches it."]),
+                    _ => pick(&mut rng, &["That's quite a change of tune from earlier.", "Interesting — our readers will remember what you said before."]),
+                };
+                c.turns.push(Turn {
+                    user: false,
+                    text: quip.into(),
+                    tone: Some("aside".into()),
+                    by_ai: false,
+                    note: None,
+                    speaker: Some(speaker(orep)),
+                    pace: None,
+                    mood: None,
+                    deltas: Vec::new(),
+                    quote: None,
+                });
+            }
         }
         c.quotes.push((a, ans.said.clone()));
         if a != Approach::Other && !c.used.contains(&a) {
@@ -1719,10 +1760,7 @@ pub fn apply(
         }
         if let Some(nq) = pr.current.clone() {
             let nr = pr.reporters[nq.by].clone();
-            let mut qt = ai_question.unwrap_or(nq.text.clone());
-            if ans.last {
-                qt = format!("{qt}");
-            }
+            let qt = ai_question.unwrap_or(nq.text.clone());
             if let Some(cur) = pr.current.as_mut() {
                 cur.text = qt.clone();
             }
@@ -1737,6 +1775,7 @@ pub fn apply(
                     pace: None,
                     mood: None,
                     deltas: Vec::new(),
+                    quote: None,
                 });
             }
             c.turns.push(Turn {
@@ -1749,6 +1788,7 @@ pub fn apply(
                 pace: None,
                 mood: None,
                 deltas: Vec::new(),
+                quote: nq.quote.clone(),
             });
             c.with = Who::Journalist(nr.id);
             c.with_name = nr.name.clone();
@@ -1775,8 +1815,113 @@ pub fn apply(
             pace: None,
             mood: None,
             deltas: Vec::new(),
+            quote: None,
         });
         return chat::finish(world, career, conv_id);
+    }
+    let c = career.talk.conversations[i].clone();
+    Ok(chat::view(world, career, &c))
+}
+
+/// Lets the manager call on a specific journalist in the press room instead of
+/// the currently queued asker (C1.21). Dodging a hostile/probing journalist
+/// cools their warmth and slightly raises the room temperature.
+pub fn pick_reporter(world: &World, career: &mut Career, conv_id: u32, reporter_idx: usize) -> Result<ConversationView, String> {
+    let i = career.talk.conversations.iter().position(|c| c.id == conv_id && c.open).ok_or("That press conference has ended.")?;
+    let Some(pr) = career.talk.conversations[i].presser.as_mut() else {
+        return Err("Not a press conference.".into());
+    };
+    if reporter_idx >= pr.reporters.len() {
+        return Err("No such reporter in the room.".into());
+    }
+    let current_by = pr.current.as_ref().map(|q| q.by);
+    if current_by == Some(reporter_idx) {
+        let c = career.talk.conversations[i].clone();
+        return Ok(chat::view(world, career, &c));
+    }
+    // Dodging a hostile or probing reporter who currently has the floor heats the room slightly.
+    let mut skipped_note: Option<String> = None;
+    let mut skipped_jid: Option<Id> = None;
+    if let Some(prev_by) = current_by {
+        if let Some(prev_r) = pr.reporters.get_mut(prev_by) {
+            if matches!(prev_r.style, Style::Hostile | Style::Probing) {
+                prev_r.warmth = (prev_r.warmth - 1).clamp(-10, 10);
+                pr.heat = (pr.heat + 1).clamp(-10, 10);
+                skipped_jid = Some(prev_r.id);
+                skipped_note = Some(format!("You passed over {} — the room noticed.", prev_r.name));
+            }
+        }
+    }
+    // Pull a queued question from `reporter_idx` if one exists; otherwise pick a
+    // different queued question for them, or reassign the current question without duplicating it.
+    let next_q = if let Some(pos) = pr.queue.iter().position(|q| q.by == reporter_idx) {
+        let mut q = pr.queue.remove(pos);
+        if let Some(old) = pr.current.take() {
+            pr.queue.insert(0, old);
+        }
+        q.by = reporter_idx;
+        Some(q)
+    } else if !pr.queue.is_empty() {
+        let mut q = pr.queue.remove(0);
+        if let Some(old) = pr.current.take() {
+            pr.queue.push(old);
+        }
+        q.by = reporter_idx;
+        q.follow_up = false;
+        Some(q)
+    } else if let Some(mut cur) = pr.current.take() {
+        cur.by = reporter_idx;
+        cur.follow_up = false;
+        Some(cur)
+    } else {
+        None
+    };
+    let Some(nq) = next_q else {
+        let c = career.talk.conversations[i].clone();
+        return Ok(chat::view(world, career, &c));
+    };
+    let nr = pr.reporters[reporter_idx].clone();
+    pr.current = Some(nq.clone());
+    let c = &mut career.talk.conversations[i];
+    // Replace the pending unanswered question turn rather than stacking duplicates on repeated clicks.
+    if let Some(last) = c.turns.last() {
+        if !last.user && last.tone.is_none() && last.speaker.is_some() {
+            c.turns.pop();
+        }
+    }
+    if let Some(note) = skipped_note {
+        let dup = c.turns.last().is_some_and(|t| t.tone.as_deref() == Some("room") && t.text == note);
+        if !dup {
+            c.turns.push(Turn {
+                user: false,
+                text: note,
+                tone: Some("room".into()),
+                by_ai: false,
+                note: None,
+                speaker: None,
+                pace: None,
+                mood: None,
+                deltas: Vec::new(),
+                quote: None,
+            });
+        }
+    }
+    c.turns.push(Turn {
+        user: false,
+        text: nq.text,
+        tone: None,
+        by_ai: false,
+        note: None,
+        speaker: Some(speaker(&nr)),
+        pace: None,
+        mood: None,
+        deltas: Vec::new(),
+        quote: nq.quote,
+    });
+    c.with = Who::Journalist(nr.id);
+    c.with_name = nr.name.clone();
+    if let Some(jid) = skipped_jid {
+        relations::adjust(career, Who::Journalist(jid), Who::User, -1, 0, 0);
     }
     let c = career.talk.conversations[i].clone();
     Ok(chat::view(world, career, &c))

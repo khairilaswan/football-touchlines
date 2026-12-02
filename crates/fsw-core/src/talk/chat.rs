@@ -188,6 +188,9 @@ pub struct Turn {
     /// Compact stat-shift pills (e.g. ("Morale", -2), ("Respect", 1)) shown below the bubble (U7.6 Slide 6).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub deltas: Vec<(String, i32)>,
+    /// Optional previous quote being called back in a press conference (C1.21).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub quote: Option<String>,
 }
 
 /// How someone took an exchange, from what it moved: -2 (angry) to +2
@@ -299,7 +302,7 @@ pub struct Conversation {
 /// one of them (the one mentioned, or the one the subject suits best).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct Room {
-    /// The diary entry.
+    /// The diary entry (0 for ad-hoc team/mediation meetings not linked to a diary entry).
     pub entry: u32,
     pub title: String,
     /// What kind of talk the meeting is, for the approaches on offer.
@@ -307,9 +310,12 @@ pub struct Room {
     pub members: Vec<Member>,
     /// Who leads for the other side (the captain, the owner, the assistant).
     pub lead: Who,
-    /// The agenda item raised, if any (one per meeting).
+    /// Summary of agenda item(s) raised in this meeting.
     #[serde(default)]
     pub raised: Option<String>,
+    /// Agenda topics already raised (up to 3 per meeting, C1.7).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub raised_topics: Vec<agenda::Topic>,
     /// The person the player picked to talk to in the room list.
     #[serde(default)]
     pub pinned: Option<Who>,
@@ -340,6 +346,12 @@ pub struct Member {
     /// How they are taking it ("wants to wrap up", "sulking", "stormed out").
     #[serde(default)]
     pub state: Option<String>,
+    /// Per-member verdict totals so each attendee has their own cap in a meeting (C1.6).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub ai_moved: BTreeMap<String, f64>,
+    /// Per-member mood moved in this meeting (C1.6).
+    #[serde(default)]
+    pub mood_moved: i32,
 }
 
 fn full_patience() -> i32 {
@@ -469,6 +481,100 @@ pub struct ConversationView {
     pub language_course: Option<String>,
     /// Quick tone-aware reply suggestions the user can click to send or edit.
     pub suggested_replies: Vec<SuggestedReply>,
+    /// Pre-meeting Assistant Manager briefing bullets for meetings, owner talks, and negotiations (C1.22).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub briefing: Vec<String>,
+}
+
+fn build_briefing(world: &World, career: &Career, conv: &Conversation) -> Vec<String> {
+    if !conv.open || matches!(conv.kind, Kind::Press { .. }) {
+        return Vec::new();
+    }
+    let club = career.club_id;
+    let mut out = Vec::new();
+    let base = base_kind(conv);
+    let is_room = conv.room.is_some();
+    if !is_room && !matches!(base, Kind::Owner { .. } | Kind::Agent { .. }) {
+        return out;
+    }
+    match base {
+        Kind::Team => {
+            let unhappy = world.squad(club).filter(|p| p.squad == SquadRole::Senior && career.talk.mood(p.id) <= -20).count();
+            if unhappy > 0 {
+                out.push(format!("{unhappy} senior player{} currently unhappy — watch for pushback.", if unhappy == 1 { " is" } else { "s are" }));
+            } else {
+                let seniors: Vec<i32> = world.squad(club).filter(|p| p.squad == SquadRole::Senior).map(|p| i32::from(career.talk.mood(p.id))).collect();
+                let avg = if seniors.is_empty() { 0 } else { seniors.iter().sum::<i32>() / seniors.len() as i32 };
+                out.push(format!(
+                    "Dressing room mood is {} (avg {:+}) — no major grievances heading in.",
+                    if avg >= 20 { "high" } else if avg >= 0 { "settled" } else { "fragile" },
+                    avg
+                ));
+            }
+            let open_p = career
+                .talk
+                .comms
+                .commitments
+                .iter()
+                .filter(|c| c.kind == comms::CommitKind::Promise && c.status == comms::CommitStatus::Open)
+                .count();
+            if open_p > 0 {
+                out.push(format!("{open_p} open promise{} still being watched by the dressing room.", if open_p == 1 { " is" } else { "s are" }));
+            }
+            if let Some(won) = last_result(career) {
+                out.push(if won {
+                    "Coming off a win — heavy criticism may land poorly.".into()
+                } else {
+                    "Coming off a setback — the squad expects firm direction.".into()
+                });
+            }
+        }
+        Kind::Owner { .. } => {
+            let conf = career.clubs.get(&club).map(|c| c.board_confidence).unwrap_or(50.0).round() as i32;
+            out.push(format!(
+                "Board confidence sits at {conf}% ({}).",
+                if conf >= 65 { "secure" } else if conf >= 45 { "steady" } else { "fragile" }
+            ));
+            if let Some(cl) = world.club(club) {
+                out.push(format!("Club balance: £{:.1}M.", cl.finances.balance as f64 / 1_000_000.0));
+            }
+        }
+        Kind::Staff { .. } if is_room => {
+            let injured = world.squad(club).filter(|p| career.players.get(&p.id).is_some_and(|s| s.injury_days > 0)).count();
+            let fatigued = world
+                .squad(club)
+                .filter(|p| career.players.get(&p.id).is_some_and(|s| s.injury_days == 0 && s.condition < 0.80))
+                .count();
+            if injured > 0 || fatigued > 0 {
+                out.push(format!("Squad fitness: {injured} injured, {fatigued} fatigued (<80%)."));
+            }
+            let reports = career.scouting.opinions.len();
+            if reports > 0 {
+                out.push(format!("{reports} scouting opinion{} on file — @mention a player for a view.", if reports == 1 { "" } else { "s" }));
+            }
+        }
+        Kind::Agent { player } => {
+            if let Some(p) = world.player(player) {
+                let soften = career.talk.softening.get(&player).copied().unwrap_or(0);
+                if soften > 0 {
+                    out.push(format!("Agent already softened wages by {soften}% this season (cap {}%).", CONCESSION_CAP()));
+                }
+                if let Some(ag) = p.agent_id.and_then(|aid| world.agents.iter().find(|a| a.id == aid)) {
+                    if ag.greed >= 65 {
+                        out.push("Agent is money-driven — hardball risks losing trust.".into());
+                    } else if ag.personality.honesty < 35 {
+                        out.push("Agent has a reputation for bluffing rival interest.".into());
+                    }
+                }
+            }
+        }
+        Kind::Player { .. } if is_room => {
+            out.push("Mediation room: address either player by name or click them in the room list.".into());
+        }
+        _ => {}
+    }
+    out.truncate(3);
+    out
 }
 
 fn build_suggestions(world: &World, career: &Career, conv: &Conversation) -> Vec<SuggestedReply> {
@@ -601,16 +707,46 @@ pub fn view(world: &World, career: &Career, conv: &Conversation) -> Conversation
         None if conv.kind == Kind::Team => "Team meeting".to_string(),
         None => role_text(world, career, conv.with),
     };
-    let actions = if conv.open && conv.room.is_none() { super::actions::available(world, career, conv) } else { vec![] };
-    // A meeting's agenda: one item can be raised.
+    // Contextual actions work both 1-on-1 and inside meetings (targeting the pinned or active speaker, C1.9).
+    let actions = if conv.open {
+        if let Some(r) = &conv.room {
+            let focus_who = r.pinned.or(r.last_speaker).unwrap_or(r.lead);
+            let idx = r.members.iter().position(|m| m.who == focus_who && !m.left);
+            let mut target = seated(conv, idx);
+            if matches!(target.kind, Kind::Team) {
+                if let Who::Player(pid) = target.with {
+                    target.kind = Kind::Player { player: pid };
+                }
+            }
+            super::actions::available(world, career, &target)
+        } else {
+            super::actions::available(world, career, conv)
+        }
+    } else {
+        vec![]
+    };
+    // A meeting's agenda: up to 3 distinct items can be raised (both scheduled and ad-hoc team meetings, C1.5/C1.7).
     let agenda_items = match &conv.room {
-        Some(r) if conv.open && r.raised.is_none() => career
-            .agenda
-            .entries
-            .iter()
-            .find(|e| e.id == r.entry)
-            .map(|e| e.kind.topics(career.seat).into_iter().map(|t| (t, t.label().to_string(), t.tip().to_string())).collect())
-            .unwrap_or_default(),
+        Some(r) if conv.open && r.raised_topics.len() < 3 => {
+            let topics = if r.entry > 0 {
+                career
+                    .agenda
+                    .entries
+                    .iter()
+                    .find(|e| e.id == r.entry)
+                    .map(|e| e.kind.topics(career.seat))
+                    .unwrap_or_default()
+            } else if r.base == Kind::Team {
+                agenda::Kind::TeamMeeting.topics(career.seat)
+            } else {
+                Vec::new()
+            };
+            topics
+                .into_iter()
+                .filter(|t| !r.raised_topics.contains(t))
+                .map(|t| (t, t.label().to_string(), t.tip().to_string()))
+                .collect()
+        }
         _ => vec![],
     };
     let unheard = super::early::unheard(world, career, conv).into_iter().map(|(who, name, _)| Unheard { who, name }).collect();
@@ -630,6 +766,7 @@ pub fn view(world: &World, career: &Career, conv: &Conversation) -> Conversation
         .find(|c| c.who == conv.with)
         .map(|c| format!("Studying {} ({})", c.language, if c.club_paid { "club-funded" } else { "self-funded" }));
     let suggested_replies = build_suggestions(world, career, conv);
+    let briefing = build_briefing(world, career, conv);
     ConversationView {
         conv: conv.clone(),
         with_role,
@@ -641,6 +778,7 @@ pub fn view(world: &World, career: &Career, conv: &Conversation) -> Conversation
         language_note,
         language_course,
         suggested_replies,
+        briefing,
     }
 }
 
@@ -877,6 +1015,7 @@ fn begin(world: &World, career: &mut Career, kind: Kind, opening: Opening, check
                 pace: None,
                 mood: Some(-1),
                 deltas: Vec::new(),
+                quote: None,
             });
             conv.summary = Some(w.reason);
             push_conv(career, conv);
@@ -884,8 +1023,10 @@ fn begin(world: &World, career: &mut Career, kind: Kind, opening: Opening, check
             return Ok(id);
         }
     }
+    let mut request_reason: Option<String> = None;
     if let Some(r) = comms::answer_requests(career, with) {
         conv.request = Some(r.id);
+        request_reason = Some(r.reason.trim_start_matches("Came to your office: ").trim().to_string());
         conv.log.push(LogEntry { kind: LogKind::Info, text: format!("Answering their request: {}", r.reason) });
     } else if opening.urgent && checks {
         if let Some(note) = comms::judge_urgency(world, career, with, opening.subject) {
@@ -898,6 +1039,46 @@ fn begin(world: &World, career: &mut Career, kind: Kind, opening: Opening, check
     if checks && matches!(method, Method::FaceToFace | Method::TeamMeeting) && agenda::active(career) {
         agenda::spend_talk(career, if kind == Kind::Team { agenda::MEETING_HALF() } else { agenda::CHAT_HALF() });
         conv.timed = true;
+    }
+
+    // Unify ad-hoc Team Meetings with Diary Team Meetings by populating a multi-person Room (C1.5).
+    if kind == Kind::Team {
+        let mut squad_ids: Vec<Id> = world
+            .squad(career.club_id)
+            .filter(|p| p.squad == SquadRole::Senior && p.loan.is_none())
+            .map(|p| p.id)
+            .collect();
+        // Prioritise captain, unhappy players, and highest-ability senior voices (cap at 10 for readability).
+        let cap_id = captain(world, career);
+        squad_ids.sort_by_key(|&pid| {
+            let is_cap = Some(pid) == cap_id;
+            let unhappy = career.talk.mood(pid) <= -20;
+            let ability = world.player(pid).map(|p| p.ability).unwrap_or(0);
+            (std::cmp::Reverse(is_cap), std::cmp::Reverse(unhappy), std::cmp::Reverse(ability))
+        });
+        squad_ids.truncate(10);
+        let mut members: Vec<Member> = squad_ids.into_iter().map(|pid| member(world, career, Who::Player(pid), opening.urgent)).collect();
+        if let Some(asst) = world.club_staff(career.club_id).find(|s| s.role == StaffRole::AssistantManager) {
+            members.push(member(world, career, Who::Staff(asst.id), opening.urgent));
+        }
+        if !members.is_empty() {
+            let lead = cap_id.map(Who::Player).filter(|w| members.iter().any(|m| m.who == *w)).unwrap_or(members[0].who);
+            conv.with = lead;
+            conv.with_name = name(world, career, lead);
+            conv.room = Some(Room {
+                entry: 0,
+                title: "Team meeting".into(),
+                base: Kind::Team,
+                members,
+                lead,
+                raised: None,
+                raised_topics: Vec::new(),
+                pinned: None,
+                addressed: None,
+                last_speaker: Some(lead),
+                how: None,
+            });
+        }
     }
 
     // A press conference: a room of reporters.
@@ -917,39 +1098,61 @@ fn begin(world: &World, career: &mut Career, kind: Kind, opening: Opening, check
         }
     }
     let mut rng = Rng::new(career.seed ^ hash_str(&format!("conv-{id}-open")));
-    let opening_line = match kind {
-        Kind::Player { player } => {
-            let mood = career.talk.mood(player);
-            let key = if conv.request.is_some() {
-                "player_open_request"
-            } else if mood >= 15 {
-                "player_open_happy"
-            } else if mood <= -15 {
-                "player_open_unhappy"
-            } else {
-                "player_open"
-            };
-            fill(pick(key, &mut rng), world, career, &conv, "", "")
+    let opening_line = if let Some(reason) = request_reason.filter(|s| !s.is_empty()) {
+        // Context-aware opener: jump straight into why they asked for a word (C1.13).
+        match kind {
+            Kind::Player { .. } => format!("Thanks for seeing me, boss. {reason}"),
+            Kind::Staff { .. } => format!("Thanks for making time. {reason}"),
+            Kind::Owner { .. } => format!("Come in. {reason}"),
+            Kind::Agent { .. } => format!("Glad we could speak. {reason}"),
+            _ => reason,
         }
-        Kind::Agent { .. } => fill(pick("agent_open", &mut rng), world, career, &conv, "", ""),
-        Kind::Staff { .. } => fill(pick(if conv.request.is_some() { "staff_open_request" } else { "staff_open" }, &mut rng), world, career, &conv, "", ""),
-        Kind::Owner { .. } => fill(pick(if conv.request.is_some() { "owner_open_request" } else { "owner_open" }, &mut rng), world, career, &conv, "", ""),
-        Kind::Team => fill(pick("team_open", &mut rng), world, career, &conv, "", ""),
-        Kind::Guardian { player } => {
-            let pname = world.player(player).map(|p| p.person.first_name.clone()).unwrap_or_else(|| "my son".into());
-            format!("Thanks for calling. We always want what's best for {pname} — what did you have in mind?")
-        }
-        Kind::Press { .. } => {
-            conv.questions = questions(world, career, &mut rng);
-            if let Some(fid) = career.talk.press_due.take() {
-                crate::career::agenda::clear_post_match_press(career, fid);
+    } else {
+        match kind {
+            Kind::Player { player } => {
+                let mood = career.talk.mood(player);
+                let key = if mood >= 15 {
+                    "player_open_happy"
+                } else if mood <= -15 {
+                    "player_open_unhappy"
+                } else {
+                    "player_open"
+                };
+                fill(pick(key, &mut rng), world, career, &conv, "", "")
             }
-            conv.questions.remove(0)
+            Kind::Agent { .. } => fill(pick("agent_open", &mut rng), world, career, &conv, "", ""),
+            Kind::Staff { .. } => fill(pick("staff_open", &mut rng), world, career, &conv, "", ""),
+            Kind::Owner { .. } => fill(pick("owner_open", &mut rng), world, career, &conv, "", ""),
+            Kind::Team => fill(pick("team_open", &mut rng), world, career, &conv, "", ""),
+            Kind::Guardian { player } => {
+                let pname = world.player(player).map(|p| p.person.first_name.clone()).unwrap_or_else(|| "my son".into());
+                format!("Thanks for calling. We always want what's best for {pname} — what did you have in mind?")
+            }
+            Kind::Press { .. } => {
+                conv.questions = questions(world, career, &mut rng);
+                if let Some(fid) = career.talk.press_due.take() {
+                    crate::career::agenda::clear_post_match_press(career, fid);
+                }
+                conv.questions.remove(0)
+            }
         }
     };
     let opening_line = if method == Method::Phone && !matches!(kind, Kind::Press { .. }) { format!("Hello? {opening_line}") } else { opening_line };
     let note = conv.log.iter().find(|l| l.kind == LogKind::Warning).map(|l| l.text.clone());
-    conv.turns.push(Turn { user: false, text: opening_line, tone: None, by_ai: false, note, speaker: None, pace: None, mood: None, deltas: Vec::new() });
+    let opener_speaker = conv.room.as_ref().map(|_| conv.with_name.clone());
+    let opener_tone = if kind == Kind::Team { Some("room".into()) } else { None };
+    conv.turns.push(Turn {
+        user: false,
+        text: opening_line,
+        tone: opener_tone,
+        by_ai: false,
+        note,
+        speaker: if kind == Kind::Team { None } else { opener_speaker },
+        pace: None,
+        mood: None,
+        deltas: Vec::new(),
+        quote: None,
+    });
     push_conv(career, conv);
     Ok(id)
 }
@@ -967,11 +1170,15 @@ fn push_conv(career: &mut Career, conv: Conversation) {
 pub fn note_in(career: &mut Career, conv_id: u32, user_line: Option<String>, reply: Option<String>, log: Option<LogEntry>) {
     let Some(c) = career.talk.conversations.iter_mut().find(|c| c.id == conv_id && c.open) else { return };
     if let Some(u) = user_line {
-        c.turns.push(Turn { user: true, text: u, tone: None, by_ai: false, note: None, speaker: None, pace: None, mood: None, deltas: Vec::new() });
+        c.turns.push(Turn { user: true, text: u, tone: None, by_ai: false, note: None, speaker: None, pace: None, mood: None, deltas: Vec::new(), quote: None });
     }
     if let Some(r) = reply {
+        let speaker = c.room.as_ref().and_then(|room| {
+            let focus = room.pinned.or(room.last_speaker).unwrap_or(room.lead);
+            room.members.iter().find(|m| m.who == focus && !m.left).map(|m| m.name.clone())
+        });
         let note = log.as_ref().map(|l| l.text.clone()).filter(|t| *t != r);
-        c.turns.push(Turn { user: false, text: r, tone: None, by_ai: false, note, speaker: None, pace: None, mood: None, deltas: Vec::new() });
+        c.turns.push(Turn { user: false, text: r, tone: None, by_ai: false, note, speaker, pace: None, mood: None, deltas: Vec::new(), quote: None });
     }
     if let Some(l) = log {
         c.log.push(l);
@@ -1703,26 +1910,47 @@ pub fn ai_decides() -> bool {
 /// of the game matching the line to an approach first. Press conferences
 /// keep their own rules.
 pub fn prepare_led(world: &World, career: &Career, conv_id: u32, text: &str, approach: Option<Approach>, level: u8, led: bool) -> Result<Plan, String> {
+    prepare_led_with_tone(world, career, conv_id, text, approach, level, led, None)
+}
+
+/// [`prepare_led`] with an explicit delivery tone from the UI (preferred over
+/// embedding `[Tone: ...]` in `text`, C1.1).
+#[allow(clippy::too_many_arguments)]
+pub fn prepare_led_with_tone(
+    world: &World,
+    career: &Career,
+    conv_id: u32,
+    text: &str,
+    approach: Option<Approach>,
+    level: u8,
+    led: bool,
+    user_tone: Option<&str>,
+) -> Result<Plan, String> {
     let i = conv_index(career, conv_id)?;
+    let (legacy_tone, clean_text) = parse_user_tone(text);
+    let tone = user_tone.filter(|s| !s.trim().is_empty()).or(legacy_tone);
     if led && career.talk.conversations[i].presser.is_none() {
-        return prepare_ai_led(world, career, i, text, approach, level);
+        return prepare_ai_led(world, career, i, clean_text, approach, level, tone);
     }
     if career.talk.conversations[i].presser.is_some() {
         let conv = &career.talk.conversations[i];
         if led && super::press::ai_decides() && approach.is_none_or(|a| a != Approach::Goodbye) {
-            return super::press::led_plan(world, career, conv, text, level).ok_or_else(|| "The press conference is over.".to_string());
+            return super::press::led_plan(world, career, conv, clean_text, level).ok_or_else(|| "The press conference is over.".to_string());
         }
-        let a = approach.unwrap_or_else(|| if text.trim().is_empty() { Approach::Calm } else { classify(conv.kind, text) });
-        return super::press::plan(world, career, conv, text, a, level).ok_or_else(|| "The press conference is over.".to_string());
+        let a = approach.unwrap_or_else(|| if clean_text.trim().is_empty() { Approach::Calm } else { classify(conv.kind, clean_text) });
+        return super::press::plan(world, career, conv, clean_text, a, level).ok_or_else(|| "The press conference is over.".to_string());
     }
-    let mentioned = with_mentions(world, career, &career.talk.conversations[i], text);
-    let a = resolve_approach(&mentioned, text, approach);
-    let addr = super::room::address(world, career, &mentioned, text, a);
+    let mentioned = with_mentions(world, career, &career.talk.conversations[i], clean_text);
+    let a = resolve_approach(&mentioned, clean_text, approach);
+    let addr = super::room::address(world, career, &mentioned, clean_text, a);
     let conv = &seated(&mentioned, addr.as_ref().map(|x| x.speaker));
     let o = resolve(world, career, conv, a);
-    let said = user_line(conv, text, a);
+    let said = user_line(conv, clean_text, a);
     let fallback = template_reply(world, career, conv, &o);
-    let mut extra = turn_extra(world, career, conv, text, &o);
+    let mut extra = turn_extra(world, career, conv, clean_text, &o);
+    if let Some(t) = tone {
+        extra.push_str(&format!("\nThe manager spoke in a {t} tone."));
+    }
     if let (Some(ad), Some(room)) = (addr.as_ref(), mentioned.room.as_ref()) {
         if ad.how.personal() {
             extra.push_str(&format!("\nThe manager is speaking to you in particular ({}).", ad.how.label()));
@@ -1734,10 +1962,10 @@ pub fn prepare_led(world: &World, career: &Career, conv_id: u32, text: &str, app
             extra.push_str(&format!("\nThe manager was talking about {}, who is in the room.", talked_about.join(" and ")));
         }
         if level > 0 {
-            if let Some(asd) = super::room::aside(world, career, &mentioned, ad, text, a) {
+            if let Some(asd) = super::room::aside(world, career, &mentioned, ad, clean_text, a) {
                 let m = &room.members[asd.member];
                 extra.push_str(&format!(
-                    "\nAfter your reply, {} ({}) chips in: {}. Write their one short line in \"aside\" (in the JSON, beside \"reply\").",
+                    "\nAfter your reply, {} ({}) chips in reacting directly to what you just said: {}. Write their one short line in \"aside\" (in the JSON, beside \"reply\").",
                     m.name, m.role, asd.gist
                 ));
             }
@@ -1747,16 +1975,26 @@ pub fn prepare_led(world: &World, career: &Career, conv_id: u32, text: &str, app
     Ok(Plan { approach: a, prompt, fallback, led: false })
 }
 
-fn prepare_ai_led(world: &World, career: &Career, i: usize, text: &str, approach: Option<Approach>, level: u8) -> Result<Plan, String> {
+fn prepare_ai_led(
+    world: &World,
+    career: &Career,
+    i: usize,
+    text: &str,
+    approach: Option<Approach>,
+    level: u8,
+    user_tone: Option<&str>,
+) -> Result<Plan, String> {
     let mentioned = with_mentions(world, career, &career.talk.conversations[i], text);
-    // No keyword reading: a button is what the manager chose; typed words go to the model as they are.
+    // No keyword reading for the verdict itself; use a lightweight topic hint purely
+    // for multi-person room routing & asides (C1.2).
     let a = approach.unwrap_or(Approach::Other);
-    let addr = super::room::address(world, career, &mentioned, text, a);
+    let room_a = resolve_approach(&mentioned, text, approach);
+    let addr = super::room::address(world, career, &mentioned, text, room_a);
     let conv = &seated(&mentioned, addr.as_ref().map(|x| x.speaker));
     let said = user_line(conv, text, a);
     // Only used if the model fails: then the game's own rules run instead.
     let fallback = template_reply(world, career, conv, &resolve(world, career, conv, resolve_approach(conv, text, approach)));
-    let mut extra = led_extra(world, career, conv, text, approach);
+    let mut extra = led_extra(world, career, conv, text, approach, user_tone);
     if let (Some(ad), Some(room)) = (addr.as_ref(), mentioned.room.as_ref()) {
         if ad.how.personal() {
             extra.push_str(&format!("\nThe manager is speaking to you in particular ({}).", ad.how.label()));
@@ -1768,10 +2006,10 @@ fn prepare_ai_led(world: &World, career: &Career, i: usize, text: &str, approach
             extra.push_str(&format!("\nThe manager was talking about {}, who is in the room.", talked_about.join(" and ")));
         }
         if level > 0 {
-            if let Some(asd) = super::room::aside(world, career, &mentioned, ad, text, a) {
+            if let Some(asd) = super::room::aside(world, career, &mentioned, ad, text, room_a) {
                 let m = &room.members[asd.member];
                 extra.push_str(&format!(
-                    "\nAfter your reply, {} ({}) may chip in, if it fits: {}. Write their one short line in \"aside\" (in the JSON, beside \"reply\").",
+                    "\nAfter your reply, {} ({}) may chip in reacting directly to your reply, if it fits: {}. Write their one short line in \"aside\" (in the JSON, beside \"reply\").",
                     m.name, m.role, asd.gist
                 ));
             }
@@ -1784,10 +2022,13 @@ fn prepare_ai_led(world: &World, career: &Career, i: usize, text: &str, approach
 /// The per-turn context for an AI-led reply: what the manager chose, who
 /// was mentioned (with staff reports on them), the setting and the mood of
 /// the talk. Nothing here decides the outcome.
-fn led_extra(world: &World, career: &Career, conv: &Conversation, text: &str, approach: Option<Approach>) -> String {
+fn led_extra(world: &World, career: &Career, conv: &Conversation, text: &str, approach: Option<Approach>, user_tone: Option<&str>) -> String {
     let mut extra = String::new();
     if let Some(a) = approach.filter(|a| *a != Approach::Other) {
         extra.push_str(&format!("The manager chose to: {}.", a.label_for(conv.kind).to_lowercase()));
+    }
+    if let Some(t) = user_tone {
+        extra.push_str(&format!("\nThe manager delivered this in a {t} tone (judge whether that tone fits their words and your personality)."));
     }
     let now: Vec<Mention> = mentions::parse(world, career, text);
     if !now.is_empty() {
@@ -1977,17 +2218,35 @@ pub fn apply_led(
     ai: Option<NpcReply>,
     led: bool,
 ) -> Result<ConversationView, String> {
+    apply_led_with_tone(world, career, conv_id, text, approach, ai, led, None)
+}
+
+/// [`apply_led`] with an explicit delivery tone from the UI (C1.1).
+#[allow(clippy::too_many_arguments)]
+pub fn apply_led_with_tone(
+    world: &World,
+    career: &mut Career,
+    conv_id: u32,
+    text: &str,
+    approach: Option<Approach>,
+    ai: Option<NpcReply>,
+    led: bool,
+    explicit_tone: Option<&str>,
+) -> Result<ConversationView, String> {
     let i = conv_index(career, conv_id)?;
+    let (legacy_tone, clean_text) = parse_user_tone(text);
+    let user_tone = explicit_tone.filter(|s| !s.trim().is_empty()).or(legacy_tone);
     if career.talk.conversations[i].presser.is_some() {
-        return super::press::apply(world, career, conv_id, text, approach, ai, led && super::press::ai_decides());
+        return super::press::apply(world, career, conv_id, clean_text, approach, ai, led && super::press::ai_decides());
     }
     let led = led && ai.is_some();
-    let mentioned = with_mentions(world, career, &career.talk.conversations[i], text);
+    let mentioned = with_mentions(world, career, &career.talk.conversations[i], clean_text);
     career.talk.conversations[i].mentions = mentioned.mentions.clone();
-    let a = if led { approach.unwrap_or(Approach::Other) } else { resolve_approach(&mentioned, text, approach) };
-    let addr = super::room::address(world, career, &mentioned, text, a);
+    let a = if led { approach.unwrap_or(Approach::Other) } else { resolve_approach(&mentioned, clean_text, approach) };
+    let room_a = resolve_approach(&mentioned, clean_text, approach);
+    let addr = super::room::address(world, career, &mentioned, clean_text, room_a);
     let speaker = addr.as_ref().map(|x| x.speaker);
-    let aside = addr.as_ref().and_then(|ad| super::room::aside(world, career, &mentioned, ad, text, a));
+    let aside = addr.as_ref().and_then(|ad| super::room::aside(world, career, &mentioned, ad, clean_text, room_a));
     let conv = seated(&mentioned, speaker);
     if conv.room.is_some() {
         let c = &mut career.talk.conversations[i];
@@ -2008,7 +2267,6 @@ pub fn apply_led(
     let phone = conv.method == Method::Phone;
     let mut o = if led { Outcome { key: "other", ..Outcome::default() } } else { resolve(world, career, &conv, a) };
     let fallback = template_reply(world, career, &conv, &o);
-    let (user_tone, clean_text) = parse_user_tone(text);
     let said = user_line(&conv, clean_text, a);
     let mut npc_ends = false;
     // The model's verdict, read and capped (AI-led chats only).
@@ -2025,27 +2283,28 @@ pub fn apply_led(
             .or(recovered_changes.as_ref())
             .and_then(|c| super::verdict::read(c, conv.kind));
         if let Some(v) = verdict {
-            led_patience = apply_verdict(world, career, i, &conv, &said, &v, &mut o, &mut npc_ends, &mut led_notes);
+            led_patience = apply_verdict(world, career, i, speaker, &conv, &said, &v, &mut o, &mut npc_ends, &mut led_notes);
         }
     }
-    // Manager tone nudge and natural-language directives (extra training, vacation, language course, mentoring).
-    if let Some(t) = user_tone {
-        match t {
-            "encouraging" | "warm" => {
-                o.mood += 1;
-                o.trust += 1;
+    // Classic-mode tone nudge only when the turn already moved something (prevents
+    // spamming empty/insulting lines for free boosts or shielding trust drops, C1.4).
+    if !led {
+        if let Some(t) = user_tone {
+            let has_effect = o.mood != 0 || o.trust != 0 || o.respect != 0 || o.squad != 0;
+            if has_effect {
+                match t {
+                    "encouraging" | "warm" if o.mood >= 0 && o.trust >= 0 => {
+                        o.mood += 1;
+                    }
+                    "assertive" if o.respect >= 0 => {
+                        o.respect += 1;
+                    }
+                    "passionate" if o.mood >= 0 => {
+                        o.mood += 1;
+                    }
+                    _ => {}
+                }
             }
-            "assertive" => {
-                o.respect += 1;
-            }
-            "passionate" => {
-                o.mood += 1;
-                o.respect += 1;
-            }
-            "cautious" => {
-                o.trust = o.trust.max(-1);
-            }
-            _ => {}
         }
     }
     let lang = super::shared_language_clarity(world, career, conv.with);
@@ -2054,7 +2313,10 @@ pub fn apply_led(
         o.trust /= 2;
         led_notes.push(format!("Language barrier ({} {}%): parts of your message did not get through clearly.", lang.language, lang.fluency));
     }
-    if let Some(dir_note) = apply_natural_directives(world, career, i, &conv, &said, user_tone) {
+    // Natural-language directives: in AI-led mode, extra_training & vacation are
+    // handled by the LLM verdict while mind-games, language classes, and mentoring
+    // still run here (C1.4 / Audit #2).
+    if let Some(dir_note) = apply_natural_directives(world, career, i, &conv, &said, user_tone, led) {
         led_notes.push(dir_note);
     }
     let mut close = o.end;
@@ -2080,10 +2342,11 @@ pub fn apply_led(
 
     let mut notes: Vec<String> = led_notes;
     let who = conv.with;
-    let pronoun = if matches!(who, Who::Player(_)) && conv.kind != Kind::Team { "He" } else { "They" };
+    let pronoun = if matches!(who, Who::Player(_)) && (conv.kind != Kind::Team || speaker.is_some()) { "He" } else { "They" };
 
     // How well the method, subject and place fit scales what was said (the
     // model weighs that itself in AI-led chats).
+    let had_reaction = o.mood != 0 || o.trust != 0 || o.respect != 0 || o.squad != 0;
     if !led && (conv.fit - 1.0).abs() > 0.01 {
         let f = conv.fit;
         let sc = |v: i32| (v as f32 * f).round() as i32;
@@ -2092,32 +2355,78 @@ pub fn apply_led(
         o.respect = sc(o.respect);
         o.squad = sc(o.squad);
     }
+    // Brief contextual reason hints explaining why a reaction landed the way it did (C1.19).
+    if had_reaction && !matches!(conv.kind, Kind::Press { .. }) {
+        if o.key == "criticise_pro" {
+            notes.push("His professionalism helped him take the criticism constructively.".into());
+        } else if o.key == "criticise_hot" {
+            notes.push("His fiery temperament made the criticism sting.".into());
+        } else if phone && conv.fit <= 0.75 {
+            notes.push("Talking by phone softened the impact — try face to face at the training ground.".into());
+        } else if conv.fit >= 1.2 && conv.place == Place::TrainingGround {
+            notes.push("The training ground setting gave your words extra weight.".into());
+        }
+    }
 
-    // Mood, within the conversation cap.
-    if let Kind::Player { player } = conv.kind {
-        let room = if o.mood >= 0 { MOOD_CAP() - conv.mood_moved } else { -MOOD_CAP() - conv.mood_moved };
-        let m = if o.mood >= 0 { o.mood.min(room.max(0)) } else { o.mood.max(room.min(0)) };
+    // Mood, within the per-member (in meetings) or per-conversation cap (C1.3, C1.6).
+    let mut applied_mood: i32 = 0;
+    let player_target = match (conv.kind, conv.with) {
+        (Kind::Player { player }, _) => Some(player),
+        (Kind::Team, Who::Player(player)) if o.mood != 0 => Some(player),
+        _ => None,
+    };
+    if let Some(player) = player_target {
+        let moved_so_far = match speaker {
+            Some(idx) => career.talk.conversations[i].room.as_ref().and_then(|r| r.members.get(idx)).map(|m| m.mood_moved).unwrap_or(0),
+            None => conv.mood_moved,
+        };
+        let room_cap = if o.mood >= 0 { MOOD_CAP() - moved_so_far } else { -MOOD_CAP() - moved_so_far };
+        let m = if o.mood >= 0 { o.mood.min(room_cap.max(0)) } else { o.mood.max(room_cap.min(0)) };
+        applied_mood = m;
         if m != 0 {
             career.talk.shift_mood(player, m);
-            career.talk.conversations[i].mood_moved += m;
+            if let Some(idx) = speaker {
+                if let Some(mem) = career.talk.conversations[i].room.as_mut().and_then(|r| r.members.get_mut(idx)) {
+                    mem.mood_moved += m;
+                }
+            } else {
+                career.talk.conversations[i].mood_moved += m;
+            }
             notes.push(match (m > 0, phone) {
                 (true, true) => format!("{pronoun} sounds happier."),
                 (true, false) => format!("{pronoun} looks happier."),
                 (false, _) => format!("{pronoun} did not like that."),
             });
         }
-        if o.promise {
+        if o.promise && matches!(conv.kind, Kind::Player { .. }) {
             let apps = career.players.get(&player).map(|s| s.apps).unwrap_or(0);
             career.talk.promises.insert(player, (apps, league_games(career)));
             career.talk.conversations[i].promised = true;
             notes.push("You promised him more football over the next four league games.".into());
             comms::commit(world, career, who, comms::CommitKind::Promise, "More football over the next four league games".into(), None, Some(conv_id));
             career.talk.conversations[i].log.push(LogEntry { kind: LogKind::Promise, text: "More football over the next four league games".into() });
+            // Non-financial commitment softens future AND active contract demands (C1.20 / Audit #4).
+            let so_far = career.talk.softening.get(&player).copied().unwrap_or(0);
+            let bonus = 2u8.min(CONCESSION_CAP().saturating_sub(so_far));
+            if bonus > 0 {
+                career.talk.softening.insert(player, so_far + bonus);
+                let user = career.club_id;
+                if let Some(d) = career.market.deals.iter_mut().find(|d| d.player_id == player && d.to == user && d.stage == Stage::PersonalTerms) {
+                    if let Some(dem) = d.demand.as_mut() {
+                        dem.wage_weekly = ((dem.wage_weekly * i64::from(100 - bonus) / 100) / 50 * 50).max(50);
+                    }
+                }
+                for neg in career.talk.negotiations.iter_mut().filter(|n| n.player == player && n.live()) {
+                    neg.ask.wage_weekly = ((neg.ask.wage_weekly * i64::from(100 - bonus) / 100) / 50 * 50).max(50);
+                    neg.note = format!("Your playing-time promise softened their wage ask (-{bonus}%).");
+                }
+                notes.push(format!("That commitment makes his camp slightly more flexible on wages (-{bonus}%)."));
+            }
         }
     }
-    if (o.trust != 0 || o.respect != 0) && conv.kind != Kind::Team {
+    if o.trust != 0 || o.respect != 0 {
         relations::adjust(career, who, Who::User, o.trust, o.respect, 0);
-        if o.trust < 0 && !matches!(conv.kind, Kind::Player { .. }) {
+        if o.trust < 0 && !matches!(conv.kind, Kind::Player { .. } | Kind::Team) {
             notes.push(format!("{pronoun} trust you a little less."));
         }
     }
@@ -2348,9 +2657,15 @@ pub fn apply_led(
                             pace: None,
                             mood: Some(-1),
                             deltas: Vec::new(),
+                            quote: None,
                         });
                         rm::cost(world, career, lead, Reaction::Nudge, title.as_deref());
                         career.talk.conversations[i].state = Some("wants to wrap up".into());
+                        if let Some(m) = career.talk.conversations[i].room.as_mut().and_then(|r| r.members.iter_mut().find(|m| m.who == lead)) {
+                            if m.state.is_none() {
+                                m.state = Some("wants to wrap up".into());
+                            }
+                        }
                         career.talk.conversations[i].log.push(LogEntry { kind: LogKind::Warning, text: format!("{lname} asked to wrap the meeting up.") });
                     } else if i32::from(strain) <= tol + 1 {
                         notes.push(rm::restless(seed).to_string());
@@ -2377,6 +2692,7 @@ pub fn apply_led(
                             pace: None,
                             mood: Some(-2),
                             deltas: Vec::new(),
+                            quote: None,
                         });
                         let ids: Vec<Who> = live.iter().map(|m| m.who).collect();
                         for w in ids {
@@ -2384,6 +2700,9 @@ pub fn apply_led(
                         }
                         career.talk.conversations[i].ended_by_them = true;
                         career.talk.conversations[i].state = Some("closed by the room".into());
+                        if let Some(m) = career.talk.conversations[i].room.as_mut().and_then(|r| r.members.iter_mut().find(|m| m.who == lead)) {
+                            m.state = Some(Reaction::Close.state().into());
+                        }
                         career.talk.conversations[i].log.push(LogEntry { kind: LogKind::Warning, text: format!("{lname} brought the meeting to an end.") });
                         close = true;
                     }
@@ -2463,6 +2782,7 @@ pub fn apply_led(
                     pace: None,
                     mood: Some(asd.mood.signum() as i8),
                     deltas: Vec::new(),
+                    quote: None,
                 },
             );
         }
@@ -2472,7 +2792,7 @@ pub fn apply_led(
         if a != Approach::Other && !c.used.contains(&a) {
             c.used.push(a);
         }
-        c.turns.push(Turn { user: true, text: said, tone: user_tone.map(str::to_string), by_ai: false, note: None, speaker: None, pace: None, mood: None, deltas: Vec::new() });
+        c.turns.push(Turn { user: true, text: said, tone: user_tone.map(str::to_string), by_ai: false, note: None, speaker: None, pace: None, mood: None, deltas: Vec::new(), quote: None });
         let speaker = c.room.as_ref().map(|_| conv.with_name.clone());
         let npc_tone = tone.or_else(|| {
             felt.map(|m| match m {
@@ -2485,8 +2805,8 @@ pub fn apply_led(
             .to_string())
         });
         let mut turn_deltas: Vec<(String, i32)> = Vec::new();
-        if o.mood != 0 {
-            turn_deltas.push(("Morale".into(), o.mood));
+        if applied_mood != 0 {
+            turn_deltas.push(("Morale".into(), applied_mood));
         }
         if o.trust != 0 {
             turn_deltas.push(("Relationship".into(), o.trust));
@@ -2511,6 +2831,7 @@ pub fn apply_led(
             pace,
             mood: felt,
             deltas: turn_deltas,
+            quote: None,
         });
         c.turns.extend(extra_turns);
     }
@@ -2527,8 +2848,8 @@ pub fn apply_led(
     Ok(view(world, career, &c))
 }
 
-/// Extracts an optional `[Tone: assertive]` prefix sent by the chat UI.
-fn parse_user_tone(text: &str) -> (Option<&str>, &str) {
+/// Extracts an optional legacy `[Tone: assertive]` prefix sent by the chat UI.
+pub(crate) fn parse_user_tone(text: &str) -> (Option<&str>, &str) {
     let t = text.trim_start();
     if let Some(rest) = t.strip_prefix("[Tone:") {
         if let Some(end) = rest.find(']') {
@@ -2542,9 +2863,9 @@ fn parse_user_tone(text: &str) -> (Option<&str>, &str) {
     (None, text)
 }
 
-/// Follows natural-language management commands in one-to-one talks ("stay late
+/// Follows natural-language management commands in classic (non-AI) talks ("stay late
 /// for extra training", "take a vacation", "learn English / language class",
-/// "mentor the youngsters").
+/// "mentor the youngsters"), and press mind-games.
 fn apply_natural_directives(
     world: &World,
     career: &mut Career,
@@ -2552,6 +2873,7 @@ fn apply_natural_directives(
     conv: &Conversation,
     text: &str,
     user_tone: Option<&str>,
+    led: bool,
 ) -> Option<String> {
     let low = text.to_lowercase();
     let who = conv.with;
@@ -2603,8 +2925,8 @@ fn apply_natural_directives(
     let trust = relations::get(world, career, who, Who::User).trust;
     let conv_id = conv.id;
 
-    // 1. Stay late / extra training
-    if low.contains("stay late") || low.contains("extra training") || low.contains("overtime") || low.contains("extra session") {
+    // 1. Stay late / extra training (classic-only; AI-led uses Verdict::extra_training)
+    if !led && (low.contains("stay late") || low.contains("extra training") || low.contains("overtime") || low.contains("extra session")) {
         if let Who::Player(pid) = who {
             let p = world.player(pid)?;
             let prof = p.hidden.personality.professionalism;
@@ -2619,7 +2941,8 @@ fn apply_natural_directives(
                     st.condition = (st.condition - 0.07).max(0.35);
                 }
                 if let Some(tp) = career.training.players.get_mut(&pid) {
-                    tp.jaded = (tp.jaded + 4.0).min(100.0);
+                    // `jaded` is on a 0.0..=1.0 scale (C1.4 unit fix).
+                    tp.jaded = (tp.jaded + 0.04).min(1.0);
                 }
                 let mood_delta = if prof >= 65 { 2 } else if harsh { -2 } else { 0 };
                 if mood_delta != 0 {
@@ -2636,20 +2959,21 @@ fn apply_natural_directives(
         }
     }
 
-    // 2. Take a vacation / rest / days off
-    if low.contains("take a vacation") || low.contains("take vacation") || low.contains("days off") || low.contains("take a break") || low.contains("rest now") {
+    // 2. Take a vacation / rest / days off (classic-only; AI-led uses Verdict::grant_leave)
+    if !led && (low.contains("take a vacation") || low.contains("take vacation") || low.contains("days off") || low.contains("take a break") || low.contains("rest now")) {
         if let Who::Player(pid) = who {
+            if comms::on_leave(career, pid) {
+                return Some("He is already on leave.".into());
+            }
             let days = if low.contains("week") { 7 } else { 3 };
             let until = career.date.add_days(days);
-            if let Some(st) = career.players.get_mut(&pid) {
-                st.condition = (st.condition + 0.16).min(1.0);
-            }
+            career.talk.comms.leave.insert(pid, until);
             if let Some(tp) = career.training.players.get_mut(&pid) {
-                tp.jaded = (tp.jaded - 18.0).max(0.0);
+                tp.jaded = (tp.jaded - 0.18).max(0.0);
             }
-            career.talk.shift_mood(pid, 6);
-            relations::adjust(career, who, Who::User, 4, 2, 0);
-            let msg = format!("Granted {days} days of rest/vacation (returns {})", super::day_text(until));
+            career.talk.shift_mood(pid, 5);
+            relations::adjust(career, who, Who::User, 3, 1, 0);
+            let msg = format!("Time off until {} ({days} days away from training and matches)", super::day_text(until));
             comms::commit(world, career, who, comms::CommitKind::Action, msg.clone(), Some(until), Some(conv_id));
             career.talk.conversations[conv_idx].log.push(LogEntry { kind: LogKind::Action, text: msg.clone() });
             return Some(format!("✓ {msg}."));
@@ -2706,6 +3030,7 @@ fn apply_verdict(
     world: &World,
     career: &mut Career,
     i: usize,
+    speaker: Option<usize>,
     conv: &Conversation,
     said: &str,
     v: &super::verdict::Verdict,
@@ -2714,7 +3039,12 @@ fn apply_verdict(
     notes: &mut Vec<String>,
 ) -> i32 {
     use super::verdict::{capped, note_moved, Change};
-    let moved = career.talk.conversations[i].ai_moved.clone();
+    // Per-member caps inside a multi-person room so one exchange does not exhaust
+    // another attendee's relationship/respect allowance (C1.6).
+    let moved = match speaker {
+        Some(idx) => career.talk.conversations[i].room.as_ref().and_then(|r| r.members.get(idx)).map(|m| m.ai_moved.clone()).unwrap_or_default(),
+        None => career.talk.conversations[i].ai_moved.clone(),
+    };
     let mut track: Vec<(Change, f64)> = Vec::new();
     let mut take = |c: Change| {
         let x = capped(v, c, &moved);
@@ -3180,6 +3510,26 @@ fn apply_verdict(
         career.talk.conversations[i].log.push(LogEntry { kind: LogKind::Info, text: msg });
         super::memory::remember(career, who, super::memory::Kind::Talk, &[Who::User], "shared a post on KickFeed at the manager's request", 1, 5);
     }
+    // Days off / leave granted in chat (registers real leave in comms.leave, C1.4 / Audit #7).
+    let leave_player = match (conv.kind, conv.with) {
+        (Kind::Player { player }, _) => Some(player),
+        (Kind::Team, Who::Player(player)) => Some(player),
+        _ => None,
+    };
+    if let (Some(days), Some(player)) = (v.grant_leave, leave_player) {
+        if world.player(player).is_some_and(|p| p.club_id == Some(career.club_id)) && !comms::on_leave(career, player) {
+            let days = days.clamp(1, 14);
+            let until = career.date.add_days(i64::from(days));
+            career.talk.comms.leave.insert(player, until);
+            if let Some(tp) = career.training.players.get_mut(&player) {
+                tp.jaded = (tp.jaded - 0.18).max(0.0);
+            }
+            let msg = format!("Time off until {} ({days} days away from training and matches)", super::day_text(until));
+            comms::commit(world, career, who, comms::CommitKind::Action, msg.clone(), Some(until), Some(conv.id));
+            notes.push(format!("✓ {msg}."));
+            career.talk.conversations[i].log.push(LogEntry { kind: LogKind::Action, text: msg });
+        }
+    }
     // A secret they chose to tell.
     if let Some(fid) = v.share {
         let (_, shareable) = prompt::build_with(world, career, conv, said, "", true);
@@ -3196,8 +3546,16 @@ fn apply_verdict(
         _ => {}
     }
     let c = &mut career.talk.conversations[i];
-    for (k, x) in track {
-        note_moved(&mut c.ai_moved, k, x);
+    if let Some(idx) = speaker {
+        if let Some(mem) = c.room.as_mut().and_then(|r| r.members.get_mut(idx)) {
+            for (k, x) in track {
+                note_moved(&mut mem.ai_moved, k, x);
+            }
+        }
+    } else {
+        for (k, x) in track {
+            note_moved(&mut c.ai_moved, k, x);
+        }
     }
     patience
 }
@@ -3231,12 +3589,14 @@ fn close(world: &World, career: &mut Career, conv_id: u32, cut_short: bool) -> R
         agenda::spend_talk(career, if c.room.is_some() || c.kind == Kind::Team { agenda::MEETING_HALF() } else { agenda::CHAT_HALF() });
     }
     if let Some(room) = &c.room {
-        let text = if c.walked_out {
-            "You walked out before the end. The people there were not pleased.".to_string()
-        } else {
-            room.raised.clone().unwrap_or_else(|| "Talked things through.".into())
-        };
-        agenda::meeting_over(career, room.entry, text);
+        if room.entry > 0 {
+            let text = if c.walked_out {
+                "You walked out before the end. The people there were not pleased.".to_string()
+            } else {
+                room.raised.clone().unwrap_or_else(|| "Talked things through.".into())
+            };
+            agenda::meeting_over(career, room.entry, text);
+        }
     }
     let user_name = super::user_title(world, career);
     let topic = match c.kind {
@@ -3531,6 +3891,7 @@ pub fn walk_out(world: &World, career: &mut Career, conv_id: u32) -> Result<Conv
             pace: None,
             mood: None,
             deltas: Vec::new(),
+            quote: None,
         });
     }
     close(world, career, conv_id, true)
@@ -3569,7 +3930,18 @@ fn names_list(members: &[Member]) -> String {
 
 fn member(world: &World, career: &Career, who: Who, urgent: bool) -> Member {
     let p = comms::patience(world, career, who, Method::FaceToFace, urgent, 1.0);
-    Member { who, name: name(world, career, who), role: role_text(world, career, who), patience: p, patience_max: p, left: false, strain: 0, state: None }
+    Member {
+        who,
+        name: name(world, career, who),
+        role: role_text(world, career, who),
+        patience: p,
+        patience_max: p,
+        left: false,
+        strain: 0,
+        state: None,
+        ai_moved: BTreeMap::new(),
+        mood_moved: 0,
+    }
 }
 
 fn staff_role(world: &World, who: Who) -> Option<StaffRole> {
@@ -3656,7 +4028,19 @@ pub fn open_meeting(world: &World, career: &mut Career, e: &agenda::Entry) -> Re
         negotiation: None,
         fit: 1.0,
         timed: true,
-        room: Some(Room { entry: e.id, title, base, members, raised: None, lead, pinned: None, addressed: None, last_speaker: Some(lead), how: None }),
+        room: Some(Room {
+            entry: e.id,
+            title,
+            base,
+            members,
+            raised: None,
+            raised_topics: Vec::new(),
+            lead,
+            pinned: None,
+            addressed: None,
+            last_speaker: Some(lead),
+            how: None,
+        }),
         walked_out: false,
         strain: 0,
         state: None,
@@ -3670,14 +4054,128 @@ pub fn open_meeting(world: &World, career: &mut Career, e: &agenda::Entry) -> Re
         _ => "staff_open",
     };
     let line = fill(pick(key, &mut rng), world, career, &conv, "", "");
-    conv.turns.push(Turn { user: false, text: line, tone: None, by_ai: false, note: None, speaker: Some(lead_name), pace: None, mood: None, deltas: Vec::new() });
+    conv.turns.push(Turn {
+        user: false,
+        text: line,
+        tone: None,
+        by_ai: false,
+        note: None,
+        speaker: Some(lead_name),
+        pace: None,
+        mood: None,
+        deltas: Vec::new(),
+        quote: None,
+    });
     push_conv(career, conv);
     agenda::spend_talk(career, agenda::MEETING_HALF());
     Ok(id)
 }
 
+/// Starts a two-player mediation / mentoring meeting in the manager's office (C1.23).
+pub fn start_mediation(world: &World, career: &mut Career, player_a: Id, player_b: Id, reason: Option<&str>) -> Result<u32, String> {
+    if career.sacked {
+        return Err("This career is over.".into());
+    }
+    if player_a == player_b {
+        return Err("Pick two different players for a mediation meeting.".into());
+    }
+    let pa = world.player(player_a).ok_or("Unknown first player.")?;
+    let pb = world.player(player_b).ok_or("Unknown second player.")?;
+    if pa.club_id != Some(career.club_id) || pb.club_id != Some(career.club_id) {
+        return Err("Both players must be at your club.".into());
+    }
+    let wa = Who::Player(player_a);
+    let wb = Who::Player(player_b);
+    let members = vec![member(world, career, wa, false), member(world, career, wb, false)];
+    let id = career.talk.next_conv;
+    career.talk.next_conv += 1;
+    let lead = wa;
+    let lead_name = pa.person.full_name();
+    let other_name = pb.person.full_name();
+    let patience = (members[0].patience.max(members[1].patience) * 2).clamp(8, 18);
+    let topic = reason.map(str::trim).filter(|s| !s.is_empty()).unwrap_or("clearing the air and working together");
+    let mut conv = Conversation {
+        id,
+        kind: Kind::Player { player: player_a },
+        with: lead,
+        with_name: lead_name.clone(),
+        date: career.date,
+        turns: vec![],
+        open: true,
+        used: vec![],
+        mood_moved: 0,
+        concession: 0,
+        revealed: vec![],
+        questions: vec![],
+        quotes: vec![],
+        summary: None,
+        promised: false,
+        method: Method::FaceToFace,
+        subject: Subject::General,
+        place: comms::place_now(career),
+        urgent: false,
+        patience,
+        patience_max: patience,
+        refused: None,
+        ended_by_them: false,
+        mentions: vec![],
+        log: vec![LogEntry { kind: LogKind::Info, text: format!("Mediation with {lead_name} and {other_name}: {topic}") }],
+        request: None,
+        negotiation: None,
+        fit: 1.15,
+        timed: agenda::active(career),
+        room: Some(Room {
+            entry: 0,
+            title: format!("Mediation: {} & {}", pa.person.last_name, pb.person.last_name),
+            base: Kind::Player { player: player_a },
+            members,
+            raised: None,
+            raised_topics: Vec::new(),
+            lead,
+            pinned: None,
+            addressed: None,
+            last_speaker: Some(lead),
+            how: None,
+        }),
+        walked_out: false,
+        strain: 0,
+        state: None,
+        presser: None,
+        ai_moved: BTreeMap::new(),
+    };
+    conv.turns.push(Turn {
+        user: false,
+        text: format!("{lead_name} and {other_name} take seats across from your desk ({topic})."),
+        tone: Some("room".into()),
+        by_ai: false,
+        note: None,
+        speaker: None,
+        pace: None,
+        mood: None,
+        deltas: Vec::new(),
+        quote: None,
+    });
+    conv.turns.push(Turn {
+        user: false,
+        text: format!("You wanted to see both of us together, boss?"),
+        tone: None,
+        by_ai: false,
+        note: None,
+        speaker: Some(lead_name),
+        pace: None,
+        mood: None,
+        deltas: Vec::new(),
+        quote: None,
+    });
+    if conv.timed {
+        agenda::spend_talk(career, agenda::CHAT_HALF());
+    }
+    push_conv(career, conv);
+    Ok(id)
+}
+
 /// The conversation as seen by the person answering in a meeting.
-fn seated(conv: &Conversation, speaker: Option<usize>) -> Conversation {
+pub(crate) fn seated(conv: &Conversation, speaker: Option<usize>) -> Conversation {
     let mut c = conv.clone();
     if let (Some(room), Some(i)) = (&conv.room, speaker) {
         let m = &room.members[i];
@@ -3693,15 +4191,120 @@ fn base_kind(conv: &Conversation) -> Kind {
     conv.room.as_ref().map(|r| r.base).unwrap_or(conv.kind)
 }
 
-/// Adds the agenda item's outcome to a meeting, said by its lead.
-pub fn note_raised(career: &mut Career, conv_id: u32, item: &str, outcome: &str) {
+/// Adds an agenda item's outcome to a meeting, supporting up to 3 agenda items
+/// and rendering third-person narrator outcomes as stage directions (C1.7).
+pub fn note_raised(career: &mut Career, conv_id: u32, topic: agenda::Topic, item: &str, outcome: &str) {
     let Some(c) = career.talk.conversations.iter_mut().find(|c| c.id == conv_id && c.open) else { return };
-    let speaker = c.room.as_ref().and_then(|r| r.members.iter().find(|m| m.who == r.lead).map(|m| m.name.clone()));
-    c.turns.push(Turn { user: true, text: format!("On the agenda: {item}."), tone: None, by_ai: false, note: None, speaker: None, pace: None, mood: None, deltas: Vec::new() });
-    c.turns.push(Turn { user: false, text: outcome.to_string(), tone: None, by_ai: false, note: None, speaker, pace: None, mood: None, deltas: Vec::new() });
+    c.turns.push(Turn {
+        user: true,
+        text: format!("On the agenda: {item}."),
+        tone: None,
+        by_ai: false,
+        note: None,
+        speaker: None,
+        pace: None,
+        mood: None,
+        deltas: Vec::new(),
+        quote: None,
+    });
+    c.turns.push(Turn {
+        user: false,
+        text: outcome.to_string(),
+        tone: Some("room".into()),
+        by_ai: false,
+        note: None,
+        speaker: None,
+        pace: None,
+        mood: None,
+        deltas: Vec::new(),
+        quote: None,
+    });
     c.log.push(LogEntry { kind: LogKind::Action, text: format!("{item}: {outcome}") });
     if let Some(r) = c.room.as_mut() {
-        r.raised = Some(outcome.to_string());
+        if !r.raised_topics.contains(&topic) {
+            r.raised_topics.push(topic);
+        }
+        r.raised = Some(match &r.raised {
+            Some(prev) if !prev.is_empty() => format!("{prev} | {item}: {outcome}"),
+            _ => format!("{item}: {outcome}"),
+        });
+    }
+}
+
+/// Builds a concise background prompt to distil a finished conversation into
+/// one concrete takeaway memory line (C1.12).
+pub fn summary_prompt(world: &World, career: &Career, conv_id: u32) -> Option<(String, String)> {
+    let conv = career.talk.conversations.iter().find(|c| c.id == conv_id && !c.open)?;
+    if matches!(conv.kind, Kind::Press { .. }) {
+        return None;
+    }
+    let user_turns = conv.turns.iter().filter(|t| t.user).count();
+    if user_turns < 2 {
+        return None;
+    }
+    let mut transcript: Vec<String> = conv
+        .turns
+        .iter()
+        .filter(|t| t.tone.as_deref() != Some("room"))
+        .rev()
+        .take(10)
+        .map(|t| {
+            let who = if t.user {
+                "Manager".to_string()
+            } else {
+                t.speaker.clone().unwrap_or_else(|| conv.with_name.clone())
+            };
+            format!("{who}: {}", t.text.chars().take(180).collect::<String>())
+        })
+        .collect();
+    transcript.reverse();
+    if transcript.is_empty() {
+        return None;
+    }
+    let club = world.club(career.club_id).map(|c| c.name.as_str()).unwrap_or("the club");
+    let system = "Summarise this football club conversation in ONE concrete sentence (max 140 chars) capturing what was actually discussed, agreed, or argued about. Plain text only, no quotes or markdown.".to_string();
+    let user = format!("Club: {club}. Participants: Manager and {}.\nTranscript:\n{}", conv.with_name, transcript.join("\n"));
+    Some((system, user))
+}
+
+/// Stores an AI-distilled takeaway into the finished conversation's summary,
+/// conversation fact, and participants' memories (C1.12).
+pub fn apply_ai_summary(world: &World, career: &mut Career, conv_id: u32, raw: &str) {
+    let clean = raw
+        .trim()
+        .trim_matches('"')
+        .lines()
+        .next()
+        .unwrap_or("")
+        .trim()
+        .chars()
+        .take(160)
+        .collect::<String>();
+    if clean.len() < 12 {
+        return;
+    }
+    let Some(conv) = career.talk.conversations.iter_mut().find(|c| c.id == conv_id) else { return };
+    conv.summary = Some(clean.clone());
+    let people: Vec<Who> = match &conv.room {
+        Some(r) => r.members.iter().map(|m| m.who).collect(),
+        None => vec![conv.with],
+    };
+    let with = conv.with;
+    let date = conv.date;
+    let mood_moved = conv.mood_moved;
+    // Update the latest matching Conversation fact so future prompt::summary() recalls real substance.
+    if let Some(f) = career
+        .talk
+        .facts
+        .iter_mut()
+        .rev()
+        .find(|f| f.topic == Topic::Conversation && f.date == date && f.about.contains(&with) && f.about.contains(&Who::User))
+    {
+        f.text = format!("On {}: {clean}", super::day_text(date));
+    }
+    let feeling: i8 = if mood_moved >= 4 { 2 } else if mood_moved <= -4 { -2 } else { 0 };
+    for who in people {
+        super::memory::note(world, career, who, super::memory::Kind::Talk, &[Who::User], &clean, feeling, 5);
     }
 }
 

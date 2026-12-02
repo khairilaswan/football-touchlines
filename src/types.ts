@@ -1615,6 +1615,7 @@ export type Approach =
   | "deflect"
   | "ask_report"
   | "scout_request"
+  | "challenge_rating"
   | "discuss_tactics"
   | "ask_budget"
   | "ask_support"
@@ -1637,6 +1638,8 @@ export interface Turn {
   mood?: number | null;
   /** Compact stat-shift pills (e.g. ["Morale", -2], ["Respect", 1]) rendered below the bubble. */
   deltas?: [string, number][];
+  /** Earlier quote being called back by a reporter in a press conference. */
+  quote?: string | null;
 }
 
 /** Someone in a meeting. */
@@ -1711,6 +1714,8 @@ export interface Room {
   members: RoomMember[];
   lead: Who;
   raised: string | null;
+  /** Topics already raised in this meeting (up to 3). */
+  raised_topics?: string[];
   /** Who the player picked to talk to (null: the room). */
   pinned: Who | null;
   addressed: Who | null;
@@ -1754,6 +1759,8 @@ export interface TalkView {
   agenda_items: [import("./agenda/types").Topic, string, string][];
   /** People who would feel unheard if the talk ended now. */
   unheard: { who: Who; name: string }[];
+  /** Short pre-meeting assistant briefing bullets. */
+  briefing?: string[];
   language_status?: "clear" | "limited" | "barrier";
   language_note?: string | null;
   language_course?: string | null;

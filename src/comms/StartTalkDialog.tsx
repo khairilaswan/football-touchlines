@@ -5,8 +5,8 @@ import MentionInput from "./MentionInput";
 import type { Contact, CommsView, Method, Opening, Preview, Sent, Subject, Tone } from "./types";
 import type { Who } from "../types";
 
-/** The ways of reaching people that are open now; the rest are coming soon. */
-const READY: Method[] = ["face_to_face", "phone"];
+/** All supported direct and one-way methods (KickFeed-synced for public posts). */
+const READY: Method[] = ["face_to_face", "phone", "intermediary", "social_media", "media"];
 
 /**
  * Choose how to reach someone: method, subject and whether it is urgent.
@@ -62,6 +62,24 @@ export default function StartTalkDialog({
   const oneWay = info?.one_way ?? false;
   const fitClass = preview ? (preview.fit.grade === "good" ? "good" : preview.fit.grade === "poor" ? "bad" : "") : "";
 
+  const methodSubtitle = (m: CommsView["methods"][number]) => {
+    if (!READY.includes(m.method)) return "Coming soon";
+    switch (m.method) {
+      case "face_to_face":
+        return "Conversation · 30 min";
+      case "phone":
+        return "Conversation";
+      case "intermediary":
+        return "One-way · Go-between";
+      case "social_media":
+        return "Public · KickFeed";
+      case "media":
+        return "Public · Press quote";
+      default:
+        return m.one_way ? "One-way" : "Conversation";
+    }
+  };
+
   return (
     <Modal title={`Contact ${contact.name}`} size="wide" onClose={() => onClose(!!sent)}>
       <p className="small muted">{contact.role}</p>
@@ -100,7 +118,7 @@ export default function StartTalkDialog({
                   data-tip={soon ? "Coming soon." : `${m.pros} ${m.cons}`}
                 >
                   {m.label}
-                  <small>{soon ? "Coming soon" : m.method === "face_to_face" ? "Conversation · 30 min" : "Conversation"}</small>
+                  <small>{methodSubtitle(m)}</small>
                 </button>
               );
             })}

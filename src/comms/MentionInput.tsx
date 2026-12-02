@@ -1,4 +1,4 @@
-import { KeyboardEvent, useEffect, useRef, useState } from "react";
+import { KeyboardEvent, ReactNode, useEffect, useRef, useState } from "react";
 import { commsApi } from "./api";
 import MicButton from "../voice/MicButton";
 import type { Mention, MentionKind } from "./types";
@@ -48,6 +48,12 @@ function token(text: string, caret: number): { start: number; query: string } | 
   return { start: at, query };
 }
 
+export interface DraftFill {
+  text: string;
+  nonce: number;
+  triggerMention?: boolean;
+}
+
 /**
  * A chat box where typing @ opens a searchable list of footballers, clubs,
  * nations, agents, staff and others. Picked names show as "@Name" and are
@@ -62,6 +68,8 @@ export default function MentionInput({
   autoFocus,
   onTyping,
   voiceInput,
+  draft,
+  prefix,
 }: {
   onSubmit: (markup: string) => void;
   /** The player is typing (the person talking stops, if the voice settings say so). */
@@ -73,6 +81,10 @@ export default function MentionInput({
   busyLabel?: string;
   submitLabel?: string;
   autoFocus?: boolean;
+  /** Pre-fills the input text (and optionally opens the @mention picker) when nonce changes. */
+  draft?: DraftFill | null;
+  /** Optional compact control rendered inline before the text input (e.g. tone selector). */
+  prefix?: ReactNode;
 }) {
   const [text, setText] = useState("");
   const [picked, setPicked] = useState<Mention[]>([]);
@@ -81,6 +93,19 @@ export default function MentionInput({
   const [hits, setHits] = useState<Mention[]>([]);
   const [sel, setSel] = useState(0);
   const input = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (!draft) return;
+    setText(draft.text);
+    setPicked([]);
+    const caret = draft.text.length;
+    setTok(draft.triggerMention ? token(draft.text, caret) : null);
+    requestAnimationFrame(() => {
+      input.current?.focus();
+      input.current?.setSelectionRange(caret, caret);
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [draft?.nonce]);
 
   useEffect(() => {
     if (!tok) return;
@@ -204,6 +229,7 @@ export default function MentionInput({
           submit();
         }}
       >
+        {prefix}
         <input
           ref={input}
           value={text}

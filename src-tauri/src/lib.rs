@@ -1193,6 +1193,8 @@ pub fn run() {
             ai::talk_walk_out,
             ai::meeting_raise,
             ai::meeting_focus,
+            ai::press_pick_reporter,
+            ai::talk_start_mediation,
             ai::talk_list,
             ai::talk_get,
             ai::knowledge_people,

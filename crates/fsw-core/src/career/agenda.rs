@@ -2787,20 +2787,49 @@ pub fn open_meeting(world: &mut World, career: &mut Career, id: u32) -> Result<u
     Ok(conv)
 }
 
-/// Raises an agenda item in a meeting that is under way (one per meeting).
+/// Raises an agenda item in a meeting that is under way (up to 3 distinct items per meeting, C1.7).
 /// Its effect is the same as holding the meeting on that topic.
 pub fn raise(world: &mut World, career: &mut Career, conv_id: u32, topic: Topic) -> Result<String, String> {
     let c = career.talk.conversations.iter().find(|c| c.id == conv_id && c.open).ok_or("That meeting has ended.")?;
     let room = c.room.as_ref().ok_or("That is not a meeting.")?;
-    if room.raised.is_some() {
-        return Err("The agenda item has been dealt with.".into());
+    if room.raised_topics.contains(&topic) {
+        return Err("That agenda item has already been covered.".into());
     }
-    let e = career.agenda.entries.iter().find(|e| e.id == room.entry).cloned().ok_or("No such meeting.")?;
+    if room.raised_topics.len() >= 3 {
+        return Err("All agenda items for this meeting have been covered.".into());
+    }
+    let e = if room.entry == 0 && room.base == talk::chat::Kind::Team {
+        Entry {
+            id: 0,
+            kind: Kind::TeamMeeting,
+            date: career.date,
+            slot: Slot::Morning,
+            invitees: room.members.iter().map(|m| m.who).collect(),
+            urgent: c.urgent,
+            routine: false,
+            auto: false,
+            status: Status::Planned,
+            outcome: None,
+            alerted: true,
+            club: Some(career.club_id),
+            fixture: None,
+            reached: true,
+            minute: None,
+            at: None,
+            announced: true,
+            conv: Some(conv_id),
+            warned: false,
+            report: None,
+        }
+    } else {
+        career.agenda.entries.iter().find(|e| e.id == room.entry).cloned().ok_or("No such meeting.")?
+    };
     if !e.kind.topics(career.seat).contains(&topic) {
         return Err("That is not on the agenda for this meeting.".into());
     }
-    let text = run_meeting(world, career, &e, topic, 1.0);
-    talk::chat::note_raised(career, conv_id, topic.label(), &text);
+    let weight = if room.raised_topics.is_empty() { 1.0 } else { 0.75 };
+    let text = run_meeting(world, career, &e, topic, weight);
+    talk::chat::note_raised(career, conv_id, topic, topic.label(), &text);
     Ok(text)
 }
 

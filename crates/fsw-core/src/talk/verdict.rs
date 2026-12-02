@@ -73,6 +73,7 @@ pub enum Change {
     ViewOfYou,
     Action,
     ExtraTraining,
+    GrantLeave,
     TrainingAdjust,
     KickfeedPost,
     Share,
@@ -95,6 +96,7 @@ impl Change {
             Change::ViewOfYou => "view_of_you",
             Change::Action => "action",
             Change::ExtraTraining => "extra_training",
+            Change::GrantLeave => "grant_leave",
             Change::TrainingAdjust => "training_adjust",
             Change::KickfeedPost => "kickfeed_post",
             Change::Share => "share",
@@ -107,11 +109,11 @@ impl Change {
 pub fn allowed(kind: Kind) -> Vec<Change> {
     use Change::*;
     match kind {
-        Kind::Player { .. } => vec![Morale, Happiness, Relationship, Respect, Patience, Promise, ContractInterest, ViewOfYou, ExtraTraining, KickfeedPost, Share, Close],
+        Kind::Player { .. } => vec![Morale, Happiness, Relationship, Respect, Patience, Promise, ContractInterest, ViewOfYou, ExtraTraining, GrantLeave, KickfeedPost, Share, Close],
         Kind::Agent { .. } => vec![Relationship, Respect, Patience, WageDemand, Promise, ContractInterest, Share, Close],
         Kind::Staff { .. } => vec![Relationship, Respect, Patience, Promise, ContractInterest, ViewOfYou, Action, TrainingAdjust, Share, Close],
         Kind::Owner { .. } => vec![Relationship, Respect, Patience, BoardConfidence, Promise, Close],
-        Kind::Team => vec![SquadMorale, Patience, Promise, ExtraTraining, Close],
+        Kind::Team => vec![SquadMorale, Morale, Relationship, Respect, Patience, Promise, ExtraTraining, Close],
         Kind::Guardian { .. } => vec![Relationship, Respect, Patience, Promise, Share, Close],
         Kind::Press { .. } => vec![],
     }
@@ -139,6 +141,8 @@ pub struct Verdict {
     pub action: Option<String>,
     /// Extra training session agreed to today ("finishing", "passing", "defending", "fitness", "set_pieces", "general").
     pub extra_training: Option<String>,
+    /// Number of days of rest/leave granted by the manager (1..=14) when accepted by the player.
+    pub grant_leave: Option<u8>,
     /// Staff training adjustment agreed to in chat ("recovery", "light_technical", "set_pieces", "tactical", "rest_tired").
     pub training_adjust: Option<String>,
     /// A KickFeed post (with optional photo scene) the player agreed to publish right now.
@@ -169,9 +173,9 @@ fn text(v: &Value) -> Option<String> {
     }
 }
 
-/// Reads a verdict from the `changes` object of a reply. `None` when it is
-/// broken (not an object, or a value of the wrong type): the turn then
-/// changes nothing. Keys the chat does not allow are dropped.
+/// Reads a verdict from the `changes` object of a reply. `None` only when
+/// `raw` is not an object at all; individual malformed or disallowed keys
+/// are skipped gracefully so valid fields from the same turn still apply.
 pub fn read(raw: &Value, kind: Kind) -> Option<Verdict> {
     let obj = raw.as_object()?;
     let ok = allowed(kind);
@@ -182,7 +186,11 @@ pub fn read(raw: &Value, kind: Kind) -> Option<Verdict> {
             continue;
         }
         match c {
-            Change::Promise => v.promise = Some(text(val)?),
+            Change::Promise => {
+                if let Some(t) = text(val) {
+                    v.promise = Some(t);
+                }
+            }
             Change::ContractInterest => {
                 v.contract_interest = match val {
                     Value::Bool(b) => *b,
@@ -191,42 +199,52 @@ pub fn read(raw: &Value, kind: Kind) -> Option<Verdict> {
                 };
             }
             Change::ViewOfYou => {
-                let t = text(val)?.to_lowercase();
-                if !["favoured", "disliked", "neutral"].contains(&t.as_str()) {
-                    return None;
+                if let Some(t) = text(val).map(|s| s.to_lowercase()) {
+                    if ["favoured", "disliked", "neutral"].contains(&t.as_str()) {
+                        v.view_of_you = Some(t);
+                    }
                 }
-                v.view_of_you = Some(t);
             }
             Change::Action => {
-                let t = text(val)?.to_lowercase();
-                if !["scout", "second_look", "shortlist"].contains(&t.as_str()) {
-                    return None;
+                if let Some(t) = text(val).map(|s| s.to_lowercase()) {
+                    if ["scout", "second_look", "shortlist"].contains(&t.as_str()) {
+                        v.action = Some(t);
+                    }
                 }
-                v.action = Some(t);
             }
             Change::ExtraTraining => {
-                let t = text(val)?.to_lowercase().replace(' ', "_");
-                let clean = match t.as_str() {
-                    "finishing" | "shooting" => "finishing",
-                    "passing" | "ball_control" | "technique" => "passing",
-                    "defending" | "tackling" => "defending",
-                    "fitness" | "conditioning" | "stamina" => "fitness",
-                    "set_pieces" | "free_kicks" | "penalties" => "set_pieces",
-                    _ => "general",
-                };
-                v.extra_training = Some(clean.into());
+                if let Some(t) = text(val).map(|s| s.to_lowercase().replace(' ', "_")) {
+                    let clean = match t.as_str() {
+                        "finishing" | "shooting" => "finishing",
+                        "passing" | "ball_control" | "technique" => "passing",
+                        "defending" | "tackling" => "defending",
+                        "fitness" | "conditioning" | "stamina" => "fitness",
+                        "set_pieces" | "free_kicks" | "penalties" => "set_pieces",
+                        _ => "general",
+                    };
+                    v.extra_training = Some(clean.into());
+                }
+            }
+            Change::GrantLeave => {
+                if let Some(days) = num(val) {
+                    let d = days.round() as i32;
+                    if d >= 1 {
+                        v.grant_leave = Some(d.clamp(1, 14) as u8);
+                    }
+                }
             }
             Change::TrainingAdjust => {
-                let t = text(val)?.to_lowercase().replace(' ', "_");
-                let clean = match t.as_str() {
-                    "recovery" | "rest" | "lighter" => "recovery",
-                    "light_technical" | "technical" | "ball_work" => "light_technical",
-                    "set_pieces" | "set_piece" => "set_pieces",
-                    "tactical" | "tactics" | "shape" => "tactical",
-                    "rest_tired" | "rest_players" => "rest_tired",
-                    _ => continue,
-                };
-                v.training_adjust = Some(clean.into());
+                if let Some(t) = text(val).map(|s| s.to_lowercase().replace(' ', "_")) {
+                    let clean = match t.as_str() {
+                        "recovery" | "rest" | "lighter" => "recovery",
+                        "light_technical" | "technical" | "ball_work" => "light_technical",
+                        "set_pieces" | "set_piece" => "set_pieces",
+                        "tactical" | "tactics" | "shape" => "tactical",
+                        "rest_tired" | "rest_players" => "rest_tired",
+                        _ => continue,
+                    };
+                    v.training_adjust = Some(clean.into());
+                }
             }
             Change::KickfeedPost => {
                 if let Some(o) = val.as_object() {
@@ -244,16 +262,24 @@ pub fn read(raw: &Value, kind: Kind) -> Option<Verdict> {
                     v.kickfeed_post = Some(KickfeedDraft { caption: cap, photo_scene: None });
                 }
             }
-            Change::Share => v.share = Some(num(val)? as u32),
-            Change::Close => {
-                let t = text(val)?.to_lowercase();
-                if !["goodbye", "walk_out"].contains(&t.as_str()) {
-                    return None;
+            Change::Share => {
+                if let Some(fid) = num(val) {
+                    if fid >= 0.0 {
+                        v.share = Some(fid as u32);
+                    }
                 }
-                v.close = Some(t);
+            }
+            Change::Close => {
+                if let Some(t) = text(val).map(|s| s.to_lowercase()) {
+                    if ["goodbye", "walk_out"].contains(&t.as_str()) {
+                        v.close = Some(t);
+                    }
+                }
             }
             _ => {
-                v.nums.insert(c, num(val)?);
+                if let Some(n) = num(val) {
+                    v.nums.insert(c, n);
+                }
             }
         }
     }
@@ -334,6 +360,7 @@ pub fn instructions(conv: &Conversation, shareable: &[u32]) -> String {
             Change::ViewOfYou => "\"view_of_you\": \"favoured\" / \"disliked\" only when this talk truly changes whether they are one of your favoured or disliked people; else null".into(),
             Change::Action => "\"action\": \"scout\" if asked to scout a player or club mentioned and you are a scout, \"second_look\" if asked to look again at a player you rated, \"shortlist\" if you agree to add a mentioned target to the shortlist; else null".into(),
             Change::ExtraTraining => "\"extra_training\": \"finishing\"|\"passing\"|\"defending\"|\"fitness\"|\"set_pieces\"|\"general\" ONLY if asked to stay back for extra training today AND you agree (refuse in character and use null if tired, unhappy or unwilling); else null".into(),
+            Change::GrantLeave => "\"grant_leave\": number of days off (1 to 14) ONLY if the manager explicitly granted you days off / a holiday and you accept; else null".into(),
             Change::TrainingAdjust => "\"training_adjust\": \"recovery\"|\"light_technical\"|\"set_pieces\"|\"tactical\"|\"rest_tired\" ONLY when the manager explicitly approves a training/recovery adjustment you suggested (e.g. 'ok, do it'); else null".into(),
             Change::KickfeedPost => "\"kickfeed_post\": {\"caption\": \"your KickFeed post text\", \"photo_scene\": \"optional candid photo scene description, e.g. practising free kicks on the training pitch, or smiling with his partner at a cafe\"} ONLY if asked to post or share a photo on KickFeed AND you agree based on your personality and trust (private/annoyed players can politely decline and use null); else null".into(),
             Change::Share if !shareable.is_empty() => "\"share\": the id of a fact marked [may share] if you decide to tell it; else null".into(),
@@ -413,11 +440,14 @@ mod tests {
     }
 
     #[test]
-    fn broken_verdicts_change_nothing() {
+    fn broken_verdicts_skip_bad_keys_and_keep_valid_ones() {
         let k = Kind::Player { player: 1 };
         assert!(read(&json!("happy"), k).is_none());
-        assert!(read(&json!({"morale": "lots"}), k).is_none());
-        assert!(read(&json!({"view_of_you": "best mates"}), k).is_none());
+        let v = read(&json!({"morale": "lots", "relationship": 3, "view_of_you": "best mates", "close": "none"}), k).unwrap();
+        assert!(!v.nums.contains_key(&Change::Morale));
+        assert_eq!(v.nums.get(&Change::Relationship), Some(&3.0));
+        assert!(v.view_of_you.is_none());
+        assert!(v.close.is_none());
     }
 
     #[test]

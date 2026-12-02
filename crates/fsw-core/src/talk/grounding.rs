@@ -273,6 +273,56 @@ const COMMON: &[&str] = &[
     "cheers",
     "sorry",
     "please",
+    "skipper",
+    "mister",
+    "derby",
+    "play-offs",
+    "playoffs",
+    "europa",
+    "acl",
+    "mri",
+    "gps",
+    "xg",
+    "fa",
+    "efl",
+    "matchday",
+    "half-time",
+    "full-time",
+    "kick-off",
+    "boxing",
+    "hamstring",
+    "groin",
+    "calf",
+    "knee",
+    "ankle",
+    "keeper",
+    "goalkeeper",
+    "striker",
+    "midfielder",
+    "defender",
+    "winger",
+    "full-back",
+    "centre-back",
+    "transfers",
+    "deadline",
+    "window",
+    "title",
+    "relegation",
+    "promotion",
+    "table",
+    "fixtures",
+    "training",
+    "recovery",
+    "scouting",
+    "shortlist",
+    "captaincy",
+    "dressing",
+    "touchline",
+    "penalty",
+    "corner",
+    "free-kick",
+    "offside",
+    "hat-trick",
 ];
 
 /// Famous football names a model reaches for. Flagged even at the start of
@@ -487,8 +537,125 @@ const FAMOUS: &[&str] = &[
     "santos",
 ];
 
+use std::sync::{Arc, Mutex, OnceLock};
+
+type WorldKey = (usize, usize, usize, usize, usize, usize, usize, u64);
+
+fn world_key(world: &World) -> WorldKey {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    for p in &world.players {
+        p.person.last_name.hash(&mut h);
+    }
+    for s in &world.staff {
+        s.person.last_name.hash(&mut h);
+    }
+    for c in &world.clubs {
+        c.name.hash(&mut h);
+    }
+    for s in &world.stadiums {
+        s.name.hash(&mut h);
+    }
+    (
+        world.players.len(),
+        world.staff.len(),
+        world.clubs.len(),
+        world.journalists.len(),
+        world.agents.len(),
+        world.owners.len(),
+        world.stadiums.len(),
+        h.finish(),
+    )
+}
+
+fn world_words_cache() -> &'static Mutex<Option<(WorldKey, Arc<HashSet<String>>)>> {
+    static CACHE: OnceLock<Mutex<Option<(WorldKey, Arc<HashSet<String>>)>>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(None))
+}
+
+fn cached_world_words(world: &World) -> Arc<HashSet<String>> {
+    let key = world_key(world);
+    if let Ok(guard) = world_words_cache().lock() {
+        if let Some((k, words)) = guard.as_ref() {
+            if *k == key {
+                return Arc::clone(words);
+            }
+        }
+    }
+    let mut words: HashSet<String> = HashSet::with_capacity(world.players.len() * 2 + 4096);
+    let mut add = |s: &str| {
+        for w in words_of(s) {
+            words.insert(w);
+        }
+    };
+    let person = |p: &crate::model::Person, add: &mut dyn FnMut(&str)| {
+        add(&p.first_name);
+        add(&p.last_name);
+        for a in &p.aliases {
+            add(a);
+        }
+    };
+    for p in &world.players {
+        person(&p.person, &mut add);
+    }
+    for p in &world.staff {
+        person(&p.person, &mut add);
+    }
+    for p in &world.owners {
+        person(&p.person, &mut add);
+    }
+    for p in &world.agents {
+        person(&p.person, &mut add);
+    }
+    for p in &world.journalists {
+        person(&p.person, &mut add);
+    }
+    for p in &world.referees {
+        person(&p.person, &mut add);
+    }
+    for c in &world.clubs {
+        add(&c.name);
+        add(&c.short_name);
+        add(&c.nickname);
+        add(&c.town);
+    }
+    for s in &world.stadiums {
+        add(&s.name);
+        add(&s.town);
+    }
+    for n in &world.nations {
+        add(&n.name);
+    }
+    for c in &world.competitions {
+        add(&c.name);
+        add(&c.short_name);
+    }
+    for r in &world.regions {
+        add(&r.name);
+    }
+    for c in &world.cities {
+        add(&c.name);
+    }
+    for a in &world.agencies {
+        add(&a.name);
+    }
+    for m in &world.media_outlets {
+        add(&m.name);
+    }
+    for a in &world.associations {
+        add(&a.name);
+        add(&a.short_name);
+    }
+    let arc = Arc::new(words);
+    if let Ok(mut guard) = world_words_cache().lock() {
+        *guard = Some((key, Arc::clone(&arc)));
+    }
+    arc
+}
+
 /// Every word and full name the save knows, lower case.
 pub struct Known {
+    world_words: Option<Arc<HashSet<String>>>,
     words: HashSet<String>,
 }
 
@@ -504,79 +671,22 @@ impl Known {
     /// The names in the world and the career, plus every word of `context`
     /// (the prompt that was sent: anything the model was told may be said).
     pub fn new(world: &World, career: &Career, context: &str) -> Known {
-        let mut words: HashSet<String> = HashSet::with_capacity(world.players.len() * 2 + 4096);
+        let world_words = Some(cached_world_words(world));
+        let mut words: HashSet<String> = HashSet::with_capacity(256);
         let mut add = |s: &str| {
             for w in words_of(s) {
                 words.insert(w);
             }
         };
-        let person = |p: &crate::model::Person, add: &mut dyn FnMut(&str)| {
-            add(&p.first_name);
-            add(&p.last_name);
-            for a in &p.aliases {
-                add(a);
-            }
-        };
-        for p in &world.players {
-            person(&p.person, &mut add);
-        }
-        for p in &world.staff {
-            person(&p.person, &mut add);
-        }
-        for p in &world.owners {
-            person(&p.person, &mut add);
-        }
-        for p in &world.agents {
-            person(&p.person, &mut add);
-        }
-        for p in &world.journalists {
-            person(&p.person, &mut add);
-        }
-        for p in &world.referees {
-            person(&p.person, &mut add);
-        }
-        for c in &world.clubs {
-            add(&c.name);
-            add(&c.short_name);
-            add(&c.nickname);
-            add(&c.town);
-        }
-        for s in &world.stadiums {
-            add(&s.name);
-            add(&s.town);
-        }
-        for n in &world.nations {
-            add(&n.name);
-        }
-        for c in &world.competitions {
-            add(&c.name);
-            add(&c.short_name);
-        }
-        for r in &world.regions {
-            add(&r.name);
-        }
-        for c in &world.cities {
-            add(&c.name);
-        }
-        for a in &world.agencies {
-            add(&a.name);
-        }
-        for m in &world.media_outlets {
-            add(&m.name);
-        }
-        for a in &world.associations {
-            add(&a.name);
-            add(&a.short_name);
-        }
         if let Some(n) = career.profile.name() {
             add(&n);
         }
         add(context);
-        Known { words }
+        Known { world_words, words }
     }
 
     fn has(&self, w: &str) -> bool {
-        self.words.contains(w)
+        self.words.contains(w) || self.world_words.as_ref().is_some_and(|ww| ww.contains(w))
     }
 }
 
@@ -702,7 +812,7 @@ mod tests {
     use super::*;
 
     fn known(words: &[&str]) -> Known {
-        Known { words: words.iter().map(|w| w.to_lowercase()).collect() }
+        Known { world_words: None, words: words.iter().map(|w| w.to_lowercase()).collect() }
     }
 
     #[test]

@@ -229,13 +229,42 @@ fn neg_view(w: &fsw_core::model::World, c: &fsw_core::career::Career, id: u32, m
 
 /// Mirrors a round of the talks into the conversation it came from.
 fn echo(c: &mut fsw_core::career::Career, id: u32, said: Option<String>, outcome: &negotiate::Outcome) {
-    let Some(conv) = c.talk.negotiations.iter().find(|n| n.id == id).and_then(|n| n.conv) else { return };
+    let Some((conv, player_name, ask_summary)) = c
+        .talk
+        .negotiations
+        .iter()
+        .find(|n| n.id == id)
+        .and_then(|n| n.conv.map(|cid| (cid, n.player_name.clone(), n.ask.summary())))
+    else {
+        return;
+    };
+    let reply = match outcome.status {
+        negotiate::Status::Countered => format!(
+            "\"We're not quite there yet for {player_name}. {} Here's what we can work with: {ask_summary}.\"",
+            outcome.message
+        ),
+        negotiate::Status::Agreed => format!(
+            "\"That works for us — {player_name} is happy with those terms. {} Just say the word and we'll get it signed.\"",
+            outcome.message
+        ),
+        negotiate::Status::Signed => format!(
+            "\"Done and dusted. {player_name} is delighted to get this over the line. {}\"",
+            outcome.message
+        ),
+        negotiate::Status::Collapsed => format!(
+            "\"We're too far apart here, gaffer. {} We're going to have to walk away for now.\"",
+            outcome.message
+        ),
+        negotiate::Status::Withdrawn => format!("\"Fair enough, we'll leave talks for {player_name} there for now.\""),
+        _ => outcome.message.clone(),
+    };
     let log = match outcome.status {
         negotiate::Status::Signed => Some(LogEntry { kind: LogKind::Action, text: outcome.message.clone() }),
+        negotiate::Status::Agreed => Some(LogEntry { kind: LogKind::Info, text: format!("Terms agreed for {player_name}; awaiting signature.") }),
         negotiate::Status::Collapsed | negotiate::Status::Withdrawn => Some(LogEntry { kind: LogKind::Warning, text: outcome.message.clone() }),
         _ => None,
     };
-    chat::note_in(c, conv, said, Some(outcome.message.clone()), log);
+    chat::note_in(c, conv, said, Some(reply), log);
 }
 
 #[tauri::command(async)]

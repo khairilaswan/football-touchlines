@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from "react";
-import type { TalkKind } from "../types";
+import type { TalkKind, TalkSummary } from "../types";
 
 /** A conversation the player has left open, so it can be picked up again. */
 export interface OpenChat {
@@ -8,13 +8,21 @@ export interface OpenChat {
   kind: TalkKind;
 }
 
-// Chats live in the career's talk state; this only remembers which ones the
-// player walked away from during this session, so they can be resumed.
+// Chats live in the career's talk state; this mirrors which non-press talks are
+// still open (hydrated on load and updated as the player parks or finishes them).
 let chats: OpenChat[] = [];
 const listeners = new Set<() => void>();
 
 function emit() {
   for (const l of listeners) l();
+}
+
+/** Hydrates open non-press conversations from the career save so parked chats survive reloads. */
+export function syncOpenChats(list: TalkSummary[]) {
+  chats = list
+    .filter((t) => t.open && t.kind.kind !== "press")
+    .map((t) => ({ id: t.id, name: t.with_name, kind: t.kind }));
+  emit();
 }
 
 /** The player left a conversation that is still going. */

@@ -29,12 +29,22 @@ const ANGLE: Record<string, string> = {
 };
 
 /** The reporters in the room, who is asking, and how each feels about you. */
-export function PressRoom({ presser, open }: { presser: Presser; open: boolean }) {
+export function PressRoom({
+  presser,
+  open,
+  onPickReporter,
+  busy,
+}: {
+  presser: Presser;
+  open: boolean;
+  onPickReporter?: (idx: number) => void;
+  busy?: boolean;
+}) {
   const asking = open ? presser.current?.by : undefined;
   return (
     <section className="press-room">
       <h4>In the press room</h4>
-      <p className="small muted">{presser.occasion}. Reporters follow up when you dodge and remember what you told them before.</p>
+      <p className="small muted">{presser.occasion}. Reporters follow up when you dodge, remember old quotes, and you can call on who speaks next.</p>
       <ul className="plain reporters">
         {presser.reporters.map((r, i) => (
           <li key={r.id} className={`reporter style-${r.style} ${i === asking ? "asking" : ""}`}>
@@ -57,8 +67,21 @@ export function PressRoom({ presser, open }: { presser: Presser; open: boolean }
                 </span>
               </span>
             </span>
-            <span className="warmth" data-tip={`How they feel about you today: ${r.warmth >= 3 ? "warm" : r.warmth <= -3 ? "cold" : "neutral"}`}>
-              {i === asking ? <span className="hand" aria-label="Asking now">✋</span> : r.warmth >= 3 ? "🙂" : r.warmth <= -3 ? "😠" : "😐"}
+            <span className="reporter-act">
+              <span className="warmth" data-tip={`How they feel about you today: ${r.warmth >= 3 ? "warm" : r.warmth <= -3 ? "cold" : "neutral"}`}>
+                {i === asking ? <span className="hand" aria-label="Asking now">✋</span> : r.warmth >= 3 ? "🙂" : r.warmth <= -3 ? "😠" : "😐"}
+              </span>
+              {open && onPickReporter && i !== asking && (
+                <button
+                  type="button"
+                  className="secondary small call-on-btn"
+                  disabled={busy}
+                  onClick={() => onPickReporter(i)}
+                  data-tip="Call on this reporter next. Dodging a hostile or probing question cools their warmth and heats up the room."
+                >
+                  Call on
+                </button>
+              )}
             </span>
           </li>
         ))}

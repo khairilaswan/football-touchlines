@@ -336,7 +336,18 @@ fn scene(world: &World, career: &Career, conv: &Conversation) -> String {
         }
         Kind::Staff { .. } => format!("Scene: {} with a colleague on {date}{}.", setting(conv, "a work chat"), about(conv)),
         Kind::Owner { .. } => format!("Scene: {} with the club owner on {date}{}.", setting(conv, "a meeting in the owner's office"), about(conv)),
-        Kind::Team => format!("Scene: a team meeting with the whole squad on {date}{}. You are the captain and answer for the dressing room.", about(conv)),
+        Kind::Team => {
+            let is_captain = super::chat::captain(world, career).map(Who::Player) == Some(conv.with);
+            let is_lead = conv.room.as_ref().is_none_or(|r| r.lead == conv.with);
+            let role_note = if is_captain {
+                "You are the team captain and speak with authority for the dressing room."
+            } else if is_lead {
+                "You are a senior voice speaking up in the dressing room."
+            } else {
+                "You are a member of the squad speaking for yourself in the team meeting."
+            };
+            format!("Scene: a team meeting with the whole squad on {date}{}. {role_note}", about(conv))
+        }
     }
 }
 
@@ -788,6 +799,9 @@ pub fn build_with(world: &World, career: &Career, conv: &Conversation, user_text
         speakers.pop();
     }
 
+    // Order static blocks first (persona, scene, memories, facts, summary, rules)
+    // and dynamic per-turn blocks last (said_before, extra, transcript) so local
+    // LLM KV-cache prefix reuse survives across turns.
     let assemble = |facts: &[String], summary: &str, memories: &str, said_before: &str| {
         let mut s = format!("{persona}\n{scene}\n");
         if !memories.is_empty() {
@@ -803,15 +817,15 @@ pub fn build_with(world: &World, career: &Career, conv: &Conversation, user_text
             s.push_str(summary);
             s.push('\n');
         }
+        s.push_str(&rules);
         if !said_before.is_empty() {
-            s.push_str(said_before);
             s.push('\n');
+            s.push_str(said_before);
         }
         if !extra.is_empty() {
-            s.push_str(extra);
             s.push('\n');
+            s.push_str(extra);
         }
-        s.push_str(&rules);
         s
     };
     let total = |system: &str, history: &[(bool, String)]| estimate(system) + history.iter().map(|(_, t)| estimate(t) + 4).sum::<u32>() + estimate(&user) + 12;

@@ -232,9 +232,22 @@ fn scaled(v: i32, fit: f32) -> i32 {
     (v as f32 * fit).round() as i32
 }
 
-/// Does an action from a conversation.
+/// Does an action from a conversation (1-on-1 or inside a meeting room, C1.9).
 pub fn perform(world: &World, career: &mut Career, conv_id: u32, action: Action) -> Result<Done, String> {
-    let conv = conv_of(career, conv_id)?;
+    let raw_conv = conv_of(career, conv_id)?;
+    let conv = if let Some(r) = &raw_conv.room {
+        let focus_who = r.pinned.or(r.last_speaker).unwrap_or(r.lead);
+        let idx = r.members.iter().position(|m| m.who == focus_who && !m.left);
+        let mut target = chat::seated(&raw_conv, idx);
+        if matches!(target.kind, Kind::Team) {
+            if let Who::Player(pid) = target.with {
+                target.kind = Kind::Player { player: pid };
+            }
+        }
+        target
+    } else {
+        raw_conv
+    };
     let defs = available(world, career, &conv);
     let d = defs.iter().find(|d| std::mem::discriminant(&d.action) == std::mem::discriminant(&action)).ok_or("That cannot be done in this conversation.")?;
     if !d.enabled {

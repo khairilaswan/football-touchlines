@@ -611,10 +611,32 @@ pub fn aside(world: &World, career: &Career, conv: &Conversation, who: &Addresse
             return Some(Aside { member: i, key: "aside_rally", gist: "rallies the others, full of energy", mood: 1 });
         }
     }
-    if !team && matches!(a, Approach::AskBudget | Approach::AskSupport | Approach::DiscussTactics) && rng.chance(0.3) {
-        if let Some(i) = pick(&mut rng, &|p| f64::from((t(p, |p| p.cooperativeness) - 45).max(0) + 5)) {
-            return Some(Aside { member: i, key: "aside_support", gist: "adds a supporting point from their own area", mood: 0 });
+    if !team && matches!(a, Approach::AskBudget | Approach::AskSupport | Approach::DiscussTactics | Approach::AskReport | Approach::ChallengeRating) {
+        if rng.chance(0.24) {
+            if let Some(i) = pick(&mut rng, &|p| f64::from((t(p, |p| p.self_confidence) - 50).max(0) + (60 - t(p, |p| p.cooperativeness)).max(0) + 5)) {
+                return Some(Aside {
+                    member: i,
+                    key: "aside_counter",
+                    gist: "respectfully pushes back or offers a contrasting perspective to what the previous speaker just said",
+                    mood: 0,
+                });
+            }
         }
+        if rng.chance(0.32) {
+            if let Some(i) = pick(&mut rng, &|p| f64::from((t(p, |p| p.cooperativeness) - 45).max(0) + 5)) {
+                return Some(Aside { member: i, key: "aside_support", gist: "adds a supporting point from their own area, building on the previous speaker", mood: 0 });
+            }
+        }
+    }
+    // Two-player mediation or small-group office chat: let the other person react directly to what was just said.
+    if !team && room.members.len() == 2 && live.len() == 1 && rng.chance(0.55) {
+        let other = live[0];
+        let gist = if bad {
+            "reacts directly to the tension between them and the speaker"
+        } else {
+            "chimes in directly in response to what their teammate just said"
+        };
+        return Some(Aside { member: other, key: if bad { "aside_counter" } else { "aside_support" }, gist, mood: 0 });
     }
     // The joker, now and then, when things are not serious.
     if gravity(world, career, conv) <= 1 && rng.chance(0.1) {
@@ -890,6 +912,11 @@ pub fn aside_line(key: &str, seed: u64) -> &'static str {
         "aside_support" => {
             &["For what it's worth, I'd back that.", "From my side, I agree. The numbers say the same.", "I'd add one thing: we need to plan it properly."]
         }
+        "aside_counter" => &[
+            "I see it slightly differently, to be fair — we shouldn't rush that.",
+            "Hold on, from my side there's another angle to consider.",
+            "With respect, I'm not completely sure that's the whole picture.",
+        ],
         "aside_joke" => &[
             "Does this mean double sessions? Asking for a friend.",
             "As long as nobody makes me run the hill again.",

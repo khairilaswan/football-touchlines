@@ -387,6 +387,55 @@ pub fn talk_start(state: State<AppState>, ai: State<AiState>, kind: Kind, openin
     Ok(TalkView { view, voice: voice(&ai.config()), ai_note: None, prompt_tokens: None, tokens_per_sec: None })
 }
 
+fn spawn_ai_summary(app: &tauri::AppHandle, state: &State<'_, AppState>, cfg: &AiConfig, id: u32) {
+    if cfg.mode == Mode::Off {
+        return;
+    }
+    let prompt = with_career(state, |w, c, _| Ok(chat::summary_prompt(w, c, id))).ok().flatten();
+    let Some((system, user)) = prompt else { return };
+    let app = app.clone();
+    let req = Request { system, history: vec![], user, big: false };
+    tauri::async_runtime::spawn(async move {
+        use tauri::Manager;
+        let ai = app.state::<AiState>();
+        if let Ok(done) = ask_background(&ai, &req).await {
+            let state = app.state::<AppState>();
+            let _ = with_career(&state, |w, c, _| {
+                chat::apply_ai_summary(w, c, id, &done.text);
+                Ok(())
+            });
+            let _ = app.emit("talk-changed", id);
+        }
+    });
+}
+
+#[derive(Clone, Serialize)]
+struct TalkStream {
+    id: u32,
+    text: String,
+}
+
+async fn ask_streaming(app: &tauri::AppHandle, ai: &AiState, conv_id: u32, req: &Request) -> Result<fsw_ai::Completion, String> {
+    if ai.resting() {
+        return Err(RESTING.into());
+    }
+    let cfg = ai.config();
+    let port = ensure_local(ai).await?;
+    let route = Gateway::route(&cfg, &ai.catalogue, req.big, port, keys::get).map_err(|e| e.to_string())?;
+    let mut last_len = 0usize;
+    ai.gateway
+        .complete_streaming(&cfg, &ai.catalogue, route, req, |raw| {
+            if let Some(reply) = fsw_ai::gateway::extract_reply_prefix(raw) {
+                if reply.len() > last_len {
+                    last_len = reply.len();
+                    let _ = app.emit("talk-stream", TalkStream { id: conv_id, text: reply });
+                }
+            }
+        })
+        .await
+        .map_err(|e| e.to_string())
+}
+
 #[tauri::command(async)]
 pub async fn talk_say(
     app: tauri::AppHandle,
@@ -395,6 +444,7 @@ pub async fn talk_say(
     id: u32,
     text: String,
     approach: Option<Approach>,
+    tone: Option<String>,
 ) -> Result<TalkView, String> {
     let cfg = ai.config();
     let level = match cfg.intensity {
@@ -407,7 +457,7 @@ pub async fn talk_say(
     let led = cfg.mode != Mode::Off && chat::ai_decides();
     let plan = with_career(&state, |w, c, _| {
         ai.gateway.reset_season(c.season.year);
-        chat::prepare_led(w, c, id, &text, approach, level, led)
+        chat::prepare_led_with_tone(w, c, id, &text, approach, level, led, tone.as_deref())
     })?;
     let mut note = None;
     let mut tps: Option<f32> = None;
@@ -415,7 +465,7 @@ pub async fn talk_say(
         None
     } else {
         let req = Request { system: plan.prompt.system.clone(), history: plan.prompt.history.clone(), user: plan.prompt.user.clone(), big: plan.prompt.big };
-        match ask(&ai, &req).await {
+        match ask_streaming(&app, &ai, id, &req).await {
             Ok(c) => {
                 tps = c.tokens_per_sec;
                 match chat::parse_reply(&c.text) {
@@ -468,7 +518,7 @@ pub async fn talk_say(
     };
     // AI-led: the button pressed (if any) goes in as chosen; typed words are not matched to an approach.
     let chosen = if plan.led && reply.is_some() { approach } else { Some(plan.approach) };
-    let view = with_career(&state, |w, c, _| chat::apply_led(w, c, id, &text, chosen, reply, plan.led))?;
+    let view = with_career(&state, |w, c, _| chat::apply_led_with_tone(w, c, id, &text, chosen, reply, plan.led, tone.as_deref()))?;
     // A press conference just ended: the model rewrites the next day's
     // headlines in the background (the written ones stand meanwhile), so
     // the player is not kept waiting at the end of the presser.
@@ -492,6 +542,8 @@ pub async fn talk_say(
                 }
             });
         }
+    } else if !view.conv.open && view.conv.presser.is_none() {
+        spawn_ai_summary(&app, &state, &cfg, id);
     }
     Ok(TalkView { view, voice: voice(&cfg), ai_note: note, prompt_tokens: Some(plan.prompt.tokens), tokens_per_sec: tps })
 }
@@ -522,6 +574,24 @@ pub fn meeting_focus(state: State<AppState>, ai: State<AiState>, id: u32, who: O
     Ok(TalkView { view, voice: voice(&ai.config()), ai_note: None, prompt_tokens: None, tokens_per_sec: None })
 }
 
+/// Calls on a specific journalist next in an open press conference.
+#[tauri::command(async)]
+pub fn press_pick_reporter(state: State<AppState>, ai: State<AiState>, id: u32, reporter_idx: usize) -> Result<TalkView, String> {
+    let view = with_career(&state, |w, c, _| fsw_core::talk::press::pick_reporter(w, c, id, reporter_idx))?;
+    Ok(TalkView { view, voice: voice(&ai.config()), ai_note: None, prompt_tokens: None, tokens_per_sec: None })
+}
+
+/// Starts a two-player mediation / mentoring meeting in the manager's office.
+#[tauri::command(async)]
+pub fn talk_start_mediation(state: State<AppState>, ai: State<AiState>, player_a: Id, player_b: Id, reason: Option<String>) -> Result<TalkView, String> {
+    let view = with_career(&state, |w, c, _| {
+        let id = chat::start_mediation(w, c, player_a, player_b, reason.as_deref())?;
+        let conv = c.talk.conversations.iter().find(|x| x.id == id).ok_or("no such conversation")?.clone();
+        Ok(chat::view(w, c, &conv))
+    })?;
+    Ok(TalkView { view, voice: voice(&ai.config()), ai_note: None, prompt_tokens: None, tokens_per_sec: None })
+}
+
 #[derive(Serialize)]
 pub struct ActionDone {
     conversation: TalkView,
@@ -540,17 +610,21 @@ pub fn talk_action(state: State<AppState>, ai: State<AiState>, id: u32, action: 
 }
 
 #[tauri::command(async)]
-pub fn talk_finish(state: State<AppState>, ai: State<AiState>, id: u32) -> Result<TalkView, String> {
+pub fn talk_finish(app: tauri::AppHandle, state: State<AppState>, ai: State<AiState>, id: u32) -> Result<TalkView, String> {
     let view = with_career(&state, |w, c, _| chat::finish(w, c, id))?;
-    Ok(TalkView { view, voice: voice(&ai.config()), ai_note: None, prompt_tokens: None, tokens_per_sec: None })
+    let cfg = ai.config();
+    spawn_ai_summary(&app, &state, &cfg, id);
+    Ok(TalkView { view, voice: voice(&cfg), ai_note: None, prompt_tokens: None, tokens_per_sec: None })
 }
 
 /// The player walks away from a talk face to face or a meeting before the
 /// end: it ends without the rest of its time, and they are put out.
 #[tauri::command(async)]
-pub fn talk_walk_out(state: State<AppState>, ai: State<AiState>, id: u32) -> Result<TalkView, String> {
+pub fn talk_walk_out(app: tauri::AppHandle, state: State<AppState>, ai: State<AiState>, id: u32) -> Result<TalkView, String> {
     let view = with_career(&state, |w, c, _| chat::walk_out(w, c, id))?;
-    Ok(TalkView { view, voice: voice(&ai.config()), ai_note: None, prompt_tokens: None, tokens_per_sec: None })
+    let cfg = ai.config();
+    spawn_ai_summary(&app, &state, &cfg, id);
+    Ok(TalkView { view, voice: voice(&cfg), ai_note: None, prompt_tokens: None, tokens_per_sec: None })
 }
 
 /// Raises an agenda item in a meeting under way.
