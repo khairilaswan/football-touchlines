@@ -509,6 +509,7 @@ export default function CareerScreen({
     back: history.back,
     forward: history.forward,
     go: (t) => {
+      window.dispatchEvent(new CustomEvent("fsw-park-chat"));
       setPlayer(null);
       setClubPage(null);
       setTab(t);
@@ -591,9 +592,12 @@ export default function CareerScreen({
     }
   };
 
+  const parkOpenChat = () => window.dispatchEvent(new CustomEvent("fsw-park-chat"));
+
   const navValue = {
     openClub: (id: number) => {
-      // The club page sits under the player profile, so close the profile first.
+      // The club page sits under the player profile, so close the profile and auto-park any open chat.
+      parkOpenChat();
       setPlayer(null);
       setClubPage(id);
     },
@@ -1131,6 +1135,7 @@ export default function CareerScreen({
           recent={recent}
           tools={goToTools}
           onGo={(t) => {
+            parkOpenChat();
             setPlayer(null);
             setClubPage(null);
             setTab(t);
@@ -1164,9 +1169,10 @@ export default function CareerScreen({
       )}
       <StudioJobs />
       {goPending && <div className="go-pending">Go to… press a letter (? lists them)</div>}
-      {npc && <NpcCardDialog who={npc} onClose={() => setNpc(null)} />}
+      {npc && <NpcCardDialog key={`${npc.kind}:${"id" in npc ? npc.id : 0}`} who={npc} onClose={() => setNpc(null)} />}
       {player !== null && (
         <PlayerProfile
+          key={player}
           playerId={player}
           onClose={() => setPlayer(null)}
           onContact={talk || resume ? undefined : (k) => {
@@ -1251,6 +1257,7 @@ export default function CareerScreen({
             clubId={header.club_id}
             onClose={() => setCompDetail(null)}
             onOpenFullPage={() => {
+              parkOpenChat();
               setCompPage(compDetail);
               setCompDetail(null);
               setTab("competitions");

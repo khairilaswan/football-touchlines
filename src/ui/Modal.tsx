@@ -1,5 +1,6 @@
 import { CSSProperties, ReactNode, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { isTopBackdrop, nextModalZ } from "./modalStack";
 
 /** A dialog over the screen; Escape or the backdrop closes it. */
 export default function Modal({
@@ -24,6 +25,7 @@ export default function Modal({
   expandable?: boolean;
 }) {
   const backdrop = useRef<HTMLDivElement>(null);
+  const [zIndex] = useState(() => nextModalZ());
   const [expanded, setExpanded] = useState(false);
   const canExpand =
     expandable ??
@@ -34,14 +36,13 @@ export default function Modal({
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
       if (e.key !== "Escape" || e.defaultPrevented) return;
-      const dialogs = document.querySelectorAll(".modal-backdrop");
-      if (dialogs[dialogs.length - 1] === backdrop.current) onClose();
+      if (isTopBackdrop(backdrop.current)) onClose();
     };
     window.addEventListener("keydown", key);
     return () => window.removeEventListener("keydown", key);
   }, [onClose]);
   return createPortal(
-    <div ref={backdrop} className="modal-backdrop" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+    <div ref={backdrop} className="modal-backdrop" style={{ zIndex }} onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
       <div
         className={`modal ${size ?? ""} ${className ?? ""} ${expanded ? "expanded" : ""}`}
         style={style}

@@ -5,6 +5,7 @@ import { api } from "../../api";
 import type { Approach, TalkKind, TalkView } from "../../types";
 import type { Topic } from "../../agenda/types";
 import Modal from "../../ui/Modal";
+import { isTopBackdrop, nextModalZ } from "../../ui/modalStack";
 import { commsApi, METHOD_LABEL, PLACE_LABEL, SUBJECT_LABEL } from "../../comms/api";
 import type { Action, ActionDef, Opening } from "../../comms/types";
 import MentionInput, { type DraftFill } from "../../comms/MentionInput";
@@ -145,6 +146,9 @@ export default function ChatDialog({ kind, opening, resumeId, onClose }: { kind:
     if (view && !view.open) endChat(view.id);
   }, [view?.id, view?.open]);
 
+  const backdrop = useRef<HTMLDivElement>(null);
+  const [zIndex] = useState(() => nextModalZ());
+
   /** Leaving a press conference or a meeting under way asks first. */
   const [confirmLeave, setConfirmLeave] = useState(false);
   const walkAway = () => {
@@ -170,6 +174,26 @@ export default function ChatDialog({ kind, opening, resumeId, onClose }: { kind:
     }
     onClose(changed);
   };
+
+  // Escape triggers walkAway only when ChatDialog is the visually topmost modal.
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || e.defaultPrevented) return;
+      if (isTopBackdrop(backdrop.current)) walkAway();
+    };
+    window.addEventListener("keydown", key);
+    return () => window.removeEventListener("keydown", key);
+  });
+
+  // Auto-park an open non-press chat when the user navigates to a full page (Club / Competition / Tab).
+  useEffect(() => {
+    const onPark = () => {
+      if (kind.kind === "press") return;
+      leaveNow();
+    };
+    window.addEventListener("fsw-park-chat", onPark);
+    return () => window.removeEventListener("fsw-park-chat", onPark);
+  });
 
   useEffect(() => {
     end.current?.scrollIntoView({ block: "end" });
@@ -422,7 +446,7 @@ export default function ChatDialog({ kind, opening, resumeId, onClose }: { kind:
   const moodOf = (w: Who): number | undefined => (w.kind === "user" ? undefined : lastMood.get(`${w.kind}:${w.id}`));
 
   return createPortal(
-    <div className="modal-backdrop chat-backdrop" onMouseDown={(e) => e.target === e.currentTarget && walkAway()}>
+    <div ref={backdrop} className="modal-backdrop chat-backdrop" style={{ zIndex }} onMouseDown={(e) => e.target === e.currentTarget && walkAway()}>
       <div className={`modal huge chat chat2 ${expanded ? "expanded" : ""}`} role="dialog" aria-label="Conversation">
         <div className="modal-controls">
           <button
