@@ -15,6 +15,7 @@ import { PITCH_SPOTS, spotLabel } from "../../ui/pitchSpots";
 import { PlayerLink } from "../../ui/GameNav";
 import { CustomRolePicker, FamiliarityParts, HeadToHead, LeanButtons, PaintZones, PhaseSetups, RunPicker, ShareTab } from "./tactics/TacticsPlus";
 import TacticsV3Instructions from "./tactics/TacticsV3Instructions";
+import TacticsV3Screen from "./tactics/TacticsV3Screen";
 import { usePrefs } from "../../ui/prefs";
 
 const BENCH_SIZE = 7;
@@ -117,6 +118,15 @@ export default function TacticsPanel({
     if (j >= 0) next[j] = next[i];
     next[i] = id;
     commit({ ...tactic, auto_select: false, lineup: next, bench: bench.filter((b) => b !== id) });
+  }
+
+  function swapSlots(a: number, b: number) {
+    if (a === b || a < 0 || b < 0 || a >= lineup.length || b >= lineup.length) return;
+    const next = [...lineup];
+    const tmp = next[a];
+    next[a] = next[b];
+    next[b] = tmp;
+    commit({ ...tactic, auto_select: false, lineup: next, bench });
   }
 
   function setBench(i: number, id: Id | null) {
@@ -273,9 +283,12 @@ export default function TacticsPanel({
   );
 
   const isSubTeam = !!team && team !== "senior";
+  const showV3Overview = isV3 && tab === "overview";
 
   return (
     <>
+      {!showV3Overview && (
+      <>
       <header className="page-head spread">
         {!isSubTeam && <h1>Tactics</h1>}
         <div className="row tight" style={{ flexWrap: "wrap" }}>
@@ -344,6 +357,8 @@ export default function TacticsPanel({
         {note && <span className="muted small">{note}</span>}
         {error && <span className="error">{error}</span>}
       </div>
+      </>
+      )}
       <Tabs header
         value={tab}
         onChange={setTab}
@@ -361,7 +376,33 @@ export default function TacticsPanel({
         ]}
       />
 
-      {tab === "overview" && (
+      {showV3Overview && (
+        <>
+          {error && <p className="error small" style={{ margin: "0 0 8px" }}>{error}</p>}
+          <TacticsV3Screen
+            view={view}
+            catalogue={catalogue}
+            squad={squad}
+            lineup={lineup}
+            bench={bench}
+            disabled={disabled}
+            editable={editable}
+            onPlayer={onPlayer}
+            onCommit={commit}
+            onSetInstructions={setInstructions}
+            onApplyStyle={applyStyle}
+            onSetSlot={setSlot}
+            onSwapSlots={swapSlots}
+            onSetBench={setBench}
+            onSetPlan={setPlan}
+            onLoadSaved={(n) => run(api.savedTactic("load", n, team))}
+            onSaveNamed={(n) => run(api.savedTactic("save", n, team))}
+            onOpenAnalysis={() => setTab("lab")}
+          />
+        </>
+      )}
+
+      {tab === "overview" && !isV3 && (
         <div className={`tactics-board ${isV3 && v3PitchMode === "both" ? "v3-dual-layout" : ""}`}>
           <section className={`card ${isV3 ? "v3-pitch-card" : ""}`}>
             <div className="row tight spread">

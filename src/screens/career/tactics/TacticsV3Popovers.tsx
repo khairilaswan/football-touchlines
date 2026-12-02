@@ -1,0 +1,633 @@
+import { useMemo, useState } from "react";
+import type {
+  Catalogue,
+  Id,
+  OpponentPlayer,
+  Position,
+  RoleEntry,
+  Slot,
+  SlotPlan,
+  SquadRow,
+  Tactic,
+  TacticView,
+  TacticalRole,
+} from "../../../types";
+import { spotLabel } from "../../../ui/pitchSpots";
+import { PlanEditor, roleShort } from "./controls";
+
+/** Convert 0-100 role rating to 0-5 half-star display count (rounded to 0.5). */
+export function ratingToStars(rating: number | undefined): number {
+  if (rating === undefined) return 0;
+  return Math.max(0.5, Math.min(5, Math.round((rating / 20) * 2) / 2));
+}
+
+export function StarMeter({ rating, size = 12 }: { rating: number | undefined; size?: number }) {
+  const stars = ratingToStars(rating);
+  return (
+    <span className="v3t-stars" title={rating !== undefined ? `Role Ability: ${rating}/100` : "No rating"} aria-label={`${stars} out of 5 stars`}>
+      {[1, 2, 3, 4, 5].map((idx) => {
+        const full = stars >= idx;
+        const half = !full && stars >= idx - 0.5;
+        return (
+          <svg key={idx} width={size} height={size} viewBox="0 0 20 20" aria-hidden="true">
+            <path
+              d="M10 1.6l2.55 5.18 5.72.83-4.13 4.03.97 5.7L10 14.65 4.89 17.34l.97-5.7L1.73 7.61l5.72-.83z"
+              fill={full ? "#facc15" : half ? "url(#v3HalfStar)" : "rgba(255,255,255,0.16)"}
+            />
+            {half && (
+              <defs>
+                <linearGradient id="v3HalfStar" x1="0" x2="1" y1="0" y2="0">
+                  <stop offset="50%" stopColor="#facc15" />
+                  <stop offset="50%" stopColor="rgba(255,255,255,0.16)" />
+                </linearGradient>
+              </defs>
+            )}
+          </svg>
+        );
+      })}
+    </span>
+  );
+}
+
+/** Small jersey SVG icon with optional shirt number. */
+export function MiniJersey({
+  gk,
+  number,
+  empty,
+  size = 22,
+}: {
+  gk?: boolean;
+  number?: number | string | null;
+  empty?: boolean;
+  size?: number;
+}) {
+  const h = Math.round((size * 26) / 30);
+  const fill = empty ? "rgba(255,255,255,0.08)" : gk ? "#38bdf8" : "#dc2626";
+  const stroke = empty ? "rgba(255,255,255,0.45)" : "rgba(0,0,0,0.5)";
+  return (
+    <span className={`v3t-jersey-icon ${empty ? "is-empty" : ""}`} style={{ width: size, height: h }}>
+      <svg viewBox="0 0 36 30" width={size} height={h} aria-hidden="true">
+        <path
+          d="M11 3 L14.5 6.5 H21.5 L25 3 L33 9.5 L28.5 16 L25.5 14 V27.5 H10.5 V14 L7.5 16 L3 9.5 Z"
+          fill={fill}
+          stroke={stroke}
+          strokeWidth={empty ? "1.6" : "1.3"}
+          strokeDasharray={empty ? "3 2" : undefined}
+        />
+      </svg>
+      {!empty && number !== undefined && number !== null && (
+        <span className="v3t-jersey-num">{number}</span>
+      )}
+    </span>
+  );
+}
+
+/** Green/amber/red condition heart icon matching the reference screenshots. */
+export function ConditionHeart({ condition }: { condition: number }) {
+  const pct = Math.round(condition * 100);
+  const tone = pct >= 82 ? "good" : pct >= 65 ? "mid" : "low";
+  return (
+    <span className={`v3t-heart tone-${tone}`} title={`Condition: ${pct}%`}>
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+        <path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z" />
+      </svg>
+    </span>
+  );
+}
+
+export function FreshnessBadge({ freshness }: { freshness: string }) {
+  const f = freshness.toLowerCase();
+  const tone = f.includes("fresh") || f.includes("sharp") ? "good" : f.includes("tired") || f.includes("jaded") ? "low" : "mid";
+  const sym = tone === "good" ? "▲" : tone === "low" ? "▼" : "●";
+  return (
+    <span className={`v3t-shp tone-${tone}`} title={`Sharpness / Freshness: ${freshness}`}>
+      {sym}
+    </span>
+  );
+}
+
+function positionFullTitle(pos: Position, spotCode: string): string {
+  const map: Record<Position, string> = {
+    GK: "GOALKEEPER",
+    LB: "FULL-BACK (LEFT)",
+    CB: "CENTRAL DEFENDER",
+    RB: "FULL-BACK (RIGHT)",
+    DM: "DEFENSIVE MIDFIELDER",
+    CM: "CENTRAL MIDFIELDER",
+    AM: "ATTACKING MIDFIELDER",
+    LW: "ATTACKING MIDFIELDER (LEFT)",
+    RW: "ATTACKING MIDFIELDER (RIGHT)",
+    ST: "STRIKER (CENTRE)",
+  };
+  return `${map[pos] ?? pos} (${spotCode})`;
+}
+
+/** Summarise active custom/non-zero player instructions as crisp lime-green chips (image_6.png). */
+function summarisePlayerInstructions(plan: SlotPlan, roleEntry?: RoleEntry): string[] {
+  const pi = plan.instructions;
+  const list: string[] = [];
+  if (pi.passing > 0) list.push("Take More Risks");
+  if (pi.passing < 0) list.push("Take Fewer Risks");
+  if (pi.crossing < 0) list.push("Cross Less Often");
+  if (pi.crossing > 0) list.push("Cross More Often");
+  if (pi.dribbling > 0) list.push("Dribble More");
+  if (pi.dribbling < 0) list.push("Dribble Less");
+  if (pi.dribble_direction === "cut_inside") list.push("Cut Inside With Ball");
+  if (pi.dribble_direction === "run_wide") list.push("Run Wide With Ball");
+  if (pi.forward_runs > 0) list.push("Get Further Forward");
+  if (pi.hold_position) list.push("Hold Position");
+  if (pi.roam) list.push("Roam From Position");
+  if (pi.channels) list.push("Move Into Channels");
+  if (pi.shooting > 0) list.push("Shoot More Often");
+  if (pi.shooting < 0) list.push("Shoot Less Often");
+  if (pi.pressing > 0) list.push("Tackle Harder / Press More");
+  if (pi.mark_tightly) list.push("Mark Tighter");
+  if (pi.stay_back) list.push("Stay Back At All Times");
+  if (pi.stay_forward) list.push("Stay Forward");
+  if (pi.cutbacks) list.push("Look For Cutbacks");
+  if (pi.third_man) list.push("Third-Man Runs");
+  if (pi.hold_up) list.push("Hold Up Ball");
+  if (list.length === 0 && roleEntry?.key?.length) {
+    return roleEntry.key.slice(0, 5).map((k) => k.replace(/_/g, " ").replace(/^\w/, (c) => c.toUpperCase()));
+  }
+  return list;
+}
+
+/* =====================================================================
+   POPOVER 1: ROLE & PERSONALIZED INSTRUCTIONS (image_6.png)
+   Opens when clicking on the player's role badge on the left pitch board.
+   ===================================================================== */
+export function RolePopoverV3({
+  slotIndex,
+  slot,
+  oopSlot,
+  player,
+  plan,
+  catalogue,
+  view,
+  disabled,
+  teammates,
+  opponents,
+  onChangePlan,
+  onSwitchToSwap,
+  onOpenProfile,
+  onClose,
+}: {
+  slotIndex: number;
+  slot: Slot;
+  oopSlot: Slot;
+  player: SquadRow | undefined;
+  plan: SlotPlan | undefined;
+  catalogue: Catalogue;
+  view: TacticView;
+  disabled: boolean;
+  teammates: { slot: number; label: string }[];
+  opponents?: OpponentPlayer[];
+  onChangePlan: (next: SlotPlan) => void;
+  onSwitchToSwap: () => void;
+  onOpenProfile?: (id: Id) => void;
+  onClose: () => void;
+}) {
+  const [rolePhase, setRolePhase] = useState<"ip" | "oop">("ip");
+  const [editInstr, setEditInstr] = useState(false);
+
+  const activePos = rolePhase === "ip" ? slot.position : oopSlot.position;
+  const spotCode = spotLabel(slot.x, slot.y, slot.position);
+  const validRoles = useMemo(() => {
+    const ph = rolePhase === "ip" ? "in_possession" : "out_of_possession";
+    return catalogue.roles.filter((r) => r.positions.includes(activePos) && (r.phase === "both" || r.phase === ph));
+  }, [catalogue.roles, activePos, rolePhase]);
+
+  const currentRoleId = rolePhase === "ip" ? plan?.role : (plan?.oop_role ?? plan?.role);
+  const activeRoleEntry = catalogue.roles.find((r) => r.role === currentRoleId);
+  const famPair = view.role_familiarity[slotIndex];
+  const famPct = famPair ? Math.round((rolePhase === "ip" ? famPair[0] : famPair[1]) * 100) : 80;
+  const ratings = player ? view.role_ratings[player.id] : undefined;
+  const instrSummary = plan ? summarisePlayerInstructions(plan, activeRoleEntry) : [];
+
+  const selectRole = (role: TacticalRole) => {
+    if (!plan || disabled) return;
+    if (rolePhase === "ip") {
+      onChangePlan({ ...plan, role });
+    } else {
+      onChangePlan({ ...plan, oop_role: role });
+    }
+  };
+
+  return (
+    <div className="v3t-pop-backdrop" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+      <div className="v3t-pop v3t-pop-role" role="dialog" aria-label="Player role and instructions">
+        <header className="v3t-role-pop-head">
+          <div className="v3t-role-pop-badges">
+            <span className="v3t-pill-pos">Position</span>
+            <span className="v3t-pill-pers">
+              Personalized {player ? `for ${player.name}` : `· ${spotCode}`}
+            </span>
+          </div>
+          <div className="v3t-role-pop-right">
+            <span className="v3t-fam-badge">
+              {positionFullTitle(activePos, spotCode)} Familiarity:
+              <i className={`v3t-fam-dot ${famPct >= 75 ? "good" : famPct >= 50 ? "mid" : "low"}`} />
+              <strong>{famPct}%</strong>
+            </span>
+            <button type="button" className="v3t-pop-switch" onClick={onSwitchToSwap}>
+              Swap Player
+            </button>
+            {player && onOpenProfile && (
+              <button type="button" className="v3t-pop-switch" onClick={() => { onClose(); onOpenProfile(player.id); }}>
+                Profile
+              </button>
+            )}
+            <button type="button" className="v3t-pop-close" onClick={onClose} aria-label="Close">
+              ×
+            </button>
+          </div>
+        </header>
+
+        <div className="v3t-role-pop-sub">
+          <span className="muted small">
+            {player ? `${player.name} will use this role whenever playing at ${spotCode}.` : `Assign a tactical role for ${spotCode}.`}
+          </span>
+          <div className="v3t-phase-toggle" role="tablist">
+            <button type="button" className={rolePhase === "ip" ? "active" : ""} onClick={() => setRolePhase("ip")}>
+              In Possession Role
+            </button>
+            <button type="button" className={rolePhase === "oop" ? "active" : ""} onClick={() => setRolePhase("oop")}>
+              Out of Possession Role
+            </button>
+          </div>
+        </div>
+
+        {/* Role List with Gold Stars & Vivid Violet Selected Pill (image_6.png) */}
+        <div className="v3t-role-list">
+          {validRoles.map((r) => {
+            const selected = r.role === currentRoleId;
+            const rRating = ratings?.[r.role];
+            const liked = player && view.likes[player.id]?.includes(r.role);
+            const disliked = player && view.dislikes[player.id]?.includes(r.role);
+            return (
+              <div key={r.role} className={`v3t-role-item-row ${selected ? "selected" : ""}`}>
+                <button
+                  type="button"
+                  className={`v3t-role-pill-btn ${selected ? "selected" : ""}`}
+                  disabled={disabled}
+                  onClick={() => selectRole(r.role)}
+                >
+                  <StarMeter rating={rRating ?? 65} />
+                  <span className="v3t-role-pill-name">{r.name}</span>
+                  {liked && <span className="v3t-role-tag like" title="Player prefers this role">♥</span>}
+                  {disliked && <span className="v3t-role-tag dislike" title="Player dislikes this role">!</span>}
+                </button>
+                {selected && (
+                  <div className="v3t-duty-pills">
+                    <span className="v3t-duty-pill active">
+                      <StarMeter rating={rRating ?? 75} size={11} />
+                      <span>{rolePhase === "ip" ? "In Possession" : "Out of Possession"}</span>
+                    </span>
+                    <span className="v3t-duty-meta">
+                      {rRating !== undefined ? `Fit ${rRating}` : roleShort(r.name)}
+                    </span>
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+
+        {/* INSTRUCTIONS Summary + Expandable Full Player Instructions Editor */}
+        <div className="v3t-role-section">
+          <div className="v3t-role-sec-head">
+            <button
+              type="button"
+              className="v3t-sec-link"
+              onClick={() => setEditInstr((v) => !v)}
+            >
+              <span>INSTRUCTIONS</span>
+              <span>{editInstr ? "▾ Hide editor" : "↗ Edit instructions"}</span>
+            </button>
+          </div>
+          {!editInstr ? (
+            <div className="v3t-instr-chips">
+              {instrSummary.map((txt) => (
+                <span key={txt} className="v3t-instr-chip">
+                  {txt}
+                </span>
+              ))}
+            </div>
+          ) : (
+            plan && (
+              <div className="v3t-inline-plan-editor">
+                <PlanEditor
+                  plan={plan}
+                  roles={catalogue.roles}
+                  defaults={catalogue.defaults}
+                  position={slot.position}
+                  oopPosition={oopSlot.position}
+                  ratings={ratings}
+                  disabled={disabled}
+                  onChange={onChangePlan}
+                  opponents={opponents}
+                  teammates={teammates}
+                  likes={player ? view.likes[player.id] : undefined}
+                  dislikes={player ? view.dislikes[player.id] : undefined}
+                />
+              </div>
+            )
+          )}
+        </div>
+
+        {/* DESCRIPTION & Mini Tactical Role Movement Pitch (image_6.png) */}
+        {activeRoleEntry && (
+          <div className="v3t-role-section">
+            <div className="v3t-role-sec-head">
+              <span className="v3t-sec-kicker">DESCRIPTION</span>
+            </div>
+            <div className="v3t-role-desc-grid">
+              <div className="v3t-role-mini-pitch" aria-hidden="true">
+                <svg viewBox="0 0 100 100" width="96" height="96">
+                  <rect x="2" y="2" width="96" height="96" fill="#0d0a1a" stroke="rgba(255,255,255,0.22)" strokeWidth="1.5" />
+                  <rect x="24" y="2" width="52" height="18" fill="none" stroke="rgba(255,255,255,0.28)" strokeWidth="1.2" />
+                  <line x1="2" y1="50" x2="98" y2="50" stroke="rgba(255,255,255,0.18)" strokeWidth="1" />
+                  <circle cx="50" cy="50" r="14" fill="none" stroke="rgba(255,255,255,0.18)" strokeWidth="1" />
+                  {/* Player starting dot + role movement arrows */}
+                  <circle cx={15 + slot.y * 70} cy={88 - slot.x * 78} r="5" fill="#ffffff" stroke="#7c3aed" strokeWidth="2" />
+                  {activeRoleEntry.arrows.slice(0, 2).map(([fwd, out, kind], k) => {
+                    const x1 = 15 + slot.y * 70;
+                    const y1 = 88 - slot.x * 78;
+                    const side = slot.y < 0.5 ? -1 : 1;
+                    const x2 = Math.max(10, Math.min(90, x1 + out * side * 70));
+                    const y2 = Math.max(10, Math.min(90, y1 - fwd * 78));
+                    return (
+                      <g key={k}>
+                        <line
+                          x1={x1}
+                          y1={y1}
+                          x2={x2}
+                          y2={y2}
+                          stroke={kind === "ball" ? "#22c55e" : "#a855f7"}
+                          strokeWidth="2.4"
+                          strokeDasharray={kind === "def" ? "3 2" : undefined}
+                        />
+                        <circle cx={x2} cy={y2} r="3.5" fill={kind === "ball" ? "#22c55e" : "#a855f7"} />
+                      </g>
+                    );
+                  })}
+                </svg>
+              </div>
+              <div className="v3t-role-desc-text">
+                <p>{activeRoleEntry.description}</p>
+                {activeRoleEntry.movement && <p className="muted small">{activeRoleEntry.movement}</p>}
+              </div>
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/* =====================================================================
+   POPOVER 2: SWAP / SELECT PLAYER FOR POSITION (image_5.png)
+   Opens when clicking on the player's name on the left pitch board.
+   ===================================================================== */
+export function SwapPlayerPopoverV3({
+  slotIndex,
+  slot,
+  currentPlayer,
+  lineup,
+  bench,
+  squad,
+  tactic,
+  catalogue,
+  view,
+  disabled,
+  onPickPlayer,
+  onSwitchToRole,
+  onOpenProfile,
+  onClose,
+}: {
+  slotIndex: number;
+  slot: Slot;
+  currentPlayer: SquadRow | undefined;
+  lineup: (Id | null)[];
+  bench: Id[];
+  squad: SquadRow[];
+  tactic: Tactic;
+  catalogue: Catalogue;
+  view: TacticView;
+  disabled: boolean;
+  onPickPlayer: (playerId: Id | null) => void;
+  onSwitchToRole: () => void;
+  onOpenProfile?: (id: Id) => void;
+  onClose: () => void;
+}) {
+  const [filterMode, setFilterMode] = useState<"all" | "available" | "natural">("all");
+  const spotCode = spotLabel(slot.x, slot.y, slot.position);
+  const roleId = tactic.plans[slotIndex]?.role;
+  const roleEntry = catalogue.roles.find((r) => r.role === roleId);
+  const roleCode = roleEntry ? roleShort(roleEntry.name) : spotCode;
+
+  const slotCodeForPlayer = (id: Id): { label: string; isXi: boolean; isSub: boolean } => {
+    const xiIdx = lineup.indexOf(id);
+    if (xiIdx >= 0) {
+      const s = view.slots[xiIdx];
+      return { label: s ? spotLabel(s.x, s.y, s.position) : `XI`, isXi: true, isSub: false };
+    }
+    const subIdx = bench.indexOf(id);
+    if (subIdx >= 0) return { label: `S${subIdx + 1}`, isXi: false, isSub: true };
+    return { label: "", isXi: false, isSub: false };
+  };
+
+  const candidates = useMemo(() => {
+    const list = squad.filter((p) => !p.loaned_to);
+    const filtered = list.filter((p) => {
+      if (filterMode === "available") return p.injury_days === 0 && p.suspended === 0;
+      if (filterMode === "natural") return p.position === slot.position || p.other_positions.includes(slot.position);
+      return true;
+    });
+    return [...filtered].sort((a, b) => {
+      const ra = (roleId ? view.role_ratings[a.id]?.[roleId] : a.ability) ?? a.ability;
+      const rb = (roleId ? view.role_ratings[b.id]?.[roleId] : b.ability) ?? b.ability;
+      return rb - ra;
+    });
+  }, [squad, filterMode, slot.position, roleId, view.role_ratings]);
+
+  const recommended = useMemo(
+    () =>
+      candidates.find(
+        (p) => p.id !== currentPlayer?.id && p.injury_days === 0 && p.suspended === 0,
+      ) ?? null,
+    [candidates, currentPlayer],
+  );
+
+  return (
+    <div className="v3t-pop-backdrop" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+      <div className="v3t-pop v3t-pop-swap" role="dialog" aria-label="Swap or select player">
+        <header className="v3t-swap-head">
+          <div className="v3t-swap-titles">
+            <strong>{positionFullTitle(slot.position, spotCode)}</strong>
+            <span className="v3t-swap-sub">
+              {currentPlayer ? `SWAP ${currentPlayer.name.split(" ").slice(-1)[0].toUpperCase()} WITH…` : "PICK PLAYER FOR POSITION"}
+            </span>
+          </div>
+          <div className="v3t-swap-head-actions">
+            {currentPlayer && (
+              <button
+                type="button"
+                className="v3t-remove-btn"
+                disabled={disabled}
+                onClick={() => {
+                  onPickPlayer(null);
+                  onClose();
+                }}
+              >
+                Remove {currentPlayer.name.split(" ").slice(-1)[0]} from position
+              </button>
+            )}
+            <button type="button" className="v3t-pop-switch" onClick={onSwitchToRole}>
+              Role &amp; Instructions
+            </button>
+            {currentPlayer && onOpenProfile && (
+              <button
+                type="button"
+                className="v3t-pop-switch"
+                onClick={() => {
+                  onClose();
+                  onOpenProfile(currentPlayer.id);
+                }}
+              >
+                Profile
+              </button>
+            )}
+            <button type="button" className="v3t-pop-close" onClick={onClose} aria-label="Close">
+              ×
+            </button>
+          </div>
+        </header>
+
+        <div className="v3t-swap-toolbar">
+          <span className="muted small">
+            Role: <strong style={{ color: "#fff" }}>{roleEntry?.name ?? roleCode}</strong>
+          </span>
+          <div className="v3t-phase-toggle">
+            <button type="button" className={filterMode === "all" ? "active" : ""} onClick={() => setFilterMode("all")}>
+              All Squad
+            </button>
+            <button type="button" className={filterMode === "available" ? "active" : ""} onClick={() => setFilterMode("available")}>
+              Available
+            </button>
+            <button type="button" className={filterMode === "natural" ? "active" : ""} onClick={() => setFilterMode("natural")}>
+              Natural Fit
+            </button>
+          </div>
+        </div>
+
+        <div className="v3t-swap-table-wrap">
+          <table className="v3t-swap-table">
+            <thead>
+              <tr>
+                <th style={{ width: 22 }} />
+                <th>PKD</th>
+                <th>INF</th>
+                <th>PLAYER</th>
+                <th>ROLE</th>
+                <th>ROLE ABILITY</th>
+                <th className="center-text">CON</th>
+                <th className="center-text">SHP</th>
+                <th>POSITION</th>
+                <th className="num">APPS</th>
+                <th className="num">GLS</th>
+                <th className="num">AV RAT</th>
+              </tr>
+            </thead>
+            <tbody>
+              {candidates.map((p) => {
+                const pkd = slotCodeForPlayer(p.id);
+                const isCur = p.id === currentPlayer?.id;
+                const isRec = recommended?.id === p.id;
+                const unavail = p.injury_days > 0 || p.suspended > 0;
+                const rRating = roleId ? view.role_ratings[p.id]?.[roleId] : p.ability;
+                const allPos = [p.position, ...p.other_positions].join(", ");
+                const avg = p.average_rating;
+                return (
+                  <tr
+                    key={p.id}
+                    className={`v3t-swap-row ${isCur ? "is-current" : ""} ${unavail ? "is-unavail" : ""}`}
+                    onClick={() => {
+                      if (disabled || unavail || isCur) return;
+                      onPickPlayer(p.id);
+                      onClose();
+                    }}
+                  >
+                    <td className="center-text">
+                      {isCur ? (
+                        <span className="v3t-check-mark" title="Currently picked">✓</span>
+                      ) : isRec ? (
+                        <span className="v3t-rec-mark" title="Recommended replacement">★</span>
+                      ) : null}
+                    </td>
+                    <td>
+                      {pkd.label && (
+                        <span className={`v3t-pkd-pill ${pkd.isXi ? "xi" : "sub"}`}>{pkd.label}</span>
+                      )}
+                    </td>
+                    <td>
+                      {p.injury_days > 0 ? (
+                        <span className="v3t-inf-tag inj">Inj</span>
+                      ) : p.suspended > 0 ? (
+                        <span className="v3t-inf-tag sus">Sus</span>
+                      ) : p.yellows >= 4 ? (
+                        <span className="v3t-inf-tag yel">Yel</span>
+                      ) : p.listed ? (
+                        <span className="v3t-inf-tag wnt">Lst</span>
+                      ) : p.youth ? (
+                        <span className="v3t-inf-tag u21">Yth</span>
+                      ) : null}
+                    </td>
+                    <td>
+                      <span className="v3t-player-cell">
+                        <MiniJersey gk={p.position === "GK"} number={p.number} size={18} />
+                        <strong>{p.name}</strong>
+                      </span>
+                    </td>
+                    <td className="muted small">{roleCode}</td>
+                    <td>
+                      <StarMeter rating={rRating ?? p.ability} size={11} />
+                    </td>
+                    <td className="center-text">
+                      <ConditionHeart condition={p.condition} />
+                    </td>
+                    <td className="center-text">
+                      <FreshnessBadge freshness={p.freshness} />
+                    </td>
+                    <td className="muted small">{allPos}</td>
+                    <td className="num">{p.apps}</td>
+                    <td className="num">{p.goals}</td>
+                    <td className="num">
+                      {avg !== null ? (
+                        <span className={`v3t-avrat ${avg >= 7.0 ? "good" : avg >= 6.5 ? "mid" : "low"}`}>
+                          {avg.toFixed(2)}
+                        </span>
+                      ) : (
+                        <span className="muted">—</span>
+                      )}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+
+        {recommended && (
+          <footer className="v3t-swap-foot">
+            <span className="v3t-rec-mark">★</span>
+            <span>
+              Assistant&apos;s Recommended Replacement: <strong>{recommended.name}</strong>
+            </span>
+          </footer>
+        )}
+      </div>
+    </div>
+  );
+}
