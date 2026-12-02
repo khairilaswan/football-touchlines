@@ -7,6 +7,9 @@ import {
   THEMES,
   V2_COLORS,
   V2_LAYOUTS,
+  V3_ACCENTS,
+  V3_HEADER_STYLES,
+  V3_SCALINGS,
   builtinThemeDefaults,
   loadDevThemeDefaults,
   resetThemeToDevDefaults,
@@ -14,6 +17,9 @@ import {
   type DevThemeDefaults,
   type V2ColorId,
   type V2LayoutId,
+  type V3AccentId,
+  type V3HeaderStyle,
+  type V3ScalingMode,
 } from "../../ui/prefs";
 
 export default function ShellBuilder({ layout }: { layout: LayoutConfig }) {
@@ -59,11 +65,11 @@ export default function ShellBuilder({ layout }: { layout: LayoutConfig }) {
 
   return (
     <div className="ls-shell-builder">
-      {/* DEFAULT THEME & UI VERSION (V1 / V2) */}
+      {/* DEFAULT THEME & UI VERSION (V1 / V2 / V3) */}
       <section className="ds-card">
         <div className="spread">
           <div>
-            <h3 className="ds-card-title">Default Theme &amp; UI Version (V1 / V2)</h3>
+            <h3 className="ds-card-title">Default Theme &amp; UI Version (V1 / V2 / V3)</h3>
             <p className="muted small">
               Configure which theme version, layout, and colour palette the game defaults to. Players can still override these in Options.
             </p>
@@ -88,6 +94,13 @@ export default function ShellBuilder({ layout }: { layout: LayoutConfig }) {
               <div className="ds-segment">
                 <button
                   type="button"
+                  className={themeDef.uiVersion === "v3" ? "active" : ""}
+                  onClick={() => updateThemeDef("uiVersion", "v3")}
+                >
+                  Theme V3 (Modern Portal)
+                </button>
+                <button
+                  type="button"
                   className={themeDef.uiVersion === "v2" ? "active" : ""}
                   onClick={() => updateThemeDef("uiVersion", "v2")}
                 >
@@ -103,6 +116,50 @@ export default function ShellBuilder({ layout }: { layout: LayoutConfig }) {
               </div>
             </div>
 
+            <label className="lp-field">
+              <span className="lp-field-label">Default V3 scaling mode</span>
+              <select
+                value={themeDef.v3Scaling}
+                onChange={(e) => updateThemeDef("v3Scaling", e.target.value as V3ScalingMode)}
+              >
+                {V3_SCALINGS.map((sc) => (
+                  <option key={sc.id} value={sc.id}>
+                    {sc.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+
+            <label className="lp-field">
+              <span className="lp-field-label">Default V3 accent palette</span>
+              <select
+                value={themeDef.v3Accent}
+                onChange={(e) => updateThemeDef("v3Accent", e.target.value as V3AccentId)}
+              >
+                {V3_ACCENTS.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+
+            <label className="lp-field">
+              <span className="lp-field-label">Default V3 header finish</span>
+              <select
+                value={themeDef.v3Header}
+                onChange={(e) => updateThemeDef("v3Header", e.target.value as V3HeaderStyle)}
+              >
+                {V3_HEADER_STYLES.map((h) => (
+                  <option key={h.id} value={h.id}>
+                    {h.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
+
+          <div className="lp-mod-form">
             <label className="lp-field">
               <span className="lp-field-label">Default V2 layout</span>
               <select
@@ -130,9 +187,7 @@ export default function ShellBuilder({ layout }: { layout: LayoutConfig }) {
                 ))}
               </select>
             </label>
-          </div>
 
-          <div className="lp-mod-form">
             <label className="lp-field">
               <span className="lp-field-label">Default V1 colour theme</span>
               <select

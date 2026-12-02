@@ -1,7 +1,19 @@
 import { useState } from "react";
 import Modal from "./Modal";
 import Tabs from "./Tabs";
-import { LAYOUTS, THEMES, V2_COLORS, V2_LAYOUTS, motionReduced, resetThemeToDevDefaults, usePrefs } from "./prefs";
+import {
+  LAYOUTS,
+  THEMES,
+  V2_COLORS,
+  V2_LAYOUTS,
+  V3_ACCENTS,
+  V3_ATTR_PREVIEW,
+  V3_HEADER_STYLES,
+  V3_SCALINGS,
+  motionReduced,
+  resetThemeToDevDefaults,
+  usePrefs,
+} from "./prefs";
 import AiSetup from "../intro/AiSetup";
 import VoiceSettings from "../voice/VoiceSettings";
 
@@ -49,7 +61,21 @@ export default function OptionsDialog({ onClose, onShortcuts, name }: { onClose:
             Reset to default
           </button>
         </div>
-        <div className="v2-version-bar" role="radiogroup" aria-label="Theme Version">
+        <div className="v2-version-bar v3-version-bar" role="radiogroup" aria-label="Theme Version">
+          <button
+            type="button"
+            className={`v2-version-card ${prefs.uiVersion === "v3" ? "active" : ""}`}
+            aria-pressed={prefs.uiVersion === "v3"}
+            onClick={() => save({ ...prefs, uiVersion: "v3" })}
+          >
+            <span className="v3-ver-head">
+              <strong>Theme V3 — Modern Portal</strong>
+              <span className="v3-ver-badge">NEW</span>
+            </span>
+            <small className="muted">
+              Sleek obsidian-indigo tile portal, dual-tier club navigation &amp; bookmarks, vertical competition cards, dual-pitch tactics and visual instruction tiles.
+            </small>
+          </button>
           <button
             type="button"
             className={`v2-version-card ${prefs.uiVersion === "v2" ? "active" : ""}`}
@@ -75,7 +101,86 @@ export default function OptionsDialog({ onClose, onShortcuts, name }: { onClose:
         </div>
       </section>
 
-      {prefs.uiVersion === "v2" ? (
+      {prefs.uiVersion === "v3" ? (
+        <>
+          <section className="v3-opt-group">
+            <h3>Scaling Mode</h3>
+            <div className="v3-scale-seg" role="radiogroup" aria-label="Scaling Mode">
+              {V3_SCALINGS.map((s) => (
+                <button
+                  key={s.id}
+                  type="button"
+                  className={prefs.v3Scaling === s.id ? "active" : ""}
+                  aria-pressed={prefs.v3Scaling === s.id}
+                  onClick={() => save({ ...prefs, v3Scaling: s.id })}
+                  title={s.description}
+                >
+                  {s.name}
+                </button>
+              ))}
+            </div>
+            <p className="small muted" style={{ marginTop: 6 }}>
+              {V3_SCALINGS.find((s) => s.id === prefs.v3Scaling)?.description}
+            </p>
+          </section>
+
+          <section className="v3-opt-group">
+            <h3>V3 Accent &amp; Skin Palette</h3>
+            <div className="theme-grid">
+              {V3_ACCENTS.map((c) => (
+                <button
+                  key={c.id}
+                  type="button"
+                  className={`theme-pick ${prefs.v3Accent === c.id ? "active" : ""}`}
+                  onClick={() => save({ ...prefs, v3Accent: c.id })}
+                  aria-pressed={prefs.v3Accent === c.id}
+                >
+                  <span className="theme-swatch" style={{ background: c.swatch[0] }}>
+                    <span style={{ background: c.swatch[1] }} />
+                    <span style={{ background: c.swatch[2] }} />
+                  </span>
+                  {c.name}
+                </button>
+              ))}
+            </div>
+            <div className="v3-attr-preview-bar" aria-label="Attribute colour scale preview">
+              <span className="small muted">Rating Scale Preview</span>
+              <div className="v3-attr-pills">
+                {V3_ATTR_PREVIEW.map((item) => (
+                  <span
+                    key={item.value}
+                    className="v3-attr-pill"
+                    style={{ background: item.bg, color: item.color }}
+                  >
+                    {item.value}
+                  </span>
+                ))}
+              </div>
+            </div>
+          </section>
+
+          <section className="v3-opt-group">
+            <h3>Top Navigation Bar Style</h3>
+            <div className="v3-scale-seg v3-seg-two" role="radiogroup" aria-label="Top Navigation Bar Style">
+              {V3_HEADER_STYLES.map((h) => (
+                <button
+                  key={h.id}
+                  type="button"
+                  className={prefs.v3Header === h.id ? "active" : ""}
+                  aria-pressed={prefs.v3Header === h.id}
+                  onClick={() => save({ ...prefs, v3Header: h.id })}
+                  title={h.description}
+                >
+                  {h.name}
+                </button>
+              ))}
+            </div>
+            <p className="small muted" style={{ marginTop: 6 }}>
+              {V3_HEADER_STYLES.find((h) => h.id === prefs.v3Header)?.description}
+            </p>
+          </section>
+        </>
+      ) : prefs.uiVersion === "v2" ? (
         <>
           <section>
             <h3>V2 Colour Palette</h3>

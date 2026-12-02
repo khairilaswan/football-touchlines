@@ -5,6 +5,7 @@ import NewGameWizard from "../intro/NewGameWizard";
 import "../intro/intro.css";
 import { ago } from "../saves/api";
 import LoadGameScreen from "../saves/LoadGameScreen";
+import OptionsDialog from "../ui/OptionsDialog";
 import { usePrefs } from "../ui/prefs";
 
 const DevStudio = lazy(() => import("../devstudio/DevStudio"));
@@ -19,6 +20,7 @@ export default function StartScreen({ onReady, onStarted }: { onReady: (l: Loade
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [mode, setMode] = useState<"menu" | "new" | "load" | "explore" | "studio">("menu");
+  const [optionsOpen, setOptionsOpen] = useState(false);
   const [prefs] = usePrefs();
 
   useEffect(() => {
@@ -77,6 +79,9 @@ export default function StartScreen({ onReady, onStarted }: { onReady: (l: Loade
               <span className="small muted"> · saved {ago(latest.saved_at)}</span>
             </button>
           )}
+          <button className="link small" onClick={() => setOptionsOpen(true)}>
+            Options: themes (V1 / V2 / V3), layouts, AI and voice
+          </button>
           <button className="link small" onClick={() => setMode("explore")}>
             Explore a world without a career
           </button>
@@ -87,6 +92,7 @@ export default function StartScreen({ onReady, onStarted }: { onReady: (l: Loade
           )}
         </div>
         {error && <p className="error">{error}</p>}
+        {optionsOpen && <OptionsDialog onClose={() => setOptionsOpen(false)} />}
       </main>
     );
 

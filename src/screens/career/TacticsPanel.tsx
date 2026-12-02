@@ -14,6 +14,8 @@ import ShapeBoard from "./tactics/ShapeBoard";
 import { PITCH_SPOTS, spotLabel } from "../../ui/pitchSpots";
 import { PlayerLink } from "../../ui/GameNav";
 import { CustomRolePicker, FamiliarityParts, HeadToHead, LeanButtons, PaintZones, PhaseSetups, RunPicker, ShareTab } from "./tactics/TacticsPlus";
+import TacticsV3Instructions from "./tactics/TacticsV3Instructions";
+import { usePrefs } from "../../ui/prefs";
 
 const BENCH_SIZE = 7;
 type View = "overview" | "fit" | "in" | "transition" | "out" | "set_pieces" | "opposition" | "plan" | "lab" | "share";
@@ -37,6 +39,8 @@ export default function TacticsPanel({
   onPlayer?: (id: Id) => void;
   team?: "senior" | "reserve" | "youth";
 }) {
+  const [prefs] = usePrefs();
+  const isV3 = prefs.uiVersion === "v3";
   const [view, setView] = useState<TacticView | null>(null);
   const [catalogue, setCatalogue] = useState<Catalogue | null>(null);
   const [squad, setSquad] = useState<SquadRow[]>([]);
@@ -44,6 +48,7 @@ export default function TacticsPanel({
   const [pending, setPending] = useState(false);
   const [tab, setTab] = useState<View>("overview");
   const [phase, setPhase] = useState<Phase>("ip");
+  const [v3PitchMode, setV3PitchMode] = useState<"ip" | "oop" | "both">("both");
   const [selected, setSelected] = useState(0);
   const [saveName, setSaveName] = useState("");
   const [lab, setLab] = useState<LabView | null>(null);
@@ -128,8 +133,8 @@ export default function TacticsPanel({
   }
 
   /** Drag a player to a new spot in one of the two shapes, auto-updating the formation name. */
-  function moveSlot(i: number, x: number, y: number) {
-    const base: Slot[] = phase === "ip" ? view!.slots : view!.oop_slots;
+  function moveSlotFor(targetPhase: Phase, i: number, x: number, y: number) {
+    const base: Slot[] = targetPhase === "ip" ? view!.slots : view!.oop_slots;
     const shape = base.map((s, k) => {
       if (k !== i) return s;
       // Keep goalkeeper as GK; infer outfield slot position from the nearest pitch spot.
@@ -145,7 +150,7 @@ export default function TacticsPanel({
 
     // Match the 10 outfield players against every known formation layout to pick the closest formation.
     const outfield = shape.filter((s, k) => !(k === 0 && s.position === "GK"));
-    let bestFormation = phase === "ip" ? tactic.formation : (tactic.oop_formation ?? tactic.formation);
+    let bestFormation = targetPhase === "ip" ? tactic.formation : (tactic.oop_formation ?? tactic.formation);
     let bestScore = Number.POSITIVE_INFINITY;
     for (const [name, layout] of catalogue!.layouts) {
       const target = layout.filter((s, k) => !(k === 0 && s.position === "GK"));
@@ -184,7 +189,7 @@ export default function TacticsPanel({
     if (movedPos && plans[i]) {
       const curPlan = plans[i];
       const defRole = catalogue!.defaults.find(([pos]) => pos === movedPos)?.[1];
-      if (phase === "ip") {
+      if (targetPhase === "ip") {
         const curRoleEntry = catalogue!.roles.find((r) => r.role === curPlan.role);
         if (defRole && (!curRoleEntry || !curRoleEntry.positions.includes(movedPos))) {
           plans = plans.map((p, k) => (k === i ? { ...p, role: defRole } : p));
@@ -198,7 +203,7 @@ export default function TacticsPanel({
       }
     }
 
-    if (phase === "ip") {
+    if (targetPhase === "ip") {
       const changedForm = bestFormation !== tactic.formation;
       if (changedForm) setNote(`Formation updated to ${bestFormation}.`);
       commit({ ...tactic, formation: bestFormation, shape, plans, style: null });
@@ -229,7 +234,6 @@ export default function TacticsPanel({
 
   const slots = view.slots;
   const oopSlots = view.oop_slots;
-  const shown = phase === "ip" ? slots : oopSlots;
   const slot = slots[selected] ?? slots[0];
   const oopSlot = oopSlots[selected] ?? slot;
   const plan = tactic.plans[selected];
@@ -246,7 +250,6 @@ export default function TacticsPanel({
   const partnerships: Partnership[] = tactic.instructions.advanced.partnerships ?? [];
   const setPartnerships = (list: Partnership[]) => commit({ ...tactic, instructions: { ...tactic.instructions, advanced: { ...tactic.instructions.advanced, partnerships: list } }, style: null });
   const roleEntry = (r: string | null | undefined) => (r ? catalogue.roles.find((x) => x.role === r) : undefined);
-  const boardRoles = shown.map((_, k) => roleEntry(phase === "ip" ? tactic.plans[k]?.role : oopRoleOf(k)));
   const mine = partnerships.map((p, k) => [p, k] as const).filter(([p]) => p.a === selected || p.b === selected);
   const slotLabel = (k: number) => `${slots[k]?.position ?? ""} ${lineup[k] != null ? short(lineup[k]) : ""}`.trim();
   const weakSpots = view.fit.filter((f) => f.warning).length;
@@ -359,17 +362,49 @@ export default function TacticsPanel({
       />
 
       {tab === "overview" && (
-        <div className="tactics-board">
-          <section className="card">
+        <div className={`tactics-board ${isV3 && v3PitchMode === "both" ? "v3-dual-layout" : ""}`}>
+          <section className={`card ${isV3 ? "v3-pitch-card" : ""}`}>
             <div className="row tight spread">
-              <span className="seg">
-                <button className={phase === "ip" ? "on" : ""} onClick={() => setPhase("ip")} data-tip="Where each player stands when the team has the ball">
-                  With the ball
-                </button>
-                <button className={phase === "oop" ? "on" : ""} onClick={() => setPhase("oop")} data-tip="Where each player stands when the opponent has the ball">
-                  Without the ball
-                </button>
-              </span>
+              {isV3 ? (
+                <span className="seg v3-pitch-seg">
+                  <button
+                    className={v3PitchMode === "ip" ? "on" : ""}
+                    onClick={() => {
+                      setV3PitchMode("ip");
+                      setPhase("ip");
+                    }}
+                    data-tip="Where each player stands when the team has the ball"
+                  >
+                    In Possession
+                  </button>
+                  <button
+                    className={v3PitchMode === "oop" ? "on" : ""}
+                    onClick={() => {
+                      setV3PitchMode("oop");
+                      setPhase("oop");
+                    }}
+                    data-tip="Where each player stands when the opponent has the ball"
+                  >
+                    Out of Possession
+                  </button>
+                  <button
+                    className={v3PitchMode === "both" ? "on" : ""}
+                    onClick={() => setV3PitchMode("both")}
+                    data-tip="View In Possession and Out of Possession shapes side by side"
+                  >
+                    Both
+                  </button>
+                </span>
+              ) : (
+                <span className="seg">
+                  <button className={phase === "ip" ? "on" : ""} onClick={() => setPhase("ip")} data-tip="Where each player stands when the team has the ball">
+                    With the ball
+                  </button>
+                  <button className={phase === "oop" ? "on" : ""} onClick={() => setPhase("oop")} data-tip="Where each player stands when the opponent has the ball">
+                    Without the ball
+                  </button>
+                </span>
+              )}
               {editable && (phase === "ip" ? customIp : customOop) && (
                 <button className="secondary small" disabled={disabled} onClick={() => commit(phase === "ip" ? { ...tactic, shape: [] } : { ...tactic, oop_shape: [] })}>
                   Reset spots
@@ -391,60 +426,137 @@ export default function TacticsPanel({
                 <input type="checkbox" checked={freePlace} onChange={(e) => toggleFree(e.target.checked)} /> Free placement
               </label>
             </div>
-            <ShapeBoard
-              layers={
-                <>
-                  <LinkLines slots={shown} links={view.chemistry} partnerships={partnerships} showChemistry={showChem} showPartners={showChem} />
-                  {showMoves && <RoleArrows slots={shown} roles={boardRoles} phase={phase === "ip" ? "ball" : "def"} selected={selected} />}
-                </>
+            {(() => {
+              const renderPitch = (targetPhase: Phase, showPhaseBadge: boolean) => {
+                const boardSlots = targetPhase === "ip" ? slots : oopSlots;
+                const otherSlots = targetPhase === "ip" ? oopSlots : slots;
+                const rolesForBoard = boardSlots.map((_, k) => roleEntry(targetPhase === "ip" ? tactic.plans[k]?.role : oopRoleOf(k)));
+                return (
+                  <div className={`v3-pitch-pane ${showPhaseBadge ? "has-badge" : ""}`}>
+                    <ShapeBoard
+                      className={isV3 ? "v3-emerald-pitch" : undefined}
+                      layers={
+                        <>
+                          <LinkLines slots={boardSlots} links={view.chemistry} partnerships={partnerships} showChemistry={showChem} showPartners={showChem} />
+                          {showMoves && <RoleArrows slots={boardSlots} roles={rolesForBoard} phase={targetPhase === "ip" ? "ball" : "def"} selected={selected} />}
+                        </>
+                      }
+                      slots={boardSlots}
+                      other={showPhaseBadge ? undefined : otherSlots}
+                      selected={selected}
+                      onSelect={(idx) => {
+                        setPhase(targetPhase);
+                        setSelected(idx);
+                      }}
+                      onMove={editable && !pending ? (idx, x, y) => moveSlotFor(targetPhase, idx, x, y) : undefined}
+                      snapToSpots={!freePlace}
+                      label={(i) => {
+                        const s = boardSlots[i];
+                        const id = lineup[i] ?? null;
+                        const p = id !== null ? byId.get(id) : undefined;
+                        const pl = tactic.plans[i];
+                        const role = targetPhase === "ip" ? pl?.role : oopRoleOf(i);
+                        const fit = ratingFor(id, role);
+                        const off = !!p && p.position !== slots[i].position && !p.other_positions.includes(slots[i].position);
+                        const fam = view.role_familiarity[i];
+                        const roleCode = role ? roleShort(roleName(role)) : spotLabel(s.x, s.y, s.position);
+
+                        if (isV3) {
+                          return {
+                            off,
+                            tip: `${roleName(pl?.role)} with the ball, ${roleName(oopRoleOf(i))} without${fit !== undefined ? `\nRole fit ${fit}` : ""}${fam ? `\nKnows the roles: ${Math.round(fam[0] * 100)}% / ${Math.round(fam[1] * 100)}%` : ""}${off ? "\nPlaying out of position" : ""}${editable && i > 0 ? "\nDrag to move this spot" : ""}`,
+                            body: (
+                              <span className="v3-slot-token">
+                                <span className={`v3-shirt ${s.position === "GK" ? "is-gk" : ""}`} aria-hidden="true">
+                                  <svg viewBox="0 0 36 28" width="28" height="22">
+                                    <path
+                                      d="M11 3 L14 6 H22 L25 3 L33 9 L29 15 L26 13 V26 H10 V13 L7 15 L3 9 Z"
+                                      fill={s.position === "GK" ? "#3b82f6" : "#dc2626"}
+                                      stroke="rgba(0,0,0,0.45)"
+                                      strokeWidth="1.2"
+                                    />
+                                  </svg>
+                                  <span className="v3-shirt-num">{i + 1}</span>
+                                </span>
+                                <span className={`v3-role-band band-${s.position}`}>{roleCode}</span>
+                                <span className="v3-token-plate">
+                                  {fit !== undefined && <FitDots rating={fit} />}
+                                  {p && id != null && onPlayer ? (
+                                    <small
+                                      className="slot-name link"
+                                      role="link"
+                                      data-tip="Open his profile (right-click for actions)"
+                                      data-ctx-player={id}
+                                      data-ctx-label={p.name}
+                                      data-ctx-own="1"
+                                      onPointerDown={(e) => e.stopPropagation()}
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        onPlayer(id);
+                                      }}
+                                    >
+                                      {short(id)}
+                                    </small>
+                                  ) : (
+                                    <small>{p ? short(id) : "—"}</small>
+                                  )}
+                                </span>
+                              </span>
+                            ),
+                          };
+                        }
+
+                        return {
+                          off,
+                          tip: `${roleName(pl?.role)} with the ball, ${roleName(oopRoleOf(i))} without${fit !== undefined ? `\nRole fit ${fit}` : ""}${fam ? `\nKnows the roles: ${Math.round(fam[0] * 100)}% / ${Math.round(fam[1] * 100)}%` : ""}${off ? "\nPlaying out of position" : ""}${editable && i > 0 ? "\nDrag to move this spot" : ""}`,
+                          body: (
+                            <>
+                              <span className={`pos pos-${s.position}`}>{spotLabel(s.x, s.y, s.position)}</span>
+                              {role && <span className="role-chip">{roleShort(roleName(role))}</span>}
+                              {p && id != null && onPlayer ? (
+                                <small
+                                  className="slot-name link"
+                                  role="link"
+                                  data-tip="Open his profile (right-click for actions)"
+                                  data-ctx-player={id}
+                                  data-ctx-label={p.name}
+                                  data-ctx-own="1"
+                                  onPointerDown={(e) => e.stopPropagation()}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    onPlayer(id);
+                                  }}
+                                >
+                                  {short(id)}
+                                </small>
+                              ) : (
+                                <small>{p ? short(id) : "—"}</small>
+                              )}
+                              {fit !== undefined && <FitDots rating={fit} />}
+                            </>
+                          ),
+                        };
+                      }}
+                    />
+                    {showPhaseBadge && (
+                      <span className="v3-pitch-phase-badge">
+                        {targetPhase === "ip" ? "In Possession" : "Out of Possession"}
+                      </span>
+                    )}
+                  </div>
+                );
+              };
+
+              if (isV3 && v3PitchMode === "both") {
+                return (
+                  <div className="v3-dual-pitch">
+                    {renderPitch("ip", true)}
+                    {renderPitch("oop", true)}
+                  </div>
+                );
               }
-              slots={shown}
-              other={phase === "ip" ? oopSlots : slots}
-              selected={selected}
-              onSelect={setSelected}
-              onMove={editable && !pending ? moveSlot : undefined}
-              snapToSpots={!freePlace}
-              label={(i) => {
-                const s = shown[i];
-                const id = lineup[i] ?? null;
-                const p = id !== null ? byId.get(id) : undefined;
-                const pl = tactic.plans[i];
-                const role = phase === "ip" ? pl?.role : oopRoleOf(i);
-                const fit = ratingFor(id, role);
-                const off = !!p && p.position !== slots[i].position && !p.other_positions.includes(slots[i].position);
-                const fam = view.role_familiarity[i];
-                return {
-                  off,
-                  tip: `${roleName(pl?.role)} with the ball, ${roleName(oopRoleOf(i))} without${fit !== undefined ? `\nRole fit ${fit}` : ""}${fam ? `\nKnows the roles: ${Math.round(fam[0] * 100)}% / ${Math.round(fam[1] * 100)}%` : ""}${off ? "\nPlaying out of position" : ""}${editable && i > 0 ? "\nDrag to move this spot" : ""}`,
-                  body: (
-                    <>
-                      <span className={`pos pos-${s.position}`}>{spotLabel(s.x, s.y, s.position)}</span>
-                      {role && <span className="role-chip">{roleShort(roleName(role))}</span>}
-                      {p && id != null && onPlayer ? (
-                        <small
-                          className="slot-name link"
-                          role="link"
-                          data-tip="Open his profile (right-click for actions)"
-                          data-ctx-player={id}
-                          data-ctx-label={p.name}
-                          data-ctx-own="1"
-                          onPointerDown={(e) => e.stopPropagation()}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            onPlayer(id);
-                          }}
-                        >
-                          {short(id)}
-                        </small>
-                      ) : (
-                        <small>{p ? short(id) : "—"}</small>
-                      )}
-                      {fit !== undefined && <FitDots rating={fit} />}
-                    </>
-                  ),
-                };
-              }}
-            />
+              return renderPitch(isV3 ? (v3PitchMode === "oop" ? "oop" : "ip") : phase, isV3);
+            })()}
             <div className="board-legend">
               <span><i className="lg move" /> Role movement</span>
               <span><i className="lg shift" /> Where they go when the ball changes hands</span>
@@ -655,7 +767,11 @@ export default function TacticsPanel({
 
       {(tab === "in" || tab === "transition" || tab === "out") && (
         <section className="card">
-          <TeamInstructions value={tactic.instructions} phase={tab} disabled={disabled} onChange={setInstructions} />
+          {isV3 ? (
+            <TacticsV3Instructions value={tactic.instructions} phase={tab} disabled={disabled} onChange={setInstructions} />
+          ) : (
+            <TeamInstructions value={tactic.instructions} phase={tab} disabled={disabled} onChange={setInstructions} />
+          )}
         </section>
       )}
       {tab === "in" && <PhaseSetups value={tactic.instructions} disabled={disabled} onChange={(i) => setInstructions(i, true)} />}

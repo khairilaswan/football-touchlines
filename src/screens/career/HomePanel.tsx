@@ -13,6 +13,7 @@ import type { Tab } from "./CareerScreen";
 import ChatDialog from "./ChatDialog";
 import LeagueTable from "./LeagueTable";
 import PortalV2 from "./PortalV2";
+import PortalV3 from "./PortalV3";
 
 function confidenceWord(c: number) {
   if (c >= 80) return "Delighted";
@@ -42,6 +43,9 @@ type HomePanelProps = {
 
 export default function HomePanel(props: HomePanelProps) {
   const [prefs] = usePrefs();
+  if (prefs.uiVersion === "v3") {
+    return <PortalV3 {...props} />;
+  }
   if (prefs.uiVersion === "v2") {
     return <PortalV2 {...props} />;
   }

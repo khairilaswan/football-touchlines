@@ -5,6 +5,9 @@ import Tabs from "../../ui/Tabs";
 import Flag from "../../intl/Flag";
 import EuroBadge from "../../ui/EuroBadge";
 import { useFollows } from "../../ui/FollowStore";
+import { usePrefs } from "../../ui/prefs";
+import { useCareerModule } from "../../layout/context";
+import CompetitionsCardsV3 from "./CompetitionsCardsV3";
 
 type MainCat = "club" | "nation";
 type ClubSub = "domestic" | "continental" | "global" | "other";
@@ -93,8 +96,11 @@ export default function CompetitionsHub({
   refresh: number;
   onOpenCompetition: (id: Id | null, intlKey: string | null) => void;
 }) {
+  const [prefs] = usePrefs();
+  const careerCtx = useCareerModule();
   const [hub, setHub] = useState<CompetitionsHubView | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [v3Mode, setV3Mode] = useState<"cards" | "browse">("cards");
   const [main, setMain] = useState<MainCat>("club");
   const [clubSub, setClubSub] = useState<ClubSub>("continental");
   const [nationSub, setNationSub] = useState<NationSub>("continental");
@@ -123,6 +129,37 @@ export default function CompetitionsHub({
   if (error) return <p className="error">{error}</p>;
   if (!hub) return <p className="muted">Loading competitions…</p>;
 
+  const isV3Cards = prefs.uiVersion === "v3" && !!careerCtx?.header;
+  const allEntries = [
+    ...hub.club_domestic,
+    ...hub.club_continental,
+    ...hub.club_global,
+    ...hub.club_other,
+  ];
+
+  if (isV3Cards && v3Mode === "cards") {
+    return (
+      <div className="stack">
+        <div className="v3-comp-bar">
+          <div className="v3-scale-seg v3-seg-two" role="tablist" aria-label="Competitions view">
+            <button type="button" className="active" onClick={() => setV3Mode("cards")}>
+              Active Competition Cards
+            </button>
+            <button type="button" onClick={() => setV3Mode("browse")}>
+              All World Competitions
+            </button>
+          </div>
+        </div>
+        <CompetitionsCardsV3
+          header={careerCtx.header}
+          entries={allEntries}
+          refresh={refresh}
+          onOpenCompetition={onOpenCompetition}
+        />
+      </div>
+    );
+  }
+
   const q = search.trim().toLowerCase();
   const filterEntries = (list: CompetitionHubEntry[]) =>
     list.filter((e) => !q || e.name.toLowerCase().includes(q) || e.nation_name.toLowerCase().includes(q) || e.subtitle.toLowerCase().includes(q));
@@ -135,6 +172,18 @@ export default function CompetitionsHub({
 
   return (
     <div className="stack">
+      {isV3Cards && (
+        <div className="v3-comp-bar">
+          <div className="v3-scale-seg v3-seg-two" role="tablist" aria-label="Competitions view">
+            <button type="button" onClick={() => setV3Mode("cards")}>
+              Active Competition Cards
+            </button>
+            <button type="button" className="active" onClick={() => setV3Mode("browse")}>
+              All World Competitions
+            </button>
+          </div>
+        </div>
+      )}
       <header className="page-head spread">
         <div>
           <h1>Competitions</h1>

@@ -23,9 +23,12 @@ export const LAYOUTS: { id: string; name: string; description: string }[] = [
   { id: "comfort", name: "Comfort", description: "Larger text and more space between rows." },
 ];
 
-export type UiVersion = "v1" | "v2";
+export type UiVersion = "v1" | "v2" | "v3";
 export type V2LayoutId = "telemetry" | "bento" | "broadcast" | "sidebar";
 export type V2ColorId = "floodlight" | "midnight" | "royal" | "claret" | "contrast";
+export type V3ScalingMode = "default" | "detailed" | "condensed";
+export type V3AccentId = "magenta" | "emerald" | "cobalt" | "gold" | "contrast";
+export type V3HeaderStyle = "club" | "obsidian";
 export type AttrScale = "100" | "20";
 
 /** Format a 0–100 attribute according to the user's preferred scale (0–100 or 0–20 FM style: 1-5=1, 6-10=2, ..., 96-100=20). */
@@ -36,6 +39,40 @@ export function formatAttr(value: number, scale?: AttrScale): number {
   if (v <= 0) return 0;
   return Math.min(20, Math.ceil(v / 5));
 }
+
+/** Theme V3 scaling / information density modes. */
+export const V3_SCALINGS: { id: V3ScalingMode; name: string; description: string }[] = [
+  { id: "default", name: "Default", description: "Balanced spacing and typography across portal tiles, tables and cards." },
+  { id: "detailed", name: "Detailed", description: "Slightly tighter density with expanded stats and multi-column telemetry." },
+  { id: "condensed", name: "Condensed", description: "Maximum data density for wide screens and power-manager workflows." },
+];
+
+/** Theme V3 curated accent palettes. */
+export const V3_ACCENTS: { id: V3AccentId; name: string; swatch: [string, string, string] }[] = [
+  { id: "magenta", name: "Neon Magenta", swatch: ["#110f1d", "#e51982", "#9b3bf5"] },
+  { id: "emerald", name: "Touchline Emerald", swatch: ["#0c1514", "#10b981", "#38bdf8"] },
+  { id: "cobalt", name: "Broadcast Cobalt", swatch: ["#0d1120", "#3b82f6", "#a855f7"] },
+  { id: "gold", name: "Championship Gold", swatch: ["#141114", "#f59e0b", "#e11d48"] },
+  { id: "contrast", name: "High Contrast", swatch: ["#000000", "#ffd400", "#00ff9d"] },
+];
+
+/** Theme V3 top navigation bar finishes. */
+export const V3_HEADER_STYLES: { id: V3HeaderStyle; name: string; description: string }[] = [
+  { id: "club", name: "Club Colours", description: "Primary navigation bar tinted dynamically in your club's kit colour." },
+  { id: "obsidian", name: "Obsidian Slate", description: "Neutral deep dark top navigation bar with subtle accent highlights." },
+];
+
+/** Attribute colour preview scale shown in Theme V3 Options. */
+export const V3_ATTR_PREVIEW: { value: number; bg: string; color: string }[] = [
+  { value: 1, bg: "#7f1d1d", color: "#fecaca" },
+  { value: 4, bg: "#9a3412", color: "#fed7aa" },
+  { value: 7, bg: "#374151", color: "#d1d5db" },
+  { value: 10, bg: "#4b5563", color: "#f3f4f6" },
+  { value: 12, bg: "#854d0e", color: "#fef08a" },
+  { value: 15, bg: "#3f6212", color: "#d9f99d" },
+  { value: 18, bg: "#15803d", color: "#dcfce7" },
+  { value: 20, bg: "#16a34a", color: "#ffffff" },
+];
 
 /** Theme V2 layouts (all preserve the interactive multi-location Manager POV). */
 export const V2_LAYOUTS: { id: V2LayoutId; name: string; description: string }[] = [
@@ -76,10 +113,13 @@ export interface DevThemeDefaults {
   layout: string;
   v2Layout: V2LayoutId;
   v2Color: V2ColorId;
+  v3Scaling: V3ScalingMode;
+  v3Accent: V3AccentId;
+  v3Header: V3HeaderStyle;
 }
 
 export interface Prefs {
-  /** Theme generation: "v1" (classic themes & desk) or "v2" (Floodlight Telemetry + POV office world). */
+  /** Theme generation: "v1" (classic), "v2" (Floodlight POV), or "v3" (Modern Obsidian Portal). */
   uiVersion: UiVersion;
   /** V1 colour theme. */
   theme: string;
@@ -89,6 +129,12 @@ export interface Prefs {
   v2Layout: V2LayoutId;
   /** V2 colour scheme (5 palettes). */
   v2Color: V2ColorId;
+  /** V3 density / scaling mode (Default, Detailed, Condensed). */
+  v3Scaling: V3ScalingMode;
+  /** V3 accent palette. */
+  v3Accent: V3AccentId;
+  /** V3 primary top bar finish (Club Colours or Obsidian Slate). */
+  v3Header: V3HeaderStyle;
   /** Attribute display scale: "100" (0-100) or "20" (0-20 FM style). */
   attrScale: AttrScale;
   /** Show hover help on settings and stats. */
@@ -128,6 +174,9 @@ export function builtinThemeDefaults(): DevThemeDefaults {
     layout: "classic",
     v2Layout: "telemetry",
     v2Color: "floodlight",
+    v3Scaling: "default",
+    v3Accent: "magenta",
+    v3Header: "club",
   };
 }
 
@@ -137,11 +186,14 @@ export function loadDevThemeDefaults(): DevThemeDefaults {
     const raw = localStorage.getItem(DEV_DEFAULTS_KEY);
     if (!raw) return base;
     const d = { ...base, ...JSON.parse(raw) } as DevThemeDefaults;
-    if (d.uiVersion !== "v1" && d.uiVersion !== "v2") d.uiVersion = base.uiVersion;
+    if (d.uiVersion !== "v1" && d.uiVersion !== "v2" && d.uiVersion !== "v3") d.uiVersion = base.uiVersion;
     if (!THEMES.some((t) => t.id === d.theme)) d.theme = base.theme;
     if (!LAYOUTS.some((l) => l.id === d.layout)) d.layout = base.layout;
     if (!V2_LAYOUTS.some((l) => l.id === d.v2Layout)) d.v2Layout = base.v2Layout;
     if (!V2_COLORS.some((c) => c.id === d.v2Color)) d.v2Color = base.v2Color;
+    if (!V3_SCALINGS.some((s) => s.id === d.v3Scaling)) d.v3Scaling = base.v3Scaling;
+    if (!V3_ACCENTS.some((a) => a.id === d.v3Accent)) d.v3Accent = base.v3Accent;
+    if (!V3_HEADER_STYLES.some((h) => h.id === d.v3Header)) d.v3Header = base.v3Header;
     return d;
   } catch {
     return base;
@@ -160,6 +212,9 @@ export function loadPrefs(): Prefs {
     layout: dev.layout,
     v2Layout: dev.v2Layout,
     v2Color: dev.v2Color,
+    v3Scaling: dev.v3Scaling,
+    v3Accent: dev.v3Accent,
+    v3Header: dev.v3Header,
     attrScale: "100",
     tips: true,
     undo: true,
@@ -174,11 +229,14 @@ export function loadPrefs(): Prefs {
     const raw = localStorage.getItem(KEY);
     if (!raw) return fallback;
     const p = { ...fallback, ...JSON.parse(raw) } as Prefs;
-    if (p.uiVersion !== "v1" && p.uiVersion !== "v2") p.uiVersion = fallback.uiVersion;
+    if (p.uiVersion !== "v1" && p.uiVersion !== "v2" && p.uiVersion !== "v3") p.uiVersion = fallback.uiVersion;
     if (!THEMES.some((t) => t.id === p.theme)) p.theme = fallback.theme;
     if (!LAYOUTS.some((l) => l.id === p.layout)) p.layout = fallback.layout;
     if (!V2_LAYOUTS.some((l) => l.id === p.v2Layout)) p.v2Layout = fallback.v2Layout;
     if (!V2_COLORS.some((c) => c.id === p.v2Color)) p.v2Color = fallback.v2Color;
+    if (!V3_SCALINGS.some((s) => s.id === p.v3Scaling)) p.v3Scaling = fallback.v3Scaling;
+    if (!V3_ACCENTS.some((a) => a.id === p.v3Accent)) p.v3Accent = fallback.v3Accent;
+    if (!V3_HEADER_STYLES.some((h) => h.id === p.v3Header)) p.v3Header = fallback.v3Header;
     if (p.attrScale !== "100" && p.attrScale !== "20") p.attrScale = "100";
     if (p.menu !== "simple" && p.menu !== "full") p.menu = "simple";
     if (!Array.isArray(p.pins)) p.pins = [];
@@ -195,12 +253,26 @@ export function applyPrefs(p: Prefs) {
   root.dataset.uiVersion = p.uiVersion;
   root.dataset.v2Layout = p.v2Layout;
   root.dataset.v2Color = p.v2Color;
+  root.dataset.v3Scaling = p.v3Scaling;
+  root.dataset.v3Accent = p.v3Accent;
+  root.dataset.v3Header = p.v3Header;
   root.dataset.theme = p.theme;
-  // V2 uses the sleek topbar navigation menu by default, except in "sidebar" POV mode
-  // which preserves the classic left-hand navigation menu alongside the V2 POV stage.
-  root.dataset.layout = p.uiVersion === "v2" ? (p.v2Layout === "sidebar" ? "classic" : "topbar") : p.layout;
+  // V3 uses a dedicated dual-tier top navigation shell; V2 uses topbar (or classic for sidebar POV).
+  root.dataset.layout =
+    p.uiVersion === "v3"
+      ? "topbar"
+      : p.uiVersion === "v2"
+        ? p.v2Layout === "sidebar"
+          ? "classic"
+          : "topbar"
+        : p.layout;
   root.dataset.tips = p.tips ? "on" : "off";
-  root.style.colorScheme = p.uiVersion === "v2" ? "dark" : THEMES.find((t) => t.id === p.theme)?.dark ? "dark" : "light";
+  root.style.colorScheme =
+    p.uiVersion === "v2" || p.uiVersion === "v3"
+      ? "dark"
+      : THEMES.find((t) => t.id === p.theme)?.dark
+        ? "dark"
+        : "light";
   current = p;
   root.dataset.motion = motionOff(p) ? "reduce" : "full";
 }
@@ -246,6 +318,9 @@ export function resetThemeToDevDefaults() {
     layout: dev.layout,
     v2Layout: dev.v2Layout,
     v2Color: dev.v2Color,
+    v3Scaling: dev.v3Scaling,
+    v3Accent: dev.v3Accent,
+    v3Header: dev.v3Header,
   });
 }
 

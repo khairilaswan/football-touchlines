@@ -54,6 +54,7 @@ import Tour from "../../intro/Tour";
 import LocationBar from "../../agenda/LocationBar";
 import OpenChatsPill from "../../talk/OpenChatsPill";
 import NextMatch from "./NextMatch";
+import V3TopBar from "./V3TopBar";
 import { clearChats } from "../../talk/openChats";
 import SavesDialog from "../../saves/SavesDialog";
 import ShortcutsHelp from "../../shortcuts/ShortcutsHelp";
@@ -371,13 +372,15 @@ export default function CareerScreen({
   const shell = activeLayout.shell;
   const liveEditActive = layoutStore.liveEdit && prefs.devStudio;
 
-  // Apply custom shell layout mode when set, respecting Theme V2 topbar vs sidebar POV.
+  // Apply custom shell layout mode when set, respecting Theme V3 dual-tier topbar and Theme V2 topbar vs sidebar POV.
   const effectiveLayout =
-    prefs.uiVersion === "v2"
-      ? prefs.v2Layout === "sidebar"
-        ? "classic"
-        : "topbar"
-      : prefs.layout;
+    prefs.uiVersion === "v3"
+      ? "topbar"
+      : prefs.uiVersion === "v2"
+        ? prefs.v2Layout === "sidebar"
+          ? "classic"
+          : "topbar"
+        : prefs.layout;
   useEffect(() => {
     const root = document.documentElement;
     if (shell.layoutMode !== "inherit") {
@@ -691,13 +694,15 @@ export default function CareerScreen({
 
   const isCustomPage = tab.startsWith("custom:");
   const isCustomHome = tab === "home" && activeLayout.customizeHome;
+  const isV3 = prefs.uiVersion === "v3";
 
   return (
     <GameNavProvider value={navValue}>
     <CareerModuleProvider value={moduleCtx}>
     <ContextMenu onNavigate={(t) => setTab(t as Tab)} ownPlayerIds={ownPlayerIds} onToast={setStepNote} />
     <NameIndexProvider refresh={refresh}>
-    <div className={`shell career density-${shell.contentDensity} ${liveEditActive ? "has-live-edit" : ""}`} style={shellVars}>
+    <div className={`shell career ${isV3 ? "v3-shell" : ""} density-${shell.contentDensity} ${liveEditActive ? "has-live-edit" : ""}`} style={shellVars}>
+      {!isV3 && (
       <aside className="sidebar">
         {shell.showClubBrand && (
           <div className="brand club-brand">
@@ -757,7 +762,39 @@ export default function CareerScreen({
           </div>
         )}
       </aside>
+      )}
       <div className="career-main">
+        {isV3 ? (
+          <V3TopBar
+            header={header}
+            groups={groups}
+            tab={tab}
+            busy={busy}
+            over={over}
+            saved={saved}
+            error={error}
+            isDeadlineDay={isDeadlineDay}
+            canBack={history.canBack}
+            canForward={history.canForward}
+            showLocationBar={shell.showLocationBar}
+            refresh={refresh}
+            onBack={history.back}
+            onForward={history.forward}
+            onGo={setTab}
+            onResetCompPage={() => setCompPage(null)}
+            onProceed={proceed}
+            onSave={save}
+            onFind={() => setGoToOpen(true)}
+            onOptions={() => setOptionsOpen(true)}
+            onSaves={() => setSavesOpen(true)}
+            onAi={() => setAiOpen(true)}
+            onStudio={() => openStudioHub()}
+            onExit={exit}
+            onDeadlineDay={() => setDeadlineOpen(true)}
+            onReload={reload}
+            onOngoing={setOngoing}
+          />
+        ) : (
         <header className="topbar game-header">
           <div className="gh-row">
             {shell.showHeaderHistory && (
@@ -852,6 +889,7 @@ export default function CareerScreen({
             )}
           </div>
         </header>
+        )}
         <HeaderSlotProvider value={tabSlot}>
         <main className="content" ref={contentRef}>
           <OpenChatsPill onResume={(c) => setResume({ id: c.id, kind: c.kind })} />
@@ -923,8 +961,8 @@ export default function CareerScreen({
               }}
             />
           )}
-          {activeHub?.item.subtabs && activeHub.item.subtabs.length > 1 && (
-            <div className="child-tabs-slot" ref={setTabSlot} />
+          {(isV3 || (activeHub?.item.subtabs && activeHub.item.subtabs.length > 1)) && (
+            <div className={`child-tabs-slot ${isV3 ? "v3-screen-tabs" : ""}`} ref={setTabSlot} />
           )}
           <div className="career-content-inner">
             {isCustomPage ? (
