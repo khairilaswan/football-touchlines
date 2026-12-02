@@ -1,0 +1,1259 @@
+/* =====================================================================
+   THEME V3 — FM24-INSPIRED OBSIDIAN PLAYER PROFILE OVERVIEW
+   Strictly scoped to .v3-profile-modal / .v3p-* so V1 and V2 stay untouched.
+   ===================================================================== */
+
+[data-ui-version="v3"] .modal.profile.v3-profile-modal {
+  background: #14151c;
+  border: 1px solid rgba(255, 255, 255, 0.11);
+  border-radius: 10px;
+  padding: 0 18px 16px;
+  color: #e6e8ef;
+  box-shadow: 0 28px 72px rgba(0, 0, 0, 0.82), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+}
+
+/* Keep the modal's top header strip sleek & compact in V3 while preserving all controls & tabs */
+[data-ui-version="v3"] .modal.profile.v3-profile-modal .v3p-tophead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin: 0 -18px 0;
+  padding: 11px 86px 10px 18px;
+  background:
+    linear-gradient(90deg, color-mix(in srgb, var(--club, #2a2f42) 34%, #15161f) 0%, #171822 52%, #13141c 100%);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.07);
+  border-radius: 10px 10px 0 0;
+}
+
+[data-ui-version="v3"] .modal.profile.v3-profile-modal .v3p-tophead.with-banner {
+  background-size: cover;
+  background-repeat: no-repeat;
+}
+
+.v3p-tophead-title {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+}
+
+.v3p-tophead-title h2 {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 800;
+  letter-spacing: -0.015em;
+  color: #ffffff;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.v3p-tophead-num {
+  color: rgba(255, 255, 255, 0.52);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.v3p-tophead-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+[data-ui-version="v3"] .modal.profile.v3-profile-modal .v3p-tophead-actions button.secondary.small {
+  padding: 4px 9px;
+  font-size: 11.5px;
+  font-weight: 600;
+  border-radius: 5px;
+  background: rgba(255, 255, 255, 0.07);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  color: #e9ecf5;
+}
+
+[data-ui-version="v3"] .modal.profile.v3-profile-modal .v3p-tophead-actions button.secondary.small:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.14);
+  border-color: rgba(255, 255, 255, 0.28);
+  color: #ffffff;
+}
+
+[data-ui-version="v3"] .modal.profile.v3-profile-modal .v3p-tophead-actions button.secondary.small.active {
+  background: rgba(245, 184, 46, 0.18);
+  border-color: rgba(245, 184, 46, 0.45);
+  color: #fbd36a;
+}
+
+/* Keep existing Tabs bar crisp & compact in V3 */
+[data-ui-version="v3"] .modal.profile.v3-profile-modal .v3p-tophead + .tabs {
+  margin: 0 -18px 10px;
+  padding: 0 18px;
+  background: #1b1c26;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  flex-wrap: wrap;
+  gap: 2px;
+}
+
+[data-ui-version="v3"] .modal.profile.v3-profile-modal .v3p-tophead + .tabs button {
+  font-size: 12px;
+  font-weight: 600;
+  padding: 8px 11px;
+  color: #9ca3b5;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+}
+
+[data-ui-version="v3"] .modal.profile.v3-profile-modal .v3p-tophead + .tabs button:hover {
+  color: #ffffff;
+}
+
+[data-ui-version="v3"] .modal.profile.v3-profile-modal .v3p-tophead + .tabs button.active {
+  color: #ffffff;
+  border-bottom-color: #f59e0b;
+}
+
+/* =====================================================================
+   OVERVIEW BODY CONTAINER
+   ===================================================================== */
+.v3p-overview {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  color: #e6e8ef;
+}
+
+/* =====================================================================
+   1. THREE-ZONE IDENTITY STRIP
+   ===================================================================== */
+.v3p-identity {
+  display: grid;
+  grid-template-columns: minmax(220px, 1fr) minmax(240px, 1.05fr) minmax(250px, 1.15fr);
+  gap: 0;
+  background: #191a23;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 7px;
+  overflow: hidden;
+}
+
+.v3p-id-zone {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 14px;
+  min-width: 0;
+  position: relative;
+}
+
+.v3p-id-zone + .v3p-id-zone {
+  border-left: 1px solid rgba(255, 255, 255, 0.07);
+}
+
+.v3p-portrait-wrap {
+  flex: none;
+  border-radius: 6px;
+  overflow: hidden;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: #12131a;
+}
+
+.v3p-id-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.v3p-nation-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  color: #c8cddc;
+}
+
+.v3-profile-modal .v3p-nation-row button.link.nation-link,
+.v3-profile-modal .v3p-nation-row .nation-link {
+  color: #d6dbe8;
+  font-weight: 600;
+  font-size: 12.5px;
+  text-decoration: none;
+  padding: 0;
+}
+
+.v3-profile-modal .v3p-nation-row button.link.nation-link:hover,
+.v3-profile-modal .v3p-nation-row .nation-link:hover {
+  color: #ffffff;
+  text-decoration: underline;
+}
+
+.v3p-age-line {
+  font-size: 13px;
+  color: #9ba2b4;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.v3p-age-line strong {
+  color: #ffffff;
+  font-weight: 700;
+}
+
+.v3p-caps-line {
+  font-size: 11.5px;
+  color: #8b92a6;
+}
+
+/* Zone 2: Club & Valuation */
+.v3p-club-crest {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  flex: none;
+  display: grid;
+  place-items: center;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+  border: 2px solid rgba(255, 255, 255, 0.22);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35);
+  align-self: flex-start;
+  margin-top: 2px;
+}
+
+.v3p-club-line {
+  font-size: 12px;
+  color: #b4bacb;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.v3-profile-modal .v3p-club-line button.link,
+.v3-profile-modal .v3p-club-line a {
+  color: #ffffff;
+  font-weight: 700;
+  font-size: 12.5px;
+  text-decoration: none;
+  padding: 0;
+}
+
+.v3-profile-modal .v3p-club-line button.link:hover,
+.v3-profile-modal .v3p-club-line a:hover {
+  text-decoration: underline;
+}
+
+.v3p-val-pill {
+  display: inline-flex;
+  align-items: center;
+  align-self: flex-start;
+  margin: 3px 0 2px;
+  padding: 2px 11px;
+  border-radius: 999px;
+  background: #2b2d3a;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  color: #ffffff;
+  font-size: 12px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.01em;
+}
+
+.v3p-wage-line {
+  font-size: 11.5px;
+  color: #b7bdce;
+  font-variant-numeric: tabular-nums;
+}
+
+.v3p-status-sub {
+  font-size: 11px;
+  color: #8890a4;
+}
+
+.v3p-status-sub.warn {
+  color: #f87171;
+  font-weight: 600;
+}
+
+/* Zone 3: Coach / Scout Summary */
+.v3p-badge-icon {
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  flex: none;
+  display: grid;
+  place-items: center;
+  font-size: 11px;
+  font-weight: 900;
+  letter-spacing: -0.02em;
+  align-self: flex-start;
+}
+
+.v3p-badge-icon.amber {
+  background: #f59e0b;
+  color: #16151c;
+  box-shadow: 0 0 0 2px rgba(245, 158, 11, 0.2);
+}
+
+.v3p-badge-icon.mint {
+  background: #86efac;
+  color: #13251a;
+  box-shadow: 0 0 0 2px rgba(134, 239, 172, 0.18);
+}
+
+.v3p-summary-title {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: #d0d5e2;
+  letter-spacing: 0.01em;
+}
+
+.v3p-summary-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.v3p-summary-text {
+  font-size: 12px;
+  font-weight: 700;
+  color: #f3f5fa;
+  line-height: 1.25;
+}
+
+.v3p-pot-label {
+  margin-top: 3px;
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: #82899d;
+}
+
+/* Stars */
+.v3p-stars {
+  display: inline-flex;
+  align-items: center;
+  gap: 1.5px;
+  line-height: 1;
+  flex: none;
+}
+
+.v3p-star {
+  width: 12px;
+  height: 12px;
+  display: inline-block;
+}
+
+.v3p-star.sm {
+  width: 10.5px;
+  height: 10.5px;
+}
+
+/* =====================================================================
+   2. FIVE-COLUMN MAIN GRID (POSITIONS | ATTR x3 | BIO RAIL)
+   ===================================================================== */
+.v3p-main {
+  display: grid;
+  grid-template-columns: minmax(210px, 1.15fr) minmax(0, 3fr) minmax(148px, 0.78fr);
+  gap: 10px;
+  background: #191a23;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 7px;
+  padding: 11px 12px;
+  align-items: start;
+}
+
+/* Col 1: Positions & Roles */
+.v3p-col-pos {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  padding-right: 10px;
+  border-right: 1px solid rgba(255, 255, 255, 0.07);
+}
+
+.v3p-pos-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.v3p-sec-kicker {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 10.5px;
+  font-weight: 800;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  color: #f59e0b;
+  background: none;
+  border: none;
+  padding: 0;
+  cursor: pointer;
+}
+
+.v3p-sec-kicker.static {
+  cursor: default;
+}
+
+.v3p-sec-kicker:not(.static):hover {
+  color: #fbbf24;
+}
+
+.v3-profile-modal select.v3p-highlight-sel {
+  max-width: 122px;
+  font-size: 11px;
+  font-weight: 600;
+  padding: 3px 7px;
+  border-radius: 4px;
+  background: #252734;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  color: #d9deeb;
+  cursor: pointer;
+}
+
+.v3-profile-modal select.v3p-highlight-sel:focus {
+  outline: none;
+  border-color: #f59e0b;
+  box-shadow: 0 0 0 2px rgba(245, 158, 11, 0.22);
+}
+
+/* Horizontal Obsidian Mini-Pitch */
+.v3p-pitch {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 16 / 9.5;
+  background: #21232d;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 4px;
+  overflow: hidden;
+}
+
+.v3p-pitch-svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+.v3p-pitch-dot {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  width: 15px;
+  height: 15px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  cursor: default;
+  transition: transform 0.12s ease;
+}
+
+.v3p-pitch-dot:hover {
+  transform: translate(-50%, -50%) scale(1.22);
+  z-index: 4;
+}
+
+.v3p-pitch-dot.natural {
+  background: #2ee84c;
+  border: 2.5px solid #0d1410;
+  box-shadow: 0 0 0 1.5px #2ee84c, 0 0 10px rgba(46, 232, 76, 0.55);
+  z-index: 3;
+}
+
+.v3p-pitch-dot.accomplished {
+  background: #22c55e;
+  border: 2px solid #0f1612;
+  box-shadow: 0 0 6px rgba(34, 197, 94, 0.4);
+  width: 13px;
+  height: 13px;
+  z-index: 2;
+}
+
+.v3p-pitch-dot.competent {
+  background: #a3cc3b;
+  border: 1.5px solid #16181f;
+  width: 11px;
+  height: 11px;
+  z-index: 1;
+}
+
+.v3p-pitch-caption {
+  text-align: center;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: #aeb5c8;
+  margin-top: -2px;
+}
+
+.v3p-pitch-caption small {
+  display: block;
+  font-size: 10px;
+  color: #747c90;
+  font-weight: 500;
+}
+
+/* Role and Duty list */
+.v3p-roles-block {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 2px;
+}
+
+.v3p-subhead {
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: #cfd4e2;
+  margin: 0 0 3px;
+}
+
+.v3p-role-btn {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  width: 100%;
+  padding: 5px 8px;
+  border-radius: 4px;
+  background: #232531;
+  border: 1px solid rgba(255, 255, 255, 0.06);
+  color: #d6dbe8;
+  font-size: 11.5px;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+  transition: background 0.12s, border-color 0.12s;
+}
+
+.v3p-role-btn:hover {
+  background: #2b2e3d;
+  border-color: rgba(255, 255, 255, 0.16);
+}
+
+.v3p-role-btn.active {
+  background: rgba(74, 152, 86, 0.2);
+  border-color: rgba(74, 184, 96, 0.48);
+  color: #ffffff;
+}
+
+.v3p-role-info {
+  width: 13px;
+  height: 13px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.12);
+  color: #a9b1c6;
+  font-size: 9px;
+  font-weight: 800;
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+}
+
+.v3p-role-name {
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.v3p-role-chev {
+  color: #7c8499;
+  font-size: 11px;
+  flex: none;
+}
+
+/* Highlight Legend mini-strip */
+.v3p-hl-legend {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 2px;
+  font-size: 10px;
+  color: #828aa0;
+}
+
+.v3p-hl-swatch {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.v3p-hl-swatch i {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+}
+
+.v3p-hl-swatch i.key {
+  background: rgba(72, 184, 96, 0.55);
+  border-left: 2px solid #48b860;
+}
+
+.v3p-hl-swatch i.pref {
+  background: rgba(82, 148, 204, 0.55);
+  border-left: 2px solid #5294cc;
+}
+
+/* Cols 2-4: 3 Attribute Columns */
+.v3p-attrs-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.v3p-fog-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 9px;
+  border-radius: 5px;
+  background: rgba(245, 158, 11, 0.1);
+  border: 1px solid rgba(245, 158, 11, 0.24);
+  font-size: 11px;
+  color: #e6cfa0;
+}
+
+.v3p-attr-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  align-items: start;
+}
+
+.v3p-attr-col {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.v3p-attr-col h4 {
+  margin: 0 0 5px;
+  padding: 0 4px 3px;
+  font-size: 10.5px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: #eef0f6;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.v3p-attr-col h4.sub {
+  margin-top: 8px;
+}
+
+.v3p-attr-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 2.5px 6px;
+  border-left: 2px solid transparent;
+  border-radius: 2px;
+  font-size: 11.5px;
+  line-height: 1.35;
+  color: #c9cedc;
+  transition: background 0.1s;
+}
+
+.v3p-attr-row:nth-child(even) {
+  background: rgba(255, 255, 255, 0.015);
+}
+
+.v3p-attr-row:hover {
+  background: rgba(255, 255, 255, 0.055);
+}
+
+/* Exact FM24 Dual Role Highlight Tints */
+.v3p-attr-row.is-key {
+  background: rgba(64, 148, 76, 0.24);
+  border-left-color: #4dc46a;
+  color: #f3f6fb;
+}
+
+.v3p-attr-row.is-key:hover {
+  background: rgba(64, 148, 76, 0.32);
+}
+
+.v3p-attr-row.is-pref {
+  background: rgba(66, 118, 168, 0.25);
+  border-left-color: #5596cf;
+  color: #eef2fa;
+}
+
+.v3p-attr-row.is-pref:hover {
+  background: rgba(66, 118, 168, 0.33);
+}
+
+.v3p-attr-name {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+
+.v3p-attr-val {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+  font-variant-numeric: tabular-nums;
+  font-weight: 800;
+  font-size: 12px;
+  flex: none;
+  min-width: 24px;
+}
+
+.v3p-attr-val.range {
+  font-size: 10.5px;
+  min-width: 34px;
+}
+
+/* FM24 Attribute Color Tiers */
+.v3p-tier-elite { color: #2ad488; }
+.v3p-tier-good  { color: #c7de4e; }
+.v3p-tier-mid   { color: #e2e6f0; }
+.v3p-tier-low   { color: #788094; }
+
+/* PDS override colors preserved */
+.v3p-attr-val.pds-gold { color: #fbbf24; }
+.v3p-attr-val.pds-up   { color: #34d399; }
+.v3p-attr-val.pds-down { color: #f87171; }
+
+.v3p-trend {
+  font-size: 9px;
+  line-height: 1;
+}
+.v3p-trend.strong-up   { color: #22c55e; }
+.v3p-trend.up          { color: #d8e63d; }
+.v3p-trend.down        { color: #fb923c; }
+.v3p-trend.strong-down { color: #ef4444; }
+
+/* Height & Weight rows under Physical */
+.v3p-phys-facts {
+  margin-top: 7px;
+  padding-top: 6px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.v3p-phys-fact {
+  display: flex;
+  justify-content: space-between;
+  padding: 2px 6px;
+  font-size: 11.5px;
+  color: #adb4c6;
+}
+
+.v3p-phys-fact strong {
+  color: #f3f5fa;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.v3p-sw-mini {
+  margin-top: 8px;
+  padding-top: 6px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.v3p-sw-group {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.v3p-sw-lbl {
+  font-size: 9.5px;
+  font-weight: 800;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  color: #828a9f;
+  padding: 0 4px;
+}
+
+.v3p-sw-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px;
+  padding: 0 4px;
+}
+
+.v3p-sw-pill {
+  font-size: 10px;
+  font-weight: 600;
+  padding: 1px 6px;
+  border-radius: 3px;
+}
+
+.v3p-sw-pill.good {
+  background: rgba(45, 212, 139, 0.14);
+  color: #5ee9a8;
+  border: 1px solid rgba(45, 212, 139, 0.24);
+}
+
+.v3p-sw-pill.bad {
+  background: rgba(248, 113, 113, 0.12);
+  color: #fca5a5;
+  border: 1px solid rgba(248, 113, 113, 0.22);
+}
+
+/* Col 5: Right Bio & Traits Rail */
+.v3p-rail {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-left: 11px;
+  border-left: 1px solid rgba(255, 255, 255, 0.07);
+  min-width: 0;
+}
+
+.v3p-rail-item {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.v3p-rail-lbl {
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  color: #eef0f6;
+}
+
+.v3p-rail-val {
+  font-size: 11.5px;
+  color: #b4bccf;
+  line-height: 1.35;
+}
+
+.v3p-rail-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.v3p-rail-list li {
+  font-size: 11.5px;
+  color: #c5ccde;
+  line-height: 1.3;
+}
+
+/* =====================================================================
+   3. FOUR-CARD STATUS ROW (FITNESS | DYNAMICS | PLANS | SUSPENSIONS)
+   ===================================================================== */
+.v3p-status-row {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 0;
+  background: #191a23;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 7px;
+  overflow: hidden;
+}
+
+.v3p-stat-card {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 10px 13px;
+  min-width: 0;
+}
+
+.v3p-stat-card + .v3p-stat-card {
+  border-left: 1px solid rgba(255, 255, 255, 0.07);
+}
+
+.v3p-card-top {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+}
+
+.v3p-card-titles {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+  flex: 1;
+}
+
+.v3p-card-headline {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: #ffffff;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.v3p-card-headline.good { color: #eef2fa; }
+.v3p-card-headline.warn { color: #fbbf24; }
+.v3p-card-headline.bad  { color: #f87171; }
+
+/* Fitness mini grid */
+.v3p-fit-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+  padding-left: 35px;
+}
+
+.v3p-fit-metric {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.v3p-fit-metric small {
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: #828a9f;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.v3p-fit-val {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11.5px;
+  font-weight: 700;
+  color: #e6e9f2;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Dynamics body */
+.v3p-dyn-body {
+  padding-left: 35px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 11.5px;
+}
+
+.v3p-dyn-sub {
+  color: #c2c8da;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.v3p-dyn-counts {
+  font-size: 11px;
+  font-weight: 600;
+  color: #7c8499;
+}
+
+.v3p-dyn-counts .pos { color: #4ade80; }
+.v3p-dyn-counts .neg { color: #f87171; }
+
+/* Plans body */
+.v3p-plans-body {
+  padding-left: 35px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 11.5px;
+}
+
+.v3p-plans-body .muted-line {
+  color: #848ca2;
+  font-size: 11px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Suspensions bars */
+.v3p-susp-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding-left: 35px;
+}
+
+.v3p-susp-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 11px;
+  color: #c8cedc;
+  min-width: 0;
+}
+
+.v3p-card-bars {
+  display: inline-flex;
+  gap: 2px;
+  flex: none;
+}
+
+.v3p-card-seg {
+  width: 5px;
+  height: 10px;
+  border-radius: 1px;
+  background: rgba(255, 255, 255, 0.16);
+}
+
+.v3p-card-seg.yel {
+  background: #facc15;
+}
+
+.v3p-card-seg.red {
+  background: #ef4444;
+}
+
+.v3p-susp-comp {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.v3p-susp-alert {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 7px;
+  border-radius: 4px;
+  background: rgba(239, 68, 68, 0.18);
+  border: 1px solid rgba(239, 68, 68, 0.36);
+  color: #fca5a5;
+  font-size: 10.5px;
+  font-weight: 700;
+  align-self: flex-start;
+}
+
+/* =====================================================================
+   4. THREE-CARD BOTTOM TELEMETRY ROW (FORM | SEASON STATS | CAREER STATS)
+   ===================================================================== */
+.v3p-bottom-row {
+  display: grid;
+  grid-template-columns: minmax(195px, 0.88fr) minmax(380px, 1.85fr) minmax(215px, 1fr);
+  gap: 0;
+  background: #191a23;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 7px;
+  overflow: hidden;
+}
+
+.v3p-bot-card {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 10px 13px;
+  min-width: 0;
+}
+
+.v3p-bot-card + .v3p-bot-card {
+  border-left: 1px solid rgba(255, 255, 255, 0.07);
+}
+
+.v3p-bot-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+/* Form Sparkline */
+.v3p-form-chart {
+  width: 100%;
+  height: 76px;
+  display: block;
+}
+
+.v3p-form-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: auto;
+  padding-top: 4px;
+  border-top: 1px solid rgba(255, 255, 255, 0.06);
+  font-size: 11px;
+  color: #b4bccf;
+  font-variant-numeric: tabular-nums;
+}
+
+.v3p-form-foot span {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+/* Dense Obsidian Season & Career Tables */
+.v3p-table-wrap {
+  width: 100%;
+  overflow-x: auto;
+}
+
+.v3p-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.v3p-table th {
+  text-align: right;
+  font-size: 9.5px;
+  font-weight: 800;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: #8b93a8;
+  padding: 2px 5px 5px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  background: transparent;
+  position: static;
+  white-space: nowrap;
+}
+
+.v3p-table th.left,
+.v3p-table td.left {
+  text-align: left;
+}
+
+.v3p-table td {
+  text-align: right;
+  padding: 4px 5px;
+  color: #cfd5e3;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.04);
+  white-space: nowrap;
+}
+
+.v3p-table td.comp-cell {
+  max-width: 138px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.v3-profile-modal .v3p-table td.comp-cell button.link,
+.v3-profile-modal .v3p-table td.comp-cell a {
+  color: #d9dfed;
+  font-weight: 600;
+  font-size: 11px;
+  text-decoration: none;
+  padding: 0;
+}
+
+.v3-profile-modal .v3p-table td.comp-cell button.link:hover,
+.v3-profile-modal .v3p-table td.comp-cell a:hover {
+  color: #ffffff;
+  text-decoration: underline;
+}
+
+.v3p-table tbody tr:hover td {
+  background: rgba(255, 255, 255, 0.03);
+}
+
+.v3p-table tr.v3p-total-row td {
+  border-top: 1px solid rgba(255, 255, 255, 0.12);
+  border-bottom: none;
+  padding-top: 6px;
+  font-weight: 700;
+  color: #ffffff;
+}
+
+/* Vibrant FM24 Average Rating Pill */
+.v3p-rat-pill {
+  display: inline-block;
+  min-width: 34px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  text-align: center;
+  font-weight: 800;
+  font-size: 10.5px;
+  line-height: 1.4;
+  color: #0b190f;
+}
+
+.v3p-rat-pill.elite { background: #22c55e; color: #06180d; }
+.v3p-rat-pill.good  { background: #65a30d; color: #f6fee7; }
+.v3p-rat-pill.mid   { background: #ca8a04; color: #191303; }
+.v3p-rat-pill.low   { background: #dc2626; color: #fff5f5; }
+.v3p-rat-pill.none  { background: rgba(255, 255, 255, 0.08); color: #8c94a8; }
+
+.v3p-career-club {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 112px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.v3p-career-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #60a5fa;
+  flex: none;
+}
+
+/* Responsive fallback for narrower windows */
+@media (max-width: 980px) {
+  .v3p-identity {
+    grid-template-columns: 1fr;
+  }
+  .v3p-id-zone + .v3p-id-zone {
+    border-left: none;
+    border-top: 1px solid rgba(255, 255, 255, 0.07);
+  }
+  .v3p-main {
+    grid-template-columns: 1fr;
+  }
+  .v3p-col-pos {
+    padding-right: 0;
+    padding-bottom: 10px;
+    border-right: none;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.07);
+  }
+  .v3p-rail {
+    padding-left: 0;
+    padding-top: 10px;
+    border-left: none;
+    border-top: 1px solid rgba(255, 255, 255, 0.07);
+    flex-direction: row;
+    flex-wrap: wrap;
+    gap: 12px 18px;
+  }
+  .v3p-status-row {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .v3p-stat-card:nth-child(3) {
+    border-left: none;
+    border-top: 1px solid rgba(255, 255, 255, 0.07);
+  }
+  .v3p-stat-card:nth-child(4) {
+    border-top: 1px solid rgba(255, 255, 255, 0.07);
+  }
+  .v3p-bottom-row {
+    grid-template-columns: 1fr;
+  }
+  .v3p-bot-card + .v3p-bot-card {
+    border-left: none;
+    border-top: 1px solid rgba(255, 255, 255, 0.07);
+  }
+}

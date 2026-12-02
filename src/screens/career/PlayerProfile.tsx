@@ -31,6 +31,7 @@ import type { PlayerAnalysisView } from "../../analytics/types";
 import PlayerAnalysisPanel from "./analysis/PlayerAnalysisPanel";
 import PlayerMatchLog from "./analysis/PlayerMatchLog";
 import ReportDialog from "../../scouting/ReportDialog";
+import PlayerProfileV3Overview from "./PlayerProfileV3";
 
 export const COLUMNS: [string, string[]][] = [
   [
@@ -188,6 +189,7 @@ export default function PlayerProfile({
   onContact?: (kind: TalkKind) => void;
 }) {
   const [prefs] = usePrefs();
+  const isV3 = prefs.uiVersion === "v3";
   const [p, setP] = useState<Profile | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -235,7 +237,8 @@ export default function PlayerProfile({
   }, [playerId]);
 
   useEffect(() => {
-    if ((tab !== "analysis" && tab !== "matchlog") || analysis !== null) return;
+    const needAnalysis = tab === "analysis" || tab === "matchlog" || (isV3 && tab === "overview");
+    if (!needAnalysis || analysis !== null) return;
     let live = true;
     setAnalysisError(null);
     anApi
@@ -245,7 +248,7 @@ export default function PlayerProfile({
     return () => {
       live = false;
     };
-  }, [tab, playerId, analysis]);
+  }, [isV3, tab, playerId, analysis]);
 
   useEffect(() => {
     api.tacticsCatalogue().then(setCatalogue);
@@ -288,7 +291,146 @@ export default function PlayerProfile({
         : "Available";
 
   return (
-    <Modal onClose={onClose} size="profile" style={clubVars(d.kit?.[0] ?? "#2f3d36", d.kit?.[1])}>
+    <Modal
+      onClose={onClose}
+      size="profile"
+      className={isV3 ? "v3-profile-modal" : undefined}
+      style={clubVars(d.kit?.[0] ?? "#2f3d36", d.kit?.[1])}
+    >
+      {isV3 ? (
+        <div
+          className={`v3p-tophead ${banner ? "with-banner" : ""}`}
+          style={
+            banner
+              ? {
+                  backgroundImage: `linear-gradient(90deg, rgba(16,17,24,0.92) 32%, rgba(16,17,24,0.45)), url(${banner.url})`,
+                  backgroundPosition: `${banner.focus[0]}% ${banner.focus[1]}%`,
+                }
+              : undefined
+          }
+        >
+          <div className="v3p-tophead-title">
+            <span className={`pos pos-${pl.position}`}>{pl.position}</span>
+            <h2>
+              {pl.contract?.squad_number != null && (
+                <span className="v3p-tophead-num">#{pl.contract.squad_number} </span>
+              )}
+              {pl.person.first_name} {pl.person.last_name}
+            </h2>
+            {tab !== "overview" && (
+              <span className="v3p-caps-line">
+                {d.club ? d.club[1] : "Free agent"} · Age {d.age}
+              </span>
+            )}
+          </div>
+          <div className="v3p-tophead-actions">
+            {p.own && onContact && (
+              <button
+                type="button"
+                className="secondary small"
+                onClick={() => onContact({ kind: "player", player: playerId })}
+                data-tip="Start a conversation with this player"
+              >
+                Contact
+              </button>
+            )}
+            {p.own && (
+              <button
+                type="button"
+                className="secondary small"
+                onClick={async () => {
+                  try {
+                    const msg = await api.languageCourseStart({ kind: "player", id: playerId }, null, true);
+                    setError(null);
+                    setNotice(msg);
+                    reload();
+                  } catch (e) {
+                    setError(String(e));
+                  }
+                }}
+                data-tip="Enroll this player in club-funded classes for the local language (£600/wk)"
+              >
+                Language class
+              </button>
+            )}
+            {!p.own && (
+              p.scout_ready ? (
+                <button
+                  type="button"
+                  className="secondary small"
+                  disabled
+                  data-tip={`A scout is currently watching this player. Full report due ${niceDate(p.scout_ready, false)}.`}
+                >
+                  Scouting ({niceDate(p.scout_ready, false)})
+                </button>
+              ) : p.has_scout_report || p.knowledge >= 100 ? (
+                <button
+                  type="button"
+                  className="secondary small"
+                  onClick={() => setReportOpen(true)}
+                  data-tip="Open the full scouting report on this player"
+                >
+                  Scout report
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  className="secondary small"
+                  onClick={async () => {
+                    try {
+                      const due = await api.scoutPlayer(playerId);
+                      setError(null);
+                      setNotice(`Scouting started — report due ${niceDate(due, false)}`);
+                      reload();
+                    } catch (e) {
+                      setError(String(e));
+                    }
+                  }}
+                  data-tip="Send a scout to watch this player and reveal their attributes & potential"
+                >
+                  Scout player
+                </button>
+              )
+            )}
+            {!p.own && onContact && (
+              <>
+                <button
+                  type="button"
+                  className="secondary small"
+                  onClick={() => onContact({ kind: "player", player: playerId })}
+                  data-tip="Approach this player directly (legal for Bosman/free agents; risky tapping-up otherwise)"
+                >
+                  Approach
+                </button>
+                {d.agent && (
+                  <button
+                    type="button"
+                    className="secondary small"
+                    onClick={() => onContact({ kind: "agent", player: playerId })}
+                    data-tip={`Sound out ${d.agent} on interest and wage expectations`}
+                  >
+                    Call agent
+                  </button>
+                )}
+              </>
+            )}
+            {d.age <= 19 && onContact && (
+              <button
+                type="button"
+                className="secondary small"
+                onClick={() => onContact({ kind: "guardian", player: playerId })}
+                data-tip="Speak with the player's parent/guardian about pathway and welfare"
+              >
+                Talk to parent
+              </button>
+            )}
+            <CompareFollowButtons playerId={playerId} playerName={`${pl.person.first_name} ${pl.person.last_name}`} />
+            {notice && <span className="tag good">{notice}</span>}
+            {p.listed && <span className="tag warn">Transfer listed</span>}
+            {p.loan_listed && <span className="tag">Loan listed</span>}
+          </div>
+        </div>
+      ) : (
       <div className={`profile-head ${banner ? "with-banner" : ""}`} style={banner ? { backgroundImage: `linear-gradient(90deg, rgba(8,12,20,0.92) 30%, rgba(8,12,20,0.35)), url(${banner.url})`, backgroundPosition: `${banner.focus[0]}% ${banner.focus[1]}%` } : undefined}>
         <PortraitFrame
           target={{ kind: "player", id: playerId }}
@@ -503,6 +645,7 @@ export default function PlayerProfile({
           <small>{p.potential_hint}</small>
         </div>
       </div>
+      )}
 
       <Tabs
         value={tab}
@@ -520,7 +663,22 @@ export default function PlayerProfile({
         ]}
       />
 
-      {tab === "overview" && (
+      {tab === "overview" && isV3 && (
+        <PlayerProfileV3Overview
+          playerId={playerId}
+          p={p}
+          portrait={portrait}
+          pds={pds}
+          analysis={analysis}
+          catalogue={catalogue}
+          focusRole={focusRole}
+          setFocusRole={setFocusRole}
+          attrScale={prefs.attrScale}
+          onSelectTab={setTab}
+        />
+      )}
+
+      {tab === "overview" && !isV3 && (
         <div className="profile-grid">
           <div>
             <div className="row tight" style={{ marginBottom: 8 }}>
