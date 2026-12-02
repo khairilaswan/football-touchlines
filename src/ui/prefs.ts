@@ -26,7 +26,7 @@ export const LAYOUTS: { id: string; name: string; description: string }[] = [
 export type UiVersion = "v1" | "v2" | "v3";
 export type V2LayoutId = "telemetry" | "bento" | "broadcast" | "sidebar";
 export type V2ColorId = "floodlight" | "midnight" | "royal" | "claret" | "contrast";
-export type V3LayoutId = "portal" | "telemetry" | "bento" | "broadcast";
+export type V3LayoutId = "portal" | "telemetry" | "bento" | "broadcast" | "sidebar";
 export type V3ScalingMode = "default" | "detailed" | "condensed";
 export type V3AccentId = "magenta" | "emerald" | "cobalt" | "gold" | "contrast";
 export type V3HeaderStyle = "club" | "obsidian";
@@ -41,7 +41,7 @@ export function formatAttr(value: number, scale?: AttrScale): number {
   return Math.min(20, Math.ceil(v / 5));
 }
 
-/** Theme V3 Home layouts (Modern 4-column Portal + all 3 interactive Location Parallax POV layouts). */
+/** Theme V3 Home layouts (Modern 4-column Portal + all 4 interactive Location Parallax POV layouts). */
 export const V3_LAYOUTS: { id: V3LayoutId; name: string; description: string }[] = [
   {
     id: "portal",
@@ -62,6 +62,11 @@ export const V3_LAYOUTS: { id: V3LayoutId; name: string; description: string }[]
     id: "broadcast",
     name: "Broadcast Parallax Deck",
     description: "Cinematic widescreen Location Parallax viewport with smoked obsidian glass chrome, slanted matchday pills and compact lower-third dock.",
+  },
+  {
+    id: "sidebar",
+    name: "Sidebar Parallax POV",
+    description: "Left-hand obsidian navigation sidebar paired with the full interactive Location Parallax POV stage and V3 club header.",
   },
 ];
 
@@ -290,10 +295,13 @@ export function applyPrefs(p: Prefs) {
   root.dataset.v3Accent = p.v3Accent;
   root.dataset.v3Header = p.v3Header;
   root.dataset.theme = p.theme;
-  // V3 uses a dedicated dual-tier top navigation shell; V2 uses topbar (or classic for sidebar POV).
+  // V3 uses a dedicated dual-tier topbar shell by default, except in "sidebar" POV mode
+  // which keeps the left-hand navigation sidebar alongside the interactive Location Parallax POV stage.
   root.dataset.layout =
     p.uiVersion === "v3"
-      ? "topbar"
+      ? p.v3Layout === "sidebar"
+        ? "classic"
+        : "topbar"
       : p.uiVersion === "v2"
         ? p.v2Layout === "sidebar"
           ? "classic"

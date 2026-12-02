@@ -372,10 +372,12 @@ export default function CareerScreen({
   const shell = activeLayout.shell;
   const liveEditActive = layoutStore.liveEdit && prefs.devStudio;
 
-  // Apply custom shell layout mode when set, respecting Theme V3 dual-tier topbar and Theme V2 topbar vs sidebar POV.
+  // Apply custom shell layout mode when set, respecting Theme V3 & Theme V2 topbar vs sidebar POV.
   const effectiveLayout =
     prefs.uiVersion === "v3"
-      ? "topbar"
+      ? prefs.v3Layout === "sidebar"
+        ? "classic"
+        : "topbar"
       : prefs.uiVersion === "v2"
         ? prefs.v2Layout === "sidebar"
           ? "classic"
@@ -694,15 +696,16 @@ export default function CareerScreen({
 
   const isCustomPage = tab.startsWith("custom:");
   const isCustomHome = tab === "home" && activeLayout.customizeHome;
-  const isV3 = prefs.uiVersion === "v3";
+  const isV3Topbar = prefs.uiVersion === "v3" && prefs.v3Layout !== "sidebar";
+  const isV3Sidebar = prefs.uiVersion === "v3" && prefs.v3Layout === "sidebar";
 
   return (
     <GameNavProvider value={navValue}>
     <CareerModuleProvider value={moduleCtx}>
     <ContextMenu onNavigate={(t) => setTab(t as Tab)} ownPlayerIds={ownPlayerIds} onToast={setStepNote} />
     <NameIndexProvider refresh={refresh}>
-    <div className={`shell career ${isV3 ? "v3-shell" : ""} density-${shell.contentDensity} ${liveEditActive ? "has-live-edit" : ""}`} style={shellVars}>
-      {!isV3 && (
+    <div className={`shell career ${isV3Topbar ? "v3-shell" : ""} ${isV3Sidebar ? "v3-sidebar-shell" : ""} density-${shell.contentDensity} ${liveEditActive ? "has-live-edit" : ""}`} style={shellVars}>
+      {!isV3Topbar && (
       <aside className="sidebar">
         {shell.showClubBrand && (
           <div className="brand club-brand">
@@ -764,7 +767,7 @@ export default function CareerScreen({
       </aside>
       )}
       <div className="career-main">
-        {isV3 ? (
+        {isV3Topbar ? (
           <V3TopBar
             header={header}
             groups={groups}
@@ -961,8 +964,8 @@ export default function CareerScreen({
               }}
             />
           )}
-          {(isV3 || (activeHub?.item.subtabs && activeHub.item.subtabs.length > 1)) && (
-            <div className={`child-tabs-slot ${isV3 ? "v3-screen-tabs" : ""}`} ref={setTabSlot} />
+          {(isV3Topbar || (activeHub?.item.subtabs && activeHub.item.subtabs.length > 1)) && (
+            <div className={`child-tabs-slot ${isV3Topbar ? "v3-screen-tabs" : ""}`} ref={setTabSlot} />
           )}
           <div className="career-content-inner">
             {isCustomPage ? (

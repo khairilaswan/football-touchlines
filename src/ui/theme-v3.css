@@ -2721,6 +2721,77 @@
   box-shadow: inset 3px 0 0 var(--v3-violet);
 }
 
+/* ----- V3 Sidebar Parallax POV Shell ([data-v3-layout="sidebar"]) ----- */
+[data-ui-version="v3"][data-v3-layout="sidebar"] .shell.career.v3-sidebar-shell {
+  background: transparent;
+}
+
+[data-ui-version="v3"][data-v3-layout="sidebar"] .shell.career > aside.sidebar {
+  background: linear-gradient(180deg, #12111e 0%, #0d0c17 100%);
+  border-right: 1px solid var(--border);
+  box-shadow: 4px 0 26px rgba(0, 0, 0, 0.52);
+}
+
+[data-ui-version="v3"][data-v3-layout="sidebar"] .shell.career .sidebar .club-brand {
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--club, #0e5bb5) 55%, #12111e) 0%,
+    transparent 100%
+  );
+  border-bottom: 1px solid var(--border);
+}
+
+[data-ui-version="v3"][data-v3-layout="sidebar"] .shell.career .sidebar button.nav.active {
+  background: var(--v3-violet-soft);
+  color: #ffffff;
+  box-shadow: inset 3.5px 0 0 var(--v3-cta);
+}
+
+[data-ui-version="v3"][data-v3-layout="sidebar"] .shell.career .sidebar button.nav.active .icon {
+  color: var(--v3-title-accent);
+}
+
+[data-ui-version="v3"][data-v3-layout="sidebar"] .career-main > header.game-header {
+  background: linear-gradient(
+    90deg,
+    color-mix(in srgb, var(--club, #0e5bb5) 75%, #0c0d18) 0%,
+    color-mix(in srgb, var(--club, #0e5bb5) 38%, #12111e) 48%,
+    #11101c 100%
+  );
+  border-bottom: 1px solid var(--border-strong);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.48);
+}
+
+[data-ui-version="v3"][data-v3-layout="sidebar"][data-v3-header="obsidian"] .career-main > header.game-header {
+  background: linear-gradient(90deg, #141322 0%, #171626 52%, #100f1b 100%);
+}
+
+[data-ui-version="v3"][data-v3-layout="sidebar"] .shell.career .game-header .primary-action {
+  background: linear-gradient(180deg, var(--v3-cta-hover) 0%, var(--v3-cta) 100%);
+  border: 1px solid color-mix(in srgb, var(--v3-cta) 70%, #ffffff 30%);
+  color: var(--v3-cta-text);
+  font-weight: 800;
+  letter-spacing: 0.03em;
+  box-shadow: 0 4px 16px color-mix(in srgb, var(--v3-cta) 42%, transparent), inset 0 1px 0 rgba(255, 255, 255, 0.28);
+}
+
+[data-ui-version="v3"][data-v3-layout="sidebar"] .shell.career .game-header .gh-date,
+[data-ui-version="v3"][data-v3-layout="sidebar"] .shell.career .game-header .gh-save,
+[data-ui-version="v3"][data-v3-layout="sidebar"] .shell.career .game-header .gh-btn {
+  background: rgba(11, 10, 20, 0.62);
+  border-color: rgba(255, 255, 255, 0.14);
+}
+
+[data-ui-version="v3"][data-v3-layout="sidebar"] .shell.career .game-header .hub-htab.active,
+[data-ui-version="v3"][data-v3-layout="sidebar"] .shell.career .game-header .tabs.header-tabs button.active {
+  color: #ffffff;
+  border-bottom-color: var(--v3-cta);
+}
+
+[data-ui-version="v3"][data-v3-layout="sidebar"] .v2-stage {
+  height: clamp(540px, 72vh, 780px);
+}
+
 /* =====================================================================
    RESPONSIVE REFINEMENTS & REDUCED MOTION
    ===================================================================== */
