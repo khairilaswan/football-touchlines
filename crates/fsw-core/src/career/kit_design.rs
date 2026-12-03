@@ -53,16 +53,38 @@ impl KitFull {
     }
 }
 
-/// The made-up third kit: the away kit's colours swapped.
+/// The made-up third kit: distinct from both home and away primary colours.
 fn third_default(c: &Club) -> Kit {
-    Kit::new(c.away_kit.secondary.clone(), c.home_kit.primary.clone(), KitPattern::Plain)
+    const THIRD_PALETTE: [(&str, &str); 6] = [
+        ("#1b263b", "#f1c40f"),
+        ("#1e293b", "#38bdf8"),
+        ("#14532d", "#f8fafc"),
+        ("#581c87", "#f8fafc"),
+        ("#991b1b", "#fde68a"),
+        ("#f8fafc", "#111827"),
+    ];
+    let clashes = |p: &str| colour_distance(p, &c.home_kit.primary) < 120.0 || colour_distance(p, &c.away_kit.primary) < 120.0;
+    // Prefer the away secondary colour only when it clashes with neither outfield primary and differs from home primary.
+    if !clashes(&c.away_kit.secondary) && colour_distance(&c.away_kit.secondary, &c.home_kit.primary) >= 120.0 {
+        let trim = if colour_distance(&c.away_kit.secondary, &c.home_kit.primary) >= 120.0 {
+            c.home_kit.primary.clone()
+        } else {
+            "#ffffff".into()
+        };
+        return Kit::new(c.away_kit.secondary.clone(), trim, KitPattern::Plain);
+    }
+    let (primary, secondary) = THIRD_PALETTE.iter().find(|(p, _)| !clashes(p)).copied().unwrap_or(THIRD_PALETTE[0]);
+    Kit::new(primary.to_string(), secondary.to_string(), KitPattern::Plain)
 }
 
 /// The made-up goalkeeper kit: a bright colour that clashes with neither outfield kit.
 fn keeper_default(c: &Club) -> Kit {
     const BRIGHT: [&str; 5] = ["#2ecc71", "#f1c40f", "#e67e22", "#8e44ad", "#00bcd4"];
     let near = |a: &str, b: &str| colour_distance(a, b) < 120.0;
-    let pick = BRIGHT.iter().find(|b| ![&c.home_kit.primary, &c.away_kit.primary, &c.home_kit.secondary].iter().any(|k| near(b, k))).unwrap_or(&BRIGHT[0]);
+    let pick = BRIGHT
+        .iter()
+        .find(|b| ![&c.home_kit.primary, &c.away_kit.primary, &c.home_kit.secondary, &c.away_kit.secondary].iter().any(|k| near(b, k)))
+        .unwrap_or(&BRIGHT[0]);
     let mut k = Kit::new(pick.to_string(), "#111111".into(), KitPattern::Plain);
     k.shorts = "#111111".into();
     k.socks = pick.to_string();
@@ -125,8 +147,12 @@ pub fn save(world: &mut World, career: &Career, set: KitSet) -> Result<String, S
     let c = world.clubs.iter_mut().find(|c| c.id == career.club_id).ok_or("No such club.")?;
     c.home_kit = set.home.kit();
     c.away_kit = set.away.kit();
-    c.third_kit = Some(set.third.kit());
-    c.keeper_kit = Some(set.keeper.kit());
+    if set.third.designed {
+        c.third_kit = Some(set.third.kit());
+    }
+    if set.keeper.designed {
+        c.keeper_kit = Some(set.keeper.kit());
+    }
     Ok(format!("{}'s kits are saved. The next match and every drawn kit use them.", c.name))
 }
 
@@ -142,5 +168,18 @@ mod tests {
         assert_eq!(k.socks_colour(), "#2ecc71");
         assert!(colour_distance("#2ecc71", "#2ecc70") < 5.0);
         assert!(is_hex("#a0b1c2") && !is_hex("red"));
+    }
+
+    #[test]
+    fn third_default_avoids_monochrome_home_clash() {
+        let world = crate::generate(&crate::Pack::england(), 7);
+        let mut club = world.clubs[0].clone();
+        club.home_kit = Kit::new("#c8102e".into(), "#ffffff".into(), KitPattern::Plain);
+        club.away_kit = Kit::new("#ffffff".into(), "#c8102e".into(), KitPattern::Plain);
+        club.third_kit = None;
+        let t = third(&club);
+        assert_ne!(t.primary, t.secondary, "third kit must not be monochrome");
+        assert!(colour_distance(&t.primary, &club.home_kit.primary) >= 120.0, "third kit must not clash with home");
+        assert!(colour_distance(&t.primary, &club.away_kit.primary) >= 120.0, "third kit must not clash with away");
     }
 }

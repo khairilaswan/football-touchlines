@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use crate::career::facilities::Kind as FacilityKind;
 use crate::career::Career;
 use crate::model::{Id, Position, World};
-use crate::portrait::{build_words, colour_words, dna_words, skin_words};
+use crate::portrait::{build_words, colour_words, dna_words, hair_words, skin_words};
 use crate::rng::hash_str;
 use crate::talk::Who;
 
@@ -189,6 +189,10 @@ pub fn style(key: &str) -> &'static Style {
 pub const NEGATIVE: &str = "watermark, signature, text artefacts, extra limbs, extra fingers, deformed hands, distorted face, blurry, lowres, cropped head, \
      duplicate person, nsfw";
 
+pub const GRAPHIC_NEGATIVE: &str = "watermark, photographic background, mockup, 3d render, blurry, lowres, messy edges, misspelled text, nsfw";
+
+pub const SCENE_NEGATIVE: &str = "watermark, signature, text artefacts, blurry, lowres, distorted perspective, nsfw";
+
 /// A finished prompt for one picture.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct Prompt {
@@ -204,6 +208,7 @@ struct Look {
     seed: u64,
     club: Option<Id>,
     role: String,
+    is_board: bool,
     position: Option<Position>,
 }
 
@@ -216,16 +221,19 @@ fn look(world: &World, career: Option<&Career>, target: Target) -> Option<Look> 
     let today = today(world);
     let from = |a: &crate::model::Appearance, age: u32, noun: &str| {
         format!(
-            "a {age}-year-old {noun}, {}, {} {} hair, {}, {} cm tall{}",
+            "a {age}-year-old {noun}, {}, {}, {}, {} cm tall{}",
             skin_words(a.skin_tone),
-            a.hair_colour.to_lowercase(),
-            a.hair_style.to_lowercase(),
+            hair_words(&a.hair_colour, &a.hair_style),
             build_words(a.build),
             a.height_cm,
             dna_words(&a.dna).replace(" Details:", ",").trim_end_matches('.'),
         )
     };
-    let plain = |p: &crate::model::Person, noun: &str| format!("a {}-year-old {noun} from {}", p.birth_date.age_on(today), p.nationality);
+    let plain = |p: &crate::model::Person, noun: &str| {
+        let nation = world.nation_name(&p.nationality);
+        let from_place = if nation.is_empty() { String::new() } else { format!(" from {nation}") };
+        format!("a {}-year-old {noun}{from_place}", p.birth_date.age_on(today))
+    };
     Some(match target {
         Target::Player(i) => {
             let p = world.player(i)?;
@@ -234,16 +242,20 @@ fn look(world: &World, career: Option<&Career>, target: Target) -> Option<Look> 
                 seed: p.appearance.face_seed,
                 club: p.club_id,
                 role: "footballer".into(),
+                is_board: false,
                 position: Some(p.position),
             }
         }
         Target::Staff(i) => {
             let s = world.staff.iter().find(|s| s.id == i)?;
+            let is_board = s.role.is_board();
+            let noun = if is_board { "football club executive" } else { "football coach" };
             Look {
-                words: from(&s.appearance, s.person.birth_date.age_on(today), "football coach"),
+                words: from(&s.appearance, s.person.birth_date.age_on(today), noun),
                 seed: s.appearance.face_seed,
                 club: s.club_id,
                 role: s.role.title().to_lowercase(),
+                is_board,
                 position: None,
             }
         }
@@ -254,20 +266,21 @@ fn look(world: &World, career: Option<&Career>, target: Target) -> Option<Look> 
                 seed: o.appearance.face_seed,
                 club: world.clubs.iter().find(|c| c.owner_id == i).map(|c| c.id),
                 role: "club owner".into(),
+                is_board: true,
                 position: None,
             }
         }
         Target::Agent(i) => {
             let a = world.agents.iter().find(|a| a.id == i)?;
-            Look { words: plain(&a.person, "football agent"), seed: hash_str(&target.key()), club: None, role: "football agent".into(), position: None }
+            Look { words: plain(&a.person, "football agent"), seed: hash_str(&target.key()), club: None, role: "football agent".into(), is_board: false, position: None }
         }
         Target::Journalist(i) => {
             let j = world.journalists.iter().find(|j| j.id == i)?;
-            Look { words: plain(&j.person, "sports journalist"), seed: hash_str(&target.key()), club: None, role: "sports journalist".into(), position: None }
+            Look { words: plain(&j.person, "sports journalist"), seed: hash_str(&target.key()), club: None, role: "sports journalist".into(), is_board: false, position: None }
         }
         Target::Referee(i) => {
             let r = world.referees.iter().find(|r| r.id == i)?;
-            Look { words: plain(&r.person, "football referee"), seed: hash_str(&target.key()), club: None, role: "football referee".into(), position: None }
+            Look { words: plain(&r.person, "football referee"), seed: hash_str(&target.key()), club: None, role: "football referee".into(), is_board: false, position: None }
         }
         Target::User => {
             let c = career?;
@@ -276,6 +289,7 @@ fn look(world: &World, career: Option<&Career>, target: Target) -> Option<Look> 
                 seed: hash_str(&format!("user-{}", c.club_id)),
                 club: Some(c.club_id),
                 role: "football club boss".into(),
+                is_board: true,
                 position: None,
             }
         }
@@ -283,7 +297,15 @@ fn look(world: &World, career: Option<&Career>, target: Target) -> Option<Look> 
     })
 }
 
-/// The club's colours in words, such as "red and white".
+/// The club's plain colours in words (without shirt patterns), for scarves, stands and walls.
+fn club_colours_words(world: &World, club: Option<Id>) -> Option<String> {
+    let c = world.club(club?)?;
+    let a = colour_words(&c.home_kit.primary);
+    let b = colour_words(&c.home_kit.secondary);
+    Some(if a == b { a.to_string() } else { format!("{a} and {b}") })
+}
+
+/// The club's kit in words, such as "red and white vertically striped".
 fn kit_words(world: &World, club: Option<Id>, away: bool) -> Option<String> {
     let c = world.club(club?)?;
     Some(words_of_kit(if away { &c.away_kit } else { &c.home_kit }))
@@ -301,7 +323,13 @@ fn words_of_kit(k: &crate::model::Kit) -> String {
         crate::model::KitPattern::Pinstripes => " pinstriped",
         crate::model::KitPattern::ContrastSleeves => " contrast-sleeved",
     };
-    format!("{} and {}{pattern}", colour_words(&k.primary), colour_words(&k.secondary))
+    let a = colour_words(&k.primary);
+    let b = colour_words(&k.secondary);
+    if a == b {
+        format!("{a}{pattern}")
+    } else {
+        format!("{a} and {b}{pattern}")
+    }
 }
 
 /// The whole kit in words, shorts and socks too.
@@ -401,7 +429,8 @@ pub fn prompt(world: &World, career: Option<&Career>, target: Target, kind: &str
         }
         Target::Club(id) => {
             let c = world.club(id)?;
-            let colours = kit_words(world, Some(id), false).unwrap_or_else(|| "club colours".into());
+            let kit = kit_words(world, Some(id), false).unwrap_or_else(|| "club colours".into());
+            let colours = club_colours_words(world, Some(id)).unwrap_or_else(|| "club colours".into());
             let away = kit_words(world, Some(id), true).unwrap_or_else(|| "contrasting colours".into());
             let stadium = world.stadium(c.stadium_id);
             let sponsor = shirt_sponsor(world, career, id).map(|s| format!(" with the sponsor name \"{s}\" across the chest")).unwrap_or_default();
@@ -421,11 +450,11 @@ pub fn prompt(world: &World, career: Option<&Career>, target: Target, kind: &str
                     c.name
                 ),
                 "kit_home" => format!(
-                    "A {colours} football home shirt for {}, front view, product photo on a plain studio background, the club badge on the chest{sponsor}.",
+                    "A {kit} football home shirt for {}{maker}, front view, product photo on a plain studio background, the club badge on the chest{sponsor}.",
                     c.name
                 ),
                 "kit_away" => format!(
-                    "A {away} football away shirt for {}, front view, product photo on a plain studio background, the club badge on the chest{sponsor}.",
+                    "A {away} football away shirt for {}{maker}, front view, product photo on a plain studio background, the club badge on the chest{sponsor}.",
                     c.name
                 ),
                 "kit_third" => format!(
@@ -433,7 +462,7 @@ pub fn prompt(world: &World, career: Option<&Career>, target: Target, kind: &str
                     c.name
                 ),
                 "kit_keeper" => format!(
-                    "A long-sleeved goalkeeper kit for {}: {keeper}{maker}, padded elbows, front view, product photo on a plain studio background{sponsor}.",
+                    "A long-sleeved goalkeeper kit for {}: {keeper}{maker}, padded elbows, front view, product photo on a plain studio background, the club badge on the chest{sponsor}.",
                     c.name
                 ),
                 "training_top" => {
@@ -481,25 +510,51 @@ pub fn prompt(world: &World, career: Option<&Career>, target: Target, kind: &str
         }
         _ => {
             let l = look(world, career, target)?;
-            let kit = kit_words(world, l.club, false);
+            let is_gk = l.position == Some(Position::GK);
+            let kit = l.club.and_then(|c| world.club(c)).map(|c| {
+                if is_gk {
+                    words_of_kit(&crate::career::kit_design::keeper(c))
+                } else {
+                    words_of_kit(&c.home_kit)
+                }
+            });
+            let plain_colours = club_colours_words(world, l.club);
             let wearing = |what: &str| kit.as_ref().map(|k| format!(", wearing a {k} {what}")).unwrap_or_default();
+            let wearing_colours = |what: &str| plain_colours.as_ref().map(|k| format!(", wearing a {k} {what}")).unwrap_or_default();
             let stadium = l.club.and_then(|c| world.club(c)).and_then(|c| world.stadium(c.stadium_id)).map(|s| s.name.clone());
             let ground = stadium.map(|s| format!(" at {s}")).unwrap_or_default();
             let who = l.words;
+            let role_clause = if l.role.contains("coach") && !l.is_board { String::new() } else { format!(", a {}", l.role) };
             match kind {
                 "portrait" => match target {
-                    Target::Player(_) => format!("Head and shoulders portrait of {who}{}, facing the camera, confident look, plain studio backdrop.", wearing("football shirt")),
-                    Target::Staff(_) => format!("Head and shoulders portrait of {who}, a {}{}, facing the camera, plain studio backdrop.", l.role, wearing("club jacket")),
+                    Target::Player(_) => format!(
+                        "Head and shoulders portrait of {who}{}, facing the camera, confident look, plain studio backdrop.",
+                        wearing(if is_gk { "goalkeeper shirt" } else { "football shirt" })
+                    ),
+                    Target::Staff(_) if l.is_board => {
+                        format!("Head and shoulders portrait of {who}{role_clause}, in a tailored dark suit, facing the camera, plain studio backdrop.")
+                    }
+                    Target::Staff(_) => format!("Head and shoulders portrait of {who}{role_clause}{}, facing the camera, plain studio backdrop.", wearing_colours("club jacket")),
                     Target::Referee(_) => format!("Head and shoulders portrait of {who}, wearing a black referee shirt, plain studio backdrop."),
                     _ => format!("Head and shoulders portrait of {who}, a {}, in smart clothes, facing the camera, plain studio backdrop.", l.role),
                 },
-                "action" => format!("Wide action shot of {who}{}, {}{ground}, packed stands blurred behind, motion blur, dramatic floodlights.", wearing("football kit"), action_for(l.position)),
-                "celebration" => format!("Wide shot of {who}{} celebrating a goal, arms spread, screaming with joy, teammates running in, a roaring crowd behind{ground}.", wearing("football kit")),
-                "pose" => format!("Official squad photo of {who}{}, arms folded, slight smile, three-quarter body, clean gradient backdrop in the club colours.", wearing("football kit")),
-                "touchline" => format!("Wide shot of {who}, a {}{}, shouting instructions from the technical area{ground}, pointing, match under the floodlights.", l.role, wearing("club jacket")),
-                "press" => format!("Wide shot of {who}, a {}, speaking at a press conference table with microphones, sponsor boards behind, camera flashes.", l.role),
-                "boardroom" => format!("Wide shot of {who}, a {}, seated at the head of a polished boardroom table, club trophies in a cabinet behind.", l.role),
-                "directors_box" => format!("Wide shot of {who}, a {}, watching intently from the directors' box{ground} on match day, crowd below.", l.role),
+                "action" => format!(
+                    "Wide action shot of {who}{}, {}{ground}, packed stands blurred behind, motion blur, dramatic floodlights.",
+                    wearing(if is_gk { "goalkeeper kit" } else { "football kit" }),
+                    action_for(l.position)
+                ),
+                "celebration" => format!(
+                    "Wide shot of {who}{} celebrating a goal, arms spread, screaming with joy, teammates running in, a roaring crowd behind{ground}.",
+                    wearing(if is_gk { "goalkeeper kit" } else { "football kit" })
+                ),
+                "pose" => format!(
+                    "Official squad photo of {who}{}, arms folded, slight smile, three-quarter body, clean gradient backdrop in the club colours.",
+                    wearing(if is_gk { "goalkeeper kit" } else { "football kit" })
+                ),
+                "touchline" => format!("Wide shot of {who}{role_clause}{}, shouting instructions from the technical area{ground}, pointing, match under the floodlights.", wearing_colours("club jacket")),
+                "press" => format!("Wide shot of {who}{role_clause}, speaking at a press conference table with microphones, sponsor boards behind, camera flashes."),
+                "boardroom" => format!("Wide shot of {who}{role_clause}, seated at the head of a polished boardroom table, club trophies in a cabinet behind."),
+                "directors_box" => format!("Wide shot of {who}{role_clause}, watching intently from the directors' box{ground} on match day, crowd below."),
                 "at_work" => match target {
                     Target::Journalist(_) => format!("Wide shot of {who} in the press box with a laptop and notebook, the pitch below."),
                     Target::Referee(_) => format!("Wide shot of {who} in a black referee kit, showing a yellow card on a football pitch, crowd behind."),
@@ -507,7 +562,7 @@ pub fn prompt(world: &World, career: Option<&Career>, target: Target, kind: &str
                 },
                 _ => format!(
                     "Wide atmospheric banner{ground}, an empty football stadium at dusk, floodlights glowing, {} colours in the stands, no people, room for text.",
-                    kit.unwrap_or_else(|| "team".into())
+                    plain_colours.unwrap_or_else(|| "team".into())
                 ),
             }
         }
@@ -517,7 +572,22 @@ pub fn prompt(world: &World, career: Option<&Career>, target: Target, kind: &str
         _ => look(world, career, target).map(|l| l.seed).unwrap_or(0),
     };
     let seed = ((seed_base ^ (seed_base >> 32)) as u32).wrapping_add(variation.wrapping_mul(7919));
-    Some(Prompt { prompt: format!("{text}{extra} {}.", style.words), negative: NEGATIVE.into(), width: p.width, height: p.height, seed })
+    let is_flat_graphic = matches!(target, Target::Sponsor(_)) || (matches!(target, Target::Club(_)) && matches!(kind, "crest" | "logo"));
+    let is_scene = matches!(target, Target::Club(_)) && !is_flat_graphic || kind == "background";
+    let negative = if is_flat_graphic {
+        GRAPHIC_NEGATIVE
+    } else if is_scene {
+        SCENE_NEGATIVE
+    } else {
+        NEGATIVE
+    };
+    // Flat vector badges/logos should not receive camera-lens / skin-texture photo cues.
+    let final_prompt = if is_flat_graphic && style.key == "photo" {
+        format!("{text}{extra}")
+    } else {
+        format!("{text}{extra} {}.", style.words)
+    };
+    Some(Prompt { prompt: final_prompt, negative: negative.into(), width: p.width, height: p.height, seed })
 }
 
 // --------------------------------------------------------------- brand
@@ -669,10 +739,12 @@ pub fn scene_logo_words(logos: &[&BrandPart], first: usize, kind: &str) -> Strin
 /// one, or None when there are no references).
 pub fn companions(world: &World, career: Option<&Career>, with: &[Target], refs_from: Option<usize>) -> String {
     let mut parts = Vec::new();
-    for (i, t) in with.iter().enumerate() {
+    let mut ref_idx = 0usize;
+    for t in with {
         let Some(l) = look(world, career, *t) else { continue };
         let kit = kit_words(world, l.club, false).filter(|_| l.position.is_some()).map(|k| format!(", in a {k} club top")).unwrap_or_default();
-        let r = refs_from.map(|n| format!(" (the person in reference photo {})", n + i)).unwrap_or_default();
+        let r = refs_from.map(|n| format!(" (the person in reference photo {})", n + ref_idx)).unwrap_or_default();
+        ref_idx += 1;
         parts.push(format!("{}{r}{kit}", l.words));
     }
     if parts.is_empty() {
@@ -698,6 +770,11 @@ pub struct Recipe {
 pub fn recipes(target: Target) -> Vec<Recipe> {
     let r = |key, label, hint, icon, refs: &[&'static str]| Recipe { key, label, hint, icon, refs: refs.to_vec() };
     let mut v = Vec::new();
+    if matches!(target, Target::Sponsor(_)) {
+        v.push(r("restyle", "Restyle", "Keep the design, change the look: cleaner, bolder or vintage.", "sparkle", &[]));
+        v.push(r("free", "Free edit", "Describe any change in your own words.", "wand", &[]));
+        return v;
+    }
     if target.is_club() {
         v.push(r("restyle", "Restyle", "Keep the design, change the look: cleaner, bolder or vintage.", "sparkle", &[]));
         v.push(r("night", "Night match", "Floodlights, dusk sky, the stands lit up.", "night", &[]));
@@ -730,12 +807,12 @@ pub fn edit_prompt(world: &World, career: Option<&Career>, target: Target, recip
     let extra = extra.trim();
     let text = match recipe {
         "kit_home" | "kit_away" => format!(
-            "Dress the person in picture 1 in the {name} football shirt shown in picture 2, with the club crest from picture 3 on the left of the chest.{sponsor_line}{keep} Natural fabric folds and lighting."
+            "Dress the person in picture 1 in the {name} football shirt shown in picture 2, with the club crest from picture 3 on the wearer's left chest.{sponsor_line}{keep} Natural fabric folds and lighting."
         ),
         "suit" => format!("Dress the person in picture 1 in a tailored dark club suit with a tie, the {name} crest from picture 2 embroidered on the breast pocket.{keep}"),
         "stadium" => format!("Replace the background of picture 1 with {stadium} on a match day, packed stands softly out of focus.{keep} Match the lighting to the new background."),
         "trophy" => format!("Show the person in picture 1 lifting a gleaming silver trophy above their head, golden confetti falling, celebrating with {name}.{keep}"),
-        "to_life" => format!("Turn the drawn face in picture 1 into a realistic photo of the same person: same skin tone, hair colour and style, face shape and shirt colours. Studio portrait, sharp focus.{}", if extra.is_empty() { "" } else { " " }),
+        "to_life" => "Turn the drawn face in picture 1 into a realistic photo of the same person: same skin tone, hair colour and style, face shape and shirt colours. Studio portrait, sharp focus.".to_string(),
         "restyle" => "Redraw picture 1 with the same design and colours, but cleaner and more premium, crisp edges, professional finish.".to_string(),
         "night" => "Make picture 1 a night scene: dusk sky, floodlights on, warm glow from the stands. Keep everything else the same.".to_string(),
         "free" => {
@@ -889,7 +966,12 @@ mod tests {
                 for s in STYLES {
                     let pr = prompt(&world, None, t, &p.key, s.key, "rain falling", 0).unwrap_or_else(|| panic!("{t:?} {}", p.key));
                     assert!(pr.prompt.contains("rain falling"), "{}", pr.prompt);
-                    assert!(pr.prompt.ends_with(&format!("{}.", s.words)));
+                    let flat = matches!(t, Target::Sponsor(_)) || (matches!(t, Target::Club(_)) && matches!(p.key.as_str(), "crest" | "logo"));
+                    if flat && s.key == "photo" {
+                        assert!(!pr.prompt.contains("natural skin texture"), "{}", pr.prompt);
+                    } else {
+                        assert!(pr.prompt.ends_with(&format!("{}.", s.words)), "{}", pr.prompt);
+                    }
                     assert_eq!((pr.width, pr.height), (p.width, p.height));
                 }
             }
@@ -901,6 +983,7 @@ mod tests {
         assert_eq!(a.seed, b.seed);
         assert_ne!(a.seed, c.seed);
         assert!(prompt(&world, None, Target::Player(player), "crest", "photo", "", 0).is_none(), "people have no crest");
+        assert!(!recipes(Target::Sponsor(1)).iter().any(|r| r.key == "night"), "sponsors should not get night match recipe");
     }
 
     #[test]

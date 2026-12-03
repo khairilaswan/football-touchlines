@@ -11,6 +11,7 @@ import type { StudioDone, StudioJob } from "./types";
 let current: StudioJob | null = null;
 const subs = new Set<(j: StudioJob | null) => void>();
 let wired = false;
+let sawEvent = false;
 
 function set(j: StudioJob | null) {
   current = j;
@@ -20,12 +21,20 @@ function set(j: StudioJob | null) {
 function wire() {
   if (wired) return;
   wired = true;
+  listen<StudioJob>("studio-progress", (e) => {
+    sawEvent = true;
+    set(e.payload);
+  }).catch(() => {});
+  listen<StudioDone>("studio-done", () => {
+    sawEvent = true;
+    set(null);
+  }).catch(() => {});
   studioApi
     .job()
-    .then((j) => set(j))
+    .then((j) => {
+      if (!sawEvent) set(j);
+    })
     .catch(() => {});
-  listen<StudioJob>("studio-progress", (e) => set(e.payload));
-  listen<StudioDone>("studio-done", () => set(null));
 }
 
 export function useStudioJob(): StudioJob | null {

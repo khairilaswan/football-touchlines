@@ -3,9 +3,8 @@ import Crest from "../components/Crest";
 import Kit from "../components/Kit";
 import { studioApi } from "./api";
 import { StudioIcon } from "./icons";
-import StudioDialog from "./StudioDialog";
-import { useStudioSettings } from "./settingsBus";
-import type { StudioView, Target } from "./types";
+import { openStudio } from "./settingsBus";
+import { targetKey, type StudioView, type Target } from "./types";
 import { listen } from "@tauri-apps/api/event";
 
 /**
@@ -14,25 +13,38 @@ import { listen } from "@tauri-apps/api/event";
  * the studio picture, or the drawn one, and opens the studio on that slot.
  */
 export default function ClubIdentity({ clubId }: { clubId: number }) {
-  const target = { kind: "club" as const, id: clubId };
+  const target: Target = { kind: "club", id: clubId };
   const [v, setV] = useState<StudioView | null>(null);
-  const [open, setOpen] = useState<{ kind: string; mode: "create" | "upload"; target?: Target } | null>(null);
   const [tick, setTick] = useState(0);
-  const settings = useStudioSettings();
+  const clubKey = targetKey(target);
 
   useEffect(() => {
-    studioApi.open(target).then(setV).catch(() => setV(null));
+    let alive = true;
+    studioApi
+      .open(target)
+      .then((res) => alive && setV(res))
+      .catch(() => alive && setV(null));
+    return () => {
+      alive = false;
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [clubId, tick]);
   useEffect(() => {
-    const un = listen("studio-changed", () => setTick((t) => t + 1));
+    const un = listen<Target | null | undefined>("studio-changed", (e) => {
+      const p = e.payload;
+      if (!p || typeof p !== "object" || !("kind" in p) || targetKey(p) === clubKey || p.kind === "sponsor") {
+        setTick((t) => t + 1);
+      }
+    });
     return () => {
       un.then((f) => f());
     };
-  }, []);
+  }, [clubKey]);
 
   if (!v || !v.club) return null;
   const club = v.club;
+  const launch = (kind: string, mode: "create" | "upload", customTarget?: Target) =>
+    openStudio({ target: customTarget ?? target, kind, mode });
   const thumbFor = (slot: string) => {
     const id = v.chosen[slot];
     return id ? v.pictures.find((p) => p.id === id)?.thumb ?? null : null;
@@ -56,7 +68,7 @@ export default function ClubIdentity({ clubId }: { clubId: number }) {
             Crest, logo, kits, the ground and every facility. Create each with AI or upload the club's own. {done} of {v.presets.length} set.
           </p>
         </div>
-        <button className="studio-go small" onClick={() => setOpen({ kind: "crest", mode: "create" })}>
+        <button className="studio-go small" onClick={() => launch("crest", "create")}>
           <StudioIcon name="sparkle" size={15} /> Open the studio
         </button>
       </div>
@@ -77,10 +89,10 @@ export default function ClubIdentity({ clubId }: { clubId: number }) {
                 </span>
                 {st.target && (
                   <span className="studio-tile-acts">
-                    <button onClick={() => setOpen({ kind: st.slot, mode: "create", target: st.target! })} data-tip="Create with AI" aria-label={`Create ${st.label}`}>
+                    <button onClick={() => launch(st.slot, "create", st.target!)} data-tip="Create with AI" aria-label={`Create ${st.label}`}>
                       <StudioIcon name="sparkle" size={13} />
                     </button>
-                    <button onClick={() => setOpen({ kind: st.slot, mode: "upload", target: st.target! })} data-tip="Upload your own" aria-label={`Upload ${st.label}`}>
+                    <button onClick={() => launch(st.slot, "upload", st.target!)} data-tip="Upload your own" aria-label={`Upload ${st.label}`}>
                       <StudioIcon name="upload" size={13} />
                     </button>
                   </span>
@@ -94,7 +106,7 @@ export default function ClubIdentity({ clubId }: { clubId: number }) {
                 <span className="muted small">Home, away, third, goalkeeper and training top, with the logos on</span>
               </span>
               <span className="studio-tile-acts">
-                <button onClick={() => setOpen({ kind: "kit_home", mode: "create" })} data-tip="Make the home kit" aria-label="Make the kits">
+                <button onClick={() => launch("kit_home", "create")} data-tip="Make the home kit" aria-label="Make the kits">
                   <StudioIcon name="sparkle" size={13} />
                 </button>
               </span>
@@ -107,16 +119,16 @@ export default function ClubIdentity({ clubId }: { clubId: number }) {
           const t = thumbFor(p.slot);
           return (
             <div key={p.key} className={`studio-tile ${t ? "set" : ""} ${p.width > p.height ? "wide" : ""}`}>
-              <button className="studio-tile-pic" onClick={() => setOpen({ kind: p.key, mode: "create" })} data-tip={p.hint}>
+              <button className="studio-tile-pic" onClick={() => launch(p.key, "create")} data-tip={p.hint}>
                 {t ? <img src={t} alt={p.label} /> : <span className="studio-tile-drawn">{drawn(p.slot)}</span>}
               </button>
               <div className="studio-tile-foot">
                 <span>{p.label}</span>
                 <span className="studio-tile-acts">
-                  <button onClick={() => setOpen({ kind: p.key, mode: "create" })} aria-label={`Create ${p.label}`} data-tip="Create with AI">
+                  <button onClick={() => launch(p.key, "create")} aria-label={`Create ${p.label}`} data-tip="Create with AI">
                     <StudioIcon name="sparkle" size={13} />
                   </button>
-                  <button onClick={() => setOpen({ kind: p.key, mode: "upload" })} aria-label={`Upload ${p.label}`} data-tip="Upload your own">
+                  <button onClick={() => launch(p.key, "upload")} aria-label={`Upload ${p.label}`} data-tip="Upload your own">
                     <StudioIcon name="upload" size={13} />
                   </button>
                 </span>
@@ -125,21 +137,6 @@ export default function ClubIdentity({ clubId }: { clubId: number }) {
           );
         })}
       </div>
-      {open && (
-        <StudioDialog
-          target={open.target ?? target}
-          initialKind={open.kind}
-          initialMode={open.mode}
-          onClose={() => {
-            setOpen(null);
-            setTick((t) => t + 1);
-          }}
-          onSettings={() => {
-            setOpen(null);
-            settings();
-          }}
-        />
-      )}
     </section>
   );
 }

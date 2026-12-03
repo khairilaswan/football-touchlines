@@ -1,9 +1,9 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { studioApi } from "./api";
 import { StudioIcon } from "./icons";
 import { jobClock, jobElapsed, jobPercent, jobStatus, useStudioJob } from "./jobs";
-import { openStudio } from "./settingsBus";
+import { openBrowser, openStudio } from "./settingsBus";
 import type { StudioDone } from "./types";
 import { targetKey } from "./types";
 import { cardMini, setCardMini, setMinimised, useStudioMinimised } from "./ui";
@@ -28,29 +28,42 @@ export default function StudioJobs() {
   const [notices, setNotices] = useState<Notice[]>([]);
   const [mini, setMini] = useState(cardMini);
   const [stopping, setStopping] = useState(false);
+  const timers = useRef<Set<ReturnType<typeof setTimeout>>>(new Set());
+  const hasJob = !!job;
 
   useEffect(() => {
-    if (!job) {
+    if (!hasJob) {
       setStopping(false);
       return;
     }
     setNow(Date.now());
     const t = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(t);
-  }, [job]);
+  }, [hasJob]);
 
   useEffect(() => {
+    let alive = true;
     let n = 0;
     const un = listen<StudioDone>("studio-done", async (e) => {
       const d = e.payload;
       if (d.cancelled) return;
       const id = ++n + Date.now();
       const thumb = d.ok && d.picture ? await studioApi.image(d.target, d.picture).catch(() => null) : null;
+      if (!alive) return;
       setNotices((xs) => [...xs.slice(-2), { ...d, id, thumb }]);
       // A finished picture fades out on its own; a failure stays until read.
-      if (d.ok) setTimeout(() => setNotices((xs) => xs.filter((x) => x.id !== id)), 20000);
+      if (d.ok) {
+        const timer = setTimeout(() => {
+          timers.current.delete(timer);
+          if (alive) setNotices((xs) => xs.filter((x) => x.id !== id));
+        }, 20000);
+        timers.current.add(timer);
+      }
     });
     return () => {
+      alive = false;
+      timers.current.forEach((t) => clearTimeout(t));
+      timers.current.clear();
       un.then((f) => f());
     };
   }, []);
@@ -85,7 +98,7 @@ export default function StudioJobs() {
     return (
       <div className="studio-jobs mini">
         <button
-          className={`studio-badge ${job ? "working" : done ? "done" : failed ? "failed" : "idle"}`}
+          className={`studio-mini-badge ${job ? "working" : done ? "done" : failed ? "failed" : "idle"}`}
           onClick={() => shrink(false)}
           data-tip={tip}
           aria-label={tip}
@@ -115,11 +128,12 @@ export default function StudioJobs() {
                 <button
                   className="studio-job-btn primary"
                   onClick={() => {
-                    open({ target: n.target, picture: n.picture });
+                    if (n.what === "Bulk drawing" && !n.picture) openBrowser();
+                    else open({ target: n.target, picture: n.picture });
                     dismiss(n.id);
                   }}
                 >
-                  View
+                  {n.what === "Bulk drawing" && !n.picture ? "Open browser" : "View"}
                 </button>
               )}
               <button className="studio-job-btn" onClick={() => dismiss(n.id)}>

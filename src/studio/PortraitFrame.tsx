@@ -1,9 +1,8 @@
-import { ReactNode, useState } from "react";
+import { ReactNode } from "react";
 import { useStudioArt } from "./art";
 import { StudioIcon } from "./icons";
-import StudioDialog from "./StudioDialog";
 import type { Target } from "./types";
-import { useStudioSettings } from "./settingsBus";
+import { openStudio } from "./settingsBus";
 
 /**
  * A profile picture with the studio one hover away: Create, Edit and
@@ -27,38 +26,25 @@ export default function PortraitFrame({
   label?: string;
 }) {
   const art = useStudioArt(target, target.kind === "club" ? "crest" : "face");
-  const [open, setOpen] = useState<null | { mode: "create" | "edit" | "upload" }>(null);
-  const openSettings = useStudioSettings();
   const h = height ?? Math.round((width * 120) / 100);
+  const compact = width <= 80;
+  const open = (mode: "create" | "edit" | "upload") => openStudio({ target, mode });
   return (
-    <>
-      <div className={`studio-frame ${className ?? ""}`} style={{ width, height: h }}>
-        <button className="studio-frame-pic" onClick={() => setOpen({ mode: "create" })} aria-label={`Open the image studio${label ? ` for ${label}` : ""}`}>
-          {art ? <img src={art.url} alt={label ?? ""} style={{ objectPosition: `${art.focus[0]}% ${art.focus[1]}%` }} /> : fallback}
+    <div className={`studio-frame ${compact ? "compact" : ""} ${className ?? ""}`} style={{ width, height: h }}>
+      <button className="studio-frame-pic" onClick={() => open("create")} aria-label={`Open the image studio${label ? ` for ${label}` : ""}`}>
+        {art ? <img src={art.url} alt={label ?? ""} style={{ objectPosition: `${art.focus[0]}% ${art.focus[1]}%` }} /> : fallback}
+      </button>
+      <div className="studio-frame-bar">
+        <button onClick={() => open("create")} data-tip="Create a picture with AI" aria-label="Create a picture with AI">
+          <StudioIcon name="sparkle" size={compact ? 11 : 14} />
         </button>
-        <div className="studio-frame-bar">
-          <button onClick={() => setOpen({ mode: "create" })} data-tip="Create a picture with AI">
-            <StudioIcon name="sparkle" size={14} />
-          </button>
-          <button onClick={() => setOpen({ mode: "edit" })} data-tip="Edit: club kit, stadium, trophy…">
-            <StudioIcon name="wand" size={14} />
-          </button>
-          <button onClick={() => setOpen({ mode: "upload" })} data-tip="Upload your own picture">
-            <StudioIcon name="upload" size={14} />
-          </button>
-        </div>
+        <button onClick={() => open("edit")} data-tip="Edit: club kit, stadium, trophy…" aria-label="Edit picture">
+          <StudioIcon name="wand" size={compact ? 11 : 14} />
+        </button>
+        <button onClick={() => open("upload")} data-tip="Upload your own picture" aria-label="Upload picture">
+          <StudioIcon name="upload" size={compact ? 11 : 14} />
+        </button>
       </div>
-      {open && (
-        <StudioDialog
-          target={target}
-          initialMode={open.mode}
-          onClose={() => setOpen(null)}
-          onSettings={() => {
-            setOpen(null);
-            openSettings();
-          }}
-        />
-      )}
-    </>
+    </div>
   );
 }

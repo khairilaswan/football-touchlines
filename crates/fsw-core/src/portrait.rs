@@ -63,33 +63,49 @@ pub(crate) fn build_words(b: Build) -> &'static str {
 }
 
 pub(crate) fn colour_words(hex: &str) -> &'static str {
-    let h = hex.trim_start_matches('#');
+    let h = hex.trim().trim_start_matches('#');
+    let expanded;
+    let h = if h.len() == 3 {
+        let b = h.as_bytes();
+        expanded = format!("{0}{0}{1}{1}{2}{2}", b[0] as char, b[1] as char, b[2] as char);
+        expanded.as_str()
+    } else {
+        h
+    };
     let Ok(n) = u32::from_str_radix(h, 16) else { return "navy" };
     let (r, g, b) = (((n >> 16) & 255) as f32, ((n >> 8) & 255) as f32, (n & 255) as f32);
     let max = r.max(g).max(b);
     let min = r.min(g).min(b);
-    if max < 50.0 {
+    if max < 48.0 {
         return "black";
     }
-    if min > 205.0 {
+    if min > 210.0 {
         return "white";
     }
-    if max - min < 25.0 {
+    if max - min < 22.0 {
         return "grey";
     }
     if r >= g && r >= b {
-        if g > 150.0 && b < 100.0 {
-            "yellow"
+        if g > 140.0 && b < 110.0 {
+            if r < 225.0 && g < 195.0 {
+                "gold"
+            } else {
+                "yellow"
+            }
         } else if g > 90.0 && b < 80.0 {
             "orange"
-        } else if b > 110.0 {
+        } else if b > 120.0 && r > 180.0 {
+            "pink"
+        } else if r < 145.0 || b > 85.0 {
             "maroon"
         } else {
             "red"
         }
     } else if g >= r && g >= b {
-        if r > 150.0 {
+        if r > 160.0 && b < 110.0 {
             "yellow"
+        } else if b > 105.0 && (g - b).abs() < 45.0 {
+            "teal"
         } else {
             "green"
         }
@@ -97,8 +113,38 @@ pub(crate) fn colour_words(hex: &str) -> &'static str {
         "purple"
     } else if g > 140.0 {
         "sky blue"
+    } else if b < 115.0 && g < 70.0 {
+        "navy"
     } else {
         "blue"
+    }
+}
+
+/// Natural hair wording that avoids contradictions like "brown clean bald hair".
+pub(crate) fn hair_words(colour: &str, style: &str) -> String {
+    let c = colour.trim().to_lowercase();
+    let s = style.trim().to_lowercase();
+    if s.contains("bald") {
+        return "clean-shaven bald head".into();
+    }
+    if s == "shaved" {
+        return "closely shaved head".into();
+    }
+    if s.contains("headband") {
+        return if c.is_empty() { "medium hair with a headband".into() } else { format!("{c} hair with a headband") };
+    }
+    if s.contains("receding") {
+        return if c.is_empty() { "receding hairline".into() } else { format!("receding {c} hair") };
+    }
+    if s.contains("buzz") {
+        return if c.is_empty() { "short buzz cut".into() } else { format!("{c} buzz cut") };
+    }
+    if c.is_empty() {
+        format!("{s} hair")
+    } else if s.is_empty() {
+        format!("{c} hair")
+    } else {
+        format!("{c} {s} hair")
     }
 }
 
@@ -106,11 +152,14 @@ fn look(world: &World, subject: Subject) -> Option<(&Appearance, u32, Option<Id>
     let today = world.meta.current_date.unwrap_or(world.meta.start_date);
     match subject {
         Subject::Player(i) => world.player(i).map(|p| (&p.appearance, p.person.birth_date.age_on(today), p.club_id, "footballer in a plain training shirt")),
-        Subject::Staff(i) => world
-            .staff
-            .iter()
-            .find(|s| s.id == i)
-            .map(|s| (&s.appearance, s.person.birth_date.age_on(today), s.club_id, "football coach in a plain club jacket")),
+        Subject::Staff(i) => world.staff.iter().find(|s| s.id == i).map(|s| {
+            let attire = if s.role.is_board() {
+                "football club executive in a smart dark suit"
+            } else {
+                "football coach in a plain club jacket"
+            };
+            (&s.appearance, s.person.birth_date.age_on(today), s.club_id, attire)
+        }),
         Subject::Owner(i) => world.owner(i).map(|o| {
             (&o.appearance, o.person.birth_date.age_on(today), world.clubs.iter().find(|c| c.owner_id == i).map(|c| c.id), "businessperson in a dark suit")
         }),
@@ -120,17 +169,23 @@ fn look(world: &World, subject: Subject) -> Option<(&Appearance, u32, Option<Id>
 /// The prompt for a person, or `None` when they do not exist.
 pub fn spec(world: &World, subject: Subject) -> Option<PortraitSpec> {
     let (a, age, club, role) = look(world, subject)?;
+    let is_gk = match subject {
+        Subject::Player(i) => world.player(i).is_some_and(|p| p.position == crate::model::Position::GK),
+        _ => false,
+    };
     let shirt = club
         .filter(|_| !matches!(subject, Subject::Owner(_)))
         .and_then(|c| world.club(c))
-        .map(|c| format!(", wearing {} and {}", colour_words(&c.home_kit.primary), colour_words(&c.home_kit.secondary)))
+        .map(|c| {
+            let kit = if is_gk { crate::career::kit_design::keeper(c) } else { c.home_kit.clone() };
+            format!(", wearing {} and {}", colour_words(&kit.primary), colour_words(&kit.secondary))
+        })
         .unwrap_or_default();
     let noun = if matches!(subject, Subject::Player(_)) { "man" } else { "person" };
     let prompt = format!(
-        "{STYLE}. A {age}-year-old {noun}, {role}{shirt}, {}, {} {} hair, {}, {} cm tall.",
+        "{STYLE}. A {age}-year-old {noun}, {role}{shirt}, {}, {}, {}, {} cm tall.",
         skin_words(a.skin_tone),
-        a.hair_colour.to_lowercase(),
-        a.hair_style.to_lowercase(),
+        hair_words(&a.hair_colour, &a.hair_style),
         build_words(a.build),
         a.height_cm,
     );

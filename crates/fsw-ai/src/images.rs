@@ -698,7 +698,20 @@ impl LocalImages {
     }
 
     async fn render_once(&self, m: &ImageModel, job: &ImageJob, on_step: &(dyn Fn(Step) + Send + Sync)) -> Result<Vec<u8>, EngineError> {
+        use std::sync::atomic::{AtomicU64, Ordering};
         use tokio::io::AsyncReadExt;
+
+        static NEXT_RUN: AtomicU64 = AtomicU64::new(1);
+
+        struct TempFiles(Vec<PathBuf>);
+        impl Drop for TempFiles {
+            fn drop(&mut self) {
+                for f in &self.0 {
+                    let _ = std::fs::remove_file(f);
+                }
+            }
+        }
+
         let exe = self.engine_path().ok_or_else(|| EngineError::plain("The image engine is not installed."))?;
         if let Some(f) = self.missing_runtime() {
             return Err(EngineError::plain(format!("{REPAIR} (It is missing {f}.)")));
@@ -707,11 +720,14 @@ impl LocalImages {
             return Err(EngineError::plain("The image model is not downloaded."));
         }
         let job = &self.with_lightning(m, job);
-        let out = self.dir.join(format!("render-{}.png", job.seed));
+        let run_id = NEXT_RUN.fetch_add(1, Ordering::Relaxed);
+        let out = self.dir.join(format!("render-{}-{run_id}.png", job.seed));
+        let mut cleanup = TempFiles(vec![out.clone()]);
         let mut ref_files = Vec::new();
         for (i, bytes) in job.refs.iter().enumerate() {
-            let path = self.dir.join(format!("ref-{}-{i}.png", job.seed));
+            let path = self.dir.join(format!("ref-{}-{run_id}-{i}.png", job.seed));
             tokio::fs::write(&path, bytes).await.map_err(|e| EngineError::plain(format!("Could not save a reference picture: {e}")))?;
+            cleanup.0.push(path.clone());
             ref_files.push(path);
         }
         let args = sd_args(m, job, |f| self.file_path(f), &ref_files, &out);
@@ -724,49 +740,90 @@ impl LocalImages {
             cmd.creation_flags(0x0800_0000);
         }
         let mut child = cmd.spawn().map_err(|e| EngineError::plain(format!("Could not start the image engine: {e}")))?;
-        let mut stdout = child.stdout.take();
+        let stdout = child.stdout.take();
+        let stderr = child.stderr.take();
         on_step(Step { phase: Phase::Loading, done: 0, total: 0, eta_secs: None });
-        // The engine redraws one progress line with \r; read it as it comes.
-        let read = async {
-            let Some(out) = stdout.as_mut() else { return Vec::new() };
-            let mut tracker = StepReader::new(job.tune.steps_for(m.steps));
+        // The engine redraws one progress line with \r on stdout or stderr depending on build.
+        let expected_steps = job.tune.steps_for(m.steps);
+        let read_stream = |stream: Option<tokio::process::ChildStdout>| async move {
+            let Some(mut s) = stream else { return Vec::new() };
+            let mut tracker = StepReader::new(expected_steps);
             let mut kept: Vec<String> = Vec::new();
             let mut buf = [0u8; 4096];
             let mut line = Vec::new();
-            while let Ok(n) = out.read(&mut buf).await {
+            let flush = |line: &mut Vec<u8>, tracker: &mut StepReader, kept: &mut Vec<String>| {
+                if line.is_empty() {
+                    return;
+                }
+                let text = String::from_utf8_lossy(line);
+                if let Some(step) = tracker.line(&text) {
+                    on_step(step);
+                } else if !text.trim().is_empty() && kept.len() < 400 {
+                    kept.push(text.into_owned());
+                }
+                line.clear();
+            };
+            while let Ok(n) = s.read(&mut buf).await {
                 if n == 0 {
                     break;
                 }
                 for &b in &buf[..n] {
                     if b == b'\r' || b == b'\n' {
-                        let text = String::from_utf8_lossy(&line);
-                        if let Some(step) = tracker.line(&text) {
-                            on_step(step);
-                        } else if !text.trim().is_empty() && kept.len() < 400 {
-                            kept.push(text.into_owned());
-                        }
-                        line.clear();
+                        flush(&mut line, &mut tracker, &mut kept);
                     } else {
                         line.push(b);
                     }
                 }
             }
+            flush(&mut line, &mut tracker, &mut kept);
             kept
+        };
+        let read_err = |stream: Option<tokio::process::ChildStderr>| async move {
+            let Some(mut s) = stream else { return String::new() };
+            let mut tracker = StepReader::new(expected_steps);
+            let mut all: Vec<String> = Vec::new();
+            let mut buf = [0u8; 4096];
+            let mut line = Vec::new();
+            let flush = |line: &mut Vec<u8>, tracker: &mut StepReader, all: &mut Vec<String>| {
+                if line.is_empty() {
+                    return;
+                }
+                let text = String::from_utf8_lossy(line);
+                if let Some(step) = tracker.line(&text) {
+                    on_step(step);
+                } else if !text.trim().is_empty() && all.len() < 800 {
+                    all.push(text.into_owned());
+                }
+                line.clear();
+            };
+            while let Ok(n) = s.read(&mut buf).await {
+                if n == 0 {
+                    break;
+                }
+                for &b in &buf[..n] {
+                    if b == b'\r' || b == b'\n' {
+                        flush(&mut line, &mut tracker, &mut all);
+                    } else {
+                        line.push(b);
+                    }
+                }
+            }
+            flush(&mut line, &mut tracker, &mut all);
+            all.join("\n")
         };
         // Big edit models on a 16 GB card move weights in and out of memory, so give them longer.
         let limit = if m.offload { 1800 } else { 600 };
-        let result = tokio::time::timeout(Duration::from_secs(limit), async { tokio::join!(read, child.wait_with_output()) }).await;
-        for f in &ref_files {
-            let _ = tokio::fs::remove_file(f).await;
-        }
-        let (kept, output) = result.map_err(|_| EngineError::plain("The image engine took too long."))?;
-        let output = output.map_err(|e| EngineError::plain(e.to_string()))?;
-        if !output.status.success() {
-            let err = String::from_utf8_lossy(&output.stderr);
+        let result = tokio::time::timeout(Duration::from_secs(limit), async {
+            tokio::join!(read_stream(stdout), read_err(stderr), child.wait())
+        })
+        .await;
+        let (kept, err, status) = result.map_err(|_| EngineError::plain("The image engine took too long."))?;
+        let status = status.map_err(|e| EngineError::plain(e.to_string()))?;
+        if !status.success() {
             // Keep everything it said, for anyone who wants the details.
             let shown: Vec<String> = args.iter().map(|a| a.to_string_lossy().into_owned()).collect();
             let log = format!("sd {}\n\n--- output ---\n{}\n\n--- errors ---\n{}\n", shown.join(" "), kept.join("\n"), err);
-            let code = output.status.code();
+            let code = status.code();
             let log = match code {
                 Some(c) => format!("{log}\n--- exit code ---\n{c} (0x{:08X})\n", c as u32),
                 None => log,
@@ -778,7 +835,7 @@ impl LocalImages {
             return Err(engine_error(&err, &kept.join("\n"), &self.log_path(), code));
         }
         let bytes = tokio::fs::read(&out).await.map_err(|e| EngineError::plain(format!("No picture came out: {e}")))?;
-        let _ = tokio::fs::remove_file(&out).await;
+        drop(cleanup);
         Ok(bytes)
     }
 }

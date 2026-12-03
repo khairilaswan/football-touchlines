@@ -131,7 +131,15 @@ pub(crate) fn with_world<T>(state: &State<AppState>, f: impl FnOnce(&World) -> T
 
 /// Generate a new world from a seed (random when none is given) and save it.
 #[tauri::command(async)]
-fn generate_world(app: tauri::AppHandle, state: State<AppState>, seed: Option<u64>) -> Result<WorldSummary, String> {
+fn generate_world(
+    app: tauri::AppHandle,
+    state: State<AppState>,
+    studio_state: State<studio::StudioState>,
+    portrait_state: State<portraits::PortraitState>,
+    seed: Option<u64>,
+) -> Result<WorldSummary, String> {
+    studio_state.cancel_now();
+    portrait_state.stop_now();
     let seed = seed.unwrap_or_else(|| std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos() as u64).unwrap_or(1));
     let world = fsw_core::generate(&state.pack, seed);
     let path = saves_dir(&app)?.join(format!("world-{seed}.fsw"));
@@ -172,7 +180,15 @@ fn list_saves(app: tauri::AppHandle) -> Result<Vec<SaveInfo>, String> {
 }
 
 #[tauri::command(async)]
-fn load_save(state: State<AppState>, save_state: State<saves::SaveState>, path: String) -> Result<Loaded, String> {
+fn load_save(
+    state: State<AppState>,
+    save_state: State<saves::SaveState>,
+    studio_state: State<studio::StudioState>,
+    portrait_state: State<portraits::PortraitState>,
+    path: String,
+) -> Result<Loaded, String> {
+    studio_state.cancel_now();
+    portrait_state.stop_now();
     *save_state.last_auto.lock().map_err(|e| e.to_string())? = None;
     let path = PathBuf::from(path);
     let (mut world, mut career) = db::load_career(&path).map_err(|e| e.to_string())?;
@@ -592,7 +608,13 @@ fn save_career(state: State<AppState>) -> Result<(), String> {
 }
 
 #[tauri::command(async)]
-fn close_career(state: State<AppState>) -> Result<(), String> {
+fn close_career(
+    state: State<AppState>,
+    studio_state: State<studio::StudioState>,
+    portrait_state: State<portraits::PortraitState>,
+) -> Result<(), String> {
+    studio_state.cancel_now();
+    portrait_state.stop_now();
     autosave(&state)?;
     *state.live.lock().map_err(|e| e.to_string())? = None;
     *state.career.lock().map_err(|e| e.to_string())? = None;
@@ -1408,6 +1430,9 @@ pub fn run() {
         .expect("error while building Football Simworld")
         .run(|app, event| {
             if let tauri::RunEvent::Exit = event {
+                // Stop any active image studio or portrait queue runs immediately.
+                app.state::<studio::StudioState>().cancel_now();
+                app.state::<portraits::PortraitState>().stop_now();
                 // Autosaves still on the background worker finish first;
                 // then closing the window keeps the progress in an autosave.
                 jobs::flush();

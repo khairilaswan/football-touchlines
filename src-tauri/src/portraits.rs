@@ -26,7 +26,15 @@ pub struct PortraitState {
     pub(crate) local: LocalImages,
     pub(crate) http: reqwest::Client,
     running: Arc<AtomicBool>,
+    installing: AtomicBool,
     status: Arc<Mutex<QueueStatus>>,
+}
+
+struct FlagGuard<'a>(&'a AtomicBool);
+impl Drop for FlagGuard<'_> {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::SeqCst);
+    }
 }
 
 #[derive(Debug, Clone, Default, Serialize)]
@@ -58,9 +66,14 @@ impl PortraitState {
             local: LocalImages::new(&dir),
             http: reqwest::Client::builder().connect_timeout(Duration::from_secs(5)).build().unwrap_or_default(),
             running: Arc::new(AtomicBool::new(false)),
+            installing: AtomicBool::new(false),
             status: Arc::new(Mutex::new(QueueStatus::default())),
             dir,
         }
+    }
+
+    pub(crate) fn stop_now(&self) {
+        self.running.store(false, Ordering::SeqCst);
     }
 
     /// The saved settings, with the built-in model filled in when none was
@@ -83,7 +96,7 @@ impl PortraitState {
     }
 
     pub(crate) fn hardware(&self) -> Hardware {
-        let mut h = self.hardware.lock().unwrap();
+        let mut h = self.hardware.lock().unwrap_or_else(|e| e.into_inner());
         h.get_or_insert_with(hardware::detect).clone()
     }
 
@@ -162,7 +175,7 @@ fn settings(p: &PortraitState, app: &AppState) -> ImageSettings {
         cost: price.map(|x| x * to_draw as f64),
         world_cost: price.map(|x| x * world_total as f64),
         to_draw,
-        queue: p.status.lock().unwrap().clone(),
+        queue: p.status.lock().unwrap_or_else(|e| e.into_inner()).clone(),
         catalogue: p.catalogue.clone(),
         config,
         hardware,
@@ -181,7 +194,7 @@ pub fn image_save(p: State<PortraitState>, app: State<AppState>, config: ImageCo
     if config.mode == ImageMode::Off {
         p.running.store(false, Ordering::SeqCst);
     }
-    *p.config.lock().unwrap() = config;
+    *p.config.lock().unwrap_or_else(|e| e.into_inner()) = config;
     Ok(settings(&p, &app))
 }
 
@@ -207,12 +220,16 @@ struct Progress {
 /// Downloads the built-in image engine and a model, with progress events.
 #[tauri::command(async)]
 pub async fn image_install(handle: tauri::AppHandle, p: State<'_, PortraitState>, model: String) -> Result<(), String> {
+    if p.installing.swap(true, Ordering::SeqCst) {
+        return Err("A model download is already running.".into());
+    }
+    let _guard = FlagGuard(&p.installing);
     let m = p.catalogue.model(&model).ok_or("unknown model")?.clone();
     let hw = p.hardware();
     let platform = hw.platform();
     let nvidia = hw.gpu.as_deref().is_some_and(|g| {
         let g = g.to_lowercase();
-        g.contains("nvidia") || g.contains("geforce") || g.contains("rtx")
+        g.contains("nvidia") || g.contains("geforce") || g.contains("rtx") || g.contains("gtx")
     });
     let report = move |label: &str, done: u64, total: Option<u64>| {
         let _ = handle.emit("ai-progress", Progress { label: label.to_string(), done, total });
@@ -223,12 +240,16 @@ pub async fn image_install(handle: tauri::AppHandle, p: State<'_, PortraitState>
 /// Downloads a model's fast mode (its Lightning LoRA) and switches it on.
 #[tauri::command(async)]
 pub async fn image_fast_install(handle: tauri::AppHandle, p: State<'_, PortraitState>, model: String) -> Result<(), String> {
+    if p.installing.swap(true, Ordering::SeqCst) {
+        return Err("A model download is already running.".into());
+    }
+    let _guard = FlagGuard(&p.installing);
     let m = p.catalogue.model(&model).ok_or("unknown model")?.clone();
     let report = move |label: &str, done: u64, total: Option<u64>| {
         let _ = handle.emit("ai-progress", Progress { label: label.to_string(), done, total });
     };
     p.local.install_lightning(&p.http, &m, &report).await?;
-    let mut c = p.config.lock().unwrap();
+    let mut c = p.config.lock().unwrap_or_else(|e| e.into_inner());
     c.lightning = true;
     c.save(&p.dir).map_err(|e| e.to_string())
 }
@@ -238,12 +259,16 @@ pub async fn image_fast_install(handle: tauri::AppHandle, p: State<'_, PortraitS
 #[tauri::command(async)]
 pub fn image_delete(p: State<PortraitState>, app: State<AppState>, s: State<crate::studio::StudioState>, model: String) -> Result<ImageSettings, String> {
     let m = p.catalogue.model(&model).ok_or("unknown model")?.clone();
-    if s.drawing() {
+    if p.installing.load(Ordering::SeqCst) {
+        return Err("A model download is running. Wait for it to finish before deleting models.".into());
+    }
+    if p.running.load(Ordering::SeqCst) || s.drawing() {
         return Err("A picture is drawing. Delete the model when it is done, or cancel it first.".into());
     }
+    let _busy = s.claim_owned().map_err(|_| "A picture is drawing. Delete the model when it is done, or cancel it first.".to_string())?;
     p.local.remove(&p.catalogue, &m).map_err(|e| format!("Could not delete {}: {e}", m.name))?;
     {
-        let mut c = p.config.lock().unwrap();
+        let mut c = p.config.lock().unwrap_or_else(|e| e.into_inner());
         if c.local_model.as_deref() == Some(model.as_str()) {
             c.local_model = None;
             let _ = c.save(&p.dir);
@@ -274,12 +299,13 @@ pub fn portrait_get(p: State<PortraitState>, app: State<AppState>, subject: Subj
 
 #[tauri::command(async)]
 pub fn portraits_status(p: State<PortraitState>) -> QueueStatus {
-    p.status.lock().unwrap().clone()
+    p.status.lock().unwrap_or_else(|e| e.into_inner()).clone()
 }
 
 #[tauri::command(async)]
-pub fn portraits_stop(p: State<PortraitState>) {
+pub fn portraits_stop(p: State<PortraitState>, s: State<crate::studio::StudioState>) {
     p.running.store(false, Ordering::SeqCst);
+    s.cancel_now();
 }
 
 /// Draws one picture the way the player chose in the settings.
@@ -318,34 +344,69 @@ pub(crate) async fn render(
 /// Starts drawing portraits in the background, own club first. Already
 /// drawn people are skipped; one picture at a time, so the game stays smooth.
 #[tauri::command(async)]
-pub fn portraits_start(handle: tauri::AppHandle, p: State<PortraitState>, app: State<AppState>) -> Result<QueueStatus, String> {
+pub fn portraits_start(
+    handle: tauri::AppHandle,
+    p: State<PortraitState>,
+    app: State<AppState>,
+    s: State<crate::studio::StudioState>,
+) -> Result<QueueStatus, String> {
     let config = p.config();
     if config.mode == ImageMode::Off {
         return Err("AI portraits are off. Choose a way to draw them first.".into());
     }
     if p.running.swap(true, Ordering::SeqCst) {
-        return Ok(p.status.lock().unwrap().clone());
+        return Ok(p.status.lock().unwrap_or_else(|e| e.into_inner()).clone());
     }
+    // Share the studio's single-GPU permit so the portrait queue never races with studio renders.
+    let busy = match s.claim_owned() {
+        Ok(b) => b,
+        Err(e) => {
+            p.running.store(false, Ordering::SeqCst);
+            return Err(e);
+        }
+    };
     let (seed, list) = specs(&app, scope(config.scope)).inspect_err(|_| p.running.store(false, Ordering::SeqCst))?;
     let dir = p.cache_dir(seed);
     let todo: Vec<PortraitSpec> = list.into_iter().filter(|s| !cached(&dir, s)).collect();
-    *p.status.lock().unwrap() = QueueStatus { running: true, done: 0, total: todo.len(), failed: 0, last_error: None };
+    *p.status.lock().unwrap_or_else(|e| e.into_inner()) = QueueStatus { running: true, done: 0, total: todo.len(), failed: 0, last_error: None };
     let running = p.running.clone();
     let status = p.status.clone();
     tauri::async_runtime::spawn(async move {
+        let _busy = busy;
         let p = handle.state::<PortraitState>();
-        let model = config.model_label(&p.catalogue);
+        let app = handle.state::<AppState>();
         let _ = std::fs::create_dir_all(&dir);
         let mut failures_in_a_row = 0;
         for spec in todo {
             if !running.load(Ordering::SeqCst) {
                 break;
             }
-            let job = ImageJob { prompt: spec.prompt.clone(), negative: spec.negative.clone(), seed: spec.seed, ..Default::default() };
-            if config.mode == ImageMode::Off {
+            let current_seed = app.world.lock().ok().and_then(|w| w.as_ref().map(|x| x.meta.seed));
+            if current_seed != Some(seed) {
                 break;
             }
-            let result = render(&p, &handle.state::<crate::ai::AiState>(), &handle.state::<crate::voice::VoiceState>(), &config, &job, &|_| {}).await;
+            let live_cfg = p.config();
+            if live_cfg.mode == ImageMode::Off {
+                break;
+            }
+            let model = live_cfg.model_label(&p.catalogue);
+            let (scale, tune) = live_cfg.tune(live_cfg.quality);
+            let negative = if live_cfg.advanced.on && !live_cfg.advanced.negative.trim().is_empty() {
+                format!("{}, {}", spec.negative, live_cfg.advanced.negative.trim())
+            } else {
+                spec.negative.clone()
+            };
+            let scaled = |v: u32| (((v as f32 * scale) / 64.0).round() as u32).clamp(4, 32) * 64;
+            let job = ImageJob {
+                prompt: spec.prompt.clone(),
+                negative,
+                seed: spec.seed,
+                width: Some(scaled(832)),
+                height: Some(scaled(1024)),
+                refs: vec![],
+                tune,
+            };
+            let result = render(&p, &handle.state::<crate::ai::AiState>(), &handle.state::<crate::voice::VoiceState>(), &live_cfg, &job, &|_| {}).await;
             let ok = match result {
                 Ok(bytes) if images::is_png(&bytes) => {
                     let key = spec.subject.key();
@@ -353,7 +414,7 @@ pub fn portraits_start(handle: tauri::AppHandle, p: State<PortraitState>, app: S
                     let side = Sidecar {
                         subject: spec.subject,
                         seed: spec.seed,
-                        model: model.clone(),
+                        model,
                         prompt: spec.prompt.clone(),
                         negative: spec.negative.clone(),
                         version: spec.version,
@@ -363,23 +424,23 @@ pub fn portraits_start(handle: tauri::AppHandle, p: State<PortraitState>, app: S
                         && std::fs::write(dir.join(format!("{key}.json")), serde_json::to_string_pretty(&side).unwrap_or_default()).is_ok()
                 }
                 Ok(_) => {
-                    status.lock().unwrap().last_error = Some("The renderer sent something that is not a PNG picture.".into());
+                    status.lock().unwrap_or_else(|e| e.into_inner()).last_error = Some("The renderer sent something that is not a PNG picture.".into());
                     false
                 }
                 Err(e) => {
-                    status.lock().unwrap().last_error = Some(e);
+                    status.lock().unwrap_or_else(|e| e.into_inner()).last_error = Some(e);
                     false
                 }
             };
             {
-                let mut s = status.lock().unwrap();
+                let mut s = status.lock().unwrap_or_else(|e| e.into_inner());
                 s.done += 1;
                 if !ok {
                     s.failed += 1;
                 }
             }
             failures_in_a_row = if ok { 0 } else { failures_in_a_row + 1 };
-            let _ = handle.emit("portrait-progress", status.lock().unwrap().clone());
+            let _ = handle.emit("portrait-progress", status.lock().unwrap_or_else(|e| e.into_inner()).clone());
             if failures_in_a_row >= 3 {
                 // Something is wrong with the setup: stop rather than hammer it.
                 break;
@@ -387,8 +448,8 @@ pub fn portraits_start(handle: tauri::AppHandle, p: State<PortraitState>, app: S
             tokio::time::sleep(Duration::from_millis(150)).await;
         }
         running.store(false, Ordering::SeqCst);
-        status.lock().unwrap().running = false;
-        let _ = handle.emit("portrait-progress", status.lock().unwrap().clone());
+        status.lock().unwrap_or_else(|e| e.into_inner()).running = false;
+        let _ = handle.emit("portrait-progress", status.lock().unwrap_or_else(|e| e.into_inner()).clone());
     });
-    Ok(p.status.lock().unwrap().clone())
+    Ok(p.status.lock().unwrap_or_else(|e| e.into_inner()).clone())
 }

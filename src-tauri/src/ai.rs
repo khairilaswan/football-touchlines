@@ -73,6 +73,8 @@ impl AiState {
         // The voice comes first: a picture waits for a line being spoken.
         crate::voice::wait_for_voice(std::time::Duration::from_secs(20)).await;
         self.drawing.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        // Create the RAII guard immediately so cancelling during drain/stop still decrements `drawing`.
+        let guard = Drawing(self);
         let cfg = self.config();
         if cfg.rest_while_drawing && cfg.mode == Mode::Local {
             // Taking turns: replies already being written finish first (a
@@ -82,7 +84,7 @@ impl AiState {
             self.local.lock().await.stop().await;
             self.small.lock().await.stop().await;
         }
-        Some(Drawing(self))
+        Some(guard)
     }
 
     /// The AI is resting while a picture draws.

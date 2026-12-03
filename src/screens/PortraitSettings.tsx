@@ -3,6 +3,7 @@ import { listen } from "@tauri-apps/api/event";
 import { api } from "../api";
 import type { AiProgress, ImageConfig, ImageMode, ImageQuality, ImageSettings, PortraitScope, QueueStatus } from "../types";
 import AdvancedSettings from "../studio/AdvancedSettings";
+import Modal from "../ui/Modal";
 
 const CHOICES: { mode: ImageMode; title: string; text: string }[] = [
   { mode: "off", title: "Classic art", text: "Drawn crests, kits and faces. You can still upload your own pictures in the studio." },
@@ -52,19 +53,23 @@ export default function PortraitSettings({ onClose }: { onClose: () => void }) {
   const [deleting, setDeleting] = useState<string | null>(null);
 
   useEffect(() => {
+    let alive = true;
     api
       .imageSettings()
       .then((v) => {
+        if (!alive) return;
         setS(v);
         setQueue(v.queue);
       })
-      .catch((e) => setError(String(e)));
-    const a = listen<AiProgress>("ai-progress", (e) => setProgress(e.payload));
+      .catch((e) => alive && setError(String(e)));
+    const a = listen<AiProgress>("ai-progress", (e) => alive && setProgress(e.payload));
     const b = listen<QueueStatus>("portrait-progress", (e) => {
+      if (!alive) return;
       setQueue(e.payload);
-      if (!e.payload.running) api.imageSettings().then(setS).catch(() => undefined);
+      if (!e.payload.running) api.imageSettings().then((v) => alive && setS(v)).catch(() => undefined);
     });
     return () => {
+      alive = false;
       a.then((f) => f());
       b.then((f) => f());
     };
@@ -72,9 +77,9 @@ export default function PortraitSettings({ onClose }: { onClose: () => void }) {
 
   if (!s) {
     return (
-      <div className="modal-backdrop">
-        <div className="modal">{error ? <p className="error">{error}</p> : <p className="muted">Checking your PC…</p>}</div>
-      </div>
+      <Modal title="Image studio settings" onClose={onClose}>
+        {error ? <p className="error">{error}</p> : <p className="muted">Checking your PC…</p>}
+      </Modal>
     );
   }
 
@@ -84,6 +89,7 @@ export default function PortraitSettings({ onClose }: { onClose: () => void }) {
     try {
       await task();
       setS(await api.imageSettings());
+      window.dispatchEvent(new CustomEvent("fsw-studio-settings-changed"));
     } catch (e) {
       setError(String(e));
     } finally {
@@ -101,12 +107,7 @@ export default function PortraitSettings({ onClose }: { onClose: () => void }) {
     cfg.mode === "local" ? !!model && s.engine_installed && downloaded(model.id) : cfg.mode === "online" ? !!savedKey : cfg.mode === "external" || cfg.mode === "comfy";
 
   return (
-    <div className="modal-backdrop">
-      <div className="modal wide">
-        <button className="close" onClick={onClose} aria-label="Close">
-          ×
-        </button>
-        <h2>Image studio settings</h2>
+    <Modal title="Image studio settings" size="wide" onClose={onClose}>
         <p className="muted small">
           How the image studio draws pictures. Each picture is saved on your PC with its seed, model and prompt.
         </p>
@@ -147,7 +148,7 @@ export default function PortraitSettings({ onClose }: { onClose: () => void }) {
                       <input type="radio" name="local-model" checked={(cfg.local_model ?? s.recommended_edit ?? s.recommended) === m.id} onChange={() => save({ ...cfg, local_model: m.id })} />
                       <div>
                         <strong>
-                          {m.edit ? `Qwen-Image-Edit-2511 ${m.quant}` : m.name}
+                          {m.edit && m.family && m.quant ? `${m.family} ${m.quant}` : m.name}
                           {rec && <span className="tag good">Best for your PC</span>}
                           {m.edit && <span className="tag">Edits + kits</span>}
                           {downloaded(m.id) && <span className="tag">Downloaded</span>}
@@ -365,7 +366,6 @@ export default function PortraitSettings({ onClose }: { onClose: () => void }) {
         <div className="row end">
           <button onClick={onClose}>Done</button>
         </div>
-      </div>
-    </div>
+    </Modal>
   );
 }

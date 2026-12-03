@@ -59,7 +59,15 @@ fn inside(poly: &[(f32, f32)], x: f32, y: f32) -> bool {
 }
 
 fn hex(s: &str) -> Rgba<u8> {
-    let h = s.trim_start_matches('#');
+    let h = s.trim().trim_start_matches('#');
+    let expanded;
+    let h = if h.len() == 3 {
+        let b = h.as_bytes();
+        expanded = format!("{0}{0}{1}{1}{2}{2}", b[0] as char, b[1] as char, b[2] as char);
+        expanded.as_str()
+    } else {
+        h
+    };
     let v = |i: usize| h.get(i..i + 2).and_then(|x| u8::from_str_radix(x, 16).ok()).unwrap_or(128);
     Rgba([v(0), v(2), v(4), 255])
 }
@@ -78,7 +86,7 @@ fn second(pattern: KitPattern, x: f32, y: f32) -> bool {
     collar
         || match pattern {
             KitPattern::Plain => false,
-            KitPattern::Stripes => [24.0, 44.0, 64.0, 84.0].iter().any(|c| (x - c).abs() < 5.0),
+            KitPattern::Stripes => [10.0, 30.0, 50.0, 70.0, 90.0].iter().any(|c| (x - c).abs() < 5.0),
             KitPattern::Pinstripes => [20.0, 30.0, 40.0, 50.0, 60.0, 70.0, 80.0].iter().any(|c| (x - c).abs() < 0.6),
             KitPattern::Hoops => [28.0, 48.0, 68.0, 88.0].iter().any(|c| (y - c).abs() < 6.0),
             KitPattern::Halves => x >= 50.0,
@@ -114,11 +122,35 @@ fn draw_shirt(kit: &Kit) -> RgbaImage {
     img
 }
 
-/// Makes a logo's near-white background see-through: everything white that
-/// touches the edge of the picture.
+/// Makes an opaque white logo background see-through: everything near-white
+/// that touches the edge of the picture. Logos that already have a
+/// transparent border are left untouched so white logos and white crest
+/// borders are preserved intact.
 fn knock_out_white(mut img: RgbaImage) -> RgbaImage {
     let (w, h) = img.dimensions();
-    let white = |p: &Rgba<u8>| p.0[3] < 16 || (p.0[0] > 232 && p.0[1] > 232 && p.0[2] > 232);
+    if w == 0 || h == 0 {
+        return img;
+    }
+    // If the image already has transparent border pixels, assume the logo already carries its own alpha matte.
+    let mut has_transparent_edge = false;
+    for x in 0..w {
+        if img.get_pixel(x, 0).0[3] < 16 || img.get_pixel(x, h - 1).0[3] < 16 {
+            has_transparent_edge = true;
+            break;
+        }
+    }
+    if !has_transparent_edge {
+        for y in 0..h {
+            if img.get_pixel(0, y).0[3] < 16 || img.get_pixel(w - 1, y).0[3] < 16 {
+                has_transparent_edge = true;
+                break;
+            }
+        }
+    }
+    if has_transparent_edge {
+        return img;
+    }
+    let white = |p: &Rgba<u8>| p.0[0] > 232 && p.0[1] > 232 && p.0[2] > 232;
     let mut seen = vec![false; (w * h) as usize];
     let mut stack: Vec<(u32, u32)> = Vec::new();
     for x in 0..w {
@@ -148,6 +180,33 @@ fn knock_out_white(mut img: RgbaImage) -> RgbaImage {
         if y + 1 < h {
             stack.push((x, y + 1));
         }
+    }
+    // Softly feather anti-aliased near-white fringe pixels directly bordering knocked-out pixels.
+    let mut fringe = Vec::new();
+    for y in 0..h {
+        for x in 0..w {
+            let i = (y * w + x) as usize;
+            if seen[i] {
+                continue;
+            }
+            let p = *img.get_pixel(x, y);
+            let min_c = p.0[0].min(p.0[1]).min(p.0[2]);
+            if min_c <= 200 {
+                continue;
+            }
+            let touches_bg = (x > 0 && seen[(y * w + x - 1) as usize])
+                || (x + 1 < w && seen[(y * w + x + 1) as usize])
+                || (y > 0 && seen[((y - 1) * w + x) as usize])
+                || (y + 1 < h && seen[((y + 1) * w + x) as usize]);
+            if touches_bg {
+                let keep = ((235u16.saturating_sub(u16::from(min_c))) * 255 / 35).min(255) as u8;
+                fringe.push((x, y, keep));
+            }
+        }
+    }
+    for (x, y, a) in fringe {
+        let px = img.get_pixel_mut(x, y);
+        px.0[3] = px.0[3].min(a);
     }
     img
 }
@@ -181,21 +240,46 @@ pub(super) fn picture(p: &PortraitState, seed: u64, target: Target, slot: &str) 
 
 /// A logo ready to paste: background gone, edges trimmed.
 fn logo(bytes: &[u8]) -> Option<RgbaImage> {
-    let img = image::load_from_memory(bytes).ok()?;
+    let img = super::decode_image(bytes).ok()?;
     let img = if img.width() > 512 || img.height() > 512 { img.resize(512, 512, imageops::FilterType::Lanczos3) } else { img };
     Some(trim(knock_out_white(img.to_rgba8())))
 }
 
-/// Pastes `img` to fit in a box (centre and size in 100-unit space).
+/// Pastes `img` to fit in a box (centre and size in 100-unit space), clipped to the shirt silhouette.
 fn paste(canvas: &mut RgbaImage, img: &RgbaImage, cx: f32, cy: f32, bw: f32, bh: f32) {
     let scale = SIZE as f32 / 100.0;
     let (bw, bh) = (bw * scale, bh * scale);
-    let r = (bw / img.width() as f32).min(bh / img.height() as f32);
+    let r = (bw / img.width().max(1) as f32).min(bh / img.height().max(1) as f32);
     let (w, h) = (((img.width() as f32 * r) as u32).max(1), ((img.height() as f32 * r) as u32).max(1));
     let small = imageops::resize(img, w, h, imageops::FilterType::Lanczos3);
-    let x = (cx * scale - w as f32 / 2.0) as i64;
-    let y = (cy * scale - h as f32 / 2.0) as i64;
-    imageops::overlay(canvas, &small, x, y);
+    let ox = (cx * scale - w as f32 / 2.0).round() as i64;
+    let oy = (cy * scale - h as f32 / 2.0).round() as i64;
+    let (cw, ch) = canvas.dimensions();
+    for sy in 0..h {
+        let dy = oy + sy as i64;
+        if dy < 0 || dy >= ch as i64 {
+            continue;
+        }
+        for sx in 0..w {
+            let dx = ox + sx as i64;
+            if dx < 0 || dx >= cw as i64 {
+                continue;
+            }
+            if !inside(SHIRT, dx as f32 / scale, dy as f32 / scale) {
+                continue;
+            }
+            let src = *small.get_pixel(sx, sy);
+            if src.0[3] == 0 {
+                continue;
+            }
+            let dst = canvas.get_pixel_mut(dx as u32, dy as u32);
+            let sa = f32::from(src.0[3]) / 255.0;
+            let inv = 1.0 - sa;
+            for ch_i in 0..3 {
+                dst.0[ch_i] = (f32::from(src.0[ch_i]) * sa + f32::from(dst.0[ch_i]) * inv).round().clamp(0.0, 255.0) as u8;
+            }
+        }
+    }
 }
 
 /// The flat kit with every logo the player has a picture for. Returns the
@@ -213,7 +297,7 @@ pub(super) fn flat_kit<'a>(p: &PortraitState, seed: u64, kit: &Kit, parts: &'a [
             Place::Crest => paste(&mut img, &l, 64.0, 30.0, 12.0, 13.0),
             Place::Maker => paste(&mut img, &l, 36.0, 30.0, 10.0, 8.0),
             Place::Chest => paste(&mut img, &l, 50.0, 50.0, 40.0, 16.0),
-            Place::Sleeve => paste(&mut img, &l, 89.0, 25.0, 8.0, 7.0),
+            Place::Sleeve => paste(&mut img, &l, 86.5, 27.5, 7.5, 6.5),
             Place::Scene => {}
         }
     }
@@ -232,10 +316,10 @@ mod tests {
         let img = draw_shirt(&kit);
         let scale = SIZE as f32 / 100.0;
         let px = |x: f32, y: f32| *img.get_pixel((x * scale) as u32, (y * scale) as u32);
-        // Background, a red panel and a white stripe.
+        // Background, a red panel and a symmetric white centre stripe.
         assert_eq!(px(1.0, 90.0), Rgba([236, 237, 240, 255]));
-        assert!(px(34.0, 60.0).0[0] > 150 && px(34.0, 60.0).0[1] < 60);
-        assert!(px(44.0, 60.0).0[1] > 200);
+        assert!(px(40.0, 60.0).0[0] > 150 && px(40.0, 60.0).0[1] < 60);
+        assert!(px(50.0, 60.0).0[1] > 200);
 
         let mut logo = RgbaImage::from_pixel(40, 40, Rgba([255, 255, 255, 255]));
         for y in 10..30 {
@@ -246,5 +330,18 @@ mod tests {
         let out = trim(knock_out_white(logo));
         assert_eq!(out.dimensions(), (20, 20));
         assert_eq!(out.get_pixel(0, 0).0[3], 255);
+    }
+
+    #[test]
+    fn transparent_white_logo_is_not_erased() {
+        let mut logo = RgbaImage::from_pixel(40, 40, Rgba([0, 0, 0, 0]));
+        for y in 10..30 {
+            for x in 10..30 {
+                logo.put_pixel(x, y, Rgba([255, 255, 255, 255]));
+            }
+        }
+        let out = trim(knock_out_white(logo));
+        assert_eq!(out.dimensions(), (20, 20));
+        assert_eq!(*out.get_pixel(10, 10), Rgba([255, 255, 255, 255]));
     }
 }

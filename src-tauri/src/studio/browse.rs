@@ -10,7 +10,7 @@ use fsw_core::studio::{self, Target};
 use serde::{Deserialize, Serialize};
 use tauri::{Emitter, Manager, State};
 
-use super::{claim, context, dir_for, face_ref, load, make_picture, now, thumb, One, StudioJob, StudioState, CANCELLED};
+use super::{brand_for, context, dir_for, dir_lock, face_ref, keep_drawn, load, make_picture, make_picture_with, now, thumb, Brand, One, StudioJob, StudioState, CANCELLED, MAX_UPLOAD};
 use crate::portraits::PortraitState;
 use crate::AppState;
 
@@ -267,9 +267,12 @@ pub fn studio_bulk_plan(p: State<PortraitState>, app: State<AppState>, bulk: Bul
 /// picture is used as their reference when the engine takes one.
 #[tauri::command(async)]
 pub fn studio_bulk(handle: tauri::AppHandle, p: State<PortraitState>, app: State<AppState>, s: State<StudioState>, bulk: Bulk) -> Result<BulkPlan, String> {
-    if s.drawing() {
-        return Err("The studio is already drawing a picture. Start the run when it is done.".into());
-    }
+    // Acquire the render permit synchronously BEFORE spawning to eliminate the TOCTOU race.
+    let busy = s.claim_owned().map_err(|_| "The studio is already drawing a picture. Start the run when it is done.".to_string())?;
+    let orig_seed = {
+        let w = app.world.lock().map_err(|e| e.to_string())?;
+        w.as_ref().ok_or("No world is loaded")?.meta.seed
+    };
     let (todo, summary) = plan(&p, &app, &bulk)?;
     if todo.is_empty() {
         return Ok(summary);
@@ -277,11 +280,12 @@ pub fn studio_bulk(handle: tauri::AppHandle, p: State<PortraitState>, app: State
     let config = p.config();
     let quality = bulk.quality.unwrap_or(config.quality);
     let style = bulk.style.unwrap_or_else(|| config.style.clone());
+    let style_obj = studio::style(&style);
     tauri::async_runtime::spawn(async move {
+        let _busy = busy;
         let p = handle.state::<PortraitState>();
         let app = handle.state::<AppState>();
         let s = handle.state::<StudioState>();
-        let Ok(_busy) = claim(&s) else { return };
         let total = todo.len() as u32;
         let (mut made, mut failed, mut in_a_row) = (0u32, 0u32, 0u32);
         let mut last_err: Option<String> = None;
@@ -290,6 +294,10 @@ pub fn studio_bulk(handle: tauri::AppHandle, p: State<PortraitState>, app: State
                 break;
             }
             let Ok(ctx) = context(&app, target) else { continue };
+            // Stop cleanly if the player switched to a different world mid-batch.
+            if ctx.seed != orig_seed {
+                break;
+            }
             let pr = {
                 let (Ok(w), Ok(c)) = (app.world.lock(), app.career.lock()) else { break };
                 let Some(world) = w.as_ref() else { break };
@@ -298,9 +306,38 @@ pub fn studio_bulk(handle: tauri::AppHandle, p: State<PortraitState>, app: State
             };
             let Some(pr) = pr else { continue };
             let what = studio::presets(target).into_iter().find(|x| x.key == kind).map(|x| x.label).unwrap_or_else(|| "Picture".into());
-            let face = face_ref(&p, &config, ctx.seed, target);
             let one = One { target, name: &ctx.name, what: &what, kind: &kind, picture: i as u32 + 1, pictures: total };
-            match make_picture(&handle, &p, &s, &config, quality, &one, pr, face.as_deref()).await {
+            let brand = match brand_for(&p, &app, &config, ctx.seed, target, &kind) {
+                Ok(b) => b,
+                Err(e) => {
+                    failed += 1;
+                    in_a_row += 1;
+                    last_err = Some(e);
+                    if in_a_row >= 3 {
+                        break;
+                    }
+                    continue;
+                }
+            };
+            let res = match &brand {
+                Some(Brand::Kit { png, refs: false, .. }) => keep_drawn(&p, ctx.seed, &one, png, &pr),
+                Some(Brand::Kit { png, prompt, refs: true }) => {
+                    let mut full_prompt = prompt.clone();
+                    if style_obj.key != "photo" {
+                        full_prompt.push_str(&format!(" {}.", style_obj.words));
+                    }
+                    make_picture_with(&handle, &p, &s, &config, ctx.seed, quality, &one, pr.clone(), full_prompt, vec![png.clone()], i as u32).await
+                }
+                Some(Brand::Scene { logos, words }) => {
+                    let prompt = format!("{}{words}", pr.prompt);
+                    make_picture_with(&handle, &p, &s, &config, ctx.seed, quality, &one, pr.clone(), prompt, logos.clone(), i as u32).await
+                }
+                None => {
+                    let face = face_ref(&p, &config, ctx.seed, target);
+                    make_picture(&handle, &p, &s, &config, ctx.seed, quality, &one, pr, face.as_deref(), i as u32).await
+                }
+            };
+            match res {
                 Ok(_) => {
                     made += 1;
                     in_a_row = 0;
@@ -319,10 +356,9 @@ pub fn studio_bulk(handle: tauri::AppHandle, p: State<PortraitState>, app: State
             }
         }
         let cancelled = s.cancel.load(Ordering::SeqCst);
-        // One notice for the whole run.
-        s.set(
-            &handle,
-            Some(StudioJob {
+        // Set summary directly without emitting a spurious `studio-progress` event right before `studio-done`.
+        if let Ok(mut g) = s.job.lock() {
+            *g = Some(StudioJob {
                 target: Target::User,
                 name: if failed > 0 { format!("{made} of {total} drawn, {failed} failed") } else { format!("{made} of {total} drawn") },
                 what: "Bulk drawing".into(),
@@ -333,9 +369,9 @@ pub fn studio_bulk(handle: tauri::AppHandle, p: State<PortraitState>, app: State
                 total: 0,
                 eta_secs: None,
                 started: now().0,
-            }),
-        );
-        let result = if made == 0 && cancelled {
+            });
+        }
+        let result = if cancelled && made == 0 {
             Err(CANCELLED.to_string())
         } else if made == 0 {
             Err(last_err.unwrap_or_else(|| "Nothing could be drawn.".into()))
@@ -389,7 +425,7 @@ pub fn studio_quick_batch(
                 vec!["portrait".to_string()],
             ),
             "league_crests" => {
-                let league_id = world.club(club_id).map(|cl| cl.competition_id).unwrap_or(0);
+                let league_id = world.club(club_id).ok_or("No club is active for this career.")?.competition_id;
                 let clubs: Vec<Target> = world
                     .clubs
                     .iter()
@@ -479,7 +515,7 @@ pub fn studio_storage_info(p: State<PortraitState>, app: State<AppState>) -> Res
 
 /// Deletes all unstarred, non-chosen draft pictures for the current world.
 #[tauri::command(async)]
-pub fn studio_prune_drafts(p: State<PortraitState>, app: State<AppState>) -> Result<PruneResult, String> {
+pub fn studio_prune_drafts(handle: tauri::AppHandle, p: State<PortraitState>, app: State<AppState>) -> Result<PruneResult, String> {
     let seed = {
         let w = app.world.lock().map_err(|e| e.to_string())?;
         w.as_ref().ok_or("No world is loaded")?.meta.seed
@@ -495,30 +531,41 @@ pub fn studio_prune_drafts(p: State<PortraitState>, app: State<AppState>) -> Res
         if !dir.is_dir() {
             continue;
         }
+        let lock = dir_lock(&dir);
+        let _guard = lock.lock().unwrap_or_else(|e| e.into_inner());
         let mut lib = load(&dir);
         if lib.pictures.is_empty() {
             continue;
         }
         let chosen_ids: BTreeSet<String> = lib.chosen.values().cloned().collect();
         let mut keep_pics = Vec::with_capacity(lib.pictures.len());
-        let mut changed = false;
+        let mut to_remove: Vec<String> = Vec::new();
         for pic in lib.pictures.drain(..) {
             if !pic.favourite && !chosen_ids.contains(&pic.id) {
-                let p1 = dir.join(format!("{}.png", pic.id));
-                let p2 = dir.join(format!("{}.thumb.png", pic.id));
-                freed_bytes += file_len(&p1) + file_len(&p2);
-                let _ = std::fs::remove_file(&p1);
-                let _ = std::fs::remove_file(&p2);
-                removed_pictures += 1;
-                changed = true;
+                to_remove.push(pic.id);
             } else {
                 keep_pics.push(pic);
             }
         }
-        lib.pictures = keep_pics;
-        if changed {
-            let _ = super::store(&dir, &lib);
+        if to_remove.is_empty() {
+            lib.pictures = keep_pics;
+            continue;
         }
+        lib.pictures = keep_pics;
+        // Persist updated library.json BEFORE unlinking files so a write error never leaves dangling refs.
+        if super::store(&dir, &lib).is_ok() {
+            for id in to_remove {
+                let p1 = dir.join(format!("{id}.png"));
+                let p2 = dir.join(format!("{id}.thumb.png"));
+                freed_bytes += file_len(&p1) + file_len(&p2);
+                let _ = std::fs::remove_file(&p1);
+                let _ = std::fs::remove_file(&p2);
+                removed_pictures += 1;
+            }
+        }
+    }
+    if removed_pictures > 0 {
+        let _ = handle.emit("studio-changed", ());
     }
     Ok(PruneResult { removed_pictures, freed_bytes })
 }
@@ -556,27 +603,31 @@ pub fn studio_bulk_import(
         let mut map: BTreeMap<String, (Target, &'static str, String)> = BTreeMap::new();
         if mode == "crests" || mode == "auto" {
             for c in &world.clubs {
-                map.insert(norm_key(&c.name), (Target::Club(c.id), "crest", c.name.clone()));
-                map.insert(format!("club{}", c.id), (Target::Club(c.id), "crest", c.name.clone()));
+                map.entry(norm_key(&c.name)).or_insert((Target::Club(c.id), "crest", c.name.clone()));
+                map.entry(format!("club{}", c.id)).or_insert((Target::Club(c.id), "crest", c.name.clone()));
+                if !c.code.is_empty() {
+                    map.entry(norm_key(&c.code)).or_insert((Target::Club(c.id), "crest", c.name.clone()));
+                }
+                if !c.short_name.is_empty() {
+                    map.entry(norm_key(&c.short_name)).or_insert((Target::Club(c.id), "crest", c.name.clone()));
+                }
                 if mode == "crests" {
-                    map.insert(c.id.to_string(), (Target::Club(c.id), "crest", c.name.clone()));
-                    map.insert(norm_key(&c.short_name), (Target::Club(c.id), "crest", c.name.clone()));
+                    map.entry(c.id.to_string()).or_insert((Target::Club(c.id), "crest", c.name.clone()));
                 }
             }
         }
         if mode == "faces" || mode == "auto" {
             for pl in &world.players {
                 let full = pl.person.full_name();
-                map.insert(norm_key(&full), (Target::Player(pl.id), "portrait", full.clone()));
-                map.insert(format!("player{}", pl.id), (Target::Player(pl.id), "portrait", full.clone()));
-                if mode == "faces" {
-                    map.insert(pl.id.to_string(), (Target::Player(pl.id), "portrait", full.clone()));
-                }
+                map.entry(norm_key(&full)).or_insert((Target::Player(pl.id), "portrait", full.clone()));
+                map.entry(format!("player{}", pl.id)).or_insert((Target::Player(pl.id), "portrait", full.clone()));
+                // Support bare numeric IDs (e.g. `42.png`) in both `faces` and `auto` mode.
+                map.entry(pl.id.to_string()).or_insert((Target::Player(pl.id), "portrait", full.clone()));
             }
             for st in &world.staff {
                 let full = st.person.full_name();
-                map.insert(norm_key(&full), (Target::Staff(st.id), "portrait", full.clone()));
-                map.insert(format!("staff{}", st.id), (Target::Staff(st.id), "portrait", full.clone()));
+                map.entry(norm_key(&full)).or_insert((Target::Staff(st.id), "portrait", full.clone()));
+                map.entry(format!("staff{}", st.id)).or_insert((Target::Staff(st.id), "portrait", full.clone()));
             }
         }
         (world.meta.seed, map)
@@ -599,8 +650,18 @@ pub fn studio_bulk_import(
         };
         let Ok(bytes) = super::decode_data_url(&item.data_url) else {
             skipped += 1;
+            if details.len() < 30 {
+                details.push(format!("Skipped '{}' (unreadable file)", item.filename));
+            }
             continue;
         };
+        if bytes.len() > MAX_UPLOAD {
+            skipped += 1;
+            if details.len() < 30 {
+                details.push(format!("Skipped '{}' (over 25 MB)", item.filename));
+            }
+            continue;
+        }
         let (secs, ms) = now();
         let pic = fsw_core::studio::Picture {
             id: studio::new_id(ms.wrapping_add(idx as u128), &format!("pack{idx}")),
@@ -613,23 +674,30 @@ pub fn studio_bulk_import(
             height: 0,
             created: secs,
             parent: None,
-            focus: (50, 35),
+            focus: if target.is_club() { (50, 50) } else { (50, 35) },
             favourite: true,
         };
         let dir = dir_for(&p, seed, target);
         if let Ok(saved) = super::keep(&dir, target, &bytes, pic) {
-            let mut lib = load(&dir);
             let slot = if kind == "crest" { "crest" } else { "face" };
+            let lock = dir_lock(&dir);
+            let _guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+            let mut lib = load(&dir);
             lib.chosen.insert(slot.to_string(), saved.id);
             let _ = super::store(&dir, &lib);
-            let _ = handle.emit("studio-changed", target);
             imported += 1;
             if details.len() < 30 {
                 details.push(format!("Imported '{}' → {} ({slot})", item.filename, matched_name));
             }
         } else {
             skipped += 1;
+            if details.len() < 30 {
+                details.push(format!("Skipped '{}' (invalid image)", item.filename));
+            }
         }
+    }
+    if imported > 0 {
+        let _ = handle.emit("studio-changed", ());
     }
     Ok(BulkImportResult { imported, skipped, details })
 }

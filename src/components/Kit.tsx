@@ -29,7 +29,7 @@ export default function Kit({
       </defs>
       <g clipPath={`url(#${id})`}>
         <rect width="100" height="100" fill={primary} />
-        {pattern === "stripes" && [24, 44, 64, 84].map((x) => <rect key={x} x={x - 5} width="10" height="100" fill={b} />)}
+        {pattern === "stripes" && [10, 30, 50, 70, 90].map((x) => <rect key={x} x={x - 5} width="10" height="100" fill={b} />)}
         {pattern === "pinstripes" && [20, 30, 40, 50, 60, 70, 80].map((x) => <rect key={x} x={x - 1} width="2" height="100" fill={b} />)}
         {pattern === "hoops" && [28, 48, 68, 88].map((y) => <rect key={y} y={y - 6} width="100" height="12" fill={b} />)}
         {pattern === "halves" && <rect x="50" width="50" height="100" fill={b} />}

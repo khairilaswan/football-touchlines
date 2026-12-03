@@ -4,9 +4,11 @@
 //! the gallery (see `fsw_core::studio::Library`), the full picture as
 //! `<id>.png` and a small `<id>.thumb.png` for lists and faces.
 
+use std::collections::HashMap;
 use std::io::Cursor;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use base64::Engine as _;
@@ -27,19 +29,37 @@ use super::AppState;
 const MAX_SIDE: u32 = 2048;
 const THUMB_SIDE: u32 = 384;
 /// Most bytes an upload may have.
-const MAX_UPLOAD: usize = 25 * 1024 * 1024;
+pub(super) const MAX_UPLOAD: usize = 25 * 1024 * 1024;
 /// Biggest stored picture, after compression.
 pub(crate) const MAX_STORED: usize = 1024 * 1024;
+/// Upper bounds for decoding untrusted images (prevents decompression bombs).
+const MAX_DECODE_SIDE: u32 = 8192;
+const MAX_DECODE_ALLOC: u64 = 128 * 1024 * 1024;
 
-#[derive(Default)]
+static UPLOAD_SEQ: AtomicU64 = AtomicU64::new(1);
+
 pub struct StudioState {
-    busy: AtomicBool,
+    busy: Arc<AtomicBool>,
     /// The picture being drawn, so the game can show its progress anywhere
     /// and the studio can pick it up again when reopened.
-    job: std::sync::Mutex<Option<StudioJob>>,
+    job: Mutex<Option<StudioJob>>,
+    /// The engine mode currently running in `draw`, for targeted `/interrupt`.
+    active_mode: Mutex<Option<ImageMode>>,
     /// Set by Cancel; the running picture stops at once.
     cancel: AtomicBool,
     wake: tokio::sync::Notify,
+}
+
+impl Default for StudioState {
+    fn default() -> Self {
+        StudioState {
+            busy: Arc::new(AtomicBool::new(false)),
+            job: Mutex::new(None),
+            active_mode: Mutex::new(None),
+            cancel: AtomicBool::new(false),
+            wake: tokio::sync::Notify::new(),
+        }
+    }
 }
 
 const CANCELLED: &str = "Cancelled.";
@@ -79,28 +99,31 @@ struct StudioDone {
 
 impl StudioState {
     fn set(&self, handle: &tauri::AppHandle, job: Option<StudioJob>) {
-        if let Some(j) = &job {
-            let _ = handle.emit("studio-progress", j.clone());
-        }
         if let Ok(mut g) = self.job.lock() {
-            *g = job;
+            *g = job.clone();
+        }
+        if let Some(j) = job {
+            let _ = handle.emit("studio-progress", j);
         }
     }
 
     /// Updates the current job's progress; sends an event only when the
     /// shown percentage or phase changes.
     fn step(&self, handle: &tauri::AppHandle, st: Step) {
-        let Ok(mut g) = self.job.lock() else { return };
-        let Some(j) = g.as_mut() else { return };
-        let pct = |d: u32, t: u32| (d * 100).checked_div(t).unwrap_or(0);
-        if j.phase == st.phase && pct(j.done, j.total) == pct(st.done, st.total) {
-            return;
-        }
-        j.phase = st.phase;
-        j.done = st.done;
-        j.total = st.total;
-        j.eta_secs = st.eta_secs;
-        let _ = handle.emit("studio-progress", j.clone());
+        let updated = {
+            let Ok(mut g) = self.job.lock() else { return };
+            let Some(j) = g.as_mut() else { return };
+            let pct = |d: u32, t: u32| (d * 100).checked_div(t).unwrap_or(0);
+            if j.phase == st.phase && pct(j.done, j.total) == pct(st.done, st.total) {
+                return;
+            }
+            j.phase = st.phase;
+            j.done = st.done;
+            j.total = st.total;
+            j.eta_secs = st.eta_secs;
+            j.clone()
+        };
+        let _ = handle.emit("studio-progress", updated);
     }
 
     fn finish(&self, handle: &tauri::AppHandle, result: &Result<Option<String>, String>) {
@@ -120,6 +143,12 @@ impl StudioState {
             );
         }
     }
+
+    /// Cancels any active studio job immediately (used on world/career switch and app exit).
+    pub(crate) fn cancel_now(&self) {
+        self.cancel.store(true, Ordering::SeqCst);
+        self.wake.notify_waiters();
+    }
 }
 
 /// The picture being drawn right now, if any.
@@ -137,13 +166,29 @@ fn dir_for(p: &PortraitState, seed: u64, target: Target) -> PathBuf {
     p.dir.join("studio").join(seed.to_string()).join(target.key())
 }
 
+/// Per-target directory mutex so concurrent load-modify-store operations on `library.json` never race.
+pub(super) fn dir_lock(dir: &Path) -> Arc<Mutex<()>> {
+    static LOCKS: OnceLock<Mutex<HashMap<PathBuf, Arc<Mutex<()>>>>> = OnceLock::new();
+    let map = LOCKS.get_or_init(|| Mutex::new(HashMap::new()));
+    let mut g = map.lock().unwrap_or_else(|e| e.into_inner());
+    g.entry(dir.to_path_buf()).or_insert_with(|| Arc::new(Mutex::new(()))).clone()
+}
+
+/// Strict allowlist for picture IDs passed over IPC (prevents path traversal).
+fn safe_id(id: &str) -> bool {
+    !id.is_empty() && id.len() <= 64 && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+}
+
 fn load(dir: &Path) -> Library {
     std::fs::read_to_string(dir.join("library.json")).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
 }
 
 fn store(dir: &Path, lib: &Library) -> Result<(), String> {
     std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-    std::fs::write(dir.join("library.json"), serde_json::to_string_pretty(lib).unwrap_or_default()).map_err(|e| format!("Could not save the gallery: {e}"))
+    let json = serde_json::to_string_pretty(lib).map_err(|e| format!("Could not encode the gallery: {e}"))?;
+    let tmp = dir.join("library.json.tmp");
+    std::fs::write(&tmp, json).map_err(|e| format!("Could not save the gallery: {e}"))?;
+    std::fs::rename(&tmp, dir.join("library.json")).map_err(|e| format!("Could not save the gallery: {e}"))
 }
 
 fn data_url(bytes: &[u8]) -> String {
@@ -157,6 +202,21 @@ fn mime(bytes: &[u8]) -> &'static str {
     } else {
         "image/png"
     }
+}
+
+/// Decodes PNG/JPEG/WebP bytes with strict pixel and memory limits against decompression bombs.
+pub(super) fn decode_image(bytes: &[u8]) -> Result<image::DynamicImage, String> {
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(MAX_DECODE_SIDE);
+    limits.max_image_height = Some(MAX_DECODE_SIDE);
+    limits.max_alloc = Some(MAX_DECODE_ALLOC);
+    let mut reader = image::ImageReader::new(Cursor::new(bytes))
+        .with_guessed_format()
+        .map_err(|_| "That is not a picture the studio can read. Use PNG, JPEG or WebP.".to_string())?;
+    reader.limits(limits);
+    reader
+        .decode()
+        .map_err(|_| "That is not a picture the studio can read (or its dimensions are too large). Use PNG, JPEG or WebP.".to_string())
 }
 
 /// A picture made to fit in [`MAX_STORED`]: kept as PNG when it already
@@ -200,30 +260,58 @@ fn decode_data_url(s: &str) -> Result<Vec<u8>, String> {
 
 /// Any PNG, JPEG or WebP to a PNG no bigger than `side`, with its size.
 fn to_png(bytes: &[u8], side: u32) -> Result<(Vec<u8>, u32, u32), String> {
-    let img = image::load_from_memory(bytes).map_err(|_| "That is not a picture the studio can read. Use PNG, JPEG or WebP.".to_string())?;
-    let img = if img.width() > side || img.height() > side { img.resize(side, side, image::imageops::FilterType::Lanczos3) } else { img };
+    let img = decode_image(bytes)?;
+    encode_png_bounded(&img, side)
+}
+
+fn encode_png_bounded(img: &image::DynamicImage, side: u32) -> Result<(Vec<u8>, u32, u32), String> {
+    let resized;
+    let src = if img.width() > side || img.height() > side {
+        resized = img.resize(side, side, image::imageops::FilterType::Lanczos3);
+        &resized
+    } else {
+        img
+    };
     let mut out = Vec::new();
-    img.write_to(&mut Cursor::new(&mut out), image::ImageFormat::Png).map_err(|e| e.to_string())?;
-    Ok((out, img.width(), img.height()))
+    src.write_to(&mut Cursor::new(&mut out), image::ImageFormat::Png).map_err(|e| e.to_string())?;
+    Ok((out, src.width(), src.height()))
 }
 
 /// Saves the picture and its thumbnail, adds it to the gallery and deletes
 /// whatever the gallery dropped to stay small.
 fn keep(dir: &Path, target: Target, bytes: &[u8], mut pic: Picture) -> Result<Picture, String> {
-    let img = image::load_from_memory(bytes).map_err(|_| "That is not a picture the studio can read. Use PNG, JPEG or WebP.".to_string())?;
-    let img = if img.width() > MAX_SIDE || img.height() > MAX_SIDE { img.resize(MAX_SIDE, MAX_SIDE, image::imageops::FilterType::Lanczos3) } else { img };
-    let (thumb, _, _) = to_png(bytes, THUMB_SIDE)?;
-    let (png, w, h) = fit(img)?;
+    let img = decode_image(bytes)?;
+    let (thumb, _, _) = encode_png_bounded(&img, THUMB_SIDE)?;
+    let within_bounds = img.width() <= MAX_SIDE && img.height() <= MAX_SIDE;
+    let (stored, w, h) = if within_bounds && bytes.len() <= MAX_STORED && mime(bytes) == "image/jpeg" {
+        // Keep already-compact JPEGs verbatim to avoid a redundant lossy re-encode.
+        (bytes.to_vec(), img.width(), img.height())
+    } else {
+        let img = if within_bounds { img } else { img.resize(MAX_SIDE, MAX_SIDE, image::imageops::FilterType::Lanczos3) };
+        fit(img)?
+    };
+    let lock = dir_lock(dir);
+    let _guard = lock.lock().unwrap_or_else(|e| e.into_inner());
     std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-    std::fs::write(dir.join(format!("{}.png", pic.id)), &png).map_err(|e| format!("Could not save the picture: {e}"))?;
-    std::fs::write(dir.join(format!("{}.thumb.png", pic.id)), &thumb).map_err(|e| e.to_string())?;
+    let pic_path = dir.join(format!("{}.png", pic.id));
+    let thumb_path = dir.join(format!("{}.thumb.png", pic.id));
+    std::fs::write(&pic_path, &stored).map_err(|e| format!("Could not save the picture: {e}"))?;
+    if let Err(e) = std::fs::write(&thumb_path, &thumb) {
+        let _ = std::fs::remove_file(&pic_path);
+        return Err(e.to_string());
+    }
     pic.width = w;
     pic.height = h;
     let mut lib = load(dir);
-    for gone in lib.add(target, pic.clone()) {
+    let dropped = lib.add(target, pic.clone());
+    if let Err(e) = store(dir, &lib) {
+        let _ = std::fs::remove_file(&pic_path);
+        let _ = std::fs::remove_file(&thumb_path);
+        return Err(e);
+    }
+    for gone in dropped {
         remove_files(dir, &gone);
     }
-    store(dir, &lib)?;
     Ok(pic)
 }
 
@@ -340,9 +428,21 @@ fn engine(p: &PortraitState) -> EngineView {
         }
         ImageMode::Local => match c.local_model.as_deref().and_then(|m| p.catalogue.model(m)) {
             Some(m) => {
-                let ok = p.local.engine_path().is_some() && p.local.installed(m);
-                let name = if m.quant.is_empty() { m.name.clone() } else { format!("Qwen-Image-Edit-2511 {}", m.quant) };
-                (format!("{name} on this PC"), ok, (!ok).then(|| format!("Download {} in the studio settings first ({} GB).", m.name, m.size_gb)))
+                let ok = p.local.engine_ready() && p.local.installed(m);
+                let name = if !m.family.is_empty() && !m.quant.is_empty() {
+                    format!("{} {}", m.family, m.quant)
+                } else {
+                    m.name.clone()
+                };
+                let missing_rt = p.local.missing_runtime();
+                let hint = if ok {
+                    None
+                } else if let Some(rt) = missing_rt {
+                    Some(format!("The graphics runtime is missing {rt}. Re-download the engine in studio settings."))
+                } else {
+                    Some(format!("Download {} in the studio settings first ({} GB).", m.name, m.size_gb))
+                };
+                (format!("{name} on this PC"), ok, hint)
             }
             None => ("This PC".into(), false, Some("Choose a model for this PC in the studio settings.".into())),
         },
@@ -476,8 +576,14 @@ pub fn studio_open(p: State<PortraitState>, app: State<AppState>, target: Target
 /// The full-size picture.
 #[tauri::command(async)]
 pub fn studio_image(p: State<PortraitState>, app: State<AppState>, target: Target, id: String) -> Result<String, String> {
+    if !safe_id(&id) {
+        return Err("Invalid picture id.".into());
+    }
     let seed = context(&app, target)?.seed;
-    let bytes = std::fs::read(dir_for(&p, seed, target).join(format!("{id}.png"))).map_err(|_| "That picture is missing from the disk.".to_string())?;
+    let dir = dir_for(&p, seed, target);
+    let lib = load(&dir);
+    let pic = lib.get(&id).ok_or("That picture is no longer in the gallery.")?;
+    let bytes = std::fs::read(dir.join(format!("{}.png", pic.id))).map_err(|_| "That picture is missing from the disk.".to_string())?;
     Ok(data_url(&bytes))
 }
 
@@ -500,9 +606,9 @@ pub fn studio_art(p: State<PortraitState>, app: State<AppState>, target: Target,
 }
 
 /// Holds the studio's one-at-a-time lock and lets it go when dropped.
-struct Busy<'a>(&'a AtomicBool);
+pub(crate) struct Busy(Arc<AtomicBool>);
 
-impl Drop for Busy<'_> {
+impl Drop for Busy {
     fn drop(&mut self) {
         self.0.store(false, Ordering::SeqCst);
     }
@@ -513,25 +619,42 @@ impl StudioState {
     pub(crate) fn drawing(&self) -> bool {
         self.busy.load(Ordering::SeqCst)
     }
+
+    /// Acquires an owned one-at-a-time render permit (safe to move into spawned tasks).
+    pub(crate) fn claim_owned(&self) -> Result<Busy, String> {
+        if self.busy.swap(true, Ordering::SeqCst) {
+            return Err("The studio is already drawing a picture. It will be ready in a moment.".into());
+        }
+        self.cancel.store(false, Ordering::SeqCst);
+        Ok(Busy(self.busy.clone()))
+    }
 }
 
-fn claim(s: &StudioState) -> Result<Busy<'_>, String> {
-    if s.busy.swap(true, Ordering::SeqCst) {
-        return Err("The studio is already drawing a picture. It will be ready in a moment.".into());
-    }
-    s.cancel.store(false, Ordering::SeqCst);
-    Ok(Busy(&s.busy))
+fn claim(s: &StudioState) -> Result<Busy, String> {
+    s.claim_owned()
 }
 
 /// Draws one picture, reporting progress, and stops at once on Cancel
 /// (dropping the render kills the engine or drops the request).
 async fn draw(p: &PortraitState, s: &StudioState, handle: &tauri::AppHandle, config: &ImageConfig, job: &ImageJob) -> Result<Vec<u8>, String> {
+    struct ModeGuard<'a>(&'a Mutex<Option<ImageMode>>);
+    impl Drop for ModeGuard<'_> {
+        fn drop(&mut self) {
+            if let Ok(mut g) = self.0.lock() {
+                *g = None;
+            }
+        }
+    }
     let stop = s.wake.notified();
     tokio::pin!(stop);
     stop.as_mut().enable();
     if s.cancel.load(Ordering::SeqCst) {
         return Err(CANCELLED.into());
     }
+    if let Ok(mut g) = s.active_mode.lock() {
+        *g = Some(config.mode);
+    }
+    let _mode_guard = ModeGuard(&s.active_mode);
     let on_step = |st| s.step(handle, st);
     let ai = handle.state::<crate::ai::AiState>();
     let voice = handle.state::<crate::voice::VoiceState>();
@@ -549,9 +672,28 @@ fn scaled(v: u32, scale: f32) -> u32 {
 /// The job for a prompt at a quality: its size, steps and the player's
 /// own settings.
 fn job_for(config: &ImageConfig, quality: Quality, prompt: String, negative: &str, seed: u32, size: (u32, u32), refs: Vec<Vec<u8>>) -> ImageJob {
+    job_for_opts(config, quality, prompt, negative, seed, size, refs, true, 0)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn job_for_opts(
+    config: &ImageConfig,
+    quality: Quality,
+    prompt: String,
+    negative: &str,
+    seed: u32,
+    size: (u32, u32),
+    refs: Vec<Vec<u8>>,
+    allow_fixed_seed: bool,
+    variation_offset: u32,
+) -> ImageJob {
     let (scale, tune) = config.tune(quality);
     let a = &config.advanced;
-    let seed = if a.on { a.seed.unwrap_or(seed) } else { seed };
+    let seed = if allow_fixed_seed && a.on {
+        a.seed.map(|s| s.wrapping_add(variation_offset)).unwrap_or(seed)
+    } else {
+        seed
+    };
     let negative = if a.on && !a.negative.trim().is_empty() { format!("{negative}, {}", a.negative.trim()) } else { negative.to_string() };
     ImageJob { prompt, negative, seed, width: Some(scaled(size.0, scale)), height: Some(scaled(size.1, scale)), refs, tune }
 }
@@ -560,23 +702,29 @@ fn job_for(config: &ImageConfig, quality: Quality, prompt: String, negative: &st
 #[tauri::command(async)]
 pub async fn studio_cancel(p: State<'_, PortraitState>, s: State<'_, StudioState>) -> Result<(), String> {
     s.cancel.store(true, Ordering::SeqCst);
-    s.wake.notify_waiters();
-    // Servers keep going after the request is dropped: ask them to stop too.
+    // Interrupt external/ComfyUI BEFORE waking `draw` (which releases `Busy`) so a subsequent job isn't interrupted.
+    let active = s.active_mode.lock().ok().and_then(|g| *g);
     let c = p.config();
-    let url = match c.mode {
-        ImageMode::External => Some(format!("{}/sdapi/v1/interrupt", c.external_url.trim_end_matches('/'))),
-        ImageMode::Comfy => Some(format!("{}/interrupt", c.comfy.url.trim_end_matches('/'))),
+    let url = match active {
+        Some(ImageMode::External) => Some(format!("{}/sdapi/v1/interrupt", c.external_url.trim_end_matches('/'))),
+        Some(ImageMode::Comfy) => Some(format!("{}/interrupt", c.comfy.url.trim_end_matches('/'))),
         _ => None,
     };
     if let Some(u) = url {
-        let _ = p.http.post(u).timeout(std::time::Duration::from_secs(5)).send().await;
+        let _ = p.http.post(u).timeout(std::time::Duration::from_secs(3)).send().await;
     }
+    s.wake.notify_waiters();
     Ok(())
 }
 
 /// Remembers the studio's quality and style choices.
 #[tauri::command(async)]
 pub fn studio_prefs(p: State<PortraitState>, quality: Option<Quality>, style: Option<String>) -> Result<(), String> {
+    if let Some(ref st) = style {
+        if !studio::STYLES.iter().any(|s| s.key == st.as_str()) {
+            return Err("Unknown art style.".into());
+        }
+    }
     p.update_config(|c| {
         if let Some(q) = quality {
             c.quality = q;
@@ -613,23 +761,28 @@ pub async fn studio_generate(
         let w = app.world.lock().map_err(|e| e.to_string())?;
         let c = app.career.lock().map_err(|e| e.to_string())?;
         let world = w.as_ref().ok_or("No world is loaded")?;
-        // A fresh variation each time: count what is already in the gallery.
-        let have = load(&dir_for(&p, seed, target)).pictures.iter().filter(|x| x.kind == kind).count() as u32;
+        // A fresh variation each time: use existing count + monotonic salt so deletions don't collide on seed.
+        let lib = load(&dir_for(&p, seed, target));
+        let have = lib.pictures.iter().filter(|x| x.kind == kind).count() as u32;
+        let salt = (now().1 & 0xff) as u32;
         (0..count.clamp(1, 4))
-            .map(|n| studio::prompt(world, c.as_ref(), target, &kind, &style, &extra, have + n).ok_or("That kind of picture is not available here."))
+            .map(|n| studio::prompt(world, c.as_ref(), target, &kind, &style, &extra, have + salt + n).ok_or("That kind of picture is not available here."))
             .collect::<Result<Vec<_>, _>>()?
     };
     let what = studio::presets(target).into_iter().find(|x| x.key == kind).map(|x| x.label.to_string()).unwrap_or_else(|| "Picture".into());
     let config = p.config();
     let quality = quality.unwrap_or(config.quality);
-    let total = base.len() as u32;
     let mut last_err = None;
     let mut made = None;
     let face = face_ref(&p, &config, seed, target);
     // Club kits are drawn by the game with the real crest and logos; scenes
     // get the logos as reference pictures when the engine takes them.
     let brand = brand_for(&p, &app, &config, seed, target, &kind)?;
-    for (i, pr) in base.into_iter().enumerate() {
+    let is_flat_drawn = matches!(&brand, Some(Brand::Kit { refs: false, .. }));
+    let total = if is_flat_drawn { 1 } else { base.len() as u32 };
+    let extra_clean = extra.trim();
+    let style_obj = studio::style(&style);
+    for (i, pr) in base.into_iter().take(total as usize).enumerate() {
         if s.cancel.load(Ordering::SeqCst) {
             break;
         }
@@ -637,13 +790,20 @@ pub async fn studio_generate(
         let result = match &brand {
             Some(Brand::Kit { png, refs: false, .. }) => keep_drawn(&p, seed, &one, png, &pr),
             Some(Brand::Kit { png, prompt, refs: true }) => {
-                make_picture_with(&handle, &p, &s, &config, quality, &one, pr.clone(), prompt.clone(), vec![png.clone()]).await
+                let mut full_prompt = prompt.clone();
+                if !extra_clean.is_empty() {
+                    full_prompt.push_str(&format!(" {extra_clean}."));
+                }
+                if style_obj.key != "photo" {
+                    full_prompt.push_str(&format!(" {}.", style_obj.words));
+                }
+                make_picture_with(&handle, &p, &s, &config, seed, quality, &one, pr.clone(), full_prompt, vec![png.clone()], i as u32).await
             }
             Some(Brand::Scene { logos, words }) => {
                 let prompt = format!("{}{words}", pr.prompt);
-                make_picture_with(&handle, &p, &s, &config, quality, &one, pr.clone(), prompt, logos.clone()).await
+                make_picture_with(&handle, &p, &s, &config, seed, quality, &one, pr.clone(), prompt, logos.clone(), i as u32).await
             }
-            None => make_picture(&handle, &p, &s, &config, quality, &one, pr, face.as_deref()).await,
+            None => make_picture(&handle, &p, &s, &config, seed, quality, &one, pr, face.as_deref(), i as u32).await,
         };
         match result {
             Ok(id) => made = Some(id),
@@ -661,12 +821,15 @@ pub async fn studio_generate(
         _ => Ok(made.clone()),
     };
     s.finish(&handle, &outcome);
-    let _ = handle.emit("studio-changed", target);
-    let v = view(&p, &app, target)?;
-    match last_err {
-        Some(e) if v.pictures.is_empty() || total == 1 => Err(e),
-        _ => Ok(v),
+    if made.is_some() && p_seed(&handle).ok() == Some(seed) {
+        let _ = handle.emit("studio-changed", target);
     }
+    if made.is_none() {
+        if let Some(e) = last_err {
+            return Err(e);
+        }
+    }
+    view(&p, &app, target)
 }
 
 /// One picture in a run: whose, what kind, and its place in the run.
@@ -696,7 +859,7 @@ fn takes_refs(p: &PortraitState, config: &ImageConfig) -> bool {
 }
 
 /// How a club picture carries the club's brand.
-enum Brand {
+pub(super) enum Brand {
     /// A kit: the game's flat drawing with the logos on it; the engine only
     /// makes it a photo (or, when it cannot take references, the drawing is the picture).
     Kit { png: Vec<u8>, prompt: String, refs: bool },
@@ -704,7 +867,7 @@ enum Brand {
     Scene { logos: Vec<Vec<u8>>, words: String },
 }
 
-fn brand_for(p: &PortraitState, app: &AppState, config: &ImageConfig, seed: u64, target: Target, kind: &str) -> Result<Option<Brand>, String> {
+pub(super) fn brand_for(p: &PortraitState, app: &AppState, config: &ImageConfig, seed: u64, target: Target, kind: &str) -> Result<Option<Brand>, String> {
     let Target::Club(club) = target else { return Ok(None) };
     let (plan, scene) = {
         let w = app.world.lock().map_err(|e| e.to_string())?;
@@ -780,16 +943,18 @@ async fn make_picture(
     p: &PortraitState,
     s: &StudioState,
     config: &ImageConfig,
+    seed: u64,
     quality: Quality,
     one: &One<'_>,
     pr: studio::Prompt,
     face: Option<&[u8]>,
+    variation_offset: u32,
 ) -> Result<String, String> {
     let (prompt, refs) = match face {
         Some(f) => (format!("{KEEP_FACE}{}", pr.prompt), vec![f.to_vec()]),
         None => (pr.prompt.clone(), vec![]),
     };
-    make_picture_with(handle, p, s, config, quality, one, pr, prompt, refs).await
+    make_picture_with(handle, p, s, config, seed, quality, one, pr, prompt, refs, variation_offset).await
 }
 
 /// [`make_picture`] with the final words and reference pictures given.
@@ -799,11 +964,13 @@ async fn make_picture_with(
     p: &PortraitState,
     s: &StudioState,
     config: &ImageConfig,
+    seed: u64,
     quality: Quality,
     one: &One<'_>,
     pr: studio::Prompt,
     prompt: String,
     refs: Vec<Vec<u8>>,
+    variation_offset: u32,
 ) -> Result<String, String> {
     s.set(
         handle,
@@ -820,12 +987,17 @@ async fn make_picture_with(
             started: now().0,
         }),
     );
-    let job = job_for(config, quality, prompt.clone(), &pr.negative, pr.seed, (pr.width, pr.height), refs);
+    let job = job_for_opts(config, quality, prompt.clone(), &pr.negative, pr.seed, (pr.width, pr.height), refs, true, variation_offset);
     let bytes = draw(p, s, handle, config, &job).await?;
+    // Abort saving if the player switched worlds/careers while the picture was rendering.
+    if p_seed(handle).ok() != Some(seed) {
+        return Err(CANCELLED.into());
+    }
     let (secs, ms) = now();
-    let seed = p_seed(handle)?;
+    let seq = UPLOAD_SEQ.fetch_add(1, Ordering::Relaxed);
+    let default_focus = if one.target.is_club() { (50, 50) } else { (50, 35) };
     let pic = Picture {
-        id: studio::new_id(ms, &format!("{}{}", pr.seed, one.picture)),
+        id: studio::new_id(ms, &format!("{}{}-{seq}", pr.seed, one.picture)),
         kind: one.kind.to_string(),
         source: Source::Generated,
         prompt,
@@ -835,7 +1007,7 @@ async fn make_picture_with(
         height: job.height.unwrap_or(pr.height),
         created: secs,
         parent: None,
-        focus: (50, 35),
+        focus: default_focus,
         favourite: false,
     };
     let id = pic.id.clone();
@@ -847,8 +1019,9 @@ async fn make_picture_with(
 /// takes references, so this is the most faithful kit there is).
 fn keep_drawn(p: &PortraitState, seed: u64, one: &One<'_>, png: &[u8], pr: &studio::Prompt) -> Result<String, String> {
     let (secs, ms) = now();
+    let seq = UPLOAD_SEQ.fetch_add(1, Ordering::Relaxed);
     let pic = Picture {
-        id: studio::new_id(ms, &format!("{}{}drawn", pr.seed, one.picture)),
+        id: studio::new_id(ms, &format!("{}{}drawn-{seq}", pr.seed, one.picture)),
         kind: one.kind.to_string(),
         source: Source::Generated,
         prompt: "Drawn by the game from the kit designer, with the crest and sponsors' logos.".into(),
@@ -858,7 +1031,7 @@ fn keep_drawn(p: &PortraitState, seed: u64, one: &One<'_>, png: &[u8], pr: &stud
         height: 1024,
         created: secs,
         parent: None,
-        focus: (50, 45),
+        focus: (50, 50),
         favourite: false,
     };
     let id = pic.id.clone();
@@ -889,20 +1062,22 @@ pub(crate) async fn feed_picture(
 ) -> Result<Vec<u8>, String> {
     let _busy = claim(s)?;
     let ctx = context(app, target)?;
+    let seed = ctx.seed;
     let config = p.config();
     // Kickfeed photos of people start from their profile pictures: the
-    // author's first, then each person with them who has one.
-    let face = face_ref(p, &config, ctx.seed, target);
+    // author's first (if they have one), then each person with them who has one.
+    let face = face_ref(p, &config, seed, target);
+    let author_has_face = face.is_some();
     let mut refs: Vec<Vec<u8>> = face.into_iter().collect();
     let mut drawn: Vec<Target> = Vec::new();
     let mut described: Vec<Target> = Vec::new();
     for t in with {
-        match face_ref(p, &config, ctx.seed, *t) {
-            Some(f) if !refs.is_empty() => {
+        match face_ref(p, &config, seed, *t) {
+            Some(f) => {
                 refs.push(f);
                 drawn.push(*t);
             }
-            _ => described.push(*t),
+            None => described.push(*t),
         }
     }
     let pr = {
@@ -916,7 +1091,12 @@ pub(crate) async fn feed_picture(
         };
         let mut pr = studio::prompt(world, c.as_ref(), target, &kind, "photo", scene, variation).ok_or("Nothing to draw for this post.")?;
         // The others: those with a face reference by number, the rest in words.
-        let others = format!("{}{}", studio::companions(world, c.as_ref(), &drawn, Some(2)), studio::companions(world, c.as_ref(), &described, None));
+        let companions_start = if author_has_face { 2 } else { 1 };
+        let others = format!(
+            "{}{}",
+            studio::companions(world, c.as_ref(), &drawn, Some(companions_start)),
+            studio::companions(world, c.as_ref(), &described, None)
+        );
         if !others.is_empty() {
             pr.prompt = format!("{}{others}", pr.prompt);
         }
@@ -937,13 +1117,22 @@ pub(crate) async fn feed_picture(
             started: now().0,
         }),
     );
-    let prompt = match refs.len() {
-        0 => pr.prompt.clone(),
-        1 => format!("{KEEP_FACE}{}", pr.prompt),
-        _ => format!("{KEEP_FACES}{}", pr.prompt),
+    let prompt = match (author_has_face, refs.len()) {
+        (_, 0) => pr.prompt.clone(),
+        (true, 1) => format!("{KEEP_FACE}{}", pr.prompt),
+        (true, _) => format!("{KEEP_FACES}{}", pr.prompt),
+        (false, _) => format!(
+            "Use the people in the reference photos for each companion named below by reference photo number; keep every face, hair, skin tone and build exactly as they are. {}",
+            pr.prompt
+        ),
     };
     let job = job_for(&config, config.quality, prompt, &pr.negative, pr.seed, (pr.width, pr.height), refs);
-    let out = draw(p, s, handle, &config, &job).await.and_then(|bytes| to_png(&bytes, 1280).map(|x| x.0));
+    let out = draw(p, s, handle, &config, &job).await.and_then(|bytes| {
+        if p_seed(handle).ok() != Some(seed) {
+            return Err(CANCELLED.into());
+        }
+        to_png(&bytes, 1280).map(|x| x.0)
+    });
     s.finish(handle, &out.as_ref().map(|_| None).map_err(|e| e.clone()));
     out
 }
@@ -979,12 +1168,7 @@ pub(crate) fn keep_feed_photo(p: &PortraitState, seed: u64, people: &[Target], p
 /// image setup uses their profile picture as the reference.
 pub(crate) fn likeness_note(p: &PortraitState, seed: u64, target: Target) -> Option<String> {
     let config = p.config();
-    let takes_refs = match config.mode {
-        ImageMode::Local => config.can_edit(&p.catalogue),
-        ImageMode::Comfy | ImageMode::Online => true,
-        ImageMode::External | ImageMode::Off => false,
-    };
-    if !takes_refs {
+    if !takes_refs(p, &config) {
         return Some(
             "Your image setup draws from words only, so photos follow the written description, not the profile picture. For a close likeness, pick a model that can edit pictures (such as Qwen-Image-Edit), ComfyUI or online in the image studio settings."
                 .into(),
@@ -1026,17 +1210,48 @@ pub async fn studio_improve(
     target: Target,
     id: String,
 ) -> Result<StudioView, String> {
+    if !safe_id(&id) {
+        return Err("Invalid picture id.".into());
+    }
     let _busy = claim(&s)?;
     let ctx = context(&app, target)?;
-    let dir = dir_for(&p, ctx.seed, target);
+    let seed = ctx.seed;
+    let dir = dir_for(&p, seed, target);
     let src = load(&dir).get(&id).cloned().ok_or("That picture is no longer in the gallery.")?;
     if src.source != Source::Generated {
         return Err("Only created pictures can be redrawn. Edit this one instead.".into());
     }
+    if src.model == "The game's kit drawing" {
+        return Err("This flat kit drawing is already crisp. Switch to an edit model to render it as a photo.".into());
+    }
+    if src.kind == "kickfeed" {
+        return Err("Kickfeed photos cannot be redrawn at high quality from here. Use Edit instead.".into());
+    }
     let preset = studio::presets(target).into_iter().find(|x| x.key == src.kind);
-    let size = preset.as_ref().map(|x| (x.width, x.height)).unwrap_or((832, 1024));
+    let size = preset.as_ref().map(|x| (x.width, x.height)).unwrap_or((src.width.max(512), src.height.max(512)));
     let what = format!("{} (high quality)", preset.as_ref().map(|x| x.label.to_string()).unwrap_or_else(|| "Picture".into()));
     let config = p.config();
+    // Reconstruct the reference pictures that the stored prompt depends on (face ref, flat kit, or scene logos).
+    let refs: Vec<Vec<u8>> = if matches!(target, Target::Club(_)) {
+        match brand_for(&p, &app, &config, seed, target, &src.kind)? {
+            Some(Brand::Kit { png, refs: true, .. }) => vec![png],
+            Some(Brand::Scene { logos, .. }) if src.prompt.contains("reference picture") => logos,
+            _ => vec![],
+        }
+    } else if src.prompt.starts_with(KEEP_FACE) {
+        face_ref(&p, &config, seed, target).into_iter().collect()
+    } else {
+        vec![]
+    };
+    let is_flat_graphic = matches!(target, Target::Sponsor(_)) || (matches!(target, Target::Club(_)) && matches!(src.kind.as_str(), "crest" | "logo"));
+    let is_scene = matches!(target, Target::Club(_)) && !is_flat_graphic || src.kind == "background";
+    let negative = if is_flat_graphic {
+        studio::GRAPHIC_NEGATIVE
+    } else if is_scene {
+        studio::SCENE_NEGATIVE
+    } else {
+        studio::NEGATIVE
+    };
     let (secs, _) = now();
     s.set(
         &handle,
@@ -1053,7 +1268,8 @@ pub async fn studio_improve(
             started: secs,
         }),
     );
-    let job = job_for(&config, Quality::High, src.prompt.clone(), studio::NEGATIVE, src.seed, size, vec![]);
+    // Keep the original picture's seed even when a fixed seed is set in Advanced settings.
+    let job = job_for_opts(&config, Quality::High, src.prompt.clone(), negative, src.seed, size, refs, false, 0);
     let bytes = match draw(&p, &s, &handle, &config, &job).await {
         Ok(b) => b,
         Err(e) => {
@@ -1061,9 +1277,14 @@ pub async fn studio_improve(
             return Err(e);
         }
     };
+    if p_seed(&handle).ok() != Some(seed) {
+        s.finish(&handle, &Err(CANCELLED.to_string()));
+        return Err(CANCELLED.into());
+    }
     let (secs, ms) = now();
+    let seq = UPLOAD_SEQ.fetch_add(1, Ordering::Relaxed);
     let pic = Picture {
-        id: studio::new_id(ms, &format!("{}hq", src.id)),
+        id: studio::new_id(ms, &format!("{}hq-{seq}", src.id)),
         kind: src.kind.clone(),
         source: Source::Generated,
         prompt: src.prompt.clone(),
@@ -1103,20 +1324,37 @@ pub async fn studio_edit(
     kind: Option<String>,
     quality: Option<Quality>,
 ) -> Result<StudioView, String> {
+    if refs.len() > 6 {
+        return Err("Too many reference pictures (6 at most).".into());
+    }
     let _busy = claim(&s)?;
     let config = p.config();
     if !config.can_edit(&p.catalogue) {
         return Err("Editing needs an edit model. Pick Qwen-Image-Edit-2511 (or ComfyUI, an image server or an online service) in the studio settings.".into());
     }
-    let seed = context(&app, target)?.seed;
+    let ctx = context(&app, target)?;
+    let seed = ctx.seed;
     let dir = dir_for(&p, seed, target);
     let lib = load(&dir);
-    let (src_bytes, parent, src_pic) = match (&source, &source_data) {
+    let (src_png, src_dims, parent, src_pic) = match (&source, &source_data) {
         (Some(id), _) => {
+            if !safe_id(id) {
+                return Err("Invalid picture id.".into());
+            }
             let pic = lib.get(id).cloned().ok_or("That picture is no longer in the gallery.")?;
-            (std::fs::read(dir.join(format!("{id}.png"))).map_err(|e| e.to_string())?, Some(id.clone()), Some(pic))
+            let raw = std::fs::read(dir.join(format!("{}.png", pic.id))).map_err(|e| e.to_string())?;
+            let (png, w, h) = to_png(&raw, 1024)?;
+            let dims = if pic.width > 0 && pic.height > 0 { (pic.width, pic.height) } else { (w, h) };
+            (png, dims, Some(pic.id.clone()), Some(pic))
         }
-        (None, Some(d)) => (to_png(&decode_data_url(d)?, 1024)?.0, None, None),
+        (None, Some(d)) => {
+            let raw = decode_data_url(d)?;
+            if raw.len() > MAX_UPLOAD {
+                return Err("That picture is too big to read (25 MB at most).".into());
+            }
+            let (png, w, h) = to_png(&raw, 1024)?;
+            (png, (w, h), None, None)
+        }
         _ => return Err("Pick a picture to edit first.".into()),
     };
     let instruction = {
@@ -1124,11 +1362,15 @@ pub async fn studio_edit(
         let c = app.career.lock().map_err(|e| e.to_string())?;
         studio::edit_prompt(w.as_ref().ok_or("No world is loaded")?, c.as_ref(), target, &recipe, &extra).ok_or("Say what to change first.")?
     };
-    let mut pics = vec![to_png(&src_bytes, 1024)?.0];
+    let mut pics = vec![src_png];
     for r in &refs {
-        pics.push(to_png(&decode_data_url(r)?, 1024)?.0);
+        let raw = decode_data_url(r)?;
+        if raw.len() > MAX_UPLOAD {
+            return Err("A reference picture is too big to read (25 MB at most).".into());
+        }
+        pics.push(to_png(&raw, 1024)?.0);
     }
-    let (w, h) = src_pic.as_ref().map(|x| (x.width, x.height)).unwrap_or((832, 1024));
+    let (w, h) = src_dims;
     // Keep the shape, at about a megapixel before the quality scales it.
     let scale = ((1024.0 * 1024.0) / (w.max(1) as f64 * h.max(1) as f64)).sqrt();
     let base = ((w as f64 * scale) as u32, (h as f64 * scale) as u32);
@@ -1136,12 +1378,11 @@ pub async fn studio_edit(
     let (secs, ms) = now();
     let job_seed = (ms as u32) ^ 0x5eed;
     let recipe_label = studio::recipes(target).into_iter().find(|x| x.key == recipe).map(|x| x.label.to_string()).unwrap_or_else(|| "Edit".into());
-    let name = context(&app, target)?.name;
     s.set(
         &handle,
         Some(StudioJob {
             target,
-            name,
+            name: ctx.name,
             what: format!("{recipe_label} (edit)"),
             picture: 1,
             pictures: 1,
@@ -1160,8 +1401,13 @@ pub async fn studio_edit(
             return Err(e);
         }
     };
+    if p_seed(&handle).ok() != Some(seed) {
+        s.finish(&handle, &Err(CANCELLED.to_string()));
+        return Err(CANCELLED.into());
+    }
+    let seq = UPLOAD_SEQ.fetch_add(1, Ordering::Relaxed);
     let pic = Picture {
-        id: studio::new_id(ms, &instruction),
+        id: studio::new_id(ms, &format!("{instruction}-{seq}")),
         kind: kind.or(src_pic.map(|x| x.kind)).unwrap_or_else(|| "edit".into()),
         source: Source::Edited,
         prompt: instruction,
@@ -1171,7 +1417,7 @@ pub async fn studio_edit(
         height: job.height.unwrap_or(0),
         created: secs,
         parent,
-        focus: (50, 35),
+        focus: if target.is_club() { (50, 50) } else { (50, 35) },
         favourite: false,
     };
     let id = pic.id.clone();
@@ -1186,6 +1432,7 @@ pub async fn studio_edit(
 /// "crest", "kit_home"...); a first picture of a kind fills its slot.
 #[tauri::command(async)]
 pub fn studio_upload(
+    handle: tauri::AppHandle,
     p: State<PortraitState>,
     app: State<AppState>,
     target: Target,
@@ -1193,6 +1440,10 @@ pub fn studio_upload(
     data: String,
     compress: Option<bool>,
 ) -> Result<StudioView, String> {
+    let valid_kind = matches!(kind.as_str(), "upload" | "edit" | "kickfeed") || studio::presets(target).iter().any(|pr| pr.key == kind);
+    if !valid_kind {
+        return Err("Unknown picture kind for this target.".into());
+    }
     let bytes = decode_data_url(&data)?;
     if bytes.len() > MAX_UPLOAD {
         return Err("That picture is too big to read (25 MB at most).".into());
@@ -1204,8 +1455,9 @@ pub fn studio_upload(
     }
     let seed = context(&app, target)?.seed;
     let (secs, ms) = now();
+    let seq = UPLOAD_SEQ.fetch_add(1, Ordering::Relaxed);
     let pic = Picture {
-        id: studio::new_id(ms, &format!("upload{}", bytes.len())),
+        id: studio::new_id(ms, &format!("upload{}-{seq}", bytes.len())),
         kind,
         source: Source::Uploaded,
         prompt: String::new(),
@@ -1215,10 +1467,11 @@ pub fn studio_upload(
         height: 0,
         created: secs,
         parent: None,
-        focus: (50, 35),
+        focus: if target.is_club() { (50, 50) } else { (50, 35) },
         favourite: false,
     };
     keep(&dir_for(&p, seed, target), target, &bytes, pic)?;
+    let _ = handle.emit("studio-changed", target);
     view(&p, &app, target)
 }
 
@@ -1232,23 +1485,42 @@ pub fn studio_choose(
     slot: String,
     id: Option<String>,
 ) -> Result<StudioView, String> {
+    if !studio::slots(target).iter().any(|(s, _)| s == &slot) {
+        return Err("Unknown slot for this target.".into());
+    }
     let seed = context(&app, target)?.seed;
     let dir = dir_for(&p, seed, target);
-    let mut lib = load(&dir);
-    lib.choose(&slot, id.as_deref())?;
-    store(&dir, &lib)?;
+    {
+        let lock = dir_lock(&dir);
+        let _guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+        let mut lib = load(&dir);
+        lib.choose(&slot, id.as_deref())?;
+        store(&dir, &lib)?;
+    }
     let _ = handle.emit("studio-changed", target);
     view(&p, &app, target)
 }
 
 #[tauri::command(async)]
 pub fn studio_delete(handle: tauri::AppHandle, p: State<PortraitState>, app: State<AppState>, target: Target, id: String) -> Result<StudioView, String> {
+    if !safe_id(&id) {
+        return Err("Invalid picture id.".into());
+    }
     let seed = context(&app, target)?.seed;
     let dir = dir_for(&p, seed, target);
-    let mut lib = load(&dir);
-    if lib.remove(&id) {
-        remove_files(&dir, &id);
-        store(&dir, &lib)?;
+    let removed = {
+        let lock = dir_lock(&dir);
+        let _guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+        let mut lib = load(&dir);
+        if lib.remove(&id) {
+            store(&dir, &lib)?;
+            remove_files(&dir, &id);
+            true
+        } else {
+            false
+        }
+    };
+    if removed {
         let _ = handle.emit("studio-changed", target);
     }
     view(&p, &app, target)
@@ -1265,17 +1537,24 @@ pub fn studio_update(
     favourite: Option<bool>,
     focus: Option<(u8, u8)>,
 ) -> Result<StudioView, String> {
+    if !safe_id(&id) {
+        return Err("Invalid picture id.".into());
+    }
     let seed = context(&app, target)?.seed;
     let dir = dir_for(&p, seed, target);
-    let mut lib = load(&dir);
-    let pic = lib.get_mut(&id).ok_or("That picture is no longer in the gallery.")?;
-    if let Some(f) = favourite {
-        pic.favourite = f;
+    {
+        let lock = dir_lock(&dir);
+        let _guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+        let mut lib = load(&dir);
+        let pic = lib.get_mut(&id).ok_or("That picture is no longer in the gallery.")?;
+        if let Some(f) = favourite {
+            pic.favourite = f;
+        }
+        if let Some((x, y)) = focus {
+            pic.focus = (x.min(100), y.min(100));
+        }
+        store(&dir, &lib)?;
     }
-    if let Some((x, y)) = focus {
-        pic.focus = (x.min(100), y.min(100));
-    }
-    store(&dir, &lib)?;
     let _ = handle.emit("studio-changed", target);
     view(&p, &app, target)
 }
@@ -1290,18 +1569,35 @@ pub async fn studio_export(
     target: Target,
     id: String,
 ) -> Result<Option<String>, String> {
+    use std::io::Read;
     use tauri_plugin_dialog::DialogExt;
+
+    if !safe_id(&id) {
+        return Err("Invalid picture id.".into());
+    }
     let ctx = context(&app, target)?;
-    let src = dir_for(&p, ctx.seed, target).join(format!("{id}.png"));
+    let dir = dir_for(&p, ctx.seed, target);
+    let lib = load(&dir);
+    let pic = lib.get(&id).ok_or("That picture is no longer in the gallery.")?;
+    let src = dir.join(format!("{}.png", pic.id));
+    let mut head = [0u8; 4];
+    let n = std::fs::File::open(&src)
+        .map_err(|_| "That picture is missing from the disk.".to_string())?
+        .read(&mut head)
+        .unwrap_or(0);
+    let (ext, label) = if mime(&head[..n]) == "image/jpeg" { ("jpg", "JPEG") } else { ("png", "PNG") };
     let name: String = ctx.name.chars().map(|c| if c.is_ascii_alphanumeric() { c.to_ascii_lowercase() } else { '-' }).collect();
-    let head = std::fs::read(&src).map(|b| b.into_iter().take(4).collect::<Vec<u8>>()).unwrap_or_default();
-    let (ext, label) = if mime(&head) == "image/jpeg" { ("jpg", "JPEG") } else { ("png", "PNG") };
-    let Some(path) = app_handle.dialog().file().set_file_name(format!("{name}-{id}.{ext}")).add_filter(label, &[ext]).blocking_save_file() else {
-        return Ok(None);
-    };
-    let path = path.into_path().map_err(|e| e.to_string())?;
-    std::fs::copy(&src, &path).map_err(|e| format!("Could not save the copy: {e}"))?;
-    Ok(Some(path.display().to_string()))
+    let filename = format!("{name}-{}.{ext}", pic.id);
+    tokio::task::spawn_blocking(move || {
+        let Some(path) = app_handle.dialog().file().set_file_name(filename).add_filter(label, &[ext]).blocking_save_file() else {
+            return Ok(None);
+        };
+        let path = path.into_path().map_err(|e| e.to_string())?;
+        std::fs::copy(&src, &path).map_err(|e| format!("Could not save the copy: {e}"))?;
+        Ok(Some(path.display().to_string()))
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[cfg(test)]

@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { listen } from "@tauri-apps/api/event";
 import { studioApi } from "./api";
 import { refreshArt } from "./art";
@@ -7,6 +8,7 @@ import { useStudioJob } from "./jobs";
 import type { BrowseFilters, BrowseFound, BrowseWho, BulkPlan, Target } from "./types";
 import { targetKey } from "./types";
 import type { Id, ImageQuality } from "../types";
+import { isTopBackdrop, nextModalZ } from "../ui/modalStack";
 import "./studio.css";
 
 const WHO: [BrowseWho, string][] = [
@@ -53,6 +55,8 @@ function readAsDataUrl(file: File): Promise<string> {
  * the same kinds of picture for all of them in the background.
  */
 export default function StudioBrowser({ onClose, onOpen }: { onClose: () => void; onOpen: (t: Target) => void }) {
+  const backdropRef = useRef<HTMLDivElement>(null);
+  const [zIndex] = useState(() => nextModalZ());
   const [who, setWho] = useState<BrowseWho>("players");
   const [text, setText] = useState("");
   const [league, setLeague] = useState<Id | null>(null);
@@ -76,6 +80,7 @@ export default function StudioBrowser({ onClose, onOpen }: { onClose: () => void
     prunable_bytes: number;
     targets_count: number;
   } | null>(null);
+  const [confirmPrune, setConfirmPrune] = useState(false);
   const [importMode, setImportMode] = useState<"auto" | "faces" | "crests">("auto");
   const [busyTool, setBusyTool] = useState<string | null>(null);
   const packInput = useRef<HTMLInputElement>(null);
@@ -86,21 +91,30 @@ export default function StudioBrowser({ onClose, onOpen }: { onClose: () => void
   };
 
   useEffect(() => {
-    studioApi.filters().then(setFilters).catch((e) => setError(String(e)));
-    studioApi.open({ kind: "user" }).then((v) => setQuality(v.quality)).catch(() => {});
+    let alive = true;
+    studioApi.filters().then((f) => alive && setFilters(f)).catch((e) => alive && setError(String(e)));
+    studioApi.open({ kind: "user" }).then((v) => alive && setQuality(v.quality)).catch(() => {});
     reloadStorage();
+    return () => {
+      alive = false;
+    };
   }, []);
 
   // A new list: new kinds (portrait first for people, crest first for clubs), nothing ticked.
   useEffect(() => {
+    let alive = true;
     setPicked(new Map());
     studioApi
       .kinds(who)
       .then((k) => {
+        if (!alive) return;
         setKindOpts(k);
         setKinds(new Set(k.slice(0, 1).map((x) => x.key)));
       })
-      .catch((e) => setError(String(e)));
+      .catch((e) => alive && setError(String(e)));
+    return () => {
+      alive = false;
+    };
   }, [who]);
 
   // Search as the player types, and again as new pictures come in.
@@ -117,28 +131,40 @@ export default function StudioBrowser({ onClose, onOpen }: { onClose: () => void
     };
   }, []);
   useEffect(() => {
+    let alive = true;
     const t = setTimeout(() => {
       studioApi
         .search({ who, text, club, league, nation })
-        .then(setFound)
-        .catch((e) => setError(String(e)));
+        .then((res) => alive && setFound(res))
+        .catch((e) => alive && setError(String(e)));
     }, 200);
-    return () => clearTimeout(t);
+    return () => {
+      alive = false;
+      clearTimeout(t);
+    };
   }, [who, text, club, league, nation, fresh]);
 
   const targets = useMemo(() => Array.from(picked.values()), [picked]);
   useEffect(() => {
-    if (!targets.length || !kinds.size) return setPlan(null);
+    if (!targets.length || !kinds.size) {
+      setPlan(null);
+      return;
+    }
+    let alive = true;
     studioApi
       .bulkPlan({ targets, kinds: Array.from(kinds), quality, style: null, skip_done: skipDone })
-      .then(setPlan)
-      .catch(() => setPlan(null));
+      .then((res) => alive && setPlan(res))
+      .catch(() => alive && setPlan(null));
+    return () => {
+      alive = false;
+    };
   }, [targets, kinds, skipDone, quality]);
 
   useEffect(() => {
     const k = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
+      if (e.key === "Escape" && !e.defaultPrevented && isTopBackdrop(backdropRef.current)) {
         e.preventDefault();
+        e.stopPropagation();
         onClose();
       }
     };
@@ -270,8 +296,8 @@ export default function StudioBrowser({ onClose, onOpen }: { onClose: () => void
 
   const est = plan ? Math.round((plan.count * (quality === "draft" ? 0.4 : quality === "high" ? 2.5 : 1.2)) / 1) : 0;
 
-  return (
-    <div className="studio-backdrop studio-browse-backdrop" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+  return createPortal(
+    <div ref={backdropRef} className="studio-backdrop studio-browse-backdrop" style={{ zIndex }} onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
       <div className="studio studio-browser" role="dialog" aria-label="Image studio browser">
         <header className="studio-head">
           <div className="studio-who">
@@ -312,17 +338,35 @@ export default function StudioBrowser({ onClose, onOpen }: { onClose: () => void
               <span>
                 <strong>{storage.total_pictures}</strong> pics ({fmtBytes(storage.total_bytes)}) · {storage.starred_pictures} ★
               </span>
-              {storage.prunable_drafts > 0 && (
-                <button
-                  type="button"
-                  className="studio-job-btn"
-                  disabled={!!busyTool}
-                  data-tip={`Delete ${storage.prunable_drafts} unstarred unused drafts (${fmtBytes(storage.prunable_bytes)})`}
-                  onClick={runPrune}
-                >
-                  <StudioIcon name="trash" size={13} /> Prune {storage.prunable_drafts} drafts ({fmtBytes(storage.prunable_bytes)})
-                </button>
-              )}
+              {storage.prunable_drafts > 0 &&
+                (confirmPrune ? (
+                  <>
+                    <button
+                      type="button"
+                      className="studio-job-btn danger"
+                      disabled={!!busyTool}
+                      onClick={() => {
+                        setConfirmPrune(false);
+                        runPrune();
+                      }}
+                    >
+                      Confirm prune ({storage.prunable_drafts})
+                    </button>
+                    <button type="button" className="studio-job-btn" onClick={() => setConfirmPrune(false)}>
+                      Cancel
+                    </button>
+                  </>
+                ) : (
+                  <button
+                    type="button"
+                    className="studio-job-btn"
+                    disabled={!!busyTool}
+                    data-tip={`Delete ${storage.prunable_drafts} unstarred unused drafts (${fmtBytes(storage.prunable_bytes)})`}
+                    onClick={() => setConfirmPrune(true)}
+                  >
+                    <StudioIcon name="trash" size={13} /> Prune {storage.prunable_drafts} drafts ({fmtBytes(storage.prunable_bytes)})
+                  </button>
+                ))}
             </div>
           )}
         </div>
@@ -499,6 +543,7 @@ export default function StudioBrowser({ onClose, onOpen }: { onClose: () => void
           </aside>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }

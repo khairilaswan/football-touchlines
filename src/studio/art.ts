@@ -15,22 +15,36 @@ export interface Art {
 }
 
 const cache = new Map<string, Promise<Art | null>>();
-const subscribers = new Set<() => void>();
+const subscribers = new Set<(changedKey?: string) => void>();
 let listening = false;
+
+function evict(changedKey?: string) {
+  if (!changedKey) {
+    cache.clear();
+  } else {
+    const prefix = `${changedKey}/`;
+    for (const k of cache.keys()) {
+      if (k.startsWith(prefix)) cache.delete(k);
+    }
+  }
+  subscribers.forEach((f) => f(changedKey));
+}
 
 function startListening() {
   if (listening) return;
   listening = true;
-  listen("studio-changed", () => {
-    cache.clear();
-    subscribers.forEach((f) => f());
-  }).catch(() => undefined);
+  listen<Target | null | undefined>("studio-changed", (e) => {
+    const p = e.payload;
+    const changed = p && typeof p === "object" && "kind" in p ? targetKey(p) : undefined;
+    evict(changed);
+  }).catch(() => {
+    listening = false;
+  });
 }
 
-/** Forgets everything cached, e.g. after a new picture was made. */
-export function refreshArt() {
-  cache.clear();
-  subscribers.forEach((f) => f());
+/** Forgets cached art (for one target, or everything when omitted). */
+export function refreshArt(target?: Target) {
+  evict(target ? targetKey(target) : undefined);
 }
 
 function fetchArt(target: Target, slot: string, full: boolean): Promise<Art | null> {
@@ -53,18 +67,21 @@ export function useStudioArt(target: Target | null, slot: string, full = false):
   const key = target ? targetKey(target) : "";
   useEffect(() => {
     startListening();
-    const f = () => setTick((t) => t + 1);
+    const f = (changedKey?: string) => {
+      if (!changedKey || changedKey === key) setTick((t) => t + 1);
+    };
     subscribers.add(f);
     return () => {
       subscribers.delete(f);
     };
-  }, []);
+  }, [key]);
   useEffect(() => {
     if (!target) {
       setUrl(null);
       return;
     }
     let live = true;
+    setUrl(null);
     fetchArt(target, slot, full).then((u) => live && setUrl(u));
     return () => {
       live = false;

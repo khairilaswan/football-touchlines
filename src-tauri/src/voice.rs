@@ -76,11 +76,13 @@ impl VoiceState {
         wait_for_voice(Duration::from_secs(20)).await;
         let mut voices = self.voices.lock().await;
         PAUSED.fetch_add(1, Ordering::SeqCst);
+        // Create the RAII guard immediately so cancellation during stop() still decrements PAUSED.
+        let guard = VoicePause { voices: self.voices.clone() };
         if let Some((dev, stt)) = voices.launched().filter(|(d, _)| d == "cuda") {
             *RESUME.lock().unwrap() = Some((dev, stt));
             voices.stop().await;
         }
-        VoicePause { voices: self.voices.clone() }
+        guard
     }
 }
 

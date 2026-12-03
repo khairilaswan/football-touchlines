@@ -132,7 +132,9 @@ export default function CareerScreen({
   const [artOpen, setArtOpen] = useState(false);
   // The studio, for the club unless something asked for a person or a picture.
   const [browseOpen, setBrowseOpen] = useState(false);
-  const [studioOpen, setStudioOpen] = useState<false | { target?: Target; picture?: string | null }>(false);
+  const [studioOpen, setStudioOpen] = useState<
+    false | { target?: Target; picture?: string | null; kind?: string; mode?: "create" | "edit" | "quick" | "upload" }
+  >(false);
   useEffect(() => {
     if (header.out_of_work) {
       setOwnPlayerIds(new Set());
@@ -146,12 +148,14 @@ export default function CareerScreen({
   useEffect(() => {
     const settings = () => setArtOpen(true);
     const studio = (e: Event) => {
-      const d = (e as CustomEvent).detail as { target?: Target; picture?: string | null } | undefined;
+      const d = (e as CustomEvent).detail as
+        | { target?: Target; picture?: string | null; kind?: string; mode?: "create" | "edit" | "quick" | "upload" }
+        | undefined;
       // A tucked-away studio comes back as it was when nothing else is asked for.
       const tucked = studioMinimised();
       setStudioMinimised(null);
       if (tucked && !d?.target) return;
-      setStudioOpen({ target: d?.target, picture: d?.picture });
+      setStudioOpen({ target: d?.target, picture: d?.picture, kind: d?.kind, mode: d?.mode });
     };
     const browse = () => setBrowseOpen(true);
     // Any screen can ask to open another: detail is the tab key.
@@ -619,6 +623,38 @@ export default function CareerScreen({
       window.dispatchEvent(new CustomEvent("fsw-studio-open", { detail: { target } })),
   };
 
+  const defaultStudioTarget: Target = header.out_of_work ? { kind: "user" } : { kind: "club", id: header.club_id };
+  const studioOverlays = (
+    <>
+      {artOpen && <PortraitSettings onClose={() => setArtOpen(false)} />}
+      {studioOpen && (
+        <Suspense fallback={null}>
+          <StudioDialog
+            key={`${JSON.stringify(studioOpen.target ?? defaultStudioTarget)}:${studioOpen.kind ?? ""}:${studioOpen.mode ?? ""}:${studioOpen.picture ?? ""}`}
+            target={studioOpen.target ?? defaultStudioTarget}
+            initialKind={studioOpen.kind}
+            initialMode={studioOpen.mode}
+            initialPicture={studioOpen.picture}
+            onClose={() => setStudioOpen(false)}
+            onSettings={() => setArtOpen(true)}
+          />
+        </Suspense>
+      )}
+      {browseOpen && (
+        <Suspense fallback={null}>
+          <StudioBrowser
+            onClose={() => setBrowseOpen(false)}
+            onOpen={(t) => {
+              setBrowseOpen(false);
+              window.dispatchEvent(new CustomEvent("fsw-studio-open", { detail: { target: t } }));
+            }}
+          />
+        </Suspense>
+      )}
+      <StudioJobs />
+    </>
+  );
+
   const isDeadlineDay = header.date.endsWith("-08-31") || header.date.endsWith("-01-31");
 
   if (overlay?.kind === "live") {
@@ -650,6 +686,7 @@ export default function CareerScreen({
           {kickfeedAuthor && (
             <KickfeedAuthorDialog author={kickfeedAuthor} onClose={() => setKickfeedAuthor(null)} />
           )}
+          {studioOverlays}
         </Suspense>
       </GameNavProvider>
     );
@@ -1110,21 +1147,6 @@ export default function CareerScreen({
           }}
         />}
       {aiOpen && <AiSettings onClose={() => setAiOpen(false)} />}
-      {artOpen && <PortraitSettings onClose={() => setArtOpen(false)} />}
-      {studioOpen && (
-        <Suspense fallback={null}>
-          <StudioDialog
-            key={studioOpen.target ? JSON.stringify(studioOpen.target) : "club"}
-            target={studioOpen.target ?? { kind: "club", id: header.club_id }}
-            initialPicture={studioOpen.picture}
-            onClose={() => setStudioOpen(false)}
-            onSettings={() => {
-              setStudioOpen(false);
-              setArtOpen(true);
-            }}
-          />
-        </Suspense>
-      )}
       {optionsOpen && <OptionsDialog name={header.person_name ?? undefined} onClose={() => setOptionsOpen(false)} onShortcuts={() => { setOptionsOpen(false); setKeysOpen(true); }} />}
       {savesOpen && <SavesDialog gameDate={header.date} onClose={() => setSavesOpen(false)} onLoaded={(l) => { setSavesOpen(false); onLoaded(l); }} />}
       {keysOpen && <ShortcutsHelp labels={labels} onClose={() => setKeysOpen(false)} />}
@@ -1156,18 +1178,7 @@ export default function CareerScreen({
         </div>
       )}
       {tour && overlay === null && <Tour header={header} onTab={(t) => setTab(t)} onDone={() => onTourDone?.()} />}
-      {browseOpen && (
-        <Suspense fallback={null}>
-          <StudioBrowser
-            onClose={() => setBrowseOpen(false)}
-            onOpen={(t) => {
-              setBrowseOpen(false);
-              window.dispatchEvent(new CustomEvent("fsw-studio-open", { detail: { target: t } }));
-            }}
-          />
-        </Suspense>
-      )}
-      <StudioJobs />
+      {studioOverlays}
       {goPending && <div className="go-pending">Go to… press a letter (? lists them)</div>}
       {npc && <NpcCardDialog key={`${npc.kind}:${"id" in npc ? npc.id : 0}`} who={npc} onClose={() => setNpc(null)} />}
       {player !== null && (

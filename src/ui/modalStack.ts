@@ -7,18 +7,20 @@
  */
 let currentZ = 1000;
 
+const BACKDROP_SELECTOR = ".modal-backdrop, .studio-backdrop:not(.studio-hidden)";
+
 export function nextModalZ(): number {
-  if (typeof document !== "undefined" && document.querySelectorAll(".modal-backdrop").length === 0) {
+  if (typeof document !== "undefined" && document.querySelectorAll(BACKDROP_SELECTOR).length === 0) {
     currentZ = 1000;
   }
   currentZ += 1;
   return currentZ;
 }
 
-/** True when `el` is the visually topmost `.modal-backdrop` on screen. */
+/** True when `el` is the visually topmost modal/studio backdrop on screen. */
 export function isTopBackdrop(el: HTMLElement | null): boolean {
   if (!el || typeof document === "undefined") return false;
-  const dialogs = Array.from(document.querySelectorAll<HTMLElement>(".modal-backdrop"));
+  const dialogs = Array.from(document.querySelectorAll<HTMLElement>(BACKDROP_SELECTOR));
   if (dialogs.length === 0) return false;
   let top: HTMLElement = dialogs[0];
   let topZ = Number.parseInt(getComputedStyle(top).zIndex || "0", 10) || 0;

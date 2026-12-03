@@ -11,6 +11,7 @@ import { minimised, setMinimised, useStudioMinimised } from "./ui";
 import { openBrowser } from "./settingsBus";
 import type { ImageQuality } from "../types";
 import { targetKey, type Recipe, type StudioDone, type StudioView, type Target } from "./types";
+import { isTopBackdrop, nextModalZ } from "../ui/modalStack";
 import CanvasEditor from "./CanvasEditor";
 import "./studio.css";
 
@@ -57,6 +58,23 @@ function readFile(file: File): Promise<string> {
   });
 }
 
+/** Computes the actual rendered pixels of an `object-fit: contain` image inside its element box. */
+function renderedImageRect(img: HTMLImageElement): { left: number; top: number; width: number; height: number } {
+  const box = img.getBoundingClientRect();
+  const nw = img.naturalWidth;
+  const nh = img.naturalHeight;
+  if (!nw || !nh || !box.width || !box.height) return { left: box.left, top: box.top, width: box.width, height: box.height };
+  const scale = Math.min(box.width / nw, box.height / nh);
+  const rw = nw * scale;
+  const rh = nh * scale;
+  return {
+    left: box.left + (box.width - rw) / 2,
+    top: box.top + (box.height - rh) / 2,
+    width: rw,
+    height: rh,
+  };
+}
+
 const QUALITIES: { key: ImageQuality; label: string; hint: string }[] = [
   { key: "draft", label: "Draft", hint: "Smaller and fewer steps: about 4 times faster. Good for trying ideas." },
   { key: "standard", label: "Standard", hint: "The usual size and detail." },
@@ -96,6 +114,11 @@ export default function StudioDialog({
   /** Opens the studio settings (engines and models). */
   onSettings?: () => void;
 }) {
+  const backdropRef = useRef<HTMLDivElement>(null);
+  const canvasRef = useRef<HTMLDivElement>(null);
+  const dragDepth = useRef(0);
+  const aliveRef = useRef(true);
+  const [zIndex] = useState(() => nextModalZ());
   const [v, setV] = useState<StudioView | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [mode, setMode] = useState<Mode>(initialMode ?? "create");
@@ -111,55 +134,100 @@ export default function StudioDialog({
   const [now, setNow] = useState(Date.now());
   const [filter, setFilter] = useState<string>("all");
   const [compare, setCompare] = useState(50);
+  const [showCompare, setShowCompare] = useState(true);
   const [reframe, setReframe] = useState(false);
+  const [focusBox, setFocusBox] = useState<{ left: number; top: number; width: number; height: number } | null>(null);
   const [info, setInfo] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
   const [drag, setDrag] = useState(false);
   const [uploadKind, setUploadKind] = useState<string>("");
   const [quality, setQuality] = useState<ImageQuality>("standard");
   const fileInput = useRef<HTMLInputElement>(null);
   const key = targetKey(target);
 
-  const apply = useCallback((next: StudioView, pick?: "newest") => {
-    setV(next);
-    if (pick === "newest" && next.pictures[0]) setSelected(next.pictures[0].id);
-    refreshArt();
+  useEffect(() => {
+    aliveRef.current = true;
+    return () => {
+      aliveRef.current = false;
+    };
   }, []);
 
+  const apply = useCallback(
+    (next: StudioView, pick?: "newest") => {
+      if (!aliveRef.current) return;
+      setV(next);
+      if (pick === "newest" && next.pictures[0]) setSelected(next.pictures[0].id);
+      refreshArt(target);
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [key],
+  );
+
   useEffect(() => {
+    let live = true;
+    setFull({});
+    setConfirmDelete(false);
     studioApi
       .open(target)
       .then((x) => {
+        if (!live) return;
         setV(x);
         setStyle(x.style || "photo");
         setQuality(x.quality || "standard");
         const opened = initialPicture ? x.pictures.find((p) => p.id === initialPicture) : undefined;
-        setKind((k) => (opened && x.presets.some((p) => p.key === opened.kind) ? opened.kind : k || x.presets[0]?.key || "portrait"));
-        setUploadKind((k) => k || initialKind || x.presets[0]?.key || "portrait");
+        const firstKind = x.presets[0]?.key || "portrait";
+        setKind((k) => {
+          if (opened && x.presets.some((p) => p.key === opened.kind)) return opened.kind;
+          if (initialKind && x.presets.some((p) => p.key === initialKind)) return initialKind;
+          if (k && x.presets.some((p) => p.key === k)) return k;
+          return firstKind;
+        });
+        setUploadKind((k) => {
+          if (initialKind && x.presets.some((p) => p.key === initialKind)) return initialKind;
+          if (k && x.presets.some((p) => p.key === k)) return k;
+          return firstKind;
+        });
         setRecipe(x.recipes[0]?.key ?? "free");
-        const face =
+        const chosenId =
           (initialPicture && x.pictures.some((p) => p.id === initialPicture) ? initialPicture : null) ??
           x.chosen.face ??
+          x.chosen.crest ??
+          x.chosen.logo ??
           x.chosen[initialKind ?? ""] ??
           x.pictures[0]?.id ??
           null;
-        setSelected(face);
-        if (!x.engine.ready && !initialMode) setMode(x.pictures.length ? "edit" : "upload");
+        setSelected(chosenId);
+        if (!x.engine.ready && !initialMode) setMode(x.pictures.length ? "quick" : "upload");
       })
-      .catch((e) => setError(String(e)));
-    // A picture for this target finished while the studio was closed and
-    // reopened: show it.
+      .catch((e) => live && setError(String(e)));
+    // A picture for this target finished while the studio was closed and reopened: show it.
     const un = listen<StudioDone>("studio-done", (e) => {
       if (targetKey(e.payload.target) !== key || !e.payload.ok) return;
       const id = e.payload.picture;
       studioApi
         .open(target)
         .then((x) => {
+          if (!live) return;
           setV(x);
           if (id) setSelected(id);
         })
         .catch(() => {});
     });
+    const onSettingsChanged = () => {
+      studioApi
+        .open(target)
+        .then((x) => {
+          if (!live) return;
+          setV(x);
+          setStyle(x.style || "photo");
+          setQuality(x.quality || "standard");
+        })
+        .catch(() => {});
+    };
+    window.addEventListener("fsw-studio-settings-changed", onSettingsChanged);
     return () => {
+      live = false;
+      window.removeEventListener("fsw-studio-settings-changed", onSettingsChanged);
       un.then((f) => f());
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -179,12 +247,11 @@ export default function StudioDialog({
     [key],
   );
 
-  // Escape closes, unless something else is busy with it.
+  // Escape closes only when this studio is the topmost backdrop on screen.
   useEffect(() => {
     const k = (e: KeyboardEvent) => {
       if (hidden) return;
-      if (e.key === "Escape" && !e.defaultPrevented) {
-        // The studio sits over other dialogs: only it closes.
+      if (e.key === "Escape" && !e.defaultPrevented && isTopBackdrop(backdropRef.current)) {
         e.preventDefault();
         e.stopPropagation();
         if (info) setInfo(false);
@@ -206,20 +273,54 @@ export default function StudioDialog({
     return () => clearInterval(t);
   }, [working]);
 
+  // Reset per-selection UI state when changing selected picture.
+  useEffect(() => {
+    setConfirmDelete(false);
+    setCompare(50);
+    setShowCompare(true);
+  }, [selected]);
+
   // The full-size picture for the stage (and its parent, to compare).
   const pic = v?.pictures.find((p) => p.id === selected) ?? null;
   const parent = pic?.parent ? v?.pictures.find((p) => p.id === pic.parent) ?? null : null;
   useEffect(() => {
+    let live = true;
     for (const p of [pic, parent]) {
       if (p && !full[p.id]) {
         studioApi
           .image(target, p.id)
-          .then((url) => setFull((f) => ({ ...f, [p.id]: url })))
+          .then((url) => live && setFull((f) => ({ ...f, [p.id]: url })))
           .catch(() => undefined);
       }
     }
+    return () => {
+      live = false;
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pic?.id, parent?.id]);
+
+  // Keep the Reframe focus-dot aligned with the rendered `object-fit: contain` image bounds.
+  const measureFocusBox = useCallback(() => {
+    const wrap = canvasRef.current;
+    const img = wrap?.querySelector<HTMLImageElement>("img.studio-main-img");
+    if (!wrap || !img) {
+      setFocusBox(null);
+      return;
+    }
+    const wr = wrap.getBoundingClientRect();
+    const ir = renderedImageRect(img);
+    setFocusBox({ left: ir.left - wr.left, top: ir.top - wr.top, width: ir.width, height: ir.height });
+  }, []);
+
+  useEffect(() => {
+    if (!reframe) {
+      setFocusBox(null);
+      return;
+    }
+    measureFocusBox();
+    window.addEventListener("resize", measureFocusBox);
+    return () => window.removeEventListener("resize", measureFocusBox);
+  }, [reframe, pic?.id, full, measureFocusBox]);
 
   const run = async (label: string, task: () => Promise<StudioView>, pick?: "newest") => {
     setBusy(label);
@@ -228,12 +329,15 @@ export default function StudioDialog({
     try {
       apply(await task(), pick);
     } catch (e) {
+      if (!aliveRef.current) return;
       // Stopped on purpose: not an error, just show what is there.
       if (String(e).includes("Cancelled")) studioApi.open(target).then((x) => apply(x)).catch(() => {});
       else setError(String(e));
     } finally {
-      setBusy(null);
-      setStarted(null);
+      if (aliveRef.current) {
+        setBusy(null);
+        setStarted(null);
+      }
     }
   };
 
@@ -252,14 +356,18 @@ export default function StudioDialog({
     setQuality(q);
     studioApi.prefs({ quality: q }).catch(() => {});
   };
+  const pickStyle = (s: string) => {
+    setStyle(s);
+    studioApi.prefs({ style: s }).catch(() => {});
+  };
 
   /** The recipe's extra pictures: the club's own kit and crest if chosen in the studio, else the drawn ones. */
   const refsFor = async (r: Recipe): Promise<string[]> => {
-    if (!v?.club) return [];
+    if (!v?.club || r.refs.length === 0) return [];
     const club = v.club;
     const clubTarget: Target = { kind: "club", id: club.id };
+    const lib = await studioApi.open(clubTarget).catch(() => null);
     const own = async (slot: string) => {
-      const lib = await studioApi.open(clubTarget).catch(() => null);
       const id = lib?.chosen[slot];
       return id ? studioApi.image(clubTarget, id).catch(() => null) : null;
     };
@@ -271,19 +379,21 @@ export default function StudioDialog({
     return out;
   };
 
-  const edit = async () => {
-    if (!v || !recipeObj) return;
+  const edit = () => {
+    if (!v || !recipeObj || busy) return;
     const fromFace = recipeObj.key === "to_life" || !pic;
-    let sourceData: string | null = null;
-    if (fromFace) {
-      if (!v.look) return setError("There is no drawn face to start from. Upload a photo first.");
-      sourceData = await facePng(v.look, v.club?.home.primary ?? "#2b5d8a", v.club?.home.secondary ?? "#ffffff");
+    if (fromFace && !v.look) {
+      setError("There is no drawn face to start from. Upload a photo first.");
+      return;
     }
-    const refs = await refsFor(recipeObj);
     run(
       "Editing",
-      () =>
-        studioApi.edit(target, {
+      async () => {
+        const sourceData = fromFace
+          ? await facePng(v.look!, v.club?.home.primary ?? "#2b5d8a", v.club?.home.secondary ?? "#ffffff")
+          : null;
+        const refs = await refsFor(recipeObj);
+        return studioApi.edit(target, {
           source: fromFace ? null : pic!.id,
           sourceData,
           recipe: recipeObj.key,
@@ -291,7 +401,8 @@ export default function StudioDialog({
           refs,
           kind: fromFace ? "portrait" : null,
           quality,
-        }),
+        });
+      },
       "newest",
     );
   };
@@ -299,15 +410,19 @@ export default function StudioDialog({
   // A picture over 1 MB waits here until the player agrees to shrink it.
   const [tooBig, setTooBig] = useState<{ name: string; size: number; data: string } | null>(null);
   const upload = async (file: File | undefined) => {
-    if (!file) return;
+    if (!file || busy) return;
     if (!/^image\/(png|jpe?g|webp)$/.test(file.type)) return setError("Use a PNG, JPEG or WebP picture.");
     if (file.size > 25 * 1024 * 1024) return setError("That picture is too big to read (25 MB at most).");
-    const data = await readFile(file);
-    if (file.size > MAX_STORED) {
-      setTooBig({ name: file.name, size: file.size, data });
-      return;
+    try {
+      const data = await readFile(file);
+      if (file.size > MAX_STORED) {
+        setTooBig({ name: file.name, size: file.size, data });
+        return;
+      }
+      run("Uploading", () => studioApi.upload(target, uploadKind || "portrait", data), "newest");
+    } catch (e) {
+      setError(String(e));
     }
-    run("Uploading", () => studioApi.upload(target, uploadKind || "portrait", data), "newest");
   };
   const shrinkAndUpload = () => {
     if (!tooBig) return;
@@ -318,14 +433,41 @@ export default function StudioDialog({
 
   const pictures = useMemo(() => (v ? v.pictures.filter((p) => filter === "all" || p.kind === filter || (filter === "starred" && p.favourite)) : []), [v, filter]);
   const kindsInGallery = useMemo(() => (v ? Array.from(new Set(v.pictures.map((p) => p.kind))) : []), [v]);
-  const slotsOf = (id: string) => (v ? Object.entries(v.chosen).filter(([, x]) => x === id).map(([s]) => s) : []);
+  useEffect(() => {
+    if (!v || filter === "all") return;
+    if (filter === "starred" && !v.pictures.some((p) => p.favourite)) setFilter("all");
+    else if (filter !== "starred" && !v.pictures.some((p) => p.kind === filter)) setFilter("all");
+  }, [v, filter]);
+
+  const slotsByPic = useMemo(() => {
+    const m = new Map<string, string[]>();
+    if (!v) return m;
+    for (const [slot, id] of Object.entries(v.chosen)) {
+      const list = m.get(id);
+      if (list) list.push(slot);
+      else m.set(id, [slot]);
+    }
+    return m;
+  }, [v]);
+  const slotsOf = (id: string) => slotsByPic.get(id) ?? [];
   const elapsed = mine && job ? Math.max(0, Math.round(now / 1000 - job.started)) : started ? Math.max(0, Math.round((now - started) / 1000)) : 0;
   const tip = TIPS[Math.floor(elapsed / 6) % TIPS.length];
 
   if (!v) {
     return createPortal(
-      <div className="studio-backdrop">
-        <div className="studio studio-loading">{error ? <p className="error">{error}</p> : <div className="studio-spinner" />}</div>
+      <div ref={backdropRef} className="studio-backdrop" style={{ zIndex }} onMouseDown={(e) => e.target === e.currentTarget && close()}>
+        <div className="studio studio-loading">
+          {error ? (
+            <>
+              <p className="error">{error}</p>
+              <button className="studio-link" onClick={close}>
+                Close
+              </button>
+            </>
+          ) : (
+            <div className="studio-spinner" />
+          )}
+        </div>
       </div>,
       document.body,
     );
@@ -341,38 +483,55 @@ export default function StudioDialog({
     <div className="studio-initials">{v.name.split(" ").map((w) => w[0]).slice(0, 2).join("")}</div>
   );
 
+  const headThumbId = v.chosen.face ?? v.chosen.crest ?? v.chosen.logo ?? null;
+  const headThumb = headThumbId ? v.pictures.find((p) => p.id === headThumbId)?.thumb ?? null : null;
   const stageImg = pic ? full[pic.id] ?? pic.thumb : null;
   const parentImg = parent ? full[parent.id] ?? parent.thumb : null;
+  const comparing = !!parentImg && showCompare && !reframe;
   const myPresetSlot = pic ? v.presets.find((p) => p.key === pic.kind)?.slot : undefined;
+  const canImprove = !!pic && pic.source === "generated" && pic.kind !== "kickfeed" && pic.model !== "The game's kit drawing";
 
   return createPortal(
-    <div className={`studio-backdrop ${hidden ? "studio-hidden" : ""}`} aria-hidden={hidden} onMouseDown={(e) => e.target === e.currentTarget && close()}>
+    <div ref={backdropRef} className={`studio-backdrop ${hidden ? "studio-hidden" : ""}`} style={{ zIndex }} aria-hidden={hidden} onMouseDown={(e) => e.target === e.currentTarget && close()}>
       <div
         className={`studio ${drag ? "dragging" : ""}`}
         role="dialog"
         aria-label={`Image studio: ${v.name}`}
         style={v.club ? ({ "--studio-club": v.club.home.primary, "--studio-club-2": v.club.home.secondary } as React.CSSProperties) : undefined}
-        onDragOver={(e) => {
+        onDragEnter={(e) => {
+          if (!e.dataTransfer.types.includes("Files")) return;
           e.preventDefault();
+          dragDepth.current += 1;
           setDrag(true);
         }}
-        onDragLeave={(e) => e.currentTarget === e.target && setDrag(false)}
+        onDragOver={(e) => {
+          if (!e.dataTransfer.types.includes("Files")) return;
+          e.preventDefault();
+        }}
+        onDragLeave={(e) => {
+          if (!e.dataTransfer.types.includes("Files")) return;
+          dragDepth.current = Math.max(0, dragDepth.current - 1);
+          if (dragDepth.current === 0) setDrag(false);
+        }}
         onDrop={(e) => {
           e.preventDefault();
+          dragDepth.current = 0;
           setDrag(false);
+          const file = e.dataTransfer.files?.[0];
+          if (!file) return;
           setMode("upload");
-          upload(e.dataTransfer.files[0]);
+          upload(file);
         }}
       >
         <header className="studio-head">
           <div className="studio-who">
-            <div className="studio-avatar">{v.chosen.face || v.chosen.crest ? <img src={v.pictures.find((p) => p.id === (v.chosen.face ?? v.chosen.crest))?.thumb ?? ""} alt="" /> : fallback}</div>
+            <div className="studio-avatar">{headThumb ? <img src={headThumb} alt="" /> : fallback}</div>
             <div>
               <div className="studio-eyebrow">Image studio</div>
               <h2>{v.name}</h2>
               <div className="studio-sub">
                 {v.role}
-                {v.club && !isClub ? ` · ${v.club.name}` : isSponsor ? ` · ${v.role}` : ""}
+                {v.club && !isClub ? ` · ${v.club.name}` : ""}
               </div>
             </div>
           </div>
@@ -403,27 +562,33 @@ export default function StudioDialog({
           {/* ------------------------------------------------ the stage */}
           <section className="studio-stage">
             <div
+              ref={canvasRef}
               className={`studio-canvas ${reframe ? "reframe" : ""} ${pic && pic.width > pic.height ? "wide" : ""}`}
               onClick={(e) => {
                 if (!reframe || !pic) return;
-                const r = (e.currentTarget as HTMLElement).querySelector("img")?.getBoundingClientRect();
-                if (!r) return;
+                const img = (e.currentTarget as HTMLElement).querySelector<HTMLImageElement>("img.studio-main-img");
+                if (!img) return;
+                const r = renderedImageRect(img);
+                if (!r.width || !r.height) return;
                 const fx = Math.round(((e.clientX - r.left) / r.width) * 100);
                 const fy = Math.round(((e.clientY - r.top) / r.height) * 100);
-                studioApi.update(target, pic.id, { focus: [Math.max(0, Math.min(100, fx)), Math.max(0, Math.min(100, fy))] }).then((x) => apply(x));
+                studioApi
+                  .update(target, pic.id, { focus: [Math.max(0, Math.min(100, fx)), Math.max(0, Math.min(100, fy))] })
+                  .then((x) => apply(x))
+                  .catch((err) => setError(String(err)));
               }}
             >
               {stageImg ? (
-                parentImg ? (
+                comparing ? (
                   <div className="studio-compare" style={{ "--split": `${compare}%` } as React.CSSProperties}>
-                    <img src={parentImg} alt="Before" className="before" />
+                    <img src={parentImg!} alt="Before" className="before" />
                     <img src={stageImg} alt={kindLabel(v, pic!.kind)} className="after" />
                     <input type="range" min={0} max={100} value={compare} onChange={(e) => setCompare(Number(e.target.value))} aria-label="Compare before and after" />
                     <span className="studio-tag left">Before</span>
                     <span className="studio-tag right">After</span>
                   </div>
                 ) : (
-                  <img src={stageImg} alt={kindLabel(v, pic!.kind)} className="studio-main-img" />
+                  <img src={stageImg} alt={kindLabel(v, pic!.kind)} className="studio-main-img" onLoad={measureFocusBox} />
                 )
               ) : (
                 <div className="studio-empty">
@@ -432,7 +597,15 @@ export default function StudioDialog({
                   <p>{isSponsor ? "Create the company's logo, or upload one. It goes on kits, boards and the stadium." : isClub ? "Create a crest, kits and your ground, or upload the club's own." : "Create a portrait, bring the drawn face to life, or upload a photo."}</p>
                 </div>
               )}
-              {reframe && pic && <i className="studio-focus" style={{ left: `${pic.focus[0]}%`, top: `${pic.focus[1]}%` }} />}
+              {reframe && pic && focusBox && (
+                <i
+                  className="studio-focus"
+                  style={{
+                    left: `${focusBox.left + (pic.focus[0] / 100) * focusBox.width}px`,
+                    top: `${focusBox.top + (pic.focus[1] / 100) * focusBox.height}px`,
+                  }}
+                />
+              )}
               {working && (
                 <div className="studio-working">
                   <div className="studio-shimmer" />
@@ -474,40 +647,70 @@ export default function StudioDialog({
                   {!isClub &&
                     v.slots.map(([slot, label]) =>
                       v.chosen[slot] === pic.id ? null : (
-                        <button key={slot} className="studio-primary-sm" onClick={() => studioApi.choose(target, slot, pic.id).then((x) => apply(x))}>
+                        <button
+                          key={slot}
+                          className="studio-primary-sm"
+                          onClick={() => studioApi.choose(target, slot, pic.id).then((x) => apply(x)).catch((e) => setError(String(e)))}
+                        >
                           Use as {label.toLowerCase()}
                         </button>
                       ),
                     )}
                   {isClub && myPresetSlot && v.chosen[myPresetSlot] !== pic.id && (
-                    <button className="studio-primary-sm" onClick={() => studioApi.choose(target, myPresetSlot, pic.id).then((x) => apply(x))}>
+                    <button
+                      className="studio-primary-sm"
+                      onClick={() => studioApi.choose(target, myPresetSlot, pic.id).then((x) => apply(x)).catch((e) => setError(String(e)))}
+                    >
                       Use as {slotLabel(v, myPresetSlot).toLowerCase()}
                     </button>
                   )}
-                  {isClub && (
-                    <select className="studio-select" value="" onChange={(e) => e.target.value && studioApi.choose(target, e.target.value, pic.id).then((x) => apply(x))} aria-label="Use as">
+                  {isClub && v.slots.length > 1 && (
+                    <select
+                      className="studio-select"
+                      value=""
+                      onChange={(e) => e.target.value && studioApi.choose(target, e.target.value, pic.id).then((x) => apply(x)).catch((err) => setError(String(err)))}
+                      aria-label="Use as"
+                    >
                       <option value="">Use as…</option>
                       {v.slots.map(([s, l]) => (
                         <option key={s} value={s}>
-                          {l}
+                          {v.chosen[s] === pic.id ? `✓ ${l}` : l}
                         </option>
                       ))}
                     </select>
                   )}
+                  {parentImg && (
+                    <button
+                      className={`studio-icon-btn ${comparing ? "on" : ""}`}
+                      onClick={() => {
+                        setReframe(false);
+                        setShowCompare((c) => !c);
+                      }}
+                      data-tip={comparing ? "Hide before/after slider" : "Compare with parent picture"}
+                      aria-label="Compare before and after"
+                    >
+                      <StudioIcon name="layers" />
+                    </button>
+                  )}
                   <button
                     className={`studio-icon-btn ${pic.favourite ? "on" : ""}`}
-                    onClick={() => studioApi.update(target, pic.id, { favourite: !pic.favourite }).then((x) => apply(x))}
+                    onClick={() => studioApi.update(target, pic.id, { favourite: !pic.favourite }).then((x) => apply(x)).catch((e) => setError(String(e)))}
                     data-tip={pic.favourite ? "Starred: kept forever" : "Star: keep it forever"}
                     aria-label="Star"
                   >
                     <StudioIcon name="star" />
                   </button>
                   {!isClub && (
-                    <button className={`studio-icon-btn ${reframe ? "on" : ""}`} onClick={() => setReframe((r) => !r)} data-tip="Reframe: click the picture where the face should be centred" aria-label="Reframe">
+                    <button
+                      className={`studio-icon-btn ${reframe ? "on" : ""}`}
+                      onClick={() => setReframe((r) => !r)}
+                      data-tip="Reframe: click the picture where the face should be centred"
+                      aria-label="Reframe"
+                    >
                       <StudioIcon name="focus" />
                     </button>
                   )}
-                  {pic.source === "generated" && (
+                  {canImprove && (
                     <button
                       className="studio-icon-btn"
                       disabled={!canGenerate || !!busy}
@@ -527,20 +730,44 @@ export default function StudioDialog({
                   <button className={`studio-icon-btn ${info ? "on" : ""}`} onClick={() => setInfo((i) => !i)} data-tip="How it was made" aria-label="Details">
                     <StudioIcon name="info" />
                   </button>
-                  <button
-                    className="studio-icon-btn studio-danger"
-                    onClick={() => {
-                      const next = v.pictures.find((p) => p.id !== pic.id)?.id ?? null;
-                      studioApi.remove(target, pic.id).then((x) => {
-                        apply(x);
-                        setSelected(next);
-                      });
-                    }}
-                    data-tip="Delete this picture"
-                    aria-label="Delete"
-                  >
-                    <StudioIcon name="trash" />
-                  </button>
+                  {confirmDelete ? (
+                    <>
+                      <button
+                        className="studio-primary-sm studio-danger-btn"
+                        onClick={() => {
+                          const removedId = pic.id;
+                          const next = v.pictures.find((p) => p.id !== removedId)?.id ?? null;
+                          setConfirmDelete(false);
+                          studioApi
+                            .remove(target, removedId)
+                            .then((x) => {
+                              setFull((f) => {
+                                const copy = { ...f };
+                                delete copy[removedId];
+                                return copy;
+                              });
+                              apply(x);
+                              setSelected(next);
+                            })
+                            .catch((e) => setError(String(e)));
+                        }}
+                      >
+                        Delete?
+                      </button>
+                      <button className="studio-icon-btn" onClick={() => setConfirmDelete(false)} aria-label="Cancel delete" data-tip="Cancel">
+                        <StudioIcon name="close" />
+                      </button>
+                    </>
+                  ) : (
+                    <button
+                      className="studio-icon-btn studio-danger"
+                      onClick={() => setConfirmDelete(true)}
+                      data-tip="Delete this picture"
+                      aria-label="Delete"
+                    >
+                      <StudioIcon name="trash" />
+                    </button>
+                  )}
                 </div>
               </div>
             )}
@@ -593,7 +820,7 @@ export default function StudioDialog({
                 <h4>Style</h4>
                 <div className="studio-styles">
                   {v.styles.map((s) => (
-                    <button key={s.key} className={`studio-style s-${s.key} ${style === s.key ? "active" : ""}`} onClick={() => setStyle(s.key)}>
+                    <button key={s.key} className={`studio-style s-${s.key} ${style === s.key ? "active" : ""}`} onClick={() => pickStyle(s.key)}>
                       {s.label}
                     </button>
                   ))}

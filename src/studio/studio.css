@@ -3,7 +3,7 @@
 .studio-backdrop {
   position: fixed;
   inset: 0;
-  z-index: 300;
+  z-index: 1000;
   display: grid;
   place-items: center;
   background: radial-gradient(1200px 700px at 30% 0%, rgba(40, 60, 110, 0.35), transparent 60%), rgba(4, 7, 14, 0.78);
@@ -1089,6 +1089,17 @@
   background: rgba(255, 255, 255, 0.28);
 }
 
+.studio-frame.compact .studio-frame-bar {
+  gap: 2px;
+  padding: 10px 2px 3px;
+}
+
+.studio-frame.compact .studio-frame-bar button {
+  width: 19px;
+  height: 19px;
+  border-radius: 5px;
+}
+
 .studio-frame::after {
   content: "";
   position: absolute;
@@ -1121,8 +1132,8 @@
 .studio-tile {
   border-radius: 12px;
   overflow: hidden;
-  border: 1px solid var(--line, rgba(127, 127, 127, 0.25));
-  background: var(--panel-2, rgba(127, 127, 127, 0.06));
+  border: 1px solid var(--border, rgba(127, 127, 127, 0.25));
+  background: var(--surface-2, rgba(127, 127, 127, 0.06));
   transition:
     transform 0.12s,
     box-shadow 0.12s;
@@ -1178,7 +1189,7 @@
   gap: 4px;
   padding: 6px 8px;
   font-size: 12.5px;
-  border-top: 1px solid var(--line, rgba(127, 127, 127, 0.2));
+  border-top: 1px solid var(--border, rgba(127, 127, 127, 0.2));
 }
 
 .studio-tile-foot > span:first-child {
@@ -1276,7 +1287,7 @@ img.crest.studio-crest {
   align-items: start;
   padding: 8px 10px;
   border-radius: 10px;
-  border: 1px solid var(--line, rgba(127, 127, 127, 0.25));
+  border: 1px solid var(--border, rgba(127, 127, 127, 0.25));
   cursor: pointer;
 }
 
@@ -1395,7 +1406,7 @@ img.crest.studio-crest {
   position: fixed;
   right: 18px;
   bottom: 52px;
-  z-index: 250;
+  z-index: 1900;
   display: grid;
   gap: 10px;
   width: 340px;
@@ -1597,7 +1608,7 @@ img.crest.studio-crest {
   width: auto;
 }
 
-.studio-badge {
+.studio-mini-badge {
   pointer-events: auto;
   position: relative;
   display: grid;
@@ -1614,7 +1625,7 @@ img.crest.studio-crest {
   animation: studio-rise 0.25s ease;
 }
 
-.studio-badge > svg {
+.studio-mini-badge > svg {
   position: absolute;
   inset: 2px;
   width: 44px;
@@ -1622,33 +1633,33 @@ img.crest.studio-crest {
   transform: rotate(-90deg);
 }
 
-.studio-badge circle {
+.studio-mini-badge circle {
   fill: none;
   stroke-width: 3.5;
 }
 
-.studio-badge .track {
+.studio-mini-badge .track {
   stroke: rgba(255, 255, 255, 0.12);
 }
 
-.studio-badge .ring {
+.studio-mini-badge .ring {
   stroke: #8b7bff;
   stroke-linecap: round;
   transition: stroke-dasharray 0.4s ease;
 }
 
-.studio-badge.done .ring {
+.studio-mini-badge.done .ring {
   stroke: #3ccf8e;
 }
 
-.studio-badge.done {
+.studio-mini-badge.done {
   color: #3ccf8e !important;
   box-shadow:
     0 10px 26px rgba(0, 0, 0, 0.4),
     0 0 0 3px rgba(60, 207, 142, 0.25);
 }
 
-.studio-badge.failed {
+.studio-mini-badge.failed {
   color: #f07070 !important;
 }
 
@@ -1725,7 +1736,7 @@ img.crest.studio-crest {
   justify-content: space-between;
   margin-top: 10px;
   padding: 10px 12px;
-  border: 1px solid var(--line, #d9ddd6);
+  border: 1px solid var(--border, rgba(127, 127, 127, 0.25));
   border-radius: 8px;
 }
 
@@ -1756,7 +1767,7 @@ img.crest.studio-crest {
 
 /* The browser: search, filters and drawing in bulk */
 .studio.studio-browser {
-  grid-template-rows: auto 1fr;
+  grid-template-rows: auto auto 1fr;
 }
 
 .studio-browse-body {
@@ -1945,11 +1956,6 @@ img.crest.studio-crest {
   }
 }
 
-/* Above the studio, which it is opened from. */
-.studio-backdrop.studio-browse-backdrop {
-  z-index: 320;
-}
-
 .studio-browse-mark {
   display: grid;
   place-items: center;
@@ -1962,7 +1968,7 @@ img.crest.studio-crest {
 
 /* Kit designer (Club info). */
 .kit-designer .kit-designer-body { display: flex; gap: 24px; align-items: flex-start; margin: 8px 0 12px; }
-.kit-designer .kit-designer-preview { padding: 12px 24px; border-radius: 10px; background: var(--panel-2, #0002); }
+.kit-designer .kit-designer-preview { padding: 12px 24px; border-radius: 10px; background: var(--surface-2, rgba(127, 127, 127, 0.08)); }
 .kit-designer .kit-designer-controls { display: grid; grid-template-columns: repeat(2, minmax(160px, 1fr)); gap: 10px 16px; flex: 1; }
 .kit-designer .kit-colour input[type="color"] { width: 44px; height: 30px; padding: 0; border: none; background: none; cursor: pointer; }
 .kit-designer .kit-designer-all { grid-column: 1 / -1; display: flex; gap: 8px; }
@@ -2105,4 +2111,30 @@ img.crest.studio-crest {
 .canvas-editor-sliders input[type="range"] {
   width: 100%;
   accent-color: var(--s-glow, #7c6cff);
+}
+
+.studio .studio-danger-btn {
+  background: linear-gradient(135deg, #d9464a, #b92b32) !important;
+  color: #fff !important;
+  border-color: transparent !important;
+}
+
+.studio .studio-danger-btn:hover {
+  filter: brightness(1.08);
+}
+
+/* Protect dark Studio form controls from light/V3 global form overrides. */
+[data-ui-version="v3"] .studio .studio-text,
+[data-ui-version="v3"] .studio .studio-input,
+[data-ui-version="v3"] .studio .studio-select {
+  background: var(--s-raise);
+  color: var(--s-text);
+  border-color: var(--s-line);
+}
+
+[data-ui-version="v3"] .studio .canvas-editor-sliders input[type="range"] {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
 }

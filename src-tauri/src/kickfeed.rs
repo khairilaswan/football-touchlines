@@ -388,33 +388,45 @@ pub async fn kickfeed_draw(
     let r = studio::feed_picture(&handle, &p, &state, &s, target, &preset, &scene, &with, id).await;
     match r {
         Ok(png) => {
-            let dir = studio::feed_dir(&p, seed);
-            std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-            let file = format!("{id}.png");
-            std::fs::write(dir.join(&file), &png).map_err(|e| format!("Could not save the photo: {e}"))?;
-            // Into the gallery of each person in the photo, too.
-            let people: Vec<_> = std::iter::once(target).chain(with.iter().copied()).collect();
-            studio::keep_feed_photo(&p, seed, &people, &png, &scene, id);
-            with_career(&state, |_, c, _| {
-                words::picture_done(c, id, Some(file.clone()));
+            let mut still_same_world = false;
+            with_career(&state, |w, c, _| {
+                if w.meta.seed != seed {
+                    return Ok(());
+                }
+                still_same_world = true;
+                let dir = studio::feed_dir(&p, seed);
+                std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+                let file = format!("{id}.png");
+                std::fs::write(dir.join(&file), &png).map_err(|e| format!("Could not save the photo: {e}"))?;
+                // Into the gallery of each person in the photo, too.
+                let people: Vec<_> = std::iter::once(target).chain(with.iter().copied()).collect();
+                studio::keep_feed_photo(&p, seed, &people, &png, &scene, id);
+                words::picture_done(c, id, Some(file));
                 if auto.unwrap_or(false) {
                     words::count_picture(c);
                 }
                 Ok(())
             })?;
-            let _ = handle.emit("kickfeed-changed", ());
-            Ok(Some(studio::png_url(&png)))
+            if still_same_world {
+                let _ = handle.emit("kickfeed-changed", ());
+                Ok(Some(studio::png_url(&png)))
+            } else {
+                Ok(None)
+            }
         }
         Err(e) => {
             // A busy studio is not a failure: the photo can be drawn later.
             let busy = e.contains("already drawing");
             if !busy {
-                with_career(&state, |_, c, _| {
+                let _ = with_career(&state, |w, c, _| {
+                    if w.meta.seed != seed {
+                        return Ok(());
+                    }
                     if let Some(ph) = c.kickfeed.post_mut(id).and_then(|x| x.photo.as_mut()) {
                         ph.state = if e == "Cancelled." { PhotoState::Idle } else { PhotoState::Failed };
                     }
                     Ok(())
-                })?;
+                });
             }
             Err(e)
         }
