@@ -99,6 +99,8 @@ pub fn presets(target: Target) -> Vec<Preset> {
             preset("action", "Action", "Full flight on the pitch, in the moment that suits their position.", "action", WIDE, "banner"),
             preset("celebration", "Celebration", "Wheeling away after a goal, the crowd on its feet behind.", "celebration", WIDE, "banner"),
             preset("pose", "Photo shoot", "Arms folded in the new kit, like an official squad photo.", "pose", TALL, "face"),
+            preset("signing", "Signing day", "Holding up the club shirt and scarf at the stadium.", "celebration", WIDE, "banner"),
+            preset("training", "Training pitch", "Putting the work in on the training ground in club training wear.", "action", WIDE, "banner"),
             preset("background", "Background", "A wide, moody banner for the top of the profile.", "background", WIDE, "banner"),
         ],
         Target::Staff(_) => vec![
@@ -129,6 +131,7 @@ pub fn presets(target: Target) -> Vec<Preset> {
                 preset("training_top", "Training top", "The training top, with the training wear sponsor.", "kit", SQUARE, "training_top"),
                 preset("stadium", "Stadium", "The ground from outside, on a match day.", "stadium", WIDE, "stadium"),
                 preset("stadium_inside", "Inside the stadium", "The stands and the pitch under the floodlights.", "stadium", WIDE, "stadium_inside"),
+                preset("matchday_poster", "Matchday poster", "A dramatic matchday graphic in club colours.", "sparkle", TALL, "matchday_poster"),
             ];
             for k in FacilityKind::ALL {
                 if matches!(k, FacilityKind::Stadium) {
@@ -408,6 +411,20 @@ fn action_for(position: Option<Position>) -> &'static str {
     }
 }
 
+/// Regional stadium architectural character based on club nation code.
+fn stadium_arch_words(nation: &str) -> &'static str {
+    match nation.to_uppercase().as_str() {
+        "ENG" | "SCO" | "WAL" | "NIR" | "IRL" => "traditional British ground with tight pitchside stands, brick facades and cantilevered steel roofs",
+        "ESP" | "ITA" | "POR" | "GRE" | "TUR" => "Mediterranean concrete bowl tiers baked in warm air, steep terraces and dramatic floodlight pylons",
+        "GER" | "AUT" | "SUI" | "NED" | "BEL" | "DEN" | "SWE" | "NOR" => "modern European stadium with clean glass-and-steel facade, steep safe-standing end and sleek overhanging roof",
+        "FRA" => "sleek contemporary French arena with sweeping roof curves and vibrant flags",
+        "BRA" | "ARG" | "COL" | "URU" | "CHI" => "passionate South American cauldron with steep open concrete tiers, hanging banners and towering floodlights",
+        "JPN" | "KOR" => "crisp modern East Asian stadium with sculptural roof arches and immaculate pitch surrounds",
+        "USA" | "CAN" | "MEX" => "modern soccer-specific stadium with open concourses, bold supporters' terrace and bright LED fascia",
+        _ => "authentic professional football stadium architecture with floodlight towers and colourful supporters' flags",
+    }
+}
+
 /// The prompt for a new picture of `kind` for `target`.
 pub fn prompt(world: &World, career: Option<&Career>, target: Target, kind: &str, style_key: &str, extra: &str, variation: u32) -> Option<Prompt> {
     let p = presets(target).into_iter().find(|p| p.key == kind)?;
@@ -433,6 +450,7 @@ pub fn prompt(world: &World, career: Option<&Career>, target: Target, kind: &str
             let colours = club_colours_words(world, Some(id)).unwrap_or_else(|| "club colours".into());
             let away = kit_words(world, Some(id), true).unwrap_or_else(|| "contrasting colours".into());
             let stadium = world.stadium(c.stadium_id);
+            let arch = stadium_arch_words(&c.nation);
             let sponsor = shirt_sponsor(world, career, id).map(|s| format!(" with the sponsor name \"{s}\" across the chest")).unwrap_or_default();
             use crate::career::commercial::Slot as S;
             let maker = sponsor_in(world, career, id, S::KitSupplier).map(|s| format!(", made by {}", s.name)).unwrap_or_default();
@@ -477,7 +495,7 @@ pub fn prompt(world: &World, career: Option<&Career>, target: Target, kind: &str
                     let cap = stadium.map(|s| s.capacity).unwrap_or(10_000);
                     let naming = naming.as_ref().map(|s| format!(" The name \"{}\" in big letters on the front of the main stand.", s.name)).unwrap_or_default();
                     format!(
-                        "{}, the home football stadium of {} in {}: {}, seen from outside on a match day, fans in {colours} scarves walking up, flags, \
+                        "{}, the home football stadium of {} in {}: {}, {arch}, seen from outside on a match day, fans in {colours} scarves walking up, flags, \
                          golden hour.{naming}",
                         stadium.map(|s| s.name.as_str()).unwrap_or("The stadium"),
                         c.name,
@@ -489,12 +507,17 @@ pub fn prompt(world: &World, career: Option<&Career>, target: Target, kind: &str
                     let cap = stadium.map(|s| s.capacity).unwrap_or(10_000);
                     let crowd = if cap <= 8_000 { "a few thousand fans" } else { "stands full of fans" };
                     format!(
-                        "Inside {}: {}, {crowd} in {colours}, the pitch perfectly striped, floodlights on at dusk, wide angle from the {}.",
+                        "Inside {}: {}, {arch}, {crowd} in {colours}, the pitch perfectly striped, floodlights on at dusk, wide angle from the {}.",
                         stadium.map(|s| s.name.as_str()).unwrap_or("the stadium"),
                         capacity_words(cap),
                         if cap > 18_000 { "upper tier" } else { "back of a stand" }
                     )
                 }
+                "matchday_poster" => format!(
+                    "Dramatic matchday poster for {} at {}, {colours} stadium smoke and spotlights piercing a twilight sky, empty glowing pitch below, bold sports graphic poster composition with clean space at top for match title.",
+                    c.name,
+                    stadium.map(|s| s.name.as_str()).unwrap_or("their home ground")
+                ),
                 other => {
                     let name = other.strip_prefix("facility_").unwrap_or(other).replace('_', " ");
                     let state = facility_words(world, career, id, other);
@@ -525,11 +548,12 @@ pub fn prompt(world: &World, career: Option<&Career>, target: Target, kind: &str
             let ground = stadium.map(|s| format!(" at {s}")).unwrap_or_default();
             let who = l.words;
             let role_clause = if l.role.contains("coach") && !l.is_board { String::new() } else { format!(", a {}", l.role) };
+            let gk_gloves = if is_gk { ", wearing goalkeeper gloves" } else { "" };
             match kind {
                 "portrait" => match target {
                     Target::Player(_) => format!(
                         "Head and shoulders portrait of {who}{}, facing the camera, confident look, plain studio backdrop.",
-                        wearing(if is_gk { "goalkeeper shirt" } else { "football shirt" })
+                        wearing(if is_gk { "long-sleeved goalkeeper shirt" } else { "football shirt" })
                     ),
                     Target::Staff(_) if l.is_board => {
                         format!("Head and shoulders portrait of {who}{role_clause}, in a tailored dark suit, facing the camera, plain studio backdrop.")
@@ -548,8 +572,17 @@ pub fn prompt(world: &World, career: Option<&Career>, target: Target, kind: &str
                     wearing(if is_gk { "goalkeeper kit" } else { "football kit" })
                 ),
                 "pose" => format!(
-                    "Official squad photo of {who}{}, arms folded, slight smile, three-quarter body, clean gradient backdrop in the club colours.",
+                    "Official squad photo of {who}{}{gk_gloves}, arms folded, slight smile, three-quarter body, clean gradient backdrop in the club colours.",
                     wearing(if is_gk { "goalkeeper kit" } else { "football kit" })
+                ),
+                "signing" => format!(
+                    "Official club signing day photo of {who}{}, smiling proudly and holding up a {} scarf on the touchline{ground}, empty seats and pitch behind, crisp daylight.",
+                    wearing(if is_gk { "goalkeeper shirt" } else { "football shirt" }),
+                    plain_colours.clone().unwrap_or_else(|| "club".into())
+                ),
+                "training" => format!(
+                    "Wide candid shot of {who}{} running drills with a football on a lush green training pitch, cones and training facility in the background, crisp morning light.",
+                    wearing_colours("training top")
                 ),
                 "touchline" => format!("Wide shot of {who}{role_clause}{}, shouting instructions from the technical area{ground}, pointing, match under the floodlights.", wearing_colours("club jacket")),
                 "press" => format!("Wide shot of {who}{role_clause}, speaking at a press conference table with microphones, sponsor boards behind, camera flashes."),
@@ -694,7 +727,11 @@ pub fn brand_steps(world: &World, career: Option<&Career>, club: Id) -> Vec<(&'s
 /// (picture 1) into a product photo. `missing` are sponsors with no logo
 /// picture yet, whose names should be printed instead.
 pub fn kit_photo_prompt(kind: &str, missing: &[&BrandPart]) -> String {
-    let what = if kind == "training_top" { "football training top" } else { "football shirt" };
+    let what = match kind {
+        "training_top" => "football training top",
+        "kit_keeper" => "long-sleeved football goalkeeper shirt with ribbed cuffs",
+        _ => "football shirt",
+    };
     let mut text = format!(
         "Picture 1 is a flat design of a {what}. Turn it into a realistic product photo of exactly this {what}: front view, on a plain light grey studio \
          background, natural fabric folds, stitching and a soft sheen. Keep the colours, the pattern, the collar and every badge and logo exactly where they are \
@@ -762,7 +799,7 @@ pub struct Recipe {
     pub hint: &'static str,
     pub icon: &'static str,
     /// Extra pictures the UI should send along, in order: "kit_home",
-    /// "kit_away", "crest".
+    /// "kit_away", "kit_third", "kit_keeper", "training_top", "crest".
     pub refs: Vec<&'static str>,
 }
 
@@ -772,20 +809,26 @@ pub fn recipes(target: Target) -> Vec<Recipe> {
     let mut v = Vec::new();
     if matches!(target, Target::Sponsor(_)) {
         v.push(r("restyle", "Restyle", "Keep the design, change the look: cleaner, bolder or vintage.", "sparkle", &[]));
+        v.push(r("remove_bg", "Clean white backdrop", "Isolate the logo cleanly on a pure white background.", "background", &[]));
         v.push(r("free", "Free edit", "Describe any change in your own words.", "wand", &[]));
         return v;
     }
     if target.is_club() {
         v.push(r("restyle", "Restyle", "Keep the design, change the look: cleaner, bolder or vintage.", "sparkle", &[]));
         v.push(r("night", "Night match", "Floodlights, dusk sky, the stands lit up.", "night", &[]));
+        v.push(r("remove_bg", "Clean studio backdrop", "Isolate the crest or shirt cleanly on a plain studio background.", "background", &[]));
         v.push(r("free", "Free edit", "Describe any change in your own words.", "wand", &[]));
         return v;
     }
     v.push(r("kit_home", "Club home kit", "Dress them in your club's home shirt, with the crest and shirt sponsor.", "kit", &["kit_home", "crest"]));
     v.push(r("kit_away", "Club away kit", "The same, in the away shirt.", "kit", &["kit_away", "crest"]));
+    v.push(r("kit_third", "Club third kit", "Dress them in the club's third kit.", "kit", &["kit_third", "crest"]));
+    v.push(r("kit_keeper", "Goalkeeper kit", "Dress them in the club's long-sleeved goalkeeper shirt.", "kit", &["kit_keeper", "crest"]));
+    v.push(r("training_top", "Training top", "Put them in the club's quarter-zip training top.", "kit", &["training_top", "crest"]));
     v.push(r("suit", "Club suit", "A tailored club suit and tie with the crest on the pocket.", "suit", &["crest"]));
     v.push(r("stadium", "At the stadium", "Swap the background for your stadium on match day.", "stadium", &[]));
     v.push(r("trophy", "Lifting a trophy", "Holding a gleaming trophy aloft, confetti falling.", "trophy", &[]));
+    v.push(r("remove_bg", "Clean studio backdrop", "Keep the person cleanly isolated on a plain neutral studio backdrop.", "background", &[]));
     v.push(r("to_life", "Bring the 2D face to life", "Turn the game's drawn face into a photo of the same person.", "sparkle", &[]));
     v.push(r("free", "Free edit", "Describe any change in your own words.", "wand", &[]));
     v
@@ -806,12 +849,25 @@ pub fn edit_prompt(world: &World, career: Option<&Career>, target: Target, recip
     let keep = " Keep the person's face, identity, skin tone, hairstyle and expression exactly the same.";
     let extra = extra.trim();
     let text = match recipe {
-        "kit_home" | "kit_away" => format!(
+        "kit_home" | "kit_away" | "kit_third" => format!(
             "Dress the person in picture 1 in the {name} football shirt shown in picture 2, with the club crest from picture 3 on the wearer's left chest.{sponsor_line}{keep} Natural fabric folds and lighting."
+        ),
+        "kit_keeper" => format!(
+            "Dress the person in picture 1 in the {name} long-sleeved goalkeeper shirt shown in picture 2, with the club crest from picture 3 on the wearer's left chest.{sponsor_line}{keep} Natural fabric folds and lighting."
+        ),
+        "training_top" => format!(
+            "Dress the person in picture 1 in the {name} football training top shown in picture 2, with the club crest from picture 3 on the wearer's left chest.{keep} Natural fabric folds and lighting."
         ),
         "suit" => format!("Dress the person in picture 1 in a tailored dark club suit with a tie, the {name} crest from picture 2 embroidered on the breast pocket.{keep}"),
         "stadium" => format!("Replace the background of picture 1 with {stadium} on a match day, packed stands softly out of focus.{keep} Match the lighting to the new background."),
         "trophy" => format!("Show the person in picture 1 lifting a gleaming silver trophy above their head, golden confetti falling, celebrating with {name}.{keep}"),
+        "remove_bg" => {
+            if target.is_club() {
+                "Isolate the main subject of picture 1 cleanly on a pure solid white background, crisp sharp edges, zero background clutter or shadows.".to_string()
+            } else {
+                format!("Keep the person in picture 1 cleanly isolated against a smooth plain neutral studio grey backdrop, soft studio lighting, crisp edges.{keep}")
+            }
+        }
         "to_life" => "Turn the drawn face in picture 1 into a realistic photo of the same person: same skin tone, hair colour and style, face shape and shirt colours. Studio portrait, sharp focus.".to_string(),
         "restyle" => "Redraw picture 1 with the same design and colours, but cleaner and more premium, crisp edges, professional finish.".to_string(),
         "night" => "Make picture 1 a night scene: dusk sky, floodlights on, warm glow from the stands. Keep everything else the same.".to_string(),

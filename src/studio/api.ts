@@ -7,12 +7,45 @@ export const studioApi = {
   image: (target: Target, id: string) => invoke<string>("studio_image", { target, id }),
   job: () => invoke<StudioJob | null>("studio_job"),
   art: (target: Target, slot: string, full = false) => invoke<{ url: string; focus: [number, number] } | null>("studio_art", { target, slot, full }),
-  generate: (target: Target, kind: string, style: string, extra: string, count: number, quality: ImageQuality) =>
-    invoke<StudioView>("studio_generate", { target, kind, style, extra, count, quality }),
+  generate: (
+    target: Target,
+    kind: string,
+    style: string,
+    extra: string,
+    count: number,
+    quality: ImageQuality,
+    opts?: { seed?: number | null; negative?: string | null },
+  ) =>
+    invoke<StudioView>("studio_generate", {
+      target,
+      kind,
+      style,
+      extra,
+      count,
+      quality,
+      seed: opts?.seed ?? null,
+      negative: opts?.negative ?? null,
+    }),
   edit: (
     target: Target,
-    args: { source: string | null; sourceData: string | null; recipe: string; extra: string; refs: string[]; kind: string | null; quality: ImageQuality },
-  ) => invoke<StudioView>("studio_edit", { target, ...args }),
+    args: {
+      source: string | null;
+      sourceData: string | null;
+      recipe: string;
+      extra: string;
+      refs: string[];
+      kind: string | null;
+      quality: ImageQuality;
+      seed?: number | null;
+      negative?: string | null;
+    },
+  ) =>
+    invoke<StudioView>("studio_edit", {
+      target,
+      ...args,
+      seed: args.seed ?? null,
+      negative: args.negative ?? null,
+    }),
   improve: (target: Target, id: string) => invoke<StudioView>("studio_improve", { target, id }),
   cancel: () => invoke<void>("studio_cancel"),
   prefs: (p: { quality?: ImageQuality; style?: string }) => invoke<void>("studio_prefs", { quality: p.quality ?? null, style: p.style ?? null }),
@@ -22,7 +55,10 @@ export const studioApi = {
   kinds: (who: BrowseWho) => invoke<{ key: string; label: string }[]>("studio_kinds", { who }),
   bulkPlan: (bulk: BulkRequest) => invoke<BulkPlan>("studio_bulk_plan", { bulk }),
   bulk: (bulk: BulkRequest) => invoke<BulkPlan>("studio_bulk", { bulk }),
-  quickBatch: (preset: "starting_xi" | "full_squad" | "staff" | "league_crests", opts?: { skipDone?: boolean; quality?: ImageQuality; style?: string }) =>
+  quickBatch: (
+    preset: "starting_xi" | "full_squad" | "staff" | "league_crests" | "club_kits" | "club_brand",
+    opts?: { skipDone?: boolean; quality?: ImageQuality; style?: string | null },
+  ) =>
     invoke<BulkPlan>("studio_quick_batch", {
       preset,
       skipDone: opts?.skipDone ?? true,
@@ -43,6 +79,7 @@ export const studioApi = {
     invoke<{ imported: number; skipped: number; details: string[] }>("studio_bulk_import", { items, mode }),
   choose: (target: Target, slot: string, id: string | null) => invoke<StudioView>("studio_choose", { target, slot, id }),
   remove: (target: Target, id: string) => invoke<StudioView>("studio_delete", { target, id }),
+  removeMany: (target: Target, ids: string[]) => invoke<StudioView>("studio_delete_many", { target, ids }),
   update: (target: Target, id: string, change: { favourite?: boolean; focus?: [number, number] }) =>
     invoke<StudioView>("studio_update", { target, id, favourite: change.favourite ?? null, focus: change.focus ?? null }),
   exportCopy: (target: Target, id: string) => invoke<string | null>("studio_export", { target, id }),

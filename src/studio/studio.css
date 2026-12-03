@@ -2138,3 +2138,262 @@ img.crest.studio-crest {
   background: transparent;
   box-shadow: none;
 }
+
+/* ---- Tracks 2-4 Studio Polish & Power Features ---- */
+
+.studio-compare-divider {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: var(--split, 50%);
+  width: 2px;
+  transform: translateX(-50%);
+  background: rgba(255, 255, 255, 0.9);
+  box-shadow: 0 0 10px rgba(0, 0, 0, 0.7);
+  pointer-events: none;
+  z-index: 3;
+}
+
+.studio-compare-divider span {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 28px;
+  height: 28px;
+  transform: translate(-50%, -50%);
+  border-radius: 50%;
+  background: rgba(15, 23, 42, 0.92);
+  border: 2px solid #fff;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.45);
+}
+
+.studio-compare-divider span::before,
+.studio-compare-divider span::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  width: 5px;
+  height: 5px;
+  border-top: 2px solid #fff;
+  border-right: 2px solid #fff;
+}
+
+.studio-compare-divider span::before {
+  left: 7px;
+  transform: translateY(-50%) rotate(-135deg);
+}
+
+.studio-compare-divider span::after {
+  right: 7px;
+  transform: translateY(-50%) rotate(45deg);
+}
+
+/* Live Reframe multi-aspect crop preview strip */
+.studio-crop-previews {
+  position: absolute;
+  right: 12px;
+  bottom: 12px;
+  z-index: 4;
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 12px;
+  background: rgba(10, 14, 26, 0.86);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  backdrop-filter: blur(8px);
+}
+
+.studio-crop-item {
+  display: grid;
+  justify-items: center;
+  gap: 3px;
+  font-size: 10px;
+  font-weight: 700;
+  color: var(--s-muted);
+}
+
+.studio-crop-box {
+  overflow: hidden;
+  border-radius: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  background: #000;
+}
+
+.studio-crop-box.sq {
+  width: 44px;
+  height: 44px;
+}
+
+.studio-crop-box.tall {
+  width: 38px;
+  height: 48px;
+}
+
+.studio-crop-box.wide {
+  width: 68px;
+  height: 38px;
+}
+
+.studio-crop-box img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+/* Per-picture seed lock & custom negative controls */
+.studio-seed-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.studio-seed-box {
+  margin-top: 10px;
+  border: 1px solid var(--s-line);
+  border-radius: 10px;
+  padding: 6px 10px;
+  background: rgba(255, 255, 255, 0.02);
+}
+
+.studio-seed-box summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  cursor: pointer;
+  font-size: 11.5px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--s-muted);
+  list-style: none;
+}
+
+.studio-seed-box summary::-webkit-details-marker {
+  display: none;
+}
+
+.studio-seed-pill {
+  font-style: normal;
+  font-size: 11px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--s-glow, #7c6cff) 25%, transparent);
+  color: var(--s-text);
+  text-transform: none;
+}
+
+.studio-seed-fields {
+  display: grid;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.studio-seed-input-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.studio-seed-input-row .studio-input {
+  min-width: 0;
+  flex: 1;
+}
+
+/* Gallery bar: filters + sort + multi-select */
+.studio-gallery-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.studio-gallery-tools {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+}
+
+.studio .studio-sort-select {
+  font-size: 11.5px;
+  padding: 3px 8px;
+  border-radius: 8px;
+}
+
+.studio-thumb.picked {
+  border-color: #f07070;
+  box-shadow: 0 0 0 2px rgba(240, 112, 112, 0.45);
+}
+
+.studio-pick-check {
+  position: absolute;
+  top: 4px;
+  left: 4px;
+  width: 18px;
+  height: 18px;
+  border-radius: 5px;
+  display: grid;
+  place-items: center;
+  font-style: normal;
+  font-size: 11px;
+  font-weight: 800;
+  background: rgba(15, 23, 42, 0.8);
+  border: 1px solid rgba(255, 255, 255, 0.5);
+  color: #fff;
+}
+
+.studio-pick-check.on {
+  background: #d9464a;
+  border-color: #ff9c9e;
+}
+
+/* StudioBrowser coverage bar */
+.studio-coverage {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.studio-coverage-bar {
+  width: 96px;
+  height: 6px;
+  border-radius: 999px;
+  overflow: hidden;
+  background: rgba(255, 255, 255, 0.12);
+}
+
+.studio-coverage-bar i {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, #3ccf8e, #6d8dff);
+  transition: width 0.25s ease;
+}
+
+/* CanvasEditor drag-pan affordances & compact segment buttons */
+.canvas-editor-preview {
+  cursor: grab;
+  max-height: 240px;
+  width: auto;
+  max-width: 100%;
+  touch-action: none;
+}
+
+.canvas-editor-preview.grabbing {
+  cursor: grabbing;
+}
+
+.canvas-editor-tip {
+  font-size: 10.5px;
+  color: var(--s-muted);
+  margin-top: 4px;
+}
+
+.studio-seg.compact-seg button {
+  padding: 5px 7px;
+  font-size: 11px;
+}
+

@@ -8,7 +8,6 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use base64::Engine as _;
 use fsw_ai::hardware::{self, Hardware};
 use fsw_ai::images::{self, ImageCatalogue, ImageConfig, ImageJob, ImageMode, LocalImages, PortraitScope};
 use fsw_ai::keys;
@@ -24,6 +23,7 @@ pub struct PortraitState {
     pub(crate) catalogue: ImageCatalogue,
     hardware: Mutex<Option<Hardware>>,
     pub(crate) local: LocalImages,
+    pub(crate) server: tokio::sync::Mutex<images::SdServer>,
     pub(crate) http: reqwest::Client,
     running: Arc<AtomicBool>,
     installing: AtomicBool,
@@ -64,6 +64,7 @@ impl PortraitState {
             catalogue: ImageCatalogue::load(&dir),
             hardware: Mutex::new(None),
             local: LocalImages::new(&dir),
+            server: tokio::sync::Mutex::new(images::SdServer::default()),
             http: reqwest::Client::builder().connect_timeout(Duration::from_secs(5)).build().unwrap_or_default(),
             running: Arc::new(AtomicBool::new(false)),
             installing: AtomicBool::new(false),
@@ -74,6 +75,11 @@ impl PortraitState {
 
     pub(crate) fn stop_now(&self) {
         self.running.store(false, Ordering::SeqCst);
+    }
+
+    pub(crate) async fn shutdown(&self) {
+        self.stop_now();
+        self.server.lock().await.stop().await;
     }
 
     /// The saved settings, with the built-in model filled in when none was
@@ -138,6 +144,10 @@ pub struct ImageSettings {
     recommended_edit: Option<String>,
     can_edit: bool,
     engine_installed: bool,
+    /// Whether `sd-server` is bundled alongside `sd-cli` for warm-in-memory renders.
+    server_available: bool,
+    /// Model id currently kept warm in `sd-server`, if running.
+    warm_model: Option<String>,
     /// Models whose fast mode (Lightning LoRA) is downloaded.
     fast_ready: Vec<String>,
     models: Vec<(String, bool)>,
@@ -165,10 +175,13 @@ fn settings(p: &PortraitState, app: &AppState) -> ImageSettings {
         }
         _ => (0, 0),
     };
+    let warm_model = p.server.try_lock().ok().and_then(|mut s| s.active_model());
     ImageSettings {
         recommended_edit,
         can_edit: config.can_edit(&p.catalogue),
         engine_installed: p.local.engine_ready(),
+        server_available: p.local.server_path().is_some(),
+        warm_model,
         fast_ready: p.catalogue.models.iter().filter(|m| p.local.lightning_ready(m)).map(|m| m.id.clone()).collect(),
         models: p.catalogue.models.iter().map(|m| (m.id.clone(), p.local.installed(m))).collect(),
         keys: p.catalogue.online.iter().filter_map(|o| keys::masked(&format!("images-{}", o.id)).map(|k| (o.id.clone(), k))).collect(),
@@ -189,13 +202,36 @@ pub fn image_settings(p: State<PortraitState>, app: State<AppState>) -> Result<I
 }
 
 #[tauri::command(async)]
-pub fn image_save(p: State<PortraitState>, app: State<AppState>, config: ImageConfig) -> Result<ImageSettings, String> {
+pub async fn image_save(p: State<'_, PortraitState>, app: State<'_, AppState>, config: ImageConfig) -> Result<ImageSettings, String> {
     config.save(&p.dir).map_err(|e| format!("Could not save the portrait settings: {e}"))?;
     if config.mode == ImageMode::Off {
         p.running.store(false, Ordering::SeqCst);
     }
+    let stop_warm = config.mode != ImageMode::Local || !config.keep_warm;
     *p.config.lock().unwrap_or_else(|e| e.into_inner()) = config;
+    if stop_warm {
+        p.server.lock().await.stop().await;
+    }
     Ok(settings(&p, &app))
+}
+
+/// Unloads the warm local image server to free GPU memory immediately.
+#[tauri::command(async)]
+pub async fn image_unload(p: State<'_, PortraitState>, app: State<'_, AppState>) -> Result<ImageSettings, String> {
+    p.server.lock().await.stop().await;
+    Ok(settings(&p, &app))
+}
+
+/// Tests connectivity to the currently selected image engine.
+#[tauri::command(async)]
+pub async fn image_test(p: State<'_, PortraitState>) -> Result<String, String> {
+    let config = p.config();
+    let api_key = if config.mode == ImageMode::Online {
+        keys::get(&format!("images-{}", config.online_provider))
+    } else {
+        None
+    };
+    images::test_connection(&p.http, &p.local, &p.catalogue, &config, api_key.as_deref()).await
 }
 
 #[tauri::command(async)]
@@ -257,7 +293,7 @@ pub async fn image_fast_install(handle: tauri::AppHandle, p: State<'_, PortraitS
 /// Deletes a downloaded model to free disk space. Files shared with another
 /// downloaded model stay; the studio then uses the next downloaded model.
 #[tauri::command(async)]
-pub fn image_delete(p: State<PortraitState>, app: State<AppState>, s: State<crate::studio::StudioState>, model: String) -> Result<ImageSettings, String> {
+pub async fn image_delete(p: State<'_, PortraitState>, app: State<'_, AppState>, s: State<'_, crate::studio::StudioState>, model: String) -> Result<ImageSettings, String> {
     let m = p.catalogue.model(&model).ok_or("unknown model")?.clone();
     if p.installing.load(Ordering::SeqCst) {
         return Err("A model download is running. Wait for it to finish before deleting models.".into());
@@ -266,6 +302,7 @@ pub fn image_delete(p: State<PortraitState>, app: State<AppState>, s: State<crat
         return Err("A picture is drawing. Delete the model when it is done, or cancel it first.".into());
     }
     let _busy = s.claim_owned().map_err(|_| "A picture is drawing. Delete the model when it is done, or cancel it first.".to_string())?;
+    p.server.lock().await.stop().await;
     p.local.remove(&p.catalogue, &m).map_err(|e| format!("Could not delete {}: {e}", m.name))?;
     {
         let mut c = p.config.lock().unwrap_or_else(|e| e.into_inner());
@@ -277,7 +314,7 @@ pub fn image_delete(p: State<PortraitState>, app: State<AppState>, s: State<crat
     Ok(settings(&p, &app))
 }
 
-/// A cached portrait as a data URL, if one is drawn and still matches the person.
+/// A cached portrait as a studio:// media URL, if one is drawn and still matches the person.
 #[tauri::command(async)]
 pub fn portrait_get(p: State<PortraitState>, app: State<AppState>, subject: Subject) -> Result<Option<String>, String> {
     let (seed, spec) = {
@@ -293,8 +330,7 @@ pub fn portrait_get(p: State<PortraitState>, app: State<AppState>, subject: Subj
     if !cached(&dir, &spec) {
         return Ok(None);
     }
-    let bytes = std::fs::read(dir.join(format!("{}.png", subject.key()))).map_err(|e| e.to_string())?;
-    Ok(Some(format!("data:image/png;base64,{}", base64::engine::general_purpose::STANDARD.encode(bytes))))
+    Ok(Some(crate::studio::portrait_media_url(seed, &subject.key(), spec.version)))
 }
 
 #[tauri::command(async)]
@@ -327,11 +363,21 @@ pub(crate) async fn render(
     let _resting = ai.drawing(here).await;
     match config.mode {
         ImageMode::Local => match config.local_model.as_deref().and_then(|m| p.catalogue.model(m)) {
-            Some(m) => p.local.render(m, job, on_step).await,
+            Some(m) => {
+                if config.keep_warm && p.local.server_path().is_some() {
+                    let mut srv = p.server.lock().await;
+                    match srv.render(&p.local, &p.http, m, job, on_step).await {
+                        Ok(bytes) => return Ok(bytes),
+                        Err(Some(e)) => return Err(e),
+                        Err(None) => {} // Transparent fallback to sd-cli
+                    }
+                }
+                p.local.render(m, job, on_step).await
+            }
             None => Err("Choose a model for this PC first.".into()),
         },
         ImageMode::External => images::render_a1111(&p.http, &config.external_url, job).await,
-        ImageMode::Comfy => images::render_comfy(&p.http, &config.comfy, job).await,
+        ImageMode::Comfy => images::render_comfy_with_progress(&p.http, &config.comfy, job, on_step).await,
         ImageMode::Online => match (p.catalogue.online(&config.online_provider), keys::get(&format!("images-{}", config.online_provider))) {
             (Some(o), Some(k)) => images::render_online(&p.http, o, &k, job).await,
             (Some(o), None) => Err(format!("Add your {} key first.", o.name)),

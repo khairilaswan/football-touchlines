@@ -50,6 +50,7 @@ export default function PortraitSettings({ onClose }: { onClose: () => void }) {
   const [progress, setProgress] = useState<AiProgress | null>(null);
   const [queue, setQueue] = useState<QueueStatus | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [testMsg, setTestMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [deleting, setDeleting] = useState<string | null>(null);
 
   useEffect(() => {
@@ -86,6 +87,7 @@ export default function PortraitSettings({ onClose }: { onClose: () => void }) {
   const run = async (label: string, task: () => Promise<unknown>) => {
     setBusy(label);
     setError(null);
+    setTestMsg(null);
     try {
       await task();
       setS(await api.imageSettings());
@@ -95,6 +97,19 @@ export default function PortraitSettings({ onClose }: { onClose: () => void }) {
     } finally {
       setBusy(null);
       setProgress(null);
+    }
+  };
+  const testEngine = async () => {
+    setBusy("Testing connection");
+    setError(null);
+    setTestMsg(null);
+    try {
+      const msg = await api.imageTest();
+      setTestMsg({ ok: true, text: msg });
+    } catch (e) {
+      setTestMsg({ ok: false, text: String(e) });
+    } finally {
+      setBusy(null);
     }
   };
   const cfg = s.config;
@@ -200,6 +215,33 @@ export default function PortraitSettings({ onClose }: { onClose: () => void }) {
               </button>
             )}
             {model && s.engine_installed && downloaded(model.id) && <p className="small">Ready.</p>}
+            {s.server_available && (
+              <div className="studio-fast">
+                <div>
+                  <strong>Keep model warm in memory (sd-server)</strong>
+                  <p className="muted small">
+                    Skips reloading weights between pictures for much faster batches and variations.
+                    {s.warm_model ? ` Currently loaded: ${s.warm_model}.` : " Loads on first render and unloads when you exit."}
+                  </p>
+                </div>
+                <div className="row tight">
+                  <label className="studio-fast-toggle">
+                    <input
+                      type="checkbox"
+                      checked={cfg.keep_warm ?? true}
+                      disabled={!!busy}
+                      onChange={(e) => save({ ...cfg, keep_warm: e.target.checked })}
+                    />{" "}
+                    On
+                  </label>
+                  {s.warm_model && (
+                    <button className="secondary small" disabled={!!busy} onClick={() => run("Unloading model", () => api.imageUnload())}>
+                      Unload now
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
             {model?.lightning && downloaded(model.id) && (
               <div className="studio-fast">
                 <div>
@@ -362,8 +404,14 @@ export default function PortraitSettings({ onClose }: { onClose: () => void }) {
           </details>
         )}
         {busy && <p className="muted small">{busy}…</p>}
+        {testMsg && <p className={testMsg.ok ? "small" : "error small"}>{testMsg.ok ? "✓ " : "✕ "}{testMsg.text}</p>}
         {error && <p className="error">{error}</p>}
-        <div className="row end">
+        <div className="row end tight">
+          {cfg.mode !== "off" && (
+            <button className="secondary" disabled={!!busy} onClick={testEngine}>
+              Test connection
+            </button>
+          )}
           <button onClick={onClose}>Done</button>
         </div>
     </Modal>

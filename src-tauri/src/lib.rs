@@ -1323,10 +1323,13 @@ pub fn run() {
             studio::studio_upload,
             studio::studio_choose,
             studio::studio_delete,
+            studio::studio_delete_many,
             studio::studio_update,
             studio::studio_export,
             portraits::image_settings,
             portraits::image_save,
+            portraits::image_unload,
+            portraits::image_test,
             portraits::image_set_key,
             portraits::image_clear_key,
             portraits::image_install,
@@ -1409,6 +1412,7 @@ pub fn run() {
             dynamics_add_mentoring,
             dynamics_remove_mentoring
         ])
+        .register_uri_scheme_protocol("studio", |ctx, req| studio::handle_protocol(ctx.app_handle(), req.uri().path()))
         .setup(|app| {
             let dir = app.path().app_data_dir()?;
             std::fs::create_dir_all(&dir)?;
@@ -1432,7 +1436,8 @@ pub fn run() {
             if let tauri::RunEvent::Exit = event {
                 // Stop any active image studio or portrait queue runs immediately.
                 app.state::<studio::StudioState>().cancel_now();
-                app.state::<portraits::PortraitState>().stop_now();
+                let portraits = app.state::<portraits::PortraitState>();
+                tauri::async_runtime::block_on(portraits.shutdown());
                 // Autosaves still on the background worker finish first;
                 // then closing the window keeps the progress in an autosave.
                 jobs::flush();

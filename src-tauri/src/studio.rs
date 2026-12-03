@@ -320,8 +320,136 @@ fn remove_files(dir: &Path, id: &str) {
     let _ = std::fs::remove_file(dir.join(format!("{id}.thumb.png")));
 }
 
-fn thumb(dir: &Path, id: &str) -> Option<String> {
-    std::fs::read(dir.join(format!("{id}.thumb.png"))).ok().map(|b| data_url(&b))
+/// Base origin for our custom `studio://` Tauri URI protocol (Tauri 2 uses
+/// `http://studio.localhost` on Windows WebView2 and `studio://localhost` on Linux/macOS).
+fn media_origin() -> &'static str {
+    if cfg!(windows) {
+        "http://studio.localhost"
+    } else {
+        "studio://localhost"
+    }
+}
+
+/// Validates a target directory key such as `user`, `player-12`, `club-3`, `sponsor-7`.
+fn valid_target_key(key: &str) -> bool {
+    if key == "user" {
+        return true;
+    }
+    let Some((prefix, id)) = key.split_once('-') else { return false };
+    matches!(prefix, "player" | "staff" | "owner" | "agent" | "journalist" | "referee" | "club" | "sponsor")
+        && !id.is_empty()
+        && id.len() <= 20
+        && id.bytes().all(|b| b.is_ascii_digit())
+}
+
+/// Validates a legacy portrait subject key such as `player-12`, `staff-4`, `owner-2`.
+fn valid_subject_key(key: &str) -> bool {
+    let Some((prefix, id)) = key.split_once('-') else { return false };
+    matches!(prefix, "player" | "staff" | "owner") && !id.is_empty() && id.len() <= 20 && id.bytes().all(|b| b.is_ascii_digit())
+}
+
+/// Returns a zero-IPC `studio://` URL for a gallery picture or thumbnail.
+pub(crate) fn media_url(seed: u64, target: Target, id: &str, is_thumb: bool) -> String {
+    let variant = if is_thumb { "thumb" } else { "full" };
+    format!("{}/art/{seed}/{}/{id}/{variant}", media_origin(), target.key())
+}
+
+/// Returns a zero-IPC `studio://` URL for a legacy cached portrait.
+pub(crate) fn portrait_media_url(seed: u64, subject_key: &str, version: u64) -> String {
+    format!("{}/portrait/{seed}/{subject_key}?v={version}", media_origin())
+}
+
+fn http_response(status: u16, content_type: &str, body: Vec<u8>, immutable: bool) -> tauri::http::Response<Vec<u8>> {
+    let mut b = tauri::http::Response::builder()
+        .status(status)
+        .header("Content-Type", content_type)
+        .header("Access-Control-Allow-Origin", "*");
+    if immutable {
+        b = b.header("Cache-Control", "public, max-age=31536000, immutable");
+    }
+    b.body(body).unwrap_or_else(|_| tauri::http::Response::new(Vec::new()))
+}
+
+/// Serves studio images and thumbnails directly over the `studio://` custom protocol,
+/// eliminating base64 IPC payloads and enabling native WebView image caching.
+pub(crate) fn handle_protocol(app: &tauri::AppHandle, uri_path: &str) -> tauri::http::Response<Vec<u8>> {
+    let Some(p) = app.try_state::<PortraitState>() else {
+        return http_response(503, "text/plain", b"Studio not ready".to_vec(), false);
+    };
+    let clean = uri_path.split('?').next().unwrap_or(uri_path).trim_start_matches('/');
+    let parts: Vec<&str> = clean.split('/').collect();
+    let path = match parts.as_slice() {
+        ["art", seed_str, target_key, id, variant] => {
+            let Ok(seed) = seed_str.parse::<u64>() else {
+                return http_response(400, "text/plain", b"Invalid seed".to_vec(), false);
+            };
+            if !valid_target_key(target_key) || !safe_id(id) || !matches!(*variant, "thumb" | "full") {
+                return http_response(400, "text/plain", b"Invalid studio asset path".to_vec(), false);
+            }
+            let file = if *variant == "thumb" { format!("{id}.thumb.png") } else { format!("{id}.png") };
+            p.cache_dir(seed).join("studio").join(target_key).join(file)
+        }
+        ["portrait", seed_str, subject_key] => {
+            let Ok(seed) = seed_str.parse::<u64>() else {
+                return http_response(400, "text/plain", b"Invalid seed".to_vec(), false);
+            };
+            if !valid_subject_key(subject_key) {
+                return http_response(400, "text/plain", b"Invalid portrait path".to_vec(), false);
+            }
+            p.cache_dir(seed).join(format!("{subject_key}.png"))
+        }
+        _ => return http_response(404, "text/plain", b"Not found".to_vec(), false),
+    };
+    match std::fs::read(&path) {
+        Ok(bytes) => http_response(200, mime(&bytes), bytes, true),
+        Err(_) => http_response(404, "text/plain", b"Not found".to_vec(), false),
+    }
+}
+
+/// Resolves an image input that may be a `studio://` URL (read directly from disk),
+/// a `flat:<kit_kind>` token (generated on the fly from the club's kit designer + logos),
+/// or a `data:image/...` base64 URL.
+fn resolve_image_bytes(p: &PortraitState, app: &AppState, world_seed: u64, club_id: Option<fsw_core::model::Id>, input: &str) -> Result<Vec<u8>, String> {
+    if let Some(kind) = input.strip_prefix("flat:") {
+        let club = club_id.ok_or("No club available for flat kit reference.")?;
+        let (kit, parts) = {
+            let w = app.world.lock().map_err(|e| e.to_string())?;
+            let c = app.career.lock().map_err(|e| e.to_string())?;
+            let world = w.as_ref().ok_or("No world is loaded")?;
+            studio::kit_plan(world, c.as_ref(), club, kind).ok_or("Unknown kit kind for flat reference.")?
+        };
+        let (png, _) = brand::flat_kit(p, world_seed, &kit, &parts, kind == "kit_keeper")?;
+        return Ok(png);
+    }
+    let rest = input
+        .strip_prefix("studio://localhost/")
+        .or_else(|| input.strip_prefix("http://studio.localhost/"))
+        .or_else(|| input.strip_prefix("https://studio.localhost/"));
+    if let Some(rest) = rest {
+        let clean = rest.split('?').next().unwrap_or(rest);
+        let parts: Vec<&str> = clean.split('/').collect();
+        if let ["art", seed_str, target_key, id, variant] = parts.as_slice() {
+            let seed: u64 = seed_str.parse().map_err(|_| "Invalid studio URL seed.")?;
+            if !valid_target_key(target_key) || !safe_id(id) || !matches!(*variant, "thumb" | "full") {
+                return Err("Invalid studio URL path.".into());
+            }
+            let file = if *variant == "thumb" { format!("{id}.thumb.png") } else { format!("{id}.png") };
+            let path = p.cache_dir(seed).join("studio").join(target_key).join(file);
+            return std::fs::read(&path).map_err(|_| "Reference picture is missing from disk.".to_string());
+        }
+        return Err("Unsupported studio URL.".into());
+    }
+    decode_data_url(input)
+}
+
+pub(super) fn thumb_url(dir: &Path, seed: u64, target: Target, id: &str) -> Option<String> {
+    if dir.join(format!("{id}.thumb.png")).exists() {
+        Some(media_url(seed, target, id, true))
+    } else if dir.join(format!("{id}.png")).exists() {
+        Some(media_url(seed, target, id, false))
+    } else {
+        None
+    }
 }
 
 /// The studio's own profile picture for someone, for faces across the game.
@@ -334,7 +462,7 @@ pub(crate) fn chosen_face(p: &PortraitState, seed: u64, subject: Subject) -> Opt
     let dir = dir_for(p, seed, target);
     let lib = load(&dir);
     let pic = lib.chosen("face")?;
-    thumb(&dir, &pic.id)
+    thumb_url(&dir, seed, target, &pic.id)
 }
 
 // ------------------------------------------------------------ the view
@@ -557,7 +685,7 @@ fn view(p: &PortraitState, app: &AppState, target: Target) -> Result<StudioView,
         styles: studio::STYLES.to_vec(),
         recipes: studio::recipes(target),
         slots: studio::slots(target),
-        pictures: lib.pictures.iter().map(|pic| PictureView { thumb: thumb(&dir, &pic.id), pic: pic.clone() }).collect(),
+        pictures: lib.pictures.iter().map(|pic| PictureView { thumb: thumb_url(&dir, ctx.seed, target, &pic.id), pic: pic.clone() }).collect(),
         chosen: lib.chosen.clone(),
         engine: engine(p),
         style: p.config().style,
@@ -573,7 +701,7 @@ pub fn studio_open(p: State<PortraitState>, app: State<AppState>, target: Target
     view(&p, &app, target)
 }
 
-/// The full-size picture.
+/// The full-size picture as a `studio://` media URL.
 #[tauri::command(async)]
 pub fn studio_image(p: State<PortraitState>, app: State<AppState>, target: Target, id: String) -> Result<String, String> {
     if !safe_id(&id) {
@@ -583,8 +711,10 @@ pub fn studio_image(p: State<PortraitState>, app: State<AppState>, target: Targe
     let dir = dir_for(&p, seed, target);
     let lib = load(&dir);
     let pic = lib.get(&id).ok_or("That picture is no longer in the gallery.")?;
-    let bytes = std::fs::read(dir.join(format!("{}.png", pic.id))).map_err(|_| "That picture is missing from the disk.".to_string())?;
-    Ok(data_url(&bytes))
+    if !dir.join(format!("{}.png", pic.id)).exists() {
+        return Err("That picture is missing from the disk.".to_string());
+    }
+    Ok(media_url(seed, target, &pic.id, false))
 }
 
 #[derive(Serialize)]
@@ -601,7 +731,11 @@ pub fn studio_art(p: State<PortraitState>, app: State<AppState>, target: Target,
     let dir = dir_for(&p, ctx.seed, target);
     let lib = load(&dir);
     let Some(pic) = lib.chosen(&slot) else { return Ok(None) };
-    let url = if full.unwrap_or(false) { std::fs::read(dir.join(format!("{}.png", pic.id))).ok().map(|b| data_url(&b)) } else { thumb(&dir, &pic.id) };
+    let url = if full.unwrap_or(false) {
+        dir.join(format!("{}.png", pic.id)).exists().then(|| media_url(ctx.seed, target, &pic.id, false))
+    } else {
+        thumb_url(&dir, ctx.seed, target, &pic.id)
+    };
     Ok(url.map(|url| Art { url, focus: pic.focus }))
 }
 
@@ -753,31 +887,48 @@ pub async fn studio_generate(
     extra: String,
     count: u32,
     quality: Option<Quality>,
+    seed: Option<u32>,
+    negative: Option<String>,
 ) -> Result<StudioView, String> {
     let _busy = claim(&s)?;
     let ctx = context(&app, target)?;
-    let seed = ctx.seed;
+    let world_seed = ctx.seed;
+    let custom_neg = negative.as_deref().map(str::trim).filter(|n| !n.is_empty()).map(str::to_string);
     let base = {
         let w = app.world.lock().map_err(|e| e.to_string())?;
         let c = app.career.lock().map_err(|e| e.to_string())?;
         let world = w.as_ref().ok_or("No world is loaded")?;
         // A fresh variation each time: use existing count + monotonic salt so deletions don't collide on seed.
-        let lib = load(&dir_for(&p, seed, target));
+        let lib = load(&dir_for(&p, world_seed, target));
         let have = lib.pictures.iter().filter(|x| x.kind == kind).count() as u32;
         let salt = (now().1 & 0xff) as u32;
         (0..count.clamp(1, 4))
-            .map(|n| studio::prompt(world, c.as_ref(), target, &kind, &style, &extra, have + salt + n).ok_or("That kind of picture is not available here."))
+            .map(|n| {
+                let mut pr =
+                    studio::prompt(world, c.as_ref(), target, &kind, &style, &extra, have + salt + n).ok_or("That kind of picture is not available here.")?;
+                if let Some(fixed) = seed {
+                    pr.seed = fixed.wrapping_add(n);
+                }
+                if let Some(ref neg) = custom_neg {
+                    pr.negative = format!("{}, {neg}", pr.negative);
+                }
+                Ok::<_, String>(pr)
+            })
             .collect::<Result<Vec<_>, _>>()?
     };
     let what = studio::presets(target).into_iter().find(|x| x.key == kind).map(|x| x.label.to_string()).unwrap_or_else(|| "Picture".into());
-    let config = p.config();
+    let mut config = p.config();
+    if seed.is_some() {
+        // An explicit per-picture seed lock overrides any global fixed seed in Advanced settings.
+        config.advanced.seed = None;
+    }
     let quality = quality.unwrap_or(config.quality);
     let mut last_err = None;
     let mut made = None;
-    let face = face_ref(&p, &config, seed, target);
+    let face = face_ref(&p, &config, world_seed, target);
     // Club kits are drawn by the game with the real crest and logos; scenes
     // get the logos as reference pictures when the engine takes them.
-    let brand = brand_for(&p, &app, &config, seed, target, &kind)?;
+    let brand = brand_for(&p, &app, &config, world_seed, target, &kind)?;
     let is_flat_drawn = matches!(&brand, Some(Brand::Kit { refs: false, .. }));
     let total = if is_flat_drawn { 1 } else { base.len() as u32 };
     let extra_clean = extra.trim();
@@ -788,7 +939,7 @@ pub async fn studio_generate(
         }
         let one = One { target, name: &ctx.name, what: &what, kind: &kind, picture: i as u32 + 1, pictures: total };
         let result = match &brand {
-            Some(Brand::Kit { png, refs: false, .. }) => keep_drawn(&p, seed, &one, png, &pr),
+            Some(Brand::Kit { png, refs: false, .. }) => keep_drawn(&p, world_seed, &one, png, &pr),
             Some(Brand::Kit { png, prompt, refs: true }) => {
                 let mut full_prompt = prompt.clone();
                 if !extra_clean.is_empty() {
@@ -797,13 +948,13 @@ pub async fn studio_generate(
                 if style_obj.key != "photo" {
                     full_prompt.push_str(&format!(" {}.", style_obj.words));
                 }
-                make_picture_with(&handle, &p, &s, &config, seed, quality, &one, pr.clone(), full_prompt, vec![png.clone()], i as u32).await
+                make_picture_with(&handle, &p, &s, &config, world_seed, quality, &one, pr.clone(), full_prompt, vec![png.clone()], i as u32).await
             }
             Some(Brand::Scene { logos, words }) => {
                 let prompt = format!("{}{words}", pr.prompt);
-                make_picture_with(&handle, &p, &s, &config, seed, quality, &one, pr.clone(), prompt, logos.clone(), i as u32).await
+                make_picture_with(&handle, &p, &s, &config, world_seed, quality, &one, pr.clone(), prompt, logos.clone(), i as u32).await
             }
-            None => make_picture(&handle, &p, &s, &config, seed, quality, &one, pr, face.as_deref(), i as u32).await,
+            None => make_picture(&handle, &p, &s, &config, world_seed, quality, &one, pr, face.as_deref(), i as u32).await,
         };
         match result {
             Ok(id) => made = Some(id),
@@ -821,7 +972,7 @@ pub async fn studio_generate(
         _ => Ok(made.clone()),
     };
     s.finish(&handle, &outcome);
-    if made.is_some() && p_seed(&handle).ok() == Some(seed) {
+    if made.is_some() && p_seed(&handle).ok() == Some(world_seed) {
         let _ = handle.emit("studio-changed", target);
     }
     if made.is_none() {
@@ -877,7 +1028,7 @@ pub(super) fn brand_for(p: &PortraitState, app: &AppState, config: &ImageConfig,
     };
     let refs = takes_refs(p, config);
     if let Some((kit, parts)) = plan {
-        let (png, missing) = brand::flat_kit(p, seed, &kit, &parts)?;
+        let (png, missing) = brand::flat_kit(p, seed, &kit, &parts, kind == "kit_keeper")?;
         return Ok(Some(Brand::Kit { png, prompt: studio::kit_photo_prompt(kind, &missing), refs }));
     }
     if !refs || scene.is_empty() {
@@ -1307,7 +1458,8 @@ pub async fn studio_improve(
 
 /// Edits a picture with a recipe. `source` is a gallery picture's id, or
 /// `source_data` a picture sent by the UI (such as the drawn face). `refs`
-/// are the recipe's extra pictures (kit, crest) as data URLs.
+/// are the recipe's extra pictures (kit, crest) as `studio://` URLs,
+/// `flat:<kit_kind>` tokens, or data URLs.
 #[tauri::command(async)]
 #[allow(clippy::too_many_arguments)]
 pub async fn studio_edit(
@@ -1323,18 +1475,24 @@ pub async fn studio_edit(
     refs: Vec<String>,
     kind: Option<String>,
     quality: Option<Quality>,
+    seed: Option<u32>,
+    negative: Option<String>,
 ) -> Result<StudioView, String> {
     if refs.len() > 6 {
         return Err("Too many reference pictures (6 at most).".into());
     }
     let _busy = claim(&s)?;
-    let config = p.config();
+    let mut config = p.config();
     if !config.can_edit(&p.catalogue) {
         return Err("Editing needs an edit model. Pick Qwen-Image-Edit-2511 (or ComfyUI, an image server or an online service) in the studio settings.".into());
     }
+    if seed.is_some() {
+        config.advanced.seed = None;
+    }
     let ctx = context(&app, target)?;
-    let seed = ctx.seed;
-    let dir = dir_for(&p, seed, target);
+    let world_seed = ctx.seed;
+    let club_id = ctx.club.as_ref().map(|c| c.id);
+    let dir = dir_for(&p, world_seed, target);
     let lib = load(&dir);
     let (src_png, src_dims, parent, src_pic) = match (&source, &source_data) {
         (Some(id), _) => {
@@ -1348,7 +1506,7 @@ pub async fn studio_edit(
             (png, dims, Some(pic.id.clone()), Some(pic))
         }
         (None, Some(d)) => {
-            let raw = decode_data_url(d)?;
+            let raw = resolve_image_bytes(&p, &app, world_seed, club_id, d)?;
             if raw.len() > MAX_UPLOAD {
                 return Err("That picture is too big to read (25 MB at most).".into());
             }
@@ -1364,7 +1522,7 @@ pub async fn studio_edit(
     };
     let mut pics = vec![src_png];
     for r in &refs {
-        let raw = decode_data_url(r)?;
+        let raw = resolve_image_bytes(&p, &app, world_seed, club_id, r)?;
         if raw.len() > MAX_UPLOAD {
             return Err("A reference picture is too big to read (25 MB at most).".into());
         }
@@ -1376,7 +1534,18 @@ pub async fn studio_edit(
     let base = ((w as f64 * scale) as u32, (h as f64 * scale) as u32);
     let quality = quality.unwrap_or(config.quality);
     let (secs, ms) = now();
-    let job_seed = (ms as u32) ^ 0x5eed;
+    let job_seed = seed.unwrap_or_else(|| (ms as u32) ^ 0x5eed);
+    let neg_base = if target.is_club() && matches!(recipe.as_str(), "restyle" | "remove_bg") {
+        studio::GRAPHIC_NEGATIVE
+    } else if target.is_club() {
+        studio::SCENE_NEGATIVE
+    } else {
+        studio::NEGATIVE
+    };
+    let neg_final = match negative.as_deref().map(str::trim).filter(|n| !n.is_empty()) {
+        Some(extra_neg) => format!("{neg_base}, {extra_neg}"),
+        None => neg_base.to_string(),
+    };
     let recipe_label = studio::recipes(target).into_iter().find(|x| x.key == recipe).map(|x| x.label.to_string()).unwrap_or_else(|| "Edit".into());
     s.set(
         &handle,
@@ -1393,7 +1562,7 @@ pub async fn studio_edit(
             started: secs,
         }),
     );
-    let job = job_for(&config, quality, instruction.clone(), studio::NEGATIVE, job_seed, base, pics);
+    let job = job_for(&config, quality, instruction.clone(), &neg_final, job_seed, base, pics);
     let bytes = match draw(&p, &s, &handle, &config, &job).await {
         Ok(b) => b,
         Err(e) => {
@@ -1401,7 +1570,7 @@ pub async fn studio_edit(
             return Err(e);
         }
     };
-    if p_seed(&handle).ok() != Some(seed) {
+    if p_seed(&handle).ok() != Some(world_seed) {
         s.finish(&handle, &Err(CANCELLED.to_string()));
         return Err(CANCELLED.into());
     }
@@ -1521,6 +1690,46 @@ pub fn studio_delete(handle: tauri::AppHandle, p: State<PortraitState>, app: Sta
         }
     };
     if removed {
+        let _ = handle.emit("studio-changed", target);
+    }
+    view(&p, &app, target)
+}
+
+/// Deletes multiple gallery pictures atomically in one shot.
+#[tauri::command(async)]
+pub fn studio_delete_many(
+    handle: tauri::AppHandle,
+    p: State<PortraitState>,
+    app: State<AppState>,
+    target: Target,
+    ids: Vec<String>,
+) -> Result<StudioView, String> {
+    for id in &ids {
+        if !safe_id(id) {
+            return Err("Invalid picture id.".into());
+        }
+    }
+    let seed = context(&app, target)?.seed;
+    let dir = dir_for(&p, seed, target);
+    let removed_ids: Vec<String> = {
+        let lock = dir_lock(&dir);
+        let _guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+        let mut lib = load(&dir);
+        let mut gone = Vec::new();
+        for id in ids {
+            if lib.remove(&id) {
+                gone.push(id);
+            }
+        }
+        if !gone.is_empty() {
+            store(&dir, &lib)?;
+            for id in &gone {
+                remove_files(&dir, id);
+            }
+        }
+        gone
+    };
+    if !removed_ids.is_empty() {
         let _ = handle.emit("studio-changed", target);
     }
     view(&p, &app, target)
@@ -1694,5 +1903,22 @@ mod tests {
         let (bytes, _, _) = fit(image::DynamicImage::ImageRgba8(crest)).unwrap();
         assert_eq!(mime(&bytes), "image/png");
         assert!(bytes.len() <= MAX_STORED);
+    }
+
+    #[test]
+    fn studio_media_url_and_key_validation() {
+        assert!(valid_target_key("user"));
+        assert!(valid_target_key("player-42"));
+        assert!(valid_target_key("club-7"));
+        assert!(valid_target_key("sponsor-1"));
+        assert!(!valid_target_key("../etc"));
+        assert!(!valid_target_key("player-42/../club-1"));
+        assert!(!valid_target_key("player-abc"));
+        assert!(!valid_target_key("unknown-1"));
+        assert!(valid_subject_key("player-5"));
+        assert!(!valid_subject_key("club-5"));
+        assert!(!valid_subject_key("../secret"));
+        let url = media_url(99, Target::Player(12), "abc123", true);
+        assert!(url.ends_with("/art/99/player-12/abc123/thumb"), "{url}");
     }
 }

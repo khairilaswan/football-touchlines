@@ -2004,6 +2004,8 @@ export interface ImageConfig {
   advanced: ImageAdvanced;
   /** Draw with the model's Lightning LoRA (fast mode) when it is downloaded. */
   lightning: boolean;
+  /** Keep the built-in sd-server warm in memory between pictures for faster batches. */
+  keep_warm?: boolean;
 }
 
 /** How hard the engine works on a picture: smaller and fewer steps is faster. */
@@ -2077,6 +2079,10 @@ export interface ImageSettings {
   recommended_edit: string | null;
   can_edit: boolean;
   engine_installed: boolean;
+  /** Whether sd-server is available alongside sd-cli for warm-in-memory renders. */
+  server_available?: boolean;
+  /** Model id currently kept warm in sd-server, if running. */
+  warm_model?: string | null;
   /** Models whose fast mode is downloaded. */
   fast_ready: string[];
   models: [string, boolean][];

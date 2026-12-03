@@ -46,7 +46,7 @@ export interface Recipe {
   label: string;
   hint: string;
   icon: string;
-  refs: ("kit_home" | "kit_away" | "crest")[];
+  refs: ("kit_home" | "kit_away" | "kit_third" | "kit_keeper" | "training_top" | "crest")[];
 }
 
 export interface EngineView {
@@ -159,6 +159,7 @@ export interface BrowseSearch {
   club: Id | null;
   league: Id | null;
   nation: string | null;
+  has_art?: boolean | null;
 }
 
 export interface BrowseRow {
@@ -173,6 +174,8 @@ export interface BrowseRow {
 export interface BrowseFound {
   rows: BrowseRow[];
   total: number;
+  total_all: number;
+  with_art: number;
 }
 
 export interface BulkRequest {

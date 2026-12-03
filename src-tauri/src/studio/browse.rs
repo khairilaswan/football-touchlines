@@ -10,7 +10,7 @@ use fsw_core::studio::{self, Target};
 use serde::{Deserialize, Serialize};
 use tauri::{Emitter, Manager, State};
 
-use super::{brand_for, context, dir_for, dir_lock, face_ref, keep_drawn, load, make_picture, make_picture_with, now, thumb, Brand, One, StudioJob, StudioState, CANCELLED, MAX_UPLOAD};
+use super::{brand_for, context, dir_for, dir_lock, face_ref, keep_drawn, load, make_picture, make_picture_with, now, thumb_url, Brand, One, StudioJob, StudioState, CANCELLED, MAX_UPLOAD};
 use crate::portraits::PortraitState;
 use crate::AppState;
 
@@ -81,6 +81,9 @@ pub struct Search {
     club: Option<Id>,
     league: Option<Id>,
     nation: Option<String>,
+    /// Optional art coverage filter: None = all, Some(true) = has art, Some(false) = missing art.
+    #[serde(default)]
+    has_art: Option<bool>,
 }
 
 #[derive(Serialize)]
@@ -90,7 +93,7 @@ pub struct Row {
     /// "Camden United · ST", or a club's league.
     detail: String,
     nation: String,
-    /// The chosen profile picture or crest, small.
+    /// The chosen profile picture or crest, as a `studio://` URL.
     thumb: Option<String>,
     /// How many pictures they already have.
     pictures: usize,
@@ -99,8 +102,12 @@ pub struct Row {
 #[derive(Serialize)]
 pub struct Found {
     rows: Vec<Row>,
-    /// Matches in all, even past the rows shown.
+    /// Matches after the `has_art` filter, even past the rows shown.
     total: usize,
+    /// Total matches before the `has_art` filter, for coverage display.
+    total_all: usize,
+    /// How many of `total_all` already have at least one picture.
+    with_art: usize,
 }
 
 fn folded(s: &str) -> String {
@@ -155,21 +162,50 @@ pub fn studio_search(p: State<PortraitState>, app: State<AppState>, search: Sear
             .collect(),
     };
     found.sort_by(|a, b| a.1.cmp(&b.1));
-    let total = found.len();
+    let total_all = found.len();
     let seed = world.meta.seed;
     drop(w);
-    let rows = found
-        .into_iter()
-        .take(MAX_ROWS)
-        .map(|(target, name, detail, nation)| {
-            let dir = dir_for(&p, seed, target);
+
+    let studio_root = p.cache_dir(seed).join("studio");
+    let mut existing_dirs: std::collections::HashSet<String> = std::collections::HashSet::new();
+    if let Ok(entries) = std::fs::read_dir(&studio_root) {
+        for entry in entries.flatten() {
+            if let Some(name) = entry.file_name().to_str() {
+                existing_dirs.insert(name.to_string());
+            }
+        }
+    }
+
+    let mut with_art = 0usize;
+    let mut total = 0usize;
+    let mut rows = Vec::with_capacity(MAX_ROWS.min(total_all));
+    for (target, name, detail, nation) in found {
+        let tkey = target.key();
+        let has_dir = existing_dirs.contains(&tkey);
+        let (pictures, thumb) = if has_dir {
+            let dir = studio_root.join(&tkey);
             let lib = load(&dir);
             let slot = if target.is_club() { "crest" } else { "face" };
-            let thumb = lib.chosen(slot).and_then(|pic| thumb(&dir, &pic.id));
-            Row { target, name, detail, nation, thumb, pictures: lib.pictures.len() }
-        })
-        .collect();
-    Ok(Found { rows, total })
+            let thumb = lib.chosen(slot).and_then(|pic| thumb_url(&dir, seed, target, &pic.id));
+            (lib.pictures.len(), thumb)
+        } else {
+            (0, None)
+        };
+        let covered = pictures > 0;
+        if covered {
+            with_art += 1;
+        }
+        if let Some(want) = search.has_art {
+            if covered != want {
+                continue;
+            }
+        }
+        total += 1;
+        if rows.len() < MAX_ROWS {
+            rows.push(Row { target, name, detail, nation, thumb, pictures });
+        }
+    }
+    Ok(Found { rows, total, total_all, with_art })
 }
 
 #[derive(Serialize)]
@@ -434,6 +470,20 @@ pub fn studio_quick_batch(
                     .collect();
                 (clubs, vec!["crest".to_string()])
             }
+            "club_kits" => (
+                vec![Target::Club(club_id)],
+                vec![
+                    "kit_home".to_string(),
+                    "kit_away".to_string(),
+                    "kit_third".to_string(),
+                    "kit_keeper".to_string(),
+                    "training_top".to_string(),
+                ],
+            ),
+            "club_brand" => (
+                vec![Target::Club(club_id)],
+                vec!["crest".to_string(), "stadium".to_string(), "stadium_inside".to_string(), "matchday_poster".to_string()],
+            ),
             _ => return Err("Unknown batch preset.".into()),
         }
     };

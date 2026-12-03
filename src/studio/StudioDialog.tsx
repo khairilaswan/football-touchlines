@@ -125,6 +125,8 @@ export default function StudioDialog({
   const [kind, setKind] = useState<string>(initialKind ?? "");
   const [style, setStyle] = useState("photo");
   const [extra, setExtra] = useState("");
+  const [lockedSeed, setLockedSeed] = useState<number | null>(null);
+  const [customNeg, setCustomNeg] = useState("");
   const [count, setCount] = useState(1);
   const [recipe, setRecipe] = useState<string>("kit_home");
   const [selected, setSelected] = useState<string | null>(null);
@@ -133,6 +135,9 @@ export default function StudioDialog({
   const [started, setStarted] = useState<number | null>(null);
   const [now, setNow] = useState(Date.now());
   const [filter, setFilter] = useState<string>("all");
+  const [sortBy, setSortBy] = useState<"newest" | "starred" | "kind">("newest");
+  const [multiMode, setMultiMode] = useState(false);
+  const [multiPicked, setMultiPicked] = useState<Set<string>>(new Set());
   const [compare, setCompare] = useState(50);
   const [showCompare, setShowCompare] = useState(true);
   const [reframe, setReframe] = useState(false);
@@ -167,6 +172,9 @@ export default function StudioDialog({
     let live = true;
     setFull({});
     setConfirmDelete(false);
+    setMultiMode(false);
+    setMultiPicked(new Set());
+    setLockedSeed(null);
     studioApi
       .open(target)
       .then((x) => {
@@ -246,21 +254,6 @@ export default function StudioDialog({
     },
     [key],
   );
-
-  // Escape closes only when this studio is the topmost backdrop on screen.
-  useEffect(() => {
-    const k = (e: KeyboardEvent) => {
-      if (hidden) return;
-      if (e.key === "Escape" && !e.defaultPrevented && isTopBackdrop(backdropRef.current)) {
-        e.preventDefault();
-        e.stopPropagation();
-        if (info) setInfo(false);
-        else close();
-      }
-    };
-    window.addEventListener("keydown", k, true);
-    return () => window.removeEventListener("keydown", k, true);
-  }, [close, info, hidden]);
 
   // A picture drawing in the background, here or for someone else.
   const job = useStudioJob();
@@ -350,7 +343,13 @@ export default function StudioDialog({
   const canGenerate = !!v?.engine.ready && !job;
   const canEdit = !!v?.engine.ready && !!v?.engine.can_edit && !job;
 
-  const generate = () => v && run("Creating", () => studioApi.generate(target, kind, style, extra, count, quality), "newest");
+  const generate = () =>
+    v &&
+    run(
+      "Creating",
+      () => studioApi.generate(target, kind, style, extra, count, quality, { seed: lockedSeed, negative: customNeg.trim() || null }),
+      "newest",
+    );
   const improve = (id: string) => run("Improving", () => studioApi.improve(target, id), "newest");
   const pickQuality = (q: ImageQuality) => {
     setQuality(q);
@@ -361,7 +360,7 @@ export default function StudioDialog({
     studioApi.prefs({ style: s }).catch(() => {});
   };
 
-  /** The recipe's extra pictures: the club's own kit and crest if chosen in the studio, else the drawn ones. */
+  /** The recipe's extra pictures: the club's chosen kit/crest via studio:// URL, or backend-rendered flat branded kit. */
   const refsFor = async (r: Recipe): Promise<string[]> => {
     if (!v?.club || r.refs.length === 0) return [];
     const club = v.club;
@@ -373,8 +372,13 @@ export default function StudioDialog({
     };
     const out: string[] = [];
     for (const ref of r.refs) {
-      if (ref === "crest") out.push((await own("crest")) ?? (await crestPng(club)));
-      else out.push((await own(ref)) ?? (await kitPng(club, ref === "kit_home" ? "home" : "away")));
+      if (ref === "crest") {
+        out.push((await own("crest")) ?? (await crestPng(club)));
+      } else {
+        const chosen = await own(ref);
+        // `flat:<kind>` renders the high-res 2x-AA kit directly in Rust with real club crest + sponsor logos!
+        out.push(chosen ?? (ref === "kit_home" || ref === "kit_away" || ref === "kit_third" || ref === "kit_keeper" || ref === "training_top" ? `flat:${ref}` : await kitPng(club, "home")));
+      }
     }
     return out;
   };
@@ -401,6 +405,8 @@ export default function StudioDialog({
           refs,
           kind: fromFace ? "portrait" : null,
           quality,
+          seed: lockedSeed,
+          negative: customNeg.trim() || null,
         });
       },
       "newest",
@@ -431,13 +437,63 @@ export default function StudioDialog({
     run("Shrinking and uploading", () => studioApi.upload(target, uploadKind || "portrait", data, true), "newest");
   };
 
-  const pictures = useMemo(() => (v ? v.pictures.filter((p) => filter === "all" || p.kind === filter || (filter === "starred" && p.favourite)) : []), [v, filter]);
+  const pictures = useMemo(() => {
+    if (!v) return [];
+    const list = v.pictures.filter((p) => filter === "all" || p.kind === filter || (filter === "starred" && p.favourite));
+    if (sortBy === "newest") return list;
+    return [...list].sort((a, b) => {
+      if (sortBy === "starred") return Number(b.favourite) - Number(a.favourite) || b.created - a.created;
+      return a.kind.localeCompare(b.kind) || b.created - a.created;
+    });
+  }, [v, filter, sortBy]);
   const kindsInGallery = useMemo(() => (v ? Array.from(new Set(v.pictures.map((p) => p.kind))) : []), [v]);
   useEffect(() => {
     if (!v || filter === "all") return;
     if (filter === "starred" && !v.pictures.some((p) => p.favourite)) setFilter("all");
     else if (filter !== "starred" && !v.pictures.some((p) => p.kind === filter)) setFilter("all");
   }, [v, filter]);
+
+  // Keyboard shortcuts: Escape closes, arrows step gallery, F stars, C compares, R reframes, I info.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (hidden || e.defaultPrevented || !isTopBackdrop(backdropRef.current)) return;
+      if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        if (multiMode) {
+          setMultiMode(false);
+          setMultiPicked(new Set());
+        } else if (info) setInfo(false);
+        else close();
+        return;
+      }
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || (e.target as HTMLElement | null)?.isContentEditable) return;
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      if ((e.key === "ArrowLeft" || e.key === "ArrowRight") && pictures.length > 1) {
+        e.preventDefault();
+        const idx = pictures.findIndex((p) => p.id === selected);
+        const nextIdx = e.key === "ArrowRight" ? (idx + 1) % pictures.length : (idx <= 0 ? pictures.length - 1 : idx - 1);
+        setSelected(pictures[nextIdx].id);
+      } else if (e.key.toLowerCase() === "f" && pic) {
+        e.preventDefault();
+        studioApi.update(target, pic.id, { favourite: !pic.favourite }).then((x) => apply(x)).catch((err) => setError(String(err)));
+      } else if (e.key.toLowerCase() === "c" && parent) {
+        e.preventDefault();
+        setReframe(false);
+        setShowCompare((c) => !c);
+      } else if (e.key.toLowerCase() === "r" && !isClub && pic) {
+        e.preventDefault();
+        setReframe((r) => !r);
+      } else if (e.key.toLowerCase() === "i" && pic) {
+        e.preventDefault();
+        setInfo((x) => !x);
+      }
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [close, info, hidden, multiMode, pictures, selected, pic?.id, pic?.favourite, parent?.id, isClub, apply, key]);
 
   const slotsByPic = useMemo(() => {
     const m = new Map<string, string[]>();
@@ -583,6 +639,9 @@ export default function StudioDialog({
                   <div className="studio-compare" style={{ "--split": `${compare}%` } as React.CSSProperties}>
                     <img src={parentImg!} alt="Before" className="before" />
                     <img src={stageImg} alt={kindLabel(v, pic!.kind)} className="after" />
+                    <div className="studio-compare-divider" aria-hidden="true">
+                      <span />
+                    </div>
                     <input type="range" min={0} max={100} value={compare} onChange={(e) => setCompare(Number(e.target.value))} aria-label="Compare before and after" />
                     <span className="studio-tag left">Before</span>
                     <span className="studio-tag right">After</span>
@@ -605,6 +664,28 @@ export default function StudioDialog({
                     top: `${focusBox.top + (pic.focus[1] / 100) * focusBox.height}px`,
                   }}
                 />
+              )}
+              {reframe && pic && stageImg && (
+                <div className="studio-crop-previews" onClick={(e) => e.stopPropagation()}>
+                  <div className="studio-crop-item">
+                    <div className="studio-crop-box sq">
+                      <img src={stageImg} alt="" style={{ objectPosition: `${pic.focus[0]}% ${pic.focus[1]}%` }} />
+                    </div>
+                    <span>1:1</span>
+                  </div>
+                  <div className="studio-crop-item">
+                    <div className="studio-crop-box tall">
+                      <img src={stageImg} alt="" style={{ objectPosition: `${pic.focus[0]}% ${pic.focus[1]}%` }} />
+                    </div>
+                    <span>4:5</span>
+                  </div>
+                  <div className="studio-crop-item">
+                    <div className="studio-crop-box wide">
+                      <img src={stageImg} alt="" style={{ objectPosition: `${pic.focus[0]}% ${pic.focus[1]}%` }} />
+                    </div>
+                    <span>16:9</span>
+                  </div>
+                </div>
               )}
               {working && (
                 <div className="studio-working">
@@ -686,7 +767,7 @@ export default function StudioDialog({
                         setReframe(false);
                         setShowCompare((c) => !c);
                       }}
-                      data-tip={comparing ? "Hide before/after slider" : "Compare with parent picture"}
+                      data-tip={comparing ? "Hide before/after slider (C)" : "Compare with parent picture (C)"}
                       aria-label="Compare before and after"
                     >
                       <StudioIcon name="layers" />
@@ -695,7 +776,7 @@ export default function StudioDialog({
                   <button
                     className={`studio-icon-btn ${pic.favourite ? "on" : ""}`}
                     onClick={() => studioApi.update(target, pic.id, { favourite: !pic.favourite }).then((x) => apply(x)).catch((e) => setError(String(e)))}
-                    data-tip={pic.favourite ? "Starred: kept forever" : "Star: keep it forever"}
+                    data-tip={pic.favourite ? "Starred: kept forever (F)" : "Star: keep it forever (F)"}
                     aria-label="Star"
                   >
                     <StudioIcon name="star" />
@@ -704,7 +785,7 @@ export default function StudioDialog({
                     <button
                       className={`studio-icon-btn ${reframe ? "on" : ""}`}
                       onClick={() => setReframe((r) => !r)}
-                      data-tip="Reframe: click the picture where the face should be centred"
+                      data-tip="Reframe: click the picture where the face should be centred (R)"
                       aria-label="Reframe"
                     >
                       <StudioIcon name="focus" />
@@ -727,7 +808,7 @@ export default function StudioDialog({
                   <button className="studio-icon-btn" onClick={() => studioApi.exportCopy(target, pic.id).catch((e) => setError(String(e)))} data-tip="Save a copy to your PC" aria-label="Save a copy">
                     <StudioIcon name="download" />
                   </button>
-                  <button className={`studio-icon-btn ${info ? "on" : ""}`} onClick={() => setInfo((i) => !i)} data-tip="How it was made" aria-label="Details">
+                  <button className={`studio-icon-btn ${info ? "on" : ""}`} onClick={() => setInfo((i) => !i)} data-tip="How it was made (I)" aria-label="Details">
                     <StudioIcon name="info" />
                   </button>
                   {confirmDelete ? (
@@ -783,7 +864,20 @@ export default function StudioDialog({
                   {pic.seed > 0 && (
                     <>
                       <dt>Seed</dt>
-                      <dd>{pic.seed}</dd>
+                      <dd className="studio-seed-row">
+                        <span>{pic.seed}</span>
+                        <button
+                          type="button"
+                          className="studio-link small"
+                          onClick={() => {
+                            setLockedSeed(pic.seed);
+                            if (v.presets.some((pr) => pr.key === pic.kind)) setKind(pic.kind);
+                            setMode("create");
+                          }}
+                        >
+                          Remix with this seed
+                        </button>
+                      </dd>
                     </>
                   )}
                   <dt>Created</dt>
@@ -869,6 +963,7 @@ export default function StudioDialog({
                     </button>
                   ))}
                 </div>
+                <SeedControls lockedSeed={lockedSeed} setLockedSeed={setLockedSeed} customNeg={customNeg} setCustomNeg={setCustomNeg} />
               </div>
             )}
             {mode === "create" && (
@@ -901,7 +996,17 @@ export default function StudioDialog({
                     <span>Uses</span>
                     {recipeObj.refs.map((r) => (
                       <span key={r} className="studio-chip">
-                        {r === "crest" ? `${v.club!.name} crest` : r === "kit_home" ? "Home kit" : "Away kit"}
+                        {r === "crest"
+                          ? `${v.club!.name} crest`
+                          : r === "kit_home"
+                          ? "Home kit"
+                          : r === "kit_away"
+                          ? "Away kit"
+                          : r === "kit_third"
+                          ? "Third kit"
+                          : r === "kit_keeper"
+                          ? "Goalkeeper kit"
+                          : "Training top"}
                       </span>
                     ))}
                     {v.club.sponsor && recipeObj.refs.some((r) => r !== "crest") && <span className="studio-chip">Sponsor: {v.club.sponsor}</span>}
@@ -943,6 +1048,7 @@ export default function StudioDialog({
                     );
                   })}
                 </div>
+                <SeedControls lockedSeed={lockedSeed} setLockedSeed={setLockedSeed} customNeg={customNeg} setCustomNeg={setCustomNeg} />
               </div>
             )}
             {mode === "edit" && (
@@ -1028,20 +1134,80 @@ export default function StudioDialog({
 
         {/* ------------------------------------------------ gallery */}
         <footer className="studio-gallery">
-          <div className="studio-filters">
-            <button className={filter === "all" ? "active" : ""} onClick={() => setFilter("all")}>
-              All <em>{v.pictures.length}</em>
-            </button>
-            {v.pictures.some((p) => p.favourite) && (
-              <button className={filter === "starred" ? "active" : ""} onClick={() => setFilter("starred")}>
-                Starred
+          <div className="studio-gallery-bar">
+            <div className="studio-filters">
+              <button className={filter === "all" ? "active" : ""} onClick={() => setFilter("all")}>
+                All <em>{v.pictures.length}</em>
               </button>
+              {v.pictures.some((p) => p.favourite) && (
+                <button className={filter === "starred" ? "active" : ""} onClick={() => setFilter("starred")}>
+                  Starred
+                </button>
+              )}
+              {kindsInGallery.map((k) => (
+                <button key={k} className={filter === k ? "active" : ""} onClick={() => setFilter(k)}>
+                  {kindLabel(v, k)}
+                </button>
+              ))}
+            </div>
+            {v.pictures.length > 1 && (
+              <div className="studio-gallery-tools">
+                <select
+                  className="studio-select studio-sort-select"
+                  value={sortBy}
+                  onChange={(e) => setSortBy(e.target.value as "newest" | "starred" | "kind")}
+                  aria-label="Sort gallery"
+                >
+                  <option value="newest">Newest</option>
+                  <option value="starred">Starred first</option>
+                  <option value="kind">By kind</option>
+                </select>
+                {multiMode ? (
+                  <>
+                    <button
+                      type="button"
+                      className="studio-primary-sm studio-danger-btn"
+                      disabled={multiPicked.size === 0}
+                      onClick={() => {
+                        const ids = Array.from(multiPicked);
+                        setMultiMode(false);
+                        setMultiPicked(new Set());
+                        studioApi
+                          .removeMany(target, ids)
+                          .then((x) => {
+                            setFull((f) => {
+                              const copy = { ...f };
+                              for (const id of ids) delete copy[id];
+                              return copy;
+                            });
+                            apply(x);
+                            if (selected && ids.includes(selected)) {
+                              setSelected(x.pictures[0]?.id ?? null);
+                            }
+                          })
+                          .catch((e) => setError(String(e)));
+                      }}
+                    >
+                      Delete ({multiPicked.size})
+                    </button>
+                    <button
+                      type="button"
+                      className="studio-link small"
+                      onClick={() => {
+                        setMultiMode(false);
+                        setMultiPicked(new Set());
+                      }}
+                    >
+                      Cancel
+                    </button>
+                  </>
+                ) : (
+                  <button type="button" className="studio-link small" onClick={() => setMultiMode(true)}>
+                    Select
+                  </button>
+                )}
+              </div>
             )}
-            {kindsInGallery.map((k) => (
-              <button key={k} className={filter === k ? "active" : ""} onClick={() => setFilter(k)}>
-                {kindLabel(v, k)}
-              </button>
-            ))}
           </div>
           <div className="studio-strip">
             {working && (
@@ -1049,13 +1215,33 @@ export default function StudioDialog({
                 <div className="studio-shimmer" />
               </div>
             )}
-            {pictures.map((p) => (
-              <button key={p.id} className={`studio-thumb ${p.id === selected ? "active" : ""}`} onClick={() => setSelected(p.id)} title={kindLabel(v, p.kind)}>
-                {p.thumb ? <img src={p.thumb} alt="" style={{ objectPosition: `${p.focus[0]}% ${p.focus[1]}%` }} /> : <span />}
-                {slotsOf(p.id).length > 0 && <i className="studio-badge">{slotsOf(p.id).map((s) => slotLabel(v, s)).join(", ")}</i>}
-                {p.favourite && <i className="studio-star">★</i>}
-              </button>
-            ))}
+            {pictures.map((p) => {
+              const checked = multiPicked.has(p.id);
+              return (
+                <button
+                  key={p.id}
+                  className={`studio-thumb ${p.id === selected && !multiMode ? "active" : ""} ${multiMode && checked ? "picked" : ""}`}
+                  onClick={() => {
+                    if (multiMode) {
+                      setMultiPicked((s) => {
+                        const n = new Set(s);
+                        if (n.has(p.id)) n.delete(p.id);
+                        else n.add(p.id);
+                        return n;
+                      });
+                    } else {
+                      setSelected(p.id);
+                    }
+                  }}
+                  title={kindLabel(v, p.kind)}
+                >
+                  {p.thumb ? <img src={p.thumb} alt="" loading="lazy" style={{ objectPosition: `${p.focus[0]}% ${p.focus[1]}%` }} /> : <span />}
+                  {multiMode && <i className={`studio-pick-check ${checked ? "on" : ""}`}>{checked ? "✓" : ""}</i>}
+                  {slotsOf(p.id).length > 0 && <i className="studio-badge">{slotsOf(p.id).map((s) => slotLabel(v, s)).join(", ")}</i>}
+                  {p.favourite && <i className="studio-star">★</i>}
+                </button>
+              );
+            })}
             {!working && pictures.length === 0 && <p className="studio-strip-empty">Your pictures will appear here.</p>}
           </div>
         </footer>
@@ -1068,6 +1254,61 @@ export default function StudioDialog({
       </div>
     </div>,
     document.body,
+  );
+}
+
+/** Per-picture seed lock and custom negative prompt controls. */
+function SeedControls({
+  lockedSeed,
+  setLockedSeed,
+  customNeg,
+  setCustomNeg,
+}: {
+  lockedSeed: number | null;
+  setLockedSeed: (s: number | null) => void;
+  customNeg: string;
+  setCustomNeg: (v: string) => void;
+}) {
+  return (
+    <details className="studio-seed-box" open={lockedSeed !== null || customNeg.length > 0}>
+      <summary>
+        <span>Seed &amp; avoid</span>
+        {lockedSeed !== null && <em className="studio-seed-pill">#{lockedSeed}</em>}
+      </summary>
+      <div className="studio-seed-fields">
+        <div className="studio-seed-input-row">
+          <input
+            type="number"
+            min={0}
+            max={4294967295}
+            className="studio-input"
+            placeholder="Random seed"
+            value={lockedSeed ?? ""}
+            onChange={(e) => {
+              const raw = e.target.value.trim();
+              if (!raw) setLockedSeed(null);
+              else {
+                const n = Number(raw);
+                if (Number.isFinite(n) && n >= 0) setLockedSeed(Math.floor(n) >>> 0);
+              }
+            }}
+          />
+          {lockedSeed !== null && (
+            <button type="button" className="studio-link small" onClick={() => setLockedSeed(null)}>
+              Unlock
+            </button>
+          )}
+        </div>
+        <input
+          type="text"
+          className="studio-input"
+          placeholder="Extra things to avoid (optional, e.g. beard, hat)"
+          maxLength={200}
+          value={customNeg}
+          onChange={(e) => setCustomNeg(e.target.value)}
+        />
+      </div>
+    </details>
   );
 }
 

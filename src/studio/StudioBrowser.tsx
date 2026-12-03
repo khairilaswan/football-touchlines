@@ -24,14 +24,26 @@ const QUALITIES: [ImageQuality, string][] = [
 ];
 
 const QUICK_BATCHES: {
-  key: "starting_xi" | "full_squad" | "staff" | "league_crests";
+  key: "starting_xi" | "full_squad" | "staff" | "league_crests" | "club_kits" | "club_brand";
   label: string;
   tip: string;
 }[] = [
   { key: "starting_xi", label: "Starting XI", tip: "Draw portraits for your current starting XI (skips anyone who already has one)" },
   { key: "full_squad", label: "Full Squad", tip: "Draw portraits for every senior player at your club" },
   { key: "staff", label: "Coaching Staff", tip: "Draw portraits for your club's staff" },
+  { key: "club_kits", label: "Club Kits", tip: "Draw all 5 club kits (home, away, third, keeper, training) with your crest & sponsors" },
+  { key: "club_brand", label: "Club Brand", tip: "Draw your club's crest, stadium exterior, interior, and matchday poster" },
   { key: "league_crests", label: "League Crests", tip: "Draw crests for every club in your division" },
+];
+
+const BULK_STYLES: [string, string][] = [
+  ["", "Default style"],
+  ["photo", "Photo"],
+  ["editorial", "Editorial"],
+  ["card", "Trading card"],
+  ["painted", "Oil painting"],
+  ["comic", "Comic"],
+  ["retro", "Retro"],
 ];
 
 function fmtBytes(bytes: number): string {
@@ -51,8 +63,8 @@ function readAsDataUrl(file: File): Promise<string> {
 
 /**
  * The studio's browser: find players, staff and clubs by name, club,
- * league and nationality, open one in the studio, or tick many and draw
- * the same kinds of picture for all of them in the background.
+ * league, nationality and art coverage; open one in the studio, or tick
+ * many and draw the same kinds of picture for all of them in the background.
  */
 export default function StudioBrowser({ onClose, onOpen }: { onClose: () => void; onOpen: (t: Target) => void }) {
   const backdropRef = useRef<HTMLDivElement>(null);
@@ -62,12 +74,14 @@ export default function StudioBrowser({ onClose, onOpen }: { onClose: () => void
   const [league, setLeague] = useState<Id | null>(null);
   const [club, setClub] = useState<Id | null>(null);
   const [nation, setNation] = useState<string | null>(null);
+  const [artFilter, setArtFilter] = useState<"all" | "missing" | "done">("all");
   const [filters, setFilters] = useState<BrowseFilters | null>(null);
   const [found, setFound] = useState<BrowseFound | null>(null);
   const [picked, setPicked] = useState<Map<string, Target>>(new Map());
   const [kindOpts, setKindOpts] = useState<{ key: string; label: string }[]>([]);
   const [kinds, setKinds] = useState<Set<string>>(new Set());
   const [quality, setQuality] = useState<ImageQuality>("standard");
+  const [bulkStyle, setBulkStyle] = useState<string>("");
   const [skipDone, setSkipDone] = useState(true);
   const [plan, setPlan] = useState<BulkPlan | null>(null);
   const [note, setNote] = useState<string | null>(null);
@@ -133,16 +147,17 @@ export default function StudioBrowser({ onClose, onOpen }: { onClose: () => void
   useEffect(() => {
     let alive = true;
     const t = setTimeout(() => {
+      const has_art = artFilter === "all" ? null : artFilter === "done";
       studioApi
-        .search({ who, text, club, league, nation })
+        .search({ who, text, club, league, nation, has_art })
         .then((res) => alive && setFound(res))
         .catch((e) => alive && setError(String(e)));
-    }, 200);
+    }, 180);
     return () => {
       alive = false;
       clearTimeout(t);
     };
-  }, [who, text, club, league, nation, fresh]);
+  }, [who, text, club, league, nation, artFilter, fresh]);
 
   const targets = useMemo(() => Array.from(picked.values()), [picked]);
   useEffect(() => {
@@ -152,13 +167,13 @@ export default function StudioBrowser({ onClose, onOpen }: { onClose: () => void
     }
     let alive = true;
     studioApi
-      .bulkPlan({ targets, kinds: Array.from(kinds), quality, style: null, skip_done: skipDone })
+      .bulkPlan({ targets, kinds: Array.from(kinds), quality, style: bulkStyle || null, skip_done: skipDone })
       .then((res) => alive && setPlan(res))
       .catch(() => alive && setPlan(null));
     return () => {
       alive = false;
     };
-  }, [targets, kinds, skipDone, quality]);
+  }, [targets, kinds, skipDone, quality, bulkStyle]);
 
   useEffect(() => {
     const k = (e: KeyboardEvent) => {
@@ -175,6 +190,8 @@ export default function StudioBrowser({ onClose, onOpen }: { onClose: () => void
   const clubs = useMemo(() => (filters ? filters.clubs.filter((c) => league === null || c.league === league) : []), [filters, league]);
   const rows = found?.rows ?? [];
   const allShown = rows.length > 0 && rows.every((r) => picked.has(targetKey(r.target)));
+  const coveragePct = found && found.total_all > 0 ? Math.round((found.with_art / found.total_all) * 100) : 0;
+
   const toggle = (t: Target) =>
     setPicked((m) => {
       const n = new Map(m);
@@ -202,7 +219,7 @@ export default function StudioBrowser({ onClose, onOpen }: { onClose: () => void
   const start = async () => {
     setError(null);
     try {
-      const r = await studioApi.bulk({ targets, kinds: Array.from(kinds), quality, style: null, skip_done: skipDone });
+      const r = await studioApi.bulk({ targets, kinds: Array.from(kinds), quality, style: bulkStyle || null, skip_done: skipDone });
       setNote(
         r.count
           ? `Drawing ${r.count} picture${r.count === 1 ? "" : "s"} in the background, one after another. The corner card shows each one, with Cancel. You can close this and keep playing.`
@@ -214,15 +231,18 @@ export default function StudioBrowser({ onClose, onOpen }: { onClose: () => void
     }
   };
 
-  const runQuickBatch = async (preset: "starting_xi" | "full_squad" | "staff" | "league_crests", label: string) => {
+  const runQuickBatch = async (
+    preset: "starting_xi" | "full_squad" | "staff" | "league_crests" | "club_kits" | "club_brand",
+    label: string,
+  ) => {
     setError(null);
     setBusyTool(preset);
     try {
-      const r = await studioApi.quickBatch(preset, { skipDone, quality });
+      const r = await studioApi.quickBatch(preset, { skipDone, quality, style: bulkStyle || null });
       setNote(
         r.count
           ? `${label}: queued ${r.count} picture${r.count === 1 ? "" : "s"} in the background${r.skipped ? ` (${r.skipped} already done)` : ""}.`
-          : `${label}: everyone already has a picture.`,
+          : `${label}: everything in this batch already has a picture.`,
       );
     } catch (e) {
       setError(String(e));
@@ -307,7 +327,7 @@ export default function StudioBrowser({ onClose, onOpen }: { onClose: () => void
             <div>
               <div className="studio-eyebrow">Image studio</div>
               <h2>Browse, batch & import</h2>
-              <div className="studio-sub">Find anyone or any club, queue one-click career batches, import facepacks/logopacks, or prune unused drafts.</div>
+              <div className="studio-sub">Find anyone or any club, filter missing art, queue one-click career batches, import packs, or prune drafts.</div>
             </div>
           </div>
           <div className="studio-head-right">
@@ -319,7 +339,7 @@ export default function StudioBrowser({ onClose, onOpen }: { onClose: () => void
 
         <div className="studio-quick-bar">
           <div className="studio-quick-group">
-            <span className="studio-quick-label">One-click career batch:</span>
+            <span className="studio-quick-label">Quick batch:</span>
             {QUICK_BATCHES.map((b) => (
               <button
                 key={b.key}
@@ -381,6 +401,19 @@ export default function StudioBrowser({ onClose, onOpen }: { onClose: () => void
                   </button>
                 ))}
               </div>
+              <div className="studio-seg">
+                {(
+                  [
+                    ["all", "All"],
+                    ["missing", "Missing art"],
+                    ["done", "Has art"],
+                  ] as const
+                ).map(([k, label]) => (
+                  <button key={k} className={artFilter === k ? "active" : ""} onClick={() => setArtFilter(k)}>
+                    {label}
+                  </button>
+                ))}
+              </div>
               <input className="studio-input" placeholder="Search by name" value={text} onChange={(e) => setText(e.target.value)} autoFocus />
               <select
                 className="studio-select"
@@ -422,8 +455,18 @@ export default function StudioBrowser({ onClose, onOpen }: { onClose: () => void
               <label>
                 <input type="checkbox" checked={allShown} onChange={toggleShown} disabled={!rows.length} /> Tick all shown
               </label>
+              {found && found.total_all > 0 && (
+                <div className="studio-coverage">
+                  <span>
+                    Coverage: <strong>{found.with_art}</strong> / {found.total_all} ({coveragePct}%)
+                  </span>
+                  <div className="studio-coverage-bar" aria-hidden="true">
+                    <i style={{ width: `${coveragePct}%` }} />
+                  </div>
+                </div>
+              )}
               <span>
-                {found ? (found.total > rows.length ? `Showing ${rows.length} of ${found.total}. Narrow the search to see the rest.` : `${found.total} found`) : "Searching…"}
+                {found ? (found.total > rows.length ? `Showing ${rows.length} of ${found.total}` : `${found.total} shown`) : "Searching…"}
               </span>
             </div>
 
@@ -433,7 +476,7 @@ export default function StudioBrowser({ onClose, onOpen }: { onClose: () => void
                 return (
                   <div key={k} className={`studio-browse-row ${picked.has(k) ? "on" : ""}`} onClick={() => toggle(r.target)}>
                     <input type="checkbox" checked={picked.has(k)} onChange={() => toggle(r.target)} onClick={(e) => e.stopPropagation()} aria-label={`Tick ${r.name}`} />
-                    <span className="studio-browse-thumb">{r.thumb ? <img src={r.thumb} alt="" /> : <i>{r.name.split(" ").map((w) => w[0]).slice(0, 2).join("")}</i>}</span>
+                    <span className="studio-browse-thumb">{r.thumb ? <img src={r.thumb} alt="" loading="lazy" /> : <i>{r.name.split(" ").map((w) => w[0]).slice(0, 2).join("")}</i>}</span>
                     <span className="studio-browse-name">
                       <strong>{r.name}</strong>
                       <small>
@@ -472,6 +515,16 @@ export default function StudioBrowser({ onClose, onOpen }: { onClose: () => void
                   <input type="checkbox" checked={kinds.has(k.key)} onChange={() => toggleKind(k.key)} /> {k.label}
                 </label>
               ))}
+            </div>
+            <div className="studio-quality">
+              <span>Style</span>
+              <select className="studio-select" value={bulkStyle} onChange={(e) => setBulkStyle(e.target.value)} aria-label="Bulk art style">
+                {BULK_STYLES.map(([k, lbl]) => (
+                  <option key={k || "default"} value={k}>
+                    {lbl}
+                  </option>
+                ))}
+              </select>
             </div>
             <div className="studio-quality">
               <span>Quality</span>

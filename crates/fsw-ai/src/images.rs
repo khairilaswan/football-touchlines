@@ -194,6 +194,13 @@ pub struct ImageConfig {
     /// Draw with the model's Lightning LoRA when it is downloaded.
     #[serde(default)]
     pub lightning: bool,
+    /// Keep the built-in engine (`sd-server`) warm in memory between pictures for faster batches.
+    #[serde(default = "default_keep_warm")]
+    pub keep_warm: bool,
+}
+
+fn default_keep_warm() -> bool {
+    true
 }
 
 /// How hard the engine works on a picture: smaller and fewer steps is much
@@ -383,6 +390,7 @@ impl Default for ImageConfig {
             quality: Quality::Standard,
             advanced: Advanced::default(),
             lightning: false,
+            keep_warm: true,
         }
     }
 }
@@ -487,6 +495,12 @@ impl LocalImages {
 
     pub fn engine_path(&self) -> Option<PathBuf> {
         let names: &[&str] = if cfg!(windows) { &["sd-cli.exe", "sd.exe"] } else { &["sd-cli", "sd"] };
+        names.iter().find_map(|n| find(&self.engine_dir(), n, 4))
+    }
+
+    /// Optional persistent `sd-server` binary shipped alongside `sd-cli` in newer stable-diffusion.cpp releases.
+    pub fn server_path(&self) -> Option<PathBuf> {
+        let names: &[&str] = if cfg!(windows) { &["sd-server.exe"] } else { &["sd-server"] };
         names.iter().find_map(|n| find(&self.engine_dir(), n, 4))
     }
 
@@ -666,6 +680,9 @@ impl LocalImages {
         {
             use std::os::unix::fs::PermissionsExt;
             let _ = std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755));
+            if let Some(srv) = self.server_path() {
+                let _ = std::fs::set_permissions(&srv, std::fs::Permissions::from_mode(0o755));
+            }
         }
         if let Some(f) = self.missing_runtime() {
             return Err(format!("The graphics card runtime is missing {f}."));
@@ -1243,6 +1260,261 @@ async fn release_asset(http: &reqwest::Client, repo: &str, words: &[String], nvi
     Err(format!("The image engine releases on GitHub have no download for this PC ({}). Use Automatic1111 or Forge instead.", words.join(" ")))
 }
 
+/// Persistent `sd-server` process that keeps diffusion/LLM/VAE weights warm in
+/// memory across multiple pictures (dramatically accelerating batches and
+/// variations). Transparently falls back to `sd-cli` when `sd-server` is not
+/// bundled or refuses to start.
+#[derive(Default)]
+pub struct SdServer {
+    child: Option<tokio::process::Child>,
+    port: Option<u16>,
+    fingerprint: Option<String>,
+    model_id: Option<String>,
+}
+
+impl SdServer {
+    pub fn running(&mut self) -> bool {
+        match self.child.as_mut().map(|c| c.try_wait()) {
+            Some(Ok(None)) => true,
+            Some(_) => {
+                self.child = None;
+                self.port = None;
+                self.fingerprint = None;
+                self.model_id = None;
+                false
+            }
+            None => false,
+        }
+    }
+
+    pub fn active_model(&mut self) -> Option<String> {
+        if self.running() {
+            self.model_id.clone()
+        } else {
+            None
+        }
+    }
+
+    pub async fn stop(&mut self) {
+        if let Some(mut c) = self.child.take() {
+            let _ = c.kill().await;
+            let _ = c.wait().await;
+        }
+        self.port = None;
+        self.fingerprint = None;
+        self.model_id = None;
+    }
+
+    /// Tries to draw using a warm `sd-server` instance.
+    /// - `Ok(bytes)` on success
+    /// - `Err(None)` when `sd-server` is unavailable or unsupported (caller should fall back to `sd-cli`)
+    /// - `Err(Some(err))` when `sd-server` was running and returned a concrete generation error
+    pub async fn render(
+        &mut self,
+        local: &LocalImages,
+        http: &reqwest::Client,
+        m: &ImageModel,
+        job: &ImageJob,
+        on_step: &(dyn Fn(Step) + Send + Sync),
+    ) -> Result<Vec<u8>, Option<String>> {
+        let srv = local.server_path().ok_or(None)?;
+        if local.missing_runtime().is_some() || !local.installed(m) {
+            return Err(None);
+        }
+        let job = local.with_lightning(m, job);
+        let lora_dir = job.tune.lora.as_ref().and_then(|(p, _)| p.parent()).map(|d| d.to_string_lossy().into_owned()).unwrap_or_default();
+        let offload = job.tune.offload.unwrap_or(m.offload);
+        let fa = job.tune.flash_attention.unwrap_or(m.offload);
+        let shift = job.tune.flow_shift.or(m.flow_shift);
+        let fp = format!(
+            "{}|off={offload}|fa={fa}|vt={}|sh={:?}|ld={lora_dir}|th={:?}",
+            m.id, job.tune.vae_tiling, shift, job.tune.threads
+        );
+
+        let port = if self.running() && self.fingerprint.as_deref() == Some(fp.as_str()) {
+            self.port.unwrap()
+        } else {
+            self.stop().await;
+            on_step(Step { phase: Phase::Loading, done: 0, total: 1, eta_secs: None });
+            let port = crate::local::free_port().ok_or(None)?;
+            let mut cmd = tokio::process::Command::new(&srv);
+            cmd.args(["--listen-ip", "127.0.0.1", "--listen-port", &port.to_string()]);
+            for f in &m.files {
+                let flag = match f.role.as_str() {
+                    "model" => "-m",
+                    "diffusion" => "--diffusion-model",
+                    "vae" => "--vae",
+                    "clip_l" => "--clip_l",
+                    "t5xxl" => "--t5xxl",
+                    "llm" => "--llm",
+                    "llm_vision" => "--llm_vision",
+                    _ => continue,
+                };
+                cmd.arg(flag).arg(local.file_path(f));
+            }
+            if !lora_dir.is_empty() {
+                cmd.arg("--lora-model-dir").arg(&lora_dir);
+            }
+            if let Some(s) = shift {
+                cmd.arg("--flow-shift").arg(s.to_string());
+            }
+            if let Some(x) = &m.model_args {
+                cmd.arg("--model-args").arg(x);
+            }
+            if offload {
+                cmd.arg("--offload-to-cpu");
+            }
+            if fa {
+                cmd.arg("--diffusion-fa");
+            }
+            if job.tune.vae_tiling {
+                cmd.arg("--vae-tiling");
+            }
+            if let Some(n) = job.tune.threads {
+                cmd.arg("--threads").arg(n.to_string());
+            }
+            cmd.current_dir(srv.parent().unwrap_or(&local.dir))
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .kill_on_drop(true);
+            #[cfg(windows)]
+            {
+                cmd.creation_flags(0x0800_0000);
+            }
+            let child = cmd.spawn().map_err(|_| None)?;
+            self.child = Some(child);
+            self.port = Some(port);
+            self.fingerprint = Some(fp);
+            self.model_id = Some(m.id.clone());
+
+            let base = format!("http://127.0.0.1:{port}");
+            let mut ready = false;
+            for _ in 0..240 {
+                if !self.running() {
+                    break;
+                }
+                if let Ok(r) = http.get(format!("{base}/v1/models")).timeout(Duration::from_secs(2)).send().await {
+                    if r.status().is_success() {
+                        ready = true;
+                        break;
+                    }
+                }
+                tokio::time::sleep(Duration::from_millis(500)).await;
+            }
+            if !ready {
+                self.stop().await;
+                return Err(None);
+            }
+            port
+        };
+
+        let mut prompt = job.prompt.clone();
+        if let Some((path, strength)) = &job.tune.lora {
+            if let Some(stem) = path.file_stem() {
+                prompt.push_str(&format!(" <lora:{}:{strength}>", stem.to_string_lossy()));
+            }
+        }
+        let (w, h) = (job.width.unwrap_or(m.width), job.height.unwrap_or(m.height));
+        let steps = job.tune.steps_for(m.steps);
+        let cfg = job.tune.cfg.unwrap_or(m.cfg);
+        let sampler = job.tune.sampler.as_deref().unwrap_or("euler");
+        let base = format!("http://127.0.0.1:{port}");
+        let limit = if m.offload { 1800 } else { 600 };
+
+        on_step(Step { phase: Phase::Drawing, done: 0, total: steps, eta_secs: None });
+
+        let mut extra = json!({
+            "seed": job.seed,
+            "steps": steps,
+            "cfg_scale": cfg,
+            "sampling_method": sampler,
+        });
+        if cfg > 1.0 && !job.negative.is_empty() {
+            extra["negative_prompt"] = json!(job.negative);
+        }
+        if let Some(sched) = &job.tune.scheduler {
+            extra["scheduler"] = json!(sched);
+        }
+        let size = format!("{w}x{h}");
+
+        let resp = if job.refs.is_empty() {
+            let mut body = json!({
+                "prompt": prompt,
+                "n": 1,
+                "size": size,
+                "response_format": "b64_json",
+                "seed": job.seed,
+                "steps": steps,
+                "cfg_scale": cfg,
+                "sampling_method": sampler,
+            });
+            if cfg > 1.0 && !job.negative.is_empty() {
+                body["negative_prompt"] = json!(job.negative);
+            }
+            if let Some(sched) = &job.tune.scheduler {
+                body["scheduler"] = json!(sched);
+            }
+            http.post(format!("{base}/v1/images/generations")).json(&body).timeout(Duration::from_secs(limit)).send().await
+        } else {
+            let mut form = reqwest::multipart::Form::new()
+                .text("prompt", prompt)
+                .text("size", size)
+                .text("response_format", "b64_json")
+                .text("extra_args", extra.to_string());
+            for (i, bytes) in job.refs.iter().enumerate() {
+                let part = reqwest::multipart::Part::bytes(bytes.clone())
+                    .file_name(format!("ref{i}.png"))
+                    .mime_str("image/png")
+                    .map_err(|e| Some(e.to_string()))?;
+                form = form.part("image[]", part);
+            }
+            http.post(format!("{base}/v1/images/edits")).multipart(form).timeout(Duration::from_secs(limit)).send().await
+        };
+
+        let resp = match resp {
+            Ok(r) => r,
+            Err(_) => {
+                // Server crashed or dropped connection: clean up and fall back to sd-cli.
+                self.stop().await;
+                return Err(None);
+            }
+        };
+        let status = resp.status();
+        if status.as_u16() == 404 || status.as_u16() == 405 || status.as_u16() == 501 {
+            // Older sd-server without this endpoint: fall back cleanly to sd-cli.
+            return Err(None);
+        }
+        let v: serde_json::Value = resp.json().await.map_err(|_| None)?;
+        if !status.is_success() {
+            let msg = v["error"]["message"].as_str().or_else(|| v["error"].as_str()).unwrap_or("server error");
+            if msg.to_lowercase().contains("out of memory") || msg.to_lowercase().contains("alloc") {
+                self.stop().await;
+                return Err(None); // Let sd-cli OOM lean-retry handle frugal fallback.
+            }
+            return Err(Some(format!("The warm image server failed ({status}): {msg}")));
+        }
+        on_step(Step { phase: Phase::Finishing, done: 1, total: 1, eta_secs: None });
+        let b64 = v["data"][0]["b64_json"].as_str().ok_or(None)?;
+        base64::engine::general_purpose::STANDARD.decode(b64).map_err(|e| Some(e.to_string()))
+    }
+}
+
+/// Maps sd.cpp sampler names to Automatic1111/Forge API sampler names.
+fn a1111_sampler(s: &str) -> &'static str {
+    match s {
+        "euler" => "Euler",
+        "euler_a" => "Euler a",
+        "heun" => "Heun",
+        "dpm2" => "DPM2",
+        "dpm++2s_a" => "DPM++ 2S a",
+        "dpm++2m" => "DPM++ 2M",
+        "dpm++2mv2" => "DPM++ 2M SDE",
+        "lcm" => "LCM",
+        "ddim_trailing" => "DDIM",
+        _ => "Euler a",
+    }
+}
+
 /// Automatic1111 or Forge: the txt2img API on the player's own server.
 pub async fn render_a1111(http: &reqwest::Client, base: &str, job: &ImageJob) -> Result<Vec<u8>, String> {
     // SD 1.5/XL servers like about 0.6 of the studio's frame size (832 x 1024
@@ -1252,6 +1524,7 @@ pub async fn render_a1111(http: &reqwest::Client, base: &str, job: &ImageJob) ->
         (Some(w), Some(h)) => (fit(w), fit(h)),
         _ => (512, 640),
     };
+    let sampler = job.tune.sampler.as_deref().map(a1111_sampler).unwrap_or("Euler a");
     let mut body = json!({
         "prompt": job.prompt,
         "negative_prompt": job.negative,
@@ -1260,8 +1533,11 @@ pub async fn render_a1111(http: &reqwest::Client, base: &str, job: &ImageJob) ->
         "width": w,
         "height": h,
         "cfg_scale": job.tune.cfg.unwrap_or(7.0),
-        "sampler_name": "Euler a",
+        "sampler_name": sampler,
     });
+    if let Some(sched) = &job.tune.scheduler {
+        body["scheduler"] = json!(sched);
+    }
     let endpoint = if let Some(first) = job.refs.first() {
         body["init_images"] = json!([base64::engine::general_purpose::STANDARD.encode(first)]);
         body["denoising_strength"] = json!(0.55);
@@ -1374,8 +1650,19 @@ pub fn comfy_fill(workflow: &str, job: &ImageJob, images: &[String]) -> Result<s
 /// ComfyUI running on the player's PC: uploads the pictures, queues the
 /// graph and waits for the first picture it saves.
 pub async fn render_comfy(http: &reqwest::Client, c: &ComfyConfig, job: &ImageJob) -> Result<Vec<u8>, String> {
+    render_comfy_with_progress(http, c, job, &|_| {}).await
+}
+
+/// Like [`render_comfy`], reporting queue/running phases to `on_step`.
+pub async fn render_comfy_with_progress(
+    http: &reqwest::Client,
+    c: &ComfyConfig,
+    job: &ImageJob,
+    on_step: &(dyn Fn(Step) + Send + Sync),
+) -> Result<Vec<u8>, String> {
     let base = c.url.trim_end_matches('/');
     let mut names = Vec::new();
+    on_step(Step { phase: Phase::Loading, done: 0, total: job.refs.len().max(1) as u32, eta_secs: None });
     for (i, bytes) in job.refs.iter().enumerate() {
         let part = reqwest::multipart::Part::bytes(bytes.clone())
             .file_name(format!("fsw-ref-{}-{i}.png", job.seed))
@@ -1406,11 +1693,26 @@ pub async fn render_comfy(http: &reqwest::Client, c: &ComfyConfig, job: &ImageJo
     }
     let id = v["prompt_id"].as_str().ok_or("ComfyUI sent no job id.")?.to_string();
     let started = std::time::Instant::now();
+    let total_steps = job.tune.steps_for(c.steps);
+    let mut marked_running = false;
     loop {
         if started.elapsed() > Duration::from_secs(1800) {
             return Err("ComfyUI took too long.".into());
         }
         tokio::time::sleep(Duration::from_millis(1000)).await;
+        if !marked_running {
+            if let Ok(qr) = http.get(format!("{base}/queue")).timeout(Duration::from_secs(2)).send().await {
+                if let Ok(qv) = qr.json::<serde_json::Value>().await {
+                    let is_running = qv["queue_running"]
+                        .as_array()
+                        .is_some_and(|arr| arr.iter().any(|item| item.get(1).and_then(|x| x.as_str()) == Some(id.as_str())));
+                    if is_running {
+                        marked_running = true;
+                        on_step(Step { phase: Phase::Drawing, done: 0, total: total_steps, eta_secs: None });
+                    }
+                }
+            }
+        }
         let Ok(r) = http.get(format!("{base}/history/{id}")).send().await else { continue };
         let Ok(h) = r.json::<serde_json::Value>().await else { continue };
         let Some(entry) = h.get(&id) else { continue };
@@ -1420,6 +1722,7 @@ pub async fn render_comfy(http: &reqwest::Client, c: &ComfyConfig, job: &ImageJo
         let Some(outputs) = entry["outputs"].as_object() else { continue };
         let img = outputs.values().find_map(|o| o["images"].as_array().and_then(|a| a.first()).cloned());
         let Some(img) = img else { continue };
+        on_step(Step { phase: Phase::Finishing, done: 1, total: 1, eta_secs: None });
         let q = [
             ("filename", img["filename"].as_str().unwrap_or("")),
             ("subfolder", img["subfolder"].as_str().unwrap_or("")),
@@ -1428,6 +1731,78 @@ pub async fn render_comfy(http: &reqwest::Client, c: &ComfyConfig, job: &ImageJo
         let url = reqwest::Url::parse_with_params(&format!("{base}/view"), q).map_err(|e| e.to_string())?;
         let bytes = http.get(url).send().await.map_err(|e| e.to_string())?.bytes().await.map_err(|e| e.to_string())?;
         return Ok(bytes.to_vec());
+    }
+}
+
+/// Verifies connectivity to the currently selected image backend.
+pub async fn test_connection(
+    http: &reqwest::Client,
+    local: &LocalImages,
+    cat: &ImageCatalogue,
+    config: &ImageConfig,
+    api_key: Option<&str>,
+) -> Result<String, String> {
+    match config.mode {
+        ImageMode::Off => Ok("Classic art mode is active (no AI engine needed).".into()),
+        ImageMode::Local => {
+            if !local.engine_ready() {
+                if let Some(rt) = local.missing_runtime() {
+                    return Err(format!("Built-in engine is missing runtime file {rt}."));
+                }
+                return Err("Built-in image engine is not installed yet.".into());
+            }
+            let m = config.local_model.as_deref().and_then(|id| cat.model(id)).ok_or("No local model selected.")?;
+            if !local.installed(m) {
+                return Err(format!("{} is not downloaded yet.", m.name));
+            }
+            let warm = if local.server_path().is_some() { " (warm sd-server available)" } else { " (sd-cli mode)" };
+            Ok(format!("Built-in engine ready with {}{warm}.", m.name))
+        }
+        ImageMode::External => {
+            let base = config.external_url.trim_end_matches('/');
+            let r = http
+                .get(format!("{base}/sdapi/v1/sd-models"))
+                .timeout(Duration::from_secs(5))
+                .send()
+                .await
+                .map_err(|e| format!("Could not reach {base}: {e}"))?;
+            if !r.status().is_success() {
+                return Err(format!("Server at {base} answered {}. Make sure it was started with --api.", r.status()));
+            }
+            let count = r.json::<serde_json::Value>().await.ok().and_then(|v| v.as_array().map(|a| a.len())).unwrap_or(0);
+            Ok(format!("Connected to Automatic1111/Forge at {base} ({count} checkpoint{} found).", if count == 1 { "" } else { "s" }))
+        }
+        ImageMode::Comfy => {
+            let base = config.comfy.url.trim_end_matches('/');
+            let r = http
+                .get(format!("{base}/system_stats"))
+                .timeout(Duration::from_secs(5))
+                .send()
+                .await
+                .map_err(|e| format!("Could not reach ComfyUI at {base}: {e}"))?;
+            if !r.status().is_success() {
+                return Err(format!("ComfyUI at {base} answered {}.", r.status()));
+            }
+            let v: serde_json::Value = r.json().await.unwrap_or_default();
+            let dev = v["devices"][0]["name"].as_str().unwrap_or("GPU");
+            Ok(format!("Connected to ComfyUI at {base} ({dev})."))
+        }
+        ImageMode::Online => {
+            let o = cat.online(&config.online_provider).ok_or("Unknown online provider.")?;
+            let key = api_key.filter(|k| !k.trim().is_empty()).ok_or("No API key saved for this provider.")?;
+            let base = o.base_url.trim_end_matches('/');
+            let r = http
+                .get(format!("{base}/models"))
+                .bearer_auth(key)
+                .timeout(Duration::from_secs(8))
+                .send()
+                .await
+                .map_err(|e| format!("Could not reach {}: {e}", o.name))?;
+            if !r.status().is_success() {
+                return Err(format!("{} rejected the key ({}).", o.name, r.status()));
+            }
+            Ok(format!("Connected to {} ({}).", o.name, o.model))
+        }
     }
 }
 

@@ -15,8 +15,7 @@ use image::{imageops, Rgba, RgbaImage};
 use super::{dir_for, load, PortraitState};
 
 const SIZE: u32 = 1024;
-/// Shirt outline in the 100 x 100 units of the game's drawn kit (the neck
-/// curve broken into points).
+/// Short-sleeve shirt outline in 100 x 100 units.
 const SHIRT: &[(f32, f32)] = &[
     (30.0, 6.0),
     (12.0, 14.0),
@@ -38,8 +37,34 @@ const SHIRT: &[(f32, f32)] = &[
     (39.0, 15.0),
     (34.0, 11.0),
 ];
-const LEFT_SLEEVE: &[(f32, f32)] = &[(30.0, 6.0), (12.0, 14.0), (2.0, 36.0), (16.0, 42.0), (20.0, 34.0), (20.0, 22.0)];
-const RIGHT_SLEEVE: &[(f32, f32)] = &[(70.0, 6.0), (88.0, 14.0), (98.0, 36.0), (84.0, 42.0), (80.0, 34.0), (80.0, 22.0)];
+/// Long-sleeved goalkeeper shirt outline in 100 x 100 units.
+const LONG_SHIRT: &[(f32, f32)] = &[
+    (30.0, 6.0),
+    (12.0, 14.0),
+    (2.0, 44.0),
+    (3.5, 86.0),
+    (14.5, 86.0),
+    (17.5, 48.0),
+    (20.0, 34.0),
+    (20.0, 94.0),
+    (80.0, 94.0),
+    (80.0, 34.0),
+    (82.5, 48.0),
+    (85.5, 86.0),
+    (96.5, 86.0),
+    (98.0, 44.0),
+    (88.0, 14.0),
+    (70.0, 6.0),
+    (66.0, 11.0),
+    (61.0, 15.0),
+    (55.5, 17.4),
+    (50.0, 18.0),
+    (44.5, 17.4),
+    (39.0, 15.0),
+    (34.0, 11.0),
+];
+const LEFT_SLEEVE: &[(f32, f32)] = &[(30.0, 6.0), (12.0, 14.0), (1.0, 44.0), (2.5, 88.0), (16.0, 88.0), (20.0, 34.0), (20.0, 22.0)];
+const RIGHT_SLEEVE: &[(f32, f32)] = &[(70.0, 6.0), (88.0, 14.0), (99.0, 44.0), (97.5, 88.0), (84.0, 88.0), (80.0, 34.0), (80.0, 22.0)];
 const SASH: &[(f32, f32)] = &[(14.0, 10.0), (34.0, 6.0), (92.0, 96.0), (70.0, 100.0)];
 const CHEVRON: &[(f32, f32)] = &[(18.0, 34.0), (50.0, 58.0), (82.0, 34.0), (82.0, 48.0), (50.0, 72.0), (18.0, 48.0)];
 
@@ -78,12 +103,27 @@ fn shade(c: Rgba<u8>, f: f32) -> Rgba<u8> {
 }
 
 /// Whether a point of the shirt (in 100-unit space) shows the second colour.
-fn second(pattern: KitPattern, x: f32, y: f32) -> bool {
+fn second(pattern: KitPattern, long_sleeve: bool, x: f32, y: f32) -> bool {
     let collar = (30.0..=70.0).contains(&x) && {
         let curve = 6.0 + 12.0 * (1.0 - ((x - 50.0) / 20.0).powi(2));
         (y - curve).abs() < 2.6
     };
+    let cuff = if long_sleeve {
+        y >= 82.0 && (x <= 17.0 || x >= 83.0)
+    } else {
+        // Slanted short-sleeve cuff trim near (2,36)-(16,42) and (98,36)-(84,42).
+        let left_cuff = x < 18.0 && {
+            let line = 36.0 + (x - 2.0) * (6.0 / 14.0);
+            (y - line).abs() < 2.1
+        };
+        let right_cuff = x > 82.0 && {
+            let line = 36.0 + (98.0 - x) * (6.0 / 14.0);
+            (y - line).abs() < 2.1
+        };
+        left_cuff || right_cuff
+    };
     collar
+        || cuff
         || match pattern {
             KitPattern::Plain => false,
             KitPattern::Stripes => [10.0, 30.0, 50.0, 70.0, 90.0].iter().any(|c| (x - c).abs() < 5.0),
@@ -96,27 +136,55 @@ fn second(pattern: KitPattern, x: f32, y: f32) -> bool {
         }
 }
 
-/// The flat shirt, with no logos, on a light grey background.
-fn draw_shirt(kit: &Kit) -> RgbaImage {
+/// The flat shirt, rendered with 2x2 supersampled anti-aliasing on a light grey background.
+fn draw_shirt(kit: &Kit, long_sleeve: bool) -> RgbaImage {
+    let poly = if long_sleeve { LONG_SHIRT } else { SHIRT };
     let bg = Rgba([236, 237, 240, 255]);
     let (a, b) = (hex(&kit.primary), hex(&kit.secondary));
     let edge = shade(a, 0.55);
     let scale = SIZE as f32 / 100.0;
     let mut img = RgbaImage::from_pixel(SIZE, SIZE, bg);
-    let at = |px: u32, py: u32| (px as f32 / scale, py as f32 / scale);
+    let d = 0.42;
+    const SUB: [(f32, f32); 4] = [(0.25, 0.25), (0.75, 0.25), (0.25, 0.75), (0.75, 0.75)];
     for py in 0..SIZE {
         for px in 0..SIZE {
-            let (x, y) = at(px, py);
-            if !inside(SHIRT, x, y) {
+            // Fast reject pixels clearly outside the shirt bounding box.
+            let cx = (px as f32 + 0.5) / scale;
+            let cy = (py as f32 + 0.5) / scale;
+            if !(1.0..=99.0).contains(&cx) || !(4.5..=95.5).contains(&cy) {
                 continue;
             }
-            // A thin darker outline: near any point outside the shirt.
-            let d = 0.45;
-            let border = !inside(SHIRT, x - d, y) || !inside(SHIRT, x + d, y) || !inside(SHIRT, x, y - d) || !inside(SHIRT, x, y + d);
-            let base = if second(kit.pattern, x, y) { b } else { a };
-            // Soft light from the top left, for a little depth.
-            let light = 1.04 - 0.08 * ((x / 100.0) * 0.5 + (y / 100.0) * 0.5);
-            img.put_pixel(px, py, if border { edge } else { shade(base, light) });
+            let mut sum = [0u32; 3];
+            let mut any_in = false;
+            for (ox, oy) in SUB {
+                let x = (px as f32 + ox) / scale;
+                let y = (py as f32 + oy) / scale;
+                let col = if !inside(poly, x, y) {
+                    bg
+                } else {
+                    any_in = true;
+                    let border = !inside(poly, x - d, y) || !inside(poly, x + d, y) || !inside(poly, x, y - d) || !inside(poly, x, y + d);
+                    if border {
+                        edge
+                    } else {
+                        let base = if second(kit.pattern, long_sleeve, x, y) { b } else { a };
+                        // Subtle cylindrical torso curvature + top-left directional highlight.
+                        let torso_curve = if (20.0..=80.0).contains(&x) {
+                            1.0 - 0.055 * ((x - 50.0) / 30.0).powi(2)
+                        } else {
+                            0.97
+                        };
+                        let light = (1.04 - 0.065 * ((x / 100.0) * 0.45 + (y / 100.0) * 0.55)) * torso_curve;
+                        shade(base, light)
+                    }
+                };
+                sum[0] += u32::from(col.0[0]);
+                sum[1] += u32::from(col.0[1]);
+                sum[2] += u32::from(col.0[2]);
+            }
+            if any_in {
+                img.put_pixel(px, py, Rgba([(sum[0] / 4) as u8, (sum[1] / 4) as u8, (sum[2] / 4) as u8, 255]));
+            }
         }
     }
     img
@@ -246,7 +314,7 @@ fn logo(bytes: &[u8]) -> Option<RgbaImage> {
 }
 
 /// Pastes `img` to fit in a box (centre and size in 100-unit space), clipped to the shirt silhouette.
-fn paste(canvas: &mut RgbaImage, img: &RgbaImage, cx: f32, cy: f32, bw: f32, bh: f32) {
+fn paste(canvas: &mut RgbaImage, poly: &[(f32, f32)], img: &RgbaImage, cx: f32, cy: f32, bw: f32, bh: f32) {
     let scale = SIZE as f32 / 100.0;
     let (bw, bh) = (bw * scale, bh * scale);
     let r = (bw / img.width().max(1) as f32).min(bh / img.height().max(1) as f32);
@@ -265,7 +333,7 @@ fn paste(canvas: &mut RgbaImage, img: &RgbaImage, cx: f32, cy: f32, bw: f32, bh:
             if dx < 0 || dx >= cw as i64 {
                 continue;
             }
-            if !inside(SHIRT, dx as f32 / scale, dy as f32 / scale) {
+            if !inside(poly, dx as f32 / scale, dy as f32 / scale) {
                 continue;
             }
             let src = *small.get_pixel(sx, sy);
@@ -284,8 +352,15 @@ fn paste(canvas: &mut RgbaImage, img: &RgbaImage, cx: f32, cy: f32, bw: f32, bh:
 
 /// The flat kit with every logo the player has a picture for. Returns the
 /// PNG and the parts that had no picture (named in words instead).
-pub(super) fn flat_kit<'a>(p: &PortraitState, seed: u64, kit: &Kit, parts: &'a [BrandPart]) -> Result<(Vec<u8>, Vec<&'a BrandPart>), String> {
-    let mut img = draw_shirt(kit);
+pub(super) fn flat_kit<'a>(
+    p: &PortraitState,
+    seed: u64,
+    kit: &Kit,
+    parts: &'a [BrandPart],
+    long_sleeve: bool,
+) -> Result<(Vec<u8>, Vec<&'a BrandPart>), String> {
+    let poly = if long_sleeve { LONG_SHIRT } else { SHIRT };
+    let mut img = draw_shirt(kit, long_sleeve);
     let mut missing = Vec::new();
     for part in parts {
         let Some(l) = picture(p, seed, part.target, part.slot).and_then(|b| logo(&b)) else {
@@ -294,10 +369,10 @@ pub(super) fn flat_kit<'a>(p: &PortraitState, seed: u64, kit: &Kit, parts: &'a [
         };
         // The wearer's left is the viewer's right.
         match part.place {
-            Place::Crest => paste(&mut img, &l, 64.0, 30.0, 12.0, 13.0),
-            Place::Maker => paste(&mut img, &l, 36.0, 30.0, 10.0, 8.0),
-            Place::Chest => paste(&mut img, &l, 50.0, 50.0, 40.0, 16.0),
-            Place::Sleeve => paste(&mut img, &l, 86.5, 27.5, 7.5, 6.5),
+            Place::Crest => paste(&mut img, poly, &l, 64.0, 30.0, 12.0, 13.0),
+            Place::Maker => paste(&mut img, poly, &l, 36.0, 30.0, 10.0, 8.0),
+            Place::Chest => paste(&mut img, poly, &l, 50.0, 50.0, 40.0, 16.0),
+            Place::Sleeve => paste(&mut img, poly, &l, 86.5, 27.5, 7.5, 6.5),
             Place::Scene => {}
         }
     }
@@ -313,13 +388,18 @@ mod tests {
     #[test]
     fn the_shirt_has_its_colours_and_a_see_through_logo_background() {
         let kit = Kit::new("#c8102e".into(), "#ffffff".into(), KitPattern::Stripes);
-        let img = draw_shirt(&kit);
+        let img = draw_shirt(&kit, false);
         let scale = SIZE as f32 / 100.0;
         let px = |x: f32, y: f32| *img.get_pixel((x * scale) as u32, (y * scale) as u32);
         // Background, a red panel and a symmetric white centre stripe.
         assert_eq!(px(1.0, 90.0), Rgba([236, 237, 240, 255]));
         assert!(px(40.0, 60.0).0[0] > 150 && px(40.0, 60.0).0[1] < 60);
         assert!(px(50.0, 60.0).0[1] > 200);
+
+        // Long-sleeve goalkeeper shirt extends down to the wrist with contrast cuff.
+        let gk = draw_shirt(&kit, true);
+        let gk_wrist = *gk.get_pixel((9.0 * scale) as u32, (83.5 * scale) as u32);
+        assert!(gk_wrist.0[0] > 200 && gk_wrist.0[1] > 200, "long sleeve wrist should have white cuff: {gk_wrist:?}");
 
         let mut logo = RgbaImage::from_pixel(40, 40, Rgba([255, 255, 255, 255]));
         for y in 10..30 {
