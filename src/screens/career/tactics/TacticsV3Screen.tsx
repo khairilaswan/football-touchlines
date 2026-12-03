@@ -38,6 +38,11 @@ interface RailItem {
   active: boolean;
 }
 
+interface RailGroup {
+  title: string;
+  items: RailItem[];
+}
+
 function stepWord(v: number, labels: [string, string, string, string, string]): string {
   if (v < 20) return labels[0];
   if (v < 42) return labels[1];
@@ -46,143 +51,176 @@ function stepWord(v: number, labels: [string, string, string, string, string]): 
   return labels[4];
 }
 
-function structuredInPossession(i: Instructions): RailItem[] {
+function titleWords(s: string): string {
+  return s.replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
+}
+
+function structuredInPossession(i: Instructions): RailGroup[] {
   const dir = stepWord(i.directness, ["Much Shorter", "Shorter", "Mixed", "More Direct", "Much Direct"]);
   const tmp = stepWord(i.tempo, ["Much Lower", "Lower", "Standard", "Higher", "Much Higher"]);
   const wid = stepWord(i.width, ["Very Narrow", "Narrower", "Standard", "Wider", "Very Wide"]);
   const cre = stepWord(i.creative_freedom, ["Very Disciplined", "Disciplined", "Balanced", "Expressive", "Very Expressive"]);
-  const items: RailItem[] = [
-    { label: "PASSING DIRECTNESS", value: dir, active: i.directness < 42 || i.directness > 58 },
-    { label: "TEMPO", value: tmp, active: i.tempo < 42 || i.tempo > 58 },
-    { label: "ATTACKING WIDTH", value: wid, active: i.width < 42 || i.width > 58 },
-    { label: "CREATIVE FREEDOM", value: cre, active: i.creative_freedom < 42 || i.creative_freedom > 58 },
+  return [
+    {
+      title: "PACE & SHAPE",
+      items: [
+        { label: "Passing Directness", value: dir, active: i.directness < 42 || i.directness > 58 },
+        { label: "Tempo", value: tmp, active: i.tempo < 42 || i.tempo > 58 },
+        { label: "Attacking Width", value: wid, active: i.width < 42 || i.width > 58 },
+        { label: "Creative Freedom", value: cre, active: i.creative_freedom < 42 || i.creative_freedom > 58 },
+        { label: "Time Wasting", value: i.time_wasting ? "Waste Time" : "Less Often", active: i.time_wasting },
+      ],
+    },
+    {
+      title: "BUILD-UP",
+      items: [
+        {
+          label: "Build-Up Strategy",
+          value: i.build_up === "play_through" ? "Play Through Press" : i.build_up === "bypass" ? "Bypass Press" : "Balanced",
+          active: i.build_up !== "balanced",
+        },
+        {
+          label: "Pass Reception",
+          value: i.reception === "space" ? "Pass Into Space" : i.reception === "feet" ? "Into Feet" : "Balanced",
+          active: i.reception !== "balanced",
+        },
+        {
+          label: "Progress Through",
+          value: i.focus === "mixed" ? "Balanced" : titleWords(i.focus),
+          active: i.focus !== "mixed",
+        },
+        {
+          label: "Supporting Runs",
+          value: i.support_runs === "balanced" ? "Balanced" : titleWords(i.support_runs),
+          active: i.support_runs !== "balanced",
+        },
+      ],
+    },
+    {
+      title: "FINAL THIRD",
+      items: [
+        {
+          label: "Patience",
+          value: i.patience === "work_into_box" ? "Work Into Box" : i.patience === "early_crosses" ? "Hit Early Crosses" : "Standard",
+          active: i.patience !== "standard",
+        },
+        {
+          label: "Dribbling",
+          value: i.dribbling === "more" ? "Run At Defense" : i.dribbling === "less" ? "Dribble Less" : "Balanced",
+          active: i.dribbling !== "standard",
+        },
+        {
+          label: "Crossing Style",
+          value: i.cross_style === "mixed" ? "Mixed" : `${titleWords(i.cross_style)} Crosses`,
+          active: i.cross_style !== "mixed",
+        },
+        {
+          label: "Shots From Distance",
+          value: i.shots === "more" ? "Shoot On Sight" : i.shots === "less" ? "Be Selective" : "Balanced",
+          active: i.shots !== "standard",
+        },
+        {
+          label: "Play For Set Pieces",
+          value: i.advanced.play_for_set_pieces ? "Play for Set Pieces" : "Keep Ball in Play",
+          active: i.advanced.play_for_set_pieces,
+        },
+      ],
+    },
   ];
-  if (i.build_up !== "balanced") {
-    items.push({
-      label: "BUILD-UP",
-      value: i.build_up === "play_through" ? "Play Through Press" : "Bypass Press",
-      active: true,
-    });
-  }
-  if (i.reception !== "balanced") {
-    items.push({
-      label: "PASS RECEPTION",
-      value: i.reception === "space" ? "Pass Into Space" : "Into Feet",
-      active: true,
-    });
-  }
-  if (i.patience !== "standard") {
-    items.push({
-      label: "PATIENCE",
-      value: i.patience === "work_into_box" ? "Work Into Box" : "Early Crosses",
-      active: true,
-    });
-  }
-  if (i.dribbling !== "standard") {
-    items.push({
-      label: "DRIBBLING",
-      value: i.dribbling === "more" ? "Run At Defense" : "Dribble Less",
-      active: true,
-    });
-  }
-  if (i.cross_style !== "mixed") {
-    items.push({
-      label: "CROSSING",
-      value: `${i.cross_style.charAt(0).toUpperCase() + i.cross_style.slice(1)} Crosses`,
-      active: true,
-    });
-  }
-  if (i.focus !== "mixed") {
-    items.push({
-      label: "PROGRESS THROUGH",
-      value: i.focus.replace(/_/g, " ").replace(/^\w/, (c) => c.toUpperCase()),
-      active: true,
-    });
-  }
-  if (i.shots !== "standard") {
-    items.push({
-      label: "SHOTS",
-      value: i.shots === "more" ? "Shoot On Sight" : "Be Selective",
-      active: true,
-    });
-  }
-  return items;
 }
 
-function structuredOutOfPossession(i: Instructions): RailItem[] {
+function structuredOutOfPossession(i: Instructions): RailGroup[] {
   const eng = stepWord(i.engagement, ["Very Low Block", "Low Block", "Mid Block", "High Press", "Very High"]);
   const lin = stepWord(i.line_height, ["Much Deeper", "Lower", "Standard", "Higher", "Much Higher"]);
   const prs = stepWord(i.pressing, ["Rarely", "Less Often", "Standard", "More Often", "Relentless"]);
-  const items: RailItem[] = [
-    { label: "LINE OF ENGAGEMENT", value: eng, active: i.engagement < 42 || i.engagement > 58 },
-    { label: "DEFENSIVE LINE", value: lin, active: i.line_height < 42 || i.line_height > 58 },
-    { label: "TRIGGER PRESS", value: prs, active: i.pressing < 42 || i.pressing > 58 },
-  ];
-  if (i.line_behaviour !== "balanced") {
-    items.push({
-      label: "LINE BEHAVIOUR",
-      value: i.line_behaviour === "step_up" ? "Step Up More" : "Drop Off More",
-      active: true,
-    });
-  }
-  if (i.tackling !== "normal") {
-    items.push({
-      label: "TACKLING",
-      value: i.tackling === "get_stuck_in" ? "Get Stuck In" : "Stay On Feet",
-      active: true,
-    });
-  }
-  if (i.trap !== "none") {
-    items.push({
-      label: "PRESSING TRAP",
-      value: i.trap === "inside" ? "Trap Inside" : "Trap Outside",
-      active: true,
-    });
-  }
-  if (i.cross_engagement !== "balanced") {
-    items.push({
-      label: "CROSSES",
-      value: i.cross_engagement === "stop" ? "Stop Crosses" : "Invite Crosses",
-      active: true,
-    });
-  }
-  if (i.prevent_short_gk) {
-    items.push({ label: "SHORT GK DIST.", value: "Prevent Short", active: true });
-  }
-  return items;
-}
-
-function structuredTransition(i: Instructions): RailItem[] {
   return [
     {
-      label: "ATTACKING TRANSITION",
-      value: i.on_win === "counter" ? "Counter-Attack" : i.on_win === "hold_shape" ? "Hold Shape" : "Balanced",
-      active: i.on_win !== "balanced",
+      title: "PRESSING",
+      items: [
+        { label: "Line of Engagement", value: eng, active: i.engagement < 42 || i.engagement > 58 },
+        { label: "Trigger Press", value: prs, active: i.pressing < 42 || i.pressing > 58 },
+        {
+          label: "Defensive Transition",
+          value: i.on_loss === "counter_press" ? "Counter-Press" : i.on_loss === "regroup" ? "Regroup" : "Standard",
+          active: i.on_loss !== "balanced",
+        },
+        {
+          label: "Pressing Trap",
+          value: i.trap === "inside" ? "Trap Inside" : i.trap === "outside" ? "Trap Outside" : "Balanced",
+          active: i.trap !== "none",
+        },
+        {
+          label: "Short GK Dist.",
+          value: i.prevent_short_gk ? "Prevent Short" : "No",
+          active: i.prevent_short_gk,
+        },
+      ],
     },
     {
-      label: "DEFENSIVE TRANSITION",
-      value: i.on_loss === "counter_press" ? "Counter-Press" : i.on_loss === "regroup" ? "Regroup" : "Balanced",
-      active: i.on_loss !== "balanced",
-    },
-    {
-      label: "GOAL KICKS",
-      value: i.distribution.replace(/_/g, " ").replace(/^\w/, (c) => c.toUpperCase()),
-      active: i.distribution !== "mixed",
-    },
-    {
-      label: "GK DIST. SPEED",
-      value: i.gk_speed === "quickly" ? "Distribute Quickly" : i.gk_speed === "slow_down" ? "Slow Pace Down" : "Standard",
-      active: i.gk_speed !== "balanced",
-    },
-    {
-      label: "GK DISTRIBUTION",
-      value: i.gk_target === "any" ? "Anyone" : i.gk_target.replace(/_/g, " ").replace(/^\w/, (c) => c.toUpperCase()),
-      active: i.gk_target !== "any",
+      title: "DEFENSIVE LINE & BOX",
+      items: [
+        { label: "Defensive Line", value: lin, active: i.line_height < 42 || i.line_height > 58 },
+        {
+          label: "Line Behaviour",
+          value: i.line_behaviour === "step_up" ? "Step Up More" : i.line_behaviour === "drop_off" ? "Drop Off More" : "Balanced",
+          active: i.line_behaviour !== "balanced",
+        },
+        {
+          label: "Tackling",
+          value: i.tackling === "get_stuck_in" ? "Get Stuck In" : i.tackling === "stay_on_feet" ? "Stay On Feet" : "Standard",
+          active: i.tackling !== "normal",
+        },
+        {
+          label: "Cross Engagement",
+          value: i.cross_engagement === "stop" ? "Stop Crosses" : i.cross_engagement === "invite" ? "Invite Crosses" : "Balanced",
+          active: i.cross_engagement !== "balanced",
+        },
+      ],
     },
   ];
 }
 
-/** Auto-generate a compact tactical label like "4-2-3-1 GEG POSITIVE". */
+function structuredTransition(i: Instructions): RailGroup[] {
+  return [
+    {
+      title: "ON TURNOVER",
+      items: [
+        {
+          label: "Attacking Transition",
+          value: i.on_win === "counter" ? "Counter-Attack" : i.on_win === "hold_shape" ? "Hold Shape" : "Balanced",
+          active: i.on_win !== "balanced",
+        },
+        {
+          label: "Defensive Transition",
+          value: i.on_loss === "counter_press" ? "Counter-Press" : i.on_loss === "regroup" ? "Regroup" : "Balanced",
+          active: i.on_loss !== "balanced",
+        },
+      ],
+    },
+    {
+      title: "GK DISTRIBUTION",
+      items: [
+        {
+          label: "Goal Kicks",
+          value: titleWords(i.distribution),
+          active: i.distribution !== "mixed",
+        },
+        {
+          label: "GK Dist. Speed",
+          value: i.gk_speed === "quickly" ? "Distribute Quickly" : i.gk_speed === "slow_down" ? "Slow Pace Down" : "Standard",
+          active: i.gk_speed !== "balanced",
+        },
+        {
+          label: "GK Distribution",
+          value: i.gk_target === "any" ? "Anyone" : titleWords(i.gk_target),
+          active: i.gk_target !== "any",
+        },
+      ],
+    },
+  ];
+}
+
+/** Auto-generate a clean tactical label like "4-2-3-1 Geg Positive". */
 function suggestTacticName(tactic: Tactic): string {
   const form = tactic.formation;
   const styleAbbr = tactic.style
@@ -192,9 +230,8 @@ function suggestTacticName(tactic: Tactic): string {
         .map((w) => w.slice(0, 3))
         .join("")
         .slice(0, 4)
-        .toUpperCase()
     : "";
-  const ment = mentalityName(tactic.instructions.mentality).toUpperCase();
+  const ment = mentalityName(tactic.instructions.mentality);
   const raw = [form, styleAbbr, ment].filter(Boolean).join(" ");
   return raw.slice(0, 24);
 }
@@ -511,8 +548,12 @@ export default function TacticsV3Screen({
         ? "OUT OF POSSESSION"
         : "IN TRANSITION";
   const railIcon = activeTab === "ip" ? "⚽" : activeTab === "oop" ? "◎" : "⟳";
-  const railItems =
+  const railGroups =
     activeTab === "ip" ? ipItems : activeTab === "oop" ? oopItems : trItems;
+  const railActiveCount = railGroups.reduce(
+    (sum, g) => sum + g.items.filter((x) => x.active).length,
+    0,
+  );
 
   const showInstructions = activeTab === "transition" || editingInstructions;
   const instrPhase: "in" | "transition" | "out" =
@@ -522,7 +563,7 @@ export default function TacticsV3Screen({
     <div className="v3t-root">
       {/* ==================== TOP TACTICS HEADER BAR ==================== */}
       <div className="v3t-top-strip">
-        {/* Left: Tactical Style & Mentality moved up from the left rail */}
+        {/* Left: Tactical Style & Mentality */}
         <div className="v3t-top-controls">
           <label className="v3t-top-field">
             <span>TACTICAL STYLE</span>
@@ -537,10 +578,10 @@ export default function TacticsV3Screen({
                 }
               }}
             >
-              <option value="">{tactic.style ? tactic.style.toUpperCase() : "CUSTOM TACTIC"}</option>
+              <option value="">{tactic.style ? tactic.style : "Custom Tactic"}</option>
               {catalogue.styles.map((s) => (
                 <option key={s.name} value={s.name}>
-                  {s.name.toUpperCase()}
+                  {s.name}
                 </option>
               ))}
             </select>
@@ -566,15 +607,16 @@ export default function TacticsV3Screen({
           </label>
         </div>
 
-        {/* Center: Emerald Saved Slot Tabs + SAVE + Familiarity / Intensity */}
+        {/* Center: Emerald Saved Slot Selector + Blended Save + Familiarity / Intensity */}
         <div className="v3t-top-green">
           <div className="v3t-slot-tabs">
             {savedSlots.length === 0 ? (
               <span
-                className="v3t-slot-tab is-active"
+                className="v3t-slot-tab is-active is-static"
                 title={`Active tactic: ${suggestedName}`}
               >
-                1) {suggestedName}
+                <span className="v3t-slot-badge">1</span>
+                <span className="v3t-slot-name">{suggestedName}</span>
               </span>
             ) : (
               savedSlots.map((name, idx) => {
@@ -591,7 +633,8 @@ export default function TacticsV3Screen({
                       }}
                       title={`Load saved tactic: ${name}`}
                     >
-                      {idx + 1}) {name}
+                      <span className="v3t-slot-badge">{idx + 1}</span>
+                      <span className="v3t-slot-name">{name}</span>
                     </button>
                     {editable && onDeleteSaved && (
                       <button
@@ -620,9 +663,10 @@ export default function TacticsV3Screen({
                 className="v3t-slot-plus"
                 disabled={disabled}
                 onClick={() => openSaveDialog(suggestedName)}
-                title={`Save as tactic slot ${savedSlots.length === 0 ? 2 : savedSlots.length + 1}`}
+                title={`Add saved tactic slot ${savedSlots.length === 0 ? 2 : savedSlots.length + 1}`}
               >
-                + {savedSlots.length === 0 ? 2 : savedSlots.length + 1})
+                <span className="v3t-slot-plus-ico">+</span>
+                <span>{savedSlots.length === 0 ? 2 : savedSlots.length + 1}</span>
               </button>
             )}
 
@@ -634,7 +678,12 @@ export default function TacticsV3Screen({
                 onClick={() => openSaveDialog(activeSavedName ?? suggestedName)}
                 title="Save current tactic (auto-suggested name, editable)"
               >
-                SAVE
+                <svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <path d="M3 2h8l2 2v10H3V2z" />
+                  <path d="M5.5 2v4h5V2" />
+                  <path d="M5.5 14v-4h5v4" />
+                </svg>
+                <span>Save</span>
               </button>
             )}
           </div>
@@ -655,7 +704,7 @@ export default function TacticsV3Screen({
           </div>
         </div>
 
-        {/* Right: Squad Selection Quick Actions (kept right beside Familiarity & Intensity) */}
+        {/* Right: Squad Selection Quick Actions */}
         <div className="v3t-top-actions">
           <button
             type="button"
@@ -733,18 +782,42 @@ export default function TacticsV3Screen({
 
       {/* ==================== MAIN 3-COLUMN WORKSPACE ==================== */}
       <div className="v3t-workspace">
-        {/* ---------- COLUMN 1: PHASE-SYNCED LEFT INSTRUCTION RAIL ---------- */}
+        {/* ---------- COLUMN 1: PHASE-SYNCED LEFT INSTRUCTION RAIL (ALL INSTRUCTIONS, GROUPED) ---------- */}
         <aside className={`v3t-left-rail ${showInstructions ? "is-editing" : ""}`}>
           <div className="v3t-rail-phase-head">
-            <span className="v3t-rail-phase-icon" aria-hidden="true">{railIcon}</span>
-            <span>{railTitle}</span>
+            <span className="v3t-rail-phase-title">
+              <span className="v3t-rail-phase-icon" aria-hidden="true">{railIcon}</span>
+              <span>{railTitle}</span>
+            </span>
+            {railActiveCount > 0 && (
+              <span className="v3t-rail-count" title={`${railActiveCount} customized instruction${railActiveCount > 1 ? "s" : ""}`}>
+                {railActiveCount}
+              </span>
+            )}
           </div>
 
           <div className="v3t-rail-items">
-            {railItems.map((item) => (
-              <div key={item.label} className={`v3t-rail-kv ${item.active ? "is-active" : ""}`}>
-                <strong>{item.label}</strong>
-                <span>- {item.value}</span>
+            {railGroups.map((group) => (
+              <div key={group.title} className="v3t-rail-group">
+                <div className="v3t-rail-group-title">{group.title}</div>
+                {group.items.map((item) => (
+                  <button
+                    key={item.label}
+                    type="button"
+                    className={`v3t-rail-row ${item.active ? "is-active" : ""}`}
+                    onClick={() => {
+                      if (activeTab !== "transition") setEditingInstructions(true);
+                    }}
+                    title={
+                      activeTab === "transition"
+                        ? `${item.label}: ${item.value}`
+                        : `Click to edit ${item.label} (${item.value})`
+                    }
+                  >
+                    <span className="v3t-rail-lbl">{item.label}</span>
+                    <span className="v3t-rail-val">{item.value}</span>
+                  </button>
+                ))}
               </div>
             ))}
           </div>
@@ -789,7 +862,6 @@ export default function TacticsV3Screen({
               }}
             >
               <span>In possession</span>
-              <span className="v3t-ment-pill">{mentalityName(tactic.instructions.mentality)}</span>
             </button>
 
             <button
@@ -1104,7 +1176,7 @@ export default function TacticsV3Screen({
               </div>
 
               <div className="v3t-pitch-hint">
-                Drag any <strong>player card</strong> onto another slot to swap or onto an empty pitch spot to move · Drag any <strong>player</strong> from the right list onto a slot · Click a <strong>role</strong> or <strong>name</strong> box to customize.
+                Drag cards to <strong>swap</strong> or move to <strong>empty spots</strong> · Drag from squad list to assign · Click <strong>role</strong> or <strong>name</strong> to edit
               </div>
             </div>
           )}
