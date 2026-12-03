@@ -410,11 +410,15 @@ export default function TacticsV3Instructions({
   value,
   phase,
   disabled,
+  compact = false,
+  onBackToPitch,
   onChange,
 }: {
   value: Instructions;
   phase: Phase;
   disabled?: boolean;
+  compact?: boolean;
+  onBackToPitch?: () => void;
   onChange: (next: Instructions, commit: boolean) => void;
 }) {
   const [viewMode, setViewMode] = useState<"cards" | "detailed">("cards");
@@ -490,23 +494,6 @@ export default function TacticsV3Instructions({
         tip: "How far apart the team stretches across the pitch in possession.",
         icon: <SvgWidth level={value.width} />,
         options: mkStepOptions(value.width, widLabels, (v) => set("width", v)),
-      },
-      {
-        id: "on_win",
-        title: "ATTACKING TRANSITION",
-        valueLabel: value.on_win === "counter" ? "Counter-Attack" : value.on_win === "hold_shape" ? "Hold Shape" : "Balanced",
-        active: value.on_win !== "balanced",
-        tip: "Immediate reaction the moment your team wins possession.",
-        icon: <SvgTransitionAtt mode={value.on_win} />,
-        options: mkEnumOptions(
-          value.on_win,
-          [
-            { value: "counter", label: "Counter-Attack" },
-            { value: "balanced", label: "Balanced" },
-            { value: "hold_shape", label: "Hold Shape" },
-          ],
-          (v) => set("on_win", v),
-        ),
       },
       {
         id: "creative",
@@ -682,63 +669,6 @@ export default function TacticsV3Instructions({
             { value: "bypass", label: "Bypass Press" },
           ],
           (v) => set("build_up", v),
-        ),
-      },
-      {
-        id: "distribution",
-        title: "GOAL KICKS",
-        valueLabel: value.distribution.replace(/_/g, " ").replace(/^\w/, (c) => c.toUpperCase()),
-        active: value.distribution !== "mixed",
-        tip: "How the goalkeeper initiates play from goal kicks.",
-        icon: <SvgGoalKicks mode={value.distribution} />,
-        options: mkEnumOptions(
-          value.distribution,
-          [
-            { value: "mixed", label: "Mixed" },
-            { value: "short", label: "Short" },
-            { value: "long", label: "Long" },
-            { value: "quick_throw", label: "Quick Throws" },
-            { value: "target_man", label: "To Target Man" },
-          ],
-          (v) => set("distribution", v),
-        ),
-      },
-      {
-        id: "gk_speed",
-        title: "GK DISTRIBUTION (SPEED)",
-        valueLabel: value.gk_speed === "quickly" ? "Distribute Quickly" : value.gk_speed === "slow_down" ? "Slow Pace Down" : "Standard",
-        active: value.gk_speed !== "balanced",
-        tip: "How quickly the goalkeeper restarts play.",
-        icon: <SvgGkSpeed mode={value.gk_speed} />,
-        options: mkEnumOptions(
-          value.gk_speed,
-          [
-            { value: "slow_down", label: "Slow Pace Down" },
-            { value: "balanced", label: "Standard" },
-            { value: "quickly", label: "Distribute Quickly" },
-          ],
-          (v) => set("gk_speed", v),
-        ),
-      },
-      {
-        id: "gk_target",
-        title: "GK DISTRIBUTION",
-        valueLabel: value.gk_target.replace(/_/g, " ").replace(/^\w/, (c) => c.toUpperCase()),
-        active: value.gk_target !== "any",
-        tip: "Target area or role for goalkeeper distribution.",
-        icon: <SvgPitchMini highlight={value.gk_target === "any" ? "none" : "centre"} />,
-        options: mkEnumOptions(
-          value.gk_target,
-          [
-            { value: "any", label: "Anyone" },
-            { value: "centre_backs", label: "Centre-Backs" },
-            { value: "full_backs", label: "Full-Backs" },
-            { value: "playmaker", label: "Playmaker" },
-            { value: "flanks", label: "Flanks" },
-            { value: "target_forward", label: "Target Forward" },
-            { value: "over_defence", label: "Over Defence" },
-          ],
-          (v) => set("gk_target", v),
         ),
       },
     ];
@@ -970,12 +900,17 @@ export default function TacticsV3Instructions({
   }
 
   return (
-    <div className="v3-tac-wrap">
+    <div className={`v3-tac-wrap ${compact ? "is-compact" : ""}`}>
       <div className="v3-tac-header">
         <div className="v3-tac-title-row">
+          {onBackToPitch && (
+            <button type="button" className="v3t-back-pitch-btn" onClick={onBackToPitch}>
+              ← Pitch
+            </button>
+          )}
           <strong>Instructions</strong>
           <span className="muted">{phaseTitle}</span>
-          {phase === "in" && (
+          {phase === "in" && !compact && (
             <label className="v3-mentality-inline">
               <span className="muted small">Mentality</span>
               <select
@@ -1007,15 +942,18 @@ export default function TacticsV3Instructions({
       </div>
 
       {viewMode === "detailed" ? (
-        <TeamInstructions value={value} phase={phase} disabled={disabled} onChange={onChange} />
+        <div className={compact ? "v3-tac-detailed-scroll" : undefined}>
+          <TeamInstructions value={value} phase={phase} disabled={disabled} onChange={onChange} />
+        </div>
       ) : (
-        <div className="v3-instr-grid">
-          {tiles.map((tile) => {
+        <div className={`v3-instr-grid ${phase === "transition" ? "is-transition-grid" : ""}`}>
+          {tiles.map((tile, idx) => {
             const isOpen = openTile === tile.id;
+            const isFeatured = phase === "transition" && idx < 2;
             return (
               <div
                 key={tile.id}
-                className={`v3-instr-tile ${tile.active ? "is-active" : ""} ${isOpen ? "is-open" : ""}`}
+                className={`v3-instr-tile ${tile.active ? "is-active" : ""} ${isOpen ? "is-open" : ""} ${isFeatured ? "is-featured" : ""}`}
                 data-tip={tile.tip}
               >
                 <button

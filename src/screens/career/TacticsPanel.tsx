@@ -449,6 +449,7 @@ export default function TacticsPanel({
             onSetPlan={setPlan}
             onLoadSaved={(n) => run(api.savedTactic("load", n, team))}
             onSaveNamed={(n) => run(api.savedTactic("save", n, team))}
+            onDeleteSaved={(n) => run(api.savedTactic("delete", n, team))}
             onOpenAnalysis={() => setTab("lab")}
           />
         </>

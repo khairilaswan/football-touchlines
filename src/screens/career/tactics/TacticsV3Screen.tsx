@@ -15,7 +15,7 @@ import type { PitchSpot } from "../../../ui/pitchSpots";
 import { MENTALITIES, mentalityName, roleShort } from "./controls";
 import { LinkLines, RoleArrows } from "./BoardLayers";
 import { toBoard } from "./ShapeBoard";
-import { InPossessionDrawer, InTransitionDrawer, OutOfPossessionDrawer } from "./TacticsV3Drawers";
+import TacticsV3Instructions from "./TacticsV3Instructions";
 import {
   ConditionHeart,
   FreshnessBadge,
@@ -28,69 +28,175 @@ import "./tactics-v3.css";
 
 const BENCH_SIZE = 7;
 
-type OpenDrawer = "in" | "transition" | "out" | null;
+type CenterTab = "ip" | "oop" | "transition";
 type PopoverState = { slot: number; mode: "role" | "swap" } | null;
 type DragSource = { kind: "slot"; index: number } | { kind: "player"; id: Id } | null;
 
-function summarizeInPossession(i: Instructions): string[] {
-  const out: string[] = [];
-  if (i.reception === "space") out.push("Pass Into Space");
-  if (i.reception === "feet") out.push("Pass To Feet");
-  if (i.build_up === "play_through") out.push("Play Out Of Defense");
-  if (i.build_up === "bypass") out.push("Bypass Press");
-  if (i.cross_style !== "mixed") out.push(`${i.cross_style.charAt(0).toUpperCase() + i.cross_style.slice(1)} Crosses`);
-  if (i.dribbling === "more") out.push("Run At Defense");
-  if (i.dribbling === "less") out.push("Dribble Less");
-  if (i.patience === "work_into_box") out.push("Work Ball Into Box");
-  if (i.patience === "early_crosses") out.push("Hit Early Crosses");
-  if (i.shots === "more") out.push("Shoot On Sight");
-  if (i.creative_freedom >= 65) out.push("Be More Expressive");
-  if (i.creative_freedom <= 35) out.push("Be More Disciplined");
-  if (i.tempo >= 65) out.push("Higher Tempo");
-  if (i.tempo <= 35) out.push("Lower Tempo");
-  if (i.directness >= 65) out.push("More Direct Passing");
-  if (i.directness <= 35) out.push("Shorter Passing");
-  if (i.width >= 65) out.push("Fairly Wide");
-  if (i.width <= 35) out.push("Fairly Narrow");
-  if (i.focus !== "mixed") out.push(`Focus ${i.focus}`);
-  if (i.support_runs !== "balanced") out.push(i.support_runs.replace(/_/g, " "));
-  if (i.advanced.play_for_set_pieces) out.push("Play For Set Pieces");
-  return out.length > 0 ? out.slice(0, 7) : ["Balanced Shape", "Standard Tempo"];
+interface RailItem {
+  label: string;
+  value: string;
+  active: boolean;
 }
 
-function summarizeTransition(i: Instructions): string[] {
-  const out: string[] = [];
-  if (i.distribution === "short") out.push("Take Short Kicks");
-  if (i.distribution === "long") out.push("Take Long Kicks");
-  if (i.distribution === "quick_throw") out.push("Quick Throws");
-  if (i.distribution === "target_man") out.push("To Target Man");
-  if (i.gk_target !== "any") out.push(`Distribute To ${i.gk_target.replace(/_/g, " ")}`);
-  if (i.gk_speed === "quickly") out.push("Distribute Quickly");
-  if (i.gk_speed === "slow_down") out.push("Slow Pace Down");
-  if (i.on_win === "counter") out.push("Counter");
-  if (i.on_win === "hold_shape") out.push("Hold Shape");
-  if (i.on_loss === "counter_press") out.push("Counter-Press");
-  if (i.on_loss === "regroup") out.push("Regroup");
-  return out.length > 0 ? out.slice(0, 5) : ["Balanced Transitions"];
+function stepWord(v: number, labels: [string, string, string, string, string]): string {
+  if (v < 20) return labels[0];
+  if (v < 42) return labels[1];
+  if (v < 58) return labels[2];
+  if (v < 78) return labels[3];
+  return labels[4];
 }
 
-function summarizeOutOfPossession(i: Instructions): string[] {
-  const out: string[] = [];
-  if (i.engagement >= 65) out.push("High Press");
-  else if (i.engagement <= 35) out.push("Low Block");
-  else out.push("Mid Block");
-  if (i.pressing >= 65) out.push("Much More Often");
-  else if (i.pressing <= 35) out.push("Less Often");
-  if (i.prevent_short_gk) out.push("Prevent Short GK");
-  if (i.tackling === "get_stuck_in") out.push("Get Stuck In");
-  if (i.tackling === "stay_on_feet") out.push("Stay On Feet");
-  if (i.line_behaviour === "drop_off") out.push("Drop Off More");
-  if (i.line_behaviour === "step_up") out.push("Step Up More");
-  if (i.trap === "inside") out.push("Trap Inside");
-  if (i.trap === "outside") out.push("Trap Outside");
-  if (i.cross_engagement === "stop") out.push("Stop Crosses");
-  if (i.cross_engagement === "invite") out.push("Invite Crosses");
-  return out.slice(0, 6);
+function structuredInPossession(i: Instructions): RailItem[] {
+  const dir = stepWord(i.directness, ["Much Shorter", "Shorter", "Mixed", "More Direct", "Much Direct"]);
+  const tmp = stepWord(i.tempo, ["Much Lower", "Lower", "Standard", "Higher", "Much Higher"]);
+  const wid = stepWord(i.width, ["Very Narrow", "Narrower", "Standard", "Wider", "Very Wide"]);
+  const cre = stepWord(i.creative_freedom, ["Very Disciplined", "Disciplined", "Balanced", "Expressive", "Very Expressive"]);
+  const items: RailItem[] = [
+    { label: "PASSING DIRECTNESS", value: dir, active: i.directness < 42 || i.directness > 58 },
+    { label: "TEMPO", value: tmp, active: i.tempo < 42 || i.tempo > 58 },
+    { label: "ATTACKING WIDTH", value: wid, active: i.width < 42 || i.width > 58 },
+    { label: "CREATIVE FREEDOM", value: cre, active: i.creative_freedom < 42 || i.creative_freedom > 58 },
+  ];
+  if (i.build_up !== "balanced") {
+    items.push({
+      label: "BUILD-UP",
+      value: i.build_up === "play_through" ? "Play Through Press" : "Bypass Press",
+      active: true,
+    });
+  }
+  if (i.reception !== "balanced") {
+    items.push({
+      label: "PASS RECEPTION",
+      value: i.reception === "space" ? "Pass Into Space" : "Into Feet",
+      active: true,
+    });
+  }
+  if (i.patience !== "standard") {
+    items.push({
+      label: "PATIENCE",
+      value: i.patience === "work_into_box" ? "Work Into Box" : "Early Crosses",
+      active: true,
+    });
+  }
+  if (i.dribbling !== "standard") {
+    items.push({
+      label: "DRIBBLING",
+      value: i.dribbling === "more" ? "Run At Defense" : "Dribble Less",
+      active: true,
+    });
+  }
+  if (i.cross_style !== "mixed") {
+    items.push({
+      label: "CROSSING",
+      value: `${i.cross_style.charAt(0).toUpperCase() + i.cross_style.slice(1)} Crosses`,
+      active: true,
+    });
+  }
+  if (i.focus !== "mixed") {
+    items.push({
+      label: "PROGRESS THROUGH",
+      value: i.focus.replace(/_/g, " ").replace(/^\w/, (c) => c.toUpperCase()),
+      active: true,
+    });
+  }
+  if (i.shots !== "standard") {
+    items.push({
+      label: "SHOTS",
+      value: i.shots === "more" ? "Shoot On Sight" : "Be Selective",
+      active: true,
+    });
+  }
+  return items;
+}
+
+function structuredOutOfPossession(i: Instructions): RailItem[] {
+  const eng = stepWord(i.engagement, ["Very Low Block", "Low Block", "Mid Block", "High Press", "Very High"]);
+  const lin = stepWord(i.line_height, ["Much Deeper", "Lower", "Standard", "Higher", "Much Higher"]);
+  const prs = stepWord(i.pressing, ["Rarely", "Less Often", "Standard", "More Often", "Relentless"]);
+  const items: RailItem[] = [
+    { label: "LINE OF ENGAGEMENT", value: eng, active: i.engagement < 42 || i.engagement > 58 },
+    { label: "DEFENSIVE LINE", value: lin, active: i.line_height < 42 || i.line_height > 58 },
+    { label: "TRIGGER PRESS", value: prs, active: i.pressing < 42 || i.pressing > 58 },
+  ];
+  if (i.line_behaviour !== "balanced") {
+    items.push({
+      label: "LINE BEHAVIOUR",
+      value: i.line_behaviour === "step_up" ? "Step Up More" : "Drop Off More",
+      active: true,
+    });
+  }
+  if (i.tackling !== "normal") {
+    items.push({
+      label: "TACKLING",
+      value: i.tackling === "get_stuck_in" ? "Get Stuck In" : "Stay On Feet",
+      active: true,
+    });
+  }
+  if (i.trap !== "none") {
+    items.push({
+      label: "PRESSING TRAP",
+      value: i.trap === "inside" ? "Trap Inside" : "Trap Outside",
+      active: true,
+    });
+  }
+  if (i.cross_engagement !== "balanced") {
+    items.push({
+      label: "CROSSES",
+      value: i.cross_engagement === "stop" ? "Stop Crosses" : "Invite Crosses",
+      active: true,
+    });
+  }
+  if (i.prevent_short_gk) {
+    items.push({ label: "SHORT GK DIST.", value: "Prevent Short", active: true });
+  }
+  return items;
+}
+
+function structuredTransition(i: Instructions): RailItem[] {
+  return [
+    {
+      label: "ATTACKING TRANSITION",
+      value: i.on_win === "counter" ? "Counter-Attack" : i.on_win === "hold_shape" ? "Hold Shape" : "Balanced",
+      active: i.on_win !== "balanced",
+    },
+    {
+      label: "DEFENSIVE TRANSITION",
+      value: i.on_loss === "counter_press" ? "Counter-Press" : i.on_loss === "regroup" ? "Regroup" : "Balanced",
+      active: i.on_loss !== "balanced",
+    },
+    {
+      label: "GOAL KICKS",
+      value: i.distribution.replace(/_/g, " ").replace(/^\w/, (c) => c.toUpperCase()),
+      active: i.distribution !== "mixed",
+    },
+    {
+      label: "GK DIST. SPEED",
+      value: i.gk_speed === "quickly" ? "Distribute Quickly" : i.gk_speed === "slow_down" ? "Slow Pace Down" : "Standard",
+      active: i.gk_speed !== "balanced",
+    },
+    {
+      label: "GK DISTRIBUTION",
+      value: i.gk_target === "any" ? "Anyone" : i.gk_target.replace(/_/g, " ").replace(/^\w/, (c) => c.toUpperCase()),
+      active: i.gk_target !== "any",
+    },
+  ];
+}
+
+/** Auto-generate a compact tactical label like "4-2-3-1 GEG POSITIVE". */
+function suggestTacticName(tactic: Tactic): string {
+  const form = tactic.formation;
+  const styleAbbr = tactic.style
+    ? tactic.style
+        .trim()
+        .split(/[\s-]+/)
+        .map((w) => w.slice(0, 3))
+        .join("")
+        .slice(0, 4)
+        .toUpperCase()
+    : "";
+  const ment = mentalityName(tactic.instructions.mentality).toUpperCase();
+  const raw = [form, styleAbbr, ment].filter(Boolean).join(" ");
+  return raw.slice(0, 24);
 }
 
 /** Estimate tactical intensity (0-100) for the top bar Intensity meter. */
@@ -146,14 +252,15 @@ export interface TacticsV3ScreenProps {
   onSetPlan: (slotIndex: number, plan: SlotPlan) => void;
   onLoadSaved: (name: string) => void;
   onSaveNamed: (name: string) => void;
+  onDeleteSaved?: (name: string) => void;
   onOpenAnalysis: () => void;
 }
 
 /**
- * Theme V3 FM24-Inspired Interactive Tactics Screen:
- *   - Top emerald tactic strip (slots, formation, Familiarity & Intensity meters, Quick Pick, Filter)
- *   - Left dark teal tactical rail (Style, Mentality, In Possession / Transition / Out of Possession drawers)
- *   - Center green pitch with full-card drag-to-swap, drag-only empty tactical slots, club-kit jerseys, Role & Swap popovers
+ * Theme V3 Interactive Tactics Screen:
+ *   - Top bar: Tactical Style, Mentality, Saved Tactic Slot tabs + Save, Familiarity & Intensity meters, Squad pick actions
+ *   - Left dark teal rail: Phase-synced structured instructions summary + pinned Change / Back to Pitch button
+ *   - Center stage: 3 phase tabs (In possession, Out of possession, In transition), inline Formation dropdown, full-card drag pitch, and seamless Visual Tiles editor
  *   - Right dense squad list (Starting XI, S1-S7 subs, Unselected players) with drag-and-drop
  */
 export default function TacticsV3Screen({
@@ -177,11 +284,12 @@ export default function TacticsV3Screen({
   onSetPlan,
   onLoadSaved,
   onSaveNamed,
+  onDeleteSaved,
   onOpenAnalysis,
 }: TacticsV3ScreenProps) {
   const { tactic } = view;
-  const [openDrawer, setOpenDrawer] = useState<OpenDrawer>(null);
-  const [phase, setPhase] = useState<"ip" | "oop">("ip");
+  const [activeTab, setActiveTab] = useState<CenterTab>("ip");
+  const [editingInstructions, setEditingInstructions] = useState(false);
   const [showMoves, setShowMoves] = useState(false);
   const [showChem, setShowChem] = useState(true);
   const [popover, setPopover] = useState<PopoverState>(null);
@@ -192,10 +300,12 @@ export default function TacticsV3Screen({
   const [squadFilter, setSquadFilter] = useState<"all" | "available">("all");
   const [savingPrompt, setSavingPrompt] = useState(false);
   const [saveName, setSaveName] = useState("");
+  const [activeSavedName, setActiveSavedName] = useState<string | null>(null);
   const draggingRef = useRef(false);
 
+  const pitchPhase: "ip" | "oop" = activeTab === "oop" ? "oop" : "ip";
   const byId = useMemo(() => new Map(squad.map((p) => [p.id, p])), [squad]);
-  const slots = phase === "ip" ? view.slots : view.oop_slots;
+  const slots = pitchPhase === "ip" ? view.slots : view.oop_slots;
   const roleEntryOf = (r: string | null | undefined) => (r ? catalogue.roles.find((x) => x.role === r) : undefined);
 
   const oopRoleOf = (k: number) => {
@@ -207,9 +317,10 @@ export default function TacticsV3Screen({
     return ip && ip.phase === "both" && ip.positions.includes(op) ? p.role : (catalogue.defaults.find(([pos]) => pos === op)?.[1] ?? p.role);
   };
 
-  const ipSummary = useMemo(() => summarizeInPossession(tactic.instructions), [tactic.instructions]);
-  const trSummary = useMemo(() => summarizeTransition(tactic.instructions), [tactic.instructions]);
-  const oopSummary = useMemo(() => summarizeOutOfPossession(tactic.instructions), [tactic.instructions]);
+  const ipItems = useMemo(() => structuredInPossession(tactic.instructions), [tactic.instructions]);
+  const trItems = useMemo(() => structuredTransition(tactic.instructions), [tactic.instructions]);
+  const oopItems = useMemo(() => structuredOutOfPossession(tactic.instructions), [tactic.instructions]);
+  const suggestedName = useMemo(() => suggestTacticName(tactic), [tactic]);
   const intensity = useMemo(() => estimateIntensity(tactic.instructions), [tactic.instructions]);
   const familiarityPct = Math.round(view.familiarity * 100);
   const fluidityWord =
@@ -265,7 +376,7 @@ export default function TacticsV3Screen({
       (dragSrc?.kind === "player" && hasVacantOutfieldSlot));
 
   const customShapeActive =
-    phase === "ip" ? tactic.shape.length > 0 : tactic.oop_shape.length > 0;
+    pitchPhase === "ip" ? tactic.shape.length > 0 : tactic.oop_shape.length > 0;
 
   const clearDragState = () => {
     setDragSrc(null);
@@ -316,15 +427,15 @@ export default function TacticsV3Screen({
     const playerPayload = e.dataTransfer.getData("text/fsw-player");
 
     if (dragSrc?.kind === "slot") {
-      if (dragSrc.index !== 0) onMoveSlot(phase, dragSrc.index, spot.x, spot.y);
+      if (dragSrc.index !== 0) onMoveSlot(pitchPhase, dragSrc.index, spot.x, spot.y);
     } else if (slotPayload !== "") {
       const fromIdx = Number(slotPayload);
-      if (!Number.isNaN(fromIdx) && fromIdx > 0) onMoveSlot(phase, fromIdx, spot.x, spot.y);
+      if (!Number.isNaN(fromIdx) && fromIdx > 0) onMoveSlot(pitchPhase, fromIdx, spot.x, spot.y);
     } else if (dragSrc?.kind === "player") {
-      onAssignToEmptySpot(phase, spot.x, spot.y, dragSrc.id);
+      onAssignToEmptySpot(pitchPhase, spot.x, spot.y, dragSrc.id);
     } else if (playerPayload !== "") {
       const pid = Number(playerPayload);
-      if (!Number.isNaN(pid) && pid > 0) onAssignToEmptySpot(phase, spot.x, spot.y, pid);
+      if (!Number.isNaN(pid) && pid > 0) onAssignToEmptySpot(pitchPhase, spot.x, spot.y, pid);
     }
     clearDragState();
   };
@@ -333,7 +444,7 @@ export default function TacticsV3Screen({
     e.preventDefault();
     setHoverBench(null);
     if (disabled) {
-      setDragSrc(null);
+      clearDragState();
       return;
     }
     const slotPayload = e.dataTransfer.getData("text/fsw-pitch-slot");
@@ -378,64 +489,152 @@ export default function TacticsV3Screen({
         }
       }
     }
-    setDragSrc(null);
+    clearDragState();
   };
 
-  const boardRoles = slots.map((_, k) => roleEntryOf(phase === "ip" ? tactic.plans[k]?.role : oopRoleOf(k)));
+  const boardRoles = slots.map((_, k) => roleEntryOf(pitchPhase === "ip" ? tactic.plans[k]?.role : oopRoleOf(k)));
   const partnerships = tactic.instructions.advanced.partnerships ?? [];
+
+  const openSaveDialog = (prefill?: string) => {
+    setSaveName(prefill ?? suggestedName);
+    setSavingPrompt(true);
+  };
+
+  const maxSlots = Math.min(3, catalogue.max_saved || 3);
+  const savedSlots = view.saved.slice(0, maxSlots);
+  const canAddMoreSlots = editable && savedSlots.length < maxSlots;
+
+  const railTitle =
+    activeTab === "ip"
+      ? "IN POSSESSION"
+      : activeTab === "oop"
+        ? "OUT OF POSSESSION"
+        : "IN TRANSITION";
+  const railIcon = activeTab === "ip" ? "⚽" : activeTab === "oop" ? "◎" : "⟳";
+  const railItems =
+    activeTab === "ip" ? ipItems : activeTab === "oop" ? oopItems : trItems;
+
+  const showInstructions = activeTab === "transition" || editingInstructions;
+  const instrPhase: "in" | "transition" | "out" =
+    activeTab === "transition" ? "transition" : activeTab === "oop" ? "out" : "in";
 
   return (
     <div className="v3t-root">
-      {/* ==================== TOP TACTICS HEADER BAR (image.png) ==================== */}
+      {/* ==================== TOP TACTICS HEADER BAR ==================== */}
       <div className="v3t-top-strip">
-        <div className="v3t-top-green">
-          <span className="v3t-top-label">TACTICS</span>
-          <div className="v3t-slot-tabs">
-            {view.saved.slice(0, 3).map((name, idx) => (
-              <button
-                key={name}
-                type="button"
-                className="v3t-slot-num"
-                disabled={disabled}
-                onClick={() => onLoadSaved(name)}
-                title={`Load saved tactic: ${name}`}
-              >
-                {idx + 1}
-              </button>
-            ))}
+        {/* Left: Tactical Style & Mentality moved up from the left rail */}
+        <div className="v3t-top-controls">
+          <label className="v3t-top-field">
+            <span>TACTICAL STYLE</span>
             <select
-              className="v3t-top-form-select"
-              value={tactic.formation}
+              className="v3t-top-select"
+              value={tactic.style ?? ""}
               disabled={disabled}
-              aria-label="Formation"
-              onChange={(e) =>
-                onCommit({
-                  ...tactic,
-                  formation: e.target.value,
-                  shape: [],
-                  oop_shape: [],
-                  lineup: [],
-                  bench: [],
-                  plans: [],
-                  style: null,
-                })
-              }
+              onChange={(e) => {
+                if (e.target.value) {
+                  setActiveSavedName(null);
+                  onApplyStyle(e.target.value);
+                }
+              }}
             >
-              {view.formations.map((f) => (
-                <option key={f} value={f}>
-                  {mentalityName(tactic.instructions.mentality)} {f}
+              <option value="">{tactic.style ? tactic.style.toUpperCase() : "CUSTOM TACTIC"}</option>
+              {catalogue.styles.map((s) => (
+                <option key={s.name} value={s.name}>
+                  {s.name.toUpperCase()}
                 </option>
               ))}
             </select>
-            {editable && (
+          </label>
+
+          <label className="v3t-top-field">
+            <span>MENTALITY</span>
+            <select
+              className="v3t-top-select"
+              value={mentalityName(tactic.instructions.mentality)}
+              disabled={disabled}
+              onChange={(e) => {
+                const found = MENTALITIES.find(([m]) => m === e.target.value);
+                if (found) onSetInstructions({ ...tactic.instructions, mentality: found[1] }, true);
+              }}
+            >
+              {MENTALITIES.map(([name]) => (
+                <option key={name} value={name}>
+                  ↗ {name}
+                </option>
+              ))}
+            </select>
+          </label>
+        </div>
+
+        {/* Center: Emerald Saved Slot Tabs + SAVE + Familiarity / Intensity */}
+        <div className="v3t-top-green">
+          <div className="v3t-slot-tabs">
+            {savedSlots.length === 0 ? (
+              <span
+                className="v3t-slot-tab is-active"
+                title={`Active tactic: ${suggestedName}`}
+              >
+                1) {suggestedName}
+              </span>
+            ) : (
+              savedSlots.map((name, idx) => {
+                const isActive = activeSavedName === name || (activeSavedName === null && idx === 0);
+                return (
+                  <div key={name} className={`v3t-slot-tab-wrap ${isActive ? "is-active" : ""}`}>
+                    <button
+                      type="button"
+                      className={`v3t-slot-tab ${isActive ? "is-active" : ""}`}
+                      disabled={disabled}
+                      onClick={() => {
+                        setActiveSavedName(name);
+                        onLoadSaved(name);
+                      }}
+                      title={`Load saved tactic: ${name}`}
+                    >
+                      {idx + 1}) {name}
+                    </button>
+                    {editable && onDeleteSaved && (
+                      <button
+                        type="button"
+                        className="v3t-slot-del"
+                        disabled={disabled}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          if (activeSavedName === name) setActiveSavedName(null);
+                          onDeleteSaved(name);
+                        }}
+                        title={`Delete saved tactic "${name}"`}
+                        aria-label={`Delete ${name}`}
+                      >
+                        ×
+                      </button>
+                    )}
+                  </div>
+                );
+              })
+            )}
+
+            {canAddMoreSlots && (
               <button
                 type="button"
                 className="v3t-slot-plus"
                 disabled={disabled}
-                onClick={() => setSavingPrompt((v) => !v)}
-                title="Save current tactic to a slot"
+                onClick={() => openSaveDialog(suggestedName)}
+                title={`Save as tactic slot ${savedSlots.length === 0 ? 2 : savedSlots.length + 1}`}
               >
-                +
+                + {savedSlots.length === 0 ? 2 : savedSlots.length + 1})
+              </button>
+            )}
+
+            {editable && (
+              <button
+                type="button"
+                className="v3t-save-trigger"
+                disabled={disabled}
+                onClick={() => openSaveDialog(activeSavedName ?? suggestedName)}
+                title="Save current tactic (auto-suggested name, editable)"
+              >
+                SAVE
               </button>
             )}
           </div>
@@ -456,6 +655,7 @@ export default function TacticsV3Screen({
           </div>
         </div>
 
+        {/* Right: Squad Selection Quick Actions (kept right beside Familiarity & Intensity) */}
         <div className="v3t-top-actions">
           <button
             type="button"
@@ -501,18 +701,25 @@ export default function TacticsV3Screen({
           className="v3t-save-bar"
           onSubmit={(e) => {
             e.preventDefault();
-            if (saveName.trim()) {
-              onSaveNamed(saveName.trim());
+            const trimmed = saveName.trim();
+            if (trimmed) {
+              onSaveNamed(trimmed);
+              setActiveSavedName(trimmed);
               setSaveName("");
               setSavingPrompt(false);
             }
           }}
         >
+          <span className="v3t-save-bar-lbl">Save tactic slot:</span>
           <input
             value={saveName}
             maxLength={24}
-            placeholder="Name this tactic slot (e.g. Gegenpress 4-3-3)…"
+            placeholder={suggestedName}
             onChange={(e) => setSaveName(e.target.value)}
+            onFocus={(e) => e.currentTarget.select()}
+            onKeyDown={(e) => {
+              if (e.key === "Escape") setSavingPrompt(false);
+            }}
             autoFocus
           />
           <button type="submit" disabled={!saveName.trim()}>
@@ -526,173 +733,112 @@ export default function TacticsV3Screen({
 
       {/* ==================== MAIN 3-COLUMN WORKSPACE ==================== */}
       <div className="v3t-workspace">
-        {/* ---------- COLUMN 1: LEFT TACTICAL RAIL ---------- */}
-        <aside className="v3t-left-rail">
-          <div className="v3t-rail-block">
-            <span className="v3t-rail-sub">TACTICAL STYLE</span>
-            <select
-              className="v3t-style-select"
-              value={tactic.style ?? ""}
-              disabled={disabled}
-              onChange={(e) => e.target.value && onApplyStyle(e.target.value)}
-            >
-              <option value="">{tactic.style ? tactic.style.toUpperCase() : "CUSTOM TACTIC"}</option>
-              {catalogue.styles.map((s) => (
-                <option key={s.name} value={s.name}>
-                  {s.name.toUpperCase()}
-                </option>
-              ))}
-            </select>
+        {/* ---------- COLUMN 1: PHASE-SYNCED LEFT INSTRUCTION RAIL ---------- */}
+        <aside className={`v3t-left-rail ${showInstructions ? "is-editing" : ""}`}>
+          <div className="v3t-rail-phase-head">
+            <span className="v3t-rail-phase-icon" aria-hidden="true">{railIcon}</span>
+            <span>{railTitle}</span>
           </div>
 
-          <div className="v3t-rail-block">
-            <span className="v3t-rail-sub">MENTALITY</span>
-            <select
-              className="v3t-ment-select"
-              value={mentalityName(tactic.instructions.mentality)}
-              disabled={disabled}
-              onChange={(e) => {
-                const found = MENTALITIES.find(([m]) => m === e.target.value);
-                if (found) onSetInstructions({ ...tactic.instructions, mentality: found[1] }, true);
+          <div className="v3t-rail-items">
+            {railItems.map((item) => (
+              <div key={item.label} className={`v3t-rail-kv ${item.active ? "is-active" : ""}`}>
+                <strong>{item.label}</strong>
+                <span>- {item.value}</span>
+              </div>
+            ))}
+          </div>
+
+          {activeTab === "transition" ? (
+            <button
+              type="button"
+              className="v3t-change-btn is-open"
+              onClick={() => {
+                setActiveTab("ip");
+                setEditingInstructions(false);
               }}
             >
-              {MENTALITIES.map(([name]) => (
-                <option key={name} value={name}>
-                  ↗ {name}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          {/* IN POSSESSION BOX */}
-          <div className={`v3t-phase-box ${openDrawer === "in" ? "is-open" : ""}`}>
-            <div className="v3t-phase-head">
-              <span>⚽ IN POSSESSION</span>
-            </div>
-            <ul className="v3t-phase-list">
-              {ipSummary.map((line) => (
-                <li key={line}>{line}</li>
-              ))}
-            </ul>
+              « BACK TO PITCH
+            </button>
+          ) : (
             <button
               type="button"
-              className="v3t-change-btn"
-              onClick={() => setOpenDrawer(openDrawer === "in" ? null : "in")}
+              className={`v3t-change-btn ${editingInstructions ? "is-open" : ""}`}
+              onClick={() => setEditingInstructions((v) => !v)}
             >
-              {openDrawer === "in" ? "« DONE" : "» CHANGE"}
+              {editingInstructions ? "« DONE" : "» CHANGE"}
             </button>
-          </div>
-
-          {/* IN TRANSITION BOX */}
-          <div className={`v3t-phase-box ${openDrawer === "transition" ? "is-open" : ""}`}>
-            <div className="v3t-phase-head">
-              <span>⟳ IN TRANSITION</span>
-            </div>
-            <ul className="v3t-phase-list">
-              {trSummary.map((line) => (
-                <li key={line}>{line}</li>
-              ))}
-            </ul>
-            <button
-              type="button"
-              className="v3t-change-btn"
-              onClick={() => setOpenDrawer(openDrawer === "transition" ? null : "transition")}
-            >
-              {openDrawer === "transition" ? "« DONE" : "» CHANGE"}
-            </button>
-          </div>
-
-          {/* OUT OF POSSESSION BOX */}
-          <div className={`v3t-phase-box ${openDrawer === "out" ? "is-open" : ""}`}>
-            <div className="v3t-phase-head">
-              <span>◎ OUT OF POSSESSION</span>
-            </div>
-            <ul className="v3t-phase-list">
-              {oopSummary.map((line) => (
-                <li key={line}>{line}</li>
-              ))}
-            </ul>
-            <button
-              type="button"
-              className="v3t-change-btn"
-              onClick={() => setOpenDrawer(openDrawer === "out" ? null : "out")}
-            >
-              {openDrawer === "out" ? "« DONE" : "» CHANGE"}
-            </button>
-          </div>
+          )}
         </aside>
 
-        {/* ---------- COLUMN 2: CENTER PITCH OR INSTRUCTION DRAWER ---------- */}
-        <section className="v3t-center-stage">
-          {openDrawer === "in" ? (
-            <InPossessionDrawer value={tactic.instructions} slots={view.slots} disabled={disabled} onChange={onSetInstructions} />
-          ) : openDrawer === "transition" ? (
-            <InTransitionDrawer value={tactic.instructions} slots={view.slots} disabled={disabled} onChange={onSetInstructions} />
-          ) : openDrawer === "out" ? (
-            <OutOfPossessionDrawer value={tactic.instructions} slots={view.oop_slots} disabled={disabled} onChange={onSetInstructions} />
+        {/* ---------- COLUMN 2: CENTER STAGE (3 TABS + PITCH OR VISUAL TILES) ---------- */}
+        <section className={`v3t-center-stage ${showInstructions ? "is-instr-mode" : ""}`}>
+          {/* Persistent 3-Tab Phase Bar across the top of Center Stage */}
+          <div className="v3t-stage-tabs" role="tablist" aria-label="Tactical phases">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === "ip"}
+              className={`v3t-stage-tab ${activeTab === "ip" ? "active" : ""}`}
+              onClick={() => {
+                if (activeTab === "ip" && editingInstructions) {
+                  setEditingInstructions(false);
+                } else {
+                  setActiveTab("ip");
+                }
+              }}
+            >
+              <span>In possession</span>
+              <span className="v3t-ment-pill">{mentalityName(tactic.instructions.mentality)}</span>
+            </button>
+
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === "oop"}
+              className={`v3t-stage-tab ${activeTab === "oop" ? "active" : ""}`}
+              onClick={() => {
+                if (activeTab === "oop" && editingInstructions) {
+                  setEditingInstructions(false);
+                } else {
+                  setActiveTab("oop");
+                }
+              }}
+            >
+              <span>Out of possession</span>
+            </button>
+
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === "transition"}
+              className={`v3t-stage-tab ${activeTab === "transition" ? "active" : ""}`}
+              onClick={() => {
+                setActiveTab("transition");
+                setEditingInstructions(false);
+              }}
+            >
+              <span>In transition</span>
+            </button>
+          </div>
+
+          {showInstructions ? (
+            <div className="v3t-instr-stage">
+              <TacticsV3Instructions
+                key={instrPhase}
+                value={tactic.instructions}
+                phase={instrPhase}
+                compact
+                disabled={disabled}
+                onChange={onSetInstructions}
+                onBackToPitch={() => {
+                  setEditingInstructions(false);
+                  if (activeTab === "transition") setActiveTab("ip");
+                }}
+              />
+            </div>
           ) : (
             <div className="v3t-pitch-shell">
-              <div className="v3t-pitch-top">
-                <div className="v3t-pitch-toggles">
-                  <button
-                    type="button"
-                    className={phase === "ip" ? "active" : ""}
-                    onClick={() => setPhase("ip")}
-                    title="In Possession Shape"
-                  >
-                    IP
-                  </button>
-                  <button
-                    type="button"
-                    className={phase === "oop" ? "active" : ""}
-                    onClick={() => setPhase("oop")}
-                    title="Out of Possession Shape"
-                  >
-                    OOP
-                  </button>
-                  <button
-                    type="button"
-                    className={showChem ? "active" : ""}
-                    onClick={() => setShowChem((v) => !v)}
-                    title="Toggle Chemistry & Partnerships"
-                  >
-                    Links
-                  </button>
-                  <button
-                    type="button"
-                    className={showMoves ? "active" : ""}
-                    onClick={() => setShowMoves((v) => !v)}
-                    title="Toggle Role Movement Arrows"
-                  >
-                    Moves
-                  </button>
-                  {editable && customShapeActive && (
-                    <button
-                      type="button"
-                      className="v3t-reset-shape-btn"
-                      disabled={disabled}
-                      onClick={() =>
-                        onCommit(phase === "ip" ? { ...tactic, shape: [] } : { ...tactic, oop_shape: [] })
-                      }
-                      title="Reset custom slot positions back to default formation"
-                    >
-                      ↺ Reset
-                    </button>
-                  )}
-                </div>
-
-                <div className="v3t-formation-title">
-                  <span>FORMATION</span>
-                  <strong>
-                    {mentalityName(tactic.instructions.mentality).toUpperCase()} {tactic.formation}
-                  </strong>
-                </div>
-
-                <button type="button" className="v3t-analysis-btn" onClick={onOpenAnalysis}>
-                  ⊞ Analysis
-                </button>
-              </div>
-
               {/* Interactive Classic Green Pitch */}
               <div className={`v3t-green-pitch ${showEmptySpots ? "is-dragging-active" : ""}`}>
                 <div className="v3t-pitch-mark half" />
@@ -701,6 +847,80 @@ export default function TacticsV3Screen({
                 <div className="v3t-pitch-mark box-top-small" />
                 <div className="v3t-pitch-mark box-bot" />
                 <div className="v3t-pitch-mark box-bot-small" />
+
+                {/* Top-left on grass: Inline Formation Selector */}
+                <div className="v3t-pitch-overlay-tl">
+                  <label className="v3t-form-pill">
+                    <span>FORMATION</span>
+                    {pitchPhase === "ip" ? (
+                      <select
+                        value={tactic.formation}
+                        disabled={disabled}
+                        aria-label="In possession formation"
+                        onChange={(e) => {
+                          setActiveSavedName(null);
+                          onCommit({
+                            ...tactic,
+                            formation: e.target.value,
+                            shape: [],
+                            oop_shape: [],
+                            lineup: [],
+                            bench: [],
+                            plans: [],
+                            style: null,
+                          });
+                        }}
+                      >
+                        {view.formations.map((f) => (
+                          <option key={f} value={f}>
+                            {f}
+                          </option>
+                        ))}
+                      </select>
+                    ) : (
+                      <select
+                        value={tactic.oop_formation ?? ""}
+                        disabled={disabled}
+                        aria-label="Out of possession formation"
+                        onChange={(e) =>
+                          onCommit({
+                            ...tactic,
+                            oop_formation: e.target.value || null,
+                            oop_shape: [],
+                            style: null,
+                          })
+                        }
+                      >
+                        <option value="">Same ({tactic.formation})</option>
+                        {view.formations.map((f) => (
+                          <option key={f} value={f}>
+                            {f}
+                          </option>
+                        ))}
+                      </select>
+                    )}
+                  </label>
+                </div>
+
+                {/* Top-right on grass: Reset Shape (when custom) & Analysis */}
+                <div className="v3t-pitch-overlay-tr">
+                  {editable && customShapeActive && (
+                    <button
+                      type="button"
+                      className="v3t-analysis-btn v3t-reset-shape-btn"
+                      disabled={disabled}
+                      onClick={() =>
+                        onCommit(pitchPhase === "ip" ? { ...tactic, shape: [] } : { ...tactic, oop_shape: [] })
+                      }
+                      title="Reset custom slot positions back to default formation"
+                    >
+                      ↺ Reset
+                    </button>
+                  )}
+                  <button type="button" className="v3t-analysis-btn" onClick={onOpenAnalysis}>
+                    ⊞ Analysis
+                  </button>
+                </div>
 
                 <svg className="v3t-pitch-svg" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
                   <LinkLines
@@ -711,7 +931,7 @@ export default function TacticsV3Screen({
                     showPartners={showChem}
                   />
                   {showMoves && (
-                    <RoleArrows slots={slots} roles={boardRoles} phase={phase === "ip" ? "ball" : "def"} />
+                    <RoleArrows slots={slots} roles={boardRoles} phase={pitchPhase === "ip" ? "ball" : "def"} />
                   )}
                 </svg>
 
@@ -753,12 +973,12 @@ export default function TacticsV3Screen({
                   const pid = lineup[i] ?? null;
                   const p = pid !== null ? byId.get(pid) : undefined;
                   const pl = tactic.plans[i];
-                  const roleId = phase === "ip" ? pl?.role : oopRoleOf(i);
+                  const roleId = pitchPhase === "ip" ? pl?.role : oopRoleOf(i);
                   const rEntry = roleEntryOf(roleId);
                   const rCode = rEntry ? roleShort(rEntry.name) : spotLabel(s.x, s.y, s.position);
                   const duty = dutyBadge(roleId, s.position);
                   const famPair = view.role_familiarity[i];
-                  const fam = famPair ? (phase === "ip" ? famPair[0] : famPair[1]) : 0.8;
+                  const fam = famPair ? (pitchPhase === "ip" ? famPair[0] : famPair[1]) : 0.8;
                   const isDropTarget = hoverSlot === i;
                   const isDraggingMe = dragSrc?.kind === "slot" && dragSrc.index === i;
                   const shortName = p ? p.name.split(" ").slice(-1)[0] : "Empty";
@@ -860,6 +1080,26 @@ export default function TacticsV3Screen({
                 <div className="v3t-fluidity">
                   <span>TEAM FLUIDITY</span>
                   <strong>◇ {fluidityWord}</strong>
+                </div>
+
+                {/* Bottom-right on grass: Links & Moves Checkboxes */}
+                <div className="v3t-pitch-checks">
+                  <label className="v3t-pitch-check" title="Toggle Chemistry & Partnerships lines">
+                    <input
+                      type="checkbox"
+                      checked={showChem}
+                      onChange={(e) => setShowChem(e.target.checked)}
+                    />
+                    <span>Links</span>
+                  </label>
+                  <label className="v3t-pitch-check" title="Toggle Role Movement arrows">
+                    <input
+                      type="checkbox"
+                      checked={showMoves}
+                      onChange={(e) => setShowMoves(e.target.checked)}
+                    />
+                    <span>Moves</span>
+                  </label>
                 </div>
               </div>
 
