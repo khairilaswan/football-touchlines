@@ -2,6 +2,7 @@ import { useMemo, useState } from "react";
 import type {
   Catalogue,
   Id,
+  KitView,
   OpponentPlayer,
   Position,
   RoleEntry,
@@ -12,6 +13,7 @@ import type {
   TacticView,
   TacticalRole,
 } from "../../../types";
+import Kit from "../../../components/Kit";
 import { spotLabel } from "../../../ui/pitchSpots";
 import { PlanEditor, roleShort } from "./controls";
 
@@ -49,34 +51,81 @@ export function StarMeter({ rating, size = 12 }: { rating: number | undefined; s
   );
 }
 
-/** Small jersey SVG icon with optional shirt number. */
+function parseHexRgb(hex: string): [number, number, number] | null {
+  const m = /^#?([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(hex.trim());
+  if (!m) return null;
+  let h = m[1];
+  if (h.length === 3) h = h.replace(/./g, (c) => c + c);
+  const n = parseInt(h, 16);
+  return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+}
+
+function isLightHex(hex: string): boolean {
+  const rgb = parseHexRgb(hex);
+  if (!rgb) return false;
+  const lum = (0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2]) / 255;
+  return lum > 0.64;
+}
+
+function gkKitFor(kit?: Pick<KitView, "primary" | "secondary" | "pattern">): { primary: string; secondary: string } {
+  const rgb = kit ? parseHexRgb(kit.primary) : null;
+  // If club primary is already bluish, put GK in vibrant gold/amber so keeper stands out clearly.
+  const isBlueish = rgb ? rgb[2] > 140 && rgb[2] > rgb[0] + 35 : false;
+  return isBlueish
+    ? { primary: "#facc15", secondary: "#1e293b" }
+    : { primary: "#38bdf8", secondary: "#0c4a6e" };
+}
+
+const EMPTY_SHIRT_PATH =
+  "M30 6 L12 14 L2 36 L16 42 L20 34 V94 H80 V34 L84 42 L98 36 L88 14 L70 6 C66 14 58 18 50 18 C42 18 34 14 30 6 Z";
+
+/** Club-coloured jersey SVG icon with proportionally scaled shirt number. */
 export function MiniJersey({
   gk,
   number,
   empty,
+  kit,
   size = 22,
 }: {
   gk?: boolean;
   number?: number | string | null;
   empty?: boolean;
+  kit?: Pick<KitView, "primary" | "secondary" | "pattern">;
   size?: number;
 }) {
-  const h = Math.round((size * 26) / 30);
-  const fill = empty ? "rgba(255,255,255,0.08)" : gk ? "#38bdf8" : "#dc2626";
-  const stroke = empty ? "rgba(255,255,255,0.45)" : "rgba(0,0,0,0.5)";
+  const gkColors = gkKitFor(kit);
+  const primary = gk ? gkColors.primary : (kit?.primary ?? "#dc2626");
+  const secondary = gk ? gkColors.secondary : (kit?.secondary ?? "#ffffff");
+  const pattern = gk ? "plain" : (kit?.pattern ?? "plain");
+  const lightBase = !empty && isLightHex(primary) && (pattern === "plain" || isLightHex(secondary));
+  const numFont = Math.max(8.5, Math.round(size * 0.31));
+
   return (
-    <span className={`v3t-jersey-icon ${empty ? "is-empty" : ""}`} style={{ width: size, height: h }}>
-      <svg viewBox="0 0 36 30" width={size} height={h} aria-hidden="true">
-        <path
-          d="M11 3 L14.5 6.5 H21.5 L25 3 L33 9.5 L28.5 16 L25.5 14 V27.5 H10.5 V14 L7.5 16 L3 9.5 Z"
-          fill={fill}
-          stroke={stroke}
-          strokeWidth={empty ? "1.6" : "1.3"}
-          strokeDasharray={empty ? "3 2" : undefined}
-        />
-      </svg>
+    <span
+      className={`v3t-jersey-icon ${empty ? "is-empty" : ""} ${size >= 36 ? "is-large" : ""}`}
+      style={{ width: size, height: size }}
+    >
+      {empty ? (
+        <svg viewBox="0 0 100 100" width={size} height={size} aria-hidden="true">
+          <path
+            d={EMPTY_SHIRT_PATH}
+            fill="rgba(255,255,255,0.08)"
+            stroke="rgba(255,255,255,0.52)"
+            strokeWidth="4.5"
+            strokeDasharray="8 5"
+            strokeLinejoin="round"
+          />
+        </svg>
+      ) : (
+        <Kit primary={primary} secondary={secondary} pattern={pattern} size={size} />
+      )}
       {!empty && number !== undefined && number !== null && (
-        <span className="v3t-jersey-num">{number}</span>
+        <span
+          className={`v3t-jersey-num ${lightBase ? "on-light" : ""}`}
+          style={{ fontSize: `${numFont}px` }}
+        >
+          {number}
+        </span>
       )}
     </span>
   );
@@ -400,6 +449,7 @@ export function SwapPlayerPopoverV3({
   tactic,
   catalogue,
   view,
+  kit,
   disabled,
   onPickPlayer,
   onSwitchToRole,
@@ -415,6 +465,7 @@ export function SwapPlayerPopoverV3({
   tactic: Tactic;
   catalogue: Catalogue;
   view: TacticView;
+  kit?: KitView;
   disabled: boolean;
   onPickPlayer: (playerId: Id | null) => void;
   onSwitchToRole: () => void;
@@ -586,7 +637,7 @@ export function SwapPlayerPopoverV3({
                     </td>
                     <td>
                       <span className="v3t-player-cell">
-                        <MiniJersey gk={p.position === "GK"} number={p.number} size={18} />
+                        <MiniJersey gk={p.position === "GK"} number={p.number} kit={kit} size={20} />
                         <strong>{p.name}</strong>
                       </span>
                     </td>

@@ -477,24 +477,118 @@
 }
 
 /* ==================== FM24 PITCH PLAYER TOKENS ==================== */
-.v3t-token {
+.v3t-reset-shape-btn {
+  border-color: rgba(250, 204, 21, 0.45) !important;
+  color: #fde047 !important;
+}
+
+.v3t-reset-shape-btn:hover {
+  background: rgba(250, 204, 21, 0.18) !important;
+  border-color: #facc15 !important;
+  color: #ffffff !important;
+}
+
+/* Drag-only available empty tactical pitch spots (Option C) */
+@keyframes v3tSpotIn {
+  from {
+    opacity: 0;
+    transform: translate(-50%, -50%) scale(0.76);
+  }
+  to {
+    opacity: 1;
+    transform: translate(-50%, -50%) scale(1);
+  }
+}
+
+.v3t-empty-spot {
   position: absolute;
   transform: translate(-50%, -50%);
-  z-index: 4;
+  z-index: 3;
   display: flex;
   flex-direction: column;
   align-items: center;
-  width: 96px;
-  transition: transform 0.14s ease, filter 0.14s ease;
+  justify-content: center;
+  gap: 2px;
+  min-width: 58px;
+  padding: 5px 8px;
+  border-radius: 8px;
+  background: rgba(6, 42, 26, 0.62);
+  border: 1.5px dashed rgba(255, 255, 255, 0.56);
+  color: rgba(255, 255, 255, 0.92);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.28);
+  animation: v3tSpotIn 0.14s ease-out both;
+  transition: transform 0.12s ease, background 0.12s ease, border-color 0.12s ease, box-shadow 0.12s ease;
+  user-select: none;
+}
+
+.v3t-empty-spot-ring {
+  width: 20px;
+  height: 20px;
+  border-radius: 999px;
+  display: grid;
+  place-items: center;
+  background: rgba(255, 255, 255, 0.14);
+  border: 1px solid rgba(255, 255, 255, 0.4);
+  font-size: 13px;
+  font-weight: 800;
+  line-height: 1;
+  pointer-events: none;
+}
+
+.v3t-empty-spot-lbl {
+  font-size: 9.5px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  pointer-events: none;
+}
+
+.v3t-empty-spot.is-hover {
+  z-index: 16;
+  transform: translate(-50%, -50%) scale(1.14);
+  background: rgba(250, 204, 21, 0.24);
+  border: 2px solid #facc15;
+  color: #ffffff;
+  box-shadow: 0 0 18px rgba(250, 204, 21, 0.6);
+}
+
+.v3t-empty-spot.is-hover .v3t-empty-spot-ring {
+  background: #facc15;
+  border-color: #facc15;
+  color: #111827;
+}
+
+.v3t-token {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  z-index: 5;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  width: 102px;
+  user-select: none;
+  transition: transform 0.14s ease, filter 0.14s ease, opacity 0.14s ease;
+}
+
+.v3t-token.can-drag {
+  cursor: grab;
+}
+
+.v3t-token.can-drag:active {
+  cursor: grabbing;
+}
+
+.v3t-token.can-drag:hover .v3t-token-jersey {
+  transform: translateY(-2px) scale(1.06);
 }
 
 .v3t-token.is-dragging {
-  opacity: 0.45;
+  opacity: 0.42;
   transform: translate(-50%, -50%) scale(0.94);
 }
 
 .v3t-token.is-drop-target {
-  z-index: 15;
+  z-index: 17;
   transform: translate(-50%, -50%) scale(1.08);
   filter: drop-shadow(0 0 12px #facc15);
 }
@@ -507,20 +601,9 @@
 .v3t-token-jersey {
   position: relative;
   z-index: 3;
-  margin-bottom: -5px;
+  margin-bottom: -7px;
   transition: transform 0.12s ease;
-}
-
-.v3t-token-jersey.can-drag {
-  cursor: grab;
-}
-
-.v3t-token-jersey.can-drag:hover {
-  transform: translateY(-2px) scale(1.08);
-}
-
-.v3t-token-jersey.can-drag:active {
-  cursor: grabbing;
+  pointer-events: none;
 }
 
 .v3t-jersey-icon {
@@ -528,40 +611,67 @@
   display: inline-grid;
   place-items: center;
   flex: none;
-  filter: drop-shadow(0 2px 3px rgba(0, 0, 0, 0.45));
+  filter: drop-shadow(0 2px 3px rgba(0, 0, 0, 0.48));
+}
+
+.v3t-jersey-icon.is-large {
+  filter: drop-shadow(0 4px 6px rgba(0, 0, 0, 0.56));
+}
+
+.v3t-jersey-icon svg.kit {
+  display: block;
 }
 
 .v3t-jersey-num {
   position: absolute;
-  font-size: 9px;
   font-weight: 900;
+  line-height: 1;
   color: #ffffff;
-  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.85);
-  top: 52%;
+  text-shadow:
+    0 1px 3px rgba(0, 0, 0, 0.95),
+    0 0 2px rgba(0, 0, 0, 0.9),
+    1px 0 0 rgba(0, 0, 0, 0.65),
+    -1px 0 0 rgba(0, 0, 0, 0.65);
+  top: 53%;
   transform: translateY(-50%);
+  letter-spacing: -0.02em;
+  pointer-events: none;
+}
+
+.v3t-jersey-num.on-light {
+  color: #0f172a;
+  text-shadow:
+    0 1px 2px rgba(255, 255, 255, 0.9),
+    0 0 3px rgba(255, 255, 255, 0.85);
 }
 
 .v3t-token-role {
+  position: relative;
+  z-index: 4;
   width: 100%;
   display: flex;
   align-items: center;
   justify-content: center;
   gap: 3px;
-  padding: 3px 5px;
+  padding: 3.5px 6px;
   border-radius: 5px 5px 0 0;
-  background: rgba(45, 55, 68, 0.94);
-  border: 1px solid rgba(255, 255, 255, 0.2);
+  background: rgba(34, 41, 52, 0.96);
+  border: 1px solid rgba(255, 255, 255, 0.22);
   border-bottom: none;
   color: #ffffff;
   font-size: 10.5px;
   font-weight: 700;
   cursor: pointer;
   white-space: nowrap;
+  box-sizing: border-box;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.32);
 }
 
-.v3t-token-role:hover {
+.v3t-token-role:hover,
+.v3t-token-role:focus-visible {
   background: #4c3b73;
   border-color: #c084fc;
+  outline: none;
 }
 
 .v3t-role-fam {
@@ -592,24 +702,30 @@ small.d-su { color: #7dd3fc; }
 small.d-de { color: #f87171; }
 
 .v3t-token-name {
+  position: relative;
+  z-index: 4;
   width: 100%;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 4px;
-  padding: 3px 6px;
+  padding: 3.5px 6px;
   border-radius: 0 0 5px 5px;
-  background: rgba(12, 34, 30, 0.95);
-  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(12, 34, 30, 0.96);
+  border: 1px solid rgba(255, 255, 255, 0.18);
   color: #f1f5f9;
   font-size: 11px;
   font-weight: 700;
   cursor: pointer;
+  box-sizing: border-box;
+  box-shadow: 0 3px 8px rgba(0, 0, 0, 0.36);
 }
 
-.v3t-token-name:hover {
+.v3t-token-name:hover,
+.v3t-token-name:focus-visible {
   background: #173a35;
   border-color: #4ade80;
+  outline: none;
 }
 
 .v3t-token.is-empty .v3t-token-name {

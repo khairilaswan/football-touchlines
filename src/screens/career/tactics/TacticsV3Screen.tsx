@@ -1,15 +1,17 @@
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import type {
   Catalogue,
   Id,
   Instructions,
+  KitView,
   Position,
   SlotPlan,
   SquadRow,
   Tactic,
   TacticView,
 } from "../../../types";
-import { spotLabel } from "../../../ui/pitchSpots";
+import { PITCH_SPOTS, spotLabel } from "../../../ui/pitchSpots";
+import type { PitchSpot } from "../../../ui/pitchSpots";
 import { MENTALITIES, mentalityName, roleShort } from "./controls";
 import { LinkLines, RoleArrows } from "./BoardLayers";
 import { toBoard } from "./ShapeBoard";
@@ -129,6 +131,7 @@ export interface TacticsV3ScreenProps {
   squad: SquadRow[];
   lineup: (Id | null)[];
   bench: Id[];
+  kit?: KitView;
   disabled: boolean;
   editable: boolean;
   onPlayer?: (id: Id) => void;
@@ -137,6 +140,8 @@ export interface TacticsV3ScreenProps {
   onApplyStyle: (styleName: string) => void;
   onSetSlot: (slotIndex: number, playerId: Id | null) => void;
   onSwapSlots: (slotA: number, slotB: number) => void;
+  onMoveSlot: (phase: "ip" | "oop", slotIndex: number, x: number, y: number) => void;
+  onAssignToEmptySpot: (phase: "ip" | "oop", x: number, y: number, playerId: Id) => void;
   onSetBench: (benchIndex: number, playerId: Id | null) => void;
   onSetPlan: (slotIndex: number, plan: SlotPlan) => void;
   onLoadSaved: (name: string) => void;
@@ -148,7 +153,7 @@ export interface TacticsV3ScreenProps {
  * Theme V3 FM24-Inspired Interactive Tactics Screen:
  *   - Top emerald tactic strip (slots, formation, Familiarity & Intensity meters, Quick Pick, Filter)
  *   - Left dark teal tactical rail (Style, Mentality, In Possession / Transition / Out of Possession drawers)
- *   - Center green pitch with jersey drag-to-swap, drop-from-right-list, Role popover, Swap Player popover
+ *   - Center green pitch with full-card drag-to-swap, drag-only empty tactical slots, club-kit jerseys, Role & Swap popovers
  *   - Right dense squad list (Starting XI, S1-S7 subs, Unselected players) with drag-and-drop
  */
 export default function TacticsV3Screen({
@@ -157,6 +162,7 @@ export default function TacticsV3Screen({
   squad,
   lineup,
   bench,
+  kit,
   disabled,
   editable,
   onPlayer,
@@ -165,6 +171,8 @@ export default function TacticsV3Screen({
   onApplyStyle,
   onSetSlot,
   onSwapSlots,
+  onMoveSlot,
+  onAssignToEmptySpot,
   onSetBench,
   onSetPlan,
   onLoadSaved,
@@ -179,10 +187,12 @@ export default function TacticsV3Screen({
   const [popover, setPopover] = useState<PopoverState>(null);
   const [dragSrc, setDragSrc] = useState<DragSource>(null);
   const [hoverSlot, setHoverSlot] = useState<number | null>(null);
+  const [hoverSpotKey, setHoverSpotKey] = useState<string | null>(null);
   const [hoverBench, setHoverBench] = useState<number | null>(null);
   const [squadFilter, setSquadFilter] = useState<"all" | "available">("all");
   const [savingPrompt, setSavingPrompt] = useState(false);
   const [saveName, setSaveName] = useState("");
+  const draggingRef = useRef(false);
 
   const byId = useMemo(() => new Map(squad.map((p) => [p.id, p])), [squad]);
   const slots = phase === "ip" ? view.slots : view.oop_slots;
@@ -233,11 +243,46 @@ export default function TacticsV3Screen({
       .map((x) => x.idx);
   }, [view.slots]);
 
+  // Canonical outfield pitch spots not currently occupied by any active formation slot.
+  const emptySpots = useMemo(() => {
+    return PITCH_SPOTS.filter(
+      (spot) =>
+        spot.position !== "GK" &&
+        !slots.some((s) => Math.abs(s.x - spot.x) < 0.055 && Math.abs(s.y - spot.y) < 0.08),
+    );
+  }, [slots]);
+
+  const hasVacantOutfieldSlot = useMemo(
+    () => lineup.some((id, k) => k !== 0 && id === null),
+    [lineup],
+  );
+
+  // Drag-only empty tactical slots: reveal available drop spots only while dragging a valid player/slot.
+  const showEmptySpots =
+    editable &&
+    !disabled &&
+    ((dragSrc?.kind === "slot" && dragSrc.index !== 0) ||
+      (dragSrc?.kind === "player" && hasVacantOutfieldSlot));
+
+  const customShapeActive =
+    phase === "ip" ? tactic.shape.length > 0 : tactic.oop_shape.length > 0;
+
+  const clearDragState = () => {
+    setDragSrc(null);
+    setHoverSlot(null);
+    setHoverSpotKey(null);
+    setHoverBench(null);
+    window.setTimeout(() => {
+      draggingRef.current = false;
+    }, 0);
+  };
+
   const handleDropOnPitchSlot = (targetIdx: number, e: React.DragEvent) => {
     e.preventDefault();
     setHoverSlot(null);
+    setHoverSpotKey(null);
     if (disabled) {
-      setDragSrc(null);
+      clearDragState();
       return;
     }
 
@@ -255,7 +300,33 @@ export default function TacticsV3Screen({
       const pid = Number(playerPayload);
       if (!Number.isNaN(pid) && pid > 0) onSetSlot(targetIdx, pid);
     }
-    setDragSrc(null);
+    clearDragState();
+  };
+
+  const handleDropOnEmptySpot = (spot: PitchSpot, e: React.DragEvent) => {
+    e.preventDefault();
+    setHoverSpotKey(null);
+    setHoverSlot(null);
+    if (disabled) {
+      clearDragState();
+      return;
+    }
+
+    const slotPayload = e.dataTransfer.getData("text/fsw-pitch-slot");
+    const playerPayload = e.dataTransfer.getData("text/fsw-player");
+
+    if (dragSrc?.kind === "slot") {
+      if (dragSrc.index !== 0) onMoveSlot(phase, dragSrc.index, spot.x, spot.y);
+    } else if (slotPayload !== "") {
+      const fromIdx = Number(slotPayload);
+      if (!Number.isNaN(fromIdx) && fromIdx > 0) onMoveSlot(phase, fromIdx, spot.x, spot.y);
+    } else if (dragSrc?.kind === "player") {
+      onAssignToEmptySpot(phase, spot.x, spot.y, dragSrc.id);
+    } else if (playerPayload !== "") {
+      const pid = Number(playerPayload);
+      if (!Number.isNaN(pid) && pid > 0) onAssignToEmptySpot(phase, spot.x, spot.y, pid);
+    }
+    clearDragState();
   };
 
   const handleDropOnBench = (benchIdx: number, e: React.DragEvent) => {
@@ -595,6 +666,19 @@ export default function TacticsV3Screen({
                   >
                     Moves
                   </button>
+                  {editable && customShapeActive && (
+                    <button
+                      type="button"
+                      className="v3t-reset-shape-btn"
+                      disabled={disabled}
+                      onClick={() =>
+                        onCommit(phase === "ip" ? { ...tactic, shape: [] } : { ...tactic, oop_shape: [] })
+                      }
+                      title="Reset custom slot positions back to default formation"
+                    >
+                      ↺ Reset
+                    </button>
+                  )}
                 </div>
 
                 <div className="v3t-formation-title">
@@ -610,7 +694,7 @@ export default function TacticsV3Screen({
               </div>
 
               {/* Interactive Classic Green Pitch */}
-              <div className="v3t-green-pitch">
+              <div className={`v3t-green-pitch ${showEmptySpots ? "is-dragging-active" : ""}`}>
                 <div className="v3t-pitch-mark half" />
                 <div className="v3t-pitch-mark circle" />
                 <div className="v3t-pitch-mark box-top" />
@@ -631,6 +715,39 @@ export default function TacticsV3Screen({
                   )}
                 </svg>
 
+                {/* DRAG-ONLY AVAILABLE EMPTY TACTICAL SPOTS (Option C) */}
+                {showEmptySpots &&
+                  emptySpots.map((spot) => {
+                    const spotPos = toBoard(spot.x, spot.y);
+                    const isHover = hoverSpotKey === spot.key;
+                    return (
+                      <div
+                        key={spot.key}
+                        className={`v3t-empty-spot ${isHover ? "is-hover" : ""}`}
+                        style={{ left: `${spotPos.left}%`, top: `${spotPos.top}%` }}
+                        onDragOver={(e) => {
+                          e.preventDefault();
+                          e.dataTransfer.dropEffect = "move";
+                          if (hoverSpotKey !== spot.key) setHoverSpotKey(spot.key);
+                        }}
+                        onDragEnter={(e) => {
+                          e.preventDefault();
+                          setHoverSpotKey(spot.key);
+                        }}
+                        onDragLeave={(e) => {
+                          if (!e.currentTarget.contains(e.relatedTarget as Node | null) && hoverSpotKey === spot.key) {
+                            setHoverSpotKey(null);
+                          }
+                        }}
+                        onDrop={(e) => handleDropOnEmptySpot(spot, e)}
+                        title={`Drop here to move into ${spot.name} (${spot.label})`}
+                      >
+                        <span className="v3t-empty-spot-ring" aria-hidden="true">+</span>
+                        <span className="v3t-empty-spot-lbl">{spot.label}</span>
+                      </div>
+                    );
+                  })}
+
                 {slots.map((s, i) => {
                   const pos = toBoard(s.x, s.y);
                   const pid = lineup[i] ?? null;
@@ -645,73 +762,97 @@ export default function TacticsV3Screen({
                   const isDropTarget = hoverSlot === i;
                   const isDraggingMe = dragSrc?.kind === "slot" && dragSrc.index === i;
                   const shortName = p ? p.name.split(" ").slice(-1)[0] : "Empty";
+                  const canDrag = editable && !disabled;
 
                   return (
                     <div
                       key={i}
-                      className={`v3t-token ${!p ? "is-empty" : ""} ${isDropTarget ? "is-drop-target" : ""} ${isDraggingMe ? "is-dragging" : ""}`}
+                      className={`v3t-token ${canDrag ? "can-drag" : ""} ${!p ? "is-empty" : ""} ${isDropTarget ? "is-drop-target" : ""} ${isDraggingMe ? "is-dragging" : ""}`}
                       style={{ left: `${pos.left}%`, top: `${pos.top}%` }}
+                      draggable={canDrag}
+                      onDragStart={(e) => {
+                        if (!canDrag) return;
+                        draggingRef.current = true;
+                        setPopover(null);
+                        setDragSrc({ kind: "slot", index: i });
+                        e.dataTransfer.setData("text/fsw-pitch-slot", String(i));
+                        if (pid !== null) e.dataTransfer.setData("text/fsw-player", String(pid));
+                        e.dataTransfer.effectAllowed = "move";
+                      }}
+                      onDragEnd={clearDragState}
                       onDragOver={(e) => {
                         e.preventDefault();
+                        e.dataTransfer.dropEffect = "move";
                         if (hoverSlot !== i) setHoverSlot(i);
                       }}
                       onDragEnter={(e) => {
                         e.preventDefault();
                         setHoverSlot(i);
                       }}
-                      onDragLeave={() => {
-                        if (hoverSlot === i) setHoverSlot(null);
+                      onDragLeave={(e) => {
+                        if (!e.currentTarget.contains(e.relatedTarget as Node | null) && hoverSlot === i) {
+                          setHoverSlot(null);
+                        }
                       }}
                       onDrop={(e) => handleDropOnPitchSlot(i, e)}
+                      title={
+                        canDrag
+                          ? p
+                            ? i === 0
+                              ? `Drag ${p.name} onto another player to swap`
+                              : `Drag ${p.name} onto another player to swap, or onto an empty pitch spot to move`
+                            : "Drop a player here from the squad list"
+                          : undefined
+                      }
                     >
-                      {/* DRAGGABLE PLAYER JERSEY ICON (drag onto another player to swap!) */}
-                      <div
-                        className={`v3t-token-jersey ${editable ? "can-drag" : ""}`}
-                        draggable={editable && !disabled}
-                        onDragStart={(e) => {
-                          setDragSrc({ kind: "slot", index: i });
-                          e.dataTransfer.setData("text/fsw-pitch-slot", String(i));
-                          if (pid !== null) e.dataTransfer.setData("text/fsw-player", String(pid));
-                          e.dataTransfer.effectAllowed = "move";
-                        }}
-                        onDragEnd={() => {
-                          setDragSrc(null);
-                          setHoverSlot(null);
-                        }}
-                        title={
-                          editable
-                            ? p
-                              ? `Drag ${p.name}'s jersey onto another player to swap positions`
-                              : "Drop a player here from the squad list"
-                            : undefined
-                        }
-                      >
-                        <MiniJersey gk={s.position === "GK"} number={p?.number ?? i + 1} empty={!p} size={30} />
+                      {/* CLUB-COLOURED PLAYER JERSEY */}
+                      <div className="v3t-token-jersey">
+                        <MiniJersey gk={s.position === "GK"} number={p?.number ?? i + 1} empty={!p} kit={kit} size={46} />
                       </div>
 
-                      {/* ROLE PILL — Click opens Role & Instructions Popover (image_6.png) */}
-                      <button
-                        type="button"
+                      {/* ROLE PILL — Click opens Role & Instructions Popover; drag anywhere on card to move/swap */}
+                      <div
+                        role="button"
+                        tabIndex={0}
                         className="v3t-token-role"
-                        onClick={() => setPopover({ slot: i, mode: "role" })}
-                        title={`Click to change role & instructions (${rEntry?.name ?? rCode})`}
+                        onClick={() => {
+                          if (draggingRef.current) return;
+                          setPopover({ slot: i, mode: "role" });
+                        }}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter" || e.key === " ") {
+                            e.preventDefault();
+                            setPopover({ slot: i, mode: "role" });
+                          }
+                        }}
+                        title={`Click to change role & instructions (${rEntry?.name ?? rCode}) · Drag to move or swap`}
                       >
                         <i className={`v3t-role-fam ${fam >= 0.75 ? "good" : fam >= 0.5 ? "mid" : "low"}`} />
                         <span className="v3t-role-code">{rCode}</span>
                         <span className={`v3t-role-duty d-${duty.tone}`}>- {duty.text}</span>
                         <span className="v3t-caret">▾</span>
-                      </button>
+                      </div>
 
-                      {/* PLAYER NAME PILL — Click opens Swap Player Popover (image_5.png) */}
-                      <button
-                        type="button"
+                      {/* PLAYER NAME PILL — Click opens Swap Player Popover; drag anywhere on card to move/swap */}
+                      <div
+                        role="button"
+                        tabIndex={0}
                         className="v3t-token-name"
-                        onClick={() => setPopover({ slot: i, mode: "swap" })}
-                        title={p ? `Click to swap or replace ${p.name}` : "Click to pick a player for this slot"}
+                        onClick={() => {
+                          if (draggingRef.current) return;
+                          setPopover({ slot: i, mode: "swap" });
+                        }}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter" || e.key === " ") {
+                            e.preventDefault();
+                            setPopover({ slot: i, mode: "swap" });
+                          }
+                        }}
+                        title={p ? `Click to swap or replace ${p.name} · Drag to move or swap` : "Click to pick a player for this slot"}
                       >
                         <span className="v3t-name-text">{shortName}</span>
                         <span className="v3t-caret">▾</span>
-                      </button>
+                      </div>
                     </div>
                   );
                 })}
@@ -723,7 +864,7 @@ export default function TacticsV3Screen({
               </div>
 
               <div className="v3t-pitch-hint">
-                Drag any <strong>jersey</strong> onto another slot to swap · Drag any <strong>player name</strong> from the right list onto an empty or occupied slot · Click a <strong>role</strong> or <strong>name</strong> pill to customize.
+                Drag any <strong>player card</strong> onto another slot to swap or onto an empty pitch spot to move · Drag any <strong>player</strong> from the right list onto a slot · Click a <strong>role</strong> or <strong>name</strong> box to customize.
               </div>
             </div>
           )}
@@ -795,19 +936,16 @@ export default function TacticsV3Screen({
                             className="v3t-drag-player"
                             draggable={editable && !disabled}
                             onDragStart={(e) => {
-                              setDragSrc({ kind: "player", id: p.id });
+                              setDragSrc({ kind: "slot", index: idx });
                               e.dataTransfer.setData("text/fsw-player", String(p.id));
                               e.dataTransfer.setData("text/fsw-pitch-slot", String(idx));
                               e.dataTransfer.effectAllowed = "move";
                             }}
-                            onDragEnd={() => {
-                              setDragSrc(null);
-                              setHoverSlot(null);
-                            }}
+                            onDragEnd={clearDragState}
                             onClick={() => onPlayer?.(p.id)}
-                            title="Drag onto any pitch slot to swap, or click to view profile"
+                            title="Drag onto any pitch slot to swap or empty spot to move, or click to view profile"
                           >
-                            <MiniJersey gk={p.position === "GK"} number={p.number} size={18} />
+                            <MiniJersey gk={p.position === "GK"} number={p.number} kit={kit} size={20} />
                             <span className="v3t-sq-name">{p.name}</span>
                           </div>
                         ) : (
@@ -861,15 +999,11 @@ export default function TacticsV3Screen({
                               e.dataTransfer.setData("text/fsw-player", String(p.id));
                               e.dataTransfer.effectAllowed = "move";
                             }}
-                            onDragEnd={() => {
-                              setDragSrc(null);
-                              setHoverSlot(null);
-                              setHoverBench(null);
-                            }}
+                            onDragEnd={clearDragState}
                             onClick={() => onPlayer?.(p.id)}
                             title="Drag onto any pitch slot to put in the starting XI"
                           >
-                            <MiniJersey gk={p.position === "GK"} number={p.number} size={18} />
+                            <MiniJersey gk={p.position === "GK"} number={p.number} kit={kit} size={20} />
                             <span className="v3t-sq-name">{p.name}</span>
                           </div>
                         ) : (
@@ -902,15 +1036,11 @@ export default function TacticsV3Screen({
                             e.dataTransfer.setData("text/fsw-player", String(p.id));
                             e.dataTransfer.effectAllowed = "move";
                           }}
-                          onDragEnd={() => {
-                            setDragSrc(null);
-                            setHoverSlot(null);
-                            setHoverBench(null);
-                          }}
+                          onDragEnd={clearDragState}
                           onClick={() => onPlayer?.(p.id)}
                           title={unavail ? "Player unavailable" : "Drag onto any empty or occupied pitch slot"}
                         >
-                          <MiniJersey gk={p.position === "GK"} number={p.number} size={18} />
+                          <MiniJersey gk={p.position === "GK"} number={p.number} kit={kit} size={20} />
                           <span className="v3t-sq-name">{p.name}</span>
                         </div>
                       </td>
@@ -966,6 +1096,7 @@ export default function TacticsV3Screen({
           tactic={tactic}
           catalogue={catalogue}
           view={view}
+          kit={kit}
           disabled={disabled}
           onPickPlayer={(pid) => onSetSlot(popover.slot, pid)}
           onSwitchToRole={() => setPopover({ slot: popover.slot, mode: "role" })}

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { api } from "../../api";
-import type { Catalogue, Id, Instructions, LabView, PartnerKind, Partnership, Slot, SlotPlan, SquadRow, Tactic, TacticView } from "../../types";
+import type { Catalogue, Id, Instructions, KitView, LabView, PartnerKind, Partnership, Slot, SlotPlan, SquadRow, Tactic, TacticView } from "../../types";
 import { LinkLines, RoleArrows } from "./tactics/BoardLayers";
 import RolesTab from "./tactics/RolesTab";
 import "./tactics/tactics-v2.css";
@@ -65,6 +65,7 @@ export default function TacticsPanel({
   const [partnerKind, setPartnerKind] = useState<PartnerKind>("one_two");
   const [note, setNote] = useState<string | null>(null);
   const [competition, setCompetition] = useState<Id | undefined>(undefined);
+  const [kit, setKit] = useState<KitView | null>(null);
   const reloadView = () => api.tacticView(team).then(setView).catch((e) => setError(String(e)));
 
   useEffect(() => {
@@ -73,7 +74,13 @@ export default function TacticsPanel({
   }, [refresh, team]);
   useEffect(() => {
     api.tacticsCatalogue().then(setCatalogue);
-    api.careerHeader().then((h) => setCompetition(h.competition_id)).catch(() => {});
+    api
+      .careerHeader()
+      .then((h) => {
+        setCompetition(h.competition_id);
+        setKit(h.kit);
+      })
+      .catch(() => {});
   }, []);
   // The analyst's view is worked out on demand and again after each change.
   const needsLab = tab === "lab" || tab === "set_pieces" || tab === "plan";
@@ -142,8 +149,8 @@ export default function TacticsPanel({
     commit({ ...tactic, plans, style: null });
   }
 
-  /** Drag a player to a new spot in one of the two shapes, auto-updating the formation name. */
-  function moveSlotFor(targetPhase: Phase, i: number, x: number, y: number) {
+  /** Compute updated tactic after dragging slot `i` to `(x, y)` in the given phase. */
+  function computeMovedTactic(targetPhase: Phase, i: number, x: number, y: number): { next: Tactic; note?: string } {
     const base: Slot[] = targetPhase === "ip" ? view!.slots : view!.oop_slots;
     const shape = base.map((s, k) => {
       if (k !== i) return s;
@@ -215,13 +222,55 @@ export default function TacticsPanel({
 
     if (targetPhase === "ip") {
       const changedForm = bestFormation !== tactic.formation;
-      if (changedForm) setNote(`Formation updated to ${bestFormation}.`);
-      commit({ ...tactic, formation: bestFormation, shape, plans, style: null });
+      return {
+        next: { ...tactic, formation: bestFormation, shape, plans, style: null },
+        note: changedForm ? `Formation updated to ${bestFormation}.` : undefined,
+      };
     } else {
       const nextOop = bestFormation === tactic.formation ? null : bestFormation;
-      if (nextOop !== tactic.oop_formation) setNote(`Out-of-possession shape updated to ${bestFormation}.`);
-      commit({ ...tactic, oop_formation: nextOop, oop_shape: shape, plans, style: null });
+      return {
+        next: { ...tactic, oop_formation: nextOop, oop_shape: shape, plans, style: null },
+        note: nextOop !== tactic.oop_formation ? `Out-of-possession shape updated to ${bestFormation}.` : undefined,
+      };
     }
+  }
+
+  /** Drag a player to a new spot in one of the two shapes, auto-updating the formation name. */
+  function moveSlotFor(targetPhase: Phase, i: number, x: number, y: number) {
+    const { next, note: msg } = computeMovedTactic(targetPhase, i, x, y);
+    if (msg) setNote(msg);
+    commit(next);
+  }
+
+  /** Drop a squad player onto an empty pitch spot by moving the nearest vacant outfield slot there and assigning them. */
+  function assignPlayerToEmptySpot(targetPhase: Phase, x: number, y: number, playerId: Id) {
+    const base: Slot[] = targetPhase === "ip" ? view!.slots : view!.oop_slots;
+    const vacantIndices = lineup
+      .map((id, k) => (k !== 0 && id === null ? k : -1))
+      .filter((k) => k >= 0);
+    if (vacantIndices.length === 0) return;
+
+    // Pick the vacant outfield slot closest to the dropped tactical spot.
+    const vacantIdx = vacantIndices.reduce((best, k) => {
+      const sb = base[best];
+      const sk = base[k];
+      const db = Math.hypot((sb.x - x) / 0.82, sb.y - y);
+      const dk = Math.hypot((sk.x - x) / 0.82, sk.y - y);
+      return dk < db ? k : best;
+    }, vacantIndices[0]);
+
+    const { next, note: msg } = computeMovedTactic(targetPhase, vacantIdx, x, y);
+    const nextLineup = [...lineup];
+    const prevIdx = nextLineup.indexOf(playerId);
+    if (prevIdx >= 0) nextLineup[prevIdx] = null;
+    nextLineup[vacantIdx] = playerId;
+    if (msg) setNote(msg);
+    commit({
+      ...next,
+      auto_select: false,
+      lineup: nextLineup,
+      bench: bench.filter((b) => b !== playerId),
+    });
   }
 
   function applyStyle(styleName: string) {
@@ -385,6 +434,7 @@ export default function TacticsPanel({
             squad={squad}
             lineup={lineup}
             bench={bench}
+            kit={kit ?? undefined}
             disabled={disabled}
             editable={editable}
             onPlayer={onPlayer}
@@ -393,6 +443,8 @@ export default function TacticsPanel({
             onApplyStyle={applyStyle}
             onSetSlot={setSlot}
             onSwapSlots={swapSlots}
+            onMoveSlot={(targetPhase, slotIndex, x, y) => moveSlotFor(targetPhase, slotIndex, x, y)}
+            onAssignToEmptySpot={assignPlayerToEmptySpot}
             onSetBench={setBench}
             onSetPlan={setPlan}
             onLoadSaved={(n) => run(api.savedTactic("load", n, team))}
