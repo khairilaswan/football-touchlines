@@ -170,6 +170,7 @@ pub fn generate(pack: &Pack, seed: u64) -> World {
             current_date: None,
             national_stadiums: pack.nations().map(|np| (np.info.nation_code.clone(), np.naming.stadium_names.national_stadium.clone())).collect(),
             provenance: Default::default(),
+            name_pools: Default::default(),
         },
         nations,
         competitions: Vec::new(),
@@ -308,7 +309,9 @@ pub use others::StaffTopUp;
 /// attributes and records.
 pub fn top_up_staff(pack: &Pack, world: &mut World, seed: u64, skip: Option<Id>) -> StaffTopUp {
     let mut g = Gen::new(pack, Rng::new(seed), world.today());
+    let (players_from, staff_from) = crate::tidy::next_ids(world);
     let out = others::top_up_staff(&mut g, world, seed, skip);
+    crate::tidy::localise_new_people(world, players_from, staff_from);
     if out.hired + out.free_agents > 0 {
         crate::attrs::fill_world(world);
         crate::database::fill_world(world);
@@ -320,7 +323,9 @@ pub fn top_up_staff(pack: &Pack, world: &mut World, seed: u64, skip: Option<Id>)
 /// only if `manager`). Returns how many joined.
 pub fn top_up_club(pack: &Pack, world: &mut World, seed: u64, club_id: Id, manager: bool) -> usize {
     let mut g = Gen::new(pack, Rng::new(seed), world.today());
+    let (players_from, staff_from) = crate::tidy::next_ids(world);
     let n = others::top_up_club(&mut g, world, seed, club_id, manager);
+    crate::tidy::localise_new_people(world, players_from, staff_from);
     if n > 0 {
         crate::attrs::fill_world(world);
         crate::database::fill_world(world);
@@ -333,7 +338,9 @@ pub fn top_up_club(pack: &Pack, world: &mut World, seed: u64, club_id: Id, manag
 /// people. The owner chairs the board. Returns who joined.
 pub fn top_up_board(pack: &Pack, world: &mut World, seed: u64, club_id: Id) -> Vec<Id> {
     let mut g = Gen::new(pack, Rng::new(seed), world.today());
+    let (players_from, staff_from) = crate::tidy::next_ids(world);
     let added = others::top_up_board(&mut g, world, seed, club_id);
+    crate::tidy::localise_new_people(world, players_from, staff_from);
     if !added.is_empty() {
         crate::attrs::fill_world(world);
         crate::database::fill_world(world);

@@ -60,37 +60,106 @@ pub(super) fn rollover(world: &mut World, career: &mut Career, pack: &Pack) {
     // Promotion and relegation between neighbouring tiers of each nation.
     let leagues: Vec<(Id, u8, String)> =
         world.competitions.iter().filter(|c| c.kind == CompetitionKind::League).filter_map(|c| c.tier.map(|t| (c.id, t, c.nation.clone()))).collect();
-    let comp_for_tier = |nation: &str, t: u8| leagues.iter().find(|(_, tier, n)| *tier == t && n == nation).map(|(id, _, _)| *id);
+    let lower_leagues = |nation: &str, t: u8| -> Vec<Id> { leagues.iter().filter(|(_, tier, n)| *tier == t && n == nation).map(|(id, _, _)| *id).collect() };
     let mut moves: Vec<(Id, Id, u8)> = Vec::new(); // club, new competition, new tier
     let mut promoted = Vec::new();
     let mut relegated = Vec::new();
     for (upper, tier, nation) in &leagues {
         let (upper, tier) = (*upper, *tier);
-        let Some(lower) = comp_for_tier(nation, tier + 1) else { continue };
+        let lowers = lower_leagues(nation, tier + 1);
+        if lowers.is_empty() {
+            continue;
+        }
         let upper_comp = world.competition(upper).unwrap().clone();
-        let lower_comp = world.competition(lower).unwrap().clone();
         let down = usize::from(upper_comp.relegation);
-        let up_auto = usize::from(lower_comp.auto_promotion);
         let upper_order = &tables[&upper];
-        let lower_order = &tables[&lower];
         let going_down: Vec<Id> = upper_order.iter().rev().take(down).copied().collect();
-        let mut going_up: Vec<Id> = lower_order.iter().take(up_auto).copied().collect();
-        let playoff_winner = career.season.playoffs.iter().find(|p| p.competition_id == lower).and_then(|p| p.winner);
-        match playoff_winner {
-            Some(w) if !going_up.contains(&w) => going_up.push(w),
-            _ => {
-                if let Some(&next) = lower_order.get(up_auto) {
-                    going_up.push(next);
+        // Who each league below sends up: its automatic places, then its
+        // play-off winner (or the next club when it held none).
+        let ups: Vec<Vec<Id>> = lowers
+            .iter()
+            .map(|lower| {
+                let lower_comp = world.competition(*lower).unwrap();
+                let up_auto = usize::from(lower_comp.auto_promotion);
+                let lower_order = &tables[lower];
+                let mut going_up: Vec<Id> = lower_order.iter().take(up_auto).copied().collect();
+                let playoff_winner = career.season.playoffs.iter().find(|p| p.competition_id == *lower).and_then(|p| p.winner);
+                match playoff_winner {
+                    Some(w) if !going_up.contains(&w) => going_up.push(w),
+                    _ => {
+                        if let Some(&next) = lower_order.get(up_auto) {
+                            going_up.push(next);
+                        }
+                    }
+                }
+                going_up
+            })
+            .collect();
+        if lowers.len() == 1 {
+            // Keep league sizes: as many go up as come down.
+            let mut going_up = ups.into_iter().next().unwrap_or_default();
+            going_up.truncate(down);
+            for &c in &going_down {
+                moves.push((c, lowers[0], tier + 1));
+                relegated.push(c);
+            }
+            for &c in &going_up {
+                moves.push((c, upper, tier));
+                promoted.push(c);
+            }
+            continue;
+        }
+        // Parallel leagues below (North and South): each sends up its own,
+        // taken in turn while places last, and the relegated clubs go to the
+        // nearest league that still has room, so every league keeps its size.
+        let mut going_up: Vec<(usize, Id)> = Vec::new();
+        let longest = ups.iter().map(Vec::len).max().unwrap_or(0);
+        'fill: for rank in 0..longest {
+            for (li, list) in ups.iter().enumerate() {
+                if going_up.len() >= down {
+                    break 'fill;
+                }
+                if let Some(&c) = list.get(rank) {
+                    going_up.push((li, c));
                 }
             }
         }
-        // Keep league sizes: as many go up as come down.
-        going_up.truncate(down);
+        let mut room: Vec<usize> = (0..lowers.len()).map(|li| going_up.iter().filter(|(l, _)| *l == li).count()).collect();
+        // More going down than coming up: the extra places are shared out.
+        let mut extra = going_down.len().saturating_sub(going_up.len());
+        let mut li = 0;
+        while extra > 0 {
+            room[li % lowers.len()] += 1;
+            extra -= 1;
+            li += 1;
+        }
+        let spot = |club: Id| -> Option<(f64, f64)> {
+            let c = world.club(club)?;
+            let v = &world.stadium(c.stadium_id)?.record.venue;
+            Some((v.latitude?, v.longitude?))
+        };
+        let centres: Vec<Option<(f64, f64)>> = lowers
+            .iter()
+            .map(|lower| {
+                let pts: Vec<(f64, f64)> = tables[lower].iter().filter_map(|&c| spot(c)).collect();
+                (!pts.is_empty()).then(|| {
+                    let n = pts.len() as f64;
+                    (pts.iter().map(|p| p.0).sum::<f64>() / n, pts.iter().map(|p| p.1).sum::<f64>() / n)
+                })
+            })
+            .collect();
         for &c in &going_down {
-            moves.push((c, lower, tier + 1));
+            let here = spot(c);
+            let dist = |li: usize| match (here, centres[li]) {
+                (Some(a), Some(b)) => (a.0 - b.0).powi(2) + (a.1 - b.1).powi(2),
+                _ => li as f64,
+            };
+            let pick = (0..lowers.len()).filter(|&li| room[li] > 0).min_by(|&a, &b| dist(a).total_cmp(&dist(b))).unwrap_or(0);
+            room[pick] = room[pick].saturating_sub(1);
+            moves.push((c, lowers[pick], tier + 1));
             relegated.push(c);
         }
-        for &c in &going_up {
+        for &(_, c) in &going_up {
             moves.push((c, upper, tier));
             promoted.push(c);
         }
@@ -166,7 +235,7 @@ pub(super) fn rollover(world: &mut World, career: &mut Career, pack: &Pack) {
     // winner (the runner-up when the champion won both).
     let mut shields: Vec<super::SuperCup> = Vec::new();
     for sc in world.competitions.iter().filter(|c| c.is_super_cup()) {
-        let top = comp_for_tier(&sc.nation, 1);
+        let top = lower_leagues(&sc.nation, 1).first().copied();
         let champion = top.and_then(|t| tables.get(&t)).and_then(|o| o.first().copied());
         let runner_up = top.and_then(|t| tables.get(&t)).and_then(|o| o.get(1).copied());
         let cup = world.competitions.iter().find(|c| c.nation == sc.nation && c.is_national_cup()).map(|c| c.id);
@@ -510,6 +579,7 @@ pub(super) fn rollover(world: &mut World, career: &mut Career, pack: &Pack) {
         world.clubs.iter().map(|c| (c.id, c.tier, c.nation.clone(), !world.competition(c.competition_id).map(|l| l.playable).unwrap_or(false))).collect();
     let factory = PlayerFactory::new(pack, today);
     let mut next_id = world.players.iter().map(|p| p.id).max().unwrap_or(0) + 1;
+    let first_new = next_id;
 
     // Squad top-ups from free agents, or new signings when nobody fits.
     let mut user_signed = Vec::new();
@@ -607,6 +677,9 @@ pub(super) fn rollover(world: &mut World, career: &mut Career, pack: &Pack) {
         cs.board_confidence = (cs.board_confidence + 60.0) / 2.0;
     }
 
+    // New signings at clubs of nations without a nation pack get names
+    // from the nation's own pool (real-data worlds only).
+    crate::tidy::localise_new_people(world, first_new, Id::MAX);
     market::trim_squads(world, career);
     super::start_season(world, career, year + 1, shields, entries);
     let summary = if notes.is_empty() {

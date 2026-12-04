@@ -55,6 +55,11 @@ pub struct WorldMeta {
     /// Where the data came from and whether it is fictional.
     #[serde(default)]
     pub provenance: Provenance,
+    /// First and last names of each nation that has no nation pack, taken
+    /// from the world's own players when a real-data pack is imported, so
+    /// new youngsters and staff there are named like the nation.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub name_pools: std::collections::BTreeMap<String, NamePool>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -372,8 +377,13 @@ pub struct Person {
 }
 
 impl Person {
+    /// First and last name; one of them alone for one-name players.
     pub fn full_name(&self) -> String {
-        format!("{} {}", self.first_name, self.last_name)
+        match (self.first_name.trim().is_empty(), self.last_name.trim().is_empty()) {
+            (true, _) => self.last_name.clone(),
+            (_, true) => self.first_name.clone(),
+            _ => format!("{} {}", self.first_name, self.last_name),
+        }
     }
 
     /// The name shown in lists: the common name when there is one.
@@ -1484,7 +1494,8 @@ impl World {
     /// The nations that have league systems, in competition order.
     pub fn league_nations(&self) -> Vec<String> {
         let mut out: Vec<String> = Vec::new();
-        for c in self.competitions.iter().filter(|c| c.nation != CONTINENTAL) {
+        // National-team tournaments (nation "INT") are no league nation.
+        for c in self.competitions.iter().filter(|c| c.nation != CONTINENTAL && c.kind != CompetitionKind::International) {
             if !out.contains(&c.nation) {
                 out.push(c.nation.clone());
             }
