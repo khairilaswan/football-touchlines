@@ -101,11 +101,26 @@ crate::knobs! {
 }
 crate::knobs! {
     AI_BUDGET in "budget.ai", group "finance", section "AI budgets";
-    /// Share of a season's regular income an AI board lets wages (players
-    /// and staff) take up: normal, in debt, and with healthy reserves.
+    /// Share of the income it expects next season an AI board lets the
+    /// running cost of its players and staff take up (wages, match bonuses,
+    /// image rights and overdraft interest): normal, in debt, and with
+    /// healthy reserves.
     WAGE_SHARE: f64 = 0.95;
     WAGE_SHARE_DEBT: f64 = 0.85;
     WAGE_SHARE_RICH: f64 = 1.05;
+    /// Money in the bank, as a share of a season's income, below which a
+    /// board budgets as if in debt (to build a cushion), and above which
+    /// it counts as healthy reserves.
+    THIN_RESERVES: f64 = 0.25;
+    RICH_RESERVES: f64 = 0.5;
+    /// Share of a player's appearances a board expects to end in a clean sheet, for clean-sheet bonuses.
+    CLEAN_SHEET_RATE: f64 = 0.3;
+    /// An AI board's transfer budget: this share of the money in the bank
+    /// plus a slice of a season's income (a thinner slice in debt or with
+    /// thin reserves), so a market still moves when cash is thin.
+    TRANSFER_FROM_BANK: f64 = 0.5;
+    TRANSFER_SLICE: f64 = 0.1;
+    TRANSFER_SLICE_DEBT: f64 = 0.03;
 }
 crate::knobs! {
     BOARD_RESULTS in "board.results", group "board", section "Confidence after results";
@@ -815,12 +830,9 @@ pub(crate) fn start_season(world: &mut World, career: &mut Career, year: i32, sh
     career.next_fixture_id = next_id;
     let leagues = world.competitions.iter().filter(|c| c.kind == CompetitionKind::League).map(|c| (c.id, c.club_ids.clone())).collect::<BTreeMap<_, _>>();
     // Last season's regular income, read before the ledgers are wiped: it
-    // sets what each AI club can afford in wages.
-    let revenue: BTreeMap<Id, i64> =
-        career.clubs.iter().map(|(id, cs)| (*id, cs.ledger.gate + cs.ledger.tv + cs.ledger.commercial + cs.ledger.sponsorship + cs.ledger.prize)).collect();
-    // What players cost on top of their wages last season: match bonuses,
-    // image rights, signing-on and agents' fees. An AI board budgets for it.
-    let extras: BTreeMap<Id, i64> = career.clubs.iter().map(|(id, cs)| (*id, cs.ledger.fees_and_bonuses.max(0))).collect();
+    // sets the career club's transfer budget. (AI boards set theirs at the
+    // rollover, in `ai_budgets`.)
+    let revenue: BTreeMap<Id, i64> = career.clubs.iter().map(|(id, cs)| (*id, regular_income(&cs.ledger))).collect();
     // Board expectations: rank by squad strength (best fourteen players),
     // with reputation breaking ties.
     for clubs in leagues.values() {
@@ -839,41 +851,16 @@ pub(crate) fn start_season(world: &mut World, career: &mut Career, year: i32, sh
             }
         }
     }
-    // Budgets for the new season (the first season keeps the generated ones).
-    if !career.history.is_empty() {
-        let owner_club = if career.seat.owner { Some(career.club_id) } else { None };
-        for club in world.clubs.iter_mut().filter(|c| Some(c.id) != owner_club) {
-            // A share of the money in the bank plus a slice of what the club
-            // earns in a season, so a market still moves when cash is thin.
-            let income = revenue.get(&club.id).copied().unwrap_or(0) as f64;
-            let slice = if club.finances.balance < 0 { 0.03 } else { 0.1 };
-            club.finances.transfer_budget = ((club.finances.balance.max(0) as f64 * 0.3 + income * slice) / 1000.0).round() as i64 * 1000;
-        }
-        let all = market::all_weekly_wages(world);
-        let wages: Vec<(Id, i64)> = world.clubs.iter().map(|c| (c.id, all.get(&c.id).map(|(p, s)| p + s).unwrap_or(0))).collect();
-        for (id, w) in wages {
-            if Some(id) == owner_club {
-                continue;
-            }
-            let user = id == career.club_id;
-            if let Some(c) = world.clubs.iter_mut().find(|c| c.id == id) {
-                let income = revenue.get(&id).copied().unwrap_or(0);
-                if user || income <= 0 {
-                    c.finances.wage_budget_weekly = c.finances.wage_budget_weekly.max(w * 108 / 100 / 50 * 50);
-                } else {
-                    // AI boards budget from what the club earns: a larger
-                    // share with money in the bank, a smaller one in debt.
-                    let share = if c.finances.balance < 0 {
-                        WAGE_SHARE_DEBT()
-                    } else if c.finances.balance > income / 2 {
-                        WAGE_SHARE_RICH()
-                    } else {
-                        WAGE_SHARE()
-                    };
-                    let extra = extras.get(&id).copied().unwrap_or(0) as f64;
-                    c.finances.wage_budget_weekly = (((income as f64 * share - extra) / 52.0) as i64 / 50 * 50).max(1_000);
-                }
-            }
+    // The career club's budgets for the new season, when its board sets
+    // them (the first season keeps the generated ones). Every other club's
+    // board has set its own at the rollover.
+    if !career.history.is_empty() && !career.seat.owner {
+        let (pw, sw) = market::weekly_wages(world, career.club_id);
+        if let Some(c) = world.clubs.iter_mut().find(|c| c.id == career.club_id) {
+            let income = revenue.get(&c.id).copied().unwrap_or(0);
+            let slice = if c.finances.balance < 0 { 0.03 } else { 0.1 };
+            c.finances.transfer_budget = transfer_budget(c.finances.balance, income, 0.3, slice);
+            c.finances.wage_budget_weekly = c.finances.wage_budget_weekly.max((pw + sw) * 108 / 100 / 50 * 50);
         }
     }
     let finished = career.season.year;
@@ -911,6 +898,104 @@ pub(crate) fn start_season(world: &mut World, career: &mut Career, year: i32, sh
     }
     board::new_season(world, career);
     extra::new_season(world, career);
+}
+
+/// Gate, TV, commercial, sponsorship and prize money: what a club earns
+/// from football in a season, before transfers and owners' money.
+fn regular_income(l: &Ledger) -> i64 {
+    l.gate + l.tv + l.commercial + l.sponsorship + l.prize
+}
+
+/// A board's transfer budget: a share of the money in the bank plus a
+/// slice of what the club earns in a season, so a market still moves when
+/// cash is thin.
+fn transfer_budget(balance: i64, income: i64, from_bank: f64, slice: f64) -> i64 {
+    ((balance.max(0) as f64 * from_bank + income.max(0) as f64 * slice) / 1000.0).round() as i64 * 1000
+}
+
+/// The rollover, once promotion and relegation are settled and before
+/// contracts that ran out are renewed: every AI board sets its budgets for
+/// the season ahead, so renewals, squad top-ups and the summer market all
+/// work to them.
+///
+/// The wage budget is what the club can afford to pay its players and
+/// staff week by week: the income it expects in the division it will play
+/// in, times a share that depends on its cash, less what its contracts will
+/// cost on top of wages (match bonuses and image rights, from last season's
+/// appearances) and any overdraft interest. Signing-on and agents' fees are
+/// one-off costs: they come out of the transfer budget, as fees do.
+pub(crate) fn ai_budgets(world: &mut World, career: &Career) {
+    let old_comp: BTreeMap<Id, Id> = career.season.leagues.iter().flat_map(|(comp, clubs)| clubs.iter().map(move |c| (*c, *comp))).collect();
+    // What a division pays a club with this many supporters in a season:
+    // central TV money, commercial income and an average share of the prize.
+    let division = |comp: Id, fans: u32| -> i64 {
+        let Some(k) = world.competition(comp) else { return 0 };
+        let t = crate::worldgen::tier_index(k.tier.unwrap_or(5));
+        let tv = k.record.money.tv_weekly.unwrap_or(TV_WEEKLY()[t]);
+        let commercial = (f64::from(fans) * COMMERCIAL_PER_FAN()[t]) as i64;
+        let prize = k.record.money.prize_pot.unwrap_or(PRIZE_POT()[t]) / k.club_ids.len().max(1) as i64;
+        52 * (tv + commercial) + prize
+    };
+    // Bonuses and image rights the clubs' contracts will cost next season.
+    let mut extras: BTreeMap<Id, f64> = BTreeMap::new();
+    for p in &world.players {
+        let (Some(club), Some(c)) = (p.club_id, &p.contract) else { continue };
+        let t = &c.terms;
+        let mut cost = 0.0;
+        if let Some(s) = career.players.get(&p.id) {
+            cost += f64::from(s.apps) * (t.appearance_bonus as f64 + t.clean_sheet_bonus as f64 * CLEAN_SHEET_RATE())
+                + f64::from(s.goals) * t.goal_bonus as f64
+                + f64::from(s.assists) * t.assist_bonus as f64;
+        }
+        let pct = t.clauses.image_rights_pct;
+        if pct > 0 {
+            cost += extra::contracts::image_weekly(world, p) * 52.0 * f64::from(pct) / 100.0;
+        }
+        *extras.entry(club).or_insert(0.0) += cost;
+    }
+    let all = market::all_weekly_wages(world);
+    let interest_rate = extra::finance::OVERDRAFT_MONTHLY() / 100.0 * 12.0;
+    let plans: Vec<(Id, i64, i64)> = world
+        .clubs
+        .iter()
+        .filter(|c| c.id != career.club_id)
+        .map(|c| {
+            let last = career.clubs.get(&c.id).map(|cs| regular_income(&cs.ledger)).unwrap_or(0);
+            // A club that has gone up or down expects its new division's money.
+            let moved = old_comp.get(&c.id).filter(|&&old| old != c.competition_id);
+            let income = match moved {
+                Some(&old) => last + division(c.competition_id, c.fan_base) - division(old, c.fan_base),
+                None => last,
+            };
+            let balance = c.finances.balance;
+            // In debt, or with too little in the bank, the board plans a
+            // surplus: a smaller share for wages and a thinner slice for fees.
+            let thin = balance < 0 || (balance as f64) < income as f64 * THIN_RESERVES();
+            let wage_budget = if income <= 0 {
+                let w = all.get(&c.id).map(|(p, s)| p + s).unwrap_or(0);
+                c.finances.wage_budget_weekly.max(w * 108 / 100 / 50 * 50)
+            } else {
+                let share = if thin {
+                    WAGE_SHARE_DEBT()
+                } else if balance as f64 > income as f64 * RICH_RESERVES() {
+                    WAGE_SHARE_RICH()
+                } else {
+                    WAGE_SHARE()
+                };
+                let interest = (-balance).max(0) as f64 * interest_rate;
+                let extra = extras.get(&c.id).copied().unwrap_or(0.0);
+                (((income as f64 * share - extra - interest) / 52.0) as i64 / 50 * 50).max(1_000)
+            };
+            let slice = if thin { TRANSFER_SLICE_DEBT() } else { TRANSFER_SLICE() };
+            (c.id, transfer_budget(balance, income, TRANSFER_FROM_BANK(), slice), wage_budget)
+        })
+        .collect();
+    for (id, transfer, wage) in plans {
+        if let Some(c) = world.clubs.iter_mut().find(|c| c.id == id) {
+            c.finances.transfer_budget = transfer;
+            c.finances.wage_budget_weekly = wage;
+        }
+    }
 }
 
 /// Notes each archived player's ability, potential and reputation on the

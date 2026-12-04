@@ -19,6 +19,9 @@ crate::knobs! {
     AI_SQUAD: [usize; 5] = [25, 24, 23, 22, 21];
     /// Chance an AI club renews a player it would like to keep.
     AI_RENEW: f64 = 0.9;
+    /// How far over its wage budget an AI board goes to keep a key player
+    /// (renewed at the going rate), as a multiple of the budget.
+    AI_KEY_STRETCH: f64 = 1.15;
     /// Chance a player without a club for a whole season leaves the game.
     FREE_AGENT_DROP: f64 = 0.6;
 }
@@ -186,6 +189,14 @@ pub(super) fn rollover(world: &mut World, career: &mut Career, pack: &Pack) {
     market::rollover_start(world, career);
     training::new_season(career);
 
+    // AI boards set the season's budgets now, so renewals and top-ups below
+    // keep to them.
+    super::ai_budgets(world, career);
+    // Each club's weekly wage bill, kept up to date as contracts end, are
+    // renewed and squads are topped up.
+    let mut bill: BTreeMap<Id, i64> = market::all_weekly_wages(world).into_iter().map(|(c, (p, s))| (c, p + s)).collect();
+    let budget: BTreeMap<Id, i64> = world.clubs.iter().map(|c| (c.id, c.finances.wage_budget_weekly)).collect();
+
     // Contracts that ran out.
     let mut squad_ability: BTreeMap<Id, Vec<u8>> = BTreeMap::new();
     for p in world.players.iter().filter(|p| p.squad == SquadRole::Senior) {
@@ -198,8 +209,17 @@ pub(super) fn rollover(world: &mut World, career: &mut Career, pack: &Pack) {
         v.sort_unstable();
         v.get(v.len() / 2).copied().unwrap_or(40)
     };
+    // The ability of each club's key players (its best fourteen seniors):
+    // a board over its wage budget stretches to keep them.
+    let key_level = |club: Id| -> u8 {
+        let mut v = squad_ability.get(&club).cloned().unwrap_or_default();
+        v.sort_unstable_by(|a, b| b.cmp(a));
+        v.get(13).copied().unwrap_or(0)
+    };
     let mut user_left = Vec::new();
     let mut user_renewed = 0;
+    // Key players an AI club over its wage budget renews at the going rate.
+    let mut going_rate: std::collections::BTreeSet<Id> = std::collections::BTreeSet::new();
     let mut user_options: Vec<String> = Vec::new();
     // (player, club) for everyone released, so the top-up below does not
     // sign a player straight back to the club that just let them go.
@@ -262,10 +282,24 @@ pub(super) fn rollover(world: &mut World, career: &mut Career, pack: &Pack) {
             // He turned down a new deal during the season.
             false
         } else {
-            age < 33 && ability + 6 >= median(club) && rng.chance(AI_RENEW())
+            // The board renews anyone it wants while the wage bill stays
+            // within its budget. Over it, a key player is offered the going
+            // rate, and kept if that leaves the bill within a stretch of the
+            // budget; anyone else leaves.
+            let tier = world.club(club).map(|c| c.tier).unwrap_or(4);
+            let old = world.players[i].contract.as_ref().map(|c| c.wage_weekly).unwrap_or(0);
+            let going = wage_for(tier, ability) * 9 / 10;
+            let (now, limit) = (bill.get(&club).copied().unwrap_or(0), budget.get(&club).copied().unwrap_or(0));
+            let fits = now - old + old.max(going) <= limit;
+            let stretch = ability >= key_level(club) && (now - old + going) as f64 <= limit as f64 * AI_KEY_STRETCH();
+            if !fits {
+                going_rate.insert(pid);
+            }
+            age < 33 && ability + 6 >= median(club) && (fits || stretch) && rng.chance(AI_RENEW())
         };
         let tier = world.club(club).map(|c| c.tier).unwrap_or(4);
         let p = &mut world.players[i];
+        let old_wage = p.contract.as_ref().map(|c| c.wage_weekly).unwrap_or(0);
         if keep {
             let years = if age < 24 {
                 3
@@ -276,9 +310,12 @@ pub(super) fn rollover(world: &mut World, career: &mut Career, pack: &Pack) {
             };
             if let Some(c) = p.contract.as_mut() {
                 c.expires = crate::date::Date::new(today.year + years - 1, 6, 30);
-                if !youth && !reserve {
+                if going_rate.contains(&p.id) {
+                    c.wage_weekly = wage_for(tier, p.ability) * 9 / 10;
+                } else if !youth && !reserve {
                     c.wage_weekly = c.wage_weekly.max(wage_for(tier, p.ability) * 9 / 10);
                 }
+                *bill.entry(club).or_insert(0) += c.wage_weekly - old_wage;
             }
             if club == user {
                 user_renewed += 1;
@@ -287,6 +324,7 @@ pub(super) fn rollover(world: &mut World, career: &mut Career, pack: &Pack) {
             if club == user {
                 user_left.push(p.person.full_name());
             }
+            *bill.entry(club).or_insert(0) -= old_wage;
             released.push((p.id, club));
             p.club_id = None;
             p.contract = None;
@@ -475,23 +513,30 @@ pub(super) fn rollover(world: &mut World, career: &mut Career, pack: &Pack) {
 
     // Squad top-ups from free agents, or new signings when nobody fits.
     let mut user_signed = Vec::new();
+    // Retirements and graduates have changed the wage bills since.
+    let mut bill: BTreeMap<Id, i64> = market::all_weekly_wages(world).into_iter().map(|(c, (p, s))| (c, p + s)).collect();
     for (club, tier, nation, _) in &clubs {
         let (club, tier) = (*club, *tier);
         loop {
             let seniors: Vec<&Player> = world.squad(club).filter(|p| p.squad == SquadRole::Senior).collect();
             let keepers = seniors.iter().filter(|p| p.position == Position::GK).count();
+            let level = PlayerFactory::tier_ability(tier) + f64::from(world.league_strength(club));
             // AI clubs rebuild to a working squad while the wage budget
             // allows; nobody drops below the minimum.
             let solvent = world.club(club).is_some_and(|c| c.finances.balance >= 0);
-            let target = if club == user || !solvent { MIN_SENIORS() } else { AI_SQUAD()[tier_index(tier)] };
+            let (now, limit) = (bill.get(&club).copied().unwrap_or(0), budget.get(&club).copied().unwrap_or(0));
+            let affordable = now + wage_for(tier, (level - 3.0).clamp(1.0, 99.0) as u8) <= limit;
+            let target = if club == user || !solvent || !affordable { MIN_SENIORS() } else { AI_SQUAD()[tier_index(tier)] };
             if seniors.len() >= target && keepers >= MIN_KEEPERS() {
                 break;
             }
             let need = if keepers < MIN_KEEPERS() { Some(Position::GK) } else { thinnest_position(&seniors) };
-            let level = PlayerFactory::tier_ability(tier) + f64::from(world.league_strength(club));
             // Squad fillers are ordinary players for the level, not the
-            // best man on the market, or every division creeps upwards.
-            let want = level - 3.0 + rng.normal(0.0, 3.0);
+            // best man on the market, or every division creeps upwards. An
+            // AI club that cannot afford that signs the cheapest it can use.
+            let cheap = club != user && !affordable;
+            let base = if cheap { level - 9.0 } else { level - 3.0 };
+            let want = base + rng.normal(0.0, if cheap { 1.0 } else { 3.0 });
             let pick = world
                 .players
                 .iter()
@@ -506,7 +551,7 @@ pub(super) fn rollover(world: &mut World, career: &mut Career, pack: &Pack) {
                 None => {
                     let pos = need.unwrap_or(Position::CM);
                     let age = rng.range_u32(21, 30);
-                    let target = level - 3.0 + rng.normal(0.0, 4.0);
+                    let target = base + rng.normal(0.0, if cheap { 1.5 } else { 4.0 });
                     let p = factory.player_in(nation, &mut rng, next_id, tier, pos, target, age, None, false);
                     career.players.insert(p.id, PlayerState::default());
                     world.players.push(p);
@@ -517,6 +562,7 @@ pub(super) fn rollover(world: &mut World, career: &mut Career, pack: &Pack) {
             let p = world.players.iter_mut().find(|p| p.id == id).unwrap();
             p.club_id = Some(club);
             let years = if p.person.birth_date.age_on(today) < 29 { 2 } else { 1 };
+            *bill.entry(club).or_insert(0) += wage_for(tier, p.ability);
             p.contract = Some(crate::model::Contract {
                 wage_weekly: wage_for(tier, p.ability),
                 expires: crate::date::Date::new(today.year + years, 6, 30),
