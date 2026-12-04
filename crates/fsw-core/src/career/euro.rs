@@ -451,9 +451,21 @@ pub fn nation_coefficient(world: &World, code: &str) -> f32 {
     world.nations.iter().find(|n| n.code == code).map(|n| n.record.profile.coefficient).unwrap_or(0.0)
 }
 
+/// Whether a nation belongs to the home nation's confederation. Worlds
+/// that span several confederations (real-data packs) enter only the home
+/// confederation's associations; when either side records none, all do.
+fn in_home_confederation(world: &World, code: &str) -> bool {
+    let conf = |pick: &dyn Fn(&crate::model::Nation) -> bool| world.nations.iter().find(|n| pick(n)).and_then(|n| n.record.profile.confederation);
+    match (conf(&|n| n.name == world.meta.country), conf(&|n| n.code == code)) {
+        (Some(home), Some(theirs)) => home == theirs,
+        _ => true,
+    }
+}
+
 /// The associations with a top division, best coefficient first.
 pub fn ranking(world: &World) -> Vec<String> {
-    let mut nations: Vec<String> = world.league_nations().into_iter().filter(|n| top_division(world, n).is_some()).collect();
+    let mut nations: Vec<String> =
+        world.league_nations().into_iter().filter(|n| top_division(world, n).is_some() && in_home_confederation(world, n)).collect();
     let rep = |code: &str| world.nations.iter().find(|n| n.code == code).map(|n| n.record.reputation).unwrap_or(0);
     nations.sort_by(|a, b| nation_coefficient(world, b).total_cmp(&nation_coefficient(world, a)).then(rep(b).cmp(&rep(a))).then(a.cmp(b)));
     nations
@@ -1668,6 +1680,11 @@ pub(crate) fn record_season(world: &mut World, career: &mut Career, year: i32) {
 /// and the Segundoeuro League is added. Ids are kept, so a season under
 /// way finishes in the old format and the next one starts in the new.
 pub fn upgrade(world: &mut World) {
+    // Real-data worlds bring their own competitions, already in the new
+    // format: renaming them to the bundled names would undo the pack.
+    if !world.meta.provenance.fictional {
+        return;
+    }
     let def = crate::pack::embedded_continental();
     let Some(def) = def else { return };
     if !world.competitions.iter().any(|c| c.is_continental()) {

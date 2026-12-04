@@ -40,6 +40,10 @@ pub struct Identity {
     pub legal_name: Option<String>,
     #[serde(default)]
     pub middle_name: Option<String>,
+    /// Ids of this person in outside databases, by source ("fm" and so on),
+    /// so a newer pack can be matched to the same person.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub source_ids: std::collections::BTreeMap<String, String>,
     /// The common name shown in place of first and last name ("known as").
     #[serde(default)]
     pub known_as: Option<String>,
@@ -281,6 +285,9 @@ pub struct BankLoan {
 /// Club details beyond the original record. Flattened into `Club`.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 pub struct ClubRecord {
+    /// Ids in outside databases, by source, for matching a newer pack.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub source_ids: std::collections::BTreeMap<String, String>,
     /// The registered company name.
     #[serde(default)]
     pub legal_name: Option<String>,
@@ -311,6 +318,9 @@ choice!(StadiumOwnerKind { Club => "The club", Owner => "The club's owner", Coun
 /// Stadium details beyond the original record. Flattened into `Stadium`.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 pub struct StadiumRecord {
+    /// Ids in outside databases, by source, for matching a newer pack.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub source_ids: std::collections::BTreeMap<String, String>,
     #[serde(default)]
     pub owner: Option<StadiumOwnerKind>,
     /// Seats; the rest of `capacity` is standing room.
@@ -460,6 +470,9 @@ pub struct CompetitionMoney {
 /// Competition details beyond the original record. Flattened into `Competition`.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 pub struct CompetitionRecord {
+    /// Ids in outside databases, by source, for matching a newer pack.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub source_ids: std::collections::BTreeMap<String, String>,
     /// Prestige, 1 to 100.
     #[serde(default)]
     pub reputation: u8,
@@ -529,4 +542,11 @@ impl Default for Provenance {
     fn default() -> Self {
         Provenance { fictional: true, source: String::new(), source_date: None, database_version: String::new(), merged: Vec::new() }
     }
+}
+
+/// Names a nation's people are drawn from (see `WorldMeta::name_pools`).
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct NamePool {
+    pub first: Vec<String>,
+    pub last: Vec<String>,
 }

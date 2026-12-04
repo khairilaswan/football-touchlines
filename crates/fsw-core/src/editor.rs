@@ -956,13 +956,17 @@ pub fn import_json(text: &str, pack: &Pack) -> Result<(World, Vec<String>), Stri
     if version == 0 || version > PACK_VERSION {
         return Err(format!("world pack version {version} is newer than this game supports ({PACK_VERSION})"));
     }
+    let mut head = head;
+    let mut tidied = crate::tidy::raw(&mut head);
     let file: PackFile = serde_json::from_value(head).map_err(|e| format!("the world pack is damaged: {e}"))?;
     let mut world = file.world;
+    world.meta.current_date = None;
+    tidied.extend(crate::tidy::world(&mut world, pack));
     crate::attrs::fill_world(&mut world);
     crate::database::fill_world(&mut world);
-    world.meta.current_date = None;
     world.meta.edited = true;
-    let problems = check(&world, pack);
+    let mut problems = check(&world, pack);
+    problems.extend(tidied.into_iter().map(|t| format!("Import: {t}.")));
     Ok((world, problems))
 }
 

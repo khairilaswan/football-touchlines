@@ -601,6 +601,7 @@ pub fn top_up(world: &mut World, career: &mut Career, pack: &Pack) -> Vec<Id> {
     let spread = [GK, CB, CM, ST, LB, RB, CB, DM, AM, LW, RW, CM, ST, GK, CB, CM];
     let mut ids = Vec::new();
     let club_rep = world.club(club).map(|c| c.reputation);
+    let first_new = next_id;
     for i in 0..START_FILL().saturating_sub(have) {
         let pos = spread[i % spread.len()];
         let age = rng.range_u32(15, 18);
@@ -613,6 +614,7 @@ pub fn top_up(world: &mut World, career: &mut Career, pack: &Pack) -> Vec<Id> {
         world.players.push(p);
         next_id += 1;
     }
+    crate::tidy::localise_new_people(world, first_new, Id::MAX);
     if !ids.is_empty() {
         let lines: Vec<String> = ids
             .iter()
@@ -661,6 +663,7 @@ pub fn intake(world: &mut World, career: &mut Career, pack: &Pack, year: i32) {
         let (extra, school_lift) = if club == user { super::scouting::network::school_bonus(career) } else { (0, 0) };
         let count = (count + extra).clamp(2, 8);
         let mut ids = Vec::new();
+        let first_new = next_id;
         for _ in 0..count {
             let pos = random_position(&mut rng);
             let age = rng.range_u32(15, 16);
@@ -674,6 +677,9 @@ pub fn intake(world: &mut World, career: &mut Career, pack: &Pack, year: i32) {
             world.players.push(p);
             next_id += 1;
         }
+        // Named like the club's nation when it has a name pool (satellite
+        // prospects below keep their own nation's names).
+        crate::tidy::localise_new_people(world, first_new, Id::MAX);
         // Overseas / out-of-city satellite youth academies feed local prospects into the intake.
         if club == user && !career.facilities.satellites.is_empty() {
             let sats = career.facilities.satellites.clone();

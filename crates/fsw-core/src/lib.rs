@@ -21,6 +21,7 @@ pub mod rng;
 pub mod studio;
 pub mod summary;
 pub mod tactics;
+pub mod tidy;
 pub mod talk;
 pub mod tuning;
 pub mod validate;
