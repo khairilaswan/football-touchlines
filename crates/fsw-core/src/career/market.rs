@@ -2439,7 +2439,15 @@ pub fn ai_renewals(world: &mut World, career: &mut Career) {
         if terms.wage_weekly - current > wage_room(world, club) {
             continue;
         }
+        // The signing-on and the agent's fee come out of the transfer budget,
+        // as they would on a signing.
         let fee = renewal_agent_fee(world, &p, terms.wage_weekly);
+        let upfront = terms.signing_bonus + fee;
+        let Some(c) = world.clubs.iter_mut().find(|c| c.id == club) else { continue };
+        if upfront > c.finances.transfer_budget.max(0) {
+            continue;
+        }
+        c.finances.transfer_budget -= upfront;
         write_renewal(world, career, club, pid, &terms, ContractTerms::default(), fee);
     }
 }

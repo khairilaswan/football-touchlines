@@ -818,6 +818,9 @@ pub(crate) fn start_season(world: &mut World, career: &mut Career, year: i32, sh
     // sets what each AI club can afford in wages.
     let revenue: BTreeMap<Id, i64> =
         career.clubs.iter().map(|(id, cs)| (*id, cs.ledger.gate + cs.ledger.tv + cs.ledger.commercial + cs.ledger.sponsorship + cs.ledger.prize)).collect();
+    // What players cost on top of their wages last season: match bonuses,
+    // image rights, signing-on and agents' fees. An AI board budgets for it.
+    let extras: BTreeMap<Id, i64> = career.clubs.iter().map(|(id, cs)| (*id, cs.ledger.fees_and_bonuses.max(0))).collect();
     // Board expectations: rank by squad strength (best fourteen players),
     // with reputation breaking ties.
     for clubs in leagues.values() {
@@ -867,7 +870,8 @@ pub(crate) fn start_season(world: &mut World, career: &mut Career, year: i32, sh
                     } else {
                         WAGE_SHARE()
                     };
-                    c.finances.wage_budget_weekly = ((income as f64 * share / 52.0) as i64 / 50 * 50).max(1_000);
+                    let extra = extras.get(&id).copied().unwrap_or(0) as f64;
+                    c.finances.wage_budget_weekly = (((income as f64 * share - extra) / 52.0) as i64 / 50 * 50).max(1_000);
                 }
             }
         }
