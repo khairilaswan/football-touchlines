@@ -56,6 +56,7 @@ function termGroups(p: Package, roles: [Role, string][]): [string, Line[]][] {
   if (p.release_clause) clause.push(["Release clause", money(p.release_clause)]);
   if (p.release_foreign) clause.push(["Release, clubs abroad", money(p.release_foreign)]);
   if (p.release_higher) clause.push(["Release, higher division", money(p.release_higher)]);
+  if (p.relegation_release) clause.push(["Release if relegated", money(p.relegation_release)]);
   if (p.promotion_rise_pct) clause.push(["Rise if promoted", `${p.promotion_rise_pct}%`]);
   if (p.relegation_cut_pct) clause.push(["Cut if relegated", `${p.relegation_cut_pct}%`]);
   if (p.club_option_years) clause.push(["Club option", `+${p.club_option_years} year${p.club_option_years === 1 ? "" : "s"}`]);
@@ -322,6 +323,10 @@ export default function NegotiationDialog({ id, onClose }: { id: number; onClose
               <div>
                 <OptionalFee label="Release clause, higher division" value={draft.release_higher} fallback={Math.max(1_000_000, ask.release_higher ?? 3_000_000)} onChange={(v) => set({ release_higher: v })} disabled={!editable} tip="Only clubs in a higher division than yours can pay it. Ambitious players ask for this." />
                 {wants(draft.release_higher, ask.release_higher)}
+              </div>
+              <div>
+                <OptionalFee label="Release clause if relegated" value={draft.relegation_release} fallback={Math.max(1_000_000, ask.relegation_release ?? 3_000_000)} onChange={(v) => set({ relegation_release: v })} disabled={!editable} tip="Any club can pay it after the club goes down, for a few weeks. Ambitious players at clubs that can go down ask for this." />
+                {wants(draft.relegation_release, ask.relegation_release)}
               </div>
               <Percent label="Wage rise if promoted" value={draft.promotion_rise_pct} max={100} suffix="%" onChange={(v) => set({ promotion_rise_pct: v })} disabled={!editable} tip="His wage goes up by this much if the club goes up." />
               <Percent label="Wage cut if relegated" value={draft.relegation_cut_pct} max={75} suffix="%" onChange={(v) => set({ relegation_cut_pct: v })} disabled={!editable} tip="Protects the club if it goes down. Players dislike big cuts." />

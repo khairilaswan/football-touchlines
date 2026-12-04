@@ -185,6 +185,8 @@ export interface Package {
   release_higher: number | null;
   club_option_years: number;
   player_option_years: number;
+  /** A release fee any club may pay once the club is relegated. */
+  relegation_release: number | null;
 }
 
 export type NegStatus =

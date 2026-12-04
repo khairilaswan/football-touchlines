@@ -42,12 +42,15 @@ pub struct FairPlay {
     pub warned: i32,
 }
 
-/// Wages may be this share of revenue.
-pub fn wage_limit(tier: u8) -> u32 {
-    if tier <= 2 {
-        70
-    } else {
-        85
+/// Wages may be this share of revenue: the league's own figure where its
+/// rules set one, else 70% in the top two divisions and 85% below.
+pub fn wage_limit(world: &World, club: Id) -> u32 {
+    let c = world.club(club);
+    let set = c.and_then(|c| world.competition(c.competition_id)).and_then(|k| k.record.rules.registration.wage_ratio_pct);
+    match set {
+        Some(pct) => u32::from(pct),
+        None if c.map(|c| c.tier).unwrap_or(3) <= 2 => 70,
+        None => 85,
     }
 }
 
@@ -90,8 +93,7 @@ pub struct Status {
 
 pub fn status(world: &World, career: &Career, club: Id) -> Status {
     let l = career.clubs.get(&club).map(|c| c.ledger.clone()).unwrap_or_default();
-    let tier = world.club(club).map(|c| c.tier).unwrap_or(3);
-    let limit = wage_limit(tier);
+    let limit = wage_limit(world, club);
     let early = wages(&l) == 0
         || revenue(&l) == 0
         || career.season.fixtures.iter().filter(|f| f.result.is_some() && f.home == club && f.competition_id != 0).count() < 4;
@@ -143,8 +145,7 @@ pub fn season_end(world: &mut World, career: &mut Career) {
     }
     let club = career.club_id;
     let l = career.clubs.get(&club).map(|c| c.ledger.clone()).unwrap_or_default();
-    let tier = world.club(club).map(|c| c.tier).unwrap_or(3);
-    let limit = wage_limit(tier);
+    let limit = wage_limit(world, club);
     let (w, ls, al) = (wage_pct(&l), loss(&l), allowed_loss(&l));
     let breach = revenue(&l) > 0 && (w > limit || ls > al);
     let year = career.season.year;

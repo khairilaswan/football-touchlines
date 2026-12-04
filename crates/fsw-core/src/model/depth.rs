@@ -329,6 +329,36 @@ pub struct LoanClauses {
     /// Fee paid to the parent for each match not played below the promise.
     #[serde(default)]
     pub unused_fee: i64,
+    /// Whether he may face his parent club, and in which competitions.
+    #[serde(default)]
+    pub vs_parent: ParentClause,
+    /// A fee per match that lifts the ban; none means a plain ban.
+    #[serde(default)]
+    pub vs_parent_fee: Option<i64>,
+}
+
+/// Whether a loanee may play against his parent club. Loans from before the
+/// clause existed, and AI loans, bar him in every competition.
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ParentClause {
+    MayPlay,
+    #[default]
+    BarredAll,
+    BarredLeague,
+    BarredCups,
+}
+
+impl ParentClause {
+    /// Whether the clause covers a competitive fixture (league or not).
+    pub fn bars(self, league: bool) -> bool {
+        match self {
+            ParentClause::MayPlay => false,
+            ParentClause::BarredAll => true,
+            ParentClause::BarredLeague => league,
+            ParentClause::BarredCups => !league,
+        }
+    }
 }
 
 // ---------------------------------------------------------------- clubs
@@ -807,25 +837,27 @@ pub struct CompetitionDetail {
 /// Registration and match rules beyond `CompetitionRules`. Flattened into it.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 pub struct RegistrationRules {
+    /// Most players on loan in, and separately out, at any one time, not
+    /// counting those 21 or under or trained by the parent club (unset: 6).
     #[serde(default)]
     pub loan_limit: Option<u8>,
-    /// Loans from clubs in the same competition.
+    /// Most players on loan in from clubs in the same nation at any one
+    /// time (unset: 2 in a top division, no limit below).
     #[serde(default)]
     pub loan_limit_same_league: Option<u8>,
     /// Transfer windows, "MM-DD" to "MM-DD" (unset: summer and January).
+    /// Not used yet: every league shares one calendar.
     #[serde(default)]
     pub windows: Vec<(String, String)>,
     #[serde(default)]
     pub work_permits: bool,
-    /// Highest squad number allowed.
+    /// Highest squad number allowed (unset: 99).
     #[serde(default)]
     pub max_squad_number: Option<u8>,
-    /// Wage bill cap, weekly.
+    /// Most a club's wages may be as a share of its revenue, percent
+    /// (financial fair play; unset: 70 in the top two divisions, 85 below).
     #[serde(default)]
-    pub salary_cap: Option<i64>,
-    /// Clubs below this balance may not register new players.
-    #[serde(default)]
-    pub registration_embargo_below: Option<i64>,
+    pub wage_ratio_pct: Option<u8>,
     #[serde(default)]
     pub var: bool,
     /// Red cards may be appealed.

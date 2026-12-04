@@ -25,6 +25,12 @@ crate::knobs! {
     AI_SQUAD_TARGET: usize = 26;
     /// Days an AI club waits for an answer to a bid before moving on.
     BID_PATIENCE: i64 = 5;
+    /// AI clubs offer key players new deals this many months before a contract ends.
+    AI_RENEW_MONTHS: i64 = 18;
+    /// How many of a club's best players count as key players for early renewals.
+    AI_RENEW_TOP: usize = 14;
+    /// Chance each month that an AI club gets round to an eligible player's renewal.
+    AI_RENEW_CHANCE: f64 = 0.3;
 }
 pub(crate) mod asking {
     crate::knobs! {
@@ -84,6 +90,12 @@ pub struct Offer {
     /// Loans only: mandatory fee to buy at the end of the loan.
     #[serde(default)]
     pub mandatory_buy: Option<i64>,
+    /// Loans only: whether he may face his parent club (none: barred in every competition).
+    #[serde(default)]
+    pub vs_parent: Option<crate::model::ParentClause>,
+    /// Loans only: a fee per match that lifts that ban (none: a plain ban).
+    #[serde(default)]
+    pub vs_parent_fee: Option<i64>,
 }
 
 impl Offer {
@@ -97,6 +109,8 @@ impl Offer {
             loan_wage_pct: 0,
             option_to_buy: None,
             mandatory_buy: None,
+            vs_parent: None,
+            vs_parent_fee: None,
         }
     }
 }
@@ -191,6 +205,9 @@ pub struct Installment {
     pub amount: i64,
     pub due: Date,
     pub player_name: String,
+    /// An earlier club's sell-on share of this part of the fee: (club, percent).
+    #[serde(default)]
+    pub sell_on: Option<(Id, u8)>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -234,6 +251,10 @@ pub struct Market {
     /// Tracks progress on the current deadline day: (date, current_hour 9..=23).
     #[serde(default)]
     pub deadline_clock: Option<(Date, u8)>,
+    /// Players who turned down a new contract at an AI club this season:
+    /// they leave when it runs out.
+    #[serde(default)]
+    pub ai_refused: BTreeSet<Id>,
 }
 
 impl Default for Market {
@@ -257,6 +278,7 @@ impl Default for Market {
             renewal_rounds: BTreeMap::new(),
             history: Vec::new(),
             deadline_clock: None,
+            ai_refused: BTreeSet::new(),
         }
     }
 }
@@ -618,44 +640,6 @@ fn player_interest(world: &World, career: &Career, club: Id, player: &Player) ->
     Ok(())
 }
 
-enum Reply {
-    Accept,
-    Counter(Terms),
-    Walk(String),
-}
-
-/// The agent's answer to a contract offer.
-fn judge_terms(demand: &Terms, offer: &Terms, rounds: u8) -> Reply {
-    let mut want = demand.wage_weekly as f64;
-    // A way out he asked for counts for less the higher the fee is set.
-    if let Some(a) = demand.release_clause {
-        let kept = offer.release_clause.map_or(0.0, |o| {
-            let over = o as f64 / a.max(1) as f64 - 1.0;
-            (1.0 - over.max(0.0) / (crate::talk::negotiate::RELEASE_SIZE_LIMIT() - 1.0).max(0.01)).clamp(0.0, 1.0)
-        });
-        want *= 1.0 + 0.1 * (1.0 - kept);
-    }
-    if offer.years + 1 < demand.years {
-        want *= 1.05;
-    }
-    let promised = (demand.role as i32 - offer.role as i32).max(0) as f64;
-    want *= 1.0 - 0.03 * promised;
-    let wage_ok = offer.wage_weekly as f64 >= want * 0.97;
-    let bonus_ok = offer.signing_bonus as f64 >= demand.signing_bonus as f64 * 0.75;
-    if wage_ok && bonus_ok {
-        return Reply::Accept;
-    }
-    let ratio = offer.wage_weekly as f64 / want;
-    if rounds >= 3 || ratio < 0.7 || (ratio < 0.85 && rounds >= 1) {
-        return Reply::Walk("The agent says the offer is too far from what the player wants and ends talks.".into());
-    }
-    // Meet a little way down.
-    let mut next = demand.clone();
-    next.wage_weekly = (((demand.wage_weekly as f64 - (demand.wage_weekly - offer.wage_weekly).max(0) as f64 * 0.3) / 50.0).round() as i64 * 50).max(50);
-    next.signing_bonus = demand.signing_bonus.min(offer.signing_bonus.max(demand.signing_bonus * 3 / 4));
-    Reply::Counter(next)
-}
-
 /// Injury history can fail a medical.
 fn medical(career: &Career, player: &Player) -> bool {
     let injured = career.players.get(&player.id).map(|s| s.injury_days).unwrap_or(0);
@@ -925,14 +909,28 @@ fn seller_reply(world: &World, career: &Career, player: &Player, offer: &Offer, 
             (true, false) => 50,
             (false, false) => 75,
         };
+        // The parent would rather he never faced them: letting him play
+        // against them, with no fee to lift the ban, costs a bigger wage share.
+        let scope = offer.vs_parent.unwrap_or_default();
+        let open_to_play = match scope {
+            crate::model::ParentClause::BarredAll => 0u8,
+            crate::model::ParentClause::MayPlay => 15,
+            _ if offer.vs_parent_fee.is_some_and(|f| f > 0) => 0,
+            _ => 8,
+        };
         let option_ok = obliged || offer.option_to_buy.map(|o| o >= asking).unwrap_or(true);
-        if offer.loan_wage_pct >= want_pct && option_ok {
+        if offer.loan_wage_pct >= want_pct.saturating_add(open_to_play).min(100) && option_ok {
             return ClubReply::Accept;
         }
         if rounds >= 3 {
             return ClubReply::Reject("They have heard enough and end the loan talks.".into());
         }
         let mut c = offer.clone();
+        if open_to_play > 0 {
+            // Their counter bars him from facing them.
+            c.vs_parent = Some(crate::model::ParentClause::BarredAll);
+            c.vs_parent_fee = None;
+        }
         c.loan_wage_pct = c.loan_wage_pct.max(want_pct);
         if let Some(o) = c.option_to_buy {
             c.option_to_buy = Some(o.max(asking));
@@ -997,12 +995,15 @@ fn deal_mut(career: &mut Career, id: u32) -> Result<&mut Deal, String> {
     career.market.deals.iter_mut().find(|d| d.id == id).ok_or_else(|| "unknown deal".into())
 }
 
-fn kind_for(world: &World, player: &Player, buyer_club: Id, today: Date, loan: bool) -> DealKind {
+/// The kind of deal a bid makes. A player in the last months of his
+/// contract can sign a pre-contract for nothing, or, while the window is
+/// open, be bought now for a fee (`fee_now`).
+fn kind_for(world: &World, player: &Player, buyer_club: Id, today: Date, loan: bool, fee_now: bool) -> DealKind {
     if player.club_id.is_none() {
         DealKind::Free
     } else if loan {
         DealKind::Loan
-    } else if pre_contract_allowed_for(world, player, buyer_club, today) {
+    } else if pre_contract_allowed_for(world, player, buyer_club, today) && !(fee_now && window_closes(today).is_some()) {
         DealKind::PreContract
     } else {
         DealKind::Permanent
@@ -1040,7 +1041,7 @@ fn open_terms(world: &World, career: &mut Career, deal_id: u32) -> Result<(), St
     Ok(())
 }
 
-fn collapse(career: &mut Career, deal_id: u32, why: String) {
+pub(crate) fn collapse(career: &mut Career, deal_id: u32, why: String) {
     if let Some(d) = career.market.deals.iter_mut().find(|d| d.id == deal_id) {
         d.stage = Stage::Collapsed;
         d.note = why;
@@ -1123,6 +1124,12 @@ fn complete(world: &mut World, career: &mut Career, deal_id: u32) {
         collapse(career, deal_id, "The buying club had no room to register the player.".into());
         return;
     }
+    if let (DealKind::Loan, Some(from)) = (d.kind, d.from) {
+        if let Err(why) = super::extra::registration::loan_check(world, &world.players[idx], from, d.to) {
+            collapse(career, deal_id, why);
+            return;
+        }
+    }
     let today = career.date;
     let terms = d.terms.clone().unwrap_or_else(|| demand(world, career, d.to, &world.players[idx], d.kind));
     let name = d.player_name.clone();
@@ -1135,6 +1142,14 @@ fn complete(world: &mut World, career: &mut Career, deal_id: u32) {
             let first = d.offer.fee - d.offer.fee / parts * (parts - 1);
             pay(world, career, d.to, first, |l, v| l.transfers_out += v);
             receive(world, career, seller, first);
+            // An earlier club's sell-on share comes out of the seller's fee,
+            // part by part as the fee is paid.
+            let owed_share = career.market.sell_on.get(&d.player_id).copied().filter(|&(owed, _)| owed != seller);
+            if let Some((owed, pct)) = owed_share {
+                let share = first * i64::from(pct) / 100;
+                pay(world, career, seller, share, |l, v| l.transfers_in -= v);
+                receive(world, career, owed, share);
+            }
             for k in 1..parts {
                 career.market.installments.push(Installment {
                     from: d.to,
@@ -1142,16 +1157,10 @@ fn complete(world: &mut World, career: &mut Career, deal_id: u32) {
                     amount: d.offer.fee / parts,
                     due: Date::new(today.year + i32::from(today.month >= 7) + k as i32 - 1, 7, 1),
                     player_name: name.clone(),
+                    sell_on: owed_share,
                 });
             }
-            // An earlier club's sell-on share comes out of the seller's fee.
-            if let Some((owed, pct)) = career.market.sell_on.get(&d.player_id).copied() {
-                if owed != seller {
-                    let share = d.offer.fee * i64::from(pct) / 100;
-                    pay(world, career, seller, share, |l, v| l.transfers_in -= v);
-                    receive(world, career, owed, share);
-                }
-            }
+            let sell_on_total = owed_share.map_or(0, |(_, pct)| d.offer.fee * i64::from(pct) / 100);
             if d.offer.sell_on_pct > 0 {
                 career.market.sell_on.insert(d.player_id, (seller, d.offer.sell_on_pct));
             } else {
@@ -1174,7 +1183,7 @@ fn complete(world: &mut World, career: &mut Career, deal_id: u32) {
                 c.finances.transfer_budget -= d.offer.fee;
             }
             if let Some(c) = world.clubs.iter_mut().find(|c| c.id == seller) {
-                c.finances.transfer_budget += d.offer.fee / 2;
+                c.finances.transfer_budget += (d.offer.fee - sell_on_total).max(0) / 2;
             }
             career.market.season_fees += d.offer.fee;
             career.market.season_values += value;
@@ -1245,6 +1254,8 @@ fn complete(world: &mut World, career: &mut Career, deal_id: u32) {
             option_to_buy: d.offer.option_to_buy,
             clauses: crate::model::LoanClauses {
                 mandatory_buy: d.offer.mandatory_buy,
+                vs_parent: d.offer.vs_parent.unwrap_or_default(),
+                vs_parent_fee: d.offer.vs_parent_fee.filter(|&f| f > 0),
                 ..Default::default()
             },
         });
@@ -1349,6 +1360,9 @@ pub struct Enquiry {
     pub expected_wage: i64,
     pub window_open: bool,
     pub window_note: String,
+    /// A pre-contract target the club can also buy now for a fee, while the
+    /// window is open: what his club asks.
+    pub fee_now: Option<i64>,
 }
 
 pub fn enquire(world: &World, career: &Career, player_id: Id) -> Result<Enquiry, String> {
@@ -1357,7 +1371,7 @@ pub fn enquire(world: &World, career: &Career, player_id: Id) -> Result<Enquiry,
     if p.club_id == Some(club) {
         return Err("that player is already yours".into());
     }
-    let kind = kind_for(world, p, club, career.date, false);
+    let kind = kind_for(world, p, club, career.date, false, false);
     let comp = if kind == DealKind::PreContract { u24_training_compensation(world, p, p.club_id) } else { 0 };
     let asking = if kind == DealKind::Free {
         0
@@ -1414,6 +1428,7 @@ pub fn enquire(world: &World, career: &Career, player_id: Id) -> Result<Enquiry,
         expected_wage: demand(world, career, club, p, kind).wage_weekly,
         window_open,
         window_note,
+        fee_now: (kind == DealKind::PreContract && window_open).then(|| asking_price(world, career, p).max(comp)),
     })
 }
 
@@ -1434,8 +1449,11 @@ pub fn make_offer(world: &mut World, career: &mut Career, player_id: Id, loan: b
     if loan && p.club_id.is_none() {
         return Err("free agents cannot be loaned".into());
     }
-    let kind = kind_for(world, &p, club, career.date, loan);
+    let kind = kind_for(world, &p, club, career.date, loan, offer.fee > 0);
     validate_offer(&offer, kind, career.date)?;
+    if let (DealKind::Loan, Some(from)) = (kind, p.club_id) {
+        super::extra::registration::loan_check(world, &p, from, club)?;
+    }
     super::extra::registration::permit_check(world, career, club, &p)?;
     let offer = if matches!(kind, DealKind::Free | DealKind::PreContract) { Offer::fee(0) } else { offer };
     let comp = if kind == DealKind::PreContract { u24_training_compensation(world, &p, p.club_id) } else { 0 };
@@ -1475,6 +1493,9 @@ fn validate_offer(offer: &Offer, kind: DealKind, today: Date) -> Result<(), Stri
         }
         if offer.loan_wage_pct > 100 {
             return Err("wage share is 0 to 100%".into());
+        }
+        if offer.vs_parent_fee.is_some_and(|f| f < 0) {
+            return Err("fees cannot be negative".into());
         }
     }
     Ok(())
@@ -1552,45 +1573,19 @@ pub fn accept_counter(world: &mut World, career: &mut Career, deal_id: u32) -> R
     Ok(())
 }
 
-/// Offers a contract to the player in a deal.
-pub fn offer_terms(world: &mut World, career: &mut Career, deal_id: u32, terms: Terms) -> Result<(), String> {
+/// Confirms a loan at the contract stage: the borrower takes on the agreed
+/// share of his existing wage, so there is nothing to negotiate with him.
+pub fn confirm_loan(world: &mut World, career: &mut Career, deal_id: u32) -> Result<(), String> {
     let club = user_check(career)?;
     let d = career.market.deals.iter().find(|d| d.id == deal_id && d.to == club).ok_or("unknown deal")?.clone();
     if d.stage != Stage::PersonalTerms {
         return Err("this deal is not at the contract stage".into());
     }
-    if d.kind == DealKind::Loan {
-        can_afford(world, career, club, d.kind, &d.offer, d.terms.as_ref(), 0, 0)?;
-        return agree(world, career, deal_id);
+    if d.kind != DealKind::Loan {
+        return Err("a permanent move needs contract talks with the player".into());
     }
-    if terms.wage_weekly < 0 || terms.signing_bonus < 0 || !(1..=5).contains(&terms.years) {
-        return Err("wage and bonus must be positive and the contract 1 to 5 years".into());
-    }
-    let extra_fee = deal_extra_fee(world, d.kind, d.player_id, d.from);
-    can_afford(world, career, club, d.kind, &d.offer, Some(&terms), d.agent_fee, extra_fee)?;
-    let dem = d.demand.clone().ok_or("no demand")?;
-    match judge_terms(&dem, &terms, d.terms_rounds) {
-        Reply::Accept => {
-            {
-                let deal = deal_mut(career, deal_id)?;
-                deal.terms = Some(terms);
-            }
-            agree(world, career, deal_id)
-        }
-        Reply::Counter(next) => {
-            let today = career.date;
-            let deal = deal_mut(career, deal_id)?;
-            deal.note = format!("The agent asks for {}/wk and a {} signing bonus.", money(next.wage_weekly), money(next.signing_bonus));
-            deal.demand = Some(next);
-            deal.terms_rounds += 1;
-            deal.updated = today;
-            Ok(())
-        }
-        Reply::Walk(why) => {
-            collapse(career, deal_id, why);
-            Ok(())
-        }
-    }
+    can_afford(world, career, club, d.kind, &d.offer, d.terms.as_ref(), 0, 0)?;
+    agree(world, career, deal_id)
 }
 
 pub fn withdraw(career: &mut Career, deal_id: u32) -> Result<(), String> {
@@ -1689,14 +1684,6 @@ pub fn release(world: &mut World, career: &mut Career, player_id: Id) -> Result<
     Ok(payoff)
 }
 
-/// The player's answer to a new contract offer for one of his own players.
-#[derive(Debug, Clone, Serialize)]
-pub struct RenewalReply {
-    pub accepted: bool,
-    pub demand: Option<Terms>,
-    pub message: String,
-}
-
 pub fn renewal_demand(world: &World, career: &Career, player_id: Id) -> Result<Terms, String> {
     let club = user_check(career)?;
     let p = world.player(player_id).ok_or("unknown player")?;
@@ -1711,78 +1698,6 @@ pub fn renewal_demand(world: &World, career: &Career, player_id: Id) -> Result<T
     Ok(d)
 }
 
-pub fn offer_renewal(world: &mut World, career: &mut Career, player_id: Id, terms: Terms) -> Result<RenewalReply, String> {
-    let club = user_check(career)?;
-    let dem = renewal_demand(world, career, player_id)?;
-    let p = world.player(player_id).ok_or("unknown player")?.clone();
-    let name = p.person.full_name();
-    if has_pre_contract(career, player_id) {
-        return Err(format!("{name} has already agreed a pre-contract with another club."));
-    }
-    let rounds = career.market.renewal_rounds.get(&player_id).copied().unwrap_or(0);
-    if rounds >= 3 {
-        return Ok(RenewalReply { accepted: false, demand: None, message: format!("{name} will not discuss a new contract again this season.") });
-    }
-    if !(1..=5).contains(&terms.years) {
-        return Err("a contract runs 1 to 5 years".into());
-    }
-    let current = p.contract.as_ref().map(|c| c.wage_weekly).unwrap_or(0);
-    let extra = (terms.wage_weekly - current).max(0);
-    if extra > wage_room(world, club) {
-        return Err(format!("That rise would break the wage budget ({} left).", money(wage_room(world, club).max(0))));
-    }
-    // A very unhappy player will not commit his future.
-    if career.talk.mood(player_id) <= -50 {
-        career.market.renewal_rounds.insert(player_id, 3);
-        return Ok(RenewalReply { accepted: false, demand: None, message: format!("{name} is unhappy here and will not sign a new deal.") });
-    }
-    // A player who is far better than the club tests the market.
-    let level = first_eleven_level(world, club);
-    let mut rng = Rng::new(career.seed ^ hash_str(&format!("renew-{player_id}-{}", career.season.year)));
-    if f64::from(p.ability) > level + 10.0 && p.hidden.personality.ambition > 60 && rng.chance(0.6) {
-        career.market.renewal_rounds.insert(player_id, 3);
-        return Ok(RenewalReply { accepted: false, demand: None, message: format!("{name} wants to play at a higher level and will not sign a new deal.") });
-    }
-    match judge_terms(&dem, &terms, rounds) {
-        Reply::Accept => {
-            let bonus = terms.signing_bonus;
-            pay(world, career, club, bonus, |l, v| l.fees_and_bonuses += v);
-            let pl = world.players.iter_mut().find(|q| q.id == player_id).unwrap();
-            let number = pl.contract.as_ref().and_then(|c| c.squad_number);
-            let mut ct = ContractTerms {
-                started: Some(career.date),
-                agreed: Some(career.date),
-                status: Some(terms.role),
-                signing_bonus: terms.signing_bonus,
-                appearance_bonus: terms.appearance_bonus.max(0),
-                goal_bonus: terms.goal_bonus.max(0),
-                ..Default::default()
-            };
-            if terms.relegation_release.is_some() {
-                ct.clauses.release_on_relegation = terms.relegation_release;
-            }
-            pl.contract = Some(Contract {
-                wage_weekly: terms.wage_weekly,
-                expires: contract_end(career.date, terms.years),
-                squad_number: number,
-                release_clause: terms.release_clause,
-                terms: ct,
-            });
-            career.market.renewal_rounds.remove(&player_id);
-            Ok(RenewalReply { accepted: true, demand: None, message: format!("{name} signed a new {}-year contract.", terms.years) })
-        }
-        Reply::Counter(next) => {
-            career.market.renewal_rounds.insert(player_id, rounds + 1);
-            let msg = format!("{name}'s agent wants {}/wk and a {} signing bonus.", money(next.wage_weekly), money(next.signing_bonus));
-            Ok(RenewalReply { accepted: false, demand: Some(next), message: msg })
-        }
-        Reply::Walk(why) => {
-            career.market.renewal_rounds.insert(player_id, 3);
-            Ok(RenewalReply { accepted: false, demand: None, message: why })
-        }
-    }
-}
-
 /// Why a player will not discuss a new contract now, if he will not. Used by
 /// the contract negotiation screen ([`crate::talk::negotiate`]).
 pub fn renewal_blocker(world: &World, career: &Career, player_id: Id) -> Option<String> {
@@ -1794,22 +1709,74 @@ pub fn renewal_blocker(world: &World, career: &Career, player_id: Id) -> Option<
     if career.market.renewal_rounds.get(&player_id).copied().unwrap_or(0) >= 3 {
         return Some(format!("{name} will not discuss a new contract again this season."));
     }
-    if career.talk.mood(player_id) <= -50 {
-        return Some(format!("{name} is unhappy here and will not sign a new deal."));
-    }
-    let level = first_eleven_level(world, career.club_id);
-    let mut rng = Rng::new(career.seed ^ hash_str(&format!("renew-{player_id}-{}", career.season.year)));
-    if f64::from(p.ability) > level + 10.0 && p.hidden.personality.ambition > 60 && rng.chance(0.6) {
-        return Some(format!("{name} wants to play at a higher level and will not sign a new deal."));
-    }
-    None
+    refuses_renewal(world, career, career.club_id, p)
 }
 
-/// Signs a renewal the player has agreed: pays the signing bonus and writes
-/// the new contract.
-pub fn sign_renewal(world: &mut World, career: &mut Career, player_id: Id, terms: &Terms) -> Result<String, String> {
+/// What an agent asks for himself on a new contract with the player's own
+/// club: four to eight weeks' wages, by how greedy he is. Nothing for a
+/// player without an agent.
+pub fn renewal_agent_fee(world: &World, p: &Player, wage: i64) -> i64 {
+    let Some(a) = p.agent_id else { return 0 };
+    let greed = world.agents.iter().find(|x| x.id == a).map(|a| a.greed).unwrap_or(0);
+    ((wage as f64 * (4.0 + 4.0 * f64::from(greed) / 100.0)) / 1000.0).round() as i64 * 1000
+}
+
+/// Writes a new contract for a player his club already holds, for any club:
+/// pays the signing-on and the agent's fee, settles the loyalty bonus the
+/// old deal has earned so far, and keeps the conditional release fees that
+/// nothing in the new terms replaces. `extras` carries the bonuses and
+/// clauses agreed beyond `terms`.
+pub(crate) fn write_renewal(world: &mut World, career: &mut Career, club: Id, player_id: Id, terms: &Terms, extras: ContractTerms, agent_fee: i64) {
+    pay(world, career, club, terms.signing_bonus, |l, v| l.fees_and_bonuses += v);
+    if agent_fee > 0 {
+        pay(world, career, club, agent_fee, |l, v| l.fees_and_bonuses += v);
+        if club == career.club_id {
+            super::extra::contracts::note_agent_fee(career, player_id, agent_fee);
+        }
+    }
+    // A new deal ends the old one early: the loyalty he has earned so far.
+    super::extra::contracts::settle_loyalty(world, career, player_id, super::extra::contracts::Ending::ByClub);
+    let today = career.date;
+    let Some(pl) = world.players.iter_mut().find(|q| q.id == player_id) else { return };
+    let number = pl.contract.as_ref().and_then(|c| c.squad_number);
+    let old = pl.contract.as_ref().map(|c| c.terms.clauses.clone()).unwrap_or_default();
+    let mut clauses = extras.clauses.clone();
+    clauses.release_on_relegation = terms.relegation_release.or(clauses.release_on_relegation).or(old.release_on_relegation);
+    clauses.release_non_promotion = clauses.release_non_promotion.or(old.release_non_promotion);
+    clauses.release_international = clauses.release_international.or(old.release_international);
+    clauses.live_release = old.live_release;
+    clauses.live_release_until = old.live_release_until;
+    pl.contract = Some(Contract {
+        wage_weekly: terms.wage_weekly,
+        expires: contract_end(today, terms.years),
+        squad_number: number,
+        release_clause: terms.release_clause,
+        terms: ContractTerms {
+            started: Some(today),
+            agreed: Some(today),
+            status: Some(terms.role),
+            signing_bonus: terms.signing_bonus,
+            appearance_bonus: if extras.appearance_bonus > 0 { extras.appearance_bonus } else { terms.appearance_bonus.max(0) },
+            goal_bonus: if extras.goal_bonus > 0 { extras.goal_bonus } else { terms.goal_bonus.max(0) },
+            clauses,
+            ..extras
+        },
+    });
+    career.market.renewal_rounds.remove(&player_id);
+}
+
+/// Signs a renewal the player has agreed in talks with the career club.
+pub fn sign_renewal(world: &mut World, career: &mut Career, player_id: Id, terms: &Terms, extras: ContractTerms, agent_fee: i64) -> Result<String, String> {
     let club = user_check(career)?;
-    let p = world.player(player_id).ok_or("unknown player")?.clone();
+    renewal_check(world, career, club, player_id, terms)?;
+    write_renewal(world, career, club, player_id, terms, extras, agent_fee);
+    let name = world.player(player_id).map(|p| p.person.full_name()).unwrap_or_default();
+    Ok(format!("{name} signed a new {}-year contract.", terms.years))
+}
+
+/// Whether the club may write these terms for one of its own players now.
+pub(crate) fn renewal_check(world: &World, career: &Career, club: Id, player_id: Id, terms: &Terms) -> Result<(), String> {
+    let p = world.player(player_id).ok_or("unknown player")?;
     if p.club_id != Some(club) || p.loan.is_some() {
         return Err("only your own players".into());
     }
@@ -1824,36 +1791,7 @@ pub fn sign_renewal(world: &mut World, career: &mut Career, player_id: Id, terms
     if extra > wage_room(world, club) {
         return Err(format!("That rise would break the wage budget ({} left).", money(wage_room(world, club).max(0))));
     }
-    pay(world, career, club, terms.signing_bonus, |l, v| l.fees_and_bonuses += v);
-    // A new deal ends the old one early: the loyalty he has earned so far.
-    super::extra::contracts::settle_loyalty(world, career, player_id, super::extra::contracts::Ending::ByClub);
-    let pl = world.players.iter_mut().find(|q| q.id == player_id).unwrap();
-    let number = pl.contract.as_ref().and_then(|c| c.squad_number);
-    // The conditional release fees carry over; nothing in the new terms covers them.
-    let old = pl.contract.as_ref().map(|c| c.terms.clauses.clone()).unwrap_or_default();
-    pl.contract = Some(Contract {
-        wage_weekly: terms.wage_weekly,
-        expires: contract_end(career.date, terms.years),
-        squad_number: number,
-        release_clause: terms.release_clause,
-        terms: ContractTerms {
-            started: Some(career.date),
-            agreed: Some(career.date),
-            status: Some(terms.role),
-            signing_bonus: terms.signing_bonus,
-            clauses: crate::model::ContractClauses {
-                release_on_relegation: old.release_on_relegation,
-                release_non_promotion: old.release_non_promotion,
-                release_international: old.release_international,
-                live_release: old.live_release,
-                live_release_until: old.live_release_until,
-                ..Default::default()
-            },
-            ..Default::default()
-        },
-    });
-    career.market.renewal_rounds.remove(&player_id);
-    Ok(format!("{} signed a new {}-year contract.", p.person.full_name(), terms.years))
+    Ok(())
 }
 
 /// Signs personal terms in a deal at the contract stage with terms the
@@ -1939,6 +1877,9 @@ pub fn exercise_option(world: &mut World, career: &mut Career, player_id: Id) ->
     if terms.relegation_release.is_some() {
         ct.clauses.release_on_relegation = terms.relegation_release;
     }
+    // His contract with the parent club ends early: the loyalty he earned
+    // there, paid by the parent while the loan still says who that is.
+    super::extra::contracts::settle_loyalty(world, career, player_id, super::extra::contracts::Ending::ByClub);
     let pl = world.players.iter_mut().find(|q| q.id == player_id).unwrap();
     pl.loan = None;
     pl.contract = Some(Contract {
@@ -2345,6 +2286,11 @@ fn pay_installments(world: &mut World, career: &mut Career) {
     for i in due {
         pay(world, career, i.from, i.amount, |l, v| l.transfers_out += v);
         receive(world, career, i.to, i.amount);
+        if let Some((owed, pct)) = i.sell_on {
+            let share = i.amount * i64::from(pct) / 100;
+            pay(world, career, i.to, share, |l, v| l.transfers_in -= v);
+            receive(world, career, owed, share);
+        }
     }
 }
 
@@ -2432,6 +2378,80 @@ pub fn trim_squads(world: &mut World, career: &mut Career) {
 }
 
 /// True when a contract is about to be taken over by a pre-contract.
+/// Why a player at `club` will not sign a new deal there, if he will not:
+/// he is very unhappy, or far better than the club and ambitious (decided
+/// once a season). The same tests the career club faces.
+fn refuses_renewal(world: &World, career: &Career, club: Id, p: &Player) -> Option<String> {
+    let name = p.person.full_name();
+    if career.talk.mood(p.id) <= -50 {
+        return Some(format!("{name} is unhappy here and will not sign a new deal."));
+    }
+    let level = first_eleven_level(world, club);
+    let mut rng = Rng::new(career.seed ^ hash_str(&format!("renew-{}-{}", p.id, career.season.year)));
+    if f64::from(p.ability) > level + 10.0 && p.hidden.personality.ambition > 60 && rng.chance(0.6) {
+        return Some(format!("{name} wants to play at a higher level and will not sign a new deal."));
+    }
+    None
+}
+
+/// First of the month: clubs the AI runs offer their key players new
+/// contracts in the last 18 months of the old ones, as real clubs do, rather
+/// than letting them walk into a pre-contract. Key players are a club's best
+/// 14 seniors, under 30 (under 33 for its best three). A player who refuses
+/// leaves when his contract runs out.
+pub fn ai_renewals(world: &mut World, career: &mut Career) {
+    let today = career.date;
+    let ranks = all_ranks(world);
+    let mut rng = career.rng("ai-renewals");
+    let mut todo: Vec<(Id, Id)> = Vec::new();
+    for (&club, ids) in &ranks {
+        if user_runs(career, club) || (club == career.club_id && career.seat.at_club()) {
+            continue;
+        }
+        for (rank, &pid) in ids.iter().take(AI_RENEW_TOP()).enumerate() {
+            let Some(p) = world.player(pid) else { continue };
+            let Some(c) = &p.contract else { continue };
+            let left = today.days_until(c.expires);
+            if p.loan.is_some() || left <= 0 || left > AI_RENEW_MONTHS() * 365 / 12 {
+                continue;
+            }
+            let age = world.age(&p.person);
+            if age >= if rank < 3 { 33 } else { 30 } {
+                continue;
+            }
+            if career.market.ai_refused.contains(&pid) || has_pre_contract(career, pid) || busy(career, pid) {
+                continue;
+            }
+            if !rng.chance(AI_RENEW_CHANCE()) {
+                continue;
+            }
+            todo.push((club, pid));
+        }
+    }
+    for (club, pid) in todo {
+        let Some(p) = world.player(pid).cloned() else { continue };
+        if refuses_renewal(world, career, club, &p).is_some() {
+            career.market.ai_refused.insert(pid);
+            continue;
+        }
+        let terms = demand(world, career, club, &p, DealKind::Permanent);
+        let current = p.contract.as_ref().map(|c| c.wage_weekly).unwrap_or(0);
+        if terms.wage_weekly - current > wage_room(world, club) {
+            continue;
+        }
+        // The signing-on and the agent's fee come out of the transfer budget,
+        // as they would on a signing.
+        let fee = renewal_agent_fee(world, &p, terms.wage_weekly);
+        let upfront = terms.signing_bonus + fee;
+        let Some(c) = world.clubs.iter_mut().find(|c| c.id == club) else { continue };
+        if upfront > c.finances.transfer_budget.max(0) {
+            continue;
+        }
+        c.finances.transfer_budget -= upfront;
+        write_renewal(world, career, club, pid, &terms, ContractTerms::default(), fee);
+    }
+}
+
 pub fn has_pre_contract(career: &Career, player_id: Id) -> bool {
     career.market.deals.iter().any(|d| d.player_id == player_id && d.stage == Stage::Agreed && d.kind == DealKind::PreContract)
 }
@@ -2501,6 +2521,10 @@ fn ai_plan(world: &World, career: &Career, club: Id, window: bool, ranks: &BTree
         if age > 33 {
             continue;
         }
+        // AI clubs need work permits too.
+        if matches!(super::extra::registration::permit(world, career, club, p), super::extra::registration::Permit::Refused(_)) {
+            continue;
+        }
         let wage = wage_for(tier, p.ability);
         let Some(owner) = p.club_id else {
             cands.push((f64::from(p.ability) + 2.0 - (f64::from(world.age(&p.person) as u8) - 26.0).abs() * 0.15, p.id, DealKind::Free));
@@ -2515,7 +2539,14 @@ fn ai_plan(world: &World, career: &Career, club: Id, window: bool, ranks: &BTree
         } else if career.market.loan_listed.contains(&p.id) && tier >= club_tier(world, owner) {
             DealKind::Loan
         } else if pre_contract_allowed_for(world, p, club, today) {
-            DealKind::PreContract
+            // January: a club that needs him now (an upgrade, or a starter)
+            // pays a fee if it can rather than wait for the summer.
+            let fee = asking_price_shared(world, career, p, ranks).min(binding_fee(world, career, p, club).unwrap_or(i64::MAX));
+            if (upgrade || a >= level) && fee <= budget {
+                DealKind::Permanent
+            } else {
+                DealKind::PreContract
+            }
         } else {
             DealKind::Permanent
         };
@@ -2641,7 +2672,20 @@ pub(crate) fn recruitment_briefing(world: &World, career: &Career, club: Id) -> 
 /// the order may have taken a target or filled the squad since the plan was
 /// made, so each move is checked again against the world as it is now.
 fn ai_apply(world: &mut World, career: &mut Career, club: Id, plan: AiPlan, rng: &mut Rng) {
-    career.market.loan_listed.extend(plan.loan_list);
+    // Only as many players as the club may still send out count.
+    let (_, out, _) = super::extra::registration::loans_counted(world, club);
+    let room = usize::from(super::extra::registration::rules(world, club).loan_limit).saturating_sub(out);
+    let mut counted = 0;
+    for id in plan.loan_list {
+        let Some(p) = world.player(id) else { continue };
+        if !super::extra::registration::loan_exempt(world, p, club) {
+            if counted >= room {
+                continue;
+            }
+            counted += 1;
+        }
+        career.market.loan_listed.insert(id);
+    }
     career.market.listed.extend(plan.list);
     if plan.targets.is_empty() {
         return;
@@ -2681,9 +2725,21 @@ pub(crate) fn ai_bid(world: &mut World, career: &mut Career, club: Id, player_id
     }
     let today = career.date;
     let window = window_closes(today).is_some();
+    if matches!(super::extra::registration::permit(world, career, club, &p), super::extra::registration::Permit::Refused(_)) {
+        return Err("he would not get a work permit".into());
+    }
+    let price = asking_price(world, career, &p).min(binding_fee(world, career, &p, club).unwrap_or(i64::MAX));
+    let budget = world.club(club).map(|c| c.finances.transfer_budget).unwrap_or(0);
     let kind = match p.club_id {
         None => DealKind::Free,
-        Some(_) if pre_contract_allowed_for(world, &p, club, today) => DealKind::PreContract,
+        // In the window a club that would start him pays a fee now if it can.
+        Some(_) if pre_contract_allowed_for(world, &p, club, today) => {
+            if window && f64::from(p.ability) >= first_eleven_level(world, club) && price <= budget {
+                DealKind::Permanent
+            } else {
+                DealKind::PreContract
+            }
+        }
         Some(_) if window => DealKind::Permanent,
         Some(_) => return Err("the transfer window is shut".into()),
     };
@@ -2691,7 +2747,6 @@ pub(crate) fn ai_bid(world: &mut World, career: &mut Career, club: Id, player_id
     if wage_for(tier, p.ability) > wage_room(world, club) {
         return Err("there is no room in the wage budget".into());
     }
-    let price = asking_price(world, career, &p).min(binding_fee(world, career, &p, club).unwrap_or(i64::MAX));
     if kind == DealKind::Permanent && price > world.club(club).map(|c| c.finances.transfer_budget).unwrap_or(0) {
         return Err("his price is beyond the budget".into());
     }
@@ -2705,6 +2760,8 @@ fn ai_offer(world: &mut World, career: &mut Career, club: Id, pid: Id, kind: Dea
     let player = world.player(pid).ok_or("unknown player")?.clone();
     if kind != DealKind::Loan {
         player_interest(world, career, club, &player)?;
+    } else if let Some(from) = player.club_id {
+        super::extra::registration::loan_check(world, &player, from, club)?;
     }
     let limit = buyer_limit(world, career, club, &player);
     let offer = match kind {
@@ -2727,6 +2784,8 @@ fn ai_offer(world: &mut World, career: &mut Career, club: Id, pid: Id, kind: Dea
             loan_wage_pct: 50,
             option_to_buy: None,
             mandatory_buy: None,
+            vs_parent: None,
+            vs_parent_fee: None,
         },
         _ => Offer::fee(0),
     };
@@ -3186,7 +3245,10 @@ pub struct Prospect {
     pub enquiry: Option<Enquiry>,
     pub enquiry_error: Option<String>,
     pub scout_ready: Option<Date>,
-    pub renewal: Option<Terms>,
+    /// One of the club's own players the manager may open contract talks with.
+    pub can_renew: bool,
+    /// Why he will not talk about a new contract now, if he will not.
+    pub renew_blocker: Option<String>,
     pub own: bool,
     pub loan: Option<Loan>,
 }
@@ -3216,7 +3278,8 @@ pub fn prospect(world: &World, career: &Career, player_id: Id) -> Result<Prospec
             .iter()
             .find(|r| r.player_id == player_id && r.ready > career.date)
             .map(|r| r.ready),
-        renewal: if can_renew && career.seat.trades() { renewal_demand(world, career, player_id).ok() } else { None },
+        can_renew: can_renew && career.seat.trades(),
+        renew_blocker: if can_renew && career.seat.trades() { renewal_blocker(world, career, player_id) } else { None },
         own,
         loan: p.loan.clone(),
     })

@@ -490,6 +490,9 @@ pub enum Action {
     Renew {
         player_id: Id,
         terms: market::Terms,
+        /// The whole opening offer for the talks (older saves have only `terms`).
+        #[serde(default)]
+        package: Option<crate::talk::negotiate::Package>,
     },
     AnswerBid {
         deal_id: u32,
@@ -1194,9 +1197,19 @@ fn approve(world: &mut World, career: &mut Career, id: u32) -> Result<String, St
 /// Carries out an action. Returns what happened.
 fn run(world: &mut World, career: &mut Career, action: &Action) -> Result<String, String> {
     match action {
-        Action::Renew { player_id, terms } => {
-            let reply = market::offer_renewal(world, career, *player_id, terms.clone())?;
-            Ok(reply.message)
+        Action::Renew { player_id, terms, package } => {
+            let pkg = match package {
+                Some(p) => p.clone(),
+                None => {
+                    let mut p = crate::talk::negotiate::renewal_ask(world, career, *player_id, 1.0)?;
+                    p.wage_weekly = terms.wage_weekly;
+                    p.years = terms.years;
+                    p.signing_bonus = terms.signing_bonus;
+                    p
+                }
+            };
+            let r = career.duties.rules;
+            crate::talk::negotiate::assistant_renew(world, career, *player_id, pkg, r.renew_max_rise, r.renew_max_years)
         }
         Action::AnswerBid { deal_id, answer, fee } => {
             let d = career.market.deals.iter().find(|d| d.id == *deal_id).cloned().ok_or("that bid is gone")?;
@@ -1576,12 +1589,14 @@ fn renewals(world: &mut World, career: &mut Career) {
             continue;
         }
         let Some(p) = world.player(id).cloned() else { continue };
-        let Ok(mut terms) = market::renewal_demand(world, career, id) else { continue };
+        if career.talk.negotiations.iter().any(|n| n.player == id && n.live()) {
+            continue;
+        }
         // A good negotiator talks the wage down a little; a poor one gives some away.
         let factor = 1.0 - (f64::from(skill) - 50.0) / 500.0;
-        terms.wage_weekly = ((terms.wage_weekly as f64 * factor) / 10.0).round() as i64 * 10;
-        terms.signing_bonus = (terms.signing_bonus as f64 * factor) as i64;
-        terms.years = terms.years.clamp(1, r.renew_max_years);
+        let Ok(mut pkg) = crate::talk::negotiate::renewal_ask(world, career, id, factor) else { continue };
+        pkg.years = pkg.years.clamp(1, r.renew_max_years);
+        let terms = pkg.terms();
         let current = p.contract.as_ref().map(|c| c.wage_weekly).unwrap_or(0).max(1);
         let rise = (terms.wage_weekly - current) * 100 / current;
         let name = p.person.full_name();
@@ -1600,16 +1615,16 @@ fn renewals(world: &mut World, career: &mut Career) {
             }
             continue;
         }
+        let cost = crate::talk::negotiate::package_cost(world, career, id, &pkg);
         let title = format!("Renew {name}: {} years at {}/wk", terms.years, market::money(terms.wage_weekly));
         let detail = format!(
-            "{name}'s contract ends on {}. He would sign for {} years at {}/wk (now {}/wk) with a {} signing bonus.",
+            "{name}'s contract ends on {}. The offer: {} (now {}/wk). All in, about {} over the contract.",
             p.contract.as_ref().map(|c| c.expires.to_string()).unwrap_or_default(),
-            terms.years,
-            market::money(terms.wage_weekly),
+            pkg.summary(),
             market::money(current),
-            market::money(terms.signing_bonus)
+            market::money(cost)
         );
-        act(world, career, Duty::Renewals, title, detail, Action::Renew { player_id: id, terms });
+        act(world, career, Duty::Renewals, title, detail, Action::Renew { player_id: id, terms, package: Some(pkg) });
     }
 }
 

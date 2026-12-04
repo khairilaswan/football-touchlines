@@ -3,10 +3,20 @@
 
 use std::collections::BTreeMap;
 
-use fsw_core::career::market::{self, Answer, DealKind, Offer, Search, Stage, Terms};
+use fsw_core::career::market::{self, Answer, DealKind, Offer, Search, Stage};
 use fsw_core::career::{self, Career, Seat, Stop};
 use fsw_core::model::{Id, SquadRole, World};
+use fsw_core::talk::negotiate::{self, Status};
 use fsw_core::{generate, Pack};
+
+/// Opens contract talks with a player, offers what his side asks and signs:
+/// true when the contract is signed.
+fn agree_terms(world: &mut World, c: &mut Career, player: Id) -> bool {
+    let Ok(id) = negotiate::open(world, c, player, None) else { return false };
+    let ask = c.talk.negotiations.iter().find(|n| n.id == id).unwrap().ask.clone();
+    let out = negotiate::send(world, c, id, ask).unwrap();
+    out.status == Status::Agreed && negotiate::sign(world, c, id).is_ok()
+}
 
 fn start(seed: u64, tier: u8, seat: Seat) -> (Pack, World, Career) {
     let pack = Pack::england();
@@ -75,15 +85,7 @@ fn the_player_signs_a_free_agent_and_buys_a_player() {
     let d = c.market.deals.iter().find(|d| d.id == deal).unwrap().clone();
     assert_eq!(d.kind, DealKind::Free);
     assert_eq!(d.stage, Stage::PersonalTerms);
-    let mut terms = d.demand.clone().unwrap();
-    // A lowball first: the agent counters or walks.
-    let low = Terms { wage_weekly: terms.wage_weekly * 9 / 10, ..terms.clone() };
-    market::offer_terms(&mut world, &mut c, deal, low).unwrap();
-    let d = c.market.deals.iter().find(|d| d.id == deal).unwrap().clone();
-    if d.stage == Stage::PersonalTerms {
-        terms = d.demand.clone().unwrap();
-        market::offer_terms(&mut world, &mut c, deal, terms).unwrap();
-    }
+    agree_terms(&mut world, &mut c, target);
     let d = c.market.deals.iter().find(|d| d.id == deal).unwrap().clone();
     if d.stage == Stage::Done {
         assert_eq!(world.player(target).unwrap().club_id, Some(me));
@@ -104,7 +106,7 @@ fn the_player_signs_a_free_agent_and_buys_a_player() {
         assert_eq!(d.stage, Stage::PersonalTerms, "asking price accepted: {}", d.note);
         let before = world.club(me).unwrap().finances.balance;
         let dem = d.demand.clone().unwrap();
-        market::offer_terms(&mut world, &mut c, deal, dem.clone()).unwrap();
+        agree_terms(&mut world, &mut c, cand.id);
         let d = c.market.deals.iter().find(|d| d.id == deal).unwrap().clone();
         if d.stage != Stage::Done {
             continue; // failed medical
@@ -201,18 +203,7 @@ fn contracts_renew_or_run_out() {
     play_until(&mut world, &mut c, &pack, fsw_core::date::Date::new(year, 9, 1));
     // Renew the first at the asked terms; leave the rest.
     let keep = expiring[0];
-    let mut renewed = false;
-    for _ in 0..3 {
-        let ask = market::renewal_demand(&world, &c, keep).unwrap();
-        let reply = market::offer_renewal(&mut world, &mut c, keep, ask).unwrap();
-        if reply.accepted {
-            renewed = true;
-            break;
-        }
-        if reply.demand.is_none() {
-            break;
-        }
-    }
+    let renewed = agree_terms(&mut world, &mut c, keep);
     loop {
         match career::advance(&mut world, &mut c, &pack) {
             Stop::MatchDay { .. } => {

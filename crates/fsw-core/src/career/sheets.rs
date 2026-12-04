@@ -291,9 +291,34 @@ pub fn condition(career: &Career, id: Id) -> f32 {
     career.players.get(&id).map(|s| s.condition).unwrap_or(1.0)
 }
 
+/// Whether a player on loan may not face this opponent: his loan bars him
+/// from playing his parent club in this competition, with no fee to lift
+/// the ban that the club will pay. The career club pays the fee whenever it
+/// picks him; an AI club only for a player in its best eleven, and only if
+/// it has the money.
+pub fn barred_vs_parent(world: &World, career: &Career, club_id: Id, p: &Player, opponent: Id, league: bool) -> bool {
+    let Some(l) = &p.loan else { return false };
+    if l.parent_id != opponent || !l.clauses.vs_parent.bars(league) {
+        return false;
+    }
+    let Some(fee) = l.clauses.vs_parent_fee else { return true };
+    if career.manages(club_id) {
+        return false;
+    }
+    let better = world.squad(club_id).filter(|q| q.squad == crate::model::SquadRole::Senior && q.ability > p.ability).count();
+    better >= 11 || world.club(club_id).is_none_or(|c| c.finances.balance < fee)
+}
+
 /// The team sheet a club fields today. A user-managed club with a fixed
 /// line-up keeps it where every chosen player is available.
 pub fn build_sheet(world: &World, career: &Career, club_id: Id, away: bool) -> TeamSheet {
+    build_sheet_vs(world, career, club_id, away, None)
+}
+
+/// As [`build_sheet`], for a competitive fixture against `vs` (the opponent
+/// and whether it is a league match): loanees barred from facing their
+/// parent club sit it out.
+pub fn build_sheet_vs(world: &World, career: &Career, club_id: Id, away: bool, vs: Option<(Id, bool)>) -> TeamSheet {
     let club = world.club(club_id).expect("club exists");
     let tactic = club_tactic(world, career, club_id);
     let formation = tactic.formation.clone();
@@ -301,12 +326,17 @@ pub fn build_sheet(world: &World, career: &Career, club_id: Id, away: bool) -> T
     let oop = tactic.oop_slots();
     let squad: Vec<&Player> = world.squad(club_id).collect();
     let user_fixed = career.manages(club_id) && !tactic.auto_select;
+    let barred: Vec<Id> = match vs {
+        Some((opp, league)) => squad.iter().filter(|p| barred_vs_parent(world, career, club_id, p, opp, league)).map(|p| p.id).collect(),
+        None => Vec::new(),
+    };
+    let available = |id: Id| available(career, id) && !barred.contains(&id);
 
-    let auto = auto_select_slots(&slots, &squad, |id| available(career, id), |id| condition(career, id));
+    let auto = auto_select_slots(&slots, &squad, &available, |id| condition(career, id));
     let mut starters: Vec<Option<Id>> = auto.starters.clone();
     let mut bench: Vec<Id> = auto.bench.clone();
     if user_fixed && tactic.lineup.len() == slots.len() {
-        let ok = |id: &Id| squad.iter().any(|p| p.id == *id) && available(career, *id);
+        let ok = |id: &Id| squad.iter().any(|p| p.id == *id) && available(*id);
         // Keep each chosen player who can play; fill gaps from the auto pick.
         let mut chosen: Vec<Option<Id>> = tactic.lineup.iter().map(|s| s.filter(ok)).collect();
         let mut used: Vec<Id> = chosen.iter().flatten().copied().collect();
