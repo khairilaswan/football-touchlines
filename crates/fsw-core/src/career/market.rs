@@ -2484,6 +2484,42 @@ fn ai_plan(world: &World, career: &Career, club: Id, window: bool, ranks: &BTree
             }
         }
     }
+    // Over the wage budget: the board wants the bill back within it, so
+    // the director offers the best-paid players outside the key fourteen
+    // for sale (youngsters on loan, where the borrower pays half) until
+    // their wages would cover the excess. A club in debt as well sells key
+    // players too, the best paid first, once the fringe is not enough.
+    if window && room < 0 {
+        let by_wage = |v: &mut Vec<&Player>| v.sort_by_key(|p| (std::cmp::Reverse(p.contract.as_ref().map(|c| c.wage_weekly).unwrap_or(0)), p.id));
+        let mut fringe: Vec<&Player> = seniors.iter().skip(AI_RENEW_TOP()).filter(|p| p.loan.is_none()).copied().collect();
+        by_wage(&mut fringe);
+        if world.club(club).is_some_and(|c| c.finances.balance < 0) {
+            let mut key: Vec<&Player> = seniors.iter().take(AI_RENEW_TOP()).filter(|p| p.loan.is_none()).copied().collect();
+            by_wage(&mut key);
+            fringe.extend(key);
+        }
+        let mut cut = 0;
+        for p in fringe {
+            if cut >= -room {
+                break;
+            }
+            let wage = p.contract.as_ref().map(|c| c.wage_weekly).unwrap_or(0);
+            let young = world.age(&p.person) <= 21;
+            cut += if young { wage / 2 } else { wage };
+            let already = plan.list.contains(&p.id)
+                || plan.loan_list.contains(&p.id)
+                || career.market.listed.contains(&p.id)
+                || career.market.loan_listed.contains(&p.id);
+            if already {
+                continue;
+            }
+            if young {
+                plan.loan_list.push(p.id);
+            } else {
+                plan.list.push(p.id);
+            }
+        }
+    }
     if seniors.len() >= MAX_SENIORS() - 1 {
         return plan;
     }
