@@ -200,6 +200,7 @@ pub(super) fn rollover(world: &mut World, career: &mut Career, pack: &Pack) {
     };
     let mut user_left = Vec::new();
     let mut user_renewed = 0;
+    let mut user_options: Vec<String> = Vec::new();
     // (player, club) for everyone released, so the top-up below does not
     // sign a player straight back to the club that just let them go.
     let mut released: Vec<(Id, Id)> = Vec::new();
@@ -238,6 +239,16 @@ pub(super) fn rollover(world: &mut World, career: &mut Career, pack: &Pack) {
         }
         let youth = squad_role == SquadRole::Youth;
         let reserve = squad_role == SquadRole::Reserve;
+        // Options first: an extension at the player's choice, or at the club's.
+        if let Some(note) = super::extra::contracts::options_at_expiry(world, career, i, club, user, median(club)) {
+            if club == user {
+                user_options.push(note);
+            }
+            continue;
+        }
+        // He saw the contract out: any loyalty bonus is his.
+        let pid = world.players[i].id;
+        super::extra::contracts::settle_loyalty(world, career, pid, super::extra::contracts::Ending::Served);
         let keep = if youth {
             true
         } else if club == user && career.seat.trades() {
@@ -286,6 +297,9 @@ pub(super) fn rollover(world: &mut World, career: &mut Career, pack: &Pack) {
                 c.expires = crate::date::Date::new(today.year + 1, 6, 30);
             }
         }
+    }
+    if !user_options.is_empty() {
+        career.message("Club secretary", "Contract options", user_options.join("\n"));
     }
     if !user_left.is_empty() || user_renewed > 0 {
         let left = if user_left.is_empty() {
@@ -350,7 +364,7 @@ pub(super) fn rollover(world: &mut World, career: &mut Career, pack: &Pack) {
                 p.hidden.potential_shift = next_shift as i8;
             }
         }
-        let club_rep = p.club_id.and_then(|cid| club_reps.get(&cid).copied());
+        let club_rep = career.market.value_rep.get(&p.id).copied().or_else(|| p.club_id.and_then(|cid| club_reps.get(&cid).copied()));
         p.value = crate::worldgen::market_value_with_rep(p, age, club_rep);
 
         // Growth and decline happen week by week in training.

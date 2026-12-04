@@ -99,7 +99,9 @@ fn overloading_the_squad_raises_risk_and_injures_players() {
     for id in &ids {
         training::apply(&world, &mut c, Change::PlayerLoad { player: *id, load: PlayerLoad::Extra }).unwrap();
     }
-    run(&pack, &mut world, &mut c, 120);
+    // Training injuries are rare even under overload (about one in four
+    // months for the whole squad), so give it most of a half season.
+    run(&pack, &mut world, &mut c, 150);
     let v = training::view(&world, &c);
     assert!(v.players.iter().any(|p| p.risk != "Low"), "nobody at risk");
     assert!(training_injuries(&c) > 0, "no training injuries under overload");

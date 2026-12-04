@@ -335,9 +335,12 @@ fn finances(world: &World, career: &mut Career, year: i32) {
 /// relegation or a missed promotion.
 fn wage_clauses(world: &mut World, career: &mut Career, record: &SeasonRecord) {
     let tier: BTreeMap<Id, u8> = world.clubs.iter().map(|c| (c.id, c.tier)).collect();
+    // A conditional release fee stays open through the summer window.
+    let open_until = crate::date::Date::new(record.year + 1, 8, 31);
     let mut notes = Vec::new();
     for p in world.players.iter_mut() {
-        let Some(club) = p.club_id else { continue };
+        // The contract is with the parent club while he is out on loan.
+        let Some(club) = p.loan.as_ref().map(|l| l.parent_id).or(p.club_id) else { continue };
         let Some(c) = p.contract.as_mut() else { continue };
         let cl = c.terms.clauses.clone();
         let name = p.person.display_name();
@@ -364,9 +367,14 @@ fn wage_clauses(world: &mut World, career: &mut Career, record: &SeasonRecord) {
         };
         if let Some(fee) = fee {
             if c.release_clause.is_none_or(|r| fee < r) {
-                c.release_clause = Some(fee);
+                c.terms.clauses.live_release = Some(fee);
+                c.terms.clauses.live_release_until = Some(open_until);
                 if club == career.club_id {
-                    notes.push(format!("{name} can now leave for {} under a release clause.", super::market::money(fee)));
+                    notes.push(format!(
+                        "{name} can now leave for {} under a release clause, until {}.",
+                        super::market::money(fee),
+                        crate::talk::day_text(open_until)
+                    ));
                 }
             }
         }

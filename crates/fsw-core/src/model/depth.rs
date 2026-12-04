@@ -306,6 +306,12 @@ pub struct ContractClauses {
     /// Share of image rights income the player keeps, percent.
     #[serde(default)]
     pub image_rights_pct: u8,
+    /// A conditional release fee that has come alive (after relegation or a
+    /// missed promotion): any club may pay it until `live_release_until`.
+    #[serde(default)]
+    pub live_release: Option<i64>,
+    #[serde(default)]
+    pub live_release_until: Option<Date>,
 }
 
 /// Loan clauses. Flattened into `Loan`.
