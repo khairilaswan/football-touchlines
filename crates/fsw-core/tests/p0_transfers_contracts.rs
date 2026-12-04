@@ -46,7 +46,7 @@ fn loan_prospect_own_and_hardened_exercise_option() {
     let pr = market::prospect(&world, &c, pid).unwrap();
     assert!(pr.own, "loaned-in player must have prospect.own == true");
     assert!(pr.enquiry.is_none() && pr.enquiry_error.is_none());
-    assert!(pr.renewal.is_none());
+    assert!(!pr.can_renew);
     assert_eq!(pr.loan.as_ref().and_then(|l| l.option_to_buy), Some(fee));
 
     // Blocked under FFP transfer embargo.
@@ -214,8 +214,7 @@ fn pre_contract_blocks_all_renewal_paths_and_safe_rollover() {
     });
 
     assert!(market::renewal_blocker(&world, &c, pid).is_some());
-    assert!(market::offer_renewal(&mut world, &mut c, pid, ask.clone()).is_err());
-    assert!(market::sign_renewal(&mut world, &mut c, pid, &ask).is_err());
+    assert!(market::sign_renewal(&mut world, &mut c, pid, &ask, ContractTerms::default(), 0).is_err());
     let draft = c.talk.negotiations.iter().find(|n| n.id == neg_id).unwrap().draft.clone();
     assert!(negotiate::send(&world, &mut c, neg_id, draft).is_err());
 
@@ -347,15 +346,14 @@ fn market_loan_gets_recall_clause_and_legacy_renewal_preserves_terms() {
     world.clubs.iter_mut().find(|x| x.id == me).unwrap().finances.transfer_budget = 20_000_000;
     world.clubs.iter_mut().find(|x| x.id == me).unwrap().finances.wage_budget_weekly += 500_000;
 
-    // 1. Legacy renewal preserves appearance_bonus, goal_bonus, relegation_release, and role.
+    // 1. A renewal keeps appearance_bonus, goal_bonus, relegation_release, and role.
     let own_pid = world.squad(me).find(|p| p.squad == SquadRole::Senior && p.loan.is_none()).unwrap().id;
     let mut terms = market::renewal_demand(&world, &c, own_pid).unwrap();
     terms.appearance_bonus = 750;
     terms.goal_bonus = 1_500;
     terms.relegation_release = Some(2_500_000);
     terms.role = SquadStatus::Star;
-    let reply = market::offer_renewal(&mut world, &mut c, own_pid, terms.clone()).unwrap();
-    assert!(reply.accepted, "exact renewal demand should be accepted: {}", reply.message);
+    market::sign_renewal(&mut world, &mut c, own_pid, &terms, ContractTerms::default(), 0).unwrap();
     let k = world.player(own_pid).unwrap().contract.as_ref().unwrap();
     assert_eq!(k.terms.appearance_bonus, 750);
     assert_eq!(k.terms.goal_bonus, 1_500);
@@ -383,11 +381,13 @@ fn market_loan_gets_recall_clause_and_legacy_renewal_preserves_terms() {
         loan_wage_pct: 100,
         option_to_buy: None,
         mandatory_buy: None,
+        vs_parent: None,
+        vs_parent_fee: None,
     };
     let did = market::make_offer(&mut world, &mut c, loan_target, true, loan_offer).unwrap();
     let d = c.market.deals.iter().find(|x| x.id == did).unwrap().clone();
     assert_eq!(d.stage, Stage::PersonalTerms);
-    market::offer_terms(&mut world, &mut c, did, d.demand.unwrap()).unwrap();
+    market::confirm_loan(&mut world, &mut c, did).unwrap();
     let loaned = world.player(loan_target).unwrap();
     assert!(loaned.loan.as_ref().unwrap().clauses.recall_from.is_some(), "market loan must set recall_from date");
 }

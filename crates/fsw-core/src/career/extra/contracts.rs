@@ -72,30 +72,34 @@ pub fn note_agent_fee(career: &mut Career, player: Id, amount: i64) {
     career.extra.contracts.agent_fees.push(AgentFee { date, player, amount });
 }
 
-/// First of the month: the career club pays each player his share of his
-/// image rights.
+/// First of the month: every club pays each player his share of his image
+/// rights (the career club's payments are kept for its contracts page).
 pub fn monthly(world: &mut World, career: &mut Career) {
-    if !career.seat.at_club() {
-        return;
-    }
     fresh(career);
-    let club = career.club_id;
-    let pays: Vec<(Id, i64)> = world
-        .squad(club)
-        .filter_map(|p| {
-            let pct = p.contract.as_ref().map(|c| c.terms.clauses.image_rights_pct).unwrap_or(0);
-            (pct > 0).then(|| (p.id, (image_weekly(world, p) * 52.0 / 12.0 * f64::from(pct) / 100.0).round() as i64))
-        })
-        .filter(|x| x.1 > 0)
-        .collect();
-    let total: i64 = pays.iter().map(|x| x.1).sum();
-    if total == 0 {
-        return;
+    let mut by_club: BTreeMap<Id, i64> = BTreeMap::new();
+    let mut mine: Vec<(Id, i64)> = Vec::new();
+    for p in &world.players {
+        let Some(club) = p.club_id else { continue };
+        let pct = p.contract.as_ref().map(|c| c.terms.clauses.image_rights_pct).unwrap_or(0);
+        if pct == 0 {
+            continue;
+        }
+        let v = (image_weekly(world, p) * 52.0 / 12.0 * f64::from(pct) / 100.0).round() as i64;
+        if v <= 0 {
+            continue;
+        }
+        *by_club.entry(club).or_insert(0) += v;
+        if club == career.club_id {
+            mine.push((p.id, v));
+        }
     }
-    crate::career::credit(world, career, club, -total, |l, v| l.fees_and_bonuses -= v);
-    for (id, v) in pays {
+    for (club, total) in by_club {
+        crate::career::credit(world, career, club, -total, |l, v| l.fees_and_bonuses -= v);
+    }
+    for (id, v) in mine {
         *career.extra.contracts.image_paid.entry(id).or_insert(0) += v;
     }
+    market::ai_renewals(world, career);
 }
 
 // ------------------------------------------------------- clauses at work

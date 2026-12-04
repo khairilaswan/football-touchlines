@@ -1240,7 +1240,13 @@ export interface Offer {
   loan_wage_pct: number;
   option_to_buy: number | null;
   mandatory_buy?: number | null;
+  /** Loans: whether he may face his parent club (unset: barred in every competition). */
+  vs_parent?: ParentClause | null;
+  /** Loans: a fee per match that lifts that ban (unset: a plain ban). */
+  vs_parent_fee?: number | null;
 }
+
+export type ParentClause = "may_play" | "barred_all" | "barred_league" | "barred_cups";
 
 export interface Terms {
   wage_weekly: number;
@@ -1352,6 +1358,8 @@ export interface Enquiry {
   expected_wage: number;
   window_open: boolean;
   window_note: string;
+  /** A pre-contract target you can also buy now for a fee while the window is open: what his club asks. */
+  fee_now: number | null;
 }
 
 export interface Loan {
@@ -1366,15 +1374,12 @@ export interface Prospect {
   enquiry: Enquiry | null;
   enquiry_error: string | null;
   scout_ready: string | null;
-  renewal: Terms | null;
+  /** One of your own players you may open contract talks with. */
+  can_renew: boolean;
+  /** Why he will not talk about a new contract now. */
+  renew_blocker: string | null;
   own: boolean;
   loan: Loan | null;
-}
-
-export interface RenewalReply {
-  accepted: boolean;
-  demand: Terms | null;
-  message: string;
 }
 
 // ---- Database editor (editor.rs)

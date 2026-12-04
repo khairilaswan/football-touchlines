@@ -34,15 +34,27 @@ pub struct Rules {
     pub homegrown_min: u8,
     pub foreign_limit: Option<u8>,
     pub permits: bool,
+    /// Most loans in, and separately out, at any one time (FIFA: 6).
+    pub loan_limit: u8,
+    /// Most loans in from clubs in the same nation at any one time (top divisions).
+    pub loan_limit_domestic: Option<u8>,
+    /// Highest squad number.
+    pub max_number: u8,
 }
 
 crate::knobs! {
     KNOBS in "registration", group "competition", section "Registration";
     pub FREE_AGE: u32 = 21;
+    /// Most loans in, and separately out, at one time where the league sets none (FIFA's rule).
+    pub LOAN_LIMIT: u8 = 6;
+    /// Most loans in from clubs in the same nation, top divisions, where the league sets none.
+    pub LOAN_LIMIT_DOMESTIC: u8 = 2;
 }
 
 pub fn rules(world: &World, club: Id) -> Rules {
-    let Some(c) = world.club(club) else { return Rules { limit: None, homegrown_min: 0, foreign_limit: None, permits: false } };
+    let Some(c) = world.club(club) else {
+        return Rules { limit: None, homegrown_min: 0, foreign_limit: None, permits: false, loan_limit: LOAN_LIMIT(), loan_limit_domestic: None, max_number: 99 };
+    };
     let comp = world.competition(c.competition_id);
     let r = comp.map(|k| &k.record.rules);
     let top = c.tier <= 2;
@@ -54,7 +66,65 @@ pub fn rules(world: &World, club: Id) -> Rules {
         homegrown_min,
         foreign_limit: r.and_then(|r| r.foreign_limit),
         permits: nation_permits && (top || r.is_some_and(|r| r.registration.work_permits)),
+        loan_limit: r.and_then(|r| r.registration.loan_limit).unwrap_or(LOAN_LIMIT()),
+        loan_limit_domestic: r.and_then(|r| r.registration.loan_limit_same_league).or((c.tier <= 1).then(LOAN_LIMIT_DOMESTIC)),
+        max_number: r.and_then(|r| r.registration.max_squad_number).unwrap_or(99).clamp(1, 99),
     }
+}
+
+// ------------------------------------------------------------------ loans
+
+/// FIFA leaves out of the loan count players aged 21 or under and players
+/// the parent club trained.
+pub(crate) fn loan_exempt(world: &World, p: &Player, parent: Id) -> bool {
+    world.age(&p.person) <= 21 || world.club(parent).is_some_and(|c| p.homegrown_at(c) == Homegrown::ClubTrained)
+}
+
+/// Loans that count against a club's limits now: (in, out, in from clubs in
+/// the same nation).
+pub fn loans_counted(world: &World, club: Id) -> (usize, usize, usize) {
+    let nation = world.club_nation(club);
+    let (mut inn, mut out, mut dom) = (0, 0, 0);
+    for p in &world.players {
+        let Some(l) = &p.loan else { continue };
+        if loan_exempt(world, p, l.parent_id) {
+            continue;
+        }
+        if p.club_id == Some(club) {
+            inn += 1;
+            if world.club_nation(l.parent_id) == nation {
+                dom += 1;
+            }
+        } else if l.parent_id == club {
+            out += 1;
+        }
+    }
+    (inn, out, dom)
+}
+
+/// Whether `player` may go on loan from `parent` to `borrower` under both
+/// clubs' loan limits.
+pub fn loan_check(world: &World, player: &Player, parent: Id, borrower: Id) -> Result<(), String> {
+    if loan_exempt(world, player, parent) {
+        return Ok(());
+    }
+    let name = |c: Id| world.club(c).map(|c| c.name.clone()).unwrap_or_default();
+    let (inn, _, dom) = loans_counted(world, borrower);
+    let rb = rules(world, borrower);
+    if inn >= usize::from(rb.loan_limit) {
+        return Err(format!("{} already have {} players on loan, the most the rules allow.", name(borrower), rb.loan_limit));
+    }
+    if let Some(d) = rb.loan_limit_domestic {
+        if world.club_nation(parent) == world.club_nation(borrower) && dom >= usize::from(d) {
+            return Err(format!("{} already have {d} players on loan from clubs at home, the most the rules allow.", name(borrower)));
+        }
+    }
+    let (_, out, _) = loans_counted(world, parent);
+    let rp = rules(world, parent);
+    if out >= usize::from(rp.loan_limit) {
+        return Err(format!("{} already have {} players out on loan, the most the rules allow.", name(parent), rp.loan_limit));
+    }
+    Ok(())
 }
 
 /// Counts as domestic in the club's nation (own nationals, neighbours the
@@ -227,7 +297,8 @@ pub fn permit(world: &World, career: &Career, club: Id, player: &Player) -> Perm
     if !r.permits || domestic(world, player, &nation) || player.club_id.is_some_and(|c| world.club_nation(c) == nation) {
         return Permit::NotNeeded;
     }
-    if let Some(ok) = career.extra.registration.appeals.get(&player.id) {
+    // Appeals are the career club's own cases.
+    if let Some(ok) = career.extra.registration.appeals.get(&player.id).filter(|_| club == career.club_id) {
         return if *ok { Permit::Granted("granted on appeal".into()) } else { Permit::Refused("refused, and the appeal failed".into()) };
     }
     let threshold = world.nations.iter().find(|n| n.code == nation).map(|n| n.record.profile.rules.permit_threshold).unwrap_or(60);
@@ -430,10 +501,14 @@ fn set_number(world: &mut World, career: &mut Career, player_id: Id, num: u8) ->
     if !career.seat.at_club() || career.sacked {
         return Err("Only club management can assign squad numbers.".into());
     }
-    if !(1..=99).contains(&num) {
-        return Err("Shirt number must be between 1 and 99.".into());
-    }
     let club = career.club_id;
+    let max = rules(world, club).max_number;
+    if !(1..=max).contains(&num) {
+        return Err(format!("Shirt number must be between 1 and {max}."));
+    }
+    if world.player(player_id).is_some_and(|p| p.contract.is_none()) {
+        return Err("He has no contract with the club to wear a number under.".into());
+    }
     // Clear the number from any teammate currently wearing it.
     let mut swapped_from: Option<String> = None;
     for p in world.players.iter_mut().filter(|p| p.club_id == Some(club) && p.id != player_id) {
@@ -450,14 +525,6 @@ fn set_number(world: &mut World, career: &mut Career, player_id: Id, num: u8) ->
     let name = p.person.full_name();
     if let Some(c) = p.contract.as_mut() {
         c.squad_number = Some(num);
-    } else {
-        p.contract = Some(crate::model::Contract {
-            wage_weekly: 0,
-            expires: career.date.add_days(365),
-            squad_number: Some(num),
-            release_clause: None,
-            terms: Default::default(),
-        });
     }
     // Classic #9 / #10 / #1 boost for key players.
     if (num == 1 && p.position == crate::model::Position::GK)
@@ -476,6 +543,7 @@ fn auto_numbers(world: &mut World, career: &mut Career) -> Result<String, String
         return Err("Only club management can assign squad numbers.".into());
     }
     let club = career.club_id;
+    let max = rules(world, club).max_number;
     let mut used: BTreeSet<u8> = world
         .players
         .iter()
@@ -485,7 +553,7 @@ fn auto_numbers(world: &mut World, career: &mut Career) -> Result<String, String
     let mut order: Vec<(Id, u8, crate::model::Position, u8)> = world
         .players
         .iter()
-        .filter(|p| p.club_id == Some(club) && p.contract.as_ref().and_then(|c| c.squad_number).is_none())
+        .filter(|p| p.club_id == Some(club) && p.contract.as_ref().is_some_and(|c| c.squad_number.is_none()))
         .map(|p| (p.id, if p.squad == SquadRole::Senior { 0 } else { 1 }, p.position, p.ability))
         .collect();
     order.sort_by(|a, b| a.1.cmp(&b.1).then(b.3.cmp(&a.3)).then(a.0.cmp(&b.0)));
@@ -508,21 +576,12 @@ fn auto_numbers(world: &mut World, career: &mut Career) -> Result<String, String
             .iter()
             .copied()
             .find(|n| !used.contains(n))
-            .or_else(|| (1u8..=99).find(|n| !used.contains(n)));
+            .filter(|&n| n <= max)
+            .or_else(|| (1u8..=max).find(|n| !used.contains(n)));
         if let Some(n) = pick {
             used.insert(n);
-            if let Some(p) = world.players.iter_mut().find(|x| x.id == pid) {
-                if let Some(c) = p.contract.as_mut() {
-                    c.squad_number = Some(n);
-                } else {
-                    p.contract = Some(crate::model::Contract {
-                        wage_weekly: 0,
-                        expires: career.date.add_days(365),
-                        squad_number: Some(n),
-                        release_clause: None,
-                        terms: Default::default(),
-                    });
-                }
+            if let Some(c) = world.players.iter_mut().find(|x| x.id == pid).and_then(|p| p.contract.as_mut()) {
+                c.squad_number = Some(n);
                 assigned += 1;
             }
         }

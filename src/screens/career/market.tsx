@@ -1,9 +1,11 @@
 // Shared pieces for the transfer screens: money inputs, deal cards and the
 // player dialog where talks start.
 import { useEffect, useState } from "react";
-import { api, label, money, niceDate } from "../../api";
-import type { Deal, Id, MarketPlayer, MarketView, Offer, Prospect, Role, TalkKind, Terms } from "../../types";
+import { api, money, niceDate } from "../../api";
+import type { Deal, Id, MarketPlayer, MarketView, Offer, ParentClause, Prospect, TalkKind } from "../../types";
 import ChatDialog from "./ChatDialog";
+import NegotiationDialog from "../../comms/NegotiationDialog";
+import { commsApi } from "../../comms/api";
 import { ClubLink } from "../../ui/GameNav";
 
 /** "1.5m", "250k", "£40,000" or "40000" as pounds; null when unreadable. */
@@ -29,8 +31,6 @@ export function MoneyInput({ value, onChange, label: text }: { value: string; on
 export function abilityText(p: MarketPlayer) {
   return p.ability_lo === p.ability_hi ? String(p.ability_lo) : `${p.ability_lo}–${p.ability_hi}`;
 }
-
-const ROLES: Role[] = ["star", "regular", "rotation", "backup", "prospect"];
 
 export const stageText: Record<Deal["stage"], string> = {
   club_talks: "Talking fee",
@@ -68,11 +68,14 @@ function OfferForm({
   const [wagePct, setWagePct] = useState(start.loan_wage_pct || 50);
   const [option, setOption] = useState(start.option_to_buy !== null ? String(start.option_to_buy) : "");
   const [mandatory, setMandatory] = useState(start.mandatory_buy ? String(start.mandatory_buy) : "");
+  const [vsParent, setVsParent] = useState<ParentClause>(start.vs_parent ?? "barred_all");
+  const [vsFee, setVsFee] = useState(start.vs_parent_fee ? String(start.vs_parent_fee) : "");
+  const vf = vsFee === "" ? null : parseMoney(vsFee);
   const f = parseMoney(fee);
   const o = option === "" ? null : parseMoney(option);
   const bb = buyBack === "" ? null : parseMoney(buyBack);
   const mb = mandatory === "" ? null : parseMoney(mandatory);
-  const ok = f !== null && (option === "" || o !== null) && (buyBack === "" || bb !== null) && (mandatory === "" || mb !== null);
+  const ok = f !== null && (option === "" || o !== null) && (buyBack === "" || bb !== null) && (mandatory === "" || mb !== null) && (vsFee === "" || vf !== null);
   return (
     <div className="offer-form">
       <div className="row wrap">
@@ -111,6 +114,16 @@ function OfferForm({
             </label>
             <MoneyInput label="Option to buy (optional)" value={option} onChange={setOption} />
             <MoneyInput label="Obligation to buy (optional)" value={mandatory} onChange={setMandatory} />
+            <label className="field" data-tip="Parent clubs prefer a ban. Letting him play against them, with no fee to lift the ban, costs a bigger wage share.">
+              <span>Against his parent club</span>
+              <select value={vsParent} onChange={(e) => setVsParent(e.target.value as ParentClause)}>
+                <option value="barred_all">Barred in every competition</option>
+                <option value="barred_league">Barred in the league</option>
+                <option value="barred_cups">Barred in cups</option>
+                <option value="may_play">May play</option>
+              </select>
+            </label>
+            {vsParent !== "may_play" && <MoneyInput label="Fee per match to lift the ban (optional)" value={vsFee} onChange={setVsFee} />}
           </>
         )}
       </div>
@@ -126,88 +139,8 @@ function OfferForm({
             loan_wage_pct: kind === "loan" ? wagePct : 0,
             option_to_buy: kind === "loan" ? o : null,
             mandatory_buy: kind === "loan" ? mb : null,
-          })
-        }
-      >
-        {submitText}
-      </button>
-    </div>
-  );
-}
-
-/** The contract form, filled with what the agent asks for. */
-export function TermsForm({ demand, onSubmit, submitText }: { demand: Terms; onSubmit: (t: Terms) => void; submitText: string }) {
-  const [wage, setWage] = useState(String(demand.wage_weekly));
-  const [years, setYears] = useState(demand.years);
-  const [bonus, setBonus] = useState(String(demand.signing_bonus));
-  const [clause, setClause] = useState(demand.release_clause !== null ? String(demand.release_clause) : "");
-  const [relClause, setRelClause] = useState(demand.relegation_release ? String(demand.relegation_release) : "");
-  const [appBonus, setAppBonus] = useState(String(demand.appearance_bonus ?? 0));
-  const [goalBonus, setGoalBonus] = useState(String(demand.goal_bonus ?? 0));
-  const [role, setRole] = useState<Role>(demand.role);
-  useEffect(() => {
-    setWage(String(demand.wage_weekly));
-    setBonus(String(demand.signing_bonus));
-    setYears(demand.years);
-    setRole(demand.role);
-    setRelClause(demand.relegation_release ? String(demand.relegation_release) : "");
-    setAppBonus(String(demand.appearance_bonus ?? 0));
-    setGoalBonus(String(demand.goal_bonus ?? 0));
-  }, [demand]);
-  const w = parseMoney(wage);
-  const b = parseMoney(bonus);
-  const c = clause === "" ? null : parseMoney(clause);
-  const rc = relClause === "" ? null : parseMoney(relClause);
-  const ab = parseMoney(appBonus) ?? 0;
-  const gb = parseMoney(goalBonus) ?? 0;
-  const ok = w !== null && b !== null && (clause === "" || c !== null) && (relClause === "" || rc !== null);
-  return (
-    <div className="offer-form">
-      <p className="small muted">
-        The agent asks for {money(demand.wage_weekly)}/wk for {demand.years} years, a {money(demand.signing_bonus)} signing bonus
-        {demand.release_clause !== null ? `, and a release clause of ${money(demand.release_clause)}` : ""}. They expect a{" "}
-        {label(demand.role).toLowerCase()} role.
-      </p>
-      <div className="row wrap">
-        <MoneyInput label="Wage per week" value={wage} onChange={setWage} />
-        <label className="field">
-          <span>Years</span>
-          <select value={years} onChange={(e) => setYears(Number(e.target.value))}>
-            {[1, 2, 3, 4, 5].map((y) => (
-              <option key={y} value={y}>
-                {y}
-              </option>
-            ))}
-          </select>
-        </label>
-        <MoneyInput label="Signing bonus" value={bonus} onChange={setBonus} />
-        <MoneyInput label="Release clause (optional)" value={clause} onChange={setClause} />
-        <MoneyInput label="Relegation release (optional)" value={relClause} onChange={setRelClause} />
-        <MoneyInput label="Appearance bonus" value={appBonus} onChange={setAppBonus} />
-        <MoneyInput label="Goal bonus" value={goalBonus} onChange={setGoalBonus} />
-        <label className="field">
-          <span>Promised role</span>
-          <select value={role} onChange={(e) => setRole(e.target.value as Role)}>
-            {ROLES.map((r) => (
-              <option key={r} value={r}>
-                {label(r)}
-              </option>
-            ))}
-          </select>
-        </label>
-      </div>
-      <button
-        disabled={!ok}
-        onClick={() =>
-          onSubmit({
-            wage_weekly: w ?? 0,
-            years,
-            signing_bonus: b ?? 0,
-            release_clause: c,
-            relegation_release: rc,
-            appearance_bonus: ab,
-            goal_bonus: gb,
-            role,
+            vs_parent: kind === "loan" ? vsParent : null,
+            vs_parent_fee: kind === "loan" && vsParent !== "may_play" ? vf : null,
           })
         }
       >
@@ -233,6 +166,15 @@ export function DealCard({
   const [counterFee, setCounterFee] = useState("");
   const [revising, setRevising] = useState(false);
   const [calling, setCalling] = useState(false);
+  const [talks, setTalks] = useState<number | null>(null);
+  const openTalks = async () => {
+    setError(null);
+    try {
+      setTalks((await commsApi.negOpen(deal.player_id, null)).view.id);
+    } catch (e) {
+      setError(String(e));
+    }
+  };
   const run = async (task: () => Promise<MarketView>) => {
     setError(null);
     try {
@@ -300,16 +242,14 @@ export function DealCard({
       {open && deal.stage === "personal_terms" && !deal.incoming && deal.demand && (
         <>
           {deal.kind === "loan" ? (
-            <button onClick={() => run(() => api.offerTerms(deal.id, deal.demand!))}>Confirm the loan</button>
+            <button onClick={() => run(() => api.confirmLoan(deal.id))}>Confirm the loan</button>
           ) : (
             <>
-              {deal.agent_fee > 0 && <p className="small muted">Agent's fee on signing: {money(deal.agent_fee)}.</p>}
-              <TermsForm
-                key={JSON.stringify(deal.demand)}
-                demand={deal.demand}
-                submitText="Offer contract"
-                onSubmit={(t) => run(() => api.offerTerms(deal.id, t))}
-              />
+              <p className="small muted">
+                He asks for {money(deal.demand.wage_weekly)}/wk for {deal.demand.years} years
+                {deal.agent_fee > 0 ? `, and his agent wants ${money(deal.agent_fee)}` : ""}.
+              </p>
+              <button onClick={openTalks}>Contract talks</button>
             </>
           )}
           <div className="row wrap tight">
@@ -323,6 +263,15 @@ export function DealCard({
             </button>
           </div>
         </>
+      )}
+      {talks !== null && (
+        <NegotiationDialog
+          id={talks}
+          onClose={() => {
+            setTalks(null);
+            run(() => api.marketView());
+          }}
+        />
       )}
       {calling && (
         <ChatDialog
@@ -476,6 +425,7 @@ export function ProspectDialog({
                 <p className="small">
                   {p.enquiry.reason}{" "}
                   {p.enquiry.kind === "permanent" && <>Asking price about {money(p.enquiry.asking_price)}. </>}
+                  {p.enquiry.fee_now !== null && <>Or buy him now: his club asks about {money(p.enquiry.fee_now)}. </>}
                   {p.enquiry.release_clause !== null && <>Release clause {money(p.enquiry.release_clause)}. </>}
                   {p.enquiry.interest_note} Expected wage about {money(p.enquiry.expected_wage)}/wk.
                 </p>
@@ -483,9 +433,16 @@ export function ProspectDialog({
                 {live.length === 0 && p.enquiry.available && p.enquiry.interested && (
                   <div className="row wrap tight">
                     {p.enquiry.kind === "free" || p.enquiry.kind === "pre_contract" ? (
-                      <button onClick={() => offer({ fee: 0, installments: 1, sell_on_pct: 0, loan_until: null, loan_wage_pct: 0, option_to_buy: null }, false)}>
-                        Open contract talks
-                      </button>
+                      <>
+                        <button onClick={() => offer({ fee: 0, installments: 1, sell_on_pct: 0, loan_until: null, loan_wage_pct: 0, option_to_buy: null }, false)}>
+                          {p.enquiry.kind === "pre_contract" ? "Sign a pre-contract" : "Open contract talks"}
+                        </button>
+                        {p.enquiry.fee_now !== null && (
+                          <button className="secondary" onClick={() => setMode(mode === "fee" ? null : "fee")}>
+                            Bid a fee to sign him now
+                          </button>
+                        )}
+                      </>
                     ) : (
                       <button onClick={() => setMode(mode === "fee" ? null : "fee")}>Make an offer</button>
                     )}
@@ -501,7 +458,7 @@ export function ProspectDialog({
                     kind={mode}
                     today={today}
                     start={{
-                      fee: mode === "fee" ? Math.round((p.enquiry.asking_price * 0.85) / 1000) * 1000 : 0,
+                      fee: mode === "fee" ? Math.round(((p.enquiry.fee_now ?? p.enquiry.asking_price) * 0.85) / 1000) * 1000 : 0,
                       installments: 1,
                       sell_on_pct: 0,
                       loan_until: null,
@@ -588,9 +545,7 @@ function OwnPlayer({
   onError: (e: string) => void;
   onNote: (n: string) => void;
 }) {
-  const [renewing, setRenewing] = useState(false);
-  const [demand, setDemand] = useState<Terms | null>(p.renewal);
-  useEffect(() => setDemand(p.renewal), [p.renewal]);
+  const [talks, setTalks] = useState<number | null>(null);
   const [confirmRelease, setConfirmRelease] = useState(false);
   const [chat, setChat] = useState<TalkKind | null>(null);
   const act = async (task: () => Promise<unknown>, done: string) => {
@@ -643,7 +598,17 @@ function OwnPlayer({
       )}
       <h3>Contract</h3>
       <div className="row wrap tight">
-        <button onClick={() => setRenewing((r) => !r)} disabled={!demand}>
+        <button
+          onClick={async () => {
+            try {
+              setTalks((await commsApi.negOpen(p.player.id, null)).view.id);
+            } catch (e) {
+              onError(String(e));
+            }
+          }}
+          disabled={!p.can_renew || !!p.renew_blocker}
+          data-tip={p.renew_blocker ?? undefined}
+        >
           Offer a new contract
         </button>
         <button
@@ -673,20 +638,13 @@ function OwnPlayer({
           </button>
         </p>
       )}
-      {renewing && demand && (
-        <TermsForm
-          demand={demand}
-          submitText="Offer contract"
-          onSubmit={async (t) => {
-            try {
-              const r = await api.offerRenewal(p.player.id, t);
-              onNote(r.message);
-              if (r.demand) setDemand(r.demand);
-              if (r.accepted || !r.demand) setRenewing(false);
-              onDone();
-            } catch (e) {
-              onError(String(e));
-            }
+      {p.renew_blocker && <p className="small muted">{p.renew_blocker}</p>}
+      {talks !== null && (
+        <NegotiationDialog
+          id={talks}
+          onClose={(changed) => {
+            setTalks(null);
+            if (changed) onDone();
           }}
         />
       )}

@@ -60,7 +60,26 @@ const NATION_FACTS: &[(&str, &str, &str, f32, &str, f32)] = &[
     ("TUN", "North Africa", "Tunis", 12.4, "TND", 3.9),
 ];
 
-const EU: &[&str] = &["IRL", "FRA", "ESP", "GER", "ITA", "NED", "POR", "BEL", "AUT", "POL", "DEN", "SWE", "CRO"];
+/// The European Union's 27 members: their players move freely between them.
+const EU: &[&str] = &[
+    "AUT", "BEL", "BUL", "CRO", "CYP", "CZE", "DEN", "EST", "FIN", "FRA", "GER", "GRE", "HUN", "IRL", "ITA", "LVA", "LTU", "LUX", "MLT", "NED", "POL", "POR", "ROU",
+    "SVK", "SVN", "ESP", "SWE",
+];
+
+/// Nations filled before the EU list was complete kept the work-permit
+/// rules of a non-member. Gives them a member's rules, unless they were
+/// changed since.
+fn backfill_eu(world: &mut World) {
+    for n in world.nations.iter_mut() {
+        let r = &mut n.record.profile.rules;
+        let stale = n.record.profile.team_style.is_some() && r.work_permit && r.permit_threshold == 60 && r.bloc.is_none() && r.treated_as_domestic.is_empty();
+        if stale && EU.contains(&n.code.as_str()) {
+            r.work_permit = false;
+            r.permit_threshold = 0;
+            r.bloc = Some("European Union".into());
+        }
+    }
+}
 
 /// Traditional national-team rivalries between pack nations.
 const RIVALS: &[(&str, &str)] = &[
@@ -132,6 +151,7 @@ fn names_by_nation(world: &World) -> HashMap<String, (Vec<String>, Vec<String>)>
 
 pub fn fill(world: &mut World) {
     let names = names_by_nation(world);
+    backfill_eu(world);
     fill_nations(world);
     fill_associations(world, &names);
     fill_cities(world);

@@ -1171,8 +1171,11 @@ fn prepare_fixture_at(world: &World, career: &Career, idx: usize, light: bool) -
     // The referee and the weather come first from the fixture's own stream,
     // so the forecast and the appointment seen beforehand are the day's.
     let (referee, weather, mut rng) = span("prep draw", || extra::conditions::draw(world, career, &fixture));
-    let mut home = span("prep sheet", || sheets::build_sheet(world, career, fixture.home, false));
-    let mut away = span("prep sheet", || sheets::build_sheet(world, career, fixture.away, true));
+    // Loanees barred from facing their parent club sit competitive matches out.
+    let league = fixture.kind == FixtureKind::League;
+    let vs = |opp: Id| (fixture.kind != FixtureKind::Friendly).then_some((opp, league));
+    let mut home = span("prep sheet", || sheets::build_sheet_vs(world, career, fixture.home, false, vs(fixture.away)));
+    let mut away = span("prep sheet", || sheets::build_sheet_vs(world, career, fixture.away, true, vs(fixture.home)));
     for (sheet, opp) in [(&mut home, fixture.away), (&mut away, fixture.home)] {
         // The analyst's report and the physio's fragile returns.
         span("prep staff", || roles::staff::adjust(career, sheet.club_id, fixture.id, opp, &mut sheet.instructions));
@@ -1425,14 +1428,16 @@ fn apply_result(
     let rules = world.competition(fixture.competition_id).map(|c| c.record.rules.clone()).unwrap_or_default();
     let (yellow_limit, red_ban) = (rules.yellow_limit(), rules.red_ban());
     let mut injured = Vec::new();
-    let mut bonuses: i64 = 0;
+    // Match bonuses in the players' contracts, paid by the club each plays for.
+    let mut bonuses: [i64; 2] = [0, 0];
     for line in &outcome.players {
-        // Match bonuses in the contracts of the career club's players.
         if line.minutes > 0 {
-            if let Some(p) = world.player(line.id).filter(|p| p.club_id == Some(career.club_id)) {
+            let side = usize::from(line.team != 0);
+            let club = if side == 0 { fixture.home } else { fixture.away };
+            if let Some(p) = world.player(line.id).filter(|p| p.club_id == Some(club)) {
                 if let Some(c) = &p.contract {
                     let conceded = if line.team == 0 { outcome.away_goals } else { outcome.home_goals };
-                    bonuses += c.terms.match_bonus(true, line.goals, line.assists, conceded == 0 && line.minutes >= 60);
+                    bonuses[side] += c.terms.match_bonus(true, line.goals, line.assists, conceded == 0 && line.minutes >= 60);
                 }
             }
         }
@@ -1469,12 +1474,41 @@ fn apply_result(
     }
     chronicle::record_book(career, &fixture, outcome.home_goals, outcome.away_goals, attendance);
 
-    if bonuses > 0 {
-        if let Some(c) = world.clubs.iter_mut().find(|c| c.id == career.club_id) {
-            c.finances.balance -= bonuses;
+    // A loanee who faced his parent club under a ban lifted for a fee: the
+    // borrower pays it to the parent.
+    let league = fixture.kind == FixtureKind::League;
+    let mut waivers: Vec<(Id, Id, i64, String)> = Vec::new();
+    for line in outcome.players.iter().filter(|l| l.minutes > 0) {
+        let (club, opp) = if line.team == 0 { (fixture.home, fixture.away) } else { (fixture.away, fixture.home) };
+        let Some(p) = world.player(line.id).filter(|p| p.club_id == Some(club)) else { continue };
+        let Some(l) = &p.loan else { continue };
+        if l.parent_id == opp && l.clauses.vs_parent.bars(league) {
+            if let Some(fee) = l.clauses.vs_parent_fee.filter(|&f| f > 0) {
+                waivers.push((club, opp, fee, p.person.full_name()));
+            }
         }
-        if let Some(cs) = career.clubs.get_mut(&career.club_id) {
-            cs.ledger.fees_and_bonuses += bonuses;
+    }
+    for (club, parent, fee, name) in waivers {
+        credit(world, career, club, -fee, |l, v| l.transfers_out -= v);
+        credit(world, career, parent, fee, |l, v| l.transfers_in += v);
+        if career.seat.at_club() && (club == career.club_id || parent == career.club_id) {
+            let other = world.club(if club == career.club_id { parent } else { club }).map(|c| c.name.clone()).unwrap_or_default();
+            let body = if club == career.club_id {
+                format!("{name} played against his parent club {other}: the club paid them the {} fee in his loan to lift the ban.", market::money(fee))
+            } else {
+                format!("{other} played {name} against us: they paid the {} fee in his loan to lift the ban.", market::money(fee))
+            };
+            career.message("Club secretary", "Loan clause fee", body);
+        }
+    }
+    for (club, amount) in [(fixture.home, bonuses[0]), (fixture.away, bonuses[1])] {
+        if amount > 0 {
+            if let Some(c) = world.clubs.iter_mut().find(|c| c.id == club) {
+                c.finances.balance -= amount;
+            }
+            if let Some(cs) = career.clubs.get_mut(&club) {
+                cs.ledger.fees_and_bonuses += amount;
+            }
         }
     }
     for id in injured {

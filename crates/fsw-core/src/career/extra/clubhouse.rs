@@ -376,6 +376,16 @@ pub fn send(world: &mut World, career: &mut Career, player: Id, to: Id) -> Resul
     let until = Date::new(career.season.year + 1, 6, 30);
     let today = career.date;
     let age = world.player(player).map(|p| world.age(&p.person)).unwrap_or(99);
+    if market::window_closes(today).is_none() {
+        return Err(format!("Loans need the transfer window open; it opens on {}.", market::next_window_opens(today)));
+    }
+    if world.squad(to).filter(|p| p.squad == SquadRole::Senior).count() >= market::MAX_SENIORS() {
+        return Err("Their squad is full.".into());
+    }
+    {
+        let p = world.players.iter().find(|p| p.id == player && p.club_id == Some(club) && p.loan.is_none()).ok_or("He is not yours to loan.")?;
+        super::registration::loan_check(world, p, club, to)?;
+    }
     let p = world.players.iter_mut().find(|p| p.id == player && p.club_id == Some(club) && p.loan.is_none()).ok_or("He is not yours to loan.")?;
     if age > 23 {
         return Err("Affiliated clubs take players of 23 or under.".into());

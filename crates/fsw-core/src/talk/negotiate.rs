@@ -135,6 +135,9 @@ pub struct Package {
     /// Extra years the player may add at the end.
     #[serde(default)]
     pub player_option_years: u8,
+    /// A release fee any club may pay once the club is relegated.
+    #[serde(default)]
+    pub relegation_release: Option<i64>,
 }
 
 impl Package {
@@ -159,6 +162,7 @@ impl Package {
             release_higher: None,
             club_option_years: 0,
             player_option_years: 0,
+            relegation_release: t.relegation_release,
         }
     }
     /// The bonuses a signed contract keeps.
@@ -175,6 +179,7 @@ impl Package {
                 relegation_cut_pct: self.relegation_cut_pct,
                 release_foreign: self.release_foreign,
                 release_higher_division: self.release_higher,
+                release_on_relegation: self.relegation_release,
                 club_option_years: self.club_option_years,
                 player_option_years: self.player_option_years,
                 image_rights_pct: self.image_rights_pct,
@@ -189,7 +194,7 @@ impl Package {
             years: self.years,
             signing_bonus: self.signing_bonus,
             release_clause: self.release_clause,
-            relegation_release: None,
+            relegation_release: self.relegation_release,
             appearance_bonus: self.appearance_fee,
             goal_bonus: self.goal_bonus,
             role: self.role,
@@ -205,7 +210,9 @@ impl Package {
         if self.yearly_rise_pct > 25 {
             return Err("A yearly rise is at most 25%.".into());
         }
-        if self.release_clause.is_some_and(|c| c <= 0) || self.release_foreign.is_some_and(|c| c <= 0) || self.release_higher.is_some_and(|c| c <= 0) {
+        if self.release_clause.is_some_and(|c| c <= 0) || self.release_foreign.is_some_and(|c| c <= 0) || self.release_higher.is_some_and(|c| c <= 0)
+            || self.relegation_release.is_some_and(|c| c <= 0)
+        {
             return Err("A release clause must be a positive fee.".into());
         }
         if self.assist_bonus < 0 || self.clean_sheet_bonus < 0 || self.agent_fee < 0 {
@@ -266,6 +273,9 @@ impl Package {
         }
         if let Some(c) = self.release_higher {
             s.push_str(&format!(", {} release clause for bigger leagues", market::money(c)));
+        }
+        if let Some(c) = self.relegation_release {
+            s.push_str(&format!(", {} release clause on relegation", market::money(c)));
         }
         if self.club_option_years > 0 {
             s.push_str(&format!(", club option of {} more year{}", self.club_option_years, if self.club_option_years == 1 { "" } else { "s" }));
@@ -422,6 +432,7 @@ pub fn view(world: &World, career: &Career, neg: &Negotiation) -> View {
                 release_higher: c.terms.clauses.release_higher_division,
                 club_option_years: c.terms.clauses.club_option_years,
                 player_option_years: c.terms.clauses.player_option_years,
+                relegation_release: c.terms.clauses.release_on_relegation,
             }
         }),
         About::Transfer { .. } => None,
@@ -563,6 +574,7 @@ fn wanted(ask: &Package, offer: &Package, ctx: &Ctx) -> f64 {
     want *= 1.0 + 0.1 * (1.0 - clause_kept(ask.release_clause, offer.release_clause));
     want *= 1.0 + 0.04 * (1.0 - clause_kept(ask.release_foreign, offer.release_foreign));
     want *= 1.0 + 0.05 * (1.0 - clause_kept(ask.release_higher, offer.release_higher));
+    want *= 1.0 + 0.04 * (1.0 - clause_kept(ask.relegation_release, offer.relegation_release));
     // The agent leans on his client when his own fee is cut.
     want *= agent_lean(ask, offer);
     if offer.years + 1 < ask.years {
@@ -611,6 +623,7 @@ fn judge(world: &World, career: &Career, neg: &Negotiation, offer: &Package) -> 
         (neg.ask.release_clause, &mut next.release_clause),
         (neg.ask.release_foreign, &mut next.release_foreign),
         (neg.ask.release_higher, &mut next.release_higher),
+        (neg.ask.relegation_release, &mut next.relegation_release),
     ] {
         if let Some(a) = ask {
             if offer.is_none_or(|o| o > a) {
@@ -660,6 +673,10 @@ fn can_negotiate(career: &Career) -> Result<(), String> {
 /// Opens contract talks for a player (or returns the open ones).
 pub fn open(world: &World, career: &mut Career, player: Id, conv: Option<u32>) -> Result<u32, String> {
     can_negotiate(career)?;
+    open_talks(world, career, player, conv)
+}
+
+fn open_talks(world: &World, career: &mut Career, player: Id, conv: Option<u32>) -> Result<u32, String> {
     if let Some(n) = career.talk.negotiations.iter_mut().find(|n| n.player == player && n.live()) {
         if conv.is_some() {
             n.conv = conv;
@@ -739,15 +756,13 @@ pub fn open(world: &World, career: &mut Career, player: Id, conv: Option<u32>) -
 /// bonuses that suit the position, image rights for a well-known player and
 /// a way out for an ambitious one.
 fn shape_ask(world: &World, career: &Career, p: &crate::model::Player, about: About, ask: &mut Package) {
-    let greed = p.agent_id.and_then(|a| world.agents.iter().find(|x| x.id == a)).map(|a| a.greed).unwrap_or(0);
     if p.agent_id.is_some() {
         ask.agent_fee = match about {
             About::Transfer { deal } => career.market.deals.iter().find(|d| d.id == deal).map(|d| d.agent_fee).unwrap_or(0),
             About::Renewal => 0,
         };
         if ask.agent_fee == 0 {
-            // Four to eight weeks' wages, by how greedy the agent is.
-            ask.agent_fee = ((ask.wage_weekly as f64 * (4.0 + 4.0 * f64::from(greed) / 100.0)) / 1000.0).round() as i64 * 1000;
+            ask.agent_fee = market::renewal_agent_fee(world, p, ask.wage_weekly);
         }
     }
     let wage = ask.wage_weekly as f64;
@@ -804,6 +819,10 @@ pub struct Outcome {
 /// Sends an offer. The answer comes straight away.
 pub fn send(world: &World, career: &mut Career, id: u32, package: Package) -> Result<Outcome, String> {
     can_negotiate(career)?;
+    send_offer(world, career, id, package)
+}
+
+fn send_offer(world: &World, career: &mut Career, id: u32, package: Package) -> Result<Outcome, String> {
     let i = live(career, id)?;
     package.check()?;
     let neg = career.talk.negotiations[i].clone();
@@ -861,8 +880,12 @@ pub fn send(world: &World, career: &mut Career, id: u32, package: Package) -> Re
         *r = (*r + 1).min(2);
     }
     if out.status == Status::Collapsed {
-        if neg.about == About::Renewal {
-            career.market.renewal_rounds.insert(neg.player, 3);
+        match neg.about {
+            About::Renewal => {
+                career.market.renewal_rounds.insert(neg.player, 3);
+            }
+            // The player walking out of personal terms ends the move.
+            About::Transfer { deal } => market::collapse(career, deal, out.message.clone()),
         }
         relations::adjust(career, neg.rep, Who::User, -3, 0, 0);
     }
@@ -872,6 +895,10 @@ pub fn send(world: &World, career: &mut Career, id: u32, package: Package) -> Re
 /// Signs: the agreed terms, or the latest counteroffer.
 pub fn sign(world: &mut World, career: &mut Career, id: u32) -> Result<Outcome, String> {
     can_negotiate(career)?;
+    sign_talks(world, career, id)
+}
+
+fn sign_talks(world: &mut World, career: &mut Career, id: u32) -> Result<Outcome, String> {
     let i = live(career, id)?;
     let neg = career.talk.negotiations[i].clone();
     if neg.status == Status::Draft {
@@ -889,15 +916,7 @@ pub fn sign(world: &mut World, career: &mut Career, id: u32) -> Result<Outcome, 
         }
     }
     let msg = match neg.about {
-        About::Renewal => {
-            let m = market::sign_renewal(world, career, neg.player, &pkg.terms())?;
-            if pkg.agent_fee > 0 {
-                let club = career.club_id;
-                crate::career::credit(world, career, club, -pkg.agent_fee, |l, v| l.fees_and_bonuses -= v);
-                crate::career::extra::contracts::note_agent_fee(career, neg.player, pkg.agent_fee);
-            }
-            m
-        }
+        About::Renewal => market::sign_renewal(world, career, neg.player, &pkg.terms(), pkg.bonuses(), pkg.agent_fee)?,
         About::Transfer { deal } => {
             market::sign_personal_terms(world, career, deal, pkg.terms())?;
             career
@@ -912,18 +931,8 @@ pub fn sign(world: &mut World, career: &mut Career, id: u32) -> Result<Outcome, 
     };
     let bonuses = pkg.bonuses();
     match neg.about {
-        About::Renewal => {
-            if let Some(c) = world.players.iter_mut().find(|p| p.id == neg.player).and_then(|p| p.contract.as_mut()) {
-                // The package has no say over the conditional release fees,
-                // so the new deal keeps the ones he had.
-                let mut bonuses = bonuses;
-                bonuses.clauses.release_on_relegation = c.terms.clauses.release_on_relegation;
-                bonuses.clauses.release_non_promotion = c.terms.clauses.release_non_promotion;
-                bonuses.clauses.release_international = c.terms.clauses.release_international;
-                c.terms =
-                    ContractTerms { started: c.terms.started, agreed: c.terms.agreed, status: c.terms.status, signing_bonus: c.terms.signing_bonus, ..bonuses };
-            }
-        }
+        // The renewal wrote them already.
+        About::Renewal => {}
         About::Transfer { deal } => {
             if let Some(d) = career.market.deals.iter_mut().find(|d| d.id == deal) {
                 d.bonuses = Some(bonuses.clone());
@@ -947,6 +956,56 @@ pub fn sign(world: &mut World, career: &mut Career, id: u32) -> Result<Outcome, 
     n.rounds.push(Round { date: today, club: true, package: pkg, note: "Signed.".into() });
     relations::adjust(career, neg.rep, Who::User, 3, 1, 0);
     Ok(Outcome { status: Status::Signed, message: msg })
+}
+
+/// The opening package for a renewal: what the player's side would ask in
+/// talks, wage and signing-on scaled by `factor` (a good negotiator talks
+/// them down a little). For the assistant's proposals.
+pub fn renewal_ask(world: &World, career: &Career, player: Id, factor: f64) -> Result<Package, String> {
+    let p = world.player(player).ok_or("unknown player")?;
+    let dem = market::renewal_demand(world, career, player)?;
+    let mut pkg = Package::from_terms(&dem);
+    shape_ask(world, career, p, About::Renewal, &mut pkg);
+    pkg.wage_weekly = ((pkg.wage_weekly as f64 * factor) / 50.0).round() as i64 * 50;
+    pkg.signing_bonus = (pkg.signing_bonus as f64 * factor) as i64;
+    Ok(pkg)
+}
+
+/// What a renewal package would cost over the contract, for a proposal card.
+pub fn package_cost(world: &World, career: &Career, player: Id, pkg: &Package) -> i64 {
+    let ctx = Ctx::of(world, career.club_id, player);
+    pkg.total_cost(ctx.pos, ctx.image_weekly)
+}
+
+/// The assistant renews a contract through the same talks the manager
+/// would hold: it sends `package`, signs if the player's side accepts, and
+/// signs a counteroffer only inside the club's rules (`max_rise` percent on
+/// the current wage, `max_years`). Anything else is left open for the
+/// manager. Returns what happened.
+pub fn assistant_renew(world: &mut World, career: &mut Career, player: Id, package: Package, max_rise: u8, max_years: u8) -> Result<String, String> {
+    if career.talk.negotiations.iter().any(|n| n.player == player && n.live()) {
+        return Err("talks with him are already open".into());
+    }
+    if let Some(why) = market::renewal_blocker(world, career, player) {
+        return Err(why);
+    }
+    let id = open_talks(world, career, player, None)?;
+    let out = send_offer(world, career, id, package)?;
+    let name = career.talk.negotiations.iter().find(|n| n.id == id).map(|n| n.player_name.clone()).unwrap_or_default();
+    match out.status {
+        Status::Agreed => Ok(sign_talks(world, career, id)?.message),
+        Status::Countered => {
+            let ask = career.talk.negotiations.iter().find(|n| n.id == id).map(|n| n.ask.clone()).ok_or("talks gone")?;
+            let current = world.player(player).and_then(|p| p.contract.as_ref()).map(|c| c.wage_weekly).unwrap_or(0).max(1);
+            let rise = (ask.wage_weekly - current) * 100 / current;
+            if rise <= i64::from(max_rise) && ask.years <= max_years {
+                Ok(sign_talks(world, career, id)?.message)
+            } else {
+                Ok(format!("{name}'s side countered with {}, outside your limits. The talks are open for you in Contracts.", ask.summary()))
+            }
+        }
+        _ => Ok(out.message),
+    }
 }
 
 pub fn withdraw(career: &mut Career, id: u32) -> Result<Outcome, String> {

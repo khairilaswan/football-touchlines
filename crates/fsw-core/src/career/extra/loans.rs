@@ -49,6 +49,12 @@ pub fn recall(world: &mut World, career: &mut Career, player: Id) -> Result<Stri
     }
     let club = career.club_id;
     let today = career.date;
+    if market::window_closes(today).is_none() {
+        return Err(format!("A recalled player can only be registered again while the window is open; it opens on {}.", market::next_window_opens(today)));
+    }
+    if world.squad(club).filter(|p| p.squad == SquadRole::Senior).count() >= market::MAX_SENIORS() {
+        return Err(format!("The squad is full ({} senior players). Make room before recalling him.", market::MAX_SENIORS()));
+    }
     let games = world.player(player).and_then(|p| p.club_id).map(|c| club_games(career, c)).unwrap_or(0);
     let apps = career.players.get(&player).map(|s| usize::from(s.apps)).unwrap_or(0);
     let p = world.players.iter_mut().find(|p| p.id == player).ok_or("No such player.")?;

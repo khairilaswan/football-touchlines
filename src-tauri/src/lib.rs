@@ -38,7 +38,7 @@ mod workshop;
 use std::path::PathBuf;
 use std::sync::Mutex;
 
-use fsw_core::career::market::{self, Answer, Offer, Search, Terms};
+use fsw_core::career::market::{self, Answer, Offer, Search};
 use fsw_core::career::{self, tactics_lab, view, Career, PlayedMatch, Seat, Stop};
 use fsw_core::editor::{self, Table};
 use fsw_core::model::{Id, World};
@@ -690,9 +690,9 @@ fn accept_counter(state: State<AppState>, deal_id: u32) -> Result<market::Market
 }
 
 #[tauri::command(async)]
-fn offer_terms(state: State<AppState>, deal_id: u32, terms: Terms) -> Result<market::MarketView, String> {
+fn confirm_loan(state: State<AppState>, deal_id: u32) -> Result<market::MarketView, String> {
     with_career(&state, |w, c, _| {
-        market::offer_terms(w, c, deal_id, terms)?;
+        market::confirm_loan(w, c, deal_id)?;
         Ok(market::view(w, c))
     })
 }
@@ -721,11 +721,6 @@ fn set_listing(state: State<AppState>, player_id: Id, transfer: bool, loan: bool
 #[tauri::command(async)]
 fn release_player(state: State<AppState>, player_id: Id) -> Result<i64, String> {
     with_career(&state, |w, c, _| market::release(w, c, player_id))
-}
-
-#[tauri::command(async)]
-fn offer_renewal(state: State<AppState>, player_id: Id, terms: Terms) -> Result<market::RenewalReply, String> {
-    with_career(&state, |w, c, _| market::offer_renewal(w, c, player_id, terms))
 }
 
 #[tauri::command(async)]
@@ -1060,12 +1055,11 @@ pub fn run() {
             make_offer,
             revise_offer,
             accept_counter,
-            offer_terms,
+            confirm_loan,
             withdraw_deal,
             answer_bid,
             set_listing,
             release_player,
-            offer_renewal,
             exercise_option,
             scout_player,
             toggle_shortlist,

@@ -258,6 +258,9 @@ pub(super) fn rollover(world: &mut World, career: &mut Career, pack: &Pack) {
             age <= 22 && (potential >= median(club) + 2 || ability + 8 >= median(club)) && rng.chance(AI_RENEW())
         } else if club == user {
             ability + 4 >= median(club) && age < 34
+        } else if career.market.ai_refused.contains(&pid) {
+            // He turned down a new deal during the season.
+            false
         } else {
             age < 33 && ability + 6 >= median(club) && rng.chance(AI_RENEW())
         };
@@ -290,6 +293,7 @@ pub(super) fn rollover(world: &mut World, career: &mut Career, pack: &Pack) {
             p.squad = SquadRole::Senior;
         }
     }
+    career.market.ai_refused.clear();
     super::staffing::rollover(world, career);
     for s in world.staff.iter_mut() {
         if let Some(c) = s.contract.as_mut() {
