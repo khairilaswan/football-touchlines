@@ -23,11 +23,68 @@ crate::knobs! {
     KNOBS in "negotiate", group "transfers", section "Negotiation";
     /// Offers the agent will look at before giving up.
     MAX_ROUNDS: usize = 5;
+    /// The largest loyalty bonus a contract can carry, in weeks of its wage.
+    pub LOYALTY_CAP_WEEKS: i64 = 52;
+    /// What a release clause the player asked for loses in his eyes when the
+    /// club writes in a bigger fee: nothing at his figure, all of it at this
+    /// many times his figure (or more).
+    pub RELEASE_SIZE_LIMIT: f64 = 2.0;
 }
 
-/// Everything in a contract offer. Bonuses beyond the wage and signing
-/// bonus are recorded with the contract and valued by the player's side;
-/// they are not yet paid out week to week.
+/// What the player's side knows about the club when it weighs an offer:
+/// his position (for bonuses), what his image is worth, and whether a
+/// promotion rise or a relegation cut could ever come into play there.
+#[derive(Debug, Clone, Copy)]
+pub struct Ctx {
+    pub pos: Position,
+    pub image_weekly: f64,
+    /// 0 when the club cannot be promoted (top division), else 1.
+    pub promotion: f64,
+    /// 0 when the club cannot be relegated (bottom division), else 1.
+    pub relegation: f64,
+}
+
+impl Ctx {
+    pub fn of(world: &World, club: Id, player: Id) -> Ctx {
+        let p = world.player(player);
+        let c = world.club(club);
+        let tier = c.map(|c| c.tier).unwrap_or(1);
+        let lowest = c.and_then(|c| world.clubs.iter().filter(|o| o.nation == c.nation).map(|o| o.tier).max()).unwrap_or(tier);
+        Ctx {
+            pos: p.map(|p| p.position).unwrap_or(Position::CM),
+            image_weekly: p.map(|p| crate::career::extra::contracts::image_weekly(world, p)).unwrap_or(0.0),
+            promotion: if tier > 1 { 1.0 } else { 0.0 },
+            relegation: if tier < lowest { 1.0 } else { 0.0 },
+        }
+    }
+}
+
+/// How much more than the starting wage a contract pays on average, with
+/// the yearly rise compounding on each anniversary (a deal of `years`
+/// years gets `years - 1` rises).
+pub fn rise_factor(pct: u8, years: u8) -> f64 {
+    let n = years.max(1);
+    let r = 1.0 + f64::from(pct) / 100.0;
+    (0..n).map(|k| r.powi(i32::from(k))).sum::<f64>() / f64::from(n)
+}
+
+/// How much of a wanted release clause the offered one leaves: 1 when the
+/// fee is at or below the asked figure (or absent from the ask), falling to
+/// 0 at `RELEASE_SIZE_LIMIT` times it; none offered also counts as 0.
+fn clause_kept(ask: Option<i64>, offer: Option<i64>) -> f64 {
+    match (ask, offer) {
+        (None, _) => 1.0,
+        (Some(_), None) => 0.0,
+        (Some(a), Some(o)) => {
+            let over = o as f64 / a.max(1) as f64 - 1.0;
+            (1.0 - over.max(0.0) / (RELEASE_SIZE_LIMIT() - 1.0).max(0.01)).clamp(0.0, 1.0)
+        }
+    }
+}
+
+/// Everything in a contract offer. Match bonuses are paid after each match,
+/// image rights monthly, the yearly rise on each anniversary of the deal and
+/// the loyalty bonus when the contract ends (see `extra::contracts`).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct Package {
     pub wage_weekly: i64,
@@ -163,6 +220,9 @@ impl Package {
         if self.club_option_years > 2 || self.player_option_years > 2 {
             return Err("An option adds at most 2 years.".into());
         }
+        if self.loyalty_bonus > self.wage_weekly.max(0) * LOYALTY_CAP_WEEKS() {
+            return Err(format!("A loyalty bonus is at most {} weeks of the wage.", LOYALTY_CAP_WEEKS()));
+        }
         Ok(())
     }
     /// Plain words: "£12K/wk, 3 years, £50K signing-on".
@@ -224,7 +284,7 @@ impl Package {
     /// expected match bonuses and image-rights payments.
     pub fn total_cost(&self, pos: Position, image_weekly: f64) -> i64 {
         let years = f64::from(self.years.max(1));
-        let rise = 1.0 + f64::from(self.yearly_rise_pct) / 100.0 * (years - 1.0) / 2.0;
+        let rise = rise_factor(self.yearly_rise_pct, self.years);
         let weeks = 52.0 * years;
         let apps = share(self.role) * 0.9;
         let bonuses = self.appearance_fee as f64 * apps
@@ -366,10 +426,10 @@ pub fn view(world: &World, career: &Career, neg: &Negotiation) -> View {
         }),
         About::Transfer { .. } => None,
     };
-    let pos = world.player(neg.player).map(|p| p.position).unwrap_or(Position::CM);
-    let image = world.player(neg.player).map(|p| crate::career::extra::contracts::image_weekly(world, p)).unwrap_or(0.0);
-    let want = wanted(&neg.ask, &neg.draft, pos, image);
-    let have = value(&neg.draft, pos, image);
+    let ctx = Ctx::of(world, career.club_id, neg.player);
+    let (pos, image) = (ctx.pos, ctx.image_weekly);
+    let want = wanted(&neg.ask, &neg.draft, &ctx);
+    let have = value(&neg.draft, &ctx);
     let gap = if want <= 0.0 { 100 } else { ((have / (want * 0.97)).min(1.0) * 100.0).round() as u8 };
     View {
         neg: neg.clone(),
@@ -463,12 +523,12 @@ fn clean_sheets_a_game(pos: Position) -> f64 {
     }
 }
 
-/// What a package is worth to the player, in pounds a week. `image_weekly`
-/// is what his image is worth a week (see `extra::contracts::image_weekly`).
-pub fn value(p: &Package, pos: Position, image_weekly: f64) -> f64 {
+/// What a package is worth to the player, in pounds a week.
+pub fn value(p: &Package, ctx: &Ctx) -> f64 {
+    let (pos, image_weekly) = (ctx.pos, ctx.image_weekly);
     let years = f64::from(p.years.max(1));
     let weeks = 52.0 * years;
-    let rise = 1.0 + f64::from(p.yearly_rise_pct) / 100.0 * (years - 1.0) / 2.0;
+    let rise = rise_factor(p.yearly_rise_pct, p.years);
     let games_a_week = 0.9;
     let apps = share(p.role) * games_a_week;
     let wage = p.wage_weekly as f64 * rise;
@@ -479,8 +539,9 @@ pub fn value(p: &Package, pos: Position, image_weekly: f64) -> f64 {
         + p.signing_bonus as f64 / weeks
         + p.loyalty_bonus as f64 * 0.6 / weeks
         + image_weekly * f64::from(p.image_rights_pct) / 100.0 * 0.9
-        // A wage rise on promotion is worth a little; a cut on relegation costs.
-        + wage * (f64::from(p.promotion_rise_pct) - f64::from(p.relegation_cut_pct)) / 100.0 * 0.12
+        // A wage rise on promotion is worth a little; a cut on relegation
+        // costs. Neither counts at a club where it can never happen.
+        + wage * (f64::from(p.promotion_rise_pct) * ctx.promotion - f64::from(p.relegation_cut_pct) * ctx.relegation) / 100.0 * 0.12
         // Options: more years at his choice are worth something; at the club's, they cost.
         + wage * (0.015 * f64::from(p.player_option_years) - 0.025 * f64::from(p.club_option_years))
 }
@@ -495,17 +556,13 @@ fn agent_lean(ask: &Package, offer: &Package) -> f64 {
     1.0 + 0.3 * short
 }
 
-fn wanted(ask: &Package, offer: &Package, pos: Position, image_weekly: f64) -> f64 {
-    let mut want = value(ask, pos, image_weekly);
-    if ask.release_clause.is_some() && offer.release_clause.is_none() {
-        want *= 1.1;
-    }
-    if ask.release_foreign.is_some() && offer.release_foreign.is_none() {
-        want *= 1.04;
-    }
-    if ask.release_higher.is_some() && offer.release_higher.is_none() {
-        want *= 1.05;
-    }
+fn wanted(ask: &Package, offer: &Package, ctx: &Ctx) -> f64 {
+    let mut want = value(ask, ctx);
+    // A way out he asked for is worth less the higher the club sets the fee:
+    // a clause far above his figure is no way out at all.
+    want *= 1.0 + 0.1 * (1.0 - clause_kept(ask.release_clause, offer.release_clause));
+    want *= 1.0 + 0.04 * (1.0 - clause_kept(ask.release_foreign, offer.release_foreign));
+    want *= 1.0 + 0.05 * (1.0 - clause_kept(ask.release_higher, offer.release_higher));
     // The agent leans on his client when his own fee is cut.
     want *= agent_lean(ask, offer);
     if offer.years + 1 < ask.years {
@@ -524,10 +581,9 @@ enum Answer {
 }
 
 fn judge(world: &World, career: &Career, neg: &Negotiation, offer: &Package) -> Answer {
-    let pos = world.player(neg.player).map(|p| p.position).unwrap_or(Position::CM);
-    let image = world.player(neg.player).map(|p| crate::career::extra::contracts::image_weekly(world, p)).unwrap_or(0.0);
-    let want = wanted(&neg.ask, offer, pos, image);
-    let have = value(offer, pos, image);
+    let ctx = Ctx::of(world, career.club_id, neg.player);
+    let want = wanted(&neg.ask, offer, &ctx);
+    let have = value(offer, &ctx);
     if have >= want * 0.97 {
         return Answer::Accept;
     }
@@ -548,11 +604,19 @@ fn judge(world: &World, career: &Career, neg: &Negotiation, offer: &Package) -> 
     let give = (0.3 + f64::from(trust.max(0)) / 400.0 + f64::from(100 - greed.min(100)) / 1000.0).clamp(0.2, 0.5);
     let target = have + (want - have) * (1.0 - give);
     let mut next = offer.clone();
-    let years = f64::from(next.years.max(1));
-    let rise = 1.0 + f64::from(next.yearly_rise_pct) / 100.0 * (years - 1.0) / 2.0;
+    let rise = rise_factor(next.yearly_rise_pct, next.years);
     next.wage_weekly = ((next.wage_weekly as f64 + (target - have) / rise) / 50.0).round() as i64 * 50;
-    if neg.ask.release_clause.is_some() && next.release_clause.is_none() {
-        next.release_clause = neg.ask.release_clause;
+    // The way out he asked for, at no more than his figure.
+    for (ask, offer) in [
+        (neg.ask.release_clause, &mut next.release_clause),
+        (neg.ask.release_foreign, &mut next.release_foreign),
+        (neg.ask.release_higher, &mut next.release_higher),
+    ] {
+        if let Some(a) = ask {
+            if offer.is_none_or(|o| o > a) {
+                *offer = Some(a);
+            }
+        }
     }
     if next.signing_bonus < neg.ask.signing_bonus * 3 / 4 {
         next.signing_bonus = neg.ask.signing_bonus * 3 / 4;
@@ -842,6 +906,12 @@ pub fn sign(world: &mut World, career: &mut Career, id: u32) -> Result<Outcome, 
     match neg.about {
         About::Renewal => {
             if let Some(c) = world.players.iter_mut().find(|p| p.id == neg.player).and_then(|p| p.contract.as_mut()) {
+                // The package has no say over the conditional release fees,
+                // so the new deal keeps the ones he had.
+                let mut bonuses = bonuses;
+                bonuses.clauses.release_on_relegation = c.terms.clauses.release_on_relegation;
+                bonuses.clauses.release_non_promotion = c.terms.clauses.release_non_promotion;
+                bonuses.clauses.release_international = c.terms.clauses.release_international;
                 c.terms =
                     ContractTerms { started: c.terms.started, agreed: c.terms.agreed, status: c.terms.status, signing_bonus: c.terms.signing_bonus, ..bonuses };
             }

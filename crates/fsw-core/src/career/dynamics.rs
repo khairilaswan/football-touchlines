@@ -499,7 +499,10 @@ pub fn factors(world: &World, career: &Career, ctx: &Context, p: &Player) -> Vec
     let id = p.id;
     let today = career.date;
     let mut out = Vec::new();
-    let role = market::role_at(world, career.club_id, p);
+    // He expects the football his place in the squad earns him, or what
+    // his contract promised him if that is more.
+    let ranked = market::role_at(world, career.club_id, p);
+    let role = p.contract.as_ref().and_then(|c| c.terms.status).map_or(ranked, |promised| promised.min(ranked));
     let ambition = f64::from(p.hidden.personality.ambition);
 
     // Playing time and results (the long-standing core of the mood).

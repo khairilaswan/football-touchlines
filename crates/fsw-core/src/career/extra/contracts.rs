@@ -98,6 +98,174 @@ pub fn monthly(world: &mut World, career: &mut Career) {
     }
 }
 
+// ------------------------------------------------------- clauses at work
+
+/// True on the day a contract's yearly rise falls due: each anniversary of
+/// its start (1 July for contracts from before the career, which have no
+/// start), while it runs.
+fn rise_due(c: &crate::model::Contract, today: Date) -> bool {
+    let (m, d, first) = match c.terms.started {
+        Some(s) => (s.month, s.day.min(28), s.year + 1),
+        None => (7, 1, i32::MIN),
+    };
+    today.month == m && today.day == d && today.year >= first && c.expires >= today
+}
+
+/// The club that holds a player's contract (the parent club while he is out on loan).
+fn holder(p: &Player) -> Option<Id> {
+    p.loan.as_ref().map(|l| l.parent_id).or(p.club_id)
+}
+
+/// Every day: yearly rises that fall due today, for every contract in the
+/// world (they compound on the wage he is on).
+pub fn daily(world: &mut World, career: &mut Career) {
+    let today = career.date;
+    let club = career.club_id;
+    let mut notes = Vec::new();
+    for p in world.players.iter_mut() {
+        let mine = holder(p) == Some(club);
+        let Some(c) = p.contract.as_mut() else { continue };
+        let pct = c.terms.yearly_rise_pct;
+        if pct == 0 || !rise_due(c, today) {
+            continue;
+        }
+        let rise = (c.wage_weekly * i64::from(pct) / 100).max(0);
+        c.wage_weekly += rise;
+        if mine {
+            notes.push(format!("{} gets his {}% yearly rise: now {}/wk.", p.person.full_name(), pct, market::money(c.wage_weekly)));
+        }
+    }
+    if !notes.is_empty() && career.seat.at_club() {
+        career.message("Club secretary", "Yearly pay rises", notes.join("\n"));
+    }
+}
+
+/// The share of a loyalty bonus earned by `today`: the time served over the
+/// contract's length (all of it once the contract has run its course).
+pub fn loyalty_share(c: &crate::model::Contract, today: Date) -> f64 {
+    if today > c.expires {
+        return 1.0;
+    }
+    match c.terms.started {
+        Some(s) => {
+            let total = s.days_until(c.expires).max(1);
+            (s.days_until(today) as f64 / total as f64).clamp(0.0, 1.0)
+        }
+        None => 0.0,
+    }
+}
+
+/// How a contract with a loyalty bonus comes to an end.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Ending {
+    /// He saw it out: the whole bonus.
+    Served,
+    /// The club ended it early (a sale, a release, a new deal): the share he
+    /// has earned, unless he forced the move himself.
+    ByClub,
+    /// He forced the move (his release clause): nothing.
+    ByPlayer,
+}
+
+/// Pays what a contract's loyalty bonus owes as it ends, from the club that
+/// holds it, and clears the bonus so it is never paid twice. A player who
+/// handed in a transfer request forfeits it. Returns the amount paid.
+pub fn settle_loyalty(world: &mut World, career: &mut Career, player: Id, ending: Ending) -> i64 {
+    let today = career.date;
+    let Some(p) = world.players.iter_mut().find(|p| p.id == player) else { return 0 };
+    let club = holder(p);
+    let name = p.person.full_name();
+    let Some(c) = p.contract.as_mut() else { return 0 };
+    let bonus = c.terms.loyalty_bonus;
+    if bonus <= 0 {
+        return 0;
+    }
+    c.terms.loyalty_bonus = 0;
+    let asked_out = career.extra.deals.requests.iter().any(|r| r.player == player && c.terms.started.is_none_or(|s| r.date >= s));
+    let share = match ending {
+        Ending::Served => 1.0,
+        Ending::ByClub if asked_out => 0.0,
+        Ending::ByClub => loyalty_share(c, today),
+        Ending::ByPlayer => 0.0,
+    };
+    let amount = (bonus as f64 * share).round() as i64;
+    let Some(club) = club else { return 0 };
+    if amount > 0 {
+        crate::career::credit(world, career, club, -amount, |l, v| l.fees_and_bonuses -= v);
+    }
+    if club == career.club_id && career.seat.at_club() {
+        let body = if amount > 0 {
+            format!("{name}'s loyalty bonus is paid: {} of {}.", market::money(amount), market::money(bonus))
+        } else {
+            format!("{name} forfeits his {} loyalty bonus: he pushed for the move.", market::money(bonus))
+        };
+        career.message("Club secretary", "Loyalty bonus", body);
+    }
+    amount
+}
+
+/// Extends a contract by `years` from its end (contracts end on 30 June).
+fn extend(c: &mut crate::model::Contract, years: u8) {
+    c.expires = Date::new(c.expires.year + i32::from(years), 6, 30);
+}
+
+/// At the end of a contract: the player takes up his own option when he
+/// would do no better elsewhere (30 or over, or paid at least the going rate
+/// for his level), and a club run by the AI takes up its option on a player
+/// it would keep. The career club's option lapses here if the manager did
+/// not use it in time. Returns a line when the contract was extended.
+pub fn options_at_expiry(world: &mut World, career: &Career, idx: usize, club: Id, user: Id, median: u8) -> Option<String> {
+    let today = career.date;
+    let tier = world.club(club).map(|c| c.tier).unwrap_or(4);
+    let age = world.age(&world.players[idx].person);
+    let p = &mut world.players[idx];
+    let name = p.person.full_name();
+    let ability = p.ability;
+    let c = p.contract.as_mut()?;
+    let k = &mut c.terms.clauses;
+    if k.player_option_years > 0 {
+        let years = k.player_option_years;
+        let going_rate = crate::worldgen::wage_for(tier, ability);
+        if age >= 30 || c.wage_weekly >= going_rate {
+            k.player_option_years = 0;
+            k.club_option_years = 0;
+            extend(c, years);
+            return Some(format!("{name} takes up his option: his contract now runs to {}.", ends(c.expires)));
+        }
+        k.player_option_years = 0;
+    }
+    if k.club_option_years > 0 {
+        let years = k.club_option_years;
+        k.club_option_years = 0;
+        let user_decides = club == user && career.seat.trades();
+        if !user_decides && age < 33 && ability + 6 >= median && c.expires < today {
+            extend(c, years);
+            return Some(format!("The club takes up its option on {name}: his contract now runs to {}.", ends(c.expires)));
+        }
+    }
+    None
+}
+
+/// The manager takes up the club's option on a player in the last season of
+/// his contract.
+pub fn use_option(world: &mut World, career: &mut Career, player: Id) -> Result<String, String> {
+    let club = career.club_id;
+    let last_day = career.season.rollover;
+    let p = world.players.iter_mut().find(|p| p.id == player && holder(p) == Some(club)).ok_or("He is not your player.")?;
+    let name = p.person.full_name();
+    let c = p.contract.as_mut().ok_or("He has no contract.")?;
+    let years = c.terms.clauses.club_option_years;
+    if years == 0 {
+        return Err("The club holds no option on his contract.".into());
+    }
+    if c.expires > last_day {
+        return Err("The option can only be taken up in the last season of his contract.".into());
+    }
+    c.terms.clauses.club_option_years = 0;
+    extend(c, years);
+    Ok(format!("The club takes up its option on {name}: his contract now runs to {}.", ends(c.expires)))
+}
+
 /// "30 Jun 2028".
 fn ends(d: Date) -> String {
     format!("{} {}", crate::talk::day_text(d), d.year)

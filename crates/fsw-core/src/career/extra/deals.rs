@@ -619,6 +619,11 @@ pub fn page(world: &World, career: &Career) -> Page {
                     extra.push(format!("release for {label}: {}", market::money(v)));
                 }
             }
+            if let (Some(v), Some(until)) = (k.live_release, k.live_release_until) {
+                if career.date <= until {
+                    extra.push(format!("release open to anyone until {}: {}", crate::talk::day_text(until), market::money(v)));
+                }
+            }
             if k.player_option_years > 0 {
                 extra.push(format!("player may add {} year(s)", k.player_option_years));
             }
@@ -641,6 +646,12 @@ pub fn page(world: &World, career: &Career) -> Page {
                 if k.club_option_years == 0 {
                     x = x.act(
                         act("Add club option", "add_option").arg("player", p.id).confirm("Offer a 5% rise for the right to extend his contract by a year?"),
+                    );
+                } else if c.expires <= career.season.rollover {
+                    x = x.act(
+                        act("Use club option", "use_option")
+                            .arg("player", p.id)
+                            .confirm(format!("Extend his contract by {} year(s) on the same terms?", k.club_option_years)),
                     );
                 }
             }
@@ -727,6 +738,12 @@ pub fn run(world: &mut World, career: &mut Career, command: &str, args: &Value) 
         "trial" => trial(world, career, pages::arg_id(args, "player")?),
         "buy_out" => buy_out(world, career, pages::arg_id(args, "player")?),
         "add_option" => add_option(world, career, pages::arg_id(args, "player")?),
+        "use_option" => {
+            if !can(career) {
+                return Err("Whoever runs the club's contracts does this.".into());
+            }
+            super::contracts::use_option(world, career, pages::arg_id(args, "player")?)
+        }
         _ => Err("Unknown deal room command.".into()),
     }
 }

@@ -337,6 +337,7 @@ pub fn daily(world: &mut World, career: &mut Career, pack: &Pack) {
     discipline::daily(world, career);
     staffroom::daily(world, career);
     deals::daily(world, career);
+    contracts::daily(world, career);
     clubhouse::daily(world, career);
     worldhub::daily(world, career);
     captaincy::daily(world, career);

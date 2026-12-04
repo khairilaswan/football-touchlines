@@ -1786,6 +1786,9 @@ pub fn weekly(world: &mut World, career: &mut Career) {
     let facility_factor = super::facilities::training_factor(world, career, club);
     let academy: std::collections::BTreeSet<Id> = world.squad(club).filter(|p| super::academy::trains_in_academy(career, p)).map(|p| p.id).collect();
     let club_reps: BTreeMap<Id, u8> = world.clubs.iter().map(|c| (c.id, c.reputation)).collect();
+    // Moved players' values still carry their old club's standing for a while.
+    let value_rep = career.market.value_rep.clone();
+    let value_rep_ref = &value_rep;
     let seed = career.seed;
     let mut report = std::mem::take(&mut career.training.current);
     report.week_ending = Some(today);
@@ -1923,7 +1926,7 @@ pub fn weekly(world: &mut World, career: &mut Career) {
             p.attributes = Attributes::from_values(&values.iter().map(|v| *v as u8).collect::<Vec<_>>());
             p.ability = ability_for(p.position, &p.attributes);
             p.hidden.potential = p.hidden.potential.max(p.ability);
-            let club_rep = p.club_id.and_then(|cid| club_reps.get(&cid).copied());
+            let club_rep = value_rep_ref.get(&p.id).copied().or_else(|| p.club_id.and_then(|cid| club_reps.get(&cid).copied()));
             p.value = market_value_with_rep(p, age, club_rep);
         }
     }
@@ -1986,7 +1989,7 @@ pub fn weekly(world: &mut World, career: &mut Career) {
             p.attributes = Attributes::from_values(&values.iter().map(|v| *v as u8).collect::<Vec<_>>());
             p.ability = ability_for(p.position, &p.attributes);
             p.hidden.potential = p.hidden.potential.max(p.ability);
-            let club_rep = p.club_id.and_then(|cid| club_reps_ref.get(&cid).copied());
+            let club_rep = value_rep_ref.get(&p.id).copied().or_else(|| p.club_id.and_then(|cid| club_reps_ref.get(&cid).copied()));
             p.value = market_value_with_rep(p, age, club_rep);
         }
     });
