@@ -592,3 +592,61 @@ pub fn club_facts(world: &World, career: &Career, club_id: Id) -> Vec<Fact> {
     }
     out
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::career::{new_career, Seat};
+    use crate::date::Date;
+    use crate::model::{Loan, LoanClauses, SquadRole};
+    use crate::{generate, Pack};
+
+    #[test]
+    fn wage_clauses_use_parent_club_for_loaned_players() {
+        let pack = Pack::england();
+        let mut world = generate(&pack, 115);
+        let parent = world.clubs.iter().find(|c| c.tier == 2).unwrap().id;
+        let borrower = world.clubs.iter().find(|c| c.id != parent && c.tier == 2).unwrap().id;
+        let mut career = new_career(&mut world, parent, Seat::club(true, true)).unwrap();
+
+        let pid = world.squad(parent).find(|p| p.squad == SquadRole::Senior && p.loan.is_none()).unwrap().id;
+        let orig_wage = {
+            let p = world.players.iter_mut().find(|x| x.id == pid).unwrap();
+            p.club_id = Some(borrower);
+            p.loan = Some(Loan {
+                parent_id: parent,
+                until: Date::new(career.season.year + 1, 6, 30),
+                wage_pct: 50,
+                option_to_buy: None,
+                clauses: LoanClauses::default(),
+            });
+            let c = p.contract.as_mut().unwrap();
+            c.wage_weekly = 10_000;
+            c.release_clause = None;
+            c.terms.clauses.promotion_rise_pct = 20;
+            c.terms.clauses.relegation_cut_pct = 25;
+            c.terms.clauses.release_on_relegation = Some(1_000_000);
+            c.wage_weekly
+        };
+
+        // Case 1: Borrower is relegated while parent is promoted -> parent's promotion rise triggers,
+        // NOT borrower's relegation cut or relegation release clause.
+        let rec = SeasonRecord {
+            year: career.season.year,
+            champions: vec![],
+            cup_winners: vec![],
+            promoted: vec![parent],
+            relegated: vec![borrower],
+            user_competition: 0,
+            user_position: 1,
+            ledger: Default::default(),
+            positions: Default::default(),
+        };
+        wage_clauses(&mut world, &mut career, &rec);
+
+        let c = world.player(pid).unwrap().contract.as_ref().unwrap();
+        assert_eq!(c.wage_weekly, orig_wage + orig_wage * 20 / 100, "parent promotion rise should apply");
+        assert!(c.release_clause.is_none(), "borrower relegation must not trigger parent player's relegation release clause");
+    }
+}
+

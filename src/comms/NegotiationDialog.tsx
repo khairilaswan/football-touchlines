@@ -325,8 +325,8 @@ export default function NegotiationDialog({ id, onClose }: { id: number; onClose
               </div>
               <Percent label="Wage rise if promoted" value={draft.promotion_rise_pct} max={100} suffix="%" onChange={(v) => set({ promotion_rise_pct: v })} disabled={!editable} tip="His wage goes up by this much if the club goes up." />
               <Percent label="Wage cut if relegated" value={draft.relegation_cut_pct} max={75} suffix="%" onChange={(v) => set({ relegation_cut_pct: v })} disabled={!editable} tip="Protects the club if it goes down. Players dislike big cuts." />
-              <Percent label="Club option" value={draft.club_option_years} max={3} suffix="extra years the club may add" onChange={(v) => set({ club_option_years: v })} disabled={!editable} />
-              <Percent label="Player option" value={draft.player_option_years} max={3} suffix="extra years he may add" onChange={(v) => set({ player_option_years: v })} disabled={!editable} />
+              <Percent label="Club option" value={draft.club_option_years} max={2} suffix="extra years the club may add" onChange={(v) => set({ club_option_years: v })} disabled={!editable} />
+              <Percent label="Player option" value={draft.player_option_years} max={2} suffix="extra years he may add" onChange={(v) => set({ player_option_years: v })} disabled={!editable} />
             </div>
           )}
           {tab === "agent" && (
@@ -340,7 +340,7 @@ export default function NegotiationDialog({ id, onClose }: { id: number; onClose
                 <p className="small muted">He speaks for himself, so there is no agent's fee to pay.</p>
               )}
               <div>
-                <Percent label="Image rights he keeps" value={draft.image_rights_pct} max={100} suffix="% of his image value" onChange={(v) => set({ image_rights_pct: v })} disabled={!editable} tip="The club pays him this share of his image value every month." />
+                <Percent label="Image rights he keeps" value={draft.image_rights_pct} max={60} suffix="% of his image value" onChange={(v) => set({ image_rights_pct: v })} disabled={!editable} tip="The club pays him this share of his image value every month." />
                 {wantsPct(draft.image_rights_pct, ask.image_rights_pct)}
               </div>
               <p className="small muted">

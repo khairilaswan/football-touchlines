@@ -817,6 +817,10 @@ pub fn send(world: &World, career: &mut Career, id: u32, package: Package) -> Re
             return Err("That transfer is no longer at the contract stage.".into());
         }
     } else {
+        if market::has_pre_contract(career, neg.player) {
+            career.talk.negotiations[i].status = Status::Withdrawn;
+            return Err(format!("{} has already agreed a pre-contract with another club.", neg.player_name));
+        }
         let current = world.player(neg.player).and_then(|p| p.contract.as_ref()).map(|c| c.wage_weekly).unwrap_or(0);
         let room = market::wage_room(world, career.club_id);
         if package.wage_weekly - current > room {
@@ -872,6 +876,10 @@ pub fn sign(world: &mut World, career: &mut Career, id: u32) -> Result<Outcome, 
     let neg = career.talk.negotiations[i].clone();
     if neg.status == Status::Draft {
         return Err("Send an offer first.".into());
+    }
+    if neg.about == About::Renewal && market::has_pre_contract(career, neg.player) {
+        career.talk.negotiations[i].status = Status::Withdrawn;
+        return Err(format!("{} has already agreed a pre-contract with another club.", neg.player_name));
     }
     let pkg = neg.ask.clone();
     if let About::Transfer { deal } = neg.about {

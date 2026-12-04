@@ -145,14 +145,15 @@ pub fn set(world: &World, career: &mut Career, player: Id, registered: bool) -> 
     if !needs_place(world, p) {
         return Err(format!("{name} needs no place: he is {FREE_AGE} or under, or not in the senior squad.", FREE_AGE = FREE_AGE()));
     }
-    // Outside a window a place can only change hands for a long injury.
-    let long_injury =
-        world.squad(career.club_id).any(|q| eligible(career, q.id) && needs_place(world, q) && career.players.get(&q.id).is_some_and(|s| s.injury_days >= 60));
-    if !open(career) && !(registered && long_injury) && registered {
+    // Outside a window a place can only change hands for a long injury (60+ days):
+    // the injured player may be taken off the list, and a replacement registered.
+    let self_long_injury = career.players.get(&player).is_some_and(|s| s.injury_days >= 60);
+    let any_long_injury = world.squad(career.club_id).any(|q| needs_place(world, q) && career.players.get(&q.id).is_some_and(|s| s.injury_days >= 60));
+    if !open(career) && registered && !any_long_injury {
         return Err("Registration is closed until the next transfer window (a player out for two months or more can be replaced).".into());
     }
-    if !open(career) && !registered {
-        return Err("Players can only be taken off the list while registration is open.".into());
+    if !open(career) && !registered && !self_long_injury {
+        return Err("Players can only be taken off the list while registration is open (unless injured for two months or more).".into());
     }
     if registered {
         career.extra.registration.left_out.remove(&player);
@@ -313,8 +314,12 @@ pub fn page(world: &World, career: &Career) -> Page {
             status,
         ]);
         if can && !free {
+            let injured_long = career.players.get(&p.id).is_some_and(|s| s.injury_days >= 60);
             rw = rw.act(if reg {
-                act("Leave out", "set").arg("player", p.id).arg("on", false).off((!is_open).then(|| "Registration is closed.".to_string()))
+                act("Leave out", "set")
+                    .arg("player", p.id)
+                    .arg("on", false)
+                    .off((!is_open && !injured_long).then(|| "Registration is closed (only players out for 60+ days can be taken off).".to_string()))
             } else {
                 act("Register", "set").arg("player", p.id).arg("on", true).primary()
             });

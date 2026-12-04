@@ -64,14 +64,13 @@ export default function TransfersPanel({
       <header className="page-head spread">
         <h1>Transfers</h1>
         <div className="row tight">
-          {onDeadlineDay && (view.window_open || isDeadline) && (
+          {onDeadlineDay && isDeadline && (
             <button
               type="button"
-              className={isDeadline ? "" : "secondary small"}
               onClick={onDeadlineDay}
               data-tip="Enter live hour-by-hour Transfer Deadline Day coverage (09:00 → 23:00)"
             >
-              🔥 {isDeadline ? "Enter Deadline Day!" : "Deadline Day Desk"}
+              🔥 Enter Deadline Day!
             </button>
           )}
           <span className={`tag ${view.window_open ? "good" : ""}`}>
