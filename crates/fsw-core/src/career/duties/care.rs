@@ -208,7 +208,7 @@ fn returns(world: &mut World, career: &mut Career) {
         match risk {
             profile::Risk::Bold => {
                 // Regulars only, for a match in the next few days, in the last stretch.
-                let regular = world.player(id).is_some_and(|p| matches!(market::role_at(world, club, p), market::Role::Star | market::Role::Regular));
+                let regular = world.player(id).is_some_and(|p| matches!(market::role_at(world, club, p), market::Role::Star | market::Role::Key | market::Role::Regular));
                 let soon = next.as_ref().is_some_and(|f| career.date.days_until(f.date) <= 3 && u32::from(left) > 0);
                 let late = left <= 10 && u32::from(left) * 10 <= u32::from(total) * 4;
                 if regular && soon && late && treatment == extra::medical::Treatment::Physio {

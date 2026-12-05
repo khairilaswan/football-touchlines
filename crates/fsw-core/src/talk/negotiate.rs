@@ -401,6 +401,7 @@ pub struct View {
 pub fn role_label(r: Role) -> &'static str {
     match r {
         Role::Star => "Star player",
+        Role::Key => "Key player",
         Role::Regular => "Regular starter",
         Role::Rotation => "Squad rotation",
         Role::Backup => "Backup",
@@ -448,7 +449,7 @@ pub fn view(world: &World, career: &Career, neg: &Negotiation) -> View {
         gap,
         days_left: career.date.days_until(neg.deadline),
         wage_room: market::wage_room(world, career.club_id),
-        roles: [Role::Star, Role::Regular, Role::Rotation, Role::Backup, Role::Prospect].into_iter().map(|r| (r, role_label(r).to_string())).collect(),
+        roles: [Role::Star, Role::Key, Role::Regular, Role::Rotation, Role::Backup, Role::Prospect].into_iter().map(|r| (r, role_label(r).to_string())).collect(),
         draft_cost: neg.draft.total_cost(pos, image),
         ask_cost: neg.ask.total_cost(pos, image),
         image_weekly: image.round() as i64,
@@ -497,6 +498,7 @@ fn priorities(world: &World, neg: &Negotiation) -> Vec<String> {
 fn share(role: Role) -> f64 {
     match role {
         Role::Star => 0.9,
+        Role::Key => 0.82,
         Role::Regular => 0.75,
         Role::Rotation => 0.5,
         Role::Backup => 0.25,

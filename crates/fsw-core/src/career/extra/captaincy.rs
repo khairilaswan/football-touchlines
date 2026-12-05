@@ -202,7 +202,7 @@ pub fn relay(world: &World, career: &mut Career, key: &str) -> Result<String, St
         .collect();
     let regular = |id: Id| {
         world.player(id).is_some_and(|x| {
-            matches!(crate::career::market::role_at(world, career.club_id, x), crate::career::market::Role::Star | crate::career::market::Role::Regular)
+            matches!(crate::career::market::role_at(world, career.club_id, x), crate::career::market::Role::Star | crate::career::market::Role::Key | crate::career::market::Role::Regular)
         })
     };
     let mut up = 0;
