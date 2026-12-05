@@ -2146,6 +2146,8 @@ export type NoteKind =
   | { type: "tactical"; text: string }
   | { type: "offside"; player: Id; chance: boolean; line?: number; pass_frame?: number }
   | { type: "woodwork"; player: Id; bar: boolean }
+  /** The referee blows to start play from the centre spot (each half, and after every goal). */
+  | { type: "kick_off" }
   /** The referee plays advantage after a foul (team = the offender's side). */
   | { type: "advantage"; offender: Id; victim: Id }
   /** A penalty shout turned down (team = the side that wanted it). */

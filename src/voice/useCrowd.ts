@@ -112,6 +112,8 @@ export function useCrowd({
           c.moment("save", fast);
           break;
         case "yellow":
+          // One sharp, long blast for a booking.
+          if (!fast) c.whistle(1, true);
           c.moment(home ? "decision_against_home" : "card", fast);
           break;
         case "red":
@@ -151,11 +153,22 @@ export function useCrowd({
           break;
         case "foul":
         case "tactical_foul":
-          // Foul called against the home team (n.team === 0 means offender is home) -> home crowd jeers.
+          // The referee blows for the foul (advantage is a separate note and
+          // stays silent: play goes on). Against the home team the home crowd jeers.
+          if (!fast) c.whistle(1);
           if (home) c.moment("decision_against_home", fast);
           break;
+        case "simulation":
+          if (k.booked && !fast) c.whistle(1);
+          break;
         case "offside":
+          // The flag goes up and the referee blows.
+          if (!fast) c.whistle(1);
           if (home && k.chance) c.moment("decision_against_home", fast);
+          break;
+        case "kick_off":
+          // Each half, and play restarting after a goal.
+          if (!fast) c.whistle(1);
           break;
         case "corner":
         case "free_kick":

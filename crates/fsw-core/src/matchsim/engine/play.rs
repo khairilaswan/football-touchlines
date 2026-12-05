@@ -731,6 +731,7 @@ impl Engine {
         self.decision_timer = 0.3;
         match r.kind {
             RestartKind::KickOff => {
+                self.push_note(team, NoteKind::KickOff);
                 let mate = r.option.filter(|&m| self.agents[m].on_pitch && m != t).or_else(|| self.nearest(team, r.spot, Some(t)));
                 if let Some(m) = mate {
                     self.pass(t, m);
