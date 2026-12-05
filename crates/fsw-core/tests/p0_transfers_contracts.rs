@@ -211,6 +211,7 @@ fn pre_contract_blocks_all_renewal_paths_and_safe_rollover() {
         ai_next: None,
         bonuses: None,
         stalls: 0,
+        preagreed: false,
     });
 
     assert!(market::renewal_blocker(&world, &c, pid).is_some());

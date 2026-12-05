@@ -114,6 +114,11 @@ fn world_packs(world: &World) -> Result<Vec<Pack>, DbError> {
     out.extend(packs_of("agents", &world.agents)?);
     out.extend(packs_of("media_outlets", &world.media_outlets)?);
     out.extend(packs_of("journalists", &world.journalists)?);
+    // A real-data world's history: one record, unchanged after the start,
+    // so later saves keep its pack as written.
+    if world.has_history() {
+        out.extend(packs_of("history", std::slice::from_ref(&world.history_ref()))?);
+    }
     Ok(out)
 }
 
@@ -388,7 +393,25 @@ pub fn load_world(path: &Path) -> Result<World, DbError> {
         regions,
         cities,
         associations,
+        player_history: Default::default(),
+        staff_history: Default::default(),
+        transfer_history: Vec::new(),
+        competition_history: Default::default(),
+        club_records: Default::default(),
+        past_awards: Vec::new(),
+        future_transfers: Vec::new(),
+        active_clauses: Default::default(),
+        starting_injuries: Vec::new(),
+        starting_bans: Vec::new(),
+        starting_sanctions: Vec::new(),
+        youth_competitions: Vec::new(),
     };
+    // History and opening-day sections of a real-data world: one record.
+    if packed {
+        if let Some(h) = load_table::<HistoryOwned>(&conn, "history")?.pop() {
+            world.set_history(h);
+        }
+    }
     // Saves from before the attribute expansion and the expanded database
     // get the new values here.
     crate::attrs::fill_world(&mut world);

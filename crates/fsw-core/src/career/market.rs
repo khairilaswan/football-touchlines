@@ -178,6 +178,10 @@ pub struct Deal {
     /// seller only comes down when the buyer comes up.
     #[serde(default)]
     pub stalls: u8,
+    /// Agreed before the career began (a real-data pack): the buying club
+    /// registers him even over the squad limit and trims later.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub preagreed: bool,
 }
 
 impl Deal {
@@ -987,6 +991,7 @@ fn new_deal(world: &World, career: &mut Career, player: &Player, to: Id, kind: D
         ai_next: None,
         bonuses: None,
         stalls: 0,
+        preagreed: false,
     });
     id
 }
@@ -1120,7 +1125,7 @@ fn complete(world: &mut World, career: &mut Career, deal_id: u32) {
         return;
     }
     let seniors = world.squad(d.to).filter(|p| p.squad == SquadRole::Senior).count();
-    if seniors >= MAX_SENIORS() {
+    if seniors >= MAX_SENIORS() && !d.preagreed {
         collapse(career, deal_id, "The buying club had no room to register the player.".into());
         return;
     }
@@ -2825,6 +2830,11 @@ fn ai_offer(world: &mut World, career: &mut Career, club: Id, pid: Id, kind: Dea
         },
         _ => Offer::fee(0),
     };
+    if offer.fee > 0 {
+        if let Some(d) = super::extra::fairplay::club_embargo(career, club) {
+            return Err(format!("the club may not pay transfer fees until {d}"));
+        }
+    }
     let binding = kind == DealKind::Permanent && binding_fee(world, career, &player, club).is_some_and(|b| offer.fee >= b);
     let id = new_deal(world, career, &player, club, kind, offer);
     let seller = player.club_id;

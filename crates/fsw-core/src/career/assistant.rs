@@ -2703,8 +2703,8 @@ night abroad plays on Sunday, and on the final day every match in a league kicks
             if let Some(s) = career.players.get(&p.id) {
                 if s.injury_days > 0 {
                     out.push(format!("{} (injured, about {} days)", p.person.full_name(), s.injury_days));
-                } else if s.suspended > 0 {
-                    out.push(format!("{} (suspended, {} more)", p.person.full_name(), s.suspended));
+                } else if s.bans_left(None) > 0 {
+                    out.push(format!("{} (suspended, {} more)", p.person.full_name(), s.bans_left(None)));
                 }
             }
         }

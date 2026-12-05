@@ -187,6 +187,18 @@ pub fn generate(pack: &Pack, seed: u64) -> World {
         cities: Vec::new(),
         regions: Vec::new(),
         associations: Vec::new(),
+        player_history: Default::default(),
+        staff_history: Default::default(),
+        transfer_history: Vec::new(),
+        competition_history: Default::default(),
+        club_records: Default::default(),
+        past_awards: Vec::new(),
+        future_transfers: Vec::new(),
+        active_clauses: Default::default(),
+        starting_injuries: Vec::new(),
+        starting_bans: Vec::new(),
+        starting_sanctions: Vec::new(),
+        youth_competitions: Vec::new(),
     };
 
     for np in pack.nations() {

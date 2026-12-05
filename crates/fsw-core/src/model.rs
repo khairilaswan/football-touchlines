@@ -9,8 +9,12 @@ use serde::{Deserialize, Serialize};
 pub type Id = u32;
 
 mod depth;
+mod history;
+mod pack_extras;
 pub(crate) mod records;
 pub use depth::*;
+pub use history::*;
+pub use pack_extras::*;
 pub use records::*;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -35,6 +39,92 @@ pub struct World {
     /// Football associations and confederations.
     #[serde(default)]
     pub associations: Vec<Association>,
+    // History and opening-day state from a real-data pack (see
+    // `model::history`); empty in a generated world.
+    /// Past seasons of each player, by player id.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub player_history: std::collections::BTreeMap<Id, Vec<PackSeason>>,
+    /// Past seasons of each member of staff, by staff id.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub staff_history: std::collections::BTreeMap<Id, Vec<PackStaffSeason>>,
+    /// Completed moves before the start.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub transfer_history: Vec<PastTransfer>,
+    /// Past winners of each competition, by competition id.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub competition_history: std::collections::BTreeMap<Id, Vec<CompetitionYear>>,
+    /// All-time records of each club, by club id.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub club_records: std::collections::BTreeMap<Id, ClubRecords>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub past_awards: Vec<PastAward>,
+    /// Moves agreed before the start that complete later.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub future_transfers: Vec<FutureTransfer>,
+    #[serde(default, skip_serializing_if = "ActiveClauses::is_empty")]
+    pub active_clauses: ActiveClauses,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub starting_injuries: Vec<StartingInjury>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub starting_bans: Vec<StartingBan>,
+    /// Points deductions and embargoes clubs start under.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub starting_sanctions: Vec<StartingSanction>,
+    /// Youth and reserve competitions (not played yet).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub youth_competitions: Vec<YouthCompetition>,
+}
+
+impl World {
+    /// Whether the world carries any history or opening-day section.
+    pub fn has_history(&self) -> bool {
+        !(self.player_history.is_empty()
+            && self.staff_history.is_empty()
+            && self.transfer_history.is_empty()
+            && self.competition_history.is_empty()
+            && self.club_records.is_empty()
+            && self.past_awards.is_empty()
+            && self.future_transfers.is_empty()
+            && self.active_clauses.is_empty()
+            && self.starting_injuries.is_empty()
+            && self.starting_bans.is_empty()
+            && self.starting_sanctions.is_empty()
+            && self.youth_competitions.is_empty())
+    }
+
+    /// The history sections, borrowed (saving).
+    pub fn history_ref(&self) -> HistoryRef<'_> {
+        HistoryRef {
+            player_history: &self.player_history,
+            staff_history: &self.staff_history,
+            transfer_history: &self.transfer_history,
+            competition_history: &self.competition_history,
+            club_records: &self.club_records,
+            past_awards: &self.past_awards,
+            future_transfers: &self.future_transfers,
+            active_clauses: &self.active_clauses,
+            starting_injuries: &self.starting_injuries,
+            starting_bans: &self.starting_bans,
+            starting_sanctions: &self.starting_sanctions,
+            youth_competitions: &self.youth_competitions,
+        }
+    }
+
+    /// Puts read-back history sections in place (loading a save).
+    pub fn set_history(&mut self, h: HistoryOwned) {
+        self.player_history = h.player_history;
+        self.staff_history = h.staff_history;
+        self.transfer_history = h.transfer_history;
+        self.competition_history = h.competition_history;
+        self.club_records = h.club_records;
+        self.past_awards = h.past_awards;
+        self.future_transfers = h.future_transfers;
+        self.active_clauses = h.active_clauses;
+        self.starting_injuries = h.starting_injuries;
+        self.starting_bans = h.starting_bans;
+        self.starting_sanctions = h.starting_sanctions;
+        self.youth_competitions = h.youth_competitions;
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -1261,6 +1351,10 @@ pub struct Staff {
     pub appearance: Appearance,
     #[serde(default)]
     pub profile: StaffProfile,
+    /// The job as the source database names it ("first_team_coach" and so
+    /// on), finer than `role`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fm_role: Option<String>,
     #[serde(flatten)]
     pub personality: Personality,
 }

@@ -216,7 +216,7 @@ fn a_loanee_sits_out_against_his_parent_club_unless_a_fee_lifts_the_ban() {
     let pid = world.squad(me).filter(|p| p.squad == SquadRole::Senior).max_by_key(|p| p.ability).unwrap().id;
     lend(&mut world, pid, borrower, year, LoanClauses::default());
     let picked = |world: &World, vs: Option<(Id, bool)>| {
-        let s = sheets::build_sheet_vs(world, &c, borrower, true, vs);
+        let s = sheets::build_sheet_vs(world, &c, borrower, true, vs.map(|(o, l)| (o, l, 0)));
         s.starters.iter().chain(s.bench.iter()).any(|p| p.id == pid)
     };
     assert!(picked(&world, None), "he plays for them against anyone else");

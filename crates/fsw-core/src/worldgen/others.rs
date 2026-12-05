@@ -169,6 +169,7 @@ pub(super) fn make_staff(g: &Gen, rng: &mut Rng, id: Id, role: StaffRole, t: usi
         contract,
         appearance,
         profile: StaffProfile::default(),
+        fm_role: None,
         personality: Personality::default(),
     }
 }
