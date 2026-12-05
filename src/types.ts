@@ -1221,7 +1221,7 @@ export interface PlayedMatch {
 // ---- Transfer market (career/market.rs)
 
 export type DealKind = "permanent" | "loan" | "free" | "pre_contract";
-export type Role = "star" | "regular" | "rotation" | "backup" | "prospect";
+export type Role = "star" | "key" | "regular" | "rotation" | "backup" | "prospect";
 export type Answer = "accept" | "reject" | "counter";
 export type Stage =
   | "club_talks"

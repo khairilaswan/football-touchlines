@@ -28,7 +28,7 @@ export type Tone =
   | "support"
   | "criticise"
   | "demand";
-export type Role = "star" | "regular" | "rotation" | "backup" | "prospect";
+export type Role = "star" | "key" | "regular" | "rotation" | "backup" | "prospect";
 
 export type MentionKind =
   | "player"

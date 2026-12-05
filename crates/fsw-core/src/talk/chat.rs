@@ -1602,7 +1602,7 @@ fn resolve(world: &World, career: &Career, conv: &Conversation, a: Approach) -> 
                     let role = market::role_at(world, career.club_id, p);
                     let rep = |c: Option<Id>| c.and_then(|c| world.club(c)).map(|c| c.reputation).unwrap_or(0);
                     let bigger = rep(Some(career.club_id)) >= rep(p.club_id);
-                    if matches!(role, Role::Star | Role::Regular) || (bigger && p.club_id != Some(career.club_id)) {
+                    if matches!(role, Role::Star | Role::Key | Role::Regular) || (bigger && p.club_id != Some(career.club_id)) {
                         o.concession = 3;
                         o.trust = 2;
                         o.key = "project_yes";

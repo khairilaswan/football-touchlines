@@ -33,8 +33,9 @@ const KEEP_WEEKS: usize = 26;
 pub mod happy {
     crate::knobs! {
         KNOBS in "happiness", group "people", section "Happiness factors";
-        /// Share of league games a star, regular, rotation player, backup and prospect expects to play.
+        /// Share of league games a star, key player, regular, rotation player, backup and prospect expects to play.
         pub SHARE_STAR: f64 = 0.85;
+        pub SHARE_KEY: f64 = 0.75;
         pub SHARE_REGULAR: f64 = 0.65;
         pub SHARE_ROTATION: f64 = 0.35;
         pub SHARE_BACKUP: f64 = 0.1;
@@ -251,6 +252,7 @@ fn influence(world: &World, career: &Career, p: &Player, captain: Option<Id>) ->
     s += i32::from(p.hidden.personality.professionalism) / 10;
     s += match market::role_at(world, career.club_id, p) {
         Role::Star => 20,
+        Role::Key => 15,
         Role::Regular => 10,
         Role::Rotation => 3,
         _ => 0,
@@ -441,6 +443,7 @@ fn games_and_form(career: &Career) -> (u16, i32) {
 pub fn expected_share(role: Role) -> f64 {
     match role {
         Role::Star => happy::SHARE_STAR(),
+        Role::Key => happy::SHARE_KEY(),
         Role::Regular => happy::SHARE_REGULAR(),
         Role::Rotation => happy::SHARE_ROTATION(),
         Role::Backup => happy::SHARE_BACKUP(),
@@ -451,6 +454,7 @@ pub fn expected_share(role: Role) -> f64 {
 fn role_word(role: Role) -> &'static str {
     match role {
         Role::Star => "a star player",
+        Role::Key => "a key player",
         Role::Regular => "a regular starter",
         Role::Rotation => "a squad rotation player",
         Role::Backup => "a backup",

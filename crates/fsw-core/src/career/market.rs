@@ -416,8 +416,9 @@ impl RoleIndex {
 fn role_for_rank(world: &World, rank: usize, player: &Player) -> Role {
     let age = world.age(&player.person);
     match rank {
-        0..=2 => Role::Star,
-        3..=10 => Role::Regular,
+        0..=1 => Role::Star,
+        2..=4 => Role::Key,
+        5..=10 => Role::Regular,
         11..=17 => Role::Rotation,
         _ if age <= 20 => Role::Prospect,
         _ => Role::Backup,

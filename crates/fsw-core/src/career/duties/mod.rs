@@ -1518,7 +1518,7 @@ fn bids(world: &mut World, career: &mut Career) {
         let Some(p) = world.player(d.player_id).cloned() else { continue };
         let asking = market::asking_price(world, career, &p).max(1);
         let share = d.offer.fee * 100 / asking;
-        let key = matches!(market::role_at(world, club, &p), Role::Star | Role::Regular);
+        let key = matches!(market::role_at(world, club, &p), Role::Star | Role::Key | Role::Regular);
         let buyer = world.club(d.to).map(|c| c.name.clone()).unwrap_or_default();
         let fee = market::money(d.offer.fee);
         let (answer, counter, why) = if key && r.protect_key_players {
@@ -1748,7 +1748,7 @@ fn set_pieces(world: &World, career: &mut Career) {
     let fit = |id: Id| career.players.get(&id).is_none_or(|s| s.injury_days == 0);
     let regulars: Vec<&Player> = world
         .squad(club)
-        .filter(|p| p.squad == SquadRole::Senior && fit(p.id) && matches!(market::role_at(world, club, p), Role::Star | Role::Regular))
+        .filter(|p| p.squad == SquadRole::Senior && fit(p.id) && matches!(market::role_at(world, club, p), Role::Star | Role::Key | Role::Regular))
         .collect();
     if regulars.len() < 3 {
         return;

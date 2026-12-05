@@ -212,6 +212,8 @@ impl Homegrown {
 #[serde(rename_all = "snake_case")]
 pub enum SquadStatus {
     Star,
+    /// Key player: between a star and a regular starter.
+    Key,
     Regular,
     Rotation,
     Backup,
