@@ -273,6 +273,12 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
     if (v === "off" || v === "lines" || v === "mine" || v === "theirs" || v === "both") return v;
     return localStorage.getItem("fsw.tac_overlay") === "1" ? "lines" : "off";
   });
+  // How big people and the ball are drawn: Broadcast (about 6x life size, so
+  // shirt numbers read at any window size) or Realistic (about 3.5x, so tight
+  // marking and the ball's distance from a player look as they are in play).
+  const [scaleView, setScaleView] = useState<"broadcast" | "realistic">(() =>
+    localStorage.getItem("fsw.scale") === "realistic" ? "realistic" : "broadcast",
+  );
   const [offsideView, setOffsideView] = useState<"off" | "attacking" | "both">(() => {
     const v = localStorage.getItem("fsw.offside_view");
     return v === "attacking" || v === "both" ? v : "off";
@@ -349,6 +355,10 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
   useEffect(() => {
     localStorage.setItem("fsw.block_view", blockView);
   }, [blockView]);
+
+  useEffect(() => {
+    localStorage.setItem("fsw.scale", scaleView);
+  }, [scaleView]);
 
   // The commentary team's colour follows the AI's intensity setting.
   useEffect(() => {
@@ -953,7 +963,10 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
     }
     const awayPrimary = clash(home.kit_primary, away.kit_primary) ? away.kit_secondary : away.kit_primary;
     const awaySecondary = awayPrimary === away.kit_primary ? away.kit_secondary : away.kit_primary;
-    const r = Math.max(6, 1.25 * sx);
+    // uiR sizes what is laid over play (bubbles, labels, lines, clicks), r the
+    // people themselves: 1.25 m in Broadcast, 0.8 m in Realistic.
+    const uiR = Math.max(6, 1.25 * sx);
+    const r = scaleView === "realistic" ? Math.max(4.5, 0.8 * sx) : uiR;
 
     // Manager dugouts, technical areas, and animated warming-up substitutes along bottom apron.
     const warmingSubs: WarmingSub[] = (shown.bench_prep ?? [])
@@ -1010,7 +1023,7 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
     for (let i = 0; i < 22; i++) {
       const cp = coords[i];
       if (!cp || cp.team !== side) continue;
-      hits.push({ id: slots[i], x: cp.x, y: cp.y, r: r * 1.45 });
+      hits.push({ id: slots[i], x: cp.x, y: cp.y, r: uiR * 1.45 });
     }
     pitchHitsRef.current = hits;
 
@@ -1205,7 +1218,7 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
       const p = known.get(pid);
       const lp = liveMap.get(pid);
       const isCarrier = i === carrierIdx;
-      const nearBall = (x - bx) ** 2 + (y - by) ** 2 < (r * 9.5) ** 2;
+      const nearBall = (x - bx) ** 2 + (y - by) ** 2 < (uiR * 9.5) ** 2;
       const label =
         nameMode === "off" || !p
           ? null
@@ -1246,7 +1259,7 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
           x: ox + rightLaw11X * sx,
           topY: oy,
           botY: oy + W * sy,
-          r,
+          r: uiR,
           colour: "rgba(255, 214, 10, 0.85)",
           label: offsideView === "both" ? "OFFSIDE" : "OFFSIDE LINE",
           offsidePlayers: offsideAttackers,
@@ -1260,7 +1273,7 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
           x: ox + leftLaw11X * sx,
           topY: oy,
           botY: oy + W * sy,
-          r,
+          r: uiR,
           colour: "rgba(96, 200, 255, 0.82)",
           label: offsideView === "both" ? "OFFSIDE" : "OFFSIDE LINE",
           offsidePlayers: offsideAttackers,
@@ -1275,7 +1288,7 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
       const pf = Math.min(total - 1, Math.max(0, o.pass));
       const man = i >= 0 && at(f0, kx) >= 0 ? { x: ox + fx(lerp(kx)) * sx, y: oy + fy(lerp(kx + 1)) * sy } : null;
       const then = i >= 0 && at(pf, kx) >= 0 ? ox + fx(at(pf, kx) / 10) * sx : null;
-      drawOffsideLine(ctx, ox + fx(o.line) * sx, cssH, r, man, then, viewFrame < o.pass + fps * 0.6);
+      drawOffsideLine(ctx, ox + fx(o.line) * sx, cssH, uiR, man, then, viewFrame < o.pass + fps * 0.6);
     }
     // Bubbles by the players a recent shout or talk reached.
     const showFor = SHOUT_SHOW_SECONDS * fps;
@@ -1295,7 +1308,7 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
     for (const [i, b] of bubble) {
       const kx = 3 + i * 2;
       if (at(f0, kx) < 0 && at(f0, kx + 1) < 0) continue;
-      drawShoutBubble(ctx, ox + fx(lerp(kx)) * sx, oy + fy(lerp(kx + 1)) * sy, r, b.glyph, b.alpha);
+      drawShoutBubble(ctx, ox + fx(lerp(kx)) * sx, oy + fy(lerp(kx + 1)) * sy, uiR, b.glyph, b.alpha);
     }
     // What players shouted back from the pitch.
     const nowMs = performance.now();
@@ -1305,19 +1318,20 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
       if (i < 0) continue;
       const kx = 3 + i * 2;
       if (at(f0, kx) < 0 && at(f0, kx + 1) < 0) continue;
-      drawSpeech(ctx, ox + fx(lerp(kx)) * sx, oy + fy(lerp(kx + 1)) * sy, r, sp.text, cssW);
+      drawSpeech(ctx, ox + fx(lerp(kx)) * sx, oy + fy(lerp(kx + 1)) * sy, uiR, sp.text, cssW);
     }
     // Fast shot-power ball streak!
     const fPrevBall = Math.max(0, f0 - 2);
     const pbx = ox + fx(at(fPrevBall, 0) / 10) * sx;
     const pby = oy + fy(at(fPrevBall, 1) / 10) * sy;
     const ballSpeedPx = Math.hypot(bx - pbx, by - pby);
-    if (ballSpeedPx > r * 2.2) {
+    const ballR = scaleView === "realistic" ? Math.max(2.2, 0.175 * sx) : r * 0.55;
+    if (ballSpeedPx > uiR * 2.2) {
       const grad = ctx.createLinearGradient(pbx, pby, bx, by);
       grad.addColorStop(0, "rgba(255,255,255,0)");
       grad.addColorStop(1, "rgba(255,255,255,0.68)");
       ctx.strokeStyle = grad;
-      ctx.lineWidth = Math.max(2, r * 0.6);
+      ctx.lineWidth = Math.max(2, ballR * 1.1);
       ctx.lineCap = "round";
       ctx.beginPath();
       ctx.moveTo(pbx, pby);
@@ -1327,12 +1341,15 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
     // A ball in the net sits just behind the line while the net is moving.
     const inNet = nets.find((n) => (n.side === 0 ? bm < 2 : bm > L - 2));
     const pushed = inNet ? (inNet.side === 0 ? -1 : 1) * 1.1 * inNet.amp * sx : 0;
+    // The shadow sits on the ball's true spot on the ground, so a high ball
+    // shows where it is over the pitch; the ball is lifted above it and grows
+    // a little with height.
     ctx.beginPath();
-    ctx.ellipse(bx + pushed + bz * 0.6, by + bz * 0.6, r * 0.55, r * 0.4, 0, 0, Math.PI * 2);
-    ctx.fillStyle = "rgba(0,0,0,0.3)";
+    ctx.ellipse(bx + pushed, by, ballR, ballR * 0.73, 0, 0, Math.PI * 2);
+    ctx.fillStyle = `rgba(0,0,0,${Math.max(0.12, 0.3 - bz * 0.015).toFixed(3)})`;
     ctx.fill();
     ctx.beginPath();
-    ctx.arc(bx + pushed, by - bz * sy * 0.4, r * 0.55 * (1 + bz / 12), 0, Math.PI * 2);
+    ctx.arc(bx + pushed, by - bz * sy * 0.4, ballR * (1 + bz / 20), 0, Math.PI * 2);
     ctx.fillStyle = "#fff";
     ctx.fill();
     ctx.strokeStyle = "#111";
@@ -1420,7 +1437,7 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
         progress: Math.min(1, (viewFrame - recentFk.frame) / (fps * 3.0)),
       };
     }
-    drawMatchEffects(ctx, cssW, cssH, L, W, r, matchFx);
+    drawMatchEffects(ctx, cssW, cssH, L, W, uiR, matchFx);
 
     ctx.restore();
 
@@ -1472,7 +1489,7 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
     }
     blockEase.current = blocks.length > 0 ? { frame: viewFrame, v: eased } : null;
     }
-  }, [viewFrame, replay, frameCount, events, notes, home, away, known, shown, start, fl, trails, marks, box, periods, speech, liveHeatGrid, cameraMode, nameMode, tacOverlay, blockView, offsideView, side, playing, atBreak, speed, varBanner, triggerCrowd]);
+  }, [viewFrame, replay, frameCount, events, notes, home, away, known, shown, start, fl, trails, marks, box, periods, speech, liveHeatGrid, cameraMode, nameMode, scaleView, tacOverlay, blockView, offsideView, side, playing, atBreak, speed, varBanner, triggerCrowd]);
 
   const shownEvents = events.filter((e) => e.frame <= frame);
   const score = [0, 0];
@@ -2631,6 +2648,13 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
               <select value={cameraMode} onChange={(e) => setCameraMode(e.target.value as "full" | "zoom")} aria-label="2D camera mode">
                 <option value="full">Full pitch</option>
                 <option value="zoom">Zoom follow</option>
+              </select>
+            </label>
+            <label className="check small" data-tip="How big players, officials and the ball are drawn. Broadcast makes them big and easy to read. Realistic draws them closer to life size, so you can see the real gaps between players and how far the ball is from them. Works well with Zoom follow.">
+              <span>Scale</span>
+              <select value={scaleView} onChange={(e) => setScaleView(e.target.value as "broadcast" | "realistic")} aria-label="Size of players and ball on the 2D pitch">
+                <option value="broadcast">Broadcast</option>
+                <option value="realistic">Realistic</option>
               </select>
             </label>
             <label className="check small" data-tip="Show player surnames on the 2D pitch.">

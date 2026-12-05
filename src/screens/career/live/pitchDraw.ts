@@ -613,7 +613,7 @@ export function drawPlayer2D(
   ctx.restore();
 
   // Shirt number.
-  ctx.font = `700 ${Math.round(r * 0.98)}px system-ui, sans-serif`;
+  ctx.font = `700 ${Math.max(6, Math.round(r * 0.98))}px system-ui, sans-serif`;
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
   ctx.fillStyle = inkColor;
@@ -879,7 +879,9 @@ export function drawOfficials(
   },
 ) {
   const { W, ox, oy, sx, sy, r, offsideSide, whistlePulse } = opts;
-  const rr = Math.max(5, r * 0.86);
+  // Officials are people the same size as the players, so they are drawn
+  // at the players' size in every scale.
+  const rr = r;
 
   ctx.save();
 
@@ -899,7 +901,7 @@ export function drawOfficials(
 
   // Ground shadow
   ctx.beginPath();
-  ctx.ellipse(rx + rr * 0.16, ry + rr * 0.22, rr * 0.98, rr * 0.78, 0, 0, Math.PI * 2);
+  ctx.ellipse(rx + rr * 0.16, ry + rr * 0.22, rr * 1.05, rr * 0.82, 0, 0, Math.PI * 2);
   ctx.fillStyle = "rgba(0, 0, 0, 0.3)";
   ctx.fill();
 
@@ -908,7 +910,7 @@ export function drawOfficials(
   ctx.translate(rx, ry);
   ctx.rotate(st.refAngle);
   ctx.beginPath();
-  ctx.ellipse(0, 0, rr * 0.78, rr * 1.12, 0, 0, Math.PI * 2);
+  ctx.ellipse(0, 0, rr * 0.84, rr * 1.18, 0, 0, Math.PI * 2);
   ctx.fillStyle = "#181c24";
   ctx.fill();
   ctx.lineWidth = Math.max(1.5, rr * 0.24);
@@ -916,20 +918,20 @@ export function drawOfficials(
   ctx.stroke();
   // Head dot
   ctx.beginPath();
-  ctx.arc(rr * 0.3, 0, rr * 0.3, 0, Math.PI * 2);
+  ctx.arc(rr * 0.34, 0, rr * 0.32, 0, Math.PI * 2);
   ctx.fillStyle = "#e2e8f0";
   ctx.fill();
   ctx.restore();
 
   // Crisp tiny "R" badge
-  ctx.font = `800 ${Math.max(7, Math.round(rr * 0.88))}px system-ui, sans-serif`;
+  ctx.font = `800 ${Math.max(6, Math.round(rr * 0.98))}px system-ui, sans-serif`;
   ctx.fillStyle = "#fde047";
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
   ctx.fillText("R", rx, ry + 0.4);
 
   // --- Two Assistant Referees patrolling outside top-right and bottom-left touchlines ---
-  const arR = Math.max(4.4, rr * 0.82);
+  const arR = rr;
   const linesmen = [
     {
       x: ox + st.ar1X * sx,
@@ -950,7 +952,7 @@ export function drawOfficials(
   for (const ar of linesmen) {
     // Shadow
     ctx.beginPath();
-    ctx.ellipse(ar.x + 1, ar.y + 1.5, arR * 0.9, arR * 0.7, 0, 0, Math.PI * 2);
+    ctx.ellipse(ar.x + arR * 0.16, ar.y + arR * 0.22, arR * 1.05, arR * 0.82, 0, 0, Math.PI * 2);
     ctx.fillStyle = "rgba(0,0,0,0.28)";
     ctx.fill();
 
@@ -959,14 +961,14 @@ export function drawOfficials(
     ctx.translate(ar.x, ar.y);
     ctx.rotate(ar.faceAngle);
     ctx.beginPath();
-    ctx.ellipse(0, 0, arR * 0.72, arR * 1.05, 0, 0, Math.PI * 2);
+    ctx.ellipse(0, 0, arR * 0.84, arR * 1.18, 0, 0, Math.PI * 2);
     ctx.fillStyle = "#181c24";
     ctx.fill();
     ctx.lineWidth = 1.4;
     ctx.strokeStyle = "#fb923c";
     ctx.stroke();
     ctx.beginPath();
-    ctx.arc(arR * 0.28, 0, arR * 0.26, 0, Math.PI * 2);
+    ctx.arc(arR * 0.34, 0, arR * 0.32, 0, Math.PI * 2);
     ctx.fillStyle = "#e2e8f0";
     ctx.fill();
     ctx.restore();
