@@ -37,6 +37,7 @@ pub fn raw(head: &mut Value) -> Vec<String> {
             notes.push(format!("Kept the personalities of {lifted} {}", table.replace('_', " ")));
         }
     }
+    notes.extend(choices(head));
     let dates = birth_dates(head);
     if dates > 0 {
         notes.push(format!("Set {dates} birth dates with no month or day to 1 July of the year"));
@@ -47,6 +48,107 @@ pub fn raw(head: &mut Value) -> Vec<String> {
     }
     if kept > 0 {
         notes.push(format!("Kept {kept} player traits the game has no match for yet (in source_traits)"));
+    }
+    notes
+}
+
+// --------------------------------------------------------------- choices
+
+/// "Squad Player", "squad-player" and "squad_player" alike.
+fn plain(s: &str) -> String {
+    s.trim().to_ascii_lowercase().replace([' ', '-'], "_")
+}
+
+/// A squad status as the game names it, from the game's own name or a
+/// source database's (FM: "key player", "squad player", "fringe" ...).
+pub fn squad_status(s: &str) -> Option<&'static str> {
+    Some(match plain(s).as_str() {
+        "star" | "star_player" => "star",
+        "key" | "key_player" | "important" | "important_player" => "key",
+        "regular" | "regular_starter" | "first_team" | "first_team_regular" | "starter" => "regular",
+        "rotation" | "squad" | "squad_player" | "squad_rotation" | "rotation_player" => "rotation",
+        "backup" | "fringe" | "fringe_player" | "emergency" | "emergency_backup" | "not_needed" => "backup",
+        "prospect" | "youngster" | "hot_prospect" | "decent_young_player" | "young_player" | "youth" => "prospect",
+        _ => return None,
+    })
+}
+
+/// What fans expect, from the game's names or a board-style one.
+pub fn fan_expectation(s: &str) -> Option<&'static str> {
+    Some(match plain(s).as_str() {
+        "survive" | "stay_up" | "avoid_relegation" | "survival" => "survive",
+        "mid_table" | "midtable" | "mid_table_finish" => "mid_table",
+        "challenge" | "top_half" | "europe" | "continental" | "qualify_for_europe" | "challenge_for_europe" | "top_four" | "top_six" => "challenge",
+        "promotion" | "push_for_promotion" | "win_promotion" => "promotion",
+        "title" | "win_title" | "win_the_league" | "win_league" | "champions" | "challenge_for_title" => "title",
+        "dominate" | "win_everything" | "domination" => "dominate",
+        _ => return None,
+    })
+}
+
+/// What the board expects, from the game's names or a fan-style one.
+pub fn board_expectation(s: &str) -> Option<&'static str> {
+    Some(match plain(s).as_str() {
+        "survive" | "stay_up" | "avoid_relegation" | "survival" => "survive",
+        "mid_table" | "midtable" | "mid_table_finish" => "mid_table",
+        "promotion" | "push_for_promotion" | "win_promotion" => "promotion",
+        "top_half" | "challenge" | "top_four" | "top_six" => "top_half",
+        "title" | "win_title" | "win_the_league" | "win_league" | "champions" | "challenge_for_title" | "dominate" | "win_everything" => "title",
+        "europe" | "continental" | "qualify_for_europe" | "challenge_for_europe" => "europe",
+        _ => return None,
+    })
+}
+
+/// Choice fields under the game's own names: a source's names mapped
+/// over, anything with no match cleared (or, where a value is required,
+/// set to a neutral one) instead of failing the whole import. Returns one
+/// note per field that changed.
+fn choices(head: &mut Value) -> Vec<String> {
+    type Map = fn(&str) -> Option<&'static str>;
+    // (table, path inside each record, mapping, value when unknown: None clears it)
+    let fields: [(&str, &str, Map, Option<&str>); 6] = [
+        ("players", "/contract/status", squad_status, None),
+        ("staff", "/contract/status", squad_status, None),
+        ("players", "/loan/playing_time", squad_status, None),
+        ("future_transfers", "/role", squad_status, Some("rotation")),
+        ("clubs", "/supporters/expectation", fan_expectation, None),
+        ("clubs", "/board_expectation", board_expectation, None),
+    ];
+    let mut notes = Vec::new();
+    for (table, path, map, fallback) in fields {
+        let Some(records) = head.pointer_mut(&format!("/world/{table}")).and_then(Value::as_array_mut) else { continue };
+        let mut mapped: BTreeMap<String, (String, usize)> = BTreeMap::new();
+        let mut unknown: BTreeMap<String, usize> = BTreeMap::new();
+        for rec in records.iter_mut() {
+            let (parent, key) = path.rsplit_once('/').unwrap_or(("", path));
+            let Some(obj) = (if parent.is_empty() { Some(&mut *rec) } else { rec.pointer_mut(parent) }).and_then(Value::as_object_mut) else { continue };
+            let Some(Value::String(v)) = obj.get(key) else { continue };
+            let v = v.clone();
+            match map(&v) {
+                Some(game) if game == v => {}
+                Some(game) => {
+                    obj.insert(key.into(), Value::String(game.into()));
+                    mapped.entry(v).or_insert((game.to_string(), 0)).1 += 1;
+                }
+                None => {
+                    match fallback {
+                        Some(f) => obj.insert(key.into(), Value::String(f.into())),
+                        None => obj.remove(key),
+                    };
+                    *unknown.entry(v).or_default() += 1;
+                }
+            }
+        }
+        let field = format!("{table}{}", path.replace('/', "."));
+        if !mapped.is_empty() {
+            let list: Vec<String> = mapped.iter().map(|(from, (to, n))| format!("{from} as {to} ({n})")).collect();
+            notes.push(format!("Read {field} {}", list.join(", ")));
+        }
+        if !unknown.is_empty() {
+            let list: Vec<String> = unknown.iter().map(|(v, n)| format!("{v} ({n})")).collect();
+            let what = fallback.map(|f| format!("set to {f}")).unwrap_or_else(|| "left unset".into());
+            notes.push(format!("Unknown {field} values {what}: {}", list.join(", ")));
+        }
     }
     notes
 }

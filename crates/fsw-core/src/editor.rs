@@ -958,7 +958,11 @@ pub fn import_json(text: &str, pack: &Pack) -> Result<(World, Vec<String>), Stri
     }
     let mut head = head;
     let mut tidied = crate::tidy::raw(&mut head);
-    let file: PackFile = serde_json::from_value(head).map_err(|e| format!("the world pack is damaged: {e}"))?;
+    let file: PackFile = match PackFile::deserialize(&head) {
+        Ok(f) => f,
+        Err(e) => return Err(format!("the world pack is damaged: {}", locate_error(&head).unwrap_or_else(|| e.to_string()))),
+    };
+    drop(head);
     let mut world = file.world;
     world.meta.current_date = None;
     tidied.extend(crate::tidy::world(&mut world, pack));
@@ -1210,4 +1214,39 @@ pub fn label(world: &World, table: Table, id: Id) -> String {
         return format!("{f} {l}");
     }
     format!("{} {id}", table.key())
+}
+
+/// The record a pack fails on, for the error message: "players[5123] (id
+/// 18917, Jan Kowalski): unknown variant ...". None when every record reads
+/// on its own (the problem is elsewhere).
+fn locate_error(head: &serde_json::Value) -> Option<String> {
+    use serde_json::Value;
+    fn first_bad<T: serde::de::DeserializeOwned>(head: &Value, table: &str) -> Option<String> {
+        let list = head.pointer(&format!("/world/{table}"))?.as_array()?;
+        list.iter().enumerate().find_map(|(i, rec)| {
+            let err = T::deserialize(rec).err()?;
+            let id = rec.get("id").map(|v| v.to_string()).unwrap_or_else(|| "?".into());
+            let name = rec
+                .get("name")
+                .and_then(Value::as_str)
+                .map(str::to_string)
+                .or_else(|| {
+                    let p = rec.get("person")?;
+                    Some(format!("{} {}", p.get("first_name")?.as_str()?, p.get("last_name")?.as_str()?).trim().to_string())
+                })
+                .unwrap_or_default();
+            Some(format!("{table}[{i}] (id {id}{}): {err}", if name.is_empty() { String::new() } else { format!(", {name}") }))
+        })
+    }
+    first_bad::<crate::model::Player>(head, "players")
+        .or_else(|| first_bad::<crate::model::Staff>(head, "staff"))
+        .or_else(|| first_bad::<crate::model::Club>(head, "clubs"))
+        .or_else(|| first_bad::<crate::model::Competition>(head, "competitions"))
+        .or_else(|| first_bad::<crate::model::Nation>(head, "nations"))
+        .or_else(|| first_bad::<crate::model::Stadium>(head, "stadiums"))
+        .or_else(|| first_bad::<crate::model::Owner>(head, "owners"))
+        .or_else(|| first_bad::<crate::model::Referee>(head, "referees"))
+        .or_else(|| first_bad::<crate::model::FutureTransfer>(head, "future_transfers"))
+        .or_else(|| first_bad::<crate::model::StartingBan>(head, "starting_bans"))
+        .or_else(|| first_bad::<crate::model::StartingInjury>(head, "starting_injuries"))
 }
