@@ -250,8 +250,9 @@ fn build(world: &World, career: &Career, f: &Fixture) -> MatchDetails {
                         } else {
                             format!("Injured, about {weeks} weeks")
                         }
-                    } else if s.suspended > 0 {
-                        format!("Suspended, {} match{}", s.suspended, if s.suspended == 1 { "" } else { "es" })
+                    } else if s.bans_left(Some(f.competition_id)) > 0 {
+                        let n = s.bans_left(Some(f.competition_id));
+                        format!("Suspended, {} match{}", n, if n == 1 { "" } else { "es" })
                     } else {
                         return None;
                     };

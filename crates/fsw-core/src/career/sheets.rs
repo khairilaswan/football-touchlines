@@ -281,7 +281,7 @@ pub fn discipline(p: &Player) -> u8 {
 
 /// Whether a player can be picked today.
 pub fn available(career: &Career, id: Id) -> bool {
-    career.players.get(&id).map(|s| s.injury_days == 0 && s.suspended == 0).unwrap_or(true)
+    career.players.get(&id).map(|s| s.injury_days == 0 && s.suspended == 0 && s.global_ban == 0).unwrap_or(true)
         && !crate::talk::comms::on_leave(career, id)
         && super::extra::registration::eligible(career, id)
         && !career.intl.is_away(id, career.date)
@@ -315,10 +315,11 @@ pub fn build_sheet(world: &World, career: &Career, club_id: Id, away: bool) -> T
     build_sheet_vs(world, career, club_id, away, None)
 }
 
-/// As [`build_sheet`], for a competitive fixture against `vs` (the opponent
-/// and whether it is a league match): loanees barred from facing their
-/// parent club sit it out.
-pub fn build_sheet_vs(world: &World, career: &Career, club_id: Id, away: bool, vs: Option<(Id, bool)>) -> TeamSheet {
+/// As [`build_sheet`], for a competitive fixture against `vs` (the opponent,
+/// whether it is a league match and the competition): loanees barred from
+/// facing their parent club and players banned in that competition sit it
+/// out.
+pub fn build_sheet_vs(world: &World, career: &Career, club_id: Id, away: bool, vs: Option<(Id, bool, Id)>) -> TeamSheet {
     let club = world.club(club_id).expect("club exists");
     let tactic = club_tactic(world, career, club_id);
     let formation = tactic.formation.clone();
@@ -327,7 +328,11 @@ pub fn build_sheet_vs(world: &World, career: &Career, club_id: Id, away: bool, v
     let squad: Vec<&Player> = world.squad(club_id).collect();
     let user_fixed = career.manages(club_id) && !tactic.auto_select;
     let barred: Vec<Id> = match vs {
-        Some((opp, league)) => squad.iter().filter(|p| barred_vs_parent(world, career, club_id, p, opp, league)).map(|p| p.id).collect(),
+        Some((opp, league, comp)) => squad
+            .iter()
+            .filter(|p| barred_vs_parent(world, career, club_id, p, opp, league) || career.players.get(&p.id).is_some_and(|s| s.banned_in(Some(comp))))
+            .map(|p| p.id)
+            .collect(),
         None => Vec::new(),
     };
     let available = |id: Id| available(career, id) && !barred.contains(&id);

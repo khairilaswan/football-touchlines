@@ -37,7 +37,100 @@ pub fn raw(head: &mut Value) -> Vec<String> {
             notes.push(format!("Kept the personalities of {lifted} {}", table.replace('_', " ")));
         }
     }
+    let dates = birth_dates(head);
+    if dates > 0 {
+        notes.push(format!("Set {dates} birth dates with no month or day to 1 July of the year"));
+    }
+    let (mapped, kept) = player_traits(head);
+    if mapped > 0 {
+        notes.push(format!("Read {mapped} player traits under the game's own trait names"));
+    }
+    if kept > 0 {
+        notes.push(format!("Kept {kept} player traits the game has no match for yet (in source_traits)"));
+    }
     notes
+}
+
+/// Birth dates written with no month or day ("2006-00-00"): the middle of
+/// the year, so the age is right within six months.
+fn birth_dates(head: &mut Value) -> usize {
+    let mut fixed = 0;
+    for table in std::iter::once("players").chain(PEOPLE.iter().copied()) {
+        let Some(records) = head.pointer_mut(&format!("/world/{table}")).and_then(Value::as_array_mut) else { continue };
+        for rec in records.iter_mut() {
+            let Some(Value::String(d)) = rec.pointer_mut("/person/birth_date") else { continue };
+            if crate::date::Date::parse(d).is_some() {
+                continue;
+            }
+            let year: Option<i32> = d.get(..4).and_then(|y| y.parse().ok());
+            if let Some(y) = year {
+                *d = format!("{y:04}-07-01");
+                fixed += 1;
+            }
+        }
+    }
+    fixed
+}
+
+/// Trait names a source database uses for one the game knows.
+const TRAIT_SYNONYMS: &[(&str, &str)] = &[
+    ("tries_killer_balls_often", "tries_killer_balls"),
+    ("marks_opponent_tightly", "marks_tightly"),
+    ("cuts_inside_from_left_wing", "cuts_inside"),
+    ("cuts_inside_from_right_wing", "cuts_inside"),
+    ("runs_with_ball_often", "runs_with_ball"),
+    ("runs_with_ball_down_flank", "runs_with_ball"),
+    ("runs_with_ball_down_left", "runs_with_ball"),
+    ("runs_with_ball_down_right", "runs_with_ball"),
+    ("runs_with_ball_through_centre", "runs_with_ball"),
+    ("gets_forward_whenever_possible", "gets_forward"),
+    ("likes_to_try_to_beat_offside_trap", "beats_offside_trap"),
+    ("shoots_with_power", "powers_shots"),
+    ("rushes_out_of_goal", "comes_off_line"),
+    ("plays_short_passes_from_back", "plays_short_passes"),
+    ("plays_short_simple_passes", "plays_short_passes"),
+    ("likes_to_switch_ball_to_other_flank", "likes_to_switch_play"),
+    ("tries_long_range_passes", "tries_killer_balls"),
+];
+
+/// A pack's player traits under the game's names: known ones as they are,
+/// synonyms renamed, and the full original list kept in `source_traits`
+/// when any had no match (so a later version can use them). Returns
+/// (traits renamed, players with traits the game has no match for).
+fn player_traits(head: &mut Value) -> (usize, usize) {
+    let known = |t: &str| serde_json::from_value::<crate::model::PlayerTrait>(Value::String(t.to_string())).is_ok();
+    let Some(players) = head.pointer_mut("/world/players").and_then(Value::as_array_mut) else { return (0, 0) };
+    let (mut mapped, mut kept) = (0, 0);
+    for p in players.iter_mut() {
+        let Some(obj) = p.as_object_mut() else { continue };
+        let Some(Value::Array(list)) = obj.get("traits") else { continue };
+        let names: Vec<String> = list.iter().filter_map(|v| v.as_str().map(str::to_string)).collect();
+        if names.iter().all(|t| known(t)) {
+            continue;
+        }
+        let mut out: Vec<String> = Vec::new();
+        let mut unmatched = false;
+        for t in &names {
+            let game = if known(t) {
+                Some(t.as_str())
+            } else {
+                let syn = TRAIT_SYNONYMS.iter().find(|(from, _)| from == t).map(|(_, to)| *to);
+                mapped += usize::from(syn.is_some());
+                syn
+            };
+            match game {
+                Some(g) if !out.iter().any(|o| o == g) => out.push(g.to_string()),
+                Some(_) => {}
+                None => unmatched = true,
+            }
+        }
+        if unmatched {
+            kept += 1;
+            obj.entry("source_traits").or_insert(Value::Array(names.into_iter().map(Value::String).collect()));
+        }
+        obj.insert("traits".into(), Value::Array(out.into_iter().map(Value::String).collect()));
+    }
+    (mapped, kept)
 }
 
 /// Fixes on the world once read. Returns a note for each kind of fix made.
@@ -63,7 +156,53 @@ pub fn world(world: &mut World, pack: &Pack) -> Vec<String> {
     if parked > 0 {
         notes.push(format!("Set aside {parked} continental cups outside the home confederation"));
     }
+    let (trained, nationalities) = copy_pack_fields(world);
+    if trained > 0 {
+        notes.push(format!("Took where {trained} players were trained from the pack's homegrown records"));
+    }
+    if nationalities > 0 {
+        notes.push(format!("Added second nationalities for {nationalities} players"));
+    }
     notes
+}
+
+/// Copies pack fields the game already has a place for: the homegrown
+/// record into `youth_club` and `trained_in`, second nationalities into
+/// `other_nationalities`. Fields already set are kept. Returns (players
+/// given a training record, players given a nationality).
+fn copy_pack_fields(world: &mut World) -> (usize, usize) {
+    let clubs: std::collections::HashSet<Id> = world.clubs.iter().map(|c| c.id).collect();
+    let (mut trained, mut nationalities) = (0, 0);
+    for p in &mut world.players {
+        let r = &mut p.record;
+        if let Some(h) = &r.homegrown {
+            let mut changed = false;
+            if r.youth_club.is_none() {
+                if let Some(c) = h.trained_at_club_id.filter(|c| clubs.contains(c)) {
+                    r.youth_club = Some(c);
+                    changed = true;
+                }
+            }
+            if r.trained_in.is_none() {
+                if let Some(n) = h.trained_in_nation.clone().filter(|n| !n.is_empty()) {
+                    r.trained_in = Some(n);
+                    changed = true;
+                }
+            }
+            trained += usize::from(changed);
+        }
+        if let Some(more) = &r.second_nationalities {
+            let id = &mut p.person.identity;
+            let before = id.other_nationalities.len();
+            for n in more {
+                if *n != p.person.nationality && !id.other_nationalities.contains(n) {
+                    id.other_nationalities.push(n.clone());
+                }
+            }
+            nationalities += usize::from(id.other_nationalities.len() > before);
+        }
+    }
+    (trained, nationalities)
 }
 
 // ------------------------------------------------------------------ names

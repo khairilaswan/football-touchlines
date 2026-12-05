@@ -34,6 +34,10 @@ pub struct FairPlay {
     /// No signings for a fee until this date.
     #[serde(default)]
     pub embargo_until: Option<Date>,
+    /// Other clubs' embargoes (from a pack's starting sanctions): club to
+    /// the last day.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub embargoes: BTreeMap<Id, Date>,
     /// Points taken off this season: club to points.
     #[serde(default)]
     pub deductions: BTreeMap<Id, u16>,
@@ -103,6 +107,12 @@ pub fn status(world: &World, career: &Career, club: Id) -> Status {
 
 pub fn embargo(career: &Career) -> Option<Date> {
     career.extra.fairplay.embargo_until.filter(|d| *d >= career.date)
+}
+
+/// Any club's embargo: the career club's, or one a club started under.
+pub fn club_embargo(career: &Career, club: Id) -> Option<Date> {
+    let own = if club == career.club_id { embargo(career) } else { None };
+    own.or_else(|| career.extra.fairplay.embargoes.get(&club).copied().filter(|d| *d >= career.date))
 }
 
 /// Stops a paid signing while the club is under an embargo.

@@ -21,6 +21,7 @@ pub mod duties;
 pub mod dynamics;
 pub mod euro;
 pub mod extra;
+pub mod hydrate;
 pub mod facilities;
 pub mod familiarity;
 pub mod inbox;
@@ -248,6 +249,14 @@ pub struct PlayerState {
     pub condition: f32,
     pub injury_days: u16,
     pub suspended: u8,
+    /// Matches still to sit out in one competition, by competition id
+    /// (bans carried in from a pack, such as a European red card).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub competition_bans: BTreeMap<Id, u8>,
+    /// Competitive matches still to sit out in every competition (a FIFA
+    /// ban), apart from `suspended`, which the season start trims.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub global_ban: u8,
     pub yellows: u8,
     pub apps: u16,
     pub goals: u16,
@@ -258,8 +267,39 @@ pub struct PlayerState {
 
 impl Default for PlayerState {
     fn default() -> Self {
-        PlayerState { condition: 1.0, injury_days: 0, suspended: 0, yellows: 0, apps: 0, goals: 0, assists: 0, rating_sum: 0.0, minutes: 0 }
+        PlayerState {
+            condition: 1.0,
+            injury_days: 0,
+            suspended: 0,
+            competition_bans: BTreeMap::new(),
+            global_ban: 0,
+            yellows: 0,
+            apps: 0,
+            goals: 0,
+            assists: 0,
+            rating_sum: 0.0,
+            minutes: 0,
+        }
     }
+}
+
+impl PlayerState {
+    /// Banned from a match in this competition (`None`: a friendly).
+    pub fn banned_in(&self, competition: Option<Id>) -> bool {
+        competition.is_some_and(|c| self.bans_left(Some(c)) > 0)
+    }
+
+    /// Matches still to sit out: in every competition, or (with one given)
+    /// there.
+    pub fn bans_left(&self, competition: Option<Id>) -> u8 {
+        let every = self.suspended.max(self.global_ban);
+        let here = competition.and_then(|c| self.competition_bans.get(&c).copied()).unwrap_or(0);
+        every.max(here)
+    }
+}
+
+fn is_zero(n: &u8) -> bool {
+    *n == 0
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -320,7 +360,15 @@ pub struct StatLine {
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 pub struct PastSeason {
     pub year: i32,
+    /// 0 for a club outside the world (pre-start seasons from a pack; see
+    /// `club_name`).
     pub club_id: Id,
+    /// A club outside the world, by name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub club_name: Option<String>,
+    /// Spent on loan.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub loan: bool,
     pub apps: u16,
     pub goals: u16,
     pub assists: u16,
@@ -738,6 +786,8 @@ pub fn new_career(world: &mut World, club_id: Id, seat: Seat) -> Result<Career, 
     for p in &world.players {
         career.players.insert(p.id, PlayerState::default());
     }
+    // Injuries, bans, agreed moves and history a real-data pack carries.
+    hydrate::hydrate_from_world(world, &mut career);
     let shields = initial_shields(world);
     let entries = euro::initial_entries(world);
     start_season(world, &mut career, date.year, shields, entries);
@@ -1262,7 +1312,7 @@ fn prepare_fixture_at(world: &World, career: &Career, idx: usize, light: bool) -
     let (referee, weather, mut rng) = span("prep draw", || extra::conditions::draw(world, career, &fixture));
     // Loanees barred from facing their parent club sit competitive matches out.
     let league = fixture.kind == FixtureKind::League;
-    let vs = |opp: Id| (fixture.kind != FixtureKind::Friendly).then_some((opp, league));
+    let vs = |opp: Id| (fixture.kind != FixtureKind::Friendly).then_some((opp, league, fixture.competition_id));
     let mut home = span("prep sheet", || sheets::build_sheet_vs(world, career, fixture.home, false, vs(fixture.away)));
     let mut away = span("prep sheet", || sheets::build_sheet_vs(world, career, fixture.away, true, vs(fixture.home)));
     for (sheet, opp) in [(&mut home, fixture.away), (&mut away, fixture.home)] {
@@ -1505,11 +1555,21 @@ fn apply_result(
         return;
     }
 
-    // Suspended players sat this one out.
+    // Suspended players sat this one out: a ban in this competition, or in
+    // every competition.
     for id in squads.iter().flatten() {
         if let Some(s) = career.players.get_mut(id) {
             if s.suspended > 0 {
                 s.suspended -= 1;
+            }
+            if s.global_ban > 0 {
+                s.global_ban -= 1;
+            }
+            if let Some(n) = s.competition_bans.get_mut(&fixture.competition_id) {
+                *n = n.saturating_sub(1);
+                if *n == 0 {
+                    s.competition_bans.remove(&fixture.competition_id);
+                }
             }
         }
     }

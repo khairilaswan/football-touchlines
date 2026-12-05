@@ -44,6 +44,10 @@ pub struct Identity {
     /// so a newer pack can be matched to the same person.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub source_ids: std::collections::BTreeMap<String, String>,
+    /// Languages spoken, by ISO code (real-data packs; players also have
+    /// `Player::languages`, by name).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub languages: Vec<super::SpokenLanguage>,
     /// The common name shown in place of first and last name ("known as").
     #[serde(default)]
     pub known_as: Option<String>,
@@ -154,6 +158,27 @@ pub struct PlayerRecord {
     pub youth_caps: u16,
     #[serde(default)]
     pub youth_goals: u16,
+    /// Clubs and people he likes or dislikes (real-data packs).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub affinities: Option<super::Affinities>,
+    /// Has played a competitive senior match for his nation, so cannot switch.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub cap_tied: bool,
+    /// Where he was trained, as the pack records it (copied into
+    /// `youth_club` and `trained_in` on import).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub homegrown: Option<super::PackHomegrown>,
+    /// The source database's potential range, low to high.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub potential_range: Option<(u8, u8)>,
+    /// Further nationalities as the pack writes them (copied into
+    /// `other_nationalities` on import).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub second_nationalities: Option<Vec<String>>,
+    /// The pack's own trait names, when some have no match in the game
+    /// yet (`traits` holds the ones that do).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub source_traits: Vec<String>,
     /// Squad number, retirement and ambitions.
     #[serde(flatten)]
     pub plans: CareerPlans,
@@ -196,6 +221,10 @@ pub enum SquadStatus {
 /// Dates, status and bonuses of a signed contract. Flattened into `Contract`.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 pub struct ContractTerms {
+    /// Wage changes on relegation, promotion or appearances, and a club
+    /// option to extend (real-data packs, not applied yet).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub triggers: Option<super::ContractTriggers>,
     #[serde(default)]
     pub started: Option<Date>,
     /// The day the contract was signed (before `started` for pre-contracts).
@@ -305,6 +334,9 @@ pub struct ClubRecord {
     pub youth_importance: u8,
     #[serde(default)]
     pub supporters: Supporters,
+    /// Kit maker, shirt sponsor and ticket prices (real-data packs).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub commercial: Option<super::ClubCommercial>,
     #[serde(flatten)]
     pub heritage: ClubHeritage,
     #[serde(flatten)]
@@ -346,6 +378,9 @@ pub struct StadiumRecord {
 /// Football data of a nation. Flattened into `Nation`.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 pub struct NationRecord {
+    /// Transfer windows (real-data packs; the career keeps its own dates).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub transfer_windows: Vec<super::TransferWindow>,
     /// The national football association.
     #[serde(default)]
     pub association: String,
@@ -483,6 +518,12 @@ pub struct CompetitionRecord {
     pub rules: CompetitionRules,
     #[serde(default)]
     pub money: CompetitionMoney,
+    /// PSR, squad-cost ratio or salary cap (real-data packs, not applied yet).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub financial_rules: Option<super::PackFinancialRules>,
+    /// Squad size, homegrown and foreign limits (real-data packs, not applied yet).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub registration_rules: Option<super::PackRegistrationRules>,
     #[serde(flatten)]
     pub detail: CompetitionDetail,
 }
