@@ -189,6 +189,8 @@ export interface Prefs {
    * "full" always animates, "reduce" turns slides, count-ups and flashes off.
    */
   motion: MotionPref;
+  /** Default state of the "Quick replies & suggestions" drawer inside conversations. */
+  chatQuickReplies: "collapsed" | "expanded";
 }
 
 export type MotionPref = "system" | "full" | "reduce";
@@ -260,6 +262,7 @@ export function loadPrefs(): Prefs {
     menu: "simple",
     pins: [],
     motion: "system",
+    chatQuickReplies: "collapsed",
   };
   try {
     const raw = localStorage.getItem(KEY);
@@ -279,6 +282,7 @@ export function loadPrefs(): Prefs {
     if (!Array.isArray(p.pins)) p.pins = [];
     p.pins = p.pins.filter((k) => typeof k === "string").slice(0, 12);
     if (!["system", "full", "reduce"].includes(p.motion)) p.motion = "system";
+    if (p.chatQuickReplies !== "collapsed" && p.chatQuickReplies !== "expanded") p.chatQuickReplies = "collapsed";
     return p;
   } catch {
     return fallback;

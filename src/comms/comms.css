@@ -330,21 +330,49 @@ button.link.name-link.chat-name-link:hover {
   to { opacity: 1; transform: translateX(0); }
 }
 
-.modal-controls .chat-mode-btn {
+.modal-controls .modal-ctrl.chat-mode-btn {
   width: auto;
-  padding: 0 8px;
+  min-width: max-content;
+  padding: 0 9px;
   font-size: 11px;
   font-weight: 600;
   white-space: nowrap;
+  flex: 0 0 auto;
 }
-.modal-controls .chat-mode-btn.mode-auto {
+.modal-controls .modal-ctrl.chat-mode-btn.mode-auto {
   color: var(--accent);
   border-color: color-mix(in srgb, var(--accent) 45%, var(--border));
 }
-.modal-controls .modal-dock.active {
+.modal-controls .modal-ctrl.modal-dock.active {
   background: color-mix(in srgb, var(--accent) 18%, var(--surface-2));
   color: var(--accent);
   border-color: color-mix(in srgb, var(--accent) 48%, var(--border));
+}
+
+.quick-replies.collapsed {
+  padding: 5px 8px;
+  gap: 0;
+}
+.modal.chat.chat2.docked .quick-replies-body {
+  max-height: 195px;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+.modal.chat.chat2.docked .chat-input {
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.modal.chat.chat2.docked .chat-input > input {
+  order: -1;
+  flex: 1 0 100%;
+  width: 100%;
+}
+.modal.chat.chat2.docked .chat-input > .tone-select {
+  min-width: 92px;
+  margin-right: auto;
+}
+.modal.chat.chat2.docked .chat-main header {
+  padding-right: 148px;
 }
 
 .chat-dock-bar {

@@ -7,6 +7,7 @@ import type { Topic } from "../../agenda/types";
 import Modal from "../../ui/Modal";
 import { isTopBackdrop, nextModalZ } from "../../ui/modalStack";
 import { useGameNav } from "../../ui/GameNav";
+import { usePrefs } from "../../ui/prefs";
 import { commsApi, METHOD_LABEL, PLACE_LABEL, SUBJECT_LABEL } from "../../comms/api";
 import type { Action, ActionDef, Opening } from "../../comms/types";
 import MentionInput, { type DraftFill } from "../../comms/MentionInput";
@@ -319,10 +320,14 @@ export default function ChatDialog({
     end.current?.scrollIntoView({ block: "end" });
   }, [view?.turns.length, busy]);
 
+  const [prefs] = usePrefs();
   const [userTone, setUserTone] = useState<"calm" | "encouraging" | "assertive" | "cautious" | "passionate">("calm");
   const [langMsg, setLangMsg] = useState<string | null>(null);
   const [draft, setDraft] = useState<DraftFill | null>(null);
-  const [quickOpen, setQuickOpen] = useState(true);
+  const [quickOpen, setQuickOpen] = useState(() => prefs.chatQuickReplies === "expanded");
+  useEffect(() => {
+    setQuickOpen(prefs.chatQuickReplies === "expanded");
+  }, [prefs.chatQuickReplies]);
   const [streamText, setStreamText] = useState<string | null>(null);
 
   // Refresh live when background tasks finish (AI memory summaries, rewritten press headlines, Audit #5)
@@ -870,7 +875,7 @@ export default function ChatDialog({
           {error && <p className="error">{error}</p>}
           {view?.open ? (
             <>
-              <div className="quick-replies">
+              <div className={`quick-replies ${quickOpen ? "expanded" : "collapsed"}`}>
                 <div className="quick-replies-head">
                   <button
                     type="button"

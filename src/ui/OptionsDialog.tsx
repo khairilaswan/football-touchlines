@@ -344,6 +344,30 @@ export default function OptionsDialog({ onClose, onShortcuts, name }: { onClose:
         <p className="small muted">{motionNote}</p>
       </section>
       <section>
+        <h3>Conversations</h3>
+        <div className="row tight" role="radiogroup" aria-label="Quick replies and suggestions">
+          <button
+            type="button"
+            className={prefs.chatQuickReplies !== "expanded" ? "" : "secondary"}
+            aria-pressed={prefs.chatQuickReplies !== "expanded"}
+            onClick={() => save({ ...prefs, chatQuickReplies: "collapsed" })}
+          >
+            Collapsed by default
+          </button>
+          <button
+            type="button"
+            className={prefs.chatQuickReplies === "expanded" ? "" : "secondary"}
+            aria-pressed={prefs.chatQuickReplies === "expanded"}
+            onClick={() => save({ ...prefs, chatQuickReplies: "expanded" })}
+          >
+            Expanded by default
+          </button>
+        </div>
+        <p className="small muted">
+          Controls whether &ldquo;Quick replies &amp; suggestions&rdquo; starts collapsed or expanded in conversations (both centered and docked). You can always toggle it inside any chat.
+        </p>
+      </section>
+      <section>
         <h3>Confirmations</h3>
         <label className="check">
           <input type="checkbox" checked={prefs.confirmMove} onChange={(e) => save({ ...prefs, confirmMove: e.target.checked })} />
