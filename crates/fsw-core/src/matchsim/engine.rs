@@ -4758,6 +4758,9 @@ pub enum NoteKind {
         player: Id,
         bar: bool,
     },
+    /// The referee blows to start play from the centre spot (each half, and
+    /// after every goal).
+    KickOff,
     /// The referee waves play on after a foul: the fouled side keeps the ball.
     Advantage {
         offender: Id,

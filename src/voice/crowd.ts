@@ -398,9 +398,12 @@ export class Crowd {
     }
   }
 
-  /** The referee's whistle: `blasts` short peeps, or one long one. */
+  /** The referee's whistle: `blasts` short peeps, or one long one. One call
+   * blows the whistle once: a second call within a second (a foul and the
+   * card that follows it, say) is the same blast and stays silent. */
   whistle(blasts: number, long = false) {
     if (this.stopped) return;
+    if (!this.cooledDown("whistle", 1.0)) return;
     const cfg = loadMatchSoundConfig();
     const slot = getSlotConfig(cfg, "sfx_whistle");
     if (slot.muted || cfg.mix.sfxGain <= 0.01) return;
@@ -535,7 +538,7 @@ export class Crowd {
         this.playStem("boo", 1.05 * this.atmosphere, 0.95);
         break;
       case "kickoff":
-        this.whistle(1);
+        // The whistle itself comes with the kick-off note, as the ball is played.
         this.playStem("applause", 0.75 * this.atmosphere, 1.0, 0, 2.8);
         break;
       case "half_time":
