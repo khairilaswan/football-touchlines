@@ -25,6 +25,7 @@ pub mod press;
 pub mod prompt;
 pub mod relations;
 pub mod room;
+pub mod screen;
 pub mod speech;
 pub mod verdict;
 pub mod voice;

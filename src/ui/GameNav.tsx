@@ -1,7 +1,19 @@
 import { createContext, MouseEvent, ReactNode, useContext } from "react";
-import type { Id, Who } from "../types";
+import type { Id, ScreenContext, TalkKind, TalkView, Who } from "../types";
 import HoverCard from "./HoverCard";
 import { EntityCardView } from "./EntityCard";
+
+/** Request from ChatDialog to pull up a screen/profile/compare beside the conversation. */
+export interface ChatPresentRequest {
+  /** Target key: career tab, "player:<id>", "club:<id>", "compare:<idA>:<idB>", or null to dock in place. */
+  target?: string | null;
+  /** When true, hand off a child-mounted chat into CareerScreen's top-level docked slot. */
+  handoff?: {
+    convId: number;
+    kind: TalkKind;
+    view: TalkView;
+  };
+}
 
 /** Opens a club, person, or competition profile from anywhere in a career. */
 export interface GameNav {
@@ -11,10 +23,22 @@ export interface GameNav {
   openCompetition?: (competitionId: Id | null, intlKey?: string | null) => void;
   openChat?: (who: Who) => void;
   openHoliday?: () => void;
-  openCompare?: (playerId: Id) => void;
+  openCompare?: (playerId: Id, secondPlayerId?: Id | null) => void;
   openApproach?: (playerId: Id) => void;
   openKickfeed?: (author: { kind: "player" | "club"; id: Id }) => void;
   openStudio?: (target: { kind: "player" | "club"; id: Id }) => void;
+  /** Pull up a screen/profile/comparison beside a conversation (optionally handing off into CareerScreen). */
+  presentFromChat?: (req: ChatPresentRequest) => void;
+  /** Return to the screen the manager was on before an NPC switched screens. */
+  returnFromChat?: () => void;
+  /** Human label for the saved return screen, if any. */
+  chatReturnLabel?: string | null;
+  /** Live snapshot of what is currently visible beside the chat (for two-way sharing & live diffs). */
+  activeScreenCtx?: ScreenContext;
+  /** Human label for what is currently visible beside the chat. */
+  activeScreenLabel?: string;
+  /** Toggle docked layout reflow on the career shell while a chat drawer is pinned. */
+  setChatDockedLayout?: (docked: boolean) => void;
 }
 
 const Ctx = createContext<GameNav | null>(null);

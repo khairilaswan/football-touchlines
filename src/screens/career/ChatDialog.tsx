@@ -2,10 +2,11 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { listen } from "@tauri-apps/api/event";
 import { api } from "../../api";
-import type { Approach, TalkKind, TalkView } from "../../types";
+import type { Approach, ScreenCue, TalkKind, TalkView } from "../../types";
 import type { Topic } from "../../agenda/types";
 import Modal from "../../ui/Modal";
 import { isTopBackdrop, nextModalZ } from "../../ui/modalStack";
+import { useGameNav } from "../../ui/GameNav";
 import { commsApi, METHOD_LABEL, PLACE_LABEL, SUBJECT_LABEL } from "../../comms/api";
 import type { Action, ActionDef, Opening } from "../../comms/types";
 import MentionInput, { type DraftFill } from "../../comms/MentionInput";
@@ -21,6 +22,20 @@ import { PressHeadlines, PressRoom } from "../../talk/PressRoom";
 import type { Who } from "../../types";
 import { bargeInNow, speakTurns, stop as stopVoice, useVoice } from "../../voice/player";
 import { voiceApi, type VoiceConfig } from "../../voice/api";
+
+type ScreenMode = "auto" | "ask" | "off";
+
+const SCREEN_MODE_LABEL: Record<ScreenMode, string> = {
+  auto: "Auto-show",
+  ask: "Ask first",
+  off: "Manual",
+};
+
+const SCREEN_MODE_TIP: Record<ScreenMode, string> = {
+  auto: "NPCs automatically dock this chat and pull up Tactics, Training, Medical, Finances, Scouting, or Comparisons when illustrating a point (face-to-face & meetings). Click to switch to Ask first.",
+  ask: "NPCs attach a clickable card when referring to a screen instead of switching automatically. Click to switch to Manual.",
+  off: "Screens never switch automatically; cards stay clickable in the transcript. Click to re-enable Auto-show.",
+};
 
 const VOICE: Record<TalkView["voice"], string> = {
   classic: "Classic text",
@@ -41,16 +56,59 @@ const TITLE: Record<TalkKind["kind"], string> = {
 /**
  * A conversation with a player, staff member, the owner, an agent, the
  * squad or the press. Works with AI off. Mentions (@name), promises and
- * actions, contract talks and time off all happen from here.
+ * actions, contract talks, time off, and live side-by-side screen
+ * collaboration all happen from here.
  */
-export default function ChatDialog({ kind, opening, resumeId, onClose }: { kind: TalkKind; opening?: Opening; resumeId?: number; onClose: (changed: boolean) => void }) {
-  const [view, setView] = useState<TalkView | null>(null);
+export default function ChatDialog({
+  kind,
+  opening,
+  resumeId,
+  initialView,
+  initialDocked,
+  hostedByCareer,
+  onLiveChange,
+  onClose,
+}: {
+  kind: TalkKind;
+  opening?: Opening;
+  resumeId?: number;
+  initialView?: TalkView | null;
+  initialDocked?: boolean;
+  hostedByCareer?: boolean;
+  onLiveChange?: () => void;
+  onClose: (changed: boolean) => void;
+}) {
+  const nav = useGameNav();
+  const [view, setView] = useState<TalkView | null>(initialView ?? null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [changed, setChanged] = useState(false);
   const [neg, setNeg] = useState<number | null>(null);
   const [leave, setLeave] = useState<ActionDef | null>(null);
   const [days, setDays] = useState(3);
+  const [docked, setDocked] = useState(!!initialDocked && kind.kind !== "press");
+  const [dockSideOpen, setDockSideOpen] = useState(false);
+  const [showCurrent, setShowCurrent] = useState(false);
+  const [screenMode, setScreenMode] = useState<ScreenMode>(() => {
+    try {
+      const saved = localStorage.getItem("fsw.chat.screenMode");
+      if (saved === "auto" || saved === "ask" || saved === "off") return saved;
+    } catch {
+      /* ignore */
+    }
+    return "auto";
+  });
+  const cycleScreenMode = () => {
+    setScreenMode((cur) => {
+      const next: ScreenMode = cur === "auto" ? "ask" : cur === "ask" ? "off" : "auto";
+      try {
+        localStorage.setItem("fsw.chat.screenMode", next);
+      } catch {
+        /* ignore */
+      }
+      return next;
+    });
+  };
   const [expanded, setExpanded] = useState(() => {
     try {
       return localStorage.getItem("fsw.chat.expanded") === "1";
@@ -69,7 +127,18 @@ export default function ChatDialog({ kind, opening, resumeId, onClose }: { kind:
       return next;
     });
   };
+
+  // Keep the career shell reflowed beside the docked conversation drawer.
+  useEffect(() => {
+    if (!nav?.setChatDockedLayout) return;
+    nav.setChatDockedLayout(docked);
+    return () => nav.setChatDockedLayout?.(false);
+  }, [docked, nav?.setChatDockedLayout]);
+
   const end = useRef<HTMLDivElement>(null);
+  // Track which turn index has already been checked for auto-showing a screen
+  // so opening/resuming an existing talk never jumps unexpectedly.
+  const handledShowTurn = useRef<number>(initialView ? initialView.turns.length - 1 : -1);
   // The voice: new lines are read aloud as they arrive (subtitles stay on screen).
   const [voiceCfg, setVoiceCfg] = useState<VoiceConfig | null>(null);
   const spoken = useRef<number | null>(resumeId !== undefined ? null : 0);
@@ -101,6 +170,7 @@ export default function ChatDialog({ kind, opening, resumeId, onClose }: { kind:
     commsApi
       .open(kind, o)
       .then((v) => {
+        handledShowTurn.current = v.turns.length - 1;
         setView(v);
         setChanged(true);
       })
@@ -108,17 +178,66 @@ export default function ChatDialog({ kind, opening, resumeId, onClose }: { kind:
   };
 
   useEffect(() => {
+    if (initialView) return;
     if (resumeId !== undefined) {
       setError(null);
       api
         .talkGet(resumeId)
-        .then(setView)
+        .then((v) => {
+          handledShowTurn.current = v.turns.length - 1;
+          setView(v);
+        })
         .catch((e) => setError(String(e)));
     } else {
       startTalk(opening ?? null);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  /** Docks the chat beside the career workspace and opens the requested screen/profile/comparison. */
+  const presentCue = (cue: ScreenCue) => {
+    if (!nav?.presentFromChat) return;
+    if (!hostedByCareer && view) {
+      nav.presentFromChat({
+        target: cue.target,
+        handoff: { convId: view.id, kind, view },
+      });
+      // Release this child-mounted modal cleanly without parking or ending the conversation.
+      onClose(changed);
+      return;
+    }
+    setDocked(true);
+    nav.presentFromChat({ target: cue.target });
+  };
+
+  const toggleDock = () => {
+    if (kind.kind === "press") return;
+    if (!docked && !hostedByCareer && nav?.presentFromChat && view) {
+      nav.presentFromChat({
+        handoff: { convId: view.id, kind, view },
+      });
+      onClose(changed);
+      return;
+    }
+    setDocked((d) => !d);
+  };
+
+  // Auto-present a newly arrived NPC/meeting screen cue when Auto-show is on.
+  useEffect(() => {
+    if (!view) return;
+    const lastIdx = view.turns.length - 1;
+    if (lastIdx <= handledShowTurn.current) return;
+    const prevIdx = handledShowTurn.current;
+    handledShowTurn.current = lastIdx;
+    if (kind.kind === "press" || screenMode !== "auto" || neg !== null || leave !== null) return;
+    let latest: ScreenCue | null = null;
+    for (let idx = prevIdx + 1; idx <= lastIdx; idx++) {
+      const t = view.turns[idx];
+      if (!t.user && t.show?.auto) latest = t.show;
+    }
+    if (latest) presentCue(latest);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [view?.turns.length]);
 
   const [customSuggestions, setCustomSuggestions] = useState<import("../../types").SuggestedReply[] | null>(null);
   const [aiSuggesting, setAiSuggesting] = useState(false);
@@ -185,10 +304,11 @@ export default function ChatDialog({ kind, opening, resumeId, onClose }: { kind:
     return () => window.removeEventListener("keydown", key);
   });
 
-  // Auto-park an open non-press chat when the user navigates to a full page (Club / Competition / Tab).
+  // Auto-park an open non-press chat when the user navigates to a full page (Club / Competition / Tab),
+  // unless the conversation is intentionally docked side-by-side.
   useEffect(() => {
     const onPark = () => {
-      if (kind.kind === "press") return;
+      if (kind.kind === "press" || docked) return;
       leaveNow();
     };
     window.addEventListener("fsw-park-chat", onPark);
@@ -244,9 +364,15 @@ export default function ChatDialog({ kind, opening, resumeId, onClose }: { kind:
     setError(null);
     const toneToUse = overrideTone ?? userTone;
     const isPress = kind.kind === "press";
+    const ctx =
+      !isPress && (docked || showCurrent) && nav?.activeScreenCtx
+        ? { ...nav.activeScreenCtx, user_showing: showCurrent }
+        : null;
     try {
-      setView(await api.talkSay(view.id, words, approach, isPress ? null : toneToUse));
+      setView(await api.talkSay(view.id, words, approach, isPress ? null : toneToUse, ctx));
       setChanged(true);
+      setShowCurrent(false);
+      if (docked) onLiveChange?.();
     } catch (e) {
       setError(String(e));
     } finally {
@@ -314,6 +440,7 @@ export default function ChatDialog({ kind, opening, resumeId, onClose }: { kind:
       const done = await commsApi.act(view.id, action);
       setView(done.conversation);
       setChanged(true);
+      if (docked) onLiveChange?.();
       if (done.negotiation !== null) setNeg(done.negotiation);
     } catch (e) {
       setError(String(e));
@@ -370,6 +497,7 @@ export default function ChatDialog({ kind, opening, resumeId, onClose }: { kind:
     try {
       setView(await api.meetingRaise(view.id, t));
       setChanged(true);
+      if (docked) onLiveChange?.();
     } catch (e) {
       setError(String(e));
     } finally {
@@ -446,26 +574,64 @@ export default function ChatDialog({ kind, opening, resumeId, onClose }: { kind:
   const moodOf = (w: Who): number | undefined => (w.kind === "user" ? undefined : lastMood.get(`${w.kind}:${w.id}`));
 
   return createPortal(
-    <div ref={backdrop} className="modal-backdrop chat-backdrop" style={{ zIndex }} onMouseDown={(e) => e.target === e.currentTarget && walkAway()}>
-      <div className={`modal huge chat chat2 ${expanded ? "expanded" : ""}`} role="dialog" aria-label="Conversation">
+    <div
+      ref={backdrop}
+      className={`modal-backdrop chat-backdrop ${docked ? "docked" : ""}`}
+      style={{ zIndex }}
+      onMouseDown={(e) => !docked && e.target === e.currentTarget && walkAway()}
+    >
+      <div className={`modal huge chat chat2 ${expanded && !docked ? "expanded" : ""} ${docked ? "docked" : ""} ${docked && dockSideOpen ? "dock-side-open" : ""}`} role="dialog" aria-label="Conversation">
         <div className="modal-controls">
-          <button
-            type="button"
-            className="modal-ctrl modal-expand"
-            onClick={toggleExpand}
-            aria-label={expanded ? "Restore chat size" : "Expand chat window"}
-            title={expanded ? "Restore chat size" : "Expand chat window"}
-          >
-            {expanded ? (
-              <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                <path d="M6 2v4H2M10 14v-4h4M2 6l4-4M14 10l-4 4" />
-              </svg>
-            ) : (
-              <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                <path d="M10 2h4v4M6 14H2v-4M14 2l-4.5 4.5M2 14l4.5-4.5" />
-              </svg>
-            )}
-          </button>
+          {!press && nav?.presentFromChat && (
+            <>
+              <button
+                type="button"
+                className={`modal-ctrl chat-mode-btn mode-${screenMode}`}
+                onClick={cycleScreenMode}
+                data-tip={SCREEN_MODE_TIP[screenMode]}
+                aria-label={`NPC screen switching: ${SCREEN_MODE_LABEL[screenMode]}`}
+              >
+                {SCREEN_MODE_LABEL[screenMode]}
+              </button>
+              <button
+                type="button"
+                className={`modal-ctrl modal-dock ${docked ? "active" : ""}`}
+                onClick={toggleDock}
+                aria-label={docked ? "Center conversation window" : "Dock conversation beside screen"}
+                title={docked ? "Center conversation window" : "Dock conversation beside screen (edit Tactics, Training, or browse live while talking)"}
+              >
+                {docked ? (
+                  <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    <rect x="2.5" y="3" width="11" height="10" rx="1.5" />
+                  </svg>
+                ) : (
+                  <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    <rect x="1.5" y="2.5" width="13" height="11" rx="1.5" />
+                    <path d="M9.5 2.5v11" />
+                  </svg>
+                )}
+              </button>
+            </>
+          )}
+          {!docked && (
+            <button
+              type="button"
+              className="modal-ctrl modal-expand"
+              onClick={toggleExpand}
+              aria-label={expanded ? "Restore chat size" : "Expand chat window"}
+              title={expanded ? "Restore chat size" : "Expand chat window"}
+            >
+              {expanded ? (
+                <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <path d="M6 2v4H2M10 14v-4h4M2 6l4-4M14 10l-4 4" />
+                </svg>
+              ) : (
+                <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <path d="M10 2h4v4M6 14H2v-4M14 2l-4.5 4.5M2 14l4.5-4.5" />
+                </svg>
+              )}
+            </button>
+          )}
           <button type="button" className="modal-ctrl close" onClick={walkAway} aria-label="Close" title="Close">
             <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.85" strokeLinecap="round" aria-hidden="true">
               <path d="M3.5 3.5l9 9M12.5 3.5l-9 9" />
@@ -487,7 +653,7 @@ export default function ChatDialog({ kind, opening, resumeId, onClose }: { kind:
               )}
             </span>
             <div className="chat-who">
-              {view && !room && !press && view.with.kind !== "user" && <ChatFace who={view.with} name={view.with_name} size={46} reaction={moodOf(view.with)} />}
+              {view && !room && !press && view.with.kind !== "user" && <ChatFace who={view.with} name={view.with_name} size={docked ? 36 : 46} reaction={moodOf(view.with)} />}
               <h2>
                 {room || press || !view || view.with.kind === "user" ? (
                   (room?.title ?? view?.with_name ?? "…")
@@ -536,6 +702,48 @@ export default function ChatDialog({ kind, opening, resumeId, onClose }: { kind:
               </div>
             )}
           </header>
+          {docked && !press && nav && (
+            <div className="chat-dock-bar">
+              <span className="chat-dock-live small" title="Live screen visible beside this conversation — edits to Tactics or Training are noticed automatically">
+                <span className="dock-dot" aria-hidden="true" />
+                {nav.activeScreenLabel ?? "Workspace"}
+              </span>
+              <div className="chat-dock-actions">
+                {view?.open && (
+                  <button
+                    type="button"
+                    className={`secondary small chat-show-btn ${showCurrent ? "active" : ""}`}
+                    onClick={() => setShowCurrent((v) => !v)}
+                    data-tip={
+                      showCurrent
+                        ? "Attached: your next reply will explicitly point out what is currently on screen (click to cancel)."
+                        : `Point to ${nav.activeScreenLabel ?? "this screen"} on your next reply so ${view.with_name} reacts directly to what you are showing them.`
+                    }
+                  >
+                    {showCurrent ? "✓ Showing on next reply" : "Show screen"}
+                  </button>
+                )}
+                {nav.chatReturnLabel && nav.returnFromChat && (
+                  <button
+                    type="button"
+                    className="link small"
+                    onClick={() => nav.returnFromChat?.()}
+                    title={`Return to ${nav.chatReturnLabel}`}
+                  >
+                    ↩ {nav.chatReturnLabel}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className={`secondary small ${dockSideOpen ? "active" : ""}`}
+                  onClick={() => setDockSideOpen((o) => !o)}
+                  title="Toggle room, agenda, promises and actions"
+                >
+                  {dockSideOpen ? "Hide panel" : "Details"}
+                </button>
+              </div>
+            </div>
+          )}
           {view?.language_note && (
             <div className={`lang-banner lang-${view.language_status ?? "limited"}`}>
               <span className="small">{view.language_note}</span>
@@ -557,6 +765,21 @@ export default function ChatDialog({ kind, opening, resumeId, onClose }: { kind:
               t.tone === "room" && !t.speaker ? (
                 <div key={i} className="turn stage">
                   <MentionText text={t.text} preferred={preferredNames} />
+                  {t.show && nav?.presentFromChat && (
+                    <button
+                      type="button"
+                      className="turn-show-card"
+                      onClick={() => presentCue(t.show!)}
+                      title={`Open ${t.show.label} beside this conversation`}
+                    >
+                      <span className="turn-show-icon" aria-hidden="true">📋</span>
+                      <span className="turn-show-body">
+                        <strong>{t.show.label}</strong>
+                        {t.show.reason && <span className="small muted">{t.show.reason}</span>}
+                      </span>
+                      <span className="turn-show-cta">{docked ? "View" : "Dock & view"} →</span>
+                    </button>
+                  )}
                 </div>
               ) : (
               <div key={i} className={`turn with-face ${t.user ? "me" : "them"} ${t.tone === "aside" || t.tone === "room" ? "aside" : ""} ${playing.conv === view.id && playing.turn === i ? "speaking-now" : ""}`}>
@@ -587,6 +810,21 @@ export default function ChatDialog({ kind, opening, resumeId, onClose }: { kind:
                     </button>
                   )}
                 </div>
+                {t.show && nav?.presentFromChat && (
+                  <button
+                    type="button"
+                    className={`turn-show-card ${t.user ? "from-me" : ""}`}
+                    onClick={() => presentCue(t.show!)}
+                    title={`Open ${t.show.label} beside this conversation`}
+                  >
+                    <span className="turn-show-icon" aria-hidden="true">{t.user ? "👁" : "📋"}</span>
+                    <span className="turn-show-body">
+                      <strong>{t.show.label}</strong>
+                      {t.show.reason && <span className="small muted">{t.show.reason}</span>}
+                    </span>
+                    <span className="turn-show-cta">{docked ? "Open" : "Dock & open"} →</span>
+                  </button>
+                )}
                 {t.note && <div className="turn-note"><MentionText text={t.note} preferred={preferredNames} /></div>}
                 {t.deltas && t.deltas.length > 0 && (
                   <div className="turn-deltas" aria-label="Reaction changes">
@@ -769,7 +1007,7 @@ export default function ChatDialog({ kind, opening, resumeId, onClose }: { kind:
             <PressRoom presser={presser} open={view.open} onPickReporter={pickReporter} busy={busy} />
           </aside>
         )}
-        {view && !press && (
+        {view && !press && (!docked || dockSideOpen) && (
           <aside className="chat-side">
             {view.briefing && view.briefing.length > 0 && (
               <section className="brief-card">

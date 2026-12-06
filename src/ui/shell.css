@@ -371,3 +371,12 @@
   color: var(--accent);
   border-color: color-mix(in srgb, var(--accent) 42%, var(--border));
 }
+
+/* Reserve space for the docked conversation drawer so live screens (Tactics, Training, Data Hub) stay unoccluded. */
+@media (min-width: 1120px) {
+  .shell.career.chat-docked {
+    padding-right: 432px;
+    transition: padding-right 0.18s ease-out;
+  }
+}
+

@@ -447,6 +447,7 @@ pub async fn talk_say(
     text: String,
     approach: Option<Approach>,
     tone: Option<String>,
+    screen_ctx: Option<fsw_core::talk::screen::ScreenContext>,
 ) -> Result<TalkView, String> {
     let cfg = ai.config();
     let level = match cfg.intensity {
@@ -459,7 +460,7 @@ pub async fn talk_say(
     let led = cfg.mode != Mode::Off && chat::ai_decides();
     let plan = with_career(&state, |w, c, _| {
         ai.gateway.reset_season(c.season.year);
-        chat::prepare_led_with_tone(w, c, id, &text, approach, level, led, tone.as_deref())
+        chat::prepare_led_with_context(w, c, id, &text, approach, level, led, tone.as_deref(), screen_ctx.as_ref())
     })?;
     let mut note = None;
     let mut tps: Option<f32> = None;
@@ -520,7 +521,7 @@ pub async fn talk_say(
     };
     // AI-led: the button pressed (if any) goes in as chosen; typed words are not matched to an approach.
     let chosen = if plan.led && reply.is_some() { approach } else { Some(plan.approach) };
-    let view = with_career(&state, |w, c, _| chat::apply_led_with_tone(w, c, id, &text, chosen, reply, plan.led, tone.as_deref()))?;
+    let view = with_career(&state, |w, c, _| chat::apply_led_with_context(w, c, id, &text, chosen, reply, plan.led, tone.as_deref(), screen_ctx.as_ref()))?;
     // A press conference just ended: the model rewrites the next day's
     // headlines in the background (the written ones stand meanwhile), so
     // the player is not kept waiting at the end of the presser.

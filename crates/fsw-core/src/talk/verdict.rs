@@ -76,6 +76,7 @@ pub enum Change {
     GrantLeave,
     TrainingAdjust,
     KickfeedPost,
+    ShowScreen,
     Share,
     Close,
 }
@@ -99,6 +100,7 @@ impl Change {
             Change::GrantLeave => "grant_leave",
             Change::TrainingAdjust => "training_adjust",
             Change::KickfeedPost => "kickfeed_post",
+            Change::ShowScreen => "show_screen",
             Change::Share => "share",
             Change::Close => "close",
         }
@@ -109,12 +111,12 @@ impl Change {
 pub fn allowed(kind: Kind) -> Vec<Change> {
     use Change::*;
     match kind {
-        Kind::Player { .. } => vec![Morale, Happiness, Relationship, Respect, Patience, Promise, ContractInterest, ViewOfYou, ExtraTraining, GrantLeave, KickfeedPost, Share, Close],
-        Kind::Agent { .. } => vec![Relationship, Respect, Patience, WageDemand, Promise, ContractInterest, Share, Close],
-        Kind::Staff { .. } => vec![Relationship, Respect, Patience, Promise, ContractInterest, ViewOfYou, Action, TrainingAdjust, Share, Close],
-        Kind::Owner { .. } => vec![Relationship, Respect, Patience, BoardConfidence, Promise, Close],
-        Kind::Team => vec![SquadMorale, Morale, Relationship, Respect, Patience, Promise, ExtraTraining, Close],
-        Kind::Guardian { .. } => vec![Relationship, Respect, Patience, Promise, Share, Close],
+        Kind::Player { .. } => vec![Morale, Happiness, Relationship, Respect, Patience, Promise, ContractInterest, ViewOfYou, ExtraTraining, GrantLeave, KickfeedPost, ShowScreen, Share, Close],
+        Kind::Agent { .. } => vec![Relationship, Respect, Patience, WageDemand, Promise, ContractInterest, ShowScreen, Share, Close],
+        Kind::Staff { .. } => vec![Relationship, Respect, Patience, Promise, ContractInterest, ViewOfYou, Action, TrainingAdjust, ShowScreen, Share, Close],
+        Kind::Owner { .. } => vec![Relationship, Respect, Patience, BoardConfidence, Promise, ShowScreen, Close],
+        Kind::Team => vec![SquadMorale, Morale, Relationship, Respect, Patience, Promise, ExtraTraining, ShowScreen, Close],
+        Kind::Guardian { .. } => vec![Relationship, Respect, Patience, Promise, ShowScreen, Share, Close],
         Kind::Press { .. } => vec![],
     }
 }
@@ -124,6 +126,13 @@ pub fn allowed(kind: Kind) -> Vec<Change> {
 pub struct KickfeedDraft {
     pub caption: String,
     pub photo_scene: Option<String>,
+}
+
+/// A screen, profile, or player comparison an NPC wants to pull up to illustrate their point.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct ShowScreenDraft {
+    pub target: String,
+    pub reason: Option<String>,
 }
 
 /// The model's verdict, as read. Numbers are whole points (board
@@ -147,6 +156,8 @@ pub struct Verdict {
     pub training_adjust: Option<String>,
     /// A KickFeed post (with optional photo scene) the player agreed to publish right now.
     pub kickfeed_post: Option<KickfeedDraft>,
+    /// A screen, player profile, or comparison the NPC wants to show on screen.
+    pub show_screen: Option<ShowScreenDraft>,
     /// A fact id marked [may share].
     pub share: Option<u32>,
     /// "goodbye" (a natural end) or "walk_out" (they have had enough).
@@ -262,6 +273,28 @@ pub fn read(raw: &Value, kind: Kind) -> Option<Verdict> {
                     v.kickfeed_post = Some(KickfeedDraft { caption: cap, photo_scene: None });
                 }
             }
+            Change::ShowScreen => {
+                if let Some(o) = val.as_object() {
+                    let target = o
+                        .get("target")
+                        .or_else(|| o.get("screen"))
+                        .and_then(Value::as_str)
+                        .unwrap_or("")
+                        .trim();
+                    if !target.is_empty() && target != "null" && target != "none" {
+                        let reason = o
+                            .get("reason")
+                            .or_else(|| o.get("label"))
+                            .and_then(Value::as_str)
+                            .map(str::trim)
+                            .filter(|s| !s.is_empty() && *s != "null" && *s != "none")
+                            .map(|s| s.chars().take(90).collect());
+                        v.show_screen = Some(ShowScreenDraft { target: target.chars().take(100).collect(), reason });
+                    }
+                } else if let Some(target) = text(val) {
+                    v.show_screen = Some(ShowScreenDraft { target, reason: None });
+                }
+            }
             Change::Share => {
                 if let Some(fid) = num(val) {
                     if fid >= 0.0 {
@@ -363,6 +396,7 @@ pub fn instructions(conv: &Conversation, shareable: &[u32]) -> String {
             Change::GrantLeave => "\"grant_leave\": number of days off (1 to 14) ONLY if the manager explicitly granted you days off / a holiday and you accept; else null".into(),
             Change::TrainingAdjust => "\"training_adjust\": \"recovery\"|\"light_technical\"|\"set_pieces\"|\"tactical\"|\"rest_tired\" ONLY when the manager explicitly approves a training/recovery adjustment you suggested (e.g. 'ok, do it'); else null".into(),
             Change::KickfeedPost => "\"kickfeed_post\": {\"caption\": \"your KickFeed post text\", \"photo_scene\": \"optional candid photo scene description, e.g. practising free kicks on the training pitch, or smiling with his partner at a cafe\"} ONLY if asked to post or share a photo on KickFeed AND you agree based on your personality and trust (private/annoyed players can politely decline and use null); else null".into(),
+            Change::ShowScreen => "\"show_screen\": screen key or {\"target\": \"...\", \"reason\": \"short label\"} ONLY when you want to pull up a board/screen/profile/comparison from your allowed list to illustrate your point; else null".into(),
             Change::Share if !shareable.is_empty() => "\"share\": the id of a fact marked [may share] if you decide to tell it; else null".into(),
             Change::Share => continue,
             Change::Close => "\"close\": \"goodbye\" when the talk has naturally ended, \"walk_out\" if you have had enough and leave; else null".into(),
@@ -391,6 +425,7 @@ pub fn strip_leaked_verdict(raw: &str) -> (String, Option<Value>) {
         "\"wage_demand\":",
         "\"squad_morale\":",
         "\"board_confidence\":",
+        "\"show_screen\":",
         "\"changes\":",
     ];
     let lower = raw.to_lowercase();
@@ -479,5 +514,19 @@ mod tests {
         let post = v.kickfeed_post.expect("kickfeed post");
         assert_eq!(post.caption, "Staying late on the grass!");
         assert_eq!(post.photo_scene.as_deref(), Some("practising free kicks at sunset"));
+    }
+
+    #[test]
+    fn parses_show_screen_string_and_object() {
+        let k = Kind::Staff { staff: 1 };
+        let v1 = read(&json!({ "show_screen": "tactics" }), k).unwrap();
+        let s1 = v1.show_screen.expect("string show_screen");
+        assert_eq!(s1.target, "tactics");
+        assert!(s1.reason.is_none());
+
+        let v2 = read(&json!({ "show_screen": { "target": "an:opposition", "reason": "Checking right flank" } }), k).unwrap();
+        let s2 = v2.show_screen.expect("object show_screen");
+        assert_eq!(s2.target, "an:opposition");
+        assert_eq!(s2.reason.as_deref(), Some("Checking right flank"));
     }
 }

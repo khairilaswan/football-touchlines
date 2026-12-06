@@ -297,3 +297,146 @@ button.link.name-link.chat-name-link:hover {
 @keyframes fsw-blink {
   to { visibility: hidden; }
 }
+
+/* Dockable side-by-side conversation drawer & interactive screen cues */
+.modal-backdrop.chat-backdrop.docked {
+  background: transparent;
+  backdrop-filter: none;
+  pointer-events: none;
+  justify-content: flex-end;
+  align-items: stretch;
+  padding: 10px 10px 10px 0;
+}
+.modal.chat.chat2.docked {
+  pointer-events: auto;
+  width: min(420px, calc(100vw - 24px));
+  max-width: 420px;
+  height: calc(100vh - 20px);
+  max-height: calc(100vh - 20px);
+  margin: 0;
+  grid-template-columns: minmax(0, 1fr);
+  border-radius: 12px;
+  box-shadow: -8px 0 28px rgba(0, 0, 0, 0.32);
+  border: 1px solid color-mix(in srgb, var(--accent) 42%, var(--border));
+  animation: fsw-dock-in 0.18s ease-out;
+}
+.modal.chat.chat2.docked.dock-side-open {
+  width: min(680px, calc(100vw - 24px));
+  max-width: 680px;
+  grid-template-columns: minmax(0, 1fr) 245px;
+}
+@keyframes fsw-dock-in {
+  from { opacity: 0.7; transform: translateX(18px); }
+  to { opacity: 1; transform: translateX(0); }
+}
+
+.modal-controls .chat-mode-btn {
+  width: auto;
+  padding: 0 8px;
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.modal-controls .chat-mode-btn.mode-auto {
+  color: var(--accent);
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--border));
+}
+.modal-controls .modal-dock.active {
+  background: color-mix(in srgb, var(--accent) 18%, var(--surface-2));
+  color: var(--accent);
+  border-color: color-mix(in srgb, var(--accent) 48%, var(--border));
+}
+
+.chat-dock-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 6px 9px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--accent) 9%, var(--surface-2));
+  border: 1px solid color-mix(in srgb, var(--accent) 32%, var(--border));
+}
+.chat-dock-live {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 600;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.chat-dock-live .dock-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--accent);
+  flex-shrink: 0;
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 28%, transparent);
+}
+.chat-dock-actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+}
+.chat-show-btn.active {
+  background: var(--accent);
+  color: var(--accent-text);
+  border-color: var(--accent);
+}
+
+.turn-show-card {
+  margin-top: 6px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  max-width: 380px;
+  text-align: left;
+  padding: 7px 10px;
+  border-radius: 8px;
+  background: var(--surface-2);
+  border: 1px solid color-mix(in srgb, var(--accent) 40%, var(--border));
+  border-left: 3px solid var(--accent);
+  color: var(--text);
+  cursor: pointer;
+  transition: background 0.14s, border-color 0.14s, transform 0.12s;
+}
+.turn-show-card:hover {
+  background: color-mix(in srgb, var(--accent) 12%, var(--surface-2));
+  border-color: var(--accent);
+  transform: translateY(-1px);
+}
+.turn-show-card.from-me {
+  margin-left: auto;
+  border-left-color: var(--bar-high, var(--accent));
+}
+.turn.stage .turn-show-card {
+  margin: 8px auto 0;
+}
+.turn-show-icon {
+  font-size: 15px;
+  line-height: 1;
+  flex-shrink: 0;
+}
+.turn-show-body {
+  display: grid;
+  gap: 1px;
+  flex: 1;
+  min-width: 0;
+}
+.turn-show-body strong {
+  font-size: 12.5px;
+  line-height: 1.25;
+}
+.turn-show-cta {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--accent);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+

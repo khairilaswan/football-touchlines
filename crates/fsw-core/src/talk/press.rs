@@ -922,9 +922,9 @@ pub fn opening(p: &Presser) -> Vec<Turn> {
             _ => "Eight",
         }
     );
-    out.push(Turn { user: false, text: line, tone: Some("room".into()), by_ai: false, note: None, speaker: None, pace: None, mood: None, deltas: Vec::new(), quote: None });
+    out.push(Turn { user: false, text: line, tone: Some("room".into()), by_ai: false, note: None, speaker: None, pace: None, mood: None, deltas: Vec::new(), quote: None, show: None });
     if let (Some(q), Some(r)) = (&p.current, p.asker()) {
-        out.push(Turn { user: false, text: q.text.clone(), tone: None, by_ai: false, note: None, speaker: Some(speaker(r)), pace: None, mood: None, deltas: Vec::new(), quote: q.quote.clone() });
+        out.push(Turn { user: false, text: q.text.clone(), tone: None, by_ai: false, note: None, speaker: Some(speaker(r)), pace: None, mood: None, deltas: Vec::new(), quote: q.quote.clone(), show: None });
     }
     out
 }
@@ -1671,7 +1671,7 @@ pub fn apply(
     let mut stance_saved = None;
     {
         let c = &mut career.talk.conversations[i];
-        c.turns.push(Turn { user: true, text: ans.said.clone(), tone: None, by_ai: false, note: None, speaker: None, pace: None, mood: None, deltas: Vec::new(), quote: None });
+        c.turns.push(Turn { user: true, text: ans.said.clone(), tone: None, by_ai: false, note: None, speaker: None, pace: None, mood: None, deltas: Vec::new(), quote: None, show: None });
         c.turns.push(Turn {
             user: false,
             text: reaction,
@@ -1683,9 +1683,10 @@ pub fn apply(
             mood: None,
             deltas: Vec::new(),
             quote: None,
+            show: None,
         });
         if let Some(room) = &ans.room {
-            c.turns.push(Turn { user: false, text: room.clone(), tone: Some("room".into()), by_ai: false, note: None, speaker: None, pace: None, mood: None, deltas: Vec::new(), quote: None });
+            c.turns.push(Turn { user: false, text: room.clone(), tone: Some("room".into()), by_ai: false, note: None, speaker: None, pace: None, mood: None, deltas: Vec::new(), quote: None, show: None });
         }
         // Journalist cross-talk: on heated/bold/blaming answers, another reporter chimes in (C1.21).
         let fiery = matches!(a, Approach::BlamePlayers | Approach::MindGames | Approach::Confident) || ans.caught.is_some();
@@ -1720,6 +1721,7 @@ pub fn apply(
                     mood: None,
                     deltas: Vec::new(),
                     quote: None,
+                    show: None,
                 });
             }
         }
@@ -1776,6 +1778,7 @@ pub fn apply(
                     mood: None,
                     deltas: Vec::new(),
                     quote: None,
+                    show: None,
                 });
             }
             c.turns.push(Turn {
@@ -1789,6 +1792,7 @@ pub fn apply(
                 mood: None,
                 deltas: Vec::new(),
                 quote: nq.quote.clone(),
+                show: None,
             });
             c.with = Who::Journalist(nr.id);
             c.with_name = nr.name.clone();
@@ -1816,6 +1820,7 @@ pub fn apply(
             mood: None,
             deltas: Vec::new(),
             quote: None,
+            show: None,
         });
         return chat::finish(world, career, conv_id);
     }
@@ -1903,6 +1908,7 @@ pub fn pick_reporter(world: &World, career: &mut Career, conv_id: u32, reporter_
                 mood: None,
                 deltas: Vec::new(),
                 quote: None,
+                show: None,
             });
         }
     }
@@ -1917,6 +1923,7 @@ pub fn pick_reporter(world: &World, career: &mut Career, conv_id: u32, reporter_
         mood: None,
         deltas: Vec::new(),
         quote: nq.quote,
+        show: None,
     });
     c.with = Who::Journalist(nr.id);
     c.with_name = nr.name.clone();

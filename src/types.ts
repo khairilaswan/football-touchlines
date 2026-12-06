@@ -1668,6 +1668,22 @@ export type Approach =
   | "other"
   | "goodbye";
 
+export interface ScreenCue {
+  target: string;
+  label: string;
+  reason?: string | null;
+  auto?: boolean;
+}
+
+export interface ScreenContext {
+  screen: string;
+  player_id?: Id | null;
+  club_id?: Id | null;
+  compare_a?: Id | null;
+  compare_b?: Id | null;
+  user_showing?: boolean;
+}
+
 export interface Turn {
   user: boolean;
   text: string;
@@ -1682,6 +1698,8 @@ export interface Turn {
   deltas?: [string, number][];
   /** Earlier quote being called back by a reporter in a press conference. */
   quote?: string | null;
+  /** Optional screen, player profile, or comparison pulled up during this turn. */
+  show?: ScreenCue | null;
 }
 
 /** Someone in a meeting. */

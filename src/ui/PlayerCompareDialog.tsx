@@ -52,10 +52,12 @@ function radarPolygon(vals: number[], cx: number, cy: number, r: number): string
 export default function PlayerCompareDialog({
   playerAId,
   initialPlayerBId,
+  onChangeB,
   onClose,
 }: {
   playerAId: Id;
   initialPlayerBId?: Id | null;
+  onChangeB?: (id: Id | null) => void;
   onClose: () => void;
 }) {
   const [prefs] = usePrefs();
@@ -72,6 +74,8 @@ export default function PlayerCompareDialog({
   useEffect(() => {
     if (initialPlayerBId) {
       api.playerProfile(initialPlayerBId).then(setB).catch(() => setB(null));
+    } else {
+      setB(null);
     }
   }, [initialPlayerBId]);
 
@@ -121,6 +125,7 @@ export default function PlayerCompareDialog({
   };
 
   const pickB = (id: Id) => {
+    onChangeB?.(id);
     api.playerProfile(id).then(setB).catch(() => {});
   };
 
@@ -175,7 +180,13 @@ export default function PlayerCompareDialog({
                   </div>
                 </div>
               </div>
-              <button className="secondary small" onClick={() => setB(null)}>
+              <button
+                className="secondary small"
+                onClick={() => {
+                  setB(null);
+                  onChangeB?.(null);
+                }}
+              >
                 Change
               </button>
             </div>

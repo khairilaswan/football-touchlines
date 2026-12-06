@@ -1,6 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, money, niceDate, ordinal } from "../../api";
-import type { CareerHeader, LiveStart, Loaded, PlayedMatch, SavedMatchInfo, Stop } from "../../types";
+import type { CareerHeader, LiveStart, Loaded, PlayedMatch, SavedMatchInfo, ScreenContext, Stop, TalkView } from "../../types";
 import Crest from "../../components/Crest";
 import PlayerProfile from "./PlayerProfile";
 import OptionsDialog from "../../ui/OptionsDialog";
@@ -25,7 +25,7 @@ import { useKickfeedRunner } from "../../kickfeed/runner";
 import { useIdleWriting } from "../../speed/idle";
 import SituationAlert from "../../facilities/SituationAlert";
 import { CountUp, useScreenFade } from "../../ui/motion";
-import { ClubLink, CompetitionLink, GameNavProvider } from "../../ui/GameNav";
+import { ClubLink, CompetitionLink, GameNavProvider, type ChatPresentRequest } from "../../ui/GameNav";
 import HolidayDialog from "../../ui/HolidayDialog";
 import ContextMenu from "../../ui/ContextMenu";
 import { CareerModuleProvider } from "../../layout/context";
@@ -120,9 +120,15 @@ export default function CareerScreen({
   const [compDetail, setCompDetail] = useState<{ id: number | null; intlKey: string | null } | null>(null);
   const [compPage, setCompPage] = useState<{ id: number | null; intlKey: string | null } | null>(null);
   const [holidayOpen, setHolidayOpen] = useState(false);
-  const [comparePlayerId, setComparePlayerId] = useState<number | null>(null);
+  const [comparePair, setComparePair] = useState<{ a: number; b?: number | null } | null>(null);
   const [deadlineOpen, setDeadlineOpen] = useState(false);
   const [quickChat, setQuickChat] = useState<TalkKind | null>(null);
+  /** A conversation handed off from a child tab into top-level docked mode so screen switches never unmount it. */
+  const [dockedChat, setDockedChat] = useState<{ id: number; kind: TalkKind; initialView: TalkView } | null>(null);
+  /** The screen the user was on before an NPC switched screens during a conversation. */
+  const [chatReturnTo, setChatReturnTo] = useState<Tab | null>(null);
+  /** True while any ChatDialog is pinned as a side drawer so the career shell reflows beside it. */
+  const [chatDockedLayout, setChatDockedLayout] = useState(false);
   const [kickfeedAuthor, setKickfeedAuthor] = useState<{ kind: "player" | "club"; id: number } | null>(null);
   const [ownPlayerIds, setOwnPlayerIds] = useState<Set<number>>(() => new Set());
   const [scoutClub, setScoutClub] = useState<number | null>(null);
@@ -598,6 +604,78 @@ export default function CareerScreen({
 
   const parkOpenChat = () => window.dispatchEvent(new CustomEvent("fsw-park-chat"));
 
+  /** Navigates to any screen, profile, club, or player comparison requested from a conversation without parking the chat. */
+  const openChatTarget = (target: string) => {
+    const t = target.trim();
+    if (!t) return;
+    if (t.startsWith("player:")) {
+      const id = Number(t.slice(7));
+      if (Number.isFinite(id) && id > 0) {
+        setComparePair(null);
+        setClubPage(null);
+        setPlayer(id);
+      }
+      return;
+    }
+    if (t.startsWith("club:")) {
+      const id = Number(t.slice(5));
+      if (Number.isFinite(id) && id > 0) {
+        setComparePair(null);
+        setPlayer(null);
+        setClubPage(id);
+      }
+      return;
+    }
+    if (t.startsWith("compare:")) {
+      const parts = t.slice(8).split(":").map((x) => Number(x));
+      if (Number.isFinite(parts[0]) && parts[0] > 0) {
+        setPlayer(null);
+        setClubPage(null);
+        setComparePair({ a: parts[0], b: parts.length > 1 && Number.isFinite(parts[1]) && parts[1] > 0 ? parts[1] : null });
+      }
+      return;
+    }
+    if (t.startsWith("an:") && t.includes("|")) {
+      const [sec, sub, rest] = t.slice(3).split("|");
+      let args: Record<string, unknown> = {};
+      if (sec === "dash") args = { q: rest ?? "" };
+      else {
+        try {
+          args = rest ? JSON.parse(rest) : {};
+        } catch {
+          args = {};
+        }
+      }
+      setPlayer(null);
+      setClubPage(null);
+      setComparePair(null);
+      openAnalytics(sec, sub ?? "", args);
+      return;
+    }
+    if ((screens as string[]).includes(t)) {
+      setPlayer(null);
+      setClubPage(null);
+      setComparePair(null);
+      setTab(t as Tab);
+    }
+  };
+
+  const activeScreenCtx: ScreenContext = {
+    screen: tab,
+    player_id: player,
+    club_id: clubPage,
+    compare_a: comparePair?.a ?? null,
+    compare_b: comparePair?.b ?? null,
+  };
+
+  const activeScreenLabel = comparePair
+    ? "Player Comparison"
+    : player !== null
+      ? "Player Profile"
+      : clubPage !== null
+        ? "Club Page"
+        : (labels[tab] ?? tab);
+
   const navValue = {
     openClub: (id: number) => {
       // The club page sits under the player profile, so close the profile and auto-park any open chat.
@@ -613,7 +691,7 @@ export default function CareerScreen({
       if (kind) setQuickChat(kind);
     },
     openHoliday: () => setHolidayOpen(true),
-    openCompare: (id: number) => setComparePlayerId(id),
+    openCompare: (id: number, secondId?: number | null) => setComparePair({ a: id, b: secondId ?? null }),
     openApproach: (id: number) => {
       setPlayer(null);
       setManage(id);
@@ -621,6 +699,28 @@ export default function CareerScreen({
     openKickfeed: (author: { kind: "player" | "club"; id: number }) => setKickfeedAuthor(author),
     openStudio: (target: { kind: "player" | "club"; id: number }) =>
       window.dispatchEvent(new CustomEvent("fsw-studio-open", { detail: { target } })),
+    presentFromChat: (req: ChatPresentRequest) => {
+      if (req.target) {
+        if (!chatReturnTo && req.target !== tab) setChatReturnTo(tab);
+        openChatTarget(req.target);
+      }
+      if (req.handoff) {
+        setDockedChat({ id: req.handoff.convId, kind: req.handoff.kind, initialView: req.handoff.view });
+      }
+    },
+    returnFromChat: () => {
+      if (!chatReturnTo) return;
+      const dest = chatReturnTo;
+      setChatReturnTo(null);
+      setPlayer(null);
+      setClubPage(null);
+      setComparePair(null);
+      setTab(dest);
+    },
+    chatReturnLabel: chatReturnTo && chatReturnTo !== tab ? (labels[chatReturnTo] ?? chatReturnTo) : null,
+    activeScreenCtx,
+    activeScreenLabel,
+    setChatDockedLayout,
   };
 
   const defaultStudioTarget: Target = header.out_of_work ? { kind: "user" } : { kind: "club", id: header.club_id };
@@ -680,8 +780,13 @@ export default function CareerScreen({
               onClose={() => setCompDetail(null)}
             />
           )}
-          {comparePlayerId !== null && (
-            <PlayerCompareDialog playerAId={comparePlayerId} onClose={() => setComparePlayerId(null)} />
+          {comparePair !== null && (
+            <PlayerCompareDialog
+              playerAId={comparePair.a}
+              initialPlayerBId={comparePair.b ?? null}
+              onChangeB={(b) => setComparePair((prev) => (prev ? { ...prev, b } : prev))}
+              onClose={() => setComparePair(null)}
+            />
           )}
           {kickfeedAuthor && (
             <KickfeedAuthorDialog author={kickfeedAuthor} onClose={() => setKickfeedAuthor(null)} />
@@ -746,7 +851,7 @@ export default function CareerScreen({
     <CareerModuleProvider value={moduleCtx}>
     <ContextMenu onNavigate={(t) => setTab(t as Tab)} ownPlayerIds={ownPlayerIds} onToast={setStepNote} />
     <NameIndexProvider refresh={refresh}>
-    <div className={`shell career ${isV3Topbar ? "v3-shell" : ""} ${isV3Sidebar ? "v3-sidebar-shell" : ""} density-${shell.contentDensity} ${liveEditActive ? "has-live-edit" : ""}`} style={shellVars}>
+    <div className={`shell career ${isV3Topbar ? "v3-shell" : ""} ${isV3Sidebar ? "v3-sidebar-shell" : ""} density-${shell.contentDensity} ${liveEditActive ? "has-live-edit" : ""} ${chatDockedLayout ? "chat-docked" : ""}`} style={shellVars}>
       {!isV3Topbar && (
       <aside className="sidebar">
         {shell.showClubBrand && (
@@ -937,7 +1042,12 @@ export default function CareerScreen({
         )}
         <HeaderSlotProvider value={tabSlot}>
         <main className="content" ref={contentRef}>
-          <OpenChatsPill onResume={(c) => setResume({ id: c.id, kind: c.kind })} />
+          <OpenChatsPill
+            onResume={(c) => {
+              if (dockedChat?.id === c.id) setDockedChat(null);
+              setResume({ id: c.id, kind: c.kind });
+            }}
+          />
           {stepNote && (
             <div className="step-note" role="status">
               <div style={{ display: "grid", gap: 8, flex: 1 }}>
@@ -1000,8 +1110,11 @@ export default function CareerScreen({
           {knockChat && (
             <ChatDialog
               kind={knockChat}
+              hostedByCareer
+              onLiveChange={reload}
               onClose={(changed) => {
                 setKnockChat(null);
+                setChatReturnTo(null);
                 if (changed) reload();
               }}
             />
@@ -1056,8 +1169,11 @@ export default function CareerScreen({
       {talk && (
         <ChatDialog
           kind={talk}
+          hostedByCareer
+          onLiveChange={reload}
           onClose={(changed) => {
             setTalk(null);
+            setChatReturnTo(null);
             if (changed) reload();
           }}
         />
@@ -1125,8 +1241,11 @@ export default function CareerScreen({
         <ChatDialog
           kind={resume.kind}
           resumeId={resume.id}
+          hostedByCareer
+          onLiveChange={reload}
           onClose={(changed) => {
             setResume(null);
+            setChatReturnTo(null);
             if (changed) reload();
           }}
         />
@@ -1276,9 +1395,14 @@ export default function CareerScreen({
           />
         </Suspense>
       )}
-      {comparePlayerId !== null && (
+      {comparePair !== null && (
         <Suspense fallback={null}>
-          <PlayerCompareDialog playerAId={comparePlayerId} onClose={() => setComparePlayerId(null)} />
+          <PlayerCompareDialog
+            playerAId={comparePair.a}
+            initialPlayerBId={comparePair.b ?? null}
+            onChangeB={(b) => setComparePair((prev) => (prev ? { ...prev, b } : prev))}
+            onClose={() => setComparePair(null)}
+          />
         </Suspense>
       )}
       {deadlineOpen && (
@@ -1310,9 +1434,28 @@ export default function CareerScreen({
       {quickChat && (
         <ChatDialog
           kind={quickChat}
+          hostedByCareer
+          onLiveChange={reload}
           onClose={(changed) => {
             setQuickChat(null);
+            setChatReturnTo(null);
             if (changed) setRefresh((n) => n + 1);
+          }}
+        />
+      )}
+      {dockedChat && (
+        <ChatDialog
+          key={`docked-${dockedChat.id}`}
+          kind={dockedChat.kind}
+          resumeId={dockedChat.id}
+          initialView={dockedChat.initialView}
+          initialDocked
+          hostedByCareer
+          onLiveChange={reload}
+          onClose={(changed) => {
+            setDockedChat(null);
+            setChatReturnTo(null);
+            if (changed) reload();
           }}
         />
       )}

@@ -253,8 +253,8 @@ export const api = {
   aiStop: () => invoke<AiSettings>("ai_stop"),
   aiTest: (name?: string) => invoke<AiTest>("ai_test", { name: name ?? null }),
   talkStart: (kind: TalkKind) => invoke<TalkView>("talk_start", { kind }),
-  talkSay: (id: number, text: string, approach: Approach | null, tone?: string | null) =>
-    invoke<TalkView>("talk_say", { id, text, approach, tone: tone ?? null }),
+  talkSay: (id: number, text: string, approach: Approach | null, tone?: string | null, screenCtx?: import("./types").ScreenContext | null) =>
+    invoke<TalkView>("talk_say", { id, text, approach, tone: tone ?? null, screenCtx: screenCtx ?? null }),
   talkSuggestReplies: (id: number) => invoke<import("./types").SuggestedReply[]>("talk_suggest_replies", { id }),
   talkFinish: (id: number) => invoke<TalkView>("talk_finish", { id }),
   /** Walk away from a talk face to face or a meeting before the end. */

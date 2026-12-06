@@ -232,3 +232,61 @@ fn an_old_press_conference_does_not_carry_into_the_next() {
     let conv = c.talk.conversations.iter().find(|x| x.id == second).unwrap();
     assert!(!conv.turns.iter().any(|t| t.user), "nothing from the old one");
 }
+
+#[test]
+fn npc_can_open_screens_and_react_to_live_board_edits() {
+    use fsw_core::model::StaffRole;
+    use fsw_core::talk::screen::ScreenContext;
+
+    let (world, mut c, _) = setup(5108);
+    let assman = world
+        .staff
+        .iter()
+        .find(|s| s.club_id == Some(c.club_id) && matches!(s.role, StaffRole::AssistantManager | StaffRole::Coach))
+        .expect("assistant manager or coach")
+        .id;
+    let conv_id = chat::start(&world, &mut c, Kind::Staff { staff: assman }).unwrap();
+
+    // 1. Prompt includes role-scoped show_screen guidance.
+    let plan = chat::prepare_led_with_context(&world, &c, conv_id, "How are we looking tactically?", None, 1, true, None, None).unwrap();
+    assert!(plan.prompt.system.contains("show_screen"), "prompt instructs show_screen");
+    assert!(plan.prompt.system.contains("tactics"), "assistant manager is allowed tactics");
+
+    // 2. NPC pulls up the tactics board via verdict.
+    let ai = NpcReply {
+        reply: "Let's pull up the tactics board — our pressing line is too low.".into(),
+        changes: Some(serde_json::json!({
+            "show_screen": { "target": "tactics", "reason": "Reviewing pressing line" }
+        })),
+        ..NpcReply::default()
+    };
+    let v1 = chat::apply_led_with_context(&world, &mut c, conv_id, "How are we looking tactically?", None, Some(ai), true, None, None).unwrap();
+    let last_npc = v1.conv.turns.last().unwrap();
+    let cue = last_npc.show.as_ref().expect("NPC turn carries tactics screen cue");
+    assert_eq!(cue.target, "tactics");
+    assert!(cue.auto, "face-to-face staff talk auto-presents");
+
+    // 3. Manager edits tactics live while docked and explicitly shows the screen.
+    if let Some(cs) = c.clubs.get_mut(&c.club_id) {
+        cs.tactic.formation = if cs.tactic.formation == "4-2-3-1" { "4-3-3".into() } else { "4-2-3-1".into() };
+        cs.tactic.instructions.pressing = if cs.tactic.instructions.pressing >= 4 { 2 } else { 5 };
+    }
+    let ctx = ScreenContext {
+        screen: "tactics".into(),
+        user_showing: true,
+        ..ScreenContext::default()
+    };
+    let plan2 = chat::prepare_led_with_context(&world, &c, conv_id, "Better like this?", None, 1, true, None, Some(&ctx)).unwrap();
+    assert!(plan2.prompt.system.contains("Live change the manager just made on the board"), "live board diff included in prompt");
+    assert!(plan2.prompt.system.contains("explicitly points to what is on screen"), "user_showing context included");
+
+    let ai2 = NpcReply {
+        reply: "Much sharper — that shape plugs the gap nicely.".into(),
+        changes: Some(serde_json::json!({ "respect": 1 })),
+        ..NpcReply::default()
+    };
+    let v2 = chat::apply_led_with_context(&world, &mut c, conv_id, "Better like this?", None, Some(ai2), true, None, Some(&ctx)).unwrap();
+    let mgr_turn = v2.conv.turns.iter().rev().find(|t| t.user).expect("manager turn");
+    assert_eq!(mgr_turn.show.as_ref().map(|s| s.target.as_str()), Some("tactics"), "manager turn records shown screen badge");
+}
+

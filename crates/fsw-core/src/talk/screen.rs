@@ -1,0 +1,933 @@
+//! Conversation screen cues & live board collaboration.
+//!
+//! Lets NPCs pull up a relevant screen, profile, or side-by-side comparison
+//! during a conversation (both AI-led via `changes.show_screen` and classic
+//! rule-based triggers), while keeping each role restricted to screens they
+//! would realistically have access to.
+//!
+//! Also supports the reverse direction: summarizing what the manager is
+//! currently looking at (including live Tactics/Training edits made while the
+//! chat is docked side-by-side, or a Player Compare / KickFeed / Data Hub view
+//! the manager explicitly shows to the NPC).
+
+use serde::{Deserialize, Serialize};
+
+use super::chat::{Approach, Conversation, Kind};
+use super::comms::Method;
+use super::mentions::MentionKind;
+use crate::career::agenda;
+use crate::career::Career;
+use crate::model::{Id, StaffRole, World};
+
+/// A screen, profile, or comparison that an NPC (or manager) puts up during a talk.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ScreenCue {
+    /// Canonical target key understood by the career shell:
+    /// - Career tab/sub-tab keys: `"tactics"`, `"page:prep"`, `"training"`,
+    ///   `"page:medical"`, `"an:opposition"`, `"recruitment"`, `"page:finances"`,
+    ///   `"kickfeed"`, `"dynamics"`, `"academy"`, `"board"`, `"facilities"`, etc.
+    /// - Entity / spotlight targets: `"player:<id>"`, `"club:<id>"`,
+    ///   `"compare:<idA>:<idB>"`.
+    pub target: String,
+    /// Short human-friendly label for the UI card & dock header.
+    pub label: String,
+    /// Optional 1-line caption explaining why it was pulled up.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    /// True when the UI may auto-dock & open the screen (face-to-face / meetings);
+    /// false when it should appear only as a clickable card (phone, press, or manager-shown badge).
+    #[serde(default)]
+    pub auto: bool,
+}
+
+/// What the manager currently has open beside (or behind) the conversation window.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ScreenContext {
+    /// Current career tab key (e.g. `"tactics"`, `"training"`, `"page:medical"`).
+    #[serde(default)]
+    pub screen: String,
+    /// Open player profile overlay, if any.
+    #[serde(default)]
+    pub player_id: Option<Id>,
+    /// Open club page overlay, if any.
+    #[serde(default)]
+    pub club_id: Option<Id>,
+    /// Open player comparison dialog pair, if any.
+    #[serde(default)]
+    pub compare_a: Option<Id>,
+    #[serde(default)]
+    pub compare_b: Option<Id>,
+    /// True when the manager explicitly clicked "Show this to [NPC]" for this turn.
+    #[serde(default)]
+    pub user_showing: bool,
+}
+
+/// Lightweight snapshot of live tactical & training board settings taken between
+/// turns so docked conversations can notice edits the manager just made.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct BoardSnapshot {
+    pub formation: String,
+    pub mentality: u8,
+    pub pressing: u8,
+    pub line_height: u8,
+    pub tempo: u8,
+    pub width: u8,
+    pub directness: u8,
+    pub lineup: Vec<Option<Id>>,
+    pub tomorrow_sessions: Vec<String>,
+    pub light_load_count: usize,
+}
+
+impl BoardSnapshot {
+    pub fn capture(world: &World, career: &Career) -> Self {
+        let mut snap = BoardSnapshot::default();
+        if let Some(cs) = career.clubs.get(&career.club_id) {
+            let t = &cs.tactic;
+            snap.formation = t.formation.clone();
+            snap.mentality = t.instructions.mentality;
+            snap.pressing = t.instructions.pressing;
+            snap.line_height = t.instructions.line_height;
+            snap.tempo = t.instructions.tempo;
+            snap.width = t.instructions.width;
+            snap.directness = t.instructions.directness;
+            snap.lineup = t.lineup.clone();
+        }
+        let tomorrow_wd = usize::from(career.date.add_days(1).weekday()) % 7;
+        if let Some(day) = career.training.schedule.get(tomorrow_wd) {
+            snap.tomorrow_sessions = day.iter().map(|s| format!("{s:?}")).collect();
+        }
+        snap.light_load_count = world
+            .squad(career.club_id)
+            .filter(|p| {
+                career
+                    .training
+                    .players
+                    .get(&p.id)
+                    .is_some_and(|pt| matches!(pt.load, crate::career::training::PlayerLoad::Light))
+            })
+            .count();
+        snap
+    }
+
+    /// Describes tactical/training changes made since `prev`, if any.
+    pub fn diff(&self, prev: &BoardSnapshot, world: &World) -> Option<String> {
+        let mut parts: Vec<String> = Vec::new();
+        if !prev.formation.is_empty() && prev.formation != self.formation {
+            parts.push(format!("formation {} -> {}", prev.formation, self.formation));
+        }
+        let cmp = |label: &str, a: u8, b: u8, out: &mut Vec<String>| {
+            if a != b {
+                out.push(format!("{label} {a} -> {b}"));
+            }
+        };
+        cmp("mentality", prev.mentality, self.mentality, &mut parts);
+        cmp("pressing", prev.pressing, self.pressing, &mut parts);
+        cmp("defensive line", prev.line_height, self.line_height, &mut parts);
+        cmp("tempo", prev.tempo, self.tempo, &mut parts);
+        cmp("width", prev.width, self.width, &mut parts);
+        cmp("directness", prev.directness, self.directness, &mut parts);
+        if prev.lineup != self.lineup && !prev.lineup.is_empty() && !self.lineup.is_empty() {
+            let mut swaps = Vec::new();
+            for (idx, (old, new)) in prev.lineup.iter().zip(self.lineup.iter()).enumerate() {
+                if old != new {
+                    let old_n = old.and_then(|id| world.player(id)).map(|p| p.person.full_name()).unwrap_or_else(|| "auto".into());
+                    let new_n = new.and_then(|id| world.player(id)).map(|p| p.person.full_name()).unwrap_or_else(|| "auto".into());
+                    swaps.push(format!("slot {}: {} -> {}", idx + 1, old_n, new_n));
+                    if swaps.len() >= 2 {
+                        break;
+                    }
+                }
+            }
+            if !swaps.is_empty() {
+                parts.push(format!("lineup ({})", swaps.join(", ")));
+            }
+        }
+        if prev.tomorrow_sessions != self.tomorrow_sessions && !self.tomorrow_sessions.is_empty() {
+            parts.push(format!("tomorrow's training -> {}", self.tomorrow_sessions.join(", ")));
+        }
+        if prev.light_load_count != self.light_load_count {
+            parts.push(format!("players on light training load: {} -> {}", prev.light_load_count, self.light_load_count));
+        }
+        (!parts.is_empty()).then(|| parts.join("; "))
+    }
+}
+
+/// Human-friendly label for any known career screen key.
+pub fn screen_label(key: &str) -> &'static str {
+    match key {
+        "tactics" => "Tactics · Pitch & Shape",
+        "page:prep" => "Tactics · Match Prep",
+        "page:style" => "Tactics · Style & Identity",
+        "page:roles" => "Tactics · Role Library",
+        "training" => "Training · Weekly Plan",
+        "page:develop" => "Training · Development",
+        "squad" => "First-Team Squad",
+        "page:medical" => "Medical Room",
+        "states" => "Player States & Fatigue",
+        "page:registration" => "Squad Registration",
+        "page:captaincy" => "Captaincy",
+        "page:discipline" => "Squad Discipline",
+        "dynamics" => "Dressing Room Dynamics",
+        "academy" => "Youth Academy",
+        "page:u21" => "U21 / Reserves",
+        "page:u18" => "U18 Squad",
+        "fixtures" => "Fixtures",
+        "calendar" => "Calendar",
+        "tables" => "League Tables",
+        "cups" => "Cups & Europe",
+        "saved" => "Saved Replays",
+        "an:dash" => "Data Hub · Dashboard",
+        "an:match" => "Data Hub · Match Report",
+        "an:player" => "Data Hub · Player Analysis",
+        "an:team" => "Data Hub · Team Analysis",
+        "an:opposition" => "Data Hub · Opposition Report",
+        "an:fsw" => "Data Hub · Insights",
+        "stats" => "Stat Finder",
+        "transfers" => "Transfer Market",
+        "page:deals" => "Deal Room",
+        "page:contracts" => "Squad Contracts",
+        "page:loans" => "Loan Army",
+        "recruitment" => "Scouting & Recruitment",
+        "board" => "Board & Objectives",
+        "info" => "Club Info",
+        "page:vision" => "Club Vision",
+        "page:finances" => "Club Finances",
+        "page:fairplay" => "Financial Fair Play",
+        "club" => "Commercial & Sponsors",
+        "facilities" => "Club Facilities",
+        "staff" => "Backroom Staff",
+        "duties" => "Staff Responsibilities",
+        "schedule" => "Diary & Schedule",
+        "kickfeed" => "KickFeed",
+        "news" => "News",
+        "home" => "Home Desk",
+        "inbox" => "Inbox",
+        "contacts" => "Contacts",
+        _ => "Screen",
+    }
+}
+
+/// Screens this NPC is realistically allowed to pull up, based on their role.
+pub fn allowed_screens(world: &World, conv: &Conversation) -> Vec<&'static str> {
+    match conv.kind {
+        Kind::Staff { staff } => {
+            let role = world.staff.iter().find(|s| s.id == staff).map(|s| s.role);
+            match role {
+                Some(StaffRole::AssistantManager | StaffRole::Manager | StaffRole::NationalCoach) => vec![
+                    "tactics", "page:prep", "page:style", "training", "squad", "page:medical", "states", "dynamics", "an:opposition", "an:match", "fixtures", "tables",
+                ],
+                Some(StaffRole::Coach | StaffRole::GoalkeepingCoach | StaffRole::SetPieceCoach) => {
+                    vec!["tactics", "page:prep", "page:roles", "training", "page:develop", "squad", "an:match"]
+                }
+                Some(StaffRole::FitnessCoach | StaffRole::Physio | StaffRole::HeadPhysio | StaffRole::SportsScientist | StaffRole::HeadOfSportsScience) => {
+                    vec!["page:medical", "states", "training", "squad", "facilities"]
+                }
+                Some(StaffRole::Analyst | StaffRole::HeadPerformanceAnalyst) => {
+                    vec!["an:opposition", "an:match", "an:team", "an:player", "an:fsw", "stats", "tactics", "saved", "tables"]
+                }
+                Some(StaffRole::Scout | StaffRole::ChiefScout | StaffRole::RecruitmentAnalyst) => {
+                    vec!["recruitment", "transfers", "page:deals", "stats", "an:player"]
+                }
+                Some(StaffRole::DirectorOfFootball | StaffRole::TechnicalDirector) => {
+                    vec!["transfers", "recruitment", "page:deals", "page:contracts", "page:loans", "squad", "page:finances", "staff", "duties", "page:vision"]
+                }
+                Some(StaffRole::LoanManager) => vec!["page:loans", "academy", "page:u21", "squad", "transfers"],
+                Some(StaffRole::YouthCoach | StaffRole::HeadOfYouthDevelopment) => {
+                    vec!["academy", "page:u21", "page:u18", "page:develop", "training", "facilities"]
+                }
+                Some(StaffRole::FinanceDirector | StaffRole::CommercialDirector | StaffRole::ChiefExecutive | StaffRole::ViceChairman | StaffRole::NonExecutiveDirector) => {
+                    vec!["page:finances", "page:fairplay", "club", "board", "page:vision", "facilities", "page:contracts"]
+                }
+                None => vec!["tactics", "training", "squad", "page:medical", "recruitment"],
+            }
+        }
+        Kind::Player { .. } => vec!["tactics", "training", "page:develop", "page:medical", "dynamics", "page:contracts", "page:loans", "kickfeed", "an:player"],
+        Kind::Agent { .. } => vec!["page:contracts", "transfers", "page:deals", "an:player"],
+        Kind::Owner { .. } => vec!["board", "page:vision", "page:finances", "page:fairplay", "club", "facilities", "tables", "fixtures"],
+        Kind::Team => vec!["tactics", "training", "tables", "fixtures", "dynamics", "page:prep"],
+        Kind::Guardian { .. } => vec!["academy", "page:u18", "page:develop", "facilities", "schedule"],
+        Kind::Press { .. } => vec!["tables", "news", "kickfeed", "fixtures"],
+    }
+}
+
+fn allows_entity_spotlight(kind: Kind) -> bool {
+    !matches!(kind, Kind::Press { .. })
+}
+
+/// Compact 1-line prompt instruction telling an AI-led NPC which screens it may open.
+pub fn prompt_hint(world: &World, conv: &Conversation) -> String {
+    if matches!(conv.kind, Kind::Press { .. }) {
+        return String::new();
+    }
+    let list = allowed_screens(world, conv);
+    if list.is_empty() {
+        return String::new();
+    }
+    let extra = if matches!(conv.kind, Kind::Staff { .. } | Kind::Agent { .. } | Kind::Player { .. }) {
+        ", or \"player:<Full Name>\", \"compare:<Name A>|<Name B>\", \"club:<Club Name>\""
+    } else {
+        ""
+    };
+    format!(
+        "If you want to pull up a screen or board to illustrate your point (ONLY when genuinely helpful, not on casual chatter), set changes.show_screen to one of: [{}]{extra} (or {{\"target\": \"...\", \"reason\": \"short label\"}}).",
+        list.join(", ")
+    )
+}
+
+/// Maps forgiving LLM strings or aliases to a canonical screen key.
+fn alias_screen(raw: &str) -> Option<&'static str> {
+    let k = raw.trim().to_lowercase().replace([' ', '-'], "_");
+    match k.as_str() {
+        "tactics" | "tactic" | "tactics_board" | "formation" | "shape" | "pitch" | "lineup" => Some("tactics"),
+        "page:prep" | "prep" | "match_prep" | "set_pieces" => Some("page:prep"),
+        "page:style" | "style" | "identity" => Some("page:style"),
+        "page:roles" | "roles" | "role_library" => Some("page:roles"),
+        "training" | "weekly_plan" | "workload" | "sessions" => Some("training"),
+        "page:develop" | "develop" | "development" | "individual_training" => Some("page:develop"),
+        "squad" | "first_team" | "team" => Some("squad"),
+        "page:medical" | "medical" | "medical_room" | "injuries" | "injury" | "physio" => Some("page:medical"),
+        "states" | "player_states" | "fitness" | "fatigue" | "jadedness" => Some("states"),
+        "page:registration" | "registration" => Some("page:registration"),
+        "page:captaincy" | "captaincy" => Some("page:captaincy"),
+        "page:discipline" | "discipline" => Some("page:discipline"),
+        "dynamics" | "dressing_room" | "morale" | "hierarchy" | "mentoring" => Some("dynamics"),
+        "academy" | "youth" | "youth_academy" | "intake" => Some("academy"),
+        "page:u21" | "u21" | "reserves" => Some("page:u21"),
+        "page:u18" | "u18" => Some("page:u18"),
+        "fixtures" | "schedule_matches" | "matches" => Some("fixtures"),
+        "calendar" => Some("calendar"),
+        "tables" | "table" | "league_table" | "standings" => Some("tables"),
+        "cups" | "europe" => Some("cups"),
+        "saved" | "replays" | "replay" => Some("saved"),
+        "an:dash" | "analytics" | "data_hub" | "dashboard" => Some("an:dash"),
+        "an:match" | "match_report" | "match_analysis" => Some("an:match"),
+        "an:player" | "player_analysis" | "player_stats" => Some("an:player"),
+        "an:team" | "team_analysis" => Some("an:team"),
+        "an:opposition" | "opposition" | "opposition_report" | "next_opponent" => Some("an:opposition"),
+        "an:fsw" | "insights" => Some("an:fsw"),
+        "stats" | "stat_finder" | "statlab" => Some("stats"),
+        "transfers" | "transfer_market" | "market" => Some("transfers"),
+        "page:deals" | "deals" | "deal_room" => Some("page:deals"),
+        "page:contracts" | "contracts" | "contract" => Some("page:contracts"),
+        "page:loans" | "loans" | "loan" => Some("page:loans"),
+        "recruitment" | "scouting" | "scout" | "shortlist" => Some("recruitment"),
+        "board" | "objectives" | "boardroom" => Some("board"),
+        "info" | "club_info" => Some("info"),
+        "page:vision" | "vision" | "club_vision" => Some("page:vision"),
+        "page:finances" | "finances" | "finance" | "budget" | "wages" => Some("page:finances"),
+        "page:fairplay" | "fairplay" | "ffp" => Some("page:fairplay"),
+        "club" | "commercial" | "sponsors" => Some("club"),
+        "facilities" | "stadium" | "training_ground" => Some("facilities"),
+        "staff" | "backroom" => Some("staff"),
+        "duties" | "responsibilities" => Some("duties"),
+        "schedule" | "diary" => Some("schedule"),
+        "kickfeed" | "social" | "social_media" => Some("kickfeed"),
+        "news" | "headlines" => Some("news"),
+        _ => None,
+    }
+}
+
+fn find_player(world: &World, career: &Career, conv: &Conversation, query: &str) -> Option<(Id, String)> {
+    let q = query.trim().trim_start_matches('@');
+    if q.is_empty() {
+        return None;
+    }
+    if let Ok(id) = q.parse::<Id>() {
+        return world.player(id).map(|p| (p.id, p.person.full_name()));
+    }
+    let ql = q.to_lowercase();
+    // 1. Prefer players already mentioned in this conversation.
+    for m in conv.mentions.iter().rev().filter(|m| m.kind == MentionKind::Player) {
+        if m.label.to_lowercase() == ql || m.label.to_lowercase().contains(&ql) {
+            if let Some(p) = world.player(m.id) {
+                return Some((p.id, p.person.full_name()));
+            }
+        }
+    }
+    // 2. Prefer own squad players.
+    if let Some(p) = world.squad(career.club_id).find(|p| p.person.full_name().to_lowercase() == ql) {
+        return Some((p.id, p.person.full_name()));
+    }
+    if let Some(p) = world
+        .squad(career.club_id)
+        .find(|p| p.person.last_name.to_lowercase() == ql || p.person.full_name().to_lowercase().contains(&ql))
+    {
+        return Some((p.id, p.person.full_name()));
+    }
+    // 3. Fall back to exact full name anywhere in the world.
+    world
+        .players
+        .iter()
+        .find(|p| p.person.full_name().to_lowercase() == ql)
+        .map(|p| (p.id, p.person.full_name()))
+}
+
+fn find_club(world: &World, conv: &Conversation, query: &str) -> Option<(Id, String)> {
+    let q = query.trim().trim_start_matches('@');
+    if q.is_empty() {
+        return None;
+    }
+    if let Ok(id) = q.parse::<Id>() {
+        return world.club(id).map(|c| (c.id, c.name.clone()));
+    }
+    let ql = q.to_lowercase();
+    for m in conv.mentions.iter().rev().filter(|m| m.kind == MentionKind::Club) {
+        if m.label.to_lowercase() == ql || m.label.to_lowercase().contains(&ql) {
+            if let Some(c) = world.club(m.id) {
+                return Some((c.id, c.name.clone()));
+            }
+        }
+    }
+    world
+        .clubs
+        .iter()
+        .find(|c| c.name.to_lowercase() == ql || c.short_name.to_lowercase() == ql)
+        .map(|c| (c.id, c.name.clone()))
+}
+
+fn can_auto_present(conv: &Conversation) -> bool {
+    !matches!(conv.kind, Kind::Press { .. }) && matches!(conv.method, Method::FaceToFace | Method::TeamMeeting)
+}
+
+/// Validates and resolves an NPC's requested `show_screen` target against their role allowlist.
+pub fn resolve_cue(
+    world: &World,
+    career: &Career,
+    conv: &Conversation,
+    raw_target: &str,
+    reason: Option<String>,
+) -> Option<ScreenCue> {
+    let raw = raw_target.trim();
+    if raw.is_empty() {
+        return None;
+    }
+    let auto = can_auto_present(conv);
+    let clean_reason = reason
+        .map(|s| s.trim().chars().take(90).collect::<String>())
+        .filter(|s| !s.is_empty());
+
+    // Entity spotlights: player:<id|name>, club:<id|name>, compare:<a|b>
+    let lower = raw.to_lowercase();
+    if allows_entity_spotlight(conv.kind) {
+        if let Some(rest) = lower.strip_prefix("player:").map(|_| &raw[7..]) {
+            let (id, name) = find_player(world, career, conv, rest)?;
+            return Some(ScreenCue {
+                target: format!("player:{id}"),
+                label: format!("Player · {name}"),
+                reason: clean_reason,
+                auto,
+            });
+        }
+        if let Some(rest) = lower.strip_prefix("club:").map(|_| &raw[5..]) {
+            let (id, name) = find_club(world, conv, rest)?;
+            return Some(ScreenCue {
+                target: format!("club:{id}"),
+                label: format!("Club · {name}"),
+                reason: clean_reason,
+                auto,
+            });
+        }
+        if let Some(rest) = lower.strip_prefix("compare:").map(|_| &raw[8..]) {
+            let sep = if rest.contains('|') {
+                '|'
+            } else if rest.contains(',') {
+                ','
+            } else if rest.contains(':') {
+                ':'
+            } else {
+                ' '
+            };
+            let mut parts = rest.split(sep).map(str::trim).filter(|s| !s.is_empty());
+            let first = parts.next()?;
+            let second = parts.next();
+            let (id_a, name_a) = find_player(world, career, conv, first)?;
+            if let Some(sec) = second {
+                if let Some((id_b, name_b)) = find_player(world, career, conv, sec) {
+                    if id_a != id_b {
+                        return Some(ScreenCue {
+                            target: format!("compare:{id_a}:{id_b}"),
+                            label: format!("Compare · {name_a} vs {name_b}"),
+                            reason: clean_reason,
+                            auto,
+                        });
+                    }
+                }
+            }
+            return Some(ScreenCue {
+                target: format!("compare:{id_a}"),
+                label: format!("Compare · {name_a}"),
+                reason: clean_reason,
+                auto,
+            });
+        }
+    }
+
+    let canonical = alias_screen(raw)?;
+    let allowed = allowed_screens(world, conv);
+    if !allowed.contains(&canonical) {
+        return None;
+    }
+    Some(ScreenCue {
+        target: canonical.to_string(),
+        label: screen_label(canonical).to_string(),
+        reason: clean_reason,
+        auto,
+    })
+}
+
+/// Deterministic screen cue inference for Classic mode (AI off) or explicit
+/// approaches/keywords when the model did not return a `show_screen` directive.
+pub fn infer_classic_cue(
+    world: &World,
+    _career: &Career,
+    conv: &Conversation,
+    approach: Approach,
+    user_text: &str,
+) -> Option<ScreenCue> {
+    if matches!(conv.kind, Kind::Press { .. }) {
+        return None;
+    }
+    let tl = user_text.to_lowercase();
+    let allowed = allowed_screens(world, conv);
+    let make = |key: &'static str, reason: &str| -> Option<ScreenCue> {
+        if !allowed.contains(&key) {
+            return None;
+        }
+        Some(ScreenCue {
+            target: key.to_string(),
+            label: screen_label(key).to_string(),
+            reason: Some(reason.to_string()),
+            auto: can_auto_present(conv),
+        })
+    };
+
+    // 1. Two mentioned players + comparison language -> Player Compare!
+    let player_mentions: Vec<(Id, String)> = conv
+        .mentions
+        .iter()
+        .rev()
+        .filter(|m| m.kind == MentionKind::Player)
+        .map(|m| (m.id, m.label.clone()))
+        .collect();
+    if (tl.contains("compare") || tl.contains("versus") || tl.contains(" vs ")) && allows_entity_spotlight(conv.kind) {
+        let mut unique: Vec<(Id, String)> = Vec::new();
+        for p in &player_mentions {
+            if !unique.iter().any(|u| u.0 == p.0) {
+                unique.push(p.clone());
+            }
+            if unique.len() == 2 {
+                break;
+            }
+        }
+        if unique.len() == 2 {
+            return Some(ScreenCue {
+                target: format!("compare:{}:{}", unique[1].0, unique[0].0),
+                label: format!("Compare · {} vs {}", unique[1].1, unique[0].1),
+                reason: Some("Side-by-side comparison".into()),
+                auto: can_auto_present(conv),
+            });
+        }
+        if let Kind::Agent { player } | Kind::Player { player } = conv.kind {
+            if let Some(other) = player_mentions.iter().find(|(id, _)| *id != player) {
+                if let Some(p) = world.player(player) {
+                    return Some(ScreenCue {
+                        target: format!("compare:{player}:{}", other.0),
+                        label: format!("Compare · {} vs {}", p.person.full_name(), other.1),
+                        reason: Some("Side-by-side comparison".into()),
+                        auto: can_auto_present(conv),
+                    });
+                }
+            }
+        }
+    }
+
+    // 2. Explicit approach buttons.
+    match approach {
+        Approach::DiscussTactics => return make("tactics", "Reviewing formation & tactical setup"),
+        Approach::AskReport | Approach::ScoutRequest | Approach::ChallengeRating => {
+            if let Some((pid, name)) = player_mentions.first() {
+                return Some(ScreenCue {
+                    target: format!("player:{pid}"),
+                    label: format!("Player · {name}"),
+                    reason: Some("Reviewing player report".into()),
+                    auto: can_auto_present(conv),
+                });
+            }
+            return make("recruitment", "Reviewing scouting reports");
+        }
+        Approach::AskBudget => return make("page:finances", "Reviewing club budgets & finances"),
+        _ => {}
+    }
+
+    // 3. Clear topic cues in the manager's words.
+    if tl.contains("tactic") || tl.contains("formation") || tl.contains("lineup") || tl.contains("shape") || tl.contains("press") || tl.contains("set piece") {
+        if tl.contains("set piece") || tl.contains("match prep") {
+            if let Some(c) = make("page:prep", "Checking match prep & set pieces") {
+                return Some(c);
+            }
+        }
+        if let Some(c) = make("tactics", "Pulling up the tactics board") {
+            return Some(c);
+        }
+    }
+    if tl.contains("opposition") || tl.contains("next opponent") || tl.contains("scout the opponent") {
+        if let Some(c) = make("an:opposition", "Pulling up the opposition report") {
+            return Some(c);
+        }
+    }
+    if tl.contains("injur") || tl.contains("physio") || tl.contains("medical") {
+        if let Some(c) = make("page:medical", "Checking the medical room") {
+            return Some(c);
+        }
+    }
+    if tl.contains("tired") || tl.contains("fatigue") || tl.contains("jaded") || tl.contains("workload") || tl.contains("fitness") {
+        if let Some(c) = make("states", "Checking player fitness & fatigue") {
+            return Some(c);
+        }
+        if let Some(c) = make("training", "Reviewing training workload") {
+            return Some(c);
+        }
+    }
+    if tl.contains("training") || tl.contains("session") || tl.contains("drills") {
+        if let Some(c) = make("training", "Reviewing the weekly training plan") {
+            return Some(c);
+        }
+    }
+    if tl.contains("budget") || tl.contains("finance") || tl.contains("wage bill") || tl.contains("ffp") || tl.contains("fair play") {
+        if tl.contains("ffp") || tl.contains("fair play") {
+            if let Some(c) = make("page:fairplay", "Checking Financial Fair Play") {
+                return Some(c);
+            }
+        }
+        if let Some(c) = make("page:finances", "Reviewing club finances") {
+            return Some(c);
+        }
+    }
+    if tl.contains("facilit") || tl.contains("stadium") || tl.contains("training ground") {
+        if let Some(c) = make("facilities", "Reviewing club facilities") {
+            return Some(c);
+        }
+    }
+    if tl.contains("academy") || tl.contains("youth") || tl.contains("u18") || tl.contains("u21") || tl.contains("prospect") {
+        if let Some(c) = make("academy", "Checking the youth academy") {
+            return Some(c);
+        }
+    }
+    if tl.contains("kickfeed") || tl.contains("social media") || tl.contains("post online") {
+        if let Some(c) = make("kickfeed", "Checking KickFeed") {
+            return Some(c);
+        }
+    }
+    if tl.contains("dressing room") || tl.contains("hierarchy") || tl.contains("mentoring") || tl.contains("clique") {
+        if let Some(c) = make("dynamics", "Checking dressing room dynamics") {
+            return Some(c);
+        }
+    }
+    if tl.contains("shortlist") || tl.contains("scout") || tl.contains("transfer target") {
+        if let Some(c) = make("recruitment", "Checking scouting & shortlist") {
+            return Some(c);
+        }
+    }
+    if tl.contains("league table") || tl.contains("standings") {
+        if let Some(c) = make("tables", "Checking the league table") {
+            return Some(c);
+        }
+    }
+    None
+}
+
+/// Screen cue for raising an agenda topic in a staff, team, or board meeting.
+pub fn cue_for_topic(topic: agenda::Topic) -> Option<ScreenCue> {
+    let (target, reason) = match topic {
+        agenda::Topic::TrainingReview => ("training", "Reviewing training & workload"),
+        agenda::Topic::Recruitment => ("recruitment", "Reviewing scouting & recruitment"),
+        agenda::Topic::Medical => ("page:medical", "Medical room update"),
+        agenda::Topic::Facilities => ("facilities", "Reviewing facility plans"),
+        agenda::Topic::AskFunds => ("page:finances", "Reviewing club budgets"),
+        agenda::Topic::Progress | agenda::Topic::Ambitions => ("board", "Reviewing board objectives"),
+        agenda::Topic::SetTargets => ("tables", "Reviewing league standings & targets"),
+        agenda::Topic::Rally => ("fixtures", "Looking ahead to the upcoming fixtures"),
+        _ => return None,
+    };
+    Some(ScreenCue {
+        target: target.to_string(),
+        label: screen_label(target).to_string(),
+        reason: Some(reason.to_string()),
+        auto: true,
+    })
+}
+
+/// Builds a concise `ScreenCue` badge for the manager's own turn when they
+/// click "Show this screen to [NPC]".
+pub fn user_shown_cue(world: &World, ctx: &ScreenContext) -> Option<ScreenCue> {
+    if !ctx.user_showing {
+        return None;
+    }
+    if let (Some(a), Some(b)) = (ctx.compare_a, ctx.compare_b) {
+        if a != b {
+            let na = world.player(a).map(|p| p.person.full_name()).unwrap_or_else(|| format!("#{a}"));
+            let nb = world.player(b).map(|p| p.person.full_name()).unwrap_or_else(|| format!("#{b}"));
+            return Some(ScreenCue {
+                target: format!("compare:{a}:{b}"),
+                label: format!("Showed comparison · {na} vs {nb}"),
+                reason: None,
+                auto: false,
+            });
+        }
+    }
+    if let Some(pid) = ctx.player_id {
+        let name = world.player(pid).map(|p| p.person.full_name()).unwrap_or_else(|| format!("#{pid}"));
+        return Some(ScreenCue {
+            target: format!("player:{pid}"),
+            label: format!("Showed profile · {name}"),
+            reason: None,
+            auto: false,
+        });
+    }
+    if let Some(cid) = ctx.club_id {
+        let name = world.club(cid).map(|c| c.name.clone()).unwrap_or_else(|| format!("#{cid}"));
+        return Some(ScreenCue {
+            target: format!("club:{cid}"),
+            label: format!("Showed club · {name}"),
+            reason: None,
+            auto: false,
+        });
+    }
+    if !ctx.screen.trim().is_empty() {
+        return Some(ScreenCue {
+            target: ctx.screen.clone(),
+            label: format!("Showed · {}", screen_label(&ctx.screen)),
+            reason: None,
+            auto: false,
+        });
+    }
+    None
+}
+
+fn player_brief(world: &World, career: &Career, pid: Id) -> Option<String> {
+    let p = world.player(pid)?;
+    let st = career.players.get(&pid);
+    let apps = st.map(|s| s.apps).unwrap_or(0);
+    let goals = st.map(|s| s.goals).unwrap_or(0);
+    let assists = st.map(|s| s.assists).unwrap_or(0);
+    let avg = st.filter(|s| s.apps > 0).map(|s| format!("{:.2} avg", s.rating_sum / f32::from(s.apps))).unwrap_or_else(|| "no rating".into());
+    let cond = st.map(|s| (s.condition * 100.0).round() as u32).unwrap_or(100);
+    let wage = p.contract.as_ref().map(|c| format!("£{}/wk", c.wage_weekly)).unwrap_or_else(|| "no contract".into());
+    let age = p.person.birth_date.age_on(career.date);
+    Some(format!(
+        "{} ({:?}, age {}, {apps} apps, {goals}G/{assists}A, {avg}, {cond}% fit, {wage})",
+        p.person.full_name(),
+        p.position,
+        age,
+    ))
+}
+
+/// Summarizes what is currently on the manager's screen beside the chat, plus
+/// any live Tactics/Training edits made since the previous turn.
+pub fn context_note(world: &World, career: &Career, conv: &Conversation, ctx: Option<&ScreenContext>) -> String {
+    let mut lines: Vec<String> = Vec::new();
+
+    // 1. Live board diff (works whenever the manager edits tactics/training while talking).
+    let now_snap = BoardSnapshot::capture(world, career);
+    if let Some(prev) = conv.board_snapshot.as_ref() {
+        if let Some(diff) = now_snap.diff(prev, world) {
+            lines.push(format!("Live change the manager just made on the board while talking: {diff}. React directly to this change."));
+        }
+    }
+
+    let Some(ctx) = ctx else {
+        return lines.join("\n");
+    };
+
+    let verb = if ctx.user_showing {
+        "The manager explicitly points to what is on screen right now and asks you to look at it"
+    } else {
+        "Currently open beside this conversation"
+    };
+
+    // 2. Player Comparison overlay.
+    if let (Some(a), Some(b)) = (ctx.compare_a, ctx.compare_b) {
+        if a != b {
+            if let (Some(ba), Some(bb)) = (player_brief(world, career, a), player_brief(world, career, b)) {
+                lines.push(format!("{verb}: side-by-side comparison — {ba} VS {bb}."));
+                return lines.join("\n");
+            }
+        }
+    }
+
+    // 3. Player Profile overlay.
+    if let Some(pid) = ctx.player_id {
+        if let Some(brief) = player_brief(world, career, pid) {
+            lines.push(format!("{verb}: player profile of {brief}."));
+            return lines.join("\n");
+        }
+    }
+
+    // 4. Club Page overlay.
+    if let Some(cid) = ctx.club_id {
+        if let Some(c) = world.club(cid) {
+            lines.push(format!("{verb}: club page of {} (reputation {}).", c.name, c.reputation));
+            return lines.join("\n");
+        }
+    }
+
+    // 5. Active Career Screen.
+    let screen = ctx.screen.as_str();
+    if screen.is_empty() {
+        return lines.join("\n");
+    }
+    let detail: Option<String> = match screen {
+        "tactics" | "page:prep" | "page:style" | "page:roles" => career.clubs.get(&career.club_id).map(|cs| {
+            let t = &cs.tactic;
+            format!(
+                "formation {}, mentality {}, pressing {}, line height {}, tempo {}, width {}",
+                t.formation, t.instructions.mentality, t.instructions.pressing, t.instructions.line_height, t.instructions.tempo, t.instructions.width
+            )
+        }),
+        "training" | "page:develop" => {
+            let tom = if now_snap.tomorrow_sessions.is_empty() {
+                "Rest".to_string()
+            } else {
+                now_snap.tomorrow_sessions.join(", ")
+            };
+            Some(format!("tomorrow's sessions: {tom}; {} players on light load", now_snap.light_load_count))
+        }
+        "page:medical" | "states" => {
+            let injured: Vec<String> = world
+                .squad(career.club_id)
+                .filter_map(|p| {
+                    let days = career.players.get(&p.id).map(|s| s.injury_days).unwrap_or(0);
+                    (days > 0).then(|| format!("{} ({days}d)", p.person.full_name()))
+                })
+                .take(4)
+                .collect();
+            let tired: Vec<String> = world
+                .squad(career.club_id)
+                .filter_map(|p| {
+                    let cond = career.players.get(&p.id).map(|s| s.condition).unwrap_or(1.0);
+                    (cond < 0.82).then(|| format!("{} ({}%)", p.person.full_name(), (cond * 100.0).round() as u32))
+                })
+                .take(4)
+                .collect();
+            Some(format!(
+                "injured: {}; fatigued: {}",
+                if injured.is_empty() { "none".into() } else { injured.join(", ") },
+                if tired.is_empty() { "none".into() } else { tired.join(", ") }
+            ))
+        }
+        "page:finances" | "page:fairplay" | "club" | "board" => world.club(career.club_id).map(|c| {
+            let conf = career.clubs.get(&career.club_id).map(|cs| cs.board_confidence.round() as i32).unwrap_or(50);
+            format!(
+                "balance £{}, transfer budget £{}, wage budget £{}/wk, board confidence {}%",
+                c.finances.balance, c.finances.transfer_budget, c.finances.wage_budget_weekly, conf
+            )
+        }),
+        "kickfeed" => {
+            let recent: Vec<String> = career
+                .kickfeed
+                .posts
+                .iter()
+                .rev()
+                .take(2)
+                .map(|p| format!("\"{}\"", p.text.chars().take(70).collect::<String>()))
+                .collect();
+            (!recent.is_empty()).then(|| format!("latest posts: {}", recent.join(" | ")))
+        }
+        "recruitment" | "transfers" | "page:deals" => Some(format!(
+            "{} shortlisted targets, {} active transfer deals",
+            career.market.shortlist.len(),
+            career.market.deals.len()
+        )),
+        _ => None,
+    };
+
+    if ctx.user_showing || detail.is_some() {
+        match detail {
+            Some(d) => lines.push(format!("{verb}: {} ({d}).", screen_label(screen))),
+            None => lines.push(format!("{verb}: {}.", screen_label(screen))),
+        }
+    }
+    lines.join("\n")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::career::{self, Career, Seat};
+    use crate::model::StaffRole;
+    use crate::talk::chat;
+    use crate::{generate, Pack};
+
+    fn fixture() -> (World, Career) {
+        let pack = Pack::england();
+        let mut w = generate(&pack, 42);
+        let cid = w.clubs[0].id;
+        let c = career::new_career(&mut w, cid, Seat::club(false, true)).unwrap();
+        (w, c)
+    }
+
+    #[test]
+    fn role_allowlists_gate_screens_cleanly() {
+        let (w, mut c) = fixture();
+        let physio = w.staff.iter().find(|s| s.club_id == Some(c.club_id) && matches!(s.role, StaffRole::Physio | StaffRole::HeadPhysio | StaffRole::FitnessCoach));
+        if let Some(s) = physio {
+            let id = chat::start(&w, &mut c, Kind::Staff { staff: s.id }).unwrap();
+            let conv = c.talk.conversations.iter().find(|x| x.id == id).unwrap();
+            // Physio can open medical room and training, but not finances.
+            assert!(resolve_cue(&w, &c, conv, "medical", Some("Checking knocks".into())).is_some_and(|q| q.target == "page:medical" && q.auto));
+            assert!(resolve_cue(&w, &c, conv, "page:finances", None).is_none());
+        }
+        let owner_id = w.club(c.club_id).unwrap().owner_id;
+        let id = chat::start(&w, &mut c, Kind::Owner { owner: owner_id }).unwrap();
+        let conv = c.talk.conversations.iter().find(|x| x.id == id).unwrap();
+        assert!(resolve_cue(&w, &c, conv, "finances", None).is_some_and(|q| q.target == "page:finances"));
+        assert!(resolve_cue(&w, &c, conv, "tactics", None).is_none());
+    }
+
+    #[test]
+    fn resolves_player_compare_by_name_and_respects_phone_auto_flag() {
+        let (w, mut c) = fixture();
+        let squad: Vec<_> = w.squad(c.club_id).take(2).collect();
+        let a = squad[0];
+        let b = squad[1];
+        let id = chat::start_with(
+            &w,
+            &mut c,
+            Kind::Agent { player: a.id },
+            chat::Opening { method: Method::Phone, subject: super::super::comms::Subject::Contract, urgent: false },
+        )
+        .unwrap();
+        let conv = c.talk.conversations.iter().find(|x| x.id == id).unwrap();
+        let cue = resolve_cue(
+            &w,
+            &c,
+            conv,
+            &format!("compare:{}|{}", a.person.full_name(), b.person.full_name()),
+            Some("Wage & stats comparison".into()),
+        )
+        .expect("compare cue");
+        assert_eq!(cue.target, format!("compare:{}:{}", a.id, b.id));
+        assert!(!cue.auto, "phone calls should show a clickable card rather than auto-hijacking");
+    }
+
+    #[test]
+    fn board_snapshot_detects_live_tactics_edits() {
+        let (w, mut c) = fixture();
+        let before = BoardSnapshot::capture(&w, &c);
+        if let Some(cs) = c.clubs.get_mut(&c.club_id) {
+            cs.tactic.formation = "4-2-3-1".into();
+            cs.tactic.instructions.pressing = (cs.tactic.instructions.pressing + 2).min(5);
+        }
+        let after = BoardSnapshot::capture(&w, &c);
+        let diff = after.diff(&before, &w).expect("diff detected");
+        assert!(diff.contains("4-2-3-1") || diff.contains("pressing"));
+    }
+
+    #[test]
+    fn meeting_topics_produce_screen_cues() {
+        assert_eq!(cue_for_topic(agenda::Topic::Medical).map(|q| q.target), Some("page:medical".into()));
+        assert_eq!(cue_for_topic(agenda::Topic::TrainingReview).map(|q| q.target), Some("training".into()));
+        assert_eq!(cue_for_topic(agenda::Topic::Recruitment).map(|q| q.target), Some("recruitment".into()));
+        assert_eq!(cue_for_topic(agenda::Topic::Facilities).map(|q| q.target), Some("facilities".into()));
+    }
+}

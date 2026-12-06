@@ -191,6 +191,9 @@ pub struct Turn {
     /// Optional previous quote being called back in a press conference (C1.21).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub quote: Option<String>,
+    /// Optional screen, profile, or comparison pulled up during this turn.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub show: Option<super::screen::ScreenCue>,
 }
 
 /// How someone took an exchange, from what it moved: -2 (angry) to +2
@@ -296,6 +299,9 @@ pub struct Conversation {
     /// per-chat caps in [`super::verdict`]).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub ai_moved: BTreeMap<String, f64>,
+    /// Snapshot of tactical/training board taken at start or last turn so docked talks notice live edits.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub board_snapshot: Option<super::screen::BoardSnapshot>,
 }
 
 /// A meeting: several people in one conversation. Each reply comes from
@@ -991,6 +997,7 @@ fn begin(world: &World, career: &mut Career, kind: Kind, opening: Opening, check
         state: None,
         presser: None,
         ai_moved: BTreeMap::new(),
+        board_snapshot: Some(super::screen::BoardSnapshot::capture(world, career)),
     };
     for r in &fit.reasons {
         conv.log.push(LogEntry { kind: LogKind::Info, text: r.clone() });
@@ -1016,6 +1023,7 @@ fn begin(world: &World, career: &mut Career, kind: Kind, opening: Opening, check
                 mood: Some(-1),
                 deltas: Vec::new(),
                 quote: None,
+                show: None,
             });
             conv.summary = Some(w.reason);
             push_conv(career, conv);
@@ -1152,6 +1160,7 @@ fn begin(world: &World, career: &mut Career, kind: Kind, opening: Opening, check
         mood: None,
         deltas: Vec::new(),
         quote: None,
+        show: None,
     });
     push_conv(career, conv);
     Ok(id)
@@ -1170,7 +1179,7 @@ fn push_conv(career: &mut Career, conv: Conversation) {
 pub fn note_in(career: &mut Career, conv_id: u32, user_line: Option<String>, reply: Option<String>, log: Option<LogEntry>) {
     let Some(c) = career.talk.conversations.iter_mut().find(|c| c.id == conv_id && c.open) else { return };
     if let Some(u) = user_line {
-        c.turns.push(Turn { user: true, text: u, tone: None, by_ai: false, note: None, speaker: None, pace: None, mood: None, deltas: Vec::new(), quote: None });
+        c.turns.push(Turn { user: true, text: u, tone: None, by_ai: false, note: None, speaker: None, pace: None, mood: None, deltas: Vec::new(), quote: None, show: None });
     }
     if let Some(r) = reply {
         let speaker = c.room.as_ref().and_then(|room| {
@@ -1178,7 +1187,7 @@ pub fn note_in(career: &mut Career, conv_id: u32, user_line: Option<String>, rep
             room.members.iter().find(|m| m.who == focus && !m.left).map(|m| m.name.clone())
         });
         let note = log.as_ref().map(|l| l.text.clone()).filter(|t| *t != r);
-        c.turns.push(Turn { user: false, text: r, tone: None, by_ai: false, note, speaker, pace: None, mood: None, deltas: Vec::new(), quote: None });
+        c.turns.push(Turn { user: false, text: r, tone: None, by_ai: false, note, speaker, pace: None, mood: None, deltas: Vec::new(), quote: None, show: None });
     }
     if let Some(l) = log {
         c.log.push(l);
@@ -1926,11 +1935,26 @@ pub fn prepare_led_with_tone(
     led: bool,
     user_tone: Option<&str>,
 ) -> Result<Plan, String> {
+    prepare_led_with_context(world, career, conv_id, text, approach, level, led, user_tone, None)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn prepare_led_with_context(
+    world: &World,
+    career: &Career,
+    conv_id: u32,
+    text: &str,
+    approach: Option<Approach>,
+    level: u8,
+    led: bool,
+    user_tone: Option<&str>,
+    screen_ctx: Option<&super::screen::ScreenContext>,
+) -> Result<Plan, String> {
     let i = conv_index(career, conv_id)?;
     let (legacy_tone, clean_text) = parse_user_tone(text);
     let tone = user_tone.filter(|s| !s.trim().is_empty()).or(legacy_tone);
     if led && career.talk.conversations[i].presser.is_none() {
-        return prepare_ai_led(world, career, i, clean_text, approach, level, tone);
+        return prepare_ai_led(world, career, i, clean_text, approach, level, tone, screen_ctx);
     }
     if career.talk.conversations[i].presser.is_some() {
         let conv = &career.talk.conversations[i];
@@ -1950,6 +1974,11 @@ pub fn prepare_led_with_tone(
     let mut extra = turn_extra(world, career, conv, clean_text, &o);
     if let Some(t) = tone {
         extra.push_str(&format!("\nThe manager spoke in a {t} tone."));
+    }
+    let ctx_note = super::screen::context_note(world, career, conv, screen_ctx);
+    if !ctx_note.is_empty() {
+        extra.push('\n');
+        extra.push_str(&ctx_note);
     }
     if let (Some(ad), Some(room)) = (addr.as_ref(), mentioned.room.as_ref()) {
         if ad.how.personal() {
@@ -1975,6 +2004,7 @@ pub fn prepare_led_with_tone(
     Ok(Plan { approach: a, prompt, fallback, led: false })
 }
 
+#[allow(clippy::too_many_arguments)]
 fn prepare_ai_led(
     world: &World,
     career: &Career,
@@ -1983,6 +2013,7 @@ fn prepare_ai_led(
     approach: Option<Approach>,
     level: u8,
     user_tone: Option<&str>,
+    screen_ctx: Option<&super::screen::ScreenContext>,
 ) -> Result<Plan, String> {
     let mentioned = with_mentions(world, career, &career.talk.conversations[i], text);
     // No keyword reading for the verdict itself; use a lightweight topic hint purely
@@ -1995,6 +2026,16 @@ fn prepare_ai_led(
     // Only used if the model fails: then the game's own rules run instead.
     let fallback = template_reply(world, career, conv, &resolve(world, career, conv, resolve_approach(conv, text, approach)));
     let mut extra = led_extra(world, career, conv, text, approach, user_tone);
+    let ctx_note = super::screen::context_note(world, career, conv, screen_ctx);
+    if !ctx_note.is_empty() {
+        extra.push('\n');
+        extra.push_str(&ctx_note);
+    }
+    let hint = super::screen::prompt_hint(world, conv);
+    if !hint.is_empty() {
+        extra.push('\n');
+        extra.push_str(&hint);
+    }
     if let (Some(ad), Some(room)) = (addr.as_ref(), mentioned.room.as_ref()) {
         if ad.how.personal() {
             extra.push_str(&format!("\nThe manager is speaking to you in particular ({}).", ad.how.label()));
@@ -2233,6 +2274,22 @@ pub fn apply_led_with_tone(
     led: bool,
     explicit_tone: Option<&str>,
 ) -> Result<ConversationView, String> {
+    apply_led_with_context(world, career, conv_id, text, approach, ai, led, explicit_tone, None)
+}
+
+/// [`apply_led_with_tone`] with live screen context (docked view & two-way evidence sharing).
+#[allow(clippy::too_many_arguments)]
+pub fn apply_led_with_context(
+    world: &World,
+    career: &mut Career,
+    conv_id: u32,
+    text: &str,
+    approach: Option<Approach>,
+    ai: Option<NpcReply>,
+    led: bool,
+    explicit_tone: Option<&str>,
+    screen_ctx: Option<&super::screen::ScreenContext>,
+) -> Result<ConversationView, String> {
     let i = conv_index(career, conv_id)?;
     let (legacy_tone, clean_text) = parse_user_tone(text);
     let user_tone = explicit_tone.filter(|s| !s.trim().is_empty()).or(legacy_tone);
@@ -2269,6 +2326,7 @@ pub fn apply_led_with_tone(
     let fallback = template_reply(world, career, &conv, &o);
     let said = user_line(&conv, clean_text, a);
     let mut npc_ends = false;
+    let mut npc_show: Option<super::screen::ScreenCue> = None;
     // The model's verdict, read and capped (AI-led chats only).
     let mut led_patience = 0;
     let mut led_notes: Vec<String> = Vec::new();
@@ -2283,9 +2341,26 @@ pub fn apply_led_with_tone(
             .or(recovered_changes.as_ref())
             .and_then(|c| super::verdict::read(c, conv.kind));
         if let Some(v) = verdict {
+            if let Some(draft) = v.show_screen.as_ref() {
+                npc_show = super::screen::resolve_cue(world, career, &conv, &draft.target, draft.reason.clone());
+            }
             led_patience = apply_verdict(world, career, i, speaker, &conv, &said, &v, &mut o, &mut npc_ends, &mut led_notes);
         }
     }
+    if npc_show.is_none() {
+        // Classic mode (AI off) or explicit approach/topic trigger when AI didn't emit a screen cue.
+        let infer_approach = if led { approach.unwrap_or(Approach::Other) } else { a };
+        if !led || matches!(infer_approach, Approach::DiscussTactics | Approach::AskReport | Approach::ScoutRequest | Approach::AskBudget) {
+            npc_show = super::screen::infer_classic_cue(world, career, &conv, infer_approach, clean_text);
+        }
+    }
+    // Avoid redundantly auto-opening the exact same screen the manager is already looking at.
+    if let (Some(cue), Some(ctx)) = (npc_show.as_mut(), screen_ctx) {
+        if cue.target == ctx.screen && ctx.player_id.is_none() && ctx.club_id.is_none() && ctx.compare_a.is_none() {
+            cue.auto = false;
+        }
+    }
+    let user_show = screen_ctx.and_then(|ctx| super::screen::user_shown_cue(world, ctx));
     // Classic-mode tone nudge only when the turn already moved something (prevents
     // spamming empty/insulting lines for free boosts or shielding trust drops, C1.4).
     if !led {
@@ -2658,6 +2733,7 @@ pub fn apply_led_with_tone(
                             mood: Some(-1),
                             deltas: Vec::new(),
                             quote: None,
+                            show: None,
                         });
                         rm::cost(world, career, lead, Reaction::Nudge, title.as_deref());
                         career.talk.conversations[i].state = Some("wants to wrap up".into());
@@ -2693,6 +2769,7 @@ pub fn apply_led_with_tone(
                             mood: Some(-2),
                             deltas: Vec::new(),
                             quote: None,
+                            show: None,
                         });
                         let ids: Vec<Who> = live.iter().map(|m| m.who).collect();
                         for w in ids {
@@ -2783,16 +2860,31 @@ pub fn apply_led_with_tone(
                     mood: Some(asd.mood.signum() as i8),
                     deltas: Vec::new(),
                     quote: None,
+                    show: None,
                 },
             );
         }
     }
+    let next_board = super::screen::BoardSnapshot::capture(world, career);
     {
         let c = &mut career.talk.conversations[i];
+        c.board_snapshot = Some(next_board);
         if a != Approach::Other && !c.used.contains(&a) {
             c.used.push(a);
         }
-        c.turns.push(Turn { user: true, text: said, tone: user_tone.map(str::to_string), by_ai: false, note: None, speaker: None, pace: None, mood: None, deltas: Vec::new(), quote: None });
+        c.turns.push(Turn {
+            user: true,
+            text: said,
+            tone: user_tone.map(str::to_string),
+            by_ai: false,
+            note: None,
+            speaker: None,
+            pace: None,
+            mood: None,
+            deltas: Vec::new(),
+            quote: None,
+            show: user_show,
+        });
         let speaker = c.room.as_ref().map(|_| conv.with_name.clone());
         let npc_tone = tone.or_else(|| {
             felt.map(|m| match m {
@@ -2832,6 +2924,7 @@ pub fn apply_led_with_tone(
             mood: felt,
             deltas: turn_deltas,
             quote: None,
+            show: npc_show,
         });
         c.turns.extend(extra_turns);
     }
@@ -3892,6 +3985,7 @@ pub fn walk_out(world: &World, career: &mut Career, conv_id: u32) -> Result<Conv
             mood: None,
             deltas: Vec::new(),
             quote: None,
+            show: None,
         });
     }
     close(world, career, conv_id, true)
@@ -4046,6 +4140,7 @@ pub fn open_meeting(world: &World, career: &mut Career, e: &agenda::Entry) -> Re
         state: None,
         presser: None,
         ai_moved: BTreeMap::new(),
+        board_snapshot: Some(super::screen::BoardSnapshot::capture(world, career)),
     };
     let mut rng = Rng::new(career.seed ^ hash_str(&format!("conv-{id}-open")));
     let key = match base {
@@ -4065,6 +4160,7 @@ pub fn open_meeting(world: &World, career: &mut Career, e: &agenda::Entry) -> Re
         mood: None,
         deltas: Vec::new(),
         quote: None,
+        show: None,
     });
     push_conv(career, conv);
     agenda::spend_talk(career, agenda::MEETING_HALF());
@@ -4142,6 +4238,7 @@ pub fn start_mediation(world: &World, career: &mut Career, player_a: Id, player_
         state: None,
         presser: None,
         ai_moved: BTreeMap::new(),
+        board_snapshot: Some(super::screen::BoardSnapshot::capture(world, career)),
     };
     conv.turns.push(Turn {
         user: false,
@@ -4154,6 +4251,7 @@ pub fn start_mediation(world: &World, career: &mut Career, player_a: Id, player_
         mood: None,
         deltas: Vec::new(),
         quote: None,
+        show: None,
     });
     conv.turns.push(Turn {
         user: false,
@@ -4166,6 +4264,7 @@ pub fn start_mediation(world: &World, career: &mut Career, player_a: Id, player_
         mood: None,
         deltas: Vec::new(),
         quote: None,
+        show: None,
     });
     if conv.timed {
         agenda::spend_talk(career, agenda::CHAT_HALF());
@@ -4206,6 +4305,7 @@ pub fn note_raised(career: &mut Career, conv_id: u32, topic: agenda::Topic, item
         mood: None,
         deltas: Vec::new(),
         quote: None,
+        show: None,
     });
     c.turns.push(Turn {
         user: false,
@@ -4218,6 +4318,7 @@ pub fn note_raised(career: &mut Career, conv_id: u32, topic: agenda::Topic, item
         mood: None,
         deltas: Vec::new(),
         quote: None,
+        show: super::screen::cue_for_topic(topic),
     });
     c.log.push(LogEntry { kind: LogKind::Action, text: format!("{item}: {outcome}") });
     if let Some(r) = c.room.as_mut() {
