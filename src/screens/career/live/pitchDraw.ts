@@ -727,9 +727,18 @@ export function drawPlayer2D(
     overdrafting?: boolean;
     diving: boolean;
     label?: string | null;
+    /** A moment's body language: arms up for a goal, jumping with the
+     * scorer, hands on head, or down on the grass after a foul. */
+    pose?: PlayerPose;
+    /** Animation clock for the pose (replay frames). */
+    tick?: number;
   },
 ) {
-  const { x, y, r, angle, fill, edge, inkColor, number, isCarrier, fitness, energy, energyCap = 1, overdrafting = false, diving, label } = opts;
+  const { x, y: y0, r: r0, angle, fill, edge, inkColor, number, isCarrier, fitness, energy, energyCap = 1, overdrafting = false, diving, label, pose, tick = 0 } = opts;
+  const wave = Math.sin(tick * 0.5);
+  // A jumping player is drawn a little bigger at the top of each jump.
+  const r = pose === "jump" ? r0 * (1 + 0.14 * Math.abs(wave)) : r0;
+  const y = pose === "jump" || pose === "arms_up" ? y0 - Math.abs(wave) * r0 * 0.25 : y0;
   ctx.save();
 
   // Possession halo under the ball carrier.
@@ -775,6 +784,29 @@ export function drawPlayer2D(
   ctx.fillStyle = "rgba(0, 0, 0, 0.28)";
   ctx.fill();
 
+  if (pose === "down") {
+    // Lying on the grass: a long, flat body with the head at one end.
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(angle);
+    ctx.beginPath();
+    ctx.ellipse(0, 0, r * 1.45, r * 0.62, 0, 0, Math.PI * 2);
+    ctx.fillStyle = fill;
+    ctx.fill();
+    ctx.lineWidth = Math.max(1.2, r / 5);
+    ctx.strokeStyle = edge;
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(r * 1.45, 0, r * 0.34, 0, Math.PI * 2);
+    ctx.fillStyle = "rgba(18, 18, 22, 0.55)";
+    ctx.fill();
+    ctx.restore();
+    if (label) drawTokenLabel(ctx, x, y, r, label, isCarrier);
+    ctx.restore();
+    return;
+  }
+  if (pose === "arms_up") drawArms(ctx, x, y, r, "celebrate", 0, wave, fill);
+
   // Rotated top-down shoulders & torso.
   ctx.save();
   ctx.translate(x, y);
@@ -811,18 +843,27 @@ export function drawPlayer2D(
   ctx.fillStyle = inkColor;
   ctx.fillText(String(number), x, y + 0.5);
 
+  if (pose === "hands_head") drawArms(ctx, x, y, r, "despair", 0, wave, edge);
+
   // Surname label beneath token.
-  if (label) {
-    const fs = Math.max(9, Math.round(r * 0.95));
-    ctx.font = `600 ${fs}px system-ui, sans-serif`;
-    const tw = ctx.measureText(label).width;
-    const py = y + r + fs * 0.72;
-    ctx.fillStyle = "rgba(10, 18, 14, 0.74)";
-    ctx.fillRect(x - tw / 2 - 3, py - fs * 0.56, tw + 6, fs * 1.12);
-    ctx.fillStyle = isCarrier ? "#fde047" : "#f8fafc";
-    ctx.fillText(label, x, py);
-  }
+  if (label) drawTokenLabel(ctx, x, y, r, label, isCarrier);
   ctx.restore();
+}
+
+/** What a player's body is doing for a moment, drawn on his token. */
+export type PlayerPose = "arms_up" | "jump" | "hands_head" | "down";
+
+function drawTokenLabel(ctx: CanvasRenderingContext2D, x: number, y: number, r: number, label: string, isCarrier: boolean) {
+  const fs = Math.max(9, Math.round(r * 0.95));
+  ctx.font = `600 ${fs}px system-ui, sans-serif`;
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  const tw = ctx.measureText(label).width;
+  const py = y + r + fs * 0.72;
+  ctx.fillStyle = "rgba(10, 18, 14, 0.74)";
+  ctx.fillRect(x - tw / 2 - 3, py - fs * 0.56, tw + 6, fs * 1.12);
+  ctx.fillStyle = isCarrier ? "#fde047" : "#f8fafc";
+  ctx.fillText(label, x, py);
 }
 
 /** Persistent physical positions of the Referee & 2 Assistant Referees (in screen-oriented pitch metres). */

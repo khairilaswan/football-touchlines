@@ -25,6 +25,7 @@ import {
   type OfficialsState,
   type PitchFx,
   type WarmingSub,
+  type PlayerPose,
   type BenchSide,
   type ManagerPose,
   type SubBoard,
@@ -1289,6 +1290,43 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
     // Recent save / shot triggers goalkeeper dive arms visual.
     const recentSave = events.some((e) => (e.kind.type === "save" || e.kind.type === "shot") && viewFrame >= e.frame - fps * 0.4 && viewFrame <= e.frame + fps * 1.1);
     const liveMap = new Map(shown.players.map((lp) => [lp.id, lp]));
+    // Body language for the moment: the scorer's arms up and team-mates
+    // jumping with him, the beaten keeper's hands on his head, a booked
+    // player's hands on his head, a fouled player down on the grass.
+    const poses = new Map<number, PlayerPose>();
+    {
+      const since = (f: number) => (viewFrame - f) / fps;
+      const fresh = (f: number, secs: number) => f <= viewFrame && since(f) <= secs;
+      for (const n of notes) {
+        if (n.kind.type === "foul" && fresh(n.frame, 2)) {
+          const vi = slots.indexOf(n.kind.victim);
+          if (vi >= 0) poses.set(vi, "down");
+        }
+      }
+      for (const e of events) {
+        if ((e.kind.type === "yellow" || e.kind.type === "red") && fresh(e.frame, 3)) {
+          const ci = slots.indexOf(e.kind.player);
+          if (ci >= 0) poses.set(ci, "hands_head");
+        }
+      }
+      for (const e of events) {
+        if (e.kind.type !== "goal" || !fresh(e.frame, 10)) continue;
+        const si = slots.indexOf(e.kind.scorer);
+        if (e.kind.own_goal) {
+          if (si >= 0) poses.set(si, "hands_head");
+          continue;
+        }
+        const keeper = (1 - e.team) * 11;
+        if (since(e.frame) <= 6) poses.set(keeper, "hands_head");
+        const sc = si >= 0 ? coords[si] : null;
+        if (si >= 0) poses.set(si, "arms_up");
+        if (!sc) continue;
+        for (let k = e.team * 11 + 1; k < e.team * 11 + 11; k++) {
+          const c = coords[k];
+          if (k !== si && c && (c.xm - sc.xm) ** 2 + (c.ym - sc.ym) ** 2 < 4.5 ** 2) poses.set(k, "jump");
+        }
+      }
+    }
 
     for (let i = 0; i < 22; i++) {
       const cPos = coords[i];
@@ -1328,6 +1366,8 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
         overdrafting: lp?.overdrafting ?? false,
         diving,
         label,
+        pose: poses.get(i),
+        tick: viewFrame,
       });
     }
     // Live toggleable FIFA Law 11 offside line(s)

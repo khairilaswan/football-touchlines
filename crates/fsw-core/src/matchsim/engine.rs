@@ -414,6 +414,13 @@ crate::knobs! {
     SUB_WARM_LIFT: f32 = 0.12;
     /// Warming up for longer than this costs a little energy.
     SUB_WARM_TOO_LONG: f32 = 25.0;
+    /// Seconds a goal is celebrated before the players go back for the
+    /// kick-off (more for an equaliser or a lead, less when well ahead).
+    CELEBRATE_SECONDS: f32 = 8.0;
+    /// Metres the scorer runs off towards the corner flag.
+    CELEBRATE_RUN: f32 = 20.0;
+    /// Team-mates within this many metres of the scorer run to join him.
+    CELEBRATE_JOIN: f32 = 35.0;
     /// Seconds after a goal or sending-off during which a shout has full effect.
     SHOUT_BIG_WINDOW: f32 = 120.0;
     /// Share of a shout's effect when it comes too soon after the last one.
@@ -865,6 +872,16 @@ enum RestartKind {
     Penalty,
 }
 
+/// A goal being celebrated in the dead time before the kick-off: the scorer
+/// runs off towards the corner flag and the team-mates near him join him.
+#[derive(Clone, Copy)]
+struct Celebration {
+    team: usize,
+    scorer: usize,
+    spot: (f32, f32),
+    until: f32,
+}
+
 /// Play has stopped and is waiting for this.
 #[derive(Clone)]
 struct Restart {
@@ -1035,6 +1052,8 @@ struct Engine {
     /// before going on. A human manager's commands fill it, and a computer
     /// manager warms up the men he may bring on.
     bench_prep: Vec<SubPrep>,
+    /// The goal being celebrated, until the players go back for the kick-off.
+    celebration: Option<Celebration>,
     /// Records for tactical analysis.
     an: MatchAnalysis,
     /// The set piece being played out, for its record: index and clock.
@@ -1285,6 +1304,7 @@ impl Engine {
             ai_base: [None, None],
             ai_def_sub_done: [false; 2],
             bench_prep: Vec::new(),
+            celebration: None,
             an: MatchAnalysis::new(),
             sp_record: None,
             shot_header: false,
@@ -6212,6 +6232,34 @@ mod tests {
             }
         }
         assert!(seen, "no injury on the managed side in any seed");
+    }
+
+    #[test]
+    fn scorers_celebrate_and_team_mates_join_them() {
+        let mut seen = 0;
+        for seed in [3, 7, 11, 19] {
+            let mut e = Engine::new(sheet(1), sheet(2), conditions(seed), false);
+            let mut goals = 0;
+            while e.period <= 2 && seen < 3 {
+                e.tick();
+                if e.goals[0] + e.goals[1] == goals {
+                    continue;
+                }
+                goals = e.goals[0] + e.goals[1];
+                let Some(c) = e.celebration else { continue };
+                let start = e.pos(c.scorer);
+                let near: Vec<usize> = e.on_pitch(c.team).into_iter().filter(|&i| i != c.scorer && e.agents[i].slot.position != GK && dist(e.pos(i), start) < 25.0).collect();
+                let gap_before: f32 = near.iter().map(|&i| dist(e.pos(i), e.pos(c.scorer))).sum();
+                for _ in 0..(6 * HZ) {
+                    e.tick();
+                }
+                assert!(dist(e.pos(c.scorer), c.spot) < 2.5, "the scorer runs off to his spot: {:?} -> {:?}, at {:?}", start, c.spot, e.pos(c.scorer));
+                let gap_after: f32 = near.iter().map(|&i| dist(e.pos(i), e.pos(c.scorer))).sum();
+                assert!(near.is_empty() || gap_after < gap_before, "team-mates go to him");
+                seen += 1;
+            }
+        }
+        assert!(seen > 0, "some goal was celebrated");
     }
 
     #[test]

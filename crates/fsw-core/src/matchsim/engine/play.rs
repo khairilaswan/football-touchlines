@@ -1423,7 +1423,61 @@ impl Engine {
         if let Some(r) = self.restart.as_mut() {
             r.ball_at = self.clock + wait * 0.6;
         }
+        self.celebration = if own_goal { None } else { Some(self.celebration_for(team, scorer)) };
         self.place_for_restart();
+    }
+
+    /// How `scorer` celebrates: a run towards the nearest corner flag at the
+    /// end he attacks, for longer when the goal levels the game or puts his
+    /// side ahead, and longer still late on; briefly when his side was
+    /// already well ahead.
+    fn celebration_for(&self, team: usize, scorer: usize) -> Celebration {
+        let (l, w) = (self.length(), self.width());
+        let from = self.pos(scorer);
+        let corner = (self.attack_goal_x(team), if from.1 < w / 2.0 { 0.0 } else { w });
+        let d = dist(from, corner).max(0.1);
+        let run = CELEBRATE_RUN().min((d - 3.0).max(0.0));
+        let spot = (
+            (from.0 + (corner.0 - from.0) / d * run).clamp(1.5, l - 1.5),
+            (from.1 + (corner.1 - from.1) / d * run).clamp(1.5, w - 1.5),
+        );
+        // The goal is already counted.
+        let lead = i16::from(self.goals[team]) - i16::from(self.goals[1 - team]);
+        let mut secs = CELEBRATE_SECONDS();
+        if lead == 0 || lead == 1 {
+            secs += 2.0;
+        }
+        if self.minute().0 >= 80 {
+            secs += 1.0;
+        }
+        if lead >= 3 {
+            secs = CELEBRATE_SECONDS() * 0.6;
+        }
+        Celebration { team, scorer, spot, until: self.clock + secs }
+    }
+
+    /// Where a player of the scoring side goes while a goal is celebrated:
+    /// the scorer to his spot, team-mates near him to join him. `None` for
+    /// everyone else (the keeper, players far away, the side that conceded),
+    /// who head back for the kick-off as usual.
+    fn celebrating(&self, c: Celebration, i: usize) -> Option<(usize, (f32, f32), f32)> {
+        let a = &self.agents[i];
+        if a.team != c.team || a.slot.position == GK || !self.agents[c.scorer].on_pitch {
+            return None;
+        }
+        let max = self.max_speed(i);
+        if i == c.scorer {
+            return Some((i, c.spot, max * 0.9));
+        }
+        let him = self.pos(c.scorer);
+        let d = dist(self.pos(i), him);
+        if d > CELEBRATE_JOIN() {
+            return None;
+        }
+        // Gather round him rather than on top of him.
+        let ang = (i % 11) as f32 * 0.57;
+        let to = (him.0 + ang.cos() * 1.3, him.1 + ang.sin() * 1.3);
+        Some((i, to, (d * 1.2).clamp(WALK_SPEED(), max * 0.85)))
     }
 
     fn out_of_play(&mut self, last_team: usize, at: (f32, f32)) {
@@ -5067,7 +5121,12 @@ impl Engine {
                 break;
             }
         }
+        let party = self.celebration.filter(|c| self.clock < c.until);
         for (i, t, fixed) in at {
+            if let Some(m) = party.and_then(|c| self.celebrating(c, i)) {
+                moves.push(m);
+                continue;
+            }
             let t = if fixed { t } else { self.restart_drift(i, t) };
             let max = self.max_speed(i);
             let mut speed = if i == taker {
