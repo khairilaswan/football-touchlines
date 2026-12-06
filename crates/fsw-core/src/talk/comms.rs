@@ -264,6 +264,8 @@ pub enum PromiseSpec {
     SignPosition { position: crate::model::Position },
     /// Open contract talks for `player` before the due date.
     NewContract { player: Id },
+    /// Submit a formal transfer bid for external `player` before the due date.
+    MakeBid { player: Id },
     /// Do not sell `player` before the due date.
     NoSale { player: Id },
     /// Conditional target: e.g. score `target` goals in `games` appearances for `reward`.
@@ -912,6 +914,15 @@ pub fn daily(world: &World, career: &mut Career) {
                 PromiseSpec::NewContract { player } => {
                     let offered = career.talk.negotiations.iter().any(|n| n.player == player && n.opened >= c.made && !n.rounds.is_empty());
                     if offered {
+                        changes.push((i, CommitStatus::Kept));
+                    } else if c.due.is_some_and(|d| d < today) {
+                        changes.push((i, CommitStatus::Broken));
+                    }
+                }
+                PromiseSpec::MakeBid { player } => {
+                    let bid_submitted = career.market.deals.iter().any(|d| d.player_id == player && d.to == club && d.created >= c.made)
+                        || world.player(player).is_some_and(|x| x.club_id == Some(club));
+                    if bid_submitted {
                         changes.push((i, CommitStatus::Kept));
                     } else if c.due.is_some_and(|d| d < today) {
                         changes.push((i, CommitStatus::Broken));

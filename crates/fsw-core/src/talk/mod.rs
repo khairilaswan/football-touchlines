@@ -133,6 +133,17 @@ pub struct Talk {
     /// Active language classes (club-paid or self-initiated) for players and staff.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub language_courses: Vec<LanguageCourse>,
+    /// Temporary location overrides when the manager calls a staff member or player in to meet.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub summons: BTreeMap<String, SummonOverride>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct SummonOverride {
+    pub date: crate::date::Date,
+    pub place: crate::career::agenda::Place,
+    pub until: u16,
+    pub doing: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]

@@ -468,3 +468,41 @@ button.link.name-link.chat-name-link:hover {
   flex-shrink: 0;
 }
 
+/* Keep portaled modals (PlayerProfile, PlayerCompare, ClubPage, etc.) cleanly to the left of the docked chat drawer. */
+@media (min-width: 1120px) {
+  html[data-chat-docked="1"] .modal-backdrop:not(.chat-backdrop) {
+    right: 432px;
+    padding: 12px;
+  }
+  html[data-chat-docked="1"] .modal-backdrop:not(.chat-backdrop) > .modal {
+    max-width: calc(100vw - 456px) !important;
+    width: min(100%, calc(100vw - 456px));
+  }
+  html[data-chat-docked="1"] .modal.profile.v3-profile-modal {
+    max-height: calc(100vh - 24px);
+    overflow-x: hidden;
+  }
+  html[data-chat-docked="1"] .modal.profile.v3-profile-modal .v3p-identity {
+    grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  }
+  html[data-chat-docked="1"] .modal.profile.v3-profile-modal .v3p-main {
+    grid-template-columns: minmax(175px, 0.95fr) minmax(0, 2.7fr) minmax(130px, 0.72fr);
+    gap: 10px;
+  }
+  html[data-chat-docked="1"] .modal.profile.v3-profile-modal .v3p-status-row {
+    grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  }
+  html[data-chat-docked="1"] .modal.profile.v3-profile-modal .v3p-bottom-row {
+    grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  }
+}
+@media (min-width: 1120px) and (max-width: 1440px) {
+  html[data-chat-docked="1"] .modal.profile.v3-profile-modal .v3p-main {
+    grid-template-columns: minmax(175px, 0.9fr) minmax(0, 1fr);
+  }
+  html[data-chat-docked="1"] .modal.profile.v3-profile-modal .v3p-attr-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+

@@ -299,20 +299,28 @@ fn scene(world: &World, career: &Career, conv: &Conversation) -> String {
             let p = p_obj.map(|p| p.person.full_name()).unwrap_or_default();
             let ours = p_obj.is_some_and(|x| x.club_id == Some(career.club_id) && x.loan.is_none());
             let deal = career.market.deals.iter().find(|d| d.player_id == player && d.to == career.club_id && d.open());
-            let why = if deal.is_some() {
-                format!("personal terms for a move for your client {p}")
+            if deal.is_some() {
+                format!("Scene: a phone call on {date} about personal terms for a move for your client {p}. Welcome formal contract terms on the table.")
             } else if ours {
-                format!("a new contract or future plans for your client {p}")
+                format!("Scene: a phone call on {date} about a new contract or future plans for your client {p}. Welcome genuine pay-rise or contract interest and ask for formal terms on the table.")
             } else {
-                format!("an exploratory recruitment enquiry from {user_club} about your client {p} (discuss his interest, ambitions, and what role would tempt him)")
-            };
-            format!("Scene: a phone call on {date} about {why}. Welcome genuine pay-rise or contract interest and ask for formal terms on the table.")
+                let their_club = p_obj.and_then(|x| x.club_id).and_then(|c| world.club(c)).map(|c| c.name.as_str()).unwrap_or("his current club");
+                format!("Scene: a phone call on {date} — an exploratory recruitment enquiry from {user_club} about your client {p} (currently under contract at {their_club}). Discuss his interest and what role would tempt him; remind them {user_club} must submit a transfer bid to {their_club} before personal terms can open. If the manager promises to submit a bid, set changes.promise to \"make_bid\".")
+            }
         }
         Kind::Player { player } => {
             let p_obj = world.player(player);
             let ours = p_obj.is_some_and(|x| x.club_id == Some(career.club_id));
             if ours {
-                format!("Scene: {} on {date}{}.", setting(conv, "a one-to-one chat"), about(conv))
+                let mut s = format!("Scene: {} on {date}{}.", setting(conv, "a one-to-one chat"), about(conv));
+                if let Some(wb) = super::whereabouts::describe_now(world, career, conv.with) {
+                    s.push(' ');
+                    s.push_str(&wb);
+                }
+                if conv.method == super::comms::Method::Phone {
+                    s.push_str(" If the manager asks you to come to their office or training ground and you are available, agree and set changes.summon to \"office\" or \"training_ground\".");
+                }
+                s
             } else {
                 let legal = super::chat::external_approach_legal(world, career, player);
                 if legal {
@@ -334,8 +342,25 @@ fn scene(world: &World, career: &Career, conv: &Conversation) -> String {
                 format!("Scene: {} on {date} where {user_club} are sounding you out about your son {pname} (currently at {their_club}). You care deeply about his first-team pathway, academy coaching, education, and staying settled.", setting(conv, "an informal family call"))
             }
         }
-        Kind::Staff { .. } => format!("Scene: {} with a colleague on {date}{}.", setting(conv, "a work chat"), about(conv)),
-        Kind::Owner { .. } => format!("Scene: {} with the club owner on {date}{}.", setting(conv, "a meeting in the owner's office"), about(conv)),
+        Kind::Staff { .. } => {
+            let mut s = format!("Scene: {} with a colleague on {date}{}.", setting(conv, "a work chat"), about(conv));
+            if let Some(wb) = super::whereabouts::describe_now(world, career, conv.with) {
+                s.push(' ');
+                s.push_str(&wb);
+            }
+            if conv.method == super::comms::Method::Phone {
+                s.push_str(" If the manager asks you to come to their office or training ground and you are not away scouting, agree and set changes.summon to \"office\" or \"training_ground\".");
+            }
+            s
+        }
+        Kind::Owner { .. } => {
+            let mut s = format!("Scene: {} with the club owner on {date}{}.", setting(conv, "a meeting in the owner's office"), about(conv));
+            if let Some(wb) = super::whereabouts::describe_now(world, career, conv.with) {
+                s.push(' ');
+                s.push_str(&wb);
+            }
+            s
+        }
         Kind::Team => {
             let is_captain = super::chat::captain(world, career).map(Who::Player) == Some(conv.with);
             let is_lead = conv.room.as_ref().is_none_or(|r| r.lead == conv.with);

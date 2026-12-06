@@ -3012,11 +3012,92 @@ fn apply_natural_directives(
         }
     }
 
+    // 0b. Explicit promise to submit a transfer bid for an external player (safety net if AI omits changes.promise, or Classic mode).
+    if let Kind::Agent { player } | Kind::Player { player } = conv.kind {
+        let external = world.player(player).is_some_and(|p| p.club_id != Some(career.club_id));
+        if external {
+            let committed_bid = [
+                "make a bid",
+                "make bid",
+                "submit a bid",
+                "put in a bid",
+                "put a bid",
+                "will bid",
+                "i'll bid",
+                "we'll bid",
+                "going to bid",
+                "make an offer",
+                "submit an offer",
+                "send an offer",
+                "put in an offer",
+                "table a bid",
+                "lodge a bid",
+            ]
+            .iter()
+            .any(|phrase| low.contains(phrase));
+            if committed_bid {
+                let already = career.talk.comms.commitments.iter().any(|c| {
+                    c.status == comms::CommitStatus::Open
+                        && matches!(c.spec, Some(comms::PromiseSpec::MakeBid { player: p }) if p == player)
+                });
+                if !already {
+                    let pname = world.player(player).map(|p| p.person.full_name()).unwrap_or_else(|| "the player".into());
+                    let due = career.date.add_days(14);
+                    let label = format!("Submit a transfer bid for {pname} within 14 days");
+                    comms::commit_with_spec(
+                        world,
+                        career,
+                        conv.with,
+                        comms::CommitKind::Promise,
+                        label.clone(),
+                        Some(due),
+                        Some(conv.id),
+                        Some(comms::PromiseSpec::MakeBid { player }),
+                    );
+                    career.talk.conversations[conv_idx].log.push(LogEntry { kind: LogKind::Promise, text: label.clone() });
+                    return Some(format!("Promise logged: {label} (due {}).", due));
+                }
+            }
+        }
+    }
+
     if !matches!(who, Who::Player(_) | Who::Staff(_)) {
         return None;
     }
     let trust = relations::get(world, career, who, Who::User).trust;
     let conv_id = conv.id;
+
+    // 0c. Calling a club staff member or player in to your office / training ground during a phone call.
+    if career.talk.conversations[conv_idx].method == Method::Phone {
+        let ask_summon = [
+            "come to my office",
+            "come to the office",
+            "come into my office",
+            "come see me",
+            "meet me in my office",
+            "meet me at the office",
+            "get to my office",
+            "pop into my office",
+            "come to the training ground",
+            "meet me at the training ground",
+            "come over here",
+            "come in now",
+        ]
+        .iter()
+        .any(|p| low.contains(p));
+        if ask_summon {
+            let dest = if low.contains("training") {
+                crate::career::agenda::Place::TrainingGround
+            } else if low.contains("boardroom") {
+                crate::career::agenda::Place::Boardroom
+            } else if low.contains("office") {
+                crate::career::agenda::Place::Office
+            } else {
+                super::whereabouts::manager_place(career)
+            };
+            return Some(summon_in_conv(world, career, conv_idx, who, dest));
+        }
+    }
 
     // 1. Stay late / extra training (classic-only; AI-led uses Verdict::extra_training)
     if !led && (low.contains("stay late") || low.contains("extra training") || low.contains("overtime") || low.contains("extra session")) {
@@ -3112,6 +3193,38 @@ fn apply_natural_directives(
     }
 
     None
+}
+
+/// Calls a club staff member or player in to `dest` and upgrades the active phone call
+/// into a face-to-face conversation at that location.
+pub(crate) fn summon_in_conv(
+    world: &World,
+    career: &mut Career,
+    conv_idx: usize,
+    who: Who,
+    dest: crate::career::agenda::Place,
+) -> String {
+    match super::whereabouts::summon(world, career, who, dest) {
+        Ok(msg) => {
+            let comms_place = match dest {
+                crate::career::agenda::Place::TrainingGround => comms::Place::TrainingGround,
+                crate::career::agenda::Place::Stadium => comms::Place::Stadium,
+                _ => comms::Place::Office,
+            };
+            if let Some(c) = career.talk.conversations.get_mut(conv_idx) {
+                c.method = Method::FaceToFace;
+                c.place = comms_place;
+                c.log.push(LogEntry { kind: LogKind::Action, text: msg.clone() });
+            }
+            msg
+        }
+        Err(reason) => {
+            if let Some(c) = career.talk.conversations.get_mut(conv_idx) {
+                c.log.push(LogEntry { kind: LogKind::Info, text: reason.clone() });
+            }
+            reason
+        }
+    }
 }
 
 /// Turns the model's verdict into this turn's outcome, inside the caps.
@@ -3265,14 +3378,27 @@ fn apply_verdict(
     }
     // Contract / pay-rise interest welcomed in chat (U1.1 + U7.3 auto-promise).
     if v.contract_interest {
+        let external_no_deal = match conv.kind {
+            Kind::Player { player } | Kind::Agent { player } => {
+                let ours = world.player(player).is_some_and(|p| p.club_id == Some(career.club_id) && p.loan.is_none());
+                let deal = career
+                    .market
+                    .deals
+                    .iter()
+                    .any(|d| d.player_id == player && d.to == career.club_id && d.stage == Stage::PersonalTerms && d.kind != crate::career::market::DealKind::Loan);
+                !ours && !deal
+            }
+            _ => false,
+        };
         let msg = match conv.kind {
             Kind::Staff { .. } => format!("{} is open to a pay rise — use 'Offer a pay rise' to formalise it.", conv.with_name),
+            _ if external_no_deal => format!("{} indicates interest in a move — submit a transfer bid to his club to open formal talks.", conv.with_name),
             _ => format!("{} is open to improved terms — open Contract Talks to put a formal offer on the table.", conv.with_name),
         };
         notes.push(msg.clone());
         career.talk.conversations[i].log.push(LogEntry { kind: LogKind::Info, text: msg });
         // If the manager explicitly committed to offering a new deal soon and the LLM left promise null, log it!
-        if v.promise.is_none() {
+        if v.promise.is_none() && !external_no_deal {
             let low_said = said.to_lowercase();
             let committed = ["will", "soon", "promise", "offer", "sort", "give you", "new contract", "new deal"]
                 .iter()
@@ -3462,6 +3588,17 @@ fn apply_verdict(
                 } else {
                     (capitalise(p.trim().trim_end_matches('.')), Some(career.date.add_days(90)), None)
                 }
+            } else if matches!(low.as_str(), "make_bid" | "make a bid" | "bid" | "submit_bid" | "transfer_bid") {
+                if let Kind::Agent { player } | Kind::Player { player } = conv.kind {
+                    let pname = world.player(player).map(|x| x.person.full_name()).unwrap_or_else(|| "the player".into());
+                    (
+                        format!("Submit a transfer bid for {pname} within 14 days"),
+                        Some(career.date.add_days(14)),
+                        Some(comms::PromiseSpec::MakeBid { player }),
+                    )
+                } else {
+                    ("Submit a transfer bid within 14 days".to_string(), Some(career.date.add_days(14)), None)
+                }
             } else if matches!(low.as_str(), "new_contract" | "new contract" | "pay rise" | "raise") {
                 if let Some(tid) = resolve_squad_player("") {
                     (
@@ -3491,6 +3628,19 @@ fn apply_verdict(
                 career.talk.conversations[i].log.push(LogEntry { kind: LogKind::Promise, text: text.clone() });
                 notes.push(format!("You promised: {}.", text.to_lowercase()));
             }
+        }
+    }
+    // NPC agreed to come meet the manager at their office / training ground during a phone call.
+    if let Some(dest_key) = v.summon.as_deref() {
+        if career.talk.conversations[i].method == Method::Phone && matches!(who, Who::Staff(_) | Who::Player(_)) {
+            let dest = match dest_key {
+                "office" => crate::career::agenda::Place::Office,
+                "training_ground" => crate::career::agenda::Place::TrainingGround,
+                "boardroom" => crate::career::agenda::Place::Boardroom,
+                "academy" => crate::career::agenda::Place::Academy,
+                _ => super::whereabouts::manager_place(career),
+            };
+            notes.push(summon_in_conv(world, career, i, who, dest));
         }
     }
     // Things staff are asked to do.

@@ -129,6 +129,14 @@ export default function CareerScreen({
   const [chatReturnTo, setChatReturnTo] = useState<Tab | null>(null);
   /** True while any ChatDialog is pinned as a side drawer so the career shell reflows beside it. */
   const [chatDockedLayout, setChatDockedLayout] = useState(false);
+  useEffect(() => {
+    const root = document.documentElement;
+    if (chatDockedLayout) root.dataset.chatDocked = "1";
+    else delete root.dataset.chatDocked;
+    return () => {
+      delete root.dataset.chatDocked;
+    };
+  }, [chatDockedLayout]);
   const [kickfeedAuthor, setKickfeedAuthor] = useState<{ kind: "player" | "club"; id: number } | null>(null);
   const [ownPlayerIds, setOwnPlayerIds] = useState<Set<number>>(() => new Set());
   const [scoutClub, setScoutClub] = useState<number | null>(null);

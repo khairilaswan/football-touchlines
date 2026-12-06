@@ -66,7 +66,9 @@ export type Action =
   | { kind: "extra_training" }
   | { kind: "request_kickfeed_post" }
   | { kind: "shortlist_player"; player: Id }
-  | { kind: "promise_staff_raise" };
+  | { kind: "promise_staff_raise" }
+  | { kind: "promise_bid" }
+  | { kind: "summon" };
 
 export interface ActionDef {
   action: Action;

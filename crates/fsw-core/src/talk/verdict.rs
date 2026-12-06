@@ -77,6 +77,7 @@ pub enum Change {
     TrainingAdjust,
     KickfeedPost,
     ShowScreen,
+    Summon,
     Share,
     Close,
 }
@@ -101,6 +102,7 @@ impl Change {
             Change::TrainingAdjust => "training_adjust",
             Change::KickfeedPost => "kickfeed_post",
             Change::ShowScreen => "show_screen",
+            Change::Summon => "summon",
             Change::Share => "share",
             Change::Close => "close",
         }
@@ -111,9 +113,9 @@ impl Change {
 pub fn allowed(kind: Kind) -> Vec<Change> {
     use Change::*;
     match kind {
-        Kind::Player { .. } => vec![Morale, Happiness, Relationship, Respect, Patience, Promise, ContractInterest, ViewOfYou, ExtraTraining, GrantLeave, KickfeedPost, ShowScreen, Share, Close],
+        Kind::Player { .. } => vec![Morale, Happiness, Relationship, Respect, Patience, Promise, ContractInterest, ViewOfYou, ExtraTraining, GrantLeave, KickfeedPost, ShowScreen, Summon, Share, Close],
         Kind::Agent { .. } => vec![Relationship, Respect, Patience, WageDemand, Promise, ContractInterest, ShowScreen, Share, Close],
-        Kind::Staff { .. } => vec![Relationship, Respect, Patience, Promise, ContractInterest, ViewOfYou, Action, TrainingAdjust, ShowScreen, Share, Close],
+        Kind::Staff { .. } => vec![Relationship, Respect, Patience, Promise, ContractInterest, ViewOfYou, Action, TrainingAdjust, ShowScreen, Summon, Share, Close],
         Kind::Owner { .. } => vec![Relationship, Respect, Patience, BoardConfidence, Promise, ShowScreen, Close],
         Kind::Team => vec![SquadMorale, Morale, Relationship, Respect, Patience, Promise, ExtraTraining, ShowScreen, Close],
         Kind::Guardian { .. } => vec![Relationship, Respect, Patience, Promise, ShowScreen, Share, Close],
@@ -140,7 +142,7 @@ pub struct ShowScreenDraft {
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Verdict {
     pub nums: BTreeMap<Change, f64>,
-    /// "playing_time", "drop:<name>", "sell:<name>", "sign:<pos>", "new_contract", "no_sale", "target:<metric>:<n>:<games>:<reward>", or a short promise in words.
+    /// "playing_time", "drop:<name>", "sell:<name>", "sign:<pos>", "new_contract", "make_bid", "no_sale", "target:<metric>:<n>:<games>:<reward>", or a short promise in words.
     pub promise: Option<String>,
     /// True when the NPC welcomed a pay rise / new contract offer and wants formal terms tabled.
     pub contract_interest: bool,
@@ -158,6 +160,8 @@ pub struct Verdict {
     pub kickfeed_post: Option<KickfeedDraft>,
     /// A screen, player profile, or comparison the NPC wants to show on screen.
     pub show_screen: Option<ShowScreenDraft>,
+    /// Where the NPC agreed to come meet the manager right now ("office", "training_ground", "boardroom", "here").
+    pub summon: Option<String>,
     /// A fact id marked [may share].
     pub share: Option<u32>,
     /// "goodbye" (a natural end) or "walk_out" (they have had enough).
@@ -295,6 +299,21 @@ pub fn read(raw: &Value, kind: Kind) -> Option<Verdict> {
                     v.show_screen = Some(ShowScreenDraft { target, reason: None });
                 }
             }
+            Change::Summon => {
+                if let Some(t) = text(val).map(|s| s.to_lowercase().replace([' ', '-'], "_")) {
+                    let clean = match t.as_str() {
+                        "office" | "my_office" | "desk" => "office",
+                        "training_ground" | "training" | "pitch" => "training_ground",
+                        "boardroom" | "board" => "boardroom",
+                        "academy" => "academy",
+                        "here" | "yes" | "true" | "come" => "here",
+                        _ => continue,
+                    };
+                    v.summon = Some(clean.into());
+                } else if matches!(val, Value::Bool(true)) {
+                    v.summon = Some("here".into());
+                }
+            }
             Change::Share => {
                 if let Some(fid) = num(val) {
                     if fid >= 0.0 {
@@ -388,7 +407,7 @@ pub fn instructions(conv: &Conversation, shareable: &[u32]) -> String {
             Change::WageDemand => format!("\"wage_demand\": {} (percent; negative = you soften your client's wage demand, positive = you push it up)", range(*c)),
             Change::SquadMorale => format!("\"squad_morale\": {} (the whole squad's mood)", range(*c)),
             Change::BoardConfidence => format!("\"board_confidence\": {} (the board's confidence in them)", range(*c)),
-            Change::Promise => "\"promise\": if they made a clear promise, use \"playing_time\", \"drop:<Player Name>\", \"sell:<Player Name>\", \"sign:<Position>\", \"new_contract\", \"no_sale\", or for a conditional target like '3 goals in 10 games for a new contract' use \"target:goals:3:10:new_contract\" (metrics: goals|assists|clean_sheets; rewards: new_contract|starting_spot), or a few words for another clear promise; else null".into(),
+            Change::Promise => "\"promise\": if they made a clear promise, use \"playing_time\", \"drop:<Player Name>\", \"sell:<Player Name>\", \"sign:<Position>\", \"new_contract\", \"make_bid\" (if promising to submit a transfer bid for an external player), \"no_sale\", or for a conditional target like '3 goals in 10 games for a new contract' use \"target:goals:3:10:new_contract\" (metrics: goals|assists|clean_sheets; rewards: new_contract|starting_spot), or a few words for another clear promise; else null".into(),
             Change::ContractInterest => "\"contract_interest\": true if they offered you a pay rise or new contract and you welcome it (also set \"promise\": \"new_contract\" if they committed to offering a deal soon); else false".into(),
             Change::ViewOfYou => "\"view_of_you\": \"favoured\" / \"disliked\" only when this talk truly changes whether they are one of your favoured or disliked people; else null".into(),
             Change::Action => "\"action\": \"scout\" if asked to scout a player or club mentioned and you are a scout, \"second_look\" if asked to look again at a player you rated, \"shortlist\" if you agree to add a mentioned target to the shortlist; else null".into(),
@@ -397,6 +416,7 @@ pub fn instructions(conv: &Conversation, shareable: &[u32]) -> String {
             Change::TrainingAdjust => "\"training_adjust\": \"recovery\"|\"light_technical\"|\"set_pieces\"|\"tactical\"|\"rest_tired\" ONLY when the manager explicitly approves a training/recovery adjustment you suggested (e.g. 'ok, do it'); else null".into(),
             Change::KickfeedPost => "\"kickfeed_post\": {\"caption\": \"your KickFeed post text\", \"photo_scene\": \"optional candid photo scene description, e.g. practising free kicks on the training pitch, or smiling with his partner at a cafe\"} ONLY if asked to post or share a photo on KickFeed AND you agree based on your personality and trust (private/annoyed players can politely decline and use null); else null".into(),
             Change::ShowScreen => "\"show_screen\": screen key or {\"target\": \"...\", \"reason\": \"short label\"} ONLY when you want to pull up a board/screen/profile/comparison from your allowed list to illustrate your point; else null".into(),
+            Change::Summon => "\"summon\": \"office\"|\"training_ground\"|\"here\" ONLY when on the phone and the manager asks you to come meet them right now AND you are able to come; else null".into(),
             Change::Share if !shareable.is_empty() => "\"share\": the id of a fact marked [may share] if you decide to tell it; else null".into(),
             Change::Share => continue,
             Change::Close => "\"close\": \"goodbye\" when the talk has naturally ended, \"walk_out\" if you have had enough and leave; else null".into(),
@@ -426,6 +446,7 @@ pub fn strip_leaked_verdict(raw: &str) -> (String, Option<Value>) {
         "\"squad_morale\":",
         "\"board_confidence\":",
         "\"show_screen\":",
+        "\"summon\":",
         "\"changes\":",
     ];
     let lower = raw.to_lowercase();

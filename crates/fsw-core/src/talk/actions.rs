@@ -44,6 +44,10 @@ pub enum Action {
     },
     /// Promise a staff member a pay rise / improved contract.
     PromiseStaffRaise,
+    /// Promise an external player's agent to submit a formal transfer bid within 14 days.
+    PromiseBid,
+    /// Call a club staff member or player into your office / training ground during a phone call.
+    Summon,
 }
 
 /// An action the screen can offer, and whether it can be used now.
@@ -160,6 +164,42 @@ pub fn available(world: &World, career: &Career, conv: &chat::Conversation) -> V
                     seat_block.clone(),
                 ));
             }
+        } else if !deal && matches!(conv.kind, Kind::Agent { .. }) {
+            let already_bid_promise = career.talk.comms.commitments.iter().any(|c| {
+                c.status == comms::CommitStatus::Open && matches!(c.spec, Some(comms::PromiseSpec::MakeBid { player: x }) if x == pid)
+            });
+            let block = seat_block
+                .clone()
+                .or_else(|| already_bid_promise.then(|| "You already promised to submit a bid.".to_string()));
+            out.push(def(
+                Action::PromiseBid,
+                format!("Promise to bid for {}", p.person.full_name()),
+                "Commit to submitting a formal transfer bid within 14 days (builds trust; broken if you don't bid).",
+                None,
+                block,
+            ));
+        }
+    }
+    if conv.method == comms::Method::Phone && matches!(conv.kind, Kind::Staff { .. } | Kind::Player { .. }) {
+        let on_staff_or_ours = match conv.kind {
+            Kind::Staff { staff } => world.staff.iter().any(|s| s.id == staff && s.club_id == Some(career.club_id)),
+            Kind::Player { player } => world.player(player).is_some_and(|p| p.club_id == Some(career.club_id) && p.loan.is_none()),
+            _ => false,
+        };
+        if on_staff_or_ours {
+            let block = super::whereabouts::can_summon(world, career, conv.with).err();
+            let place_label = match super::whereabouts::manager_place(career) {
+                crate::career::agenda::Place::TrainingGround => "Call to the training ground",
+                crate::career::agenda::Place::Boardroom => "Call to the boardroom",
+                _ => "Call to my office",
+            };
+            out.push(def(
+                Action::Summon,
+                place_label,
+                "Ask them to come meet you in person now (switches this call to face to face and brings them to your location).",
+                None,
+                block,
+            ));
         }
     }
     if let Kind::Staff { staff } = conv.kind {
@@ -459,6 +499,49 @@ pub fn perform(world: &World, career: &mut Career, conv_id: u32, action: Action)
                 "You've earned a pay rise. We'll draw up improved terms for you.",
                 "That means a lot — thank you. Send the paperwork over when it's ready.",
                 &format!("Promised: {text}"),
+            );
+        }
+        Action::PromiseBid => {
+            let pid = target_player(&conv).ok_or("no player")?;
+            let pname = world.player(pid).map(|p| p.person.full_name()).unwrap_or_else(|| "the player".into());
+            let due = today.add_days(14);
+            let text = format!("Submit a transfer bid for {pname} within 14 days");
+            comms::commit_with_spec(
+                world,
+                career,
+                who,
+                CommitKind::Promise,
+                text.clone(),
+                Some(due),
+                Some(conv_id),
+                Some(comms::PromiseSpec::MakeBid { player: pid }),
+            );
+            relations::adjust(career, who, Who::User, scaled(3, conv.fit), scaled(2, conv.fit), 0);
+            log(
+                career,
+                conv_id,
+                LogKind::Promise,
+                &format!("We're serious about {pname} — I'll submit a formal transfer bid within two weeks."),
+                "Good to hear. Put the bid in to his club and we'll be ready to talk terms.",
+                &text,
+            );
+        }
+        Action::Summon => {
+            let dest = super::whereabouts::manager_place(career);
+            let conv_idx = career.talk.conversations.iter().position(|c| c.id == conv_id).ok_or("no such conversation")?;
+            let msg = chat::summon_in_conv(world, career, conv_idx, who, dest);
+            let place_words = match dest {
+                crate::career::agenda::Place::TrainingGround => "the training ground",
+                crate::career::agenda::Place::Boardroom => "the boardroom",
+                _ => "my office",
+            };
+            log(
+                career,
+                conv_id,
+                LogKind::Action,
+                &format!("Come over to {place_words} — let's talk face to face."),
+                "On my way, boss. Give me a couple of minutes.",
+                &msg,
             );
         }
     }
