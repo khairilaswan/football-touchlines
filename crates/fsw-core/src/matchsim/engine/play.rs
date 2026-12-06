@@ -4808,7 +4808,37 @@ impl Engine {
                     } else {
                         0.0
                     };
-                    let spot = (cp.0 + (own.0 - cp.0) / d * gap, (cp.1 + (own.1 - cp.1) / d * gap + shepherd_y).clamp(1.0, self.width() - 1.0));
+                    let mut spot = (cp.0 + (own.0 - cp.0) / d * gap, (cp.1 + (own.1 - cp.1) / d * gap + shepherd_y).clamp(1.0, self.width() - 1.0));
+                    // Out of danger, in the carrier's own half, the first
+                    // presser curves his run to stand in the way of the
+                    // pass straight back to whoever just gave it to him,
+                    // so the two cannot simply play it back and forth
+                    // round him. A cleverer player leans further into it.
+                    let deep = self.to_frac(ca.team, cp.0) < 0.5;
+                    if deep && pressers.first() == Some(&i) {
+                        if let Some(back) = self.last_passer.filter(|&b| b != c && self.agents[b].team == ca.team && self.agents[b].on_pitch) {
+                            let bp = self.pos(back);
+                            let bd = dist(bp, cp);
+                            if (4.0..20.0).contains(&bd) {
+                                // Turn round the carrier from the goal-side
+                                // line towards the return pass, by no more
+                                // than 35 degrees: still between him and goal.
+                                let r = dist(spot, cp).max(0.35);
+                                let to_goal = (spot.1 - cp.1).atan2(spot.0 - cp.0);
+                                let to_back = (bp.1 - cp.1).atan2(bp.0 - cp.0);
+                                let mut turn = to_back - to_goal;
+                                while turn > std::f32::consts::PI {
+                                    turn -= 2.0 * std::f32::consts::PI;
+                                }
+                                while turn < -std::f32::consts::PI {
+                                    turn += 2.0 * std::f32::consts::PI;
+                                }
+                                let wt = 0.5 + 0.5 * self.attr(i, |a| a.decisions);
+                                let ang = to_goal + turn.clamp(-0.61, 0.61) * wt;
+                                spot = ((cp.0 + ang.cos() * r).clamp(0.5, self.length() - 0.5), (cp.1 + ang.sin() * r).clamp(1.0, self.width() - 1.0));
+                            }
+                        }
+                    }
                     if goal_side
                         && smart_def
                         && apart < 3.6
