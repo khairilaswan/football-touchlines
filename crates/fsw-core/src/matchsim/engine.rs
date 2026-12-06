@@ -489,8 +489,10 @@ crate::knobs! {
     /// Calibration: chance each tick that a defender within a yard of the
     /// carrier goes for the ball.
     CLOSE_TACKLE: f32 = 0.3;
-    /// Calibration: seconds a player has on the ball before anyone can tackle him.
-    RECEIVE_GRACE: f32 = 0.8;
+    /// Seconds a player takes to bring a ball he has just received fully
+    /// under control. Until then a heavier first touch leaves it looser for
+    /// a tight marker to nick.
+    SETTLE_TIME: f32 = 1.6;
     /// Calibration: how near a shot's path a defender has to be to get a block in.
     BLOCK_REACH: f32 = 0.95;
     /// Calibration: how often a defender gets a block in when the shot is not straight at him.

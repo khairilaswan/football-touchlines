@@ -3395,7 +3395,9 @@ impl Engine {
         let a = &self.agents[c];
         let speed = (a.vx * a.vx + a.vy * a.vy).sqrt();
         let since = self.clock - self.held_at;
-        let control = if since < RECEIVE_GRACE() + 0.8 { 0.1 + 0.45 * (1.0 - self.attr(c, |x| x.first_touch)) } else { 0.0 };
+        // Loosest as it arrives, then under his body as he settles it.
+        let settling = (1.0 - since / SETTLE_TIME()).clamp(0.0, 1.0);
+        let control = settling * (0.1 + 0.45 * (1.0 - self.attr(c, |x| x.first_touch)));
         let run = ((speed - 2.0) / 4.0).clamp(0.0, 1.0) * (0.6 - 0.35 * self.attr(c, |x| x.dribbling));
         (0.12 + control + run).clamp(0.05, 1.0)
     }
@@ -3411,8 +3413,9 @@ impl Engine {
         let team = self.agents[c].team;
         let p = self.pos(c);
         // Nobody may challenge the taker of a dead ball, or a keeper with
-        // the ball in their hands.
-        if self.guard == Some(c) || self.keeper_in_box(c) || self.clock - self.held_at < RECEIVE_GRACE() {
+        // the ball in their hands. A man who has just received it can be
+        // challenged at once: how loose his first touch is decides it.
+        if self.guard == Some(c) || self.keeper_in_box(c) {
             return;
         }
         let pressing = f32::from(self.instr(1 - team).pressing) / 100.0;
@@ -3449,7 +3452,15 @@ impl Engine {
             // does one told to press. The last man, and a defender in his own
             // box, think twice.
             let aggression = self.attr(o, |a| a.aggression);
-            let mut attempt = if gap < 1.0 {
+            // While the man is still bringing the ball under control, a
+            // tight marker reads the touch rather than going straight
+            // through him: he nicks it when it runs loose.
+            let settling = self.clock - self.held_at < SETTLE_TIME();
+            // From behind, half the challenges go through the man. A player
+            // who reads that stays on the man's back and waits for him to
+            // turn; a rash one goes in anyway.
+            let behind = if side == 2 { (0.8 - 0.6 * self.attr(o, |a| a.decisions)).max(0.15) } else { 1.0 };
+            let mut attempt = behind * if gap < 1.0 && !settling {
                 CLOSE_TACKLE()
             } else {
                 let read = 0.5 * self.attr(o, |a| a.decisions) + 0.5 * self.anticipation(o);
