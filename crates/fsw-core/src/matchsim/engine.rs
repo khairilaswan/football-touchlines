@@ -510,7 +510,7 @@ crate::knobs! {
     DEFEND in "engine.defend", group "match", section "Defending";
     /// Metres midfielders keep goal-side of the ball once it is in their
     /// own half (further up the pitch they may stand level with it).
-    GOAL_SIDE: f32 = 2.0;
+    GOAL_SIDE: f32 = 5.0;
     /// While the ball is around the box the back line holds at this share
     /// of the ball's distance from the goal line (between 4.5 and 14 m),
     /// rather than following the forwards back onto the goal line.
@@ -534,7 +534,7 @@ crate::knobs! {
     MARK_STICK: f32 = 6.0;
     /// How much narrower the block gets with the ball around its own box
     /// (0 keeps its width): there it covers the goal, not the touchlines.
-    BOX_NARROW: f32 = 0.25;
+    BOX_NARROW: f32 = 0.5;
     /// Metres' preference the player already closing the carrier down
     /// keeps, so that he sees the job through instead of handing it to a
     /// team-mate every few steps.
@@ -542,6 +542,28 @@ crate::knobs! {
     /// Metres from his own goal inside which a striker no longer follows a
     /// man: there he hands him on to the midfield and stays up as an outlet.
     FORWARD_DROP: f32 = 35.0;
+    /// Metres from his own goal inside which a man running at it with the
+    /// ball and nobody on him is always met by the defender in front of him.
+    ENGAGE_RUN: f32 = 50.0;
+    /// Metres the defender in front will come out to meet such a runner.
+    ENGAGE_RANGE: f32 = 22.0;
+    /// How urgent a recovery run must be (0 to 1) before a player goes
+    /// flat out for it, rather than at a hard but sustainable pace.
+    RECOVER_FLAT: f32 = 0.7;
+    /// How far past his usual top speed a player can push, from his
+    /// reserves, on a flat-out recovery run.
+    RECOVER_BURST: f32 = 0.05;
+    /// How square in front of the man on the ball (cosine of the angle off
+    /// the line to goal) a defender must be before he settles into a
+    /// jockey; short of that he hurries across into the line first. -1
+    /// (any goal-side spot will do) turns this off.
+    IN_LINE: f32 = 0.95;
+    /// Seconds ahead a keeper reads a man running at his goal with the
+    /// ball, to be set for the shot when it comes (more with anticipation).
+    KEEPER_READ: f32 = 0.4;
+    /// How briskly a keeper near the action steps across to his spot
+    /// (metres per second for each metre he is out of place).
+    KEEPER_SET: f32 = 5.0;
 }
 /// Calibration: what simply having the ball is worth, next to the threat of
 /// where it is. Higher makes sides keep it; lower makes them force it forward.
@@ -3531,7 +3553,16 @@ impl Engine {
             // strictly clamped inside the posts (±3.1m) so keepers never wander outside the near post.
             // For a ball in the air into his box, the ball is where it will come down.
             let read = if in_possession { None } else { self.keeper_read(i) };
-            let play = read.unwrap_or(play);
+            let mut play = read.unwrap_or(play);
+            // Against a man running with the ball he sets himself for where
+            // the shot will come from, a moment ahead, not where it was.
+            if let (false, None, Ball::Held(c)) = (in_possession, read, self.ball) {
+                let a = &self.agents[c];
+                if a.team != team && dist(self.pos(c), own) < 32.0 {
+                    let ahead = KEEPER_READ() * (0.5 + 0.5 * self.anticipation(i));
+                    play = ((a.x + a.vx * ahead).clamp(0.0, self.length()), (a.y + a.vy * ahead).clamp(0.0, self.width()));
+                }
+            }
             let ball_dist = dist(play, own).max(1.0);
             let stand_out = if read.is_some() {
                 // Set for a header or a volley from there: near his line, a

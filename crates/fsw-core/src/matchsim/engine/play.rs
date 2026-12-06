@@ -107,7 +107,7 @@ impl Engine {
         }
     }
 
-    fn anticipation(&self, i: usize) -> f32 {
+    pub(super) fn anticipation(&self, i: usize) -> f32 {
         self.attr_or(i, |a| a.anticipation, |a| a.positioning)
     }
 
@@ -4214,8 +4214,13 @@ impl Engine {
                 // far away a midfielder or a forward jogs back into the
                 // shape. A player whose legs have gone (or who is carrying
                 // a knock) may already be jogging at his top speed.
-                let sprint = (max * (0.9 * graft).min(0.97)).max(jog);
-                let top = jog + (sprint - jog) * self.recovery_need(i, transitioning);
+                // When it matters most it is a true sprint, and he digs into
+                // his reserves for it: a man running with the ball cannot go
+                // as fast as one running without it.
+                let need = self.recovery_need(i, transitioning);
+                let flat = ((need - RECOVER_FLAT()) / (1.0 - RECOVER_FLAT()).max(0.01)).clamp(0.0, 1.0);
+                let sprint = (max * ((0.9 * graft).min(0.97) + (1.0 + RECOVER_BURST() - (0.9 * graft).min(0.97)) * flat)).max(jog);
+                let top = jog + (sprint - jog) * need;
                 return (urgency * 1.4).clamp(jog, top);
             }
             // Sliding with the play near the ball is quick, but it is not a sprint.
@@ -4584,14 +4589,25 @@ impl Engine {
             //   carrier is right in front of the penalty area (<= 22m).
             let own = self.goal_centre(1 - def);
             let cd = dist(cp, own);
+            // A man running at goal with the ball and nobody on him: whatever
+            // the pressing, the defender in front of him steps out to meet
+            // him rather than let him run on into the space behind.
+            let ca = &self.agents[c];
+            let speed = (ca.vx * ca.vx + ca.vy * ca.vy).sqrt();
+            let at_goal = (ca.vx * (own.0 - cp.0) + ca.vy * (own.1 - cp.1)) / cd.max(0.1);
+            let runner = cd < ENGAGE_RUN() && speed > 4.0 && at_goal > 0.6 * speed && self.pressure(c, 4.0) < 0.3;
             let eager = |e: &Self, i: usize| {
                 let ip = e.pos(i);
                 let mut d = dist(ip, cp);
+                let in_front = dist(ip, own) < cd - 1.0;
                 if dist(ip, own) > cd + 1.0 {
                     d += 14.0;
                 }
                 if e.pressers.contains(&i) {
                     d -= PRESS_STICK();
+                }
+                if runner && in_front {
+                    return d;
                 }
                 let home = e.shape_target(i, false);
                 let zone_d = dist(cp, home);
@@ -4700,6 +4716,10 @@ impl Engine {
                     count = count.saturating_sub(1);
                     range *= 0.6;
                 }
+            }
+            if runner {
+                count = count.max(1);
+                range = range.max(ENGAGE_RANGE());
             }
             // A keeper holding the ball in his area is left alone.
             if self.keeper_in_box(c) {
@@ -4938,7 +4958,14 @@ impl Engine {
                     let drill = 0.85 + 0.15 * self.sheets[team].drill.pressing;
                     let push = 1.0 + 0.25 * EFFORT_PRESS() * f32::from(self.effort_mode(i));
                     let base = (max * (0.84 + 0.14 * self.attr(i, |a| a.work_rate)) * drill * push).min(max);
-                    let speed = if goal_side && apart < 5.0 {
+                    // He jockeys only once he is in the way: goal-side but off
+                    // to one side of the man, he first gets across into the
+                    // line between him and the goal, at full speed.
+                    let cpos = self.pos(c);
+                    let (vx, vy) = (self.pos(i).0 - cpos.0, self.pos(i).1 - cpos.1);
+                    let (gx, gy) = (own.0 - cpos.0, own.1 - cpos.1);
+                    let in_line = (vx * gx + vy * gy) / (apart.max(0.1) * dist(cpos, own).max(0.1)) > IN_LINE();
+                    let speed = if goal_side && apart < 5.0 && in_line {
                         let jockey_scale = 0.46 + 0.44 * ((apart - 1.5).max(0.0) / 3.5).min(1.0);
                         base * jockey_scale
                     } else {
@@ -5056,7 +5083,7 @@ impl Engine {
                     max * 0.82
                 }
             } else if defending && keeper_set {
-                (urgency * 3.0).min(max * 0.85)
+                (urgency * KEEPER_SET()).min(max * 0.85)
             } else if defending {
                 (urgency * 1.6).min(max * 0.85)
             } else if showing {
@@ -5065,7 +5092,9 @@ impl Engine {
                 (urgency * 0.9).min(max * 0.6)
             };
             if !(defending && keeper_set) {
-                speed = speed.min(self.shape_pace(i, target, defending, transitioning));
+                let pace = self.shape_pace(i, target, defending, transitioning);
+                // A flat-out recovery run is faster than any run into shape.
+                speed = if defending && pace > speed { pace } else { speed.min(pace) };
             }
             // Automatic & touchline energy conservation during routine off-ball repositioning:
             // let players cruise in the refill zone so they enter decisive moments with energy.
