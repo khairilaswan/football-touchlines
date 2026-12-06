@@ -417,9 +417,115 @@ export interface WarmingSub {
   number: number;
 }
 
+/** What a manager on the touchline is doing just now. */
+export type ManagerPose = "idle" | "shout" | "celebrate" | "despair" | "appeal";
+
+/** One side's bench: who sits in the dugout and what its manager is doing. */
+export interface BenchSide {
+  team: 0 | 1;
+  colour: string;
+  edge: string;
+  short: string;
+  /** Players sitting on the bench (named substitutes not warming up, and players taken off). */
+  seated: number;
+  /** The manager stands in his technical area (not when he serves a touchline ban). */
+  manager: boolean;
+  pose: ManagerPose;
+  /** 0 to 1 through the current pose. */
+  poseAge: number;
+  /** The bench is on its feet after a goal for the side, 0 to 1 through it. */
+  jump: number;
+}
+
+/** The fourth official holding up the board at a substitution. */
+export interface SubBoard {
+  on: number;
+  off: number;
+  colour: string;
+  /** 0 to 1 through the time the board is up. */
+  progress: number;
+}
+
+/** The physio running on to treat a player, in pitch metres as drawn. */
+export interface PhysioRun {
+  team: 0 | 1;
+  /** Where the injured player is, in screen pixels. */
+  x: number;
+  y: number;
+  /** Seconds since the injury. */
+  t: number;
+}
+
+/** Seconds the physio takes to reach a player, treats him, and takes to get back. */
+export const PHYSIO_OUT = 3;
+export const PHYSIO_TREAT = 6;
+
+/** A person seen from above: shoulders as an oval, a head dot, facing `angle`. */
+function drawPerson(ctx: CanvasRenderingContext2D, x: number, y: number, r: number, angle: number, fill: string, edge: string) {
+  ctx.beginPath();
+  ctx.ellipse(x + r * 0.16, y + r * 0.22, r * 1.05, r * 0.82, 0, 0, Math.PI * 2);
+  ctx.fillStyle = "rgba(0,0,0,0.26)";
+  ctx.fill();
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(angle);
+  ctx.beginPath();
+  ctx.ellipse(0, 0, r * 0.84, r * 1.18, 0, 0, Math.PI * 2);
+  ctx.fillStyle = fill;
+  ctx.fill();
+  ctx.lineWidth = Math.max(1, r / 4.2);
+  ctx.strokeStyle = edge;
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.arc(r * 0.34, 0, r * 0.32, 0, Math.PI * 2);
+  ctx.fillStyle = "#e7c9a9";
+  ctx.fill();
+  ctx.restore();
+}
+
+/** Arms for a pose, drawn as short strokes from the shoulders of a person facing up the screen. */
+function drawArms(ctx: CanvasRenderingContext2D, x: number, y: number, r: number, pose: ManagerPose, toward: number, wave: number, colour: string) {
+  if (pose === "idle") return;
+  ctx.save();
+  ctx.strokeStyle = colour;
+  ctx.lineWidth = Math.max(1.4, r * 0.34);
+  ctx.lineCap = "round";
+  ctx.beginPath();
+  const sh = r * 1.0;
+  if (pose === "celebrate") {
+    // Both arms punched up, pumping.
+    const up = r * (1.5 + 0.35 * wave);
+    ctx.moveTo(x - sh, y);
+    ctx.lineTo(x - sh * 1.25, y - up);
+    ctx.moveTo(x + sh, y);
+    ctx.lineTo(x + sh * 1.25, y - up);
+  } else if (pose === "despair") {
+    // Hands on head.
+    ctx.moveTo(x - sh, y);
+    ctx.quadraticCurveTo(x - sh * 1.3, y - r * 0.9, x - r * 0.25, y - r * 0.55);
+    ctx.moveTo(x + sh, y);
+    ctx.quadraticCurveTo(x + sh * 1.3, y - r * 0.9, x + r * 0.25, y - r * 0.55);
+  } else {
+    // One arm out: at the pitch for a shout, at the fourth official for an appeal.
+    const dx = Math.cos(toward) * r * (1.6 + 0.25 * wave);
+    const dy = Math.sin(toward) * r * (1.6 + 0.25 * wave);
+    const side = Math.cos(toward) >= 0 ? sh : -sh;
+    ctx.moveTo(x + side, y);
+    ctx.lineTo(x + side + dx, y + dy);
+  }
+  ctx.stroke();
+  ctx.restore();
+}
+
 /**
- * Draws home & away technical areas + manager dugouts in the bottom touchline
- * apron, plus animated jogging warm-up substitutes when sent to warm up.
+ * The bottom touchline apron: each side's technical area and dugout with its
+ * substitutes and staff sitting in it, the manager standing in the technical
+ * area and reacting to the match, substitutes warming up, the fourth official
+ * between the dugouts with the board at a substitution, and the physio
+ * running on at an injury.
+ *
+ * People off the pitch are drawn at the players' size, but no bigger than
+ * the apron allows.
  */
 export function drawDugouts(
   ctx: CanvasRenderingContext2D,
@@ -428,12 +534,11 @@ export function drawDugouts(
   L: number,
   W: number,
   opts: {
-    homeColour: string;
-    awayColour: string;
-    homeShort: string;
-    awayShort: string;
-    flip: boolean;
+    /** The side whose dugout is on the left of halfway, then the right. */
+    sides: [BenchSide, BenchSide];
     warmingSubs: WarmingSub[];
+    board: SubBoard | null;
+    physio: PhysioRun | null;
     tick: number;
     r: number;
   },
@@ -446,16 +551,14 @@ export function drawDugouts(
   const techH = Math.max(6, 2.2 * sy);
   const benchW = Math.max(28, 9.5 * sx);
   const midX = ox + pw / 2;
-
-  const leftSide = opts.flip
-    ? { colour: opts.awayColour, short: opts.awayShort, team: 1 as const }
-    : { colour: opts.homeColour, short: opts.homeShort, team: 0 as const };
-  const rightSide = opts.flip
-    ? { colour: opts.homeColour, short: opts.homeShort, team: 0 as const }
-    : { colour: opts.awayColour, short: opts.awayShort, team: 1 as const };
+  // People off the pitch: the players' size, capped to fit the apron.
+  const pr = Math.max(2.6, Math.min(opts.r, 0.9 * sy));
+  const [leftSide, rightSide] = opts.sides;
+  const benchX = (side: BenchSide) => (side === leftSide ? midX - 5.5 * sx - benchW : midX + 5.5 * sx);
+  const fourth = { x: midX, y: techTop + techH * 0.45 };
 
   ctx.save();
-  const drawBench = (bx: number, side: { colour: string; short: string; team: 0 | 1 }) => {
+  const drawBench = (bx: number, side: BenchSide) => {
     // Dashed technical area box
     ctx.strokeStyle = "rgba(255,255,255,0.45)";
     ctx.lineWidth = 1;
@@ -463,27 +566,97 @@ export function drawDugouts(
     ctx.strokeRect(bx, techTop, benchW, techH);
     ctx.setLineDash([]);
 
-    // Dugout canopy bar at the back of the technical area
+    // Dugout canopy at the back of the technical area
     const canopyH = Math.max(3, techH * 0.44);
+    const canopyY = techTop + techH - canopyH;
     ctx.fillStyle = "rgba(15, 23, 42, 0.78)";
-    ctx.fillRect(bx + 2, techTop + techH - canopyH, benchW - 4, canopyH);
+    ctx.fillRect(bx + 2, canopyY, benchW - 4, canopyH);
     ctx.fillStyle = side.colour;
-    ctx.fillRect(bx + 2, techTop + techH - canopyH, benchW - 4, Math.max(1.5, canopyH * 0.34));
+    ctx.fillRect(bx + 2, techTop + techH - Math.max(1.5, canopyH * 0.2), benchW - 4, Math.max(1.5, canopyH * 0.2));
 
-    // Tiny club label inside dugout
+    // The bench: substitutes in club colours, then four staff (assistant,
+    // goalkeeping coach, physio, kit man) in dark tracksuits. They stand up
+    // and jump after a goal for their side.
+    const staff = 4;
+    const seats = side.seated + staff;
+    const gap = (benchW - 8) / Math.max(1, seats);
+    const sr = Math.max(1.4, Math.min(pr * 0.62, gap * 0.42, canopyH * 0.42));
+    for (let k = 0; k < seats; k++) {
+      const isStaff = k >= side.seated;
+      const hop = side.jump > 0 ? Math.abs(Math.sin(opts.tick * 0.32 + k * 1.3)) * sr * 1.4 * (1 - side.jump) : 0;
+      const x = bx + 4 + gap * (k + 0.5);
+      const y = canopyY + canopyH * 0.45 - hop - (side.jump > 0 ? sr * 0.6 : 0);
+      ctx.beginPath();
+      ctx.arc(x, y, sr, 0, Math.PI * 2);
+      ctx.fillStyle = isStaff ? "#1f2937" : side.colour;
+      ctx.fill();
+      ctx.lineWidth = Math.max(0.8, sr * 0.35);
+      ctx.strokeStyle = isStaff ? side.colour : side.edge;
+      ctx.stroke();
+    }
+
+    // The manager in his technical area: pacing, at the line for a shout,
+    // arms up for a goal, hands on head for one against, turned to the fourth
+    // official after a decision against his side.
+    if (side.manager) {
+      const pace = Math.sin(opts.tick * 0.012 + side.team * 2.1);
+      let mx = bx + benchW * (0.5 + 0.28 * pace);
+      let my = techTop + techH * 0.32;
+      let face = -Math.PI / 2;
+      const wave = Math.sin(opts.tick * 0.5);
+      if (side.pose === "shout") {
+        my = techTop + pr * 0.4;
+      } else if (side.pose === "appeal") {
+        mx = side === leftSide ? bx + benchW - pr * 1.4 : bx + pr * 1.4;
+        face = Math.atan2(fourth.y - my, fourth.x - mx);
+      } else if (side.pose === "celebrate") {
+        my -= Math.abs(wave) * pr * 0.5;
+      }
+      const toward = side.pose === "appeal" ? face : -Math.PI / 2 + 0.35 * (side === leftSide ? 1 : -1);
+      // Hands on head are seen on top of him; other arms reach out from under.
+      if (side.pose !== "despair") drawArms(ctx, mx, my, pr, side.pose, toward, wave, "#111827");
+      drawPerson(ctx, mx, my, pr, face, "#111827", side.colour);
+      if (side.pose === "despair") drawArms(ctx, mx, my, pr, side.pose, toward, wave, "#475569");
+    }
+
+    // Tiny club label in the dugout
     const fs = Math.max(7, Math.min(9, Math.round(sy * 1.1)));
     ctx.font = `700 ${fs}px system-ui, sans-serif`;
-    ctx.fillStyle = "rgba(241,245,249,0.72)";
+    ctx.fillStyle = "rgba(241,245,249,0.6)";
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
-    ctx.fillText(side.short.slice(0, 5), bx + benchW / 2, techTop + techH * 0.34);
+    ctx.fillText(side.short.slice(0, 5), bx + benchW / 2, techTop + techH + fs * 0.7);
   };
 
-  drawBench(midX - 5.5 * sx - benchW, leftSide);
-  drawBench(midX + 5.5 * sx, rightSide);
+  drawBench(benchX(leftSide), leftSide);
+  drawBench(benchX(rightSide), rightSide);
 
-  // Animated substitutes warming up along their half's touchline apron.
-  const subR = Math.max(3.6, opts.r * 0.62);
+  // The fourth official between the dugouts, holding up the board at a substitution.
+  drawPerson(ctx, fourth.x, fourth.y, pr, -Math.PI / 2, "#181c24", "#facc15");
+  if (opts.board) {
+    const b = opts.board;
+    const lift = Math.min(1, b.progress * 6, (1 - b.progress) * 6);
+    const fs = Math.max(8, Math.round(pr * 1.15));
+    const bw = fs * 3.6;
+    const bh = fs * 1.35;
+    const by = fourth.y - pr * 1.2 - bh * lift;
+    ctx.globalAlpha = Math.max(0.2, lift);
+    ctx.fillStyle = "#0b0f19";
+    ctx.fillRect(fourth.x - bw / 2, by - bh / 2, bw, bh);
+    ctx.strokeStyle = b.colour;
+    ctx.lineWidth = 1.2;
+    ctx.strokeRect(fourth.x - bw / 2, by - bh / 2, bw, bh);
+    ctx.font = `800 ${fs}px ui-monospace, monospace`;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillStyle = "#4ade80";
+    ctx.fillText(String(b.on), fourth.x - bw / 4, by + 0.5);
+    ctx.fillStyle = "#f87171";
+    ctx.fillText(String(b.off), fourth.x + bw / 4, by + 0.5);
+    ctx.globalAlpha = 1;
+  }
+
+  // Substitutes warming up along their half's touchline apron.
   for (const side of [leftSide, rightSide]) {
     const subs = opts.warmingSubs.filter((s) => s.team === side.team);
     subs.forEach((sub, idx) => {
@@ -493,21 +666,40 @@ export function drawDugouts(
       const u = 0.5 + 0.45 * Math.sin(phase);
       const px = zoneStart + u * zoneSpan;
       const py = bottomLine + (2.0 + (idx % 2) * 0.85) * sy;
-
-      ctx.beginPath();
-      ctx.arc(px, py, subR, 0, Math.PI * 2);
-      ctx.fillStyle = "#a3e635"; // bright training bib
-      ctx.fill();
-      ctx.lineWidth = 1.3;
-      ctx.strokeStyle = sub.colour;
-      ctx.stroke();
-
-      ctx.font = `700 ${Math.max(6, Math.round(subR * 1.15))}px system-ui, sans-serif`;
+      const face = Math.cos(phase) >= 0 ? 0 : Math.PI;
+      drawPerson(ctx, px, py, pr, face, "#a3e635", sub.colour); // bright training bib
+      ctx.font = `700 ${Math.max(6, Math.round(pr * 0.98))}px system-ui, sans-serif`;
       ctx.fillStyle = "#0f172a";
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
       ctx.fillText(String(sub.number), px, py + 0.4);
     });
+  }
+
+  // The physio: out from the dugout to the injured player, treatment, back.
+  if (opts.physio) {
+    const p = opts.physio;
+    const side = p.team === leftSide.team ? leftSide : rightSide;
+    const home = { x: benchX(side) + benchW / 2, y: techTop + techH * 0.3 };
+    const back = PHYSIO_OUT + PHYSIO_TREAT;
+    const u = p.t < PHYSIO_OUT ? p.t / PHYSIO_OUT : p.t < back ? 1 : Math.max(0, 1 - (p.t - back) / PHYSIO_OUT);
+    const e = u * u * (3 - 2 * u);
+    // Kneels beside the player rather than on top of him.
+    const tx = p.x + pr * 1.6;
+    const ty = p.y + pr * 0.6;
+    const x = home.x + (tx - home.x) * e;
+    const y = home.y + (ty - home.y) * e;
+    const face = p.t < back ? Math.atan2(ty - home.y, tx - home.x) : Math.atan2(home.y - ty, home.x - tx);
+    drawPerson(ctx, x, y, pr, p.t >= PHYSIO_OUT && p.t < back ? Math.PI : face, "#f8fafc", "#ef4444");
+    // A red cross on the back.
+    ctx.strokeStyle = "#ef4444";
+    ctx.lineWidth = Math.max(1, pr * 0.28);
+    ctx.beginPath();
+    ctx.moveTo(x - pr * 0.45, y);
+    ctx.lineTo(x + pr * 0.45, y);
+    ctx.moveTo(x, y - pr * 0.45);
+    ctx.lineTo(x, y + pr * 0.45);
+    ctx.stroke();
   }
   ctx.restore();
 }
@@ -535,9 +727,19 @@ export function drawPlayer2D(
     overdrafting?: boolean;
     diving: boolean;
     label?: string | null;
+    /** A moment's body language: arms up for a goal, jumping with the
+     * scorer, hands on head, down on the grass after a foul, or stretched
+   * out after a diving header. */
+    pose?: PlayerPose;
+    /** Animation clock for the pose (replay frames). */
+    tick?: number;
   },
 ) {
-  const { x, y, r, angle, fill, edge, inkColor, number, isCarrier, fitness, energy, energyCap = 1, overdrafting = false, diving, label } = opts;
+  const { x, y: y0, r: r0, angle, fill, edge, inkColor, number, isCarrier, fitness, energy, energyCap = 1, overdrafting = false, diving, label, pose, tick = 0 } = opts;
+  const wave = Math.sin(tick * 0.5);
+  // A jumping player is drawn a little bigger at the top of each jump.
+  const r = pose === "jump" ? r0 * (1 + 0.14 * Math.abs(wave)) : r0;
+  const y = pose === "jump" || pose === "arms_up" ? y0 - Math.abs(wave) * r0 * 0.25 : y0;
   ctx.save();
 
   // Possession halo under the ball carrier.
@@ -583,6 +785,41 @@ export function drawPlayer2D(
   ctx.fillStyle = "rgba(0, 0, 0, 0.28)";
   ctx.fill();
 
+  if (pose === "down" || pose === "dive") {
+    // Lying on the grass: a long, flat body with the head at one end. A
+    // diving header has the arms flung out ahead of the head.
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(angle);
+    if (pose === "dive") {
+      ctx.strokeStyle = edge;
+      ctx.lineWidth = Math.max(1.6, r * 0.3);
+      ctx.lineCap = "round";
+      ctx.beginPath();
+      ctx.moveTo(r * 1.1, -r * 0.42);
+      ctx.lineTo(r * 2.3, -r * 0.62);
+      ctx.moveTo(r * 1.1, r * 0.42);
+      ctx.lineTo(r * 2.3, r * 0.62);
+      ctx.stroke();
+    }
+    ctx.beginPath();
+    ctx.ellipse(0, 0, r * 1.45, r * 0.62, 0, 0, Math.PI * 2);
+    ctx.fillStyle = fill;
+    ctx.fill();
+    ctx.lineWidth = Math.max(1.2, r / 5);
+    ctx.strokeStyle = edge;
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(r * 1.45, 0, r * 0.34, 0, Math.PI * 2);
+    ctx.fillStyle = "rgba(18, 18, 22, 0.55)";
+    ctx.fill();
+    ctx.restore();
+    if (label) drawTokenLabel(ctx, x, y, r, label, isCarrier);
+    ctx.restore();
+    return;
+  }
+  if (pose === "arms_up") drawArms(ctx, x, y, r, "celebrate", 0, wave, fill);
+
   // Rotated top-down shoulders & torso.
   ctx.save();
   ctx.translate(x, y);
@@ -619,18 +856,27 @@ export function drawPlayer2D(
   ctx.fillStyle = inkColor;
   ctx.fillText(String(number), x, y + 0.5);
 
+  if (pose === "hands_head") drawArms(ctx, x, y, r, "despair", 0, wave, edge);
+
   // Surname label beneath token.
-  if (label) {
-    const fs = Math.max(9, Math.round(r * 0.95));
-    ctx.font = `600 ${fs}px system-ui, sans-serif`;
-    const tw = ctx.measureText(label).width;
-    const py = y + r + fs * 0.72;
-    ctx.fillStyle = "rgba(10, 18, 14, 0.74)";
-    ctx.fillRect(x - tw / 2 - 3, py - fs * 0.56, tw + 6, fs * 1.12);
-    ctx.fillStyle = isCarrier ? "#fde047" : "#f8fafc";
-    ctx.fillText(label, x, py);
-  }
+  if (label) drawTokenLabel(ctx, x, y, r, label, isCarrier);
   ctx.restore();
+}
+
+/** What a player's body is doing for a moment, drawn on his token. */
+export type PlayerPose = "arms_up" | "jump" | "hands_head" | "down" | "dive";
+
+function drawTokenLabel(ctx: CanvasRenderingContext2D, x: number, y: number, r: number, label: string, isCarrier: boolean) {
+  const fs = Math.max(9, Math.round(r * 0.95));
+  ctx.font = `600 ${fs}px system-ui, sans-serif`;
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  const tw = ctx.measureText(label).width;
+  const py = y + r + fs * 0.72;
+  ctx.fillStyle = "rgba(10, 18, 14, 0.74)";
+  ctx.fillRect(x - tw / 2 - 3, py - fs * 0.56, tw + 6, fs * 1.12);
+  ctx.fillStyle = isCarrier ? "#fde047" : "#f8fafc";
+  ctx.fillText(label, x, py);
 }
 
 /** Persistent physical positions of the Referee & 2 Assistant Referees (in screen-oriented pitch metres). */

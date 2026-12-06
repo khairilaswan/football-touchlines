@@ -22,7 +22,7 @@ pub mod zones;
 use serde::{Deserialize, Serialize};
 
 pub use advanced::{
-    ai_plan, Advanced, DefendZone, MarkingScheme, MatchPlan, MenState, Overload, PartnerKind, Partnership, PlanAction, PlanPreset, PlanRule, PlanWhen,
+    ai_plan, Advanced, DefendZone, MarkingScheme, MatchPlan, MenState, Overload, OwnBox, PartnerKind, Partnership, PlanAction, PlanPreset, PlanRule, PlanWhen,
     PlannedSub, PostFocus, PressZone, ScoreState, TacticSwitch, Touchline,
 };
 pub use custom::{CustomRole, CustomRun, RoleTweaks, RunWhen};

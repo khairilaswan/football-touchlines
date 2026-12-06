@@ -12,7 +12,7 @@ use crate::model::Position::{self, *};
 use crate::rng::Rng;
 use crate::tactics::{
     opp_instruction, Amount, Behaviour, BuildUp, CrossEngagement, CrossStyle, CrossTarget, DefendZone, Delivery, Distribution, Focus, FreeKickChoice, GkSpeed,
-    GkTarget, LineBehaviour, Marking, MarkingScheme, OnLoss, OnWin, OppInstruction, Overload, Patience, PlanPreset, PostFocus, PressZone, Reception, Role,
+    GkTarget, LineBehaviour, Marking, MarkingScheme, OnLoss, OnWin, OppInstruction, Overload, OwnBox, Patience, PlanPreset, PostFocus, PressZone, Reception, Role,
     RoutineKind, ShowFoot, Tackling, Task, ThrowStyle, Trap,
 };
 
@@ -398,6 +398,11 @@ crate::knobs! {
     pub(super) AI_SUB_EARLY: f32 = 0.006;
     /// Minutes a computer manager waits between changes for tired players.
     pub(super) AI_SUB_GAP: f32 = 6.0;
+    /// Minute from which a computer manager has substitutes warming up for
+    /// the changes he may make (the first come from the 55th).
+    AI_WARM_FROM: f32 = 47.0;
+    /// Substitutes a computer manager has warming up at once.
+    AI_WARMING: u8 = 3;
     /// Average outfield condition below which a computer manager tells
     /// his side to save its legs.
     AI_TIRED_LEGS: f32 = 0.74;
@@ -409,6 +414,13 @@ crate::knobs! {
     SUB_WARM_LIFT: f32 = 0.12;
     /// Warming up for longer than this costs a little energy.
     SUB_WARM_TOO_LONG: f32 = 25.0;
+    /// Seconds a goal is celebrated before the players go back for the
+    /// kick-off (more for an equaliser or a lead, less when well ahead).
+    CELEBRATE_SECONDS: f32 = 8.0;
+    /// Metres the scorer runs off towards the corner flag.
+    CELEBRATE_RUN: f32 = 20.0;
+    /// Team-mates within this many metres of the scorer run to join him.
+    CELEBRATE_JOIN: f32 = 35.0;
     /// Seconds after a goal or sending-off during which a shout has full effect.
     SHOUT_BIG_WINDOW: f32 = 120.0;
     /// Share of a shout's effect when it comes too soon after the last one.
@@ -419,8 +431,6 @@ crate::knobs! {
     /// Seconds a team takes to move from one shape to the other when the ball
     /// changes hands.
     SHAPE_SHIFT: f32 = 4.0;
-    /// Calibration: how keen players are to shoot rather than keep the ball.
-    SHOT_WILLINGNESS: f32 = 0.36;
     /// Calibration: shots below this expected-goal value are not taken.
     MIN_SHOT_XG: f32 = 0.025;
     /// Calibration: interception strength on passes.
@@ -464,6 +474,12 @@ crate::knobs! {
     LONG_BALL: f32 = 0.38;
     /// Calibration: how strongly players prefer the pass that is sure to arrive.
     SAFETY: f32 = 0.5;
+    /// The share of passes a team keeps when it clears its lines upfield (a
+    /// long, contested ball: about the engine's long-ball completion).
+    CLEAR_KEEP: f32 = 0.4;
+    /// The chance, at full pressure, that a player receiving the ball in his
+    /// own third loses it before he can play it on.
+    NEXT_PASS_LOSS: f32 = 0.3;
     /// Calibration: how willing a carrier is to take on a defender who stands
     /// in his way rather than pass.
     TAKE_ON: f32 = 0.5;
@@ -494,7 +510,7 @@ crate::knobs! {
     DEFEND in "engine.defend", group "match", section "Defending";
     /// Metres midfielders keep goal-side of the ball once it is in their
     /// own half (further up the pitch they may stand level with it).
-    GOAL_SIDE: f32 = 2.0;
+    GOAL_SIDE: f32 = 5.0;
     /// While the ball is around the box the back line holds at this share
     /// of the ball's distance from the goal line (between 4.5 and 14 m),
     /// rather than following the forwards back onto the goal line.
@@ -518,7 +534,7 @@ crate::knobs! {
     MARK_STICK: f32 = 6.0;
     /// How much narrower the block gets with the ball around its own box
     /// (0 keeps its width): there it covers the goal, not the touchlines.
-    BOX_NARROW: f32 = 0.25;
+    BOX_NARROW: f32 = 0.5;
     /// Metres' preference the player already closing the carrier down
     /// keeps, so that he sees the job through instead of handing it to a
     /// team-mate every few steps.
@@ -526,6 +542,28 @@ crate::knobs! {
     /// Metres from his own goal inside which a striker no longer follows a
     /// man: there he hands him on to the midfield and stays up as an outlet.
     FORWARD_DROP: f32 = 35.0;
+    /// Metres from his own goal inside which a man running at it with the
+    /// ball and nobody on him is always met by the defender in front of him.
+    ENGAGE_RUN: f32 = 50.0;
+    /// Metres the defender in front will come out to meet such a runner.
+    ENGAGE_RANGE: f32 = 22.0;
+    /// How urgent a recovery run must be (0 to 1) before a player goes
+    /// flat out for it, rather than at a hard but sustainable pace.
+    RECOVER_FLAT: f32 = 0.7;
+    /// How far past his usual top speed a player can push, from his
+    /// reserves, on a flat-out recovery run.
+    RECOVER_BURST: f32 = 0.05;
+    /// How square in front of the man on the ball (cosine of the angle off
+    /// the line to goal) a defender must be before he settles into a
+    /// jockey; short of that he hurries across into the line first. -1
+    /// (any goal-side spot will do) turns this off.
+    IN_LINE: f32 = 0.95;
+    /// Seconds ahead a keeper reads a man running at his goal with the
+    /// ball, to be set for the shot when it comes (more with anticipation).
+    KEEPER_READ: f32 = 0.4;
+    /// How briskly a keeper near the action steps across to his spot
+    /// (metres per second for each metre he is out of place).
+    KEEPER_SET: f32 = 5.0;
 }
 /// Calibration: what simply having the ball is worth, next to the threat of
 /// where it is. Higher makes sides keep it; lower makes them force it forward.
@@ -548,9 +586,9 @@ crate::knobs! {
     /// How far an attacker in the box moves about at a corner or a free
     /// kick into the box, to lose his marker.
     RESTART_JOSTLE: f32 = 1.5;
-    /// Calibration: how much more willing players are to try their luck from
-    /// outside the box than the chance deserves.
-    LONG_SHOT: f32 = 2.0;
+    /// Metres an attacker in the box moves across to get away from a man
+    /// marking him tightly while a team-mate has the ball near the box.
+    BOX_SHAKE: f32 = 2.5;
     /// Calibration: the raw score an average performance earns.
     RATING_MID: f32 = 6.95;
     /// Calibration: how far a point of raw score moves the published rating.
@@ -608,7 +646,7 @@ pub(crate) mod injury_risk {
 
 /// Debug counters for calibration; `examples/calibrate.rs` names them.
 pub static TRACE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-pub static COUNTS: [std::sync::atomic::AtomicU32; 40] = [const { std::sync::atomic::AtomicU32::new(0) }; 40];
+pub static COUNTS: [std::sync::atomic::AtomicU32; 44] = [const { std::sync::atomic::AtomicU32::new(0) }; 44];
 fn count(i: usize) {
     COUNTS[i].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
 }
@@ -860,6 +898,16 @@ enum RestartKind {
     Penalty,
 }
 
+/// A goal being celebrated in the dead time before the kick-off: the scorer
+/// runs off towards the corner flag and the team-mates near him join him.
+#[derive(Clone, Copy)]
+struct Celebration {
+    team: usize,
+    scorer: usize,
+    spot: (f32, f32),
+    until: f32,
+}
+
 /// Play has stopped and is waiting for this.
 #[derive(Clone)]
 struct Restart {
@@ -1026,9 +1074,12 @@ struct Engine {
     ai_stance: [(AiStance, i8, bool); 2],
     ai_base: [Option<crate::tactics::Instructions>; 2],
     ai_def_sub_done: [bool; 2],
-    /// Substitutes a human manager is getting ready: warming up, and the
-    /// word they had before going on. Only manager commands fill it.
+    /// Substitutes being got ready: warming up, and the word they had
+    /// before going on. A human manager's commands fill it, and a computer
+    /// manager warms up the men he may bring on.
     bench_prep: Vec<SubPrep>,
+    /// The goal being celebrated, until the players go back for the kick-off.
+    celebration: Option<Celebration>,
     /// Records for tactical analysis.
     an: MatchAnalysis,
     /// The set piece being played out, for its record: index and clock.
@@ -1279,6 +1330,7 @@ impl Engine {
             ai_base: [None, None],
             ai_def_sub_done: [false; 2],
             bench_prep: Vec::new(),
+            celebration: None,
             an: MatchAnalysis::new(),
             sp_record: None,
             shot_header: false,
@@ -1829,6 +1881,22 @@ impl Engine {
             .sum()
     }
 
+    /// The weight of `team`'s opponents within `radius` of a spot, as
+    /// `pressure` reads it for a player standing there.
+    fn pressure_at(&self, team: usize, p: (f32, f32), radius: f32) -> f32 {
+        self.on_pitch(1 - team)
+            .into_iter()
+            .map(|o| {
+                let d = dist(self.pos(o), p);
+                if d < radius {
+                    1.0 - d / radius
+                } else {
+                    0.0
+                }
+            })
+            .sum()
+    }
+
     /// True when the opposing goalkeeper is stranded out of position (open net).
     fn open_goal(&self, team: usize, from: (f32, f32)) -> bool {
         let goal = self.goal_centre(team);
@@ -1871,6 +1939,38 @@ impl Engine {
             }
         }
         (base * (1.0 - 0.5 * pressure).max(0.25) * through).clamp(0.003, cap)
+    }
+
+    /// The chance a shot by a player of `team` from `p` goes in, as a player
+    /// reads it when he decides: the real odds of a shot like it (the same
+    /// model as the statistics' xG, which matches how often the engine's
+    /// shots go in), with `pressure` the weight of opponents on him, and
+    /// cut by the share of the goal that defenders between him and it cover.
+    /// The same reading serves for the shooter and for a team-mate he could
+    /// pass to, so a shot and a pass are judged in one currency.
+    fn chance_at(&self, team: usize, p: (f32, f32), pressure: f32) -> f32 {
+        let (gx, gy) = self.goal_centre(team);
+        let d = dist(p, (gx, gy)).max(1.0);
+        let dx = (gx - p.0).abs().max(0.3);
+        let half = GOAL_WIDTH / 2.0;
+        let angle = (((p.1 - gy + half) / dx).atan() - ((p.1 - gy - half) / dx).atan()).abs();
+        let mut logit = -2.54 + 2.3 * angle - 0.064 * d - 0.35 * pressure.min(2.0);
+        if self.open_goal(team, p) {
+            logit += 1.6;
+        }
+        let mut through = 1.0f32;
+        for o in self.on_pitch(1 - team) {
+            if self.agents[o].slot.position == GK {
+                continue;
+            }
+            let (lane, t) = segment_distance(self.pos(o), p, (gx, gy));
+            if t > 0.02 && t < 0.98 {
+                let open = (half * t).max(0.3);
+                let covered = ((lane + 0.55).min(open) - (lane - 0.55).max(-open)).max(0.0) / (2.0 * open);
+                through *= 1.0 - covered.min(0.9);
+            }
+        }
+        (through / (1.0 + (-logit).exp())).clamp(0.003, 0.95)
     }
 
     /// The chance a header from here goes in, by distance, angle and how
@@ -2026,33 +2126,24 @@ impl Engine {
         let goal = self.goal_centre(team);
         let d_goal = dist(p, goal);
         if d_goal < 33.0 && !is_gk && !dead && self.clock >= self.no_shot_until {
-            let xg = self.shot_xg(c);
-            let open = self.open_goal(team, p);
+            let xg = self.chance_at(team, p, self.pressure(c, 2.0));
             let skill = if d_goal > 18.0 { self.attr(c, |a| a.long_shots) } else { self.attr(c, |a| a.finishing) };
             let min_xg = match instr.shots {
                 Amount::More => MIN_SHOT_XG() * 0.7,
                 Amount::Less => MIN_SHOT_XG() * 1.4,
                 Amount::Standard => MIN_SHOT_XG(),
             };
-            let mut u = if xg < min_xg { -1.0 } else { xg * foot * (0.75 + 0.6 * skill) * (0.9 + 0.3 * mentality) * SHOT_WILLINGNESS() };
+            // A shot is worth his chance of scoring as he reads it, in the
+            // same currency as a pass: the chance the move ends in a goal.
+            // His foot, his finishing and his mentality colour the reading;
+            // nothing scales shots down as a whole.
+            let mut u = if xg < min_xg { -1.0 } else { xg * foot * (0.75 + 0.6 * skill) * (0.9 + 0.3 * mentality) };
             if u > 0.0 {
                 u *= b.shoot;
                 match instr.shots {
                     Amount::More => u *= 1.35,
                     Amount::Less => u *= 0.75,
                     Amount::Standard => {}
-                }
-                // Striker instinct: facing an open goal or a clean close-range
-                // look inside the box, shoot instead of squaring endlessly!
-                if open && d_goal < 24.0 && xg >= 0.30 {
-                    u = u.max(xg * 0.78);
-                } else if d_goal < 14.5 && xg >= 0.18 {
-                    let close_boost = 1.45 + 0.45 * ((14.5 - d_goal) / 10.0).clamp(0.0, 1.0);
-                    u *= close_boost;
-                }
-                if d_goal > 16.0 {
-                    // Players fancy their chances from range more than the numbers say.
-                    u *= LONG_SHOT();
                 }
                 if d_goal > 18.0 {
                     if self.has(c, crate::model::PlayerTrait::ShootsFromDistance) {
@@ -2122,7 +2213,13 @@ impl Engine {
                 continue;
             }
             let (ps, _) = self.pass_success(c, m, target);
-            let gain = self.threat(team, target) + KEEP_VALUE;
+            // What the receiver can do with it: shoot, if he will have a
+            // chance there once he has controlled it with men closing in,
+            // or carry the move on from that spot.
+            let rec_press_now = self.pressure_at(team, target, 2.5);
+            let control = (0.75 + 0.25 * self.attr(m, |a| a.first_touch)) * (1.0 - 0.4 * rec_press_now.min(1.5)).max(0.3);
+            let his_shot = if self.agents[m].slot.position == GK { 0.0 } else { self.chance_at(team, target, rec_press_now) * control };
+            let gain = self.threat(team, target).max(his_shot) + KEEP_VALUE;
             let long = d > 30.0;
             let progress = self.to_frac(team, target.0) - frac;
             let style = if long || progress > 0.15 {
@@ -2132,14 +2229,21 @@ impl Engine {
             };
             let loss = self.threat(1 - team, target) * 1.1;
             let backward = if progress < -0.05 { 0.88 } else { 1.0 };
-            let mut u = (ps * gain - (1.0 - ps) * loss) * style * backward;
+            let rec_press = self.pressure(m, 3.6).min(1.5);
+            // Deep in his own half the next pass counts too: a team-mate
+            // who gets it with a man on him may lose it before he can play
+            // it on, and then the ball is loose near his own goal.
+            let own_third = frac < 0.33 && self.to_frac(team, target.0) < 0.33;
+            let kept = if own_third { ps * (1.0 - NEXT_PASS_LOSS() * rec_press) } else { ps };
+            let mut u = (kept * gain - (1.0 - kept) * loss) * style * backward;
             if u > 0.0 {
                 // Football IQ: check whether the receiver is heavily marked,
                 // avoid hospital passes across your own box, and reward clean
-                // progressive outlets when building from the back.
-                let rec_press = self.pressure(m, 3.6).min(1.5);
-                let mark_pen = if frac < 0.35 { 0.45 } else { 0.26 };
-                u *= (1.0 - mark_pen * rec_press).max(0.28);
+                // progressive outlets when building from the back. In his own
+                // third the risk to the receiver is already in `kept`.
+                if !own_third {
+                    u *= (1.0 - 0.26 * rec_press).max(0.28);
+                }
 
                 let target_frac = self.to_frac(team, target.0);
                 // Penalize dangerous square balls across your own penalty area when opponents lurk nearby.
@@ -2272,6 +2376,33 @@ impl Engine {
             consider(&mut rng, u, 3, m, &mut best);
         }
         self.rng = rng;
+
+        // Clear it. In his own third, putting it upfield is judged like any
+        // other choice and in the same currency: it is usually lost, but far
+        // from his goal, where a pass that goes wrong leaves the ball loose
+        // in front of it. He looks at it in his own box, or deep with a man
+        // closing him down. In his own box the team's instruction leans him
+        // one way or the other, and so does his temperament (a no-nonsense
+        // defender has little composure on the ball and clears more).
+        let in_own_box = self.in_box(team, p);
+        if !is_gk && !dead && !throw && (in_own_box || (frac < 0.25 && closing > 0.4)) {
+            let dir = if team == 0 { 1.0 } else { -1.0 };
+            let w = self.width();
+            let land = ((p.0 + dir * 40.0).clamp(1.0, self.length() - 1.0), if p.1 < w / 2.0 { w * 0.25 } else { w * 0.75 });
+            let keep = CLEAR_KEEP();
+            let mut u = keep * (self.threat(team, land) + KEEP_VALUE) - (1.0 - keep) * self.threat(1 - team, land);
+            if in_own_box {
+                u += match adv.own_box {
+                    OwnBox::Clear => 0.03,
+                    OwnBox::PlayOut => -0.03,
+                    OwnBox::Balanced => 0.0,
+                };
+            }
+            u += 0.04 * (1.0 - b.composure);
+            let mut rng = std::mem::replace(&mut self.rng, Rng::new(0));
+            consider(&mut rng, u, 5, c, &mut best);
+            self.rng = rng;
+        }
 
         // Dribble forward.
         if !is_gk && !dead {
@@ -2418,6 +2549,7 @@ impl Engine {
             4 => {
                 self.decision_timer = 0.8 + 0.8 * (1.0 - tempo);
             }
+            5 => self.clear(c),
             _ if dead => {
                 // A dead ball goes to the best option there is.
                 match best_pass {
@@ -3424,7 +3556,16 @@ impl Engine {
             // strictly clamped inside the posts (±3.1m) so keepers never wander outside the near post.
             // For a ball in the air into his box, the ball is where it will come down.
             let read = if in_possession { None } else { self.keeper_read(i) };
-            let play = read.unwrap_or(play);
+            let mut play = read.unwrap_or(play);
+            // Against a man running with the ball he sets himself for where
+            // the shot will come from, a moment ahead, not where it was.
+            if let (false, None, Ball::Held(c)) = (in_possession, read, self.ball) {
+                let a = &self.agents[c];
+                if a.team != team && dist(self.pos(c), own) < 32.0 {
+                    let ahead = KEEPER_READ() * (0.5 + 0.5 * self.anticipation(i));
+                    play = ((a.x + a.vx * ahead).clamp(0.0, self.length()), (a.y + a.vy * ahead).clamp(0.0, self.width()));
+                }
+            }
             let ball_dist = dist(play, own).max(1.0);
             let stand_out = if read.is_some() {
                 // Set for a header or a volley from there: near his line, a
@@ -4106,6 +4247,7 @@ impl Engine {
                 self.bench_subs(team);
                 continue;
             }
+            self.ai_warm_ups(team, minute);
             if minute < 55.0 {
                 continue;
             }
@@ -4156,6 +4298,50 @@ impl Engine {
                     self.ai_tired_sub_at[team] = self.clock;
                 }
             }
+        }
+    }
+
+    /// A computer manager gets substitutes ready as a human manager can:
+    /// from early in the second half, the men he would bring on for his most
+    /// tired players (and a forward when behind) warm up along the
+    /// touchline, a few at a time, so they come on sharp.
+    fn ai_warm_ups(&mut self, team: usize, minute: f32) {
+        let left = MAX_SUBS().saturating_sub(self.subs_used[team]);
+        if minute < AI_WARM_FROM() || left == 0 {
+            return;
+        }
+        let warming = |s: &Self, id: Option<Id>| {
+            s.bench_prep.iter().filter(|p| usize::from(p.team) == team && p.warm_from.is_some() && id.is_none_or(|id| p.id == id)).count()
+        };
+        let room = usize::from(AI_WARMING().min(left)).saturating_sub(warming(self, None));
+        if room == 0 {
+            return;
+        }
+        let used: Vec<Id> = self.agents.iter().filter(|a| a.team == team).map(|a| a.player.id).collect();
+        let mut want: Vec<Id> = Vec::new();
+        if self.goals[team] < self.goals[1 - team] {
+            let forward = self.sheets[team]
+                .bench
+                .iter()
+                .filter(|p| !used.contains(&p.id) && matches!(p.natural_position, ST | LW | RW | AM))
+                .max_by(|a, b| sub_fit(a, a.natural_position).total_cmp(&sub_fit(b, b.natural_position)));
+            want.extend(forward.map(|p| p.id));
+        }
+        let mut tired: Vec<usize> = self.on_pitch(team).into_iter().filter(|&i| self.agents[i].slot.position != GK).collect();
+        tired.sort_by(|&a, &b| self.agents[a].fitness.total_cmp(&self.agents[b].fitness).then(a.cmp(&b)));
+        for i in tired.into_iter().take(3) {
+            let pos = self.agents[i].slot.position;
+            let fresh = self.sheets[team]
+                .bench
+                .iter()
+                .filter(|p| !used.contains(&p.id) && p.natural_position != GK && !want.contains(&p.id))
+                .max_by(|x, y| sub_fit(x, pos).total_cmp(&sub_fit(y, pos)));
+            want.extend(fresh.map(|p| p.id));
+        }
+        let clock = self.clock;
+        let start: Vec<Id> = want.into_iter().filter(|&id| warming(self, Some(id)) == 0).take(room).collect();
+        for id in start {
+            self.prep_mut(team, id).warm_from = Some(clock);
         }
     }
 
@@ -4813,6 +4999,11 @@ pub enum NoteKind {
     Shepherding {
         defender: Id,
         attacker: Id,
+    },
+    /// A player throws himself full length to head a low ball: at goal, or
+    /// away from his own.
+    DivingHeader {
+        player: Id,
     },
     /// A glancing near-post flick-on header across the face of goal.
     NearPostFlick {
@@ -6110,6 +6301,10 @@ mod tests {
         let (a, b) = (with_bench(1), with_bench(2));
         let mut live = LiveMatch::new(a, b, conditions(4), [true, false]);
         live.advance(300.0);
+        // Straight after a goal any shout lands in full, so wait for a quiet spell.
+        while live.e.clock - live.e.last_big <= SHOUT_BIG_WINDOW() {
+            live.advance(30.0);
+        }
         let first = live.command(0, MatchCommand::Shout { shout: Shout::Encourage, team_talk: false }).unwrap();
         assert!(!first.contains("heard it before"));
         assert!(live.snapshot().shout_ready_in[0] > 800.0);
@@ -6161,6 +6356,103 @@ mod tests {
             }
         }
         assert!(seen, "no injury on the managed side in any seed");
+    }
+
+    #[test]
+    fn in_your_own_box_setting_changes_how_often_teams_clear() {
+        // Not balancing: proof that the setting reaches the pitch.
+        let run = |own_box: OwnBox| {
+            let (mut a, b) = (sheet(1), sheet(2));
+            a.instructions.advanced.own_box = own_box;
+            let mut clears = 0;
+            for seed in 0..6 {
+                let o = simulate_with(&a, &b, &conditions(seed), true);
+                let an = o.analysis.expect("recorded");
+                clears += an.actions.iter().filter(|x| x.team == 0 && x.kind == crate::matchsim::analysis::ActionKind::Clearance).count();
+            }
+            clears
+        };
+        let (out, clear) = (run(OwnBox::PlayOut), run(OwnBox::Clear));
+        assert!(clear > out, "clear it {clear} v play it out {out}");
+    }
+
+    #[test]
+    fn scorers_celebrate_and_team_mates_join_them() {
+        let mut seen = 0;
+        for seed in [3, 7, 11, 19] {
+            let mut e = Engine::new(sheet(1), sheet(2), conditions(seed), false);
+            let mut goals = 0;
+            while e.period <= 2 && seen < 3 {
+                e.tick();
+                if e.goals[0] + e.goals[1] == goals {
+                    continue;
+                }
+                goals = e.goals[0] + e.goals[1];
+                let Some(c) = e.celebration else { continue };
+                let start = e.pos(c.scorer);
+                let near: Vec<usize> = e.on_pitch(c.team).into_iter().filter(|&i| i != c.scorer && e.agents[i].slot.position != GK && dist(e.pos(i), start) < 25.0).collect();
+                let gap_before: f32 = near.iter().map(|&i| dist(e.pos(i), e.pos(c.scorer))).sum();
+                for _ in 0..(6 * HZ) {
+                    e.tick();
+                }
+                assert!(dist(e.pos(c.scorer), c.spot) < 2.5, "the scorer runs off to his spot: {:?} -> {:?}, at {:?}", start, c.spot, e.pos(c.scorer));
+                let gap_after: f32 = near.iter().map(|&i| dist(e.pos(i), e.pos(c.scorer))).sum();
+                assert!(near.is_empty() || gap_after < gap_before, "team-mates go to him");
+                seen += 1;
+            }
+        }
+        assert!(seen > 0, "some goal was celebrated");
+    }
+
+    #[test]
+    fn players_dive_to_head_low_balls_near_goal() {
+        // Attackers throw themselves at low balls across goal and defenders
+        // at ones across their own: now and then, never all the time.
+        let (mut attacking, mut defending, mut matches) = (0, 0, 0);
+        for seed in [2, 5, 9, 13, 21, 34] {
+            let mut e = Engine::new(sheet(1), sheet(2), conditions(seed), false);
+            e.keep_notes = true;
+            matches += 1;
+            e.mark_period();
+            loop {
+                let before = e.notes.len();
+                let z = e.bz;
+                e.tick();
+                if e.time_up() && !e.end_period() {
+                    break;
+                }
+                for n in &e.notes[before..] {
+                    let NoteKind::DivingHeader { player } = n.kind else { continue };
+                    let i = (0..e.agents.len()).find(|&i| e.agents[i].player.id == player).unwrap();
+                    let team = usize::from(n.team);
+                    assert!(z < 2.5, "only a low ball is dived at, not one at {z} m a moment before");
+                    let (to_theirs, to_ours) = (dist(e.pos(i), e.goal_centre(team)), dist(e.pos(i), e.goal_centre(1 - team)));
+                    assert!(to_theirs < 18.0 || to_ours < 18.0, "only near a goal: {to_theirs} {to_ours} at {:?}, ball {:?} z {z}", e.pos(i), e.ball_pos());
+                    if to_theirs < to_ours {
+                        attacking += 1;
+                    } else {
+                        defending += 1;
+                    }
+                }
+            }
+        }
+        assert!(attacking > 0 && defending > 0, "both attackers and defenders dive: {attacking} and {defending}");
+        assert!(attacking + defending < 12 * matches, "diving is the exception: {} in {matches} matches", attacking + defending);
+    }
+
+    #[test]
+    fn computer_managers_warm_up_substitutes() {
+        let (a, b) = (with_bench(1), with_bench(2));
+        let mut live = LiveMatch::new(a, b, conditions(7), [true, false]);
+        let mut warmed = false;
+        while !live.finished() {
+            live.advance(60.0);
+            let snap = live.snapshot();
+            assert!(snap.bench_prep.iter().all(|p| p.team == 0 || p.warming.is_none() || snap.minute >= 47), "nobody warms up in the first half");
+            warmed |= snap.bench_prep.iter().any(|p| p.team == 1 && p.warming.is_some());
+            assert!(snap.bench_prep.iter().filter(|p| p.team == 1 && p.warming.is_some()).count() <= 3);
+        }
+        assert!(warmed, "the computer side gets substitutes warming up");
     }
 
     #[test]

@@ -671,6 +671,23 @@ export default function TacticsV3Instructions({
           (v) => set("build_up", v),
         ),
       },
+      {
+        id: "own_box",
+        title: "IN YOUR OWN BOX",
+        valueLabel: value.advanced.own_box === "play_out" ? "Play It Out" : value.advanced.own_box === "clear" ? "Clear It" : "Players Decide",
+        active: (value.advanced.own_box ?? "balanced") !== "balanced",
+        tip: "Keep passing out of your own box, or get it clear when there is any danger. Defenders with little composure clear more whatever you choose.",
+        icon: <SvgBuildUp mode={value.advanced.own_box === "play_out" ? "play_through" : value.advanced.own_box === "clear" ? "bypass" : "balanced"} />,
+        options: mkEnumOptions(
+          value.advanced.own_box ?? "balanced",
+          [
+            { value: "balanced", label: "Players Decide" },
+            { value: "play_out", label: "Play It Out" },
+            { value: "clear", label: "Clear It" },
+          ],
+          (v) => setAdv("own_box", v),
+        ),
+      },
     ];
   } else if (phase === "transition") {
     tiles = [

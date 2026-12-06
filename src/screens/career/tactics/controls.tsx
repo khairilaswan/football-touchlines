@@ -174,7 +174,7 @@ export function TeamInstructions({
   const advChoice = <K extends keyof Advanced>(k: K, label: string, options: [Advanced[K] & (string | number), string, string?][], tip?: string) => (
     <div className="instr" data-tip={tip}>
       <span>{label}</span>
-      <Seg value={(adv[k] ?? (k === "energy_effort" ? "standard" : adv[k])) as Advanced[K] & (string | number)} disabled={disabled} onChange={(v) => setAdv(k, v)} options={options} />
+      <Seg value={(adv[k] ?? (k === "energy_effort" ? "standard" : k === "own_box" ? "balanced" : adv[k])) as Advanced[K] & (string | number)} disabled={disabled} onChange={(v) => setAdv(k, v)} options={options} />
     </div>
   );
   const lean = (k: "compactness" | "vertical_compactness" | "defensive_width", label: string, less: string, more: string, tip: string) =>
@@ -202,6 +202,16 @@ export function TeamInstructions({
             ["play_through", "Play through it", "Keep passing short from the back even when pressed"],
             ["bypass", "Go over it", "Skip the midfield with longer passes when pressed"],
           ])}
+          {advChoice(
+            "own_box",
+            "In your own box",
+            [
+              ["balanced", "Players decide"],
+              ["play_out", "Play it out", "Keep passing out of the box even with a man close"],
+              ["clear", "Clear it", "Get it upfield or out of play when there is any danger"],
+            ],
+            "How players handle the ball in their own penalty area. Defenders with little composure clear more whatever you choose.",
+          )}
           {choice("reception", "Passes to", [
             ["balanced", "Mixed"],
             ["feet", "Feet", "Safer passes into feet; slower attacks"],
