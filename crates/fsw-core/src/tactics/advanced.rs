@@ -29,6 +29,11 @@ choice!(
     DefendZone { Balanced, Centre, Flanks, Box }
 );
 
+choice!(
+    /// How the team plays the ball in its own penalty area.
+    OwnBox { Balanced, PlayOut, Clear }
+);
+
 /// The detailed team instructions. Each one is read by the match engine and
 /// the quick model; the default changes nothing.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
@@ -98,6 +103,8 @@ pub struct Advanced {
     pub painted: super::zones::Painted,
     /// How aggressively players spend short-burst energy (Less = Conserve, Standard = Auto, More = All-out).
     pub energy_effort: Amount,
+    /// In your own box: play it out, clear it, or let the players judge.
+    pub own_box: OwnBox,
 }
 
 choice!(

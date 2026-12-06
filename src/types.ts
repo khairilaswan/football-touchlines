@@ -590,6 +590,8 @@ export type PostFocus = "any" | "near_post" | "far_post";
 export type PressZone = "everywhere" | "wide" | "central";
 export type MarkingScheme = "mixed" | "zonal" | "man";
 export type DefendZone = "balanced" | "centre" | "flanks" | "box";
+/** How the team plays the ball in its own penalty area. */
+export type OwnBox = "balanced" | "play_out" | "clear";
 
 /** Detailed team instructions; the defaults change nothing. */
 export interface Advanced {
@@ -626,6 +628,8 @@ export interface Advanced {
   painted?: Painted;
   /** How aggressively players spend short-burst energy ("less" = Conserve, "standard" = Auto, "more" = Push hard). */
   energy_effort?: Amount;
+  /** In your own box: play it out, clear it, or let the players judge. */
+  own_box?: OwnBox;
 }
 
 export type ScoreState = "any" | "winning" | "drawing" | "losing" | "winning_by2" | "losing_by2" | "not_winning" | "not_losing";

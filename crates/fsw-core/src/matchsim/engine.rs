@@ -12,7 +12,7 @@ use crate::model::Position::{self, *};
 use crate::rng::Rng;
 use crate::tactics::{
     opp_instruction, Amount, Behaviour, BuildUp, CrossEngagement, CrossStyle, CrossTarget, DefendZone, Delivery, Distribution, Focus, FreeKickChoice, GkSpeed,
-    GkTarget, LineBehaviour, Marking, MarkingScheme, OnLoss, OnWin, OppInstruction, Overload, Patience, PlanPreset, PostFocus, PressZone, Reception, Role,
+    GkTarget, LineBehaviour, Marking, MarkingScheme, OnLoss, OnWin, OppInstruction, Overload, OwnBox, Patience, PlanPreset, PostFocus, PressZone, Reception, Role,
     RoutineKind, ShowFoot, Tackling, Task, ThrowStyle, Trap,
 };
 
@@ -474,6 +474,12 @@ crate::knobs! {
     LONG_BALL: f32 = 0.38;
     /// Calibration: how strongly players prefer the pass that is sure to arrive.
     SAFETY: f32 = 0.5;
+    /// The share of passes a team keeps when it clears its lines upfield (a
+    /// long, contested ball: about the engine's long-ball completion).
+    CLEAR_KEEP: f32 = 0.4;
+    /// The chance, at full pressure, that a player receiving the ball in his
+    /// own third loses it before he can play it on.
+    NEXT_PASS_LOSS: f32 = 0.3;
     /// Calibration: how willing a carrier is to take on a defender who stands
     /// in his way rather than pass.
     TAKE_ON: f32 = 0.5;
@@ -2198,14 +2204,21 @@ impl Engine {
             };
             let loss = self.threat(1 - team, target) * 1.1;
             let backward = if progress < -0.05 { 0.88 } else { 1.0 };
-            let mut u = (ps * gain - (1.0 - ps) * loss) * style * backward;
+            let rec_press = self.pressure(m, 3.6).min(1.5);
+            // Deep in his own half the next pass counts too: a team-mate
+            // who gets it with a man on him may lose it before he can play
+            // it on, and then the ball is loose near his own goal.
+            let own_third = frac < 0.33 && self.to_frac(team, target.0) < 0.33;
+            let kept = if own_third { ps * (1.0 - NEXT_PASS_LOSS() * rec_press) } else { ps };
+            let mut u = (kept * gain - (1.0 - kept) * loss) * style * backward;
             if u > 0.0 {
                 // Football IQ: check whether the receiver is heavily marked,
                 // avoid hospital passes across your own box, and reward clean
-                // progressive outlets when building from the back.
-                let rec_press = self.pressure(m, 3.6).min(1.5);
-                let mark_pen = if frac < 0.35 { 0.45 } else { 0.26 };
-                u *= (1.0 - mark_pen * rec_press).max(0.28);
+                // progressive outlets when building from the back. In his own
+                // third the risk to the receiver is already in `kept`.
+                if !own_third {
+                    u *= (1.0 - 0.26 * rec_press).max(0.28);
+                }
 
                 let target_frac = self.to_frac(team, target.0);
                 // Penalize dangerous square balls across your own penalty area when opponents lurk nearby.
@@ -2338,6 +2351,33 @@ impl Engine {
             consider(&mut rng, u, 3, m, &mut best);
         }
         self.rng = rng;
+
+        // Clear it. In his own third, putting it upfield is judged like any
+        // other choice and in the same currency: it is usually lost, but far
+        // from his goal, where a pass that goes wrong leaves the ball loose
+        // in front of it. He looks at it in his own box, or deep with a man
+        // closing him down. In his own box the team's instruction leans him
+        // one way or the other, and so does his temperament (a no-nonsense
+        // defender has little composure on the ball and clears more).
+        let in_own_box = self.in_box(team, p);
+        if !is_gk && !dead && !throw && (in_own_box || (frac < 0.25 && closing > 0.4)) {
+            let dir = if team == 0 { 1.0 } else { -1.0 };
+            let w = self.width();
+            let land = ((p.0 + dir * 40.0).clamp(1.0, self.length() - 1.0), if p.1 < w / 2.0 { w * 0.25 } else { w * 0.75 });
+            let keep = CLEAR_KEEP();
+            let mut u = keep * (self.threat(team, land) + KEEP_VALUE) - (1.0 - keep) * self.threat(1 - team, land);
+            if in_own_box {
+                u += match adv.own_box {
+                    OwnBox::Clear => 0.03,
+                    OwnBox::PlayOut => -0.03,
+                    OwnBox::Balanced => 0.0,
+                };
+            }
+            u += 0.04 * (1.0 - b.composure);
+            let mut rng = std::mem::replace(&mut self.rng, Rng::new(0));
+            consider(&mut rng, u, 5, c, &mut best);
+            self.rng = rng;
+        }
 
         // Dribble forward.
         if !is_gk && !dead {
@@ -2484,6 +2524,7 @@ impl Engine {
             4 => {
                 self.decision_timer = 0.8 + 0.8 * (1.0 - tempo);
             }
+            5 => self.clear(c),
             _ if dead => {
                 // A dead ball goes to the best option there is.
                 match best_pass {
@@ -6272,6 +6313,24 @@ mod tests {
             }
         }
         assert!(seen, "no injury on the managed side in any seed");
+    }
+
+    #[test]
+    fn in_your_own_box_setting_changes_how_often_teams_clear() {
+        // Not balancing: proof that the setting reaches the pitch.
+        let run = |own_box: OwnBox| {
+            let (mut a, b) = (sheet(1), sheet(2));
+            a.instructions.advanced.own_box = own_box;
+            let mut clears = 0;
+            for seed in 0..6 {
+                let o = simulate_with(&a, &b, &conditions(seed), true);
+                let an = o.analysis.expect("recorded");
+                clears += an.actions.iter().filter(|x| x.team == 0 && x.kind == crate::matchsim::analysis::ActionKind::Clearance).count();
+            }
+            clears
+        };
+        let (out, clear) = (run(OwnBox::PlayOut), run(OwnBox::Clear));
+        assert!(clear > out, "clear it {clear} v play it out {out}");
     }
 
     #[test]

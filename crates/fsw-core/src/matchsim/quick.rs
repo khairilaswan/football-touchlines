@@ -7,7 +7,7 @@ use crate::model::Position::*;
 use crate::rng::Rng;
 use crate::tactics::roles::{default_role, rating_from};
 use crate::tactics::{
-    Amount, Behaviour, BuildUp, DefendZone, Distribution, Focus, MarkingScheme, OnLoss, OnWin, Overload, PlanPreset, PostFocus, PressZone, Slot,
+    Amount, Behaviour, BuildUp, DefendZone, Distribution, Focus, MarkingScheme, OnLoss, OnWin, Overload, OwnBox, PlanPreset, PostFocus, PressZone, Slot,
 };
 use crate::worldgen::ability_for;
 
@@ -384,6 +384,19 @@ fn detailed(sheet: &TeamSheet, opp: &TeamSheet, avg: &dyn Fn(&TeamSheet, &dyn Fn
         DefendZone::Flanks => conc *= if matches!(o.focus, Focus::Flanks | Focus::Left | Focus::Right) { 0.985 } else { 1.005 },
         DefendZone::Centre => conc *= if o.focus == Focus::Centre { 0.985 } else { 1.005 },
         DefendZone::Balanced => {}
+    }
+    // Clearing from the own box gives fewer goals away from mistakes, and
+    // gives the ball away more; playing it out the other way round.
+    match a.own_box {
+        OwnBox::Clear => {
+            conc *= 0.996;
+            att *= 0.997;
+        }
+        OwnBox::PlayOut => {
+            conc *= 1.004;
+            att *= 1.003;
+        }
+        OwnBox::Balanced => {}
     }
     // ----- player instructions
     if sheet.plans.len() == sheet.slots.len() {
@@ -1084,6 +1097,7 @@ mod tests {
         adv("double wide", &|a| a.double_wide = true);
         adv("track runners", &|a| a.track_runners = true);
         adv("defend the box", &|a| a.defend_zone = DefendZone::Box);
+        adv("in your own box", &|a| a.own_box = OwnBox::Clear);
         adv("painted press zones", &|a| a.painted.press = vec![4, 5, 10, 11]);
         adv("painted protect zones", &|a| a.painted.protect = vec![0, 1, 24, 25]);
         {
