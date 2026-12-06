@@ -272,6 +272,31 @@ pub struct TacticView {
     pub areas: super::familiarity::FamiliarityView,
     /// The club's own roles and the legend roles, for the role picker.
     pub custom_roles: Vec<crate::tactics::CustomRole>,
+    /// Tactical profiles for squad players (attributes, traits, foot, look, role stats)
+    /// used by the FM-style Roles & Fit screen.
+    pub player_profiles: std::collections::BTreeMap<Id, TacticalPlayerProfile>,
+}
+
+/// One player's season stats in a given role for the Roles & Fit view.
+#[derive(Debug, Clone, Serialize)]
+pub struct TacticalRoleStat {
+    pub role: crate::tactics::Role,
+    pub apps: u16,
+    pub goals: u16,
+    pub assists: u16,
+    pub avg_rating: f32,
+}
+
+/// Attributes, traits, preferred foot, appearance and role stats for a squad player.
+#[derive(Debug, Clone, Serialize)]
+pub struct TacticalPlayerProfile {
+    pub attributes: crate::model::Attributes,
+    pub foot: crate::model::Foot,
+    pub left_foot: u8,
+    pub right_foot: u8,
+    pub traits: Vec<String>,
+    pub appearance: crate::model::Appearance,
+    pub role_stats: Vec<TacticalRoleStat>,
 }
 
 /// One slot of the squad fit check.
@@ -1018,6 +1043,7 @@ pub fn tactic_for(world: &World, career: &Career, team: Option<&str>) -> TacticV
     let slots = tactic.slots();
     tactic.plans = tactic.slot_plans();
     let oop_slots = tactic.oop_slots();
+    let effective_plans = tactic.effective_plans(&lineup);
     let role_ratings =
         squad_pool.iter().map(|p| (p.id, crate::tactics::Role::ALL.iter().map(|&r| (r, crate::tactics::roles::role_rating(p, r))).collect())).collect();
     let t = &career.training;
@@ -1027,7 +1053,7 @@ pub fn tactic_for(world: &World, career: &Career, team: Option<&str>) -> TacticV
         .enumerate()
         .map(|(k, id)| {
             let p = world.player((*id)?)?;
-            let plan = tactic.plans.get(k)?;
+            let plan = effective_plans.get(k)?;
             let f = |r| super::training::role_familiarity(t, p.id, p.position, r);
             Some((f(plan.role), f(plan.oop(oop_slots[k].position))))
         })
@@ -1048,11 +1074,51 @@ pub fn tactic_for(world: &World, career: &Career, team: Option<&str>) -> TacticV
         players.sort_by_key(|p| (p.position as u8, std::cmp::Reverse(p.ability)));
         Some(OpponentView { club_id: opp, name: c.name.clone(), formation: super::sheets::club_tactic(world, career, opp).formation, players })
     });
-    let chemistry = crate::tactics::chemistry::links(&slots, &oop_slots, &tactic.plans);
-    let objections = super::will::objections(world, career, &slots, &tactic.plans, &tactic.instructions, &lineup);
+    let chemistry = crate::tactics::chemistry::links(&slots, &oop_slots, &effective_plans);
+    let objections = super::will::objections(world, career, &slots, &effective_plans, &tactic.instructions, &lineup);
     let likes = squad_pool.iter().map(|p| (p.id, p.record.preferred_roles.clone())).collect();
     let dislikes = squad_pool.iter().map(|p| (p.id, crate::tactics::roles::dislikes(p))).collect();
-    let fit = squad_fit(world, career, &slots, &oop_slots, &tactic.plans, &lineup, &squad_pool);
+    let fit = squad_fit(world, career, &slots, &oop_slots, &effective_plans, &lineup, &squad_pool);
+    let player_profiles = squad_pool
+        .iter()
+        .map(|p| {
+            let role_stats = career
+                .extra
+                .tactics_plus
+                .stats
+                .players
+                .get(&p.id)
+                .map(|pr| {
+                    let mut rows: Vec<TacticalRoleStat> = pr
+                        .roles
+                        .iter()
+                        .filter(|(_, l)| l.apps > 0)
+                        .map(|(role, l)| TacticalRoleStat {
+                            role: *role,
+                            apps: l.apps,
+                            goals: l.goals,
+                            assists: l.assists,
+                            avg_rating: (l.rating() * 100.0).round() / 100.0,
+                        })
+                        .collect();
+                    rows.sort_by(|a, b| b.apps.cmp(&a.apps));
+                    rows
+                })
+                .unwrap_or_default();
+            (
+                p.id,
+                TacticalPlayerProfile {
+                    attributes: p.attributes.clone(),
+                    foot: p.foot,
+                    left_foot: p.left_foot,
+                    right_foot: p.right_foot,
+                    traits: p.traits.iter().map(|tr| tr.label().to_string()).collect(),
+                    appearance: p.appearance.clone(),
+                    role_stats,
+                },
+            )
+        })
+        .collect();
     TacticView {
         chemistry,
         objections,
@@ -1073,6 +1139,7 @@ pub fn tactic_for(world: &World, career: &Career, team: Option<&str>) -> TacticV
         opponent,
         areas: super::familiarity::view(career),
         custom_roles: super::extra::tactics_plus::library::roles(career),
+        player_profiles,
     }
 }
 

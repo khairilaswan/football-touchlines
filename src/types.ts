@@ -896,6 +896,12 @@ export interface Slot {
   y: number;
 }
 
+export interface PersonalizedPlan {
+  player: Id;
+  position: Position;
+  plan: SlotPlan;
+}
+
 export interface Tactic {
   formation: string;
   instructions: Instructions;
@@ -903,6 +909,7 @@ export interface Tactic {
   bench: Id[];
   auto_select: boolean;
   plans: SlotPlan[];
+  personalized?: PersonalizedPlan[];
   takers: SetPieceTakers;
   shape: Slot[];
   oop_formation: string | null;
@@ -919,6 +926,30 @@ export interface OpponentPlayer {
   position: Position;
   ability: number;
   foot: "left" | "right" | "both";
+}
+
+export interface TacticalRoleStat {
+  role: TacticalRole;
+  apps: number;
+  goals: number;
+  assists: number;
+  avg_rating: number;
+}
+
+export interface TacticalPlayerProfile {
+  attributes: Record<string, number>;
+  foot: "left" | "right" | "both";
+  left_foot: number;
+  right_foot: number;
+  traits: string[];
+  appearance: {
+    skin_tone: number;
+    hair_style: string;
+    hair_colour: string;
+    build: string;
+    face_seed?: number;
+  };
+  role_stats: TacticalRoleStat[];
 }
 
 export interface TacticView {
@@ -943,6 +974,8 @@ export interface TacticView {
   areas?: FamiliarityAreas;
   /** The club's own roles and the legend roles. */
   custom_roles?: CustomRole[];
+  /** Tactical profiles (attributes, traits, foot, look, role stats) for squad players. */
+  player_profiles?: Record<Id, TacticalPlayerProfile>;
 }
 
 // ---------------------------------------------------------------- tactics pack

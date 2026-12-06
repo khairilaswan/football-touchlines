@@ -142,6 +142,13 @@ pub struct TeamSheet {
     /// `slots`. Empty means every slot plays its default role.
     #[serde(default)]
     pub plans: Vec<SlotPlan>,
+    /// Slot position defaults (without starter personalized overrides), used
+    /// when a substitute without a personalized override enters a slot.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub position_plans: Vec<SlotPlan>,
+    /// FM-style personalized role/instruction overrides by `(player, position)`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub personalized: Vec<crate::tactics::PersonalizedPlan>,
     #[serde(default)]
     pub takers: SetPieceTakers,
     /// Where each slot stands out of possession, in slot order; empty means

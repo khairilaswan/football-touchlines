@@ -15,7 +15,9 @@ import type {
 } from "../../../types";
 import Kit from "../../../components/Kit";
 import { spotLabel } from "../../../ui/pitchSpots";
-import { PlanEditor, roleShort } from "./controls";
+import { roleShort } from "./controls";
+import { getPlayerInstructionItems } from "./instructionConflicts";
+import PlayerInstructionsModal from "./PlayerInstructionsModal";
 
 /** Convert 0-100 role rating to 0-5 half-star display count (rounded to 0.5). */
 export function ratingToStars(rating: number | undefined): number {
@@ -171,39 +173,18 @@ function positionFullTitle(pos: Position, spotCode: string): string {
   return `${map[pos] ?? pos} (${spotCode})`;
 }
 
-/** Summarise active custom/non-zero player instructions as crisp lime-green chips (image_6.png). */
-function summarisePlayerInstructions(plan: SlotPlan, roleEntry?: RoleEntry): string[] {
-  const pi = plan.instructions;
-  const list: string[] = [];
-  if (pi.passing > 0) list.push("Take More Risks");
-  if (pi.passing < 0) list.push("Take Fewer Risks");
-  if (pi.crossing < 0) list.push("Cross Less Often");
-  if (pi.crossing > 0) list.push("Cross More Often");
-  if (pi.dribbling > 0) list.push("Dribble More");
-  if (pi.dribbling < 0) list.push("Dribble Less");
-  if (pi.dribble_direction === "cut_inside") list.push("Cut Inside With Ball");
-  if (pi.dribble_direction === "run_wide") list.push("Run Wide With Ball");
-  if (pi.forward_runs > 0) list.push("Get Further Forward");
-  if (pi.hold_position) list.push("Hold Position");
-  if (pi.roam) list.push("Roam From Position");
-  if (pi.channels) list.push("Move Into Channels");
-  if (pi.shooting > 0) list.push("Shoot More Often");
-  if (pi.shooting < 0) list.push("Shoot Less Often");
-  if (pi.pressing > 0) list.push("Tackle Harder / Press More");
-  if (pi.mark_tightly) list.push("Mark Tighter");
-  if (pi.stay_back) list.push("Stay Back At All Times");
-  if (pi.stay_forward) list.push("Stay Forward");
-  if (pi.cutbacks) list.push("Look For Cutbacks");
-  if (pi.third_man) list.push("Third-Man Runs");
-  if (pi.hold_up) list.push("Hold Up Ball");
-  if (list.length === 0 && roleEntry?.key?.length) {
-    return roleEntry.key.slice(0, 5).map((k) => k.replace(/_/g, " ").replace(/^\w/, (c) => c.toUpperCase()));
+/** Summarise active custom/role player instructions (includes Hit Early Crosses). */
+function summarisePlayerInstructions(plan: SlotPlan, ipEntry?: RoleEntry, oopEntry?: RoleEntry): string[] {
+  const items = getPlayerInstructionItems(plan, ipEntry, oopEntry);
+  if (items.length > 0) return items.map((i) => i.label);
+  if (ipEntry?.key?.length) {
+    return ipEntry.key.slice(0, 5).map((k) => k.replace(/_/g, " ").replace(/^\w/, (c) => c.toUpperCase()));
   }
-  return list;
+  return [];
 }
 
 /* =====================================================================
-   POPOVER 1: ROLE & PERSONALIZED INSTRUCTIONS (image_6.png)
+   POPOVER 1: ROLE & PERSONALIZED INSTRUCTIONS
    Opens when clicking on the player's role badge on the left pitch board.
    ===================================================================== */
 export function RolePopoverV3({
@@ -249,10 +230,12 @@ export function RolePopoverV3({
 
   const currentRoleId = rolePhase === "ip" ? plan?.role : (plan?.oop_role ?? plan?.role);
   const activeRoleEntry = catalogue.roles.find((r) => r.role === currentRoleId);
+  const ipEntry = catalogue.roles.find((r) => r.role === plan?.role);
+  const oopEntry = catalogue.roles.find((r) => r.role === (plan?.oop_role ?? plan?.role));
   const famPair = view.role_familiarity[slotIndex];
   const famPct = famPair ? Math.round((rolePhase === "ip" ? famPair[0] : famPair[1]) * 100) : 80;
   const ratings = player ? view.role_ratings[player.id] : undefined;
-  const instrSummary = plan ? summarisePlayerInstructions(plan, activeRoleEntry) : [];
+  const instrSummary = plan ? summarisePlayerInstructions(plan, ipEntry, oopEntry) : [];
 
   const selectRole = (role: TacticalRole) => {
     if (!plan || disabled) return;
@@ -270,7 +253,11 @@ export function RolePopoverV3({
           <div className="v3t-role-pop-badges">
             <span className="v3t-pill-pos">Position</span>
             <span className="v3t-pill-pers">
-              Personalized {player ? `for ${player.name}` : `· ${spotCode}`}
+              {player && view.tactic.personalized?.some((p) => p.player === player.id && p.position === slot.position)
+                ? `Personalized · ${player.name}`
+                : player
+                  ? `${player.name} · ${spotCode}`
+                  : spotCode}
             </span>
           </div>
           <div className="v3t-role-pop-right">
@@ -307,7 +294,7 @@ export function RolePopoverV3({
           </div>
         </div>
 
-        {/* Role List with Gold Stars & Vivid Violet Selected Pill (image_6.png) */}
+        {/* Role List with Gold Stars & Vivid Violet Selected Pill */}
         <div className="v3t-role-list">
           {validRoles.map((r) => {
             const selected = r.role === currentRoleId;
@@ -343,47 +330,46 @@ export function RolePopoverV3({
           })}
         </div>
 
-        {/* INSTRUCTIONS Summary + Expandable Full Player Instructions Editor */}
+        {/* INSTRUCTIONS Summary + Launch FM-Style Player Instructions Modal */}
         <div className="v3t-role-section">
           <div className="v3t-role-sec-head">
             <button
               type="button"
               className="v3t-sec-link"
-              onClick={() => setEditInstr((v) => !v)}
+              onClick={() => setEditInstr(true)}
             >
               <span>INSTRUCTIONS</span>
-              <span>{editInstr ? "▾ Hide editor" : "↗ Edit instructions"}</span>
+              <span>✎ Edit instructions</span>
             </button>
           </div>
-          {!editInstr ? (
-            <div className="v3t-instr-chips">
-              {instrSummary.map((txt) => (
-                <span key={txt} className="v3t-instr-chip">
-                  {txt}
-                </span>
-              ))}
-            </div>
-          ) : (
-            plan && (
-              <div className="v3t-inline-plan-editor">
-                <PlanEditor
-                  plan={plan}
-                  roles={catalogue.roles}
-                  defaults={catalogue.defaults}
-                  position={slot.position}
-                  oopPosition={oopSlot.position}
-                  ratings={ratings}
-                  disabled={disabled}
-                  onChange={onChangePlan}
-                  opponents={opponents}
-                  teammates={teammates}
-                  likes={player ? view.likes[player.id] : undefined}
-                  dislikes={player ? view.dislikes[player.id] : undefined}
-                />
-              </div>
-            )
-          )}
+          <div className="v3t-instr-chips">
+            {instrSummary.map((txt) => (
+              <span key={txt} className="v3t-instr-chip">
+                {txt}
+              </span>
+            ))}
+          </div>
         </div>
+
+        {editInstr && plan && (
+          <PlayerInstructionsModal
+            plan={plan}
+            slotIndex={slotIndex}
+            slot={slot}
+            oopSlot={oopSlot}
+            targetLabel={player ? `${player.name} (${spotCode})` : `Position (${spotCode})`}
+            catalogue={catalogue}
+            teamInstructions={view.tactic.instructions}
+            ratings={ratings}
+            likes={player ? view.likes[player.id] : undefined}
+            dislikes={player ? view.dislikes[player.id] : undefined}
+            opponents={opponents}
+            teammates={teammates.map((t) => ({ ...t, plan: view.tactic.plans[t.slot] }))}
+            disabled={disabled}
+            onSave={onChangePlan}
+            onClose={() => setEditInstr(false)}
+          />
+        )}
 
         {/* DESCRIPTION & Mini Tactical Role Movement Pitch (image_6.png) */}
         {activeRoleEntry && (

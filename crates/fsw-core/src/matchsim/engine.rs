@@ -4612,6 +4612,14 @@ impl Engine {
         a.dive = None;
         a.run = 0.0;
         a.traits = trait_bits(&a.player);
+        let slot_idx = i % 11;
+        let sub_pos = a.slot.position;
+        let sub_oop_pos = a.oop_slot.position;
+        if let Some(pers) = self.sheets[team].personalized.iter().rev().find(|p| p.player == on_id && p.position == sub_pos) {
+            a.plan = pers.plan.valid_for_shape(sub_pos, sub_oop_pos);
+        } else if let Some(base_plan) = self.sheets[team].position_plans.get(slot_idx) {
+            a.plan = base_plan.valid_for_shape(sub_pos, sub_oop_pos);
+        }
         a.behaviour = behaviour_for(&a.player, a.slot.position, a.oop_slot.position, &a.plan);
         a.eff = a.player.attributes.clone();
         self.pds_sub_on(i);
@@ -6103,6 +6111,8 @@ mod tests {
             starters,
             bench: vec![],
             plans: vec![],
+            position_plans: vec![],
+            personalized: vec![],
             takers: Default::default(),
             oop_slots: vec![],
             set_pieces: Default::default(),

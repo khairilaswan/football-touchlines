@@ -24,7 +24,9 @@ import {
   StarMeter,
   SwapPlayerPopoverV3,
 } from "./TacticsV3Popovers";
+import { getTeamWarnings } from "./instructionConflicts";
 import "./tactics-v3.css";
+import "./roles-fm.css";
 
 const BENCH_SIZE = 7;
 
@@ -100,9 +102,14 @@ function structuredInPossession(i: Instructions): RailGroup[] {
       title: "FINAL THIRD",
       items: [
         {
-          label: "Patience",
-          value: i.patience === "work_into_box" ? "Work Into Box" : i.patience === "early_crosses" ? "Hit Early Crosses" : "Standard",
-          active: i.patience !== "standard",
+          label: "Work Ball Into Box",
+          value: i.patience === "work_into_box" ? "Work Into Box" : "Standard",
+          active: i.patience === "work_into_box",
+        },
+        {
+          label: "Hit Early Crosses",
+          value: i.patience === "early_crosses" ? "Hit Early Crosses" : "Standard",
+          active: i.patience === "early_crosses",
         },
         {
           label: "Dribbling",
@@ -701,6 +708,31 @@ export default function TacticsV3Screen({
                 <i className="int" style={{ width: `${intensity}%` }} />
               </div>
             </div>
+            {(() => {
+              const warns = getTeamWarnings(tactic.instructions, view);
+              const clashes = view.chemistry.filter((l) => !l.good).length;
+              const synergies = view.chemistry.filter((l) => l.good).length;
+              const issueCount = warns.length + clashes;
+              const tip = [
+                ...warns.map((w) => `⚠ ${w.text}`),
+                ...view.chemistry.filter((l) => !l.good).map((l) => `! ${l.text}`),
+                ...view.chemistry.filter((l) => l.good).map((l) => `✓ ${l.text}`),
+              ].join("\n");
+              return (
+                <button
+                  type="button"
+                  className={`v3t-alerts-pill ${issueCount > 0 ? "has-warn" : synergies > 0 ? "all-good" : ""}`}
+                  onClick={onOpenAnalysis}
+                  data-tip={tip || "No tactical conflicts detected. Click to open full Analysis."}
+                >
+                  {issueCount > 0
+                    ? `⚠ ${issueCount} ${issueCount === 1 ? "alert" : "alerts"}${synergies > 0 ? ` · ${synergies} ✓` : ""}`
+                    : synergies > 0
+                      ? `✓ ${synergies} ${synergies === 1 ? "synergy" : "synergies"}`
+                      : "✓ Balanced"}
+                </button>
+              );
+            })()}
           </div>
         </div>
 

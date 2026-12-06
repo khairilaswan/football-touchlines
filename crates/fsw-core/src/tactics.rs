@@ -707,6 +707,35 @@ impl Instructions {
     pub fn mentality_name(&self) -> &'static str {
         mentality_name(self.mentality)
     }
+
+    /// Resolves hard-conflicting team instructions so a validated tactic
+    /// cannot persist mutually contradictory directives.
+    pub fn sanitize_conflicts(&mut self) {
+        if self.patience == Patience::WorkIntoBox && self.shots == Amount::More {
+            self.shots = Amount::Standard;
+        }
+        if self.patience == Patience::EarlyCrosses && self.advanced.cutbacks {
+            self.advanced.cutbacks = false;
+        }
+        if self.build_up == BuildUp::PlayThrough && self.advanced.own_box == OwnBox::Clear {
+            self.advanced.own_box = OwnBox::Balanced;
+        }
+        if self.advanced.keeper_in_build_up && (self.advanced.own_box == OwnBox::Clear || self.distribution == Distribution::Long) {
+            self.advanced.keeper_in_build_up = false;
+        }
+        if self.on_loss == OnLoss::Regroup && self.advanced.counter_press_secs > 0 {
+            self.advanced.counter_press_secs = 0;
+        }
+        if self.time_wasting && self.gk_speed == GkSpeed::Quickly {
+            self.gk_speed = GkSpeed::Balanced;
+        }
+        if self.engagement < 42 && self.prevent_short_gk {
+            self.prevent_short_gk = false;
+        }
+        if self.line_height < 20 && self.line_behaviour == LineBehaviour::StepUp {
+            self.line_behaviour = LineBehaviour::Balanced;
+        }
+    }
 }
 
 /// The seven named mentalities and the slider value each sets.
@@ -748,6 +777,15 @@ pub fn opp_instruction(list: &[OppInstruction], id: Id, position: Position) -> O
 
 // ---------------------------------------------------------------- tactic
 
+/// FM-style personalized role and player instructions for a specific player
+/// whenever they play a given position (across slots, formations and subs).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct PersonalizedPlan {
+    pub player: Id,
+    pub position: Position,
+    pub plan: SlotPlan,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct Tactic {
     /// The in-possession formation (and the base for familiarity).
@@ -763,6 +801,9 @@ pub struct Tactic {
     /// Roles and instructions for each formation slot.
     #[serde(default)]
     pub plans: Vec<SlotPlan>,
+    /// FM-style personalized overrides keyed by `(player, position)`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub personalized: Vec<PersonalizedPlan>,
     #[serde(default)]
     pub takers: SetPieceTakers,
     /// A custom in-possession shape (eleven slots); empty uses `formation`.
@@ -797,6 +838,7 @@ impl Tactic {
             bench: Vec::new(),
             auto_select: true,
             plans: Vec::new(),
+            personalized: Vec::new(),
             takers: SetPieceTakers::default(),
             shape: Vec::new(),
             oop_formation: None,
@@ -830,9 +872,36 @@ impl Tactic {
         }
     }
 
-    /// One valid plan per slot (defaults where unset or unsuitable).
+    /// One valid position-default plan per slot (defaults where unset or unsuitable).
     pub fn slot_plans(&self) -> Vec<SlotPlan> {
         plans_for_shape(&self.slots(), &self.oop_slots(), &self.plans)
+    }
+
+    /// Look up a personalized plan for `player` when playing `position`, validated for `(position, oop_position)`.
+    pub fn personalized_for(&self, player: Id, position: Position, oop_position: Position) -> Option<SlotPlan> {
+        self.personalized
+            .iter()
+            .rev()
+            .find(|p| p.player == player && p.position == position)
+            .map(|p| p.plan.valid_for_shape(position, oop_position))
+    }
+
+    /// Effective plans for a lineup: personalized `(player, position)` override where set, otherwise slot position default.
+    pub fn effective_plans(&self, lineup: &[Option<Id>]) -> Vec<SlotPlan> {
+        let ip = self.slots();
+        let oop = self.oop_slots();
+        let base = plans_for_shape(&ip, &oop, &self.plans);
+        if self.personalized.is_empty() {
+            return base;
+        }
+        base.into_iter()
+            .enumerate()
+            .map(|(k, slot_plan)| {
+                let pos = ip[k].position;
+                let oop_pos = oop.get(k).map(|o| o.position).unwrap_or(pos);
+                lineup.get(k).and_then(|id| *id).and_then(|pid| self.personalized_for(pid, pos, oop_pos)).unwrap_or(slot_plan)
+            })
+            .collect()
     }
 
     /// Fixes everything that can be fixed and rejects what cannot.
@@ -859,11 +928,27 @@ impl Tactic {
             }
         }
         self.plans = self.slot_plans();
+        // Clean and deduplicate personalized plans (keep latest per (player, position)).
+        let mut dedup: Vec<PersonalizedPlan> = Vec::with_capacity(self.personalized.len());
+        for entry in self.personalized.into_iter() {
+            let cleaned = PersonalizedPlan {
+                player: entry.player,
+                position: entry.position,
+                plan: entry.plan.valid_for(entry.position),
+            };
+            if let Some(existing) = dedup.iter_mut().find(|e| e.player == cleaned.player && e.position == cleaned.position) {
+                *existing = cleaned;
+            } else {
+                dedup.push(cleaned);
+            }
+        }
+        self.personalized = dedup;
         self.set_pieces.clean();
         self.takers.clean();
         self.opposition.retain(|o| o.player.is_some() || o.position.is_some());
         self.instructions.advanced.clean();
         self.instructions.phases.clean();
+        self.instructions.sanitize_conflicts();
         self.match_plan.clean();
         Ok(self)
     }
@@ -1077,5 +1162,56 @@ mod tests {
         assert_eq!(mentality_name(50), "Balanced");
         assert_eq!(mentality_name(88), "Very attacking");
         assert_eq!(mentality_name(0), "Very defensive");
+    }
+
+    #[test]
+    fn sanitize_resolves_conflicting_instructions() {
+        let mut ins = Instructions::balanced();
+        ins.patience = Patience::WorkIntoBox;
+        ins.shots = Amount::More;
+        ins.time_wasting = true;
+        ins.gk_speed = GkSpeed::Quickly;
+        ins.engagement = 30;
+        ins.prevent_short_gk = true;
+        ins.line_height = 10;
+        ins.line_behaviour = LineBehaviour::StepUp;
+        ins.sanitize_conflicts();
+        assert_eq!(ins.patience, Patience::WorkIntoBox);
+        assert_eq!(ins.shots, Amount::Standard);
+        assert_eq!(ins.gk_speed, GkSpeed::Balanced);
+        assert!(!ins.prevent_short_gk);
+        assert_eq!(ins.line_behaviour, LineBehaviour::Balanced);
+        // Hit Early Crosses + Shoot on Sight is valid and preserved.
+        let mut direct = Instructions::balanced();
+        direct.patience = Patience::EarlyCrosses;
+        direct.shots = Amount::More;
+        direct.advanced.cutbacks = true;
+        direct.sanitize_conflicts();
+        assert_eq!(direct.patience, Patience::EarlyCrosses);
+        assert_eq!(direct.shots, Amount::More);
+        assert!(!direct.advanced.cutbacks);
+    }
+
+    #[test]
+    fn personalized_plans_follow_player_and_position() {
+        let mut t = Tactic::new("4-3-3", Instructions::balanced());
+        let slots = t.slots();
+        let st_idx = slots.iter().position(|s| s.position == ST).unwrap();
+        let mut custom_st = SlotPlan::new(Role::TargetForward, None);
+        custom_st.instructions.hold_up = true;
+        t.personalized.push(PersonalizedPlan { player: 42, position: ST, plan: custom_st.clone() });
+        let t = t.validated().unwrap();
+
+        let mut lineup: Vec<Option<Id>> = vec![None; 11];
+        lineup[st_idx] = Some(42);
+        let eff = t.effective_plans(&lineup);
+        assert_eq!(eff[st_idx].role, Role::TargetForward);
+        assert!(eff[st_idx].instructions.hold_up);
+
+        // Another player in the same ST slot gets the slot's default plan instead.
+        lineup[st_idx] = Some(99);
+        let eff2 = t.effective_plans(&lineup);
+        assert_eq!(eff2[st_idx].role, Role::Striker);
+        assert!(!eff2[st_idx].instructions.hold_up);
     }
 }

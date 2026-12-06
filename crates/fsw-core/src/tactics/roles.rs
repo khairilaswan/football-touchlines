@@ -708,10 +708,28 @@ impl Role {
                 "standard"
             };
             out.insert("cross_from", cf.into());
+            if b.hold_up {
+                out.insert("hold_up", "true".into());
+            }
+            if b.roam >= 0.05 {
+                out.insert("roam", "true".into());
+            }
+            if b.stay_back || b.max_x <= 0.45 {
+                out.insert("stay_back", "true".into());
+            }
+            if matches!(self, Role::ChannelRunner | Role::ChannelForward | Role::AdvancedForward | Role::Mezzala) {
+                out.insert("channels", "true".into());
+            }
         }
         if self.out_of_possession() {
             out.insert("pressing", lean(b.press, 0.12, -0.12));
             out.insert("tackling", lean(b.tackle, 1.12, 0.88));
+            if b.mark_tight {
+                out.insert("mark_tightly", "true".into());
+            }
+            if b.outlet {
+                out.insert("stay_forward", "true".into());
+            }
         }
         out.insert("effort", b.effort.to_string());
         out
@@ -1202,6 +1220,23 @@ impl SlotPlan {
         }
         if pi.hold_position && pi.roam {
             pi.roam = false;
+        }
+        if pi.stay_back {
+            if pi.forward_runs > 0 {
+                pi.forward_runs = 0;
+            }
+            pi.stay_forward = false;
+            if pi.attack_space == AttackSpace::Box {
+                pi.attack_space = AttackSpace::Auto;
+            }
+        }
+        if pi.stay_forward {
+            pi.drop_deeper = false;
+            pi.cover_full_back = false;
+            pi.shadow_playmaker = false;
+        }
+        if pi.cutbacks && pi.cross_from == CrossFrom::Deep {
+            pi.cutbacks = false;
         }
         pi.run = pi.run.map(super::custom::CustomRun::cleaned);
         if plan.custom.as_ref().is_some_and(|c| c.base != plan.role) {

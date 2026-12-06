@@ -523,6 +523,21 @@ pub fn review(world: &World, career: &Career) -> TacticReview {
     if i.advanced.cutbacks && i.patience == crate::tactics::Patience::EarlyCrosses {
         conflicts.push("Cutbacks need the byline; early crosses never get there.".into());
     }
+    if i.patience == crate::tactics::Patience::WorkIntoBox && i.shots == crate::tactics::Amount::More {
+        conflicts.push("Work ball into box conflicts with shoot on sight.".into());
+    }
+    if i.build_up == crate::tactics::BuildUp::PlayThrough && i.advanced.own_box == crate::tactics::OwnBox::Clear {
+        conflicts.push("Playing through the press conflicts with clearing the ball in your own box.".into());
+    }
+    if i.time_wasting && i.gk_speed == crate::tactics::GkSpeed::Quickly {
+        conflicts.push("Wasting time conflicts with distributing quickly from the goalkeeper.".into());
+    }
+    if i.engagement < 42 && i.prevent_short_gk {
+        conflicts.push("Preventing short goalkeeper distribution requires pressing higher than a low block.".into());
+    }
+    if i.line_height < 20 && i.line_behaviour == crate::tactics::LineBehaviour::StepUp {
+        conflicts.push("Stepping up for offside conflicts with holding a much deeper defensive line.".into());
+    }
 
     // ----- strengths and weaknesses of this squad in this tactic
     let defenders: Vec<&Player> = (0..slots.len()).filter(|&k| slots[k].position == CB).filter_map(player_at).collect();

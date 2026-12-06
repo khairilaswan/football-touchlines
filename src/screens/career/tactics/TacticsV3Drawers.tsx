@@ -1,4 +1,5 @@
 import type { CrossStyle, Instructions, Slot } from "../../../types";
+import { applyTeamInstructionChange, teamOptionConflict } from "./instructionConflicts";
 
 function stepWord(v: number, words: [string, string, string, string, string]): string {
   if (v < 20) return words[0];
@@ -109,10 +110,14 @@ export function InPossessionDrawer({
   disabled?: boolean;
   onChange: (next: Instructions, commit: boolean) => void;
 }) {
+  const commitIns = (candidate: Instructions, commit = true) => {
+    const { next } = applyTeamInstructionChange(value, candidate);
+    onChange(next, commit);
+  };
   const set = <K extends keyof Instructions>(k: K, v: Instructions[K], commit = true) =>
-    onChange({ ...value, [k]: v }, commit);
+    commitIns({ ...value, [k]: v }, commit);
   const setAdv = <K extends keyof Instructions["advanced"]>(k: K, v: Instructions["advanced"][K]) =>
-    onChange({ ...value, advanced: { ...value.advanced, [k]: v } }, true);
+    commitIns({ ...value, advanced: { ...value.advanced, [k]: v } }, true);
 
   const widthWord = stepWord(value.width, ["Very Narrow", "Fairly Narrow", "Standard", "Fairly Wide", "Very Wide"]);
   const dirWord = stepWord(value.directness, ["Much Shorter", "Shorter", "Standard", "More Direct", "Much More Direct"]);
@@ -322,7 +327,18 @@ export function InPossessionDrawer({
             <div className="v3d-zone-row cols-1">
               <button
                 type="button"
-                className={value.patience === "work_into_box" ? "is-on" : value.patience === "early_crosses" ? "is-conflict" : ""}
+                className={
+                  value.patience === "work_into_box"
+                    ? "is-on"
+                    : teamOptionConflict(value, "work_into_box", true)
+                      ? "is-conflict"
+                      : ""
+                }
+                data-tip={
+                  value.patience === "work_into_box"
+                    ? "Selected"
+                    : teamOptionConflict(value, "work_into_box", true) ?? "Be patient and work clear openings into the box"
+                }
                 disabled={disabled}
                 onClick={() => set("patience", value.patience === "work_into_box" ? "standard" : "work_into_box")}
               >
@@ -332,7 +348,18 @@ export function InPossessionDrawer({
             <div className="v3d-zone-row cols-3">
               <button
                 type="button"
-                className={value.patience === "early_crosses" ? "is-on" : value.patience === "work_into_box" ? "is-conflict" : ""}
+                className={
+                  value.patience === "early_crosses"
+                    ? "is-on"
+                    : teamOptionConflict(value, "early_crosses", true)
+                      ? "is-conflict"
+                      : ""
+                }
+                data-tip={
+                  value.patience === "early_crosses"
+                    ? "Selected"
+                    : teamOptionConflict(value, "early_crosses", true) ?? "Whip crosses in early from deeper wide areas"
+                }
                 disabled={disabled}
                 onClick={() => set("patience", value.patience === "early_crosses" ? "standard" : "early_crosses")}
               >
@@ -340,7 +367,18 @@ export function InPossessionDrawer({
               </button>
               <button
                 type="button"
-                className={value.shots === "more" ? "is-on" : value.patience === "work_into_box" ? "is-conflict" : ""}
+                className={
+                  value.shots === "more"
+                    ? "is-on"
+                    : teamOptionConflict(value, "shots", "more")
+                      ? "is-conflict"
+                      : ""
+                }
+                data-tip={
+                  value.shots === "more"
+                    ? "Selected"
+                    : teamOptionConflict(value, "shots", "more") ?? "Encourage shots whenever there is a sight of goal"
+                }
                 disabled={disabled}
                 onClick={() => set("shots", value.shots === "more" ? "standard" : "more")}
               >
@@ -348,7 +386,18 @@ export function InPossessionDrawer({
               </button>
               <button
                 type="button"
-                className={value.patience === "early_crosses" ? "is-on" : value.patience === "work_into_box" ? "is-conflict" : ""}
+                className={
+                  value.patience === "early_crosses"
+                    ? "is-on"
+                    : teamOptionConflict(value, "early_crosses", true)
+                      ? "is-conflict"
+                      : ""
+                }
+                data-tip={
+                  value.patience === "early_crosses"
+                    ? "Selected"
+                    : teamOptionConflict(value, "early_crosses", true) ?? "Whip crosses in early from deeper wide areas"
+                }
                 disabled={disabled}
                 onClick={() => set("patience", value.patience === "early_crosses" ? "standard" : "early_crosses")}
               >
@@ -430,7 +479,10 @@ export function InTransitionDrawer({
   disabled?: boolean;
   onChange: (next: Instructions, commit: boolean) => void;
 }) {
-  const set = <K extends keyof Instructions>(k: K, v: Instructions[K]) => onChange({ ...value, [k]: v }, true);
+  const set = <K extends keyof Instructions>(k: K, v: Instructions[K]) => {
+    const { next } = applyTeamInstructionChange(value, { ...value, [k]: v });
+    onChange(next, true);
+  };
 
   return (
     <div className="v3d-drawer">
@@ -635,8 +687,10 @@ export function OutOfPossessionDrawer({
   disabled?: boolean;
   onChange: (next: Instructions, commit: boolean) => void;
 }) {
-  const set = <K extends keyof Instructions>(k: K, v: Instructions[K], commit = true) =>
-    onChange({ ...value, [k]: v }, commit);
+  const set = <K extends keyof Instructions>(k: K, v: Instructions[K], commit = true) => {
+    const { next } = applyTeamInstructionChange(value, { ...value, [k]: v });
+    onChange(next, commit);
+  };
 
   const engWord = stepWord(value.engagement, ["Very Low Block", "Low Block", "Mid Block", "High Press", "Very High Press"]);
   const lineWord = stepWord(value.line_height, ["Much Deeper", "Lower", "Standard", "Higher", "Much Higher"]);

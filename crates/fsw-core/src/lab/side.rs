@@ -757,6 +757,8 @@ pub fn build(pool: &Pool, career: Option<&Career>, side: &SideSetup, away: bool,
         starters,
         bench: bench_players,
         plans: sheet_plans,
+        position_plans: Vec::new(),
+        personalized: tactic.personalized.clone(),
         takers,
         oop_slots: sheet_oop,
         set_pieces,
@@ -915,6 +917,7 @@ fn tactic_view(
         dislikes,
         areas: crate::career::familiarity::FamiliarityView { shape: 100.0, pressing: 100.0, passing: 100.0, set_pieces: 100.0 },
         custom_roles: Vec::new(),
+        player_profiles: std::collections::BTreeMap::new(),
     }
 }
 

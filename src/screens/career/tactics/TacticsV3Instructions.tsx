@@ -1,6 +1,7 @@
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import type { Instructions } from "../../../types";
 import { MENTALITIES, TeamInstructions, mentalityName } from "./controls";
+import { applyTeamInstructionChange, getTeamWarnings, teamOptionConflict } from "./instructionConflicts";
 
 type Phase = "in" | "transition" | "out";
 
@@ -16,7 +17,7 @@ interface TileSpec {
   active: boolean;
   tip: string;
   icon: ReactNode;
-  options: { label: string; selected: boolean; onSelect: () => void }[];
+  options: { label: string; selected: boolean; conflict?: string | null; onSelect: () => void }[];
 }
 
 function stepLabel(value: number, labels: [string, string, string, string, string]): string {
@@ -155,6 +156,18 @@ function SvgPatience({ mode }: { mode: string }) {
       <path d="M24 38 Q30 28 36 25" fill="none" stroke={box ? "#22c55e" : "#94a3b8"} strokeWidth="2" />
       <path d="M44 40 V26" fill="none" stroke={box ? "#22c55e" : "#94a3b8"} strokeWidth="2" />
       <path d="M64 38 Q58 28 52 25" fill="none" stroke={box ? "#22c55e" : "#94a3b8"} strokeWidth="2" />
+    </svg>
+  );
+}
+
+function SvgEarlyCross({ active }: { active: boolean }) {
+  return (
+    <svg viewBox="0 0 88 52" className="v3-tac-svg" aria-hidden="true">
+      <line x1="16" y1="12" x2="72" y2="12" stroke="#e2e8f0" strokeWidth="1.5" />
+      <rect x="26" y="12" width="36" height="16" fill="none" stroke="#cbd5e1" strokeWidth="1.3" />
+      <path d="M16 44 Q28 24 44 20" fill="none" stroke={active ? "#22c55e" : "#94a3b8"} strokeWidth="2.2" strokeLinecap="round" />
+      <path d="M72 44 Q60 24 44 20" fill="none" stroke={active ? "#22c55e" : "#94a3b8"} strokeWidth="2.2" strokeLinecap="round" />
+      <circle cx="44" cy="20" r="2.6" fill={active ? "#4ade80" : "#e2e8f0"} />
     </svg>
   );
 }
@@ -423,12 +436,26 @@ export default function TacticsV3Instructions({
 }) {
   const [viewMode, setViewMode] = useState<"cards" | "detailed">("cards");
   const [openTile, setOpenTile] = useState<string | null>(null);
+  const [toast, setToast] = useState<string | null>(null);
 
-  const set = <K extends keyof Instructions>(k: K, v: Instructions[K]) => onChange({ ...value, [k]: v }, true);
+  useEffect(() => {
+    if (!toast) return;
+    const id = window.setTimeout(() => setToast(null), 2600);
+    return () => window.clearTimeout(id);
+  }, [toast]);
+
+  const commitChange = (candidate: Instructions, commit = true) => {
+    const { next, cleared } = applyTeamInstructionChange(value, candidate);
+    if (cleared.length > 0) setToast(`Replaced ${cleared.join(" & ")}`);
+    onChange(next, commit);
+  };
+
+  const set = <K extends keyof Instructions>(k: K, v: Instructions[K]) => commitChange({ ...value, [k]: v }, true);
   const setAdv = <K extends keyof Instructions["advanced"]>(k: K, v: Instructions["advanced"][K]) =>
-    onChange({ ...value, advanced: { ...value.advanced, [k]: v } }, true);
+    commitChange({ ...value, advanced: { ...value.advanced, [k]: v } }, true);
 
   const mkStepOptions = (
+    conflictKey: string,
     current: number,
     labels: [string, string, string, string, string],
     setter: (v: number) => void,
@@ -436,6 +463,7 @@ export default function TacticsV3Instructions({
     FIVE_VALS.map((val, idx) => ({
       label: labels[idx],
       selected: stepLabel(current, labels) === labels[idx],
+      conflict: stepLabel(current, labels) === labels[idx] ? null : teamOptionConflict(value, conflictKey, val),
       onSelect: () => {
         setter(val);
         setOpenTile(null);
@@ -443,6 +471,7 @@ export default function TacticsV3Instructions({
     }));
 
   const mkEnumOptions = <T extends string>(
+    conflictKey: string,
     current: T,
     opts: TileOption<T>[],
     setter: (v: T) => void,
@@ -450,6 +479,7 @@ export default function TacticsV3Instructions({
     opts.map((o) => ({
       label: o.label,
       selected: current === o.value,
+      conflict: current === o.value ? null : teamOptionConflict(value, conflictKey, o.value),
       onSelect: () => {
         setter(o.value);
         setOpenTile(null);
@@ -458,6 +488,7 @@ export default function TacticsV3Instructions({
 
   const phaseTitle =
     phase === "in" ? "In Possession" : phase === "transition" ? "In Transition" : "Out of Possession";
+  const phaseWarnings = getTeamWarnings(value).filter((w) => w.phase === phase);
 
   let tiles: TileSpec[] = [];
 
@@ -475,7 +506,7 @@ export default function TacticsV3Instructions({
         active: value.directness < 42 || value.directness > 58,
         tip: "Short patient passing at the low end; direct vertical balls at the high end.",
         icon: <SvgPassing level={value.directness} />,
-        options: mkStepOptions(value.directness, dirLabels, (v) => set("directness", v)),
+        options: mkStepOptions("directness", value.directness, dirLabels, (v) => set("directness", v)),
       },
       {
         id: "tempo",
@@ -484,7 +515,7 @@ export default function TacticsV3Instructions({
         active: value.tempo < 42 || value.tempo > 58,
         tip: "How quickly players move the ball on once they receive it.",
         icon: <SvgTempo level={value.tempo} />,
-        options: mkStepOptions(value.tempo, tmpLabels, (v) => set("tempo", v)),
+        options: mkStepOptions("tempo", value.tempo, tmpLabels, (v) => set("tempo", v)),
       },
       {
         id: "width",
@@ -493,7 +524,7 @@ export default function TacticsV3Instructions({
         active: value.width < 42 || value.width > 58,
         tip: "How far apart the team stretches across the pitch in possession.",
         icon: <SvgWidth level={value.width} />,
-        options: mkStepOptions(value.width, widLabels, (v) => set("width", v)),
+        options: mkStepOptions("width", value.width, widLabels, (v) => set("width", v)),
       },
       {
         id: "creative",
@@ -502,7 +533,7 @@ export default function TacticsV3Instructions({
         active: value.creative_freedom < 42 || value.creative_freedom > 58,
         tip: "Whether players stick rigidly to shape or express flair and roam.",
         icon: <SvgCreative level={value.creative_freedom} />,
-        options: mkStepOptions(value.creative_freedom, creLabels, (v) => set("creative_freedom", v)),
+        options: mkStepOptions("creative_freedom", value.creative_freedom, creLabels, (v) => set("creative_freedom", v)),
       },
       {
         id: "time_wasting",
@@ -513,7 +544,12 @@ export default function TacticsV3Instructions({
         icon: <SvgStopwatch active={value.time_wasting} />,
         options: [
           { label: "Less Often", selected: !value.time_wasting, onSelect: () => { set("time_wasting", false); setOpenTile(null); } },
-          { label: "Waste Time", selected: value.time_wasting, onSelect: () => { set("time_wasting", true); setOpenTile(null); } },
+          {
+            label: "Waste Time",
+            selected: value.time_wasting,
+            conflict: value.time_wasting ? null : teamOptionConflict(value, "time_wasting", true),
+            onSelect: () => { set("time_wasting", true); setOpenTile(null); },
+          },
         ],
       },
       {
@@ -529,30 +565,56 @@ export default function TacticsV3Instructions({
         ],
       },
       {
-        id: "patience",
-        title: "PATIENCE",
-        valueLabel: value.patience === "work_into_box" ? "Work Ball Into Box" : value.patience === "early_crosses" ? "Hit Early Crosses" : "Standard",
-        active: value.patience !== "standard",
-        tip: "Final-third patience before crossing or shooting.",
+        id: "work_into_box",
+        title: "WORK BALL INTO BOX",
+        valueLabel: value.patience === "work_into_box" ? "Work Ball Into Box" : "Standard",
+        active: value.patience === "work_into_box",
+        tip: "Be patient in the final third and work clear openings into the penalty area. Conflicts with Shoot on Sight and Hit Early Crosses.",
         icon: <SvgPatience mode={value.patience} />,
-        options: mkEnumOptions(
-          value.patience,
-          [
-            { value: "early_crosses", label: "Hit Early Crosses" },
-            { value: "standard", label: "Standard" },
-            { value: "work_into_box", label: "Work Ball Into Box" },
-          ],
-          (v) => set("patience", v),
-        ),
+        options: [
+          {
+            label: "Standard",
+            selected: value.patience !== "work_into_box",
+            onSelect: () => { set("patience", value.patience === "work_into_box" ? "standard" : value.patience); setOpenTile(null); },
+          },
+          {
+            label: "Work Ball Into Box",
+            selected: value.patience === "work_into_box",
+            conflict: value.patience === "work_into_box" ? null : teamOptionConflict(value, "work_into_box", true),
+            onSelect: () => { set("patience", "work_into_box"); setOpenTile(null); },
+          },
+        ],
+      },
+      {
+        id: "early_crosses",
+        title: "HIT EARLY CROSSES",
+        valueLabel: value.patience === "early_crosses" ? "Hit Early Crosses" : "Standard",
+        active: value.patience === "early_crosses",
+        tip: "Whip crosses in early from deeper wide areas before the opposition defence sets. Conflicts with Work Ball Into Box and Look for Cutbacks.",
+        icon: <SvgEarlyCross active={value.patience === "early_crosses"} />,
+        options: [
+          {
+            label: "Standard",
+            selected: value.patience !== "early_crosses",
+            onSelect: () => { set("patience", value.patience === "early_crosses" ? "standard" : value.patience); setOpenTile(null); },
+          },
+          {
+            label: "Hit Early Crosses",
+            selected: value.patience === "early_crosses",
+            conflict: value.patience === "early_crosses" ? null : teamOptionConflict(value, "early_crosses", true),
+            onSelect: () => { set("patience", "early_crosses"); setOpenTile(null); },
+          },
+        ],
       },
       {
         id: "shots",
         title: "SHOTS FROM DISTANCE",
         valueLabel: value.shots === "more" ? "Shoot on Sight" : value.shots === "less" ? "Fewer Shots" : "Balanced",
         active: value.shots !== "standard",
-        tip: "Encourage long shots or wait for high-xG chances.",
+        tip: "Encourage long shots (conflicts with Work Ball Into Box) or wait for high-xG chances.",
         icon: <SvgShots mode={value.shots} />,
         options: mkEnumOptions(
+          "shots",
           value.shots,
           [
             { value: "less", label: "Fewer Shots" },
@@ -570,6 +632,7 @@ export default function TacticsV3Instructions({
         tip: "Delivery type into the penalty area.",
         icon: <SvgCrossing mode={value.cross_style} />,
         options: mkEnumOptions(
+          "cross_style",
           value.cross_style,
           [
             { value: "mixed", label: "Mixed" },
@@ -588,6 +651,7 @@ export default function TacticsV3Instructions({
         tip: "Encourage ball-carrying or quick passing movement.",
         icon: <SvgDribbling mode={value.dribbling} />,
         options: mkEnumOptions(
+          "dribbling",
           value.dribbling,
           [
             { value: "less", label: "Dribble Less" },
@@ -605,6 +669,7 @@ export default function TacticsV3Instructions({
         tip: "Full-back overlapping and underlapping support patterns.",
         icon: <SvgPitchMini highlight={value.support_runs === "balanced" ? "none" : "flanks"} />,
         options: mkEnumOptions(
+          "support_runs",
           value.support_runs,
           [
             { value: "balanced", label: "Balanced" },
@@ -626,6 +691,7 @@ export default function TacticsV3Instructions({
         tip: "Preferred pitch channels for progressing the ball.",
         icon: <SvgPitchMini highlight={value.focus === "mixed" ? "none" : value.focus} />,
         options: mkEnumOptions(
+          "focus",
           value.focus,
           [
             { value: "mixed", label: "Balanced" },
@@ -645,6 +711,7 @@ export default function TacticsV3Instructions({
         tip: "Play safe passes to feet or vertical balls into space ahead of runners.",
         icon: <SvgReception mode={value.reception} />,
         options: mkEnumOptions(
+          "reception",
           value.reception,
           [
             { value: "balanced", label: "Balanced" },
@@ -662,6 +729,7 @@ export default function TacticsV3Instructions({
         tip: "How defenders and midfielders handle opposition pressing.",
         icon: <SvgBuildUp mode={value.build_up} />,
         options: mkEnumOptions(
+          "build_up",
           value.build_up,
           [
             { value: "balanced", label: "Balanced" },
@@ -679,6 +747,7 @@ export default function TacticsV3Instructions({
         tip: "Keep passing out of your own box, or get it clear when there is any danger. Defenders with little composure clear more whatever you choose.",
         icon: <SvgBuildUp mode={value.advanced.own_box === "play_out" ? "play_through" : value.advanced.own_box === "clear" ? "bypass" : "balanced"} />,
         options: mkEnumOptions(
+          "own_box",
           value.advanced.own_box ?? "balanced",
           [
             { value: "balanced", label: "Players Decide" },
@@ -699,6 +768,7 @@ export default function TacticsV3Instructions({
         tip: "Immediate reaction when winning the ball.",
         icon: <SvgTransitionAtt mode={value.on_win} />,
         options: mkEnumOptions(
+          "on_win",
           value.on_win,
           [
             { value: "counter", label: "Counter-Attack" },
@@ -716,6 +786,7 @@ export default function TacticsV3Instructions({
         tip: "Immediate reaction upon losing possession.",
         icon: <SvgDefTransition mode={value.on_loss} />,
         options: mkEnumOptions(
+          "on_loss",
           value.on_loss,
           [
             { value: "counter_press", label: "Counter-Press" },
@@ -733,6 +804,7 @@ export default function TacticsV3Instructions({
         tip: "How the goalkeeper distributes goal kicks.",
         icon: <SvgGoalKicks mode={value.distribution} />,
         options: mkEnumOptions(
+          "distribution",
           value.distribution,
           [
             { value: "mixed", label: "Mixed" },
@@ -752,6 +824,7 @@ export default function TacticsV3Instructions({
         tip: "Restart speed after goalkeeper claims.",
         icon: <SvgGkSpeed mode={value.gk_speed} />,
         options: mkEnumOptions(
+          "gk_speed",
           value.gk_speed,
           [
             { value: "slow_down", label: "Slow Pace Down" },
@@ -769,6 +842,7 @@ export default function TacticsV3Instructions({
         tip: "Primary target for goalkeeper passes.",
         icon: <SvgPitchMini highlight={value.gk_target === "any" ? "none" : "centre"} />,
         options: mkEnumOptions(
+          "gk_target",
           value.gk_target,
           [
             { value: "any", label: "Anyone" },
@@ -796,7 +870,7 @@ export default function TacticsV3Instructions({
         active: value.engagement < 42 || value.engagement > 58,
         tip: "Where your forwards begin engaging opposition build-up.",
         icon: <SvgEngagement level={value.engagement} />,
-        options: mkStepOptions(value.engagement, engLabels, (v) => set("engagement", v)),
+        options: mkStepOptions("engagement", value.engagement, engLabels, (v) => set("engagement", v)),
       },
       {
         id: "line_height",
@@ -805,7 +879,7 @@ export default function TacticsV3Instructions({
         active: value.line_height < 42 || value.line_height > 58,
         tip: "Height of the back line out of possession.",
         icon: <SvgDefLine level={value.line_height} />,
-        options: mkStepOptions(value.line_height, linLabels, (v) => set("line_height", v)),
+        options: mkStepOptions("line_height", value.line_height, linLabels, (v) => set("line_height", v)),
       },
       {
         id: "line_behaviour",
@@ -815,6 +889,7 @@ export default function TacticsV3Instructions({
         tip: "Whether defenders drop off runners or step up for offside.",
         icon: <SvgLineBehaviour mode={value.line_behaviour} />,
         options: mkEnumOptions(
+          "line_behaviour",
           value.line_behaviour,
           [
             { value: "drop_off", label: "Drop Off More" },
@@ -831,7 +906,7 @@ export default function TacticsV3Instructions({
         active: value.pressing < 42 || value.pressing > 58,
         tip: "Frequency and intensity of closing down ball carriers.",
         icon: <SvgTriggerPress level={value.pressing} />,
-        options: mkStepOptions(value.pressing, prsLabels, (v) => set("pressing", v)),
+        options: mkStepOptions("pressing", value.pressing, prsLabels, (v) => set("pressing", v)),
       },
       {
         id: "on_loss",
@@ -841,6 +916,7 @@ export default function TacticsV3Instructions({
         tip: "Immediate pressing or regrouping when possession is lost.",
         icon: <SvgDefTransition mode={value.on_loss} />,
         options: mkEnumOptions(
+          "on_loss",
           value.on_loss,
           [
             { value: "counter_press", label: "Counter-Press" },
@@ -858,6 +934,7 @@ export default function TacticsV3Instructions({
         tip: "Tackling aggressiveness in duels.",
         icon: <SvgTackling mode={value.tackling} />,
         options: mkEnumOptions(
+          "tackling",
           value.tackling,
           [
             { value: "stay_on_feet", label: "Stay on Feet" },
@@ -876,7 +953,12 @@ export default function TacticsV3Instructions({
         icon: <SvgShortGk active={value.prevent_short_gk} />,
         options: [
           { label: "No", selected: !value.prevent_short_gk, onSelect: () => { set("prevent_short_gk", false); setOpenTile(null); } },
-          { label: "Prevent Short", selected: value.prevent_short_gk, onSelect: () => { set("prevent_short_gk", true); setOpenTile(null); } },
+          {
+            label: "Prevent Short",
+            selected: value.prevent_short_gk,
+            conflict: value.prevent_short_gk ? null : teamOptionConflict(value, "prevent_short_gk", true),
+            onSelect: () => { set("prevent_short_gk", true); setOpenTile(null); },
+          },
         ],
       },
       {
@@ -887,6 +969,7 @@ export default function TacticsV3Instructions({
         tip: "Force opposition play into crowded central zones or towards the touchline.",
         icon: <SvgPitchMini highlight={value.trap === "inside" ? "centre" : value.trap === "outside" ? "flanks" : "none"} />,
         options: mkEnumOptions(
+          "trap",
           value.trap,
           [
             { value: "none", label: "Balanced" },
@@ -904,6 +987,7 @@ export default function TacticsV3Instructions({
         tip: "Close down wide crossers tightly or defend the box.",
         icon: <SvgCrossEngage mode={value.cross_engagement} />,
         options: mkEnumOptions(
+          "cross_engagement",
           value.cross_engagement,
           [
             { value: "stop", label: "Stop Crosses" },
@@ -927,6 +1011,7 @@ export default function TacticsV3Instructions({
           )}
           <strong>Instructions</strong>
           <span className="muted">{phaseTitle}</span>
+          {toast && <span className="v3-tac-toast">{toast}</span>}
           {phase === "in" && !compact && (
             <label className="v3-mentality-inline">
               <span className="muted small">Mentality</span>
@@ -958,9 +1043,19 @@ export default function TacticsV3Instructions({
         </div>
       </div>
 
+      {phaseWarnings.length > 0 && (
+        <div className="v3-tac-warnings">
+          {phaseWarnings.map((w) => (
+            <span key={w.id} className="v3-tac-warn-pill">
+              ⚠ {w.text}
+            </span>
+          ))}
+        </div>
+      )}
+
       {viewMode === "detailed" ? (
         <div className={compact ? "v3-tac-detailed-scroll" : undefined}>
-          <TeamInstructions value={value} phase={phase} disabled={disabled} onChange={onChange} />
+          <TeamInstructions value={value} phase={phase} disabled={disabled} onChange={commitChange} />
         </div>
       ) : (
         <div className={`v3-instr-grid ${phase === "transition" ? "is-transition-grid" : ""}`}>
@@ -991,10 +1086,12 @@ export default function TacticsV3Instructions({
                         key={opt.label}
                         type="button"
                         role="menuitem"
-                        className={opt.selected ? "selected" : ""}
+                        className={`${opt.selected ? "selected" : ""} ${opt.conflict ? "is-conflict" : ""}`.trim()}
+                        data-tip={opt.conflict ? `Conflicting · ${opt.conflict} on click` : undefined}
                         onClick={opt.onSelect}
                       >
-                        {opt.label}
+                        <span>{opt.label}</span>
+                        {opt.conflict && <span className="v3-instr-conflict-tag">{opt.conflict}</span>}
                       </button>
                     ))}
                   </div>

@@ -380,7 +380,8 @@ pub fn build_sheet_vs(world: &World, career: &Career, club_id: Id, away: bool, v
     }
 
     let by_id = |id: Id| squad.iter().find(|p| p.id == id).copied();
-    let mut plans = tactic.slot_plans();
+    let position_base_plans = tactic.slot_plans();
+    let mut plans = tactic.effective_plans(&starters);
     if !career.manages(club_id) {
         let players: Vec<Option<&Player>> = starters.iter().map(|s| s.and_then(by_id)).collect();
         ai_roles(&mut plans, &slots, &players);
@@ -392,12 +393,14 @@ pub fn build_sheet_vs(world: &World, career: &Career, club_id: Id, away: bool, v
     let mut sheet_slots = Vec::new();
     let mut sheet_oop = Vec::new();
     let mut sheet_plans = Vec::new();
+    let mut sheet_position_plans = Vec::new();
     let mut sheet_starters: Vec<MatchPlayer> = Vec::new();
     for (i, s) in starters.iter().enumerate() {
         if let Some(p) = s.and_then(by_id) {
             sheet_slots.push(slots[i]);
             sheet_oop.push(oop[i]);
             sheet_plans.push(plans[i].clone());
+            sheet_position_plans.push(position_base_plans[i].clone());
             sheet_starters.push(match_player(p, condition(career, p.id), i as u8 + 1));
         }
     }
@@ -466,6 +469,8 @@ pub fn build_sheet_vs(world: &World, career: &Career, club_id: Id, away: bool, v
         starters: sheet_starters,
         bench: sheet_bench,
         plans: sheet_plans,
+        position_plans: sheet_position_plans,
+        personalized: tactic.personalized,
         takers,
         oop_slots: sheet_oop,
         set_pieces,
@@ -574,6 +579,8 @@ pub(crate) fn national_sheet(
         starters,
         bench,
         plans: sheet_plans,
+        position_plans: Vec::new(),
+        personalized: Vec::new(),
         takers: tactic.takers,
         oop_slots: sheet_oop,
         set_pieces: tactic.set_pieces,

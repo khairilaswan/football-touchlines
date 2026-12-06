@@ -16,6 +16,7 @@ import { PlayerLink } from "../../ui/GameNav";
 import { CustomRolePicker, FamiliarityParts, HeadToHead, LeanButtons, PaintZones, PhaseSetups, RunPicker, ShareTab } from "./tactics/TacticsPlus";
 import TacticsV3Instructions from "./tactics/TacticsV3Instructions";
 import TacticsV3Screen from "./tactics/TacticsV3Screen";
+import { applyTeamInstructionChange } from "./tactics/instructionConflicts";
 import { usePrefs } from "../../ui/prefs";
 
 const BENCH_SIZE = 7;
@@ -109,7 +110,9 @@ export default function TacticsPanel({
   }
   const commit = (next: Tactic) => run(api.setTactic(next, team));
 
-  const setInstructions = (next: Instructions, now: boolean) => {
+  const setInstructions = (candidate: Instructions, now: boolean) => {
+    const { next, cleared } = applyTeamInstructionChange(tactic.instructions, candidate);
+    if (cleared.length > 0) setNote(`Replaced conflicting instruction: ${cleared.join(" & ")}.`);
     const t = { ...tactic, instructions: next, style: null };
     setView({ ...view, tactic: t });
     if (now) commit(t);
@@ -888,7 +891,14 @@ export default function TacticsPanel({
           view={view}
           catalogue={catalogue}
           squad={squad}
+          lineup={lineup}
+          bench={bench}
+          disabled={disabled}
+          editable={editable}
+          initialSlot={selected}
           onPlayer={onPlayer}
+          onCommit={commit}
+          onLoadSaved={(n) => run(api.savedTactic("load", n, team))}
           onSelectSlot={(k) => {
             setSelected(k);
             setTab("overview");

@@ -2529,6 +2529,8 @@ impl Default for TeamSheet {
             starters: Vec::new(),
             bench: Vec::new(),
             plans: Vec::new(),
+            position_plans: Vec::new(),
+            personalized: Vec::new(),
             takers: Default::default(),
             oop_slots: Vec::new(),
             set_pieces: Default::default(),

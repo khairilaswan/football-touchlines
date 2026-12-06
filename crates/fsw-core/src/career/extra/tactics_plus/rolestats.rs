@@ -134,6 +134,10 @@ pub struct Line {
     pub apps: u16,
     pub minutes: u32,
     pub rating_sum: f32,
+    /// Goals scored while playing this role.
+    pub goals: u16,
+    /// Assists provided while playing this role.
+    pub assists: u16,
     /// Sum of the signature number over his matches.
     pub value: f32,
     /// Matches where the engine counted the number (the rest are estimates).
@@ -295,6 +299,8 @@ pub fn record(_world: &World, career: &mut Career, fixture: &Fixture, home: &Tea
             l.apps += 1;
             l.minutes += u32::from(line.minutes);
             l.rating_sum += line.rating;
+            l.goals += u16::from(line.goals);
+            l.assists += u16::from(line.assists);
             l.value += value;
             l.measured += u16::from(was_measured);
             if was_measured {
@@ -537,7 +543,7 @@ mod tests {
             let _ = metric_of(r).label();
         }
         assert_eq!(metric_of(Role::Regista), Metric::Progressive);
-        let l = Line { apps: 2, minutes: 180, rating_sum: 14.0, value: 12.0, measured: 1, raw: 8.0 };
+        let l = Line { apps: 2, minutes: 180, rating_sum: 14.0, goals: 0, assists: 0, value: 12.0, measured: 1, raw: 8.0 };
         assert_eq!(l.per90(Metric::Progressive), 6.0);
         // The engine-counted 8 halved to the estimates' scale: 4 + 4 over two matches.
         assert_eq!(l.per90_scaled(Metric::Progressive, 0.5), 4.0);

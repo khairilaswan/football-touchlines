@@ -1,4 +1,5 @@
 import type { Advanced, Id, Instructions, PlayerInstructions, Position, RoleEntry, SlotPlan } from "../../../types";
+import { applyPlayerInstructionChange, applyTeamInstructionChange } from "./instructionConflicts";
 
 /** A row of choices; the active one is highlighted. */
 export function Seg<T extends string | number>({
@@ -150,10 +151,14 @@ export function TeamInstructions({
   onChange: (next: Instructions, commit: boolean) => void;
   disabled?: boolean;
 }) {
-  const set = <K extends keyof Instructions>(k: K, v: Instructions[K], commit = true) => onChange({ ...value, [k]: v }, commit);
+  const commitIns = (candidate: Instructions, commit = true) => {
+    const { next } = applyTeamInstructionChange(value, candidate);
+    onChange(next, commit);
+  };
+  const set = <K extends keyof Instructions>(k: K, v: Instructions[K], commit = true) => commitIns({ ...value, [k]: v }, commit);
   const toggle = (k: keyof Instructions, text: string, tip: string) => (
     <label className="toggle" data-tip={tip}>
-      <input type="checkbox" checked={value[k] as boolean} disabled={disabled} onChange={(e) => onChange({ ...value, [k]: e.target.checked }, true)} />
+      <input type="checkbox" checked={value[k] as boolean} disabled={disabled} onChange={(e) => commitIns({ ...value, [k]: e.target.checked }, true)} />
       {text}
     </label>
   );
@@ -164,7 +169,7 @@ export function TeamInstructions({
     </div>
   );
   const adv = value.advanced;
-  const setAdv = <K extends keyof Advanced>(k: K, v: Advanced[K]) => onChange({ ...value, advanced: { ...adv, [k]: v } }, true);
+  const setAdv = <K extends keyof Advanced>(k: K, v: Advanced[K]) => commitIns({ ...value, advanced: { ...adv, [k]: v } }, true);
   const advToggle = (k: keyof Advanced, text: string, tip: string) => (
     <label className="toggle" data-tip={tip}>
       <input type="checkbox" checked={adv[k] as boolean} disabled={disabled} onChange={(e) => setAdv(k, e.target.checked as never)} />
@@ -236,15 +241,15 @@ export function TeamInstructions({
         </div>
         <h3>Final third</h3>
         <div className="instr-grid">
-          {choice("patience", "Patience", [
+          {choice("patience", "Final third crossing & patience", [
             ["standard", "Standard"],
-            ["early_crosses", "Cross early", "Cross from deeper, before the defence sets; less accurate"],
-            ["work_into_box", "Work it into the box", "Keep passing until there is a clear chance; fewer long shots"],
+            ["early_crosses", "Hit early crosses", "Whip crosses in early from deeper before the defence sets; replaces Work ball into box & Cutbacks"],
+            ["work_into_box", "Work ball into box", "Keep passing until there is a clear chance; replaces Shoot on sight & Hit early crosses"],
           ])}
           {choice("shots", "Shooting", [
             ["less", "Fewer shots", "Only shoot from good positions"],
             ["standard", "Standard"],
-            ["more", "Shoot on sight", "Shoot whenever there is a sight of goal, including from distance"],
+            ["more", "Shoot on sight", "Shoot whenever there is a sight of goal, including from distance; replaces Work ball into box"],
           ])}
           {choice("dribbling", "Dribbling", [
             ["less", "Less", "Move the ball on instead"],
@@ -616,7 +621,10 @@ export function PlanEditor({
     const raw = roleDefaults[key];
     return raw === "-1" ? -1 : raw === "1" ? 1 : raw === "0" ? 0 : undefined;
   };
-  const setPi = <K extends keyof PlayerInstructions>(k: K, v: PlayerInstructions[K]) => onChange({ ...plan, instructions: { ...plan.instructions, [k]: v } });
+  const setPi = <K extends keyof PlayerInstructions>(k: K, v: PlayerInstructions[K]) => {
+    const { next } = applyPlayerInstructionChange(plan.instructions, { [k]: v } as Partial<PlayerInstructions>);
+    onChange({ ...plan, instructions: next });
+  };
   const isKeeper = position === "GK";
   const pi = plan.instructions;
   return (
@@ -683,7 +691,7 @@ export function PlanEditor({
               options={[
                 ["standard", "Role default"],
                 ["byline", "Byline"],
-                ["deep", "Deep", "Whip it in early from deeper"],
+                ["deep", "Hit early crosses", "Whip crosses in early from deeper; replaces Look for cutbacks"],
               ]}
             />
           </div>
