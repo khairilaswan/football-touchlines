@@ -5067,6 +5067,32 @@ impl Engine {
                     }
                 }
             }
+            // In the box, a forward with a man tight on him steps off his
+            // shoulder into the space beside him, so he is free when the
+            // ball comes in. A better mover gets further away.
+            if !defending && self.agents[i].slot.position != GK {
+                if let Some(c) = carrier.filter(|&c| c != i && self.agents[c].team == team) {
+                    let goal = self.goal_centre(team);
+                    let me = self.pos(i);
+                    if dist(me, goal) < 18.0 && dist(self.pos(c), goal) < 35.0 {
+                        let tight = self
+                            .on_pitch(1 - team)
+                            .into_iter()
+                            .filter(|&o| self.agents[o].slot.position != GK)
+                            .map(|o| (o, dist(self.pos(o), me)))
+                            .filter(|&(_, d)| d < 2.0)
+                            .min_by(|a, b| a.1.total_cmp(&b.1).then(a.0.cmp(&b.0)));
+                        if let Some((o, _)) = tight {
+                            let op = self.pos(o);
+                            let away = if (me.1 - op.1).abs() > 0.1 { (me.1 - op.1).signum() } else { (self.pos(c).1 - me.1).signum() };
+                            let shake = BOX_SHAKE() * (0.5 + 0.5 * self.attr(i, |a| a.off_ball));
+                            let half = 20.0;
+                            let mid = self.width() / 2.0;
+                            target = (target.0, (me.1 + away * shake).clamp(mid - half, mid + half));
+                        }
+                    }
+                }
+            }
             let urgency = dist(self.pos(i), target);
             let effort = self.effort_mode(i);
             let transitioning = (!defending && self.just_won(team)) || (defending && self.just_lost(team));

@@ -586,6 +586,9 @@ crate::knobs! {
     /// How far an attacker in the box moves about at a corner or a free
     /// kick into the box, to lose his marker.
     RESTART_JOSTLE: f32 = 1.5;
+    /// Metres an attacker in the box moves across to get away from a man
+    /// marking him tightly while a team-mate has the ball near the box.
+    BOX_SHAKE: f32 = 2.5;
     /// Calibration: the raw score an average performance earns.
     RATING_MID: f32 = 6.95;
     /// Calibration: how far a point of raw score moves the published rating.
@@ -6298,6 +6301,10 @@ mod tests {
         let (a, b) = (with_bench(1), with_bench(2));
         let mut live = LiveMatch::new(a, b, conditions(4), [true, false]);
         live.advance(300.0);
+        // Straight after a goal any shout lands in full, so wait for a quiet spell.
+        while live.e.clock - live.e.last_big <= SHOUT_BIG_WINDOW() {
+            live.advance(30.0);
+        }
         let first = live.command(0, MatchCommand::Shout { shout: Shout::Encourage, team_talk: false }).unwrap();
         assert!(!first.contains("heard it before"));
         assert!(live.snapshot().shout_ready_in[0] > 800.0);
