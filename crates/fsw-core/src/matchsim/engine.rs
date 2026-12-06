@@ -431,8 +431,6 @@ crate::knobs! {
     /// Seconds a team takes to move from one shape to the other when the ball
     /// changes hands.
     SHAPE_SHIFT: f32 = 4.0;
-    /// Calibration: how keen players are to shoot rather than keep the ball.
-    SHOT_WILLINGNESS: f32 = 0.36;
     /// Calibration: shots below this expected-goal value are not taken.
     MIN_SHOT_XG: f32 = 0.025;
     /// Calibration: interception strength on passes.
@@ -560,9 +558,6 @@ crate::knobs! {
     /// How far an attacker in the box moves about at a corner or a free
     /// kick into the box, to lose his marker.
     RESTART_JOSTLE: f32 = 1.5;
-    /// Calibration: how much more willing players are to try their luck from
-    /// outside the box than the chance deserves.
-    LONG_SHOT: f32 = 2.0;
     /// Calibration: the raw score an average performance earns.
     RATING_MID: f32 = 6.95;
     /// Calibration: how far a point of raw score moves the published rating.
@@ -1855,6 +1850,22 @@ impl Engine {
             .sum()
     }
 
+    /// The weight of `team`'s opponents within `radius` of a spot, as
+    /// `pressure` reads it for a player standing there.
+    fn pressure_at(&self, team: usize, p: (f32, f32), radius: f32) -> f32 {
+        self.on_pitch(1 - team)
+            .into_iter()
+            .map(|o| {
+                let d = dist(self.pos(o), p);
+                if d < radius {
+                    1.0 - d / radius
+                } else {
+                    0.0
+                }
+            })
+            .sum()
+    }
+
     /// True when the opposing goalkeeper is stranded out of position (open net).
     fn open_goal(&self, team: usize, from: (f32, f32)) -> bool {
         let goal = self.goal_centre(team);
@@ -1897,6 +1908,38 @@ impl Engine {
             }
         }
         (base * (1.0 - 0.5 * pressure).max(0.25) * through).clamp(0.003, cap)
+    }
+
+    /// The chance a shot by a player of `team` from `p` goes in, as a player
+    /// reads it when he decides: the real odds of a shot like it (the same
+    /// model as the statistics' xG, which matches how often the engine's
+    /// shots go in), with `pressure` the weight of opponents on him, and
+    /// cut by the share of the goal that defenders between him and it cover.
+    /// The same reading serves for the shooter and for a team-mate he could
+    /// pass to, so a shot and a pass are judged in one currency.
+    fn chance_at(&self, team: usize, p: (f32, f32), pressure: f32) -> f32 {
+        let (gx, gy) = self.goal_centre(team);
+        let d = dist(p, (gx, gy)).max(1.0);
+        let dx = (gx - p.0).abs().max(0.3);
+        let half = GOAL_WIDTH / 2.0;
+        let angle = (((p.1 - gy + half) / dx).atan() - ((p.1 - gy - half) / dx).atan()).abs();
+        let mut logit = -2.54 + 2.3 * angle - 0.064 * d - 0.35 * pressure.min(2.0);
+        if self.open_goal(team, p) {
+            logit += 1.6;
+        }
+        let mut through = 1.0f32;
+        for o in self.on_pitch(1 - team) {
+            if self.agents[o].slot.position == GK {
+                continue;
+            }
+            let (lane, t) = segment_distance(self.pos(o), p, (gx, gy));
+            if t > 0.02 && t < 0.98 {
+                let open = (half * t).max(0.3);
+                let covered = ((lane + 0.55).min(open) - (lane - 0.55).max(-open)).max(0.0) / (2.0 * open);
+                through *= 1.0 - covered.min(0.9);
+            }
+        }
+        (through / (1.0 + (-logit).exp())).clamp(0.003, 0.95)
     }
 
     /// The chance a header from here goes in, by distance, angle and how
@@ -2052,33 +2095,24 @@ impl Engine {
         let goal = self.goal_centre(team);
         let d_goal = dist(p, goal);
         if d_goal < 33.0 && !is_gk && !dead && self.clock >= self.no_shot_until {
-            let xg = self.shot_xg(c);
-            let open = self.open_goal(team, p);
+            let xg = self.chance_at(team, p, self.pressure(c, 2.0));
             let skill = if d_goal > 18.0 { self.attr(c, |a| a.long_shots) } else { self.attr(c, |a| a.finishing) };
             let min_xg = match instr.shots {
                 Amount::More => MIN_SHOT_XG() * 0.7,
                 Amount::Less => MIN_SHOT_XG() * 1.4,
                 Amount::Standard => MIN_SHOT_XG(),
             };
-            let mut u = if xg < min_xg { -1.0 } else { xg * foot * (0.75 + 0.6 * skill) * (0.9 + 0.3 * mentality) * SHOT_WILLINGNESS() };
+            // A shot is worth his chance of scoring as he reads it, in the
+            // same currency as a pass: the chance the move ends in a goal.
+            // His foot, his finishing and his mentality colour the reading;
+            // nothing scales shots down as a whole.
+            let mut u = if xg < min_xg { -1.0 } else { xg * foot * (0.75 + 0.6 * skill) * (0.9 + 0.3 * mentality) };
             if u > 0.0 {
                 u *= b.shoot;
                 match instr.shots {
                     Amount::More => u *= 1.35,
                     Amount::Less => u *= 0.75,
                     Amount::Standard => {}
-                }
-                // Striker instinct: facing an open goal or a clean close-range
-                // look inside the box, shoot instead of squaring endlessly!
-                if open && d_goal < 24.0 && xg >= 0.30 {
-                    u = u.max(xg * 0.78);
-                } else if d_goal < 14.5 && xg >= 0.18 {
-                    let close_boost = 1.45 + 0.45 * ((14.5 - d_goal) / 10.0).clamp(0.0, 1.0);
-                    u *= close_boost;
-                }
-                if d_goal > 16.0 {
-                    // Players fancy their chances from range more than the numbers say.
-                    u *= LONG_SHOT();
                 }
                 if d_goal > 18.0 {
                     if self.has(c, crate::model::PlayerTrait::ShootsFromDistance) {
@@ -2148,7 +2182,13 @@ impl Engine {
                 continue;
             }
             let (ps, _) = self.pass_success(c, m, target);
-            let gain = self.threat(team, target) + KEEP_VALUE;
+            // What the receiver can do with it: shoot, if he will have a
+            // chance there once he has controlled it with men closing in,
+            // or carry the move on from that spot.
+            let rec_press_now = self.pressure_at(team, target, 2.5);
+            let control = (0.75 + 0.25 * self.attr(m, |a| a.first_touch)) * (1.0 - 0.4 * rec_press_now.min(1.5)).max(0.3);
+            let his_shot = if self.agents[m].slot.position == GK { 0.0 } else { self.chance_at(team, target, rec_press_now) * control };
+            let gain = self.threat(team, target).max(his_shot) + KEEP_VALUE;
             let long = d > 30.0;
             let progress = self.to_frac(team, target.0) - frac;
             let style = if long || progress > 0.15 {
