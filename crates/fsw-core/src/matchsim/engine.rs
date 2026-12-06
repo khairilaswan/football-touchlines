@@ -398,6 +398,11 @@ crate::knobs! {
     pub(super) AI_SUB_EARLY: f32 = 0.006;
     /// Minutes a computer manager waits between changes for tired players.
     pub(super) AI_SUB_GAP: f32 = 6.0;
+    /// Minute from which a computer manager has substitutes warming up for
+    /// the changes he may make (the first come from the 55th).
+    AI_WARM_FROM: f32 = 47.0;
+    /// Substitutes a computer manager has warming up at once.
+    AI_WARMING: u8 = 3;
     /// Average outfield condition below which a computer manager tells
     /// his side to save its legs.
     AI_TIRED_LEGS: f32 = 0.74;
@@ -1026,8 +1031,9 @@ struct Engine {
     ai_stance: [(AiStance, i8, bool); 2],
     ai_base: [Option<crate::tactics::Instructions>; 2],
     ai_def_sub_done: [bool; 2],
-    /// Substitutes a human manager is getting ready: warming up, and the
-    /// word they had before going on. Only manager commands fill it.
+    /// Substitutes being got ready: warming up, and the word they had
+    /// before going on. A human manager's commands fill it, and a computer
+    /// manager warms up the men he may bring on.
     bench_prep: Vec<SubPrep>,
     /// Records for tactical analysis.
     an: MatchAnalysis,
@@ -4106,6 +4112,7 @@ impl Engine {
                 self.bench_subs(team);
                 continue;
             }
+            self.ai_warm_ups(team, minute);
             if minute < 55.0 {
                 continue;
             }
@@ -4156,6 +4163,50 @@ impl Engine {
                     self.ai_tired_sub_at[team] = self.clock;
                 }
             }
+        }
+    }
+
+    /// A computer manager gets substitutes ready as a human manager can:
+    /// from early in the second half, the men he would bring on for his most
+    /// tired players (and a forward when behind) warm up along the
+    /// touchline, a few at a time, so they come on sharp.
+    fn ai_warm_ups(&mut self, team: usize, minute: f32) {
+        let left = MAX_SUBS().saturating_sub(self.subs_used[team]);
+        if minute < AI_WARM_FROM() || left == 0 {
+            return;
+        }
+        let warming = |s: &Self, id: Option<Id>| {
+            s.bench_prep.iter().filter(|p| usize::from(p.team) == team && p.warm_from.is_some() && id.is_none_or(|id| p.id == id)).count()
+        };
+        let room = usize::from(AI_WARMING().min(left)).saturating_sub(warming(self, None));
+        if room == 0 {
+            return;
+        }
+        let used: Vec<Id> = self.agents.iter().filter(|a| a.team == team).map(|a| a.player.id).collect();
+        let mut want: Vec<Id> = Vec::new();
+        if self.goals[team] < self.goals[1 - team] {
+            let forward = self.sheets[team]
+                .bench
+                .iter()
+                .filter(|p| !used.contains(&p.id) && matches!(p.natural_position, ST | LW | RW | AM))
+                .max_by(|a, b| sub_fit(a, a.natural_position).total_cmp(&sub_fit(b, b.natural_position)));
+            want.extend(forward.map(|p| p.id));
+        }
+        let mut tired: Vec<usize> = self.on_pitch(team).into_iter().filter(|&i| self.agents[i].slot.position != GK).collect();
+        tired.sort_by(|&a, &b| self.agents[a].fitness.total_cmp(&self.agents[b].fitness).then(a.cmp(&b)));
+        for i in tired.into_iter().take(3) {
+            let pos = self.agents[i].slot.position;
+            let fresh = self.sheets[team]
+                .bench
+                .iter()
+                .filter(|p| !used.contains(&p.id) && p.natural_position != GK && !want.contains(&p.id))
+                .max_by(|x, y| sub_fit(x, pos).total_cmp(&sub_fit(y, pos)));
+            want.extend(fresh.map(|p| p.id));
+        }
+        let clock = self.clock;
+        let start: Vec<Id> = want.into_iter().filter(|&id| warming(self, Some(id)) == 0).take(room).collect();
+        for id in start {
+            self.prep_mut(team, id).warm_from = Some(clock);
         }
     }
 
@@ -6161,6 +6212,21 @@ mod tests {
             }
         }
         assert!(seen, "no injury on the managed side in any seed");
+    }
+
+    #[test]
+    fn computer_managers_warm_up_substitutes() {
+        let (a, b) = (with_bench(1), with_bench(2));
+        let mut live = LiveMatch::new(a, b, conditions(7), [true, false]);
+        let mut warmed = false;
+        while !live.finished() {
+            live.advance(60.0);
+            let snap = live.snapshot();
+            assert!(snap.bench_prep.iter().all(|p| p.team == 0 || p.warming.is_none() || snap.minute >= 47), "nobody warms up in the first half");
+            warmed |= snap.bench_prep.iter().any(|p| p.team == 1 && p.warming.is_some());
+            assert!(snap.bench_prep.iter().filter(|p| p.team == 1 && p.warming.is_some()).count() <= 3);
+        }
+        assert!(warmed, "the computer side gets substitutes warming up");
     }
 
     #[test]

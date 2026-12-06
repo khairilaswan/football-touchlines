@@ -25,6 +25,12 @@ import {
   type OfficialsState,
   type PitchFx,
   type WarmingSub,
+  type BenchSide,
+  type ManagerPose,
+  type SubBoard,
+  type PhysioRun,
+  PHYSIO_OUT,
+  PHYSIO_TREAT,
 } from "./live/pitchDraw";
 import { hull, teamShape, type Pt, type TeamShape } from "./live/teamShape";
 import { buildCommentary, DEFAULT_MOMENTS, keyFrames, MOMENT_CHOICES, type Line, type MomentKind, type OffsideMark, type Sample, type Who } from "./live/commentary";
@@ -968,7 +974,8 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
     const uiR = Math.max(6, 1.25 * sx);
     const r = scaleView === "realistic" ? Math.max(4.5, 0.8 * sx) : uiR;
 
-    // Manager dugouts, technical areas, and animated warming-up substitutes along bottom apron.
+    // The bottom apron: dugouts with substitutes and staff, the managers,
+    // substitutes warming up, the fourth official and the physio.
     const warmingSubs: WarmingSub[] = (shown.bench_prep ?? [])
       .filter((bp) => bp.warming !== null)
       .map((bp) => {
@@ -980,13 +987,92 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
           number: p?.player.number ?? 12,
         };
       });
+    // The last item that matches (Array.findLast needs a newer library target).
+    const lastOf = <T,>(xs: readonly T[], ok: (x: T) => boolean): T | undefined => {
+      for (let k = xs.length - 1; k >= 0; k--) if (ok(xs[k])) return xs[k];
+      return undefined;
+    };
+    const ago = (frame: number) => (viewFrame - frame) / fps;
+    const within = (frame: number, secs: number) => frame <= viewFrame && ago(frame) <= secs;
+    const benchSide = (team: 0 | 1): BenchSide => {
+      const sheet = team === 0 ? home : away;
+      // The manager's mood: a goal beats a decision, a decision beats a shout.
+      let pose: ManagerPose = "idle";
+      let poseAge = 0;
+      let jump = 0;
+      const goal = lastOf(events, (e) => e.kind.type === "goal" && within(e.frame, 6));
+      const appealNote = lastOf(notes, 
+        (n) =>
+          within(n.frame, 3) &&
+          (((n.kind.type === "foul" || n.kind.type === "tactical_foul" || n.kind.type === "offside") && n.team === team) ||
+            (n.kind.type === "penalty" && n.team !== team)),
+      );
+      const appealCard = lastOf(events, (e) => (e.kind.type === "yellow" || e.kind.type === "red") && e.team === team && within(e.frame, 3));
+      const shoutAt = Math.max(
+        lastOf(marks, (m) => m.team === team && !m.team_talk && within(m.frame, 3))?.frame ?? -1,
+        lastOf(notes, (n) => n.kind.type === "tactical" && n.team === team && within(n.frame, 3))?.frame ?? -1,
+      );
+      if (goal) {
+        pose = goal.team === team ? "celebrate" : "despair";
+        poseAge = ago(goal.frame) / 6;
+        if (goal.team === team) jump = Math.min(1, ago(goal.frame) / 5);
+      } else if (appealCard || appealNote) {
+        const f = Math.max(appealCard?.frame ?? -1, appealNote?.frame ?? -1);
+        pose = "appeal";
+        poseAge = ago(f) / 3;
+      } else if (shoutAt >= 0) {
+        pose = "shout";
+        poseAge = ago(shoutAt) / 3;
+      }
+      return {
+        team,
+        colour: team === 0 ? home.kit_primary : awayPrimary,
+        edge: team === 0 ? home.kit_secondary : awaySecondary,
+        short: sheet.short_name,
+        seated: Math.max(0, sheet.bench.length - warmingSubs.filter((w) => w.team === team).length),
+        manager: !(start.touchline_ban && team === side),
+        pose,
+        poseAge,
+        jump: jump > 0 && jump < 1 ? jump : 0,
+      };
+    };
+    const subEv = lastOf(events, (e) => e.kind.type === "substitution" && within(e.frame, 5));
+    const board: SubBoard | null =
+      subEv && subEv.kind.type === "substitution"
+        ? {
+            on: known.get(subEv.kind.on)?.player.number ?? 0,
+            off: known.get(subEv.kind.off)?.player.number ?? 0,
+            colour: subEv.team === 0 ? home.kit_primary : awayPrimary,
+            progress: ago(subEv.frame) / 5,
+          }
+        : null;
+    // The physio goes to where the player went down.
+    const hurt = lastOf(events, (e) => e.kind.type === "injury" && within(e.frame, PHYSIO_OUT * 2 + PHYSIO_TREAT));
+    let physio: PhysioRun | null = null;
+    if (hurt && hurt.kind.type === "injury") {
+      const id = hurt.kind.player;
+      let i = slots.indexOf(id);
+      if (i < 0) {
+        const swap = events.find((e) => e.kind.type === "substitution" && e.kind.off === id && e.frame >= hurt.frame);
+        if (swap && swap.kind.type === "substitution") i = slots.indexOf(swap.kind.on);
+      }
+      const kx = 3 + i * 2;
+      const hf = Math.min(total - 1, Math.max(0, hurt.frame));
+      if (i >= 0 && at(hf, kx) >= 0) {
+        physio = {
+          team: hurt.team === 0 ? 0 : 1,
+          x: ox + fx(at(hf, kx) / 10) * sx,
+          y: oy + fy(at(hf, kx + 1) / 10) * sy,
+          t: ago(hurt.frame),
+        };
+      }
+    }
+    const leftTeam: 0 | 1 = flip ? 1 : 0;
     drawDugouts(ctx, cssW, cssH, L, W, {
-      homeColour: home.kit_primary,
-      awayColour: awayPrimary,
-      homeShort: home.short_name,
-      awayShort: away.short_name,
-      flip,
+      sides: [benchSide(leftTeam), benchSide(leftTeam === 0 ? 1 : 0)],
       warmingSubs,
+      board,
+      physio,
       tick: viewFrame,
       r,
     });
