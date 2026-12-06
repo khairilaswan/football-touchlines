@@ -1292,7 +1292,8 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
     const liveMap = new Map(shown.players.map((lp) => [lp.id, lp]));
     // Body language for the moment: the scorer's arms up and team-mates
     // jumping with him, the beaten keeper's hands on his head, a booked
-    // player's hands on his head, a fouled player down on the grass.
+    // player's hands on his head, a fouled player down on the grass, a
+    // diving header stretched out full length.
     const poses = new Map<number, PlayerPose>();
     {
       const since = (f: number) => (viewFrame - f) / fps;
@@ -1301,6 +1302,10 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
         if (n.kind.type === "foul" && fresh(n.frame, 2)) {
           const vi = slots.indexOf(n.kind.victim);
           if (vi >= 0) poses.set(vi, "down");
+        }
+        if (n.kind.type === "diving_header" && fresh(n.frame, 1.2)) {
+          const di = slots.indexOf(n.kind.player);
+          if (di >= 0) poses.set(di, "dive");
         }
       }
       for (const e of events) {

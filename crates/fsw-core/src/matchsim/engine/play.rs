@@ -48,6 +48,14 @@ crate::knobs! {
     BODY_REACH: f32 = 0.45;
     /// Above this height the ball is played with the head.
     HEAD_LOW: f32 = 1.25;
+    /// A ball in the air between this height and `HEAD_LOW` that a player
+    /// can't get a foot to, near goal, can be met with a diving header.
+    DIVE_LOW: f32 = 0.3;
+    /// How much further (metres) a brave player reaches by diving full
+    /// length than standing.
+    DIVE_REACH: f32 = 1.3;
+    /// Seconds a diver spends on the ground getting back up.
+    DIVE_DOWN: f32 = 1.1;
     /// Distance opponents keep from a free kick or corner.
     TEN_YARDS: f32 = 9.15;
 }
@@ -1594,6 +1602,7 @@ impl Engine {
         // A shot, or a cross still on its way up from the boot: a defender
         // in its way throws a leg or his body at it.
         let blockable = shot || (k.kind == KickKind::Cross && !k.settled && since < 0.6);
+        let dive_band = z > DIVE_LOW() && z <= HEAD_LOW() && !shot;
         let mut near: Vec<(usize, f32)> = Vec::new();
         for i in 0..self.agents.len().min(22) {
             let a = &self.agents[i];
@@ -1609,7 +1618,7 @@ impl Engine {
                 continue;
             }
             let d = dist((a.x, a.y), bp);
-            if d < 1.4 || (blockable && a.team != k.team && d < 1.4 + BLOCK_SLIDE()) {
+            if d < 1.4 || (blockable && a.team != k.team && d < 1.4 + BLOCK_SLIDE()) || (dive_band && d < CONTROL_REACH() + DIVE_REACH()) {
                 near.push((i, d));
             }
         }
@@ -1673,7 +1682,7 @@ impl Engine {
             }
         }
         if cands.is_empty() {
-            return false;
+            return dive_band && self.diving_header(&near);
         }
         let (i, d) = if cands.len() == 1 {
             cands[0]
@@ -1979,6 +1988,82 @@ impl Engine {
             KickKind::Shot => 39,
         });
         self.head(w);
+        true
+    }
+
+    /// A ball between knee and head height flashing across the box, out of
+    /// reach of anyone's feet: an attacker near goal throws himself at it
+    /// to head it in, a defender in his own box to head it away. How far a
+    /// player will launch himself goes with his bravery; whether he meets
+    /// it cleanly with how far he has to stretch and his heading. Either
+    /// way he ends up on the ground for a moment.
+    fn diving_header(&mut self, near: &[(usize, f32)]) -> bool {
+        let k = self.kick;
+        if !matches!(k.kind, KickKind::Cross | KickKind::Pass | KickKind::Clear) || self.clock - k.at < 0.35 {
+            return false;
+        }
+        // Only a ball driven or whipped across: a slow one he can wait for
+        // and chest or knee down.
+        let v2 = self.bvx * self.bvx + self.bvy * self.bvy;
+        if v2 < 8.0 * 8.0 {
+            return false;
+        }
+        let bp = self.ball_pos();
+        let mut divers: Vec<(usize, f32, f32)> = Vec::new();
+        for &(i, d) in near {
+            let a = &self.agents[i];
+            if i == k.kicker || a.slot.position == GK || self.clock < a.react_at || a.busy > 0.0 {
+                continue;
+            }
+            // He goes at the last moment, as the ball comes level with him:
+            // until then he can still get across to it on his feet.
+            let (rx, ry) = (a.x - bp.0, a.y - bp.1);
+            let t = (rx * self.bvx + ry * self.bvy) / v2;
+            if !(-DT..=DT).contains(&t) {
+                continue;
+            }
+            let team = a.team;
+            let worth = if team == k.team {
+                // Only for a real chance on goal: anywhere else he lets it go.
+                k.kind != KickKind::Clear && dist(bp, self.goal_centre(team)) < 12.0 && self.xg_stat(i, true, false) >= 0.06
+            } else {
+                // Across the face of his own goal, where it can't be left.
+                dist(bp, self.goal_centre(1 - team)) < 14.0
+            };
+            if !worth {
+                continue;
+            }
+            let reach = CONTROL_REACH() + DIVE_REACH() * (0.4 + 0.6 * self.attr(i, |x| x.bravery));
+            if d <= reach {
+                divers.push((i, d, reach));
+            }
+        }
+        if divers.is_empty() {
+            return false;
+        }
+        let weights: Vec<f64> = divers.iter().map(|&(i, d, _)| f64::from((2.6 - d).max(0.1) * (0.5 + self.aerial(i)))).collect();
+        let (w, d, reach) = divers[self.rng.weighted_index(&weights)];
+        count(40);
+        // Full stretch makes it a lunge; the ball right on him an easy nod.
+        let stretch = ((d - CONTROL_REACH()) / (reach - CONTROL_REACH()).max(0.1)).clamp(0.0, 1.0);
+        let heading = self.attr(w, |x| x.heading);
+        let p = (0.95 - 0.5 * stretch) * (0.7 + 0.3 * heading);
+        let down = DIVE_DOWN() * (1.2 - 0.4 * self.move_attr(w, |x| x.agility));
+        let wid = self.agents[w].player.id;
+        let wt = self.agents[w].team;
+        self.push_note(wt, NoteKind::DivingHeader { player: wid });
+        if !self.rng.chance(f64::from(p)) {
+            // Went for it and missed: the ball flies on past him.
+            self.agents[w].busy = down;
+            return false;
+        }
+        count(41);
+        count(if wt == k.team { 42 } else { 43 });
+        if self.offside_touch(w) {
+            return true;
+        }
+        self.head(w);
+        self.agents[w].busy = self.agents[w].busy.max(down);
         true
     }
 

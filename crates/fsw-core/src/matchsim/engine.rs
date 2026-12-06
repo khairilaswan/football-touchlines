@@ -621,7 +621,7 @@ pub(crate) mod injury_risk {
 
 /// Debug counters for calibration; `examples/calibrate.rs` names them.
 pub static TRACE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-pub static COUNTS: [std::sync::atomic::AtomicU32; 40] = [const { std::sync::atomic::AtomicU32::new(0) }; 40];
+pub static COUNTS: [std::sync::atomic::AtomicU32; 44] = [const { std::sync::atomic::AtomicU32::new(0) }; 44];
 fn count(i: usize) {
     COUNTS[i].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
 }
@@ -4966,6 +4966,11 @@ pub enum NoteKind {
         defender: Id,
         attacker: Id,
     },
+    /// A player throws himself full length to head a low ball: at goal, or
+    /// away from his own.
+    DivingHeader {
+        player: Id,
+    },
     /// A glancing near-post flick-on header across the face of goal.
     NearPostFlick {
         flicker: Id,
@@ -6359,6 +6364,42 @@ mod tests {
             }
         }
         assert!(seen > 0, "some goal was celebrated");
+    }
+
+    #[test]
+    fn players_dive_to_head_low_balls_near_goal() {
+        // Attackers throw themselves at low balls across goal and defenders
+        // at ones across their own: now and then, never all the time.
+        let (mut attacking, mut defending, mut matches) = (0, 0, 0);
+        for seed in [2, 5, 9, 13, 21, 34] {
+            let mut e = Engine::new(sheet(1), sheet(2), conditions(seed), false);
+            e.keep_notes = true;
+            matches += 1;
+            e.mark_period();
+            loop {
+                let before = e.notes.len();
+                let z = e.bz;
+                e.tick();
+                if e.time_up() && !e.end_period() {
+                    break;
+                }
+                for n in &e.notes[before..] {
+                    let NoteKind::DivingHeader { player } = n.kind else { continue };
+                    let i = (0..e.agents.len()).find(|&i| e.agents[i].player.id == player).unwrap();
+                    let team = usize::from(n.team);
+                    assert!(z < 2.5, "only a low ball is dived at, not one at {z} m a moment before");
+                    let (to_theirs, to_ours) = (dist(e.pos(i), e.goal_centre(team)), dist(e.pos(i), e.goal_centre(1 - team)));
+                    assert!(to_theirs < 18.0 || to_ours < 18.0, "only near a goal: {to_theirs} {to_ours} at {:?}, ball {:?} z {z}", e.pos(i), e.ball_pos());
+                    if to_theirs < to_ours {
+                        attacking += 1;
+                    } else {
+                        defending += 1;
+                    }
+                }
+            }
+        }
+        assert!(attacking > 0 && defending > 0, "both attackers and defenders dive: {attacking} and {defending}");
+        assert!(attacking + defending < 12 * matches, "diving is the exception: {} in {matches} matches", attacking + defending);
     }
 
     #[test]

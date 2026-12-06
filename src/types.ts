@@ -2172,6 +2172,7 @@ export type NoteKind =
   | { type: "nutmeg"; attacker: Id; defender: Id }
   | { type: "shepherding"; defender: Id; attacker: Id }
   | { type: "near_post_flick"; flicker: Id; target: Id }
+  | { type: "diving_header"; player: Id }
   | { type: "panenka"; taker: Id; scored: boolean }
   | { type: "olympic_goal"; taker: Id }
   | { type: "third_man_run"; passer: Id; layoff: Id; runner: Id }

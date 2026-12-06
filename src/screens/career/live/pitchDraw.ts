@@ -728,7 +728,8 @@ export function drawPlayer2D(
     diving: boolean;
     label?: string | null;
     /** A moment's body language: arms up for a goal, jumping with the
-     * scorer, hands on head, or down on the grass after a foul. */
+     * scorer, hands on head, down on the grass after a foul, or stretched
+   * out after a diving header. */
     pose?: PlayerPose;
     /** Animation clock for the pose (replay frames). */
     tick?: number;
@@ -784,11 +785,23 @@ export function drawPlayer2D(
   ctx.fillStyle = "rgba(0, 0, 0, 0.28)";
   ctx.fill();
 
-  if (pose === "down") {
-    // Lying on the grass: a long, flat body with the head at one end.
+  if (pose === "down" || pose === "dive") {
+    // Lying on the grass: a long, flat body with the head at one end. A
+    // diving header has the arms flung out ahead of the head.
     ctx.save();
     ctx.translate(x, y);
     ctx.rotate(angle);
+    if (pose === "dive") {
+      ctx.strokeStyle = edge;
+      ctx.lineWidth = Math.max(1.6, r * 0.3);
+      ctx.lineCap = "round";
+      ctx.beginPath();
+      ctx.moveTo(r * 1.1, -r * 0.42);
+      ctx.lineTo(r * 2.3, -r * 0.62);
+      ctx.moveTo(r * 1.1, r * 0.42);
+      ctx.lineTo(r * 2.3, r * 0.62);
+      ctx.stroke();
+    }
     ctx.beginPath();
     ctx.ellipse(0, 0, r * 1.45, r * 0.62, 0, 0, Math.PI * 2);
     ctx.fillStyle = fill;
@@ -851,7 +864,7 @@ export function drawPlayer2D(
 }
 
 /** What a player's body is doing for a moment, drawn on his token. */
-export type PlayerPose = "arms_up" | "jump" | "hands_head" | "down";
+export type PlayerPose = "arms_up" | "jump" | "hands_head" | "down" | "dive";
 
 function drawTokenLabel(ctx: CanvasRenderingContext2D, x: number, y: number, r: number, label: string, isCarrier: boolean) {
   const fs = Math.max(9, Math.round(r * 0.95));
