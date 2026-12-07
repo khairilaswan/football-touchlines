@@ -1528,7 +1528,7 @@ fn apply_result(
         .iter()
         .filter_map(|e| match &e.kind {
             EventKind::Goal { scorer, penalty, assist, own_goal } => {
-                Some(GoalNote { minute: e.minute, team: e.team, player: *scorer, penalty: *penalty, assist: *assist, own_goal: *own_goal })
+                Some(GoalNote { minute: e.minute, stoppage: e.stoppage, team: e.team, player: *scorer, penalty: *penalty, assist: *assist, own_goal: *own_goal })
             }
             _ => None,
         })

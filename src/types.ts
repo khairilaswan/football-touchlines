@@ -3434,6 +3434,7 @@ export interface ResultStatsView {
 }
 export interface MatchGoalLine {
   minute: number;
+  stoppage: number;
   team: number;
   player_id: Id;
   player: string;

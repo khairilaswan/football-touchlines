@@ -901,7 +901,7 @@ pub fn simulate(home: &TeamSheet, away: &TeamSheet, cond: &MatchConditions) -> M
     }
     let end_minute: u16 = if extra_time { 120 } else { 90 };
     push(&mut events, end_minute, 2, EventKind::FullTime);
-    events.sort_by_key(|e| e.minute);
+    add_stoppage(&mut events, cond.seed, extra_time);
 
     // Team stats from expected goals and strength.
     let mid_share = 0.5 + ((kickoff[0].midfield - kickoff[1].midfield) * 0.012).clamp(-0.15, 0.15) + (if cond.home_advantage { 0.02 } else { 0.0 });
@@ -1155,4 +1155,41 @@ mod tests {
         });
         check("marking jobs", &|s| s.set_pieces.assignments = vec![MarkJob { slot: 2, player: 209 }]);
     }
+}
+
+/// Gives a quick-simmed match its added time. The last 15 minutes of each
+/// half are stretched over 15 + added minutes, so late goals can land in
+/// stoppage time ("90+3") as they do in the full engine. A separate random
+/// stream is used so the result of the match never changes.
+fn add_stoppage(events: &mut [MatchEvent], seed: u64, extra_time: bool) {
+    let mut rng = Rng::new(seed ^ 0x5d0f_a11e_d7a9_e000);
+    let first = rng.range_u32(1, 4) as u16;
+    let second = rng.range_u32(3, 7) as u16;
+    for e in events.iter_mut() {
+        let structural = matches!(e.kind, EventKind::Kickoff | EventKind::HalfTime | EventKind::FullTime | EventKind::ExtraTime | EventKind::Penalties { .. });
+        if structural {
+            match e.kind {
+                EventKind::HalfTime => e.stoppage = first,
+                EventKind::ExtraTime => e.stoppage = second,
+                EventKind::FullTime if !extra_time => e.stoppage = second,
+                _ => {}
+            }
+            continue;
+        }
+        for (from, end, added) in [(31u16, 45u16, first), (76, 90, second)] {
+            if e.minute >= from && e.minute <= end && e.stoppage == 0 {
+                let stretched = from + ((e.minute - from) as u32 * (15 + added) as u32 / 15) as u16;
+                if stretched > end {
+                    e.minute = end;
+                    e.stoppage = stretched - end;
+                } else {
+                    e.minute = stretched;
+                }
+            }
+        }
+    }
+    events.sort_by_key(|e| {
+        let last = matches!(e.kind, EventKind::HalfTime | EventKind::FullTime | EventKind::ExtraTime | EventKind::Penalties { .. });
+        (e.minute, e.stoppage, last)
+    });
 }

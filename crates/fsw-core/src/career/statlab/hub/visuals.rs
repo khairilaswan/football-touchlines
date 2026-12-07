@@ -347,7 +347,7 @@ pub fn match_charts(ctx: &Ctx, fixture: Id) -> Vec<Panel> {
             marks.push(Mark {
                 x: f32::from(g.minute),
                 y: Some(n),
-                label: format!("{}' {who}{}{}", g.minute, if g.penalty { " (pen)" } else { "" }, if g.own_goal { " (og)" } else { "" }),
+                label: format!("{}' {who}{}{}", crate::career::calendar::minute_text(g.minute, g.stoppage), if g.penalty { " (pen)" } else { "" }, if g.own_goal { " (og)" } else { "" }),
                 kind: if side == 0 { "goal_us" } else { "goal_them" }.into(),
                 hidden: false,
             });

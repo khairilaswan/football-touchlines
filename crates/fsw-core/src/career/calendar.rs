@@ -23,6 +23,9 @@ pub enum FixtureKind {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct GoalNote {
     pub minute: u16,
+    /// Added time: a goal at 90+3 is minute 90, stoppage 3.
+    #[serde(default, skip_serializing_if = "is_zero16")]
+    pub stoppage: u16,
     /// 0 home, 1 away.
     pub team: u8,
     pub player: Id,
@@ -168,6 +171,15 @@ pub struct Fixture {
     /// picks); 0 while still to be confirmed. Read it with `ko()`.
     #[serde(default, skip_serializing_if = "is_zero16")]
     pub kickoff: u16,
+}
+
+/// A match minute as printed: "57", or "90+3" in added time.
+pub fn minute_text(minute: u16, stoppage: u16) -> String {
+    if stoppage > 0 {
+        format!("{minute}+{stoppage}")
+    } else {
+        minute.to_string()
+    }
 }
 
 fn is_zero16(v: &u16) -> bool {

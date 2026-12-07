@@ -146,11 +146,12 @@ export default function MatchDetailsDialog({ fixture, onClose, intl }: { fixture
 }
 
 function PlayedSummary({ d }: { d: MatchDetails }) {
-  type Line = { minute: number; team: number; key: string; body: JSX.Element };
+  type Line = { minute: number; stoppage?: number; team: number; key: string; body: JSX.Element };
   const lines: Line[] = [];
   d.goals.forEach((g, i) =>
     lines.push({
       minute: g.minute,
+      stoppage: g.stoppage,
       team: g.team,
       key: `g${i}`,
       body: (
@@ -198,7 +199,7 @@ function PlayedSummary({ d }: { d: MatchDetails }) {
         ),
     }),
   );
-  lines.sort((a, b) => a.minute - b.minute);
+  lines.sort((a, b) => a.minute - b.minute || (a.stoppage ?? 0) - (b.stoppage ?? 0));
   const potm = d.player_of_match;
   return (
     <>
@@ -208,7 +209,7 @@ function PlayedSummary({ d }: { d: MatchDetails }) {
         <ol className="md-timeline">
           {lines.map((l) => (
             <li key={l.key} className={l.team === 0 ? "home" : "away"}>
-              <span className="md-min">{l.minute}'</span>
+              <span className="md-min">{l.stoppage ? `${l.minute}+${l.stoppage}` : l.minute}'</span>
               <span className="md-what">{l.body}</span>
             </li>
           ))}

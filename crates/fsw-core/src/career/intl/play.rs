@@ -353,7 +353,7 @@ fn apply(world: &mut World, career: &mut Career, i: usize, home: &TeamSheet, awa
         .iter()
         .filter_map(|e| match &e.kind {
             EventKind::Goal { scorer, penalty, assist, own_goal } => {
-                Some(GoalNote { minute: e.minute, team: e.team, player: *scorer, penalty: *penalty, assist: *assist, own_goal: *own_goal })
+                Some(GoalNote { minute: e.minute, stoppage: e.stoppage, team: e.team, player: *scorer, penalty: *penalty, assist: *assist, own_goal: *own_goal })
             }
             _ => None,
         })
