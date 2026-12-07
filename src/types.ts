@@ -1083,6 +1083,8 @@ export interface Ledger {
   /** Youth academy building work and running costs. */
   academy: number;
   facilities: number;
+  /** Fines the club took from its own players. */
+  fines: number;
 }
 
 export interface ManagerOption {

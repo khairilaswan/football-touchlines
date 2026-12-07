@@ -562,7 +562,7 @@ pub fn money_flow(ctx: &Ctx) -> Panel {
         return empty("flow", "Income and spending", "l", "No accounts yet.");
     };
     let l = &cs.ledger;
-    let ins: [(&str, i64, &str); 7] = [
+    let ins: [(&str, i64, &str); 8] = [
         ("Ticket sales", l.gate, "us"),
         ("Television", l.tv, "info"),
         ("Sponsorship", l.sponsorship, "accent"),
@@ -570,6 +570,7 @@ pub fn money_flow(ctx: &Ctx) -> Panel {
         ("Prize money", l.prize, "#c9a227"),
         ("Owner investment", l.owner_funding, "#5bb0b5"),
         ("Players sold", l.transfers_in, "#7b8fd1"),
+        ("Player fines", l.fines, "#a0a0a0"),
     ];
     let outs: [(&str, i64, &str); 9] = [
         ("Player wages", l.player_wages, "them"),

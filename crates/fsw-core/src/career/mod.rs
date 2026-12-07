@@ -219,11 +219,14 @@ pub struct Ledger {
     /// Scouts' travel, data packs, trials, partner clubs and the schools network.
     #[serde(default)]
     pub scouting: i64,
+    /// Fines the club took from its own players.
+    #[serde(default)]
+    pub fines: i64,
 }
 
 impl Ledger {
     pub fn income(&self) -> i64 {
-        self.gate + self.tv + self.commercial + self.sponsorship + self.prize + self.owner_funding + self.transfers_in
+        self.gate + self.tv + self.commercial + self.sponsorship + self.prize + self.owner_funding + self.transfers_in + self.fines
     }
     pub fn expenses(&self) -> i64 {
         self.player_wages + self.staff_wages + self.transfers_out + self.fees_and_bonuses + self.academy + self.facilities + self.loans + self.scouting

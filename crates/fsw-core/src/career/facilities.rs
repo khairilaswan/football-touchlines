@@ -429,10 +429,27 @@ pub fn build_cost(world: &World, club: Id, kind: Kind, to_level: u8) -> i64 {
     round_money((unit(world, club) as f64 * kind.weight() * f64::from(to_level.max(1))) as i64)
 }
 
+/// Whether the club's facilities have been set up ([`ensure`]).
+fn set_up(career: &Career) -> bool {
+    career.facilities.club_id == career.club_id && !career.facilities.items.is_empty()
+}
+
+/// The level used for prices: the club's own, or before [`ensure`] has
+/// run, the level a club of its tier has (what `ensure` will give it), so a
+/// price never differs from what [`apply`] charges.
+fn priced_level(world: &World, career: &Career, kind: Kind) -> u8 {
+    if set_up(career) {
+        level(career, kind)
+    } else {
+        tier_level(kind, tier(world, career.club_id))
+    }
+}
+
 /// Putting it back to full condition.
 pub fn repair_cost(world: &World, career: &Career, kind: Kind) -> i64 {
-    let lost = (100.0 - condition(career, kind)).max(0.0) as f64 / 100.0;
-    let lvl = f64::from(level(career, kind).max(1));
+    let cond = if set_up(career) { condition(career, kind) } else { 75.0 };
+    let lost = (100.0 - cond).max(0.0) as f64 / 100.0;
+    let lvl = f64::from(priced_level(world, career, kind).max(1));
     round_money((unit(world, career.club_id) as f64 * kind.weight() * lvl * 0.35 * lost) as i64).max(500)
 }
 
@@ -445,7 +462,7 @@ fn round_money(v: i64) -> i64 {
 }
 
 pub fn cost(world: &World, career: &Career, kind: Kind, action: Action) -> i64 {
-    let now = level(career, kind);
+    let now = priced_level(world, career, kind);
     match action {
         Action::Repair => repair_cost(world, career, kind),
         Action::Upgrade => build_cost(world, career.club_id, kind, now + 1),

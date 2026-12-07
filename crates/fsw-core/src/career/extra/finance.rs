@@ -415,6 +415,7 @@ pub fn page(world: &World, career: &Career) -> Page {
                     bar("Prize money", l.prize as f64, market::money(l.prize)),
                     bar("Owner funding", l.owner_funding as f64, market::money(l.owner_funding)),
                     bar("Players sold", l.transfers_in as f64, market::money(l.transfers_in)),
+                    bar("Player fines", l.fines as f64, market::money(l.fines)),
                 ]
                 .into_iter()
                 .map(|b| b.tone("good"))
