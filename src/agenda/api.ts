@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import type { CareerHeader, Id } from "../types";
-import type { AgendaResult, AgendaView, Booking, Candidate, Destination, Kind, Place, Preset, Report, Routine, Slot, Step, TimeOption, Topic, Who, Word } from "./types";
+import type { AgendaResult, AgendaView, Booking, Candidate, Destination, Kind, Place, Preset, Report, Routine, ScoutMatch, Slot, Step, TimeOption, Topic, Who, Word } from "./types";
 
 export const agendaApi = {
   view: () => invoke<AgendaView>("agenda_view"),
@@ -39,6 +39,9 @@ export const agendaApi = {
   skip: (id: number) => invoke<{ report: Report; view: AgendaView; header: CareerHeader }>("agenda_skip", { id }),
   visit: (club: Id) => invoke<AgendaResult>("agenda_visit", { club }),
   destinations: () => invoke<Destination[]>("agenda_destinations"),
+  scoutMatches: () => invoke<ScoutMatch[]>("agenda_scout_matches"),
+  summonCandidates: () => invoke<Candidate[]>("agenda_summon_candidates"),
+  summon: (who: Who, place?: Place) => invoke<AgendaResult>("agenda_summon", { who, place: place ?? null }),
   /** Continue: the next thing today, or the next day. */
   next: () => invoke<{ step: Step; header: CareerHeader }>("agenda_next"),
 };

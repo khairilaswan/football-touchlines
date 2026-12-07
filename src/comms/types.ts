@@ -1,7 +1,7 @@
 // Types for communication, @mentions and contract talks (fsw-core talk::{comms, mentions, negotiate, actions}).
 import type { Id, TalkKind, TalkView, Who } from "../types";
 
-export type Place = "office" | "training_ground" | "stadium" | "away";
+export type Place = "office" | "training_ground" | "stadium" | "town" | "away";
 export type Method =
   | "face_to_face"
   | "phone"

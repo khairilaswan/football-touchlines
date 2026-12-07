@@ -243,3 +243,41 @@ button.event-pill { cursor: pointer; }
   display: flex;
   justify-content: flex-end;
 }
+
+/* ---- Revised location cards, situational venues & grouped Here with you ---- */
+.place-head-row { display: flex; align-items: center; justify-content: space-between; gap: 6px; flex-wrap: wrap; }
+.place-grid .place.has-event { border-color: var(--accent); }
+.situational-strip { margin-top: 10px; padding-top: 8px; border-top: 1px dashed var(--border); display: grid; gap: 6px; }
+.situational-label { font-size: 11.5px; }
+.situational-row { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 6px; }
+.situational-row .place { display: grid; gap: 2px; text-align: left; background: transparent; color: var(--text); border: 1px dashed var(--border); padding: 6px 9px; border-radius: 7px; opacity: 0.78; }
+.situational-row .place:hover:not(:disabled) { opacity: 1; border-color: var(--accent); border-style: solid; }
+.where-links { margin-top: 8px; display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+
+.campus-divider { padding: 6px 4px 2px; font-size: 11px; text-transform: uppercase; letter-spacing: 0.04em; }
+.campus-card.situational-quiet { opacity: 0.72; border-style: dashed; background: transparent; }
+.campus-card.situational-quiet:hover { opacity: 1; border-style: solid; }
+
+.tag.event-tag { background: color-mix(in srgb, var(--accent) 18%, transparent); color: var(--accent); border: 1px solid color-mix(in srgb, var(--accent) 40%, transparent); }
+.tag.muted-tag { opacity: 0.7; }
+
+.here-header { margin-bottom: 8px; gap: 8px; flex-wrap: wrap; }
+.here-header h3 { margin: 0; }
+.here-search { max-width: 240px; padding: 4px 8px; font-size: 12.5px; }
+.here-zones { margin-bottom: 10px; }
+.here-groups { display: grid; gap: 14px; max-height: 480px; overflow: auto; padding-right: 4px; }
+.here-group { display: grid; gap: 4px; }
+.here-group-head { display: flex; align-items: center; justify-content: space-between; font-size: 11.5px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); padding: 4px 0; border-bottom: 1px solid var(--border); }
+.here-groups ul.here-list { max-height: none; overflow: visible; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); }
+.here-row.walk-in { border-left: 3px solid var(--accent); padding-left: 8px; }
+.here-row.spoken { opacity: 0.82; }
+.here-sub { display: flex; flex-wrap: wrap; gap: 2px; }
+.here-doing { opacity: 0.9; }
+
+.scout-dialog-body { display: grid; gap: 8px; margin-top: 10px; }
+.scout-match-row { align-items: flex-start; }
+.scout-match-main { display: grid; gap: 3px; text-align: left; }
+.scout-tags { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 2px; }
+.scout-banner { display: grid; gap: 3px; margin-bottom: 8px; }
+.planner-cell.k-club_event { border-left-color: #d18b3a; }
+.planner-cell.k-media_spot { border-left-color: #c9a227; }

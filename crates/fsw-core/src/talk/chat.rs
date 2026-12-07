@@ -3453,6 +3453,7 @@ pub(crate) fn summon_in_conv(
             let comms_place = match dest {
                 crate::career::agenda::Place::TrainingGround => comms::Place::TrainingGround,
                 crate::career::agenda::Place::Stadium => comms::Place::Stadium,
+                crate::career::agenda::Place::Town => comms::Place::Town,
                 _ => comms::Place::Office,
             };
             if let Some(c) = career.talk.conversations.get_mut(conv_idx) {
@@ -3923,6 +3924,7 @@ fn apply_verdict(
                 "training_ground" => crate::career::agenda::Place::TrainingGround,
                 "boardroom" => crate::career::agenda::Place::Boardroom,
                 "academy" => crate::career::agenda::Place::Academy,
+                "town" => crate::career::agenda::Place::Town,
                 _ => super::whereabouts::manager_place(career),
             };
             notes.push(summon_in_conv(world, career, i, who, dest));

@@ -430,6 +430,7 @@ export default function CareerScreen({
       boardroom: "Boardroom",
       press_room: "Press Room",
       stadium: "Stadium",
+      town: "In Town",
       home: "Home",
       hotel: "Away",
       club_shop: "Club Shop",

@@ -156,7 +156,15 @@ export default function BookDialog({
             </select>
           </label>
           <p className="small muted">
-            {trip ? (dest ? `At ${dest.name}, ${dest.town}: ${duration(dest.minutes)} ${MODE_WORD[dest.mode]}. If it is far, you travel the night before.` : "Pick the club to visit.") : `At the ${PLACE_TITLE[info.place].toLowerCase()}.`}
+            {trip
+              ? dest
+                ? `At ${dest.name}, ${dest.town}: ${duration(dest.minutes)} ${MODE_WORD[dest.mode]}. If it is far, you travel the night before.`
+                : "Pick the club to visit."
+              : info.place === "town"
+                ? "In town."
+                : info.place === "home"
+                  ? "At home."
+                  : `At the ${PLACE_TITLE[info.place].toLowerCase()}.`}
             {info.meeting && info.notice > 0 && ` Normally needs ${info.notice} day${info.notice === 1 ? "" : "s"}' notice.`}
           </p>
 

@@ -233,6 +233,25 @@ pub(crate) fn agenda_destinations(state: State<AppState>) -> Result<Vec<Destinat
     with_career(&state, |w, c, _| Ok(agenda::destinations(w, c)))
 }
 
+#[tauri::command(async)]
+pub(crate) fn agenda_scout_matches(state: State<AppState>) -> Result<Vec<agenda::ScoutMatch>, String> {
+    with_career(&state, |w, c, _| Ok(agenda::scout_matches(w, c)))
+}
+
+#[tauri::command(async)]
+pub(crate) fn agenda_summon_candidates(state: State<AppState>) -> Result<Vec<Candidate>, String> {
+    with_career(&state, |w, c, _| Ok(agenda::summon_candidates(w, c)))
+}
+
+#[tauri::command(async)]
+pub(crate) fn agenda_summon(state: State<AppState>, who: Who, place: Option<Place>) -> Result<AgendaResult, String> {
+    with_career(&state, |w, c, _| {
+        let dest = place.unwrap_or_else(|| agenda::place(c));
+        let message = fsw_core::talk::whereabouts::summon(w, c, who, dest)?;
+        Ok(AgendaResult { message, view: agenda::view(w, c) })
+    })
+}
+
 #[derive(Serialize)]
 pub(crate) struct Stepped {
     step: Step,

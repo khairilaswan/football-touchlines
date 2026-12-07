@@ -23,6 +23,7 @@ export const PLACE_LABEL: Record<Place, string> = {
   office: "Office",
   training_ground: "Training ground",
   stadium: "Stadium",
+  town: "In town",
   away: "Away from the club",
 };
 

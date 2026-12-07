@@ -1,8 +1,20 @@
 import type { Id, Stop } from "../types";
 
-export type Place = "office" | "training_ground" | "academy" | "boardroom" | "press_room" | "stadium" | "home" | "hotel";
+export type Place = "office" | "training_ground" | "academy" | "boardroom" | "press_room" | "stadium" | "town" | "home" | "hotel";
 export type Slot = "morning" | "afternoon" | "evening";
-export type Kind = "training" | "academy" | "office" | "day_off" | "club_meeting" | "board_meeting" | "team_meeting" | "press_conference" | "trip" | "travel";
+export type Kind =
+  | "training"
+  | "academy"
+  | "office"
+  | "day_off"
+  | "club_meeting"
+  | "board_meeting"
+  | "team_meeting"
+  | "press_conference"
+  | "trip"
+  | "travel"
+  | "club_event"
+  | "media_spot";
 export type Topic =
   | "rally"
   | "praise_effort"
@@ -66,6 +78,23 @@ export interface Destination {
   km: number;
   minutes: number;
   mode: Mode;
+}
+
+export interface ScoutMatch {
+  fixture_id: number;
+  date: string;
+  home_id: Id;
+  away_id: Id;
+  home_name: string;
+  away_name: string;
+  competition: string;
+  town: string;
+  km: number;
+  minutes: number;
+  mode: Mode;
+  kickoff: string;
+  today: boolean;
+  tags: string[];
 }
 
 /** What Continue is about to take the player to. */
@@ -141,12 +170,24 @@ export interface PlaceInfo {
   minutes: number;
   /** In the town the player is in now. */
   here_town: boolean;
+  /** True for event-driven rooms (boardroom, press room, stadium). */
+  situational: boolean;
+  /** Active or upcoming event here today (e.g. "Board meeting at 14:00"). */
+  active_event: string | null;
+  /** Helpful status when empty (e.g. "Opens at 08:30"). */
+  status_hint: string | null;
 }
 
 export interface PersonHere {
   who: Who;
   name: string;
   role: string;
+  short_role: string;
+  group: string;
+  group_order: number;
+  doing: string;
+  injured: boolean;
+  walk_in: boolean;
   spoken: boolean;
 }
 
@@ -260,6 +301,9 @@ export interface AgendaView {
   start_place: Place | null;
   start_default: Place;
   start_places: Place[];
+  /** Live match at the away stadium the player is currently visiting. */
+  scout_match_here: ScoutMatch | null;
+  scouted_today: boolean;
 }
 
 export interface TimeOption {
@@ -311,6 +355,7 @@ export const PLACE_TITLE: Record<Place, string> = {
   boardroom: "Boardroom",
   press_room: "Press room",
   stadium: "Stadium",
+  town: "In town",
   home: "Home",
   hotel: "Hotel",
 };

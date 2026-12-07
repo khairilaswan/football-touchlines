@@ -1,24 +1,32 @@
-//! Where people are at a time of day. The squad and the coaches are at the
-//! training ground in working hours (only in the morning the day after a
-//! match), office staff at the office, directors in the boardroom, and in
-//! the evening everyone follows their own plan: a player staying late for
-//! extra work is still at the training ground at seven, one on a night out
-//! is in town, most are at home.
+//! Where people are at a time of day.
 //!
-//! [`crate::career::agenda::people_at`] asks [`here`] for everyone it would
-//! otherwise list, so this is what makes a visit at the wrong time of day
-//! find an empty building. Match days are left to the agenda (the squad is
-//! together at the ground or the hotel).
+//! - First-team squad and coaching/medical staff are at the training ground in
+//!   working hours (morning recovery only on the day after a match).
+//! - Working executives (CEO, Finance/Commercial Directors), scouts, loan
+//!   managers and analysts work from the club office.
+//! - The Director of Football and Technical Director split their day between
+//!   the training ground (mornings) and the club office (afternoons); analysts
+//!   join the training ground for video review before and after matches.
+//! - The boardroom is only occupied for board meetings and home matchdays;
+//!   non-executive directors only come in for those.
+//! - The press room is only occupied around press conferences, media spots,
+//!   home matchdays, or club crises. Beat reporters otherwise work from the
+//!   newsroom, occasionally dropping by the training ground gates, club office,
+//!   or pubs in town.
+//! - Owner presence follows their `involvement` and `interference`.
+//! - In the evening, players and staff follow their personal plans: extra work
+//!   keeps them at the club, while nights out, socialising, charity, media and
+//!   agent meetings put them in town (`Place::Town`).
 
 use serde::Serialize;
 
 use super::life::{self, Activity};
 use super::life_tune::{clock, SCOUT_AWAY};
 use super::Who;
-use crate::career::agenda::Place;
+use crate::career::agenda::{self, Kind, Place, Status};
 use crate::career::Career;
 use crate::date::Date;
-use crate::model::{SquadRole, StaffRole, World};
+use crate::model::{Id, SquadRole, StaffRole, World};
 use crate::rng::hash_str;
 
 /// Where someone is, and what they are doing there.
@@ -42,6 +50,17 @@ fn match_day(career: &Career, d: Date) -> bool {
     career.season.fixtures.iter().any(|f| f.date == d && (f.home == club || f.away == club))
 }
 
+/// The club plays at home today, returning kick-off minute.
+fn home_match_ko(career: &Career, d: Date) -> Option<u16> {
+    let club = career.club_id;
+    career.season.fixtures.iter().find(|f| f.date == d && f.home == club && !f.neutral).map(|f| f.ko())
+}
+
+/// The club plays tomorrow.
+fn pre_match_day(career: &Career, d: Date) -> bool {
+    match_day(career, d.add_days(1))
+}
+
 /// The club played a competitive match yesterday.
 fn day_after_match(career: &Career, d: Date) -> bool {
     let club = career.club_id;
@@ -59,11 +78,107 @@ fn weekend(d: Date) -> bool {
     d.weekday() >= 5
 }
 
+/// True when an evening activity puts the person out in town.
+fn is_town_activity(a: Activity) -> bool {
+    matches!(
+        a,
+        Activity::NightOut | Activity::Social | Activity::Charity | Activity::Media | Activity::Agent | Activity::Leisure
+    )
+}
+
+/// Whether the boardroom is currently active (board meeting window or home matchday hospitality).
+pub fn boardroom_open(career: &Career, d: Date, minute: u16) -> Option<String> {
+    for e in &career.agenda.entries {
+        if e.date == d && e.kind == Kind::BoardMeeting && matches!(e.status, Status::Planned | Status::Done) {
+            let start = e.start().saturating_sub(45);
+            let end = e.start().saturating_add(e.kind.minutes().max(60) + 45);
+            if minute >= start && minute <= end {
+                return Some(format!("Board meeting ({})", agenda::clock(e.start())));
+            }
+        }
+    }
+    if let Some(ko) = home_match_ko(career, d) {
+        if minute >= ko.saturating_sub(120) {
+            return Some("Matchday hospitality".into());
+        }
+    }
+    None
+}
+
+/// Whether the press room is currently active (press conference, media spot, home matchday, or club crisis).
+pub fn press_room_open(world: &World, career: &Career, d: Date, minute: u16) -> Option<String> {
+    for e in &career.agenda.entries {
+        if e.date == d && matches!(e.kind, Kind::PressConference | Kind::MediaSpot) && matches!(e.status, Status::Planned | Status::Done) {
+            let start = e.start().saturating_sub(60);
+            let end = e.start().saturating_add(e.kind.minutes().max(45) + 60);
+            if minute >= start && minute <= end {
+                let label = if e.kind == Kind::MediaSpot { "Media interview" } else { "Press conference" };
+                return Some(format!("{label} ({})", agenda::clock(e.start())));
+            }
+        }
+    }
+    if let Some(ko) = home_match_ko(career, d) {
+        if minute >= ko.saturating_sub(90) {
+            return Some("Matchday press".into());
+        }
+    }
+    if agenda::crisis(world, career).is_some() && !weekend(d) && (12 * 60..16 * 60).contains(&minute) {
+        return Some("Waiting for comment on club news".into());
+    }
+    None
+}
+
+/// The press pack (up to 4 journalists) who regularly cover this club.
+/// Index 0 is the primary local beat reporter.
+pub fn club_press_pack(world: &World, career: &Career) -> Vec<Id> {
+    let club_name = world.club(career.club_id).map(|c| c.name.to_lowercase()).unwrap_or_default();
+    let club_town = world.club(career.club_id).map(|c| c.town.to_lowercase()).unwrap_or_default();
+    let mut scored: Vec<(u8, u64, Id)> = world
+        .journalists
+        .iter()
+        .map(|j| {
+            let b = j.beat.to_lowercase();
+            let priority = if !club_name.is_empty() && b.contains(&club_name) {
+                0
+            } else if !club_town.is_empty() && b.contains(&club_town) {
+                1
+            } else {
+                2
+            };
+            let tie = hash_str(&format!("beat-{}-{}", career.club_id, j.id));
+            (priority, tie, j.id)
+        })
+        .collect();
+    scored.sort_by_key(|&(p, t, _)| (p, t));
+    scored.into_iter().take(4).map(|(_, _, id)| id).collect()
+}
+
+/// Agents currently relevant to the club (represent a club player or shortlisted target).
+pub fn relevant_agents(world: &World, career: &Career) -> Vec<Id> {
+    let club = career.club_id;
+    let mut ids: Vec<Id> = Vec::new();
+    for p in world.squad(club) {
+        if let Some(a) = p.agent_id {
+            if !ids.contains(&a) {
+                ids.push(a);
+            }
+        }
+    }
+    for &pid in &career.market.shortlist {
+        if let Some(a) = world.player(pid).and_then(|p| p.agent_id) {
+            if !ids.contains(&a) {
+                ids.push(a);
+            }
+        }
+    }
+    ids
+}
+
 /// Where `who` is at `minute` today. None means the usual rules apply (the
-/// agenda decides: match days, people from other clubs, agents).
+/// agenda decides: match days, people from other clubs, external visitors).
 pub fn whereabouts(world: &World, career: &Career, who: Who, minute: u16) -> Option<Whereabouts> {
     let d = career.date;
-    if !career.seat.at_club() || match_day(career, d) {
+    if !career.seat.at_club() {
         return None;
     }
     if let Some(s) = career.talk.summons.get(&who.key()) {
@@ -72,6 +187,44 @@ pub fn whereabouts(world: &World, career: &Career, who: Who, minute: u16) -> Opt
         }
     }
     let club = career.club_id;
+    // On match days, players & first-team staff are handled by the matchday agenda,
+    // while boardroom/press room/town still follow matchday hospitality & press rules.
+    if match_day(career, d) {
+        return match who {
+            Who::Owner(id) => {
+                let c = world.club(club)?;
+                if c.owner_id != id || career.seat.owner {
+                    return None;
+                }
+                if let Some(reason) = boardroom_open(career, d, minute) {
+                    w(Some(Place::Boardroom), &reason, None)
+                } else {
+                    w(None, "Travelling for the match", None)
+                }
+            }
+            Who::Staff(id) => {
+                let s = world.staff.iter().find(|s| s.id == id && s.club_id == Some(club))?;
+                if s.role.is_board() {
+                    if let Some(reason) = boardroom_open(career, d, minute) {
+                        return w(Some(Place::Boardroom), &reason, None);
+                    }
+                    return w(None, "Away from the club", None);
+                }
+                None
+            }
+            Who::Journalist(id) => {
+                let pack = club_press_pack(world, career);
+                if pack.contains(&id) {
+                    if let Some(reason) = press_room_open(world, career, d, minute) {
+                        return w(Some(Place::PressRoom), &reason, None);
+                    }
+                }
+                w(None, "Covering the matchday", None)
+            }
+            _ => None,
+        };
+    }
+
     match who {
         Who::Player(id) => {
             let p = world.player(id).filter(|p| p.club_id == Some(club))?;
@@ -96,11 +249,13 @@ pub fn whereabouts(world: &World, career: &Career, who: Who, minute: u16) -> Opt
                 if day_after_match(career, d) {
                     return if minute < clock::RECOVERY_DAY_OUT() {
                         w(Some(Place::TrainingGround), "Recovery session", Some(clock::RECOVERY_DAY_OUT()))
+                    } else if coin(career, who, d, "recovery_town") < 0.25 {
+                        w(Some(Place::Town), "Having lunch in town", Some(clock::EVENING()))
                     } else {
                         w(None, "Afternoon off after the match", Some(clock::EVENING()))
                     };
                 }
-                return w(Some(Place::TrainingGround), "Training", Some(clock::EVENING()));
+                return w(Some(Place::TrainingGround), "Training on the pitch", Some(clock::EVENING()));
             }
             evening(world, career, who, minute)
         }
@@ -108,79 +263,214 @@ pub fn whereabouts(world: &World, career: &Career, who: Who, minute: u16) -> Opt
             let s = world.staff.iter().find(|s| s.id == id && s.club_id == Some(club))?;
             let role = s.role;
             let base = role.base();
-            let board = matches!(
-                role,
-                StaffRole::ViceChairman
-                    | StaffRole::ChiefExecutive
-                    | StaffRole::FinanceDirector
-                    | StaffRole::CommercialDirector
-                    | StaffRole::NonExecutiveDirector
-            );
-            let (place, label, from, to) = if board {
+
+            // Board members: non-execs only come in for board meetings & matchdays;
+            // working executives sit in the club office unless a board meeting is on.
+            if role.is_board() {
+                if let Some(reason) = boardroom_open(career, d, minute) {
+                    return w(Some(Place::Boardroom), &reason, None);
+                }
+                if matches!(role, StaffRole::ViceChairman | StaffRole::NonExecutiveDirector) {
+                    return w(None, "Only attends board meetings", None);
+                }
                 if weekend(d) {
                     return w(None, "Away for the weekend", None);
                 }
-                (Place::Boardroom, "At work", clock::OFFICE_IN(), clock::OFFICE_OUT())
-            } else {
-                match base {
-                    StaffRole::Scout | StaffRole::Analyst => {
-                        if base == StaffRole::Scout && !weekend(d) && coin(career, who, d, "scouting") < SCOUT_AWAY() && minute < clock::EVENING() {
-                            return w(None, "Away scouting", None);
-                        }
-                        (Place::Office, "At his desk", clock::OFFICE_IN(), clock::OFFICE_OUT())
-                    }
-                    StaffRole::YouthCoach => (Place::Academy, "Coaching the youngsters", clock::TRAINING_IN(), clock::EVENING()),
-                    StaffRole::Manager
-                    | StaffRole::AssistantManager
-                    | StaffRole::Coach
-                    | StaffRole::GoalkeepingCoach
-                    | StaffRole::FitnessCoach
-                    | StaffRole::Physio => {
-                        let doing = if day_after_match(career, d) && minute >= clock::RECOVERY_DAY_OUT() { "Reviewing the match" } else { "With the squad" };
-                        (Place::TrainingGround, doing, clock::TRAINING_IN(), clock::EVENING())
-                    }
-                    _ => return None,
+                if minute < clock::OFFICE_IN() {
+                    return w(None, "Not in yet", Some(clock::OFFICE_IN()));
                 }
+                if minute < clock::OFFICE_OUT() {
+                    let doing = match role {
+                        StaffRole::ChiefExecutive => "Running club operations",
+                        StaffRole::FinanceDirector => "Reviewing club accounts",
+                        StaffRole::CommercialDirector => "Commercial & sponsor work",
+                        _ => "At his desk",
+                    };
+                    return w(Some(Place::Office), doing, Some(clock::OFFICE_OUT()));
+                }
+                return staff_evening(career, who, Place::Office, minute);
+            }
+
+            // Director of Football & Technical Director split their day:
+            // morning at the training ground, afternoon in the club office.
+            if matches!(role, StaffRole::DirectorOfFootball | StaffRole::TechnicalDirector) {
+                if d.weekday() == 6 {
+                    return w(None, "Away for the weekend", None);
+                }
+                if minute < clock::TRAINING_IN() {
+                    return w(None, "Not in yet", Some(clock::TRAINING_IN()));
+                }
+                if minute < 12 * 60 + 30 {
+                    return w(Some(Place::TrainingGround), "With the coaching staff", Some(12 * 60 + 30));
+                }
+                if minute < clock::OFFICE_OUT() {
+                    return w(Some(Place::Office), "Football operations & deals", Some(clock::OFFICE_OUT()));
+                }
+                return staff_evening(career, who, Place::Office, minute);
+            }
+
+            // Analysts join the training ground on pre-match & day-after-match mornings for video review.
+            if base == StaffRole::Analyst {
+                if (pre_match_day(career, d) || day_after_match(career, d)) && (clock::TRAINING_IN()..14 * 60).contains(&minute) {
+                    return w(Some(Place::TrainingGround), "Video review & match prep", Some(14 * 60));
+                }
+                if weekend(d) && !pre_match_day(career, d) && !day_after_match(career, d) {
+                    return w(None, "Away for the weekend", None);
+                }
+                if minute < clock::OFFICE_IN() {
+                    return w(None, "Not in yet", Some(clock::OFFICE_IN()));
+                }
+                if minute < clock::OFFICE_OUT() {
+                    return w(Some(Place::Office), "Analysing match data", Some(clock::OFFICE_OUT()));
+                }
+                return staff_evening(career, who, Place::Office, minute);
+            }
+
+            let (place, label, from, to) = match base {
+                StaffRole::Scout => {
+                    if role == StaffRole::Scout && !weekend(d) && coin(career, who, d, "scouting") < SCOUT_AWAY() && minute < clock::EVENING() {
+                        return w(None, "Away scouting", None);
+                    }
+                    if weekend(d) {
+                        return w(None, "Away watching games", None);
+                    }
+                    let doing = match role {
+                        StaffRole::ChiefScout => "Coordinating scouting reports",
+                        StaffRole::LoanManager => "Checking on loaned-out players",
+                        StaffRole::RecruitmentAnalyst => "Shortlist & recruitment data",
+                        _ => "Writing scouting reports",
+                    };
+                    (Place::Office, doing, clock::OFFICE_IN(), clock::OFFICE_OUT())
+                }
+                StaffRole::YouthCoach => {
+                    let doing = if role == StaffRole::HeadOfYouthDevelopment {
+                        "Overseeing the academy"
+                    } else {
+                        "Coaching the youngsters"
+                    };
+                    (Place::Academy, doing, clock::TRAINING_IN(), clock::EVENING())
+                }
+                StaffRole::Physio => (Place::TrainingGround, "In the treatment room", clock::TRAINING_IN(), clock::EVENING()),
+                StaffRole::FitnessCoach => {
+                    let doing = if matches!(role, StaffRole::SportsScientist | StaffRole::HeadOfSportsScience) {
+                        "Monitoring load & gym work"
+                    } else {
+                        "Gym & conditioning"
+                    };
+                    (Place::TrainingGround, doing, clock::TRAINING_IN(), clock::EVENING())
+                }
+                StaffRole::Manager | StaffRole::AssistantManager | StaffRole::Coach | StaffRole::GoalkeepingCoach => {
+                    let doing = if day_after_match(career, d) && minute >= clock::RECOVERY_DAY_OUT() {
+                        "Reviewing the match"
+                    } else if role == StaffRole::SetPieceCoach {
+                        "Working on set pieces"
+                    } else if role == StaffRole::GoalkeepingCoach {
+                        "Drilling the goalkeepers"
+                    } else {
+                        "On the training pitch"
+                    };
+                    (Place::TrainingGround, doing, clock::TRAINING_IN(), clock::EVENING())
+                }
+                _ => return None,
             };
+
             if minute < from {
                 return w(None, "Not in yet", Some(from));
             }
             if minute < to {
                 return w(Some(place), label, Some(to));
             }
-            if minute >= clock::EVENING() {
-                if let Some(plan) = life::plan_for(career, who) {
-                    if plan.a == Activity::ExtraWork && minute < clock::LATE_WORK_END() {
-                        return w(Some(place), "Working late", Some(clock::LATE_WORK_END()));
-                    }
-                    return w(None, evening_label(plan.a), None);
-                }
-            }
-            w(None, "Gone home", None)
+            staff_evening(career, who, place, minute)
         }
         Who::Owner(id) => {
             let c = world.club(club)?;
             if c.owner_id != id || career.seat.owner {
                 return None;
             }
-            if d.weekday() == 6 {
-                return w(None, "Away for the weekend", None);
+            if let Some(reason) = boardroom_open(career, d, minute) {
+                return w(Some(Place::Boardroom), &reason, None);
             }
-            if (clock::OFFICE_IN()..clock::OFFICE_OUT()).contains(&minute) {
-                w(Some(Place::Boardroom), "At the club", Some(clock::OFFICE_OUT()))
-            } else {
-                w(None, "Away from the club", None)
+            let owner = world.owners.iter().find(|o| o.id == id);
+            let involvement = owner.map(|o| o.involvement).unwrap_or(50);
+            let interference = owner.map(|o| o.interference).unwrap_or(40);
+            if !weekend(d) && (clock::OFFICE_IN()..clock::OFFICE_OUT()).contains(&minute) {
+                let present_chance = if involvement >= 75 {
+                    0.72
+                } else if involvement >= 45 {
+                    0.35
+                } else {
+                    0.10
+                };
+                if coin(career, who, d, "owner_in") < present_chance {
+                    if interference >= 65 && (9 * 60 + 30..12 * 60).contains(&minute) && coin(career, who, d, "owner_tg") < 0.40 {
+                        return w(Some(Place::TrainingGround), "Watching training closely", Some(12 * 60));
+                    }
+                    return w(Some(Place::Office), "Visiting the club office", Some(clock::OFFICE_OUT()));
+                }
+                return w(None, "Away on other business", None);
             }
+            if (clock::EVENING()..21 * 60 + 30).contains(&minute) && involvement >= 65 && coin(career, who, d, "owner_town") < 0.15 {
+                return w(Some(Place::Town), "Dining in town", Some(21 * 60 + 30));
+            }
+            w(None, "Away from the club", None)
         }
-        Who::Journalist(_) => {
+        Who::Journalist(id) => {
+            let pack = club_press_pack(world, career);
+            if pack.contains(&id) {
+                if let Some(reason) = press_room_open(world, career, d, minute) {
+                    return w(Some(Place::PressRoom), &reason, None);
+                }
+            }
+            let is_beat = pack.first() == Some(&id);
+            let persistence = world.journalists.iter().find(|j| j.id == id).map(|j| f64::from(j.persistence) / 100.0).unwrap_or(0.5);
+            if is_beat {
+                if pre_match_day(career, d) && (9 * 60 + 30..12 * 60).contains(&minute) {
+                    return w(Some(Place::TrainingGround), "Waiting by the training ground gates", Some(12 * 60));
+                }
+                if !weekend(d) && (10 * 60..13 * 60).contains(&minute) && coin(career, who, d, "beat_office") < 0.22 + persistence * 0.15 {
+                    return w(Some(Place::Office), "Dropping by for a quick word", Some(13 * 60));
+                }
+                if (clock::EVENING()..21 * 60 + 30).contains(&minute) && coin(career, who, d, "beat_town") < 0.35 {
+                    return w(Some(Place::Town), "At a pub in town, looking for a lead", Some(21 * 60 + 30));
+                }
+            } else if pack.contains(&id) && (clock::EVENING()..21 * 60 + 30).contains(&minute) && coin(career, who, d, "press_town") < 0.15 {
+                return w(Some(Place::Town), "Having a drink in town", Some(21 * 60 + 30));
+            }
             if (clock::OFFICE_IN()..clock::OFFICE_OUT()).contains(&minute) {
-                w(Some(Place::PressRoom), "Waiting for a story", Some(clock::OFFICE_OUT()))
+                w(None, "At the newsroom", None)
             } else {
                 w(None, "Filed for the day", None)
             }
         }
+        Who::Agent(id) => {
+            if relevant_agents(world, career).contains(&id)
+                && (12 * 60..20 * 60).contains(&minute)
+                && coin(career, who, d, "agent_town") < 0.18
+            {
+                return w(Some(Place::Town), "At a café in town", Some(20 * 60));
+            }
+            w(None, "Working the phones", None)
+        }
         _ => None,
     }
+}
+
+fn staff_evening(career: &Career, who: Who, work_place: Place, minute: u16) -> Option<Whereabouts> {
+    if minute >= clock::EVENING() {
+        if let Some(plan) = life::plan_for(career, who) {
+            if plan.a == Activity::ExtraWork && minute < clock::LATE_WORK_END() {
+                return w(Some(work_place), "Working late", Some(clock::LATE_WORK_END()));
+            }
+            if is_town_activity(plan.a) && minute < 22 * 60 {
+                if plan.a == Activity::NightOut && minute < clock::NIGHT_OUT_FROM() {
+                    return w(None, "Getting ready to go out", Some(clock::NIGHT_OUT_FROM()));
+                }
+                return w(Some(Place::Town), evening_label(plan.a), Some(22 * 60));
+            }
+            return w(None, evening_label(plan.a), None);
+        }
+    }
+    w(None, "Gone home", None)
 }
 
 fn evening_label(a: Activity) -> &'static str {
@@ -199,7 +489,7 @@ fn evening_label(a: Activity) -> &'static str {
         Activity::Study => "Studying at home",
         Activity::ExtraWork => "Working late",
         Activity::Personal => "Away on personal matters",
-        Activity::Leisure => "Out and about",
+        Activity::Leisure => "Out and about in town",
     }
 }
 
@@ -208,7 +498,12 @@ fn evening(world: &World, career: &Career, who: Who, minute: u16) -> Option<Wher
     // Taken along by a teammate.
     if let Some((a, host)) = life::joined(career, who) {
         let doing = format!("{} with {}", evening_label(a), super::name(world, career, host));
-        return Some(Whereabouts { at: None, doing, until: None });
+        let at = if is_town_activity(a) && minute < 22 * 60 + 30 && (a != Activity::NightOut || minute >= clock::NIGHT_OUT_FROM()) {
+            Some(Place::Town)
+        } else {
+            None
+        };
+        return Some(Whereabouts { at, doing, until: at.map(|_| 22 * 60 + 30) });
     }
     let a = life::plan_for(career, who).map(|p| p.a).unwrap_or(Activity::Rest);
     match a {
@@ -218,7 +513,9 @@ fn evening(world: &World, career: &Career, who: Who, minute: u16) -> Option<Wher
         Activity::Gym if minute < clock::GYM_END() => w(Some(Place::TrainingGround), "In the gym", Some(clock::GYM_END())),
         Activity::Recovery if minute < clock::TREATMENT_END() => w(Some(Place::TrainingGround), "Recovery work", Some(clock::TREATMENT_END())),
         Activity::NightOut if minute < clock::NIGHT_OUT_FROM() => w(None, "Getting ready to go out", Some(clock::NIGHT_OUT_FROM())),
-        Activity::ExtraTraining | Activity::Gym | Activity::Recovery => w(None, "Gone home", None),
+        Activity::NightOut if minute < 22 * 60 + 30 => w(Some(Place::Town), "Out in town", Some(22 * 60 + 30)),
+        a if is_town_activity(a) && minute < 22 * 60 => w(Some(Place::Town), evening_label(a), Some(22 * 60)),
+        Activity::ExtraTraining | Activity::Gym | Activity::Recovery | Activity::NightOut => w(None, "Gone home", None),
         other => w(None, evening_label(other), None),
     }
 }
@@ -270,6 +567,7 @@ fn place_words(p: Place) -> &'static str {
         Place::Academy => "the Academy",
         Place::PressRoom => "the Press Room",
         Place::Stadium => "the Stadium",
+        Place::Town => "town",
         Place::Hotel => "the team hotel",
         Place::Home => "home",
     }
@@ -311,38 +609,57 @@ pub fn can_summon(world: &World, career: &Career, who: Who) -> Result<(), String
                 return Err("He is currently away on leave.".into());
             }
         }
-        _ => return Err("Only your club's staff and players can be called into the office.".into()),
+        Who::Agent(id) => {
+            if !world.agents.iter().any(|a| a.id == id) {
+                return Err("Unknown agent.".into());
+            }
+        }
+        Who::Journalist(id) => {
+            if !world.journalists.iter().any(|j| j.id == id) {
+                return Err("Unknown journalist.".into());
+            }
+        }
+        _ => return Err("Only club staff, players, agents or reporters can be invited to meet.".into()),
     }
     let min = current_minute(career);
     if let Some(wb) = whereabouts(world, career, who, min) {
         let low = wb.doing.to_lowercase();
-        if low.contains("away scouting") {
+        if low.contains("away scouting") || low.contains("away watching") {
             return Err("He is away scouting a match today and cannot come in right now.".into());
         }
         if low.contains("away for the weekend") {
             return Err("They are away for the weekend.".into());
         }
+        if low.contains("only attends board meetings") {
+            return Err("They are a non-executive director and only attend board meetings.".into());
+        }
     }
     Ok(())
 }
 
-/// Calls a club staff member or player in to `target` (Office, TrainingGround, or Boardroom)
+/// Calls a club staff member, player, agent or journalist to `target`
+/// (`Office`, `TrainingGround`, `Boardroom`, `Academy`, or `Town`)
 /// and pins their whereabouts there for the next 2.5 hours.
 pub fn summon(world: &World, career: &mut Career, who: Who, target: Place) -> Result<String, String> {
     can_summon(world, career, who)?;
     let dest = match target {
-        Place::Office | Place::TrainingGround | Place::Boardroom | Place::Academy => target,
+        Place::Office | Place::TrainingGround | Place::Boardroom | Place::Academy | Place::Town => target,
         _ => Place::Office,
     };
     let min = current_minute(career);
     let until = (min + 150).min(23 * 60);
+    let doing = if dest == Place::Town {
+        "Meeting you in town".to_string()
+    } else {
+        format!("Meeting you at {}", place_words(dest))
+    };
     career.talk.summons.insert(
         who.key(),
         super::SummonOverride {
             date: career.date,
             place: dest,
             until,
-            doing: format!("Meeting the manager at {}", place_words(dest)),
+            doing,
         },
     );
     if let Some(now) = career.agenda.now.as_mut() {
@@ -351,7 +668,11 @@ pub fn summon(world: &World, career: &mut Career, who: Who, target: Place) -> Re
         }
     }
     let person = super::name(world, career, who);
-    Ok(format!("{person} came to {} — you are now speaking face to face.", place_words(dest)))
+    if dest == Place::Town {
+        Ok(format!("{person} met you in town — you are now speaking face to face."))
+    } else {
+        Ok(format!("{person} came to {} — you are now speaking face to face.", place_words(dest)))
+    }
 }
 
 #[cfg(test)]

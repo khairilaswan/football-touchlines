@@ -462,6 +462,7 @@ pub fn room(conv: &Conversation) -> &'static str {
         Place::Office => "office",
         Place::TrainingGround => "training_ground",
         Place::Stadium => "stadium",
+        Place::Town => "office",
         Place::Away => "home",
     }
 }

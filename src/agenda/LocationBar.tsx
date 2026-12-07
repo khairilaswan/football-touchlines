@@ -8,38 +8,43 @@ import "./agenda.css";
 const PLACE_GUIDE: Record<Place, { icon: string; who: string; why: string }> = {
   office: {
     icon: "🏢",
-    who: "Director & Office Staff",
-    why: "Day-to-day admin & office conversations",
+    who: "Executives, Scouts & Analysts",
+    why: "Front office, recruitment & club operations",
   },
   training_ground: {
     icon: "⚽",
-    who: "First-Team Squad & Coaches",
-    why: "Watch training & chat face-to-face with players",
+    who: "Squad, Coaches, Medical & Manager's Office",
+    why: "Pitches, gym, rehab & tactical talks",
   },
   academy: {
     icon: "🌱",
     who: "Youth Squad & Academy Staff",
     why: "Check youth prospects & academy sessions",
   },
+  town: {
+    icon: "☕",
+    who: "Cafés, Restaurants & Pubs",
+    why: "Informal chats, discreet agent talks & evening run-ins",
+  },
   boardroom: {
     icon: "🪑",
-    who: "Owner & Board",
-    why: "Board meetings, targets & club requests",
+    who: "Board Meetings & Matchday Hospitality",
+    why: "Only occupied when a board meeting or home match is on",
   },
   press_room: {
     icon: "🎙️",
-    who: "Journalists & Media",
-    why: "Press conferences & media talks",
+    who: "Press Conferences & Media Spots",
+    why: "Only occupied for pressers, interviews & matchdays",
   },
   stadium: {
     icon: "🏟️",
-    who: "Matchday & Ground Staff",
-    why: "Matchday venue & stadium visits",
+    who: "Matchday Venue & Away Scouting",
+    why: "Home matchdays or live scouting trips",
   },
   home: {
     icon: "🏠",
     who: "Private",
-    why: "Head home & unwind",
+    why: "Rest, unwind & make private calls",
   },
   hotel: {
     icon: "🏨",
@@ -85,6 +90,8 @@ export default function LocationBar({
   const n = view.now;
   const away = view.town !== view.home_town;
   const visiblePlaces = view.places.filter((p) => !COMING_SOON_PLACES.includes(p.place));
+  const corePlaces = visiblePlaces.filter((p) => !p.situational || p.place === n.place || p.people > 0 || !!p.active_event);
+  const quietSituational = visiblePlaces.filter((p) => p.situational && p.place !== n.place && p.people === 0 && !p.active_event);
 
   async function move(place: Place) {
     setError(null);
@@ -112,6 +119,41 @@ export default function LocationBar({
   };
 
   const hasEvent = !!(view.ongoing || view.coming_up);
+
+  const renderPlaceCard = (p: AgendaView["places"][number], muted?: boolean) => {
+    const g = PLACE_GUIDE[p.place];
+    const isHere = p.place === n.place;
+    return (
+      <button
+        key={`${p.place}-${p.here_town}`}
+        role="menuitem"
+        className={`campus-card ${isHere ? "here" : ""} ${muted ? "situational-quiet" : ""}`}
+        onClick={() => go(p.place, p.minutes)}
+      >
+        <span className="campus-icon" aria-hidden>
+          {g?.icon ?? "📍"}
+        </span>
+        <span className="campus-body">
+          <span className="campus-title-row">
+            <strong>{p.title}</strong>
+            {!p.here_town && <span className="muted small">· {view.home_town}</span>}
+            {isHere && <span className="tag good">Here</span>}
+            {p.active_event && <span className="tag event-tag">{p.active_event}</span>}
+          </span>
+          <span className="campus-who">{g?.who ?? p.blurb}</span>
+          <span className="campus-why muted">{p.status_hint ?? g?.why ?? p.blurb}</span>
+        </span>
+        <span className="campus-meta">
+          {p.people > 0 && (
+            <span className="campus-people">
+              {p.people} {p.people === 1 ? "person" : "people"}
+            </span>
+          )}
+          {!isHere && <span className="muted small">{duration(p.minutes)}</span>}
+        </span>
+      </button>
+    );
+  };
 
   return (
     <div className="where" ref={box}>
@@ -166,46 +208,20 @@ export default function LocationBar({
       {open && (
         <div className="where-menu campus-menu" role="menu">
           <div className="campus-intro">
-            <strong>Club Campus & Quick Visit{away ? ` (${view.town})` : ""}</strong>
+            <strong>Club Campus & Town{away ? ` (${view.town})` : ""}</strong>
             <p className="muted small">
-              Visit a place to talk face-to-face with people there or watch training. <strong>Continue</strong> moves you automatically for scheduled events.
+              Visit a place to talk face-to-face, watch training, or meet informally in town. <strong>Continue</strong> moves you automatically for scheduled events.
             </p>
           </div>
 
           <div className="campus-list">
-            {visiblePlaces.map((p) => {
-              const g = PLACE_GUIDE[p.place];
-              const isHere = p.place === n.place;
-              return (
-                <button
-                  key={`${p.place}-${p.here_town}`}
-                  role="menuitem"
-                  className={`campus-card ${isHere ? "here" : ""}`}
-                  onClick={() => go(p.place, p.minutes)}
-                >
-                  <span className="campus-icon" aria-hidden>
-                    {g?.icon ?? "📍"}
-                  </span>
-                  <span className="campus-body">
-                    <span className="campus-title-row">
-                      <strong>{p.title}</strong>
-                      {!p.here_town && <span className="muted small">· {view.home_town}</span>}
-                      {isHere && <span className="tag good">Here</span>}
-                    </span>
-                    <span className="campus-who">{g?.who ?? p.blurb}</span>
-                    <span className="campus-why muted">{g?.why ?? p.blurb}</span>
-                  </span>
-                  <span className="campus-meta">
-                    {p.people > 0 && (
-                      <span className="campus-people">
-                        {p.people} {p.people === 1 ? "person" : "people"}
-                      </span>
-                    )}
-                    {!isHere && <span className="muted small">{duration(p.minutes)}</span>}
-                  </span>
-                </button>
-              );
-            })}
+            {corePlaces.map((p) => renderPlaceCard(p, false))}
+            {quietSituational.length > 0 && (
+              <>
+                <div className="campus-divider small muted">Event venues (currently quiet)</div>
+                {quietSituational.map((p) => renderPlaceCard(p, true))}
+              </>
+            )}
           </div>
 
           {view.coming_up && (

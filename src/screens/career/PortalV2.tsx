@@ -89,6 +89,14 @@ const SCENE_META: Record<
     img: "/v2/shop.jpg",
     blurb: "Flagship club store, replica kits, commercial partners and supporter buzz.",
   },
+  town: {
+    title: "In Town",
+    code: "CAFÉS & RESTAURANTS",
+    icon: "☕",
+    img: "/v2/shop.jpg",
+    blurb: "Cafés, restaurants and quiet pubs — informal talks, discreet agent meetings and evening run-ins.",
+    realPlace: "town",
+  },
   home: {
     title: "Manager's Home",
     code: "APARTMENT // QUIET",
@@ -111,6 +119,7 @@ const RAIL_SCENES: SceneId[] = [
   "office",
   "training_ground",
   "academy",
+  "town",
   "boardroom",
   "stadium",
   "press_room",

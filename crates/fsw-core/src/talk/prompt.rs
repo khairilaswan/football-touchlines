@@ -458,6 +458,7 @@ fn setting(conv: &Conversation, face: &str) -> String {
         _ => match conv.place {
             Place::TrainingGround => format!("{face} at the training ground"),
             Place::Stadium => format!("{face} at the stadium"),
+            Place::Town => format!("{face} over coffee or dinner in town"),
             Place::Away => format!("{face} away from the club"),
             Place::Office => format!("{face} in the office"),
         },

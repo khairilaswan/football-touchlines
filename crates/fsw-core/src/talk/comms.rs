@@ -29,17 +29,20 @@ pub enum Place {
     TrainingGround,
     /// The home ground, on match days and for meetings.
     Stadium,
+    /// Cafés, restaurants and pubs in town: informal or discreet talks.
+    Town,
     /// Away from the club: at home, on a scouting trip, on holiday.
     Away,
 }
 
 impl Place {
-    pub const ALL: [Place; 4] = [Place::Office, Place::TrainingGround, Place::Stadium, Place::Away];
+    pub const ALL: [Place; 5] = [Place::Office, Place::TrainingGround, Place::Stadium, Place::Town, Place::Away];
     pub fn label(self) -> &'static str {
         match self {
             Place::Office => "Office",
             Place::TrainingGround => "Training ground",
             Place::Stadium => "Stadium",
+            Place::Town => "In town",
             Place::Away => "Away from the club",
         }
     }
@@ -347,6 +350,7 @@ pub fn place_now(career: &Career) -> Place {
         agenda::Place::Office | agenda::Place::Boardroom => Place::Office,
         agenda::Place::TrainingGround | agenda::Place::Academy => Place::TrainingGround,
         agenda::Place::Stadium | agenda::Place::PressRoom => Place::Stadium,
+        agenda::Place::Town => Place::Town,
         agenda::Place::Home | agenda::Place::Hotel => Place::Away,
     }
 }
@@ -380,7 +384,7 @@ pub fn can_meet(world: &World, career: &Career, who: Who) -> Result<(), String> 
         (_, Place::Away) => false,
         (Place::Away, _) => false,
         // The office and the training ground share a site; the owner comes to you.
-        (Place::Office | Place::TrainingGround | Place::Stadium, Place::TrainingGround | Place::Office) => true,
+        (Place::Office | Place::TrainingGround | Place::Stadium | Place::Town, Place::TrainingGround | Place::Office) => true,
         _ => here == there,
     };
     if ok {
@@ -413,6 +417,10 @@ pub fn fit(world: &World, career: &Career, who: Who, method: Method, subject: Su
                         why.push("Football matters land best at the training ground.".into());
                     }
                     Place::Office => f *= 1.05,
+                    Place::Town => {
+                        f *= 0.9;
+                        why.push("Tactics and drills are better kept to the training ground.".into());
+                    }
                     _ => {
                         f *= 0.85;
                         why.push("This is better discussed at the training ground.".into());
@@ -422,6 +430,15 @@ pub fn fit(world: &World, career: &Career, who: Who, method: Method, subject: Su
             if subject == Subject::Contract && here == Place::Office {
                 f *= 1.1;
                 why.push("Contract talks suit the office.".into());
+            }
+            if here == Place::Town {
+                if subject.personal() || matches!(subject, Subject::Welfare | Subject::Celebration | Subject::General) {
+                    f *= 1.2;
+                    why.push("An informal chat in town puts people at ease.".into());
+                } else if matches!(who, Who::Agent(_)) || matches!(subject, Subject::Transfer | Subject::Contract) {
+                    f *= 1.12;
+                    why.push("A quiet table in town suits discreet transfer and contract talk.".into());
+                }
             }
             if subject.personal() {
                 f *= 1.1;
