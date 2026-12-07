@@ -1239,22 +1239,29 @@ pub fn play_match(world: &mut World, career: &mut Career, pack: &Pack, watch: bo
         .ok_or("no match today")?;
     pds::settle(world, career);
     duties::matchday::before_kickoff(world, career);
+    let fixture = career.season.fixtures[idx].clone();
+    let presence = agenda::matchday_presence(world, career, &fixture);
+    let force_assistant = matches!(presence, agenda::MatchdayPresence::Absent { .. });
     // Always recorded, so the analysts can cut clips of the key moments;
     // the frames go to the screen only when the match is watched.
-    let mut played = play_fixture(world, career, idx, true, true);
+    let mut played = play_fixture(world, career, idx, true, true, force_assistant);
     // The full recording stays in memory so the match can be saved.
     career.last_match = Some(played.clone());
     if !watch {
         played.outcome.replay = None;
         played.outcome.notes.clear();
     }
+    agenda::settle_matchday_presence(world, career, &played.fixture, &presence);
     end_day(world, career, pack);
     Ok(played)
 }
 
 /// Plays one fixture by index and applies the result.
-fn play_fixture(world: &mut World, career: &mut Career, idx: usize, full_engine: bool, record: bool) -> PlayedMatch {
-    let prep = span("match prepare", || prepare_fixture(world, career, idx));
+fn play_fixture(world: &mut World, career: &mut Career, idx: usize, full_engine: bool, record: bool, force_assistant: bool) -> PlayedMatch {
+    let mut prep = span("match prepare", || prepare_fixture(world, career, idx));
+    if force_assistant {
+        prep.manual = [false, false];
+    }
     let outcome = span("match simulate", || {
         if full_engine {
             matchsim::engine::simulate_managed(&prep.home, &prep.away, &prep.cond, record, prep.manual)
@@ -1738,6 +1745,7 @@ fn apply_result(
             outcome.penalties.map(|(ph, pa)| usize::from(pa > ph))
         }
     };
+    let league_size = career.season.leagues.get(&fixture.competition_id).map(|v| v.len() as f32).unwrap_or(20.0).max(10.0);
     for (side, club, opp) in [(0usize, fixture.home, fixture.away), (1, fixture.away, fixture.home)] {
         let (gf, ga) = if side == 0 { (outcome.home_goals, outcome.away_goals) } else { (outcome.away_goals, outcome.home_goals) };
         let pts = match gf.cmp(&ga) {
@@ -1752,14 +1760,24 @@ fn apply_result(
         } else {
             VENUE_AWAY()
         };
+        // Use the board's expected_position gap for league matches so match-by-match
+        // expectation and monthly table checks pull in the same direction.
+        let strength_gap = if fixture.kind == FixtureKind::League {
+            match (career.clubs.get(&club).map(|c| c.expected_position), career.clubs.get(&opp).map(|c| c.expected_position)) {
+                (Some(me), Some(them)) if me > 0 && them > 0 => (f32::from(them) - f32::from(me)) * (25.0 / league_size),
+                _ => rep(club) - rep(opp),
+            }
+        } else {
+            rep(club) - rep(opp)
+        };
         // League games, continental group games and first legs are judged on
         // points; knockout ties on who goes through.
         let delta = if fixture.kind == FixtureKind::League || !fixture.knockout {
-            let expected = (EXPECTED_BASE() + EXPECTED_PER_REP() * (rep(club) - rep(opp)) + venue).clamp(0.3, 2.6);
+            let expected = (EXPECTED_BASE() + EXPECTED_PER_REP() * strength_gap + venue).clamp(0.3, 2.6);
             (pts - expected) * CONFIDENCE_PER_POINT()
         } else {
             let won = tie_winner == Some(side);
-            let gap = (rep(club) - rep(opp)) / KNOCKOUT_REP_GAP();
+            let gap = strength_gap / KNOCKOUT_REP_GAP();
             if won {
                 KNOCKOUT_SWING() + (-gap).max(0.0)
             } else {
@@ -1768,6 +1786,10 @@ fn apply_result(
         };
         if let Some(cs) = career.clubs.get_mut(&club) {
             cs.board_confidence = (cs.board_confidence + delta).clamp(0.0, 100.0);
+        }
+        if club == career.club_id && career.seat.at_club() {
+            let opp_name = world.club(opp).map(|c| c.short_name.as_str()).unwrap_or("opponent");
+            board::log_confidence(career, delta, format!("Match vs {opp_name} ({gf}–{ga})"));
         }
     }
 
@@ -2027,6 +2049,7 @@ fn monthly_board(world: &mut World, career: &mut Career) {
         }
     }
     let mut sackings: Vec<Id> = Vec::new();
+    let mut user_league_delta: Option<(f32, u8, u8)> = None;
     for (club, cs) in career.clubs.iter_mut() {
         let Some(&(pos, played)) = positions.get(club) else { continue };
         if played < 6 {
@@ -2036,8 +2059,16 @@ fn monthly_board(world: &mut World, career: &mut Career) {
         let gap = f32::from(cs.expected_position) - f32::from(pos);
         let judged = if gap.abs() <= 3.0 { 1.0 } else { (gap - 3.0 * gap.signum()).clamp(-8.0, 8.0) };
         cs.board_confidence = (cs.board_confidence + judged).clamp(0.0, 100.0);
+        if *club == career.club_id {
+            user_league_delta = Some((judged, pos, cs.expected_position));
+        }
         if cs.board_confidence < 12.0 {
             sackings.push(*club);
+        }
+    }
+    if let Some((judged, pos, exp)) = user_league_delta {
+        if career.seat.at_club() {
+            board::log_confidence(career, judged, format!("Monthly table check ({} vs expected {})", ordinal(pos), ordinal(exp)));
         }
     }
     for club in sackings {

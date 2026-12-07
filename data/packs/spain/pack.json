@@ -93,6 +93,11 @@
    "name": "Estadio Nacional de la Meseta",
    "city": "Madrid",
    "capacity": 68000
+  },
+  "release_clauses": {
+   "mandatory": true,
+   "share": 1.0,
+   "mult": [2.2, 4.5]
   }
  }
 }

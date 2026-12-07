@@ -61,6 +61,12 @@ export interface BoardNote {
   tone: Tone;
 }
 
+export interface ConfidenceEntry {
+  date: string;
+  delta: number;
+  source: string;
+}
+
 export interface BoardView {
   chair: string;
   patience: string;
@@ -93,6 +99,7 @@ export interface BoardView {
   manager: ManagerView | null;
   can_sack: boolean;
   notes: BoardNote[];
+  ledger?: ConfidenceEntry[];
   last_season: [number, string, boolean][];
   sacked: boolean;
 }

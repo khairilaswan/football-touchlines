@@ -77,6 +77,18 @@ pub struct NationFacts {
     pub economy: u8,
     #[serde(default)]
     pub national_stadium: Option<NationalStadiumDef>,
+    #[serde(default)]
+    pub release_clauses: Option<crate::model::ReleaseClauseHabit>,
+}
+
+impl PackInfo {
+    /// How flat release clauses are used in this pack's nation.
+    pub fn release_clause_habit(&self) -> crate::model::ReleaseClauseHabit {
+        self.nation
+            .as_ref()
+            .and_then(|n| n.release_clauses.clone())
+            .unwrap_or_else(|| crate::model::ReleaseClauseHabit::default_for_nation(&self.nation_code))
+    }
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]

@@ -53,6 +53,11 @@
    "name": "Estádio Nacional do Tejo",
    "city": "Lisboa",
    "capacity": 50000
+  },
+  "release_clauses": {
+   "mandatory": false,
+   "share": 0.70,
+   "mult": [1.8, 3.5]
   }
  }
 }

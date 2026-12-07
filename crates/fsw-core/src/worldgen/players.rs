@@ -232,28 +232,47 @@ pub fn wage_for(tier: u8, ability: u8) -> i64 {
 pub(crate) mod value {
     crate::knobs! {
         KNOBS in "value", group "transfers", section "Player value";
-        /// Value of a player of ability VALUE_AT_ABILITY, in pounds.
-        pub BASE: f64 = 65_000.0;
+        /// Value of a player of ability VALUE_AT_ABILITY at the default economy scale, in pounds.
+        pub BASE: f64 = 55_000.0;
         pub VALUE_AT_ABILITY: f64 = 40.0;
         /// Value grows by this factor for each point of ability.
-        pub PER_POINT: f64 = 1.20;
-        /// Youngsters (21 and under) and prime-age players (22 to 28): value x (1 + potential headroom / this).
-        pub HEADROOM_YOUNG: f64 = 14.0;
+        pub PER_POINT: f64 = 1.16;
+        /// Youngsters (21 and under) and prime-age players (22 to 28): value x (1 + potential headroom / this), capped.
+        pub HEADROOM_YOUNG: f64 = 20.0;
+        pub HEADROOM_YOUNG_CAP: f64 = 0.45;
         pub HEADROOM_PRIME: f64 = 28.0;
-        /// Value multiplier at 29 to 31, and at 32 and over.
-        pub VETERAN: f64 = 0.78;
-        pub OLD: f64 = 0.48;
+        pub HEADROOM_PRIME_CAP: f64 = 0.25;
+        /// Value multiplier at 30 (veteran reference) and at 34 (late-career reference).
+        pub VETERAN: f64 = 0.76;
+        pub OLD: f64 = 0.23;
     }
 }
 
+/// Scales player valuations with the world's money (Tier 1 wage and TV scale).
+/// Equals 1.0 under the default economy; if league revenues and wages are raised
+/// later, valuations follow automatically.
+pub fn economy_scale() -> f64 {
+    let wage_ratio = WAGE_BASE()[0] / 22_000.0;
+    let tv_ratio = crate::career::TV_WEEKLY()[0] as f64 / 380_000.0;
+    ((wage_ratio + tv_ratio) * 0.5).clamp(0.1, 20.0)
+}
+
 pub fn market_value(ability: u8, potential: u8, age: u32) -> i64 {
-    let base = value::BASE() * value::PER_POINT().powf(f64::from(ability) - value::VALUE_AT_ABILITY());
+    let base = value::BASE() * economy_scale() * value::PER_POINT().powf(f64::from(ability) - value::VALUE_AT_ABILITY());
     let headroom = f64::from(potential.saturating_sub(ability));
+    let vet = value::VETERAN();
+    let old = value::OLD();
     let age_factor = match age {
-        0..=21 => 1.0 + headroom / value::HEADROOM_YOUNG(),
-        22..=28 => 1.0 + headroom / value::HEADROOM_PRIME(),
-        29..=31 => value::VETERAN(),
-        _ => value::OLD(),
+        0..=21 => 1.0 + (headroom / value::HEADROOM_YOUNG()).min(value::HEADROOM_YOUNG_CAP()),
+        22..=28 => 1.0 + (headroom / value::HEADROOM_PRIME()).min(value::HEADROOM_PRIME_CAP()),
+        29 => (1.0 + vet) * 0.5,
+        30 => vet,
+        31 => vet * 0.82,
+        32 => (vet * 0.82 + old) * 0.52,
+        33 => old * 1.42,
+        34 => old,
+        35 => old * 0.70,
+        _ => (old * 0.48).max(0.08),
     };
     round_money(base * age_factor)
 }
@@ -265,19 +284,41 @@ pub fn position_value_mult(pos: Position) -> f64 {
         Position::LW | Position::RW | Position::AM => 1.15,
         Position::CM | Position::DM | Position::CB => 1.00,
         Position::LB | Position::RB => 0.92,
-        Position::GK => 0.80,
+        Position::GK => 0.72,
     }
 }
 
-/// Realistic market value incorporating position, player reputation, club reputation,
-/// international caps, and youth status.
-pub fn market_value_with_rep(p: &Player, age: u32, club_rep: Option<u8>) -> i64 {
+/// Contract-length factor for market value: expiring deals cut resale value,
+/// long deals preserve it.
+pub fn contract_value_mult(p: &Player, today: Date) -> f64 {
+    let Some(c) = &p.contract else {
+        return 0.60;
+    };
+    let months = (today.days_until(c.expires) / 30).max(0);
+    match months {
+        ..=6 => 0.50,
+        7..=12 => 0.72,
+        13..=24 => 0.92,
+        25..=36 => 1.00,
+        _ => 1.06,
+    }
+}
+
+/// Realistic market value on a specific date, incorporating position, player
+/// reputation, club reputation, international caps, youth status and contract
+/// years remaining.
+pub fn market_value_on(p: &Player, today: Date, club_rep: Option<u8>) -> i64 {
+    let age = p.person.birth_date.age_on(today);
     let base = market_value(p.ability, p.hidden.potential, age) as f64;
     let pos_mult = position_value_mult(p.position);
     let p_rep = p.reputation.current.max(p.reputation.world);
     let player_mult = if p_rep > 0 { 0.85 + 0.55 * (f64::from(p_rep) / 100.0) } else { 1.0 };
     let club_mult = club_rep.map(|r| 0.80 + 0.60 * (f64::from(r) / 100.0)).unwrap_or(0.85);
-    let rep_mult = (player_mult * club_mult).clamp(0.65, 1.85);
+    let mut rep_mult = (player_mult * club_mult).clamp(0.65, 1.85);
+    // Late-career players do not keep peak reputation premiums.
+    if age >= 32 && rep_mult > 1.0 {
+        rep_mult = 1.0 + (rep_mult - 1.0) * 0.5;
+    }
     let caps_mult = 1.0 + (f64::from(p.caps.min(50)) / 50.0) * 0.12;
     let youth_mult = match p.squad {
         SquadRole::Youth => {
@@ -290,7 +331,15 @@ pub fn market_value_with_rep(p: &Player, age: u32, club_rep: Option<u8>) -> i64 
         SquadRole::Reserve => 0.75,
         SquadRole::Senior => 1.0,
     };
-    round_money(base * pos_mult * rep_mult * caps_mult * youth_mult)
+    let contract_mult = contract_value_mult(p, today);
+    round_money(base * pos_mult * rep_mult * caps_mult * youth_mult * contract_mult)
+}
+
+/// Realistic market value incorporating position, player reputation, club reputation,
+/// international caps, youth status and (when a contract is present) remaining term.
+pub fn market_value_with_rep(p: &Player, age: u32, club_rep: Option<u8>) -> i64 {
+    let approx_today = Date::new(p.person.birth_date.year + age as i32, p.person.birth_date.month, p.person.birth_date.day.min(28));
+    market_value_on(p, approx_today, club_rep)
 }
 
 /// Convenience wrapper looking up the player's owning club reputation from `world`.
@@ -381,7 +430,31 @@ pub(crate) fn make_player(g: &Gen, rng: &mut Rng, id: Id, spec: PlayerSpec) -> P
     let works_in = spec.club_id.map(|_| g.pack.info.nation_code.clone());
     crate::attrs::fill_new_player(&mut player, &rng.fork("attrs"), spec.tier as u8 + 1, works_in.as_deref(), spec.age);
     let tier_rep = [78u8, 62, 50, 40, 28][spec.tier.min(4)];
-    player.value = market_value_with_rep(&player, spec.age, spec.club_id.map(|_| tier_rep));
+    player.value = market_value_on(&player, g.start, spec.club_id.map(|_| tier_rep));
+    // Seed flat release clauses according to the nation's contract habit
+    // (mandatory in Spain, common in Portugal, rare in England).
+    if player.squad == SquadRole::Senior {
+        if let Some(c) = player.contract.as_mut() {
+            let habit = g.pack.info.release_clause_habit();
+            let mut crng = rng.fork("release-clause");
+            let mut share = habit.share;
+            if !habit.mandatory && share > 0.0 {
+                if player.hidden.personality.ambition >= 70 {
+                    share *= 1.6;
+                }
+                if spec.age >= 31 {
+                    share *= 0.4;
+                }
+                share = share.clamp(0.0, 0.95);
+            }
+            if habit.mandatory || (share > 0.0 && crng.chance(share)) {
+                let (lo, hi) = habit.mult_bounds();
+                let mult = crng.uniform(lo, hi);
+                let floor = if spec.tier == 0 { 500_000.0 } else { 100_000.0 };
+                c.release_clause = Some(round_money((player.value as f64 * mult).max(floor)));
+            }
+        }
+    }
     // Visual DNA comes from the face seed alone, so no draws change.
     crate::database::fill_dna(&mut player.appearance, spec.age, true);
     player

@@ -260,6 +260,23 @@ export default function BoardPanel({ refresh, onChange }: { refresh: number; onC
               </div>
             ))}
           </div>
+          {v.ledger && v.ledger.length > 0 && (
+            <section className="card">
+              <h3>Why confidence moved</h3>
+              <ul className="board-last">
+                {v.ledger.slice(0, 12).map((entry, i) => (
+                  <li key={`${entry.date}-${i}`} className={entry.delta >= 0 ? "good" : "negative"}>
+                    <span className="muted small">{entry.date}</span>{" "}
+                    <strong>
+                      {entry.delta >= 0 ? "+" : ""}
+                      {entry.delta.toFixed(1)}%
+                    </strong>{" "}
+                    — {entry.source}
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
         </>
       )}
 

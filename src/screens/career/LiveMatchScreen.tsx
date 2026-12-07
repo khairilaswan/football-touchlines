@@ -192,7 +192,9 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
   const [ordering, setOrdering] = useState<Id | null>(null);
   const frameRef = useRef(0);
   const prefs0 = useMemo(loadMatchPrefs, []);
-  const [playing, setPlaying] = useState(!start.controls);
+  const presence = start.presence;
+  const atKickoff = !presence || presence.kind === "at_ground";
+  const [playing, setPlaying] = useState(!start.controls || !atKickoff);
   const [speed, setSpeed] = useState(prefs0.speed);
   const [smart, setSmart] = useState(prefs0.smart);
   const [autoReplay, setAutoReplay] = useState(prefs0.replays);
@@ -240,7 +242,7 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
   const [dialog, setDialog] = useState<DialogState | null>(null);
   const [talks, setTalks] = useState<Talks>(NO_TALKS);
   // Before kick-off the manager can give a team talk; the match waits.
-  const [preMatch, setPreMatch] = useState(start.controls);
+  const [preMatch, setPreMatch] = useState(start.controls && atKickoff);
   const [postTalks, setPostTalks] = useState<Talks>(NO_TALKS);
   const [whistleLog, setWhistleLog] = useState<WhistleLog>([]);
   const [fullTime, setFullTime] = useState(false);
@@ -1031,7 +1033,12 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
         edge: team === 0 ? home.kit_secondary : awaySecondary,
         short: sheet.short_name,
         seated: Math.max(0, sheet.bench.length - warmingSubs.filter((w) => w.team === team).length),
-        manager: !(start.touchline_ban && team === side),
+        manager: !(
+          team === side &&
+          (start.touchline_ban ||
+            presence?.kind === "absent" ||
+            (presence?.kind === "late" && shown.minute < presence.minutes))
+        ),
         pose,
         poseAge,
         jump: jump > 0 && jump < 1 ? jump : 0,

@@ -562,6 +562,9 @@ pub fn nation_facts_from_pack(world: &mut World, pack: &Pack) {
                 rec.profile.national_stadium_capacity = s.capacity;
             }
         }
+        if rec.release_clauses.is_none() {
+            rec.release_clauses = Some(np.info.release_clause_habit());
+        }
     }
 }
 

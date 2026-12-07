@@ -77,6 +77,11 @@
    "name": "Grand Stade de l'Hexagone",
    "city": "Paris",
    "capacity": 80000
+  },
+  "release_clauses": {
+   "mandatory": false,
+   "share": 0.02,
+   "mult": [1.5, 2.4]
   }
  }
 }

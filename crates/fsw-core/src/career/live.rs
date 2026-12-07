@@ -47,6 +47,10 @@ pub struct LiveSession {
     /// The manager's touchline record in this match: warnings, cards,
     /// confrontations (see `confront`).
     touch: super::confront::Touch,
+    /// Whether the manager made it to the ground on time, arrived late, or missed kick-off.
+    presence: super::agenda::MatchdayPresence,
+    /// True once the manager is at the ground (false while absent or before a late arrival).
+    arrived: bool,
 }
 
 /// Another match today, revealed minute by minute in the scores ticker.
@@ -101,6 +105,9 @@ pub struct LiveStart {
     /// The manager is serving a touchline ban: he watches from the stands.
     #[serde(default)]
     pub touchline_ban: bool,
+    /// Manager matchday presence from the diary (at ground, late, or absent).
+    #[serde(default)]
+    pub presence: super::agenda::MatchdayPresence,
     /// Match atmosphere intensity: "normal", "heated", "electric", or "cauldron".
     #[serde(default)]
     pub atmosphere: String,
@@ -157,7 +164,18 @@ pub fn start(world: &World, career: &Career) -> Result<(LiveSession, LiveStart),
     // The player's own competition first.
     ticker.sort_by_key(|o| (o.competition_id != fixture.competition_id, o.competition_id, -o.offset, o.fixture_id));
 
-    let live = LiveMatch::new(prep.home.clone(), prep.away.clone(), prep.cond.clone(), manual);
+    let mut live = LiveMatch::new(prep.home.clone(), prep.away.clone(), prep.cond.clone(), manual);
+    let presence = if controls {
+        super::agenda::matchday_presence(world, career, &fixture)
+    } else {
+        super::agenda::MatchdayPresence::AtGround
+    };
+    let absent = matches!(presence, super::agenda::MatchdayPresence::Absent { .. });
+    let arrived = matches!(presence, super::agenda::MatchdayPresence::AtGround);
+    if controls && !arrived {
+        let _ = live.command(side, MatchCommand::Delegate { on: true });
+    }
+    let controls = controls && !absent;
     let banned = controls && super::confront::banned_today(career, fixture.kind);
     let is_derby = world.club(fixture.home).is_some_and(|c| c.rival_ids.contains(&fixture.away))
         || world.club(fixture.away).is_some_and(|c| c.rival_ids.contains(&fixture.home));
@@ -208,6 +226,7 @@ pub fn start(world: &World, career: &Career) -> Result<(LiveSession, LiveStart),
         others: ticker,
         snapshot: live.snapshot(),
         touchline_ban: banned,
+        presence: presence.clone(),
         atmosphere,
         atmosphere_note,
     };
@@ -228,6 +247,8 @@ pub fn start(world: &World, career: &Career) -> Result<(LiveSession, LiveStart),
             colour_said: Vec::new(),
             whistle: Vec::new(),
             touch: super::confront::Touch { banned, ..Default::default() },
+            presence,
+            arrived,
         },
         start,
     ))
@@ -235,7 +256,20 @@ pub fn start(world: &World, career: &Career) -> Result<(LiveSession, LiveStart),
 
 impl LiveSession {
     pub fn advance(&mut self, seconds: f32) -> LiveChunk {
-        self.live.advance(seconds)
+        let chunk = self.live.advance(seconds);
+        if !self.arrived {
+            if let super::agenda::MatchdayPresence::Late { minutes, .. } = &self.presence {
+                if self.live.snapshot().minute >= *minutes {
+                    self.arrived = true;
+                    let _ = self.live.command(self.side, MatchCommand::Delegate { on: false });
+                }
+            }
+        }
+        chunk
+    }
+
+    pub fn presence(&self) -> &super::agenda::MatchdayPresence {
+        &self.presence
     }
 
     /// The analysis so far, for the touchline's analysis view.
@@ -246,7 +280,20 @@ impl LiveSession {
         super::tactics_lab::analysis_view(home, away, snap.score, &self.live.analysis(), club)
     }
 
+    fn presence_guard(&self) -> Result<(), String> {
+        match &self.presence {
+            super::agenda::MatchdayPresence::Absent { .. } => {
+                Err("You are not at the ground — your assistant is in charge of the match.".into())
+            }
+            super::agenda::MatchdayPresence::Late { minutes, .. } if !self.arrived => Err(format!(
+                "You have not arrived at the ground yet (expected around minute {minutes}) — your assistant is running the touchline."
+            )),
+            _ => Ok(()),
+        }
+    }
+
     pub fn command(&mut self, cmd: MatchCommand) -> Result<(String, LiveSnapshot), String> {
+        self.presence_guard()?;
         if !self.controls {
             return Err("only the manager can change things during the match".into());
         }
@@ -271,6 +318,7 @@ impl LiveSession {
     /// A touchline moment moves a side's mood, fire and focus (already
     /// capped); `team` 0 home, 1 away.
     pub(crate) fn nudge(&mut self, team: usize, change: [f32; 3]) -> Result<(), String> {
+        self.presence_guard()?;
         if !self.controls {
             return Err("only the manager can change things during the match".into());
         }
@@ -337,6 +385,9 @@ impl LiveSession {
     /// changes moods in the career once the match is wrapped up; one talk to
     /// the team and one to each player.
     pub fn post_talk(&mut self, shout: Shout, player: Option<Id>) -> Result<String, String> {
+        if matches!(self.presence, super::agenda::MatchdayPresence::Absent { .. }) {
+            return Err("You are not at the ground — your assistant handles the dressing room.".into());
+        }
         if !self.controls {
             return Err("only the manager gives the team talk".into());
         }
@@ -505,7 +556,7 @@ impl LiveSession {
 
 /// Plays out whatever is left, applies every result and ends the day.
 pub fn finish(world: &mut World, career: &mut Career, pack: &Pack, session: LiveSession) -> PlayedMatch {
-    let LiveSession { prep, live, others, side, mut post_talks, post_moods, whistle, touch, .. } = session;
+    let LiveSession { prep, live, others, side, mut post_talks, post_moods, whistle, touch, presence, .. } = session;
     let kind = career.season.fixtures[prep.idx].kind;
     let referee = prep.conditions.referee;
     post_talks.extend(post_moods);
@@ -552,6 +603,7 @@ pub fn finish(world: &mut World, career: &mut Career, pack: &Pack, session: Live
     if !scandals.is_empty() {
         settle_scandal_orders(world, career, f.id, opponent, &played_ids, &scandals, &red_ids, &injured_ids);
     }
+    super::agenda::settle_matchday_presence(world, career, f, &presence);
     played
 }
 

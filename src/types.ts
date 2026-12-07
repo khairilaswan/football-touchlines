@@ -2716,10 +2716,17 @@ export interface LiveStart {
   snapshot: LiveSnapshot;
   /** The manager is serving a touchline ban and watches from the stands. */
   touchline_ban?: boolean;
+  /** Manager matchday presence from the diary (at_ground, late, or absent). */
+  presence?: MatchdayPresence;
   /** Match atmosphere intensity: "normal" | "heated" | "electric" | "cauldron". */
   atmosphere?: string;
   atmosphere_note?: string | null;
 }
+
+export type MatchdayPresence =
+  | { kind: "at_ground" }
+  | { kind: "late"; minutes: number; from: string }
+  | { kind: "absent"; location: string };
 
 export interface CompStatRow {
   player_id: Id;

@@ -87,6 +87,11 @@
    "name": "National Stadium",
    "city": "London",
    "capacity": 90000
+  },
+  "release_clauses": {
+   "mandatory": false,
+   "share": 0.08,
+   "mult": [1.4, 2.2]
   }
  }
 }

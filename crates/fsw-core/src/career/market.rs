@@ -35,8 +35,8 @@ crate::knobs! {
 pub(crate) mod asking {
     crate::knobs! {
         KNOBS in "market.asking", group "transfers", section "Asking prices and bids";
-        /// Asking price x this by contract months left: 6 or fewer, up to 12, 24, 36, longer.
-        pub CONTRACT: [f64; 5] = [0.35, 0.7, 0.95, 1.05, 1.15] => labels ["Up to 6 months", "Up to 12 months", "Up to 24 months", "Up to 36 months", "Longer"];
+        /// Asking price x this by contract months left (leverage on top of player.value): 6 or fewer, up to 12, 24, 36, longer.
+        pub CONTRACT: [f64; 5] = [0.70, 0.95, 1.03, 1.05, 1.08] => labels ["Up to 6 months", "Up to 12 months", "Up to 24 months", "Up to 36 months", "Longer"];
         /// Asking price x this by the player's place in his squad: top 3, 4th to 11th, 12th to 18th, the rest.
         pub IMPORTANCE: [f64; 4] = [1.45, 1.2, 1.0, 0.85] => labels ["Star", "First team", "Squad", "Fringe"];
         /// Asking price x this for a transfer-listed player.
@@ -558,8 +558,20 @@ pub fn demand(world: &World, career: &Career, club: Id, player: &Player, kind: D
     }
     let wage = ((wage / 50.0).round() as i64 * 50).max(50);
     let age = world.age(&player.person);
-    let release_clause = if player.hidden.personality.ambition > 70 && tier > 1 {
-        Some(round_fee(player.value as f64 * career.market.inflation * 2.5).max(100_000))
+    let nation_code = world.club(club).map(|c| c.nation.as_str()).unwrap_or("");
+    let clause_habit = world
+        .nations
+        .iter()
+        .find(|n| n.code == nation_code)
+        .and_then(|n| n.record.release_clauses.clone())
+        .unwrap_or_else(|| crate::model::ReleaseClauseHabit::default_for_nation(nation_code));
+    let wants_clause = clause_habit.mandatory
+        || (player.hidden.personality.ambition > 70 && tier > 1)
+        || (clause_habit.share >= 0.4 && player.hidden.personality.ambition >= 55);
+    let release_clause = if wants_clause {
+        let (lo, hi) = clause_habit.mult_bounds();
+        let mult = ((lo + hi) * 0.5).max(1.5);
+        Some(round_fee(player.value as f64 * career.market.inflation * mult).max(100_000))
     } else {
         None
     };
@@ -2357,8 +2369,7 @@ fn drift_value_reps(world: &mut World, career: &mut Career) {
         } else {
             career.market.value_rep.insert(id, next);
         }
-        let age = p.person.birth_date.age_on(today);
-        p.value = crate::worldgen::market_value_with_rep(p, age, Some(next));
+        p.value = crate::worldgen::market_value_on(p, today, Some(next));
     }
 }
 

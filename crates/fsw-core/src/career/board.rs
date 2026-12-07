@@ -61,6 +61,16 @@ pub struct Board {
     /// Last season's objectives as graded: (season, objective, achieved).
     #[serde(default)]
     pub last: Vec<(i32, String, bool)>,
+    /// Recent confidence movements with their source and size (newest last).
+    #[serde(default)]
+    pub ledger: Vec<ConfidenceEntry>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct ConfidenceEntry {
+    pub date: Date,
+    pub delta: f32,
+    pub source: String,
 }
 
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
@@ -260,6 +270,26 @@ fn nudge(career: &mut Career, delta: f32) {
     if let Some(cs) = career.clubs.get_mut(&career.club_id) {
         cs.board_confidence = (cs.board_confidence + delta).clamp(0.0, 100.0);
     }
+}
+
+/// Logs a board confidence movement for the career club without applying it again.
+pub fn log_confidence(career: &mut Career, delta: f32, source: impl Into<String>) {
+    if delta.abs() < 0.05 {
+        return;
+    }
+    let date = career.date;
+    let ledger = &mut career.board.ledger;
+    ledger.push(ConfidenceEntry { date, delta, source: source.into() });
+    if ledger.len() > 60 {
+        let extra = ledger.len() - 60;
+        ledger.drain(..extra);
+    }
+}
+
+/// Applies a board confidence delta to the career club and records its source in the ledger.
+pub fn record_confidence(career: &mut Career, delta: f32, source: impl Into<String>) {
+    nudge(career, delta);
+    log_confidence(career, delta, source);
 }
 
 fn note(career: &mut Career, text: impl Into<String>, tone: &str) {
@@ -588,6 +618,51 @@ fn youth_apps(world: &World, career: &Career) -> u16 {
     n
 }
 
+/// Extra credit when an objective is not just met, but beaten well past target.
+fn overachievement_bonus(world: &World, career: &Career, o: &Objective) -> f32 {
+    let club_id = career.club_id;
+    let Some(club) = world.club(club_id) else { return 0.0 };
+    match &o.kind {
+        ObjectiveKind::League { target, .. } => {
+            let table = career.table(club.competition_id);
+            let Some(pos) = table.iter().position(|r| r.club_id == club_id).map(|i| i as u8 + 1) else {
+                return 0.0;
+            };
+            if pos >= *target {
+                return 0.0;
+            }
+            let places = f32::from(target.saturating_sub(pos));
+            let title_extra = if pos == 1 && *target > 1 { 6.0 } else { 0.0 };
+            (places * 1.5).min(12.0) + title_extra
+        }
+        ObjectiveKind::Cup { competition_id, target } => {
+            let Some(cup) = career.season.cups.iter().find(|c| c.competition_id == *competition_id) else {
+                return 0.0;
+            };
+            let rounds = cup.rounds.len() as u16;
+            let reached = if cup.winner == Some(club_id) {
+                rounds
+            } else {
+                career
+                    .season
+                    .fixtures
+                    .iter()
+                    .filter(|f| f.competition_id == *competition_id && f.kind == FixtureKind::Cup && (f.home == club_id || f.away == club_id))
+                    .map(|f| f.round.saturating_sub(1))
+                    .max()
+                    .unwrap_or(0)
+            };
+            let tgt = u16::from(*target);
+            if reached <= tgt {
+                0.0
+            } else {
+                (f32::from(reached - tgt) * 2.5).min(10.0)
+            }
+        }
+        _ => 0.0,
+    }
+}
+
 /// Grades the season's objectives (called on the day before the rollover)
 /// and decides a manager's or director's future.
 pub fn grade_season(world: &mut World, career: &mut Career) {
@@ -605,18 +680,29 @@ pub fn grade_season(world: &mut World, career: &mut Career) {
         let graded = if met { Status::Met } else { Status::Failed };
         career.board.objectives[i].graded = Some(graded);
         let w = o.importance.weight();
-        delta += if met { w * 3.0 } else { -w * 4.0 };
+        let base_met = if o.importance == Importance::Critical { w * 4.0 } else { w * 3.0 };
+        let bonus = if met { overachievement_bonus(world, career, &o) } else { 0.0 };
+        delta += if met { base_met + bonus } else { -w * 4.0 };
         if !met && o.importance == Importance::Critical {
             failed_critical = true;
         }
         let name = title(world, career, &o);
-        lines.push(format!("- {name}: {}", if met { "achieved" } else { "not achieved" }));
+        let tag = if !met {
+            "not achieved"
+        } else if bonus >= 3.0 {
+            "exceeded"
+        } else {
+            "achieved"
+        };
+        lines.push(format!("- {name}: {tag}"));
         let year = career.season.year;
         career.board.last.push((year, name, met));
     }
-    nudge(career, delta);
+    record_confidence(career, delta, "End-of-season objectives review");
     let c = confidence(career);
-    let verdict = if delta >= 6.0 {
+    let verdict = if delta >= 14.0 {
+        "The board is thrilled with an outstanding season."
+    } else if delta >= 6.0 {
         "The board is pleased with the season."
     } else if delta >= 0.0 {
         "The board considers the season acceptable."
@@ -684,7 +770,7 @@ pub fn monthly(world: &World, career: &mut Career) {
             _ => 0.0,
         };
     }
-    nudge(career, delta);
+    record_confidence(career, delta, "Monthly objectives check");
 }
 
 fn security(world: &mut World, career: &mut Career) {
@@ -695,14 +781,26 @@ fn security(world: &mut World, career: &mut Career) {
     let settled = days_since(career, career.board.appointed) > GRACE_DAYS() && league_played(career) >= SETTLE_GAMES();
     let (_, _, chair) = owner_traits(world, career);
 
-    // An ultimatum running: count league points since it began.
+    // An ultimatum running: lift it early if confidence has clearly recovered;
+    // otherwise count league points (plus big cup/European wins) since it began.
     if let Some(u) = career.board.ultimatum.clone() {
+        if c >= clear {
+            career.board.ultimatum = None;
+            career.board.stage = if c >= clear + 6.0 { Stage::Normal } else { Stage::Warned };
+            career.message(
+                "Board",
+                "Ultimatum lifted",
+                format!("{chair}: results and confidence have turned around strongly enough to lift the ultimatum."),
+            );
+            note(career, "Ultimatum lifted early after confidence recovered.", "good");
+            return;
+        }
         let (played, points, left) = ultimatum_progress(world, career, &u);
         if played >= u.matches || (left == 0 && played > 0) {
             career.board.ultimatum = None;
             if points >= u.points_needed {
                 career.board.stage = Stage::Warned;
-                nudge(career, 8.0);
+                record_confidence(career, 8.0, "Ultimatum target met");
                 career.message(
                     "Board",
                     "Ultimatum met",
@@ -776,8 +874,9 @@ fn league_matches_left(career: &Career) -> u8 {
     career.season.fixtures.iter().filter(|f| f.kind == FixtureKind::League && f.result.is_none() && (f.home == club || f.away == club)).count().min(255) as u8
 }
 
-/// League games played and points taken since the ultimatum, and games left.
-fn ultimatum_progress(_world: &World, career: &Career, u: &Ultimatum) -> (u8, u8, u8) {
+/// League games played and points taken since the ultimatum (plus bonus credit
+/// from big cup or European wins during the spell), and league games left.
+fn ultimatum_progress(world: &World, career: &Career, u: &Ultimatum) -> (u8, u8, u8) {
     let club = career.club_id;
     let mut games: Vec<&super::Fixture> =
         career.season.fixtures.iter().filter(|f| f.kind == FixtureKind::League && f.date >= u.from && (f.home == club || f.away == club)).collect();
@@ -794,6 +893,29 @@ fn ultimatum_progress(_world: &World, career: &Career, u: &Ultimatum) -> (u8, u8
             std::cmp::Ordering::Less => 0,
         };
     }
+    // Major non-league victories during the ultimatum (European wins, knockout
+    // wins over equal/stronger clubs, or winning a final) earn credit toward
+    // the board's target.
+    let my_rep = world.club(club).map(|c| c.reputation).unwrap_or(50);
+    let mut cup_bonus = 0u8;
+    for f in career.season.fixtures.iter().filter(|f| f.kind != FixtureKind::League && f.kind != FixtureKind::Friendly && f.date >= u.from && (f.home == club || f.away == club)) {
+        let Some(r) = &f.result else { continue };
+        let won = r.winner().is_some_and(|w| (w == 0) == (f.home == club));
+        if !won {
+            continue;
+        }
+        let opp = if f.home == club { f.away } else { f.home };
+        let opp_rep = world.club(opp).map(|c| c.reputation).unwrap_or(50);
+        let is_euro = career.season.euro.iter().any(|e| e.competition_id == f.competition_id);
+        let round_lc = f.round_name.to_ascii_lowercase();
+        let is_final = round_lc.contains("final") && !round_lc.contains("quarter") && !round_lc.contains("semi");
+        if is_final || (f.knockout && opp_rep >= my_rep + 5) {
+            cup_bonus = cup_bonus.saturating_add(2);
+        } else if is_euro || (f.knockout && opp_rep >= my_rep.saturating_sub(5)) {
+            cup_bonus = cup_bonus.saturating_add(1);
+        }
+    }
+    points = points.saturating_add(cup_bonus.min(3));
     let left = games.iter().filter(|f| f.result.is_none()).count().min(255) as u8;
     (played, points, left)
 }
@@ -1266,6 +1388,7 @@ pub struct BoardView {
     pub manager: Option<ManagerView>,
     pub can_sack: bool,
     pub notes: Vec<BoardNote>,
+    pub ledger: Vec<ConfidenceEntry>,
     pub last_season: Vec<(i32, String, bool)>,
     pub sacked: bool,
 }
@@ -1533,6 +1656,7 @@ pub fn view(world: &World, career: &Career) -> BoardView {
         can_sack: judges_manager(career) && manager.is_some() && !career.sacked,
         manager,
         notes: career.board.notes.iter().rev().take(15).cloned().collect(),
+        ledger: career.board.ledger.iter().rev().take(20).cloned().collect(),
         last_season: career.board.last.clone(),
         sacked: career.sacked,
     }

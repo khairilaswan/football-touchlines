@@ -477,7 +477,7 @@ pub(super) fn rollover(world: &mut World, career: &mut Career, pack: &Pack) {
             }
         }
         let club_rep = career.market.value_rep.get(&p.id).copied().or_else(|| p.club_id.and_then(|cid| club_reps.get(&cid).copied()));
-        p.value = crate::worldgen::market_value_with_rep(p, age, club_rep);
+        p.value = crate::worldgen::market_value_on(p, career.date, club_rep);
 
         // Growth and decline happen week by week in training.
         let retire = match age {
@@ -675,8 +675,17 @@ pub(super) fn rollover(world: &mut World, career: &mut Career, pack: &Pack) {
     for p in career.players.values_mut() {
         p.condition = 1.0;
     }
-    for cs in career.clubs.values_mut() {
-        cs.board_confidence = (cs.board_confidence + 60.0) / 2.0;
+    let mut user_rollover_delta = 0.0f32;
+    for (id, cs) in career.clubs.iter_mut() {
+        let before = cs.board_confidence;
+        let next = (before * 0.7 + 60.0 * 0.3).clamp(0.0, 100.0);
+        cs.board_confidence = next;
+        if *id == career.club_id {
+            user_rollover_delta = next - before;
+        }
+    }
+    if career.seat.at_club() {
+        super::board::log_confidence(career, user_rollover_delta, "New season reset (70/30 carryover)");
     }
 
     // New signings at clubs of nations without a nation pack get names

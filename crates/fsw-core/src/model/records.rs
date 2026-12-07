@@ -416,8 +416,47 @@ pub struct NationRecord {
     pub dual_nationality: bool,
     #[serde(default)]
     pub continent: String,
+    /// Per-nation contract release clause habit (mandatory in Spain, common in Portugal, rare in England).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub release_clauses: Option<ReleaseClauseHabit>,
     #[serde(flatten)]
     pub profile: NationProfile,
+}
+
+/// How flat release clauses are used in a nation's football contracts.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct ReleaseClauseHabit {
+    /// Every professional senior contract carries a release clause (e.g. Spain).
+    #[serde(default)]
+    pub mandatory: bool,
+    /// Typical share of senior contracts carrying a flat release clause (0.0 to 1.0).
+    #[serde(default)]
+    pub share: f64,
+    /// Typical clause multiple of market value: (min, max).
+    #[serde(default)]
+    pub mult: (f64, f64),
+}
+
+impl ReleaseClauseHabit {
+    /// Realistic fallback per nation when a pack does not specify `release_clauses`.
+    pub fn default_for_nation(code: &str) -> Self {
+        match code {
+            "ESP" => ReleaseClauseHabit { mandatory: true, share: 1.0, mult: (2.2, 4.5) },
+            "POR" | "PRT" => ReleaseClauseHabit { mandatory: false, share: 0.70, mult: (1.8, 3.5) },
+            "ENG" => ReleaseClauseHabit { mandatory: false, share: 0.08, mult: (1.4, 2.2) },
+            "GER" | "DEU" | "ITA" | "NED" | "NLD" | "TUR" | "GRE" => {
+                ReleaseClauseHabit { mandatory: false, share: 0.22, mult: (1.5, 2.5) }
+            }
+            "FRA" => ReleaseClauseHabit { mandatory: false, share: 0.02, mult: (1.5, 2.4) },
+            _ => ReleaseClauseHabit { mandatory: false, share: 0.14, mult: (1.5, 2.4) },
+        }
+    }
+
+    pub fn mult_bounds(&self) -> (f64, f64) {
+        let lo = if self.mult.0 > 0.5 { self.mult.0 } else { 1.4 };
+        let hi = if self.mult.1 >= lo { self.mult.1 } else { lo + 0.8 };
+        (lo, hi)
+    }
 }
 
 // ---------------------------------------------------------------- competitions

@@ -576,6 +576,11 @@ fn ideas(world: &World, career: &Career, fixture: Option<u32>, rng: &mut Rng) ->
             heat += h;
             add(&mut out, Angle::Discipline, q, None, 9.5);
         }
+        // Manager arrived late or missed kick-off altogether.
+        if let Some((q, h)) = crate::career::agenda::absence_press_question(career, f.id, &opp) {
+            heat += h;
+            add(&mut out, Angle::Discipline, q, None, 9.8);
+        }
         if ga >= 3 && !friendly {
             add(&mut out, Angle::Tactics, format!("You've shipped {ga} today. Is the defence a worry?"), None, 5.0);
         }

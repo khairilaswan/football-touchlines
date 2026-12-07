@@ -61,6 +61,9 @@ crate::knobs! {
     MATCH_LOAD: f32 = 4.0;
     /// Condition lost per point of load above the standard plan's daily load.
     FATIGUE_PER_LOAD: f32 = 0.035;
+    /// Extra daily condition cost from a Hard intensity session or Extra individual load.
+    HARD_CONDITION_COST: f32 = 0.035;
+    EXTRA_CONDITION_COST: f32 = 0.015;
 }
 
 /// Daily training: sharpness, condition and what matches teach.
@@ -91,9 +94,10 @@ pub mod day {
     }
 }
 
-/// Jadedness: tiredness that builds over months of matches and only goes
-/// with rest. Hidden: the squad sees it as a Tiring or Jaded tag, the
-/// fitness staff's warnings and what the player says.
+/// Jadedness: tiredness that builds over months of matches and heavy
+/// training, and clears faster on light or rest days. Hidden: the squad
+/// sees it as a Tiring or Jaded tag, the fitness staff's warnings and what
+/// the player says.
 pub mod jaded {
     crate::knobs! {
         KNOBS in "training.jaded", group "training", section "Jadedness";
@@ -102,8 +106,12 @@ pub mod jaded {
         /// Matches this many days or fewer after his last one count extra.
         pub CONGESTED_DAYS: i64 = 3;
         pub CONGESTED_EXTRA: f32 = 0.5;
-        /// Jadedness lost each day, and how many times faster on a day of rest or recovery only.
+        /// Jadedness added by a Hard training day and by Extra individual work.
+        pub HARD_DAY: f32 = 0.014;
+        pub EXTRA_LOAD_DAY: f32 = 0.007;
+        /// Jadedness lost each day, and multipliers on Light days and Rest/Recovery days.
         pub DAILY_LOSS: f32 = 0.006;
+        pub LIGHT_FACTOR: f32 = 1.6;
         pub REST_FACTOR: f32 = 3.0;
         /// From these levels a player is tiring, then jaded.
         pub TIRING_FROM: f32 = 0.45;
@@ -168,6 +176,9 @@ pub mod matchday {
         pub SET_PIECE_MORE: u8 = 4;
         /// Concentration from an opponent review yesterday or today.
         pub REVIEW_CONCENTRATION: u8 = 3;
+        /// Kick-off condition and sharpness lost for each Hard training day in the two days before a match.
+        pub HARD_PRE_MATCH_COND: f32 = 0.035;
+        pub HARD_PRE_MATCH_SHARP: f32 = 0.04;
     }
 }
 
@@ -546,6 +557,9 @@ pub struct PlayerTraining {
     /// The freshness the staff last warned about, so each warning comes once.
     #[serde(default = "fresh")]
     pub warned: Freshness,
+    /// Two-bit mask of the last two days spent on Hard intensity (bit 0 = yesterday).
+    #[serde(default)]
+    pub hard_days: u8,
 }
 
 fn fresh() -> Freshness {
@@ -574,6 +588,7 @@ impl PlayerTraining {
             jaded: 0.0,
             last_match: None,
             warned: Freshness::Fresh,
+            hard_days: 0,
         }
     }
 }
@@ -1100,27 +1115,49 @@ pub fn daily(world: &mut World, career: &mut Career) {
             }
         }
         // Workload.
+        let nf = f32::from(p.attributes.natural_fitness.max(1)) / 100.0;
+        let nf_mult = (1.25 - 0.50 * nf).clamp(0.75, 1.25);
         pt.acute = pt.acute * 6.0 / 7.0 + load / 7.0;
         pt.chronic = pt.chronic * 27.0 / 28.0 + load / 28.0;
         pt.last_load = load;
         pt.sharpness =
             (pt.sharpness - day::SHARPNESS_LOSS() + if sessions.contains(&Session::MatchPractice) { day::SHARPNESS_PRACTICE() } else { 0.0 }).clamp(0.0, 1.0);
-        // Jadedness only goes with time, faster on days of rest or recovery.
+        // Jadedness clears faster on rest, recovery and light days, and builds on Hard/Extra sessions.
         let rested = !trained || sessions.iter().all(|s| matches!(s, Session::Recovery | Session::Rest));
-        pt.jaded = (pt.jaded - jaded::DAILY_LOSS() * if rested { jaded::REST_FACTOR() } else { 1.0 }).max(0.0);
+        let light = !rested && (intensity == Intensity::Light || pt.load == PlayerLoad::Light);
+        let loss_mult = if rested {
+            jaded::REST_FACTOR()
+        } else if light {
+            jaded::LIGHT_FACTOR()
+        } else {
+            1.0
+        };
+        let hard_session = trained && load > 0.5 && intensity == Intensity::Hard;
+        let extra_work = trained && load > 0.5 && pt.load == PlayerLoad::Extra;
+        let jaded_add = (if hard_session { jaded::HARD_DAY() } else { 0.0 } + if extra_work { jaded::EXTRA_LOAD_DAY() } else { 0.0 }) * nf_mult;
+        pt.jaded = (pt.jaded - jaded::DAILY_LOSS() * loss_mult + jaded_add).clamp(0.0, 1.0);
+        pt.hard_days = ((pt.hard_days << 1) & 0b11) | u8::from(hard_session);
         let excess = jaded_excess(pt.jaded);
         let ratio = if pt.chronic > 0.05 { pt.acute / pt.chronic } else { 1.0 };
-        // Training injuries come only from overload.
+        // Training injuries: baseline chance on every active plan, multiplied by intensity and overload.
         if trained && load > 0.5 {
             let p_inj = injury_chance(ratio, condition, intensity, pt.load, proneness, medical) * (1.0 + excess * jaded::INJURY_WEIGHT());
             if rng.chance(f64::from(p_inj)) {
-                let days = rng.range_u32(day::INJURY_DAYS().0, day::INJURY_DAYS().1) as u16;
-                injuries.push((id, days));
+                let overloaded = ratio > injury::SPIKE_FROM() || condition < injury::TIRED_BELOW() || hard_session || extra_work || excess > 0.0;
+                // Most training injuries are short knocks (days); overload and Hard sessions can run longer.
+                let days = if overloaded {
+                    let (lo, hi) = day::INJURY_DAYS();
+                    rng.range_u32(lo, hi).min(rng.range_u32(lo, hi)) as u16
+                } else {
+                    rng.range_u32(2, 6) as u16
+                };
+                injuries.push((id, days, overloaded));
             }
         }
-        // Condition: the standard plan is free; more costs, less saves.
+        // Condition: the standard plan is free; more costs, less saves; Hard and Extra take an extra toll.
         let recovery_bonus = if sessions.contains(&Session::Recovery) { day::RECOVERY_BONUS() } else { 0.0 };
-        let mut delta = -(load - base).max(-base) * FATIGUE_PER_LOAD() + recovery_bonus;
+        let hard_cost = if hard_session { HARD_CONDITION_COST() } else { 0.0 } + if extra_work { EXTRA_CONDITION_COST() } else { 0.0 };
+        let mut delta = -(load - base).max(-base) * FATIGUE_PER_LOAD() + recovery_bonus - hard_cost;
         // A jaded body bounces back slower.
         if delta > 0.0 {
             delta *= 1.0 - excess * jaded::RECOVERY_CUT();
@@ -1131,17 +1168,18 @@ pub fn daily(world: &mut World, career: &mut Career) {
             }
         }
     }
-    for (id, days) in &injuries {
+    for (id, days, overloaded) in &injuries {
         if let Some(s) = career.players.get_mut(id) {
             s.injury_days = s.injury_days.max(*days);
         }
         let name = world.player(*id).map(|p| p.person.full_name()).unwrap_or_default();
         career.training.current.injuries.push((*id, *days));
-        career.message(
-            "Medical team",
-            &format!("{name} hurt in training"),
-            format!("{name} picked up a knock in training and will miss about {days} days. His workload had climbed too quickly; easing his training would have lowered the risk."),
-        );
+        let body = if *overloaded {
+            format!("{name} picked up a knock in training and will miss about {days} days. Heavy sessions or a quick jump in workload raised the risk; easing his training would have lowered it.")
+        } else {
+            format!("{name} picked up a minor knock in training and will miss about {days} days.")
+        };
+        career.message("Medical team", &format!("{name} hurt in training"), body);
         super::roles::staff::note_injury(career, *id);
     }
     jaded_warnings(world, career);
@@ -1349,15 +1387,18 @@ pub(crate) mod injury {
         KNOBS in "medical.training", group "medical", section "Injuries in training";
         /// Daily training injury chance per unit of risk.
         pub BASE: f32 = 0.004;
+        /// Routine training baseline risk on an active day (before overload and intensity multipliers).
+        pub BASELINE: f32 = 0.35;
         /// Workload spike: risk starts when this week's load is this many times the usual (the ratio counts up to 2).
         pub SPIKE_FROM: f32 = 1.3;
         pub SPIKE_WEIGHT: f32 = 3.0;
         /// Tiredness: risk starts below this condition.
         pub TIRED_BELOW: f32 = 0.7;
         pub TIRED_WEIGHT: f32 = 4.0;
-        /// Extra risk from hard sessions and from extra individual work.
-        pub HARD_SESSION: f32 = 0.1;
-        pub EXTRA_WORK: f32 = 0.1;
+        /// Risk multipliers for Light and Hard team intensity, and Extra individual work.
+        pub LIGHT_MULT: f32 = 0.65;
+        pub HARD_MULT: f32 = 1.75;
+        pub EXTRA_MULT: f32 = 1.4;
         /// Proneness scales risk as proneness / this, never below FLOOR.
         pub PRONENESS_NORMAL: f32 = 50.0;
         pub PRONENESS_FLOOR: f32 = 0.2;
@@ -1366,10 +1407,23 @@ pub(crate) mod injury {
 
 pub fn injury_chance(ratio: f32, condition: f32, intensity: Intensity, load: PlayerLoad, proneness: f32, medical: f32) -> f32 {
     use injury as K;
+    let load_mult = match load {
+        PlayerLoad::Rest => 0.0,
+        PlayerLoad::Light => 0.75,
+        PlayerLoad::Normal => 1.0,
+        PlayerLoad::Extra => K::EXTRA_MULT(),
+    };
+    if load_mult == 0.0 {
+        return 0.0;
+    }
+    let intensity_mult = match intensity {
+        Intensity::Light => K::LIGHT_MULT(),
+        Intensity::Normal => 1.0,
+        Intensity::Hard => K::HARD_MULT(),
+    };
     let spike = (ratio.min(2.0) - K::SPIKE_FROM()).max(0.0) * K::SPIKE_WEIGHT();
     let tired = (K::TIRED_BELOW() - condition).max(0.0) * K::TIRED_WEIGHT();
-    let hard = if intensity == Intensity::Hard { K::HARD_SESSION() } else { 0.0 } + if load == PlayerLoad::Extra { K::EXTRA_WORK() } else { 0.0 };
-    K::BASE() * (spike + tired + hard) * (proneness / K::PRONENESS_NORMAL()).max(K::PRONENESS_FLOOR()) * medical
+    K::BASE() * (K::BASELINE() + spike + tired) * intensity_mult * load_mult * (proneness / K::PRONENESS_NORMAL()).max(K::PRONENESS_FLOOR()) * medical
 }
 
 /// The fitness staff speak up once when a player becomes tiring or jaded.
@@ -1534,7 +1588,12 @@ pub fn match_effects(world: &World, career: &Career, sheet: &mut TeamSheet) {
             a.acceleration = scale(a.acceleration, pen);
             a.decisions = scale(a.decisions, pen);
         }
-        let sharp = t.players.get(&p.id).map(|x| x.sharpness).unwrap_or(1.0);
+        let hard_recent = t.players.get(&p.id).map(|x| x.hard_days.count_ones() as f32).unwrap_or(0.0);
+        if hard_recent > 0.0 {
+            p.condition = (p.condition - hard_recent * matchday::HARD_PRE_MATCH_COND()).max(day::MIN_CONDITION());
+        }
+        let raw_sharp = t.players.get(&p.id).map(|x| x.sharpness).unwrap_or(1.0);
+        let sharp = (raw_sharp - hard_recent * matchday::HARD_PRE_MATCH_SHARP()).max(0.0);
         let sharp_pen = ((matchday::SHARP_FROM() - sharp).max(0.0) / matchday::SHARP_FROM()) * matchday::SHARP_PENALTY();
         let a = &mut p.attributes;
         if sharp_pen > 0.0 {
@@ -2419,7 +2478,7 @@ pub fn view_for(world: &World, career: &Career, team: Option<&str>) -> TrainingV
             let risk_week = 1.0 - (1.0 - day).powi(6);
             let risk = if state.injury_days > 0 {
                 "Injured"
-            } else if risk_week < 0.005 {
+            } else if risk_week < 0.010 {
                 "Low"
             } else if risk_week < 0.03 {
                 "Raised"
@@ -2570,9 +2629,16 @@ mod tests {
     }
 
     #[test]
-    fn steady_load_has_no_injury_risk() {
-        assert_eq!(injury_chance(1.0, 0.95, Intensity::Normal, PlayerLoad::Normal, 50.0, 1.0), 0.0);
-        assert!(injury_chance(1.7, 0.95, Intensity::Normal, PlayerLoad::Normal, 50.0, 1.0) > 0.0);
-        assert!(injury_chance(1.0, 0.5, Intensity::Normal, PlayerLoad::Normal, 50.0, 1.0) > 0.0);
+    fn injury_risk_scales_with_intensity_and_overload() {
+        assert_eq!(injury_chance(1.0, 0.95, Intensity::Normal, PlayerLoad::Rest, 50.0, 1.0), 0.0);
+        let light = injury_chance(1.0, 0.95, Intensity::Light, PlayerLoad::Normal, 50.0, 1.0);
+        let normal = injury_chance(1.0, 0.95, Intensity::Normal, PlayerLoad::Normal, 50.0, 1.0);
+        let hard = injury_chance(1.0, 0.95, Intensity::Hard, PlayerLoad::Normal, 50.0, 1.0);
+        let spike = injury_chance(1.7, 0.95, Intensity::Normal, PlayerLoad::Normal, 50.0, 1.0);
+        let tired = injury_chance(1.0, 0.5, Intensity::Normal, PlayerLoad::Normal, 50.0, 1.0);
+        assert!(light > 0.0 && light < normal && normal < hard);
+        assert!(hard > normal * 1.5);
+        assert!(spike > normal * 3.0);
+        assert!(tired > normal * 3.0);
     }
 }

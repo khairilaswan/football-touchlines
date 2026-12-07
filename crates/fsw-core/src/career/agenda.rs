@@ -581,6 +581,35 @@ pub struct Agenda {
     /// job's usual place (see [`start_default`]).
     #[serde(default)]
     pub start_place: Option<Place>,
+    /// Matchdays the manager arrived late to or missed altogether.
+    #[serde(default)]
+    pub absences: Vec<AbsenceRecord>,
+}
+
+/// Whether the manager can make today's match from his current diary location.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum MatchdayPresence {
+    /// At the ground (or able to reach it by kick-off).
+    #[default]
+    AtGround,
+    /// Arriving after kick-off; the assistant runs the touchline until then.
+    Late { minutes: u16, from: String },
+    /// Unable to reach the ground in time; the assistant takes charge for the full match.
+    Absent { location: String },
+}
+
+/// A recorded matchday late arrival or absence for press questions and history.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct AbsenceRecord {
+    pub fixture_id: u32,
+    pub date: Date,
+    pub opponent: Id,
+    pub location: String,
+    /// `None` for a full absence; `Some(min)` for a late arrival.
+    pub late_minutes: Option<u16>,
+    pub is_home: bool,
+    pub big_game: bool,
 }
 
 /// The automatic trip home from another town, for today.
@@ -773,7 +802,8 @@ pub fn go(world: &World, career: &mut Career, to: Place) -> Result<String, Strin
         }
         None => format!("You head {} ({}). It is {}.", to.to_phrase(), travel::duration(minutes), clock(arrive.min(24 * 60 - 1))),
     };
-    Ok(format!("{}{text}", left_behind(&left)))
+    let warn = matchday_travel_warning(world, career);
+    Ok(format!("{}{text}{warn}", left_behind(&left)))
 }
 
 /// "You walked out on Ann Lee. " when leaving people mid-conversation.
@@ -821,7 +851,232 @@ pub fn visit_club(world: &World, career: &mut Career, club: Id) -> Result<String
     }
     let left = move_to(world, career, Some(dest.clone()), Place::Stadium, arrive);
     let how = journey.map(|j| format!(" {} ({})", j.mode.word(), travel::duration(j.minutes))).unwrap_or_default();
-    Ok(format!("{}You travel to {name}'s ground in {}{how}. It is {}.", left_behind(&left), dest.town, clock(arrive)))
+    let warn = matchday_travel_warning(world, career);
+    Ok(format!("{}You travel to {name}'s ground in {}{how}. It is {}.{warn}", left_behind(&left), dest.town, clock(arrive)))
+}
+
+/// Human-readable description of where the manager currently is in the diary.
+fn current_whereabouts(world: &World, career: &Career) -> String {
+    let n = now(career);
+    match &n.away {
+        Some(spot) => spot.town.clone(),
+        None => format!("{} ({})", n.place.at_phrase(), home(world, career).town),
+    }
+}
+
+/// Checks whether the manager can reach today's fixture from his current diary
+/// position and time. Returns [`MatchdayPresence::AtGround`] for non-managers
+/// or careers without an active diary.
+pub fn matchday_presence(world: &World, career: &Career, fixture: &super::Fixture) -> MatchdayPresence {
+    if !active(career) || !career.manages(career.club_id) {
+        return MatchdayPresence::AtGround;
+    }
+    let n = now(career);
+    let v = venue(world, career, fixture);
+    let home_spot = home(world, career);
+    let away = (v.town != home_spot.town).then(|| v.clone());
+    let ko = fixture.ko();
+    let here_town = n.away.as_ref().map(|a| a.town.as_str()).unwrap_or(home_spot.town.as_str());
+    if n.place == Place::Stadium && here_town == v.town {
+        if n.minute <= ko + 5 {
+            return MatchdayPresence::AtGround;
+        }
+        let late = n.minute.saturating_sub(ko);
+        if late < 85 {
+            return MatchdayPresence::Late { minutes: late.max(1), from: v.town };
+        }
+        return MatchdayPresence::Absent { location: current_whereabouts(world, career) };
+    }
+    let (travel_mins, _) = route(world, career, away.as_ref(), Place::Stadium);
+    let arrive = n.minute + travel_mins;
+    if arrive <= ko + 5 {
+        MatchdayPresence::AtGround
+    } else if arrive < ko + 85 {
+        MatchdayPresence::Late { minutes: (arrive - ko).max(1), from: current_whereabouts(world, career) }
+    } else {
+        MatchdayPresence::Absent { location: current_whereabouts(world, career) }
+    }
+}
+
+/// Warning appended after a matchday move if the manager will now be late or
+/// miss kick-off altogether.
+fn matchday_travel_warning(world: &World, career: &Career) -> String {
+    let Some(f) = match_today(career, career.date).filter(|f| f.result.is_none()).cloned() else {
+        return String::new();
+    };
+    let opp_id = if f.home == career.club_id { f.away } else { f.home };
+    let opp = world.club(opp_id).map(|c| c.name.clone()).unwrap_or_else(|| "today's opponents".into());
+    match matchday_presence(world, career, &f) {
+        MatchdayPresence::AtGround => String::new(),
+        MatchdayPresence::Late { minutes, .. } => format!(
+            " Warning: kick-off against {opp} is at {} — you will arrive about {minutes} minutes late and your assistant will start the match.",
+            clock(f.ko())
+        ),
+        MatchdayPresence::Absent { .. } => format!(
+            " Warning: kick-off against {opp} is at {} — you will not make it back in time and your assistant will have to take charge.",
+            clock(f.ko())
+        ),
+    }
+}
+
+/// Applies board, owner, dressing-room, media and KickFeed fallout when the
+/// manager arrives late or misses a matchday altogether.
+pub fn settle_matchday_presence(world: &mut World, career: &mut Career, fixture: &super::Fixture, presence: &MatchdayPresence) {
+    if !career.manages(career.club_id) || matches!(presence, MatchdayPresence::AtGround) {
+        return;
+    }
+    // Avoid double-recording if already settled for this fixture.
+    if career.agenda.absences.iter().any(|a| a.fixture_id == fixture.id) {
+        return;
+    }
+    let club = career.club_id;
+    let opp_id = if fixture.home == club { fixture.away } else { fixture.home };
+    let opp_name = world.club(opp_id).map(|c| c.name.clone()).unwrap_or_else(|| "the opposition".into());
+    let club_name = world.club(club).map(|c| c.name.clone()).unwrap_or_else(|| "the club".into());
+    let is_home = fixture.home == club;
+    let is_derby = world.club(fixture.home).is_some_and(|c| c.rival_ids.contains(&fixture.away))
+        || world.club(fixture.away).is_some_and(|c| c.rival_ids.contains(&fixture.home));
+    let round_lc = fixture.round_name.to_ascii_lowercase();
+    let is_final = round_lc.contains("final") && !round_lc.contains("quarter") && !round_lc.contains("semi");
+    let is_semi = round_lc.contains("semi");
+    let is_euro_ko = fixture.knockout && career.season.euro.iter().any(|e| e.competition_id == fixture.competition_id);
+    let big_game = is_final || is_semi || is_derby || is_euro_ko;
+    let owner_id = world.club(club).map(|c| c.owner_id);
+    let chair = owner_id.and_then(|id| world.owner(id)).map(|o| o.person.full_name()).unwrap_or_else(|| "The chairman".into());
+
+    match presence {
+        MatchdayPresence::AtGround => {}
+        MatchdayPresence::Absent { location } => {
+            career.agenda.absences.push(AbsenceRecord {
+                fixture_id: fixture.id,
+                date: fixture.date,
+                opponent: opp_id,
+                location: location.clone(),
+                late_minutes: None,
+                is_home,
+                big_game,
+            });
+            let conf_hit = if is_final {
+                -12.0
+            } else if big_game || is_home {
+                -8.0
+            } else {
+                -5.0
+            };
+            let trust_hit = if is_final {
+                -16
+            } else if big_game || is_home {
+                -12
+            } else {
+                -8
+            };
+            super::board::record_confidence(career, conf_hit, format!("Missed matchday vs {opp_name} ({location})"));
+            if let Some(oid) = owner_id {
+                relations::adjust(career, Who::Owner(oid), Who::User, trust_hit, -6, 0);
+            }
+            // Team leaders and senior starters resent a no-show.
+            let leader_hit = if big_game { -6 } else { -4 };
+            let captain = career.clubs.get(&club).and_then(|c| c.tactic.takers.captain);
+            let vice = career.extra.captaincy.vice;
+            let leaders: Vec<Id> = world
+                .squad(club)
+                .filter(|p| {
+                    p.squad == SquadRole::Senior
+                        && (Some(p.id) == captain || Some(p.id) == vice || p.attributes.leadership >= 70)
+                })
+                .map(|p| p.id)
+                .collect();
+            for pid in leaders {
+                career.talk.shift_mood(pid, leader_hit);
+                relations::adjust(career, Who::Player(pid), Who::User, leader_hit, -2, 0);
+            }
+            let venue_word = if is_home { "at home " } else { "" };
+            let body = format!(
+                "{chair}: you were in {location} and missed today's match {venue_word}against {opp_name}, leaving your assistant to run the touchline alone. The board expects an explanation."
+            );
+            career.message("Board", "Unexplained matchday absence", body.clone());
+            let headline = if is_final {
+                format!("No-show at the final: {club_name} boss misses {opp_name} clash")
+            } else {
+                format!("Where was the boss? {club_name} manager misses {opp_name} match")
+            };
+            super::news::club_story(
+                world,
+                career,
+                super::news::Category::Club,
+                &headline,
+                &format!("{club_name}'s manager was absent for the game against {opp_name} (reportedly in {location}), leaving the assistant manager in sole charge."),
+                if big_game || is_home { 88 } else { 75 },
+            );
+            let fans = super::kickfeed::fans_of(world, career, club);
+            if let Some(&fan) = fans.first() {
+                super::kickfeed::publish(
+                    world,
+                    career,
+                    super::kickfeed::Draft::new(
+                        super::kickfeed::Author::Fan(fan),
+                        super::kickfeed::PostKind::FanTalk,
+                        super::kickfeed::Tone::Angry,
+                        format!("Our manager didn't even turn up for {opp_name}?! Left the assistant on the touchline while he was off in {location}. Unbelievable."),
+                        if big_game { 4 } else { 3 },
+                    )
+                    .topic("club")
+                    .fixture(fixture.id),
+                );
+            }
+        }
+        MatchdayPresence::Late { minutes, from } => {
+            career.agenda.absences.push(AbsenceRecord {
+                fixture_id: fixture.id,
+                date: fixture.date,
+                opponent: opp_id,
+                location: from.clone(),
+                late_minutes: Some(*minutes),
+                is_home,
+                big_game,
+            });
+            let conf_hit = if *minutes >= 20 || big_game { -4.0 } else { -2.0 };
+            let trust_hit = if *minutes >= 20 || big_game { -6 } else { -3 };
+            super::board::record_confidence(career, conf_hit, format!("Arrived {minutes}m late vs {opp_name}"));
+            if let Some(oid) = owner_id {
+                relations::adjust(career, Who::Owner(oid), Who::User, trust_hit, -2, 0);
+            }
+            career.message(
+                "Board",
+                "Late arrival on matchday",
+                format!("{chair}: arriving {minutes} minutes after kick-off against {opp_name} and leaving your assistant to start the game is not acceptable."),
+            );
+            if *minutes >= 15 || big_game {
+                super::news::club_story(
+                    world,
+                    career,
+                    super::news::Category::Club,
+                    &format!("{club_name} boss arrives late for {opp_name} clash"),
+                    &format!("The {club_name} manager only reached the dugout {minutes} minutes into the game against {opp_name}, with the assistant taking charge from kick-off."),
+                    65,
+                );
+            }
+        }
+    }
+    if career.agenda.absences.len() > 20 {
+        let extra = career.agenda.absences.len() - 20;
+        career.agenda.absences.drain(..extra);
+    }
+}
+
+/// Press question when the manager missed or arrived late for a fixture.
+pub fn absence_press_question(career: &Career, fixture_id: u32, opp: &str) -> Option<(String, i32)> {
+    let rec = career.agenda.absences.iter().rev().find(|a| a.fixture_id == fixture_id)?;
+    match rec.late_minutes {
+        None => Some((
+            format!("You weren't even at the ground for the match against {opp} — your assistant had to run the touchline alone. Where were you?"),
+            if rec.big_game || rec.is_home { 5 } else { 4 },
+        )),
+        Some(m) => Some((
+            format!("You arrived {m} minutes after kick-off against {opp}, leaving your assistant to start the match. What happened?"),
+            2,
+        )),
+    }
 }
 
 /// Where a fixture is played.
@@ -1427,6 +1682,23 @@ pub fn book(world: &World, career: &mut Career, b: Booking) -> Result<u32, Strin
             career.agenda.entries.retain(|e| e.id != id);
             return Err("Choose a club to visit.".into());
         };
+        if !b.urgent {
+            if let Some(f) = match_today(career, b.date).cloned() {
+                let dest = travel::club_spot(world, club);
+                let v = venue(world, career, &f);
+                let back = travel::journey(&dest, &v).minutes;
+                let end_min = b.minute.unwrap_or_else(|| slot.start()) + span(Kind::Trip);
+                if end_min + back > f.ko() {
+                    career.agenda.entries.retain(|e| e.id != id);
+                    return Err(format!(
+                        "You have a match at {} and could not get back from {} in time (return takes {}). Mark it urgent if you still intend to go.",
+                        clock(f.ko()),
+                        dest.town,
+                        travel::duration(back)
+                    ));
+                }
+            }
+        }
         if let Some(e) = career.agenda.entries.iter_mut().find(|e| e.id == id) {
             e.club = Some(club);
         }
@@ -2342,8 +2614,21 @@ pub fn next(world: &mut World, career: &mut Career, pack: &crate::pack::Pack) ->
                 let v = venue(world, career, &f);
                 let away = (v.town != home(world, career).town).then(|| v.clone());
                 let (minutes, journey) = route(world, career, away.as_ref(), Place::Stadium);
-                let arrive = (now(career).minute + minutes).max(start);
-                move_to(world, career, away, Place::Stadium, arrive);
+                let presence = matchday_presence(world, career, &f);
+                match presence {
+                    MatchdayPresence::AtGround => {
+                        let arrive = (now(career).minute + minutes).max(start);
+                        move_to(world, career, away, Place::Stadium, arrive);
+                    }
+                    MatchdayPresence::Late { .. } => {
+                        let arrive = now(career).minute + minutes;
+                        move_to(world, career, away, Place::Stadium, arrive);
+                    }
+                    MatchdayPresence::Absent { .. } => {
+                        // Too far away (or too late) to reach the ground: stay where you are
+                        // and let the assistant run the match.
+                    }
+                }
                 if super::roles::follows_matches(career) {
                     return Step::Match { fixture_id: fid };
                 }

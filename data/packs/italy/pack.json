@@ -105,6 +105,11 @@
    "name": "Stadio Nazionale della Penisola",
    "city": "Roma",
    "capacity": 72000
+  },
+  "release_clauses": {
+   "mandatory": false,
+   "share": 0.22,
+   "mult": [1.5, 2.5]
   }
  }
 }

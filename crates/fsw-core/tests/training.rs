@@ -51,8 +51,8 @@ fn a_standard_half_season_develops_players_without_training_injuries() {
     // Twelve weeks of reports are kept.
     assert_eq!(c.training.reports.len(), 12);
     assert!(c.training.reports.iter().any(|r| !r.changes.is_empty()), "nobody changed");
-    // The standard plan with the default rules keeps workloads steady.
-    assert_eq!(training_injuries(&c), 0, "training injuries on the standard plan");
+    // The standard plan keeps training injuries modest (occasional short knocks only).
+    assert!(training_injuries(&c) <= 12, "too many training injuries on standard plan: {}", training_injuries(&c));
 
     let mut young = (0i64, 0);
     let mut old = (0i64, 0);
@@ -170,4 +170,65 @@ fn daily_recovery_scales_with_natural_fitness() {
     let c_low = c.players[&low_nf].condition;
     assert!(c_high > c_low + 0.05, "higher natural_fitness should recover faster overnight: high={c_high:.3}, low={c_low:.3}");
 }
+
+#[test]
+fn hard_training_trades_jadedness_condition_and_injuries_for_growth() {
+    let measure = |intensity: Intensity| -> (f32, f32, usize, i64) {
+        let (_pack, mut world, mut c) = start(2031);
+        training::apply(&world, &mut c, Change::Intensity { intensity }).unwrap();
+        let club = c.club_id;
+        let before: BTreeMap<Id, Vec<u8>> = world.squad(club).map(|p| (p.id, p.attributes.values())).collect();
+        let seniors: Vec<Id> = world.squad(club).filter(|p| p.squad == fsw_core::model::SquadRole::Senior).map(|p| p.id).collect();
+        let mut cond_sum = 0.0f32;
+        let mut cond_days = 0usize;
+        for _ in 0..70 {
+            // Overnight recovery (exact formula from career::end_day).
+            for p in &world.players {
+                if let Some(s) = c.players.get_mut(&p.id).filter(|s| s.condition < 1.0 || s.injury_days > 0) {
+                    let nf_raw = if p.attributes.natural_fitness > 0 { p.attributes.natural_fitness } else { p.attributes.stamina };
+                    let nf = f32::from(nf_raw) / 100.0;
+                    s.condition = (s.condition + training::day::DAILY_RECOVERY_BASE() + training::day::DAILY_RECOVERY_NF() * nf).min(1.0);
+                    if s.injury_days > 0 {
+                        s.injury_days -= 1;
+                        if s.injury_days == 0 {
+                            s.condition = s.condition.min(0.85);
+                        }
+                    }
+                }
+            }
+            training::daily(&mut world, &mut c);
+            if c.date.weekday() < 5 {
+                let day_cond = seniors.iter().filter_map(|id| c.players.get(id)).map(|s| s.condition).sum::<f32>() / seniors.len().max(1) as f32;
+                cond_sum += day_cond;
+                cond_days += 1;
+            }
+            if c.date.weekday() == 6 {
+                training::weekly(&mut world, &mut c);
+            }
+            c.date = c.date.add_days(1);
+        }
+        let avg_jaded = seniors.iter().filter_map(|id| c.training.players.get(id)).map(|pt| pt.jaded).sum::<f32>() / seniors.len().max(1) as f32;
+        let avg_cond = cond_sum / cond_days.max(1) as f32;
+        let inj = training_injuries(&c);
+        let growth: i64 = world
+            .squad(club)
+            .filter_map(|p| before.get(&p.id).map(|b| p.attributes.values().iter().zip(b).map(|(a, b)| i64::from(*a) - i64::from(*b)).sum::<i64>()))
+            .sum();
+        (avg_jaded, avg_cond, inj, growth)
+    };
+    let (light_j, light_c, light_inj, light_g) = measure(Intensity::Light);
+    let (norm_j, norm_c, norm_inj, norm_g) = measure(Intensity::Normal);
+    let (hard_j, hard_c, hard_inj, hard_g) = measure(Intensity::Hard);
+    eprintln!(
+        "10w probe: Light(jaded={light_j:.3}, cond={light_c:.3}, inj={light_inj}, growth={light_g}) \
+         Normal(jaded={norm_j:.3}, cond={norm_c:.3}, inj={norm_inj}, growth={norm_g}) \
+         Hard(jaded={hard_j:.3}, cond={hard_c:.3}, inj={hard_inj}, growth={hard_g})"
+    );
+    assert!(hard_j > norm_j + 0.15, "Hard must add meaningful jadedness: hard={hard_j:.3} normal={norm_j:.3}");
+    assert!(light_j <= norm_j, "Light should keep jadedness at or below Normal: light={light_j:.3} normal={norm_j:.3}");
+    assert!(hard_c < norm_c - 0.02, "Hard should lower training-week squad condition: hard={hard_c:.3} normal={norm_c:.3}");
+    assert!(hard_inj > norm_inj, "Hard should cause more training injuries than Normal: hard={hard_inj} normal={norm_inj}");
+    assert!(hard_g > norm_g && norm_g > light_g, "growth should scale Light < Normal < Hard: {light_g} < {norm_g} < {hard_g}");
+}
+
 

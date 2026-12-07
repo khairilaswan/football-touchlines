@@ -89,6 +89,11 @@
    "name": "Nationalstadion am Strom",
    "city": "Berlin",
    "capacity": 74000
+  },
+  "release_clauses": {
+   "mandatory": false,
+   "share": 0.22,
+   "mult": [1.5, 2.5]
   }
  }
 }
