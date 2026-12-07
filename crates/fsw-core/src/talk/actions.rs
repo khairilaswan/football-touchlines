@@ -197,17 +197,20 @@ pub fn available(world: &World, career: &Career, conv: &chat::Conversation) -> V
             ));
         }
     }
-    if conv.method == comms::Method::Phone && matches!(conv.kind, Kind::Staff { .. } | Kind::Player { .. }) {
-        let on_staff_or_ours = match conv.kind {
+    if conv.method == comms::Method::Phone && matches!(conv.kind, Kind::Staff { .. } | Kind::Player { .. } | Kind::Agent { .. } | Kind::Press { fixture: None }) {
+        let can_invite_kind = match conv.kind {
             Kind::Staff { staff } => world.staff.iter().any(|s| s.id == staff && s.club_id == Some(career.club_id)),
             Kind::Player { player } => world.player(player).is_some_and(|p| p.club_id == Some(career.club_id) && p.loan.is_none()),
+            Kind::Agent { .. } | Kind::Press { fixture: None } => matches!(conv.with, Who::Agent(_) | Who::Journalist(_)),
             _ => false,
         };
-        if on_staff_or_ours {
+        if can_invite_kind {
             let block = super::whereabouts::can_summon(world, career, conv.with).err();
             let place_label = match super::whereabouts::manager_place(career) {
                 crate::career::agenda::Place::TrainingGround => "Call to the training ground",
+                crate::career::agenda::Place::Academy => "Call to the academy",
                 crate::career::agenda::Place::Boardroom => "Call to the boardroom",
+                crate::career::agenda::Place::Town => "Invite to meet in town",
                 _ => "Call to my office",
             };
             out.push(def(
@@ -578,17 +581,24 @@ pub fn perform(world: &World, career: &mut Career, conv_id: u32, action: Action)
             let dest = super::whereabouts::manager_place(career);
             let conv_idx = career.talk.conversations.iter().position(|c| c.id == conv_id).ok_or("no such conversation")?;
             let msg = chat::summon_in_conv(world, career, conv_idx, who, dest);
-            let place_words = match dest {
-                crate::career::agenda::Place::TrainingGround => "the training ground",
-                crate::career::agenda::Place::Boardroom => "the boardroom",
-                _ => "my office",
+            let prompt_line = match dest {
+                crate::career::agenda::Place::TrainingGround => "Come over to the training ground — let's talk face to face.",
+                crate::career::agenda::Place::Academy => "Come over to the academy — let's talk face to face.",
+                crate::career::agenda::Place::Boardroom => "Come up to the boardroom — let's talk face to face.",
+                crate::career::agenda::Place::Town => "Let's meet in town — much easier to talk face to face.",
+                _ => "Come over to my office — let's talk face to face.",
+            };
+            let reply_line = if matches!(who, Who::Agent(_) | Who::Journalist(_)) {
+                "Sounds good. Give me ten minutes and I'll be there."
+            } else {
+                "On my way, boss. Give me a couple of minutes."
             };
             log(
                 career,
                 conv_id,
                 LogKind::Action,
-                &format!("Come over to {place_words} — let's talk face to face."),
-                "On my way, boss. Give me a couple of minutes.",
+                prompt_line,
+                reply_line,
                 &msg,
             );
         }

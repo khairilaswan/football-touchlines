@@ -116,6 +116,36 @@ impl Place {
             Place::Hotel => "Where you stay on a trip. On away trips the squad stays here too.",
         }
     }
+
+    /// Natural prepositional phrase for being at this place: "in town", "at home", "at the training ground".
+    pub fn at_phrase(self) -> &'static str {
+        match self {
+            Place::Office => "at the club office",
+            Place::TrainingGround => "at the training ground",
+            Place::Academy => "at the youth academy",
+            Place::Boardroom => "in the boardroom",
+            Place::PressRoom => "in the press room",
+            Place::Stadium => "at the stadium",
+            Place::Town => "in town",
+            Place::Home => "at home",
+            Place::Hotel => "at the hotel",
+        }
+    }
+
+    /// Natural phrase for heading to this place: "into town", "home", "to the training ground".
+    pub fn to_phrase(self) -> &'static str {
+        match self {
+            Place::Office => "to the club office",
+            Place::TrainingGround => "to the training ground",
+            Place::Academy => "to the youth academy",
+            Place::Boardroom => "to the boardroom",
+            Place::PressRoom => "to the press room",
+            Place::Stadium => "to the stadium",
+            Place::Town => "into town",
+            Place::Home => "home",
+            Place::Hotel => "to the hotel",
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -724,7 +754,7 @@ pub fn go(world: &World, career: &mut Career, to: Place) -> Result<String, Strin
     refresh(career);
     let n = now(career);
     if n.place == to {
-        return Ok(format!("You are already at the {}.", to.title().to_lowercase()));
+        return Ok(format!("You are already {}.", to.at_phrase()));
     }
     let staying_away = n.away.is_some() && Place::AWAY.contains(&to);
     if n.away.is_none() && to == Place::Hotel {
@@ -739,9 +769,9 @@ pub fn go(world: &World, career: &mut Career, to: Place) -> Result<String, Strin
     let left = move_to(world, career, target, to, arrive);
     let text = match journey {
         Some(j) => {
-            format!("You travel home {} ({}). You reach the {} at {}.", j.mode.word(), travel::duration(j.minutes), to.title().to_lowercase(), clock(arrive))
+            format!("You travel home {} ({}). You arrive {} at {}.", j.mode.word(), travel::duration(j.minutes), to.at_phrase(), clock(arrive))
         }
-        None => format!("You head to the {} ({}). It is {}.", to.title().to_lowercase(), travel::duration(minutes), clock(arrive.min(24 * 60 - 1))),
+        None => format!("You head {} ({}). It is {}.", to.to_phrase(), travel::duration(minutes), clock(arrive.min(24 * 60 - 1))),
     };
     Ok(format!("{}{text}", left_behind(&left)))
 }
@@ -1310,6 +1340,8 @@ pub fn suggest(career: &Career, kind: Kind, urgent: bool, count: usize) -> Vec<(
     let preferred: &[Slot] = match kind {
         Kind::Training => &[Slot::Morning, Slot::Afternoon],
         Kind::PressConference => &[Slot::Afternoon, Slot::Morning, Slot::Evening],
+        Kind::ClubEvent => &[Slot::Evening, Slot::Afternoon],
+        Kind::MediaSpot => &[Slot::Evening, Slot::Afternoon, Slot::Morning],
         _ => &[Slot::Morning, Slot::Afternoon, Slot::Evening],
     };
     for d in 0..60 {

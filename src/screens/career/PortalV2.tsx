@@ -476,6 +476,41 @@ export default function PortalV2({
       ];
     }
 
+    if (activeScene === "town") {
+      return [
+        {
+          id: "tn-meet",
+          x: 34,
+          y: 52,
+          icon: "☕",
+          kicker: "Quiet Table",
+          title: "Who's in Town & Meetups",
+          sub: "Chat face-to-face or invite someone here",
+          onClick: () => onTab("schedule"),
+        },
+        {
+          id: "tn-agents",
+          x: 64,
+          y: 54,
+          icon: "🤝",
+          kicker: "Discreet Talks",
+          title: "Transfers & Recruitment",
+          sub: "Shortlist, agents & negotiations",
+          onClick: () => onTab("transfers"),
+        },
+        {
+          id: "tn-buzz",
+          x: 82,
+          y: 44,
+          icon: "📱",
+          kicker: "Local Buzz",
+          title: "Kickfeed & Press",
+          sub: "Catch up on town & media gossip",
+          onClick: () => onTab("kickfeed"),
+        },
+      ];
+    }
+
     // Home / Hotel
     return [
       {

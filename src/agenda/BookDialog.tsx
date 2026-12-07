@@ -214,7 +214,11 @@ export default function BookDialog({
             {date && <p className={`small ${problem ? "error" : "ok-text"}`}>{problem ?? `${niceDate(date)} at ${clockOf(minute)} is free.`}</p>}
           </div>
           )}
-          {now && <p className="small muted">Starts now at the {PLACE_TITLE[view.now.place].toLowerCase()}, with whoever is here. It takes an hour.</p>}
+          {now && (
+            <p className="small muted">
+              Starts now {view.now.place === "town" ? "in town" : view.now.place === "home" ? "at home" : `at the ${PLACE_TITLE[view.now.place].toLowerCase()}`}, with whoever is here. It takes an hour.
+            </p>
+          )}
 
           {info.meeting && (
             <label className="check" data-tip="If you do not hold it yourself, your assistant or a delegate runs it, with less effect. Otherwise the game stops that morning.">

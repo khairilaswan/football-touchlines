@@ -3324,6 +3324,9 @@ fn apply_natural_directives(
             "pop into my office",
             "come to the training ground",
             "meet me at the training ground",
+            "meet me in town",
+            "meet for coffee",
+            "meet for dinner",
             "come over here",
             "come in now",
         ]
@@ -3334,6 +3337,8 @@ fn apply_natural_directives(
                 crate::career::agenda::Place::TrainingGround
             } else if low.contains("boardroom") {
                 crate::career::agenda::Place::Boardroom
+            } else if low.contains("town") || low.contains("coffee") || low.contains("dinner") || low.contains("lunch") || low.contains("pub") {
+                crate::career::agenda::Place::Town
             } else if low.contains("office") {
                 crate::career::agenda::Place::Office
             } else {
@@ -3918,7 +3923,9 @@ fn apply_verdict(
     }
     // NPC agreed to come meet the manager at their office / training ground during a phone call.
     if let Some(dest_key) = v.summon.as_deref() {
-        if career.talk.conversations[i].method == Method::Phone && matches!(who, Who::Staff(_) | Who::Player(_)) {
+        if career.talk.conversations[i].method == Method::Phone
+            && matches!(who, Who::Staff(_) | Who::Player(_) | Who::Agent(_) | Who::Journalist(_))
+        {
             let dest = match dest_key {
                 "office" => crate::career::agenda::Place::Office,
                 "training_ground" => crate::career::agenda::Place::TrainingGround,

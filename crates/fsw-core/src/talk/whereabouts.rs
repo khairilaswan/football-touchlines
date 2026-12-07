@@ -543,6 +543,9 @@ pub fn everyone(world: &World, career: &Career, minute: u16) -> Vec<(Who, Wherea
         }
         add(Who::Staff(s.id));
     }
+    for s in world.club_board(club) {
+        add(Who::Staff(s.id));
+    }
     for p in world.squad(club).filter(|p| p.squad == SquadRole::Senior) {
         add(Who::Player(p.id));
     }
@@ -573,18 +576,32 @@ fn place_words(p: Place) -> &'static str {
     }
 }
 
+fn at_place_words(p: Place) -> &'static str {
+    match p {
+        Place::Town => "in town",
+        Place::Home => "at home",
+        Place::Office => "at the Office",
+        Place::TrainingGround => "at the Training Ground",
+        Place::Boardroom => "in the Boardroom",
+        Place::Academy => "at the Academy",
+        Place::PressRoom => "in the Press Room",
+        Place::Stadium => "at the Stadium",
+        Place::Hotel => "at the team hotel",
+    }
+}
+
 /// Grounded 1-line whereabouts note for the NPC's prompt so they never hallucinate their location.
 pub fn describe_now(world: &World, career: &Career, who: Who) -> Option<String> {
     let min = current_minute(career);
     let clock_str = crate::career::agenda::clock(min);
     let wb = whereabouts(world, career, who, min)?;
     let where_str = match wb.at {
-        Some(p) => format!("at {} ({})", place_words(p), wb.doing.to_lowercase()),
+        Some(p) => format!("{} ({})", at_place_words(p), wb.doing.to_lowercase()),
         None => wb.doing.to_lowercase(),
     };
-    let mgr_at = place_words(manager_place(career));
+    let mgr_at = at_place_words(manager_place(career));
     Some(format!(
-        "Right now it is {clock_str}. You are currently {where_str} (never invent a different location). The manager is currently at {mgr_at}."
+        "Right now it is {clock_str}. You are currently {where_str} (never invent a different location). The manager is currently {mgr_at}."
     ))
 }
 
