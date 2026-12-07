@@ -356,6 +356,9 @@ pub fn pick(world: &World, career: &mut Career) -> Vec<(u32, Date)> {
 /// days around every other match they have or may have.
 fn fits(career: &Career, i: usize, date: Date) -> bool {
     let f = &career.season.fixtures[i];
+    if super::calendar::no_match_day(date) {
+        return false;
+    }
     if date == f.date {
         return true;
     }
@@ -426,7 +429,7 @@ fn make_room(career: &mut Career) -> Vec<(u32, Date)> {
         let tries = near.iter().map(|&k| (k, REST)).chain(near.iter().map(|&k| (k, 2))).chain((7..=56).map(|k| (k, REST)));
         let free = |k: i64, rest: i64| {
             let d = base.add_days(k);
-            d > soon && d < last && rested(career, i, home, d, rest) && rested(career, i, away, d, rest)
+            d > soon && d < last && !super::calendar::no_match_day(d) && rested(career, i, home, d, rest) && rested(career, i, away, d, rest)
         };
         let Some(day) = tries.into_iter().find(|&(k, rest)| free(k, rest)).map(|(k, _)| base.add_days(k)) else { continue };
         let f = &mut career.season.fixtures[i];

@@ -174,6 +174,31 @@ pub struct Fixture {
 }
 
 /// A match minute as printed: "57", or "90+3" in added time.
+/// No football is played on Christmas Eve or Christmas Day.
+pub fn no_match_day(d: Date) -> bool {
+    d.month == 12 && (d.day == 24 || d.day == 25)
+}
+
+/// Moves league dates off Christmas to Boxing Day, then keeps two days
+/// between each date and the one before.
+fn clear_christmas(mut dates: Vec<Date>) -> Vec<Date> {
+    if !dates.iter().any(|d| no_match_day(*d)) {
+        return dates;
+    }
+    for d in dates.iter_mut() {
+        if no_match_day(*d) {
+            *d = Date::new(d.year, 12, 26);
+        }
+    }
+    dates.sort();
+    for i in 1..dates.len() {
+        if dates[i - 1].days_until(dates[i]) < 2 {
+            dates[i] = dates[i - 1].add_days(2);
+        }
+    }
+    dates
+}
+
 pub fn minute_text(minute: u16, stoppage: u16) -> String {
     if stoppage > 0 {
         format!("{minute}+{stoppage}")
@@ -408,7 +433,7 @@ impl SeasonDates {
         }
         if rounds < SPREAD_BELOW && rounds > 1 && rounds < saturdays.len() {
             let last = saturdays.len() - 1;
-            return (0..rounds).map(|k| saturdays[(k * last + (rounds - 1) / 2) / (rounds - 1)]).collect();
+            return clear_christmas((0..rounds).map(|k| saturdays[(k * last + (rounds - 1) / 2) / (rounds - 1)]).collect());
         }
         let mut dates: Vec<Date> = saturdays.iter().copied().take(rounds).collect();
         if rounds > saturdays.len() {
@@ -446,7 +471,7 @@ impl SeasonDates {
             }
             dates.sort();
         }
-        dates
+        clear_christmas(dates)
     }
 
     /// Match dates for `rounds` league rounds: Saturdays, plus Tuesdays in
@@ -462,7 +487,7 @@ impl SeasonDates {
         // whole season and finish on the last Saturday with everyone else.
         if rounds < SPREAD_BELOW && rounds > 1 && rounds < saturdays.len() {
             let last = saturdays.len() - 1;
-            return (0..rounds).map(|k| saturdays[(k * last + (rounds - 1) / 2) / (rounds - 1)]).collect();
+            return clear_christmas((0..rounds).map(|k| saturdays[(k * last + (rounds - 1) / 2) / (rounds - 1)]).collect());
         }
         let mut dates: Vec<Date> = saturdays.iter().copied().take(rounds).collect();
         if rounds > saturdays.len() {
@@ -491,7 +516,7 @@ impl SeasonDates {
             }
             dates.sort();
         }
-        dates
+        clear_christmas(dates)
     }
 
     pub fn playoff_semi(&self) -> Date {
@@ -929,6 +954,19 @@ mod tests {
         assert!(meetings.values().all(|&n| n == 3));
         let rounds = league_rounds(&(1..=10).collect::<Vec<Id>>(), 4, &mut Rng::new(9));
         assert_eq!(rounds.len(), 36);
+    }
+
+    #[test]
+    fn no_league_match_on_christmas() {
+        for year in 2024..2040 {
+            let d = SeasonDates::new(year);
+            for (rounds, top) in [(38, true), (46, false), (30, false), (22, true)] {
+                let dates = d.league_dates_for(rounds, top);
+                assert_eq!(dates.len(), rounds);
+                assert!(dates.iter().all(|x| !no_match_day(*x)), "{year}: {rounds} rounds on Christmas");
+                assert!(dates.windows(2).all(|w| w[0].days_until(w[1]) >= 2), "{year}: two league dates in two days");
+            }
+        }
     }
 
     #[test]
