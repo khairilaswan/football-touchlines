@@ -1758,6 +1758,8 @@ export interface Turn {
   mood?: number | null;
   /** Compact stat-shift pills (e.g. ["Morale", -2], ["Respect", 1]) rendered below the bubble. */
   deltas?: [string, number][];
+  /** Short micro-reasons parallel to `deltas` explaining why each shift occurred. */
+  delta_reasons?: string[];
   /** Earlier quote being called back by a reporter in a press conference. */
   quote?: string | null;
   /** Optional screen, player profile, or comparison pulled up during this turn. */
@@ -1778,6 +1780,76 @@ export interface RoomMember {
   strain: number;
   /** "wants to wrap up", "sulking", "stormed out"... */
   state: string | null;
+  /** Reactive tension (-5 warm to +5 strained). */
+  tension?: number;
+}
+
+export interface ConversationMeter {
+  mode: "reception" | "deal" | "working" | "room" | "micro" | string;
+  label: string;
+  state: string;
+  tone: "good" | "neutral" | "warn" | "bad" | string;
+  fill_pct: number | null;
+  tip: string;
+}
+
+export interface PromiseBadge {
+  text: string;
+  due_label: string | null;
+  overdue: boolean;
+}
+
+export interface StandingCard {
+  who_name: string;
+  trust_label: string;
+  respect_label: string;
+  regard: string | null;
+  promises: PromiseBadge[];
+  memories: string[];
+  tells: string[];
+}
+
+export interface DealPriority {
+  label: string;
+  status: "addressed" | "open" | "concern" | string;
+  detail: string;
+}
+
+export interface BringInCandidate {
+  who: Who;
+  name: string;
+  role: string;
+  group: string;
+}
+
+export interface QuickWordPreset {
+  id: string;
+  label: string;
+  text: string;
+}
+
+export interface QuickWordReply {
+  who: Who;
+  who_name: string;
+  who_role: string;
+  sent: string;
+  reply: string;
+  by_ai: boolean;
+  deltas: [string, number][];
+  delta_reasons: string[];
+  note: string | null;
+}
+
+export interface MicroEncounter {
+  id: string;
+  setting: string;
+  title: string;
+  teaser: string;
+  who: Who;
+  who_name: string;
+  who_role: string;
+  opener: string;
+  subject: import("./comms/types").Subject;
 }
 
 /** How the person answering in a meeting was chosen. */
@@ -1865,6 +1937,13 @@ export interface TalkView {
   urgent: boolean;
   patience: number;
   patience_max: number;
+  tension?: number;
+  working_session?: boolean;
+  confidential?: boolean;
+  resolution?: "none" | "open" | "deferred" | "settled";
+  resolution_note?: string | null;
+  micro?: boolean;
+  micro_label?: string | null;
   refused: string | null;
   ended_by_them: boolean;
   mentions: import("./comms/types").Mention[];
@@ -1885,6 +1964,14 @@ export interface TalkView {
   unheard: { who: Who; name: string }[];
   /** Short pre-meeting assistant briefing bullets. */
   briefing?: string[];
+  /** Context-aware reception/deal/working/room status meter. */
+  meter?: ConversationMeter | null;
+  /** Sidebar Standing & History card (promises, memories, discovered tells). */
+  standing?: StandingCard | null;
+  /** Live "What they care about" priorities checklist in deal/persuasion talks. */
+  priorities?: DealPriority[];
+  /** Club staff and players who can be pulled straight into this conversation. */
+  bring_in?: BringInCandidate[];
   language_status?: "clear" | "limited" | "barrier";
   language_note?: string | null;
   language_course?: string | null;

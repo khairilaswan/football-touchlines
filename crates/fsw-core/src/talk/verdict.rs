@@ -90,6 +90,7 @@ pub enum Change {
     SuggestOffer,
     Summon,
     Share,
+    Resolved,
     Close,
 }
 
@@ -118,6 +119,7 @@ impl Change {
             Change::SuggestOffer => "suggest_offer",
             Change::Summon => "summon",
             Change::Share => "share",
+            Change::Resolved => "resolved",
             Change::Close => "close",
         }
     }
@@ -127,13 +129,13 @@ impl Change {
 pub fn allowed(kind: Kind) -> Vec<Change> {
     use Change::*;
     match kind {
-        Kind::Player { .. } => vec![Morale, Happiness, Relationship, Respect, Patience, TransferInterest, Promise, ContractInterest, ViewOfYou, ExtraTraining, GrantLeave, KickfeedPost, ShowScreen, Summon, Share, Close],
-        Kind::Agent { .. } => vec![Relationship, Respect, Patience, WageDemand, TransferInterest, Promise, ContractInterest, ShowScreen, SuggestOffer, Share, Close],
-        Kind::ClubRep { .. } => vec![Relationship, Respect, Patience, AskingPrice, SuggestOffer, Promise, ShowScreen, Share, Close],
-        Kind::Staff { .. } => vec![Relationship, Respect, Patience, Promise, ContractInterest, ViewOfYou, Action, TrainingAdjust, ShowScreen, SuggestOffer, Summon, Share, Close],
-        Kind::Owner { .. } => vec![Relationship, Respect, Patience, BoardConfidence, Promise, ShowScreen, Close],
-        Kind::Team => vec![SquadMorale, Morale, Relationship, Respect, Patience, Promise, ExtraTraining, ShowScreen, Close],
-        Kind::Guardian { .. } => vec![Relationship, Respect, Patience, TransferInterest, Promise, ShowScreen, Share, Close],
+        Kind::Player { .. } => vec![Morale, Happiness, Relationship, Respect, Patience, TransferInterest, Promise, ContractInterest, ViewOfYou, ExtraTraining, GrantLeave, KickfeedPost, ShowScreen, Summon, Share, Resolved, Close],
+        Kind::Agent { .. } => vec![Relationship, Respect, Patience, WageDemand, TransferInterest, Promise, ContractInterest, ShowScreen, SuggestOffer, Share, Resolved, Close],
+        Kind::ClubRep { .. } => vec![Relationship, Respect, Patience, AskingPrice, SuggestOffer, Promise, ShowScreen, Share, Resolved, Close],
+        Kind::Staff { .. } => vec![Relationship, Respect, Patience, Promise, ContractInterest, ViewOfYou, Action, TrainingAdjust, ShowScreen, SuggestOffer, Summon, Share, Resolved, Close],
+        Kind::Owner { .. } => vec![Relationship, Respect, Patience, BoardConfidence, Promise, ShowScreen, Resolved, Close],
+        Kind::Team => vec![SquadMorale, Morale, Relationship, Respect, Patience, Promise, ExtraTraining, ShowScreen, Resolved, Close],
+        Kind::Guardian { .. } => vec![Relationship, Respect, Patience, TransferInterest, Promise, ShowScreen, Share, Resolved, Close],
         Kind::Press { .. } => vec![],
     }
 }
@@ -208,6 +210,8 @@ pub struct Verdict {
     pub summon: Option<String>,
     /// A fact id marked [may share].
     pub share: Option<u32>,
+    /// "settled", "deferred", or "open" when the conversation's main topic is resolved.
+    pub resolved: Option<String>,
     /// "goodbye" (a natural end) or "walk_out" (they have had enough).
     pub close: Option<String>,
 }
@@ -391,6 +395,13 @@ pub fn read(raw: &Value, kind: Kind) -> Option<Verdict> {
                     }
                 }
             }
+            Change::Resolved => {
+                if let Some(t) = text(val).map(|s| s.to_lowercase()) {
+                    if ["settled", "deferred", "open"].contains(&t.as_str()) {
+                        v.resolved = Some(t);
+                    }
+                }
+            }
             Change::Close => {
                 if let Some(t) = text(val).map(|s| s.to_lowercase()) {
                     if ["goodbye", "walk_out"].contains(&t.as_str()) {
@@ -514,6 +525,7 @@ pub fn instructions(conv: &Conversation, shareable: &[u32]) -> String {
             Change::Summon => "\"summon\": \"office\"|\"training_ground\"|\"here\" ONLY when on the phone and the manager asks you to come meet them right now AND you are able to come; else null".into(),
             Change::Share if !shareable.is_empty() => "\"share\": the id of a fact marked [may share] if you decide to tell it; else null".into(),
             Change::Share => continue,
+            Change::Resolved => "\"resolved\": \"settled\" if the main issue or request you came about is now clearly resolved, \"deferred\" if you agreed to revisit it later, else null".into(),
             Change::Close => "\"close\": \"goodbye\" when the talk has naturally ended, \"walk_out\" if you have had enough and leave; else null".into(),
         };
         lines.push(format!("  {line}"));
@@ -545,6 +557,7 @@ pub fn strip_leaked_verdict(raw: &str) -> (String, Option<Value>) {
         "\"show_screen\":",
         "\"suggest_offer\":",
         "\"summon\":",
+        "\"resolved\":",
         "\"changes\":",
     ];
     let lower = raw.to_lowercase();

@@ -13,7 +13,7 @@ use fsw_core::talk::actions::{self, Action};
 use fsw_core::talk::chat::{self, Approach, ConversationView, Kind, Opening};
 use fsw_core::talk::facts::{self, Quadrants};
 use fsw_core::talk::{self, relations, Rel, Who};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use tauri::{Emitter, State};
 
 use super::{with_career, AppState};
@@ -589,6 +589,86 @@ pub fn press_pick_reporter(state: State<AppState>, ai: State<AiState>, id: u32, 
 pub fn talk_start_mediation(state: State<AppState>, ai: State<AiState>, player_a: Id, player_b: Id, reason: Option<String>) -> Result<TalkView, String> {
     let view = with_career(&state, |w, c, _| {
         let id = chat::start_mediation(w, c, player_a, player_b, reason.as_deref())?;
+        let conv = c.talk.conversations.iter().find(|x| x.id == id).ok_or("no such conversation")?.clone();
+        Ok(chat::view(w, c, &conv))
+    })?;
+    Ok(TalkView { view, voice: voice(&ai.config()), ai_note: None, prompt_tokens: None, tokens_per_sec: None })
+}
+
+/// Toggles confidentiality on an open conversation.
+#[tauri::command(async)]
+pub fn talk_set_confidential(state: State<AppState>, ai: State<AiState>, id: u32, confidential: bool) -> Result<TalkView, String> {
+    let view = with_career(&state, |w, c, _| chat::set_confidential(w, c, id, confidential))?;
+    Ok(TalkView { view, voice: voice(&ai.config()), ai_note: None, prompt_tokens: None, tokens_per_sec: None })
+}
+
+/// Pulls another club staff member or player into an active conversation on the fly.
+#[tauri::command(async)]
+pub fn talk_bring_in(state: State<AppState>, ai: State<AiState>, id: u32, who: Who) -> Result<TalkView, String> {
+    let view = with_career(&state, |w, c, _| chat::bring_into_room(w, c, id, who))?;
+    Ok(TalkView { view, voice: voice(&ai.config()), ai_note: None, prompt_tokens: None, tokens_per_sec: None })
+}
+
+/// Returns tailored 1-line Quick Word presets for a person.
+#[tauri::command]
+pub fn talk_quick_word_presets(state: State<AppState>, who: Who) -> Result<Vec<fsw_core::talk::quick::QuickWordPreset>, String> {
+    with_career(&state, |w, c, _| Ok(fsw_core::talk::quick::quick_word_presets(w, c, who)))
+}
+
+/// Sends a lightweight 1-exchange Quick Word message (zero diary time, optional AI voicing).
+#[tauri::command(async)]
+pub async fn talk_quick_word(
+    state: State<'_, AppState>,
+    ai: State<'_, AiState>,
+    who: Who,
+    text: String,
+) -> Result<fsw_core::talk::quick::QuickWordReply, String> {
+    let cfg = ai.config();
+    let ai_reply = if cfg.mode == Mode::Off {
+        None
+    } else {
+        let p = with_career(&state, |w, c, _| Ok(fsw_core::talk::quick::quick_word_prompt(w, c, who, &text)))?;
+        let req = Request { system: p.system, history: p.history, user: p.user, big: false };
+        match ask_background(&ai, &req).await {
+            Ok(done) => Some(done.text.lines().next().unwrap_or("").trim().to_string()).filter(|s| !s.is_empty()),
+            Err(_) => None,
+        }
+    };
+    with_career(&state, |w, c, _| fsw_core::talk::quick::apply_quick_word(w, c, who, &text, ai_reply))
+}
+
+#[derive(Deserialize)]
+pub struct TunnelContext {
+    pub top_player: Option<Id>,
+    pub low_player: Option<Id>,
+    pub subbed_player: Option<Id>,
+    pub won: bool,
+    pub lost: bool,
+}
+
+/// Returns brief passing encounters (post-match tunnel if `tunnel` is provided, else training ground).
+#[tauri::command]
+pub fn talk_micro_encounters(
+    state: State<AppState>,
+    tunnel: Option<TunnelContext>,
+) -> Result<Vec<fsw_core::talk::quick::MicroEncounter>, String> {
+    with_career(&state, |w, c, _| {
+        Ok(match tunnel {
+            Some(t) => fsw_core::talk::quick::tunnel_encounters(w, c, t.top_player, t.low_player, t.subbed_player, t.won, t.lost),
+            None => fsw_core::talk::quick::ground_encounters(w, c),
+        })
+    })
+}
+
+/// Starts a brief 1–2 exchange tunnel / training-ground micro-encounter.
+#[tauri::command(async)]
+pub fn talk_start_micro(
+    state: State<AppState>,
+    ai: State<AiState>,
+    encounter: fsw_core::talk::quick::MicroEncounter,
+) -> Result<TalkView, String> {
+    let view = with_career(&state, |w, c, _| {
+        let id = chat::start_micro_encounter(w, c, &encounter)?;
         let conv = c.talk.conversations.iter().find(|x| x.id == id).ok_or("no such conversation")?.clone();
         Ok(chat::view(w, c, &conv))
     })?;

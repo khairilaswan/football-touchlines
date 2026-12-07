@@ -182,7 +182,12 @@ export default function StartTalkDialog({
                 <span className={`tag ${fitClass}`}>{preview.fit.grade === "good" ? "Good fit" : preview.fit.grade === "poor" ? "Poor fit" : "Fair fit"}</span>{" "}
                 <span className="small muted">
                   effect ×{preview.fit.factor.toFixed(2)}
-                  {!oneWay && <> · patience about {preview.patience} exchanges</>}
+                  {!oneWay &&
+                    (contact.group === "staff" ? (
+                      <> · open working session</>
+                    ) : (
+                      <> · natural window ~{preview.patience} exchanges</>
+                    ))}
                   {preview.talks_this_week > 0 && <> · spoken {preview.talks_this_week}× this week</>}
                 </span>
               </p>

@@ -23,6 +23,7 @@ pub mod mentions;
 pub mod negotiate;
 pub mod press;
 pub mod prompt;
+pub mod quick;
 pub mod relations;
 pub mod room;
 pub mod screen;

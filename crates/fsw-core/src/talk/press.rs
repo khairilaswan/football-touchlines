@@ -922,9 +922,9 @@ pub fn opening(p: &Presser) -> Vec<Turn> {
             _ => "Eight",
         }
     );
-    out.push(Turn { user: false, text: line, tone: Some("room".into()), by_ai: false, note: None, speaker: None, pace: None, mood: None, deltas: Vec::new(), quote: None, show: None, suggested_offer: None });
+    out.push(Turn { user: false, text: line, tone: Some("room".into()), by_ai: false, note: None, speaker: None, pace: None, mood: None, deltas: Vec::new(), delta_reasons: Vec::new(), quote: None, show: None, suggested_offer: None });
     if let (Some(q), Some(r)) = (&p.current, p.asker()) {
-        out.push(Turn { user: false, text: q.text.clone(), tone: None, by_ai: false, note: None, speaker: Some(speaker(r)), pace: None, mood: None, deltas: Vec::new(), quote: q.quote.clone(), show: None, suggested_offer: None });
+        out.push(Turn { user: false, text: q.text.clone(), tone: None, by_ai: false, note: None, speaker: Some(speaker(r)), pace: None, mood: None, deltas: Vec::new(), delta_reasons: Vec::new(), quote: q.quote.clone(), show: None, suggested_offer: None });
     }
     out
 }
@@ -1671,7 +1671,7 @@ pub fn apply(
     let mut stance_saved = None;
     {
         let c = &mut career.talk.conversations[i];
-        c.turns.push(Turn { user: true, text: ans.said.clone(), tone: None, by_ai: false, note: None, speaker: None, pace: None, mood: None, deltas: Vec::new(), quote: None, show: None, suggested_offer: None });
+        c.turns.push(Turn { user: true, text: ans.said.clone(), tone: None, by_ai: false, note: None, speaker: None, pace: None, mood: None, deltas: Vec::new(), delta_reasons: Vec::new(), quote: None, show: None, suggested_offer: None });
         c.turns.push(Turn {
             user: false,
             text: reaction,
@@ -1681,13 +1681,13 @@ pub fn apply(
             speaker: Some(speaker(&r)),
             pace: None,
             mood: None,
-            deltas: Vec::new(),
+            deltas: Vec::new(), delta_reasons: Vec::new(),
             quote: None,
             show: None,
             suggested_offer: None,
         });
         if let Some(room) = &ans.room {
-            c.turns.push(Turn { user: false, text: room.clone(), tone: Some("room".into()), by_ai: false, note: None, speaker: None, pace: None, mood: None, deltas: Vec::new(), quote: None, show: None, suggested_offer: None });
+            c.turns.push(Turn { user: false, text: room.clone(), tone: Some("room".into()), by_ai: false, note: None, speaker: None, pace: None, mood: None, deltas: Vec::new(), delta_reasons: Vec::new(), quote: None, show: None, suggested_offer: None });
         }
         // Journalist cross-talk: on heated/bold/blaming answers, another reporter chimes in (C1.21).
         let fiery = matches!(a, Approach::BlamePlayers | Approach::MindGames | Approach::Confident) || ans.caught.is_some();
@@ -1720,7 +1720,7 @@ pub fn apply(
                     speaker: Some(speaker(orep)),
                     pace: None,
                     mood: None,
-                    deltas: Vec::new(),
+                    deltas: Vec::new(), delta_reasons: Vec::new(),
                     quote: None,
                     show: None,
             suggested_offer: None,
@@ -1778,7 +1778,7 @@ pub fn apply(
                     speaker: Some("Press officer".into()),
                     pace: None,
                     mood: None,
-                    deltas: Vec::new(),
+                    deltas: Vec::new(), delta_reasons: Vec::new(),
                     quote: None,
                     show: None,
             suggested_offer: None,
@@ -1793,7 +1793,7 @@ pub fn apply(
                 speaker: Some(speaker(&nr)),
                 pace: None,
                 mood: None,
-                deltas: Vec::new(),
+                deltas: Vec::new(), delta_reasons: Vec::new(),
                 quote: nq.quote.clone(),
                 show: None,
             suggested_offer: None,
@@ -1822,7 +1822,7 @@ pub fn apply(
             speaker: Some("Press officer".into()),
             pace: None,
             mood: None,
-            deltas: Vec::new(),
+            deltas: Vec::new(), delta_reasons: Vec::new(),
             quote: None,
             show: None,
             suggested_offer: None,
@@ -1911,7 +1911,7 @@ pub fn pick_reporter(world: &World, career: &mut Career, conv_id: u32, reporter_
                 speaker: None,
                 pace: None,
                 mood: None,
-                deltas: Vec::new(),
+                deltas: Vec::new(), delta_reasons: Vec::new(),
                 quote: None,
                 show: None,
             suggested_offer: None,
@@ -1927,7 +1927,7 @@ pub fn pick_reporter(world: &World, career: &mut Career, conv_id: u32, reporter_
         speaker: Some(speaker(&nr)),
         pace: None,
         mood: None,
-        deltas: Vec::new(),
+        deltas: Vec::new(), delta_reasons: Vec::new(),
         quote: nq.quote,
         show: None,
             suggested_offer: None,

@@ -297,10 +297,9 @@ export default function ChatDialog({
 
   /** Leaves the conversation where it is, so it can be picked up later. */
   const leaveNow = () => {
-    if (view?.open && !press) parkChat({ id: view.id, name: view.room?.title ?? view.with_name, kind });
-    // A press conference is not picked up later: closing the window ends
-    // it, so the next one starts fresh.
-    if (view?.open && press) {
+    if (view?.open && !press && !view.micro) parkChat({ id: view.id, name: view.room?.title ?? view.with_name, kind });
+    // Press conferences and passing micro-encounters are not picked up later: closing ends them cleanly.
+    if (view?.open && (press || view.micro)) {
       api.talkFinish(view.id).then(
         () => onClose(true),
         () => onClose(true),
@@ -336,9 +335,11 @@ export default function ChatDialog({
   }, [view?.turns.length, busy]);
 
   const [prefs] = usePrefs();
-  const [userTone, setUserTone] = useState<"calm" | "encouraging" | "assertive" | "cautious" | "passionate">("calm");
+  const [userTone, setUserTone] = useState<"auto" | "calm" | "encouraging" | "assertive" | "cautious" | "passionate">("auto");
   const [langMsg, setLangMsg] = useState<string | null>(null);
   const [draft, setDraft] = useState<DraftFill | null>(null);
+  const [bringInOpen, setBringInOpen] = useState(false);
+  const [bringInFilter, setBringInFilter] = useState("");
   const [quickOpen, setQuickOpen] = useState(() => prefs.chatQuickReplies === "expanded");
   useEffect(() => {
     setQuickOpen(prefs.chatQuickReplies === "expanded");
@@ -376,13 +377,44 @@ export default function ChatDialog({
     setDraft({ text, nonce: Date.now() + Math.random(), triggerMention });
   };
 
+  const toggleConfidential = async () => {
+    if (!view || busy || !view.open || kind.kind === "press" || view.micro) return;
+    setBusy(true);
+    setError(null);
+    try {
+      setView(await api.talkSetConfidential(view.id, !view.confidential));
+      setChanged(true);
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const bringIntoRoom = async (who: Who) => {
+    if (!view || busy || !view.open) return;
+    setBusy(true);
+    setError(null);
+    try {
+      setView(await api.talkBringIn(view.id, who));
+      setBringInOpen(false);
+      setBringInFilter("");
+      setChanged(true);
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const say = async (words: string, approach: Approach | null, overrideTone?: string) => {
     if (!view || busy || (!words.trim() && !approach)) return;
     bargeInNow();
     setBusy(true);
     setStreamText(null);
     setError(null);
-    const toneToUse = overrideTone ?? userTone;
+    const chosenTone = overrideTone ?? userTone;
+    const toneToUse = chosenTone === "auto" ? null : chosenTone;
     const isPress = kind.kind === "press";
     const ctx =
       !isPress && (docked || showCurrent) && nav?.activeScreenCtx
@@ -684,30 +716,119 @@ export default function ChatDialog({
                 )}
               </h2>
             </div>
-            <div className="row tight">
+            <div className="row tight wrap chat-meta-row">
               {view && <span className="muted small">{presser ? `${presser.occasion} · ${presser.reporters.length} reporters` : view.with_role}</span>}
               {view && <span className={`tag voice-${view.voice}`}>{VOICE[view.voice]}</span>}
-            </div>
-            {view && !presser && !press && (
-              <div className="patience-top" data-tip="Each exchange uses some. Repeating yourself, a poor setting or upsetting them uses more. When it runs out they ask to wrap up first; push on and it costs goodwill, and depending on who they are they sulk, excuse themselves or storm out.">
-                <span className="label">{room ? "Room patience" : "Patience"}</span>
-                <div className="meter patience">
-                  <div style={{ width: `${patiencePct}%` }} className={patiencePct > 50 ? "ok" : patiencePct > 20 ? "low" : "out"} />
-                </div>
-                <span className={`state ${view.strain > 0 ? "warn-text" : "muted"}`}>
-                  {view.open
-                    ? view.strain > 0
-                      ? capital(view.state ?? "Wants to wrap up")
-                      : view.patience <= 2
-                        ? "Running out"
-                        : "Listening"
-                    : view.ended_by_them
-                      ? "They ended it"
-                      : view.refused
-                        ? "Refused to talk"
-                        : "Finished"}
+              {view && view.resolution && view.resolution !== "none" && (
+                <span
+                  className={`tag res-pill res-${view.resolution}`}
+                  data-tip={
+                    view.resolution === "settled"
+                      ? "The main issue behind this talk has been resolved — safe to wrap up."
+                      : view.resolution === "deferred"
+                        ? "Agreed to revisit this topic later."
+                        : "The main issue or request is still open."
+                  }
+                >
+                  {view.resolution === "settled" ? "✓ " : view.resolution === "deferred" ? "◔ " : "• "}
+                  {view.resolution_note ? `${view.resolution_note}: ` : ""}
+                  {capital(view.resolution)}
                 </span>
+              )}
+              {view && view.open && !press && !view.micro && (
+                <button
+                  type="button"
+                  className={`chip-toggle ${view.confidential ? "active" : ""}`}
+                  disabled={busy}
+                  onClick={toggleConfidential}
+                  data-tip={
+                    view.confidential
+                      ? "Marked private — you asked them to keep this between you (discreet people honour it; gossips or angry players may still leak)."
+                      : "Ask to keep this conversation private / off the record."
+                  }
+                >
+                  {view.confidential ? "🔒 Private" : "🔓 Keep private"}
+                </button>
+              )}
+              {view && view.open && !press && !view.micro && (view.bring_in?.length ?? 0) > 0 && (
+                <button
+                  type="button"
+                  className={`chip-toggle ${bringInOpen ? "active" : ""}`}
+                  disabled={busy}
+                  onClick={() => setBringInOpen((o) => !o)}
+                  data-tip="Pull another club staff member or player straight into this conversation without closing it."
+                >
+                  + Bring in
+                </button>
+              )}
+            </div>
+            {bringInOpen && view && (view.bring_in?.length ?? 0) > 0 && (
+              <div className="bring-in-popover">
+                <div className="bring-in-head">
+                  <input
+                    className="small"
+                    placeholder="Find staff or player to pull in…"
+                    value={bringInFilter}
+                    onChange={(e) => setBringInFilter(e.target.value)}
+                    autoFocus
+                  />
+                  <button type="button" className="link small" onClick={() => setBringInOpen(false)}>
+                    Close
+                  </button>
+                </div>
+                <div className="bring-in-list">
+                  {view.bring_in!
+                    .filter((c) => {
+                      const q = bringInFilter.trim().toLowerCase();
+                      return !q || c.name.toLowerCase().includes(q) || c.role.toLowerCase().includes(q);
+                    })
+                    .slice(0, 10)
+                    .map((c) => (
+                      <button
+                        key={`${c.who.kind}-${"id" in c.who ? c.who.id : 0}`}
+                        type="button"
+                        className="bring-in-item"
+                        disabled={busy}
+                        onClick={() => bringIntoRoom(c.who)}
+                      >
+                        <span>
+                          <strong>{c.name}</strong> <span className="small muted">{c.role}</span>
+                        </span>
+                        <span className="tag">{c.group}</span>
+                      </button>
+                    ))}
+                </div>
               </div>
+            )}
+            {view && !presser && !press && (
+              view.meter ? (
+                <div className={`patience-top meter-mode-${view.meter.mode} meter-tone-${view.meter.tone}`} data-tip={view.meter.tip}>
+                  <span className="label">{view.meter.label}</span>
+                  {view.meter.fill_pct !== null ? (
+                    <div className="meter patience">
+                      <div
+                        style={{ width: `${Math.max(4, Math.min(100, view.meter.fill_pct))}%` }}
+                        className={view.meter.tone === "bad" ? "out" : view.meter.tone === "warn" ? "low" : "ok"}
+                      />
+                    </div>
+                  ) : (
+                    <span className="meter-spacer small muted">
+                      {view.meter.mode === "working" ? "No timer — collaborate freely" : "Brief word in passing"}
+                    </span>
+                  )}
+                  <span className={`state tone-text-${view.meter.tone}`}>{view.meter.state}</span>
+                </div>
+              ) : (
+                <div className="patience-top">
+                  <span className="label">{room ? "Room mood" : "Reception"}</span>
+                  <div className="meter patience">
+                    <div style={{ width: `${patiencePct}%` }} className={patiencePct > 50 ? "ok" : patiencePct > 20 ? "low" : "out"} />
+                  </div>
+                  <span className={`state ${view.strain > 0 ? "warn-text" : "muted"}`}>
+                    {view.open ? (view.strain > 0 ? capital(view.state ?? "Wants to wrap up") : "Listening") : "Finished"}
+                  </span>
+                </div>
+              )
             )}
             {presser && (
               <div className="patience-top press-top">
@@ -870,9 +991,16 @@ export default function ChatDialog({
                       const isAsking = label === "Asking %";
                       const good = isAsking ? val < 0 : val > 0;
                       const formatted = isAsking ? `${val > 0 ? `+${val}` : val}%` : `${val > 0 ? `+${val}` : val}`;
+                      const why = t.delta_reasons?.[di];
                       return (
-                        <span key={di} className={`turn-delta-pill ${good ? "pos" : "neg"}`}>
+                        <span
+                          key={di}
+                          className={`turn-delta-pill ${good ? "pos" : "neg"}`}
+                          data-tip={why || undefined}
+                          title={why || undefined}
+                        >
                           {label} {formatted}
+                          {why && t.deltas!.length <= 2 && <span className="delta-why"> · {why}</span>}
                         </span>
                       );
                     })}
@@ -893,7 +1021,7 @@ export default function ChatDialog({
                       <span className="stream-caret" aria-hidden="true">▌</span>
                     </>
                   ) : (
-                    "…"
+                    <span className="thinking-cue">{thinkingCue(view)}</span>
                   )}
                 </div>
               </div>
@@ -1005,11 +1133,12 @@ export default function ChatDialog({
                     <select
                       className="tone-select"
                       aria-label="Your tone"
-                      title="Tone for your next message"
+                      title="Delivery tone: Auto reads your natural phrasing; pick a tone to explicitly colour delivery"
                       value={userTone}
                       disabled={busy}
                       onChange={(e) => setUserTone(e.target.value as typeof userTone)}
                     >
+                      <option value="auto">Auto tone</option>
                       <option value="calm">Calm</option>
                       <option value="encouraging">Encouraging</option>
                       <option value="assertive">Assertive</option>
@@ -1027,7 +1156,15 @@ export default function ChatDialog({
               />
               <div className="row tight end">
                 <button type="button" className="secondary" disabled={busy} onClick={askFinish} data-tip={endTip}>
-                  {press ? "End the conference" : meeting ? "End the meeting" : "End the conversation"}
+                  {press
+                    ? "End the conference"
+                    : view.micro
+                      ? "Head on"
+                      : meeting
+                        ? "End the meeting"
+                        : view.resolution === "settled"
+                          ? "Wrap up ✓"
+                          : "End the conversation"}
                 </button>
               </div>
             </>
@@ -1069,8 +1206,18 @@ export default function ChatDialog({
                 <h4>In the room</h4>
                 <ul className="plain room-list">
                   {room.members.map((m) => {
-                    const pct = Math.max(0, Math.min(100, (m.patience / Math.max(1, m.patience_max)) * 100));
                     const wantsSpeak = unheard.some((u) => sameWho(u.who, m.who));
+                    const mt = m.tension ?? 0;
+                    const quietTag =
+                      m.state
+                        ? m.state
+                        : m.left
+                          ? "left"
+                          : mt >= 2
+                            ? "tense"
+                            : mt <= -1
+                              ? "engaged"
+                              : null;
                     return (
                       <li
                         key={`${m.who.kind}-${"id" in m.who ? m.who.id : 0}`}
@@ -1092,22 +1239,80 @@ export default function ChatDialog({
                             </span>
                             {wantsSpeak && !m.left ? (
                               <span className="tag warn unheard-tag">✋ Wants to speak</span>
-                            ) : m.state ? (
-                              <span className={`tag mood-${m.state.replace(/\s+/g, "-")}`}>{m.state}</span>
-                            ) : m.left ? (
-                              <span className="small muted">left</span>
+                            ) : quietTag ? (
+                              <span className={`tag mood-${quietTag.replace(/\s+/g, "-")}`}>{quietTag}</span>
                             ) : null}
                           </span>
                         </button>
-                        {!m.left && (
-                          <div className="meter patience mini" data-tip="Their own patience. When it runs out they leave; the meeting goes on without them.">
-                            <div style={{ width: `${pct}%` }} className={pct > 50 ? "ok" : pct > 20 ? "low" : "out"} />
-                          </div>
-                        )}
                       </li>
                     );
                   })}
                 </ul>
+              </section>
+            )}
+            {view.priorities && view.priorities.length > 0 && (
+              <section className="priorities-card">
+                <h4>What they care about</h4>
+                <ul className="plain priorities-list">
+                  {view.priorities.map((pr, idx) => (
+                    <li key={idx} className={`priority-row priority-${pr.status}`}>
+                      <span className="priority-icon" aria-hidden="true">
+                        {pr.status === "addressed" ? "✓" : pr.status === "concern" ? "!" : "?"}
+                      </span>
+                      <span className="priority-body">
+                        <strong>{pr.label}</strong>
+                        <span className="small muted">{pr.detail}</span>
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            )}
+            {view.standing && (
+              <section className="standing-card">
+                <h4>Standing &amp; history{room ? ` · ${view.standing.who_name}` : ""}</h4>
+                <div className="row tight wrap standing-tags">
+                  <span className="tag">{view.standing.trust_label}</span>
+                  <span className="tag">{view.standing.respect_label}</span>
+                  {view.standing.regard && <span className="tag good">{view.standing.regard}</span>}
+                </div>
+                {view.standing.promises.length > 0 && (
+                  <div className="standing-sub">
+                    <span className="small muted">Active promises</span>
+                    <ul className="plain standing-list">
+                      {view.standing.promises.map((p, idx) => (
+                        <li key={idx} className="small">
+                          <span>{p.text}</span>
+                          {p.due_label && <span className={`tag ${p.overdue ? "bad" : ""}`}>{p.due_label}</span>}
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+                {view.standing.tells.length > 0 && (
+                  <div className="standing-sub">
+                    <span className="small muted">What you know about them</span>
+                    <ul className="plain tells-list">
+                      {view.standing.tells.map((tell, idx) => (
+                        <li key={idx} className="small">
+                          · {tell}
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+                {view.standing.memories.length > 0 && (
+                  <div className="standing-sub">
+                    <span className="small muted">Recent memories</span>
+                    <ul className="plain memories-list">
+                      {view.standing.memories.map((mem, idx) => (
+                        <li key={idx} className="small muted">
+                          {mem}
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
               </section>
             )}
             {room && view.open && view.agenda_items.length > 0 && (
@@ -1309,4 +1514,25 @@ function pressMood(heat: number): string {
   if (heat >= -1) return "Lively";
   if (heat >= -4) return "Relaxed";
   return "Warm";
+}
+
+function thinkingCue(view: TalkView | null): string {
+  if (!view) return "Thinking…";
+  const who = view.room?.members.find((m) => sameWho(m.who, view.room?.pinned ?? view.room?.last_speaker))?.name ?? view.with_name;
+  const first = who.split(" ")[0] || who;
+  if (view.presser) return "Reporters are jotting notes…";
+  if (view.room) return view.room.pinned ? `${first} is considering that…` : "The room is weighing that up…";
+  switch (view.kind.kind) {
+    case "agent":
+    case "club_rep":
+      return `${first} is weighing up the numbers…`;
+    case "staff":
+      return `${first} is checking his notes…`;
+    case "owner":
+      return `${first} is mulling that over…`;
+    case "guardian":
+      return `${first} is thinking that through…`;
+    default:
+      return `${first} is taking a moment to answer…`;
+  }
 }

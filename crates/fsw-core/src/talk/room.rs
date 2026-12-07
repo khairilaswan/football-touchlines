@@ -696,10 +696,26 @@ pub fn tolerance(world: &World, career: &Career, who: Who, gravity: i32) -> i32 
     tol.clamp(0, 5)
 }
 
+/// True when patience is genuinely running low (proportional to max and with a
+/// 1-turn grace period so short talks like phone calls do not warn on turn 1
+/// unless tension is already high).
+pub fn is_running_low(patience: i32, patience_max: i32, user_turns: usize, tension: i32) -> bool {
+    if tension >= 3 {
+        return true;
+    }
+    if user_turns < 2 {
+        return false;
+    }
+    let max = patience_max.max(1);
+    patience <= 1 || patience * 4 <= max
+}
+
 /// What someone does once their patience has run out.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum Reaction {
+    /// "Good chat boss, I'll let you get on." (Amicable time wrap-up, no penalty.)
+    WarmWrap,
     /// "Boss, I think we should wrap this up."
     Nudge,
     /// Asks again, more firmly.
@@ -725,6 +741,7 @@ impl Reaction {
     /// Their state, for the room list.
     pub fn state(self) -> &'static str {
         match self {
+            Reaction::WarmWrap => "ready to wrap up",
             Reaction::Nudge | Reaction::Insist => "wants to wrap up",
             Reaction::Sulk => "sulking",
             Reaction::Excuse => "excused themselves",
@@ -770,7 +787,11 @@ pub fn react(world: &World, career: &Career, who: Who, strain: u8, gravity: i32,
 /// What the reaction costs: happiness for players, trust for everyone, a
 /// memory when they leave. Returns a note for the transcript.
 pub fn cost(world: &World, career: &mut Career, who: Who, r: Reaction, meeting: Option<&str>) {
+    if r == Reaction::WarmWrap {
+        return;
+    }
     let (mood, trust, respect) = match r {
+        Reaction::WarmWrap => (0, 0, 0),
         Reaction::Nudge => (-1, 0, 0),
         Reaction::Insist => (-1, -1, 0),
         Reaction::Sulk => (-3, -1, 0),
@@ -814,6 +835,22 @@ pub fn cost(world: &World, career: &mut Career, who: Who, r: Reaction, meeting: 
 pub fn line(r: Reaction, who: Who, room: bool, seed: u64) -> &'static str {
     let player = matches!(who, Who::Player(_));
     let lines: &[&str] = match (r, room, player) {
+        (Reaction::WarmWrap, true, true) => &[
+            "Good chat, boss — I think we're all on the same page. Shall we get back out to the pitch?",
+            "Appreciate that, gaffer. Plenty to work with — happy to wrap up there whenever you are.",
+        ],
+        (Reaction::WarmWrap, true, false) => &[
+            "Productive session. I think we have our actions clear — happy to wrap up whenever you're ready.",
+            "Good talk, boss. We've covered the key points if you'd like to draw a line under it.",
+        ],
+        (Reaction::WarmWrap, false, true) => &[
+            "Appreciate you making time, boss. I'll get back out to the lads whenever you're done.",
+            "Good chat, gaffer — feel much clearer now. Ready to wrap up if that's everything.",
+        ],
+        (Reaction::WarmWrap, false, false) => &[
+            "Good chat — happy to leave it there whenever you're ready.",
+            "Thanks for the time. Let me know if there's anything else before I head off.",
+        ],
         (Reaction::Nudge, true, true) => &[
             "Boss, I think we should conclude the meeting now. The lads are flagging.",
             "Gaffer, with respect, can we wrap this up? We've been here a while.",
@@ -860,6 +897,8 @@ pub fn line(r: Reaction, who: Who, room: bool, seed: u64) -> &'static str {
 /// has no body language).
 pub fn sight(r: Reaction, name: &str, phone: bool) -> String {
     match (r, phone) {
+        (Reaction::WarmWrap, true) => format!("{name} sounds satisfied and ready to wrap up the call."),
+        (Reaction::WarmWrap, false) => format!("{name} looks content and ready to wrap things up."),
         (Reaction::Nudge, true) => format!("{name} sounds keen to get off the phone."),
         (Reaction::Insist, true) => format!("{name} is clearly trying to end the call."),
         (Reaction::Nudge, false) => format!("{name} wants to wrap things up."),

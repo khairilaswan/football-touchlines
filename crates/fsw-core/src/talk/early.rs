@@ -59,7 +59,7 @@ fn point(world: &World, career: &Career, c: &Conversation, who: Who) -> Option<S
 /// The people in an open talk who still have something to say, with what
 /// it is. Empty for press conferences and talks that are over.
 pub fn unheard(world: &World, career: &Career, c: &Conversation) -> Vec<(Who, String, String)> {
-    if !c.open || matches!(c.kind, Kind::Press { .. }) || !career.seat.at_club() {
+    if !c.open || c.micro || matches!(c.kind, Kind::Press { .. }) || !career.seat.at_club() {
         return vec![];
     }
     match &c.room {
@@ -72,7 +72,7 @@ pub fn unheard(world: &World, career: &Career, c: &Conversation) -> Vec<(Who, St
             .collect(),
         None => {
             let said = c.turns.iter().filter(|t| t.user).count();
-            if c.patience <= 0 || said >= usize::from(HEARD_AFTER()) {
+            if c.patience <= 0 || c.resolution == super::quick::Resolution::Settled || said >= usize::from(HEARD_AFTER()) {
                 return vec![];
             }
             point(world, career, c, c.with).map(|p| vec![(c.with, c.with_name.clone(), p)]).unwrap_or_default()

@@ -198,6 +198,9 @@ pub struct Turn {
     /// Compact stat-shift pills (e.g. ("Morale", -2), ("Respect", 1)) shown below the bubble (U7.6 Slide 6).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub deltas: Vec<(String, i32)>,
+    /// Short micro-reasons parallel to `deltas` explaining why each shift occurred.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub delta_reasons: Vec<String>,
     /// Optional previous quote being called back in a press conference (C1.21).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub quote: Option<String>,
@@ -318,6 +321,27 @@ pub struct Conversation {
     /// Snapshot of open Transfer Room offer draft & live deal state so docked talks notice bid tweaks.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub deal_snapshot: Option<super::screen::DealSnapshot>,
+    /// Reactive tension (-5 warm/engaged to +5 frustrated/angry), decoupled from session length.
+    #[serde(default)]
+    pub tension: i32,
+    /// True for collaborative working sessions (e.g. own club staff / docked sessions) without a turn countdown.
+    #[serde(default)]
+    pub working_session: bool,
+    /// Manager asked to keep this talk private / off the record.
+    #[serde(default)]
+    pub confidential: bool,
+    /// Tracking whether the main issue/request behind this talk has been resolved.
+    #[serde(default)]
+    pub resolution: super::quick::Resolution,
+    /// Short label for the tracked issue (e.g. "Playing time", "Clearing the air").
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resolution_note: Option<String>,
+    /// True for brief tunnel / touchline / training-ground micro-encounters (no patience bar, no diary cost).
+    #[serde(default)]
+    pub micro: bool,
+    /// Setting label for micro-encounters (e.g. "Match tunnel", "Physio room").
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub micro_label: Option<String>,
 }
 
 /// A meeting: several people in one conversation. Each reply comes from
@@ -374,6 +398,9 @@ pub struct Member {
     /// Per-member mood moved in this meeting (C1.6).
     #[serde(default)]
     pub mood_moved: i32,
+    /// Individual reactive tension (-5 to +5) in a meeting.
+    #[serde(default)]
+    pub tension: i32,
 }
 
 fn full_patience() -> i32 {
@@ -506,6 +533,18 @@ pub struct ConversationView {
     /// Pre-meeting Assistant Manager briefing bullets for meetings, owner talks, and negotiations (C1.22).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub briefing: Vec<String>,
+    /// Context-aware reception/deal/working/room status meter replacing the raw countdown bar.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub meter: Option<super::quick::ConversationMeter>,
+    /// Standing, open promises, recent memories, and discovered personality tells for the focused person.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub standing: Option<super::quick::StandingCard>,
+    /// Live priorities checklist for Agent, ClubRep, Guardian, and transfer/contract Player talks.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub priorities: Vec<super::quick::DealPriority>,
+    /// Club staff and players who can be pulled straight into this conversation ("+ Bring in").
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub bring_in: Vec<super::quick::BringInCandidate>,
 }
 
 fn build_briefing(world: &World, career: &Career, conv: &Conversation) -> Vec<String> {
@@ -819,6 +858,19 @@ pub fn view(world: &World, career: &Career, conv: &Conversation) -> Conversation
         .map(|c| format!("Studying {} ({})", c.language, if c.club_paid { "club-funded" } else { "self-funded" }));
     let suggested_replies = build_suggestions(world, career, conv);
     let briefing = build_briefing(world, career, conv);
+    let meter = super::quick::build_meter(world, career, conv);
+    let focus_who = conv
+        .room
+        .as_ref()
+        .and_then(|r| r.pinned.or(r.last_speaker).or(Some(r.lead)))
+        .unwrap_or(conv.with);
+    let standing = if matches!(conv.kind, Kind::Press { .. }) {
+        None
+    } else {
+        super::quick::build_standing(world, career, focus_who)
+    };
+    let priorities = super::quick::build_priorities(world, career, conv);
+    let bring_in = super::quick::bring_in_candidates(world, career, conv);
     ConversationView {
         conv: conv.clone(),
         with_role,
@@ -831,6 +883,10 @@ pub fn view(world: &World, career: &Career, conv: &Conversation) -> Conversation
         language_course,
         suggested_replies,
         briefing,
+        meter,
+        standing,
+        priorities,
+        bring_in,
     }
 }
 
@@ -1062,6 +1118,13 @@ fn begin(world: &World, career: &mut Career, kind: Kind, opening: Opening, check
         ai_moved: BTreeMap::new(),
         board_snapshot: Some(super::screen::BoardSnapshot::capture(world, career)),
         deal_snapshot: None,
+        tension: 0,
+        working_session: matches!(kind, Kind::Staff { staff } if world.staff.iter().any(|s| s.id == staff && s.club_id == Some(career.club_id))),
+        confidential: false,
+        resolution: super::quick::Resolution::None,
+        resolution_note: None,
+        micro: false,
+        micro_label: None,
     };
     for r in &fit.reasons {
         conv.log.push(LogEntry { kind: LogKind::Info, text: r.clone() });
@@ -1086,6 +1149,7 @@ fn begin(world: &World, career: &mut Career, kind: Kind, opening: Opening, check
                 pace: None,
                 mood: Some(-1),
                 deltas: Vec::new(),
+                delta_reasons: Vec::new(),
                 quote: None,
                 show: None,
                 suggested_offer: None,
@@ -1107,6 +1171,9 @@ fn begin(world: &World, career: &mut Career, kind: Kind, opening: Opening, check
             conv.log.push(LogEntry { kind: if real { LogKind::Info } else { LogKind::Warning }, text: note });
         }
     }
+    let (res, res_note) = super::quick::initial_resolution(world, career, kind, with, opening.subject, conv.request, false);
+    conv.resolution = res;
+    conv.resolution_note = res_note;
     comms::note_contact(career, with, method);
     // Face to face takes time in the diary: half now, half when it ends.
     if checks && matches!(method, Method::FaceToFace | Method::TeamMeeting) && agenda::active(career) {
@@ -1235,6 +1302,7 @@ fn begin(world: &World, career: &mut Career, kind: Kind, opening: Opening, check
         pace: None,
         mood: None,
         deltas: Vec::new(),
+        delta_reasons: Vec::new(),
         quote: None,
         show: None,
         suggested_offer: None,
@@ -1256,7 +1324,7 @@ fn push_conv(career: &mut Career, conv: Conversation) {
 pub fn note_in(career: &mut Career, conv_id: u32, user_line: Option<String>, reply: Option<String>, log: Option<LogEntry>) {
     let Some(c) = career.talk.conversations.iter_mut().find(|c| c.id == conv_id && c.open) else { return };
     if let Some(u) = user_line {
-        c.turns.push(Turn { user: true, text: u, tone: None, by_ai: false, note: None, speaker: None, pace: None, mood: None, deltas: Vec::new(), quote: None, show: None, suggested_offer: None });
+        c.turns.push(Turn { user: true, text: u, tone: None, by_ai: false, note: None, speaker: None, pace: None, mood: None, deltas: Vec::new(), delta_reasons: Vec::new(), quote: None, show: None, suggested_offer: None });
     }
     if let Some(r) = reply {
         let speaker = c.room.as_ref().and_then(|room| {
@@ -1264,7 +1332,7 @@ pub fn note_in(career: &mut Career, conv_id: u32, user_line: Option<String>, rep
             room.members.iter().find(|m| m.who == focus && !m.left).map(|m| m.name.clone())
         });
         let note = log.as_ref().map(|l| l.text.clone()).filter(|t| *t != r);
-        c.turns.push(Turn { user: false, text: r, tone: None, by_ai: false, note, speaker, pace: None, mood: None, deltas: Vec::new(), quote: None, show: None, suggested_offer: None });
+        c.turns.push(Turn { user: false, text: r, tone: None, by_ai: false, note, speaker, pace: None, mood: None, deltas: Vec::new(), delta_reasons: Vec::new(), quote: None, show: None, suggested_offer: None });
     }
     if let Some(l) = log {
         c.log.push(l);
@@ -1467,20 +1535,20 @@ pub fn classify(kind: Kind, text: &str) -> Approach {
 // ------------------------------------------------------------- outcomes
 
 #[derive(Debug, Clone, Default)]
-struct Outcome {
-    mood: i32,
-    trust: i32,
-    respect: i32,
-    concession: u8,
-    fee_adj: i32,
-    interest_adj: i32,
+pub(crate) struct Outcome {
+    pub(crate) mood: i32,
+    pub(crate) trust: i32,
+    pub(crate) respect: i32,
+    pub(crate) concession: u8,
+    pub(crate) fee_adj: i32,
+    pub(crate) interest_adj: i32,
     reveal: Option<u32>,
     bluff: Option<String>,
-    squad: i32,
+    pub(crate) squad: i32,
     board: f32,
     promise: bool,
     end: bool,
-    key: &'static str,
+    pub(crate) key: &'static str,
     /// The fact or name a template refers to.
     subject: String,
     /// A scout is sent to watch a player or a club.
@@ -2212,8 +2280,14 @@ fn led_extra(world: &World, career: &Career, conv: &Conversation, text: &str, ap
     if let Some(a) = approach.filter(|a| *a != Approach::Other) {
         extra.push_str(&format!("The manager chose to: {}.", a.label_for(conv.kind).to_lowercase()));
     }
-    if let Some(t) = user_tone {
+    if let Some(t) = user_tone.filter(|t| !t.eq_ignore_ascii_case("auto") && !t.trim().is_empty()) {
         extra.push_str(&format!("\nThe manager delivered this in a {t} tone (judge whether that tone fits their words and your personality)."));
+    }
+    if conv.confidential || super::quick::mentions_confidential(text) {
+        extra.push_str("\nThe manager asked to keep this conversation confidential / private.");
+    }
+    if conv.micro {
+        extra.push_str("\nThis is a brief passing exchange (1-2 turns) — answer naturally and concisely.");
     }
     let now: Vec<Mention> = mentions::parse(world, career, text);
     if !now.is_empty() {
@@ -2257,12 +2331,22 @@ fn led_extra(world: &World, career: &Career, conv: &Conversation, text: &str, ap
     if sulking {
         extra.push_str("\nYou are fed up and sulking: answer in a few cold words.");
     }
-    let patience = match conv.patience {
-        p if p <= 2 => "nearly out of patience",
-        p if p * 2 <= conv.patience_max => "getting a bit impatient",
-        _ => "happy to keep talking",
+    let user_turns = conv.turns.iter().filter(|t| t.user).count();
+    let working = super::quick::is_working_session(world, career, conv);
+    let mood_cue = if conv.micro {
+        "in a brief passing word"
+    } else if working && conv.tension <= 1 {
+        "focused and happy to collaborate"
+    } else if conv.tension >= 3 {
+        "frustrated and losing patience"
+    } else if super::room::is_running_low(conv.patience, conv.patience_max, user_turns, conv.tension) {
+        if conv.tension <= 0 { "ready to start wrapping up soon, though still polite" } else { "wearing thin and nearly out of patience" }
+    } else if conv.tension >= 1 {
+        "a bit guarded"
+    } else {
+        "happy to keep talking"
     };
-    extra.push_str(&format!("\nYou are {patience}."));
+    extra.push_str(&format!("\nYou are {mood_cue}."));
     extra.trim_start().to_string()
 }
 
@@ -2315,7 +2399,12 @@ fn turn_extra(world: &World, career: &Career, conv: &Conversation, text: &str, o
     if sulking {
         extra.push_str("\nYou are fed up and sulking: answer in a few cold words.");
     }
-    if !matches!(conv.kind, Kind::Press { .. }) && conv.patience <= 2 {
+    let user_turns = conv.turns.iter().filter(|t| t.user).count();
+    if !matches!(conv.kind, Kind::Press { .. })
+        && !conv.micro
+        && !super::quick::is_working_session(world, career, conv)
+        && super::room::is_running_low(conv.patience, conv.patience_max, user_turns, conv.tension)
+    {
         extra.push_str("\nYou are losing patience with this conversation; you may end it with intent {\"kind\": \"end\"}.");
     }
     extra
@@ -2436,9 +2525,15 @@ pub fn apply_led_with_context(
 ) -> Result<ConversationView, String> {
     let i = conv_index(career, conv_id)?;
     let (legacy_tone, clean_text) = parse_user_tone(text);
-    let user_tone = explicit_tone.filter(|s| !s.trim().is_empty()).or(legacy_tone);
+    let user_tone = explicit_tone
+        .filter(|s| !s.trim().is_empty() && !s.eq_ignore_ascii_case("auto"))
+        .or(legacy_tone.filter(|s| !s.eq_ignore_ascii_case("auto")));
     if career.talk.conversations[i].presser.is_some() {
         return super::press::apply(world, career, conv_id, clean_text, approach, ai, led && super::press::ai_decides());
+    }
+    if !career.talk.conversations[i].confidential && super::quick::mentions_confidential(clean_text) {
+        career.talk.conversations[i].confidential = true;
+        career.talk.conversations[i].log.push(LogEntry { kind: LogKind::Info, text: "Asked to keep this conversation confidential.".into() });
     }
     let led = led && ai.is_some();
     let mentioned = with_mentions(world, career, &career.talk.conversations[i], clean_text);
@@ -2472,6 +2567,8 @@ pub fn apply_led_with_context(
     let mut npc_ends = false;
     let mut npc_show: Option<super::screen::ScreenCue> = None;
     let mut npc_offer: Option<super::verdict::SuggestedOffer> = None;
+    let mut v_resolved: Option<String> = None;
+    let mut made_promise_or_action = o.promise;
     let conv_target_player = match conv.kind {
         Kind::Player { player } | Kind::Agent { player } | Kind::Guardian { player } | Kind::ClubRep { player, .. } => Some(player),
         _ => screen_ctx.and_then(|ctx| ctx.prospect_id),
@@ -2490,6 +2587,10 @@ pub fn apply_led_with_context(
             .or(recovered_changes.as_ref())
             .and_then(|c| super::verdict::read(c, conv.kind));
         if let Some(v) = verdict {
+            v_resolved = v.resolved.clone();
+            if v.promise.is_some() || v.grant_leave.is_some() || v.training_adjust.is_some() || v.extra_training.is_some() || v.action.is_some() || v.contract_interest {
+                made_promise_or_action = true;
+            }
             if let Some(draft) = v.show_screen.as_ref() {
                 npc_show = super::screen::resolve_cue(world, career, &conv, &draft.target, draft.reason.clone());
             }
@@ -2868,48 +2969,92 @@ pub fn apply_led_with_context(
             _ => {}
         }
     }
-    // Patience: each exchange costs some; repeating yourself or the wrong
-    // setting costs more. When it runs out, what happens depends on who they
-    // are and how serious the talk is (see [`super::room::react`]).
+    // Hybrid patience & tension: split session time from emotional friction.
+    // - Working sessions (own club staff) don't drain on normal questions.
+    // - Micro-encounters naturally wrap up after 2 exchanges with no penalty.
+    // - No double-dipping between rule negative-outcome cost and LLM patience verdict.
+    // - Good talks reaching time limit get a WarmWrap (zero goodwill/memory cost).
     let mut extra_turns: Vec<Turn> = Vec::new();
     let mut curt = false;
     let mut suffix: Option<String> = None;
-    if !matches!(conv.kind, Kind::Press { .. }) && !close {
+    let mut warm_wrapped = false;
+    let user_turns_now = conv.turns.iter().filter(|t| t.user).count() + 1;
+    let working = super::quick::is_working_session(world, career, &conv);
+    if conv.micro && !close {
+        if user_turns_now >= 2 {
+            close = true;
+            notes.push("You head on — brief word done.".into());
+        }
+    } else if !matches!(conv.kind, Kind::Press { .. }) && !close {
         use super::room::{self as rm, Reaction};
         let gravity = rm::gravity(world, career, &conv);
         let seed = hash_str(&format!("strain-{}-{}", conv.id, conv.turns.len()));
         let title = conv.room.as_ref().map(|r| r.title.clone());
-        let mut cost = 1;
+
+        let negative_outcome = o.mood < 0 || o.trust < 0 || o.respect < 0 || o.squad < 0;
+        let positive_outcome = o.mood > 0 || o.trust > 0 || o.respect > 0 || o.squad > 0 || led_patience > 0;
+
+        // Reactive tension (-5 warm/engaged .. +5 frustrated/angry).
+        let mut t_delta: i32 = 0;
+        if o.key == "repeat" {
+            t_delta += 1;
+        }
+        if negative_outcome || led_patience < 0 {
+            t_delta += if led_patience <= -2 || o.mood <= -3 || o.trust <= -3 { 2 } else { 1 };
+        } else if positive_outcome {
+            t_delta -= 1;
+        }
+        if conv.fit < 0.8 && !positive_outcome {
+            t_delta += 1;
+        }
+        let next_tension = (conv.tension + t_delta).clamp(-5, 5);
+        career.talk.conversations[i].tension = next_tension;
+
+        // Session length / patience cost without double-dipping.
+        let mut cost = if working { 0 } else { 1 };
+        // Productive turns in a good talk don't prematurely tick down before a soft cap.
+        if !working && positive_outcome && next_tension <= 0 && conv.strain == 0 && user_turns_now < (conv.patience_max as usize).max(4) {
+            cost = 0;
+        }
         if o.key == "repeat" {
             cost += 1;
         }
-        if conv.fit < 0.8 {
+        if conv.fit < 0.8 && !working {
             cost += 1;
         }
-        // They did not like what they heard: patience goes faster.
-        if o.mood < 0 || o.trust < 0 || o.respect < 0 || o.squad < 0 {
+        // Avoid double-dipping: if AI-led already returned an explicit negative/positive patience shift,
+        // don't ALSO charge the rule negative_outcome penalty on top.
+        if negative_outcome && !(led && led_patience != 0) {
             cost += 1;
         }
-        // A restless room drains faster.
-        if conv.strain > 0 {
+        if conv.strain > 0 && next_tension > 0 {
             cost += 1;
         }
-        // The model can say the talk is going well (+) or wearing thin (-).
-        let left = (conv.patience - cost + led_patience).min(conv.patience_max);
+        let effective_led = if working && led_patience > 0 { 0 } else { led_patience };
+        let left = (conv.patience - cost + effective_led).min(conv.patience_max);
         career.talk.conversations[i].patience = left.max(0);
         if conv.room.is_some() {
-            // The one who answered uses up their own patience too.
+            // The one who answered uses up their own patience & tension too (synced with led_patience).
             if let Some(idx) = speaker {
-                let (who, mname, strain, empty) = {
+                let (who, mname, strain, mtension, empty) = {
                     let m = &mut career.talk.conversations[i].room.as_mut().unwrap().members[idx];
-                    m.patience = (m.patience - cost).max(0);
+                    m.tension = (m.tension + t_delta).clamp(-5, 5);
+                    let m_left = (m.patience - cost + effective_led).min(m.patience_max).max(0);
+                    m.patience = m_left;
                     if m.patience == 0 {
                         m.strain = m.strain.saturating_add(1);
                     }
-                    (m.who, m.name.clone(), m.strain, m.patience == 0)
+                    (m.who, m.name.clone(), m.strain, m.tension, m.patience == 0)
                 };
                 if empty {
-                    let r = rm::react(world, career, who, strain, gravity, false, rm::chair(&conv, who));
+                    let r = if strain == 1 && mtension <= 1 {
+                        Reaction::WarmWrap
+                    } else {
+                        rm::react(world, career, who, strain, gravity, false, rm::chair(&conv, who))
+                    };
+                    if r == Reaction::WarmWrap {
+                        warm_wrapped = true;
+                    }
                     {
                         let m = &mut career.talk.conversations[i].room.as_mut().unwrap().members[idx];
                         m.state = Some(r.state().into());
@@ -2936,8 +3081,7 @@ pub fn apply_led_with_context(
                 career.talk.conversations[i].log.push(LogEntry { kind: LogKind::Warning, text: "Everyone has left the meeting.".into() });
                 close = true;
             } else if !close && left <= 0 {
-                // The room as a whole has had enough: first someone suggests
-                // wrapping up; then it gets restless; then the lead closes it.
+                // The room as a whole has reached its natural time or patience limit.
                 let strain = conv.strain.saturating_add(1);
                 career.talk.conversations[i].strain = strain;
                 let room = career.talk.conversations[i].room.clone().unwrap();
@@ -2950,28 +3094,45 @@ pub fn apply_led_with_context(
                 if let Some((lead, lname)) = voice {
                     let tol = rm::tolerance(world, career, lead, gravity);
                     if strain == 1 {
+                        let first_react = if next_tension <= 1 { Reaction::WarmWrap } else { Reaction::Nudge };
+                        let is_warm = first_react == Reaction::WarmWrap;
+                        if is_warm {
+                            warm_wrapped = true;
+                        }
                         extra_turns.push(Turn {
                             user: false,
-                            text: rm::line(Reaction::Nudge, lead, true, seed).into(),
+                            text: rm::line(first_react, lead, true, seed).into(),
                             tone: Some("aside".into()),
                             by_ai: false,
-                            note: Some("The room wants to wrap up. Carrying on will cost some goodwill.".into()),
+                            note: Some(if is_warm {
+                                "Good point to wrap up the meeting — no goodwill lost.".into()
+                            } else {
+                                "The room wants to wrap up. Carrying on will cost some goodwill.".into()
+                            }),
                             speaker: Some(lname.clone()),
                             pace: None,
-                            mood: Some(-1),
+                            mood: Some(if is_warm { 1 } else { -1 }),
                             deltas: Vec::new(),
+                            delta_reasons: Vec::new(),
                             quote: None,
                             show: None,
                             suggested_offer: None,
                         });
-                        rm::cost(world, career, lead, Reaction::Nudge, title.as_deref());
-                        career.talk.conversations[i].state = Some("wants to wrap up".into());
+                        rm::cost(world, career, lead, first_react, title.as_deref());
+                        career.talk.conversations[i].state = Some(first_react.state().into());
                         if let Some(m) = career.talk.conversations[i].room.as_mut().and_then(|r| r.members.iter_mut().find(|m| m.who == lead)) {
                             if m.state.is_none() {
-                                m.state = Some("wants to wrap up".into());
+                                m.state = Some(first_react.state().into());
                             }
                         }
-                        career.talk.conversations[i].log.push(LogEntry { kind: LogKind::Warning, text: format!("{lname} asked to wrap the meeting up.") });
+                        career.talk.conversations[i].log.push(LogEntry {
+                            kind: if is_warm { LogKind::Info } else { LogKind::Warning },
+                            text: if is_warm {
+                                format!("{lname} suggested wrapping up on a good note.")
+                            } else {
+                                format!("{lname} asked to wrap the meeting up.")
+                            },
+                        });
                     } else if i32::from(strain) <= tol + 1 {
                         notes.push(rm::restless(seed).to_string());
                         career.talk.conversations[i].state = Some("restless".into());
@@ -2997,6 +3158,7 @@ pub fn apply_led_with_context(
                             pace: None,
                             mood: Some(-2),
                             deltas: Vec::new(),
+                            delta_reasons: Vec::new(),
                             quote: None,
                             show: None,
                             suggested_offer: None,
@@ -3014,7 +3176,7 @@ pub fn apply_led_with_context(
                         close = true;
                     }
                 }
-            } else if left <= 2 && conv.strain == 0 {
+            } else if !working && rm::is_running_low(left, conv.patience_max, user_turns_now, next_tension) && conv.strain == 0 {
                 notes.push(rm::restless(seed).to_string());
             }
         } else if left <= 0 || npc_ends {
@@ -3025,36 +3187,53 @@ pub fn apply_led_with_context(
             let r = if npc_ends {
                 if phone {
                     Reaction::HangUp
+                } else if next_tension >= 3 {
+                    Reaction::Storm
                 } else {
                     Reaction::Excuse
                 }
+            } else if strain == 1 && next_tension <= 1 {
+                Reaction::WarmWrap
             } else {
                 rm::react(world, career, who, strain, gravity, phone, rm::chair(&conv, who))
             };
+            if r == Reaction::WarmWrap {
+                warm_wrapped = true;
+            }
             rm::cost(world, career, who, r, None);
             career.talk.conversations[i].state = Some(r.state().into());
             notes.push(rm::sight(r, &conv.with_name, phone));
             if r.leaves() {
                 suffix = Some(rm::line(r, who, false, seed).to_string());
                 career.talk.conversations[i].ended_by_them = true;
-                career.talk.conversations[i].log.push(LogEntry { kind: LogKind::Warning, text: format!("{} ended the conversation.", conv.with_name) });
+                career.talk.conversations[i].log.push(LogEntry {
+                    kind: LogKind::Warning,
+                    text: format!("{} ended the conversation.", conv.with_name),
+                });
                 close = true;
             } else if r == Reaction::Sulk {
                 curt = true;
+            } else if r == Reaction::WarmWrap {
+                suffix = Some(rm::line(r, who, false, seed).to_string());
+                career.talk.conversations[i].log.push(LogEntry {
+                    kind: LogKind::Info,
+                    text: format!("{} is happy to wrap up whenever you're ready.", conv.with_name),
+                });
             } else {
                 suffix = Some(rm::line(r, who, false, seed).to_string());
                 career.talk.conversations[i]
                     .log
                     .push(LogEntry { kind: LogKind::Warning, text: format!("{} wants to finish. Carrying on will cost some goodwill.", conv.with_name) });
             }
-        } else if left <= 2 && conv.strain == 0 {
+        } else if !working && rm::is_running_low(left, conv.patience_max, user_turns_now, next_tension) && conv.strain == 0 {
             let seed = hash_str(&format!("low-{}-{}", conv.id, conv.turns.len()));
             notes.push(rm::running_low(world, conv.with, &conv.with_name, phone, seed));
         }
     }
     // How they took it, for the mood ring (the press room shows each
     // reporter's warmth instead).
-    let felt = (!matches!(conv.kind, Kind::Press { .. })).then(|| reaction(o.mood, o.trust, o.respect, o.squad, curt || suffix.is_some()));
+    let strained_for_mood = curt || (suffix.is_some() && !warm_wrapped);
+    let felt = (!matches!(conv.kind, Kind::Press { .. })).then(|| reaction(o.mood, o.trust, o.respect, o.squad, strained_for_mood));
     if curt && !by_ai {
         reply = super::room::line(super::room::Reaction::Sulk, conv.with, conv.room.is_some(), hash_str(&format!("curt-{}-{}", conv.id, conv.turns.len())))
             .to_string();
@@ -3089,6 +3268,7 @@ pub fn apply_led_with_context(
                     pace: None,
                     mood: Some(asd.mood.signum() as i8),
                     deltas: Vec::new(),
+                    delta_reasons: Vec::new(),
                     quote: None,
                     show: None,
                     suggested_offer: None,
@@ -3098,6 +3278,7 @@ pub fn apply_led_with_context(
     }
     let next_board = super::screen::BoardSnapshot::capture(world, career);
     let next_deal = super::screen::DealSnapshot::capture(career, screen_ctx);
+    let said_lower = said.to_lowercase();
     {
         let c = &mut career.talk.conversations[i];
         c.board_snapshot = Some(next_board);
@@ -3107,6 +3288,7 @@ pub fn apply_led_with_context(
         if a != Approach::Other && !c.used.contains(&a) {
             c.used.push(a);
         }
+        super::quick::update_resolution(c, v_resolved.as_deref(), a, &o, made_promise_or_action, &said_lower);
         c.turns.push(Turn {
             user: true,
             text: said,
@@ -3117,6 +3299,7 @@ pub fn apply_led_with_context(
             pace: None,
             mood: None,
             deltas: Vec::new(),
+            delta_reasons: Vec::new(),
             quote: None,
             show: user_show,
             suggested_offer: None,
@@ -3156,6 +3339,7 @@ pub fn apply_led_with_context(
         if o.interest_adj != 0 {
             turn_deltas.push(("Interest".into(), o.interest_adj));
         }
+        let reasons = super::quick::delta_reasons(world, &conv, &o, &turn_deltas, made_promise_or_action, strained_for_mood);
         c.turns.push(Turn {
             user: false,
             text: reply,
@@ -3166,6 +3350,7 @@ pub fn apply_led_with_context(
             pace,
             mood: felt,
             deltas: turn_deltas,
+            delta_reasons: reasons,
             quote: None,
             show: npc_show,
             suggested_offer: npc_offer,
@@ -4205,6 +4390,10 @@ fn close(world: &World, career: &mut Career, conv_id: u32, cut_short: bool) -> R
         super::press::closing(world, career, conv_id);
     }
     remember_talk(world, career, &c, topic);
+    let ripple_logs = super::quick::apply_ripples_and_leaks(world, career, &c);
+    for (kind, text) in ripple_logs {
+        career.talk.conversations[i].log.push(LogEntry { kind, text });
+    }
     career.talk.conversations[i].summary = Some(summary);
     let c = career.talk.conversations[i].clone();
     Ok(view(world, career, &c))
@@ -4429,6 +4618,7 @@ pub fn walk_out(world: &World, career: &mut Career, conv_id: u32) -> Result<Conv
             pace: None,
             mood: None,
             deltas: Vec::new(),
+            delta_reasons: Vec::new(),
             quote: None,
             show: None,
             suggested_offer: None,
@@ -4481,6 +4671,7 @@ fn member(world: &World, career: &Career, who: Who, urgent: bool) -> Member {
         state: None,
         ai_moved: BTreeMap::new(),
         mood_moved: 0,
+        tension: 0,
     }
 }
 
@@ -4538,6 +4729,7 @@ pub fn open_meeting(world: &World, career: &mut Career, e: &agenda::Entry) -> Re
     let lead_name = name(world, career, lead);
     let method = if base == Kind::Team { Method::TeamMeeting } else { Method::FaceToFace };
     let patience = lead_patience * 2;
+    let is_club_staff_meeting = matches!(e.kind, agenda::Kind::ClubMeeting);
     let mut conv = Conversation {
         id,
         kind: base,
@@ -4588,6 +4780,13 @@ pub fn open_meeting(world: &World, career: &mut Career, e: &agenda::Entry) -> Re
         ai_moved: BTreeMap::new(),
         board_snapshot: Some(super::screen::BoardSnapshot::capture(world, career)),
         deal_snapshot: None,
+        tension: 0,
+        working_session: is_club_staff_meeting,
+        confidential: false,
+        resolution: super::quick::Resolution::None,
+        resolution_note: None,
+        micro: false,
+        micro_label: None,
     };
     let mut rng = Rng::new(career.seed ^ hash_str(&format!("conv-{id}-open")));
     let key = match base {
@@ -4606,6 +4805,7 @@ pub fn open_meeting(world: &World, career: &mut Career, e: &agenda::Entry) -> Re
         pace: None,
         mood: None,
         deltas: Vec::new(),
+        delta_reasons: Vec::new(),
         quote: None,
         show: None,
         suggested_offer: None,
@@ -4688,6 +4888,13 @@ pub fn start_mediation(world: &World, career: &mut Career, player_a: Id, player_
         ai_moved: BTreeMap::new(),
         board_snapshot: Some(super::screen::BoardSnapshot::capture(world, career)),
         deal_snapshot: None,
+        tension: 0,
+        working_session: false,
+        confidential: true,
+        resolution: super::quick::Resolution::Open,
+        resolution_note: Some("Mediation".into()),
+        micro: false,
+        micro_label: None,
     };
     conv.turns.push(Turn {
         user: false,
@@ -4699,6 +4906,7 @@ pub fn start_mediation(world: &World, career: &mut Career, player_a: Id, player_
         pace: None,
         mood: None,
         deltas: Vec::new(),
+        delta_reasons: Vec::new(),
         quote: None,
         show: None,
         suggested_offer: None,
@@ -4713,6 +4921,7 @@ pub fn start_mediation(world: &World, career: &mut Career, player_a: Id, player_
         pace: None,
         mood: None,
         deltas: Vec::new(),
+        delta_reasons: Vec::new(),
         quote: None,
         show: None,
         suggested_offer: None,
@@ -4755,6 +4964,7 @@ pub fn note_raised(career: &mut Career, conv_id: u32, topic: agenda::Topic, item
         pace: None,
         mood: None,
         deltas: Vec::new(),
+        delta_reasons: Vec::new(),
         quote: None,
         show: None,
         suggested_offer: None,
@@ -4769,12 +4979,20 @@ pub fn note_raised(career: &mut Career, conv_id: u32, topic: agenda::Topic, item
         pace: None,
         mood: None,
         deltas: Vec::new(),
+        delta_reasons: Vec::new(),
         quote: None,
         show: super::screen::cue_for_topic(topic),
         suggested_offer: None,
     });
     c.log.push(LogEntry { kind: LogKind::Action, text: format!("{item}: {outcome}") });
+    // Agenda-aware pacing: advancing to a new agenda item refreshes room attention.
+    c.patience = (c.patience + 3).min(c.patience_max);
+    c.tension = (c.tension - 1).max(-5);
     if let Some(r) = c.room.as_mut() {
+        for m in r.members.iter_mut().filter(|m| !m.left) {
+            m.patience = (m.patience + 2).min(m.patience_max);
+            m.tension = (m.tension - 1).max(-5);
+        }
         if !r.raised_topics.contains(&topic) {
             r.raised_topics.push(topic);
         }
@@ -4875,4 +5093,247 @@ pub fn pin(world: &World, career: &mut Career, conv_id: u32, who: Option<Who>) -
     room.pinned = who;
     let c = c.clone();
     Ok(view(world, career, &c))
+}
+
+/// Toggles confidentiality on an open non-press conversation.
+pub fn set_confidential(world: &World, career: &mut Career, conv_id: u32, confidential: bool) -> Result<ConversationView, String> {
+    let i = conv_index(career, conv_id)?;
+    let c = &mut career.talk.conversations[i];
+    if matches!(c.kind, Kind::Press { .. }) {
+        return Err("Press conferences are on the record.".into());
+    }
+    if c.confidential != confidential {
+        c.confidential = confidential;
+        c.log.push(LogEntry {
+            kind: LogKind::Info,
+            text: if confidential {
+                "Marked confidential — asked to keep this between you.".into()
+            } else {
+                "Confidentiality lifted — normal club discussion.".into()
+            },
+        });
+    }
+    let c = c.clone();
+    Ok(view(world, career, &c))
+}
+
+/// Pulls another club staff member or player directly into an active 1-on-1 or room
+/// without closing the conversation.
+pub fn bring_into_room(world: &World, career: &mut Career, conv_id: u32, who: Who) -> Result<ConversationView, String> {
+    let i = conv_index(career, conv_id)?;
+    if matches!(career.talk.conversations[i].kind, Kind::Press { .. }) {
+        return Err("Cannot pull someone into a press conference.".into());
+    }
+    if career.talk.conversations[i].micro {
+        return Err("Too brief for a group chat — open a full conversation to bring others in.".into());
+    }
+    let already = career.talk.conversations[i].with == who
+        || career.talk.conversations[i].room.as_ref().is_some_and(|r| r.members.iter().any(|m| m.who == who));
+    if already {
+        return Err("They are already part of this conversation.".into());
+    }
+    let newcomer = member(world, career, who, career.talk.conversations[i].urgent);
+    let newcomer_name = newcomer.name.clone();
+    let newcomer_role = newcomer.role.clone();
+    let phone = career.talk.conversations[i].method == Method::Phone;
+
+    // Promote 1-on-1 into a Room if needed, or append to existing Room.
+    if career.talk.conversations[i].room.is_none() {
+        let orig_who = career.talk.conversations[i].with;
+        let orig_kind = career.talk.conversations[i].kind;
+        let orig_name = career.talk.conversations[i].with_name.clone();
+        let mut orig_member = member(world, career, orig_who, career.talk.conversations[i].urgent);
+        // Carry over per-chat caps & tension so promoting a 1-on-1 does not reset limits.
+        orig_member.ai_moved = career.talk.conversations[i].ai_moved.clone();
+        orig_member.mood_moved = career.talk.conversations[i].mood_moved;
+        orig_member.tension = career.talk.conversations[i].tension;
+        orig_member.patience = career.talk.conversations[i].patience.min(orig_member.patience_max);
+        let new_max = (career.talk.conversations[i].patience_max.max(newcomer.patience) * 2).clamp(10, 20);
+        let title = if phone {
+            format!("Conference call: {orig_name} & {newcomer_name}")
+        } else {
+            format!("Room: {orig_name} & {newcomer_name}")
+        };
+        let c = &mut career.talk.conversations[i];
+        c.patience_max = new_max;
+        c.patience = (c.patience + 4).min(new_max);
+        c.room = Some(Room {
+            entry: 0,
+            title,
+            base: orig_kind,
+            members: vec![orig_member, newcomer],
+            lead: orig_who,
+            raised: None,
+            raised_topics: Vec::new(),
+            pinned: Some(who),
+            addressed: Some(who),
+            last_speaker: Some(who),
+            how: None,
+        });
+    } else {
+        let c = &mut career.talk.conversations[i];
+        if let Some(r) = c.room.as_mut() {
+            r.members.push(newcomer);
+            r.pinned = Some(who);
+            r.addressed = Some(who);
+            r.last_speaker = Some(who);
+        }
+        c.patience = (c.patience + 2).min(c.patience_max);
+    }
+    // Recompute working_session: stays true only if all members in the room are own club staff.
+    let all_own_staff = career.talk.conversations[i].room.as_ref().is_some_and(|r| {
+        !r.members.is_empty()
+            && r.members.iter().all(|m| match m.who {
+                Who::Staff(sid) => world.staff.iter().any(|s| s.id == sid && s.club_id == Some(career.club_id)),
+                _ => false,
+            })
+    });
+    career.talk.conversations[i].working_session = all_own_staff;
+
+    let stage_text = if phone {
+        format!("{newcomer_name} ({newcomer_role}) joins the call.")
+    } else {
+        format!("{newcomer_name} ({newcomer_role}) steps into the room.")
+    };
+    let greeting = if phone {
+        "Hi boss — I'm on the line. Catch me up?"
+    } else {
+        "You called for me, boss? What are we looking at?"
+    };
+    {
+        let c = &mut career.talk.conversations[i];
+        c.with = who;
+        c.with_name = newcomer_name.clone();
+        c.turns.push(Turn {
+            user: false,
+            text: stage_text.clone(),
+            tone: Some("room".into()),
+            by_ai: false,
+            note: None,
+            speaker: None,
+            pace: None,
+            mood: None,
+            deltas: Vec::new(),
+            delta_reasons: Vec::new(),
+            quote: None,
+            show: None,
+            suggested_offer: None,
+        });
+        c.turns.push(Turn {
+            user: false,
+            text: greeting.into(),
+            tone: None,
+            by_ai: false,
+            note: None,
+            speaker: Some(newcomer_name),
+            pace: None,
+            mood: None,
+            deltas: Vec::new(),
+            delta_reasons: Vec::new(),
+            quote: None,
+            show: None,
+            suggested_offer: None,
+        });
+        c.log.push(LogEntry { kind: LogKind::Info, text: stage_text });
+    }
+    let c = career.talk.conversations[i].clone();
+    Ok(view(world, career, &c))
+}
+
+/// Starts a brief 1–2 exchange tunnel / touchline / training-ground micro-encounter
+/// with zero diary time cost and no patience bar.
+pub fn start_micro_encounter(world: &World, career: &mut Career, enc: &super::quick::MicroEncounter) -> Result<u32, String> {
+    if career.sacked {
+        return Err("This career is over.".into());
+    }
+    let kind = match enc.who {
+        Who::Player(player) => Kind::Player { player },
+        Who::Staff(staff) => Kind::Staff { staff },
+        Who::Owner(owner) => Kind::Owner { owner },
+        Who::Agent(a) => {
+            let pid = world.players.iter().find(|p| p.agent_id == Some(a)).map(|p| p.id).unwrap_or(0);
+            Kind::Agent { player: pid }
+        }
+        _ => return Err("Cannot start a passing encounter with that person.".into()),
+    };
+    let id = career.talk.next_conv;
+    career.talk.next_conv += 1;
+    let mut conv = Conversation {
+        id,
+        kind,
+        with: enc.who,
+        with_name: enc.who_name.clone(),
+        date: career.date,
+        turns: vec![],
+        open: true,
+        used: vec![],
+        mood_moved: 0,
+        concession: 0,
+        revealed: vec![],
+        questions: vec![],
+        quotes: vec![],
+        summary: None,
+        promised: false,
+        method: Method::FaceToFace,
+        subject: enc.subject,
+        place: comms::place_now(career),
+        urgent: false,
+        patience: 4,
+        patience_max: 4,
+        refused: None,
+        ended_by_them: false,
+        mentions: vec![],
+        log: vec![LogEntry { kind: LogKind::Info, text: format!("{}: {}", enc.setting, enc.title) }],
+        request: None,
+        negotiation: None,
+        fit: 1.15,
+        timed: false,
+        room: None,
+        walked_out: false,
+        strain: 0,
+        state: None,
+        presser: None,
+        ai_moved: BTreeMap::new(),
+        board_snapshot: None,
+        deal_snapshot: None,
+        tension: 0,
+        working_session: false,
+        confidential: false,
+        resolution: super::quick::Resolution::None,
+        resolution_note: None,
+        micro: true,
+        micro_label: Some(enc.setting.clone()),
+    };
+    conv.turns.push(Turn {
+        user: false,
+        text: format!("{} — {}", enc.setting, enc.teaser),
+        tone: Some("room".into()),
+        by_ai: false,
+        note: None,
+        speaker: None,
+        pace: None,
+        mood: None,
+        deltas: Vec::new(),
+        delta_reasons: Vec::new(),
+        quote: None,
+        show: None,
+        suggested_offer: None,
+    });
+    conv.turns.push(Turn {
+        user: false,
+        text: enc.opener.clone(),
+        tone: None,
+        by_ai: false,
+        note: None,
+        speaker: None,
+        pace: None,
+        mood: None,
+        deltas: Vec::new(),
+        delta_reasons: Vec::new(),
+        quote: None,
+        show: None,
+        suggested_offer: None,
+    });
+    push_conv(career, conv);
+    Ok(id)
 }

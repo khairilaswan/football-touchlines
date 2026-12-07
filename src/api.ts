@@ -267,6 +267,15 @@ export const api = {
   /** Start a two-player mediation / mentoring meeting in the manager's office. */
   talkStartMediation: (playerA: Id, playerB: Id, reason?: string | null) =>
     invoke<TalkView>("talk_start_mediation", { playerA, playerB, reason: reason ?? null }),
+  talkSetConfidential: (id: number, confidential: boolean) =>
+    invoke<TalkView>("talk_set_confidential", { id, confidential }),
+  talkBringIn: (id: number, who: Who) => invoke<TalkView>("talk_bring_in", { id, who }),
+  talkQuickWordPresets: (who: Who) => invoke<import("./types").QuickWordPreset[]>("talk_quick_word_presets", { who }),
+  talkQuickWord: (who: Who, text: string) => invoke<import("./types").QuickWordReply>("talk_quick_word", { who, text }),
+  talkMicroEncounters: (tunnel?: { top_player: Id | null; low_player: Id | null; subbed_player: Id | null; won: boolean; lost: boolean } | null) =>
+    invoke<import("./types").MicroEncounter[]>("talk_micro_encounters", { tunnel: tunnel ?? null }),
+  talkStartMicro: (encounter: import("./types").MicroEncounter) =>
+    invoke<TalkView>("talk_start_micro", { encounter }),
   talkList: () => invoke<TalkSummary[]>("talk_list"),
   talkGet: (id: number) => invoke<TalkView>("talk_get", { id }),
   knowledgePeople: (query: string) => invoke<Person[]>("knowledge_people", { query }),

@@ -8,7 +8,7 @@ import { commsApi, METHOD_LABEL, PLACE_LABEL, SUBJECT_LABEL, whoKey } from "./ap
 import NegotiationDialog from "./NegotiationDialog";
 import StartTalkDialog from "./StartTalkDialog";
 import { LIVE, type CommsView, type Contact, type Opening } from "./types";
-import type { Id, TalkKind, TalkSummary } from "../types";
+import type { Id, MicroEncounter, QuickWordPreset, QuickWordReply, TalkKind, TalkSummary, TalkView } from "../types";
 import "./comms.css";
 
 type View = "people" | "requests" | "promises" | "contracts" | "public" | "history";
@@ -45,9 +45,15 @@ export default function CommsPanel({ refresh, onChange }: { refresh: number; onC
   const [tab, setTab] = useState<View>("people");
   const [filter, setFilter] = useState("");
   const [contact, setContact] = useState<{ c: Contact; initial?: Partial<Opening> } | null>(null);
-  const [chat, setChat] = useState<{ kind: TalkKind; opening?: Opening; resumeId?: number } | null>(null);
+  const [chat, setChat] = useState<{ kind: TalkKind; opening?: Opening; resumeId?: number; initialView?: TalkView } | null>(null);
   const [neg, setNeg] = useState<number | null>(null);
   const [talks, setTalks] = useState<TalkSummary[]>([]);
+  const [encounters, setEncounters] = useState<MicroEncounter[]>([]);
+  const [quickTarget, setQuickTarget] = useState<Contact | null>(null);
+  const [quickPresets, setQuickPresets] = useState<QuickWordPreset[]>([]);
+  const [quickText, setQuickText] = useState("");
+  const [quickBusy, setQuickBusy] = useState(false);
+  const [quickReply, setQuickReply] = useState<QuickWordReply | null>(null);
   const [mediateOpen, setMediateOpen] = useState(false);
   const [medA, setMedA] = useState<Id | "">("");
   const [medB, setMedB] = useState<Id | "">("");
@@ -65,6 +71,10 @@ export default function CommsPanel({ refresh, onChange }: { refresh: number; onC
       .talkList()
       .then(setTalks)
       .catch(() => {});
+    api
+      .talkMicroEncounters(null)
+      .then(setEncounters)
+      .catch(() => setEncounters([]));
   }, [refresh, stamp]);
 
   useEffect(() => {
@@ -99,6 +109,45 @@ export default function CommsPanel({ refresh, onChange }: { refresh: number; onC
     .filter((c) => c.group === "squad" && c.who.kind === "player")
     .map((c) => ({ id: (c.who as { kind: "player"; id: Id }).id, name: c.name, role: c.role, mood: c.mood }));
   const q = filter.trim().toLowerCase();
+
+  const openQuickWord = (c: Contact) => {
+    setError(null);
+    setQuickTarget(c);
+    setQuickReply(null);
+    setQuickText("");
+    setQuickPresets([]);
+    api
+      .talkQuickWordPresets(c.who)
+      .then(setQuickPresets)
+      .catch(() => setQuickPresets([]));
+  };
+
+  const sendQuickWord = async (overrideText?: string) => {
+    const body = (overrideText ?? quickText).trim();
+    if (!quickTarget || !body || quickBusy) return;
+    setQuickBusy(true);
+    setError(null);
+    try {
+      const res = await api.talkQuickWord(quickTarget.who, body);
+      setQuickReply(res);
+      setQuickText("");
+      reload();
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      setQuickBusy(false);
+    }
+  };
+
+  const launchEncounter = async (enc: MicroEncounter) => {
+    setError(null);
+    try {
+      const started = await api.talkStartMicro(enc);
+      setChat({ kind: started.kind, resumeId: started.id, initialView: started });
+    } catch (e) {
+      setError(String(e));
+    }
+  };
 
   const openMediationModal = () => {
     setError(null);
@@ -162,6 +211,23 @@ export default function CommsPanel({ refresh, onChange }: { refresh: number; onC
               </button>
             )}
           </div>
+          {encounters.length > 0 && !q && (
+            <section className="card micro-strip">
+              <div className="spread">
+                <h3>Around the training ground</h3>
+                <span className="small muted">Passing 1–2 line exchanges · takes no diary time</span>
+              </div>
+              <div className="micro-grid">
+                {encounters.map((enc) => (
+                  <button key={enc.id} type="button" className="micro-card" onClick={() => launchEncounter(enc)}>
+                    <span className="tag">{enc.setting}</span>
+                    <strong>{enc.title}</strong>
+                    <span className="small muted">{enc.teaser}</span>
+                  </button>
+                ))}
+              </div>
+            </section>
+          )}
           {GROUPS.map(([g, label]) => {
             const rows = view.contacts.filter((c) => c.group === g && (!q || c.name.toLowerCase().includes(q) || c.role.toLowerCase().includes(q)));
             if (rows.length === 0) return null;
@@ -185,9 +251,19 @@ export default function CommsPanel({ refresh, onChange }: { refresh: number; onC
                         </td>
                         <td className="small muted">{c.talks_this_week > 0 ? `${c.talks_this_week}× this week` : ""}</td>
                         <td className="end">
-                          <button className="secondary small" onClick={() => setContact({ c })}>
-                            Contact
-                          </button>
+                          <div className="row tight end">
+                            <button
+                              type="button"
+                              className="secondary small"
+                              onClick={() => openQuickWord(c)}
+                              data-tip="Send a brief 1-line message — instant reply, zero diary time."
+                            >
+                              Quick word
+                            </button>
+                            <button className="secondary small" onClick={() => setContact({ c })}>
+                              Contact
+                            </button>
+                          </div>
                         </td>
                       </tr>
                     ))}
@@ -449,11 +525,105 @@ export default function CommsPanel({ refresh, onChange }: { refresh: number; onC
           }}
         />
       )}
+      {quickTarget && (
+        <Modal
+          title={`Quick word · ${quickTarget.name}`}
+          onClose={() => setQuickTarget(null)}
+          footer={
+            <>
+              <button
+                type="button"
+                className="secondary"
+                onClick={() => {
+                  const c = quickTarget;
+                  setQuickTarget(null);
+                  setContact({ c });
+                }}
+              >
+                Open full talk →
+              </button>
+              <button type="button" onClick={() => setQuickTarget(null)}>
+                Done
+              </button>
+            </>
+          }
+        >
+          <p className="small muted">Send a brief 1-line check-in — takes no diary time and gets an instant reply.</p>
+          {quickPresets.length > 0 && !quickReply && (
+            <div className="quick-word-presets">
+              {quickPresets.map((p) => (
+                <button
+                  key={p.id}
+                  type="button"
+                  className="secondary small"
+                  disabled={quickBusy}
+                  onClick={() => sendQuickWord(p.text)}
+                  title={p.text}
+                >
+                  {p.label}
+                </button>
+              ))}
+            </div>
+          )}
+          {!quickReply ? (
+            <form
+              className="row tight quick-word-form"
+              onSubmit={(e) => {
+                e.preventDefault();
+                sendQuickWord();
+              }}
+            >
+              <input
+                className="grow"
+                value={quickText}
+                maxLength={180}
+                disabled={quickBusy}
+                onChange={(e) => setQuickText(e.target.value)}
+                placeholder={`Write a quick line to ${quickTarget.name}…`}
+                autoFocus
+              />
+              <button type="submit" disabled={quickBusy || !quickText.trim()}>
+                {quickBusy ? "Sending…" : "Send"}
+              </button>
+            </form>
+          ) : (
+            <div className="quick-word-thread">
+              <div className="qw-msg me">
+                <span className="small muted">You</span>
+                <p>{quickReply.sent}</p>
+              </div>
+              <div className="qw-msg them">
+                <span className="small muted">
+                  {quickReply.who_name} · {quickReply.who_role}
+                  {quickReply.by_ai ? " · AI" : ""}
+                </span>
+                <p>{quickReply.reply}</p>
+                {quickReply.deltas.length > 0 && (
+                  <div className="turn-deltas">
+                    {quickReply.deltas.map(([label, val], di) => (
+                      <span
+                        key={di}
+                        className={`turn-delta-pill ${val > 0 ? "pos" : "neg"}`}
+                        data-tip={quickReply.delta_reasons[di] || undefined}
+                      >
+                        {label} {val > 0 ? `+${val}` : val}
+                        {quickReply.delta_reasons[di] && <span className="delta-why"> · {quickReply.delta_reasons[di]}</span>}
+                      </span>
+                    ))}
+                  </div>
+                )}
+                {quickReply.note && <p className="small muted">{quickReply.note}</p>}
+              </div>
+            </div>
+          )}
+        </Modal>
+      )}
       {chat && (
         <ChatDialog
           kind={chat.kind}
           opening={chat.opening}
           resumeId={chat.resumeId}
+          initialView={chat.initialView}
           onClose={(changed) => {
             setChat(null);
             if (changed) reload();

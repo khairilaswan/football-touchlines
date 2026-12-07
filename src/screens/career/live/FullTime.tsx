@@ -1,7 +1,9 @@
-import { ReactNode, useState } from "react";
-import type { Id, LiveSnapshot, MatchEvent } from "../../../types";
+import { ReactNode, useEffect, useState } from "react";
+import { api } from "../../../api";
+import type { Id, LiveSnapshot, MatchEvent, MicroEncounter, TalkView } from "../../../types";
 import Modal from "../../../ui/Modal";
 import Tabs from "../../../ui/Tabs";
+import ChatDialog from "../ChatDialog";
 import { eventMinute } from "../MatchScreen";
 import TeamTalk, { type Talks } from "./TeamTalk";
 import Whistle, { type WhistleLog } from "./Whistle";
@@ -64,8 +66,15 @@ export default function FullTime({
   onClose: () => void;
 }) {
   const [tab, setTab] = useState<Tab>("summary");
+  const [tunnel, setTunnel] = useState<MicroEncounter[]>([]);
+  const [tunnelChat, setTunnelChat] = useState<TalkView | null>(null);
+  const [doneTunnel, setDoneTunnel] = useState<string[]>([]);
   const played = snapshot.players.filter((p) => p.minutes > 0);
+  const minePlayed = played.filter((p) => p.team === side);
   const motm = [...played].sort((a, b) => b.rating - a.rating)[0];
+  const myTop = [...minePlayed].sort((a, b) => b.rating - a.rating)[0];
+  const myLow = [...minePlayed].sort((a, b) => a.rating - b.rating)[0];
+  const mySubbed = minePlayed.find((p) => !p.on_pitch && p.minutes > 0);
   const goals = events.filter((e) => e.kind.type === "goal");
   const moments = events.filter(
     (e) =>
@@ -81,6 +90,31 @@ export default function FullTime({
   const pens = events.find((e) => e.kind.type === "penalties");
   const mine = score[side] - score[1 - side];
   const verdict = mine > 0 ? "Win" : mine < 0 ? "Defeat" : "Draw";
+
+  useEffect(() => {
+    if (!controls) return;
+    api
+      .talkMicroEncounters({
+        top_player: myTop?.id ?? null,
+        low_player: myLow?.id ?? null,
+        subbed_player: mySubbed?.id ?? null,
+        won: mine > 0,
+        lost: mine < 0,
+      })
+      .then(setTunnel)
+      .catch(() => setTunnel([]));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [controls]);
+
+  const openTunnelEncounter = async (enc: MicroEncounter) => {
+    try {
+      const started = await api.talkStartMicro(enc);
+      setTunnelChat(started);
+      setDoneTunnel((prev) => (prev.includes(enc.id) ? prev : [...prev, enc.id]));
+    } catch {
+      /* ignore */
+    }
+  };
   const scorers = (t: number) =>
     goals
       .filter((e) => e.team === t)
@@ -260,8 +294,35 @@ export default function FullTime({
                 );
               })}
             </ul>
+            {controls && tunnel.length > 0 && (
+              <div className="ft-tunnel">
+                <h3>In the tunnel</h3>
+                <div className="micro-grid">
+                  {tunnel.map((enc) => (
+                    <button
+                      key={enc.id}
+                      type="button"
+                      className={`micro-card ${doneTunnel.includes(enc.id) ? "done" : ""}`}
+                      onClick={() => openTunnelEncounter(enc)}
+                    >
+                      <span className="tag">{doneTunnel.includes(enc.id) ? "✓ Spoken" : enc.setting}</span>
+                      <strong>{enc.title}</strong>
+                      <span className="small muted">{enc.teaser}</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
           </section>
         </div>
+      )}
+      {tunnelChat && (
+        <ChatDialog
+          kind={tunnelChat.kind}
+          resumeId={tunnelChat.id}
+          initialView={tunnelChat}
+          onClose={() => setTunnelChat(null)}
+        />
       )}
       {tab === "players" && (
         <div className="ft-players">
