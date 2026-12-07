@@ -929,18 +929,29 @@ pub fn after_match(world: &World, career: &mut Career, f: &Fixture, outcome: &Ma
     let ko = f.ko();
     let ft = ko + 115;
     let friendly = f.kind == FixtureKind::Friendly;
-    // Fan mood.
+    // Fan mood (weighted by derby rivalry and cup-final/semi stakes).
     if !friendly {
         let mut m = i32::from(career.kickfeed.fan_mood);
         let diff = i32::from(gf) - i32::from(ga);
-        m += match diff.signum() {
+        let derby = world.club(club).is_some_and(|c| c.rival_ids.contains(&opp)) || world.club(opp).is_some_and(|c| c.rival_ids.contains(&club));
+        let round_lc = f.round_name.to_ascii_lowercase();
+        let big_cup = (round_lc.contains("final") && !round_lc.contains("quarter")) || round_lc.contains("semi");
+        let mult = if derby {
+            1.6
+        } else if big_cup {
+            1.5
+        } else {
+            1.0
+        };
+        let mut delta = match diff.signum() {
             1 => tune::mood::WIN(),
             0 => tune::mood::DRAW(),
             _ => tune::mood::LOSS(),
         };
         if diff.abs() >= 3 {
-            m += tune::mood::BIG() * diff.signum();
+            delta += tune::mood::BIG() * diff.signum();
         }
+        m += (delta as f32 * mult).round() as i32;
         career.kickfeed.fan_mood = m.clamp(-100, 100) as i8;
     }
     // The club account.
@@ -1153,14 +1164,25 @@ pub fn after_match(world: &World, career: &mut Career, f: &Fixture, outcome: &Ma
     for i in 0..2.min(fans.len()) {
         let fan = fans[(rng.range_u32(0, fans.len() as u32 - 1) as usize + i) % fans.len()];
         let kind = career.kickfeed.fans.iter().find(|x| x.id == fan).map(|x| x.kind).unwrap_or(super::FanKind::Ultra);
+        let fan_stance = career.kickfeed.fans.iter().find(|x| x.id == fan).map(|x| x.stance).unwrap_or(0);
+        let eff_mood = (i32::from(mood) + i32::from(fan_stance) / 2).clamp(-100, 100) as i8;
         let (line, tone) = if gf > ga {
-            fan_line(tune::mood::HYPE().max(mood), kind, &mut rng)
+            fan_line(tune::mood::HYPE().max(eff_mood), kind, &mut rng)
         } else if gf < ga {
-            fan_line(mood.min(tune::mood::OUT()), kind, &mut rng)
+            fan_line(eff_mood.min(tune::mood::OUT()), kind, &mut rng)
         } else {
-            fan_line(0, kind, &mut rng)
+            fan_line(eff_mood / 2, kind, &mut rng)
         };
-        let text = fill(line, &[("club", names(club)), ("tag", tag.clone()), ("out", out.clone()), ("nick", nick.clone())]);
+        let mut text = fill(line, &[("club", names(club)), ("tag", tag.clone()), ("out", out.clone()), ("nick", nick.clone())]);
+        // Occasionally cite a vivid terrace memory in classic mode.
+        if rng.chance(0.35) {
+            if let Some(mem) = crate::career::supporters::recall(career, club, 2)
+                .into_iter()
+                .find(|m| (gf < ga && m.sentiment < 0) || (gf > ga && m.sentiment > 0))
+            {
+                text.push_str(&format!(" ({})", mem.headline));
+            }
+        }
         let d = Draft::new(Author::Fan(fan), K::FanTalk, tone, text, 3).at(ft + 5 + rng.range_u32(0, 60) as u16).fixture(f.id).topic(score.clone());
         publish(world, career, d);
     }
@@ -1171,9 +1193,11 @@ pub fn after_match(world: &World, career: &mut Career, f: &Fixture, outcome: &Ma
     for pl in pledges {
         if win {
             career.kickfeed.fan_mood = (i32::from(career.kickfeed.fan_mood) + 3).clamp(-100, 100) as i8;
+            crate::career::supporters::on_pledge(career, club, true, &format!("beat {}", names(opp)));
             super::note(career, pl.post, "You promised a win and delivered. The fans love it.".into());
         } else {
             career.kickfeed.fan_mood = (i32::from(career.kickfeed.fan_mood) + tune::own::PROMISE_BROKEN()).clamp(-100, 100) as i8;
+            crate::career::supporters::on_pledge(career, club, false, &format!("beat {}", names(opp)));
             crate::career::pds::put_manager(career, S::CredibilityHit, "promised a win on Kickfeed and didn't deliver");
             super::note(career, pl.post, "You promised a win on Kickfeed. The fans are throwing your post back at you.".into());
         }

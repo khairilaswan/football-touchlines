@@ -35,9 +35,33 @@ pub(crate) fn persona(world: &World, career: &Career, a: Author) -> String {
         }
         Author::Fan(i) => {
             let f = career.kickfeed.fans.iter().find(|f| f.id == i);
-            let club = f.and_then(|f| world.club(f.club)).map(|c| c.name.clone()).unwrap_or_default();
+            let club_id = f.map(|f| f.club).unwrap_or(career.club_id);
+            let club = world.club(club_id).map(|c| c.name.clone()).unwrap_or_default();
             let kind = f.map(|f| format!("{:?}", f.kind).to_lowercase()).unwrap_or_else(|| "loyal".into());
-            format!("You are a {kind} supporter of {club} posting on social media. You are passionate and opinionated.")
+            let mut s = format!("You are a {kind} supporter of {club} posting on social media. You are passionate and opinionated.");
+            if let Some(fan) = f {
+                let stance_word = match fan.stance {
+                    20.. => "firmly behind the manager",
+                    5..=19 => "warming to the manager",
+                    -4..=4 => "undecided on the manager",
+                    -19..=-5 => "sceptical of the manager",
+                    _ => "firmly fed up with the manager",
+                };
+                s.push_str(&format!(" Personally, you are {stance_word}."));
+                if let Some(pid) = fan.favourite_player {
+                    if let Some(p) = world.player(pid) {
+                        s.push_str(&format!(" Your favourite player is {}.", p.person.full_name()));
+                    }
+                }
+                if let Some(ref g) = fan.grudge {
+                    s.push_str(&format!(" You still haven't forgotten: {g}."));
+                }
+            }
+            if let Some(mem) = crate::career::supporters::prompt_memory_line(career, club_id) {
+                s.push(' ');
+                s.push_str(&mem);
+            }
+            s
         }
         other => {
             // The persona already carries the person's voice.

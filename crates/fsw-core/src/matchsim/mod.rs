@@ -45,6 +45,9 @@ pub struct MatchPlayer {
     /// brings into the match (already applied to `attributes`).
     #[serde(default)]
     pub pds: MatchPds,
+    /// Player reacts badly to being substituted early (from `will::Refuse::SubReluctance`).
+    #[serde(default)]
+    pub sub_reluctant: bool,
 }
 
 /// What the Performance Dynamics System brings to a match for one player.
@@ -167,6 +170,38 @@ pub struct TeamSheet {
     pub drill: Drill,
     #[serde(default)]
     pub pds: SidePds,
+    /// AI manager tactical profile for live match reading (default = average).
+    #[serde(default)]
+    pub ai: AiCoach,
+    /// Tactical instructions refused by starters before kick-off (`(player_id, label)`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub refused_orders: Vec<(Id, String)>,
+}
+
+/// How an AI manager reads and adapts during a live match.
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct AiCoach {
+    /// Manager tactical knowledge, 0..=100 (0 means average / 50).
+    pub tactical: u8,
+    /// Risk appetite, 0.0..=1.0 (0.0 with `tactical == 0` means 0.5).
+    pub risk: f32,
+    /// Tactical flexibility, 0.0..=1.0 (0.0 with `tactical == 0` means 0.5).
+    pub flexibility: f32,
+    /// Match stakes: +1 must win (e.g. title/relegation push), -1 happy with a draw, 0 normal.
+    pub stakes: i8,
+}
+
+impl AiCoach {
+    pub fn tactical_skill(&self) -> u8 {
+        if self.tactical == 0 { 50 } else { self.tactical }
+    }
+    pub fn risk_level(&self) -> f32 {
+        if self.tactical == 0 && self.risk == 0.0 { 0.5 } else { self.risk.clamp(0.0, 1.0) }
+    }
+    pub fn flex_level(&self) -> f32 {
+        if self.tactical == 0 && self.flexibility == 0.0 { 0.5 } else { self.flexibility.clamp(0.0, 1.0) }
+    }
 }
 
 /// How well drilled a side is in each part of its tactic, 0 to 1. A fully
@@ -405,6 +440,9 @@ pub struct MatchOutcome {
     /// commentary and offside replays. Only recorded matches have them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub notes: Vec<engine::Note>,
+    /// Players who clashed on the touchline after being hooked early (`SubReluctance`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sub_clashes: Vec<Id>,
 }
 
 impl MatchOutcome {

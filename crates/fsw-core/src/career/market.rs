@@ -1530,6 +1530,7 @@ fn complete(world: &mut World, career: &mut Career, deal_id: u32) {
         if let Some(seller) = d.from {
             if seller == career.club_id && career.seat.at_club() {
                 super::dynamics::on_leader_sold(world, career, d.player_id, &buyer_label);
+                super::supporters::on_player_sold(world, career, seller, d.to, d.player_id);
             } else if !user_runs(career, seller) {
                 let seller_rank = ranked_seniors(world, seller).iter().position(|q| q.id == d.player_id).unwrap_or(99);
                 if seller_rank < 14 {
@@ -1670,6 +1671,16 @@ fn complete(world: &mut World, career: &mut Career, deal_id: u32) {
                     1,
                     Some(d.player_id),
                 );
+                super::supporters::remember(
+                    career,
+                    career.club_id,
+                    super::supporters::TerraceKind::BigSigning,
+                    format!("Signed marquee star {name}"),
+                    6,
+                    7,
+                    Some(d.player_id),
+                );
+                career.kickfeed.fan_mood = (i32::from(career.kickfeed.fan_mood) + 8).clamp(-100, 100) as i8;
             }
         }
     }

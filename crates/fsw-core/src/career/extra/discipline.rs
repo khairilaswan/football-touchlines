@@ -165,11 +165,23 @@ fn apply(world: &mut World, career: &mut Career, id: u32, step: u8) -> Result<St
         (0, -1.0, format!("{name} got off lightly, and knows it."))
     };
     career.talk.shift_mood(inc.player, mood);
-    // Punished harder than he thinks fair: he trusts the manager less; a
+    // Punished harder than he thinks fair: he trusts the manager less,
+    // remembers the harsh fine, and may knock on the door to complain; a
     // fair punishment earns some respect.
     if step > fair {
         let over = i32::from(step - fair);
-        crate::talk::relations::adjust(career, crate::talk::Who::Player(inc.player), crate::talk::Who::User, -4 * over, -over, 0);
+        let who = crate::talk::Who::Player(inc.player);
+        crate::talk::relations::adjust(career, who, crate::talk::Who::User, -4 * over, -over, 0);
+        let what = format!("given a harsh punishment ({}) for {}", STEPS[usize::from(step)].to_lowercase(), inc.kind.label().to_lowercase());
+        crate::talk::memory::remember(career, who, crate::talk::memory::Kind::Criticism, &[crate::talk::Who::User], &what, (-3 * over).clamp(-8, -1) as i8, 7);
+        if over >= 2 || h.temperament < 45 {
+            let reason = format!("{name} feels his punishment ({}) was unfair and wants to speak with you.", STEPS[usize::from(step)].to_lowercase());
+            crate::talk::initiative::ask(
+                world,
+                career,
+                crate::talk::initiative::Ask::new(who, crate::talk::comms::Subject::Discipline, &reason, format!("discipline-{}-{id}", inc.player)),
+            );
+        }
     } else if step == fair && step > 0 {
         crate::talk::relations::adjust(career, crate::talk::Who::Player(inc.player), crate::talk::Who::User, 0, 2, 0);
     }

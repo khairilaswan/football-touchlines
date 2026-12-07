@@ -47,6 +47,7 @@ pub mod sheets;
 pub mod speed;
 pub mod staffing;
 pub mod statlab;
+pub mod supporters;
 pub mod tactics_lab;
 pub mod teamtalk;
 pub mod training;
@@ -553,6 +554,10 @@ pub struct Career {
     /// Kickfeed, the social network: posts, likes, comments, fans.
     #[serde(default)]
     pub kickfeed: kickfeed::Kickfeed,
+    /// Persistent supporter memory ("Terrace Chronicle"): iconic matches,
+    /// trophies, pledges, cult heroes, and villains.
+    #[serde(default)]
+    pub supporters: supporters::SupporterMemory,
     /// Stat Finder: every match of the club in detail, and saved questions.
     #[serde(default)]
     pub statlab: statlab::StatLab,
@@ -779,6 +784,7 @@ pub fn new_career(world: &mut World, club_id: Id, seat: Seat) -> Result<Career, 
         archive: Default::default(),
         pds: Default::default(),
         kickfeed: Default::default(),
+        supporters: Default::default(),
         assistant: Default::default(),
         statlab: Default::default(),
         departed: Default::default(),
@@ -1327,6 +1333,46 @@ pub(crate) struct Prepared {
     squads: [Vec<Id>; 2],
 }
 
+/// Match stakes for an AI manager: +1 must-win (late title/relegation push),
+/// -1 happy to take a draw (away underdog at a stronger side), 0 normal.
+fn match_stakes(world: &World, career: &Career, f: &Fixture, club_id: Id, opp_id: Id, away: bool) -> i8 {
+    if f.kind == FixtureKind::Friendly {
+        return 0;
+    }
+    if f.kind == FixtureKind::League {
+        let rows = career.table(f.competition_id);
+        let n = rows.len();
+        if n >= 6 {
+            if let Some(pos) = rows.iter().position(|r| r.club_id == club_id) {
+                let played = rows[pos].played;
+                let total_games = (n.saturating_sub(1) * 2) as u16;
+                if played * 4 >= total_games * 3 {
+                    let pts = rows[pos].points;
+                    let leader_pts = rows[0].points;
+                    if pos > 0 && pos <= 3 && leader_pts.saturating_sub(pts) <= 5 {
+                        return 1;
+                    }
+                    let drop_zone = n.saturating_sub(3);
+                    if pos >= drop_zone.saturating_sub(1) {
+                        let safe_pts = rows[drop_zone.saturating_sub(1)].points;
+                        if safe_pts.saturating_sub(pts) <= 5 {
+                            return 1;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if away && !f.knockout {
+        let ours = world.club(club_id).map(|c| c.reputation).unwrap_or(50);
+        let theirs = world.club(opp_id).map(|c| c.reputation).unwrap_or(50);
+        if theirs >= ours.saturating_add(10) {
+            return -1;
+        }
+    }
+    0
+}
+
 pub(crate) fn prepare_fixture(world: &World, career: &Career, idx: usize) -> Prepared {
     prepare_fixture_at(world, career, idx, false)
 }
@@ -1361,20 +1407,25 @@ fn prepare_fixture_at(world: &World, career: &Career, idx: usize, light: bool) -
         // Performance Dynamics: every state the players carry into the match.
         span("prep pds", || pds::apply_to_sheet(world, career, &fixture, sheet));
     }
-    // AI managers adjust to the opponent; a manager who hands the
-    // opposition instructions to the assistant gets the analyst's.
+    // AI managers adjust to the opponent symmetrically from pre-adaptation
+    // kick-off sheets; a manager who hands opposition instructions to the
+    // assistant gets the staff report's picks.
     let human = career.manages(career.club_id);
+    let base_home = home.clone();
+    let base_away = away.clone();
     for (k, opp) in [(0, fixture.away), (1, fixture.home)] {
-        let (sheet, other) = if k == 0 { (&mut home, &away) } else { (&mut away, &home) };
+        let (sheet, other) = if k == 0 { (&mut home, &base_away) } else { (&mut away, &base_home) };
         if human && sheet.club_id == career.club_id {
             if career.tactics_lab.delegate_opposition && career.tactics_lab.club_id == Some(career.club_id) {
                 sheet.opposition.retain(|o| o.player.is_none());
                 sheet.opposition.extend(tactics_lab::delegated_opposition(world, career, opp));
             }
         } else if !light {
-            let other = other.clone();
-            span("prep adapt", || sheets::adapt_to_opponent(world, sheet, &other));
-            span("prep tactics_plus", || extra::tactics_plus::before_match(world, career, sheet, &other));
+            span("prep adapt", || sheets::adapt_to_opponent(world, sheet, other));
+            span("prep tactics_plus", || extra::tactics_plus::before_match(world, career, sheet, other));
+            // Match stakes: must-win in late title/relegation push, or happy
+            // with a draw away against a much stronger rival.
+            sheet.ai.stakes = match_stakes(world, career, &fixture, sheet.club_id, opp, k == 1);
         }
     }
     let home_club = world.club(fixture.home).unwrap();
@@ -1474,7 +1525,8 @@ fn attendance(world: &World, career: &Career, f: &Fixture, capacity: u32, rng: &
     } else {
         f64::from(home.fan_base) * interest * derby_boost + f64::from(away.fan_base) * away_interest
     };
-    let factor = price_factor * rng.uniform(0.85, 1.1);
+    let fan_factor = if f.neutral { 1.0 } else { supporters::attendance_factor(world, career, f.home) };
+    let factor = price_factor * fan_factor * rng.uniform(0.85, 1.1);
     let total = ((base * factor) as u32).min(capacity).max(MIN_CROWD());
     let away_att = if f.neutral {
         let share = f64::from(away.fan_base) / f64::from((home.fan_base + away.fan_base).max(1));
@@ -1822,12 +1874,85 @@ fn apply_result(
     }
     crate::talk::events::on_result(world, career, idx, outcome);
     news::on_result(world, career, idx, outcome);
-    if user_side.is_some() {
+    if let Some(side) = user_side {
+        let our_sheet = if side == 0 { home } else { away };
+        // SubReluctance touchline clash fallout: mood, trust, memory, and knock on door.
+        for &pid in &outcome.sub_clashes {
+            if our_sheet.starters.iter().any(|p| p.id == pid) {
+                let pname = world.player(pid).map(|p| p.person.full_name()).unwrap_or_default();
+                let who = crate::talk::Who::Player(pid);
+                career.talk.shift_mood(pid, -4);
+                crate::talk::relations::adjust(career, who, crate::talk::Who::User, -3, -2, 0);
+                crate::talk::memory::remember(
+                    career,
+                    who,
+                    crate::talk::memory::Kind::Row,
+                    &[crate::talk::Who::User],
+                    "hauled off early and clashed on the touchline",
+                    -4,
+                    7,
+                );
+                let reason = format!("{pname} is fuming about being substituted early and wants a word.");
+                crate::talk::initiative::ask(
+                    world,
+                    career,
+                    crate::talk::initiative::Ask::new(who, crate::talk::comms::Subject::Performance, &reason, format!("sub-clash-{pid}-{}", fixture.id)),
+                );
+            }
+        }
+        // Tactical refusals (from will.rs): log player memory and let the
+        // assistant manager flag blatant low-trust defiance after full time.
+        let mut noted_refusals = 0usize;
+        for (pid, label) in &our_sheet.refused_orders {
+            if noted_refusals >= 2 {
+                break;
+            }
+            let Some(p) = world.player(*pid) else { continue };
+            let who = crate::talk::Who::Player(*pid);
+            crate::talk::memory::remember(
+                career,
+                who,
+                crate::talk::memory::Kind::Row,
+                &[crate::talk::Who::User],
+                &format!("ignored the tactical instruction ({label})"),
+                -2,
+                5,
+            );
+            let trust = crate::talk::relations::get(world, career, who, crate::talk::Who::User).trust;
+            if trust < 25 {
+                let pname = p.person.full_name();
+                career.message(
+                    "Assistant manager",
+                    &format!("{pname} ignored tactical orders"),
+                    format!("{pname} brushed off your instruction ({label}) out there today — he clearly does not buy into it right now."),
+                );
+            }
+            noted_refusals += 1;
+        }
+        // Repeated out-of-position play: remember the frustration if clearly unfamiliar.
+        for (slot, mp) in our_sheet.slots.iter().zip(&our_sheet.starters) {
+            if let Some(p) = world.player(mp.id) {
+                if slot.position != p.position && p.familiarity_in(slot.position) < 50 {
+                    let who = crate::talk::Who::Player(p.id);
+                    career.talk.shift_mood(p.id, -2);
+                    crate::talk::memory::remember(
+                        career,
+                        who,
+                        crate::talk::memory::Kind::Criticism,
+                        &[crate::talk::Who::User],
+                        &format!("played out of position at {:?}", slot.position),
+                        -2,
+                        5,
+                    );
+                }
+            }
+        }
         extra::after_match(world, career, &fixture, outcome);
         extra::tactics_plus::after_match(world, career, &fixture, home, away, outcome);
         duties::matchday::after_match(world, career, &fixture, outcome);
     }
     pds::after_match(world, career, &fixture, home, away, outcome);
+    supporters::after_match(world, career, &fixture, outcome);
     kickfeed::after_match(world, career, &fixture, outcome);
     news::viral_match_highlights(world, career, &fixture, outcome);
 }
@@ -2592,6 +2717,8 @@ impl Default for TeamSheet {
             match_plan: Default::default(),
             drill: Default::default(),
             pds: Default::default(),
+            ai: Default::default(),
+            refused_orders: Vec::new(),
         }
     }
 }

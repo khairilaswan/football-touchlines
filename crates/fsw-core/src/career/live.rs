@@ -198,7 +198,14 @@ pub fn start(world: &World, career: &Career) -> Result<(LiveSession, LiveStart),
     } else {
         let cap = world.club(fixture.home).and_then(|c| world.stadium(c.stadium_id)).map(|s| s.capacity).unwrap_or(10_000).max(1);
         let fill = prep.attendance as f32 / cap as f32;
-        if fill >= 0.92 {
+        let home_is_us = fixture.home == career.club_id;
+        let fan_mood = if home_is_us { career.kickfeed.fan_mood } else { 0 };
+        let credit = if home_is_us { super::supporters::credit_in_the_bank(career, career.club_id) } else { 0 };
+        if home_is_us && (fan_mood >= 55 || (fan_mood >= 30 && credit >= 15)) && fill >= 0.80 {
+            ("electric".to_string(), Some("The stands are rocking — supporters are firmly behind the side".to_string()))
+        } else if home_is_us && fan_mood <= -50 {
+            ("heated".to_string(), Some("Restless, unforgiving home crowd — pressure is high from the stands".to_string()))
+        } else if fill >= 0.92 {
             ("heated".to_string(), Some("Packed house — lively home support".to_string()))
         } else {
             ("normal".to_string(), None)
@@ -564,8 +571,36 @@ pub fn finish(world: &mut World, career: &mut Career, pack: &Pack, session: Live
     if !post_talks.is_empty() {
         for (who, delta) in post_talks {
             match who {
-                Some(p) => career.talk.shift_mood(p, delta),
-                None => played_ids.iter().for_each(|&p| career.talk.shift_mood(p, delta)),
+                Some(p) => {
+                    career.talk.shift_mood(p, delta);
+                    if delta <= -5 {
+                        crate::talk::memory::remember(
+                            career,
+                            crate::talk::Who::Player(p),
+                            crate::talk::memory::Kind::Criticism,
+                            &[crate::talk::Who::User],
+                            "torn into by the boss in the dressing room after the match",
+                            -4,
+                            6,
+                        );
+                    }
+                }
+                None => {
+                    for &p in &played_ids {
+                        career.talk.shift_mood(p, delta);
+                        if delta <= -6 {
+                            crate::talk::memory::remember(
+                                career,
+                                crate::talk::Who::Player(p),
+                                crate::talk::memory::Kind::Criticism,
+                                &[crate::talk::Who::User],
+                                "on the end of a dressing-room hairdryer from the boss",
+                                -3,
+                                5,
+                            );
+                        }
+                    }
+                }
             }
         }
     }

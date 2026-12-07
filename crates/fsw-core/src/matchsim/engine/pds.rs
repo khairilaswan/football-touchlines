@@ -303,8 +303,9 @@ impl Engine {
 
     /// A one-to-one word: settle him, or rattle him.
     pub(super) fn pds_word(&mut self, i: usize, shout: Shout, delta: f32) {
-        if delta < -0.25 && matches!(shout, Shout::DemandMore) {
-            if self.pds_roll(i, 0.6) {
+        if delta < -0.25 && matches!(shout, Shout::DemandMore | Shout::Rage) {
+            let chance = if matches!(shout, Shout::Rage) { 0.85 } else { 0.6 };
+            if self.pds_roll(i, chance) {
                 self.pds_add(i, Kind::Rattled, self.sens(i));
             }
             return;

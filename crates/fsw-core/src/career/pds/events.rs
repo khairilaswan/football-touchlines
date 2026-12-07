@@ -504,8 +504,13 @@ fn returns(world: &World, career: &mut Career, squad: &[&Player]) {
             .map(|v| v.iter().filter(|x| x.0.days_until(today) <= t::form::BURNOUT_DAYS()).map(|x| u32::from(x.1)).sum())
             .unwrap_or(0);
         let tired = career.players.get(&p.id).is_some_and(|s| s.condition < 0.8);
-        if mins >= t::form::BURNOUT_MINUTES() && tired && !has(career, p.id, Kind::Burnout) {
-            try_put(world, career, p, Kind::Burnout, 1.0, &format!("{mins} minutes in four weeks"), None, "burnout");
+        let jaded = career.training.players.get(&p.id).map(|pt| pt.jaded).unwrap_or(0.0);
+        if !has(career, p.id, Kind::Burnout) {
+            if mins >= t::form::BURNOUT_MINUTES() && tired {
+                try_put(world, career, p, Kind::Burnout, 1.0, &format!("{mins} minutes in four weeks"), None, "burnout");
+            } else if jaded >= 0.72 {
+                try_put(world, career, p, Kind::Burnout, 0.9, "overworked in training and matches without a breather", None, "burnout-jaded");
+            }
         }
     }
 }

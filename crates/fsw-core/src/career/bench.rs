@@ -41,9 +41,10 @@ pub struct BenchPerson {
 /// physio and an analyst, whoever the club has.
 pub fn staff_on_bench(world: &World, career: &Career) -> Vec<(Id, StaffRole)> {
     use StaffRole::*;
-    let groups: [&[StaffRole]; 6] = [
+    let groups: [&[StaffRole]; 7] = [
         &[AssistantManager],
         &[Coach],
+        &[SetPieceCoach],
         &[GoalkeepingCoach],
         &[FitnessCoach, SportsScientist, HeadOfSportsScience],
         &[HeadPhysio, Physio],
@@ -54,7 +55,7 @@ pub fn staff_on_bench(world: &World, career: &Career) -> Vec<(Id, StaffRole)> {
         let best = world.club_staff(career.club_id).filter(|s| g.contains(&s.role)).max_by_key(|s| {
             (
                 g.iter().position(|r| *r == s.role).map(|i| 9 - i).unwrap_or(0),
-                u16::from(s.attributes.coaching) + u16::from(s.attributes.tactical) + u16::from(s.attributes.medical),
+                u16::from(s.attributes.coaching) + u16::from(s.attributes.tactical) + u16::from(s.attributes.set_pieces) + u16::from(s.attributes.medical),
             )
         });
         if let Some(s) = best {
@@ -439,9 +440,31 @@ pub fn read_game(world: &World, career: &Career, session: &LiveSession, staff: I
             facts.push(format!("they've had {} on target and scored {}", them.on_target, snap.score[1 - side]));
         }
     }
-    // A poor reader of the game only picks up the obvious.
-    let judge =
-        world.staff.iter().find(|s| s.id == staff).map(|s| (u16::from(s.attributes.tactical) + u16::from(s.attributes.judging_ability)) / 2).unwrap_or(50);
+    // Set-piece specialist observations when on the bench.
+    let staff_rec = world.staff.iter().find(|s| s.id == staff);
+    if staff_rec.is_some_and(|s| s.role == StaffRole::SetPieceCoach || s.attributes.set_pieces >= 68) {
+        let our_corners = snap.stats[side].corners;
+        if our_corners >= 4 {
+            facts.push(format!("we've won {our_corners} corners — keep attacking the near post and second balls"));
+        } else if them.corners >= 4 {
+            facts.push(format!("they've had {} corners; stay disciplined on our set-piece marking", them.corners));
+        }
+    }
+    // A poor reader of the game only picks up the obvious and leans on his
+    // own preferred style rather than what the pitch is actually showing.
+    let judge = staff_rec.map(|s| (u16::from(s.attributes.tactical) + u16::from(s.attributes.judging_ability)) / 2).unwrap_or(50);
+    if judge < 45 {
+        if let Some(s) = staff_rec {
+            let bias = match s.preferred_style {
+                crate::model::PlayingStyle::Pressing => "instinct says press them harder and get in their faces",
+                crate::model::PlayingStyle::Direct => "instinct says get it forward quicker and play off the second ball",
+                crate::model::PlayingStyle::Counter => "instinct says drop deeper and hit them on the break",
+                crate::model::PlayingStyle::Possession => "instinct says slow it down and keep hold of the ball",
+                crate::model::PlayingStyle::Balanced => "instinct says keep our shape and stick to basics",
+            };
+            facts.insert(0, bias.into());
+        }
+    }
     let keep = if judge < 40 {
         1
     } else if judge < 60 {

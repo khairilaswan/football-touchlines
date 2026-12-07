@@ -270,6 +270,15 @@ pub fn sell_naming(world: &mut World, career: &mut Career, years: i64) -> Result
         cs.ledger.sponsorship += yearly;
     }
     career.extra.clubhouse.naming = Some(Naming { sponsor: sponsor.clone(), old_name: old.clone(), yearly, until: career.season.year + years });
+    crate::career::supporters::remember(
+        career,
+        club,
+        crate::career::supporters::TerraceKind::NamingRights,
+        format!("Sold naming rights of {old} to {sponsor}"),
+        -6,
+        8,
+        None,
+    );
     news::club_story(
         world,
         career,
@@ -927,6 +936,32 @@ pub fn page(world: &World, career: &Career) -> Page {
     .filter(|g| g.1 > 0)
     .map(|(n, v)| row(vec![cell(n), cell(format!("{v}%"))]))
     .collect();
+    let credit = crate::career::supporters::credit_in_the_bank(career, club);
+    let credit_label = if credit >= 15 {
+        format!("Strong goodwill (+{credit})")
+    } else if credit >= 5 {
+        format!("Positive (+{credit})")
+    } else if credit <= -15 {
+        format!("Deep resentment ({credit})")
+    } else if credit <= -5 {
+        format!("Sceptical ({credit})")
+    } else {
+        "Neutral (0)".into()
+    };
+    let mem_rows: Vec<_> = crate::career::supporters::recall(career, club, 8)
+        .into_iter()
+        .map(|m| {
+            let tone = if m.sentiment >= 4 {
+                "good"
+            } else if m.sentiment <= -4 {
+                "bad"
+            } else {
+                ""
+            };
+            let tag = if m.importance >= 8 { "Club lore" } else { "Recent" };
+            row(vec![cell(m.date.to_string()), cell(m.headline.clone()).tone(tone), cell(tag)])
+        })
+        .collect();
     let fans_tab = vec![
         meter("Supporter confidence", f32::from(culture.confidence), format!("{} of 100", culture.confidence)),
         facts(
@@ -950,9 +985,17 @@ pub fn page(world: &World, career: &Career) -> Page {
                 } else {
                     ""
                 }),
+                fact("Credit in the bank", credit_label).tone(if credit >= 5 {
+                    "good"
+                } else if credit <= -5 {
+                    "bad"
+                } else {
+                    ""
+                }),
                 fact("Fan base", c.map(|c| c.fan_base.to_string()).unwrap_or_default()),
             ],
         ),
+        table("What they still remember", &["Date", "Memory", "Standing"], mem_rows, "No defining terrace memories yet."),
         table("What they think", &["About", "View"], view_rows, ""),
         table("Who they are", &["Group", "Share"], groups, "The make-up of the support is not recorded."),
     ];

@@ -975,6 +975,7 @@ pub fn simulate(home: &TeamSheet, away: &TeamSheet, cond: &MatchConditions) -> M
         analysis: None,
         pds: Vec::new(),
         notes: Vec::new(),
+        sub_clashes: Vec::new(),
     }
 }
 
@@ -1060,6 +1061,7 @@ mod tests {
                 discipline: 0,
                 traits: Vec::new(),
                 pds: Default::default(),
+                sub_reluctant: false,
             })
             .collect();
         TeamSheet { club_id: id, formation: "4-4-2".into(), slots, starters, ..TeamSheet::default() }

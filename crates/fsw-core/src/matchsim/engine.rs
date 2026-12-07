@@ -1127,6 +1127,14 @@ struct Engine {
     /// Each side's instructions in the build-up, progression and final
     /// third, when it has phase setups, and the instructions they came from.
     phased: [Option<Box<([Instructions; 3], Instructions)>>; 2],
+    /// Clock time of each AI side's last live tactical read.
+    ai_last_read: [f32; 2],
+    /// Current AI mid-match Plan B formation mode: 0 = base, 1 = chasing, -1 = locking down.
+    ai_plan_b_mode: [i8; 2],
+    /// Opposing danger man currently singled out by an AI side's live read.
+    ai_marked: [Option<Id>; 2],
+    /// Players who clashed on the touchline after an early substitution.
+    sub_clashes: Vec<Id>,
 }
 
 /// A set piece in flight: who attacks it and how it is defended.
@@ -1360,6 +1368,10 @@ impl Engine {
             ai_tired_sub_at: [f32::NEG_INFINITY; 2],
             pds_marks: Vec::new(),
             phased: [None, None],
+            ai_last_read: [0.0; 2],
+            ai_plan_b_mode: [0; 2],
+            ai_marked: [None, None],
+            sub_clashes: Vec::new(),
         };
         for t in 0..2 {
             let (r, s) = (e.sheets[t].match_plan.rules.len(), e.sheets[t].match_plan.subs.len());
@@ -3923,6 +3935,33 @@ impl Engine {
         }
     }
 
+    /// Effective score difference for `team`, including first-leg aggregate
+    /// in a two-legged knockout tie.
+    fn effective_diff(&self, team: usize) -> i16 {
+        let match_diff = i16::from(self.goals[team]) - i16::from(self.goals[1 - team]);
+        if self.cond.knockout && self.cond.aggregate != [0, 0] {
+            match_diff + i16::from(self.cond.aggregate[team]) - i16::from(self.cond.aggregate[1 - team])
+        } else {
+            match_diff
+        }
+    }
+
+    /// Recomputes an AI side's instructions cleanly from its kick-off base
+    /// across all currently active plan rules so reverting a rule never
+    /// leaves stale mutations stacked from an earlier state.
+    fn recompute_ai_plan_instructions(&mut self, team: usize, rules: &[crate::tactics::PlanRule]) {
+        let mut ins = self.ai_base[team].clone().unwrap_or_else(|| self.start_instr[team].clone());
+        for (k, rule) in rules.iter().enumerate() {
+            if self.plan_active[team].get(k).copied().unwrap_or(false) {
+                rule.then.preset.apply(&mut ins);
+                if let Some(m) = rule.then.mentality {
+                    ins.mentality = m.min(100);
+                }
+            }
+        }
+        self.sheets[team].instructions = ins;
+    }
+
     /// Checks the match plans once a minute: rules whose conditions now
     /// hold make their change; rules that stop holding go back if told to;
     /// planned substitutions happen when due.
@@ -3933,13 +3972,15 @@ impl Engine {
             if plan.rules.is_empty() && plan.subs.is_empty() {
                 continue;
             }
-            let diff = i16::from(self.goals[team]) - i16::from(self.goals[1 - team]);
+            let diff = self.effective_diff(team);
             let ours = self.on_pitch(team).len();
             let theirs = self.on_pitch(1 - team).len();
             let outfield: Vec<usize> = self.on_pitch(team).into_iter().filter(|&i| self.agents[i].slot.position != GK).collect();
             let energy = outfield.iter().map(|&i| self.agents[i].fitness).sum::<f32>() / outfield.len().max(1) as f32;
             let weather = format!("{:?}", self.cond.weather).to_lowercase();
             let opp_formation = self.sheets[1 - team].formation.clone();
+            let ai_side = !self.manual[team];
+            let mut ai_changed = false;
             for (k, rule) in plan.rules.iter().enumerate() {
                 let w = &rule.when;
                 let holds = minute >= u16::from(w.from_minute)
@@ -3961,13 +4002,20 @@ impl Engine {
                         self.plan_fired[team][k] = true;
                     }
                     self.plan_active[team][k] = true;
+                    if ai_side && self.ai_base[team].is_none() {
+                        self.ai_base[team] = Some(self.start_instr[team].clone());
+                    }
                     if let Some(sw) = &rule.then.switch {
                         self.use_tactic(team, sw);
                     }
-                    let ins = &mut self.sheets[team].instructions;
-                    rule.then.preset.apply(ins);
-                    if let Some(m) = rule.then.mentality {
-                        ins.mentality = m.min(100);
+                    if ai_side && rule.then.switch.is_none() {
+                        ai_changed = true;
+                    } else {
+                        let ins = &mut self.sheets[team].instructions;
+                        rule.then.preset.apply(ins);
+                        if let Some(m) = rule.then.mentality {
+                            ins.mentality = m.min(100);
+                        }
                     }
                     if let Some(f) = &rule.then.formation {
                         self.switch_formation(team, f);
@@ -3977,9 +4025,15 @@ impl Engine {
                 } else if !holds && active {
                     self.plan_active[team][k] = false;
                     if let Some((ins, formation)) = self.plan_saved[team][k].take() {
-                        self.sheets[team].instructions = ins;
+                        if ai_side && rule.then.switch.is_none() {
+                            ai_changed = true;
+                        } else {
+                            self.sheets[team].instructions = ins;
+                        }
                         if let Some(f) = formation {
-                            self.switch_formation(team, &f);
+                            if self.ai_plan_b_mode[team] == 0 {
+                                self.switch_formation(team, &f);
+                            }
                         }
                         if let Some(roles) = self.plan_roles[team][k].take() {
                             for (j, plan) in roles {
@@ -3992,6 +4046,10 @@ impl Engine {
                         self.tactical_note(team, format!("Match plan: back to the usual approach ({name} no longer applies)."));
                     }
                 }
+            }
+            if ai_changed {
+                self.recompute_ai_plan_instructions(team, &plan.rules);
+                self.plan_now = true;
             }
             for (k, sub) in plan.subs.iter().enumerate() {
                 if self.plan_subs_done[team].get(k).copied().unwrap_or(true) || minute < u16::from(sub.minute) || !sub.score.holds(diff) {
@@ -4014,9 +4072,11 @@ impl Engine {
         }
     }
 
-    /// What the assistant would suggest to a side right now.
+    /// What the assistant would suggest to a side right now, gated by the
+    /// assistant manager's tactical reading skill.
     pub(crate) fn suggestions(&self, team: usize) -> Vec<Suggestion> {
         let mut out = Vec::new();
+        let skill = self.sheets[team].ai.tactical_skill();
         let minute = self.clock / 60.0;
         let diff = i16::from(self.goals[team]) - i16::from(self.goals[1 - team]);
         let ins = self.instr(team);
@@ -4033,15 +4093,17 @@ impl Engine {
         if minute >= 75.0 && diff > 0 && ins.mentality > 40 {
             say(&mut out, "We are ahead late on: protect the lead.".into(), PlanPreset::ProtectLead, None);
         }
-        let (st, ot) = (&self.stats[team], &self.stats[1 - team]);
-        if ot.shots >= 6 && ot.xg > 2.0 * st.xg.max(0.2) {
-            say(&mut out, "They are getting too many chances: sit deeper and play on the break.".into(), PlanPreset::SitDeep, None);
+        if skill >= 50 {
+            let (st, ot) = (&self.stats[team], &self.stats[1 - team]);
+            if ot.shots >= 6 && ot.xg > 2.0 * st.xg.max(0.2) {
+                say(&mut out, "They are getting too many chances: sit deeper and play on the break.".into(), PlanPreset::SitDeep, None);
+            }
+            let total = self.possession_time.iter().sum::<f32>().max(1.0);
+            if minute > 20.0 && self.possession_time[team] / total < 0.36 && ins.tempo > 55 {
+                say(&mut out, "We keep giving the ball away: slow it down and keep it.".into(), PlanPreset::KeepBall, None);
+            }
         }
-        let total = self.possession_time.iter().sum::<f32>().max(1.0);
-        if minute > 20.0 && self.possession_time[team] / total < 0.36 && ins.tempo > 55 {
-            say(&mut out, "We keep giving the ball away: slow it down and keep it.".into(), PlanPreset::KeepBall, None);
-        }
-        if self.an.teams[1 - team].crosses >= 12 && ins.cross_engagement != CrossEngagement::Stop {
+        if skill >= 60 && self.an.teams[1 - team].crosses >= 12 && ins.cross_engagement != CrossEngagement::Stop {
             say(&mut out, "Their crosses keep coming in: tell the wide players to stop them.".into(), PlanPreset::None, None);
         }
         let mut tired: Vec<usize> = self.on_pitch(team).into_iter().filter(|&i| self.agents[i].fitness < 0.45 && self.agents[i].slot.position != GK).collect();
@@ -4049,19 +4111,30 @@ impl Engine {
         if let Some(&i) = tired.first() {
             let p = &self.agents[i].player;
             say(&mut out, format!("{} is out on their feet: consider a change.", p.name), PlanPreset::None, Some(p.id));
-        } else if let Some(i) = self.on_pitch(team).into_iter().find(|&i| self.agents[i].overdrafting && self.agents[i].fitness < 0.6 && self.agents[i].slot.position != GK) {
-            let p = &self.agents[i].player;
-            say(&mut out, format!("{} is redlining on empty energy: ease his effort or bring him off.", p.name), PlanPreset::None, Some(p.id));
+        } else if skill >= 60 {
+            if let Some(i) = self.on_pitch(team).into_iter().find(|&i| self.agents[i].overdrafting && self.agents[i].fitness < 0.6 && self.agents[i].slot.position != GK) {
+                let p = &self.agents[i].player;
+                say(&mut out, format!("{} is redlining on empty energy: ease his effort or bring him off.", p.name), PlanPreset::None, Some(p.id));
+            }
         }
-        if let Some(i) = self
-            .on_pitch(team)
-            .into_iter()
-            .find(|&i| self.agents[i].yellow == 1 && self.attr(i, |a| a.aggression) > 0.65 && self.agents[i].plan.instructions.tackling >= 0)
-        {
-            let p = &self.agents[i].player;
-            say(&mut out, format!("{} is on a booking and loves a tackle: tell them to stay on their feet.", p.name), PlanPreset::None, Some(p.id));
+        if skill >= 50 {
+            if let Some(i) = self
+                .on_pitch(team)
+                .into_iter()
+                .find(|&i| self.agents[i].yellow == 1 && self.attr(i, |a| a.aggression) > 0.65 && self.agents[i].plan.instructions.tackling >= 0)
+            {
+                let p = &self.agents[i].player;
+                say(&mut out, format!("{} is on a booking and loves a tackle: tell them to stay on their feet.", p.name), PlanPreset::None, Some(p.id));
+            }
         }
-        out.truncate(4);
+        let cap = if skill < 45 {
+            2
+        } else if skill < 65 {
+            3
+        } else {
+            4
+        };
+        out.truncate(cap);
         out
     }
 
@@ -4077,17 +4150,21 @@ impl Engine {
     fn ai_tactics(&mut self) {
         let minute = self.clock / 60.0;
         for team in 0..2 {
-            if self.manual[team] || !self.sheets[team].match_plan.rules.is_empty() {
+            if self.manual[team] {
                 continue;
             }
-            let diff = i16::from(self.goals[team]) - i16::from(self.goals[1 - team]);
+            if !self.sheets[team].match_plan.rules.is_empty() {
+                self.ai_live_read(team, minute);
+                continue;
+            }
+            let diff = self.effective_diff(team);
             let men = self.on_pitch(team).len() as i8 - self.on_pitch(1 - team).len() as i8;
             let stance = match diff {
                 d if d <= -2 && minute >= 65.0 => AiStance::AllOut,
                 -1 if minute >= 75.0 => AiStance::AllOut,
                 d if d <= -2 && minute >= 30.0 => AiStance::Chase,
                 -1 if minute >= 55.0 => AiStance::Chase,
-                0 if minute >= 78.0 && team == 0 && self.cond.home_advantage => AiStance::Push,
+                0 if minute >= 78.0 && (team == 0 && self.cond.home_advantage || self.sheets[team].ai.stakes > 0) => AiStance::Push,
                 1 if minute >= 84.0 => AiStance::SeeOut,
                 1 if minute >= 70.0 => AiStance::Hold,
                 d if d >= 2 && minute >= 60.0 => AiStance::Cruise,
@@ -4097,98 +4174,226 @@ impl Engine {
             let legs = outfield.iter().map(|&i| self.agents[i].fitness).sum::<f32>() / outfield.len().max(1) as f32;
             let tired = legs < AI_TIRED_LEGS();
             let now = (stance, men.signum(), tired);
-            if self.ai_stance[team] == now {
-                continue;
-            }
-            let first = self.ai_stance[team].0 == AiStance::Start && self.ai_stance[team].1 == 0 && !self.ai_stance[team].2;
-            let before = self.ai_stance[team];
-            self.ai_stance[team] = now;
-            if self.ai_base[team].is_none() {
-                self.ai_base[team] = Some(self.sheets[team].instructions.clone());
-            }
-            let base = self.ai_base[team].clone().expect("just set");
-            let mut ins = base.clone();
-            let up = |v: u8, d: i16| (i16::from(v) + d).clamp(0, 100) as u8;
-            match stance {
-                AiStance::Start => {}
-                AiStance::Chase => {
-                    ins.mentality = up(base.mentality, 10).max(62);
-                    ins.pressing = up(base.pressing, 10);
-                    ins.engagement = up(base.engagement, 10);
+            if self.ai_stance[team] != now {
+                let first = self.ai_stance[team].0 == AiStance::Start && self.ai_stance[team].1 == 0 && !self.ai_stance[team].2;
+                let before = self.ai_stance[team];
+                self.ai_stance[team] = now;
+                if self.ai_base[team].is_none() {
+                    self.ai_base[team] = Some(self.sheets[team].instructions.clone());
                 }
-                AiStance::AllOut => {
-                    ins.mentality = up(base.mentality, 25).max(82);
-                    ins.directness = up(base.directness, 15);
-                    ins.tempo = up(base.tempo, 10);
-                    ins.shots = Amount::More;
-                    ins.pressing = up(base.pressing, 15);
-                    ins.engagement = up(base.engagement, 15);
-                }
-                AiStance::Push => ins.mentality = up(base.mentality, 8),
-                AiStance::Hold => {
-                    ins.mentality = up(base.mentality, -8).min(42);
-                    ins.engagement = up(base.engagement, -10);
-                }
-                AiStance::SeeOut => {
-                    ins.mentality = up(base.mentality, -15).min(30);
-                    ins.engagement = up(base.engagement, -15);
-                    ins.tempo = up(base.tempo, -15);
-                    ins.time_wasting = true;
-                }
-                AiStance::Cruise => {
-                    ins.mentality = base.mentality.min(45);
-                    ins.time_wasting = minute >= 80.0;
-                }
-            }
-            if men < 0 && stance != AiStance::AllOut {
-                // Down to ten: a deeper, tighter block that picks its moments.
-                ins.mentality = up(ins.mentality, -10);
-                ins.pressing = up(ins.pressing, -15);
-                ins.engagement = up(ins.engagement, -10);
-                ins.line_height = up(ins.line_height, -10);
-            } else if men > 0 && stance != AiStance::SeeOut {
-                // A man up: keep the ball, push on and make it count.
-                ins.mentality = up(ins.mentality, 8);
-                ins.pressing = up(ins.pressing, 5);
-            }
-            // Energy: push hard only when chasing late; save legs when the
-            // game is won or the side is running on empty.
-            ins.advanced.energy_effort = match stance {
-                AiStance::AllOut => Amount::More,
-                AiStance::Chase if minute >= 70.0 => Amount::More,
-                AiStance::Cruise => Amount::Less,
-                _ if tired => Amount::Less,
-                _ => base.advanced.energy_effort,
-            };
-            self.sheets[team].instructions = ins;
-            self.plan_now = true;
-            if first && stance == AiStance::Start {
-                continue;
-            }
-            let name = self.sheets[team].short_name.clone();
-            let text = if men.signum() != before.1 && men < 0 {
-                format!("{name} reorganise after the red card and sit deeper.")
-            } else if men.signum() != before.1 && men > 0 {
-                format!("{name} push on against ten men.")
-            } else if stance == before.0 && tired != before.2 {
-                // Only their legs changed.
-                if !tired || self.sheets[team].instructions.advanced.energy_effort != Amount::Less {
-                    continue;
-                }
-                format!("{name} are tiring and start to save their legs.")
-            } else {
+                let base = self.ai_base[team].clone().expect("just set");
+                let mut ins = base.clone();
+                let up = |v: u8, d: i16| (i16::from(v) + d).clamp(0, 100) as u8;
                 match stance {
-                    AiStance::Chase => format!("{name} push more men forward in search of a goal."),
-                    AiStance::AllOut => format!("{name} throw everything forward."),
-                    AiStance::Push => format!("{name} go for the win."),
-                    AiStance::Hold => format!("{name} drop deeper to protect the lead."),
-                    AiStance::SeeOut => format!("{name} try to see the game out."),
-                    AiStance::Cruise => format!("{name} take their foot off the gas."),
-                    AiStance::Start if before.0 != AiStance::Start => format!("{name} go back to their starting plan."),
-                    AiStance::Start => continue,
+                    AiStance::Start => {}
+                    AiStance::Chase => {
+                        ins.mentality = up(base.mentality, 10).max(62);
+                        ins.pressing = up(base.pressing, 10);
+                        ins.engagement = up(base.engagement, 10);
+                    }
+                    AiStance::AllOut => {
+                        ins.mentality = up(base.mentality, 25).max(82);
+                        ins.directness = up(base.directness, 15);
+                        ins.tempo = up(base.tempo, 10);
+                        ins.shots = Amount::More;
+                        ins.pressing = up(base.pressing, 15);
+                        ins.engagement = up(base.engagement, 15);
+                    }
+                    AiStance::Push => ins.mentality = up(base.mentality, 8),
+                    AiStance::Hold => {
+                        ins.mentality = up(base.mentality, -8).min(42);
+                        ins.engagement = up(base.engagement, -10);
+                    }
+                    AiStance::SeeOut => {
+                        ins.mentality = up(base.mentality, -15).min(30);
+                        ins.engagement = up(base.engagement, -15);
+                        ins.tempo = up(base.tempo, -15);
+                        ins.time_wasting = true;
+                    }
+                    AiStance::Cruise => {
+                        ins.mentality = base.mentality.min(45);
+                        ins.time_wasting = minute >= 80.0;
+                    }
                 }
-            };
-            self.tactical_note(team, text);
+                if men < 0 && stance != AiStance::AllOut {
+                    ins.mentality = up(ins.mentality, -10);
+                    ins.pressing = up(ins.pressing, -15);
+                    ins.engagement = up(ins.engagement, -10);
+                    ins.line_height = up(ins.line_height, -10);
+                } else if men > 0 && stance != AiStance::SeeOut {
+                    ins.mentality = up(ins.mentality, 8);
+                    ins.pressing = up(ins.pressing, 5);
+                }
+                ins.advanced.energy_effort = match stance {
+                    AiStance::AllOut => Amount::More,
+                    AiStance::Chase if minute >= 70.0 => Amount::More,
+                    AiStance::Cruise => Amount::Less,
+                    _ if tired => Amount::Less,
+                    _ => base.advanced.energy_effort,
+                };
+                self.sheets[team].instructions = ins;
+                self.plan_now = true;
+                if !(first && stance == AiStance::Start) {
+                    let name = self.sheets[team].short_name.clone();
+                    let text = if men.signum() != before.1 && men < 0 {
+                        Some(format!("{name} reorganise after the red card and sit deeper."))
+                    } else if men.signum() != before.1 && men > 0 {
+                        Some(format!("{name} push on against ten men."))
+                    } else if stance == before.0 && tired != before.2 {
+                        if !tired || self.sheets[team].instructions.advanced.energy_effort != Amount::Less {
+                            None
+                        } else {
+                            Some(format!("{name} are tiring and start to save their legs."))
+                        }
+                    } else {
+                        match stance {
+                            AiStance::Chase => Some(format!("{name} push more men forward in search of a goal.")),
+                            AiStance::AllOut => Some(format!("{name} throw everything forward.")),
+                            AiStance::Push => Some(format!("{name} go for the win.")),
+                            AiStance::Hold => Some(format!("{name} drop deeper to protect the lead.")),
+                            AiStance::SeeOut => Some(format!("{name} try to see the game out.")),
+                            AiStance::Cruise => Some(format!("{name} take their foot off the gas.")),
+                            AiStance::Start if before.0 != AiStance::Start => Some(format!("{name} go back to their starting plan.")),
+                            AiStance::Start => None,
+                        }
+                    };
+                    if let Some(t) = text {
+                        self.tactical_note(team, t);
+                    }
+                }
+            }
+            self.ai_live_read(team, minute);
+        }
+    }
+
+    /// Live diagnostic reading by an AI manager: reacts to xG dominance,
+    /// cross barrages, booked aggressive players, hot opposing creators,
+    /// tired legs, match stakes, and late Plan B formation switches based on
+    /// the manager's tactical knowledge and flexibility.
+    fn ai_live_read(&mut self, team: usize, minute: f32) {
+        let ai = self.sheets[team].ai;
+        let skill = ai.tactical_skill();
+        let flex = ai.flex_level();
+        let diff = self.effective_diff(team);
+        let opp = 1 - team;
+        let name = self.sheets[team].short_name.clone();
+
+        // Tired-legs conservation when not chasing late.
+        if minute >= 60.0 && diff >= 0 {
+            let outfield: Vec<usize> = self.on_pitch(team).into_iter().filter(|&i| self.agents[i].slot.position != GK).collect();
+            let legs = outfield.iter().map(|&i| self.agents[i].fitness).sum::<f32>() / outfield.len().max(1) as f32;
+            if legs < AI_TIRED_LEGS() && self.sheets[team].instructions.advanced.energy_effort != Amount::Less {
+                self.sheets[team].instructions.advanced.energy_effort = Amount::Less;
+                self.plan_now = true;
+            }
+        }
+
+        // Periodic tactical reading every 12 minutes from 22' onward.
+        if minute < 22.0 || self.clock - self.ai_last_read[team] < 12.0 * 60.0 {
+            return;
+        }
+        self.ai_last_read[team] = self.clock;
+        if skill < 45 {
+            return;
+        }
+        if self.ai_base[team].is_none() {
+            self.ai_base[team] = Some(self.start_instr[team].clone());
+        }
+
+        // 1. Protect booked aggressive players (skill >= 50).
+        if skill >= 50 {
+            let booked_hothead = self.on_pitch(team).into_iter().find(|&i| {
+                self.agents[i].yellow == 1 && self.attr(i, |a| a.aggression) > 0.65 && self.agents[i].plan.instructions.tackling >= 0
+            });
+            if let Some(i) = booked_hothead {
+                self.agents[i].plan.instructions.tackling = -1;
+                let (pos, oop) = (self.agents[i].slot.position, self.agents[i].oop_slot.position);
+                self.agents[i].behaviour = behaviour_for(&self.agents[i].player, pos, oop, &self.agents[i].plan);
+                let pname = self.agents[i].player.name.clone();
+                self.tactical_note(team, format!("{name} tell booked {pname} to stay on his feet."));
+            }
+        }
+
+        // 2. Stop cross barrage (skill >= 45).
+        if self.an.teams[opp].crosses >= 10 && self.sheets[team].instructions.cross_engagement != CrossEngagement::Stop {
+            self.sheets[team].instructions.cross_engagement = CrossEngagement::Stop;
+            if let Some(b) = self.ai_base[team].as_mut() {
+                b.cross_engagement = CrossEngagement::Stop;
+            }
+            self.plan_now = true;
+            self.tactical_note(team, format!("{name} instruct their wide players to shut down the crosses."));
+            return;
+        }
+
+        // 3. Conceding heavy xG without being behind: tighten up & counter (skill >= 50).
+        let (st, ot) = (&self.stats[team], &self.stats[opp]);
+        if skill >= 50 && diff >= 0 && ot.shots >= 6 && ot.xg > 1.8 * st.xg.max(0.25) {
+            let ins = &mut self.sheets[team].instructions;
+            if ins.line_height > 32 || ins.engagement > 35 {
+                ins.line_height = ins.line_height.saturating_sub(8).max(25);
+                ins.engagement = ins.engagement.saturating_sub(8).max(25);
+                ins.on_win = crate::tactics::OnWin::Counter;
+                if let Some(b) = self.ai_base[team].as_mut() {
+                    b.line_height = b.line_height.saturating_sub(8).max(25);
+                    b.engagement = b.engagement.saturating_sub(8).max(25);
+                    b.on_win = crate::tactics::OnWin::Counter;
+                }
+                self.plan_now = true;
+                self.tactical_note(team, format!("{name} drop their block to stem the tide of chances."));
+                return;
+            }
+        }
+
+        // 4. Close down / tight-mark a rampant opposing playmaker or attacker (skill >= 60).
+        if skill >= 60 {
+            let goals = self.goals;
+            let danger = self
+                .on_pitch(opp)
+                .into_iter()
+                .filter(|&i| !matches!(self.agents[i].slot.position, GK | CB | LB | RB))
+                .map(|i| (i, match_rating(&self.agents[i], goals)))
+                .filter(|&(i, r)| r >= 7.6 && Some(self.agents[i].player.id) != self.ai_marked[team])
+                .max_by(|a, b| a.1.total_cmp(&b.1));
+            if let Some((di, _)) = danger {
+                let target_id = self.agents[di].player.id;
+                let target_name = self.agents[di].player.name.clone();
+                let marker = self
+                    .on_pitch(team)
+                    .into_iter()
+                    .filter(|&i| matches!(self.agents[i].slot.position, DM | CM | CB) && self.agents[i].plan.instructions.mark_player.is_none())
+                    .max_by(|&a, &b| self.attr(a, |x| x.marking).total_cmp(&self.attr(b, |x| x.marking)));
+                if let Some(mi) = marker {
+                    self.agents[mi].plan.instructions.mark_player = Some(target_id);
+                    self.agents[mi].plan.instructions.pressing = 1;
+                    let (pos, oop) = (self.agents[mi].slot.position, self.agents[mi].oop_slot.position);
+                    self.agents[mi].behaviour = behaviour_for(&self.agents[mi].player, pos, oop, &self.agents[mi].plan);
+                    self.ai_marked[team] = Some(target_id);
+                    let mname = self.agents[mi].player.name.clone();
+                    self.tactical_note(team, format!("{name} assign {mname} to shadow {target_name} closely."));
+                    return;
+                }
+            }
+        }
+
+        // 5. Plan B mid-match formation shift (skill >= 55 & flexible),
+        //    allowing reversal if the scoreline flips late on.
+        if skill >= 55 && flex >= 0.55 {
+            let cur = self.sheets[team].formation.clone();
+            let chasing = (minute >= 68.0 && diff < 0) || (minute >= 78.0 && diff == 0 && ai.stakes > 0);
+            let shutting_up = (minute >= 78.0 && diff == 1) || (minute >= 80.0 && diff == 0 && ai.stakes < 0);
+            if chasing && self.ai_plan_b_mode[team] != 1 {
+                let target = if cur.starts_with('3') || cur.starts_with('5') { "3-4-3" } else { "4-2-4" };
+                if cur != target && self.switch_formation(team, target) {
+                    self.ai_plan_b_mode[team] = 1;
+                    self.tactical_note(team, format!("{name} switch to a {target} to chase a goal."));
+                }
+            } else if shutting_up && self.ai_plan_b_mode[team] != -1 && !cur.starts_with('5') {
+                let target = "5-4-1";
+                if self.switch_formation(team, target) {
+                    self.ai_plan_b_mode[team] = -1;
+                    self.tactical_note(team, format!("{name} shift into a {target} to lock down the result."));
+                }
+            }
         }
     }
 
@@ -4294,19 +4499,15 @@ impl Engine {
                 continue;
             }
             // Behind after 65 minutes: a defender or holding player off for a forward.
-            let diff = i16::from(self.goals[team]) - i16::from(self.goals[1 - team]);
-            if minute > 65.0 && diff < 0 && !self.ai_sub_done[team] {
+            let diff = self.effective_diff(team);
+            if minute > 65.0 && diff < 0 && !self.ai_sub_done[team] && self.attacking_change(team) {
                 self.ai_sub_done[team] = true;
-                if self.attacking_change(team) {
-                    continue;
-                }
+                continue;
             }
             // A goal up late on: a forward off for a holding player.
-            if minute > 80.0 && diff == 1 && !self.ai_def_sub_done[team] {
+            if minute > 80.0 && diff == 1 && !self.ai_def_sub_done[team] && self.defensive_change(team) {
                 self.ai_def_sub_done[team] = true;
-                if self.defensive_change(team) {
-                    continue;
-                }
+                continue;
             }
             // Fresh legs, when they are worth more than a tired player: the
             // three who have faded most are weighed against the best man on
@@ -4358,7 +4559,7 @@ impl Engine {
         }
         let used: Vec<Id> = self.agents.iter().filter(|a| a.team == team).map(|a| a.player.id).collect();
         let mut want: Vec<Id> = Vec::new();
-        if self.goals[team] < self.goals[1 - team] {
+        if self.effective_diff(team) < 0 {
             let forward = self.sheets[team]
                 .bench
                 .iter()
@@ -4402,11 +4603,11 @@ impl Engine {
         }
         // A weaker reader of the game misjudges who is tired.
         let blur = (100.0 - f32::from(t.skill.clamp(1, 100))) / 100.0 * touchline::MISREAD();
-        let diff = i16::from(self.goals[team]) - i16::from(self.goals[1 - team]);
+        let diff = self.effective_diff(team);
         if t.boldness > 0 && minute > touchline::BOLD_MINUTE() && diff < 0 && !self.ai_sub_done[team] {
-            self.ai_sub_done[team] = true;
             let before = self.subs_used[team];
             if self.attacking_change(team) && self.subs_used[team] > before {
+                self.ai_sub_done[team] = true;
                 let text = format!("{} sends on another forward to chase the game.", t.who);
                 self.tactical_note(team, text);
                 return;
@@ -4457,7 +4658,7 @@ impl Engine {
             if self.clock - self.last_shout[team] < touchline::SHOUT_EVERY() * 60.0 || self.shout_power(team) < 1.0 {
                 continue;
             }
-            let diff = i16::from(self.goals[team]) - i16::from(self.goals[1 - team]);
+            let diff = self.effective_diff(team);
             let cards = self.stats[team].yellow + self.stats[team].red;
             let pick = if cards >= 3 && self.fire[team] > 0.2 {
                 Some(Shout::CalmDown)
@@ -4498,7 +4699,7 @@ impl Engine {
         if self.clock - self.last_shout[team] < touchline::SHOUT_EVERY() * 60.0 || self.shout_power(team) < 1.0 {
             return;
         }
-        let diff = i16::from(self.goals[team]) - i16::from(self.goals[1 - team]);
+        let diff = self.effective_diff(team);
         let cards = self.stats[team].yellow + self.stats[team].red;
         let pick = if cards >= 3 && self.fire[team] > 0.2 {
             Some(Shout::CalmDown)
@@ -4524,7 +4725,7 @@ impl Engine {
             if !self.manual[team] {
                 // An AI manager's half-time talk, read from the score and
                 // the mood in the dressing room.
-                let diff = i16::from(self.goals[team]) - i16::from(self.goals[1 - team]);
+                let diff = self.effective_diff(team);
                 let shout = match diff {
                     d if d < 0 && self.mood[team] < -0.2 => Shout::Encourage,
                     d if d < 0 => Shout::DemandMore,
@@ -4537,7 +4738,7 @@ impl Engine {
                 continue;
             }
             let Some(t) = self.sheets[team].match_plan.touchline.clone().filter(|t| t.talks) else { continue };
-            let diff = i16::from(self.goals[team]) - i16::from(self.goals[1 - team]);
+            let diff = self.effective_diff(team);
             let mut shout = match diff {
                 d if d < 0 && self.mood[team] < -0.2 => Shout::Encourage,
                 d if d < 0 => Shout::DemandMore,
@@ -4553,8 +4754,9 @@ impl Engine {
         }
     }
 
-    /// An AI manager chasing a game swaps a holding player for a forward
-    /// from the bench, who takes the holding player's slot as an attacker.
+    /// An AI manager chasing a game swaps a holding player (or a spare CB, CM,
+    /// or late full-back in shapes without a DM) for a forward from the bench,
+    /// who takes the slot as an attacker.
     fn attacking_change(&mut self, team: usize) -> bool {
         let used: Vec<Id> = self.agents.iter().filter(|a| a.team == team).map(|a| a.player.id).collect();
         let forward = self.sheets[team]
@@ -4564,21 +4766,48 @@ impl Engine {
             .max_by(|a, b| sub_fit(a, a.natural_position).total_cmp(&sub_fit(b, b.natural_position)))
             .cloned();
         let Some(new) = forward else { return false };
-        let centre_backs = self.on_pitch(team).into_iter().filter(|&i| self.agents[i].slot.position == CB).count();
-        let off = self
-            .on_pitch(team)
-            .into_iter()
+        let on = self.on_pitch(team);
+        let centre_backs = on.iter().filter(|&&i| self.agents[i].slot.position == CB).count();
+        let mids = on.iter().filter(|&&i| matches!(self.agents[i].slot.position, DM | CM)).count();
+        let minute = self.clock / 60.0;
+        let off = on
+            .iter()
+            .copied()
             .filter(|&i| self.agents[i].slot.position == DM || (self.agents[i].slot.position == CB && centre_backs > 2))
-            .min_by(|&a, &b| self.agents[a].fitness.total_cmp(&self.agents[b].fitness));
+            .min_by(|&a, &b| self.agents[a].fitness.total_cmp(&self.agents[b].fitness))
+            .or_else(|| {
+                if mids >= 2 {
+                    on.iter()
+                        .copied()
+                        .filter(|&i| self.agents[i].slot.position == CM)
+                        .min_by(|&a, &b| self.agents[a].fitness.total_cmp(&self.agents[b].fitness))
+                } else {
+                    None
+                }
+            })
+            .or_else(|| {
+                if minute >= 75.0 {
+                    on.iter()
+                        .copied()
+                        .filter(|&i| matches!(self.agents[i].slot.position, LB | RB))
+                        .min_by(|&a, &b| self.agents[a].fitness.total_cmp(&self.agents[b].fitness))
+                } else {
+                    None
+                }
+            });
         let Some(i) = off else { return false };
+        let (off_name, on_name) = (self.agents[i].player.name.clone(), new.name.clone());
         self.bring_on(i, new);
-        // The newcomer plays as a second striker in the holding player's lane.
+        // The newcomer plays as a second striker in the replaced player's lane.
         let slot = self.agents[i].slot;
         let s = Slot { position: AM, x: (slot.x + 0.2).min(0.6), y: slot.y };
         self.agents[i].slot = s;
         self.agents[i].oop_slot = Slot { position: CM, x: (slot.x + 0.1).min(0.45), y: slot.y };
         self.agents[i].plan = SlotPlan::default_for(AM);
         self.agents[i].behaviour = behaviour_for(&self.agents[i].player, AM, CM, &self.agents[i].plan);
+        self.plan_now = true;
+        let name = self.sheets[team].short_name.clone();
+        self.tactical_note(team, format!("{name} throw on {on_name} for {off_name} in search of a goal."));
         true
     }
 
@@ -4625,6 +4854,14 @@ impl Engine {
         let old = self.agents[i].clone();
         let off_id = old.player.id;
         let on_id = new.id;
+        // SubReluctance: a proud, hot-headed player who does not trust the boss
+        // reacts badly if hauled off early while fit and uninjured.
+        if old.player.sub_reluctant && old.stats.injury_days.is_none() && (self.clock / 60.0) < 68.0 && old.stats.rating >= 5.8 && !self.sub_clashes.contains(&off_id) {
+            self.sub_clashes.push(off_id);
+            self.mood[team] = (self.mood[team] - 0.06).clamp(-1.0, 1.0);
+            let off_name = old.player.name.clone();
+            self.tactical_note(team, format!("{off_name} storms past the bench, refusing the handshake after being taken off early!"));
+        }
         let (lift, legs) = self.take_prep(team, on_id);
         // Keep the leaving player's line in a shadow agent for the stats.
         let mut shadow = old.clone();
@@ -4806,6 +5043,7 @@ impl Engine {
             analysis: Some(Box::new(an)),
             pds: std::mem::take(&mut self.pds_marks),
             notes: std::mem::take(&mut self.notes),
+            sub_clashes: std::mem::take(&mut self.sub_clashes),
         }
     }
 }
@@ -6144,6 +6382,7 @@ mod tests {
                 discipline: 0,
                 traits: Vec::new(),
                 pds: Default::default(),
+                sub_reluctant: false,
             })
             .collect();
         TeamSheet {
@@ -6167,6 +6406,8 @@ mod tests {
             match_plan: Default::default(),
             drill: Default::default(),
             pds: Default::default(),
+            ai: Default::default(),
+            refused_orders: vec![],
         }
     }
 

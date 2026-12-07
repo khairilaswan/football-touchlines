@@ -162,10 +162,22 @@ fn role_words(world: &World, who: Who) -> Vec<&'static str> {
             .iter()
             .find(|s| s.id == i)
             .map(|s| {
-                [hi(s.attributes.man_management, "good with people"), hi(s.attributes.tactical, "tactically sharp"), hi(s.attributes.discipline, "strict")]
-                    .into_iter()
-                    .flatten()
-                    .collect()
+                let a = &s.attributes;
+                [
+                    hi(a.man_management, "good with people"),
+                    lo(a.man_management, "blunt with players"),
+                    hi(a.tactical, "tactically sharp"),
+                    lo(a.tactical, "basic on tactics"),
+                    hi(a.set_pieces, "a dead-ball specialist"),
+                    hi(a.analysing_data, "data-minded"),
+                    hi(a.judging_ability, "a keen judge of a player"),
+                    lo(a.judging_ability, "sometimes wide of the mark judging players"),
+                    hi(a.coaching, "a strong training-ground coach"),
+                    hi(a.discipline, "strict"),
+                ]
+                .into_iter()
+                .flatten()
+                .collect()
             })
             .unwrap_or_default(),
         Who::Guardian(_) => vec!["protective", "focused on their child's development and welfare"],
@@ -788,7 +800,7 @@ pub(crate) fn situation(world: &World, career: &Career, who: Who) -> String {
             }
         }
         }
-        Who::Staff(_) => {
+        Who::Staff(sid) => {
             // Ground staff talks in actual squad fitness and tomorrow's training schedule (U7.1).
             let mut tired: Vec<(f32, String)> = world
                 .squad(career.club_id)
@@ -816,6 +828,76 @@ pub(crate) fn situation(world: &World, career: &Career, who: Who) -> String {
                     out.push("Tomorrow's training schedule: Rest day.".into());
                 } else {
                     out.push(format!("Tomorrow's scheduled training: {}.", sessions.join(", ")));
+                }
+            }
+            // Attribute-filtered tactical, formation, opposition, and set-piece knowledge.
+            if let Some(staff) = world.staff.iter().find(|s| s.id == sid) {
+                use crate::model::StaffRole;
+                let tactical_role = matches!(
+                    staff.role,
+                    StaffRole::AssistantManager
+                        | StaffRole::Coach
+                        | StaffRole::Analyst
+                        | StaffRole::HeadPerformanceAnalyst
+                        | StaffRole::SetPieceCoach
+                        | StaffRole::TechnicalDirector
+                );
+                if tactical_role {
+                    let tac = staff.attributes.tactical;
+                    let ana = staff.attributes.analysing_data.max(staff.attributes.judging_team_data);
+                    let sp_skill = staff.attributes.set_pieces;
+                    if let Some(cs) = career.clubs.get(&career.club_id) {
+                        let t = &cs.tactic;
+                        let style = t.style.as_deref().unwrap_or("custom");
+                        let fam = (career.training.familiarity.get(&t.formation).copied().unwrap_or(0.5) * 100.0).round() as u32;
+                        out.push(format!(
+                            "Current tactic: {} ({}, mentality {}, familiarity {}%). Your own preference is {} ({:?}).",
+                            t.formation,
+                            style,
+                            crate::tactics::mentality_name(t.instructions.mentality).to_lowercase(),
+                            fam,
+                            staff.preferred_formation,
+                            staff.preferred_style
+                        ));
+                        if tac < 42 {
+                            out.push(format!(
+                                "Your tactical grasp is basic (tactical {tac}/100): keep advice simple, lean on instinct and your preferred {}, and avoid pretending to have deep analytical insight.",
+                                staff.preferred_formation
+                            ));
+                        } else if tac >= 65 || ana >= 65 {
+                            if let Some(f) = career.next_fixture() {
+                                let opp = if f.home == career.club_id { f.away } else { f.home };
+                                if let Some(rep) = crate::career::tactics_lab::opposition_report(world, career, opp) {
+                                    let weak = rep.weaknesses.first().cloned().unwrap_or_default();
+                                    let strg = rep.strengths.first().cloned().unwrap_or_default();
+                                    out.push(format!(
+                                        "Next opponent ({}, {}, form {}): strength — {} weakness — {} pressing — {}",
+                                        rep.name, rep.formation, rep.form, strg, weak, rep.pressing
+                                    ));
+                                }
+                            }
+                        } else if let Some(f) = career.next_fixture() {
+                            let opp = if f.home == career.club_id { f.away } else { f.home };
+                            if let Some(rep) = crate::career::tactics_lab::opposition_report(world, career, opp) {
+                                out.push(format!("Next opponent: {} play {}.", rep.name, rep.formation));
+                            }
+                        }
+                        if staff.role == StaffRole::SetPieceCoach || sp_skill >= 60 {
+                            let taker_name = |id: Option<crate::model::Id>| {
+                                id.and_then(|pid| world.player(pid)).map(|p| p.person.last_name.clone()).unwrap_or_else(|| "unassigned".into())
+                            };
+                            let routines = t.set_pieces.routines.len();
+                            out.push(format!(
+                                "Set pieces (your rating {sp_skill}/100): {routines} planned routines; penalties {}, free kicks {}, corners {}/{}.",
+                                taker_name(t.takers.penalties),
+                                taker_name(t.takers.free_kicks),
+                                taker_name(t.takers.corners_left),
+                                taker_name(t.takers.corners_right)
+                            ));
+                        } else if staff.role == StaffRole::AssistantManager {
+                            out.push(format!("Set pieces are not your strength ({sp_skill}/100) — defer detailed dead-ball routines to a set-piece specialist."));
+                        }
+                    }
                 }
             }
         }

@@ -153,7 +153,22 @@ fn member(world: &World, career: &Career, a: Author, about: Option<Author>) -> M
         }
     } else if let Author::Fan(i) = a {
         if let Some(f) = career.kickfeed.fans.iter().find(|f| f.id == i) {
-            line.push_str(&format!(", a {} kind of fan", format!("{:?}", f.kind).to_lowercase()));
+            let stance = match f.stance {
+                20.. => "firmly behind the manager",
+                5..=19 => "warming to the manager",
+                -4..=4 => "undecided on the manager",
+                -19..=-5 => "sceptical of the manager",
+                _ => "fed up with the manager",
+            };
+            line.push_str(&format!(", a {} kind of fan ({stance})", format!("{:?}", f.kind).to_lowercase()));
+            if let Some(pid) = f.favourite_player {
+                if let Some(p) = world.player(pid) {
+                    line.push_str(&format!(", loves {}", p.person.last_name));
+                }
+            }
+            if let Some(ref g) = f.grudge {
+                line.push_str(&format!("; still bitter about: {g}"));
+            }
         }
     }
     Member { handle: h, who: a, line }
@@ -563,6 +578,7 @@ fn fan_mood(career: &mut Career, x: f64, turn: f64, day: f64, out: &mut Vec<Stri
         return;
     }
     career.kickfeed.fan_mood = (i32::from(career.kickfeed.fan_mood) + x as i32).clamp(-100, 100) as i8;
+    crate::career::supporters::update_fan_stances(career, career.club_id, x as i32, false, None);
     out.push(if x > 0.0 { "The fans liked that.".into() } else { "The fans did not like that.".into() });
 }
 
@@ -722,6 +738,11 @@ pub fn comment_plan(world: &World, career: &Career, post: u32, text: &str, reply
     }
     if p.hint.is_some() && speaker == p.by {
         user.push_str("Something is on your mind that you have not said in public.\n");
+    }
+    if club == career.club_id {
+        if let Some(lore) = crate::career::supporters::prompt_memory_line(career, club) {
+            user.push_str(&format!("{lore}\n"));
+        }
     }
     user.push_str(&format!(
         "\nYou decide how you react, from who you are, how you feel and what has happened. {}\nAllowed changes:\n{}\n",
@@ -973,6 +994,9 @@ pub fn post_plan(world: &World, career: &Career, kind: Option<super::react::OwnK
     }
     let mut ctx: Vec<String> = Vec::new();
     ctx.push(format!("Fan mood: {} ({}).", super::view::fan_word(career.kickfeed.fan_mood), career.kickfeed.fan_mood));
+    if let Some(lore) = crate::career::supporters::prompt_memory_line(career, career.club_id) {
+        ctx.push(lore);
+    }
     if let Some(cs) = career.clubs.get(&career.club_id) {
         ctx.push(format!("Board confidence: {:.0}/100.", cs.board_confidence));
     }
@@ -1349,8 +1373,11 @@ pub fn thread_jobs(world: &World, career: &Career, intensity: u8, max: usize) ->
         .take(n)
         .map(|p| {
             let cast = thread_cast(world, career, p);
+            let lore = crate::career::supporters::prompt_memory_line(career, career.club_id)
+                .map(|l| format!("\n{l}"))
+                .unwrap_or_default();
             let user = format!(
-                "On Kickfeed, a football social network, {} posted: \"{}\"\nWhat it was about: {}\n{}\n\n\
+                "On Kickfeed, a football social network, {} posted: \"{}\"\nWhat it was about: {}\n{}{}\n\n\
                  People who may reply (use their handle; each keeps their own voice and opinions):\n{}\n\n\
                  Write the next {} replies under the post: people answering the post or each other, agreeing, joking, arguing or backing someone up, \
                  the way real people would. Each reply one short line, at most 140 characters, at most two emojis. Do not repeat what is already said. \
@@ -1364,6 +1391,7 @@ pub fn thread_jobs(world: &World, career: &Career, intensity: u8, max: usize) ->
                 short(&p.text, 280),
                 if p.topic.is_empty() { p.kind.label().to_string() } else { short(&p.topic, 200) },
                 thread_record(world, career, p, 8),
+                lore,
                 cast_text(&cast),
                 THREAD_REPLIES(),
                 b = BETWEEN(),

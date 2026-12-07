@@ -262,6 +262,7 @@ pub(crate) fn match_player(p: &Player, condition: f32, number: u8) -> MatchPlaye
         discipline: discipline(p),
         traits: p.traits.clone(),
         pds: Default::default(),
+        sub_reluctant: false,
     }
 }
 
@@ -387,9 +388,11 @@ pub fn build_sheet_vs(world: &World, career: &Career, club_id: Id, away: bool, v
         ai_roles(&mut plans, &slots, &players);
     }
     // Players who will not do as told drop the instruction (all teams in active leagues).
-    if career.manages(club_id) || super::profile::is_active(world, career, club_id) {
-        super::will::apply(world, career, &slots, &mut plans, &tactic.instructions, &starters);
-    }
+    let refused = if career.manages(club_id) || super::profile::is_active(world, career, club_id) {
+        super::will::apply(world, career, &slots, &mut plans, &tactic.instructions, &starters)
+    } else {
+        Vec::new()
+    };
     let mut sheet_slots = Vec::new();
     let mut sheet_oop = Vec::new();
     let mut sheet_plans = Vec::new();
@@ -401,16 +404,20 @@ pub fn build_sheet_vs(world: &World, career: &Career, club_id: Id, away: bool, v
             sheet_oop.push(oop[i]);
             sheet_plans.push(plans[i].clone());
             sheet_position_plans.push(position_base_plans[i].clone());
-            sheet_starters.push(match_player(p, condition(career, p.id), i as u8 + 1));
+            let mut mp = match_player(p, condition(career, p.id), i as u8 + 1);
+            if refused.iter().any(|o| o.player == p.id && o.refuse == super::will::Refuse::SubReluctance) {
+                mp.sub_reluctant = true;
+            }
+            sheet_starters.push(mp);
         }
     }
     // A manager who knows set pieces works out routines for his eleven.
     let mut set_pieces = tactic.set_pieces;
     let mut takers = tactic.takers;
     let mut drill = crate::matchsim::Drill::default();
+    let club_manager = world.club_staff(club_id).find(|s| s.role == crate::model::StaffRole::Manager);
     if !career.manages(club_id) && set_pieces.routines.is_empty() {
-        let manager = world.club_staff(club_id).find(|s| s.role == crate::model::StaffRole::Manager);
-        if manager.is_some_and(|m| m.attributes.set_pieces >= 75) {
+        if club_manager.is_some_and(|m| m.attributes.set_pieces >= 75) {
             let eleven: Vec<(crate::tactics::Slot, &Player)> =
                 sheet_starters.iter().zip(&sheet_slots).filter_map(|(mp, s): (&MatchPlayer, &crate::tactics::Slot)| by_id(mp.id).map(|p| (*s, p))).collect();
             let k_of = |id: Id| sheet_starters.iter().position(|mp| mp.id == id).map(|k| k as u8);
@@ -426,6 +433,16 @@ pub fn build_sheet_vs(world: &World, career: &Career, club_id: Id, away: bool, v
         if let Some(sp) = super::duties::matchday::routines_for(world, career) {
             set_pieces = sp;
             drill.set_pieces = 0.8;
+        }
+    }
+    // SetPieceEgo: a star attacker who doesn't trust the boss pulls rank on
+    // penalties / direct free kicks when trust is low or no taker is locked.
+    if let Some(ego) = refused.iter().find(|o| o.refuse == super::will::Refuse::SetPieceEgo) {
+        if takers.penalties.is_none() || ego.trust < 15 {
+            takers.penalties = Some(ego.player);
+        }
+        if takers.free_kicks.is_none() || ego.trust < 0 {
+            takers.free_kicks = Some(ego.player);
         }
     }
     let mut match_plan = tactic.match_plan.in_use();
@@ -454,6 +471,28 @@ pub fn build_sheet_vs(world: &World, career: &Career, club_id: Id, away: bool, v
             a.off_ball = shift(a.off_ball);
         }
     }
+    let ai = if career.manages(club_id) {
+        let assman = world
+            .club_staff(club_id)
+            .find(|s| s.role == crate::model::StaffRole::AssistantManager)
+            .or_else(|| super::tactics_lab::tactical_advisor(world, club_id).0);
+        match assman {
+            Some(s) => {
+                let tac = ((u16::from(s.attributes.tactical) + u16::from(s.attributes.judging_ability)) / 2).clamp(15, 99) as u8;
+                let (risk, flexibility) = ai_temperament(s);
+                crate::matchsim::AiCoach { tactical: tac, risk, flexibility, stakes: 0 }
+            }
+            None => crate::matchsim::AiCoach { tactical: 30, risk: 0.5, flexibility: 0.4, stakes: 0 },
+        }
+    } else {
+        match club_manager {
+            Some(m) => {
+                let (risk, flexibility) = ai_temperament(m);
+                crate::matchsim::AiCoach { tactical: m.attributes.tactical.max(1), risk, flexibility, stakes: 0 }
+            }
+            None => crate::matchsim::AiCoach::default(),
+        }
+    };
     match_plan.touchline = super::duties::matchday::touchline(world, career, club_id);
     let sheet_bench = bench.iter().filter_map(|&id| by_id(id)).enumerate().map(|(i, p)| match_player(p, condition(career, p.id), 12 + i as u8)).collect();
     let kit = if away { &club.away_kit } else { &club.home_kit };
@@ -478,6 +517,12 @@ pub fn build_sheet_vs(world: &World, career: &Career, club_id: Id, away: bool, v
         match_plan,
         drill,
         pds: Default::default(),
+        ai,
+        refused_orders: refused
+            .iter()
+            .filter(|o| o.refuse != super::will::Refuse::SubReluctance)
+            .map(|o| (o.player, o.instruction.to_string()))
+            .collect(),
     }
 }
 
@@ -588,6 +633,14 @@ pub(crate) fn national_sheet(
         match_plan: tactic.match_plan.in_use(),
         drill: Default::default(),
         pds: Default::default(),
+        ai: match coach {
+            Some(m) => {
+                let (risk, flexibility) = ai_temperament(m);
+                crate::matchsim::AiCoach { tactical: m.attributes.tactical.max(1), risk, flexibility, stakes: 0 }
+            }
+            None => crate::matchsim::AiCoach::default(),
+        },
+        refused_orders: Vec::new(),
     };
     for p in sheet.starters.iter_mut().chain(sheet.bench.iter_mut()) {
         p.number = squad_ids.iter().position(|id| *id == p.id).map(|k| k as u8 + 1).unwrap_or(p.number);

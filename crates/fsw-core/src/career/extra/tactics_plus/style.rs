@@ -332,6 +332,15 @@ pub fn season_end(world: &mut World, career: &mut Career) {
                         .topic("famous-style"),
                 );
             }
+            crate::career::supporters::remember(
+                career,
+                career.club_id,
+                crate::career::supporters::TerraceKind::StyleIdentity,
+                format!("Built a famous identity on the terraces: {name}"),
+                7,
+                9,
+                None,
+            );
             famous = Some(Famous { name, style, since: year });
         }
     }

@@ -210,7 +210,8 @@ pub(super) fn fan_mood(world: &mut World, career: &Career) {
         let expected = career.clubs.get(&club.id).map(|c| c.expected_position).filter(|&e| e > 0).unwrap_or((*size as u8).div_ceil(2));
         let f = &mut club.record.supporters.culture;
         let gap = (i32::from(expected) - i32::from(*pos)) as f32 / (*size).max(1) as f32; // +ve: doing better than expected
-        let target = (55.0 + gap * 80.0).clamp(5.0, 98.0);
+        let credit = f32::from(super::supporters::credit_in_the_bank(career, club.id));
+        let target = (55.0 + gap * 80.0 + credit * 0.4).clamp(5.0, 98.0);
         let now = f32::from(f.confidence.max(1));
         f.confidence = (now + (target - now) * 0.35).round().clamp(1.0, 99.0) as u8;
         let score: i32 = form
@@ -221,7 +222,9 @@ pub(super) fn fan_mood(world: &mut World, career: &Career) {
                 _ => -12,
             })
             .sum();
-        f.sentiment = ((i32::from(f.sentiment) + score) / 2).clamp(-100, 100) as i8;
+        let buzz = if club.id == career.club_id { i32::from(career.kickfeed.fan_mood) / 3 } else { 0 };
+        let memory_pull = i32::from(super::supporters::credit_in_the_bank(career, club.id)) / 2;
+        f.sentiment = ((i32::from(f.sentiment) + score + buzz + memory_pull) / 2).clamp(-100, 100) as i8;
     }
 }
 

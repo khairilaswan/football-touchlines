@@ -134,7 +134,12 @@ pub fn weekly(world: &World, career: &mut Career) {
     let Some(a) = staff.iter().filter(|s| s.preferred_style != ours).max_by_key(|s| s.attributes.tactical) else { return };
     let Some(b) = staff.iter().filter(|s| s.id != a.id && s.preferred_style != a.preferred_style).max_by_key(|s| s.attributes.tactical) else { return };
     let form = super::rolestats_form(career);
-    let for_text = pitch(a.preferred_style, &form);
+    let mut for_text = pitch(a.preferred_style, &form);
+    if a.attributes.tactical >= 65 {
+        for_text.push_str(" The squad's profile backs it up — we have the legs and passers to make it work.");
+    } else if a.attributes.tactical < 45 {
+        for_text.push_str(" It's the football I've always trusted, simple as that.");
+    }
     let against_text = if b.preferred_style == ours {
         format!("I disagree. The {} is working and the players know it. Changing now costs us what we've drilled.", label(ours).to_lowercase())
     } else {

@@ -1405,13 +1405,13 @@ pub fn classify(kind: Kind, text: &str) -> Approach {
         Kind::Player { .. } => {
             if has(&["minute", "start more", "play more", "game time", "first team", "more football", "chance", "starting"]) {
                 Approach::PromiseMinutes
-            } else if has(&["lazy", "poor", "disappoint", "not good enough", "sloppy", "attitude", "effort", "unacceptable"]) {
+            } else if has(&["lazy", "poor", "disappoint", "not good enough", "sloppy", "attitude", "effort", "unacceptable", "fine", "punish", "discipline"]) {
                 Approach::Criticise
             } else if has(&["well done", "great", "proud", "brilliant", "excellent", "good job", "impressed", "fantastic"]) {
                 Approach::Praise
             } else if has(&["future", "leave", "happy here", "plans", "stay", "move", "other club", "unsettled"]) {
                 Approach::AskFuture
-            } else if has(&["worry", "patient", "trust you", "important", "part of", "believe in"]) {
+            } else if has(&["worry", "patient", "trust you", "important", "part of", "believe in", "lighter", "workload", "rest", "role", "position"]) {
                 Approach::Reassure
             } else {
                 Approach::Other

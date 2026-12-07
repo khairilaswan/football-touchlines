@@ -204,6 +204,36 @@ pub fn apply_lineup(world: &World, career: &Career, club: Id, slots: &[crate::ta
         }
     }
     bench.truncate(crate::tactics::BENCH_SIZE());
+    // When team selection is delegated to a weak staff member, they can
+    // misjudge close calls and swap a fringe squad member into one outfield spot.
+    if delegated(career, Duty::TeamSelection) {
+        let comp = super::competence(world, career, Duty::TeamSelection, super::holder(career, Duty::TeamSelection)).unwrap_or(50);
+        if comp < 55 {
+            let roll = crate::rng::hash_str(&format!("{}-sel-{}-{}", career.seed, club, career.date.to_days()));
+            let chance = (55 - comp) as u64 * 8; // up to ~32% at comp 15
+            if (roll % 1000) < chance {
+                let bench_pick = bench
+                    .iter()
+                    .copied()
+                    .find(|&id| ok(id) && world.player(id).is_some_and(|p| p.position != Position::GK));
+                if let Some(sub_id) = bench_pick {
+                    if let Some(sub_p) = world.player(sub_id) {
+                        if let Some(k) = (0..starters.len()).find(|&k| {
+                            slots[k].position == sub_p.position
+                                && starters[k].is_some_and(|sid| sid != sub_id && !l.start.contains(&sid))
+                        }) {
+                            if let Some(old) = starters[k] {
+                                starters[k] = Some(sub_id);
+                                bench.retain(|x| *x != sub_id);
+                                bench.insert(0, old);
+                                bench.truncate(crate::tactics::BENCH_SIZE());
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
 /// The bench's jobs during the player's matches, from the duties.
@@ -553,7 +583,13 @@ pub(crate) fn routines_for(world: &World, career: &Career) -> Option<SetPieces> 
     let ids: Vec<Id> = eleven.iter().map(|(_, p)| p.id).collect();
     let k_of = |id: Id| ids.iter().position(|x| *x == id).map(|k| k as u8);
     let used: Vec<crate::tactics::Slot> = eleven.iter().map(|(s, _)| *s).collect();
-    let (sp, _, _) = crate::career::tactics_lab::recommend(&eleven, &used, &k_of);
+    let (mut sp, _, _) = crate::career::tactics_lab::recommend(&eleven, &used, &k_of);
+    let comp = super::competence(world, career, Duty::SetPieces, super::holder(career, Duty::SetPieces)).unwrap_or(50);
+    if comp < 45 {
+        sp.routines.truncate(1);
+    } else if comp < 60 {
+        sp.routines.truncate(3);
+    }
     Some(sp)
 }
 

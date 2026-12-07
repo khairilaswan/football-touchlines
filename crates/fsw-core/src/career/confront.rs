@@ -1483,6 +1483,35 @@ pub(crate) fn apply(
             let body = x.scene.iter().map(|s| s.text.clone()).collect::<Vec<_>>().join(" ");
             super::news::club_story(&*world, career, super::news::Category::Discipline, &e.headline, &body, if x.sanction == Sanction::Red { 4 } else { 3 });
         }
+        // Players remember manager touchline meltdowns (sent off or abusing own fans).
+        if x.sanction == Sanction::Red || (x.target == Target::OurFans && e.fans <= -5) {
+            let mem_text = if x.target == Target::OurFans {
+                "watched the boss swear at our own fans on the touchline"
+            } else {
+                "watched the boss get sent to the stands on the touchline"
+            };
+            let senior_ids: Vec<Id> = world
+                .squad(career.club_id)
+                .filter(|p| p.squad == crate::model::SquadRole::Senior)
+                .map(|p| p.id)
+                .collect();
+            for pid in senior_ids {
+                career.talk.shift_mood(pid, if x.target == Target::OurFans { -2 } else { -1 });
+                crate::talk::relations::adjust(career, Who::Player(pid), Who::User, 0, -1, 0);
+                memory::remember(career, Who::Player(pid), Kind::Row, &[Who::User], mem_text, -2, 6);
+            }
+            if x.target == Target::OurFans {
+                super::supporters::remember(
+                    career,
+                    career.club_id,
+                    super::supporters::TerraceKind::TouchlineClash,
+                    "Manager swore at our own supporters on the touchline",
+                    -7,
+                    8,
+                    None,
+                );
+            }
+        }
         if !e.fan_post.is_empty() {
             let fans = kickfeed::fans_of(&*world, career, career.club_id);
             if let Some(&fan) = fans.get((fixture as usize + x.minute as usize) % fans.len().max(1)) {

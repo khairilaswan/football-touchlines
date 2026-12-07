@@ -771,6 +771,19 @@ pub fn monthly(world: &World, career: &mut Career) {
         };
     }
     record_confidence(career, delta, "Monthly objectives check");
+    // Supporter pressure and terrace goodwill also weigh on the board,
+    // especially under an impatient owner.
+    let (patience, _, _) = owner_traits(world, career);
+    let impatience = (1.5 - f32::from(patience) / 100.0).clamp(0.5, 1.4);
+    let fan_mood = career.kickfeed.fan_mood;
+    let fan_conf = world.club(career.club_id).map(|c| c.record.supporters.culture.confidence).unwrap_or(50);
+    let credit = super::supporters::credit_in_the_bank(career, career.club_id);
+    if fan_mood <= -45 || fan_conf < 30 {
+        let hit = -1.5 * impatience;
+        record_confidence(career, hit, "Supporter unrest weighing on the board");
+    } else if credit >= 18 && fan_mood >= 15 {
+        record_confidence(career, 1.0, "Strong supporter goodwill");
+    }
 }
 
 fn security(world: &mut World, career: &mut Career) {

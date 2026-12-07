@@ -359,7 +359,7 @@ pub enum FanKind {
     Veteran,
 }
 
-/// A fan account.
+/// A fan account with recurring personal stance and memory hooks.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct Fan {
     pub id: u32,
@@ -368,6 +368,15 @@ pub struct Fan {
     pub handle: String,
     pub kind: FanKind,
     pub followers: u32,
+    /// Personal view of the manager, -50 to +50.
+    #[serde(default)]
+    pub stance: i8,
+    /// A player this fan particularly backs or watches.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub favourite_player: Option<Id>,
+    /// A specific sore point this fan still brings up.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub grudge: Option<String>,
 }
 
 /// A notification for the human player.
@@ -644,7 +653,21 @@ pub fn fans_of(world: &World, career: &mut Career, club: Id) -> Vec<u32> {
             ),
         };
         let followers = 300 + (h % 9000) as u32 + if matches!(kind, FanKind::Ultra | FanKind::Stats) { 6000 } else { 0 };
-        career.kickfeed.fans.push(Fan { id, club, name, handle, kind, followers });
+        career.kickfeed.fans.push(Fan {
+            id,
+            club,
+            name,
+            handle,
+            kind,
+            followers,
+            stance: match kind {
+                FanKind::Optimist => 6,
+                FanKind::Doomer => -6,
+                _ => 0,
+            },
+            favourite_player: None,
+            grudge: None,
+        });
         out.push(id);
     }
     out
@@ -873,9 +896,11 @@ fn trim(career: &mut Career) {
     super::archive::keep_posts(career, gone);
 }
 
-/// When the career moves to another club: the fans and the feed start again.
+/// When the career moves to another club: the feed starts fresh at the new
+/// club's terrace baseline rather than wiping its standing to zero.
 pub fn reset_club(career: &mut Career) {
-    career.kickfeed.fan_mood = 0;
+    let base = i32::from(super::supporters::credit_in_the_bank(career, career.club_id)) / 2;
+    career.kickfeed.fan_mood = base.clamp(-100, 100) as i8;
     career.kickfeed.pledges.clear();
 }
 

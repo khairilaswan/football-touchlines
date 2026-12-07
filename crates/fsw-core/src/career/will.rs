@@ -226,13 +226,17 @@ pub fn objections(
 }
 
 /// Drops the instructions the club's players will not follow from a team
-/// sheet's plans (slot order).
-pub fn apply(world: &World, career: &Career, slots: &[crate::tactics::Slot], plans: &mut [SlotPlan], ins: &Instructions, lineup: &[Option<Id>]) {
+/// sheet's plans (slot order), and returns the active refusals so the sheet
+/// can also wire match-day behavioural effects (`SubReluctance`, `SetPieceEgo`).
+pub fn apply(world: &World, career: &Career, slots: &[crate::tactics::Slot], plans: &mut [SlotPlan], ins: &Instructions, lineup: &[Option<Id>]) -> Vec<Objection> {
+    let mut refused = Vec::new();
     for o in objections(world, career, slots, plans, ins, lineup) {
         if !o.follows {
             if let Some(plan) = plans.get_mut(usize::from(o.slot)) {
                 o.refuse.apply(plan);
             }
+            refused.push(o);
         }
     }
+    refused
 }

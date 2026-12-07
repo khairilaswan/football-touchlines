@@ -193,14 +193,59 @@ pub(super) fn rollover(world: &mut World, career: &mut Career, pack: &Pack) {
     let old_user_comp = career.season.leagues.iter().find(|(_, clubs)| clubs.contains(&user)).map(|(id, _)| *id).unwrap_or(user_comp);
     let user_position = tables.get(&old_user_comp).and_then(|o| o.iter().position(|&c| c == user)).map(|p| p as u8 + 1).unwrap_or(0);
     let comp_name = |id: Id| world.competition(id).map(|c| c.name.clone()).unwrap_or_default();
+    if champions.iter().any(|(_, c)| *c == user) {
+        super::supporters::remember(
+            career,
+            user,
+            super::supporters::TerraceKind::Trophy,
+            format!("Won the {} title", comp_name(old_user_comp)),
+            10,
+            10,
+            None,
+        );
+    }
     if promoted.contains(&user) {
         notes.push(format!("Promoted to {}!", comp_name(user_comp)));
+        super::supporters::remember(
+            career,
+            user,
+            super::supporters::TerraceKind::Promotion,
+            format!("Won promotion to {}", comp_name(user_comp)),
+            9,
+            9,
+            None,
+        );
     } else if relegated.contains(&user) {
         notes.push(format!("Relegated to {}.", comp_name(user_comp)));
+        super::supporters::remember(
+            career,
+            user,
+            super::supporters::TerraceKind::Relegation,
+            format!("Suffered relegation to {}", comp_name(user_comp)),
+            -9,
+            9,
+            None,
+        );
     }
     for (comp, w) in &cup_winners {
         if *w == user {
-            notes.push(format!("Won the {}.", comp_name(*comp)));
+            let cname = comp_name(*comp);
+            notes.push(format!("Won the {cname}."));
+            let already = career
+                .supporters
+                .club(user)
+                .is_some_and(|t| t.memories.iter().any(|m| m.kind == super::supporters::TerraceKind::Trophy && m.season == career.season.year && m.headline.contains(&cname)));
+            if !already {
+                super::supporters::remember(
+                    career,
+                    user,
+                    super::supporters::TerraceKind::Trophy,
+                    format!("Won the {cname}"),
+                    10,
+                    10,
+                    None,
+                );
+            }
         }
     }
     if career.seat.at_club() {

@@ -246,9 +246,11 @@ pub fn fan_love(world: &World, career: &mut Career, post: u32, player: Id) {
 
 pub fn daily(world: &World, career: &mut Career) {
     let today = career.date;
-    // Fan mood drifts back towards the middle.
+    // Fan mood drifts back towards the club's terrace goodwill baseline
+    // ("credit in the bank") rather than forgetting everything back to zero.
+    let anchor = f32::from(crate::career::supporters::credit_in_the_bank(career, career.club_id)) * 0.5;
     let m = f32::from(career.kickfeed.fan_mood);
-    career.kickfeed.fan_mood = (m - m * tune::mood::DRIFT()).round() as i8;
+    career.kickfeed.fan_mood = (m + (anchor - m) * tune::mood::DRIFT()).round().clamp(-100.0, 100.0) as i8;
     // Posts keep collecting likes for a day.
     for p in career.kickfeed.posts.iter_mut().filter(|p| p.d.days_until(today) == 1 && p.deleted.is_none() && !p.draft) {
         p.fan_likes += p.fan_likes / 4;
@@ -338,10 +340,12 @@ fn pledges(world: &World, career: &mut Career) {
         if signed {
             career.kickfeed.pledges.retain(|x| x.post != pl.post);
             career.kickfeed.fan_mood = (i32::from(career.kickfeed.fan_mood) + tune::own::TEASE_KEPT).clamp(-100, 100) as i8;
+            crate::career::supporters::on_pledge(career, club, true, "delivered the teased signing");
             note(career, pl.post, "The signing you teased arrived. The fans are delighted.".into());
         } else if pl.d.days_until(today) >= tune::own::TEASE_DAYS() {
             career.kickfeed.pledges.retain(|x| x.post != pl.post);
             career.kickfeed.fan_mood = (i32::from(career.kickfeed.fan_mood) + tune::own::TEASE_BROKEN()).clamp(-100, 100) as i8;
+            crate::career::supporters::on_pledge(career, club, false, "teased a signing that never arrived");
             crate::career::pds::put_manager(career, S::CredibilityHit, "teased a signing on Kickfeed that never came");
             note(career, pl.post, "Two weeks on, no signing. Fans are asking where it is.".into());
         }

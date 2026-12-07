@@ -512,8 +512,9 @@ impl MatchPlan {
 }
 
 /// An AI manager's match plan, from how much risk they take and how
-/// readily they change things. A middling manager makes the same changes as
-/// before plans existed: chase from the hour, protect a lead late on.
+/// readily they change things. Score rules revert cleanly if the game
+/// swings back, so an AI side never stays stuck time-wasting after
+/// conceding an equaliser.
 pub fn ai_plan(risk: f32, flexibility: f32) -> MatchPlan {
     let early = (60.0 - 15.0 * (flexibility - 0.5)).round().clamp(45.0, 70.0) as u8;
     let late = (78.0 - 10.0 * (flexibility - 0.5)).round().clamp(68.0, 85.0) as u8;
@@ -522,19 +523,31 @@ pub fn ai_plan(risk: f32, flexibility: f32) -> MatchPlan {
             name: "Push on".into(),
             when: PlanWhen { from_minute: early, to_minute: late, score: ScoreState::Losing, ..PlanWhen::default() },
             then: PlanAction { mentality: Some((65.0 + 15.0 * (risk - 0.5)).round().clamp(55.0, 80.0) as u8), ..PlanAction::default() },
-            revert: false,
+            revert: true,
         },
         PlanRule {
             name: "All out".into(),
             when: PlanWhen { from_minute: late, score: ScoreState::Losing, ..PlanWhen::default() },
             then: PlanAction { preset: PlanPreset::ChaseGoal, ..PlanAction::default() },
-            revert: false,
+            revert: true,
         },
         PlanRule {
             name: "Sit on it".into(),
             when: PlanWhen { from_minute: late, score: ScoreState::Winning, ..PlanWhen::default() },
             then: PlanAction { preset: PlanPreset::ProtectLead, ..PlanAction::default() },
-            revert: false,
+            revert: true,
+        },
+        PlanRule {
+            name: "Ten men".into(),
+            when: PlanWhen { men: MenState::FewerMen, ..PlanWhen::default() },
+            then: PlanAction { preset: PlanPreset::TenMen, ..PlanAction::default() },
+            revert: true,
+        },
+        PlanRule {
+            name: "Extra time".into(),
+            when: PlanWhen { from_minute: 91, ..PlanWhen::default() },
+            then: PlanAction { preset: PlanPreset::ExtraTime, ..PlanAction::default() },
+            revert: true,
         },
     ];
     if risk < 0.45 {
@@ -542,16 +555,10 @@ pub fn ai_plan(risk: f32, flexibility: f32) -> MatchPlan {
             name: "Careful with a lead".into(),
             when: PlanWhen { from_minute: early, to_minute: late, score: ScoreState::Winning, ..PlanWhen::default() },
             then: PlanAction { mentality: Some(40), ..PlanAction::default() },
-            revert: false,
-        });
-    }
-    if flexibility > 0.6 {
-        rules.push(PlanRule {
-            name: "Ten men".into(),
-            when: PlanWhen { men: MenState::FewerMen, ..PlanWhen::default() },
-            then: PlanAction { preset: PlanPreset::TenMen, ..PlanAction::default() },
             revert: true,
         });
+    }
+    if flexibility > 0.5 {
         rules.push(PlanRule {
             name: "Extra man".into(),
             when: PlanWhen { men: MenState::MoreMen, score: ScoreState::NotWinning, ..PlanWhen::default() },

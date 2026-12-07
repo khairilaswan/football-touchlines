@@ -38,6 +38,7 @@ fn sheet(id: Id, value: u8) -> TeamSheet {
             discipline: 0,
             traits: Vec::new(),
             pds: Default::default(),
+            sub_reluctant: false,
         })
         .collect();
     TeamSheet { club_id: id, name: format!("T{id}"), short_name: format!("T{id}"), formation: "4-4-2".into(), slots, starters, ..TeamSheet::default() }

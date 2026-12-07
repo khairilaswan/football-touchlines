@@ -2067,12 +2067,70 @@ pub fn weekly(world: &mut World, career: &mut Career) {
             format!("{name} has finished learning to play {}. He can now be picked there without looking out of place.", pos_name(pos)),
         );
     }
+    let gained_ids: Vec<Id> = report.changes.iter().filter(|c| c.2 > 0).map(|c| c.0).collect();
     let t = &mut career.training;
     t.reports.push(report);
     while t.reports.len() > REPORTS_KEPT {
         t.reports.remove(0);
     }
+    weekly_player_reactions(world, career, &gained_ids);
     delegate_week(world, career);
+}
+
+/// Players react emotionally to training workload, jadedness, rest weeks,
+/// and personal development on the training ground.
+fn weekly_player_reactions(world: &World, career: &mut Career, gained_ids: &[Id]) {
+    if !career.seat.manager || career.sacked {
+        return;
+    }
+    let today = career.date;
+    let club = career.club_id;
+    let intensity = career.training.intensity;
+    let rest_days = career.training.schedule.iter().filter(|d| d.is_empty()).count();
+    let squad: Vec<(Id, String, u32, u8)> = world
+        .squad(club)
+        .filter(|p| p.squad == crate::model::SquadRole::Senior)
+        .map(|p| (p.id, p.person.full_name(), world.age(&p.person), p.hidden.personality.professionalism))
+        .collect();
+    for (id, name, age, prof) in squad {
+        let Some(pt) = career.training.players.get(&id).cloned() else { continue };
+        let cond = career.players.get(&id).map(|s| s.condition).unwrap_or(1.0);
+        let heavy = intensity == Intensity::Hard || pt.load == PlayerLoad::Extra;
+        // Overworked & jaded: mood drop, memory, and knock on door asking for a breather.
+        if heavy && (pt.jaded >= 0.55 || cond < 0.72) {
+            let harsh_on_body = age >= 30 || prof < 45;
+            let drop = if pt.jaded >= 0.68 { -3 } else if harsh_on_body { -2 } else { -1 };
+            career.talk.shift_mood(id, drop);
+            crate::talk::memory::remember(
+                career,
+                crate::talk::Who::Player(id),
+                crate::talk::memory::Kind::Personal,
+                &[crate::talk::Who::User],
+                "pushed hard on the training ground while carrying heavy legs",
+                drop.clamp(-5, -1) as i8,
+                5,
+            );
+            if pt.jaded >= 0.65 && (prof < 65 || age >= 28) {
+                let reason = format!("{name} feels overworked on the training ground and wants a lighter week or a rest day.");
+                crate::talk::initiative::ask(
+                    world,
+                    career,
+                    crate::talk::initiative::Ask::new(
+                        crate::talk::Who::Player(id),
+                        crate::talk::comms::Subject::Training,
+                        &reason,
+                        format!("training-overload-{id}-{}", today.to_days() / 28),
+                    ),
+                );
+            }
+        } else if (intensity == Intensity::Light || rest_days >= 2) && pt.jaded >= 0.35 && pt.load != PlayerLoad::Extra {
+            // Appreciating a well-timed breather.
+            career.talk.shift_mood(id, if pt.jaded >= 0.55 { 2 } else { 1 });
+        } else if age <= 24 && prof >= 60 && gained_ids.contains(&id) {
+            // Young professionals enjoy seeing tangible improvement.
+            career.talk.shift_mood(id, 1);
+        }
+    }
 }
 
 fn category_of(name: &str, unit: Unit) -> Category {
@@ -2106,8 +2164,9 @@ fn plan_name(t: &Training) -> String {
     t.plan.as_ref().and_then(|k| PRESETS.iter().find(|p| p.0 == k)).map(|p| p.1.to_string()).unwrap_or_else(|| "Custom plan".into())
 }
 
-/// With training handed over, the assistant picks next week's plan from the
-/// fixtures and says so when it changes.
+/// With training handed over, the delegated coach picks next week's plan
+/// and intensity from fixtures, tactical familiarity, and squad jadedness —
+/// scaled by their training competence.
 fn delegate_week(world: &World, career: &mut Career) {
     if !career.training.delegate {
         return;
@@ -2115,31 +2174,39 @@ fn delegate_week(world: &World, career: &mut Career) {
     let today = career.date;
     let matches = (0..7).filter(|d| club_match_on(career, today.add_days(*d)).is_some()).count();
     let started = season_start(career).map(|s| s <= today.add_days(6)).unwrap_or(false);
-    let key = if !started {
-        "preseason"
+    let duty = super::duties::Duty::Training;
+    let comp = super::duties::competence(world, career, duty, super::duties::holder(career, duty)).unwrap_or(50);
+    let senior_jaded: Vec<f32> = world
+        .squad(career.club_id)
+        .filter(|p| p.squad == crate::model::SquadRole::Senior)
+        .filter_map(|p| career.training.players.get(&p.id).map(|pt| pt.jaded))
+        .collect();
+    let avg_jaded = if senior_jaded.is_empty() { 0.0 } else { senior_jaded.iter().sum::<f32>() / senior_jaded.len() as f32 };
+    let fam = career.clubs.get(&career.club_id).and_then(|c| career.training.familiarity.get(&c.tactic.formation)).copied().unwrap_or(1.0);
+    let (key, intensity, why) = if !started {
+        ("preseason", if comp >= 60 { Intensity::Normal } else { Intensity::Hard }, "the season has not started, so the squad needs fitness work")
+    } else if comp >= 60 && avg_jaded >= 0.48 {
+        ("congested", Intensity::Light, "the squad's legs are getting heavy and need a lighter week")
     } else if matches >= 2 {
-        "congested"
-    } else {
-        let fam = career.clubs.get(&career.club_id).and_then(|c| career.training.familiarity.get(&c.tactic.formation)).copied().unwrap_or(1.0);
-        if fam < 0.7 {
-            "tactical"
+        // Weak staff occasionally fail to lighten up in a busy week.
+        let slip = comp < 45 && (crate::rng::hash_str(&format!("{}-trn-{}", career.seed, today.to_days())) % 100) < (45 - comp) as u64;
+        if slip {
+            ("standard", Intensity::Hard, "we need to keep pushing through the busy spell")
         } else {
-            "standard"
+            ("congested", Intensity::Normal, "there are two or more matches in the coming week")
         }
+    } else if fam < 0.7 && comp >= 40 {
+        ("tactical", Intensity::Normal, "the squad does not know the formation well yet")
+    } else {
+        ("standard", Intensity::Normal, "it is a normal week")
     };
     let t = &mut career.training;
     t.rules = Rules::default();
-    t.intensity = Intensity::Normal;
+    t.intensity = intensity;
     if t.plan.as_deref() != Some(key) {
         t.schedule = preset(key).unwrap();
         t.plan = Some(key.into());
         let name = plan_name(t);
-        let why = match key {
-            "preseason" => "the season has not started, so the squad needs fitness work",
-            "congested" => "there are two or more matches in the coming week",
-            "tactical" => "the squad does not know the formation well yet",
-            _ => "it is a normal week",
-        };
         if career.seat.manager {
             let who = world
                 .club_staff(career.club_id)

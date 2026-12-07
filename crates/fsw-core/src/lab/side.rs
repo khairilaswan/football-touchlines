@@ -766,6 +766,8 @@ pub fn build(pool: &Pool, career: Option<&Career>, side: &SideSetup, away: bool,
         match_plan,
         drill: side.drill,
         pds: side.pds,
+        ai: Default::default(),
+        refused_orders: Vec::new(),
     };
 
     // The view.

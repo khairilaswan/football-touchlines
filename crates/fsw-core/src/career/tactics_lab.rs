@@ -194,10 +194,47 @@ fn expected_eleven<'a>(world: &'a World, career: &Career, club: Id) -> (Tactic, 
     (tactic, eleven)
 }
 
+/// Best tactical advisor on the club's staff (Assistant Manager, Analyst, or Coach)
+/// and their effective tactical reading quality (1..=100; 35 if unstaffed).
+pub(crate) fn tactical_advisor(world: &World, club: Id) -> (Option<&crate::model::Staff>, u8) {
+    let staff = world
+        .club_staff(club)
+        .filter(|s| matches!(s.role, StaffRole::AssistantManager | StaffRole::HeadPerformanceAnalyst | StaffRole::Analyst | StaffRole::Coach))
+        .max_by_key(|s| {
+            let base = (u16::from(s.attributes.tactical) + u16::from(s.attributes.analysing_data.max(s.attributes.judging_team_data))) / 2;
+            let role_bonus: u16 = match s.role {
+                StaffRole::HeadPerformanceAnalyst | StaffRole::Analyst => 4,
+                StaffRole::AssistantManager => 3,
+                _ => 0,
+            };
+            (base + role_bonus, s.attributes.tactical)
+        });
+    let quality = staff
+        .map(|s| ((u16::from(s.attributes.tactical) + u16::from(s.attributes.analysing_data.max(s.attributes.judging_team_data))) / 2).clamp(15, 99) as u8)
+        .unwrap_or(35);
+    (staff, quality)
+}
+
+/// Deterministic perception error in `[-spread, +spread]` based on staff quality:
+/// elite staff (`>= 75`) read cleanly; weaker staff introduce misjudgment.
+fn staff_blur(seed: u64, tag: u64, quality: u8, max_spread: f32) -> f32 {
+    if quality >= 75 {
+        return 0.0;
+    }
+    let frac = f32::from(75 - quality) / 60.0;
+    let h = crate::rng::hash_str(&format!("{seed}-staff-blur-{tag}"));
+    let u = ((h % 10_000) as f32 / 10_000.0) * 2.0 - 1.0;
+    u * max_spread * frac.clamp(0.0, 1.2)
+}
+
 /// The report on an opponent, from their squad, their manager's tactic and
-/// their results.
+/// their results, filtered through the tactical knowledge of the club's
+/// assistant manager or analyst.
 pub fn opposition_report(world: &World, career: &Career, opp: Id) -> Option<OppositionReport> {
     let club = world.club(opp)?;
+    let (advisor, quality) = tactical_advisor(world, career.club_id);
+    let advisor_id = advisor.map(|s| u64::from(s.id)).unwrap_or(0);
+    let blur = |tag: u64| staff_blur(career.seed ^ u64::from(opp) ^ (advisor_id << 16), tag, quality, 12.0);
     let (tactic, eleven) = expected_eleven(world, career, opp);
     let at = |pos: &[Position]| -> Vec<&Player> { eleven.iter().filter(|(s, _)| pos.contains(&s.position)).map(|(_, p)| *p).collect() };
     let (cbs, fbs, mids, wide, fwds) = (at(&[CB]), at(&[LB, RB]), at(&[DM, CM, AM]), at(&[LW, RW]), at(&[ST]));
@@ -208,6 +245,14 @@ pub fn opposition_report(world: &World, career: &Career, opp: Id) -> Option<Oppo
     let mut weaknesses = Vec::new();
     let mut advice = Vec::new();
     let mut suggested: Vec<OppInstruction> = Vec::new();
+
+    if let Some(s) = advisor {
+        if quality < 45 {
+            approach.push(format!("Briefing by {} (limited tactical analysis — deeper patterns may be missed).", s.person.full_name()));
+        }
+    } else {
+        approach.push("No assistant manager or analyst on staff: opposition notes are rough estimates.".into());
+    }
 
     approach.push(format!(
         "{} in a {}{}, {}.",
@@ -226,34 +271,41 @@ pub fn opposition_report(world: &World, career: &Career, opp: Id) -> Option<Oppo
     } else if i.directness <= 35 {
         approach.push("They keep the ball with short passes.".into());
     }
-    match i.focus {
-        crate::tactics::Focus::Flanks | crate::tactics::Focus::Left | crate::tactics::Focus::Right => {
-            approach.push("Most of their attacks come down the flanks.".into())
+    if quality >= 45 {
+        match i.focus {
+            crate::tactics::Focus::Flanks | crate::tactics::Focus::Left | crate::tactics::Focus::Right => {
+                approach.push("Most of their attacks come down the flanks.".into())
+            }
+            crate::tactics::Focus::Centre => approach.push("They attack through the middle.".into()),
+            _ => {}
         }
-        crate::tactics::Focus::Centre => approach.push("They attack through the middle.".into()),
-        _ => {}
+        if i.on_win == crate::tactics::OnWin::Counter {
+            approach.push("They break quickly when they win the ball.".into());
+        }
     }
-    if i.on_win == crate::tactics::OnWin::Counter {
-        approach.push("They break quickly when they win the ball.".into());
-    }
-    if let Some(n) = super::extra::tactics_plus::memory::note(world, career, opp) {
-        approach.push(n);
+    if quality >= 50 {
+        if let Some(n) = super::extra::tactics_plus::memory::note(world, career, opp) {
+            approach.push(n);
+        }
     }
 
-    let cb_pace = avg(&cbs, |p| p.attributes.pace);
+    let cb_pace = (avg(&cbs, |p| p.attributes.pace) + blur(1)).clamp(20.0, 99.0);
     if cb_pace < 58.0 && !cbs.is_empty() {
         weaknesses.push(format!("Slow centre-backs (pace about {cb_pace:.0}): balls in behind will hurt them."));
         advice.push("Play passes into space for quick runners.".into());
     }
-    let cb_air = avg(&cbs, |p| ((u16::from(p.attributes.heading) + u16::from(p.attributes.jumping)) / 2) as u8);
+    let cb_air = (avg(&cbs, |p| ((u16::from(p.attributes.heading) + u16::from(p.attributes.jumping)) / 2) as u8) + blur(2)).clamp(20.0, 99.0);
     if cb_air < 58.0 && !cbs.is_empty() {
         weaknesses.push("Not strong in the air at the back: crosses are worth trying.".into());
     } else if cb_air > 72.0 {
         strengths.push("Commanding in the air at the back.".into());
         advice.push("Keep crosses low or work the ball into the box.".into());
     }
-    let calm = avg(&back, |p| ((u16::from(p.attributes.passing) + u16::from(p.attributes.first_touch) + u16::from(p.attributes.composure)) / 3) as u8);
-    let pressing = if calm < 58.0 {
+    let calm = (avg(&back, |p| ((u16::from(p.attributes.passing) + u16::from(p.attributes.first_touch) + u16::from(p.attributes.composure)) / 3) as u8) + blur(3))
+        .clamp(20.0, 99.0);
+    let pressing = if quality < 40 {
+        "Hard to judge how well they handle a high press without sharper tactical analysis.".to_string()
+    } else if calm < 58.0 {
         advice.push("Press their defenders and keeper: they give the ball away under pressure.".into());
         "Vulnerable: their keeper and centre-backs are not comfortable on the ball.".to_string()
     } else if calm > 70.0 {
@@ -264,19 +316,19 @@ pub fn opposition_report(world: &World, career: &Career, opp: Id) -> Option<Oppo
     if i.line_height >= 65 {
         weaknesses.push("They play a high line, leaving space behind.".into());
     }
-    let fwd_pace = avg(&[fwds.clone(), wide.clone()].concat(), |p| p.attributes.pace);
+    let fwd_pace = (avg(&[fwds.clone(), wide.clone()].concat(), |p| p.attributes.pace) + blur(4)).clamp(20.0, 99.0);
     if fwd_pace > 74.0 {
         strengths.push(format!("Quick forwards (pace about {fwd_pace:.0}): a high line is a risk."));
         advice.push("Do not push the line too high.".into());
     }
-    if avg(&mids, |p| p.attributes.passing) > 72.0 {
+    if (avg(&mids, |p| p.attributes.passing) + blur(5)) > 72.0 {
         strengths.push("Good passers in midfield who will keep the ball.".into());
     }
-    let fb_def = avg(&fbs, |p| ((u16::from(p.attributes.tackling) + u16::from(p.attributes.positioning)) / 2) as u8);
-    if fb_def < 56.0 && !fbs.is_empty() {
+    let fb_def = (avg(&fbs, |p| ((u16::from(p.attributes.tackling) + u16::from(p.attributes.positioning)) / 2) as u8) + blur(6)).clamp(20.0, 99.0);
+    if quality >= 50 && fb_def < 56.0 && !fbs.is_empty() {
         weaknesses.push("Full-backs who defend poorly: attack them one against one.".into());
     }
-    if fbs.len() == 2 && avg(&fbs, |p| p.attributes.off_ball) > 68.0 && i.mentality >= 55 {
+    if quality >= 60 && fbs.len() == 2 && avg(&fbs, |p| p.attributes.off_ball) > 68.0 && i.mentality >= 55 {
         weaknesses.push("Their full-backs push on, leaving space on the counter.".into());
     }
     if strengths.is_empty() {
@@ -324,34 +376,39 @@ pub fn opposition_report(world: &World, career: &Career, opp: Id) -> Option<Oppo
         .collect();
     dangerous.sort_by_key(|d| std::cmp::Reverse(d.ability));
 
-    // Suggested opposition instructions.
-    for d in dangerous.iter().take(2) {
+    // Suggested opposition instructions — depth scales with tactical advisor skill.
+    let danger_marks = if quality >= 55 { 2 } else { 1 };
+    for d in dangerous.iter().take(danger_marks) {
         let Some(p) = world.player(d.id) else { continue };
         let mut o = OppInstruction { player: Some(p.id), tight: true, ..Default::default() };
-        if p.attributes.dribbling >= 75 {
+        if quality >= 55 && p.attributes.dribbling >= 75 {
             o.tackle = -1;
         }
-        if matches!(d.position, LW | RW | ST | AM) {
+        if quality >= 50 && matches!(d.position, LW | RW | ST | AM) {
             o.show = weaker_foot(p).unwrap_or(ShowFoot::Default);
         }
         advice.push(format!("Stay tight to {} ({}).", d.name, d.reason));
         suggested.push(o);
     }
-    for p in &back {
-        if p.attributes.first_touch < 55 && p.attributes.composure < 60 && p.position != GK {
-            suggested.push(OppInstruction { player: Some(p.id), press: 1, ..Default::default() });
-            advice.push(format!("Close down {} whenever he has it.", p.person.full_name()));
-            break;
+    if quality >= 55 {
+        for p in &back {
+            if p.attributes.first_touch < 55 && p.attributes.composure < 60 && p.position != GK {
+                suggested.push(OppInstruction { player: Some(p.id), press: 1, ..Default::default() });
+                advice.push(format!("Close down {} whenever he has it.", p.person.full_name()));
+                break;
+            }
         }
     }
-    for p in &wide {
-        if suggested.iter().any(|o| o.player == Some(p.id)) {
-            continue;
-        }
-        if let Some(f) = weaker_foot(p) {
-            suggested.push(OppInstruction { player: Some(p.id), show: f, ..Default::default() });
-            advice.push(format!("Show {} onto his weaker foot.", p.person.full_name()));
-            break;
+    if quality >= 65 {
+        for p in &wide {
+            if suggested.iter().any(|o| o.player == Some(p.id)) {
+                continue;
+            }
+            if let Some(f) = weaker_foot(p) {
+                suggested.push(OppInstruction { player: Some(p.id), show: f, ..Default::default() });
+                advice.push(format!("Show {} onto his weaker foot.", p.person.full_name()));
+                break;
+            }
         }
     }
 
@@ -607,8 +664,10 @@ pub fn review(world: &World, career: &Career) -> TacticReview {
         }
     }
 
-    // ----- match-ups against the next opponent
+    // ----- match-ups against the next opponent (filtered through staff analysis)
     let mut matchups = Vec::new();
+    let (advisor, quality) = tactical_advisor(world, club);
+    let advisor_id = advisor.map(|s| u64::from(s.id)).unwrap_or(0);
     if let Some(f) = career.next_fixture() {
         let opp = if f.home == club { f.away } else { f.home };
         let (_, theirs) = expected_eleven(world, career, opp);
@@ -630,9 +689,10 @@ pub fn review(world: &World, career: &Career) -> TacticReview {
             };
             let a = &p.attributes;
             let b = &tp.attributes;
+            let noise = staff_blur(career.seed ^ u64::from(opp) ^ (advisor_id << 16), 300 + k as u64, quality, 10.0).round() as i32;
             let (edge, note) = if matches!(s.position, CB | LB | RB | DM) {
-                let pace = i32::from(a.pace) - i32::from(b.pace);
-                let duel = (i32::from(a.tackling) + i32::from(a.marking)) / 2 - (i32::from(b.dribbling) + i32::from(b.off_ball)) / 2;
+                let pace = i32::from(a.pace) - i32::from(b.pace) + noise;
+                let duel = (i32::from(a.tackling) + i32::from(a.marking)) / 2 - (i32::from(b.dribbling) + i32::from(b.off_ball)) / 2 + noise;
                 let air = i32::from(a.heading) - i32::from(b.heading);
                 let edge = (pace + duel + air / 2) / 2;
                 let note = if pace <= -12 {
@@ -646,8 +706,8 @@ pub fn review(world: &World, career: &Career) -> TacticReview {
                 };
                 (edge, note)
             } else {
-                let pace = i32::from(a.pace) - i32::from(b.pace);
-                let duel = (i32::from(a.dribbling) + i32::from(a.off_ball)) / 2 - (i32::from(b.tackling) + i32::from(b.marking)) / 2;
+                let pace = i32::from(a.pace) - i32::from(b.pace) + noise;
+                let duel = (i32::from(a.dribbling) + i32::from(a.off_ball)) / 2 - (i32::from(b.tackling) + i32::from(b.marking)) / 2 + noise;
                 let edge = (pace + duel) / 2;
                 let note = if pace >= 12 {
                     format!("{} has the legs on {}: get the ball to him.", p.person.full_name(), tp.person.full_name())
@@ -670,7 +730,8 @@ pub fn review(world: &World, career: &Career) -> TacticReview {
             });
         }
         matchups.sort_by_key(|m| std::cmp::Reverse(m.edge.abs()));
-        matchups.truncate(6);
+        let max_matchups = if quality < 40 { 2 } else if quality < 60 { 4 } else { 6 };
+        matchups.truncate(max_matchups);
     }
 
     let (complexity, capacity, _) = super::training::tactical_learning(world, career);
@@ -703,26 +764,48 @@ pub struct Fit {
     pub note: String,
 }
 
-/// How well each formation suits the squad: the best eleven's average
-/// rating in its slots.
+fn assistant_advisor(world: &World, club: Id) -> (Option<&crate::model::Staff>, u8) {
+    if let Some(am) = world.club_staff(club).find(|s| s.role == StaffRole::AssistantManager) {
+        let q = ((u16::from(am.attributes.tactical) * 2 + u16::from(am.attributes.judging_ability)) / 3).clamp(15, 99) as u8;
+        return (Some(am), q);
+    }
+    tactical_advisor(world, club)
+}
+
+/// How well each formation suits the squad, filtered through the assistant
+/// manager's tactical eye: elite assistants judge objectively, while weaker
+/// ones carry perception noise and lean toward their own preferred shape.
 pub fn formation_fits(world: &World, career: &Career) -> Vec<Fit> {
     let club = career.club_id;
     let squad: Vec<&Player> = world.squad(club).filter(|p| p.squad == SquadRole::Senior).collect();
     let squad = if squad.len() >= 11 { squad } else { world.squad(club).collect() };
+    let (advisor, quality) = assistant_advisor(world, club);
+    let advisor_id = advisor.map(|s| u64::from(s.id)).unwrap_or(0);
+    let pref = advisor.map(|s| s.preferred_formation.as_str()).unwrap_or("");
+    let bias_boost = if quality < 75 { f32::from(75 - quality) * 0.1 } else { 0.0 };
     let mut out: Vec<Fit> = FORMATIONS
         .iter()
-        .map(|f| {
+        .enumerate()
+        .map(|(idx, f)| {
             let slots = crate::tactics::formation_slots(f);
             let sel = auto_select_slots(&slots, &squad, |id| sheets::available(career, id), |_| 1.0);
             let ratings: Vec<f32> = sel.starters.iter().zip(&slots).filter_map(|(id, s)| world.player((*id)?).map(|p| slot_rating(p, s.position))).collect();
-            let score = if ratings.is_empty() { 0.0 } else { ratings.iter().sum::<f32>() / ratings.len() as f32 };
+            let raw = if ratings.is_empty() { 0.0 } else { ratings.iter().sum::<f32>() / ratings.len() as f32 };
+            let noise = staff_blur(career.seed ^ (advisor_id << 16), 100 + idx as u64, quality, 5.0);
+            let pref_bonus = if !pref.is_empty() && *f == pref { bias_boost } else { 0.0 };
+            let score = (raw + noise + pref_bonus).clamp(1.0, 99.0);
             let weakest = sel
                 .starters
                 .iter()
                 .zip(&slots)
                 .filter_map(|(id, s)| world.player((*id)?).map(|p| (slot_rating(p, s.position), s.position)))
                 .min_by(|a, b| a.0.total_cmp(&b.0));
-            let note = weakest.map(|(r, pos)| format!("Weakest spot: {pos:?} ({r:.0}).")).unwrap_or_default();
+            let mut note = weakest.map(|(r, pos)| format!("Weakest spot: {pos:?} ({r:.0}).")).unwrap_or_default();
+            if pref_bonus >= 2.0 {
+                if let Some(s) = advisor {
+                    note.push_str(&format!(" ({} favours this shape.)", s.person.last_name));
+                }
+            }
             Fit { name: f.to_string(), score: (score * 10.0).round() / 10.0, note }
         })
         .collect();
@@ -730,19 +813,28 @@ pub fn formation_fits(world: &World, career: &Career) -> Vec<Fit> {
     out
 }
 
-/// How well each playing style's roles suit the squad.
+/// How well each playing style's roles suit the squad, filtered through the
+/// assistant manager's tactical eye and preferred playing style.
 pub fn style_fits(world: &World, career: &Career) -> Vec<Fit> {
     let club = career.club_id;
     let squad: Vec<&Player> = world.squad(club).collect();
+    let (advisor, quality) = assistant_advisor(world, club);
+    let advisor_id = advisor.map(|s| u64::from(s.id)).unwrap_or(0);
+    let pref_styles = advisor.map(|s| styles::styles_for(s.preferred_style)).unwrap_or(&[]);
+    let bias_boost = if quality < 75 { f32::from(75 - quality) * 0.1 } else { 0.0 };
     let mut out: Vec<Fit> = styles::styles()
         .iter()
-        .map(|s| {
+        .enumerate()
+        .map(|(idx, s)| {
             let slots = s.tactic.slots();
             let sel = auto_select_slots(&slots, &squad, |id| sheets::available(career, id), |_| 1.0);
             let plans = &s.tactic.plans;
             let ratings: Vec<f32> =
                 sel.starters.iter().enumerate().filter_map(|(k, id)| world.player((*id)?).map(|p| f32::from(role_rating(p, plans[k].role)))).collect();
-            let score = if ratings.is_empty() { 0.0 } else { ratings.iter().sum::<f32>() / ratings.len() as f32 };
+            let raw = if ratings.is_empty() { 0.0 } else { ratings.iter().sum::<f32>() / ratings.len() as f32 };
+            let noise = staff_blur(career.seed ^ (advisor_id << 16), 200 + idx as u64, quality, 5.0);
+            let pref_bonus = if pref_styles.contains(&s.name) { bias_boost } else { 0.0 };
+            let score = (raw + noise + pref_bonus).clamp(1.0, 99.0);
             Fit { name: s.name.to_string(), score: (score * 10.0).round() / 10.0, note: s.description.to_string() }
         })
         .collect();
@@ -866,15 +958,29 @@ pub fn set_piece_advice(world: &World, career: &Career) -> (SetPieces, SetPieceT
     let mut notes = Vec::new();
     let coach = world
         .club_staff(club)
-        .filter(|s| matches!(s.role, StaffRole::Coach | StaffRole::AssistantManager | StaffRole::Manager))
-        .max_by_key(|s| s.attributes.set_pieces);
-    let quality = coach.map(|c| c.attributes.set_pieces).unwrap_or(40);
+        .filter(|s| matches!(s.role, StaffRole::SetPieceCoach | StaffRole::Coach | StaffRole::AssistantManager | StaffRole::Manager))
+        .max_by_key(|s| {
+            let bonus: u16 = if s.role == StaffRole::SetPieceCoach { 10 } else { 0 };
+            (u16::from(s.attributes.set_pieces) + bonus, s.attributes.set_pieces)
+        });
+    let quality = coach.map(|c| c.attributes.set_pieces).unwrap_or(35);
     if let Some(c) = coach {
-        notes.push(format!("From {} (set pieces {}).", c.person.full_name(), c.attributes.set_pieces));
+        notes.push(format!("From {} ({}, set pieces {}).", c.person.full_name(), c.role.title(), c.attributes.set_pieces));
+    } else {
+        notes.push("No set-piece or coaching specialist on staff: using basic defaults.".into());
     }
-    let (sp, takers, more) = recommend(&eleven.iter().map(|(s, p)| (*s, *p)).collect::<Vec<_>>(), &slots, &k_of);
-    notes.extend(more);
-    let mut sp = sp;
+    let (mut sp, takers, more) = recommend(&eleven.iter().map(|(s, p)| (*s, *p)).collect::<Vec<_>>(), &slots, &k_of);
+    if quality < 45 {
+        // A weak set-piece coach only covers basic takers and leaves custom
+        // routines / specialist long-throw traps unplanned.
+        sp.routines.truncate(1);
+        notes.push("Basic set-piece setup only — a coach stronger on dead balls would build full routines.".into());
+    } else if quality < 60 {
+        sp.routines.truncate(3);
+        notes.extend(more.into_iter().take(2));
+    } else {
+        notes.extend(more);
+    }
     // A good coach also works out who picks up their best headers.
     if quality >= 60 {
         if let Some(f) = career.next_fixture() {
@@ -887,7 +993,8 @@ pub fn set_piece_advice(world: &World, career: &Career) -> (SetPieces, SetPieceT
             markers.sort_by_key(|(_, p)| {
                 std::cmp::Reverse(u16::from(p.attributes.heading) + u16::from(p.attributes.marking) + u16::from(p.appearance.height_cm) / 2)
             });
-            for (h, (_, m)) in headers.iter().take(3).zip(markers.iter()) {
+            let count = if quality >= 75 { 3 } else { 2 };
+            for (h, (_, m)) in headers.iter().take(count).zip(markers.iter()) {
                 if let Some(k) = k_of(m.id) {
                     sp.assignments.push(MarkJob { slot: k, player: h.id });
                     notes.push(format!("{} picks up {} at set pieces.", m.person.full_name(), h.person.full_name()));
@@ -1225,10 +1332,22 @@ pub(crate) fn weekly(world: &World, career: &mut Career) {
         }
     }
     let name = sp.person.full_name();
+    let sp_id = sp.id;
     let body = format!(
         "{name} asked for a word after training. \"{idea}\"\n\nOne win in the last four league and cup games has the senior players talking. Look at the Analysis tab to compare recent matches."
     );
     career.message(&name, "A player's view on the tactics", body);
+    let reason = format!("{name} wants a word about the tactics: \"{idea}\"");
+    crate::talk::initiative::ask(
+        world,
+        career,
+        crate::talk::initiative::Ask::new(
+            crate::talk::Who::Player(sp_id),
+            crate::talk::comms::Subject::Tactics,
+            &reason,
+            format!("tactics-senior-{sp_id}-{}", today.to_days()),
+        ),
+    );
     career.tactics_lab.last_suggestion = Some(today);
 }
 

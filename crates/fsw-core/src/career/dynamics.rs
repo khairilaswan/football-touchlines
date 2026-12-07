@@ -10,8 +10,8 @@
 //! team, nationality), so they follow the squad as it changes. Only the day
 //! each player joined, a short log and a weekly snapshot are saved.
 //!
-//! Nothing here touches the match engine: team cohesion is shown, not yet
-//! applied to results (no balancing in this round).
+//! Team cohesion feeds into match-day PDS morale/cohesion context via
+//! `pds::context`.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -557,10 +557,62 @@ pub fn factors(world: &World, career: &Career, ctx: &Context, p: &Player) -> Vec
         out.push(factor("promises", "Promises", v, format!("Promises to him: {}.", parts.join(", "))));
     }
 
-    // The role he plays in the tactic.
+    // The role he plays in the tactic, out-of-position discomfort, and
+    // tactical familiarity churn.
     if career.seat.manager {
         if let Some((v, note)) = super::tactics_lab::role_factor(career, p) {
             out.push(factor("role", "Tactical role", v, note));
+        }
+        if let Some(cs) = career.clubs.get(&career.club_id) {
+            let slots = cs.tactic.slots();
+            if let Some(k) = cs.tactic.lineup.iter().position(|s| *s == Some(id)) {
+                if let Some(slot) = slots.get(k) {
+                    if slot.position != p.position && p.familiarity_in(slot.position) < 50 {
+                        out.push(factor(
+                            "out_of_position",
+                            "Played out of position",
+                            -4,
+                            format!("Asked to play {:?} instead of his natural {:?}.", slot.position, p.position),
+                        ));
+                    }
+                }
+            }
+            let fam = career.training.familiarity.get(&cs.tactic.formation).copied().unwrap_or(1.0);
+            if fam < 0.45 {
+                out.push(factor(
+                    "tactical_churn",
+                    "Tactical uncertainty",
+                    -3,
+                    "Frequent tactical changes have left the squad unsure of its shape.".into(),
+                ));
+            }
+        }
+    }
+
+    // Training workload & jadedness.
+    if let Some(pt) = career.training.players.get(&id) {
+        let heavy = career.training.intensity == super::training::Intensity::Hard || pt.load == super::training::PlayerLoad::Extra;
+        if pt.jaded >= 0.65 || (heavy && pt.jaded >= 0.5) {
+            let v = if pt.jaded >= 0.72 { -6 } else { -3 };
+            out.push(factor("training_load", "Training workload", v, "Carrying heavy legs and feeling overworked in training.".into()));
+        }
+    }
+
+    // League table stakes: title excitement vs relegation tension.
+    let club_id = career.club_id;
+    if let Some(league_id) = world.club(club_id).map(|c| c.competition_id) {
+        let rows = career.table(league_id);
+        let n = rows.len();
+        if n >= 6 {
+            if let Some(pos) = rows.iter().position(|r| r.club_id == club_id) {
+                if rows[pos].played >= 15 {
+                    if pos <= 1 && rows[0].points.saturating_sub(rows[pos].points) <= 4 {
+                        out.push(factor("table_stakes", "Title race", 2, "Excited to be fighting at the top of the table.".into()));
+                    } else if pos >= n.saturating_sub(3) && ambition >= 55.0 {
+                        out.push(factor("table_stakes", "Relegation battle", -4, "Worried about the club's relegation fight.".into()));
+                    }
+                }
+            }
         }
     }
 
