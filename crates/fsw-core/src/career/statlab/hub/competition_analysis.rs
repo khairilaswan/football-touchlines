@@ -1563,7 +1563,7 @@ fn finalize_player(
     kit_cache: &mut HashMap<Id, KitBadge>,
 ) -> PlayerStatRow {
     let wp = world.player(pid);
-    let name = wp.map(|p| p.person.full_name()).unwrap_or_else(|| format!("Player #{pid}"));
+    let name = career.player_name(world, pid);
     let age = wp.map(|p| world.age(&p.person).clamp(15, 55) as u8).unwrap_or(24);
     let natural = wp.map(|p| p.position).unwrap_or(Position::CM);
     let main_pos = acc

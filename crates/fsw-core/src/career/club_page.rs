@@ -344,7 +344,7 @@ pub fn club_page(world: &World, career: &Career, pack: &Pack, club_id: Id) -> Op
             *apps_by_player.entry(p.id).or_default() += st.apps;
         }
     }
-    let player_name = |pid: Id| world.player(pid).map(|p| p.person.full_name()).unwrap_or_else(|| format!("Player #{pid}"));
+    let player_name = |pid: Id| career.player_name(world, pid);
     let top_scorer = goals_by_player
         .into_iter()
         .filter(|(_, g)| *g > 0)

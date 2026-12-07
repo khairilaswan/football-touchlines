@@ -1042,11 +1042,16 @@ pub fn daily(world: &World, career: &mut Career) {
                 }
                 _ => {}
             }
+            // A playing-time promise was already felt when the talking world
+            // settled it (talk::events), so it is not felt twice here.
+            let felt = career.talk.comms.commitments[i].text.starts_with("More football");
             match s {
                 CommitStatus::Broken => {
-                    relations::adjust(career, who, Who::User, -12, -4, 0);
-                    if let Who::Player(p) = who {
-                        career.talk.shift_mood(p, -10);
+                    if !felt {
+                        relations::adjust(career, who, Who::User, -12, -4, 0);
+                        if let Who::Player(p) = who {
+                            career.talk.shift_mood(p, -10);
+                        }
                     }
                     let text = format!("Promise broken: {}", career.talk.comms.commitments[i].text);
                     career.message(&career.talk.comms.commitments[i].who_name.clone(), "You broke a promise", text);
@@ -1056,7 +1061,9 @@ pub fn daily(world: &World, career: &mut Career) {
                     }
                 }
                 CommitStatus::Kept => {
-                    relations::adjust(career, who, Who::User, 5, 2, 0);
+                    if !felt {
+                        relations::adjust(career, who, Who::User, 5, 2, 0);
+                    }
                     if let Who::Player(p) = who {
                         let what = career.talk.comms.commitments[i].text.clone();
                         crate::career::dynamics::promise_settled(world, career, p, true, &what);

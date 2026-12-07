@@ -557,6 +557,10 @@ pub struct Career {
     /// light mode.
     #[serde(default)]
     pub assistant: assistant::doing::Prefs,
+    /// Names of players who have left the game (retired, or dropped from
+    /// the free-agent pool), so records and past seasons still name them.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub departed: BTreeMap<Id, String>,
     #[serde(skip)]
     pub last_match: Option<PlayedMatch>,
 }
@@ -596,6 +600,20 @@ pub struct TableRow {
 }
 
 impl Career {
+    /// A player's name, also for one who has since left the game.
+    pub fn player_name(&self, world: &World, id: Id) -> String {
+        world.player(id).map(|p| p.person.full_name()).or_else(|| self.departed.get(&id).cloned()).unwrap_or_else(|| format!("Player #{id}"))
+    }
+
+    /// Notes the names of players about to leave the game.
+    pub(crate) fn note_departed(&mut self, world: &World, ids: impl IntoIterator<Item = Id>) {
+        for id in ids {
+            if let Some(p) = world.player(id) {
+                self.departed.insert(id, p.person.full_name());
+            }
+        }
+    }
+
     pub fn manages(&self, club_id: Id) -> bool {
         self.seat.manager && club_id == self.club_id
     }
@@ -760,6 +778,7 @@ pub fn new_career(world: &mut World, club_id: Id, seat: Seat) -> Result<Career, 
         kickfeed: Default::default(),
         assistant: Default::default(),
         statlab: Default::default(),
+        departed: Default::default(),
     };
     for c in &world.clubs {
         let tactic = sheets::ai_tactic(world, c.id);
