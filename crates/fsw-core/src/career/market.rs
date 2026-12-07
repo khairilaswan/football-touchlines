@@ -220,6 +220,30 @@ pub struct ScoutReport {
     pub ready: Date,
 }
 
+/// A club's recruitment philosophy, derived from its owner, tier and finances.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ClubIdentity {
+    /// Buys high-potential youth (17-23), develops and sells with sell-on clauses.
+    Developer,
+    /// Ambitious contender buying prime immediate upgrades and release clauses.
+    WinNow,
+    /// Financially cautious: targets free agents, Bosmans, listed bargains and loans.
+    BargainHunter,
+    /// Favours domestic / local-culture signings and squad continuity.
+    DomesticCore,
+}
+
+/// An incoming bid rejected by the user that an AI club may return to escalate.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct FollowUpBid {
+    pub buyer: Id,
+    pub player_id: Id,
+    pub last_fee: i64,
+    pub attempt: u8,
+    pub due: Date,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct Market {
     pub deals: Vec<Deal>,
@@ -267,6 +291,21 @@ pub struct Market {
     /// after an insulting bid.
     #[serde(default)]
     pub bid_cooldown: BTreeMap<Id, Date>,
+    /// Domino replacement priorities after selling a key senior: club -> (position, expires).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub pending_needs: BTreeMap<Id, Vec<(Position, Date)>>,
+    /// Persistent AI recruitment shortlists: club -> (last refreshed, player ids).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub ai_shortlists: BTreeMap<Id, (Date, Vec<Id>)>,
+    /// Rejected bids queued for a follow-up improved offer from the buying AI club.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub follow_ups: Vec<FollowUpBid>,
+    /// Players whose heads were turned by a rejected bid: player -> (buyer name, fee, until).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub head_turned: BTreeMap<Id, (String, i64, Date)>,
+    /// Players unsettled by a stronger positional competitor signing: player -> (arrival name, until).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub rival_signed: BTreeMap<Id, (String, Date)>,
 }
 
 impl Default for Market {
@@ -293,6 +332,11 @@ impl Default for Market {
             ai_refused: BTreeSet::new(),
             releases: Vec::new(),
             bid_cooldown: BTreeMap::new(),
+            pending_needs: BTreeMap::new(),
+            ai_shortlists: BTreeMap::new(),
+            follow_ups: Vec::new(),
+            head_turned: BTreeMap::new(),
+            rival_signed: BTreeMap::new(),
         }
     }
 }
@@ -474,6 +518,113 @@ fn asking_price_shared(world: &World, career: &Career, player: &Player, ranks: &
     asking_price_at(world, career, player, club_id, rank)
 }
 
+/// Derives a club's recruitment identity from its tier, owner personality and finances.
+pub fn club_identity(world: &World, club_id: Id) -> ClubIdentity {
+    let Some(c) = world.club(club_id) else {
+        return ClubIdentity::DomesticCore;
+    };
+    let owner = world.owner(c.owner_id);
+    let ambition = owner.map(|o| o.personality.ambition).unwrap_or(50);
+    let patience = owner.map(|o| o.personality.patience).unwrap_or(50);
+    let invest = owner.map(|o| o.willingness_to_invest).unwrap_or(50);
+    let prudence = owner.map(|o| o.financial_prudence).unwrap_or(50);
+    let vision = owner.map(|o| o.long_term_vision).unwrap_or(50);
+    if c.tier == 1 && (c.reputation >= 74 || ambition >= 75 || invest >= 72) {
+        ClubIdentity::WinNow
+    } else if c.finances.balance < 0 || c.finances.transfer_budget < 250_000 || prudence >= 72 {
+        ClubIdentity::BargainHunter
+    } else if vision >= 62 || patience >= 65 || (c.tier <= 2 && c.reputation < 72 && ambition < 75) {
+        ClubIdentity::Developer
+    } else {
+        ClubIdentity::DomesticCore
+    }
+}
+
+/// True when an AI club is under FFP stress (embargo, repeat strikes, or
+/// breach-level finances) and needs to offload players at a discount.
+pub(crate) fn is_ffp_stressed(world: &World, career: &Career, club_id: Id) -> bool {
+    if user_runs(career, club_id) {
+        return false;
+    }
+    if super::extra::fairplay::club_embargo(career, club_id).is_some() {
+        return true;
+    }
+    if career.extra.fairplay.ai_strikes.get(&club_id).copied().unwrap_or(0) > 0 {
+        return true;
+    }
+    world.club(club_id).is_some_and(|c| c.finances.balance < -asking::DEEP_DEBT() * 2)
+}
+
+/// Markup when selling to a fierce rival, a direct top-4 competitor in the
+/// same league, or a manager the selling club's manager actively dislikes.
+fn rivalry_mult(world: &World, career: &Career, seller_id: Id, buyer_id: Id) -> f64 {
+    rivalry_mult_with_top4(world, career, seller_id, buyer_id, None)
+}
+
+/// As [`rivalry_mult`], using precomputed top-4 club IDs for the buyer's
+/// competition when available (avoids rebuilding league tables inside tight loops).
+fn rivalry_mult_with_top4(world: &World, career: &Career, seller_id: Id, buyer_id: Id, pre_top4: Option<&[Id]>) -> f64 {
+    let Some(seller) = world.club(seller_id) else { return 1.0 };
+    let mut mult = 1.0;
+    if seller.rival_ids.contains(&buyer_id) {
+        mult *= 1.30;
+    } else if let Some(buyer) = world.club(buyer_id) {
+        if seller.competition_id == buyer.competition_id {
+            let both_top4 = match pre_top4 {
+                Some(top4) => top4.contains(&seller_id) && top4.contains(&buyer_id),
+                None => {
+                    let tbl = career.table(seller.competition_id);
+                    if tbl.first().is_some_and(|r| r.played >= 10) {
+                        let s_pos = tbl.iter().position(|r| r.club_id == seller_id).unwrap_or(99);
+                        let b_pos = tbl.iter().position(|r| r.club_id == buyer_id).unwrap_or(99);
+                        s_pos < 4 && b_pos < 4
+                    } else {
+                        false
+                    }
+                }
+            };
+            if both_top4 {
+                mult *= 1.18;
+            }
+        }
+    }
+    if buyer_id == career.club_id {
+        if let Some(m) = world.club_staff(seller_id).find(|s| s.role == StaffRole::Manager) {
+            let trust = crate::talk::relations::get(world, career, crate::talk::Who::Staff(m.id), crate::talk::Who::User).trust;
+            if trust <= -15 {
+                mult *= 1.10;
+            }
+        }
+    }
+    mult
+}
+
+/// Deadline-day / final-48h pricing curve: listed players are discounted as
+/// sellers scramble to offload them; unlisted starters carry a panic premium.
+fn deadline_price_mult(career: &Career, player_id: Id, rank: usize) -> f64 {
+    let today = career.date;
+    let late = window_closes(today).is_some_and(|close| today.days_until(close) <= 1);
+    if !late {
+        return 1.0;
+    }
+    if career.market.listed.contains(&player_id) {
+        0.85
+    } else if rank < 11 {
+        1.22
+    } else {
+        1.0
+    }
+}
+
+/// Asking price quoted specifically to `buyer` (including rivalry/grudge markup).
+pub fn asking_price_for(world: &World, career: &Career, player: &Player, buyer: Id) -> i64 {
+    let Some(club_id) = player.club_id else { return 0 };
+    let club_id = player.loan.as_ref().map(|l| l.parent_id).unwrap_or(club_id);
+    let rank = ranked_seniors(world, club_id).iter().position(|p| p.id == player.id).unwrap_or(30);
+    let base = asking_price_at(world, career, player, club_id, rank);
+    round_fee(base as f64 * rivalry_mult(world, career, club_id, buyer))
+}
+
 fn asking_price_at(world: &World, career: &Career, player: &Player, club_id: Id, rank: usize) -> i64 {
     let today = career.date;
     let base = player.value as f64 * career.market.inflation;
@@ -499,17 +650,25 @@ fn asking_price_at(world: &World, career: &Career, player: &Player, club_id: Id,
         b if b < 0 => asking::DEBT_DISCOUNT(),
         _ => 1.0,
     };
+    let ffp_sale = if is_ffp_stressed(world, career, club_id) { 0.82 } else { 1.0 };
     let stubborn =
         club.and_then(|c| world.owner(c.owner_id)).map(|o| 1.0 + f64::from(o.personality.ambition) / asking::AMBITION_DIVISOR()).unwrap_or(asking::NO_OWNER());
     let talk_adj = 1.0 + f64::from(career.talk.fee_adj(player.id)) / 100.0;
-    round_fee(base * contract * importance * listed * debt * stubborn * super::scouting::price_heat(career, player.id) * talk_adj)
+    let deadline_adj = deadline_price_mult(career, player.id, rank);
+    round_fee(base * contract * importance * listed * debt * ffp_sale * stubborn * super::scouting::price_heat(career, player.id) * talk_adj * deadline_adj)
 }
 
 /// The most an AI club is prepared to pay for a player.
 fn buyer_limit(world: &World, career: &Career, buyer: Id, player: &Player) -> i64 {
     let need = if role_at(world, buyer, player) <= Role::Regular { asking::BUYER_NEED() } else { asking::BUYER_SPARE() };
+    let id_mult = match club_identity(world, buyer) {
+        ClubIdentity::WinNow => 1.12,
+        ClubIdentity::Developer if world.age(&player.person) <= 22 && player.hidden.potential >= player.ability + 6 => 1.10,
+        ClubIdentity::BargainHunter => 0.92,
+        _ => 1.0,
+    };
     let budget = world.club(buyer).map(|c| c.finances.transfer_budget).unwrap_or(0);
-    let worth = round_fee(player.value as f64 * career.market.inflation * need * asking::BUYER_MARGIN());
+    let worth = round_fee(player.value as f64 * career.market.inflation * need * asking::BUYER_MARGIN() * id_mult);
     worth.min(budget.max(0))
 }
 
@@ -648,22 +807,54 @@ pub fn realistic(world: &World, career: &Career, p: &Player, money: &Spending, r
 }
 
 /// Whether the player will talk to a club at all. Stable for a season so
-/// asking twice does not change the answer.
+/// asking twice does not change the answer, while still responding to live
+/// circumstances (being unhappy/listed, European football, recent arrival,
+/// compatriots, and personal talks with the manager).
 fn player_interest(world: &World, career: &Career, club: Id, player: &Player) -> Result<(), String> {
     let Some(buyer) = world.club(club) else { return Err("unknown club".into()) };
     let name = player.person.full_name();
-    let from_rep = player.club_id.and_then(|c| world.club(c)).map(|c| i32::from(c.reputation));
+    let from_club = player.club_id.and_then(|c| world.club(c));
+    let from_rep = from_club.map(|c| i32::from(c.reputation));
+    let mood = career.talk.mood(player.id);
+    let listed = career.market.listed.contains(&player.id) || career.market.loan_listed.contains(&player.id);
+    let unhappy = mood <= -20;
+
+    // A player who only just signed for his current club wants to settle in
+    // unless he is unhappy, listed, or a much bigger club comes calling.
+    if let (Some(from_c), Some(started)) = (from_club, player.contract.as_ref().and_then(|c| c.terms.started)) {
+        let days_here = started.days_until(career.date);
+        let big_jump = i32::from(buyer.reputation) >= i32::from(from_c.reputation) + 15;
+        if (0..120).contains(&days_here) && !listed && !unhappy && !big_jump {
+            return Err(format!("{name} only recently joined {} and wants to settle in.", from_c.name));
+        }
+    }
+
     let mut rng = Rng::new(career.seed ^ hash_str(&format!("interest-{}-{club}-{}", player.id, career.season.year)));
-    let boost = if club == career.club_id { i32::from(career.talk.interest_boost(player.id)) } else { 0 };
+    let mut boost = if club == career.club_id { i32::from(career.talk.interest_boost(player.id)) } else { 0 };
+    if club == career.club_id {
+        let trust = crate::talk::relations::get(world, career, crate::talk::Who::Player(player.id), crate::talk::Who::User).trust;
+        if trust >= 15 {
+            boost += i32::from(trust / 5);
+        }
+    }
+    let in_euro = career.season.euro.iter().any(|c| c.entrants.contains(&club));
+    let euro_bonus = if in_euro { 6 } else { 0 };
+    let home_bonus = if !buyer.nation.is_empty() && buyer.nation == player.person.nationality { 6 } else { 0 };
+    let compatriots = world.squad(club).filter(|q| q.person.nationality == player.person.nationality).count();
+    let comp_bonus = if compatriots >= 2 { 4 } else { 0 };
+    let escape_bonus = if listed || unhappy { 16 } else if mood <= -10 { 8 } else { 0 };
+
     if let Some(from_rep) = from_rep {
-        let drop = from_rep - i32::from(buyer.reputation) - boost / 2;
+        let eff_buyer_rep = i32::from(buyer.reputation) + euro_bonus + home_bonus + comp_bonus + escape_bonus;
+        let drop = from_rep - eff_buyer_rep - boost / 2;
         let ambition = f64::from(player.hidden.personality.ambition) / 100.0;
-        if drop > 25 || (drop > 8 && rng.chance((0.4 + 0.5 * ambition - f64::from(boost) * 0.015).clamp(0.05, 0.95))) {
+        let hard_wall = if listed || unhappy { 38 } else { 25 };
+        if drop > hard_wall || (drop > 8 && rng.chance((0.4 + 0.5 * ambition - f64::from(boost) * 0.015).clamp(0.05, 0.95))) {
             return Err(format!("{name} does not see {} as a step up and will not talk.", buyer.name));
         }
     }
     let rank = rank_at(world, club, player);
-    if rank > 24 && world.age(&player.person) > 21 && boost < 8 && rng.chance(0.7) {
+    if rank > 24 && world.age(&player.person) > 21 && boost < 8 && !listed && rng.chance(0.7) {
         return Err(format!("{name} would not get a game at {} and is not interested.", buyer.name));
     }
     Ok(())
@@ -778,7 +969,36 @@ fn club_name(world: &World, id: Option<Id>) -> String {
 }
 
 fn busy(career: &Career, player: Id) -> bool {
-    career.market.deals.iter().any(|d| d.open() && d.player_id == player && d.stage != Stage::ClubTalks)
+    career.market.deals.iter().any(|d| d.open() && d.player_id == player && d.stage == Stage::Agreed)
+}
+
+/// Plain-English description of a permanent or loan offer's structure.
+fn describe_offer(offer: &Offer, kind: DealKind) -> String {
+    if kind == DealKind::Loan {
+        let mut parts = vec![format!("{}% wages", offer.loan_wage_pct)];
+        if let Some(m) = offer.mandatory_buy {
+            parts.push(format!("obligation to buy for {}", money(m)));
+        } else if let Some(o) = offer.option_to_buy {
+            parts.push(format!("option to buy for {}", money(o)));
+        }
+        format!("loan ({})", parts.join(", "))
+    } else {
+        let mut extras = Vec::new();
+        if offer.installments > 1 {
+            extras.push(format!("in {} instalments", offer.installments));
+        }
+        if offer.sell_on_pct > 0 {
+            extras.push(format!("{}% sell-on", offer.sell_on_pct));
+        }
+        if let Some(bb) = offer.buy_back_fee {
+            extras.push(format!("{} buy-back", money(bb)));
+        }
+        if extras.is_empty() {
+            money(offer.fee)
+        } else {
+            format!("{} ({})", money(offer.fee), extras.join(", "))
+        }
+    }
 }
 
 /// Extra fee owed outside `offer.fee` (U24 training compensation on pre-contracts).
@@ -928,7 +1148,7 @@ fn seller_reply(world: &World, career: &Career, player: &Player, offer: &Offer, 
             return ClubReply::Reject(format!("{name} is one of only two senior goalkeepers and is not for sale."));
         }
     }
-    let asking = asking_price(world, career, player).max(1);
+    let asking = asking_price_for(world, career, player, buyer).max(1);
     if kind == DealKind::Loan {
         let parent = player.club_id.unwrap_or(0);
         let rank = ranked_seniors(world, parent).iter().position(|p| p.id == player.id).unwrap_or(30);
@@ -1094,7 +1314,26 @@ fn agree(world: &mut World, career: &mut Career, deal_id: u32) -> Result<(), Str
     let d = career.market.deals.iter().find(|d| d.id == deal_id).ok_or("unknown deal")?.clone();
     let player = world.player(d.player_id).ok_or("player gone")?.clone();
     if d.kind != DealKind::Loan && !medical(career, &player) {
+        let buyer = club_name(world, Some(d.to));
         let why = format!("{} failed the medical.", player.person.full_name());
+        crate::talk::memory::remember(
+            career,
+            crate::talk::Who::Player(player.id),
+            crate::talk::memory::Kind::Injury,
+            &[],
+            &format!("failed a medical on a move to {buyer}"),
+            -4,
+            6,
+        );
+        if d.from == Some(career.club_id) {
+            career.talk.shift_mood(player.id, -5);
+            super::dynamics::note_event(
+                career,
+                format!("{}'s move to {buyer} collapsed after a failed medical.", player.person.full_name()),
+                -1,
+                Some(player.id),
+            );
+        }
         collapse(career, deal_id, why.clone());
         notify(world, career, &d, "Medical failed", why);
         return Ok(());
@@ -1283,6 +1522,45 @@ fn complete(world: &mut World, career: &mut Career, deal_id: u32) {
             c.finances.transfer_budget -= costs;
         }
     }
+    // Pre-registration snapshots for domino needs and dressing-room reactions.
+    let buyer_label = club_name(world, Some(d.to));
+    let moved_pos = world.players[idx].position;
+    let moved_ability = world.players[idx].ability;
+    if d.kind == DealKind::Permanent {
+        if let Some(seller) = d.from {
+            if seller == career.club_id && career.seat.at_club() {
+                super::dynamics::on_leader_sold(world, career, d.player_id, &buyer_label);
+            } else if !user_runs(career, seller) {
+                let seller_rank = ranked_seniors(world, seller).iter().position(|q| q.id == d.player_id).unwrap_or(99);
+                if seller_rank < 14 {
+                    let list = career.market.pending_needs.entry(seller).or_default();
+                    list.retain(|(_, exp)| *exp >= today);
+                    if list.len() < 3 {
+                        list.push((moved_pos, today.add_days(21)));
+                    }
+                }
+            }
+        }
+    }
+    let user_arrival_ctx = if d.to == career.club_id && career.seat.at_club() {
+        let lvl = first_eleven_level(world, career.club_id);
+        let displaced: Vec<(Id, u8, u8)> = world
+            .squad(career.club_id)
+            .filter(|q| {
+                q.id != d.player_id
+                    && q.squad == SquadRole::Senior
+                    && q.position == moved_pos
+                    && q.ability < moved_ability
+                    && !career.market.listed.contains(&q.id)
+                    && career.players.get(&q.id).is_none_or(|st| st.injury_days < 28)
+                    && matches!(role_at(world, career.club_id, q), Role::Star | Role::Key | Role::Regular)
+            })
+            .map(|q| (q.id, q.hidden.personality.ambition, q.hidden.personality.self_confidence))
+            .collect();
+        Some((lvl, displaced))
+    } else {
+        None
+    };
     // Registration.
     let p = &mut world.players[idx];
     if d.kind == DealKind::Loan {
@@ -1334,6 +1612,67 @@ fn complete(world: &mut World, career: &mut Career, deal_id: u32) {
     career.market.listed.remove(&d.player_id);
     career.market.loan_listed.remove(&d.player_id);
     career.market.shortlist.retain(|&id| id != d.player_id);
+    career.market.head_turned.remove(&d.player_id);
+    career.market.rival_signed.remove(&d.player_id);
+    career.market.follow_ups.retain(|f| f.player_id != d.player_id);
+    // Clear any domino need this signing satisfied.
+    if let Some(needs) = career.market.pending_needs.get_mut(&d.to) {
+        if let Some(pos_i) = needs.iter().position(|(pos, _)| *pos == moved_pos) {
+            needs.remove(pos_i);
+        }
+        if needs.is_empty() {
+            career.market.pending_needs.remove(&d.to);
+        }
+    }
+    // Dressing-room reactions to a new arrival at the user's club.
+    if let Some((lvl_before, displaced)) = user_arrival_ctx {
+        for (incumbent, ambition, self_conf) in displaced {
+            let dip = if ambition >= 70 { -8 } else { -5 };
+            career.talk.shift_mood(incumbent, dip);
+            career.market.rival_signed.insert(incumbent, (name.clone(), today.add_days(35)));
+            crate::talk::memory::remember(
+                career,
+                crate::talk::Who::Player(incumbent),
+                crate::talk::memory::Kind::Dropped,
+                &[crate::talk::Who::User],
+                &format!("signed {name} in his position"),
+                -3,
+                5,
+            );
+            if ambition >= 65 || self_conf >= 70 {
+                let reason = format!("Bringing {name} in puts my starting spot in doubt. Where do I stand in your plans now?");
+                crate::talk::initiative::ask(
+                    world,
+                    career,
+                    crate::talk::initiative::Ask::new(
+                        crate::talk::Who::Player(incumbent),
+                        crate::talk::comms::Subject::Transfer,
+                        &reason,
+                        format!("rival-signed-{incumbent}-{}", d.player_id),
+                    )
+                    .days(6),
+                );
+            }
+        }
+        if let Some(new_p) = world.player(d.player_id) {
+            if rank_at(world, career.club_id, new_p) < 3 && f64::from(moved_ability) >= lvl_before + 3.0 {
+                let mates: Vec<Id> = world
+                    .squad(career.club_id)
+                    .filter(|q| q.squad == SquadRole::Senior && q.id != d.player_id)
+                    .map(|q| q.id)
+                    .collect();
+                for m in mates {
+                    career.talk.shift_mood(m, 3);
+                }
+                super::dynamics::note_event(
+                    career,
+                    format!("The arrival of marquee signing {name} has lifted spirits across the dressing room."),
+                    1,
+                    Some(d.player_id),
+                );
+            }
+        }
+    }
     // Other bids for the player are over.
     for other in career.market.deals.iter_mut().filter(|o| o.id != deal_id && o.player_id == d.player_id && o.open()) {
         other.stage = Stage::Collapsed;
@@ -1423,7 +1762,7 @@ pub fn enquire(world: &World, career: &Career, player_id: Id) -> Result<Enquiry,
     } else if kind == DealKind::PreContract {
         comp
     } else {
-        asking_price(world, career, p)
+        asking_price_for(world, career, p, club)
     };
     let parent = p.club_id.unwrap_or(0);
     let rank = ranked_seniors(world, parent).iter().position(|q| q.id == p.id).unwrap_or(30);
@@ -1434,6 +1773,8 @@ pub fn enquire(world: &World, career: &Career, player_id: Id) -> Result<Enquiry,
         && p.contract.as_ref().is_some_and(|c| c.expires == Date::new(career.date.year, 6, 30))
         && p.club_id.is_some_and(|id| world.club_nation(id) == "ENG")
         && world.club_nation(club) == "ENG";
+    let rival_tax = p.club_id.is_some_and(|s| rivalry_mult(world, career, s, club) > 1.05);
+    let ffp_sale = p.club_id.is_some_and(|s| is_ffp_stressed(world, career, s));
     let (available, reason) = if p.loan.is_some() {
         (false, "Out on loan until the end of the loan.".to_string())
     } else if kind == DealKind::Free {
@@ -1446,6 +1787,10 @@ pub fn enquire(world: &World, career: &Career, player_id: Id) -> Result<Enquiry,
         }
     } else if domestic_eng_wait {
         (true, "Contract ends 30 June: domestic pre-contracts open 1 June (or bid a fee now).".to_string())
+    } else if ffp_sale {
+        (true, "Under FFP pressure: the club needs to raise funds and may sell at a discount.".to_string())
+    } else if rival_tax {
+        (true, "Rival club: they will demand a steep premium to sell to you.".to_string())
     } else if career.market.listed.contains(&p.id) {
         (true, "Transfer listed: the club wants to sell.".to_string())
     } else if rank < 3 {
@@ -1473,7 +1818,7 @@ pub fn enquire(world: &World, career: &Career, player_id: Id) -> Result<Enquiry,
         expected_wage: demand(world, career, club, p, kind).wage_weekly,
         window_open,
         window_note,
-        fee_now: (kind == DealKind::PreContract && window_open).then(|| asking_price(world, career, p).max(comp)),
+        fee_now: (kind == DealKind::PreContract && window_open).then(|| asking_price_for(world, career, p, club).max(comp)),
     })
 }
 
@@ -1561,6 +1906,9 @@ fn club_round(world: &mut World, career: &mut Career, deal_id: u32) -> Result<()
             let deal = deal_mut(career, deal_id)?;
             deal.counter = None;
             deal.note = format!("{seller} accepted. Now agree a contract with the player.");
+            if d.to == career.club_id && d.kind == DealKind::Permanent {
+                maybe_gazump(world, career, deal_id);
+            }
         }
         ClubReply::Counter(c) => {
             let text = if d.kind == DealKind::Loan {
@@ -1629,6 +1977,9 @@ pub fn accept_counter(world: &mut World, career: &mut Career, deal_id: u32) -> R
     }
     open_terms(world, career, deal_id)?;
     deal_mut(career, deal_id)?.note = format!("Fee agreed with {}. Now agree a contract with the player.", club_name(world, d.from));
+    if d.kind == DealKind::Permanent {
+        maybe_gazump(world, career, deal_id);
+    }
     Ok(())
 }
 
@@ -1680,9 +2031,17 @@ pub fn answer_bid(world: &mut World, career: &mut Career, deal_id: u32, answer: 
         Answer::Reject if binding => Err(format!("{buyer} have met his release clause. The club cannot turn the bid down.")),
         Answer::Reject => {
             collapse(career, deal_id, format!("You turned down {buyer}."));
+            on_bid_rejected(world, career, &d, &buyer);
+            queue_follow_up(world, career, &d);
             Ok(())
         }
-        Answer::Accept => ai_finish(world, career, deal_id),
+        Answer::Accept => {
+            if on_bid_accepted_pushback(world, career, &d, &buyer) {
+                collapse(career, deal_id, format!("{} refused to leave for {buyer}.", d.player_name));
+                return Ok(());
+            }
+            ai_finish(world, career, deal_id)
+        }
         Answer::Counter => {
             let want = fee.ok_or("name a fee")?;
             let p = world.player(d.player_id).ok_or("player gone")?.clone();
@@ -1690,13 +2049,22 @@ pub fn answer_bid(world: &mut World, career: &mut Career, deal_id: u32, answer: 
             if want <= limit {
                 deal_mut(career, deal_id)?.offer.fee = want;
                 ai_finish(world, career, deal_id)
-            } else if limit > d.offer.fee && limit as f64 >= want as f64 * 0.85 && d.rounds < 2 {
+            } else if limit > d.offer.fee && limit as f64 >= want as f64 * 0.80 && d.rounds < 2 {
                 let today = career.date;
+                let age = world.age(&p.person);
+                let is_listed = career.market.listed.contains(&p.id);
                 let deal = deal_mut(career, deal_id)?;
                 deal.offer.fee = limit;
+                if age <= 24 && deal.offer.sell_on_pct < 15 {
+                    deal.offer.sell_on_pct = 15;
+                }
+                if !is_listed && limit as f64 >= want as f64 * 0.80 && deal.offer.installments < 2 {
+                    deal.offer.installments = 2;
+                }
                 deal.rounds += 1;
                 deal.updated = today;
-                deal.note = format!("{buyer} improved their bid to {}. That is their final offer.", money(limit));
+                let desc = describe_offer(&deal.offer, deal.kind);
+                deal.note = format!("{buyer} revised their bid to {desc}. That is their final offer.");
                 Ok(())
             } else {
                 collapse(career, deal_id, format!("{buyer} would not go that high and have walked away."));
@@ -1704,6 +2072,199 @@ pub fn answer_bid(world: &mut World, career: &mut Career, deal_id: u32, answer: 
             }
         }
     }
+}
+
+/// Emotional, social and agent fallout when the manager rejects an incoming
+/// bid for one of his own players.
+fn on_bid_rejected(world: &World, career: &mut Career, d: &Deal, buyer: &str) {
+    if d.kind != DealKind::Permanent || !career.seat.at_club() {
+        return;
+    }
+    let Some(p) = world.player(d.player_id) else { return };
+    let our_rep = world.club(career.club_id).map(|c| i32::from(c.reputation)).unwrap_or(50);
+    let buyer_rep = world.club(d.to).map(|c| i32::from(c.reputation)).unwrap_or(50);
+    let step_up = buyer_rep - our_rep;
+    let asking = asking_price(world, career, p).max(1);
+    let serious_bid = d.offer.fee * 10 >= asking * 6;
+    let mood = career.talk.mood(p.id);
+    let amb = p.hidden.personality.ambition;
+    let wants_move = step_up >= 4 || (amb >= 68 && step_up >= 0) || mood <= -15;
+    if !serious_bid || !wants_move {
+        return;
+    }
+    let today = career.date;
+    let pid = p.id;
+    let name = p.person.full_name();
+    let mood_hit = -((6 + (step_up.max(0) / 4) + i32::from(amb >= 70) * 3).min(14));
+    let trust_hit = -((4 + i32::from(step_up >= 10) * 3).min(8));
+    career.talk.shift_mood(pid, mood_hit);
+    crate::talk::relations::adjust(career, crate::talk::Who::Player(pid), crate::talk::Who::User, trust_hit, -2, 0);
+    career.market.head_turned.insert(pid, (buyer.to_string(), d.offer.fee, today.add_days(28)));
+    crate::talk::memory::remember(
+        career,
+        crate::talk::Who::Player(pid),
+        crate::talk::memory::Kind::Row,
+        &[crate::talk::Who::User],
+        &format!("turned down a {} bid from {buyer}", money(d.offer.fee)),
+        -4,
+        7,
+    );
+    super::dynamics::note_event(
+        career,
+        format!("{name} is frustrated that the club rejected {buyer}'s {} bid.", money(d.offer.fee)),
+        -1,
+        Some(pid),
+    );
+    let reason = if step_up >= 6 {
+        format!("Why did you turn down {buyer}? A club of their stature doesn't come knocking every day — I want to know where I stand.")
+    } else {
+        format!("I heard you turned down {buyer}'s {} bid for me. We need to talk about my future here.", money(d.offer.fee))
+    };
+    crate::talk::initiative::ask(
+        world,
+        career,
+        crate::talk::initiative::Ask::new(
+            crate::talk::Who::Player(pid),
+            crate::talk::comms::Subject::Transfer,
+            &reason,
+            format!("bid-rejected-{pid}-{}", d.id),
+        )
+        .urgent()
+        .walk_in()
+        .days(4),
+    );
+    // Greedy or leaky agent leverages the rejected valuation for a pay rise or press leak.
+    if let Some(ag) = p.agent_id.and_then(|aid| world.agents.iter().find(|a| a.id == aid)) {
+        if ag.greed >= 55 {
+            let ask_reason = format!(
+                "If you're turning down {} from {buyer} for {name}, his wages should reflect that valuation. Let's talk about a new contract.",
+                money(d.offer.fee)
+            );
+            crate::talk::initiative::ask(
+                world,
+                career,
+                crate::talk::initiative::Ask::new(
+                    crate::talk::Who::Agent(ag.id),
+                    crate::talk::comms::Subject::Contract,
+                    &ask_reason,
+                    format!("agent-val-{pid}-{}", d.id),
+                )
+                .method(crate::talk::comms::Method::Phone)
+                .days(6),
+            );
+        }
+        if ag.personality.honesty < 55 {
+            let text = format!("{name} is understood to be furious after {} rejected a {} bid from {buyer}.", club_name(world, Some(career.club_id)), money(d.offer.fee));
+            crate::career::news::press(world, career, "Transfer Desk", &text, vec![career.club_id, d.to], vec![pid]);
+        }
+    }
+    if p.hidden.personality.controversy >= 55 || career.talk.mood(pid) <= -25 {
+        super::kickfeed::publish(
+            world,
+            career,
+            super::kickfeed::Draft::new(
+                super::kickfeed::Author::Player(pid),
+                super::kickfeed::PostKind::Cryptic,
+                super::kickfeed::Tone::Cryptic,
+                "Funny how ambition only seems to go one way sometimes... 🤐",
+                4,
+            )
+            .topic("frustrated after bid rejected"),
+        );
+    }
+}
+
+/// Queues a buying AI club to return in 3-5 days with an improved bid when
+/// it still has budget headroom and hasn't exhausted its attempts.
+fn queue_follow_up(world: &World, career: &mut Career, d: &Deal) {
+    if d.kind != DealKind::Permanent || window_closes(career.date).is_none() {
+        return;
+    }
+    let Some(p) = world.player(d.player_id) else { return };
+    let limit = buyer_limit(world, career, d.to, p);
+    if limit <= d.offer.fee * 105 / 100 {
+        return;
+    }
+    let prev_attempt = career
+        .market
+        .follow_ups
+        .iter()
+        .filter(|f| f.buyer == d.to && f.player_id == d.player_id)
+        .map(|f| f.attempt)
+        .max()
+        .unwrap_or(0);
+    if prev_attempt >= 2 {
+        return;
+    }
+    let mut rng = career.rng(&format!("followup-{}-{}", d.id, prev_attempt));
+    let wait = if is_deadline_day(career.date) { 0 } else { i64::from(rng.range_u32(3, 5)) };
+    let due = career.date.add_days(wait);
+    if window_closes(career.date).is_some_and(|close| due > close) {
+        return;
+    }
+    career.market.follow_ups.retain(|f| !(f.buyer == d.to && f.player_id == d.player_id));
+    career.market.follow_ups.push(FollowUpBid {
+        buyer: d.to,
+        player_id: d.player_id,
+        last_fee: d.offer.fee,
+        attempt: prev_attempt + 1,
+        due,
+    });
+}
+
+/// Returns true if a happy, loyal, unlisted player refuses to be pushed out
+/// to a club that is not a clear step up.
+fn on_bid_accepted_pushback(world: &World, career: &mut Career, d: &Deal, buyer: &str) -> bool {
+    if d.kind != DealKind::Permanent || !career.seat.at_club() {
+        return false;
+    }
+    if career.market.listed.contains(&d.player_id) {
+        return false;
+    }
+    let Some(p) = world.player(d.player_id) else { return false };
+    let mood = career.talk.mood(p.id);
+    let loyal = p.hidden.personality.loyalty;
+    if mood < 15 || loyal < 60 {
+        return false;
+    }
+    let our_rep = world.club(career.club_id).map(|c| i32::from(c.reputation)).unwrap_or(50);
+    let buyer_rep = world.club(d.to).map(|c| i32::from(c.reputation)).unwrap_or(50);
+    if buyer_rep > our_rep + 3 {
+        return false;
+    }
+    let name = p.person.full_name();
+    career.talk.shift_mood(p.id, -8);
+    crate::talk::relations::adjust(career, crate::talk::Who::Player(p.id), crate::talk::Who::User, -6, -2, 0);
+    crate::talk::memory::remember(
+        career,
+        crate::talk::Who::Player(p.id),
+        crate::talk::memory::Kind::Listed,
+        &[crate::talk::Who::User],
+        &format!("accepted a bid from {buyer} while he wanted to stay"),
+        -4,
+        7,
+    );
+    super::dynamics::note_event(
+        career,
+        format!("{name} refused a move to {buyer} after the club accepted their bid."),
+        -1,
+        Some(p.id),
+    );
+    crate::talk::initiative::ask(
+        world,
+        career,
+        crate::talk::initiative::Ask::new(
+            crate::talk::Who::Player(p.id),
+            crate::talk::comms::Subject::Transfer,
+            &format!("I love this club and never asked to leave — why did you accept {buyer}'s bid behind my back?"),
+            format!("pushed-out-{}-{}", p.id, d.id),
+        )
+        .urgent()
+        .walk_in()
+        .days(4),
+    );
+    career.message("Director of football", &format!("{name} turned down {buyer}"), format!("You accepted {buyer}'s bid, but {name} wants to stay at the club and rejected the move."));
+    true
 }
 
 /// Transfer or loan listing.
@@ -2188,9 +2749,18 @@ pub fn daily(world: &mut World, career: &mut Career) {
             );
         }
     }
+    // Expire temporary transfer reactions and domino needs.
+    career.market.head_turned.retain(|_, (_, _, until)| *until >= today);
+    career.market.rival_signed.retain(|_, (_, until)| *until >= today);
+    career.market.pending_needs.retain(|_, list| {
+        list.retain(|(_, exp)| *exp >= today);
+        !list.is_empty()
+    });
+    career.market.follow_ups.retain(|f| f.due.days_until(today) <= 7);
     // Talks between AI clubs: those the window shut on, then today's steps.
     let window = window_closes(today);
     if window.is_none() {
+        career.market.follow_ups.clear();
         let shut: Vec<u32> = career
             .market
             .deals
@@ -2201,6 +2771,8 @@ pub fn daily(world: &mut World, career: &mut Career) {
         for id in shut {
             collapse(career, id, "The window shut before a deal was done.".into());
         }
+    } else {
+        process_follow_ups(world, career);
     }
     run_ai_activity(world, career, "", None);
 }
@@ -2447,6 +3019,11 @@ pub fn rollover_start(world: &mut World, career: &mut Career) {
     career.market.sell_on.retain(|id, _| players.contains(id));
     career.market.buy_back.retain(|id, _| players.contains(id));
     career.market.scouting.retain(|r| players.contains(&r.player_id));
+    career.market.head_turned.retain(|id, (_, _, until)| players.contains(id) && *until >= today);
+    career.market.rival_signed.retain(|id, (_, until)| players.contains(id) && *until >= today);
+    career.market.ai_shortlists.clear();
+    career.market.follow_ups.clear();
+    career.market.pending_needs.clear();
 }
 
 /// After the close season (loans back, graduates up), AI clubs over the
@@ -2642,6 +3219,21 @@ fn ai_plan(world: &World, career: &Career, club: Id, window: bool, ranks: &BTree
             }
         }
     }
+    // FFP-stressed AI clubs proactively list high-value/high-wage players to raise cash.
+    if window && is_ffp_stressed(world, career, club) {
+        let mut by_val: Vec<&Player> = seniors.iter().filter(|p| p.loan.is_none()).copied().collect();
+        by_val.sort_by_key(|p| (std::cmp::Reverse(p.value), p.id));
+        let mut added = 0;
+        for p in by_val {
+            if added >= 2 {
+                break;
+            }
+            if !plan.list.contains(&p.id) && !career.market.listed.contains(&p.id) {
+                plan.list.push(p.id);
+                added += 1;
+            }
+        }
+    }
     if seniors.len() >= MAX_SENIORS() - 1 {
         return plan;
     }
@@ -2650,33 +3242,71 @@ fn ai_plan(world: &World, career: &Career, club: Id, window: bool, ranks: &BTree
         return plan;
     }
     let tier = club_tier(world, club);
+    let identity = club_identity(world, club);
+    let club_obj = world.club(club);
+    let club_nation = club_obj.map(|c| c.nation.as_str()).unwrap_or("");
+    let club_comp = club_obj.map(|c| c.competition_id);
+    let club_ins = career.clubs.get(&club).map(|cs| &cs.tactic.instructions);
     let n = seniors.len().clamp(1, 11);
     let level = seniors.iter().take(n).map(|p| f64::from(p.ability)).sum::<f64>() / n as f64;
-    let need = need_position(&seniors, level);
+    let need = need_position_for_club(career, club, &seniors, level);
     let Some((pos, upgrade)) = need else { return plan };
-    let budget = world.club(club).map(|c| c.finances.transfer_budget).unwrap_or(0).max(0);
+    let budget = club_obj.map(|c| c.finances.transfer_budget).unwrap_or(0).max(0);
     let today = career.date;
-    let (lo, hi) = if upgrade { (level + 1.0, level + 9.0) } else { (level - 6.0, level + 4.0) };
+    let (mut lo, hi) = if upgrade { (level + 1.0, level + 9.0) } else { (level - 6.0, level + 4.0) };
+    if identity == ClubIdentity::Developer {
+        lo = (lo - 5.0).max(30.0);
+    }
+    let prior_shortlist: &[Id] = career
+        .market
+        .ai_shortlists
+        .get(&club)
+        .filter(|(d, _)| d.days_until(today) <= 14)
+        .map(|(_, v)| v.as_slice())
+        .unwrap_or(&[]);
+    let comp_top4: Vec<Id> = club_comp
+        .map(|comp| {
+            let tbl = career.table(comp);
+            if tbl.first().is_some_and(|r| r.played >= 10) {
+                tbl.iter().take(4).map(|r| r.club_id).collect()
+            } else {
+                Vec::new()
+            }
+        })
+        .unwrap_or_default();
     let mut cands: Vec<(f64, Id, DealKind)> = Vec::new();
-    // Players already in talks, looked up once rather than per player.
-    let busy_now: std::collections::HashSet<Id> =
-        career.market.deals.iter().filter(|d| d.open() && (d.stage != Stage::ClubTalks || d.to == club)).map(|d| d.player_id).collect();
+    // Only skip players already locked into an Agreed move or already in talks with THIS club.
+    let busy_now: std::collections::HashSet<Id> = career
+        .market
+        .deals
+        .iter()
+        .filter(|d| d.open() && (d.stage == Stage::Agreed || d.to == club))
+        .map(|d| d.player_id)
+        .collect();
     for p in &world.players {
-        if p.squad == SquadRole::Youth || p.club_id == Some(club) || p.loan.is_some() {
+        if p.club_id == Some(club) || p.loan.is_some() {
             continue;
+        }
+        let age = world.age(&p.person);
+        if p.squad == SquadRole::Youth {
+            // Developer clubs actively hunt high-potential U21 academy/youth prospects.
+            if identity != ClubIdentity::Developer || age < 17 || f64::from(p.hidden.potential) < level + 5.0 {
+                continue;
+            }
         }
         if p.position != pos && !p.other_positions.contains(&pos) {
             continue;
         }
         let a = f64::from(p.ability);
-        if a < lo || a > hi {
+        let pot = f64::from(p.hidden.potential);
+        let young_gem = identity == ClubIdentity::Developer && age <= 21 && pot >= level + 5.0;
+        if !young_gem && (a < lo || a > hi) {
             continue;
         }
         if busy_now.contains(&p.id) {
             continue;
         }
-        let age = world.age(&p.person);
-        if age > 33 {
+        if age > if identity == ClubIdentity::BargainHunter { 34 } else { 33 } {
             continue;
         }
         // AI clubs need work permits too.
@@ -2684,23 +3314,91 @@ fn ai_plan(world: &World, career: &Career, club: Id, window: bool, ranks: &BTree
             continue;
         }
         let wage = wage_for(tier, p.ability);
-        let Some(owner) = p.club_id else {
-            cands.push((f64::from(p.ability) + 2.0 - (f64::from(world.age(&p.person) as u8) - 26.0).abs() * 0.15, p.id, DealKind::Free));
-            continue;
-        };
-        let kind = if !window {
-            if pre_contract_allowed_for(world, p, club, today) {
-                DealKind::PreContract
+        // Tactical fit & live match form modifiers.
+        let mut fit_bonus = 0.0;
+        if let Some(ins) = club_ins {
+            if ins.pressing >= 65 {
+                let press_stat = (f64::from(p.attributes.work_rate) + f64::from(p.attributes.stamina)) * 0.5;
+                fit_bonus += (press_stat - 55.0) * 0.05;
+            }
+            if ins.directness >= 65 || ins.tempo >= 65 {
+                let speed = (f64::from(p.attributes.pace) + f64::from(p.attributes.acceleration)) * 0.5;
+                fit_bonus += (speed - 55.0) * 0.04;
+            } else if ins.directness <= 35 {
+                let tech = (f64::from(p.attributes.passing) + f64::from(p.attributes.vision)) * 0.5;
+                fit_bonus += (tech - 55.0) * 0.04;
+            }
+        }
+        let form_bonus = career.players.get(&p.id).map_or(0.0, |st| {
+            if st.apps >= 5 {
+                let avg = f64::from(st.rating_sum) / f64::from(st.apps);
+                let mut b = ((avg - 6.8) * 3.0).clamp(-1.0, 2.5);
+                if st.goals >= 8 && matches!(p.position, Position::ST | Position::LW | Position::RW | Position::AM) {
+                    b += 1.2;
+                }
+                b
             } else {
+                0.0
+            }
+        });
+        // Identity-specific age & potential curve.
+        let id_age_pot = match identity {
+            ClubIdentity::Developer => {
+                let headroom = (pot - a).max(0.0);
+                let young_bonus = if age <= 22 { 2.5 } else if age >= 28 { -2.5 } else { 0.0 };
+                young_bonus + headroom * 0.35
+            }
+            ClubIdentity::WinNow => {
+                let prime = if (23..=29).contains(&age) { 1.8 } else { -(f64::from(age as u8) - 26.0).abs() * 0.25 };
+                prime + if a >= level + 2.0 { 1.5 } else { 0.0 }
+            }
+            ClubIdentity::BargainHunter => -(f64::from(age as u8) - 27.0).abs() * 0.12,
+            ClubIdentity::DomesticCore => -(f64::from(age as u8) - 26.0).abs() * 0.15,
+        };
+        // Domestic / regional gravity.
+        let mut geo_bonus = 0.0;
+        if !club_nation.is_empty() && p.person.nationality == club_nation {
+            geo_bonus += match identity {
+                ClubIdentity::DomesticCore => 4.0,
+                ClubIdentity::WinNow => 1.0,
+                _ => 2.2,
+            };
+        }
+        let shortlist_bonus = if prior_shortlist.contains(&p.id) { 2.0 } else { 0.0 };
+
+        let Some(owner) = p.club_id else {
+            if wage > room {
                 continue;
             }
+            let free_bonus = if identity == ClubIdentity::BargainHunter { 4.0 } else { 2.2 };
+            let score = a + free_bonus + id_age_pot + fit_bonus + form_bonus + geo_bonus + shortlist_bonus;
+            cands.push((score, p.id, DealKind::Free));
+            continue;
+        };
+        if !window && !pre_contract_allowed_for(world, p, club, today) {
+            continue;
+        }
+        if let Some(owner_club) = world.club(owner) {
+            if Some(owner_club.competition_id) == club_comp {
+                geo_bonus += 0.8;
+            } else if !club_nation.is_empty() && !owner_club.nation.is_empty() && owner_club.nation != club_nation && tier >= 3 {
+                geo_bonus -= 1.8;
+            }
+        }
+        let clause = binding_fee(world, career, p, club);
+        let raw_ask = if window { asking_price_shared(world, career, p, ranks) } else { 0 };
+        let effective_ask = if raw_ask > 0 {
+            round_fee(raw_ask as f64 * rivalry_mult_with_top4(world, career, owner, club, Some(&comp_top4)))
+        } else {
+            0
+        };
+        let kind = if !window {
+            DealKind::PreContract
         } else if career.market.loan_listed.contains(&p.id) && tier >= club_tier(world, owner) {
             DealKind::Loan
         } else if pre_contract_allowed_for(world, p, club, today) {
-            // January: a club that needs him now (an upgrade, or a starter)
-            // pays a fee if it can rather than wait for the summer.
-            let fee = asking_price_shared(world, career, p, ranks).min(binding_fee(world, career, p, club).unwrap_or(i64::MAX));
-            if (upgrade || a >= level) && fee <= budget {
+            let fee = effective_ask.min(clause.unwrap_or(i64::MAX));
+            if (upgrade || a >= level) && fee <= budget && identity != ClubIdentity::BargainHunter {
                 DealKind::Permanent
             } else {
                 DealKind::PreContract
@@ -2713,7 +3411,7 @@ fn ai_plan(world: &World, career: &Career, club: Id, window: bool, ranks: &BTree
             continue;
         }
         let price = if kind == DealKind::Permanent {
-            asking_price_shared(world, career, p, ranks).min(binding_fee(world, career, p, club).unwrap_or(i64::MAX))
+            effective_ask.min(clause.unwrap_or(i64::MAX))
         } else {
             0
         };
@@ -2721,8 +3419,24 @@ fn ai_plan(world: &World, career: &Career, club: Id, window: bool, ranks: &BTree
             continue;
         }
         let listed = career.market.listed.contains(&p.id) || career.market.loan_listed.contains(&p.id);
-        let score = a - (price as f64 / budget.max(1) as f64) * 6.0 + if listed { 2.0 } else { 0.0 } + if kind == DealKind::Free { 2.0 } else { 0.0 }
-            - (f64::from(age as u8) - 26.0).abs() * 0.15;
+        let ffp_bargain = is_ffp_stressed(world, career, owner);
+        let clause_snipe = clause.is_some_and(|b| b <= budget && (b as f64) <= (p.value as f64 * career.market.inflation * 0.92));
+        let cost_weight = match identity {
+            ClubIdentity::WinNow => 3.5,
+            ClubIdentity::BargainHunter => 8.5,
+            _ => 6.0,
+        };
+        let score = a
+            - (price as f64 / budget.max(1) as f64) * cost_weight
+            + if listed { if identity == ClubIdentity::BargainHunter { 3.5 } else { 2.0 } } else { 0.0 }
+            + if ffp_bargain { 2.2 } else { 0.0 }
+            + if clause_snipe { 3.5 } else { 0.0 }
+            + if kind == DealKind::PreContract && identity == ClubIdentity::BargainHunter { 2.5 } else { 0.0 }
+            + id_age_pot
+            + fit_bonus
+            + form_bonus
+            + geo_bonus
+            + shortlist_bonus;
         cands.push((score, p.id, kind));
     }
     cands.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap().then(a.1.cmp(&b.1)));
@@ -2744,7 +3458,7 @@ pub(crate) fn recruitment_briefing(world: &World, career: &Career, club: Id) -> 
     let level = seniors.iter().take(n).map(|p| f64::from(p.ability)).sum::<f64>() / n as f64;
     let budget = world.club(club).map(|c| c.finances.transfer_budget).unwrap_or(0).max(0);
     let room = wage_room(world, club).max(0);
-    if let Some((pos, upgrade)) = need_position(&seniors, level) {
+    if let Some((pos, upgrade)) = need_position_for_club(career, club, &seniors, level) {
         let kind = if upgrade { "first-team upgrade" } else { "squad depth" };
         out.push(format!(
             "- Squad recruitment priority: {pos:?} ({kind}). Transfer budget: {}, spare wage room: {}/wk.",
@@ -2812,7 +3526,7 @@ pub(crate) fn recruitment_briefing(world: &World, career: &Career, club: Id) -> 
                     .map(|c| c.short_name.as_str())
                     .unwrap_or("Free agent");
                 let fee = if p.club_id.is_some() {
-                    format!("~{}", money(asking_price(world, career, p)))
+                    format!("~{}", money(asking_price_for(world, career, p, club)))
                 } else {
                     "free".into()
                 };
@@ -2848,13 +3562,17 @@ fn ai_apply(world: &mut World, career: &mut Career, club: Id, plan: AiPlan, rng:
     if plan.targets.is_empty() {
         return;
     }
+    // Persist the club's current top targets so directors stay focused and
+    // reverse scouting can detect when big clubs are watching your players.
+    let target_ids: Vec<Id> = plan.targets.iter().map(|(id, _)| *id).collect();
+    career.market.ai_shortlists.insert(club, (career.date, target_ids));
     if world.squad(club).filter(|p| p.squad == SquadRole::Senior).count() >= MAX_SENIORS() - 1 {
         return;
     }
     if career.market.deals.iter().filter(|d| d.ai_next.is_some() && d.open() && d.to == club).count() >= 2 {
         return;
     }
-    // Still free: not in talks with anyone else and still where he was.
+    // Still free: not agreed elsewhere and not already in talks with this club.
     let free: Vec<(Id, DealKind)> = plan
         .targets
         .into_iter()
@@ -2864,7 +3582,16 @@ fn ai_apply(world: &mut World, career: &mut Career, club: Id, plan: AiPlan, rng:
     if free.is_empty() {
         return;
     }
-    let (pid, kind) = free[rng.range_u32(0, free.len() as u32 - 1) as usize];
+    // Weighted pick favouring the #1 and #2 ranked targets decisively.
+    let r = rng.f64();
+    let idx = if r < 0.50 || free.len() == 1 {
+        0
+    } else if r < 0.78 || free.len() == 2 {
+        1.min(free.len() - 1)
+    } else {
+        (rng.range_u32(2, free.len() as u32 - 1) as usize).min(free.len() - 1)
+    };
+    let (pid, kind) = free[idx];
     let _ = ai_offer(world, career, club, pid, kind, rng);
 }
 
@@ -2922,29 +3649,51 @@ fn ai_offer(world: &mut World, career: &mut Career, club: Id, pid: Id, kind: Dea
         super::extra::registration::loan_check(world, &player, from, club)?;
     }
     let limit = buyer_limit(world, career, club, &player);
+    let identity = club_identity(world, club);
+    let budget = world.club(club).map(|c| c.finances.transfer_budget).unwrap_or(0).max(0);
+    let listed = career.market.listed.contains(&pid);
+    let age = world.age(&player.person);
     let offer = match kind {
         DealKind::Permanent => {
-            let asking = asking_price(world, career, &player);
-            let opening = round_fee((asking as f64 * rng.uniform(0.75, 0.95)).min(limit as f64));
+            let asking = asking_price_for(world, career, &player, club);
+            let opening = round_fee((asking as f64 * rng.uniform(0.78, 0.96)).min(limit as f64));
             // A release clause (or a buy-back it holds) within what the club
-            // would pay: it pays that, and the seller has no say.
+            // would pay: it pays that in one payment, and the seller has no say.
             match binding_fee(world, career, &player, club) {
                 Some(b) if b <= limit => Offer::fee(b),
-                _ => Offer::fee(opening),
+                _ => {
+                    let mut o = Offer::fee(opening);
+                    // On unlisted targets, cash-tight or savvy buyers structure deals
+                    // with instalments and/or a sell-on clause for young talent.
+                    if !listed {
+                        if (opening > budget * 65 / 100 || identity == ClubIdentity::BargainHunter) && rng.chance(0.55) {
+                            o.installments = if opening > budget * 80 / 100 { 3 } else { 2 };
+                        }
+                        if age <= 23 && player.hidden.potential >= player.ability + 5 && rng.chance(0.55) {
+                            o.sell_on_pct = if rng.chance(0.5) { 15 } else { 10 };
+                        }
+                    }
+                    o
+                }
             }
         }
-        DealKind::Loan => Offer {
-            fee: 0,
-            installments: 1,
-            sell_on_pct: 0,
-            buy_back_fee: None,
-            loan_until: Some(Date::new(today.year + i32::from(today.month >= 7), 6, 30)),
-            loan_wage_pct: 50,
-            option_to_buy: None,
-            mandatory_buy: None,
-            vs_parent: None,
-            vs_parent_fee: None,
-        },
+        DealKind::Loan => {
+            let loan_listed = career.market.loan_listed.contains(&pid);
+            let asking = asking_price_for(world, career, &player, club);
+            let want_option = !loan_listed && age <= 24 && matches!(identity, ClubIdentity::BargainHunter | ClubIdentity::Developer) && rng.chance(0.45);
+            Offer {
+                fee: 0,
+                installments: 1,
+                sell_on_pct: 0,
+                buy_back_fee: None,
+                loan_until: Some(Date::new(today.year + i32::from(today.month >= 7), 6, 30)),
+                loan_wage_pct: if loan_listed { 50 } else { 75 },
+                option_to_buy: want_option.then_some(asking),
+                mandatory_buy: None,
+                vs_parent: None,
+                vs_parent_fee: None,
+            }
+        }
         _ => Offer::fee(0),
     };
     if offer.fee > 0 {
@@ -2952,12 +3701,12 @@ fn ai_offer(world: &mut World, career: &mut Career, club: Id, pid: Id, kind: Dea
             return Err(format!("the club may not pay transfer fees until {d}"));
         }
     }
-    let binding = kind == DealKind::Permanent && binding_fee(world, career, &player, club).is_some_and(|b| offer.fee >= b);
-    let id = new_deal(world, career, &player, club, kind, offer);
+    let binding = kind == DealKind::Permanent && offer.installments <= 1 && binding_fee(world, career, &player, club).is_some_and(|b| offer.fee >= b);
+    let id = new_deal(world, career, &player, club, kind, offer.clone());
     let seller = player.club_id;
     if binding && seller == Some(career.club_id) && career.seat.at_club() {
         let buyer = club_name(world, Some(club));
-        let fee = career.market.deals.last().map(|d| d.offer.fee).unwrap_or(0);
+        let fee = offer.fee;
         let text = format!(
             "{buyer} have met the {} release clause in {}'s contract. The club cannot stop it: he is now talking to them about personal terms.",
             money(fee),
@@ -2971,12 +3720,12 @@ fn ai_offer(world: &mut World, career: &mut Career, club: Id, pid: Id, kind: Dea
     if !binding && matches!(kind, DealKind::Permanent | DealKind::Loan) && seller.map(|s| user_runs(career, s)).unwrap_or(false) {
         // A bid for one of the player's own: wait for the answer.
         let buyer = club_name(world, Some(club));
+        let desc = describe_offer(&offer, kind);
         let text = if kind == DealKind::Loan {
-            format!("{buyer} would like {} on loan until the end of the season, paying half his wage.", player.person.full_name())
+            format!("{buyer} have proposed a {desc} for {} until the end of the season.", player.person.full_name())
         } else {
             format!(
-                "{buyer} have bid {} for {}. Answer from the Transfers screen within {BID_PATIENCE} days.",
-                money(career.market.deals.last().unwrap().offer.fee),
+                "{buyer} have bid {desc} for {}. Answer from the Transfers screen within {BID_PATIENCE} days.",
                 player.person.full_name(),
                 BID_PATIENCE = BID_PATIENCE()
             )
@@ -2993,6 +3742,195 @@ fn ai_offer(world: &mut World, career: &mut Career, club: Id, pid: Id, kind: Dea
     schedule(career, id, rng);
     run_due(world, career, id, rng);
     Ok(())
+}
+
+/// Processes queued follow-up bids where an AI buyer returns with an improved
+/// structured offer after the user rejected an earlier bid.
+fn process_follow_ups(world: &mut World, career: &mut Career) {
+    let today = career.date;
+    let mut ready = Vec::new();
+    let mut keep = Vec::new();
+    for f in std::mem::take(&mut career.market.follow_ups) {
+        if f.due <= today {
+            ready.push(f);
+        } else {
+            keep.push(f);
+        }
+    }
+    career.market.follow_ups = keep;
+    for f in ready {
+        if !user_runs(career, career.club_id) {
+            continue;
+        }
+        let Some(player) = world.player(f.player_id).cloned() else { continue };
+        if player.club_id != Some(career.club_id) || player.loan.is_some() {
+            continue;
+        }
+        if busy(career, f.player_id) || career.market.deals.iter().any(|d| d.open() && d.player_id == f.player_id && d.to == f.buyer) {
+            continue;
+        }
+        if super::extra::fairplay::club_embargo(career, f.buyer).is_some() {
+            continue;
+        }
+        if player_interest(world, career, f.buyer, &player).is_err() {
+            continue;
+        }
+        let limit = buyer_limit(world, career, f.buyer, &player);
+        if limit <= f.last_fee * 104 / 100 {
+            continue;
+        }
+        let step_fee = if f.attempt >= 2 {
+            limit
+        } else {
+            round_fee((f.last_fee as f64 + (limit - f.last_fee) as f64 * 0.65).min(limit as f64))
+        };
+        if step_fee <= f.last_fee {
+            continue;
+        }
+        let mut offer = Offer::fee(step_fee);
+        let age = world.age(&player.person);
+        if !career.market.listed.contains(&player.id) {
+            if step_fee > world.club(f.buyer).map(|c| c.finances.transfer_budget).unwrap_or(0) * 65 / 100 {
+                offer.installments = 2;
+            }
+            if age <= 24 {
+                offer.sell_on_pct = if f.attempt >= 2 { 15 } else { 10 };
+            }
+        }
+        let binding = offer.installments <= 1 && binding_fee(world, career, &player, f.buyer).is_some_and(|b| offer.fee >= b);
+        let deal_id = new_deal(world, career, &player, f.buyer, DealKind::Permanent, offer.clone());
+        let buyer = club_name(world, Some(f.buyer));
+        let desc = describe_offer(&offer, DealKind::Permanent);
+        if binding {
+            let text = format!("{buyer} have returned and met the {} release clause for {}!", money(offer.fee), player.person.full_name());
+            if let Ok(d) = deal_mut(career, deal_id) {
+                d.note = text.clone();
+            }
+            career.message("Director of football", &format!("Release clause met: {}", player.person.full_name()), text);
+            let mut rng = career.rng(&format!("followup-bind-{deal_id}"));
+            schedule(career, deal_id, &mut rng);
+            run_due(world, career, deal_id, &mut rng);
+        } else {
+            let ordinal = if f.attempt >= 2 { "final, improved" } else { "improved" };
+            let text = format!(
+                "{buyer} have come back with an {ordinal} bid of {desc} for {}. Answer from the Transfers screen within {BID_PATIENCE} days.",
+                player.person.full_name(),
+                BID_PATIENCE = BID_PATIENCE()
+            );
+            if let Ok(d) = deal_mut(career, deal_id) {
+                d.stage = Stage::AwaitingUser;
+                d.rounds = f.attempt;
+                d.note = text.clone();
+            }
+            career.message("Director of football", &format!("Improved bid for {}", player.person.full_name()), text);
+            // On a big escalated bid, the buying club's DoF or manager reaches out by phone too.
+            if let Some(rep) = world
+                .club_staff(f.buyer)
+                .find(|s| matches!(s.role, StaffRole::DirectorOfFootball | StaffRole::Manager))
+            {
+                let call_reason = format!(
+                    "We've tabled an {ordinal} offer of {desc} for {}. Let's talk and get a deal done.",
+                    player.person.full_name()
+                );
+                crate::talk::initiative::ask(
+                    world,
+                    career,
+                    crate::talk::initiative::Ask::new(
+                        crate::talk::Who::Staff(rep.id),
+                        crate::talk::comms::Subject::Transfer,
+                        &call_reason,
+                        format!("clubrep-esc-{}-{}", f.buyer, player.id),
+                    )
+                    .method(crate::talk::comms::Method::Phone)
+                    .days(3),
+                );
+            }
+        }
+    }
+}
+
+/// Scores how attractive a competing PersonalTerms offer is to `player`.
+/// Used to settle simultaneous bidding wars and hijacks.
+fn offer_appeal(world: &World, career: &Career, player: &Player, d: &Deal) -> f64 {
+    let club = world.club(d.to);
+    let rep = club.map(|c| f64::from(c.reputation)).unwrap_or(50.0);
+    let in_euro = career.season.euro.iter().any(|c| c.entrants.contains(&d.to));
+    let euro = if in_euro { 7.0 } else { 0.0 };
+    let role_bonus = match d.terms.as_ref().or(d.demand.as_ref()).map(|t| t.role).unwrap_or_else(|| role_at(world, d.to, player)) {
+        Role::Star => 10.0,
+        Role::Key => 7.0,
+        Role::Regular => 4.0,
+        Role::Rotation => 1.0,
+        _ => -3.0,
+    };
+    let dem_wage = d.demand.as_ref().map(|t| t.wage_weekly).unwrap_or(1).max(1) as f64;
+    let off_wage = d.terms.as_ref().or(d.demand.as_ref()).map(|t| t.wage_weekly).unwrap_or(1) as f64;
+    let wage_score = ((off_wage / dem_wage) - 1.0) * 25.0;
+    let home = club.is_some_and(|c| !c.nation.is_empty() && c.nation == player.person.nationality);
+    let talk_bonus = if d.to == career.club_id {
+        let boost = f64::from(career.talk.interest_boost(player.id));
+        let trust = f64::from(crate::talk::relations::get(world, career, crate::talk::Who::Player(player.id), crate::talk::Who::User).trust);
+        boost * 0.8 + (trust * 0.15).clamp(-5.0, 8.0)
+    } else {
+        0.0
+    };
+    rep + euro + role_bonus + wage_score + if home { 4.0 } else { 0.0 } + talk_bonus
+}
+
+/// When a user's permanent deal is accepted by the selling club, a richer
+/// rival with a positional need may swoop in to hijack the transfer (especially
+/// if scouting leaks drew press heat).
+fn maybe_gazump(world: &mut World, career: &mut Career, deal_id: u32) {
+    let Some(d) = career.market.deals.iter().find(|x| x.id == deal_id).cloned() else { return };
+    if d.to != career.club_id || d.kind != DealKind::Permanent || window_closes(career.date).is_none() {
+        return;
+    }
+    let Some(player) = world.player(d.player_id).cloned() else { return };
+    let heat = super::scouting::price_heat(career, player.id);
+    let chance = if heat > 1.01 { 0.22 } else if player.ability >= 72 { 0.09 } else { 0.04 };
+    let mut rng = career.rng(&format!("gazump-{deal_id}-{}", career.date));
+    if !rng.chance(chance) {
+        return;
+    }
+    let our_rep = world.club(career.club_id).map(|c| c.reputation).unwrap_or(50);
+    let fee = d.offer.fee.max(asking_price(world, career, &player));
+    let mut rivals: Vec<Id> = world
+        .clubs
+        .iter()
+        .filter(|c| {
+            c.id != career.club_id
+                && Some(c.id) != d.from
+                && c.reputation >= our_rep.saturating_sub(2)
+                && c.finances.transfer_budget >= fee
+                && super::extra::fairplay::club_embargo(career, c.id).is_none()
+                && !career.market.deals.iter().any(|x| x.open() && x.player_id == player.id && x.to == c.id)
+        })
+        .filter(|c| wage_for(c.tier, player.ability) <= wage_room(world, c.id))
+        .filter(|c| player_interest(world, career, c.id, &player).is_ok())
+        .map(|c| c.id)
+        .collect();
+    if rivals.is_empty() {
+        return;
+    }
+    rng.shuffle(&mut rivals);
+    let hijacker = rivals[0];
+    let hijack_id = new_deal(world, career, &player, hijacker, DealKind::Permanent, Offer::fee(fee));
+    if open_terms(world, career, hijack_id).is_ok() {
+        let today = career.date;
+        let deadline = if is_deadline_day(today) { today } else { today.add_days(2) };
+        if let Ok(hd) = deal_mut(career, hijack_id) {
+            hd.ai_next = Some(deadline);
+            hd.note = format!("Late hijack bid matching {}.", money(fee));
+        }
+        let rname = club_name(world, Some(hijacker));
+        let pname = player.person.full_name();
+        let text = format!(
+            "{rname} have swooped in and matched your {} bid for {pname}! Agree personal terms quickly—or pitch him personally—before they hijack the deal.",
+            money(fee)
+        );
+        career.message("Director of football", &format!("Hijack alert: {pname}"), text.clone());
+        crate::career::news::press(world, career, "Transfer Desk", &text, vec![career.club_id, hijacker], vec![player.id]);
+    }
 }
 
 /// Sets the day of a deal's next step: one to four days on, never after the
@@ -3024,7 +3962,7 @@ fn run_due(world: &mut World, career: &mut Career, deal_id: u32, rng: &mut Rng) 
 }
 
 /// One step of talks between AI clubs: a round of haggling over the fee,
-/// then personal terms, medical and the move.
+/// then personal terms (including bidding-war player choice), medical and the move.
 fn ai_step(world: &mut World, career: &mut Career, deal_id: u32, rng: &mut Rng) {
     let Some(d) = career.market.deals.iter().find(|d| d.id == deal_id).cloned() else { return };
     let Some(player) = world.player(d.player_id).cloned() else {
@@ -3039,8 +3977,9 @@ fn ai_step(world: &mut World, career: &mut Career, deal_id: u32, rng: &mut Rng) 
         collapse(career, deal_id, "The player moved elsewhere first.".into());
         return;
     }
-    if career.market.deals.iter().any(|o| o.id != deal_id && o.open() && o.player_id == d.player_id && o.stage != Stage::ClubTalks) {
-        collapse(career, deal_id, "Another club got there first.".into());
+    // Only collapse if another club has already finalized an Agreed deal.
+    if career.market.deals.iter().any(|o| o.id != deal_id && o.open() && o.player_id == d.player_id && o.stage == Stage::Agreed) {
+        collapse(career, deal_id, "Another club agreed a deal first.".into());
         return;
     }
     match d.stage {
@@ -3074,10 +4013,38 @@ fn ai_step(world: &mut World, career: &mut Career, deal_id: u32, rng: &mut Rng) 
             }
         }
         Stage::PersonalTerms => {
-            if let Ok(deal) = deal_mut(career, deal_id) {
+            // Bidding war: if multiple AI clubs have accepted offers in PersonalTerms,
+            // let the player choose the most appealing project!
+            let rivals_in_terms: Vec<Deal> = career
+                .market
+                .deals
+                .iter()
+                .filter(|o| o.open() && o.player_id == d.player_id && o.stage == Stage::PersonalTerms && o.to != career.club_id)
+                .cloned()
+                .collect();
+            let chosen_id = if rivals_in_terms.len() >= 2 {
+                let mut scored: Vec<(f64, u32, Id)> = rivals_in_terms
+                    .iter()
+                    .map(|x| (offer_appeal(world, career, &player, x), x.id, x.to))
+                    .collect();
+                scored.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1)));
+                let win_id = scored[0].1;
+                let win_club = club_name(world, Some(scored[0].2));
+                let loser_club = club_name(world, Some(scored[1].2));
+                let pname = player.person.full_name();
+                for &(_, lid, _) in scored.iter().skip(1) {
+                    collapse(career, lid, format!("{pname} chose {win_club} in a bidding war."));
+                }
+                let story = format!("{pname} chose {win_club} over {loser_club} after both clubs had bids accepted.");
+                crate::career::news::press(world, career, "Transfer Desk", &story, vec![scored[0].2, scored[1].2], vec![player.id]);
+                win_id
+            } else {
+                deal_id
+            };
+            if let Ok(deal) = deal_mut(career, chosen_id) {
                 deal.ai_next = None;
             }
-            let _ = ai_terms(world, career, deal_id);
+            let _ = ai_terms(world, career, chosen_id);
         }
         _ => {
             if let Ok(deal) = deal_mut(career, deal_id) {
@@ -3193,12 +4160,64 @@ pub fn answer_terms(world: &mut World, career: &mut Career, deal_id: u32, accept
     Ok(if note.is_empty() { format!("{name} has agreed terms with {club}.") } else { note })
 }
 
-/// The position a club most needs, and whether it wants an upgrade there
-/// rather than cover.
 /// The position a club most needs to fill or improve.
 pub fn squad_need(world: &World, club: Id) -> Option<Position> {
     let seniors = ranked_seniors(world, club);
     need_position(&seniors, first_eleven_level(world, club)).map(|(p, _)| p)
+}
+
+/// Formation-, injury-, and domino-aware squad need for a specific club.
+fn need_position_for_club(career: &Career, club: Id, seniors: &[&Player], level: f64) -> Option<(Position, bool)> {
+    let today = career.date;
+    // 1. Domino replacement priority: a club that just sold a top-14 player hunts a replacement.
+    if let Some(pending) = career.market.pending_needs.get(&club) {
+        if let Some(&(pos, _)) = pending.iter().find(|(_, exp)| *exp >= today) {
+            return Some((pos, true));
+        }
+    }
+    // 2. Build positional quotas from the club's actual formation slots, excluding
+    //    long-term injured seniors (28+ days out) so injury crises trigger cover.
+    let available: Vec<&Player> = seniors
+        .iter()
+        .copied()
+        .filter(|p| career.players.get(&p.id).is_none_or(|st| st.injury_days < 28))
+        .collect();
+    let Some(cs) = career.clubs.get(&club) else {
+        return need_position(&available, level);
+    };
+    let mut slot_counts: BTreeMap<Position, i32> = BTreeMap::new();
+    for slot in cs.tactic.slots() {
+        *slot_counts.entry(slot.position).or_insert(0) += 1;
+    }
+    if slot_counts.is_empty() {
+        return need_position(&available, level);
+    }
+    let mut wanted: Vec<(Position, i32)> = Vec::new();
+    for (pos, starters) in slot_counts {
+        let depth = match pos {
+            Position::GK => 2,
+            Position::CB => (starters * 2).clamp(3, 5),
+            _ => (starters * 2).clamp(2, 4),
+        };
+        wanted.push((pos, depth));
+    }
+    let gaps: Vec<(Position, i32)> = wanted
+        .iter()
+        .map(|&(pos, n)| (pos, available.iter().filter(|p| p.position == pos).count() as i32 - n))
+        .collect();
+    if let Some(&(pos, gap)) = gaps.iter().min_by_key(|(_, g)| *g) {
+        if gap < 0 {
+            return Some((pos, false));
+        }
+    }
+    let mut weakest: Option<(Position, f64)> = None;
+    for &(pos, _) in &wanted {
+        let best = available.iter().filter(|p| p.position == pos).map(|p| f64::from(p.ability)).fold(0.0, f64::max);
+        if best < level - 3.0 && weakest.map(|(_, b)| best < b).unwrap_or(true) {
+            weakest = Some((pos, best));
+        }
+    }
+    weakest.map(|(p, _)| (p, true))
 }
 
 fn need_position(seniors: &[&Player], level: f64) -> Option<(Position, bool)> {
@@ -3646,15 +4665,18 @@ pub fn deadline_day_view(world: &World, career: &Career, _hour: u8, ticker: Vec<
     let window_name = if today.month == 1 { "Winter Transfer Window" } else { "Summer Transfer Window" }.to_string();
     let mv = view(world, career);
     let budget = mv.transfer_budget.max(0);
-    // Agent tips: listed or expiring affordable players outside your club.
+    // Agent tips: listed, expiring, or FFP fire-sale affordable players outside your club.
     let mut tips: Vec<&Player> = world
         .players
         .iter()
         .filter(|p| {
             p.club_id != Some(club)
                 && p.loan.is_none()
-                && (career.market.listed.contains(&p.id) || p.club_id.is_none() || pre_contract_allowed_for(world, p, club, today))
-                && asking_price(world, career, p) <= budget.max(500_000)
+                && (career.market.listed.contains(&p.id)
+                    || p.club_id.is_none()
+                    || pre_contract_allowed_for(world, p, club, today)
+                    || p.club_id.is_some_and(|cid| is_ffp_stressed(world, career, cid)))
+                && asking_price_for(world, career, p, club) <= budget.max(500_000)
         })
         .collect();
     tips.sort_by(|a, b| b.ability.cmp(&a.ability).then(a.value.cmp(&b.value)));
@@ -3701,6 +4723,7 @@ pub fn deadline_day_step(world: &mut World, career: &mut Career, _hour: u8) -> D
         for id in due {
             complete(world, career, id);
         }
+        process_follow_ups(world, career);
         run_ai_activity(world, career, &format!("deadline-{next_hour}"), Some(0.08));
     }
     let mut ticker = Vec::new();
@@ -3712,11 +4735,12 @@ pub fn deadline_day_step(world: &mut World, career: &mut Career, _hour: u8) -> D
     for d in career.market.deals.iter().skip(deals_before) {
         if d.from == Some(career.club_id) && d.stage == Stage::AwaitingUser {
             let buyer = club_name(world, Some(d.to));
+            let desc = describe_offer(&d.offer, d.kind);
             ticker.push(format!(
                 "{:02}:00 — BREAKING: {} submit a late {} bid for {}!",
                 next_hour,
                 buyer,
-                money(d.offer.fee),
+                desc,
                 d.player_name
             ));
         }

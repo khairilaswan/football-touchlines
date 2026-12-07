@@ -59,7 +59,11 @@ pub fn daily(world: &mut World, career: &mut Career) {
     tip_for_sale(world, career, &mut rng);
     contacts(world, career, &mut rng);
     leaks(world, career, &mut rng);
+    scouting_reactions(world, career, &mut rng);
     rivals(world, career, &mut rng);
+    watched_by_rivals(world, career, &mut rng);
+    ffp_opportunities(world, career, &mut rng);
+    clause_alerts(world, career);
     kickfeed_clues(world, career, &mut rng);
     stories(world, career, &mut rng);
     poach(world, career, &mut rng);
@@ -247,6 +251,213 @@ fn leaks(world: &World, career: &mut Career, rng: &mut Rng) {
         x.club = Some(their);
         x.from_name = outlet;
         push(career, x);
+    }
+}
+
+/// Repeated scouting can flatter a target at a smaller club (turning his head)
+/// while high press heat can provoke his current manager to hit back publicly.
+fn scouting_reactions(world: &World, career: &mut Career, rng: &mut Rng) {
+    let club = career.club_id;
+    let mine_rep = world.club(club).map(|c| c.reputation).unwrap_or(50);
+    let mine_name = world.club(club).map(|c| c.name.clone()).unwrap_or_default();
+    let targets: Vec<Id> = career.market.shortlist.clone();
+    for id in targets {
+        let Some(p) = world.player(id).cloned() else { continue };
+        let Some(their) = p.club_id.filter(|&c| c != club) else { continue };
+        let their_rep = world.club(their).map(|c| c.reputation).unwrap_or(50);
+        let close = closeness(career, id);
+        if close >= 4 && their_rep + 4 <= mine_rep && rng.chance(0.20) {
+            let already = career
+                .scouting
+                .intel
+                .iter()
+                .any(|i| i.player == Some(id) && i.title.contains("flattered") && i.date.days_until(career.date) < 28);
+            if !already {
+                career.talk.shift_interest_boost(id, 4);
+                let agent_name = p
+                    .agent_id
+                    .and_then(|a| world.agents.iter().find(|x| x.id == a))
+                    .map(|a| a.person.full_name())
+                    .unwrap_or_else(|| "His representative".into());
+                let mut x = item(
+                    career,
+                    IntelKind::Contact,
+                    format!("{} is flattered by your scouting", p.person.full_name()),
+                    format!("{agent_name} noticed your scouts at recent games and let it be known {} is eager to hear your pitch.", p.person.full_name()),
+                );
+                x.player = Some(id);
+                x.club = Some(their);
+                x.from_name = agent_name;
+                push(career, x);
+            }
+        }
+        let heat = career.scouting.heat.get(&id).map(|h| h.0).unwrap_or(0);
+        if heat >= 2 && rng.chance(0.25) {
+            if let Some(mgr) = world.club_staff(their).find(|s| s.role == crate::model::StaffRole::Manager) {
+                let already = career
+                    .scouting
+                    .intel
+                    .iter()
+                    .any(|i| i.player == Some(id) && i.title.contains("warns off") && i.date.days_until(career.date) < 28);
+                if !already {
+                    let mgr_name = mgr.person.full_name();
+                    let outlet = outlet_name(world, rng);
+                    let text = format!(
+                        "{mgr_name} hits back at {mine_name}: \"They need to stop unsettling {} through the press.\"",
+                        p.person.full_name()
+                    );
+                    super::super::news::press(world, career, &outlet, &text, vec![club, their], vec![id]);
+                    crate::talk::relations::adjust(career, crate::talk::Who::Staff(mgr.id), crate::talk::Who::User, -3, -1, 0);
+                    let mut x = item(career, IntelKind::Leak, format!("{mgr_name} warns off your scouts"), text);
+                    x.player = Some(id);
+                    x.club = Some(their);
+                    x.from_name = outlet;
+                    push(career, x);
+                }
+            }
+        }
+    }
+}
+
+/// Reverse scouting: warn the manager when bigger AI clubs have placed one of
+/// his own players on their active recruitment shortlist.
+fn watched_by_rivals(world: &World, career: &mut Career, rng: &mut Rng) {
+    let club = career.club_id;
+    let today = career.date;
+    let mut hits: Vec<(Id, Id)> = Vec::new();
+    for (&ai_club, (refreshed, ids)) in &career.market.ai_shortlists {
+        if ai_club == club || refreshed.days_until(today) > 14 {
+            continue;
+        }
+        for &pid in ids {
+            if world.player(pid).is_some_and(|p| p.club_id == Some(club) && p.loan.is_none()) {
+                hits.push((ai_club, pid));
+            }
+        }
+    }
+    if hits.is_empty() {
+        return;
+    }
+    rng.shuffle(&mut hits);
+    for (ai_club, pid) in hits.into_iter().take(2) {
+        let already = career
+            .scouting
+            .intel
+            .iter()
+            .any(|i| i.kind == IntelKind::Rival && i.player == Some(pid) && i.club == Some(ai_club) && i.date.days_until(today) < 21);
+        if already {
+            continue;
+        }
+        let Some(p) = world.player(pid) else { continue };
+        let rname = world.club(ai_club).map(|c| c.name.clone()).unwrap_or_default();
+        let who = head_name(world, career);
+        let mut x = item(
+            career,
+            IntelKind::Rival,
+            format!("{rname} scouts spotted watching {}", p.person.full_name()),
+            format!("{who}: \"{rname} had scouts in the directors' box watching {} again. Consider a new contract or brace for a bid.\"", p.person.full_name()),
+        );
+        x.player = Some(pid);
+        x.club = Some(ai_club);
+        x.from_name = who;
+        push(career, x);
+    }
+}
+
+/// Tips off the manager when an AI club under FFP pressure has a player who
+/// could be prised away at a fire-sale discount.
+fn ffp_opportunities(world: &World, career: &mut Career, rng: &mut Rng) {
+    if !rng.chance(0.35) {
+        return;
+    }
+    let club = career.club_id;
+    let today = career.date;
+    let lvl = level(world, career);
+    let budget = world.club(club).map(|c| c.finances.transfer_budget).unwrap_or(0).max(0);
+    let mut pool: Vec<&Player> = world
+        .players
+        .iter()
+        .filter(|p| {
+            p.club_id.is_some_and(|c| c != club && super::market::is_ffp_stressed(world, career, c))
+                && p.loan.is_none()
+                && level_ok(world, lvl, p)
+                && super::market::asking_price_for(world, career, p, club) <= budget.max(500_000)
+        })
+        .collect();
+    if pool.is_empty() {
+        return;
+    }
+    rng.shuffle(&mut pool);
+    let p = pool[0];
+    let already = career
+        .scouting
+        .intel
+        .iter()
+        .any(|i| i.player == Some(p.id) && i.title.contains("FFP") && i.date.days_until(today) < 28);
+    if already {
+        return;
+    }
+    let cname = p.club_id.and_then(|c| world.club(c)).map(|c| c.name.clone()).unwrap_or_default();
+    let ask = super::market::asking_price_for(world, career, p, club);
+    let who = head_name(world, career);
+    let mut x = item(
+        career,
+        IntelKind::Contact,
+        format!("FFP fire-sale alert: {} ({cname})", p.person.full_name()),
+        format!(
+            "{who}: \"{cname} are under heavy FFP pressure and need to raise cash quickly. {} could be available around {}.\"",
+            p.person.full_name(),
+            super::market::money(ask)
+        ),
+    );
+    x.player = Some(p.id);
+    x.club = p.club_id;
+    x.from_name = who;
+    push(career, x);
+    recruit::learn(career, p.id, 10);
+}
+
+/// Warns the manager when one of his own key players has a release clause
+/// sitting dangerously close to (or below) his current market value.
+fn clause_alerts(world: &World, career: &mut Career) {
+    let club = career.club_id;
+    let today = career.date;
+    let who = head_name(world, career);
+    let mut seniors: Vec<&Player> = world
+        .squad(club)
+        .filter(|p| p.squad == crate::model::SquadRole::Senior && p.loan.is_none())
+        .collect();
+    seniors.sort_by(|a, b| b.ability.cmp(&a.ability).then(a.id.cmp(&b.id)));
+    for p in seniors.into_iter().take(14) {
+        let Some(clause) = p.contract.as_ref().and_then(|c| c.release_clause) else { continue };
+        let worth = (p.value as f64 * career.market.inflation) as i64;
+        if clause > (worth as f64 * 1.15) as i64 {
+            continue;
+        }
+        let already = career
+            .scouting
+            .intel
+            .iter()
+            .any(|i| i.player == Some(p.id) && i.title.contains("Release clause warning") && i.date.days_until(today) < 60);
+        if already {
+            continue;
+        }
+        let mut x = item(
+            career,
+            IntelKind::Contact,
+            format!("Release clause warning: {}", p.person.full_name()),
+            format!(
+                "{who}: \"{}'s {} release clause is dangerously close to his {} valuation. Bigger clubs could trigger it unless we negotiate a new deal.\"",
+                p.person.full_name(),
+                super::market::money(clause),
+                super::market::money(worth)
+            ),
+        );
+        x.player = Some(p.id);
+        x.club = Some(club);
+        x.from_name = who;
+        push(career, x);
+        break;
     }
 }
 

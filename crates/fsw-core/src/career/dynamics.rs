@@ -585,6 +585,28 @@ pub fn factors(world: &World, career: &Career, ctx: &Context, p: &Player) -> Vec
         let note = if wanted_out { "He is on the transfer list, which is what he wanted." } else { "He is on the transfer list and feels unwanted." };
         out.push(factor("listed", "Transfer list", v, note.into()));
     }
+    // Head turned by a rejected bid from another club.
+    if let Some((buyer, fee, until)) = career.market.head_turned.get(&id) {
+        if *until >= today {
+            out.push(factor(
+                "head_turned",
+                "Transfer interest",
+                -10,
+                format!("His head was turned when the club rejected {buyer}'s {} bid.", market::money(*fee)),
+            ));
+        }
+    }
+    // Direct positional competitor just signed ahead of him.
+    if let Some((rival_name, until)) = career.market.rival_signed.get(&id) {
+        if *until >= today {
+            out.push(factor(
+                "rival_signed",
+                "New competition",
+                -6,
+                format!("Worried about his place after the arrival of {rival_name}."),
+            ));
+        }
+    }
 
     // How talks with the manager have gone (changes since he arrived).
     let key = format!("{}>{}", Who::Player(id).key(), Who::User.key());
@@ -745,6 +767,55 @@ pub fn promise_settled(world: &World, career: &mut Career, player: Id, kept: boo
         (false, None) => format!("You broke your promise to {name} ({what})."),
     };
     log(career, text, if kept { 1 } else { -1 }, Some(player));
+}
+
+/// Appends a dressing-room event to the dynamics log.
+pub(crate) fn note_event(career: &mut Career, text: String, tone: i8, player: Option<Id>) {
+    log(career, text, tone, player);
+}
+
+/// Called right before an influential player departs on a permanent move:
+/// his clique mates feel the loss and, if he was a Team Leader, another
+/// senior figure may ask about the club's ambition.
+pub(crate) fn on_leader_sold(world: &World, career: &mut Career, player: Id, buyer_name: &str) {
+    if !career.seat.at_club() || world.player(player).is_none_or(|p| p.club_id != Some(career.club_id)) {
+        return;
+    }
+    let ctx = Context::new(world, career);
+    let tier = ctx.tier(player);
+    if !matches!(tier, Tier::TeamLeader | Tier::HighlyInfluential) {
+        return;
+    }
+    let name = player_name(world, player);
+    let friends: Vec<Id> = clique_of(&ctx.cliques, player)
+        .map(|c| c.members.iter().copied().filter(|m| *m != player).collect())
+        .unwrap_or_default();
+    let hit = if tier == Tier::TeamLeader { -5 } else { -3 };
+    for f in &friends {
+        career.talk.shift_mood(*f, hit);
+    }
+    if tier == Tier::TeamLeader {
+        for id in seniors(world, career) {
+            if id != player && !friends.contains(&id) {
+                career.talk.shift_mood(id, -2);
+            }
+        }
+        log(career, format!("Selling team leader {name} to {buyer_name} unsettled the dressing room."), -1, Some(player));
+        let spokesman = friends
+            .first()
+            .copied()
+            .or_else(|| hierarchy(world, career).into_iter().find(|(id, _, _)| *id != player).map(|(id, _, _)| id));
+        if let Some(spokesman) = spokesman {
+            let reason = format!("Letting {name} leave for {buyer_name} has rattled a few lads in the dressing room. What's the plan to replace him?");
+            talk::initiative::ask(
+                world,
+                career,
+                talk::initiative::Ask::new(Who::Player(spokesman), talk::comms::Subject::Transfer, &reason, format!("leader-sold-{player}")).days(5),
+            );
+        }
+    } else if !friends.is_empty() {
+        log(career, format!("{name}'s friends in the squad were sad to see him sold to {buyer_name}."), -1, Some(player));
+    }
 }
 
 fn capital(s: &str) -> String {
