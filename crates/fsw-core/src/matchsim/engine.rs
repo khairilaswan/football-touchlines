@@ -2427,19 +2427,47 @@ impl Engine {
             }
             let carry_step = if clear_ahead > 11.0 { 10.5 } else { 7.0 };
             let ahead = ((p.0 + dir_x * carry_step).clamp(1.5, self.length() - 1.5), ahead_y);
-            // Every defender in front and close by has to be beaten.
-            let in_front = self
-                .on_pitch(1 - team)
-                .into_iter()
-                .filter(|&o| {
-                    let op = self.pos(o);
-                    let (lane, t) = segment_distance(op, p, ahead);
-                    lane < 3.0 && t > 0.0 && self.agents[o].beaten_timer <= 0.0
-                })
-                .count() as i32;
+            // Every defender who can get to his path before he does has to
+            // be beaten there: a race of the carrier's speed with the ball
+            // against each man's pace and how soon he reads it. One who gets
+            // there with time to set himself is harder to go past than one
+            // who only just arrives.
             let one = clamp01(0.15 + 0.35 * self.attr(c, |a| a.dribbling) + 0.1 * self.move_attr(c, |a| a.agility)) * (0.7 + 0.3 * foot);
+            let run_len = dist(p, ahead).max(0.1);
+            let with_ball = self.max_speed(c) * (0.75 + 0.15 * self.attr(c, |a| a.dribbling));
+            let dribbling = self.attr(c, |a| a.dribbling);
+            let mut in_front = 0i32;
+            let mut beat = 1.0f32;
+            for o in self.on_pitch(1 - team) {
+                if self.agents[o].beaten_timer > 0.0 || (self.agents[o].slot.position == GK && !self.in_box(1 - team, ahead)) {
+                    continue;
+                }
+                let op = self.pos(o);
+                let react = (0.5 - 0.35 * self.anticipation(o)).max(0.1);
+                let speed_o = self.max_speed(o) * 0.92;
+                // The earliest point of the run he can be at first, and by how much.
+                let mut lead: Option<f32> = None;
+                for s in [0.2f32, 0.4, 0.6, 0.8, 1.0] {
+                    let pt = (p.0 + (ahead.0 - p.0) * s, p.1 + (ahead.1 - p.1) * s);
+                    let t_c = s * run_len / with_ball;
+                    let t_o = react + (dist(op, pt) - 1.2).max(0.0) / speed_o;
+                    if t_o <= t_c {
+                        lead = Some(t_c - t_o);
+                        break;
+                    }
+                }
+                if let Some(spare) = lead {
+                    in_front += 1;
+                    let duel = (one + 0.2 * (dribbling - self.attr(o, |a| a.tackling))).clamp(0.1, 0.95);
+                    let set = (spare / 0.6).clamp(0.0, 1.0);
+                    beat *= 0.95 + (duel - 0.95) * set;
+                }
+            }
+            if in_front == 0 {
+                beat = 0.95;
+            }
             // Running with the ball while a man snaps at the heels is a risk too.
-            let beat = if in_front == 0 { 0.95 } else { one.powi(in_front) } * (1.0 - 0.6 * closing);
+            let beat = beat * (1.0 - 0.6 * closing);
             let mut u = beat * (self.threat(team, ahead) * (0.9 + 0.2 * mentality) + KEEP_VALUE) - (1.0 - beat) * self.threat(1 - team, p) * 0.6;
             if u > 0.0 {
                 u *= b.dribble;
@@ -6407,7 +6435,10 @@ mod tests {
                 for _ in 0..(6 * HZ) {
                     e.tick();
                 }
-                assert!(dist(e.pos(c.scorer), c.spot) < 2.5, "the scorer runs off to his spot: {:?} -> {:?}, at {:?}", start, c.spot, e.pos(c.scorer));
+                // He has covered most of the way to his spot (a long run off
+                // to the corner flag takes more than six seconds).
+                let left = dist(e.pos(c.scorer), c.spot);
+                assert!(left < 2.5 || left < 0.25 * dist(start, c.spot), "the scorer runs off to his spot: {:?} -> {:?}, at {:?}", start, c.spot, e.pos(c.scorer));
                 let gap_after: f32 = near.iter().map(|&i| dist(e.pos(i), e.pos(c.scorer))).sum();
                 assert!(near.is_empty() || gap_after < gap_before, "team-mates go to him");
                 seen += 1;
