@@ -98,6 +98,9 @@ pub enum Approach {
     Humour,
     /// Press: a dig at the next opponent.
     MindGames,
+    /// Swearing at or abusing the person spoken to (read from the words,
+    /// never offered as a button).
+    Abuse,
     Other,
     Goodbye,
 }
@@ -129,6 +132,7 @@ impl Approach {
             Approach::Demand => "Demand higher standards",
             Approach::Humour => "Crack a joke",
             Approach::MindGames => "Play mind games",
+            Approach::Abuse => "Swear at them",
             Approach::Other => "Say something else",
             Approach::Goodbye => "End the conversation",
         }
@@ -1388,6 +1392,11 @@ fn questions(world: &World, career: &Career, rng: &mut Rng) -> Vec<String> {
 /// rules' effect with AI on).
 pub fn classify(kind: Kind, text: &str) -> Approach {
     let t = mentions::plain(text).to_lowercase();
+    // Abuse comes first: swearing at an owner who is asked for money is
+    // still swearing at the owner.
+    if super::abuse::is_abusive(&t) {
+        return Approach::Abuse;
+    }
     let has = |words: &[&str]| words.iter().any(|w| t.contains(w));
     if has(&["bye", "that's all", "thats all", "see you", "we're done", "goodbye"]) && !matches!(kind, Kind::Press { .. }) {
         return Approach::Goodbye;
@@ -1685,12 +1694,68 @@ fn secret(world: &World, career: &Career, holder: Who, about: Who, topics: &[Top
     })
 }
 
+/// What swearing at someone does: a big trust hit everywhere, and most
+/// people end the talk.
+fn abuse_outcome(world: &World, conv: &Conversation) -> Outcome {
+    let mut o = Outcome { key: "abuse", ..Outcome::default() };
+    match conv.kind {
+        Kind::Player { player } => {
+            let hot = world.player(player).is_some_and(|p| p.hidden.personality.temperament <= 40);
+            o.mood = if hot { -15 } else { -10 };
+            o.trust = -15;
+            o.respect = -6;
+            o.key = if hot { "abuse_player_hot" } else { "abuse_player" };
+            o.end = true;
+        }
+        Kind::Team => {
+            o.squad = -4;
+            o.respect = -3;
+            o.key = "abuse_team";
+        }
+        Kind::Owner { .. } => {
+            o.trust = -15;
+            o.board = -6.0;
+            o.key = "abuse_owner";
+            o.end = true;
+        }
+        Kind::Press { .. } => {
+            o.trust = -6;
+            o.board = -2.0;
+            o.squad = -1;
+            o.key = "abuse_press";
+        }
+        Kind::Staff { .. } => {
+            o.trust = -10;
+            o.respect = -5;
+            o.key = "abuse_staff";
+            o.end = true;
+        }
+        Kind::Agent { .. } | Kind::ClubRep { .. } => {
+            o.trust = -12;
+            o.respect = -4;
+            o.fee_adj = 5;
+            o.key = "abuse_business";
+            o.end = true;
+        }
+        Kind::Guardian { .. } => {
+            o.trust = -15;
+            o.interest_adj = -25;
+            o.key = "abuse_guardian";
+            o.end = true;
+        }
+    }
+    o
+}
+
 fn resolve(world: &World, career: &Career, conv: &Conversation, a: Approach) -> Outcome {
     let mut o = Outcome { key: "other", ..Outcome::default() };
     if a == Approach::Goodbye {
         o.end = true;
         o.key = "bye";
         return o;
+    }
+    if a == Approach::Abuse {
+        return abuse_outcome(world, conv);
     }
     if a != Approach::Other && !a.repeatable() && conv.used.contains(&a) && !matches!(conv.kind, Kind::Press { .. }) {
         o.key = "repeat";
@@ -4524,6 +4589,14 @@ fn pick(key: &str, rng: &mut Rng) -> &'static str {
         "press_blame" => &["That's a strong criticism of your own players.", "Harsh words for the dressing room."],
         "press_deflect" => &["You're not giving much away.", "I'll take that as a no comment, then."],
         "press_end" => &["Thanks for your time.", "That's all from me. Thanks."],
+        "abuse_player" => &["Don't talk to me like that. I'm done here.", "You can't speak to me like that, boss. We're finished for today."],
+        "abuse_player_hot" => &["Say that again and see what happens. I'm out of here.", "Who do you think you're talking to? Forget it."],
+        "abuse_team" => &["The room goes silent. Nobody meets your eye.", "A couple of senior players shake their heads. That crossed a line."],
+        "abuse_owner" => &["I won't be spoken to like that in my own club. This meeting is over.", "Watch your language. We'll talk when you've calmed down."],
+        "abuse_press" => &["Did you just swear at me? That's going in the paper.", "Charming. I think we have our headline."],
+        "abuse_staff" => &["There's no need for that. I'll talk to you when you've calmed down.", "I'm not having that. We're done for today."],
+        "abuse_business" => &["I don't do business with people who talk like that. Goodbye.", "We're finished. My client will hear about this."],
+        "abuse_guardian" => &["I'm not having my child at a club where people speak like that.", "That tells me everything I need to know. We're leaving."],
         "repeat" => &["You've said that already.", "We've been over that."],
         "bye" => &["Okay. Speak soon.", "Right, thanks.", "Cheers."],
         _ => &["Okay.", "I see.", "Right."],

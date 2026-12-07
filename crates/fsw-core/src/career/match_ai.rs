@@ -63,6 +63,7 @@ fn tone_key(s: Shout) -> &'static str {
         Shout::Encourage => "encourage",
         Shout::Praise => "praise",
         Shout::DemandMore => "demand_more",
+        Shout::Rage => "rage",
         Shout::FireUp => "fire_up",
         Shout::CalmDown => "calm_down",
         Shout::Focus => "focus",
@@ -71,7 +72,7 @@ fn tone_key(s: Shout) -> &'static str {
 
 fn read_tone_key(v: &Value) -> Option<Shout> {
     let t = v.as_str()?.trim().to_lowercase().replace([' ', '-'], "_");
-    [Shout::Encourage, Shout::Praise, Shout::DemandMore, Shout::FireUp, Shout::CalmDown, Shout::Focus].into_iter().find(|s| tone_key(*s) == t)
+    [Shout::Encourage, Shout::Praise, Shout::DemandMore, Shout::FireUp, Shout::CalmDown, Shout::Focus, Shout::Rage].into_iter().find(|s| tone_key(*s) == t)
 }
 
 fn num(v: &Value) -> Option<f32> {
@@ -411,7 +412,7 @@ pub fn talk_prompt(
          If the manager orders a reckless foul to injure an opponent, emit \"reckless\" in \"orders\" AND have professional players react with shock or refusal in character. \
          Saying the same thing again works less. Most lines change a little; big swings are for big moments. \
          Talk like real footballers: natural, specific to this match and these names, emotional, never generic. Never repeat an earlier line. Never mention being an AI.\n\
-         Answer with JSON only: {{{lines}, \"tone\": \"encourage|praise|demand_more|fire_up|calm_down|focus\" (how the manager came across), \"changes\": {{{changes}}}}}. Use 0 or leave keys out when nothing changed."
+         Answer with JSON only: {{{lines}, \"tone\": \"encourage|praise|demand_more|fire_up|calm_down|focus|rage\" (how the manager came across), \"changes\": {{{changes}}}}}. Use 0 or leave keys out when nothing changed."
     ));
     (tt::finish_prompt(system, text, history), roster)
 }
@@ -644,7 +645,7 @@ pub fn guest_prompt(world: &World, career: &Career, session: &LiveSession, phase
     system.push_str(&format!(
         "Write his speech in his own voice (two to four short spoken sentences about this match and these team-mates), then one or two players answering. \
          Decide how it lands with the room and with single players, from who he is and what he says. Any line may start with a short action in square brackets. No narration, no lists. Never mention being an AI.\n\
-         Answer with JSON only: {{\"lines\": [{{\"speaker\": \"{}\", \"text\": \"his speech\"}}, {{\"speaker\": \"Name\", \"text\": \"...\"}}], \"tone\": \"encourage|praise|demand_more|fire_up|calm_down|focus\", \"changes\": {{\"team_mood\": -{team} to {team}, \"players\": {{\"Name\": -{pl} to {pl}}}}}}}.",
+         Answer with JSON only: {{\"lines\": [{{\"speaker\": \"{}\", \"text\": \"his speech\"}}, {{\"speaker\": \"Name\", \"text\": \"...\"}}], \"tone\": \"encourage|praise|demand_more|fire_up|calm_down|focus|rage\", \"changes\": {{\"team_mood\": -{team} to {team}, \"players\": {{\"Name\": -{pl} to {pl}}}}}}}.",
         g.name
     ));
     let user = "Speak to the team.".to_string();
@@ -772,7 +773,7 @@ pub fn sub_rule() -> String {
     let k = SUB_LIFT();
     format!(
         " Work out what the manager wants from you: to start warming up (warm_up), to sit back down (sit_down), whether you are ready (ready), a word before you go on (brief), or just a chat (chat). \
-         Answer with JSON only: {{\"reply\": \"your words\", \"ask\": \"warm_up|sit_down|ready|brief|chat\", \"tone\": \"encourage|praise|demand_more|fire_up|calm_down|focus\", \"changes\": {{\"lift\": -{k} to {k} (only for a word before going on: how much it fires you up or knocks you)}}}}."
+         Answer with JSON only: {{\"reply\": \"your words\", \"ask\": \"warm_up|sit_down|ready|brief|chat\", \"tone\": \"encourage|praise|demand_more|fire_up|calm_down|focus|rage\", \"changes\": {{\"lift\": -{k} to {k} (only for a word before going on: how much it fires you up or knocks you)}}}}."
     )
 }
 

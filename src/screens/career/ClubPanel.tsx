@@ -14,6 +14,7 @@ const LINES: [keyof Ledger, string, boolean][] = [
   ["prize", "Prize money", true],
   ["owner_funding", "Owner investment", true],
   ["transfers_in", "Players sold", true],
+  ["fines", "Player fines", true],
   ["player_wages", "Player wages", false],
   ["staff_wages", "Staff wages", false],
   ["transfers_out", "Players bought", false],

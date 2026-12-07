@@ -451,6 +451,19 @@ pub struct Book {
     pub sent_off: u16,
     pub fines: i64,
     pub recent: Vec<Record>,
+    /// Charges for words off the pitch (Kickfeed, the press), waiting to
+    /// be settled with the day's business.
+    pub pending: Vec<WordsCharge>,
+    /// When the manager was last charged for his words, for repeat offences.
+    pub word_charges: Vec<crate::date::Date>,
+}
+
+/// A charge for what the manager said or posted about the officials.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct WordsCharge {
+    pub what: String,
+    pub fine: i64,
+    pub ban: u8,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -464,6 +477,9 @@ pub struct Record {
     pub fine: i64,
     pub ban: u8,
     pub opponent: Id,
+    /// The story the cameras made of it, if they caught it.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub headline: String,
 }
 
 impl Book {
@@ -981,6 +997,15 @@ pub fn classic(world: &World, career: &Career, session: &LiveSession, target: Ta
             v.squad = [0.0, 1.0, 0.0];
             format!("{} jumps up and shouts back. The fourth official steps in between.", c.who(Target::TheirBench))
         }
+        Target::OurFans if crate::talk::abuse::read(text).is_some_and(|a| a.serious()) => {
+            // Swearing at your own supporters: they turn on you.
+            let severe = crate::talk::abuse::read(text).is_some_and(|a| a.severe());
+            v.fans = if severe { -4.0 } else { -2.0 };
+            v.board = -1.0;
+            v.squad = [-1.0, 0.0, -1.0];
+            v.headline = format!("{} manager swears at his own fans", c.us);
+            format!("{who} turns on him. Boos ring round the stand and the players glance over, unsure.")
+        }
         Target::OurFans => {
             let ap_id = ap.id;
             v.fans = if ap_id == "calm" { 1.0 } else { 2.0 };
@@ -1315,6 +1340,49 @@ pub fn banned_today(career: &Career, kind: FixtureKind) -> bool {
     career.extra.touchline.bans_left > 0 && kind != FixtureKind::Friendly
 }
 
+/// Criticising or abusing the officials in public brings a misconduct
+/// charge: a fine, and a touchline ban when it is abuse or a repeat within
+/// a year. Settled with the day's business ([`settle_charges`]).
+pub(crate) fn charge_words(career: &mut Career, what: &str, severe: bool) {
+    if !career.manages(career.club_id) {
+        return;
+    }
+    let today = career.date;
+    let b = &mut career.extra.touchline;
+    b.word_charges.retain(|d| d.days_until(today) <= 365);
+    let repeat = !b.word_charges.is_empty();
+    b.word_charges.push(today);
+    let base = i64::from(FINE_CHARGE().max(0)) * 1000;
+    let fine = if severe || repeat { base * 2 } else { base };
+    let ban = if severe || repeat { BAN_CHARGE().clamp(0, 6) as u8 } else { 0 };
+    b.pending.push(WordsCharge { what: what.to_string(), fine, ban });
+}
+
+/// Settles the charges for words: the fine comes off the club's balance,
+/// any ban is added, and the competition office writes.
+pub(crate) fn settle_charges(world: &mut World, career: &mut Career) {
+    let pending = std::mem::take(&mut career.extra.touchline.pending);
+    for ch in pending {
+        let club = career.club_id;
+        if let Some(c) = world.clubs.iter_mut().find(|c| c.id == club) {
+            c.finances.balance -= ch.fine;
+        }
+        if let Some(cs) = career.clubs.get_mut(&club) {
+            cs.ledger.fees_and_bonuses += ch.fine;
+        }
+        let b = &mut career.extra.touchline;
+        b.fines += ch.fine;
+        b.bans_left = b.bans_left.saturating_add(ch.ban);
+        let mut body = format!("You have been charged with misconduct for {} and fined {}.", ch.what, super::market::money(ch.fine));
+        if ch.ban > 0 {
+            body.push_str(&format!(" You will also serve a {}-match touchline ban.", ch.ban));
+        }
+        career.message("Competition office", "Misconduct charge", body.clone());
+        let user = crate::talk::chat::capitalise(&crate::talk::user_title(world, career));
+        super::news::club_story(&*world, career, super::news::Category::Discipline, &format!("{user} charged over comments about officials"), &body, 3);
+    }
+}
+
 /// After a competitive match of the club: one match of a ban served.
 pub(crate) fn serve(career: &mut Career, f: &super::Fixture) {
     if f.kind == FixtureKind::Friendly || (f.home != career.club_id && f.away != career.club_id) || !career.manages(career.club_id) {
@@ -1447,6 +1515,7 @@ pub(crate) fn apply(
             fine,
             ban,
             opponent,
+            headline: e.headline.clone(),
         });
         if x.sanction == Sanction::Red {
             b.sent_off += 1;
@@ -1495,6 +1564,15 @@ pub fn press_question(career: &Career, fixture: u32, them: &str) -> Option<(Stri
     if let Some(r) = recs.iter().find(|r| r.target == Target::TheirFans) {
         let _ = r;
         return Some((format!("You had a go at the {them} supporters. Was that wise?"), 3));
+    }
+    // Anything the cameras caught is the story.
+    if let Some(r) = recs.iter().find(|r| !r.headline.is_empty()) {
+        let q = match r.target {
+            Target::BallBoys => "The cameras caught you tussling with a ball boy. Should a manager ever put his hands on one?".to_string(),
+            Target::OurFans => "You were seen having a go at your own supporters. What was that about?".to_string(),
+            _ => format!("The cameras caught it all in the {}th minute. What happened there?", r.minute),
+        };
+        return Some((q, 4));
     }
     if recs.iter().any(|r| r.target == Target::TheirManager || r.target == Target::TheirBench) {
         return Some((format!("Things got heated between the benches with {them}. What was going on?"), 3));

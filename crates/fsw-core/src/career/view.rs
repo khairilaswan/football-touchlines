@@ -2134,7 +2134,7 @@ pub fn competition_detail(world: &World, career: &Career, competition_id: Option
             let p = world.player(pid);
             CompStatRow {
                 player_id: pid,
-                player: p.map(|x| x.person.full_name()).unwrap_or_else(|| "Unknown".into()),
+                player: career.player_name(world, pid),
                 club_id: p.and_then(|x| x.club_id),
                 club: p.and_then(|x| x.club_id).and_then(|c| world.club(c)).map(|c| c.name.clone()).unwrap_or_else(|| "Free agent".into()),
                 nation: p.map(|x| x.person.nationality.clone()).unwrap_or_default(),
@@ -2224,7 +2224,7 @@ pub fn competition_detail(world: &World, career: &Career, competition_id: Option
         let p = world.player(pid);
         CompStatRow {
             player_id: pid,
-            player: p.map(|x| x.person.full_name()).unwrap_or_else(|| "Unknown".into()),
+            player: career.player_name(world, pid),
             club_id: p.and_then(|x| x.club_id),
             club: p.and_then(|x| x.club_id).and_then(|c| world.club(c)).map(|c| c.name.clone()).unwrap_or_else(|| "Free agent".into()),
             nation: p.map(|x| x.person.nationality.clone()).unwrap_or_default(),

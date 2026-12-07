@@ -219,11 +219,14 @@ pub struct Ledger {
     /// Scouts' travel, data packs, trials, partner clubs and the schools network.
     #[serde(default)]
     pub scouting: i64,
+    /// Fines the club took from its own players.
+    #[serde(default)]
+    pub fines: i64,
 }
 
 impl Ledger {
     pub fn income(&self) -> i64 {
-        self.gate + self.tv + self.commercial + self.sponsorship + self.prize + self.owner_funding + self.transfers_in
+        self.gate + self.tv + self.commercial + self.sponsorship + self.prize + self.owner_funding + self.transfers_in + self.fines
     }
     pub fn expenses(&self) -> i64 {
         self.player_wages + self.staff_wages + self.transfers_out + self.fees_and_bonuses + self.academy + self.facilities + self.loans + self.scouting
@@ -557,6 +560,10 @@ pub struct Career {
     /// light mode.
     #[serde(default)]
     pub assistant: assistant::doing::Prefs,
+    /// Names of players who have left the game (retired, or dropped from
+    /// the free-agent pool), so records and past seasons still name them.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub departed: BTreeMap<Id, String>,
     #[serde(skip)]
     pub last_match: Option<PlayedMatch>,
 }
@@ -596,6 +603,20 @@ pub struct TableRow {
 }
 
 impl Career {
+    /// A player's name, also for one who has since left the game.
+    pub fn player_name(&self, world: &World, id: Id) -> String {
+        world.player(id).map(|p| p.person.full_name()).or_else(|| self.departed.get(&id).cloned()).unwrap_or_else(|| format!("Player #{id}"))
+    }
+
+    /// Notes the names of players about to leave the game.
+    pub(crate) fn note_departed(&mut self, world: &World, ids: impl IntoIterator<Item = Id>) {
+        for id in ids {
+            if let Some(p) = world.player(id) {
+                self.departed.insert(id, p.person.full_name());
+            }
+        }
+    }
+
     pub fn manages(&self, club_id: Id) -> bool {
         self.seat.manager && club_id == self.club_id
     }
@@ -760,6 +781,7 @@ pub fn new_career(world: &mut World, club_id: Id, seat: Seat) -> Result<Career, 
         kickfeed: Default::default(),
         assistant: Default::default(),
         statlab: Default::default(),
+        departed: Default::default(),
     };
     for c in &world.clubs {
         let tactic = sheets::ai_tactic(world, c.id);
@@ -1528,7 +1550,7 @@ fn apply_result(
         .iter()
         .filter_map(|e| match &e.kind {
             EventKind::Goal { scorer, penalty, assist, own_goal } => {
-                Some(GoalNote { minute: e.minute, team: e.team, player: *scorer, penalty: *penalty, assist: *assist, own_goal: *own_goal })
+                Some(GoalNote { minute: e.minute, stoppage: e.stoppage, team: e.team, player: *scorer, penalty: *penalty, assist: *assist, own_goal: *own_goal })
             }
             _ => None,
         })
@@ -1909,6 +1931,7 @@ fn end_day(world: &mut World, career: &mut Career, pack: &Pack) -> Option<i32> {
     span("facilities::daily", || facilities::daily(world, career));
     span("tv::daily", || tv::daily(world, career));
     span("agenda::end_of_day", || agenda::end_of_day(world, career));
+    confront::settle_charges(world, career);
     span("board::daily", || board::daily(world, career));
     span("extra::daily", || extra::daily(world, career, pack));
     // These only read the world: one squad index for both (a squad

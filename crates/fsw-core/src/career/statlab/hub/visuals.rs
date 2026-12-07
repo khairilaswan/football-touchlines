@@ -347,7 +347,7 @@ pub fn match_charts(ctx: &Ctx, fixture: Id) -> Vec<Panel> {
             marks.push(Mark {
                 x: f32::from(g.minute),
                 y: Some(n),
-                label: format!("{}' {who}{}{}", g.minute, if g.penalty { " (pen)" } else { "" }, if g.own_goal { " (og)" } else { "" }),
+                label: format!("{}' {who}{}{}", crate::career::calendar::minute_text(g.minute, g.stoppage), if g.penalty { " (pen)" } else { "" }, if g.own_goal { " (og)" } else { "" }),
                 kind: if side == 0 { "goal_us" } else { "goal_them" }.into(),
                 hidden: false,
             });
@@ -562,7 +562,7 @@ pub fn money_flow(ctx: &Ctx) -> Panel {
         return empty("flow", "Income and spending", "l", "No accounts yet.");
     };
     let l = &cs.ledger;
-    let ins: [(&str, i64, &str); 7] = [
+    let ins: [(&str, i64, &str); 8] = [
         ("Ticket sales", l.gate, "us"),
         ("Television", l.tv, "info"),
         ("Sponsorship", l.sponsorship, "accent"),
@@ -570,6 +570,7 @@ pub fn money_flow(ctx: &Ctx) -> Panel {
         ("Prize money", l.prize, "#c9a227"),
         ("Owner investment", l.owner_funding, "#5bb0b5"),
         ("Players sold", l.transfers_in, "#7b8fd1"),
+        ("Player fines", l.fines, "#a0a0a0"),
     ];
     let outs: [(&str, i64, &str); 9] = [
         ("Player wages", l.player_wages, "them"),

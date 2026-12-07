@@ -316,7 +316,7 @@ fn card(world: &World, career: &Career, p: &Post) -> Option<Card> {
         if let Some(r) = &f.result {
             for g in &r.goals {
                 let who = world.player(g.player).map(|x| x.person.last_name.clone()).unwrap_or_default();
-                scorers[usize::from(g.team.min(1))].push(format!("{who} {}'{}", g.minute, if g.penalty { " (pen)" } else { "" }));
+                scorers[usize::from(g.team.min(1))].push(format!("{who} {}'{}", crate::career::calendar::minute_text(g.minute, g.stoppage), if g.penalty { " (pen)" } else { "" }));
             }
         }
     }

@@ -18,6 +18,7 @@ const SHOUT_WORDS: Record<Shout, string[]> = {
   fire_up: ["Get into them! Win every battle!", "Let's have them! Every fifty-fifty!", "Fight for it! Every ball!"],
   calm_down: ["Calm down! Keep your heads!", "Easy, settle down, keep the ball!", "Composure! No silly challenges!"],
   focus: ["Focus! Keep the shape!", "Concentrate! Switch on, all of you!", "Stay sharp, do your jobs!"],
+  rage: ["What the hell is that?! Sort it out!", "Absolute disgrace! Wake up, now!", "I've had enough of this! Get it sorted!"],
 };
 
 /** One exchange on the touchline: what you shouted and who answered. */

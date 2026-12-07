@@ -59,6 +59,8 @@ pub struct MatchDetails {
 #[derive(Debug, Clone, Serialize)]
 pub struct GoalLine {
     pub minute: u16,
+    /// Added time minutes (90+3 is minute 90, stoppage 3).
+    pub stoppage: u16,
     pub team: u8,
     pub player_id: Id,
     pub player: String,
@@ -334,6 +336,7 @@ pub(crate) fn played_parts(world: &World, result: Option<&super::calendar::Fixtu
             }
             goals.push(GoalLine {
                 minute: g.minute,
+                stoppage: g.stoppage,
                 team: g.team,
                 player_id: g.player,
                 player: name(world, g.player),
@@ -473,7 +476,7 @@ pub fn summary_line(world: &World, career: &Career, f: &Fixture) -> String {
                     format!(
                         "{} {}'{}",
                         g.player,
-                        g.minute,
+                        crate::career::calendar::minute_text(g.minute, g.stoppage),
                         if g.own_goal {
                             " (og)"
                         } else if g.penalty {

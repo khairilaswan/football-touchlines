@@ -39,6 +39,8 @@ export function shoutTone(t: Shout | null | undefined): string | null {
       return "excited";
     case "demand_more":
       return "annoyed";
+    case "rage":
+      return "angry";
     case "praise":
     case "encourage":
       return "warm";

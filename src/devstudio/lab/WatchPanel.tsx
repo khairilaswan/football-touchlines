@@ -18,6 +18,7 @@ const SHOUTS: [Shout, string][] = [
   ["fire_up", "Fire up"],
   ["calm_down", "Calm down"],
   ["focus", "Focus"],
+  ["rage", "Rage"],
 ];
 
 export function eventText(e: MatchEvent, name: (id: number) => string): string | null {

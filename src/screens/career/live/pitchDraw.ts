@@ -236,6 +236,7 @@ export const SHOUT_GLYPH: Record<string, string> = {
   fire_up: "\u26A1",
   calm_down: "\u2248",
   focus: "\u25CE",
+  rage: "\u203C",
 };
 
 /** How long, in match seconds, the bubbles stay by the players after a shout. */

@@ -179,6 +179,7 @@ fn projection(world: &World, career: &Career) -> Projection {
         ("Prize money", l.prize, l.prize),
         ("Owner funding", l.owner_funding, l.owner_funding),
         ("Transfers in", l.transfers_in, l.transfers_in),
+        ("Player fines", l.fines, l.fines),
         ("Player wages", -l.player_wages, -weekly(l.player_wages)),
         ("Staff wages", -l.staff_wages, -weekly(l.staff_wages)),
         ("Transfers out", -l.transfers_out, -l.transfers_out),

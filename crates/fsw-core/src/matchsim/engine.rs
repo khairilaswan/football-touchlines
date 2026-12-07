@@ -279,6 +279,12 @@ pub(crate) mod shouts {
         pub DEMAND_AHEAD: f32 = -0.3;
         /// Fire up: (team mood, fire).
         pub FIRE_UP: (f32, f32) = (0.2, 0.6);
+        /// Rage when behind: (team mood, fire).
+        pub RAGE_BEHIND: (f32, f32) = (0.15, 0.5);
+        /// Rage when level or ahead: (team mood, fire).
+        pub RAGE_NOT_BEHIND: (f32, f32) = (-0.6, 0.3);
+        /// Rage: focus lost either way.
+        pub RAGE_FOCUS: f32 = -0.15;
         /// Calm down: team mood (more with 2+ cards), fire and focus.
         pub CALM: f32 = 0.1;
         /// Calm down with two or more cards: team mood.
@@ -351,6 +357,9 @@ pub(crate) mod one_to_one {
         pub DEMAND_UNFAIR: f32 = -0.4;
         /// Fire up on a booked hot-head.
         pub FIRE_UP_BOOKED: f32 = -0.2;
+        /// Rage at a composed player having a poor game / at anyone else.
+        pub RAGE_STINGS: f32 = 0.2;
+        pub RAGE: f32 = -0.6;
         /// Fire up otherwise.
         pub FIRE_UP: f32 = 0.25;
         /// Calm down on a booked player.
@@ -4474,6 +4483,7 @@ impl Engine {
                 Shout::Encourage => "encourages the players",
                 Shout::Praise => "praises the players",
                 Shout::DemandMore => "demands more",
+                Shout::Rage => "loses it with the players",
                 Shout::FireUp => "fires the players up",
                 Shout::CalmDown => "tells the players to calm down",
                 Shout::Focus => "calls for focus",
@@ -4812,6 +4822,9 @@ pub enum Shout {
     FireUp,
     CalmDown,
     Focus,
+    /// Losing it: swearing and abuse at the players. A jolt when they are
+    /// losing and playing badly, resented otherwise.
+    Rage,
 }
 
 /// A change the manager makes during a match.
@@ -5967,6 +5980,10 @@ impl Engine {
             Shout::DemandMore if r < one_to_one::POOR_RATING() => (one_to_one::DEMAND_RATTLES(), format!("{name} looks rattled.")),
             Shout::DemandMore if r < one_to_one::GOOD_RATING() => (one_to_one::DEMAND_OK(), format!("{name} promises more.")),
             Shout::DemandMore => (one_to_one::DEMAND_UNFAIR(), format!("{name} thinks that is unfair.")),
+            Shout::Rage if r < one_to_one::POOR_RATING() && calm >= one_to_one::CALM_ENOUGH() => {
+                (one_to_one::RAGE_STINGS(), format!("{name} glares back, then gets on with it."))
+            }
+            Shout::Rage => (one_to_one::RAGE(), format!("{name} is shaken by the abuse.")),
             Shout::FireUp if calm < one_to_one::HOTHEAD_COMPOSURE() && booked => {
                 (one_to_one::FIRE_UP_BOOKED(), format!("{name} is wound up, and already on a booking."))
             }
@@ -6051,6 +6068,8 @@ impl Engine {
             Shout::DemandMore if diff < 0 => (shouts::DEMAND_BEHIND().0, shouts::DEMAND_BEHIND().1, 0.0, "The players respond and raise their game."),
             Shout::DemandMore if diff == 0 => (shouts::DEMAND_LEVEL().0, shouts::DEMAND_LEVEL().1, 0.0, "The players try to step it up."),
             Shout::DemandMore => (shouts::DEMAND_AHEAD(), 0.0, 0.0, "The players feel that is unfair and look frustrated."),
+            Shout::Rage if diff < 0 => (shouts::RAGE_BEHIND().0, shouts::RAGE_BEHIND().1, shouts::RAGE_FOCUS(), "The players are jolted, but some look rattled."),
+            Shout::Rage => (shouts::RAGE_NOT_BEHIND().0, shouts::RAGE_NOT_BEHIND().1, shouts::RAGE_FOCUS(), "The outburst shocks the players. Heads drop."),
             Shout::FireUp => (shouts::FIRE_UP().0, shouts::FIRE_UP().1, 0.0, "The players fly into challenges."),
             Shout::CalmDown => {
                 let cards = self.stats[team].yellow + self.stats[team].red;

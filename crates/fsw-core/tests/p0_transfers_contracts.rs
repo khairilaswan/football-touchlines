@@ -113,15 +113,24 @@ fn embargo_blocks_revise_accept_counter_and_u24_precontract() {
         .unwrap()
         .id;
 
-    // Activate transfer embargo.
-    c.extra.fairplay.embargo_until = Some(c.date.add_days(90));
-    assert!(fairplay::embargo(&c).is_some());
+    let asking = market::enquire(&world, &c, target).unwrap().asking_price;
 
-    // £0 opening bid passes fee==0 check and gets countered by seller with >0 fee.
-    let deal_id = market::make_offer(&mut world, &mut c, target, false, Offer::fee(0)).unwrap();
+    // A £0 bid is an insult: turned down flat, no counter to accept.
+    let insult = market::make_offer(&mut world, &mut c, target, false, Offer::fee(0)).unwrap();
+    let d = c.market.deals.iter().find(|x| x.id == insult).unwrap();
+    assert_eq!(d.stage, Stage::Collapsed, "an insulting bid gets no counter");
+    assert!(market::make_offer(&mut world, &mut c, target, false, Offer::fee(asking)).is_err(), "they won't talk for a month");
+    c.market.bid_cooldown.clear();
+
+    // A serious bid below the price gets countered with a fee.
+    let deal_id = market::make_offer(&mut world, &mut c, target, false, Offer::fee(asking / 2)).unwrap();
     let d = c.market.deals.iter().find(|x| x.id == deal_id).unwrap();
     assert_eq!(d.stage, Stage::ClubTalks);
     assert!(d.counter.as_ref().is_some_and(|cnt| cnt.fee > 0));
+
+    // Then an embargo lands mid-talks.
+    c.extra.fairplay.embargo_until = Some(c.date.add_days(90));
+    assert!(fairplay::embargo(&c).is_some());
 
     // Trying to bypass the embargo via revise_offer or accept_counter must fail!
     assert!(market::revise_offer(&mut world, &mut c, deal_id, Offer::fee(100_000)).is_err(), "revise_offer must respect embargo");

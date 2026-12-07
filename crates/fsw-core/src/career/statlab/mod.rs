@@ -455,7 +455,7 @@ pub fn backfill(world: &World, career: &mut Career) {
             goals: r
                 .goals
                 .iter()
-                .map(|g| BookGoal { minute: g.minute, stoppage: 0, ours: g.team == side, scorer: g.player, assist: None, penalty: g.penalty, own_goal: false })
+                .map(|g| BookGoal { minute: g.minute, stoppage: g.stoppage, ours: g.team == side, scorer: g.player, assist: None, penalty: g.penalty, own_goal: false })
                 .collect(),
             players: Vec::new(),
             reds: Vec::new(),

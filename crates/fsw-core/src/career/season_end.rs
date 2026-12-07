@@ -311,6 +311,7 @@ pub(super) fn rollover(world: &mut World, career: &mut Career, pack: &Pack) {
             }
         }
         let gone: std::collections::BTreeSet<Id> = gone.into_iter().collect();
+        career.note_departed(world, gone.iter().copied());
         world.players.retain(|p| !gone.contains(&p.id));
         for id in &gone {
             career.players.remove(id);
@@ -494,6 +495,7 @@ pub(super) fn rollover(world: &mut World, career: &mut Career, pack: &Pack) {
     let user_retired: Vec<String> = world.players.iter().filter(|p| retired.contains(&p.id) && p.club_id == Some(user)).map(|p| p.person.full_name()).collect();
     super::extra::staffroom::players_retiring(world, career, &retired);
     super::extra::tactics_plus::retiring(world, career, &retired);
+    career.note_departed(world, retired.iter().copied());
     world.players.retain(|p| !retired.contains(&p.id));
     for id in &retired {
         career.players.remove(id);

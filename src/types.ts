@@ -1083,6 +1083,8 @@ export interface Ledger {
   /** Youth academy building work and running costs. */
   academy: number;
   facilities: number;
+  /** Fines the club took from its own players. */
+  fines: number;
 }
 
 export interface ManagerOption {
@@ -1702,6 +1704,7 @@ export type Approach =
   | "demand"
   | "humour"
   | "mind_games"
+  | "abuse"
   | "other"
   | "goodbye";
 
@@ -2317,7 +2320,8 @@ export type Shout =
   | "demand_more"
   | "fire_up"
   | "calm_down"
-  | "focus";
+  | "focus"
+  | "rage";
 
 export type MatchCommand =
   | { type: "substitute"; off: Id; on: Id }
@@ -3432,6 +3436,7 @@ export interface ResultStatsView {
 }
 export interface MatchGoalLine {
   minute: number;
+  stoppage: number;
   team: number;
   player_id: Id;
   player: string;

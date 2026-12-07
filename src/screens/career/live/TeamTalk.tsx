@@ -26,6 +26,7 @@ const TONES: [Shout | "auto", string][] = [
   ["fire_up", "Fiery"],
   ["calm_down", "Calming"],
   ["focus", "Focused"],
+  ["rage", "Raging"],
 ];
 
 const TONE_NAME: Record<Shout, string> = {
@@ -35,6 +36,7 @@ const TONE_NAME: Record<Shout, string> = {
   fire_up: "Fiery",
   calm_down: "Calming",
   focus: "Focused",
+  rage: "Raging",
 };
 
 /** Something to start from, by when the talk is. */

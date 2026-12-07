@@ -165,6 +165,14 @@ fn apply(world: &mut World, career: &mut Career, id: u32, step: u8) -> Result<St
         (0, -1.0, format!("{name} got off lightly, and knows it."))
     };
     career.talk.shift_mood(inc.player, mood);
+    // Punished harder than he thinks fair: he trusts the manager less; a
+    // fair punishment earns some respect.
+    if step > fair {
+        let over = i32::from(step - fair);
+        crate::talk::relations::adjust(career, crate::talk::Who::Player(inc.player), crate::talk::Who::User, -4 * over, -over, 0);
+    } else if step == fair && step > 0 {
+        crate::talk::relations::adjust(career, crate::talk::Who::Player(inc.player), crate::talk::Who::User, 0, 2, 0);
+    }
     let d = &mut career.extra.discipline;
     d.standard = (d.standard + standard).clamp(0.0, 100.0);
     d.fines += fine;
@@ -172,7 +180,7 @@ fn apply(world: &mut World, career: &mut Career, id: u32, step: u8) -> Result<St
         let club = career.club_id;
         // Fines go to the club.
         if let Some(cs) = career.clubs.get_mut(&club) {
-            cs.ledger.commercial += fine;
+            cs.ledger.fines += fine;
         }
         if let Some(c) = world.clubs.iter_mut().find(|c| c.id == club) {
             c.finances.balance += fine;

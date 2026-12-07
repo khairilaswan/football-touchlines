@@ -241,7 +241,7 @@ pub fn on_result(world: &World, career: &mut Career, idx: usize, outcome: &Match
     // Scorers, grouped: "Name 2 (12', 80')".
     let mut by_scorer: Vec<(Id, Vec<String>)> = Vec::new();
     for g in &r.goals {
-        let m = format!("{}'{}", g.minute, if g.penalty { " pen" } else { "" });
+        let m = format!("{}'{}", super::calendar::minute_text(g.minute, g.stoppage), if g.penalty { " pen" } else { "" });
         match by_scorer.iter_mut().find(|(p, _)| *p == g.player) {
             Some((_, v)) => v.push(m),
             None => by_scorer.push((g.player, vec![m])),
