@@ -1909,6 +1909,7 @@ fn end_day(world: &mut World, career: &mut Career, pack: &Pack) -> Option<i32> {
     span("facilities::daily", || facilities::daily(world, career));
     span("tv::daily", || tv::daily(world, career));
     span("agenda::end_of_day", || agenda::end_of_day(world, career));
+    confront::settle_charges(world, career);
     span("board::daily", || board::daily(world, career));
     span("extra::daily", || extra::daily(world, career, pack));
     // These only read the world: one squad index for both (a squad

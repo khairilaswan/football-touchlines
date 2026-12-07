@@ -22,6 +22,7 @@ export const SHOUTS: [Shout, string, string][] = [
   ["fire_up", "Fire up", "Get them into their tackles: more aggression, more fouls."],
   ["calm_down", "Calm down", "Settle nerves and cut out rash challenges."],
   ["focus", "Focus", "Concentrate: fewer careless decisions. Good for seeing a lead out."],
+  ["rage", "Lose it", "Tear into them: a jolt when losing badly, resented otherwise, and it costs focus."],
 ];
 
 export function energyColour(e: number) {

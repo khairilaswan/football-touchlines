@@ -1056,6 +1056,12 @@ pub async fn match_talk(
         } else {
             String::new()
         };
+        // Swearing at them costs more than the tone it reads as.
+        if apply && listening != Listening::TunedOut {
+            if let Some(x) = tt::abuse_fallout(session, phase, player, &plain) {
+                line = if line.is_empty() { x } else { format!("{line} {x}") };
+            }
+        }
         // Players named with @ get the message personally, once per break.
         let mut singled = Vec::new();
         if listening != Listening::TunedOut {

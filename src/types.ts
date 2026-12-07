@@ -1702,6 +1702,7 @@ export type Approach =
   | "demand"
   | "humour"
   | "mind_games"
+  | "abuse"
   | "other"
   | "goodbye";
 
@@ -2317,7 +2318,8 @@ export type Shout =
   | "demand_more"
   | "fire_up"
   | "calm_down"
-  | "focus";
+  | "focus"
+  | "rage";
 
 export type MatchCommand =
   | { type: "substitute"; off: Id; on: Id }

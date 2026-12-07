@@ -620,7 +620,18 @@ pub fn post(world: &World, career: &mut Career, kind: OwnKind, text: &str, tags:
     }
     let minute = crate::career::agenda::minute(career);
     let lower = text.to_lowercase();
+    // A burst of posts: the club's media officer steps in.
+    let today = career.date;
+    let recent = career.kickfeed.posts.iter().filter(|p| p.by == Author::User && p.deleted.is_none() && p.d == today && minute.abs_diff(p.minute) < 60).count();
+    if recent >= tune::own::BURST() {
+        return Err("The club's media officer asks you to put the phone down for a while: that's a lot of posts in one hour.".into());
+    }
+    // Swearing, or going after the referee, makes it a rant.
+    let abuse = crate::talk::abuse::read(text).filter(|a| a.serious());
+    let at_officials = abuse.is_some_and(|a| a.at_officials) || criticises_officials(&lower);
+    let rant = abuse.is_some() || at_officials;
     let (pk, tone, imp) = match kind {
+        _ if rant => (K::Rant, Tone::Angry, 7),
         OwnKind::Status => (K::Status, Tone::Neutral, 4),
         OwnKind::Praise => (K::Praise, Tone::Proud, 5),
         OwnKind::ReplyCritics => (K::ReplyCritics, Tone::Angry, 5),
@@ -715,6 +726,26 @@ pub fn post(world: &World, career: &mut Career, kind: OwnKind, text: &str, tags:
             said.push("That reads as a promise to win the next match. The fans will hold you to it.".into());
         }
     }
+    // Abuse and attacks on the officials have consequences.
+    if let Some(a) = abuse {
+        fan(career, if a.severe() { -6 } else { -3 });
+        if let Some(cs) = career.clubs.get_mut(&career.club_id) {
+            cs.board_confidence = (cs.board_confidence - if a.severe() { 3.0 } else { 1.5 }).max(0.0);
+        }
+        for t in &tags {
+            if let Some(pid) = own_player(world, career, *t) {
+                relations::adjust(career, Who::Player(pid), Who::User, -12, -6, 0);
+                career.talk.shift_mood(pid, -10);
+                memory::remember(career, Who::Player(pid), Mem::Criticism, &[Who::User], "sworn at by the boss on Kickfeed", -6, 10);
+            }
+        }
+        said.push("The language makes the papers, and the board is not impressed.".into());
+    }
+    if at_officials {
+        let severe = abuse.is_some_and(|a| a.severe() || a.level >= crate::talk::abuse::Level::Abusive);
+        crate::career::confront::charge_words(career, "comments about the officials on Kickfeed", severe);
+        said.push("The competition office has seen it. Expect a misconduct charge.".into());
+    }
     // Criticising the board in public.
     if ["board", "owner", "chairman"].iter().any(|w| lower.contains(w))
         && ["disappoint", "shame", "lack", "no support", "not good enough", "embarrass", "let down"].iter().any(|w| lower.contains(w))
@@ -728,6 +759,14 @@ pub fn post(world: &World, career: &mut Career, kind: OwnKind, text: &str, tags:
     let gain = (career.kickfeed.post(id).map(|p| p.fan_likes).unwrap_or(0) / 8).max(10);
     career.kickfeed.followers += gain;
     Ok((id, if said.is_empty() { "Posted.".into() } else { said.join(" ") }))
+}
+
+/// Questioning the officials' honesty or ability in public.
+fn criticises_officials(lower: &str) -> bool {
+    let officials = ["referee", "the ref", "refs", "officials", "linesman", "var ", "var.", "var!", "the var"];
+    let attack = ["cheat", "bent", "corrupt", "biased", "blind", "disgrace", "incompetent", "shocking", "a joke", "robbed", "useless", "clueless", "agenda"];
+    let l = format!("{lower} ");
+    officials.iter().any(|w| l.contains(w)) && attack.iter().any(|w| l.contains(w))
 }
 
 /// Approves a club announcement (or it goes out on its own after a day).

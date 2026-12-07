@@ -171,6 +171,8 @@ pub mod own {
         pub PROMISE_BROKEN: i32 = -6;
         /// Criticising the board or the owner in public: board confidence.
         pub BOARD_HIT: f32 = 3.0;
+        /// Posts within an hour before the club's media officer steps in.
+        pub BURST: usize = 3;
     }
 }
 

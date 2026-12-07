@@ -6,6 +6,7 @@
 //! language model, when one is configured, only words the replies: the
 //! numbers and what a conversation is allowed to change are decided here.
 
+pub mod abuse;
 pub mod actions;
 pub mod cards;
 pub mod chat;

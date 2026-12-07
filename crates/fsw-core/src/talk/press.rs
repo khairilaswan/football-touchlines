@@ -98,6 +98,7 @@ fn approach_key(a: Approach) -> &'static str {
         Approach::Deflect => "deflect",
         Approach::Humour => "humour",
         Approach::MindGames => "mind_games",
+        Approach::Abuse => "abuse",
         _ => "calm",
     }
 }
@@ -1053,6 +1054,7 @@ fn reaction_key(a: Approach, q: &Question, r: &Reporter) -> &'static str {
         }
         Approach::Humour => "humour",
         Approach::MindGames => "mind_games",
+        Approach::Abuse => "abuse",
         _ if q.angle == Angle::Human => "human",
         _ => "calm",
     }
@@ -1069,6 +1071,7 @@ fn room_line(a: Approach, heat: i32, rng: &mut Rng) -> Option<String> {
             &["A groan from the back of the room.", "Hands shoot up for a follow-up.", "Someone mutters \"answer the question\"."]
         }
         Approach::MindGames => &["Phones come out. That will be online in minutes.", "The room buzzes.", "A reporter at the back grins."],
+        Approach::Abuse => &["A stunned silence. Then every pen moves at once.", "The press officer winces and reaches for the microphone.", "Gasps around the room."],
         Approach::BackPlayers => &["Heads nod around the room.", "A few reporters underline that line."],
         _ => {
             return if rng.chance(0.25) {
@@ -1195,6 +1198,12 @@ fn answer_with(world: &World, career: &Career, conv: &Conversation, text: &str, 
             ans.heat = 2;
             ans.warmth = if r.style == Style::Tabloid { 2 } else { 0 };
         }
+        Approach::Abuse => {
+            ans.board = -2.0;
+            ans.squad = -1;
+            ans.heat = 4;
+            ans.warmth = -4;
+        }
         _ => {
             ans.heat = -1;
             ans.warmth = 1;
@@ -1283,6 +1292,7 @@ fn reaction_line(key: &str, r: &Reporter, rng: &mut Rng) -> String {
         ("deflect", _) => &["Fair enough.", "Understood. Moving on.", "Okay, we'll leave that one."],
         ("humour", _) => &["Ha. Very good.", "Fair play.", "You should do stand-up."],
         ("mind_games", _) => &["They'll have read that before you've left the building.", "Fighting talk.", "Let the games begin."],
+        ("abuse", _) => &["Did you just swear at me? That's going in the paper.", "Charming. I think we have our headline.", "I'll take that as a yes, then."],
         ("human", _) => &["Thanks, that's nice to hear.", "Appreciated.", "Good to hear."],
         _ => &["Thanks.", "Right.", "Understood.", "Okay."],
     };
@@ -1356,6 +1366,7 @@ pub fn plan(world: &World, career: &Career, conv: &Conversation, text: &str, a: 
         "deflect" | "deflect_hard" => "a dodge",
         "humour" => "a joke",
         "mind_games" => "mind games aimed at the opponent",
+        "abuse" => "swearing and abuse",
         _ => "a measured answer",
     };
     let mut task = format!("The manager just answered {} with {gist}. ", r.name);
@@ -1952,6 +1963,7 @@ pub fn headlines(world: &World, career: &Career, c: &Conversation) -> Vec<Headli
     let me = super::user_title(world, career);
     let boss = me.split_whitespace().last().unwrap_or("Boss").to_string();
     let rank = |a: Approach| match a {
+        Approach::Abuse => 6,
         Approach::BlamePlayers => 5,
         Approach::MindGames => 4,
         Approach::Confident => 3,
@@ -1970,11 +1982,21 @@ pub fn headlines(world: &World, career: &Career, c: &Conversation) -> Vec<Headli
         }
     }
     outlets.sort_by_key(|r| std::cmp::Reverse(r.sensational));
+    let left = p.planned.saturating_sub(p.asked);
+    let mut neutral_pool = vec!["{boss}: \"We keep working\"", "Calm {boss} focused on the next game", "{boss} keeps {club} grounded"];
     for (k, r) in outlets.iter().take(3).enumerate() {
         let (a, q) = quotes.get(k.min(quotes.len().saturating_sub(1))).cloned().unwrap_or((Approach::Calm, String::new()));
         let qs = short_quote(&q, 70);
         let ai_angle = if k == 0 { p.angles.last() } else { p.angles.iter().rev().nth(k) };
-        let (text, tone) = if let (Some(a), true) = (ai_angle, p.caught_out == 0 || k > 0) {
+        let walkout = c.walked_out.then(|| match (k, r.style) {
+            (0, _) => (format!("WALKOUT! {boss} storms out with {left} question{} to go", if left == 1 { "" } else { "s" }), "sensational"),
+            (_, Style::Tabloid) => (format!("Touchy {boss} can't take the heat"), "sensational"),
+            (_, Style::Hostile) => (format!("{boss} walkout shows the pressure is telling at {club}"), "critical"),
+            _ => (format!("{boss} cuts short his press conference"), "critical"),
+        });
+        let (text, tone) = if let Some(w) = walkout {
+            w
+        } else if let (Some(a), true) = (ai_angle, p.caught_out == 0 || k > 0) {
             (a.clone(), if k == 0 { "sensational" } else { "neutral" })
         } else if p.caught_out > 0 && k == 0 {
             (format!("U-TURN! {boss} contradicts himself in fiery press conference"), "sensational")
@@ -1989,12 +2011,14 @@ pub fn headlines(world: &World, career: &Career, c: &Conversation) -> Vec<Headli
                 (Approach::MindGames, _) => (format!("Game on! {boss} fires the first shot"), "sensational"),
                 (Approach::Humour, _) => (format!("Relaxed {boss} all smiles as {club} build up"), "glowing"),
                 (Approach::Deflect, _) => (format!("Tight-lipped {boss} gives little away"), "neutral"),
-                _ => (
-                    pick(&mut rng, &["{boss}: \"We keep working\"", "Calm {boss} focused on the next game", "{boss} keeps {club} grounded"])
-                        .replace("{boss}", &boss)
-                        .replace("{club}", &club),
-                    "neutral",
-                ),
+                (Approach::Abuse, Style::Tabloid) => (format!("FOUL-MOUTHED {boss} LOSES IT"), "sensational"),
+                (Approach::Abuse, _) => (format!("{boss}'s foul-mouthed outburst at the press"), "critical"),
+                _ => {
+                    // Each outlet writes its own line: no two the same.
+                    let i = rng.range_u32(0, neutral_pool.len().max(1) as u32) as usize % neutral_pool.len().max(1);
+                    let line = if neutral_pool.is_empty() { "{boss} looks ahead" } else { neutral_pool.remove(i) };
+                    (line.replace("{boss}", &boss).replace("{club}", &club), "neutral")
+                }
             }
         };
         out.push(Headline { outlet: r.outlet.clone(), medium: r.medium.clone(), text, tone: tone.into(), quote: q, by_ai: false });
@@ -2017,6 +2041,12 @@ pub fn headline_prompt(world: &World, career: &Career, c: &Conversation) -> Opti
     system.push_str(&format!("What he said: {}\n", q.join(" ")));
     if p.caught_out > 0 {
         system.push_str("He contradicted something he said before.\n");
+    }
+    if c.walked_out {
+        system.push_str(&format!("He stormed out with {} questions still to come: every headline is about the walkout.\n", p.planned.saturating_sub(p.asked)));
+    }
+    if c.quotes.iter().any(|(a, _)| *a == Approach::Abuse) {
+        system.push_str("He swore at the reporters.\n");
     }
     if !p.angles.is_empty() {
         system.push_str(&format!("Angles the reporters took: {}\n", p.angles.iter().rev().take(4).cloned().collect::<Vec<_>>().join("; ")));
@@ -2094,7 +2124,11 @@ pub fn reword_headlines(career: &mut Career, conv_id: u32, lines: Vec<String>) {
 /// remembers.
 pub fn closing(world: &World, career: &mut Career, conv_id: u32) {
     let Some(i) = career.talk.conversations.iter().position(|c| c.id == conv_id) else { return };
-    let c = career.talk.conversations[i].clone();
+    let mut c = career.talk.conversations[i].clone();
+    // Leaving before the last question is a walkout: the papers lead on it.
+    if c.presser.as_ref().is_some_and(|p| p.asked < p.planned) {
+        c.walked_out = true;
+    }
     let Some(p) = &c.presser else { return };
     let hs = headlines(world, career, &c);
     for h in &hs {

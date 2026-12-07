@@ -153,6 +153,10 @@ const TONES: [(Shout, &[&str]); 6] = [
 /// The tone of what the manager said. Something with no clear tone counts as
 /// encouragement.
 pub fn read_tone(text: &str) -> Shout {
+    // Swearing at the players is a rage, never encouragement.
+    if crate::talk::abuse::is_abusive(text) {
+        return Shout::Rage;
+    }
     let t = format!(" {} ", text.to_lowercase());
     let mut best = (0usize, Shout::Encourage);
     for (shout, words) in TONES {
@@ -162,6 +166,33 @@ pub fn read_tone(text: &str) -> Shout {
         }
     }
     best.1
+}
+
+/// What swearing at the players costs on top of the tone (classic rules):
+/// it grates with those on the pitch, and after the match it sours the
+/// mood. Returns the line to show, or `None` when the words were clean.
+pub fn abuse_fallout(session: &mut LiveSession, phase: Phase, player: Option<Id>, text: &str) -> Option<String> {
+    let a = crate::talk::abuse::read(text).filter(|a| a.serious())?;
+    let times = if a.severe() { 2 } else { 1 };
+    match phase {
+        Phase::FullTime => {
+            session.post_mood(player, if a.severe() { -6 } else { -3 }).ok()?;
+        }
+        _ => {
+            for _ in 0..times {
+                session.command(crate::matchsim::engine::MatchCommand::Grate { player }).ok()?;
+            }
+        }
+    }
+    Some(
+        match (a.severe(), player.is_some()) {
+            (true, true) => "That was abuse, not a telling-off. He won't forget it.",
+            (true, false) => "The language crosses a line. Some of the players are shaken, others angry.",
+            (false, true) => "The swearing makes it personal. He takes it badly.",
+            (false, false) => "The swearing lands badly with some of the senior players.",
+        }
+        .to_string(),
+    )
 }
 
 /// How a talk after the match moves a player's mood (-100 to 100), and the
@@ -177,6 +208,9 @@ pub fn after_match(shout: Shout, diff: i32, rating: f32, one_to_one: bool) -> (i
         Shout::DemandMore if diff < 0 => (-2, "Some players feel they gave everything and resent it."),
         Shout::DemandMore if diff == 0 => (0, "The players accept it; a draw was not enough."),
         Shout::DemandMore => (-5, "The players feel hard done by after a win."),
+        Shout::Rage if diff < 0 && rating < 6.2 => (-1, "The hairdryer stings. A few needed it; most just feel humiliated."),
+        Shout::Rage if diff < 0 => (-6, "The players gave what they had and won't forget being torn into like that."),
+        Shout::Rage => (-10, "Raging at them after a result like that leaves the dressing room baffled and angry."),
         Shout::FireUp if diff < 0 => (1, "The dressing room is fired up for next time."),
         Shout::FireUp => (-1, "The players look puzzled by the outburst."),
         Shout::CalmDown => (1, "The players settle down."),
@@ -581,6 +615,8 @@ fn in_play_line(tone: Shout, t: Temper, h: u64, salt: u64) -> String {
         (Shout::FireUp, _) => &["[slaps his chest] Let's have them!", "[roars] Win your battles!", "Get into them, every ball!"],
         (Shout::CalmDown, _) => &["[palms down] Easy, lads, easy.", "Keep the ball, no panic!", "[breathes] Settle, settle."],
         (Shout::Focus, _) => &["[points around] Shape, shape, everyone!", "Concentrate! Talk to each other!", "[tapping his temple] Switch on, lads!"],
+        (Shout::Rage, Temper::HotHead) => &["[shouts back] Don't you speak to me like that!", "[squares up to the bench] Have a go at someone else!", "[kicks the turf] Unbelievable."],
+        (Shout::Rage, _) => &["[flinches] Alright, boss, alright!", "[head down, jogs back into position]", "[shocked look at the bench]"],
     };
     pick(opts, h, salt).to_string()
 }
@@ -659,6 +695,22 @@ fn room_line(phase: Phase, tone: Shout, t: Temper, diff: i32, landed: bool, one_
             &["[the smile goes] Fair. We've been half asleep.", "Alright, alright, message received.", "[clears his throat] Yeah... we deserved that one."]
         }
         (_, Shout::DemandMore, _) => &["[nods slowly] Point taken.", "We'll give you more, boss.", "Yeah. Not good enough."],
+        (_, Shout::Rage, HotHead) => &[
+            "[on his feet, face to face] Don't you dare talk to me like that!",
+            "[throws his shirt down] Swear at me again and see what happens.",
+            "[kicks the bin across the room] I'm not having that.",
+        ],
+        (_, Shout::Rage, Leader) if losing => &[
+            "[steps between them] Alright, everyone calm down. He's angry, we've earned some of that. Now fix it.",
+            "[quietly, to the others] Take it on the chin, lads. Then go and answer him.",
+            "[stares at the floor, then up] Some of that was deserved. Not all of it.",
+        ],
+        (_, Shout::Rage, Leader) => {
+            &["[stands up] With respect, boss, that's out of order.", "[jaw tight] We don't deserve that.", "[to the room] Ignore it. We know what we did."]
+        }
+        (_, Shout::Rage, Nervous) => &["[silent, shaking]", "[stares at the floor, close to tears]", "[barely audible] Sorry, boss."],
+        (_, Shout::Rage, Joker) => &["[the smile vanishes completely]", "[says nothing for once]", "[mutters] Bit much, that."],
+        (_, Shout::Rage, _) => &["[silence. Nobody looks up.]", "[a water bottle drops. Nobody picks it up.]", "[a few exchange glances]"],
         (_, Shout::FireUp, HotHead) => &["[bangs the wall] LET'S GO!", "[jumps up] They won't want to play against us.", "Every fifty-fifty is ours now!"],
         (_, Shout::FireUp, Leader) => {
             &["[roars] Come on! Second balls, lads!", "Into them. Hard but fair. Let's have it!", "[pounds his chest] This is our ground!"]
@@ -954,6 +1006,8 @@ pub fn brief_lift(world: &World, career: &Career, session: &LiveSession, player:
         (Shout::Focus, Temper::Leader | Temper::Quiet) => sub_word::FOCUS_LEADER_QUIET(),
         (Shout::Focus, Temper::Joker) => sub_word::FOCUS_JOKER(),
         (Shout::Focus, _) => sub_word::FOCUS(),
+        (Shout::Rage, Temper::Leader) => sub_word::DEMAND_NERVOUS(),
+        (Shout::Rage, _) => 2.0 * sub_word::DEMAND_NERVOUS(),
     };
     // Telling him to see a lead out when you are behind, or to go and win
     // it when you are ahead, confuses him.
@@ -1104,6 +1158,8 @@ pub fn guest(world: &World, career: &Career, session: &LiveSession, phase: Phase
 }
 
 fn guest_speech(tone: Shout, staff: bool, diff: i32, h: u64) -> &'static str {
+    // A guest never rages: someone sent in to speak demands more instead.
+    let tone = if tone == Shout::Rage { Shout::DemandMore } else { tone };
     let opts: &[&str] = match (tone, staff) {
         (Shout::FireUp, false) => &[
             "[on his feet] Listen. Every tackle, every header, every second ball is ours. Nobody hides.",
@@ -1163,6 +1219,7 @@ fn guest_speech(tone: Shout, staff: bool, diff: i32, h: u64) -> &'static str {
         (Shout::CalmDown, _) => {
             &["[palms down] Breathe. We're fine. Keep the ball and stay calm.", "No more cards. Heads cool.", "[quietly] Settle. Play our game."]
         }
+        (Shout::Rage, _) => &["That's not good enough, and everybody in here knows it."],
     };
     pick(opts, h, 1)
 }
@@ -1191,6 +1248,7 @@ pub fn guest_prompt(world: &World, career: &Career, session: &LiveSession, phase
         Shout::FireUp => "fiery",
         Shout::CalmDown => "calming",
         Shout::Focus => "focused on the job",
+        Shout::Rage => "demanding more",
     };
     system.push_str(&format!(
         "Write his speech: two to four short spoken sentences, {tone}, in his own voice, about this match and these team-mates. Then one or two players answer on new lines as 'Name: words'. Players who may answer:\n"
@@ -1253,6 +1311,7 @@ mod tests {
         assert_eq!(read_tone("I want more fight and intensity in the tackle"), Shout::FireUp);
         assert_eq!(read_tone("Stay focused and keep the shape"), Shout::Focus);
         assert_eq!(read_tone("Go out there"), Shout::Encourage);
+        assert_eq!(read_tone("What the fuck was that shit?!"), Shout::Rage);
     }
 
     #[test]
