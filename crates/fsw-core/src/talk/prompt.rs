@@ -299,13 +299,71 @@ fn scene(world: &World, career: &Career, conv: &Conversation) -> String {
             let p = p_obj.map(|p| p.person.full_name()).unwrap_or_default();
             let ours = p_obj.is_some_and(|x| x.club_id == Some(career.club_id) && x.loan.is_none());
             let deal = career.market.deals.iter().find(|d| d.player_id == player && d.to == career.club_id && d.open());
+            let fit_note = if !ours {
+                p_obj
+                    .and_then(|po| crate::career::market::tac1_role_fit_for_club(world, career, po))
+                    .map(|f| {
+                        format!(
+                            " Tactically, in {user_club}'s {} he projects as {} ({}% fit{}).",
+                            f.formation,
+                            f.best_role,
+                            f.fit_score,
+                            if f.dislikes_role { ", a role he dislikes" } else { "" }
+                        )
+                    })
+                    .unwrap_or_default()
+            } else {
+                String::new()
+            };
             if deal.is_some() {
-                format!("Scene: a phone call on {date} about personal terms for a move for your client {p}. Welcome formal contract terms on the table.")
+                format!("Scene: a phone call on {date} about personal terms for a move for your client {p}. Welcome formal contract terms on the table.{fit_note}")
             } else if ours {
                 format!("Scene: a phone call on {date} about a new contract or future plans for your client {p}. Welcome genuine pay-rise or contract interest and ask for formal terms on the table.")
             } else {
                 let their_club = p_obj.and_then(|x| x.club_id).and_then(|c| world.club(c)).map(|c| c.name.as_str()).unwrap_or("his current club");
-                format!("Scene: a phone call on {date} — an exploratory recruitment enquiry from {user_club} about your client {p} (currently under contract at {their_club}). Discuss his interest and what role would tempt him; remind them {user_club} must submit a transfer bid to {their_club} before personal terms can open. If the manager promises to submit a bid, set changes.promise to \"make_bid\".")
+                format!("Scene: a phone call on {date} — an exploratory recruitment enquiry from {user_club} about your client {p} (currently under contract at {their_club}).{fit_note} Discuss his interest and what role would tempt him; remind them {user_club} must submit a transfer bid to {their_club} before personal terms can open. If the manager promises to submit a bid, set changes.promise to \"make_bid\".")
+            }
+        }
+        Kind::ClubRep { player, club } => {
+            let p_obj = world.player(player);
+            let pname = p_obj.map(|p| p.person.full_name()).unwrap_or_else(|| "the player".into());
+            let rep_club = world.club(club).map(|c| c.name.as_str()).unwrap_or("your club");
+            let ours = p_obj.is_some_and(|x| x.club_id == Some(career.club_id));
+            let live = career
+                .market
+                .deals
+                .iter()
+                .find(|d| d.player_id == player && d.open() && (d.from == Some(club) || d.to == club));
+            if ours {
+                let bid_info = live
+                    .map(|d| format!(" Your club has an active bid of £{} on the table ({:?}).", d.offer.fee, d.stage))
+                    .unwrap_or_default();
+                format!(
+                    "Scene: a club-to-club transfer call on {date}. You represent {rep_club}, who want to sign {pname} from {user_club}.{bid_info} Negotiate firmly but professionally; if you propose concrete revised terms, include changes.suggest_offer."
+                )
+            } else {
+                let asking = p_obj.map(|po| crate::career::market::asking_price(world, career, po)).unwrap_or(0);
+                let clause = p_obj
+                    .and_then(|po| po.contract.as_ref().and_then(|c| c.release_clause))
+                    .map(|rc| format!(" Release clause: £{rc}."))
+                    .unwrap_or_default();
+                let deal_info = live
+                    .map(|d| {
+                        let c_txt = d.counter.as_ref().map(|c| format!(", your counter is £{}", c.fee)).unwrap_or_default();
+                        format!(" Live talks: their bid £{} ({:?}{c_txt}).", d.offer.fee, d.stage)
+                    })
+                    .unwrap_or_default();
+                let adj = career.talk.fee_adj(player);
+                let adj_txt = if adj > 0 {
+                    format!(" You are still annoyed by recent bad faith / tapping-up (+{adj}% stance).")
+                } else if adj < 0 {
+                    format!(" You have already softened slightly ({adj}%).")
+                } else {
+                    String::new()
+                };
+                format!(
+                    "Scene: a club-to-club transfer phone call on {date}. You represent {rep_club} regarding {user_club}'s interest in {pname}. Current valuation is around £{asking}.{clause}{deal_info}{adj_txt} Protect {rep_club}'s interests: discuss structure (upfront cash, 2-3 yearly instalments, sell-on %, or loans). If persuaded by fair structure, soften changes.asking_price (-1 to -4) and optionally propose concrete numbers in changes.suggest_offer so they can load them into the Offer Form. If insulted by an unrealistic lowball, harden changes.asking_price (+1 to +4)."
+                )
             }
         }
         Kind::Player { player } => {
@@ -323,11 +381,23 @@ fn scene(world: &World, career: &Career, conv: &Conversation) -> String {
                 s
             } else {
                 let legal = super::chat::external_approach_legal(world, career, player);
+                let fit_note = p_obj
+                    .and_then(|po| crate::career::market::tac1_role_fit_for_club(world, career, po))
+                    .map(|f| {
+                        format!(
+                            " In {user_club}'s {} shape your best tactical role is {} ({}% fit{}).",
+                            f.formation,
+                            f.best_role,
+                            f.fit_score,
+                            if f.dislikes_role { ", though you dislike playing that role" } else { "" }
+                        )
+                    })
+                    .unwrap_or_default();
                 if legal {
-                    format!("Scene: a recruitment conversation on {date} with {user_club} about potentially joining them{}.", about(conv))
+                    format!("Scene: an official, club-permitted recruitment conversation on {date} with {user_club} about joining them{}.{fit_note} Weigh their tactical role pitch and project — adjust changes.transfer_interest accordingly.", about(conv))
                 } else {
                     let their_club = p_obj.and_then(|x| x.club_id).and_then(|c| world.club(c)).map(|c| c.name.as_str()).unwrap_or("your club");
-                    format!("Scene: a quiet, off-the-record approach on {date} from {user_club} while you are under contract at {their_club}. Weigh their pitch against your loyalty and the risk of it leaking.")
+                    format!("Scene: a quiet, off-the-record approach on {date} from {user_club} while you are under contract at {their_club} without formal club permission.{fit_note} Weigh their tactical pitch against your loyalty and the risk of this leaking.")
                 }
             }
         }
@@ -339,7 +409,11 @@ fn scene(world: &World, career: &Career, conv: &Conversation) -> String {
                 format!("Scene: {} on {date} about your son {pname}'s development, welfare, and pathway at {user_club}.", setting(conv, "a family chat"))
             } else {
                 let their_club = p_obj.and_then(|x| x.club_id).and_then(|c| world.club(c)).map(|c| c.name.as_str()).unwrap_or("his current club");
-                format!("Scene: {} on {date} where {user_club} are sounding you out about your son {pname} (currently at {their_club}). You care deeply about his first-team pathway, academy coaching, education, and staying settled.", setting(conv, "an informal family call"))
+                let fit_note = p_obj
+                    .and_then(|po| crate::career::market::tac1_role_fit_for_club(world, career, po))
+                    .map(|f| format!(" {user_club} envision him developing as a {} ({}% fit in {}).", f.best_role, f.fit_score, f.formation))
+                    .unwrap_or_default();
+                format!("Scene: {} on {date} where {user_club} are sounding you out about your son {pname} (currently at {their_club}).{fit_note} You care deeply about his first-team pathway, academy coaching, education, and staying settled.", setting(conv, "an informal family call"))
             }
         }
         Kind::Staff { .. } => {
@@ -509,6 +583,13 @@ fn focus(world: &World, career: &Career, conv: &Conversation) -> (Vec<Who>, Vec<
                 clubs.push(c);
             }
             (vec![Who::Player(player)], clubs, vec![Topic::Transfer, Topic::Contract, Topic::Morale])
+        }
+        Kind::ClubRep { player, club } => {
+            let mut clubs = vec![user_club];
+            if club != user_club {
+                clubs.push(club);
+            }
+            (vec![Who::Player(player), Who::User], clubs, vec![Topic::Transfer, Topic::Finance, Topic::Contract])
         }
         Kind::Player { player } => {
             let mut clubs = vec![user_club];
@@ -892,6 +973,6 @@ pub fn build_with(world: &World, career: &Career, conv: &Conversation, user_text
         system.push_str(&super::fresh::transcript("The conversation so far", &lines));
         history.clear();
     }
-    let big = matches!(conv.kind, Kind::Press { .. } | Kind::Agent { .. } | Kind::Owner { .. });
+    let big = matches!(conv.kind, Kind::Press { .. } | Kind::Agent { .. } | Kind::ClubRep { .. } | Kind::Owner { .. });
     (Prompt { system, history, user, tokens, big }, shareable)
 }

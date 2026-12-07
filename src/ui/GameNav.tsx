@@ -1,11 +1,11 @@
 import { createContext, MouseEvent, ReactNode, useContext } from "react";
-import type { Id, ScreenContext, TalkKind, TalkView, Who } from "../types";
+import type { Id, OfferDraft, ScreenContext, SuggestedOffer, TalkKind, TalkView, Who } from "../types";
 import HoverCard from "./HoverCard";
 import { EntityCardView } from "./EntityCard";
 
 /** Request from ChatDialog to pull up a screen/profile/compare beside the conversation. */
 export interface ChatPresentRequest {
-  /** Target key: career tab, "player:<id>", "club:<id>", "compare:<idA>:<idB>", or null to dock in place. */
+  /** Target key: career tab, "player:<id>", "club:<id>", "compare:<idA>:<idB>", "prospect:<id>", "deal:<id>", or null to dock in place. */
   target?: string | null;
   /** When true, hand off a child-mounted chat into CareerScreen's top-level docked slot. */
   handoff?: {
@@ -22,6 +22,8 @@ export interface GameNav {
   openNpc: (who: Who) => void;
   openCompetition?: (competitionId: Id | null, intlKey?: string | null) => void;
   openChat?: (who: Who) => void;
+  /** Opens a TalkKind docked side-by-side in CareerScreen (e.g. from the Transfer Room). */
+  openDockedChat?: (kind: TalkKind) => void;
   openHoliday?: () => void;
   openCompare?: (playerId: Id, secondPlayerId?: Id | null) => void;
   openApproach?: (playerId: Id) => void;
@@ -39,6 +41,12 @@ export interface GameNav {
   activeScreenLabel?: string;
   /** Toggle docked layout reflow on the career shell while a chat drawer is pinned. */
   setChatDockedLayout?: (docked: boolean) => void;
+  /** True while a conversation drawer is currently docked beside the career workspace. */
+  chatDocked?: boolean;
+  /** Keeps the open Transfer Room player & live offer draft visible to docked conversations. */
+  setTransferContext?: (ctx: { prospect_id: Id | null; prospect_name?: string | null; offer_draft?: OfferDraft | null }) => void;
+  /** Loads a chat-suggested transfer or loan offer straight into the Transfer Room OfferForm. */
+  applySuggestedOffer?: (offer: SuggestedOffer) => void;
 }
 
 const Ctx = createContext<GameNav | null>(null);

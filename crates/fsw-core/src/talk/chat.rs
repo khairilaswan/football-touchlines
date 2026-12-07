@@ -59,6 +59,11 @@ pub enum Kind {
     Guardian {
         player: Id,
     },
+    /// Transfer negotiator representing another club (selling or buying) for a player.
+    ClubRep {
+        player: Id,
+        club: Id,
+    },
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
@@ -145,6 +150,10 @@ impl Approach {
             (Kind::Owner { .. }, Approach::Confident) => "Sound confident",
             (Kind::Guardian { .. }, Approach::SellProject) => "Pitch the academy pathway",
             (Kind::Guardian { .. }, Approach::Reassure) => "Reassure about welfare & education",
+            (Kind::ClubRep { .. }, Approach::AskInterest) => "Ask their real price",
+            (Kind::ClubRep { .. }, Approach::SellProject) => "Pitch instalments & sell-on",
+            (Kind::ClubRep { .. }, Approach::Hardball) => "Hold firm on valuation",
+            (Kind::ClubRep { .. }, Approach::Flatter) => "Build club rapport",
             _ => self.label(),
         }
     }
@@ -155,6 +164,7 @@ pub fn approaches(kind: Kind) -> Vec<Approach> {
     match kind {
         Kind::Player { .. } => vec![PromiseMinutes, Praise, Criticise, AskFuture, Reassure, Goodbye],
         Kind::Agent { .. } => vec![SellProject, Hardball, AskInterest, Flatter, Goodbye],
+        Kind::ClubRep { .. } => vec![AskInterest, SellProject, Hardball, Flatter, Goodbye],
         Kind::Press { .. } => vec![Calm, Confident, BackPlayers, BlamePlayers, Deflect, Humour, MindGames],
         Kind::Staff { .. } => vec![AskReport, ScoutRequest, ChallengeRating, DiscussTactics, Praise, Criticise, Goodbye],
         Kind::Owner { .. } => vec![Confident, AskSupport, AskBudget, Goodbye],
@@ -194,6 +204,9 @@ pub struct Turn {
     /// Optional screen, profile, or comparison pulled up during this turn.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub show: Option<super::screen::ScreenCue>,
+    /// Optional transfer or loan offer proposed in chat (clickable "Load into Offer Form").
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub suggested_offer: Option<super::verdict::SuggestedOffer>,
 }
 
 /// How someone took an exchange, from what it moved: -2 (angry) to +2
@@ -302,6 +315,9 @@ pub struct Conversation {
     /// Snapshot of tactical/training board taken at start or last turn so docked talks notice live edits.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub board_snapshot: Option<super::screen::BoardSnapshot>,
+    /// Snapshot of open Transfer Room offer draft & live deal state so docked talks notice bid tweaks.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deal_snapshot: Option<super::screen::DealSnapshot>,
 }
 
 /// A meeting: several people in one conversation. Each reply comes from
@@ -400,7 +416,7 @@ pub struct Opening {
 impl Opening {
     pub fn default_for(kind: Kind) -> Opening {
         let (method, subject) = match kind {
-            Kind::Agent { .. } => (Method::Phone, Subject::Contract),
+            Kind::Agent { .. } | Kind::ClubRep { .. } => (Method::Phone, Subject::Contract),
             Kind::Team => (Method::TeamMeeting, Subject::Performance),
             Kind::Press { .. } => (Method::Media, Subject::Performance),
             _ => (Method::FaceToFace, Subject::General),
@@ -500,7 +516,7 @@ fn build_briefing(world: &World, career: &Career, conv: &Conversation) -> Vec<St
     let mut out = Vec::new();
     let base = base_kind(conv);
     let is_room = conv.room.is_some();
-    if !is_room && !matches!(base, Kind::Owner { .. } | Kind::Agent { .. }) {
+    if !is_room && !matches!(base, Kind::Owner { .. } | Kind::Agent { .. } | Kind::ClubRep { .. }) {
         return out;
     }
     match base {
@@ -574,6 +590,28 @@ fn build_briefing(world: &World, career: &Career, conv: &Conversation) -> Vec<St
                 }
             }
         }
+        Kind::ClubRep { player, club: rep_club } => {
+            if let Some(p) = world.player(player) {
+                let pname = p.person.full_name();
+                if p.club_id == Some(club) {
+                    out.push(format!("Negotiating an outgoing move for {pname}."));
+                } else {
+                    let asking = crate::career::market::asking_price(world, career, p);
+                    out.push(format!("Current valuation for {pname}: ~£{:.1}m.", asking as f64 / 1_000_000.0));
+                    let adj = career.talk.fee_adj(player);
+                    if adj < 0 {
+                        out.push(format!("Their stance has softened by {}% in talks.", -adj));
+                    } else if adj > 0 {
+                        out.push(format!("Their stance hardened (+{adj}%) — tread carefully."));
+                    }
+                }
+            }
+            if let Some(c) = world.club(rep_club) {
+                if c.finances.balance < 0 {
+                    out.push(format!("{} are running a deficit — upfront cash may tempt them.", c.name));
+                }
+            }
+        }
         Kind::Player { .. } if is_room => {
             out.push("Mediation room: address either player by name or click them in the room list.".into());
         }
@@ -617,6 +655,14 @@ fn build_suggestions(world: &World, career: &Career, conv: &Conversation) -> Vec
             SuggestedReply { tone: "encouraging".into(), text: "Your client will be a central part of our project here — that's worth a lot.".into() },
             SuggestedReply { tone: "assertive".into(), text: "We won't overpay. Come down on the demands or we move on to other targets.".into() },
         ],
+        Kind::ClubRep { player, .. } => {
+            let pname = world.player(player).map(|p| p.person.last_name.clone()).unwrap_or_else(|| "him".into());
+            vec![
+                SuggestedReply { tone: "calm".into(), text: format!("Tell me straight — what exact fee and structure gets a deal done for {pname}?") },
+                SuggestedReply { tone: "encouraging".into(), text: format!("We're ready to structure instalments plus a sell-on clause if you can meet us on the headline fee for {pname}.") },
+                SuggestedReply { tone: "assertive".into(), text: format!("Your current asking price for {pname} is above market value — meet us halfway or we move on.") },
+            ]
+        }
         Kind::Owner { .. } => vec![
             SuggestedReply { tone: "calm".into(), text: "We're building steadily on the pitch and keeping the finances healthy.".into() },
             SuggestedReply { tone: "assertive".into(), text: "If we want to compete at the top, we need extra backing in the next window.".into() },
@@ -865,18 +911,23 @@ fn begin(world: &World, career: &mut Career, kind: Kind, opening: Opening, check
         Kind::Player { player } => {
             let p = world.player(player).ok_or("unknown player")?;
             if p.club_id != Some(user) && !external_approach_legal(world, career, player) {
-                // Informal off-the-record approach: carries a small leak risk!
+                // Informal off-the-record approach: carries a leak risk that hardens the selling club!
                 let mut rng = Rng::new(career.seed ^ hash_str(&format!("tapup-{}-{player}", career.date)));
                 let loyalty = f64::from(p.hidden.personality.loyalty) / 100.0;
                 if rng.chance((0.12 + 0.25 * loyalty).clamp(0.10, 0.40)) {
                     let cname = p.club_id.and_then(|c| world.club(c)).map(|c| c.name.clone()).unwrap_or_else(|| "his club".into());
                     let pname = p.person.full_name();
+                    let shifted = career.talk.shift_fee_adj(player, 6);
+                    if let Some(rep) = p.club_id.and_then(|cid| super::club_rep_for(world, cid)) {
+                        relations::adjust(career, rep, Who::User, -5, -4, 0);
+                    }
+                    let fee_msg = if shifted > 0 { format!(" Their asking price has hardened (+{shifted}%).") } else { String::new() };
                     career.message(
                         "League disciplinary",
                         "Tapping-up warning",
-                        format!("{cname} have complained after reports of an unauthorised approach to {pname}. Be careful — repeat approaches risk a fine and soured transfer relations."),
+                        format!("{cname} have complained after reports of an unauthorised approach to {pname}.{fee_msg} Be careful — repeat approaches risk a fine and soured transfer relations."),
                     );
-                    tapping_up_note = Some(format!("Word leaked to {cname} about this informal approach."));
+                    tapping_up_note = Some(format!("Word leaked to {cname} about this informal approach.{fee_msg}"));
                 }
             }
             Who::Player(player)
@@ -884,6 +935,13 @@ fn begin(world: &World, career: &mut Career, kind: Kind, opening: Opening, check
         Kind::Agent { player } => {
             let p = world.player(player).ok_or("unknown player")?;
             Who::Agent(p.agent_id.ok_or("He has no agent and handles his own affairs.")?)
+        }
+        Kind::ClubRep { player, club } => {
+            let _ = world.player(player).ok_or("unknown player")?;
+            if club == user {
+                return Err("You already represent your own club.".into());
+            }
+            super::club_rep_for(world, club).ok_or("No transfer representative is available for that club.")?
         }
         Kind::Guardian { player } => {
             let p = world.player(player).ok_or("unknown player")?;
@@ -896,12 +954,17 @@ fn begin(world: &World, career: &mut Career, kind: Kind, opening: Opening, check
                 if rng.chance(0.15) {
                     let cname = p.club_id.and_then(|c| world.club(c)).map(|c| c.name.clone()).unwrap_or_else(|| "his academy".into());
                     let pname = p.person.full_name();
+                    let shifted = career.talk.shift_fee_adj(player, 5);
+                    if let Some(rep) = p.club_id.and_then(|cid| super::club_rep_for(world, cid)) {
+                        relations::adjust(career, rep, Who::User, -4, -3, 0);
+                    }
+                    let fee_msg = if shifted > 0 { format!(" Their stance hardened (+{shifted}%).") } else { String::new() };
                     career.message(
                         "Youth compliance",
                         "Academy approach reported",
-                        format!("{cname} raised concerns after hearing of an informal call to {pname}'s family."),
+                        format!("{cname} raised concerns after hearing of an informal call to {pname}'s family.{fee_msg}"),
                     );
-                    tapping_up_note = Some(format!("{cname} caught wind of the family call."));
+                    tapping_up_note = Some(format!("{cname} caught wind of the family call.{fee_msg}"));
                 }
             }
             Who::Guardian(player)
@@ -998,6 +1061,7 @@ fn begin(world: &World, career: &mut Career, kind: Kind, opening: Opening, check
         presser: None,
         ai_moved: BTreeMap::new(),
         board_snapshot: Some(super::screen::BoardSnapshot::capture(world, career)),
+        deal_snapshot: None,
     };
     for r in &fit.reasons {
         conv.log.push(LogEntry { kind: LogKind::Info, text: r.clone() });
@@ -1024,6 +1088,7 @@ fn begin(world: &World, career: &mut Career, kind: Kind, opening: Opening, check
                 deltas: Vec::new(),
                 quote: None,
                 show: None,
+                suggested_offer: None,
             });
             conv.summary = Some(w.reason);
             push_conv(career, conv);
@@ -1113,6 +1178,7 @@ fn begin(world: &World, career: &mut Career, kind: Kind, opening: Opening, check
             Kind::Staff { .. } => format!("Thanks for making time. {reason}"),
             Kind::Owner { .. } => format!("Come in. {reason}"),
             Kind::Agent { .. } => format!("Glad we could speak. {reason}"),
+            Kind::ClubRep { .. } => format!("Thanks for taking the call. {reason}"),
             _ => reason,
         }
     } else {
@@ -1129,6 +1195,16 @@ fn begin(world: &World, career: &mut Career, kind: Kind, opening: Opening, check
                 fill(pick(key, &mut rng), world, career, &conv, "", "")
             }
             Kind::Agent { .. } => fill(pick("agent_open", &mut rng), world, career, &conv, "", ""),
+            Kind::ClubRep { player, club } => {
+                let pname = world.player(player).map(|p| p.person.full_name()).unwrap_or_else(|| "the player".into());
+                let cname = world.club(club).map(|c| c.name.as_str()).unwrap_or("the club");
+                let ours = world.player(player).is_some_and(|p| p.club_id == Some(career.club_id));
+                if ours {
+                    format!("Thanks for picking up — calling from {cname} regarding our interest in {pname}. Where do we stand?")
+                } else {
+                    format!("Speaking on behalf of {cname}. I gather you're calling about {pname} — what did you have in mind?")
+                }
+            }
             Kind::Staff { .. } => fill(pick("staff_open", &mut rng), world, career, &conv, "", ""),
             Kind::Owner { .. } => fill(pick("owner_open", &mut rng), world, career, &conv, "", ""),
             Kind::Team => fill(pick("team_open", &mut rng), world, career, &conv, "", ""),
@@ -1161,6 +1237,7 @@ fn begin(world: &World, career: &mut Career, kind: Kind, opening: Opening, check
         deltas: Vec::new(),
         quote: None,
         show: None,
+        suggested_offer: None,
     });
     push_conv(career, conv);
     Ok(id)
@@ -1179,7 +1256,7 @@ fn push_conv(career: &mut Career, conv: Conversation) {
 pub fn note_in(career: &mut Career, conv_id: u32, user_line: Option<String>, reply: Option<String>, log: Option<LogEntry>) {
     let Some(c) = career.talk.conversations.iter_mut().find(|c| c.id == conv_id && c.open) else { return };
     if let Some(u) = user_line {
-        c.turns.push(Turn { user: true, text: u, tone: None, by_ai: false, note: None, speaker: None, pace: None, mood: None, deltas: Vec::new(), quote: None, show: None });
+        c.turns.push(Turn { user: true, text: u, tone: None, by_ai: false, note: None, speaker: None, pace: None, mood: None, deltas: Vec::new(), quote: None, show: None, suggested_offer: None });
     }
     if let Some(r) = reply {
         let speaker = c.room.as_ref().and_then(|room| {
@@ -1187,7 +1264,7 @@ pub fn note_in(career: &mut Career, conv_id: u32, user_line: Option<String>, rep
             room.members.iter().find(|m| m.who == focus && !m.left).map(|m| m.name.clone())
         });
         let note = log.as_ref().map(|l| l.text.clone()).filter(|t| *t != r);
-        c.turns.push(Turn { user: false, text: r, tone: None, by_ai: false, note, speaker, pace: None, mood: None, deltas: Vec::new(), quote: None, show: None });
+        c.turns.push(Turn { user: false, text: r, tone: None, by_ai: false, note, speaker, pace: None, mood: None, deltas: Vec::new(), quote: None, show: None, suggested_offer: None });
     }
     if let Some(l) = log {
         c.log.push(l);
@@ -1271,6 +1348,19 @@ pub fn classify(kind: Kind, text: &str) -> Approach {
             } else if has(&["project", "vision", "ambition", "role", "plans for him", "first team", "big part", "build around"]) {
                 Approach::SellProject
             } else if has(&["respect", "good work", "pleasure", "great job", "well represented", "good to talk"]) {
+                Approach::Flatter
+            } else {
+                Approach::Other
+            }
+        }
+        Kind::ClubRep { .. } => {
+            if has(&["take it or leave", "final offer", "walk away", "too much", "ridiculous", "overpriced", "won't pay"]) {
+                Approach::Hardball
+            } else if has(&["instalment", "installment", "sell-on", "sell on", "structure", "loan", "buy-back", "add-on", "spread"]) {
+                Approach::SellProject
+            } else if has(&["price", "how much", "valuation", "fee", "asking", "floor", "available", "for sale", "what would it take"]) {
+                Approach::AskInterest
+            } else if has(&["respect", "pleasure", "good relationship", "fair", "appreciate", "work together"]) {
                 Approach::Flatter
             } else {
                 Approach::Other
@@ -1382,6 +1472,8 @@ struct Outcome {
     trust: i32,
     respect: i32,
     concession: u8,
+    fee_adj: i32,
+    interest_adj: i32,
     reveal: Option<u32>,
     bluff: Option<String>,
     squad: i32,
@@ -1788,6 +1880,7 @@ fn resolve(world: &World, career: &Career, conv: &Conversation, a: Approach) -> 
             Approach::SellProject | Approach::Reassure => {
                 o.trust = 3;
                 o.respect = 2;
+                o.interest_adj = 4;
                 o.key = "reassure";
             }
             Approach::Flatter => {
@@ -1798,6 +1891,53 @@ fn resolve(world: &World, career: &Career, conv: &Conversation, a: Approach) -> 
                 o.key = "other";
             }
         },
+        Kind::ClubRep { player, .. } => {
+            let ours = world.player(player).is_some_and(|p| p.club_id == Some(career.club_id));
+            let rel = relations::get(world, career, conv.with, Who::User);
+            match a {
+                Approach::AskInterest => {
+                    o.trust = 1;
+                    o.key = "other";
+                }
+                Approach::SellProject => {
+                    if !ours && rel.trust >= -10 {
+                        o.trust = 2;
+                        o.respect = 2;
+                        o.fee_adj = -3;
+                    } else {
+                        o.trust = 1;
+                    }
+                    o.key = "reassure";
+                }
+                Approach::Hardball => {
+                    if rel.respect >= 15 {
+                        o.respect = 1;
+                        o.trust = -2;
+                        if !ours {
+                            o.fee_adj = -2;
+                        }
+                    } else {
+                        o.trust = -4;
+                        o.respect = -2;
+                        if !ours {
+                            o.fee_adj = 3;
+                        }
+                    }
+                    o.key = "other";
+                }
+                Approach::Flatter => {
+                    o.trust = 3;
+                    o.respect = 1;
+                    if !ours && rel.trust >= 5 {
+                        o.fee_adj = -2;
+                    }
+                    o.key = "flatter";
+                }
+                _ => {
+                    o.key = "other";
+                }
+            }
+        }
         Kind::Press { .. } => {
             o.key = match a {
                 Approach::Confident => {
@@ -1869,6 +2009,10 @@ fn line_for(kind: Kind, text: &str, a: Approach) -> String {
         (Kind::Agent { .. }, Approach::Hardball) => "That's as far as we go. Take it or leave it.".into(),
         (Kind::Agent { .. }, Approach::AskInterest) => "Who else has been in touch about him?".into(),
         (Kind::Agent { .. }, Approach::Flatter) => "You've always looked after your clients well. I respect that.".into(),
+        (Kind::ClubRep { .. }, Approach::AskInterest) => "Give me a straight number — what fee and structure gets this done?".into(),
+        (Kind::ClubRep { .. }, Approach::SellProject) => "If we spread payments over instalments and include a sell-on clause, can we meet on the fee?".into(),
+        (Kind::ClubRep { .. }, Approach::Hardball) => "We're not paying over the odds. Meet us halfway or we move on.".into(),
+        (Kind::ClubRep { .. }, Approach::Flatter) => "We respect how your club operates — let's find a fair deal that works for both sides.".into(),
         (Kind::Press { .. }, Approach::Confident) => "We're confident. This group can achieve something special.".into(),
         (Kind::Press { .. }, Approach::BackPlayers) => "The lads gave everything and I'm right behind them.".into(),
         (Kind::Press { .. }, Approach::BlamePlayers) => "Frankly, some of the players were not good enough.".into(),
@@ -2323,10 +2467,15 @@ pub fn apply_led_with_context(
     }
     let phone = conv.method == Method::Phone;
     let mut o = if led { Outcome { key: "other", ..Outcome::default() } } else { resolve(world, career, &conv, a) };
-    let fallback = template_reply(world, career, &conv, &o);
+    let mut fallback = template_reply(world, career, &conv, &o);
     let said = user_line(&conv, clean_text, a);
     let mut npc_ends = false;
     let mut npc_show: Option<super::screen::ScreenCue> = None;
+    let mut npc_offer: Option<super::verdict::SuggestedOffer> = None;
+    let conv_target_player = match conv.kind {
+        Kind::Player { player } | Kind::Agent { player } | Kind::Guardian { player } | Kind::ClubRep { player, .. } => Some(player),
+        _ => screen_ctx.and_then(|ctx| ctx.prospect_id),
+    };
     // The model's verdict, read and capped (AI-led chats only).
     let mut led_patience = 0;
     let mut led_notes: Vec<String> = Vec::new();
@@ -2344,7 +2493,86 @@ pub fn apply_led_with_context(
             if let Some(draft) = v.show_screen.as_ref() {
                 npc_show = super::screen::resolve_cue(world, career, &conv, &draft.target, draft.reason.clone());
             }
+            if let Some(mut sug) = v.suggest_offer.clone() {
+                if sug.player_id == 0 {
+                    if let Some(pid) = conv_target_player {
+                        sug.player_id = pid;
+                    }
+                }
+                if sug.player_id > 0 && world.player(sug.player_id).is_some() {
+                    npc_offer = Some(sug);
+                }
+            }
             led_patience = apply_verdict(world, career, i, speaker, &conv, &said, &v, &mut o, &mut npc_ends, &mut led_notes);
+        }
+    } else if let Kind::ClubRep { player, .. } = conv.kind {
+        // Apply classic ClubRep fee adjustment and generate grounded reply + clickable SuggestedOffer.
+        if o.fee_adj != 0 {
+            let shifted = career.talk.shift_fee_adj(player, o.fee_adj);
+            o.fee_adj = i32::from(shifted);
+            if shifted < 0 {
+                led_notes.push(format!("Their valuation softened ({shifted}%)."));
+            } else if shifted > 0 {
+                led_notes.push(format!("Their valuation hardened (+{shifted}%)."));
+            }
+        }
+        if let Some(p) = world.player(player) {
+            let pname = p.person.full_name();
+            let ours = p.club_id == Some(career.club_id);
+            if !ours {
+                let asking = crate::career::market::asking_price(world, career, p);
+                match a {
+                    Approach::AskInterest => {
+                        let fee = asking;
+                        fallback = format!("To be direct, we value {pname} around £{:.1}m upfront. Put that on the table and we'll let you speak to him.", fee as f64 / 1_000_000.0);
+                        npc_offer = Some(super::verdict::SuggestedOffer {
+                            player_id: player,
+                            loan: false,
+                            fee,
+                            installments: 1,
+                            sell_on_pct: 0,
+                            buy_back_fee: None,
+                            loan_wage_pct: 0,
+                            option_to_buy: None,
+                            label: Some(format!("{} asking terms", conv.with_name)),
+                        });
+                    }
+                    Approach::SellProject => {
+                        let fee = crate::career::market::round_fee(asking as f64 * 0.94);
+                        fallback = format!("If you're willing to include a 15% sell-on clause, we could consider £{:.1}m across 2 yearly instalments for {pname}.", fee as f64 / 1_000_000.0);
+                        npc_offer = Some(super::verdict::SuggestedOffer {
+                            player_id: player,
+                            loan: false,
+                            fee,
+                            installments: 2,
+                            sell_on_pct: 15,
+                            buy_back_fee: None,
+                            loan_wage_pct: 0,
+                            option_to_buy: None,
+                            label: Some("Structured compromise".into()),
+                        });
+                    }
+                    Approach::Hardball => {
+                        fallback = if o.fee_adj < 0 {
+                            format!("You drive a hard bargain. Come up to £{:.1}m and we might have something to talk about.", asking as f64 / 1_000_000.0)
+                        } else {
+                            format!("We have no need to sell {pname} on the cheap. Our valuation stands at £{:.1}m.", asking as f64 / 1_000_000.0)
+                        };
+                    }
+                    Approach::Flatter => {
+                        fallback = format!("We appreciate the professional approach. Around £{:.1}m gets talks moving for {pname}.", asking as f64 / 1_000_000.0);
+                    }
+                    _ => {}
+                }
+            }
+        }
+    } else if o.interest_adj != 0 {
+        if let Some(pid) = conv_target_player {
+            let shifted = career.talk.shift_interest_boost(pid, o.interest_adj);
+            o.interest_adj = i32::from(shifted);
+            if shifted > 0 {
+                led_notes.push(format!("Interest in a move increased (+{shifted})."));
+            }
         }
     }
     if npc_show.is_none() {
@@ -2356,7 +2584,7 @@ pub fn apply_led_with_context(
     }
     // Avoid redundantly auto-opening the exact same screen the manager is already looking at.
     if let (Some(cue), Some(ctx)) = (npc_show.as_mut(), screen_ctx) {
-        if cue.target == ctx.screen && ctx.player_id.is_none() && ctx.club_id.is_none() && ctx.compare_a.is_none() {
+        if cue.target == ctx.screen && ctx.player_id.is_none() && ctx.club_id.is_none() && ctx.compare_a.is_none() && ctx.prospect_id.is_none() {
             cue.auto = false;
         }
     }
@@ -2734,6 +2962,7 @@ pub fn apply_led_with_context(
                             deltas: Vec::new(),
                             quote: None,
                             show: None,
+                            suggested_offer: None,
                         });
                         rm::cost(world, career, lead, Reaction::Nudge, title.as_deref());
                         career.talk.conversations[i].state = Some("wants to wrap up".into());
@@ -2770,6 +2999,7 @@ pub fn apply_led_with_context(
                             deltas: Vec::new(),
                             quote: None,
                             show: None,
+                            suggested_offer: None,
                         });
                         let ids: Vec<Who> = live.iter().map(|m| m.who).collect();
                         for w in ids {
@@ -2861,14 +3091,19 @@ pub fn apply_led_with_context(
                     deltas: Vec::new(),
                     quote: None,
                     show: None,
+                    suggested_offer: None,
                 },
             );
         }
     }
     let next_board = super::screen::BoardSnapshot::capture(world, career);
+    let next_deal = super::screen::DealSnapshot::capture(career, screen_ctx);
     {
         let c = &mut career.talk.conversations[i];
         c.board_snapshot = Some(next_board);
+        if next_deal.is_some() {
+            c.deal_snapshot = next_deal;
+        }
         if a != Approach::Other && !c.used.contains(&a) {
             c.used.push(a);
         }
@@ -2884,6 +3119,7 @@ pub fn apply_led_with_context(
             deltas: Vec::new(),
             quote: None,
             show: user_show,
+            suggested_offer: None,
         });
         let speaker = c.room.as_ref().map(|_| conv.with_name.clone());
         let npc_tone = tone.or_else(|| {
@@ -2913,6 +3149,13 @@ pub fn apply_led_with_context(
         if b_shift != 0 {
             turn_deltas.push(("Board".into(), b_shift));
         }
+        if o.fee_adj != 0 {
+            // Positive for the manager when asking price softens (negative %)
+            turn_deltas.push(("Asking %".into(), o.fee_adj));
+        }
+        if o.interest_adj != 0 {
+            turn_deltas.push(("Interest".into(), o.interest_adj));
+        }
         c.turns.push(Turn {
             user: false,
             text: reply,
@@ -2925,6 +3168,7 @@ pub fn apply_led_with_context(
             deltas: turn_deltas,
             quote: None,
             show: npc_show,
+            suggested_offer: npc_offer,
         });
         c.turns.extend(extra_turns);
     }
@@ -3264,9 +3508,50 @@ fn apply_verdict(
     o.board = take(Change::BoardConfidence) as f32;
     let happiness = take(Change::Happiness) as i32;
     let wage = take(Change::WageDemand) as i32;
+    let asking_delta = take(Change::AskingPrice) as i32;
+    let interest_delta = take(Change::TransferInterest) as i32;
     let patience = take(Change::Patience) as i32;
     let who = conv.with;
     let pronoun = if matches!(who, Who::Player(_)) { "He" } else { "They" };
+
+    // Selling club rep's asking price shift (capped per chat and globally -10..=15%).
+    if let (Kind::ClubRep { player, .. }, true) = (conv.kind, asking_delta != 0) {
+        let ours = world.player(player).is_some_and(|p| p.club_id == Some(career.club_id));
+        if !ours {
+            let shifted = career.talk.shift_fee_adj(player, asking_delta);
+            if shifted != 0 {
+                o.fee_adj = i32::from(shifted);
+                let msg = if shifted < 0 {
+                    format!("Their asking price softened ({shifted}%).")
+                } else {
+                    format!("Their asking price hardened (+{shifted}%).")
+                };
+                notes.push(msg.clone());
+                career.talk.conversations[i].log.push(LogEntry {
+                    kind: if shifted > 0 { LogKind::Warning } else { LogKind::Info },
+                    text: msg,
+                });
+            }
+        }
+    }
+    // External target's eagerness boost from tactical role pitching or persuasive talks.
+    if interest_delta != 0 {
+        if let Kind::Player { player } | Kind::Agent { player } | Kind::Guardian { player } = conv.kind {
+            let external = world.player(player).is_some_and(|p| p.club_id != Some(career.club_id));
+            if external {
+                let shifted = career.talk.shift_interest_boost(player, interest_delta);
+                if shifted != 0 {
+                    o.interest_adj = i32::from(shifted);
+                    let msg = if shifted > 0 {
+                        format!("He seems keener on joining your project (+{shifted} interest).")
+                    } else {
+                        format!("He cooled on the move ({shifted} interest).")
+                    };
+                    notes.push(msg);
+                }
+            }
+        }
+    }
 
     // Happiness from talks: a slower, lasting change (fades weekly).
     if let (Kind::Player { player }, true) = (conv.kind, happiness != 0) {
@@ -3861,6 +4146,7 @@ fn close(world: &World, career: &mut Career, conv_id: u32, cut_short: bool) -> R
         Kind::Owner { .. } => "how the club is doing",
         Kind::Team => "the team in a meeting",
         Kind::Guardian { .. } => "their son's future and development",
+        Kind::ClubRep { .. } => "a transfer",
     };
     let mut result: Vec<String> = Vec::new();
     match c.mood_moved.cmp(&0) {
@@ -4136,6 +4422,7 @@ pub fn walk_out(world: &World, career: &mut Career, conv_id: u32) -> Result<Conv
             deltas: Vec::new(),
             quote: None,
             show: None,
+            suggested_offer: None,
         });
     }
     close(world, career, conv_id, true)
@@ -4291,6 +4578,7 @@ pub fn open_meeting(world: &World, career: &mut Career, e: &agenda::Entry) -> Re
         presser: None,
         ai_moved: BTreeMap::new(),
         board_snapshot: Some(super::screen::BoardSnapshot::capture(world, career)),
+        deal_snapshot: None,
     };
     let mut rng = Rng::new(career.seed ^ hash_str(&format!("conv-{id}-open")));
     let key = match base {
@@ -4311,6 +4599,7 @@ pub fn open_meeting(world: &World, career: &mut Career, e: &agenda::Entry) -> Re
         deltas: Vec::new(),
         quote: None,
         show: None,
+        suggested_offer: None,
     });
     push_conv(career, conv);
     agenda::spend_talk(career, agenda::MEETING_HALF());
@@ -4389,6 +4678,7 @@ pub fn start_mediation(world: &World, career: &mut Career, player_a: Id, player_
         presser: None,
         ai_moved: BTreeMap::new(),
         board_snapshot: Some(super::screen::BoardSnapshot::capture(world, career)),
+        deal_snapshot: None,
     };
     conv.turns.push(Turn {
         user: false,
@@ -4402,6 +4692,7 @@ pub fn start_mediation(world: &World, career: &mut Career, player_a: Id, player_
         deltas: Vec::new(),
         quote: None,
         show: None,
+        suggested_offer: None,
     });
     conv.turns.push(Turn {
         user: false,
@@ -4415,6 +4706,7 @@ pub fn start_mediation(world: &World, career: &mut Career, player_a: Id, player_
         deltas: Vec::new(),
         quote: None,
         show: None,
+        suggested_offer: None,
     });
     if conv.timed {
         agenda::spend_talk(career, agenda::CHAT_HALF());
@@ -4456,6 +4748,7 @@ pub fn note_raised(career: &mut Career, conv_id: u32, topic: agenda::Topic, item
         deltas: Vec::new(),
         quote: None,
         show: None,
+        suggested_offer: None,
     });
     c.turns.push(Turn {
         user: false,
@@ -4469,6 +4762,7 @@ pub fn note_raised(career: &mut Career, conv_id: u32, topic: agenda::Topic, item
         deltas: Vec::new(),
         quote: None,
         show: super::screen::cue_for_topic(topic),
+        suggested_offer: None,
     });
     c.log.push(LogEntry { kind: LogKind::Action, text: format!("{item}: {outcome}") });
     if let Some(r) = c.room.as_mut() {

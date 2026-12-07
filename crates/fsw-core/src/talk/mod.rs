@@ -136,6 +136,12 @@ pub struct Talk {
     /// Temporary location overrides when the manager calls a staff member or player in to meet.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub summons: BTreeMap<String, SummonOverride>,
+    /// Per-player asking price percentage adjustment (-10..=15) from club-rep talks or tapping-up leaks.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub club_fee_adj: BTreeMap<Id, i8>,
+    /// Per-player transfer eagerness shift (-15..=20) from tactical role pitching, player talks, or agent work.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub transfer_interest_boost: BTreeMap<Id, i8>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -179,6 +185,64 @@ impl Talk {
         let m = (i32::from(self.mood(player)) + delta).clamp(-100, 100) as i8;
         self.moods.insert(player, m);
     }
+
+    /// Percentage asking-price adjustment for `player` (-10..=15).
+    pub fn fee_adj(&self, player: Id) -> i8 {
+        self.club_fee_adj.get(&player).copied().unwrap_or(0)
+    }
+
+    pub fn shift_fee_adj(&mut self, player: Id, delta: i32) -> i8 {
+        let cur = i32::from(self.fee_adj(player));
+        let next = (cur + delta).clamp(-10, 15) as i8;
+        if next == 0 {
+            self.club_fee_adj.remove(&player);
+        } else {
+            self.club_fee_adj.insert(player, next);
+        }
+        next - (cur as i8)
+    }
+
+    /// Transfer eagerness boost for `player` (-15..=20).
+    pub fn interest_boost(&self, player: Id) -> i8 {
+        self.transfer_interest_boost.get(&player).copied().unwrap_or(0)
+    }
+
+    pub fn shift_interest_boost(&mut self, player: Id, delta: i32) -> i8 {
+        let cur = i32::from(self.interest_boost(player));
+        let next = (cur + delta).clamp(-15, 20) as i8;
+        if next == 0 {
+            self.transfer_interest_boost.remove(&player);
+        } else {
+            self.transfer_interest_boost.insert(player, next);
+        }
+        next - (cur as i8)
+    }
+}
+
+/// Picks the best transfer negotiator representing `club_id`: Sporting Director / DoF,
+/// Technical Director, Chief Executive, Vice Chairman, Finance Director, Manager, or Owner.
+pub fn club_rep_for(world: &World, club_id: Id) -> Option<Who> {
+    let priority = |r: StaffRole| -> Option<u8> {
+        match r {
+            StaffRole::DirectorOfFootball => Some(0),
+            StaffRole::TechnicalDirector => Some(1),
+            StaffRole::ChiefExecutive => Some(2),
+            StaffRole::ViceChairman => Some(3),
+            StaffRole::FinanceDirector => Some(4),
+            StaffRole::Manager => Some(5),
+            _ => None,
+        }
+    };
+    if let Some(s) = world
+        .staff
+        .iter()
+        .filter(|s| s.club_id == Some(club_id))
+        .filter_map(|s| priority(s.role).map(|p| (p, s.id)))
+        .min_by_key(|(p, id)| (*p, *id))
+    {
+        return Some(Who::Staff(s.1));
+    }
+    world.club(club_id).map(|c| Who::Owner(c.owner_id))
 }
 
 /// "20 Nov" for player-facing text.

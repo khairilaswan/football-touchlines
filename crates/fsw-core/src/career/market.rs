@@ -491,7 +491,8 @@ fn asking_price_at(world: &World, career: &Career, player: &Player, club_id: Id,
     };
     let stubborn =
         club.and_then(|c| world.owner(c.owner_id)).map(|o| 1.0 + f64::from(o.personality.ambition) / asking::AMBITION_DIVISOR()).unwrap_or(asking::NO_OWNER());
-    round_fee(base * contract * importance * listed * debt * stubborn * super::scouting::price_heat(career, player.id))
+    let talk_adj = 1.0 + f64::from(career.talk.fee_adj(player.id)) / 100.0;
+    round_fee(base * contract * importance * listed * debt * stubborn * super::scouting::price_heat(career, player.id) * talk_adj)
 }
 
 /// The most an AI club is prepared to pay for a player.
@@ -631,15 +632,16 @@ fn player_interest(world: &World, career: &Career, club: Id, player: &Player) ->
     let name = player.person.full_name();
     let from_rep = player.club_id.and_then(|c| world.club(c)).map(|c| i32::from(c.reputation));
     let mut rng = Rng::new(career.seed ^ hash_str(&format!("interest-{}-{club}-{}", player.id, career.season.year)));
+    let boost = if club == career.club_id { i32::from(career.talk.interest_boost(player.id)) } else { 0 };
     if let Some(from_rep) = from_rep {
-        let drop = from_rep - i32::from(buyer.reputation);
+        let drop = from_rep - i32::from(buyer.reputation) - boost / 2;
         let ambition = f64::from(player.hidden.personality.ambition) / 100.0;
-        if drop > 25 || (drop > 8 && rng.chance(0.4 + 0.5 * ambition)) {
+        if drop > 25 || (drop > 8 && rng.chance((0.4 + 0.5 * ambition - f64::from(boost) * 0.015).clamp(0.05, 0.95))) {
             return Err(format!("{name} does not see {} as a step up and will not talk.", buyer.name));
         }
     }
     let rank = rank_at(world, club, player);
-    if rank > 24 && world.age(&player.person) > 21 && rng.chance(0.7) {
+    if rank > 24 && world.age(&player.person) > 21 && boost < 8 && rng.chance(0.7) {
         return Err(format!("{name} would not get a game at {} and is not interested.", buyer.name));
     }
     Ok(())
@@ -3285,6 +3287,88 @@ pub fn view(world: &World, career: &Career) -> MarketView {
     }
 }
 
+/// Best TAC1 tactical role fit for a player in the user's current formation.
+#[derive(Debug, Clone, Serialize)]
+pub struct TacticalFit {
+    pub formation: String,
+    pub best_role: String,
+    pub fit_score: u8,
+    pub in_formation: bool,
+    pub dislikes_role: bool,
+}
+
+/// Quick squad-depth & wage anchor for comparing a target against the user's squad.
+#[derive(Debug, Clone, Serialize)]
+pub struct SquadFit {
+    pub same_pos_count: usize,
+    pub best_ability: Option<u8>,
+    pub highest_wage: i64,
+}
+
+/// Negotiator representing another club for transfer talks.
+#[derive(Debug, Clone, Serialize)]
+pub struct ClubRepInfo {
+    pub club_id: Id,
+    pub name: String,
+    pub role: String,
+}
+
+/// Club advisor (DoF / Chief Scout / Finance Director) available to consult in the Transfer War Room.
+#[derive(Debug, Clone, Serialize)]
+pub struct ConsultStaff {
+    pub id: Id,
+    pub name: String,
+    pub role: String,
+    pub whereabouts: Option<String>,
+}
+
+/// Evaluates how well `player` fits the user's current TAC1 formation roles.
+pub fn tac1_role_fit_for_club(world: &World, career: &Career, player: &Player) -> Option<TacticalFit> {
+    let cs = career.clubs.get(&career.club_id)?;
+    let tactic = &cs.tactic;
+    let slots = tactic.slots();
+    let plans = tactic.slot_plans();
+    let disliked = crate::tactics::roles::dislikes(player);
+
+    let mut best_in: Option<(crate::tactics::roles::Role, u8)> = None;
+    for (slot, plan) in slots.iter().zip(plans.iter()) {
+        let natural = slot.position == player.position;
+        let secondary = player.other_positions.contains(&slot.position);
+        if !natural && !secondary {
+            continue;
+        }
+        let raw = crate::tactics::roles::role_rating(player, plan.role);
+        let score = if natural { raw } else { raw.saturating_sub(6) };
+        if best_in.map_or(true, |(_, s)| score > s) {
+            best_in = Some((plan.role, score));
+        }
+    }
+
+    if let Some((role, score)) = best_in {
+        return Some(TacticalFit {
+            formation: tactic.formation.clone(),
+            best_role: role.info().name.to_string(),
+            fit_score: score,
+            in_formation: true,
+            dislikes_role: disliked.contains(&role),
+        });
+    }
+
+    // Position is not in the current formation — fall back to best natural TAC1 role.
+    let best_nat = crate::tactics::roles::roles_for(player.position)
+        .into_iter()
+        .map(|r| (r, crate::tactics::roles::role_rating(player, r)))
+        .max_by_key(|(_, s)| *s)?;
+    let _ = world;
+    Some(TacticalFit {
+        formation: tactic.formation.clone(),
+        best_role: best_nat.0.info().name.to_string(),
+        fit_score: best_nat.1,
+        in_formation: false,
+        dislikes_role: disliked.contains(&best_nat.0),
+    })
+}
+
 /// Everything the player screen needs to start talks for one player.
 #[derive(Debug, Clone, Serialize)]
 pub struct Prospect {
@@ -3298,6 +3382,23 @@ pub struct Prospect {
     pub renew_blocker: Option<String>,
     pub own: bool,
     pub loan: Option<Loan>,
+    /// User's club transfer budget & weekly wage room for live financial impact preview.
+    pub transfer_budget: i64,
+    pub wage_room: i64,
+    /// True when direct player talks are officially permitted (free agent, Bosman, or accepted fee).
+    pub has_permission: bool,
+    /// Selling club's transfer negotiator (for calling the club rep directly).
+    pub club_rep: Option<ClubRepInfo>,
+    /// Key club staff (DoF, Chief Scout, Finance Director) available to consult in the War Room.
+    pub consult_staff: Vec<ConsultStaff>,
+    /// Player's best TAC1 role fit in the user's current formation.
+    pub tactical_fit: Option<TacticalFit>,
+    /// User's squad depth at this position and current highest earner.
+    pub squad_fit: SquadFit,
+    /// Active asking-price adjustment (%) from club-rep talks or tapping-up leaks.
+    pub fee_adj_pct: i8,
+    /// Active transfer eagerness boost from recruitment talks or role pitching.
+    pub interest_boost: i8,
 }
 
 pub fn prospect(world: &World, career: &Career, player_id: Id) -> Result<Prospect, String> {
@@ -3315,6 +3416,58 @@ pub fn prospect(world: &World, career: &Career, player_id: Id) -> Result<Prospec
             Err(e) => (None, Some(e)),
         }
     };
+    let transfer_budget = world.club(career.club_id).map(|c| c.finances.transfer_budget).unwrap_or(0);
+    let wr = wage_room(world, career.club_id);
+    let has_permission = crate::talk::chat::external_approach_legal(world, career, player_id);
+
+    let parent_club = p.loan.as_ref().map(|l| l.parent_id).or(p.club_id);
+    let club_rep = parent_club.filter(|&cid| cid != career.club_id).and_then(|cid| {
+        let who = crate::talk::club_rep_for(world, cid)?;
+        Some(ClubRepInfo {
+            club_id: cid,
+            name: crate::talk::name(world, career, who),
+            role: crate::talk::role_text(world, career, who),
+        })
+    });
+
+    // Pick up to 3 relevant War Room advisors at the user's club: DoF/TD, Chief Scout/Scout, Finance/CEO.
+    let now_min = crate::talk::whereabouts::current_minute(career);
+    let mut consult_staff = Vec::new();
+    let buckets: &[&[crate::model::StaffRole]] = &[
+        &[crate::model::StaffRole::DirectorOfFootball, crate::model::StaffRole::TechnicalDirector],
+        &[crate::model::StaffRole::ChiefScout, crate::model::StaffRole::RecruitmentAnalyst, crate::model::StaffRole::Scout],
+        &[crate::model::StaffRole::FinanceDirector, crate::model::StaffRole::ChiefExecutive],
+    ];
+    for roles in buckets {
+        if let Some(s) = roles
+            .iter()
+            .find_map(|r| world.staff.iter().find(|s| s.club_id == Some(career.club_id) && s.role == *r))
+        {
+            let wb = crate::talk::whereabouts::whereabouts(world, career, crate::talk::Who::Staff(s.id), now_min).map(|w| w.doing);
+            consult_staff.push(ConsultStaff {
+                id: s.id,
+                name: s.person.full_name(),
+                role: s.role.title().to_string(),
+                whereabouts: wb,
+            });
+        }
+    }
+
+    let same_pos: Vec<&Player> = world
+        .squad(career.club_id)
+        .filter(|q| q.squad == SquadRole::Senior && q.position == p.position)
+        .collect();
+    let highest_wage = world
+        .squad(career.club_id)
+        .filter_map(|q| q.contract.as_ref().map(|c| c.wage_weekly))
+        .max()
+        .unwrap_or(0);
+    let squad_fit = SquadFit {
+        same_pos_count: same_pos.len(),
+        best_ability: same_pos.iter().map(|q| q.ability).max(),
+        highest_wage,
+    };
+
     Ok(Prospect {
         player: market_player(world, career, p),
         enquiry,
@@ -3329,6 +3482,15 @@ pub fn prospect(world: &World, career: &Career, player_id: Id) -> Result<Prospec
         renew_blocker: if can_renew && career.seat.trades() { renewal_blocker(world, career, player_id) } else { None },
         own,
         loan: p.loan.clone(),
+        transfer_budget,
+        wage_room: wr,
+        has_permission,
+        club_rep,
+        consult_staff,
+        tactical_fit: tac1_role_fit_for_club(world, career, p),
+        squad_fit,
+        fee_adj_pct: career.talk.fee_adj(player_id),
+        interest_boost: career.talk.interest_boost(player_id),
     })
 }
 

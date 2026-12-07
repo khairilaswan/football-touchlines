@@ -68,6 +68,7 @@ export type Action =
   | { kind: "shortlist_player"; player: Id }
   | { kind: "promise_staff_raise" }
   | { kind: "promise_bid" }
+  | { kind: "promise_hold_offer" }
   | { kind: "summon" };
 
 export interface ActionDef {

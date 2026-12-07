@@ -54,6 +54,14 @@ crate::knobs! {
     pub FAVOURED_HAPPINESS: i32 = 4 => [0, 15];
     /// Share of the happiness from talks that fades each week, in percent.
     pub HAPPINESS_FADE: i32 = 20 => [0, 100];
+    /// Most a selling club rep's asking price can move in one reply, in percent (negative = softer, positive = harder).
+    pub ASKING_TURN: i32 = 4 => [0, 12];
+    /// Most a selling club rep's asking price can move across one chat, in percent.
+    pub ASKING_CHAT: i32 = 8 => [0, 20];
+    /// Most a target player's transfer interest can shift in one reply.
+    pub INTEREST_TURN: i32 = 6 => [0, 20];
+    /// Most a target player's transfer interest can shift across one chat.
+    pub INTEREST_CHAT: i32 = 15 => [0, 30];
 }
 
 /// One kind of change the model may return.
@@ -66,6 +74,8 @@ pub enum Change {
     Respect,
     Patience,
     WageDemand,
+    AskingPrice,
+    TransferInterest,
     SquadMorale,
     BoardConfidence,
     Promise,
@@ -77,6 +87,7 @@ pub enum Change {
     TrainingAdjust,
     KickfeedPost,
     ShowScreen,
+    SuggestOffer,
     Summon,
     Share,
     Close,
@@ -91,6 +102,8 @@ impl Change {
             Change::Respect => "respect",
             Change::Patience => "patience",
             Change::WageDemand => "wage_demand",
+            Change::AskingPrice => "asking_price",
+            Change::TransferInterest => "transfer_interest",
             Change::SquadMorale => "squad_morale",
             Change::BoardConfidence => "board_confidence",
             Change::Promise => "promise",
@@ -102,6 +115,7 @@ impl Change {
             Change::TrainingAdjust => "training_adjust",
             Change::KickfeedPost => "kickfeed_post",
             Change::ShowScreen => "show_screen",
+            Change::SuggestOffer => "suggest_offer",
             Change::Summon => "summon",
             Change::Share => "share",
             Change::Close => "close",
@@ -113,12 +127,13 @@ impl Change {
 pub fn allowed(kind: Kind) -> Vec<Change> {
     use Change::*;
     match kind {
-        Kind::Player { .. } => vec![Morale, Happiness, Relationship, Respect, Patience, Promise, ContractInterest, ViewOfYou, ExtraTraining, GrantLeave, KickfeedPost, ShowScreen, Summon, Share, Close],
-        Kind::Agent { .. } => vec![Relationship, Respect, Patience, WageDemand, Promise, ContractInterest, ShowScreen, Share, Close],
-        Kind::Staff { .. } => vec![Relationship, Respect, Patience, Promise, ContractInterest, ViewOfYou, Action, TrainingAdjust, ShowScreen, Summon, Share, Close],
+        Kind::Player { .. } => vec![Morale, Happiness, Relationship, Respect, Patience, TransferInterest, Promise, ContractInterest, ViewOfYou, ExtraTraining, GrantLeave, KickfeedPost, ShowScreen, Summon, Share, Close],
+        Kind::Agent { .. } => vec![Relationship, Respect, Patience, WageDemand, TransferInterest, Promise, ContractInterest, ShowScreen, SuggestOffer, Share, Close],
+        Kind::ClubRep { .. } => vec![Relationship, Respect, Patience, AskingPrice, SuggestOffer, Promise, ShowScreen, Share, Close],
+        Kind::Staff { .. } => vec![Relationship, Respect, Patience, Promise, ContractInterest, ViewOfYou, Action, TrainingAdjust, ShowScreen, SuggestOffer, Summon, Share, Close],
         Kind::Owner { .. } => vec![Relationship, Respect, Patience, BoardConfidence, Promise, ShowScreen, Close],
         Kind::Team => vec![SquadMorale, Morale, Relationship, Respect, Patience, Promise, ExtraTraining, ShowScreen, Close],
-        Kind::Guardian { .. } => vec![Relationship, Respect, Patience, Promise, ShowScreen, Share, Close],
+        Kind::Guardian { .. } => vec![Relationship, Respect, Patience, TransferInterest, Promise, ShowScreen, Share, Close],
         Kind::Press { .. } => vec![],
     }
 }
@@ -135,6 +150,33 @@ pub struct KickfeedDraft {
 pub struct ShowScreenDraft {
     pub target: String,
     pub reason: Option<String>,
+}
+
+/// A structured transfer or loan offer proposed in chat that can be loaded directly into OfferForm.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SuggestedOffer {
+    #[serde(default)]
+    pub player_id: crate::model::Id,
+    #[serde(default)]
+    pub loan: bool,
+    #[serde(default)]
+    pub fee: i64,
+    #[serde(default = "default_one_u8")]
+    pub installments: u8,
+    #[serde(default)]
+    pub sell_on_pct: u8,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub buy_back_fee: Option<i64>,
+    #[serde(default)]
+    pub loan_wage_pct: u8,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub option_to_buy: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+}
+
+fn default_one_u8() -> u8 {
+    1
 }
 
 /// The model's verdict, as read. Numbers are whole points (board
@@ -160,6 +202,8 @@ pub struct Verdict {
     pub kickfeed_post: Option<KickfeedDraft>,
     /// A screen, player profile, or comparison the NPC wants to show on screen.
     pub show_screen: Option<ShowScreenDraft>,
+    /// A structured transfer or loan offer proposed in chat for the Offer Form.
+    pub suggest_offer: Option<SuggestedOffer>,
     /// Where the NPC agreed to come meet the manager right now ("office", "training_ground", "boardroom", "here").
     pub summon: Option<String>,
     /// A fact id marked [may share].
@@ -299,6 +343,32 @@ pub fn read(raw: &Value, kind: Kind) -> Option<Verdict> {
                     v.show_screen = Some(ShowScreenDraft { target, reason: None });
                 }
             }
+            Change::SuggestOffer => {
+                if let Some(o) = val.as_object() {
+                    let fee = o.get("fee").and_then(parse_fee_val).unwrap_or(0).max(0);
+                    let loan = o.get("loan").and_then(Value::as_bool).unwrap_or(false);
+                    if fee > 0 || loan {
+                        let installments = o.get("installments").and_then(num).map(|x| (x.round() as u8).clamp(1, 3)).unwrap_or(1);
+                        let sell_on_pct = o.get("sell_on_pct").and_then(num).map(|x| (x.round() as u8).clamp(0, 30)).unwrap_or(0);
+                        let buy_back_fee = o.get("buy_back_fee").and_then(parse_fee_val).filter(|&x| x > 0);
+                        let loan_wage_pct = o.get("loan_wage_pct").and_then(num).map(|x| (x.round() as u8).clamp(0, 100)).unwrap_or(if loan { 80 } else { 0 });
+                        let option_to_buy = o.get("option_to_buy").and_then(parse_fee_val).filter(|&x| x > 0);
+                        let player_id = o.get("player_id").and_then(num).map(|x| x.round() as crate::model::Id).unwrap_or(0);
+                        let label = o.get("label").and_then(text);
+                        v.suggest_offer = Some(SuggestedOffer {
+                            player_id,
+                            loan,
+                            fee,
+                            installments,
+                            sell_on_pct,
+                            buy_back_fee,
+                            loan_wage_pct,
+                            option_to_buy,
+                            label,
+                        });
+                    }
+                }
+            }
             Change::Summon => {
                 if let Some(t) = text(val).map(|s| s.to_lowercase().replace([' ', '-'], "_")) {
                     let clean = match t.as_str() {
@@ -338,6 +408,24 @@ pub fn read(raw: &Value, kind: Kind) -> Option<Verdict> {
     Some(v)
 }
 
+fn parse_fee_val(v: &Value) -> Option<i64> {
+    if let Some(n) = num(v) {
+        return Some(n.round() as i64);
+    }
+    let s = v.as_str()?.trim().to_lowercase().replace(['£', ',', ' '], "");
+    if s.is_empty() || s == "null" || s == "none" {
+        return None;
+    }
+    let (digits, mult) = if let Some(d) = s.strip_suffix('m') {
+        (d, 1_000_000.0)
+    } else if let Some(d) = s.strip_suffix('k') {
+        (d, 1_000.0)
+    } else {
+        (s.as_str(), 1.0)
+    };
+    digits.parse::<f64>().ok().filter(|x| x.is_finite() && *x >= 0.0).map(|x| (x * mult).round() as i64)
+}
+
 fn cap_turn(c: Change) -> f64 {
     match c {
         Change::Morale => f64::from(MORALE_TURN()),
@@ -346,6 +434,8 @@ fn cap_turn(c: Change) -> f64 {
         Change::Respect => f64::from(RESPECT_TURN()),
         Change::Patience => f64::from(PATIENCE_TURN()),
         Change::WageDemand => f64::from(WAGE_TURN()),
+        Change::AskingPrice => f64::from(ASKING_TURN()),
+        Change::TransferInterest => f64::from(INTEREST_TURN()),
         Change::SquadMorale => f64::from(SQUAD_TURN()),
         Change::BoardConfidence => f64::from(BOARD_TURN()),
         _ => 0.0,
@@ -358,6 +448,8 @@ fn cap_chat(c: Change) -> Option<f64> {
         Change::Happiness => Some(f64::from(HAPPINESS_CHAT())),
         Change::Relationship => Some(f64::from(RELATIONSHIP_CHAT())),
         Change::Respect => Some(f64::from(RESPECT_CHAT())),
+        Change::AskingPrice => Some(f64::from(ASKING_CHAT())),
+        Change::TransferInterest => Some(f64::from(INTEREST_CHAT())),
         Change::BoardConfidence => Some(f64::from(BOARD_CHAT())),
         _ => None,
     }
@@ -405,6 +497,8 @@ pub fn instructions(conv: &Conversation, shareable: &[u32]) -> String {
             Change::Respect => format!("\"respect\": {} (how much you respect them as a professional)", range(*c)),
             Change::Patience => format!("\"patience\": {} (+ if you are enjoying the talk, - if it is wearing thin)", range(*c)),
             Change::WageDemand => format!("\"wage_demand\": {} (percent; negative = you soften your client's wage demand, positive = you push it up)", range(*c)),
+            Change::AskingPrice => format!("\"asking_price\": {} (percent; negative = you soften your club's asking price after a strong pitch, positive = you harden your stance after insulting lowballs or bad faith)", range(*c)),
+            Change::TransferInterest => format!("\"transfer_interest\": {} (for an external target: + if their tactical role/project pitch makes you keener to join, - if their pitch puts you off)", range(*c)),
             Change::SquadMorale => format!("\"squad_morale\": {} (the whole squad's mood)", range(*c)),
             Change::BoardConfidence => format!("\"board_confidence\": {} (the board's confidence in them)", range(*c)),
             Change::Promise => "\"promise\": if they made a clear promise, use \"playing_time\", \"drop:<Player Name>\", \"sell:<Player Name>\", \"sign:<Position>\", \"new_contract\", \"make_bid\" (if promising to submit a transfer bid for an external player), \"no_sale\", or for a conditional target like '3 goals in 10 games for a new contract' use \"target:goals:3:10:new_contract\" (metrics: goals|assists|clean_sheets; rewards: new_contract|starting_spot), or a few words for another clear promise; else null".into(),
@@ -415,7 +509,8 @@ pub fn instructions(conv: &Conversation, shareable: &[u32]) -> String {
             Change::GrantLeave => "\"grant_leave\": number of days off (1 to 14) ONLY if the manager explicitly granted you days off / a holiday and you accept; else null".into(),
             Change::TrainingAdjust => "\"training_adjust\": \"recovery\"|\"light_technical\"|\"set_pieces\"|\"tactical\"|\"rest_tired\" ONLY when the manager explicitly approves a training/recovery adjustment you suggested (e.g. 'ok, do it'); else null".into(),
             Change::KickfeedPost => "\"kickfeed_post\": {\"caption\": \"your KickFeed post text\", \"photo_scene\": \"optional candid photo scene description, e.g. practising free kicks on the training pitch, or smiling with his partner at a cafe\"} ONLY if asked to post or share a photo on KickFeed AND you agree based on your personality and trust (private/annoyed players can politely decline and use null); else null".into(),
-            Change::ShowScreen => "\"show_screen\": screen key or {\"target\": \"...\", \"reason\": \"short label\"} ONLY when you want to pull up a board/screen/profile/comparison from your allowed list to illustrate your point; else null".into(),
+            Change::ShowScreen => "\"show_screen\": screen key or {\"target\": \"...\", \"reason\": \"short label\"} ONLY when you want to pull up a board/screen/profile/comparison/prospect from your allowed list to illustrate your point; else null".into(),
+            Change::SuggestOffer => "\"suggest_offer\": {\"fee\": 135000000, \"installments\": 2, \"sell_on_pct\": 15, \"loan\": false, \"loan_wage_pct\": 80, \"option_to_buy\": null, \"label\": \"short label\"} ONLY when you are proposing a concrete transfer or loan structure for the manager to load into the Offer Form; else null".into(),
             Change::Summon => "\"summon\": \"office\"|\"training_ground\"|\"here\" ONLY when on the phone and the manager asks you to come meet them right now AND you are able to come; else null".into(),
             Change::Share if !shareable.is_empty() => "\"share\": the id of a fact marked [may share] if you decide to tell it; else null".into(),
             Change::Share => continue,
@@ -443,9 +538,12 @@ pub fn strip_leaked_verdict(raw: &str) -> (String, Option<Value>) {
         "\"respect\":",
         "\"patience\":",
         "\"wage_demand\":",
+        "\"asking_price\":",
+        "\"transfer_interest\":",
         "\"squad_morale\":",
         "\"board_confidence\":",
         "\"show_screen\":",
+        "\"suggest_offer\":",
         "\"summon\":",
         "\"changes\":",
     ];

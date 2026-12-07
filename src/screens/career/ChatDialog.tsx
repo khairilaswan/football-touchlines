@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { listen } from "@tauri-apps/api/event";
-import { api } from "../../api";
-import type { Approach, ScreenCue, TalkKind, TalkView } from "../../types";
+import { api, money } from "../../api";
+import type { Approach, ScreenCue, SuggestedOffer, TalkKind, TalkView } from "../../types";
 import type { Topic } from "../../agenda/types";
 import Modal from "../../ui/Modal";
 import { isTopBackdrop, nextModalZ } from "../../ui/modalStack";
@@ -52,7 +52,22 @@ const TITLE: Record<TalkKind["kind"], string> = {
   owner: "Owner",
   team: "Team meeting",
   guardian: "Parent / Guardian",
+  club_rep: "Club representative",
 };
+
+function describeSuggestedOffer(o: SuggestedOffer): string {
+  if (o.loan) {
+    const bits = [`Loan · ${o.loan_wage_pct}% wage`];
+    if (o.fee > 0) bits.push(`${money(o.fee)} fee`);
+    if (o.option_to_buy) bits.push(`${money(o.option_to_buy)} buy option`);
+    return bits.join(" · ");
+  }
+  const bits = [money(o.fee)];
+  bits.push(o.installments > 1 ? `${o.installments} yearly instalments` : "1 upfront payment");
+  if (o.sell_on_pct > 0) bits.push(`${o.sell_on_pct}% sell-on`);
+  if (o.buy_back_fee) bits.push(`${money(o.buy_back_fee)} buy-back`);
+  return bits.join(" · ");
+}
 
 /**
  * A conversation with a player, staff member, the owner, an agent, the
@@ -830,14 +845,37 @@ export default function ChatDialog({
                     <span className="turn-show-cta">{docked ? "Open" : "Dock & open"} →</span>
                   </button>
                 )}
+                {t.suggested_offer && nav?.applySuggestedOffer && (
+                  <button
+                    type="button"
+                    className="turn-show-card turn-offer-card"
+                    onClick={() => {
+                      if (!docked) toggleDock();
+                      nav.applySuggestedOffer!(t.suggested_offer!);
+                    }}
+                    title="Populate the Transfer Room Offer Form with these terms"
+                  >
+                    <span className="turn-show-icon" aria-hidden="true">💼</span>
+                    <span className="turn-show-body">
+                      <strong>{t.suggested_offer.label ?? (t.suggested_offer.loan ? "Suggested loan terms" : "Suggested transfer offer")}</strong>
+                      <span className="small muted">{describeSuggestedOffer(t.suggested_offer)}</span>
+                    </span>
+                    <span className="turn-show-cta">Load into Offer Form →</span>
+                  </button>
+                )}
                 {t.note && <div className="turn-note"><MentionText text={t.note} preferred={preferredNames} /></div>}
                 {t.deltas && t.deltas.length > 0 && (
                   <div className="turn-deltas" aria-label="Reaction changes">
-                    {t.deltas.map(([label, val], di) => (
-                      <span key={di} className={`turn-delta-pill ${val > 0 ? "pos" : "neg"}`}>
-                        {label} {val > 0 ? `+${val}` : val}
-                      </span>
-                    ))}
+                    {t.deltas.map(([label, val], di) => {
+                      const isAsking = label === "Asking %";
+                      const good = isAsking ? val < 0 : val > 0;
+                      const formatted = isAsking ? `${val > 0 ? `+${val}` : val}%` : `${val > 0 ? `+${val}` : val}`;
+                      return (
+                        <span key={di} className={`turn-delta-pill ${good ? "pos" : "neg"}`}>
+                          {label} {formatted}
+                        </span>
+                      );
+                    })}
                   </div>
                 )}
                 </div>

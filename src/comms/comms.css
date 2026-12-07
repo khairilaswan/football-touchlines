@@ -442,6 +442,14 @@ button.link.name-link.chat-name-link:hover {
   margin-left: auto;
   border-left-color: var(--bar-high, var(--accent));
 }
+.turn-show-card.turn-offer-card {
+  border-color: color-mix(in srgb, var(--positive, #22c55e) 45%, var(--border));
+  border-left-color: var(--positive, #22c55e);
+}
+.turn-show-card.turn-offer-card:hover {
+  background: color-mix(in srgb, var(--positive, #22c55e) 12%, var(--surface-2));
+  border-color: var(--positive, #22c55e);
+}
 .turn.stage .turn-show-card {
   margin: 8px auto 0;
 }

@@ -40,6 +40,154 @@ pub struct ScreenCue {
     pub auto: bool,
 }
 
+/// Live transfer or loan offer currently being edited in the Transfer Room beside a docked chat.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct OfferDraft {
+    #[serde(default)]
+    pub loan: bool,
+    #[serde(default)]
+    pub fee: i64,
+    #[serde(default = "default_one")]
+    pub installments: u8,
+    #[serde(default)]
+    pub sell_on_pct: u8,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub buy_back_fee: Option<i64>,
+    #[serde(default)]
+    pub loan_wage_pct: u8,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub option_to_buy: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mandatory_buy: Option<i64>,
+}
+
+fn default_one() -> u8 {
+    1
+}
+
+impl OfferDraft {
+    pub fn describe(&self) -> String {
+        if self.loan {
+            let mut parts = vec![format!("loan ({}% wage", self.loan_wage_pct)];
+            if self.fee > 0 {
+                parts.push(format!("{} fee", fmt_money_brief(self.fee)));
+            }
+            let mut out = format!("{})", parts.join(", "));
+            if let Some(opt) = self.option_to_buy.filter(|&x| x > 0) {
+                out.push_str(&format!(", {} buy option", fmt_money_brief(opt)));
+            }
+            if let Some(mb) = self.mandatory_buy.filter(|&x| x > 0) {
+                out.push_str(&format!(", {} obligation to buy", fmt_money_brief(mb)));
+            }
+            out
+        } else {
+            let mut parts = vec![fmt_money_brief(self.fee)];
+            if self.installments > 1 {
+                parts.push(format!("{} yearly instalments", self.installments));
+            } else {
+                parts.push("1 upfront payment".into());
+            }
+            if self.sell_on_pct > 0 {
+                parts.push(format!("{}% sell-on", self.sell_on_pct));
+            }
+            if let Some(bb) = self.buy_back_fee.filter(|&x| x > 0) {
+                parts.push(format!("{} buy-back", fmt_money_brief(bb)));
+            }
+            parts.join(", ")
+        }
+    }
+}
+
+fn fmt_money_brief(n: i64) -> String {
+    let a = n.abs();
+    let sign = if n < 0 { "-" } else { "" };
+    if a >= 1_000_000 {
+        format!("{sign}£{:.1}m", a as f64 / 1_000_000.0)
+    } else if a >= 1_000 {
+        format!("{sign}£{}k", (a as f64 / 1_000.0).round() as i64)
+    } else {
+        format!("{sign}£{a}")
+    }
+}
+
+/// Snapshot of an open Transfer Room offer draft & live deal state taken between
+/// turns so docked conversations notice live bid tweaks immediately.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct DealSnapshot {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prospect_id: Option<Id>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub offer_draft: Option<OfferDraft>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deal_stage: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deal_fee: Option<i64>,
+}
+
+impl DealSnapshot {
+    pub fn capture(career: &Career, ctx: Option<&ScreenContext>) -> Option<Self> {
+        let pid = ctx.and_then(|c| c.prospect_id)?;
+        let live = career.market.deals.iter().find(|d| d.player_id == pid && d.open());
+        Some(DealSnapshot {
+            prospect_id: Some(pid),
+            offer_draft: ctx.and_then(|c| c.offer_draft.clone()),
+            deal_stage: live.map(|d| format!("{:?}", d.stage)),
+            deal_fee: live.map(|d| d.offer.fee),
+        })
+    }
+
+    pub fn diff(&self, prev: &DealSnapshot, world: &World) -> Option<String> {
+        let pid = self.prospect_id?;
+        if prev.prospect_id != Some(pid) {
+            return None;
+        }
+        let pname = world.player(pid).map(|p| p.person.full_name()).unwrap_or_else(|| format!("#{pid}"));
+        let mut parts: Vec<String> = Vec::new();
+        if let (Some(a), Some(b)) = (&prev.offer_draft, &self.offer_draft) {
+            if a.loan != b.loan {
+                parts.push(format!("switched offer to {}", b.describe()));
+            } else if a != b {
+                if a.fee != b.fee {
+                    parts.push(format!("fee {} -> {}", fmt_money_brief(a.fee), fmt_money_brief(b.fee)));
+                }
+                if !b.loan && a.installments != b.installments {
+                    parts.push(format!("instalments {} -> {}", a.installments, b.installments));
+                }
+                if !b.loan && a.sell_on_pct != b.sell_on_pct {
+                    parts.push(format!("sell-on {}% -> {}%", a.sell_on_pct, b.sell_on_pct));
+                }
+                if !b.loan && a.buy_back_fee != b.buy_back_fee {
+                    parts.push(format!(
+                        "buy-back {} -> {}",
+                        a.buy_back_fee.map(fmt_money_brief).unwrap_or_else(|| "none".into()),
+                        b.buy_back_fee.map(fmt_money_brief).unwrap_or_else(|| "none".into())
+                    ));
+                }
+                if b.loan && a.loan_wage_pct != b.loan_wage_pct {
+                    parts.push(format!("loan wage share {}% -> {}%", a.loan_wage_pct, b.loan_wage_pct));
+                }
+                if b.loan && a.option_to_buy != b.option_to_buy {
+                    parts.push(format!(
+                        "buy option {} -> {}",
+                        a.option_to_buy.map(fmt_money_brief).unwrap_or_else(|| "none".into()),
+                        b.option_to_buy.map(fmt_money_brief).unwrap_or_else(|| "none".into())
+                    ));
+                }
+            }
+        } else if prev.offer_draft.is_none() {
+            if let Some(b) = &self.offer_draft {
+                parts.push(format!("opened offer draft ({})", b.describe()));
+            }
+        }
+        if prev.deal_stage != self.deal_stage || prev.deal_fee != self.deal_fee {
+            if let (Some(st), Some(f)) = (&self.deal_stage, self.deal_fee) {
+                parts.push(format!("live deal updated ({st}, {})", fmt_money_brief(f)));
+            }
+        }
+        (!parts.is_empty()).then(|| format!("{pname}: {}", parts.join("; ")))
+    }
+}
+
 /// What the manager currently has open beside (or behind) the conversation window.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct ScreenContext {
@@ -57,6 +205,12 @@ pub struct ScreenContext {
     pub compare_a: Option<Id>,
     #[serde(default)]
     pub compare_b: Option<Id>,
+    /// Open Transfer Room / ProspectDialog target player, if any.
+    #[serde(default)]
+    pub prospect_id: Option<Id>,
+    /// Live transfer/loan offer draft currently being edited in ProspectDialog, if any.
+    #[serde(default)]
+    pub offer_draft: Option<OfferDraft>,
     /// True when the manager explicitly clicked "Show this to [NPC]" for this turn.
     #[serde(default)]
     pub user_showing: bool,
@@ -241,8 +395,9 @@ pub fn allowed_screens(world: &World, conv: &Conversation) -> Vec<&'static str> 
                 None => vec!["tactics", "training", "squad", "page:medical", "recruitment"],
             }
         }
-        Kind::Player { .. } => vec!["tactics", "training", "page:develop", "page:medical", "dynamics", "page:contracts", "page:loans", "kickfeed", "an:player"],
-        Kind::Agent { .. } => vec!["page:contracts", "transfers", "page:deals", "an:player"],
+        Kind::Player { .. } => vec!["tactics", "training", "page:develop", "page:medical", "dynamics", "page:contracts", "page:loans", "kickfeed", "an:player", "facilities"],
+        Kind::Agent { .. } => vec!["page:contracts", "transfers", "page:deals", "an:player", "tactics"],
+        Kind::ClubRep { .. } => vec!["transfers", "page:deals", "page:loans", "page:finances"],
         Kind::Owner { .. } => vec!["board", "page:vision", "page:finances", "page:fairplay", "club", "facilities", "tables", "fixtures"],
         Kind::Team => vec!["tactics", "training", "tables", "fixtures", "dynamics", "page:prep"],
         Kind::Guardian { .. } => vec!["academy", "page:u18", "page:develop", "facilities", "schedule"],
@@ -263,10 +418,12 @@ pub fn prompt_hint(world: &World, conv: &Conversation) -> String {
     if list.is_empty() {
         return String::new();
     }
-    let extra = if matches!(conv.kind, Kind::Staff { .. } | Kind::Agent { .. } | Kind::Player { .. }) {
-        ", or \"player:<Full Name>\", \"compare:<Name A>|<Name B>\", \"club:<Club Name>\""
-    } else {
-        ""
+    let extra = match conv.kind {
+        Kind::ClubRep { .. } | Kind::Agent { .. } | Kind::Staff { .. } => {
+            ", or \"prospect:<Full Name>\" (opens the Transfer Room), \"deal:<Full Name>\", \"player:<Full Name>\", \"compare:<Name A>|<Name B>\", \"club:<Club Name>\""
+        }
+        Kind::Player { .. } => ", or \"player:<Full Name>\", \"compare:<Name A>|<Name B>\", \"club:<Club Name>\"",
+        _ => "",
     };
     format!(
         "If you want to pull up a screen or board to illustrate your point (ONLY when genuinely helpful, not on casual chatter), set changes.show_screen to one of: [{}]{extra} (or {{\"target\": \"...\", \"reason\": \"short label\"}}).",
@@ -406,9 +563,39 @@ pub fn resolve_cue(
         .map(|s| s.trim().chars().take(90).collect::<String>())
         .filter(|s| !s.is_empty());
 
-    // Entity spotlights: player:<id|name>, club:<id|name>, compare:<a|b>
+    // Entity spotlights: prospect:<id|name>, deal:<id|name>, player:<id|name>, club:<id|name>, compare:<a|b>
     let lower = raw.to_lowercase();
     if allows_entity_spotlight(conv.kind) {
+        if let Some(rest) = lower.strip_prefix("prospect:").map(|_| &raw[9..]) {
+            let (id, name) = find_player(world, career, conv, rest)?;
+            return Some(ScreenCue {
+                target: format!("prospect:{id}"),
+                label: format!("Transfer Room · {name}"),
+                reason: clean_reason,
+                auto,
+            });
+        }
+        if let Some(rest) = lower.strip_prefix("deal:").map(|_| &raw[5..]) {
+            let trimmed = rest.trim();
+            if let Ok(deal_id) = trimmed.parse::<u32>() {
+                if let Some(d) = career.market.deals.iter().find(|d| d.id == deal_id) {
+                    let pname = world.player(d.player_id).map(|p| p.person.full_name()).unwrap_or_else(|| format!("#{}", d.player_id));
+                    return Some(ScreenCue {
+                        target: format!("deal:{}", d.player_id),
+                        label: format!("Deal · {pname}"),
+                        reason: clean_reason,
+                        auto,
+                    });
+                }
+            }
+            let (id, name) = find_player(world, career, conv, trimmed)?;
+            return Some(ScreenCue {
+                target: format!("deal:{id}"),
+                label: format!("Deal · {name}"),
+                reason: clean_reason,
+                auto,
+            });
+        }
         if let Some(rest) = lower.strip_prefix("player:").map(|_| &raw[7..]) {
             let (id, name) = find_player(world, career, conv, rest)?;
             return Some(ScreenCue {
@@ -663,6 +850,16 @@ pub fn user_shown_cue(world: &World, ctx: &ScreenContext) -> Option<ScreenCue> {
     if !ctx.user_showing {
         return None;
     }
+    if let Some(pid) = ctx.prospect_id {
+        let name = world.player(pid).map(|p| p.person.full_name()).unwrap_or_else(|| format!("#{pid}"));
+        let reason = ctx.offer_draft.as_ref().map(|d| format!("Offer draft: {}", d.describe()));
+        return Some(ScreenCue {
+            target: format!("prospect:{pid}"),
+            label: format!("Showed transfer room · {name}"),
+            reason,
+            auto: false,
+        });
+    }
     if let (Some(a), Some(b)) = (ctx.compare_a, ctx.compare_b) {
         if a != b {
             let na = world.player(a).map(|p| p.person.full_name()).unwrap_or_else(|| format!("#{a}"));
@@ -723,7 +920,7 @@ fn player_brief(world: &World, career: &Career, pid: Id) -> Option<String> {
 }
 
 /// Summarizes what is currently on the manager's screen beside the chat, plus
-/// any live Tactics/Training edits made since the previous turn.
+/// any live Tactics/Training/Transfer Offer edits made since the previous turn.
 pub fn context_note(world: &World, career: &Career, conv: &Conversation, ctx: Option<&ScreenContext>) -> String {
     let mut lines: Vec<String> = Vec::new();
 
@@ -732,6 +929,15 @@ pub fn context_note(world: &World, career: &Career, conv: &Conversation, ctx: Op
     if let Some(prev) = conv.board_snapshot.as_ref() {
         if let Some(diff) = now_snap.diff(prev, world) {
             lines.push(format!("Live change the manager just made on the board while talking: {diff}. React directly to this change."));
+        }
+    }
+
+    // 1b. Live transfer offer draft / deal diff (when editing an offer beside a docked chat).
+    if let Some(now_deal) = DealSnapshot::capture(career, ctx) {
+        if let Some(prev_deal) = conv.deal_snapshot.as_ref() {
+            if let Some(diff) = now_deal.diff(prev_deal, world) {
+                lines.push(format!("Live change the manager just made in the Transfer Room while talking: {diff}. React directly to these numbers."));
+            }
         }
     }
 
@@ -745,7 +951,46 @@ pub fn context_note(world: &World, career: &Career, conv: &Conversation, ctx: Op
         "Currently open beside this conversation"
     };
 
-    // 2. Player Comparison overlay.
+    // 2. Transfer Room / Prospect overlay (highest priority when bidding collaboratively).
+    if let Some(pid) = ctx.prospect_id {
+        if let Some(p) = world.player(pid) {
+            let pname = p.person.full_name();
+            let club_name = p.club_id.and_then(|c| world.club(c)).map(|c| c.name.as_str()).unwrap_or("Free agent");
+            let asking = crate::career::market::asking_price(world, career, p);
+            let budget = world.club(career.club_id).map(|c| c.finances.transfer_budget).unwrap_or(0);
+            let wr = crate::career::market::wage_room(world, career.club_id);
+            let mut bits = vec![format!(
+                "{pname} ({:?}, {}, value {}, asking ~{})",
+                p.position,
+                club_name,
+                fmt_money_brief(p.value),
+                fmt_money_brief(asking)
+            )];
+            if let Some(draft) = ctx.offer_draft.as_ref() {
+                bits.push(format!("live draft offer: {}", draft.describe()));
+            }
+            if let Some(d) = career.market.deals.iter().find(|d| d.player_id == pid && d.open()) {
+                bits.push(format!("active deal stage: {:?} ({})", d.stage, fmt_money_brief(d.offer.fee)));
+                if let Some(c) = d.counter.as_ref() {
+                    bits.push(format!("counter on table: {}", fmt_money_brief(c.fee)));
+                }
+            }
+            if let Some(fit) = crate::career::market::tac1_role_fit_for_club(world, career, p) {
+                bits.push(format!(
+                    "TAC1 fit in {}: {} ({}%{})",
+                    fit.formation,
+                    fit.best_role,
+                    fit.fit_score,
+                    if fit.dislikes_role { ", dislikes role" } else { "" }
+                ));
+            }
+            bits.push(format!("club transfer budget {}, wage room {}/wk", fmt_money_brief(budget), fmt_money_brief(wr)));
+            lines.push(format!("{verb}: Transfer Room — {}.", bits.join("; ")));
+            return lines.join("\n");
+        }
+    }
+
+    // 3. Player Comparison overlay.
     if let (Some(a), Some(b)) = (ctx.compare_a, ctx.compare_b) {
         if a != b {
             if let (Some(ba), Some(bb)) = (player_brief(world, career, a), player_brief(world, career, b)) {
@@ -755,7 +1000,7 @@ pub fn context_note(world: &World, career: &Career, conv: &Conversation, ctx: Op
         }
     }
 
-    // 3. Player Profile overlay.
+    // 4. Player Profile overlay.
     if let Some(pid) = ctx.player_id {
         if let Some(brief) = player_brief(world, career, pid) {
             lines.push(format!("{verb}: player profile of {brief}."));
@@ -763,7 +1008,7 @@ pub fn context_note(world: &World, career: &Career, conv: &Conversation, ctx: Op
         }
     }
 
-    // 4. Club Page overlay.
+    // 5. Club Page overlay.
     if let Some(cid) = ctx.club_id {
         if let Some(c) = world.club(cid) {
             lines.push(format!("{verb}: club page of {} (reputation {}).", c.name, c.reputation));
@@ -771,7 +1016,7 @@ pub fn context_note(world: &World, career: &Career, conv: &Conversation, ctx: Op
         }
     }
 
-    // 5. Active Career Screen.
+    // 6. Active Career Screen.
     let screen = ctx.screen.as_str();
     if screen.is_empty() {
         return lines.join("\n");
@@ -779,10 +1024,28 @@ pub fn context_note(world: &World, career: &Career, conv: &Conversation, ctx: Op
     let detail: Option<String> = match screen {
         "tactics" | "page:prep" | "page:style" | "page:roles" => career.clubs.get(&career.club_id).map(|cs| {
             let t = &cs.tactic;
-            format!(
+            let mut s = format!(
                 "formation {}, mentality {}, pressing {}, line height {}, tempo {}, width {}",
                 t.formation, t.instructions.mentality, t.instructions.pressing, t.instructions.line_height, t.instructions.tempo, t.instructions.width
-            )
+            );
+            // If pitching tactics to an external transfer target or his camp, show his exact TAC1 role fit.
+            let target_pid = match conv.kind {
+                Kind::Player { player } | Kind::Agent { player } | Kind::Guardian { player } => Some(player),
+                _ => None,
+            };
+            if let Some(p) = target_pid.and_then(|id| world.player(id)).filter(|p| p.club_id != Some(career.club_id)) {
+                if let Some(fit) = crate::career::market::tac1_role_fit_for_club(world, career, p) {
+                    s.push_str(&format!(
+                        "; {} fits {} role at {}% ({}{})",
+                        p.person.first_name,
+                        fit.best_role,
+                        fit.fit_score,
+                        if fit.in_formation { "spot exists in current shape" } else { "would need shape tweak" },
+                        if fit.dislikes_role { ", dislikes this role" } else { "" }
+                    ));
+                }
+            }
+            s
         }),
         "training" | "page:develop" => {
             let tom = if now_snap.tomorrow_sessions.is_empty() {

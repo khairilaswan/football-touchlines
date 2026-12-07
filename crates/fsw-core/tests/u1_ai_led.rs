@@ -290,3 +290,121 @@ fn npc_can_open_screens_and_react_to_live_board_edits() {
     assert_eq!(mgr_turn.show.as_ref().map(|s| s.target.as_str()), Some("tactics"), "manager turn records shown screen badge");
 }
 
+#[test]
+fn club_rep_transfer_talks_soften_asking_price_and_suggest_loadable_offers() {
+    use fsw_core::career::market;
+    use fsw_core::talk::actions::{self, Action};
+    use fsw_core::talk::screen::{OfferDraft, ScreenContext};
+
+    let (world, mut c, _) = setup(5109);
+    let target = world
+        .players
+        .iter()
+        .find(|p| p.club_id.is_some_and(|cid| cid != c.club_id) && p.loan.is_none() && p.value > 500_000)
+        .expect("external player with club");
+    let target_id = target.id;
+    let selling_club = target.club_id.unwrap();
+    let asking_before = market::asking_price(&world, &c, target);
+    assert!(asking_before > 0);
+
+    // 1. Enriched Prospect view exposes budget, wage room, club rep, TAC1 fit, squad fit, and permission status.
+    let pr = market::prospect(&world, &c, target_id).unwrap();
+    assert!(pr.club_rep.as_ref().is_some_and(|r| r.club_id == selling_club));
+    assert!(pr.tactical_fit.is_some(), "prospect includes TAC1 role fit");
+
+    // 2. Start a ClubRep transfer call and verify prompt & AI-led AskingPrice + SuggestOffer verdict.
+    let conv_id = chat::start(&world, &mut c, Kind::ClubRep { player: target_id, club: selling_club }).unwrap();
+    let draft1 = OfferDraft {
+        loan: false,
+        fee: (asking_before as f64 * 0.85).round() as i64,
+        installments: 1,
+        sell_on_pct: 0,
+        ..OfferDraft::default()
+    };
+    let ctx1 = ScreenContext {
+        screen: "transfers".into(),
+        prospect_id: Some(target_id),
+        offer_draft: Some(draft1.clone()),
+        user_showing: true,
+        ..ScreenContext::default()
+    };
+    let plan = chat::prepare_led_with_context(&world, &c, conv_id, "Can we structure this?", None, 1, true, None, Some(&ctx1)).unwrap();
+    assert!(plan.prompt.system.contains("suggest_offer"), "ClubRep prompt includes suggest_offer");
+    assert!(plan.prompt.system.contains("Transfer Room"), "open Transfer Room context narrated");
+
+    let ai = NpcReply {
+        reply: "Include a 15% sell-on and we can come down a touch.".into(),
+        changes: Some(serde_json::json!({
+            "asking_price": -4,
+            "suggest_offer": { "fee": "12m", "installments": 2, "sell_on_pct": 15, "label": "Compromise terms" },
+            "show_screen": { "target": format!("prospect:{}", target.person.full_name()), "reason": "Reviewing bid" }
+        })),
+        ..NpcReply::default()
+    };
+    let v1 = chat::apply_led_with_context(&world, &mut c, conv_id, "Can we structure this?", None, Some(ai), true, None, Some(&ctx1)).unwrap();
+    assert_eq!(c.talk.fee_adj(target_id), -4, "club_fee_adj updated within turn cap");
+    assert!(market::asking_price(&world, &c, target) < asking_before, "asking price actually softened");
+    let npc_turn = v1.conv.turns.last().unwrap();
+    let sug = npc_turn.suggested_offer.as_ref().expect("NPC turn attaches clickable SuggestedOffer");
+    assert_eq!(sug.player_id, target_id);
+    assert_eq!(sug.fee, 12_000_000);
+    assert_eq!(sug.installments, 2);
+    assert_eq!(sug.sell_on_pct, 15);
+    assert_eq!(npc_turn.show.as_ref().map(|s| s.target.as_str()), Some(format!("prospect:{target_id}").as_str()));
+
+    // 3. Edit the live OfferDraft beside the docked chat -> DealSnapshot diff appears in next prompt!
+    let draft2 = OfferDraft {
+        fee: draft1.fee + 2_000_000,
+        installments: 2,
+        sell_on_pct: 15,
+        ..draft1
+    };
+    let ctx2 = ScreenContext {
+        screen: "transfers".into(),
+        prospect_id: Some(target_id),
+        offer_draft: Some(draft2),
+        ..ScreenContext::default()
+    };
+    let plan2 = chat::prepare_led_with_context(&world, &c, conv_id, "How about these updated numbers?", None, 1, true, None, Some(&ctx2)).unwrap();
+    assert!(plan2.prompt.system.contains("Live change the manager just made in the Transfer Room"), "DealSnapshot diff narrated live");
+    assert!(plan2.prompt.system.contains("sell-on 0% -> 15%"), "sell-on diff captured");
+
+    // 4. PromiseHoldOffer action logs a tracked MakeBid promise and further softens stance.
+    let done = actions::perform(&world, &mut c, conv_id, Action::PromiseHoldOffer).unwrap();
+    assert!(done.conversation.conv.log.iter().any(|l| l.text.contains("within 3 days")));
+    assert!(c.talk.fee_adj(target_id) <= -4);
+}
+
+#[test]
+fn tactical_role_pitch_in_external_player_chat_boosts_transfer_interest() {
+    use fsw_core::talk::screen::ScreenContext;
+
+    let (world, mut c, _) = setup(5110);
+    let target = world
+        .players
+        .iter()
+        .find(|p| p.club_id.is_some_and(|cid| cid != c.club_id) && p.loan.is_none())
+        .expect("external player");
+    let target_id = target.id;
+
+    let conv_id = chat::start(&world, &mut c, Kind::Player { player: target_id }).unwrap();
+    let ctx = ScreenContext {
+        screen: "tactics".into(),
+        user_showing: true,
+        ..ScreenContext::default()
+    };
+    let plan = chat::prepare_led_with_context(&world, &c, conv_id, "Here is the exact tactical role we're signing you for.", None, 1, true, None, Some(&ctx)).unwrap();
+    assert!(plan.prompt.system.contains("transfer_interest"), "prompt allows transfer_interest verdict");
+    assert!(plan.prompt.system.contains("fits"), "TAC1 role fit injected when showing tactics to external target");
+
+    let ai = NpcReply {
+        reply: "That role suits my game down to the ground — I'd love to play there.".into(),
+        changes: Some(serde_json::json!({ "transfer_interest": 5, "relationship": 2 })),
+        ..NpcReply::default()
+    };
+    let v = chat::apply_led_with_context(&world, &mut c, conv_id, "Here is the exact tactical role we're signing you for.", None, Some(ai), true, None, Some(&ctx)).unwrap();
+    assert_eq!(c.talk.interest_boost(target_id), 5);
+    assert!(v.conv.turns.last().unwrap().deltas.iter().any(|(k, val)| k == "Interest" && *val == 5));
+}
+
+

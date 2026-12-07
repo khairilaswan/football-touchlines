@@ -46,6 +46,8 @@ pub enum Action {
     PromiseStaffRaise,
     /// Promise an external player's agent to submit a formal transfer bid within 14 days.
     PromiseBid,
+    /// Promise a selling club's negotiator to submit an improved transfer offer within 3 days.
+    PromiseHoldOffer,
     /// Call a club staff member or player into your office / training ground during a phone call.
     Summon,
 }
@@ -64,7 +66,7 @@ pub struct ActionDef {
 
 fn target_player(conv: &chat::Conversation) -> Option<Id> {
     match conv.kind {
-        Kind::Player { player } | Kind::Agent { player } => Some(player),
+        Kind::Player { player } | Kind::Agent { player } | Kind::ClubRep { player, .. } => Some(player),
         _ => None,
     }
 }
@@ -85,12 +87,13 @@ pub fn available(world: &World, career: &Career, conv: &chat::Conversation) -> V
     if let Some(pid) = target_player(conv) {
         let Some(p) = world.player(pid) else { return out };
         let ours = p.club_id == Some(career.club_id) && p.loan.is_none();
+        let is_club_rep = matches!(conv.kind, Kind::ClubRep { .. });
         let deal = career
             .market
             .deals
             .iter()
             .any(|d| d.player_id == pid && d.to == career.club_id && d.stage == market::Stage::PersonalTerms && d.kind != market::DealKind::Loan);
-        if ours || deal {
+        if !is_club_rep && (ours || deal) {
             let open = career.talk.negotiations.iter().any(|n| n.player == pid && n.live());
             let block = seat_block.clone().or_else(|| if ours && !open { market::renewal_blocker(world, career, pid) } else { None });
             let label = if open {
@@ -102,7 +105,7 @@ pub fn available(world: &World, career: &Career, conv: &chat::Conversation) -> V
             };
             out.push(def(Action::Negotiate, label, "Opens the contract negotiation. You can save a draft and decide later.", Some("contract"), block));
         }
-        if ours {
+        if !is_club_rep && ours {
             let who = Who::Player(pid);
             if matches!(conv.kind, Kind::Player { .. }) {
                 let block = if !career.seat.manager {
@@ -175,6 +178,20 @@ pub fn available(world: &World, career: &Career, conv: &chat::Conversation) -> V
                 Action::PromiseBid,
                 format!("Promise to bid for {}", p.person.full_name()),
                 "Commit to submitting a formal transfer bid within 14 days (builds trust; broken if you don't bid).",
+                None,
+                block,
+            ));
+        } else if !ours && !deal && matches!(conv.kind, Kind::ClubRep { .. }) {
+            let already_bid_promise = career.talk.comms.commitments.iter().any(|c| {
+                c.status == comms::CommitStatus::Open && matches!(c.spec, Some(comms::PromiseSpec::MakeBid { player: x }) if x == pid)
+            });
+            let block = seat_block
+                .clone()
+                .or_else(|| already_bid_promise.then(|| "You already promised to table an offer.".to_string()));
+            out.push(def(
+                Action::PromiseHoldOffer,
+                "Ask for 72h & promise formal bid",
+                "Commit to submitting a formal bid within 3 days (builds club-to-club goodwill and can soften their stance).",
                 None,
                 block,
             ));
@@ -523,6 +540,37 @@ pub fn perform(world: &World, career: &mut Career, conv_id: u32, action: Action)
                 LogKind::Promise,
                 &format!("We're serious about {pname} — I'll submit a formal transfer bid within two weeks."),
                 "Good to hear. Put the bid in to his club and we'll be ready to talk terms.",
+                &text,
+            );
+        }
+        Action::PromiseHoldOffer => {
+            let pid = target_player(&conv).ok_or("no player")?;
+            let pname = world.player(pid).map(|p| p.person.full_name()).unwrap_or_else(|| "the player".into());
+            let due = today.add_days(3);
+            let text = format!("Submit a formal transfer offer for {pname} within 3 days");
+            comms::commit_with_spec(
+                world,
+                career,
+                who,
+                CommitKind::Promise,
+                text.clone(),
+                Some(due),
+                Some(conv_id),
+                Some(comms::PromiseSpec::MakeBid { player: pid }),
+            );
+            relations::adjust(career, who, Who::User, scaled(3, conv.fit), scaled(2, conv.fit), 0);
+            let shifted = career.talk.shift_fee_adj(pid, -2);
+            let reply = if shifted < 0 {
+                format!("Fair enough — we'll give you 72 hours to table a formal bid for {pname}, and we can show a little flexibility if the structure is clean.")
+            } else {
+                format!("Understood — you have 72 hours to put a formal offer on the table for {pname}.")
+            };
+            log(
+                career,
+                conv_id,
+                LogKind::Promise,
+                &format!("Give us 72 hours — we'll put a formal offer on the table for {pname}."),
+                &reply,
                 &text,
             );
         }

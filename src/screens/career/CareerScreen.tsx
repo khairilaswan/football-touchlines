@@ -1,6 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, money, niceDate, ordinal } from "../../api";
-import type { CareerHeader, LiveStart, Loaded, PlayedMatch, SavedMatchInfo, ScreenContext, Stop, TalkView } from "../../types";
+import type { CareerHeader, LiveStart, Loaded, OfferDraft, PlayedMatch, SavedMatchInfo, ScreenContext, Stop, SuggestedOffer, TalkView } from "../../types";
 import Crest from "../../components/Crest";
 import PlayerProfile from "./PlayerProfile";
 import OptionsDialog from "../../ui/OptionsDialog";
@@ -123,8 +123,14 @@ export default function CareerScreen({
   const [comparePair, setComparePair] = useState<{ a: number; b?: number | null } | null>(null);
   const [deadlineOpen, setDeadlineOpen] = useState(false);
   const [quickChat, setQuickChat] = useState<TalkKind | null>(null);
-  /** A conversation handed off from a child tab into top-level docked mode so screen switches never unmount it. */
-  const [dockedChat, setDockedChat] = useState<{ id: number; kind: TalkKind; initialView: TalkView } | null>(null);
+  /** A conversation hosted in top-level docked mode beside the career workspace/modals. */
+  const [dockedChat, setDockedChat] = useState<{ id?: number; kind: TalkKind; initialView?: TalkView; nonce?: number } | null>(null);
+  /** Live Transfer Room state (open player & offer draft) shared with docked conversations. */
+  const [transferCtx, setTransferCtx] = useState<{ prospect_id: number | null; prospect_name?: string | null; offer_draft?: OfferDraft | null }>({
+    prospect_id: null,
+    prospect_name: null,
+    offer_draft: null,
+  });
   /** The screen the user was on before an NPC switched screens during a conversation. */
   const [chatReturnTo, setChatReturnTo] = useState<Tab | null>(null);
   /** True while any ChatDialog is pinned as a side drawer so the career shell reflows beside it. */
@@ -612,10 +618,20 @@ export default function CareerScreen({
 
   const parkOpenChat = () => window.dispatchEvent(new CustomEvent("fsw-park-chat"));
 
-  /** Navigates to any screen, profile, club, or player comparison requested from a conversation without parking the chat. */
+  /** Navigates to any screen, profile, club, Transfer Room, or player comparison requested from a conversation without parking the chat. */
   const openChatTarget = (target: string) => {
     const t = target.trim();
     if (!t) return;
+    if (t.startsWith("prospect:") || t.startsWith("deal:")) {
+      const id = Number(t.slice(t.indexOf(":") + 1));
+      if (Number.isFinite(id) && id > 0) {
+        setComparePair(null);
+        setPlayer(null);
+        setClubPage(null);
+        setManage(id);
+      }
+      return;
+    }
     if (t.startsWith("player:")) {
       const id = Number(t.slice(7));
       if (Number.isFinite(id) && id > 0) {
@@ -674,15 +690,19 @@ export default function CareerScreen({
     club_id: clubPage,
     compare_a: comparePair?.a ?? null,
     compare_b: comparePair?.b ?? null,
+    prospect_id: transferCtx.prospect_id ?? manage,
+    offer_draft: transferCtx.offer_draft ?? null,
   };
 
-  const activeScreenLabel = comparePair
-    ? "Player Comparison"
-    : player !== null
-      ? "Player Profile"
-      : clubPage !== null
-        ? "Club Page"
-        : (labels[tab] ?? tab);
+  const activeScreenLabel = transferCtx.prospect_id !== null
+    ? `Transfer Room${transferCtx.prospect_name ? ` · ${transferCtx.prospect_name}` : ""}`
+    : comparePair
+      ? "Player Comparison"
+      : player !== null
+        ? "Player Profile"
+        : clubPage !== null
+          ? "Club Page"
+          : (labels[tab] ?? tab);
 
   const navValue = {
     openClub: (id: number) => {
@@ -697,6 +717,10 @@ export default function CareerScreen({
     openChat: (who: Who) => {
       const kind = talkKindFor(who);
       if (kind) setQuickChat(kind);
+    },
+    openDockedChat: (kind: TalkKind) => {
+      setQuickChat(null);
+      setDockedChat({ kind, nonce: Date.now() + Math.random() });
     },
     openHoliday: () => setHolidayOpen(true),
     openCompare: (id: number, secondId?: number | null) => setComparePair({ a: id, b: secondId ?? null }),
@@ -729,6 +753,29 @@ export default function CareerScreen({
     activeScreenCtx,
     activeScreenLabel,
     setChatDockedLayout,
+    chatDocked: chatDockedLayout,
+    setTransferContext: (ctx: { prospect_id: number | null; prospect_name?: string | null; offer_draft?: OfferDraft | null }) => {
+      setTransferCtx((prev) => {
+        if (
+          prev.prospect_id === ctx.prospect_id &&
+          prev.prospect_name === ctx.prospect_name &&
+          JSON.stringify(prev.offer_draft ?? null) === JSON.stringify(ctx.offer_draft ?? null)
+        ) {
+          return prev;
+        }
+        return ctx;
+      });
+    },
+    applySuggestedOffer: (offer: SuggestedOffer) => {
+      (window as unknown as { __fswPendingOffer?: SuggestedOffer }).__fswPendingOffer = offer;
+      if (transferCtx.prospect_id !== offer.player_id && manage !== offer.player_id) {
+        setPlayer(null);
+        setClubPage(null);
+        setComparePair(null);
+        setManage(offer.player_id);
+      }
+      window.dispatchEvent(new CustomEvent("fsw-apply-offer", { detail: offer }));
+    },
   };
 
   const defaultStudioTarget: Target = header.out_of_work ? { kind: "user" } : { kind: "club", id: header.club_id };
@@ -1453,17 +1500,23 @@ export default function CareerScreen({
       )}
       {dockedChat && (
         <ChatDialog
-          key={`docked-${dockedChat.id}`}
+          key={`docked-${dockedChat.id ?? dockedChat.nonce ?? JSON.stringify(dockedChat.kind)}`}
           kind={dockedChat.kind}
           resumeId={dockedChat.id}
           initialView={dockedChat.initialView}
           initialDocked
           hostedByCareer
-          onLiveChange={reload}
+          onLiveChange={() => {
+            reload();
+            window.dispatchEvent(new CustomEvent("fsw-transfer-refresh"));
+          }}
           onClose={(changed) => {
             setDockedChat(null);
             setChatReturnTo(null);
-            if (changed) reload();
+            if (changed) {
+              reload();
+              window.dispatchEvent(new CustomEvent("fsw-transfer-refresh"));
+            }
           }}
         />
       )}

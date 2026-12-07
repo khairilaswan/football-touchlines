@@ -1406,6 +1406,33 @@ export interface Loan {
   option_to_buy: number | null;
 }
 
+export interface TacticalFit {
+  formation: string;
+  best_role: string;
+  fit_score: number;
+  in_formation: boolean;
+  dislikes_role: boolean;
+}
+
+export interface SquadFit {
+  same_pos_count: number;
+  best_ability: number | null;
+  highest_wage: number;
+}
+
+export interface ClubRepInfo {
+  club_id: Id;
+  name: string;
+  role: string;
+}
+
+export interface ConsultStaff {
+  id: Id;
+  name: string;
+  role: string;
+  whereabouts: string | null;
+}
+
 export interface Prospect {
   player: MarketPlayer;
   enquiry: Enquiry | null;
@@ -1417,6 +1444,15 @@ export interface Prospect {
   renew_blocker: string | null;
   own: boolean;
   loan: Loan | null;
+  transfer_budget?: number;
+  wage_room?: number;
+  has_permission?: boolean;
+  club_rep?: ClubRepInfo | null;
+  consult_staff?: ConsultStaff[];
+  tactical_fit?: TacticalFit | null;
+  squad_fit?: SquadFit;
+  fee_adj_pct?: number;
+  interest_boost?: number;
 }
 
 // ---- Database editor (editor.rs)
@@ -1638,7 +1674,8 @@ export type TalkKind =
   | { kind: "staff"; staff: Id }
   | { kind: "owner"; owner: Id }
   | { kind: "team" }
-  | { kind: "guardian"; player: Id };
+  | { kind: "guardian"; player: Id }
+  | { kind: "club_rep"; player: Id; club: Id };
 
 export type Approach =
   | "promise_minutes"
@@ -1675,12 +1712,37 @@ export interface ScreenCue {
   auto?: boolean;
 }
 
+export interface OfferDraft {
+  loan: boolean;
+  fee: number;
+  installments: number;
+  sell_on_pct: number;
+  buy_back_fee?: number | null;
+  loan_wage_pct: number;
+  option_to_buy?: number | null;
+  mandatory_buy?: number | null;
+}
+
+export interface SuggestedOffer {
+  player_id: Id;
+  loan: boolean;
+  fee: number;
+  installments: number;
+  sell_on_pct: number;
+  buy_back_fee?: number | null;
+  loan_wage_pct: number;
+  option_to_buy?: number | null;
+  label?: string | null;
+}
+
 export interface ScreenContext {
   screen: string;
   player_id?: Id | null;
   club_id?: Id | null;
   compare_a?: Id | null;
   compare_b?: Id | null;
+  prospect_id?: Id | null;
+  offer_draft?: OfferDraft | null;
   user_showing?: boolean;
 }
 
@@ -1700,6 +1762,8 @@ export interface Turn {
   quote?: string | null;
   /** Optional screen, player profile, or comparison pulled up during this turn. */
   show?: ScreenCue | null;
+  /** Optional transfer or loan offer proposed in chat (clickable "Load into Offer Form"). */
+  suggested_offer?: SuggestedOffer | null;
 }
 
 /** Someone in a meeting. */
