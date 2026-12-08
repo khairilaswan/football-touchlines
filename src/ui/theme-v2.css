@@ -138,9 +138,12 @@
 
 /* ----- Global V2 Shell & Architectural Polish ----- */
 [data-ui-version="v2"] body {
+  min-height: 100vh;
   background:
     radial-gradient(900px 360px at 50% -8%, var(--v2-glow), transparent 62%),
     var(--bg);
+  background-repeat: no-repeat;
+  background-attachment: fixed;
 }
 
 [data-ui-version="v2"] .shell.career > aside.sidebar {

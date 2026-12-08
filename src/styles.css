@@ -236,6 +236,8 @@ select { font: inherit; color: var(--text); background: var(--surface); border: 
 .seat-list { display: grid; gap: 8px; }
 .seat { display: flex; gap: 10px; align-items: flex-start; border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; cursor: pointer; }
 .seat.active { border-color: var(--accent); box-shadow: inset 3px 0 0 var(--accent); }
+.seat.disabled { opacity: 0.5; cursor: not-allowed; filter: grayscale(0.45); background: var(--surface-2); }
+.seat.disabled input { cursor: not-allowed; }
 .seat p { margin: 2px 0 0; }
 input[type="checkbox"], input[type="radio"], input[type="range"] { min-width: 0; padding: 0; }
 .seat input { margin-top: 3px; flex: none; }

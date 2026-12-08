@@ -2,12 +2,14 @@ import { useEffect, useState } from "react";
 import { api } from "../../api";
 import type { CareerHeader, Id, Seat, SeatOptions, StaffJob } from "../../types";
 
+import { EARLY_ACCESS_LOCK_TIP, isRoleAvailable } from "../../intro/roleOptions";
+
 type Key = "both" | "manager" | "owner" | "director" | StaffJob | "footballer" | "agent" | "journalist";
 
 const CLUB_SEATS: { key: Key; title: string; body: string }[] = [
-  { key: "both", title: "Owner and manager", body: "Run everything: the money, the stadium and the team you pick every week. Nobody can sack you." },
   { key: "manager", title: "Manager", body: "Pick the team and the tactics. The owner sets the budget and the board can sack you." },
   { key: "owner", title: "Owner", body: "Set ticket prices, budgets and invest your own money. Hire and fire the manager; the AI picks the team." },
+  { key: "both", title: "Owner and manager", body: "Run everything: the money, the stadium and the team you pick every week. Nobody can sack you." },
   {
     key: "director",
     title: "Director of football",
@@ -29,7 +31,7 @@ const PEOPLE: { key: Key; title: string; body: string }[] = [
 ];
 
 export default function NewCareerDialog({ clubId, onCancel, onStarted }: { clubId: Id; onCancel: () => void; onStarted: (h: CareerHeader) => void }) {
-  const [seat, setSeat] = useState<Key>("both");
+  const [seat, setSeat] = useState<Key>("manager");
   const [options, setOptions] = useState<SeatOptions | null>(null);
   const [person, setPerson] = useState<Id | null>(null);
   const [busy, setBusy] = useState(false);
@@ -43,6 +45,7 @@ export default function NewCareerDialog({ clubId, onCancel, onStarted }: { clubI
   }, [clubId]);
 
   const pick = (k: Key) => {
+    if (!isRoleAvailable(k)) return;
     setSeat(k);
     setPerson(null);
   };
@@ -95,15 +98,24 @@ export default function NewCareerDialog({ clubId, onCancel, onStarted }: { clubI
     <>
       <h3 className="seat-group">{title}</h3>
       <div className="seat-list">
-        {items.map((s) => (
-          <label key={s.key} className={`seat ${seat === s.key ? "active" : ""}`}>
-            <input type="radio" name="seat" checked={seat === s.key} onChange={() => pick(s.key)} />
-            <div>
-              <strong>{s.title}</strong>
-              <p className="muted small">{s.body}</p>
-            </div>
-          </label>
-        ))}
+        {items.map((s) => {
+          const available = isRoleAvailable(s.key);
+          return (
+            <label
+              key={s.key}
+              className={`seat ${available && seat === s.key ? "active" : ""} ${available ? "" : "disabled"}`}
+              aria-disabled={!available}
+              data-tip={available ? undefined : EARLY_ACCESS_LOCK_TIP}
+            >
+              <input type="radio" name="seat" checked={available && seat === s.key} disabled={!available} onChange={() => pick(s.key)} />
+              <div>
+                <strong>{s.title}</strong>
+                {!available && <span className="tag">Coming soon</span>}
+                <p className="muted small">{s.body}</p>
+              </div>
+            </label>
+          );
+        })}
       </div>
     </>
   );
@@ -112,7 +124,7 @@ export default function NewCareerDialog({ clubId, onCancel, onStarted }: { clubI
     <div className="modal-backdrop" onClick={onCancel}>
       <div className="modal wide" role="dialog" aria-label="Start a career" onClick={(e) => e.stopPropagation()}>
         <h2>Start a career</h2>
-        <p className="muted">Choose who you are. This cannot be changed later in this save.</p>
+        <p className="muted">Choose who you are. Only Manager is available in Early Access — more roles unlock in later updates.</p>
         <div className="seat-columns">
           <div>{group("Run the club", CLUB_SEATS)}</div>
           <div>

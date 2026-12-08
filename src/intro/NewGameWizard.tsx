@@ -1,8 +1,10 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, money, niceDate, ordinal } from "../api";
 import type { CareerHeader, Id, Seat, WorldSummary } from "../types";
 import Crest from "../components/Crest";
 import Face from "../components/Face";
+import Kit from "../components/Kit";
+import Icon from "../ui/icons";
 import AiSetup from "./AiSetup";
 import { introApi } from "./api";
 import type { Background, ClubChoice, Gender, LeagueChoice, Profile } from "./types";
@@ -10,26 +12,47 @@ import { BACKGROUNDS } from "./types";
 import {
   DEFAULT_WORLD_DB,
   WORLD_CHOICES,
-  WORLD_STEP_SUBTITLE,
-  worldActionLabel,
   worldBusyLabel,
-  worldReadyNote,
   worldSummaryHeadline,
   type DbKind,
 } from "./worldOptions";
+import {
+  DEFAULT_EARLY_ACCESS_ROLE,
+  EARLY_ACCESS_ROLES,
+  roleToSeat,
+  selectRole,
+  type RoleKey,
+} from "./roleOptions";
+import {
+  CHALLENGE_PRESETS,
+  applyLeaguePreset,
+  calculateAge,
+  canAdvanceStep,
+  computeSimLoad,
+  filterAndSortClubs,
+  validateProfile,
+  type ChallengePreset,
+  type ClubSort,
+  type LeaguePreset,
+} from "./wizardLogic";
 import "./intro.css";
 
-type RoleKey = "owner" | "manager" | "both";
+const WIZARD_STEPS = [
+  { id: "club", label: "Club & World", sub: "Pick your dugout" },
+  { id: "profile", label: "Manager Profile", sub: "Identity & role" },
+  { id: "sign", label: "Leagues, AI & Sign", sub: "Final terms" },
+] as const;
 
-const STEPS = ["World", "Role", "You", "Leagues", "Club", "AI", "Summary"] as const;
-
-const ROLES: { key: RoleKey; title: string; body: string }[] = [
-  { key: "manager", title: "Manager", body: "Pick the team, set the tactics and run training. The owner sets the budget, and the board can sack you." },
-  { key: "owner", title: "Owner", body: "Set prices and budgets, invest your own money, and hire or fire the manager. The AI picks the team." },
-  { key: "both", title: "Owner and manager", body: "Run everything: the money, the stadium and the team you pick every week. Nobody can sack you." },
+const SOON_ROLES = [
+  "Director of football",
+  "First-team coach",
+  "Chief scout",
+  "Head physio",
+  "Performance analyst",
+  "Footballer",
+  "Agent",
+  "Journalist",
 ];
-
-const SOON = ["Director of football", "First-team coach", "Chief scout", "Head physio", "Performance analyst", "Footballer", "Agent", "Journalist"];
 
 const GENDERS: [Gender, string][] = [
   ["male", "Man"],
@@ -38,7 +61,10 @@ const GENDERS: [Gender, string][] = [
   ["unsaid", "Prefer not to say"],
 ];
 
-const HAIR_STYLES = ["Short crop", "Buzz cut", "Crew cut", "Side parting", "Quiff", "Curly top", "Fade", "Shaved", "Messy fringe", "Afro", "Locs", "Twists", "Braids", "Receding", "Slicked back", "Long tied back", "Man bun"];
+const HAIR_STYLES = [
+  "Short crop", "Buzz cut", "Crew cut", "Side parting", "Quiff", "Curly top", "Fade", "Shaved",
+  "Messy fringe", "Afro", "Locs", "Twists", "Braids", "Receding", "Slicked back", "Long tied back", "Man bun",
+];
 const HAIR_COLOURS = ["Brown", "Dark brown", "Black", "Light brown", "Blond", "Ginger", "Grey"];
 
 const COUNTRIES = [
@@ -80,103 +106,149 @@ function blankProfile(start: string | null): Profile {
   };
 }
 
-function age(birth: string | null, today: string | null): number | null {
-  if (!birth || !today) return null;
-  const [by, bm, bd] = birth.split("-").map(Number);
-  const [ty, tm, td] = today.split("-").map(Number);
-  return ty - by - (tm < bm || (tm === bm && td < bd) ? 1 : 0);
-}
-
-/** The new-game intro, step by step. Ends with a started career. */
-export default function NewGameWizard({ onCancel, onStarted }: { onCancel: () => void; onStarted: (h: CareerHeader, summary: WorldSummary, tour: boolean) => void }) {
+/** Streamlined 3-step Contract Signing wizard with live Manager Contract Dossier. */
+export default function NewGameWizard({
+  onCancel,
+  onStarted,
+}: {
+  onCancel: () => void;
+  onStarted: (h: CareerHeader, summary: WorldSummary, tour: boolean) => void;
+}) {
   const [step, setStep] = useState(0);
+  const [maxStep, setMaxStep] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
 
-  // 1. World
+  // World & leagues
   const [db, setDb] = useState<DbKind>(DEFAULT_WORLD_DB);
   const [seed, setSeed] = useState("");
   const [world, setWorld] = useState<WorldSummary | null>(null);
   const [builtFrom, setBuiltFrom] = useState<string | null>(null);
-  // 2. Role
-  const [role, setRole] = useState<RoleKey>("manager");
-  // 3. You
-  const [profile, setProfile] = useState<Profile>(() => blankProfile(null));
-  // 4. Leagues
   const [leagues, setLeagues] = useState<LeagueChoice[]>([]);
   const [active, setActive] = useState<Set<Id>>(new Set());
-  // 5. Club
+
+  // Club browser
   const [clubs, setClubs] = useState<ClubChoice[]>([]);
   const [club, setClub] = useState<Id | null>(null);
-  const [league, setLeague] = useState<Id | "all">("all");
+  const [leagueFilter, setLeagueFilter] = useState<Id | "all">("all");
+  const [challenge, setChallenge] = useState<ChallengePreset>("all");
   const [query, setQuery] = useState("");
-  const [sort, setSort] = useState<"reputation" | "strength" | "budget" | "name">("reputation");
-  // 8. Loading
+  const [sort, setSort] = useState<ClubSort>("reputation");
+
+  // Manager profile & Early Access role
+  const [role, setRole] = useState<RoleKey>(DEFAULT_EARLY_ACCESS_ROLE);
+  const [profile, setProfile] = useState<Profile>(() => blankProfile(null));
+
+  // AI settings bridge for Step 3
+  const aiSaveRef = useRef<(() => Promise<boolean>) | null>(null);
+  const [aiSummary, setAiSummary] = useState<string>("Configured in Step 3");
+
+  // Loading & tour
   const [phase, setPhase] = useState<"wizard" | "loading" | "tour">("wizard");
   const [tip, setTip] = useState(0);
   const [started, setStarted] = useState<CareerHeader | null>(null);
 
   const today = world?.start_date ?? null;
-  const owner = role !== "manager";
   const chosen = clubs.find((c) => c.id === club) ?? null;
+
+  const loadWorldSource = useCallback(
+    async (kind: DbKind, seedInput?: string) => {
+      const targetSeed = seedInput ?? seed;
+      const targetKey = kind === "seed" ? `seed-${targetSeed}` : kind;
+      if (kind !== "pack" && world && builtFrom === targetKey) return;
+
+      setBusy(worldBusyLabel(kind));
+      setError(null);
+      try {
+        let summary: WorldSummary;
+        if (kind === "main") {
+          summary = await api.loadMainDatabase();
+        } else if (kind === "pack") {
+          const r = await api.importPack();
+          if (!r) throw new Error("No file chosen.");
+          summary = r.summary;
+        } else {
+          const num = Number(targetSeed);
+          if (targetSeed.trim() === "" || !Number.isInteger(num)) {
+            throw new Error("Enter a valid numeric world seed.");
+          }
+          summary = await api.generateWorld(num);
+        }
+        const ls = await introApi.leagues();
+        const defaultActive = applyLeaguePreset(ls, "recommended");
+        setWorld(summary);
+        setBuiltFrom(targetKey);
+        setLeagues(ls);
+        setActive(defaultActive);
+        setLeagueFilter("all");
+        setChallenge("all");
+        setClub(null);
+        setProfile((p) => (p.first_name ? p : { ...blankProfile(summary.start_date), look: p.look }));
+      } catch (e) {
+        setError(String(e));
+      } finally {
+        setBusy(null);
+      }
+    },
+    [builtFrom, seed, world],
+  );
+
+  // Auto-load the main 2026/27 database immediately on entry so players land straight in club selection.
+  useEffect(() => {
+    void loadWorldSource("main");
+    api
+      .aiSettings()
+      .then((s) => {
+        const c = s.config;
+        const p = s.catalogue.providers.find((x) => x.id === c.provider);
+        setAiSummary(
+          c.mode === "off"
+            ? "Classic written lines (no AI)"
+            : c.mode === "local"
+              ? `Local built-in (${c.local_model ?? "model"})`
+              : `${p?.name ?? c.provider} · ${c.quick_model}`,
+        );
+      })
+      .catch(() => setAiSummary("Classic written lines"));
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Load clubs for all playable leagues in Step 1 so the player can pick any playable club freely;
+  // picking a club automatically activates its league.
+  const playableLeagueIds = useMemo(
+    () => leagues.filter((l) => l.playable).map((l) => l.id),
+    [leagues],
+  );
+
+  useEffect(() => {
+    if (!world || playableLeagueIds.length === 0) return;
+    introApi
+      .clubs(playableLeagueIds)
+      .then((list) => {
+        setClubs(list);
+        setClub((prev) => {
+          if (prev !== null && list.some((x) => x.id === prev)) return prev;
+          return list[0]?.id ?? null;
+        });
+      })
+      .catch((e) => setError(String(e)));
+  }, [world, playableLeagueIds]);
+
+  // Ensure the selected club's league is always active.
+  useEffect(() => {
+    if (!chosen) return;
+    setActive((prev) => {
+      if (prev.has(chosen.competition_id)) return prev;
+      const next = new Set(prev);
+      next.add(chosen.competition_id);
+      return next;
+    });
+  }, [chosen]);
 
   useEffect(() => {
     if (phase !== "loading") return;
     const t = window.setInterval(() => setTip((n) => (n + 1) % TIPS.length), 3500);
     return () => window.clearInterval(t);
   }, [phase]);
-
-  // The clubs on offer follow the active leagues.
-  useEffect(() => {
-    if (!world || active.size === 0) return;
-    introApi
-      .clubs([...active])
-      .then((c) => {
-        setClubs(c);
-        if (club !== null && !c.some((x) => x.id === club)) setClub(null);
-      })
-      .catch((e) => setError(String(e)));
-  }, [world, active]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  async function guard(label: string, task: () => Promise<void>) {
-    setBusy(label);
-    setError(null);
-    try {
-      await task();
-    } catch (e) {
-      setError(String(e));
-    } finally {
-      setBusy(null);
-    }
-  }
-
-  const dbKey = db === "seed" ? `seed-${seed}` : db;
-  const seedValid = db !== "seed" || (seed.trim() !== "" && Number.isInteger(Number(seed)));
-
-  /** Loads or builds the world, then loads its leagues. */
-  const buildWorld = () =>
-    guard(worldBusyLabel(db), async () => {
-      if (!world || builtFrom !== dbKey || db === "pack") {
-        let summary: WorldSummary;
-        if (db === "main") {
-          summary = await api.loadMainDatabase();
-        } else if (db === "pack") {
-          const r = await api.importPack();
-          if (!r) throw new Error("No file chosen.");
-          summary = r.summary;
-        } else {
-          summary = await api.generateWorld(Number(seed));
-        }
-        const ls = await introApi.leagues();
-        setWorld(summary);
-        setBuiltFrom(dbKey);
-        setLeagues(ls);
-        setActive(new Set(ls.filter((l) => l.default_on).map((l) => l.id)));
-        setClub(null);
-        if (!profile.first_name) setProfile((p) => ({ ...blankProfile(summary.start_date), look: p.look }));
-      }
-      setStep(1);
-    });
 
   const nations = useMemo(() => {
     const out: { code: string; name: string; rows: LeagueChoice[] }[] = [];
@@ -188,48 +260,82 @@ export default function NewGameWizard({ onCancel, onStarted }: { onCancel: () =>
     return out;
   }, [leagues]);
 
-  const activeRows = leagues.filter((l) => active.has(l.id));
-  const activePlayers = activeRows.reduce((n, l) => n + l.players, 0);
-  const allPlayers = leagues.reduce((n, l) => n + l.players, 0);
+  const activeRows = useMemo(() => leagues.filter((l) => active.has(l.id)), [leagues, active]);
+  const simLoad = useMemo(() => computeSimLoad(activeRows, leagues), [activeRows, leagues]);
   const playableOn = activeRows.some((l) => l.playable);
-  const toggle = (ids: Id[], on: boolean) =>
+
+  const toggleLeagues = (ids: Id[], on: boolean) =>
     setActive((s) => {
       const next = new Set(s);
-      ids.forEach((id) => (on ? next.add(id) : next.delete(id)));
+      for (const id of ids) {
+        if (!on && chosen && id === chosen.competition_id) continue;
+        if (on) next.add(id);
+        else next.delete(id);
+      }
       return next;
     });
 
-  const shown = clubs
-    .filter((c) => league === "all" || c.competition_id === league)
-    .filter((c) => !query.trim() || `${c.name} ${c.town}`.toLowerCase().includes(query.trim().toLowerCase()))
-    .sort((a, b) =>
-      sort === "name"
-        ? a.name.localeCompare(b.name)
-        : sort === "strength"
-          ? b.squad_strength - a.squad_strength
-          : sort === "budget"
-            ? b.transfer_budget - a.transfer_budget
-            : b.reputation - a.reputation,
-    );
+  const shownClubs = useMemo(
+    () => filterAndSortClubs(clubs, { league: leagueFilter, query, challenge, sort }),
+    [clubs, leagueFilter, query, challenge, sort],
+  );
 
-  const profileError = (() => {
-    if (!profile.first_name.trim() || !profile.last_name.trim()) return "Give your first and last name.";
-    const a = age(profile.birth_date, today);
-    if (a !== null && (a < 18 || a > 90)) return "You must be between 18 and 90 when the game starts.";
-    return null;
-  })();
-
-  const seat = (): Seat => ({ owner: role !== "manager", manager: role !== "owner" });
+  const profileError = useMemo(() => validateProfile(profile, today), [profile, today]);
+  const managerAge = calculateAge(profile.birth_date, today);
   const fullName = `${profile.first_name.trim()} ${profile.last_name.trim()}`.trim();
+  const seat = (): Seat => roleToSeat(role);
 
-  const start = async () => {
-    if (!chosen || !world) return;
-    setPhase("loading");
+  const validationState = {
+    hasWorld: Boolean(world),
+    hasClub: chosen !== null,
+    profileError,
+    hasPlayableLeague: playableOn,
+  };
+
+  const stepCheck = canAdvanceStep(step, validationState);
+  const canSignContract = canAdvanceStep(2, validationState).valid;
+  const stepDone = [
+    Boolean(world && chosen),
+    profileError === null,
+    playableOn && maxStep >= 2,
+  ];
+
+  const goToStep = (nextStep: number) => {
     setError(null);
+    setStep(nextStep);
+    setMaxStep((m) => Math.max(m, nextStep));
+    window.scrollTo({ top: 0, behavior: "instant" as ScrollBehavior });
+  };
+
+  const handleDbSwitch = (kind: DbKind) => {
+    setDb(kind);
+    setError(null);
+    if (kind === "main") {
+      void loadWorldSource("main");
+    }
+  };
+
+  const handleAiSaveReady = useCallback((saveFn: () => Promise<boolean>, summary: string) => {
+    aiSaveRef.current = saveFn;
+    setAiSummary(summary);
+  }, []);
+
+  const signContract = async () => {
+    if (!chosen || !world || !canSignContract) return;
+    setError(null);
+    if (aiSaveRef.current) {
+      const saved = await aiSaveRef.current();
+      if (!saved) return;
+    }
+    setPhase("loading");
     try {
       const p: Profile = { ...profile, nationality: profile.nationality.trim() || profile.birth_country };
-      // Keep the loading screen up long enough to read a tip.
-      const [h] = await Promise.all([introApi.start(chosen.id, seat(), p, [...active]), new Promise((r) => window.setTimeout(r, 2500))]);
+      const finalActive = new Set(active);
+      finalActive.add(chosen.competition_id);
+      const [h] = await Promise.all([
+        introApi.start(chosen.id, seat(), p, [...finalActive]),
+        new Promise((r) => window.setTimeout(r, 2200)),
+      ]);
       setStarted(h);
       setPhase("tour");
     } catch (e) {
@@ -240,485 +346,833 @@ export default function NewGameWizard({ onCancel, onStarted }: { onCancel: () =>
 
   if (phase === "loading" || (phase === "tour" && started)) {
     return (
-      <main className="intro loading-screen">
-        {phase === "loading" ? (
-          <>
-            {chosen && <Crest seed={chosen.kit.crest} primary={chosen.kit.primary} secondary={chosen.kit.secondary} code={chosen.kit.code} size={96} />}
-            <h1>Setting up your first season</h1>
-            <p className="muted">Drawing fixtures, briefing the staff and filling your diary…</p>
-            <div className="spinner" aria-hidden />
-            <p className="tip" key={tip}>
-              <strong>Tip.</strong> {TIPS[tip]}
-            </p>
-          </>
-        ) : (
-          started &&
-          world && (
+      <main className="stage-screen stage-loading" data-screen={phase === "loading" ? "career-loading" : "career-welcome"}>
+        <div className="stage-bg" aria-hidden="true">
+          <img src="/v2/stadium.jpg" alt="" className="stage-photo is-active" />
+          <div className="stage-scrim stage-scrim-dense" />
+        </div>
+        <div className="loading-card">
+          {phase === "loading" ? (
             <>
-              <Face look={{ ...profile.look, build: "athletic" }} size={110} shirt={chosen?.kit.primary} collar={chosen?.kit.secondary} />
-              <h1>Welcome to {started.club}, {profile.first_name}</h1>
-              <p className="muted">Your assistant can show you around your first day. It takes a minute.</p>
-              <div className="row tight">
-                <button onClick={() => onStarted(started, world, true)}>Show me around</button>
-                <button className="secondary" onClick={() => onStarted(started, world, false)}>
-                  Skip the tour
-                </button>
+              {chosen && (
+                <Crest
+                  seed={chosen.kit.crest}
+                  primary={chosen.kit.primary}
+                  secondary={chosen.kit.secondary}
+                  code={chosen.kit.code}
+                  size={96}
+                />
+              )}
+              <div className="stage-kicker">
+                <span>Contract Signed</span>
+                <span aria-hidden="true">·</span>
+                <span>{chosen?.name}</span>
               </div>
+              <h1>Setting up your first season</h1>
+              <p className="stage-lead">Drawing fixtures, briefing the backroom staff and preparing your inbox…</p>
+              <div className="spinner" aria-hidden="true" />
+              <p className="tip" key={tip}>
+                <strong>Touchline tip.</strong> {TIPS[tip]}
+              </p>
             </>
-          )
-        )}
+          ) : (
+            started &&
+            world && (
+              <>
+                <Face
+                  look={{ ...profile.look, build: "athletic" }}
+                  size={112}
+                  shirt={chosen?.kit.primary}
+                  collar={chosen?.kit.secondary}
+                />
+                <div className="stage-kicker">
+                  <span>First Day at the Club</span>
+                  <span aria-hidden="true">·</span>
+                  <span>{started.club}</span>
+                </div>
+                <h1>Welcome to {started.club}, {profile.first_name}</h1>
+                <p className="stage-lead">
+                  Your assistant is waiting outside your office to walk you through your first morning. It takes a minute.
+                </p>
+                <div className="row tight">
+                  <button type="button" onClick={() => onStarted(started, world, true)}>
+                    Show me around
+                  </button>
+                  <button type="button" className="secondary" onClick={() => onStarted(started, world, false)}>
+                    Skip the tour
+                  </button>
+                </div>
+              </>
+            )
+          )}
+        </div>
       </main>
     );
   }
 
-  const next = () => {
-    setError(null);
-    setStep((s) => s + 1);
-  };
   const back = () => {
     setError(null);
     if (step === 0) onCancel();
-    else setStep((s) => s - 1);
+    else goToStep(step - 1);
   };
-  const canNext = [seedValid, true, !profileError, playableOn, club !== null, true, true][step];
+
+  const next = () => {
+    if (!stepCheck.valid) return;
+    goToStep(Math.min(2, step + 1));
+  };
+
+  const seedValid = seed.trim() !== "" && Number.isInteger(Number(seed));
 
   return (
-    <main className="intro">
-      <header className="intro-head">
-        <h1>New game</h1>
-        <ol className="steps" aria-label="Steps">
-          {STEPS.map((s, i) => (
-            <li key={s} className={i === step ? "on" : i < step ? "done" : ""}>
-              <button className="link" disabled={i > step || busy !== null} onClick={() => setStep(i)}>
-                <span className="n">{i + 1}</span> {s}
-              </button>
-            </li>
-          ))}
-        </ol>
+    <main className="wizard-screen" data-screen="contract-wizard">
+      <header className="wizard-banner">
+        <div className="wizard-banner-bg" aria-hidden="true">
+          <img src="/v2/office.jpg" alt="" />
+          <div className="wizard-banner-scrim" />
+        </div>
+        <div className="wizard-banner-inner">
+          <div className="wizard-banner-top">
+            <button type="button" className="stage-back-btn" disabled={busy !== null} onClick={onCancel}>
+              ← Title screen
+            </button>
+            <div className="wizard-banner-title">
+              <div className="stage-kicker">
+                <span>New Career</span>
+                <span aria-hidden="true">·</span>
+                <span>Early Access Manager</span>
+              </div>
+              <h1>Contract Signing</h1>
+            </div>
+          </div>
+
+          <nav className="wizard-stepper" aria-label="Contract steps">
+            {WIZARD_STEPS.map((s, idx) => {
+              const isCurrent = idx === step;
+              const isDone = stepDone[idx] && idx !== step;
+              const canJump = busy === null && (idx === 0 || (idx === 1 && Boolean(world && chosen)) || (idx === 2 && Boolean(world && chosen)));
+              return (
+                <button
+                  key={s.id}
+                  type="button"
+                  className={`wizard-step ${isCurrent ? "is-current" : ""} ${isDone ? "is-done" : ""}`}
+                  aria-current={isCurrent ? "step" : undefined}
+                  disabled={!canJump}
+                  onClick={() => goToStep(idx)}
+                >
+                  <span className="wizard-step-num">{isDone ? "✓" : idx + 1}</span>
+                  <span className="wizard-step-text">
+                    <strong>{s.label}</strong>
+                    <small>{s.sub}</small>
+                  </span>
+                </button>
+              );
+            })}
+          </nav>
+        </div>
       </header>
 
-      <section className="intro-body">
-        {step === 0 && (
-          <>
-            <h2>Choose your world</h2>
-            <p className="muted">{WORLD_STEP_SUBTITLE}</p>
-            <div className="choice-grid three">
-              {WORLD_CHOICES.map((opt) => (
-                <button key={opt.key} className={`choice ${db === opt.key ? "active" : ""}`} onClick={() => setDb(opt.key)} aria-pressed={db === opt.key}>
-                  <strong>{opt.title}</strong>
-                  <span className="small muted">{opt.description}</span>
-                </button>
-              ))}
-            </div>
-            {db === "seed" && (
-              <label className="field">
-                <span>Seed</span>
-                <input autoFocus placeholder="For example 2026" inputMode="numeric" value={seed} onChange={(e) => setSeed(e.target.value.replace(/[^0-9]/g, ""))} />
-              </label>
-            )}
-            {world && builtFrom === dbKey && db !== "pack" && <p className="small muted">{worldReadyNote(db, world)}</p>}
-          </>
-        )}
-
-        {step === 1 && (
-          <>
-            <h2>Choose your role</h2>
-            <p className="muted">Who are you at the club? This stays the same for the whole save.</p>
-            <div className="choice-grid three">
-              {ROLES.map((r) => (
-                <button key={r.key} className={`choice ${role === r.key ? "active" : ""}`} onClick={() => setRole(r.key)} aria-pressed={role === r.key}>
-                  <strong>{r.title}</strong>
-                  <span className="small muted">{r.body}</span>
-                </button>
-              ))}
-            </div>
-            <h3 className="soon-head">More roles</h3>
-            <div className="soon-list">
-              {SOON.map((s) => (
-                <span key={s} className="choice disabled" aria-disabled data-tip="Coming in a later update">
-                  <strong>{s}</strong>
-                  <span className="tag">Coming soon</span>
-                </span>
-              ))}
-            </div>
-          </>
-        )}
-
-        {step === 2 && (
-          <>
-            <h2>About you</h2>
-            <div className="profile-form">
-              <div className="avatar-col">
-                <Face look={{ ...profile.look, build: "athletic" }} size={140} />
-                <button className="secondary small" onClick={() => setProfile({ ...profile, look: shuffleLook() })}>
-                  Shuffle face
-                </button>
-                <label className="field">
-                  <span>Skin tone</span>
-                  <input type="range" min={1} max={6} value={profile.look.skin_tone} onChange={(e) => setProfile({ ...profile, look: { ...profile.look, skin_tone: Number(e.target.value) } })} />
-                </label>
-                <label className="field">
-                  <span>Hair</span>
-                  <select value={profile.look.hair_style} onChange={(e) => setProfile({ ...profile, look: { ...profile.look, hair_style: e.target.value } })}>
-                    {HAIR_STYLES.map((h) => (
-                      <option key={h}>{h}</option>
-                    ))}
-                  </select>
-                </label>
-                <label className="field">
-                  <span>Hair colour</span>
-                  <select value={profile.look.hair_colour} onChange={(e) => setProfile({ ...profile, look: { ...profile.look, hair_colour: e.target.value } })}>
-                    {HAIR_COLOURS.map((h) => (
-                      <option key={h}>{h}</option>
-                    ))}
-                  </select>
-                </label>
-              </div>
-              <div className="fields-col">
-                <div className="field-row">
-                  <label className="field">
-                    <span>First name</span>
-                    <input autoFocus maxLength={40} value={profile.first_name} onChange={(e) => setProfile({ ...profile, first_name: e.target.value })} />
-                  </label>
-                  <label className="field">
-                    <span>Last name</span>
-                    <input maxLength={40} value={profile.last_name} onChange={(e) => setProfile({ ...profile, last_name: e.target.value })} />
-                  </label>
-                </div>
-                <div className="field-row">
-                  <label className="field">
-                    <span>Date of birth</span>
-                    <input type="date" value={profile.birth_date ?? ""} onChange={(e) => setProfile({ ...profile, birth_date: e.target.value || null })} />
-                  </label>
-                  <label className="field">
-                    <span>Gender</span>
-                    <select value={profile.gender} onChange={(e) => setProfile({ ...profile, gender: e.target.value as Gender })}>
-                      {GENDERS.map(([k, t]) => (
-                        <option key={k} value={k}>
-                          {t}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                  {age(profile.birth_date, today) !== null && <span className="small muted age">Age {age(profile.birth_date, today)} when the game starts</span>}
-                </div>
-                <div className="field-row">
-                  <label className="field">
-                    <span>Place of birth: city or town</span>
-                    <input maxLength={60} placeholder="For example Leeds" value={profile.birth_city} onChange={(e) => setProfile({ ...profile, birth_city: e.target.value })} />
-                  </label>
-                  <label className="field">
-                    <span>Country</span>
-                    <input list="intro-countries" maxLength={60} value={profile.birth_country} onChange={(e) => setProfile({ ...profile, birth_country: e.target.value })} />
-                  </label>
-                  <label className="field">
-                    <span>Nationality</span>
-                    <input list="intro-countries" maxLength={60} placeholder={profile.birth_country || "Same as birth"} value={profile.nationality} onChange={(e) => setProfile({ ...profile, nationality: e.target.value })} />
-                  </label>
-                  <datalist id="intro-countries">
-                    {COUNTRIES.map((c) => (
-                      <option key={c} value={c} />
-                    ))}
-                  </datalist>
-                </div>
-                <h3>Background</h3>
-                <div className="choice-grid two">
-                  {BACKGROUNDS.map((b) => (
-                    <button key={b.key} className={`choice ${profile.background === b.key ? "active" : ""}`} onClick={() => setProfile({ ...profile, background: b.key as Background })} aria-pressed={profile.background === b.key}>
-                      <strong>{b.title}</strong>
-                      <span className="small muted">{b.body}</span>
-                    </button>
-                  ))}
-                </div>
-                <p className="small muted">Your background sets your starting reputation and savings. More effects come later.</p>
-              </div>
-            </div>
-          </>
-        )}
-
-        {step === 3 && (
-          <>
-            <h2>Active leagues</h2>
-            <p>
-              Active leagues are fully simulated, with every club's transfers, scouting and stats run in full detail. Other leagues still play every
-              match in the background, more lightly.
-            </p>
-            <p className="small muted">
-              Fewer active leagues run faster. Recommended: the leagues of the country you will play in. Your own club's league is always active.
-            </p>
-            <div className="row tight">
-              <button className="secondary small" onClick={() => setActive(new Set(leagues.filter((l) => l.default_on).map((l) => l.id)))}>
-                Recommended
-              </button>
-              <button className="secondary small" onClick={() => setActive(new Set(leagues.map((l) => l.id)))}>
-                All leagues
-              </button>
-            </div>
-            <div className="nation-grid">
-              {nations.map((n) => {
-                const ids = n.rows.map((r) => r.id);
-                const on = ids.filter((id) => active.has(id)).length;
-                return (
-                  <div key={n.code} className="card nation-card">
-                    <label className="check nation-head">
-                      <input
-                        type="checkbox"
-                        checked={on === ids.length}
-                        ref={(el) => el && (el.indeterminate = on > 0 && on < ids.length)}
-                        onChange={(e) => toggle(ids, e.target.checked)}
-                      />
-                      <strong>{n.name}</strong>
-                      {n.rows.some((r) => r.default_on) && <span className="tag">Recommended</span>}
-                    </label>
-                    <ul className="plain">
-                      {n.rows.map((l) => (
-                        <li key={l.id}>
-                          <label className="check">
-                            <input type="checkbox" checked={active.has(l.id)} onChange={(e) => toggle([l.id], e.target.checked)} />
-                            <span>
-                              {l.name}
-                              <span className="small muted">
-                                {" "}
-                                · {l.clubs} clubs{l.playable ? "" : " · cannot be managed"}
-                              </span>
-                            </span>
-                          </label>
-                        </li>
-                      ))}
-                    </ul>
+      <div className="wizard-workspace">
+        <section className="wizard-main" aria-label={WIZARD_STEPS[step].label}>
+          {step === 0 && (
+            <div className="wizard-section">
+              <div className="world-source-bar">
+                <div className="world-source-head">
+                  <div>
+                    <h2>1. Choose your club</h2>
+                    <p className="muted small">
+                      {world
+                        ? `${worldSummaryHeadline(db, world.seed, niceDate(world.start_date))} · ${world.clubs.toLocaleString()} clubs · ${world.players.toLocaleString()} players`
+                        : busy || "Preparing the 2026/27 football world…"}
+                    </p>
                   </div>
-                );
-              })}
-            </div>
-            <div className="meter-line">
-              <span className="small">
-                {activeRows.length} of {leagues.length} leagues active · {activePlayers.toLocaleString()} of {allPlayers.toLocaleString()} players simulated in full
-              </span>
-              <span className="track">
-                <span className="fill" style={{ width: `${allPlayers ? (100 * activePlayers) / allPlayers : 0}%` }} />
-              </span>
-            </div>
-            {!playableOn && <p className="error small">Pick at least one league whose clubs can be managed.</p>}
-          </>
-        )}
+                  <div className="world-source-seg" role="group" aria-label="World database source">
+                    {WORLD_CHOICES.map((opt) => (
+                      <button
+                        key={opt.key}
+                        type="button"
+                        className={`seg-btn ${db === opt.key ? "is-active" : ""}`}
+                        aria-pressed={db === opt.key}
+                        disabled={busy !== null}
+                        onClick={() => handleDbSwitch(opt.key)}
+                      >
+                        {opt.key === "main" ? "2026/27 DB" : opt.key === "seed" ? "Custom seed" : "World pack"}
+                      </button>
+                    ))}
+                  </div>
+                </div>
 
-        {step === 4 && (
-          <>
-            <div className="row spread">
-              <h2>Choose your club</h2>
-              <button
-                className="secondary"
-                disabled={shown.length === 0}
-                onClick={() => {
-                  const pickOne = shown[Math.floor(Math.random() * shown.length)];
-                  if (pickOne) setClub(pickOne.id);
-                }}
-              >
-                Surprise me
-              </button>
-            </div>
-            <div className="row tight wrap club-filters">
-              <select value={league} onChange={(e) => setLeague(e.target.value === "all" ? "all" : Number(e.target.value))} aria-label="League">
-                <option value="all">All active leagues</option>
-                {activeRows
-                  .filter((l) => l.playable)
-                  .map((l) => (
-                    <option key={l.id} value={l.id}>
-                      {l.name} ({l.nation_name})
-                    </option>
-                  ))}
-              </select>
-              <input placeholder="Search clubs or towns" value={query} onChange={(e) => setQuery(e.target.value)} />
-              <select value={sort} onChange={(e) => setSort(e.target.value as typeof sort)} aria-label="Sort">
-                <option value="reputation">Biggest first</option>
-                <option value="strength">Strongest squad</option>
-                <option value="budget">Biggest budget</option>
-                <option value="name">Name</option>
-              </select>
-              <span className="small muted">{shown.length} clubs</span>
-            </div>
-            <div className="club-pick">
-              <ul className="club-list">
-                {shown.map((c) => (
-                  <li key={c.id}>
-                    <button className={`club-row ${club === c.id ? "active" : ""}`} onClick={() => setClub(c.id)} aria-pressed={club === c.id}>
-                      <Crest seed={c.kit.crest} primary={c.kit.primary} secondary={c.kit.secondary} code={c.kit.code} size={28} />
-                      <span className="grow">
-                        <strong>{c.name}</strong>
-                        <small className="muted">
-                          {c.competition} · expected {ordinal(c.expected_position)}
-                        </small>
-                      </span>
-                      <small className="muted">{owner ? money(c.price) : money(c.transfer_budget)}</small>
+                {db === "seed" && (
+                  <div className="world-source-inline">
+                    <label className="field grow">
+                      <span className="small muted">Fictional world seed</span>
+                      <input
+                        placeholder="Enter a number, e.g. 2026"
+                        inputMode="numeric"
+                        value={seed}
+                        onChange={(e) => setSeed(e.target.value.replace(/[^0-9]/g, ""))}
+                      />
+                    </label>
+                    <button
+                      type="button"
+                      disabled={busy !== null || !seedValid}
+                      onClick={() => void loadWorldSource("seed", seed)}
+                    >
+                      {busy ? "Building…" : "Build world"}
                     </button>
-                  </li>
-                ))}
-              </ul>
-              <div className="club-card card">
-                {chosen ? (
-                  <>
-                    <div className="row tight">
-                      <Crest seed={chosen.kit.crest} primary={chosen.kit.primary} secondary={chosen.kit.secondary} code={chosen.kit.code} size={56} />
-                      <div>
-                        <h3>{chosen.name}</h3>
-                        <p className="small muted">
-                          {chosen.town}, {chosen.nation_name} · {chosen.competition}
-                        </p>
-                      </div>
-                    </div>
-                    <dl className="facts">
-                      <dt>The board expects</dt>
-                      <dd>
-                        {chosen.expectation} ({ordinal(chosen.expected_position)} of {chosen.league_size})
-                      </dd>
-                      <dt>Squad strength</dt>
-                      <dd>
-                        <span className="track inline">
-                          <span className="fill" style={{ width: `${chosen.squad_strength}%` }} />
-                        </span>{" "}
-                        {chosen.squad_strength}
-                      </dd>
-                      <dt>Squad value</dt>
-                      <dd>{money(chosen.squad_value)}</dd>
-                      <dt>Transfer budget</dt>
-                      <dd>{money(chosen.transfer_budget)}</dd>
-                      <dt>Wage budget</dt>
-                      <dd>{money(chosen.wage_budget)} a week</dd>
-                      <dt>Stadium</dt>
-                      <dd>
-                        {chosen.stadium}, {chosen.capacity.toLocaleString()} seats
-                      </dd>
-                      <dt>Reputation</dt>
-                      <dd>{chosen.reputation} / 100</dd>
-                      {owner && (
-                        <>
-                          <dt>Bank balance</dt>
-                          <dd className={chosen.balance < 0 ? "negative" : ""}>{money(chosen.balance)}</dd>
-                          <dt>Your money for the club</dt>
-                          <dd>{money(chosen.owner_wealth)}</dd>
-                          <dt>Price to buy (estimate)</dt>
-                          <dd>{money(chosen.price)}</dd>
-                        </>
-                      )}
-                    </dl>
-                  </>
-                ) : (
-                  <p className="muted">Pick a club to see the board's expectations, the budget, the stadium and the squad.</p>
+                  </div>
+                )}
+
+                {db === "pack" && (
+                  <div className="world-source-inline">
+                    <span className="small muted">Load a custom <code>.json</code> or <code>.rar</code> database exported from the editor.</span>
+                    <button
+                      type="button"
+                      disabled={busy !== null}
+                      onClick={() => void loadWorldSource("pack")}
+                    >
+                      {busy ? "Importing…" : "Choose pack file…"}
+                    </button>
+                  </div>
                 )}
               </div>
+
+              <div className="challenge-strip" role="group" aria-label="Challenge presets">
+                {CHALLENGE_PRESETS.map((p) => (
+                  <button
+                    key={p.key}
+                    type="button"
+                    className={`challenge-btn ${challenge === p.key ? "is-active" : ""}`}
+                    aria-pressed={challenge === p.key}
+                    title={p.hint}
+                    onClick={() => setChallenge(p.key)}
+                  >
+                    {p.label}
+                  </button>
+                ))}
+                <button
+                  type="button"
+                  className="secondary small surprise-btn"
+                  disabled={shownClubs.length === 0}
+                  onClick={() => {
+                    const pickOne = shownClubs[Math.floor(Math.random() * shownClubs.length)];
+                    if (pickOne) setClub(pickOne.id);
+                  }}
+                >
+                  Surprise me
+                </button>
+              </div>
+
+              <div className="club-filter-bar">
+                <select
+                  value={leagueFilter}
+                  onChange={(e) => setLeagueFilter(e.target.value === "all" ? "all" : Number(e.target.value))}
+                  aria-label="Filter by league"
+                >
+                  <option value="all">All playable leagues</option>
+                  {leagues
+                    .filter((l) => l.playable)
+                    .map((l) => (
+                      <option key={l.id} value={l.id}>
+                        {l.name} ({l.nation_name})
+                      </option>
+                    ))}
+                </select>
+                <input
+                  type="search"
+                  aria-label="Search clubs or towns"
+                  placeholder="Search clubs, towns or leagues…"
+                  value={query}
+                  onChange={(e) => setQuery(e.target.value)}
+                />
+                <select value={sort} onChange={(e) => setSort(e.target.value as ClubSort)} aria-label="Sort clubs">
+                  <option value="reputation">Biggest reputation</option>
+                  <option value="strength">Strongest squad</option>
+                  <option value="budget">Biggest budget</option>
+                  <option value="name">Club name A–Z</option>
+                </select>
+                <span className="small muted club-count">{shownClubs.length} clubs</span>
+              </div>
+
+              {busy && clubs.length === 0 ? (
+                <div className="wizard-empty-card">
+                  <div className="spinner" aria-hidden="true" />
+                  <p className="muted">{busy}</p>
+                </div>
+              ) : (
+                <div className="club-browser-grid">
+                  <ul className="club-list-v2" aria-label="Available clubs">
+                    {shownClubs.length === 0 ? (
+                      <li className="club-list-empty">
+                        <p className="muted small">No clubs match your current filters.</p>
+                        <button
+                          type="button"
+                          className="secondary small"
+                          onClick={() => {
+                            setLeagueFilter("all");
+                            setChallenge("all");
+                            setQuery("");
+                          }}
+                        >
+                          Reset filters
+                        </button>
+                      </li>
+                    ) : (
+                      shownClubs.map((c) => {
+                        const isSelected = club === c.id;
+                        return (
+                          <li key={c.id}>
+                            <button
+                              type="button"
+                              className={`club-row-v2 ${isSelected ? "is-selected" : ""}`}
+                              aria-pressed={isSelected}
+                              onClick={() => setClub(c.id)}
+                            >
+                              <Crest
+                                seed={c.kit.crest}
+                                primary={c.kit.primary}
+                                secondary={c.kit.secondary}
+                                code={c.kit.code}
+                                size={30}
+                              />
+                              <span className="club-row-info">
+                                <strong>{c.name}</strong>
+                                <small className="muted">
+                                  {c.competition} · Forecast {ordinal(c.expected_position)}
+                                </small>
+                              </span>
+                              <span className="club-row-nums">
+                                <strong className="num">{money(c.transfer_budget)}</strong>
+                                <small className="muted num">OVR {c.squad_strength}</small>
+                              </span>
+                            </button>
+                          </li>
+                        );
+                      })
+                    )}
+                  </ul>
+
+                  <div className="club-dossier-card">
+                    {chosen ? (
+                      <>
+                        <div className="club-dossier-head">
+                          <div className="club-dossier-marks">
+                            <Crest
+                              seed={chosen.kit.crest}
+                              primary={chosen.kit.primary}
+                              secondary={chosen.kit.secondary}
+                              code={chosen.kit.code}
+                              size={54}
+                            />
+                            <Kit
+                              primary={chosen.kit.primary}
+                              secondary={chosen.kit.secondary}
+                              pattern={chosen.kit.pattern}
+                              size={44}
+                            />
+                          </div>
+                          <div>
+                            <span className="dossier-kicker">
+                              {chosen.competition} · {chosen.nation_name}
+                            </span>
+                            <h3>{chosen.name}</h3>
+                            <p className="small muted">
+                              {chosen.stadium} ({chosen.capacity.toLocaleString()} seats) · {chosen.town}
+                            </p>
+                          </div>
+                        </div>
+
+                        <div className="club-expectation-box">
+                          <span className="dossier-kicker">Board expectation</span>
+                          <strong>
+                            {chosen.expectation} · Forecast {ordinal(chosen.expected_position)} of {chosen.league_size}
+                          </strong>
+                        </div>
+
+                        <dl className="club-dossier-metrics">
+                          <div>
+                            <dt>Squad strength</dt>
+                            <dd className="num">
+                              <span className="track inline">
+                                <span className="fill" style={{ width: `${chosen.squad_strength}%` }} />
+                              </span>{" "}
+                              {chosen.squad_strength}/100
+                            </dd>
+                          </div>
+                          <div>
+                            <dt>Club reputation</dt>
+                            <dd className="num">{chosen.reputation}/100</dd>
+                          </div>
+                          <div>
+                            <dt>Transfer budget</dt>
+                            <dd className="num">{money(chosen.transfer_budget)}</dd>
+                          </div>
+                          <div>
+                            <dt>Wage budget</dt>
+                            <dd className="num">{money(chosen.wage_budget)}/wk</dd>
+                          </div>
+                          <div>
+                            <dt>Squad value</dt>
+                            <dd className="num">{money(chosen.squad_value)}</dd>
+                          </div>
+                          <div>
+                            <dt>Club balance</dt>
+                            <dd className={`num ${chosen.balance < 0 ? "negative" : ""}`}>{money(chosen.balance)}</dd>
+                          </div>
+                        </dl>
+                      </>
+                    ) : (
+                      <div className="wizard-empty-card">
+                        <p className="muted">Pick a club to inspect the squad, finances, stadium and board expectations.</p>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
             </div>
-          </>
-        )}
+          )}
 
-        {step === 5 && (
-          <>
-            <h2>AI conversations</h2>
-            <p className="muted">
-              Players, staff, agents and reporters can answer in their own words with an AI model. The game's rules still decide what happens; the AI
-              only words the reply. The game is fully playable without it.
-            </p>
-            <AiSetup name={fullName || undefined} onDone={next} onBack={back} />
-          </>
-        )}
+          {step === 1 && (
+            <div className="wizard-section">
+              <div className="section-intro">
+                <h2>2. Manager profile &amp; role</h2>
+                <p className="muted small">Create the face and background the dressing room, board and press will know you by.</p>
+              </div>
 
-        {step === 6 && world && (
-          <>
-            <h2>Ready to start</h2>
-            <div className="summary-grid">
-              <div className="card">
-                <h3>
-                  You <button className="link small" onClick={() => setStep(2)}>Edit</button>
-                </h3>
-                <div className="row tight">
-                  <Face look={{ ...profile.look, build: "athletic" }} size={64} shirt={chosen?.kit.primary} collar={chosen?.kit.secondary} />
+              <div className="profile-studio-card">
+                <div className="profile-form">
+                  <div className="avatar-col">
+                    <div className="avatar-stage">
+                      <Face
+                        look={{ ...profile.look, build: "athletic" }}
+                        size={136}
+                        shirt={chosen?.kit.primary}
+                        collar={chosen?.kit.secondary}
+                      />
+                    </div>
+                    <button
+                      type="button"
+                      className="secondary small"
+                      onClick={() => setProfile({ ...profile, look: shuffleLook() })}
+                    >
+                      Shuffle appearance
+                    </button>
+                    <label className="field">
+                      <span>Skin tone</span>
+                      <input
+                        type="range"
+                        min={1}
+                        max={6}
+                        value={profile.look.skin_tone}
+                        onChange={(e) => setProfile({ ...profile, look: { ...profile.look, skin_tone: Number(e.target.value) } })}
+                      />
+                    </label>
+                    <label className="field">
+                      <span>Hair style</span>
+                      <select
+                        value={profile.look.hair_style}
+                        onChange={(e) => setProfile({ ...profile, look: { ...profile.look, hair_style: e.target.value } })}
+                      >
+                        {HAIR_STYLES.map((h) => (
+                          <option key={h}>{h}</option>
+                        ))}
+                      </select>
+                    </label>
+                    <label className="field">
+                      <span>Hair colour</span>
+                      <select
+                        value={profile.look.hair_colour}
+                        onChange={(e) => setProfile({ ...profile, look: { ...profile.look, hair_colour: e.target.value } })}
+                      >
+                        {HAIR_COLOURS.map((h) => (
+                          <option key={h}>{h}</option>
+                        ))}
+                      </select>
+                    </label>
+                  </div>
+
+                  <div className="fields-col">
+                    <div className="field-row">
+                      <label className="field">
+                        <span>First name</span>
+                        <input
+                          autoFocus
+                          maxLength={40}
+                          placeholder="e.g. Alex"
+                          value={profile.first_name}
+                          onChange={(e) => setProfile({ ...profile, first_name: e.target.value })}
+                        />
+                      </label>
+                      <label className="field">
+                        <span>Last name</span>
+                        <input
+                          maxLength={40}
+                          placeholder="e.g. Morgan"
+                          value={profile.last_name}
+                          onChange={(e) => setProfile({ ...profile, last_name: e.target.value })}
+                        />
+                      </label>
+                    </div>
+
+                    <div className="field-row">
+                      <label className="field">
+                        <span>Date of birth</span>
+                        <input
+                          type="date"
+                          value={profile.birth_date ?? ""}
+                          onChange={(e) => setProfile({ ...profile, birth_date: e.target.value || null })}
+                        />
+                      </label>
+                      <label className="field">
+                        <span>Gender</span>
+                        <select
+                          value={profile.gender}
+                          onChange={(e) => setProfile({ ...profile, gender: e.target.value as Gender })}
+                        >
+                          {GENDERS.map(([k, t]) => (
+                            <option key={k} value={k}>
+                              {t}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                      {managerAge !== null && (
+                        <span className="small muted age">Age {managerAge} at kick-off</span>
+                      )}
+                    </div>
+
+                    <div className="field-row">
+                      <label className="field">
+                        <span>Birth city or town</span>
+                        <input
+                          maxLength={60}
+                          placeholder="e.g. Leeds"
+                          value={profile.birth_city}
+                          onChange={(e) => setProfile({ ...profile, birth_city: e.target.value })}
+                        />
+                      </label>
+                      <label className="field">
+                        <span>Country</span>
+                        <input
+                          list="intro-countries"
+                          maxLength={60}
+                          value={profile.birth_country}
+                          onChange={(e) => setProfile({ ...profile, birth_country: e.target.value })}
+                        />
+                      </label>
+                      <label className="field">
+                        <span>Nationality</span>
+                        <input
+                          list="intro-countries"
+                          maxLength={60}
+                          placeholder={profile.birth_country || "Same as birth"}
+                          value={profile.nationality}
+                          onChange={(e) => setProfile({ ...profile, nationality: e.target.value })}
+                        />
+                      </label>
+                      <datalist id="intro-countries">
+                        {COUNTRIES.map((c) => (
+                          <option key={c} value={c} />
+                        ))}
+                      </datalist>
+                    </div>
+
+                    <div className="subsection-head">
+                      <h3>Coaching background</h3>
+                      <span className="small muted">Sets your starting reputation and how players &amp; board view you</span>
+                    </div>
+                    <div className="choice-grid two">
+                      {BACKGROUNDS.map((b) => (
+                        <button
+                          key={b.key}
+                          type="button"
+                          className={`choice ${profile.background === b.key ? "active" : ""}`}
+                          onClick={() => setProfile({ ...profile, background: b.key as Background })}
+                          aria-pressed={profile.background === b.key}
+                        >
+                          <strong>{b.title}</strong>
+                          <span className="small muted">{b.body}</span>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <div className="role-panel-card">
+                <div className="subsection-head">
+                  <h3>Club role · Early Access</h3>
+                  <span className="small muted">Only Manager is playable in Early Access — Owner and additional roles unlock in future updates.</span>
+                </div>
+                <div className="choice-grid three">
+                  {EARLY_ACCESS_ROLES.map((r) => {
+                    const selected = r.available && role === r.key;
+                    return (
+                      <button
+                        key={r.key}
+                        type="button"
+                        className={`choice ${selected ? "active" : ""} ${r.available ? "" : "disabled"}`}
+                        disabled={!r.available}
+                        aria-disabled={!r.available}
+                        aria-pressed={selected}
+                        data-tip={r.tip}
+                        onClick={() => r.available && setRole((cur) => selectRole(cur, r.key))}
+                      >
+                        <strong>{r.title}</strong>
+                        <span className="small muted">{r.body}</span>
+                        {!r.available && r.badge && <span className="role-locked-note">{r.badge}</span>}
+                      </button>
+                    );
+                  })}
+                </div>
+                <div className="soon-strip" aria-label="Upcoming roles">
+                  <span className="small muted">More roles coming later:</span>
+                  <span className="small muted soon-inline-list">{SOON_ROLES.join(" · ")}</span>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {step === 2 && (
+            <div className="wizard-section">
+              <div className="section-intro">
+                <h2>3. Leagues, AI &amp; final terms</h2>
+                <p className="muted small">
+                  Tune how deeply the football world simulates and how players, agents and reporters speak to you.
+                </p>
+              </div>
+
+              <section className="wizard-panel-card">
+                <div className="panel-card-head">
                   <div>
-                    <strong>{fullName}</strong>
+                    <h3>Simulation scope</h3>
                     <p className="small muted">
-                      {age(profile.birth_date, today) !== null && `${age(profile.birth_date, today)} · `}
-                      {[profile.birth_city, profile.birth_country].filter(Boolean).join(", ")}
-                      <br />
-                      {BACKGROUNDS.find((b) => b.key === profile.background)?.title}
+                      Active leagues run full transfers, scouting and detailed stats. Other leagues simulate lightly in the background.
+                    </p>
+                  </div>
+                  <div className="world-source-seg" role="group" aria-label="League presets">
+                    {(
+                      [
+                        ["recommended", "Recommended"],
+                        ["top_tiers", "Top tiers"],
+                        ["all", "All leagues"],
+                      ] as [LeaguePreset, string][]
+                    ).map(([preset, label]) => (
+                      <button
+                        key={preset}
+                        type="button"
+                        className="seg-btn"
+                        onClick={() => setActive(applyLeaguePreset(leagues, preset, chosen?.competition_id))}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="sim-load-bar">
+                  <div className="sim-load-meta">
+                    <strong>Speed: {simLoad.speedLabel}</strong>
+                    <span className="small muted num">
+                      {simLoad.activeCount} of {simLoad.totalCount} leagues · {simLoad.activePlayers.toLocaleString()} of {simLoad.totalPlayers.toLocaleString()} players in full detail
+                    </span>
+                  </div>
+                  <span className="track">
+                    <span className="fill" style={{ width: `${simLoad.pct}%` }} />
+                  </span>
+                </div>
+
+                <div className="nation-grid">
+                  {nations.map((n) => {
+                    const ids = n.rows.map((r) => r.id);
+                    const onCount = ids.filter((id) => active.has(id)).length;
+                    return (
+                      <div key={n.code} className="card nation-card">
+                        <label className="check nation-head">
+                          <input
+                            type="checkbox"
+                            checked={onCount === ids.length}
+                            ref={(el) => {
+                              if (el) el.indeterminate = onCount > 0 && onCount < ids.length;
+                            }}
+                            onChange={(e) => toggleLeagues(ids, e.target.checked)}
+                          />
+                          <strong>{n.name}</strong>
+                          {n.rows.some((r) => r.default_on) && <span className="small muted">· Recommended</span>}
+                        </label>
+                        <ul className="plain">
+                          {n.rows.map((l) => {
+                            const lockedByClub = chosen?.competition_id === l.id;
+                            return (
+                              <li key={l.id}>
+                                <label className="check">
+                                  <input
+                                    type="checkbox"
+                                    checked={active.has(l.id)}
+                                    disabled={lockedByClub}
+                                    onChange={(e) => toggleLeagues([l.id], e.target.checked)}
+                                  />
+                                  <span>
+                                    {l.name}
+                                    <span className="small muted">
+                                      {" "}
+                                      · {l.clubs} clubs
+                                      {lockedByClub ? " · Your club's league" : l.playable ? "" : " · background only"}
+                                    </span>
+                                  </span>
+                                </label>
+                              </li>
+                            );
+                          })}
+                        </ul>
+                      </div>
+                    );
+                  })}
+                </div>
+                {!playableOn && <p className="error small">Keep at least one playable league active.</p>}
+              </section>
+
+              <section className="wizard-panel-card">
+                <div className="panel-card-head">
+                  <div>
+                    <h3>AI conversations</h3>
+                    <p className="small muted">
+                      Optional AI wording for players, staff, agents and press. Simulation rules always decide outcomes; the game is fully playable without AI.
                     </p>
                   </div>
                 </div>
-              </div>
-              <div className="card">
-                <h3>
-                  Role and club <button className="link small" onClick={() => setStep(4)}>Edit</button>
-                </h3>
-                {chosen && (
-                  <div className="row tight">
-                    <Crest seed={chosen.kit.crest} primary={chosen.kit.primary} secondary={chosen.kit.secondary} code={chosen.kit.code} size={40} />
-                    <div>
-                      <strong>{ROLES.find((r) => r.key === role)?.title}</strong> of <strong>{chosen.name}</strong>
-                      <p className="small muted">
-                        {chosen.competition}. The board expects: {chosen.expectation.toLowerCase()}.
-                      </p>
-                    </div>
-                  </div>
-                )}
-              </div>
-              <div className="card">
-                <h3>
-                  World <button className="link small" onClick={() => setStep(0)}>Edit</button>
-                </h3>
-                <p className="small">
-                  {worldSummaryHeadline(db, world.seed, niceDate(world.start_date))}
-                  <br />
-                  {activeRows.length} active leagues ({activeRows.map((l) => l.name).slice(0, 4).join(", ")}
-                  {activeRows.length > 4 ? "…" : ""})
-                </p>
-              </div>
-              <div className="card">
-                <h3>
-                  AI <button className="link small" onClick={() => setStep(5)}>Edit</button>
-                </h3>
-                <AiSummary />
-              </div>
+                <AiSetup
+                  embedded
+                  name={fullName || undefined}
+                  onDone={() => {}}
+                  onSaveReady={handleAiSaveReady}
+                />
+              </section>
             </div>
-          </>
-        )}
-      </section>
+          )}
 
-      {error && <p className="error">{error}</p>}
-      {step !== 5 && (
-        <footer className="row spread wizard-foot">
-          <button className="secondary" onClick={back} disabled={busy !== null}>
-            {step === 0 ? "Cancel" : "Back"}
-          </button>
-          <span className="row tight">
-            {busy && <span className="small muted">{busy}</span>}
-            {step === 0 ? (
-              <button onClick={buildWorld} disabled={busy !== null || !seedValid}>
-                {worldActionLabel(db, Boolean(world && builtFrom === dbKey))}
-              </button>
-            ) : step === 6 ? (
-              <button onClick={start} disabled={!chosen}>
-                Start career
-              </button>
+          {error && <p className="error" role="alert">{error}</p>}
+
+          <footer className="wizard-foot-bar">
+            <button type="button" className="secondary" onClick={back} disabled={busy !== null}>
+              {step === 0 ? "Cancel" : "← Back"}
+            </button>
+            <div className="wizard-foot-right">
+              {!stepCheck.valid && stepCheck.reason && (
+                <span className="small muted">{stepCheck.reason}</span>
+              )}
+              {step < 2 ? (
+                <button type="button" onClick={next} disabled={!stepCheck.valid || busy !== null}>
+                  Continue to {WIZARD_STEPS[step + 1].label} →
+                </button>
+              ) : (
+                <button type="button" onClick={signContract} disabled={!canSignContract || busy !== null}>
+                  Sign contract &amp; start season →
+                </button>
+              )}
+            </div>
+          </footer>
+        </section>
+
+        <aside
+          className="contract-rail"
+          aria-label="Live contract dossier"
+          style={chosen ? ({ "--club-accent": chosen.kit.primary } as React.CSSProperties) : undefined}
+        >
+          <div className="contract-rail-head">
+            <span className="dossier-kicker">Manager Contract Dossier</span>
+            {chosen ? (
+              <div className="contract-club-lockup">
+                <Crest
+                  seed={chosen.kit.crest}
+                  primary={chosen.kit.primary}
+                  secondary={chosen.kit.secondary}
+                  code={chosen.kit.code}
+                  size={44}
+                />
+                <div>
+                  <strong>{chosen.name}</strong>
+                  <span className="small muted">{chosen.competition}</span>
+                </div>
+              </div>
             ) : (
-              <button onClick={next} disabled={!canNext} data-tip={step === 2 && profileError ? profileError : undefined}>
-                Next
-              </button>
+              <p className="small muted">Select a club in Step 1 to draft your contract offer.</p>
             )}
-          </span>
-        </footer>
-      )}
+          </div>
+
+          <div className="contract-manager-row">
+            <Face
+              look={{ ...profile.look, build: "athletic" }}
+              size={54}
+              shirt={chosen?.kit.primary}
+              collar={chosen?.kit.secondary}
+            />
+            <div>
+              <strong>{fullName || "Unnamed Manager"}</strong>
+              <span className="small muted">
+                First-Team Manager · {BACKGROUNDS.find((b) => b.key === profile.background)?.title}
+              </span>
+              {managerAge !== null && (
+                <span className="small muted">
+                  Age {managerAge}
+                  {profile.birth_country ? ` · ${profile.birth_country}` : ""}
+                </span>
+              )}
+            </div>
+          </div>
+
+          <dl className="contract-terms">
+            <div>
+              <dt>Board objective</dt>
+              <dd>{chosen ? chosen.expectation : "—"}</dd>
+            </div>
+            <div>
+              <dt>Transfer budget</dt>
+              <dd className="num">{chosen ? money(chosen.transfer_budget) : "—"}</dd>
+            </div>
+            <div>
+              <dt>Season kick-off</dt>
+              <dd>{world ? niceDate(world.start_date) : "—"}</dd>
+            </div>
+            <div>
+              <dt>Active world</dt>
+              <dd className="num">
+                {leagues.length > 0 ? `${simLoad.activeCount} leagues · ${simLoad.speedLabel}` : "—"}
+              </dd>
+            </div>
+            <div>
+              <dt>Conversations</dt>
+              <dd>{aiSummary}</dd>
+            </div>
+          </dl>
+
+          <div className="contract-checklist">
+            {WIZARD_STEPS.map((s, idx) => (
+              <button
+                key={s.id}
+                type="button"
+                className={`checklist-row ${stepDone[idx] ? "is-ready" : ""} ${idx === step ? "is-current" : ""}`}
+                disabled={idx > 0 && !world}
+                onClick={() => goToStep(idx)}
+              >
+                <span className="checklist-mark" aria-hidden="true">
+                  {stepDone[idx] ? "✓" : idx + 1}
+                </span>
+                <span>{s.label}</span>
+                <Icon name="editor" size={13} />
+              </button>
+            ))}
+          </div>
+
+          <button
+            type="button"
+            className="contract-sign-btn"
+            disabled={!canSignContract || busy !== null}
+            onClick={signContract}
+          >
+            {canSignContract ? "Sign contract & start season →" : "Complete all 3 steps to sign"}
+          </button>
+        </aside>
+      </div>
     </main>
   );
-}
-
-function AiSummary() {
-  const [text, setText] = useState("…");
-  useEffect(() => {
-    api
-      .aiSettings()
-      .then((s) => {
-        const c = s.config;
-        const p = s.catalogue.providers.find((x) => x.id === c.provider);
-        setText(c.mode === "off" ? "No AI: classic written lines." : c.mode === "local" ? `Built-in engine, ${c.local_model ?? "model to pick"}.` : `${p?.name ?? c.provider}, ${c.quick_model}.`);
-      })
-      .catch(() => setText("Unknown"));
-  }, []);
-  return <p className="small">{text}</p>;
 }

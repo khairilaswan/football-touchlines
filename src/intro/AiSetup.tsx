@@ -20,7 +20,23 @@ const INTENSITY: [AiIntensity, string, string][] = [
   ["rich", "Rich", "Everything in Normal with bigger prompts: more facts and memories, so people refer back more. Uses the most tokens."],
 ];
 
-export default function AiSetup({ name, onDone, doneLabel = "Continue", onBack, advancedOpen = false }: { name?: string; onDone: () => void; doneLabel?: string; onBack?: () => void; advancedOpen?: boolean }) {
+export default function AiSetup({
+  name,
+  onDone,
+  doneLabel = "Continue",
+  onBack,
+  advancedOpen = false,
+  embedded = false,
+  onSaveReady,
+}: {
+  name?: string;
+  onDone: () => void;
+  doneLabel?: string;
+  onBack?: () => void;
+  advancedOpen?: boolean;
+  embedded?: boolean;
+  onSaveReady?: (saveFn: () => Promise<boolean>, summary: string) => void;
+}) {
   const [s, setS] = useState<AiSettings | null>(null);
   const [cfg, setCfg] = useState<AiConfig | null>(null);
   const [choice, setChoice] = useState<Choice>("off");
@@ -69,6 +85,34 @@ export default function AiSetup({ name, onDone, doneLabel = "Continue", onBack, 
       })
       .catch(() => setFound([]));
   }, [choice, found]);
+
+  useEffect(() => {
+    if (!onSaveReady || !s || !cfg) return;
+    const prov = s.catalogue.providers.find((p) => p.id === cfg.provider);
+    const mod = s.catalogue.models.find((m) => m.id === (cfg.local_model ?? s.recommended));
+    const summaryLabel =
+      cfg.mode === "off"
+        ? "Classic written lines (no AI)"
+        : cfg.mode === "local"
+          ? `Local built-in (${mod?.name ?? cfg.local_model ?? "model"})`
+          : `${prov?.name ?? cfg.provider} · ${cfg.quick_model}`;
+    const saveCurrent = async () => {
+      setBusy("Saving");
+      setError(null);
+      try {
+        const v = await api.aiSave({ ...cfg, wizard_done: true });
+        if (v) take(v);
+        return !!v;
+      } catch (e) {
+        setError(String(e));
+        return false;
+      } finally {
+        setBusy(null);
+        setProgress(null);
+      }
+    };
+    onSaveReady(saveCurrent, summaryLabel);
+  }, [cfg, s]); // eslint-disable-line react-hooks/exhaustive-deps
 
   if (!s || !cfg) return <p className="muted">{error ?? "Checking your PC…"}</p>;
 
@@ -368,21 +412,23 @@ export default function AiSetup({ name, onDone, doneLabel = "Continue", onBack, 
       {!advancedOpen && <p className="small muted">You can change all of this later in Options.</p>}
 
       {error && <p className="error">{error}</p>}
-      <div className="row spread wizard-foot">
-        {onBack ? (
-          <button className="secondary" onClick={onBack} disabled={!!busy}>
-            Back
-          </button>
-        ) : (
-          <span />
-        )}
-        <span className="row tight">
-          {busy && <span className="small muted">{busy}…</span>}
-          <button disabled={!!busy} onClick={async () => (await save()) && onDone()}>
-            {doneLabel}
-          </button>
-        </span>
-      </div>
+      {!embedded && (
+        <div className="row spread wizard-foot">
+          {onBack ? (
+            <button className="secondary" onClick={onBack} disabled={!!busy}>
+              Back
+            </button>
+          ) : (
+            <span />
+          )}
+          <span className="row tight">
+            {busy && <span className="small muted">{busy}…</span>}
+            <button disabled={!!busy} onClick={async () => (await save()) && onDone()}>
+              {doneLabel}
+            </button>
+          </span>
+        </div>
+      )}
     </div>
   );
 }
