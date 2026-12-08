@@ -18,6 +18,7 @@ mod jobs;
 mod kickfeed;
 mod lab;
 mod layout;
+mod main_db;
 mod office;
 mod pages;
 mod pds;
@@ -917,9 +918,13 @@ fn import_pack(app: tauri::AppHandle, state: State<AppState>) -> Result<Option<P
     if state.career.lock().map_err(|e| e.to_string())?.is_some() {
         return Err("Close the career before importing a world".into());
     }
-    let Some(file) = app.dialog().file().add_filter("World pack", &["json"]).blocking_pick_file() else { return Ok(None) };
+    let Some(file) = app.dialog().file().add_filter("World pack", &["json", "rar"]).blocking_pick_file() else { return Ok(None) };
     let file = file.into_path().map_err(|e| e.to_string())?;
-    let text = std::fs::read_to_string(&file).map_err(|e| e.to_string())?;
+    let text = if file.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("rar")) {
+        main_db::extract_json_from_rar(&file)?
+    } else {
+        std::fs::read_to_string(&file).map_err(|e| e.to_string())?
+    };
     let (mut world, warnings) = editor::import_json(&text, &state.pack)?;
     // A pack always carries the same seed: every new game from it gets a
     // fresh one, so careers do not replay the same luck.
@@ -1009,6 +1014,7 @@ pub fn run() {
             voice::voice_people,
             jobs::jobs_status,
             generate_world,
+            main_db::load_main_database,
             seat_options,
             role_view,
             role_action,

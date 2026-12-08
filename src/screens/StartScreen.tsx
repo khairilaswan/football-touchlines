@@ -107,7 +107,17 @@ export default function StartScreen({ onReady, onStarted }: { onReady: (l: Loade
 
       {mode === "explore" && (
       <section className="card">
-        <h2>New world</h2>
+        <h2>Main 2026/27 database</h2>
+        <p className="muted">
+          Open the main 2026/27 game database to browse clubs, leagues and players or edit it before starting a career.
+        </p>
+        <div className="row">
+          <button disabled={busy} onClick={() => run(async () => ({ summary: await api.loadMainDatabase(), career: null }))}>
+            {busy ? "Loading main database…" : "Open main 2026/27 database"}
+          </button>
+        </div>
+        <hr style={{ margin: "16px 0", opacity: 0.2 }} />
+        <h2>Generate a fictional world</h2>
         <p className="muted">
           The same seed always builds the same world. Leave it empty for a random one. Then pick a club and start a career.
         </p>
@@ -119,12 +129,12 @@ export default function StartScreen({ onReady, onStarted }: { onReady: (l: Loade
             inputMode="numeric"
             onChange={(e) => setSeed(e.target.value.replace(/[^0-9]/g, ""))}
           />
-          <button disabled={busy || !seedValid} onClick={() => run(async () => ({ summary: await api.generateWorld(seedValue), career: null }))}>
+          <button className="secondary" disabled={busy || !seedValid} onClick={() => run(async () => ({ summary: await api.generateWorld(seedValue), career: null }))}>
             {busy ? "Building world…" : "Generate world"}
           </button>
         </div>
         <p className="muted small">
-          Or bring in a world pack someone shared (a <code>.json</code> file exported from the database editor).{" "}
+          Or bring in a world pack someone shared (a <code>.json</code> or <code>.rar</code> file exported from the database editor).{" "}
           <button
             className="secondary small"
             disabled={busy}

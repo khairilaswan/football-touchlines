@@ -7,10 +7,19 @@ import AiSetup from "./AiSetup";
 import { introApi } from "./api";
 import type { Background, ClubChoice, Gender, LeagueChoice, Profile } from "./types";
 import { BACKGROUNDS } from "./types";
+import {
+  DEFAULT_WORLD_DB,
+  WORLD_CHOICES,
+  WORLD_STEP_SUBTITLE,
+  worldActionLabel,
+  worldBusyLabel,
+  worldReadyNote,
+  worldSummaryHeadline,
+  type DbKind,
+} from "./worldOptions";
 import "./intro.css";
 
 type RoleKey = "owner" | "manager" | "both";
-type DbKind = "random" | "seed" | "pack";
 
 const STEPS = ["World", "Role", "You", "Leagues", "Club", "AI", "Summary"] as const;
 
@@ -85,7 +94,7 @@ export default function NewGameWizard({ onCancel, onStarted }: { onCancel: () =>
   const [busy, setBusy] = useState<string | null>(null);
 
   // 1. World
-  const [db, setDb] = useState<DbKind>("random");
+  const [db, setDb] = useState<DbKind>(DEFAULT_WORLD_DB);
   const [seed, setSeed] = useState("");
   const [world, setWorld] = useState<WorldSummary | null>(null);
   const [builtFrom, setBuiltFrom] = useState<string | null>(null);
@@ -144,17 +153,19 @@ export default function NewGameWizard({ onCancel, onStarted }: { onCancel: () =>
   const dbKey = db === "seed" ? `seed-${seed}` : db;
   const seedValid = db !== "seed" || (seed.trim() !== "" && Number.isInteger(Number(seed)));
 
-  /** Builds or imports the world, then loads its leagues. */
+  /** Loads or builds the world, then loads its leagues. */
   const buildWorld = () =>
-    guard(db === "pack" ? "Importing world…" : "Building the world…", async () => {
+    guard(worldBusyLabel(db), async () => {
       if (!world || builtFrom !== dbKey || db === "pack") {
         let summary: WorldSummary;
-        if (db === "pack") {
+        if (db === "main") {
+          summary = await api.loadMainDatabase();
+        } else if (db === "pack") {
           const r = await api.importPack();
           if (!r) throw new Error("No file chosen.");
           summary = r.summary;
         } else {
-          summary = await api.generateWorld(db === "seed" ? Number(seed) : null);
+          summary = await api.generateWorld(Number(seed));
         }
         const ls = await introApi.leagues();
         setWorld(summary);
@@ -290,20 +301,14 @@ export default function NewGameWizard({ onCancel, onStarted }: { onCancel: () =>
         {step === 0 && (
           <>
             <h2>Choose your world</h2>
-            <p className="muted">Every world is fictional: invented clubs, players and competitions in real countries and towns.</p>
+            <p className="muted">{WORLD_STEP_SUBTITLE}</p>
             <div className="choice-grid three">
-              <button className={`choice ${db === "random" ? "active" : ""}`} onClick={() => setDb("random")} aria-pressed={db === "random"}>
-                <strong>A brand-new world</strong>
-                <span className="small muted">A fresh random world with England, Italy, Spain, Germany and France.</span>
-              </button>
-              <button className={`choice ${db === "seed" ? "active" : ""}`} onClick={() => setDb("seed")} aria-pressed={db === "seed"}>
-                <strong>From a seed</strong>
-                <span className="small muted">The same number always builds the same world. Share it with friends.</span>
-              </button>
-              <button className={`choice ${db === "pack" ? "active" : ""}`} onClick={() => setDb("pack")} aria-pressed={db === "pack"}>
-                <strong>Load a database</strong>
-                <span className="small muted">A world pack (.json) exported from the database editor, yours or someone else's.</span>
-              </button>
+              {WORLD_CHOICES.map((opt) => (
+                <button key={opt.key} className={`choice ${db === opt.key ? "active" : ""}`} onClick={() => setDb(opt.key)} aria-pressed={db === opt.key}>
+                  <strong>{opt.title}</strong>
+                  <span className="small muted">{opt.description}</span>
+                </button>
+              ))}
             </div>
             {db === "seed" && (
               <label className="field">
@@ -311,7 +316,7 @@ export default function NewGameWizard({ onCancel, onStarted }: { onCancel: () =>
                 <input autoFocus placeholder="For example 2026" inputMode="numeric" value={seed} onChange={(e) => setSeed(e.target.value.replace(/[^0-9]/g, ""))} />
               </label>
             )}
-            {world && builtFrom === dbKey && db !== "pack" && <p className="small muted">Built: seed {world.seed}, {world.clubs} clubs, {world.players.toLocaleString()} players.</p>}
+            {world && builtFrom === dbKey && db !== "pack" && <p className="small muted">{worldReadyNote(db, world)}</p>}
           </>
         )}
 
@@ -658,7 +663,7 @@ export default function NewGameWizard({ onCancel, onStarted }: { onCancel: () =>
                   World <button className="link small" onClick={() => setStep(0)}>Edit</button>
                 </h3>
                 <p className="small">
-                  Seed {world.seed} · starts {niceDate(world.start_date)}
+                  {worldSummaryHeadline(db, world.seed, niceDate(world.start_date))}
                   <br />
                   {activeRows.length} active leagues ({activeRows.map((l) => l.name).slice(0, 4).join(", ")}
                   {activeRows.length > 4 ? "…" : ""})
@@ -685,7 +690,7 @@ export default function NewGameWizard({ onCancel, onStarted }: { onCancel: () =>
             {busy && <span className="small muted">{busy}</span>}
             {step === 0 ? (
               <button onClick={buildWorld} disabled={busy !== null || !seedValid}>
-                {db === "pack" ? "Choose file…" : world && builtFrom === dbKey ? "Next" : "Build world"}
+                {worldActionLabel(db, Boolean(world && builtFrom === dbKey))}
               </button>
             ) : step === 6 ? (
               <button onClick={start} disabled={!chosen}>
