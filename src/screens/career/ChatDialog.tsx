@@ -345,6 +345,7 @@ export default function ChatDialog({
     setQuickOpen(prefs.chatQuickReplies === "expanded");
   }, [prefs.chatQuickReplies]);
   const [streamText, setStreamText] = useState<string | null>(null);
+  const [pendingUserTurn, setPendingUserTurn] = useState<string | null>(null);
 
   // Refresh live when background tasks finish (AI memory summaries, rewritten press headlines, Audit #5)
   // and render progressive spoken reply tokens while waiting on local/online LLMs (C1.14).
@@ -370,8 +371,8 @@ export default function ChatDialog({
   }, [view?.id]);
 
   useEffect(() => {
-    if (streamText) end.current?.scrollIntoView({ block: "end" });
-  }, [streamText]);
+    if (streamText || pendingUserTurn) end.current?.scrollIntoView({ block: "end" });
+  }, [streamText, pendingUserTurn]);
 
   const fillDraft = (text: string, triggerMention = false) => {
     setDraft({ text, nonce: Date.now() + Math.random(), triggerMention });
@@ -412,6 +413,7 @@ export default function ChatDialog({
     bargeInNow();
     setBusy(true);
     setStreamText(null);
+    setPendingUserTurn(words.trim() || null);
     setError(null);
     const chosenTone = overrideTone ?? userTone;
     const toneToUse = chosenTone === "auto" ? null : chosenTone;
@@ -429,6 +431,7 @@ export default function ChatDialog({
       setError(String(e));
     } finally {
       setStreamText(null);
+      setPendingUserTurn(null);
       setBusy(false);
     }
   };
@@ -1011,6 +1014,16 @@ export default function ChatDialog({
               ),
             )}
             {presser && view && !view.open && <PressHeadlines presser={presser} />}
+            {busy && pendingUserTurn && (
+              <div className="turn with-face me pending-turn">
+                <ChatFace who={{ kind: "user" }} name="You" size={34} reaction={null} />
+                <div className="turn-body">
+                  <div className="bubble">
+                    <MentionText text={pendingUserTurn} preferred={preferredNames} />
+                  </div>
+                </div>
+              </div>
+            )}
             {busy && (
               <div className="turn them with-face">
                 {view && !press && <ChatFace who={room?.last_speaker ?? view.with} name={(room && room.members.find((m) => sameWho(m.who, room.last_speaker))?.name) || view.with_name} size={34} reaction={null} />}

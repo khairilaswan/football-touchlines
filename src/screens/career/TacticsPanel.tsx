@@ -339,7 +339,7 @@ export default function TacticsPanel({
 
   return (
     <>
-      {!showV3Overview && (
+      {!isV3 && (
       <>
       <header className="page-head spread">
         {!isSubTeam && <h1>Tactics</h1>}

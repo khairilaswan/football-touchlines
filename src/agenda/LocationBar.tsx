@@ -224,6 +224,53 @@ export default function LocationBar({
             )}
           </div>
 
+          {!n.day_over && (
+            <div className="campus-wait">
+              <span className="small muted">Wait here:</span>
+              <div className="row tight">
+                {[15, 30, 60].map((m) => (
+                  <button
+                    key={m}
+                    type="button"
+                    className="secondary small"
+                    onClick={() => {
+                      setError(null);
+                      void agendaApi
+                        .wait(m)
+                        .then((r) => {
+                          setView(r.view);
+                          onChange();
+                        })
+                        .catch((e) => setError(String(e)));
+                    }}
+                  >
+                    {m < 60 ? `${m}m` : "1h"}
+                  </button>
+                ))}
+                {view.coming_up && (
+                  <button
+                    type="button"
+                    className="secondary small"
+                    onClick={() => {
+                      setError(null);
+                      void agendaApi
+                        .wait(null)
+                        .then((r) => {
+                          setView(r.view);
+                          setOpen(false);
+                          onChange();
+                        })
+                        .catch((e) => setError(String(e)));
+                    }}
+                    title={`Wait until ${view.coming_up[1]} (${view.coming_up[0]})`}
+                  >
+                    Until {view.coming_up[0]}
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+
           {view.coming_up && (
             <div className="small where-next">
               Next scheduled: <strong>{view.coming_up[1]}</strong> at {view.coming_up[0]}

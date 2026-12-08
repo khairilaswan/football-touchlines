@@ -742,6 +742,27 @@ fn toggle_shortlist(state: State<AppState>, player_id: Id) -> Result<(), String>
 }
 
 #[tauri::command(async)]
+fn set_player_squad(state: State<AppState>, player_id: Id, team: String) -> Result<String, String> {
+    let target = match team.as_str() {
+        "senior" => fsw_core::model::SquadRole::Senior,
+        "reserve" => fsw_core::model::SquadRole::Reserve,
+        "youth" => fsw_core::model::SquadRole::Youth,
+        _ => return Err(format!("unknown squad team: {team}")),
+    };
+    with_career(&state, |w, c, _| fsw_core::career::academy::move_player_squad(w, c, player_id, target))
+}
+
+#[tauri::command(async)]
+fn player_interest_markers(state: State<AppState>) -> Result<view::PlayerInterestMarkers, String> {
+    with_career(&state, |w, c, _| Ok(view::player_interest_markers(w, c)))
+}
+
+#[tauri::command(async)]
+fn processing_calendar_view(state: State<AppState>) -> Result<view::ProcessingCalendarView, String> {
+    with_career(&state, |w, c, _| Ok(view::processing_calendar(w, c)))
+}
+
+#[tauri::command(async)]
 fn set_transfer_budget(state: State<AppState>, amount: i64) -> Result<view::FinanceView, String> {
     with_career(&state, |w, c, _| {
         market::set_transfer_budget(w, c, amount)?;
@@ -1149,7 +1170,11 @@ pub fn run() {
             pages::holiday_step,
             agenda::agenda_view,
             agenda::agenda_go,
+            agenda::agenda_wait,
             agenda::agenda_attend,
+            set_player_squad,
+            player_interest_markers,
+            processing_calendar_view,
             agenda::agenda_word,
             agenda::agenda_candidates,
             agenda::agenda_suggest,

@@ -299,13 +299,15 @@
   .game-header .gh-date small { display: none; }
 }
 
-/* Profile: room for the close button, and attributes in boxed panels. */
-.modal.profile .profile-head { padding-right: 84px; }
+/* Profile: room for the close/expand buttons, and attributes in boxed panels. */
+.modal.profile .profile-head,
+.modal.profile .club-page-head { padding-right: 92px; }
 .modal.profile .attr-col { border: 1px solid var(--border); border-radius: 6px; padding: 0 8px 8px; background: var(--surface); }
 .modal.profile .attr-col h3 { margin: 0 -8px 6px; padding: 7px 10px; background: var(--panel-head); border-bottom: 1px solid var(--border); border-radius: 6px 6px 0 0; font-size: 11px; }
 .profile-expanded-extras { display: none; }
 .modal.profile.expanded { padding: 0 18px 14px; gap: 6px; }
-.modal.profile.expanded .profile-head { padding: 10px 84px 10px 18px; margin: 0 -18px 2px; }
+.modal.profile.expanded .profile-head { padding: 10px 92px 10px 18px; margin: 0 -18px 2px; }
+.modal.profile.expanded .club-page-head { padding-right: 92px; }
 .modal.profile.expanded .profile-head + .tabs { margin: -4px -18px 4px; padding: 0 18px; }
 .modal.profile.expanded .profile-grid { grid-template-columns: minmax(0, 1fr) 290px; gap: 14px; align-items: start; }
 .modal.profile.expanded .attr-cols { gap: 10px; }
@@ -313,15 +315,17 @@
 .modal.profile.expanded .attr-col h3 { padding: 4px 8px; margin-bottom: 3px; font-size: 10.5px; }
 .modal.profile.expanded .attr-row { padding: 1px 0; font-size: 12px; line-height: 1.25; }
 .modal.profile.expanded .profile-sw { margin-top: 8px !important; gap: 10px; }
-.modal.profile.expanded .profile-sw h3 { margin: 0 0 2px; font-size: 11px; }
-.modal.profile.expanded .profile-sw .trait-list { margin: 0; font-size: 12px; display: flex; flex-wrap: wrap; gap: 4px 14px; }
+.modal.profile.expanded .profile-sw h3 { margin: 0 0 4px; font-size: 11px; }
+.modal.profile.expanded .profile-sw .trait-list { margin: 0; padding-left: 0; list-style: none; font-size: 12px; display: flex; flex-wrap: wrap; gap: 4px 12px; }
+.modal.profile.expanded .profile-sw .trait-list li { display: inline-flex; align-items: center; gap: 5px; }
+.modal.profile.expanded .profile-sw .trait-list li::before { content: "•"; color: var(--muted); font-size: 12px; line-height: 1; }
 .modal.profile.expanded .pos-map { height: 195px; min-height: 0; }
 .modal.profile.expanded .profile-expanded-extras {
   display: grid;
-  grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr);
   gap: 12px;
   margin-top: 10px;
-  align-items: start;
+  align-items: stretch;
 }
 .modal.profile.expanded .profile-extra-card {
   border: 1px solid var(--border);
@@ -335,7 +339,7 @@
 .modal.profile.expanded .profile-extra-card table { font-size: 12px; margin: 0; }
 .modal.profile.expanded .profile-extra-card table th,
 .modal.profile.expanded .profile-extra-card table td { padding: 3px 5px; }
-.modal.profile.expanded .profile-extra-chart { max-height: 230px; overflow: auto; }
+.modal.profile.expanded .profile-extra-chart { max-height: none; overflow: visible; }
 
 /* The Undo prompt sits at the foot of the screen, clear of the header tabs. */
 .shell.career .undo-toast { top: auto; bottom: 64px; }

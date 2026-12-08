@@ -322,6 +322,11 @@ impl LiveSession {
         &mut self.touch
     }
 
+    /// Logs a touchline yellow/red card for the human manager into match stats and ticker.
+    pub(crate) fn record_manager_card(&mut self, red: bool, manager_name: &str) {
+        self.live.record_manager_card(self.side, red, manager_name);
+    }
+
     /// A touchline moment moves a side's mood, fire and focus (already
     /// capped); `team` 0 home, 1 away.
     pub(crate) fn nudge(&mut self, team: usize, change: [f32; 3]) -> Result<(), String> {

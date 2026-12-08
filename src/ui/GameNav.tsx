@@ -2,6 +2,7 @@ import { createContext, MouseEvent, ReactNode, useContext } from "react";
 import type { Id, OfferDraft, ScreenContext, SuggestedOffer, TalkKind, TalkView, Who } from "../types";
 import HoverCard from "./HoverCard";
 import { EntityCardView } from "./EntityCard";
+import { usePlayerHighlight } from "./PlayerHighlightStore";
 
 /** Request from ChatDialog to pull up a screen/profile/compare beside the conversation. */
 export interface ChatPresentRequest {
@@ -88,14 +89,17 @@ export function ClubLink({ id, name, className }: { id: Id | null | undefined; n
 /** Rule #12: A player's name that opens the player profile. */
 export function PlayerLink({ id, name, className }: { id: Id; name: ReactNode; className?: string }) {
   const nav = useGameNav();
-  if (!nav) return <span className={className}>{name}</span>;
+  const hl = usePlayerHighlight(id, true);
+  const trackedCls = hl.kind ? "player-tracked" : "";
+  if (!nav) return <span className={`${trackedCls} ${className ?? ""}`}>{name}</span>;
   return (
     <HoverCard className="ec-anchor" card={() => <EntityCardView kind="player" id={id} fallback={typeof name === "string" ? { title: name } : undefined} />}>
       <button
         type="button"
-        className={`link inline player-link ${className ?? ""}`}
+        className={`link inline player-link ${trackedCls} ${className ?? ""}`}
         data-ctx-player={id}
         data-ctx-label={typeof name === "string" ? name : undefined}
+        title={hl.title}
         onClick={(e) => {
           e.stopPropagation();
           nav.openPlayer(id);

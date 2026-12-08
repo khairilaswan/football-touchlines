@@ -1,0 +1,289 @@
+/* FM-style 7-Day Processing Calendar Overlay (Slide 10) */
+.pcal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 95;
+  background: rgba(9, 12, 20, 0.92);
+  backdrop-filter: blur(6px);
+  display: flex;
+  align-items: stretch;
+  justify-content: center;
+  padding: 18px 20px;
+}
+
+.pcal-shell {
+  width: min(1420px, 100%);
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 14px;
+  color: #f1f5f9;
+}
+
+.pcal-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 10px 18px;
+  border-radius: 10px;
+  background: rgba(20, 25, 38, 0.9);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.pcal-next-match {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.pcal-when {
+  font-size: 16px;
+  font-weight: 800;
+  color: #f59e0b;
+  letter-spacing: 0.02em;
+}
+
+.pcal-crests {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.pcal-match-titles {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.pcal-match-titles strong {
+  font-size: 16px;
+}
+
+.pcal-status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #cbd5e1;
+}
+
+.pcal-spinner {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  border: 2.5px solid rgba(255, 255, 255, 0.2);
+  border-top-color: #f59e0b;
+  animation: pcal-spin 0.85s linear infinite;
+}
+
+.pcal-spinner.small {
+  width: 14px;
+  height: 14px;
+  border-width: 2px;
+}
+
+@keyframes pcal-spin {
+  to { transform: rotate(360deg); }
+}
+
+.pcal-grid {
+  flex: 1;
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 6px;
+  min-height: 360px;
+}
+
+@media (max-width: 1000px) {
+  .pcal-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
+.pcal-col {
+  display: flex;
+  flex-direction: column;
+  border-radius: 8px;
+  background: rgba(24, 29, 43, 0.92);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  overflow: hidden;
+}
+
+.pcal-col.is-past {
+  opacity: 0.62;
+}
+
+.pcal-col.is-today {
+  border-color: rgba(245, 158, 11, 0.65);
+  box-shadow: 0 0 0 1px rgba(245, 158, 11, 0.3) inset;
+  background: rgba(30, 36, 54, 0.96);
+}
+
+.pcal-col-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 10px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  background: rgba(15, 19, 30, 0.72);
+}
+
+.pcal-day-num {
+  font-size: 18px;
+  font-weight: 800;
+  line-height: 1.1;
+}
+
+.pcal-weekday {
+  font-size: 10px;
+  font-weight: 700;
+  color: #94a3b8;
+  letter-spacing: 0.06em;
+}
+
+.pcal-today-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.pcal-month {
+  font-size: 10px;
+  font-weight: 800;
+  color: #fbbf24;
+  letter-spacing: 0.04em;
+}
+
+.pcal-col-body {
+  padding: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  overflow-y: auto;
+}
+
+.pcal-sessions {
+  display: grid;
+  gap: 4px;
+}
+
+.pcal-sess {
+  padding: 5px 7px;
+  border-radius: 4px;
+  font-size: 11px;
+  font-weight: 700;
+  color: #f8fafc;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.pcal-sess.tone-rest { background: #334155; color: #cbd5e1; }
+.pcal-sess.tone-recovery { background: #0f766e; }
+.pcal-sess.tone-tactical { background: #6d28d9; }
+.pcal-sess.tone-setpiece { background: #9d174d; }
+.pcal-sess.tone-physical { background: #b45309; }
+.pcal-sess.tone-ball { background: #1d4ed8; }
+
+.pcal-match-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 4px;
+  padding: 10px 8px;
+  border-radius: 6px;
+  background: linear-gradient(180deg, #38bdf8 0%, #0284c7 100%);
+  color: #082f49;
+  font-weight: 700;
+}
+
+.pcal-match-comp {
+  font-size: 10px;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  opacity: 0.9;
+}
+
+.pcal-note {
+  padding: 5px 7px;
+  border-radius: 4px;
+  background: rgba(15, 23, 42, 0.72);
+  border-left: 2.5px solid #64748b;
+  font-size: 11px;
+  color: #cbd5e1;
+}
+
+.pcal-news-card {
+  margin-top: 4px;
+  border-radius: 6px;
+  overflow: hidden;
+  border: 1px solid rgba(45, 212, 191, 0.35);
+  background: #0f3a3a;
+}
+
+.pcal-news-tag {
+  padding: 3px 7px;
+  background: #0284c7;
+  color: #fff;
+  font-size: 10px;
+  font-weight: 800;
+  text-transform: uppercase;
+}
+
+.pcal-news-text {
+  padding: 7px 8px;
+  font-size: 11.5px;
+  font-weight: 700;
+  line-height: 1.35;
+  color: #ecfeff;
+}
+
+.pcal-foot {
+  display: grid;
+  gap: 6px;
+  padding: 10px 16px;
+  border-radius: 10px;
+  background: rgba(20, 25, 38, 0.94);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.pcal-foot-row {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  font-size: 12.5px;
+}
+
+.pcal-foot-kicker {
+  min-width: 118px;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  color: #94a3b8;
+  text-align: right;
+  padding-right: 12px;
+  border-right: 1px solid rgba(255, 255, 255, 0.14);
+}
+
+.pcal-foot-val {
+  flex: 1;
+  color: #e2e8f0;
+}
+
+.pcal-browse-btn {
+  padding: 7px 18px;
+  border-radius: 6px;
+  border: none;
+  background: #f59e0b;
+  color: #111827;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.pcal-browse-btn:hover {
+  background: #fbbf24;
+}

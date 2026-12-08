@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import type {
   Catalogue,
   Id,
@@ -196,6 +196,7 @@ export function RolePopoverV3({
   catalogue,
   view,
   disabled,
+  initialPhase = "ip",
   teammates,
   opponents,
   onChangePlan,
@@ -211,6 +212,7 @@ export function RolePopoverV3({
   catalogue: Catalogue;
   view: TacticView;
   disabled: boolean;
+  initialPhase?: "ip" | "oop";
   teammates: { slot: number; label: string }[];
   opponents?: OpponentPlayer[];
   onChangePlan: (next: SlotPlan) => void;
@@ -218,8 +220,12 @@ export function RolePopoverV3({
   onOpenProfile?: (id: Id) => void;
   onClose: () => void;
 }) {
-  const [rolePhase, setRolePhase] = useState<"ip" | "oop">("ip");
+  const [rolePhase, setRolePhase] = useState<"ip" | "oop">(initialPhase);
   const [editInstr, setEditInstr] = useState(false);
+
+  useEffect(() => {
+    setRolePhase(initialPhase);
+  }, [slotIndex, initialPhase]);
 
   const activePos = rolePhase === "ip" ? slot.position : oopSlot.position;
   const spotCode = spotLabel(slot.x, slot.y, slot.position);

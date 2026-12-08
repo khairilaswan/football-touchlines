@@ -127,13 +127,19 @@ pub fn weekly(world: &World, career: &mut Career) {
     if (h % 10_000) as f64 / 10_000.0 >= WEEKLY_CHANCE() {
         return;
     }
+    let form = super::rolestats_form(career);
+    // Realistic staff do not push for a tactical overhaul while the current plan
+    // is cruising; require at least a dip (2+ non-wins in recent form) first.
+    let recent_stumbles = form.chars().filter(|&c| c == 'L' || c == 'D').count();
+    if recent_stumbles < 2 {
+        return;
+    }
     let Some(cs) = career.clubs.get(&career.club_id) else { return };
     let ours = classify(&cs.tactic.instructions);
     let staff = voices(world, career.club_id);
     // The one who wants a change: the most tactically minded coach who prefers another style.
     let Some(a) = staff.iter().filter(|s| s.preferred_style != ours).max_by_key(|s| s.attributes.tactical) else { return };
     let Some(b) = staff.iter().filter(|s| s.id != a.id && s.preferred_style != a.preferred_style).max_by_key(|s| s.attributes.tactical) else { return };
-    let form = super::rolestats_form(career);
     let mut for_text = pitch(a.preferred_style, &form);
     if a.attributes.tactical >= 65 {
         for_text.push_str(" The squad's profile backs it up — we have the legs and passers to make it work.");

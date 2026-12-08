@@ -45,6 +45,14 @@ pub(crate) fn agenda_go(state: State<AppState>, place: Place) -> Result<AgendaRe
 }
 
 #[tauri::command(async)]
+pub(crate) fn agenda_wait(state: State<AppState>, minutes: Option<u16>) -> Result<AgendaResult, String> {
+    with_career(&state, |w, c, _| {
+        let message = agenda::wait(w, c, minutes)?;
+        Ok(AgendaResult { message, view: agenda::view(w, c) })
+    })
+}
+
+#[tauri::command(async)]
 pub(crate) fn agenda_attend(state: State<AppState>) -> Result<AgendaResult, String> {
     with_career(&state, |w, c, _| {
         let message = agenda::attend(w, c)?;

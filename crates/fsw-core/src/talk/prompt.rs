@@ -851,17 +851,20 @@ pub(crate) fn situation(world: &World, career: &Career, who: Who) -> String {
                         let style = t.style.as_deref().unwrap_or("custom");
                         let fam = (career.training.familiarity.get(&t.formation).copied().unwrap_or(0.5) * 100.0).round() as u32;
                         out.push(format!(
-                            "Current tactic: {} ({}, mentality {}, familiarity {}%). Your own preference is {} ({:?}).",
+                            "Current tactic: {} ({}, mentality {}, familiarity {}%).",
                             t.formation,
                             style,
                             crate::tactics::mentality_name(t.instructions.mentality).to_lowercase(),
                             fam,
-                            staff.preferred_formation,
-                            staff.preferred_style
+                        ));
+                        out.push(format!(
+                            "Coaching discipline: real coaches rarely tear up their formation from match to match. Work within {} by default — recommend specific player selections, role/duty tweaks, team instructions (tempo, pressing, defensive line, width, passing directness), or opposition instructions. Only suggest changing formation if the manager explicitly asks about formations, if the squad has an obvious positional shortage/injury hole, or if the team is stuck in a poor run.",
+                            t.formation
                         ));
                         if tac < 42 {
                             out.push(format!(
-                                "Your tactical grasp is basic (tactical {tac}/100): keep advice simple, lean on instinct and your preferred {}, and avoid pretending to have deep analytical insight.",
+                                "Your tactical grasp is basic (tactical {tac}/100): keep advice simple, lean on gut feel (your own taste leans {:?} / {}), and avoid pretending to have deep analytical insight.",
+                                staff.preferred_style,
                                 staff.preferred_formation
                             ));
                         } else if tac >= 65 || ana >= 65 {
@@ -870,9 +873,31 @@ pub(crate) fn situation(world: &World, career: &Career, who: Who) -> String {
                                 if let Some(rep) = crate::career::tactics_lab::opposition_report(world, career, opp) {
                                     let weak = rep.weaknesses.first().cloned().unwrap_or_default();
                                     let strg = rep.strengths.first().cloned().unwrap_or_default();
+                                    let opp_tip = rep
+                                        .suggested
+                                        .first()
+                                        .and_then(|s| {
+                                            let who_s = s
+                                                .player
+                                                .and_then(|pid| world.player(pid))
+                                                .map(|p| p.person.full_name())
+                                                .or_else(|| s.position.map(|pos| format!("their {pos:?}")))?;
+                                            let mut acts = Vec::new();
+                                            if s.tight {
+                                                acts.push("mark tightly");
+                                            }
+                                            if s.press > 0 {
+                                                acts.push("press hard");
+                                            }
+                                            if s.tackle > 0 {
+                                                acts.push("tackle harder");
+                                            }
+                                            if acts.is_empty() { None } else { Some(format!(" Key opposition idea: {} on {who_s}.", acts.join(" and "))) }
+                                        })
+                                        .unwrap_or_default();
                                     out.push(format!(
-                                        "Next opponent ({}, {}, form {}): strength — {} weakness — {} pressing — {}",
-                                        rep.name, rep.formation, rep.form, strg, weak, rep.pressing
+                                        "Next opponent ({}, {}, form {}): strength — {} weakness — {} pressing — {}.{}",
+                                        rep.name, rep.formation, rep.form, strg, weak, rep.pressing, opp_tip
                                     ));
                                 }
                             }

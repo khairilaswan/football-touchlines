@@ -4,6 +4,7 @@ import type { Id } from "../../types";
 import type { NewsCategory, NewsFeed, NewsView } from "../../officeTypes";
 import Tabs from "../../ui/Tabs";
 import { useFollows } from "../../ui/FollowStore";
+import { PlayerLink } from "../../ui/GameNav";
 
 type View = "all" | "ours" | "following" | "rumours" | "unread";
 
@@ -150,7 +151,7 @@ export default function NewsPanel({
   );
 }
 
-function Story({ item, catName, onPlayer }: { item: NewsView; catName: (c: NewsCategory) => string; onPlayer: (id: Id) => void }) {
+function Story({ item, catName }: { item: NewsView; catName: (c: NewsCategory) => string; onPlayer?: (id: Id) => void }) {
   const r = item.rumour;
   return (
     <>
@@ -182,9 +183,7 @@ function Story({ item, catName, onPlayer }: { item: NewsView; catName: (c: NewsC
           {item.players.map(([id, name], k) => (
             <span key={id}>
               {k > 0 && ", "}
-              <button className="link inline" data-ctx-player={id} data-ctx-label={name} onClick={() => onPlayer(id)}>
-                {name}
-              </button>
+              <PlayerLink id={id} name={name} />
             </span>
           ))}
         </p>
@@ -193,7 +192,7 @@ function Story({ item, catName, onPlayer }: { item: NewsView; catName: (c: NewsC
   );
 }
 
-function RumourTable({ items, onPlayer, onOpen }: { items: NewsView[]; onPlayer: (id: Id) => void; onOpen: (i: NewsView) => void }) {
+function RumourTable({ items, onOpen }: { items: NewsView[]; onPlayer?: (id: Id) => void; onOpen: (i: NewsView) => void }) {
   const [status, setStatus] = useState<"all" | "open" | "confirmed" | "denied">("all");
   const shown = items.filter((i) => status === "all" || i.rumour?.status === status);
   const settled = items.filter((i) => i.rumour && i.rumour.status !== "open");
@@ -237,9 +236,7 @@ function RumourTable({ items, onPlayer, onOpen }: { items: NewsView[]; onPlayer:
               <tr key={i.id} className={i.ours ? "mine" : ""} data-ctx-player={r.player_id} data-ctx-label={r.player}>
                 <td className="small">{niceDate(i.date, false)}</td>
                 <td>
-                  <button className="link inline" data-ctx-player={r.player_id} data-ctx-label={r.player} onClick={() => onPlayer(r.player_id)}>
-                    {r.player}
-                  </button>
+                  <PlayerLink id={r.player_id} name={r.player} />
                   <div className="small muted">{r.from_name || "No club"}</div>
                 </td>
                 <td>{r.to_name}</td>

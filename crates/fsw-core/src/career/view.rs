@@ -2551,3 +2551,293 @@ pub fn competitions_hub(world: &World, career: &Career) -> CompetitionsHubView {
     }
 }
 
+/// External players currently tracked by the user's club (for FM-style yellow name highlights).
+#[derive(Debug, Clone, Serialize)]
+pub struct PlayerInterestMarkers {
+    pub scouted: Vec<Id>,
+    pub shortlisted: Vec<Id>,
+    pub active_bid: Vec<Id>,
+}
+
+/// Returns external player IDs that are scouted (including as soon as a scout
+/// is assigned), shortlisted, or have an open bid from the user's club.
+pub fn player_interest_markers(world: &World, career: &Career) -> PlayerInterestMarkers {
+    let club = career.club_id;
+    let is_ext = |pid: Id| world.player(pid).is_some_and(|p| p.club_id != Some(club));
+    let mut scouted = std::collections::BTreeSet::new();
+    for r in &career.market.scouting {
+        if is_ext(r.player_id) {
+            scouted.insert(r.player_id);
+        }
+    }
+    for r in &career.recruit.reports {
+        if is_ext(r.player_id) {
+            scouted.insert(r.player_id);
+        }
+    }
+    for o in &career.scouting.opinions {
+        if is_ext(o.player) {
+            scouted.insert(o.player);
+        }
+    }
+    let shortlisted: Vec<Id> = career.market.shortlist.iter().copied().filter(|&id| is_ext(id)).collect();
+    let active_bid: Vec<Id> = career
+        .market
+        .deals
+        .iter()
+        .filter(|d| d.open() && d.to == club && is_ext(d.player_id))
+        .map(|d| d.player_id)
+        .collect();
+    PlayerInterestMarkers {
+        scouted: scouted.into_iter().collect(),
+        shortlisted,
+        active_bid,
+    }
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct CalendarSessionBlock {
+    pub label: String,
+    pub tone: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct CalendarMatchTile {
+    pub opponent: String,
+    pub competition: String,
+    pub venue: String,
+    pub opp_id: Id,
+    pub opp_primary: String,
+    pub opp_secondary: String,
+    pub opp_crest: u32,
+    pub opp_code: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct CalendarNewsCard {
+    pub headline: String,
+    pub tag: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct CalendarDayView {
+    pub date: String,
+    pub day_num: u8,
+    pub weekday: String,
+    pub month_year: String,
+    pub is_today: bool,
+    pub is_past: bool,
+    pub sessions: Vec<CalendarSessionBlock>,
+    pub first_team_match: Option<CalendarMatchTile>,
+    pub notes: Vec<String>,
+    pub world_news: Option<CalendarNewsCard>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct CalendarNextMatch {
+    pub when_label: String,
+    pub competition: String,
+    pub home_id: Id,
+    pub away_id: Id,
+    pub home_name: String,
+    pub away_name: String,
+    pub home_primary: String,
+    pub home_secondary: String,
+    pub home_crest: u32,
+    pub home_code: String,
+    pub away_primary: String,
+    pub away_secondary: String,
+    pub away_crest: u32,
+    pub away_code: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct ProcessingCalendarView {
+    pub today: String,
+    pub next_match: Option<CalendarNextMatch>,
+    pub days: Vec<CalendarDayView>,
+    pub stat_fact: String,
+    pub hint: String,
+}
+
+/// 7-day FM-style processing calendar view (yesterday through +5 days).
+pub fn processing_calendar(world: &World, career: &Career) -> ProcessingCalendarView {
+    const WEEKDAYS: [&str; 7] = ["MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN"];
+    const MONTHS: [&str; 12] = ["JANUARY", "FEBRUARY", "MARCH", "APRIL", "MAY", "JUNE", "JULY", "AUGUST", "SEPTEMBER", "OCTOBER", "NOVEMBER", "DECEMBER"];
+    let club_id = career.club_id;
+    let today = career.date;
+
+    let comp_name = |f: &super::Fixture| -> String {
+        match f.kind {
+            super::FixtureKind::League => world
+                .competitions
+                .iter()
+                .find(|cp| cp.id == f.competition_id)
+                .map(|cp| cp.name.clone())
+                .unwrap_or_else(|| "League".into()),
+            _ => f.kind_word().to_string(),
+        }
+    };
+
+    let kit_of = |cid: Id| -> (String, String, String, u32, String) {
+        if let Some(cl) = world.club(cid) {
+            (
+                cl.name.clone(),
+                cl.home_kit.primary.clone(),
+                cl.home_kit.secondary.clone(),
+                cl.id,
+                cl.short_name.clone(),
+            )
+        } else {
+            ("Unknown".into(), "#334155".into(), "#ffffff".into(), cid, "???".into())
+        }
+    };
+
+    let next_match = career.next_fixture().map(|f| {
+        let days_away = today.days_until(f.date);
+        let when_label = match days_away {
+            d if d <= 0 => "Today".into(),
+            1 => "Tomorrow".into(),
+            d => format!("In {d} days"),
+        };
+        let (hn, hp, hs, hc, hcode) = kit_of(f.home);
+        let (an, ap, as_, ac, acode) = kit_of(f.away);
+        CalendarNextMatch {
+            when_label,
+            competition: comp_name(f),
+            home_id: f.home,
+            away_id: f.away,
+            home_name: hn,
+            away_name: an,
+            home_primary: hp,
+            home_secondary: hs,
+            home_crest: hc,
+            home_code: hcode,
+            away_primary: ap,
+            away_secondary: as_,
+            away_crest: ac,
+            away_code: acode,
+        }
+    });
+
+    let session_tone = |s: super::training::Session| -> &'static str {
+        use super::training::Session as S;
+        match s {
+            S::Rest => "rest",
+            S::Recovery => "recovery",
+            S::Shape | S::GameReading | S::OpponentReview | S::MatchPractice => "tactical",
+            S::SetPieces => "setpiece",
+            S::Endurance | S::Power | S::Speed => "physical",
+            _ => "ball",
+        }
+    };
+
+    let latest_news = career.news.items.last().map(|n| CalendarNewsCard {
+        headline: n.headline.clone(),
+        tag: "World News".into(),
+    });
+
+    let mut days = Vec::with_capacity(7);
+    for offset in -1..=5_i64 {
+        let d = today.add_days(offset);
+        let wd = usize::from(d.weekday());
+        let mut sessions = Vec::new();
+        for s in career.training.schedule[wd] {
+            sessions.push(CalendarSessionBlock {
+                label: s.name().to_string(),
+                tone: session_tone(s).to_string(),
+            });
+        }
+        let first_team_match = career
+            .season
+            .fixtures
+            .iter()
+            .find(|f| f.date == d && (f.home == club_id || f.away == club_id))
+            .map(|f| {
+                let is_home = f.home == club_id;
+                let opp = if is_home { f.away } else { f.home };
+                let (oname, op, os, oc, ocode) = kit_of(opp);
+                CalendarMatchTile {
+                    opponent: oname,
+                    competition: comp_name(f),
+                    venue: if is_home { "Home".into() } else { "Away".into() },
+                    opp_id: opp,
+                    opp_primary: op,
+                    opp_secondary: os,
+                    opp_crest: oc,
+                    opp_code: ocode,
+                }
+            });
+
+        let mut notes: Vec<String> = career
+            .agenda
+            .entries
+            .iter()
+            .filter(|e| e.date == d && e.status == super::agenda::Status::Planned)
+            .take(3)
+            .map(|e| format!("{} ({})", e.kind.title(), super::agenda::clock(e.start())))
+            .collect();
+
+        if wd == 5 && first_team_match.is_none() {
+            notes.push("U18 League matchday".into());
+        } else if wd == 2 {
+            notes.push("U21 / Reserves fixture window".into());
+        }
+
+        days.push(CalendarDayView {
+            date: d.to_string(),
+            day_num: d.day,
+            weekday: WEEKDAYS[wd].to_string(),
+            month_year: format!("{} {}", MONTHS[(d.month.saturating_sub(1) as usize).min(11)], d.year),
+            is_today: offset == 0,
+            is_past: offset < 0,
+            sessions,
+            first_team_match,
+            notes,
+            world_news: if offset == 0 { latest_news.clone() } else { None },
+        });
+    }
+
+    let top_scorer = world
+        .players
+        .iter()
+        .filter_map(|p| {
+            let g = career.players.get(&p.id).map(|ps| ps.goals).unwrap_or(0);
+            if g > 0 {
+                Some((
+                    g,
+                    p.person.full_name(),
+                    p.club_id.and_then(|cid| world.club(cid)).map(|cl| cl.name.as_str()).unwrap_or(""),
+                ))
+            } else {
+                None
+            }
+        })
+        .max_by_key(|(g, _, _)| *g);
+    let stat_fact = match top_scorer {
+        Some((g, pname, cname)) => format!("{pname} ({cname}) leads the scoring charts with {g} goals so far this season."),
+        None => {
+            let cname = world.club(club_id).map(|cl| cl.name.as_str()).unwrap_or("Your club");
+            format!("{cname} are preparing for the upcoming fixture list across all competitions.")
+        }
+    };
+
+    const HINTS: [&str; 6] = [
+        "Right-click any of your club's players to quickly move them between First Team, U21/Reserves, and U18.",
+        "Click the top-bar clock to wait 15m, 30m, 1h, or jump directly to your next scheduled meeting today.",
+        "Scouted, shortlisted, and bid-on external players appear in yellow across tables and profiles.",
+        "High tactical familiarity comes from keeping a consistent shape — tweak roles and instructions before tearing up your formation.",
+        "Give substitutes a personal word before they come on; their personality decides whether fire or calm lifts them.",
+        "Big derby wins, trophies, and marquee signings build supporter credit in the bank that helps steady the terraces through tough spells.",
+    ];
+    let hint = HINTS[(today.to_days().unsigned_abs() as usize) % HINTS.len()].to_string();
+
+    ProcessingCalendarView {
+        today: today.to_string(),
+        next_match,
+        days,
+        stat_fact,
+        hint,
+    }
+}
+

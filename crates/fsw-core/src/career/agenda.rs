@@ -806,6 +806,54 @@ pub fn go(world: &World, career: &mut Career, to: Place) -> Result<String, Strin
     Ok(format!("{}{text}{warn}", left_behind(&left)))
 }
 
+/// Passes time at the player's current location without travelling.
+/// `minutes = Some(m)` waits `m` minutes (stopping early if a scheduled event
+/// starts sooner, and never passing end-of-day); `minutes = None` waits right
+/// up to the next scheduled event today.
+pub fn wait(world: &World, career: &mut Career, minutes: Option<u16>) -> Result<String, String> {
+    if !active(career) {
+        return Err("Only club seats keep a diary.".into());
+    }
+    refresh(career);
+    let n = now(career);
+    if n.day_over || n.minute >= DAY_END {
+        return Err("The day is already over. Click Continue to move to tomorrow.".into());
+    }
+    let upcoming = next_today(world, career);
+    let target = match minutes {
+        Some(m) => {
+            let m = m.clamp(5, 240);
+            let mut dst = (n.minute + m).min(DAY_END);
+            if let Some((ev_t, _)) = &upcoming {
+                if *ev_t > n.minute && *ev_t < dst {
+                    dst = *ev_t;
+                }
+            }
+            dst
+        }
+        None => match &upcoming {
+            Some((ev_t, _)) if *ev_t > n.minute => (*ev_t).min(DAY_END),
+            Some((ev_t, _)) => return Ok(format!("Your next event is already at {}.", clock(*ev_t))),
+            None => return Err("Nothing else is scheduled today.".into()),
+        },
+    };
+    if target <= n.minute {
+        return Ok(format!("It is already {}.", clock(n.minute)));
+    }
+    let waited = target - n.minute;
+    set_minute(career, target);
+    let arrived_at_event = upcoming.as_ref().is_some_and(|(ev_t, _)| *ev_t == target);
+    if arrived_at_event {
+        let ev_title = match &upcoming.unwrap().1 {
+            Next::Entry(e) => e.kind.title().to_lowercase(),
+            Next::Match(_) => "match".to_string(),
+        };
+        Ok(format!("You wait {} until your {ev_title} at {}.", travel::duration(waited), clock(target)))
+    } else {
+        Ok(format!("You wait {} {}. It is {}.", travel::duration(waited), n.place.at_phrase(), clock(target)))
+    }
+}
+
 /// "You walked out on Ann Lee. " when leaving people mid-conversation.
 fn left_behind(names: &[String]) -> String {
     if names.is_empty() {

@@ -11,6 +11,7 @@ export const agendaApi = {
     }
     return res;
   },
+  wait: (minutes: number | null) => invoke<AgendaResult>("agenda_wait", { minutes }),
   attend: () => invoke<AgendaResult>("agenda_attend"),
   word: (who: Who, word: Word) => invoke<AgendaResult>("agenda_word", { who, word }),
   candidates: (kind: Kind) => invoke<Candidate[]>("agenda_candidates", { kind }),

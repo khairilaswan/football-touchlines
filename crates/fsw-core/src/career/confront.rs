@@ -1247,6 +1247,7 @@ pub fn record(
     };
     let landed = words(&c, &clash);
     let now = minute_now(session);
+    let mgr_name = career.profile.name().unwrap_or_else(|| "The manager".into());
     let t = session.touch_mut();
     t.last = Some(now);
     match sanction {
@@ -1259,6 +1260,11 @@ pub fn record(
         Sanction::None => {}
     }
     t.log.push(clash.clone());
+    match sanction {
+        Sanction::Yellow => session.record_manager_card(false, &mgr_name),
+        Sanction::Red => session.record_manager_card(true, &mgr_name),
+        _ => {}
+    }
     Ok(Outcome { clash, landed })
 }
 

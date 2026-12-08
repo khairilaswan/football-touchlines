@@ -1004,6 +1004,112 @@ pub fn apply(world: &mut World, career: &mut Career, change: Change) -> Result<S
     }
 }
 
+/// Moves one of the user's own-club players between First Team (`Senior`),
+/// U21 / Reserves (`Reserve`), and U18 (`Youth`). Enforces U18 age eligibility
+/// and triggers morale / trust / initiative reactions when a senior regular is
+/// demoted.
+pub fn move_player_squad(world: &mut World, career: &mut Career, player_id: Id, target: SquadRole) -> Result<String, String> {
+    if !career.seat.manager && !career.seat.trades() {
+        return Err("Only the manager or director can move players between squads.".into());
+    }
+    let club = career.club_id;
+    let idx = world
+        .players
+        .iter()
+        .position(|p| p.id == player_id && p.club_id == Some(club))
+        .ok_or("That player is not at your club.")?;
+    if world.players[idx].loan.is_some() {
+        return Err("Cannot change the squad of a player currently on loan.".into());
+    }
+    let prev = world.players[idx].squad;
+    if prev == target {
+        let label = match target {
+            SquadRole::Senior => "the First Team",
+            SquadRole::Reserve => "the U21 / Reserves",
+            SquadRole::Youth => "the U18 squad",
+        };
+        return Ok(format!("{} is already in {label}.", world.players[idx].person.full_name()));
+    }
+    let age = world.players[idx].person.birth_date.age_on(career.date);
+    if target == SquadRole::Youth && age > 18 {
+        return Err(format!("{} is {age} — only players aged 18 or under can be moved to the U18 squad.", world.players[idx].person.full_name()));
+    }
+    let name = world.players[idx].person.full_name();
+    let ability = world.players[idx].ability;
+    world.players[idx].squad = target;
+    career.academy.with_first_team.remove(&player_id);
+
+    // Clear the player from any stale lineup/bench on the tactic of the squad they are leaving.
+    let strip_from = |t: &mut crate::tactics::Tactic| {
+        for slot in &mut t.lineup {
+            if *slot == Some(player_id) {
+                *slot = None;
+            }
+        }
+        t.bench.retain(|&id| id != player_id);
+    };
+    if prev == SquadRole::Senior && target != SquadRole::Senior {
+        if let Some(cs) = career.clubs.get_mut(&club) {
+            strip_from(&mut cs.tactic);
+        }
+    } else if prev == SquadRole::Reserve && target != SquadRole::Reserve {
+        if let Some(t) = career.extra.develop.u21_tactic.as_mut() {
+            strip_from(t);
+        }
+        career.extra.develop.u21_available.remove(&player_id);
+    } else if prev == SquadRole::Youth && target != SquadRole::Youth {
+        if let Some(t) = career.extra.develop.u18_tactic.as_mut() {
+            strip_from(t);
+        }
+    }
+
+    let who = crate::talk::Who::Player(player_id);
+    let label = match target {
+        SquadRole::Senior => "First Team",
+        SquadRole::Reserve => "U21 / Reserves",
+        SquadRole::Youth => "U18 squad",
+    };
+
+    // Promotion lift vs demotion fallout.
+    if prev != SquadRole::Senior && target == SquadRole::Senior {
+        career.talk.shift_mood(player_id, 6);
+        crate::talk::relations::adjust(career, who, crate::talk::Who::User, 3, 2, 0);
+        crate::talk::memory::remember(
+            career,
+            who,
+            crate::talk::memory::Kind::Praise,
+            &[crate::talk::Who::User],
+            "promoted to the first-team squad",
+            3,
+            6,
+        );
+        note(career, format!("{name} was moved up to the {label}."));
+        Ok(format!("{name} moved to the {label}. He is delighted with the call-up."))
+    } else if prev == SquadRole::Senior && (ability >= 62 || age >= 21) {
+        let drop = if target == SquadRole::Youth { -14 } else { -10 };
+        career.talk.shift_mood(player_id, drop);
+        crate::talk::relations::adjust(career, who, crate::talk::Who::User, -5, -4, 0);
+        crate::talk::memory::remember(
+            career,
+            who,
+            crate::talk::memory::Kind::Row,
+            &[crate::talk::Who::User],
+            &format!("demoted to the {label}"),
+            -4,
+            7,
+        );
+        let reason = format!("{name} is unhappy about being demoted to the {label} and wants an explanation.");
+        crate::talk::initiative::ask(
+            world,
+            career,
+            crate::talk::initiative::Ask::new(who, crate::talk::comms::Subject::Performance, &reason, format!("demoted-{player_id}-{}", career.date.to_days())),
+        );
+        Ok(format!("{name} moved to the {label}. He did not take the demotion well."))
+    } else {
+        Ok(format!("{name} moved to the {label}."))
+    }
+}
+
 // ---------------------------------------------------------------- view
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]

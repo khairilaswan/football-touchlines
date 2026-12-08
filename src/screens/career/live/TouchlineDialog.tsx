@@ -12,8 +12,9 @@ import ShapeBoard from "../tactics/ShapeBoard";
 import { sayLines } from "../../../voice/say";
 import ChatFace from "../../../ui/ChatFace";
 import { EntityLink } from "../../../ui/EntityCard";
+import InMatchTacticsV3 from "./InMatchTacticsV3";
 
-export type TouchTab = "talk" | "subs" | "in" | "transition" | "out" | "roles" | "shape" | "plan" | "analysis";
+export type TouchTab = "tactics" | "talk" | "subs" | "in" | "transition" | "out" | "roles" | "shape" | "plan" | "analysis";
 
 export const SHOUTS: [Shout, string, string][] = [
   ["encourage", "Encourage", "Lift the players. Works best when level or behind."],
@@ -167,7 +168,11 @@ export default function TouchlineDialog({
   /** Sends a change; resolves to the reaction line, or null when it failed. */
   onCommand: (c: MatchCommand) => Promise<string | null>;
 }) {
-  const [tab, setTab] = useState<TouchTab>(initialTab);
+  const normalizeTab = (t: TouchTab): TouchTab =>
+    t === "talk" || t === "plan" || t === "analysis" ? t : "tactics";
+  const initialPhase: "ip" | "oop" | "transition" =
+    initialTab === "out" ? "oop" : initialTab === "transition" ? "transition" : "ip";
+  const [tab, setTab] = useState<TouchTab>(normalizeTab(initialTab));
   const [feedback, setFeedback] = useState<string | null>(null);
   const onPitch = snapshot.players.filter((p) => p.team === side && p.on_pitch);
   const used = new Set(snapshot.players.filter((p) => p.team === side).map((p) => p.id));
@@ -270,12 +275,7 @@ export default function TouchlineDialog({
 
   const tabs: [TouchTab, string, string?, string?][] = [
     ...(talkPhase ? [["talk", "Team talk", undefined, "Talk to the team and to individual players"] as [TouchTab, string, string?, string?]] : []),
-    ["subs", "Substitutions", `${subsLeft}`, "Changes left"],
-    ["in", "In possession"],
-    ["transition", "In transition"],
-    ["out", "Out of possession"],
-    ["roles", "Roles"],
-    ["shape", "Formation"],
+    ["tactics", "Tactics & Subs", `${subsLeft}`, "Main-game V3 tactics board, live matchday squad, substitutions and roles"],
     ["plan", "Assistant and plan", snapshot.suggestions?.[side]?.length ? `${snapshot.suggestions[side].length}` : undefined, "The assistant's suggestions, quick changes and the match plan"],
     ["analysis", "Analysis", undefined, "Maps of the match so far"],
   ];
@@ -310,6 +310,23 @@ export default function TouchlineDialog({
           talks={talks}
           onTalk={onTalk}
           onSnapshot={onSnapshot}
+        />
+      )}
+
+      {tab === "tactics" && (
+        <InMatchTacticsV3
+          catalogue={catalogue}
+          snapshot={snapshot}
+          side={side}
+          name={name}
+          natural={natural}
+          bench={bench}
+          subsMade={subsMade}
+          preselectOff={preselectOff}
+          initialPhase={initialPhase}
+          onSnapshot={onSnapshot}
+          onCommand={onCommand}
+          onFeedback={setFeedback}
         />
       )}
 
@@ -719,21 +736,26 @@ function WarmTag({ snapshot, side, player }: { snapshot: LiveSnapshot; side: num
   );
 }
 
-/** A word with a substitute before he goes on: ready-made lines, and his answer. */
-function SubWord({ player, name, snapshot, side, onSnapshot }: { player: Id; name: string; snapshot: LiveSnapshot; side: number; onSnapshot: (s: LiveSnapshot) => void }) {
+/** A word with a substitute before he goes on: ready-made lines or your own words (LLM), and his answer. */
+export function SubWord({ player, name, snapshot, side, onSnapshot }: { player: Id; name: string; snapshot: LiveSnapshot; side: number; onSnapshot: (s: LiveSnapshot) => void }) {
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [draft, setDraft] = useState("");
+  const [tone, setTone] = useState<Shout | "auto">("auto");
   const [said, setSaid] = useState<{ you: string; them: string; landed: string } | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const briefed = snapshot.bench_prep?.some((b) => b.team === side && b.player === player && b.briefed !== null) ?? false;
-  async function word(text: string, tone: Shout) {
+  async function word(text: string, shout: Shout | null) {
+    const clean = text.trim();
+    if (!clean || busy) return;
     setBusy(true);
     setErr(null);
     try {
-      const r = await api.benchTalk({ kind: "player", id: player }, text, tone, "brief", []);
+      const r = await api.benchTalk({ kind: "player", id: player }, clean, shout, "brief", []);
       onSnapshot(r.snapshot);
-      setSaid({ you: text, them: r.said.text, landed: r.line });
+      setSaid({ you: clean, them: r.said.text, landed: r.line });
       sayLines("bench", [{ who: { kind: "player", id: player }, text: r.said.text }], "stadium");
+      setDraft("");
       setOpen(false);
     } catch (e) {
       setErr(String(e));
@@ -770,12 +792,49 @@ function SubWord({ player, name, snapshot, side, onSnapshot }: { player: Id; nam
             Have a word with {first} before he goes on ▾
           </button>
           {open && (
-            <div className="bench-asks brief">
-              {BRIEF_PHRASES.map((p) => (
-                <button key={p.text} className="chip small" disabled={busy} onClick={() => word(p.text, p.tone)}>
-                  {p.text}
+            <div className="sub-word-box">
+              <div className="bench-asks brief">
+                {BRIEF_PHRASES.map((p) => (
+                  <button key={p.text} className="chip small" disabled={busy} onClick={() => word(p.text, p.tone)}>
+                    {p.text}
+                  </button>
+                ))}
+              </div>
+              <form
+                className="row tight"
+                style={{ marginTop: 6 }}
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  void word(draft, tone === "auto" ? null : tone);
+                }}
+              >
+                <input
+                  type="text"
+                  value={draft}
+                  disabled={busy}
+                  onChange={(e) => setDraft(e.target.value)}
+                  placeholder={`Tell ${first} in your own words…`}
+                  style={{ flex: 1, minWidth: 140 }}
+                />
+                <select
+                  value={tone}
+                  disabled={busy}
+                  onChange={(e) => setTone(e.target.value as Shout | "auto")}
+                  aria-label="Tone"
+                  className="small"
+                >
+                  <option value="auto">Read from my words</option>
+                  <option value="encourage">Encourage</option>
+                  <option value="fire_up">Fire up</option>
+                  <option value="demand_more">Demand more</option>
+                  <option value="calm_down">Calm down</option>
+                  <option value="focus">Focus</option>
+                  <option value="praise">Praise</option>
+                </select>
+                <button type="submit" className="small" disabled={busy || !draft.trim()}>
+                  {busy ? "…" : "Say it"}
                 </button>
-              ))}
+              </form>
             </div>
           )}
         </>

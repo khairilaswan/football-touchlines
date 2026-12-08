@@ -3693,10 +3693,21 @@ impl Engine {
         let victim_team = 1 - team;
         let styled = self.referee_has_style();
         let in_box = self.in_box(team, spot);
-        // The referee lets play go on when the fouled side is on the attack.
+        let victim_progress = self.to_frac(victim_team, spot.0);
+        let defenders_back = self
+            .on_pitch(team)
+            .into_iter()
+            .filter(|&i| i != offender && self.agents[i].slot.position != GK && self.to_frac(victim_team, self.agents[i].x) > victim_progress)
+            .count();
+        let central_goal_corridor = (self.y_frac(victim_team, spot.1) - 0.5).abs() <= 0.30;
+        let clear_dogso_zone = victim_progress >= 0.64 && central_goal_corridor && defenders_back == 0;
+        // The referee lets play go on when the fouled side is on the attack,
+        // except on a clear last-man DOGSO outside the 6-yard box where stopping
+        // play for the straight red is the norm.
         let advantage = styled
             && !in_box
-            && self.to_frac(victim_team, spot.0) > 0.55
+            && !(clear_dogso_zone && victim_progress < 0.90)
+            && victim_progress > 0.55
             && self.rng.chance(f64::from(ADVANTAGE_MAX() * f32::from(self.cond.referee.advantage) / 100.0));
         // A shout for a penalty a poor referee does not give.
         let mut waved = styled && in_box && {
@@ -3712,13 +3723,9 @@ impl Engine {
             self.push_note(victim_team, NoteKind::Tactical { text });
         }
         // Cynical professional foul stopping a fast breakaway in transition.
-        let victim_progress = self.to_frac(victim_team, spot.0);
-        let defenders_back = self
-            .on_pitch(team)
-            .into_iter()
-            .filter(|&i| i != offender && self.agents[i].slot.position != GK && self.to_frac(victim_team, self.agents[i].x) > victim_progress)
-            .count();
-        let tactical_foul = !in_box && !advantage && !waved && victim_progress > 0.45 && victim_progress < 0.80 && defenders_back <= 1;
+        let dogso = !waved && !advantage && clear_dogso_zone;
+        let from_behind = self.to_frac(victim_team, self.agents[offender].x) < victim_progress - 0.005;
+        let tactical_foul = !in_box && !advantage && !waved && !dogso && victim_progress > 0.45 && victim_progress < 0.80 && defenders_back <= 1;
         let mut waved = waved;
         if advantage {
             self.push_note(team, NoteKind::Advantage { offender: oid, victim: vid });
@@ -3792,11 +3799,64 @@ impl Engine {
             // Nothing given, nobody booked: play goes on.
             return;
         }
-        // Extreme reckless foul carries a severe straight-red risk!
+        // Extreme reckless foul or DOGSO (denying a clear goalscoring opportunity).
         if reckless && self.rng.chance(f64::from(0.32 + 0.28 * strict)) {
             self.push_note(team, NoteKind::Tactical { text: format!("HORROR TACKLE! {} lunges recklessly into {} — straight red!", self.agents[offender].player.name, self.agents[victim].player.name) });
             self.send_off(offender);
             self.stoppage += 20.0;
+        } else if dogso && !in_box {
+            // Last-man DOGSO outside the box is a straight red (occasional lenient miss on wide angles, VAR can upgrade).
+            let ref_acc = f32::from(self.cond.referee.accuracy) / 100.0;
+            let wide_edge = (self.y_frac(victim_team, spot.1) - 0.5).abs() > 0.22;
+            let bottled = styled && wide_edge && ref_acc < 0.55 && self.rng.chance(0.35);
+            let var_red = bottled && var > 0 && self.rng.chance(f64::from(0.55 + 0.35 * f32::from(var) / 100.0));
+            if !bottled || var_red {
+                let prefix = if var_red { "VAR UPGRADES TO RED! " } else { "LAST MAN! " };
+                self.push_note(
+                    team,
+                    NoteKind::Tactical {
+                        text: format!(
+                            "{prefix}{} brings down {} clean through on goal — straight red for denying a clear goalscoring opportunity!",
+                            self.agents[offender].player.name, self.agents[victim].player.name
+                        ),
+                    },
+                );
+                self.send_off(offender);
+                self.stoppage += if var_red { 55.0 } else { 25.0 };
+            } else {
+                self.book(offender);
+                self.stoppage += 10.0;
+            }
+        } else if dogso && in_box {
+            // IFAB double-jeopardy rule inside the penalty area: cynical pull-back /
+            // foul from behind with no play on the ball is still a straight red;
+            // a genuine attempt on the ball is downgraded to a yellow + penalty.
+            let cynical = from_behind || rough || self.rng.chance(0.28);
+            if cynical {
+                self.push_note(
+                    team,
+                    NoteKind::Tactical {
+                        text: format!(
+                            "PENALTY & RED CARD! {} hauls down {} denying a clear goalscoring opportunity with no attempt on the ball!",
+                            self.agents[offender].player.name, self.agents[victim].player.name
+                        ),
+                    },
+                );
+                self.send_off(offender);
+                self.stoppage += 25.0;
+            } else {
+                self.push_note(
+                    team,
+                    NoteKind::Tactical {
+                        text: format!(
+                            "Penalty and a yellow card for {} — genuine attempt to play the ball avoids a DOGSO red.",
+                            self.agents[offender].player.name
+                        ),
+                    },
+                );
+                self.book(offender);
+                self.stoppage += 15.0;
+            }
         } else if self.rng.chance(f64::from(card_chance)) {
             self.book(offender);
             self.stoppage += 10.0;

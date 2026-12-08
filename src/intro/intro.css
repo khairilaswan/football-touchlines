@@ -45,11 +45,12 @@
 .wide-field textarea { width: 100%; font: inherit; resize: vertical; }
 
 .nation-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 10px; }
-.nation-card { display: grid; gap: 6px; align-content: start; }
-.nation-card .nation-head { display: flex; gap: 8px; align-items: center; }
-.nation-card ul { margin: 0; padding-left: 22px; display: grid; gap: 4px; }
-.nation-card .check { display: flex; gap: 8px; align-items: flex-start; }
-.nation-card .check input { flex: none; margin-top: 3px; }
+.nation-grid .nation-card { display: flex; flex-direction: column; align-items: stretch; gap: 8px; min-width: 0; overflow: hidden; }
+.nation-grid .nation-card .nation-head { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; padding-bottom: 6px; border-bottom: 1px solid var(--border); }
+.nation-grid .nation-card ul { margin: 0; padding-left: 4px; display: grid; gap: 6px; min-width: 0; }
+.nation-grid .nation-card .check { display: flex; gap: 8px; align-items: flex-start; min-width: 0; }
+.nation-grid .nation-card .check > span { min-width: 0; overflow-wrap: break-word; }
+.nation-grid .nation-card .check input { flex: none; margin-top: 3px; }
 .meter-line { display: grid; grid-template-columns: auto 1fr auto; gap: 10px; align-items: center; }
 .meter-line .track { min-width: 120px; }
 .meter-line .fill:not(.low):not(.mid):not(.high) { background: var(--accent); }

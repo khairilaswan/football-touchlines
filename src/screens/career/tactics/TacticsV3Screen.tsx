@@ -345,7 +345,10 @@ export default function TacticsV3Screen({
   const [savingPrompt, setSavingPrompt] = useState(false);
   const [saveName, setSaveName] = useState("");
   const [activeSavedName, setActiveSavedName] = useState<string | null>(null);
+  const [benchPickPlayer, setBenchPickPlayer] = useState<Id | null>(null);
+  const [benchPickSlot, setBenchPickSlot] = useState<number | null>(null);
   const draggingRef = useRef(false);
+  const squadScrollRef = useRef<HTMLDivElement | null>(null);
 
   const pitchPhase: "ip" | "oop" = activeTab === "oop" ? "oop" : "ip";
   const byId = useMemo(() => new Map(squad.map((p) => [p.id, p])), [squad]);
@@ -1216,7 +1219,47 @@ export default function TacticsV3Screen({
 
         {/* ---------- COLUMN 3: RIGHT SQUAD SELECTION LIST (image.png) ---------- */}
         <aside className="v3t-right-squad">
-          <div className="v3t-squad-scroll">
+          <div
+            className="v3t-squad-scroll"
+            ref={squadScrollRef}
+            onDragOver={(e) => {
+              const el = squadScrollRef.current;
+              if (!el) return;
+              const rect = el.getBoundingClientRect();
+              const edge = 58;
+              if (e.clientY - rect.top < edge) {
+                el.scrollTop = Math.max(0, el.scrollTop - 18);
+              } else if (rect.bottom - e.clientY < edge) {
+                el.scrollTop += 18;
+              }
+            }}
+          >
+            {editable && !disabled && dragSrc?.kind === "player" && !bench.includes(dragSrc.id) && (
+              <div className="v3t-bench-drop-dock">
+                <span className="v3t-bench-drop-dock-lbl">Drop to bench:</span>
+                {Array.from({ length: BENCH_SIZE }, (_, bi) => {
+                  const bp = bench[bi] != null ? byId.get(bench[bi]!) : undefined;
+                  const lastName = bp ? bp.name.split(" ").slice(-1)[0] : "Empty";
+                  return (
+                    <span
+                      key={`dock-${bi}`}
+                      className={`v3t-bench-drop-pill ${hoverBench === bi ? "is-hover" : ""}`}
+                      onDragOver={(e) => {
+                        e.preventDefault();
+                        if (hoverBench !== bi) setHoverBench(bi);
+                      }}
+                      onDragLeave={() => {
+                        if (hoverBench === bi) setHoverBench(null);
+                      }}
+                      onDrop={(e) => handleDropOnBench(bi, e)}
+                      title={bp ? `Replace ${bp.name} on S${bi + 1}` : `Put on S${bi + 1}`}
+                    >
+                      S{bi + 1}: {lastName}
+                    </span>
+                  );
+                })}
+              </div>
+            )}
             <table className="v3t-squad-table">
               <thead>
                 <tr>
@@ -1315,6 +1358,7 @@ export default function TacticsV3Screen({
                   const p = pid !== null ? byId.get(pid) : undefined;
                   const posList = p ? [p.position, ...p.other_positions].join(", ") : "—";
                   const unavail = p ? p.injury_days > 0 || p.suspended > 0 : false;
+                  const pickOpen = benchPickSlot === bi;
 
                   return (
                     <tr
@@ -1330,11 +1374,48 @@ export default function TacticsV3Screen({
                       onDrop={(e) => handleDropOnBench(bi, e)}
                     >
                       <td>
-                        <span className="v3t-pos-tag tone-sub">S{bi + 1}</span>
+                        <button
+                          type="button"
+                          className={`v3t-pos-tag tone-sub ${editable && !disabled ? "clickable" : ""}`}
+                          disabled={!editable || disabled}
+                          onClick={() => {
+                            setBenchPickPlayer(null);
+                            setBenchPickSlot(pickOpen ? null : bi);
+                          }}
+                          title="Click to choose or change this substitute"
+                        >
+                          S{bi + 1}
+                        </button>
                       </td>
                       <td className="muted small">{p ? <StarMeter rating={p.ability} size={10} /> : "—"}</td>
                       <td>
-                        {p ? (
+                        {pickOpen ? (
+                          <select
+                            className="v3t-top-select"
+                            autoFocus
+                            value={pid ?? ""}
+                            onBlur={() => setBenchPickSlot(null)}
+                            onChange={(e) => {
+                              const val = e.target.value;
+                              setBenchPickSlot(null);
+                              if (val === "") {
+                                onSetBench(bi, null);
+                              } else {
+                                onSetBench(bi, Number(val));
+                              }
+                            }}
+                          >
+                            <option value="">— Empty bench slot —</option>
+                            {p && <option value={p.id}>{p.name} ({p.position})</option>}
+                            {unselectedSquad
+                              .filter((u) => u.injury_days === 0 && u.suspended === 0)
+                              .map((u) => (
+                                <option key={u.id} value={u.id}>
+                                  {u.name} ({u.position}, {u.ability})
+                                </option>
+                              ))}
+                          </select>
+                        ) : p ? (
                           <div
                             className="v3t-drag-player"
                             draggable={editable && !disabled}
@@ -1345,13 +1426,20 @@ export default function TacticsV3Screen({
                             }}
                             onDragEnd={clearDragState}
                             onClick={() => onPlayer?.(p.id)}
-                            title="Drag onto any pitch slot to put in the starting XI"
+                            title="Drag onto any pitch slot to put in the starting XI, or click S-badge to change"
                           >
                             <MiniJersey gk={p.position === "GK"} number={p.number} kit={kit} size={20} />
                             <span className="v3t-sq-name">{p.name}</span>
                           </div>
                         ) : (
-                          <span className="muted small">Empty bench slot</span>
+                          <button
+                            type="button"
+                            className="v3t-pick-empty-btn"
+                            disabled={!editable || disabled}
+                            onClick={() => setBenchPickSlot(bi)}
+                          >
+                            + Pick sub
+                          </button>
                         )}
                       </td>
                       <td className="muted small v3t-pos-str">{posList}</td>
@@ -1365,36 +1453,89 @@ export default function TacticsV3Screen({
                 {unselectedSquad.map((p) => {
                   const posList = [p.position, ...p.other_positions].join(", ");
                   const unavail = p.injury_days > 0 || p.suspended > 0;
+                  const picking = benchPickPlayer === p.id;
+                  const firstEmptyBench = Array.from({ length: BENCH_SIZE }, (_, i) => i).find((i) => bench[i] == null);
                   return (
                     <tr key={`res-${p.id}`} className={`v3t-sq-row is-res ${unavail ? "is-unavail" : ""}`}>
-                      <td className="muted center-text">-</td>
+                      <td className="muted center-text">
+                        {editable && !disabled && !unavail ? (
+                          <button
+                            type="button"
+                            className="v3t-sub-quick-btn"
+                            onClick={() => {
+                              setBenchPickSlot(null);
+                              if (firstEmptyBench !== undefined) {
+                                onSetBench(firstEmptyBench, p.id);
+                              } else {
+                                setBenchPickPlayer(picking ? null : p.id);
+                              }
+                            }}
+                            title={
+                              firstEmptyBench !== undefined
+                                ? `Add ${p.name} to bench (S${firstEmptyBench + 1})`
+                                : `Choose a bench slot (S1–S${BENCH_SIZE}) to replace with ${p.name}`
+                            }
+                          >
+                            {picking ? "×" : "+ Sub"}
+                          </button>
+                        ) : (
+                          "-"
+                        )}
+                      </td>
                       <td className="muted small">
                         <StarMeter rating={p.ability} size={10} />
                       </td>
-                      <td>
-                        <div
-                          className="v3t-drag-player"
-                          draggable={editable && !disabled && !unavail}
-                          onDragStart={(e) => {
-                            setDragSrc({ kind: "player", id: p.id });
-                            e.dataTransfer.setData("text/fsw-player", String(p.id));
-                            e.dataTransfer.effectAllowed = "move";
-                          }}
-                          onDragEnd={clearDragState}
-                          onClick={() => onPlayer?.(p.id)}
-                          title={unavail ? "Player unavailable" : "Drag onto any empty or occupied pitch slot"}
-                        >
-                          <MiniJersey gk={p.position === "GK"} number={p.number} kit={kit} size={20} />
-                          <span className="v3t-sq-name">{p.name}</span>
-                        </div>
+                      <td colSpan={picking ? 4 : 1}>
+                        {picking ? (
+                          <div className="v3t-bench-picker-bar">
+                            <span className="small muted">Put {p.name.split(" ").slice(-1)[0]} on:</span>
+                            {Array.from({ length: BENCH_SIZE }, (_, bi) => {
+                              const bp = bench[bi] != null ? byId.get(bench[bi]!) : undefined;
+                              return (
+                                <button
+                                  key={bi}
+                                  type="button"
+                                  className="v3t-bench-drop-pill"
+                                  onClick={() => {
+                                    onSetBench(bi, p.id);
+                                    setBenchPickPlayer(null);
+                                  }}
+                                  title={bp ? `Replace ${bp.name}` : `Place on S${bi + 1}`}
+                                >
+                                  S{bi + 1}{bp ? ` (${bp.name.split(" ").slice(-1)[0]})` : ""}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        ) : (
+                          <div
+                            className="v3t-drag-player"
+                            draggable={editable && !disabled && !unavail}
+                            onDragStart={(e) => {
+                              setDragSrc({ kind: "player", id: p.id });
+                              e.dataTransfer.setData("text/fsw-player", String(p.id));
+                              e.dataTransfer.effectAllowed = "move";
+                            }}
+                            onDragEnd={clearDragState}
+                            onClick={() => onPlayer?.(p.id)}
+                            title={unavail ? "Player unavailable" : "Drag onto pitch or top bench dock, or click + Sub"}
+                          >
+                            <MiniJersey gk={p.position === "GK"} number={p.number} kit={kit} size={20} />
+                            <span className="v3t-sq-name">{p.name}</span>
+                          </div>
+                        )}
                       </td>
-                      <td className="muted small v3t-pos-str">{posList}</td>
-                      <td className="center-text">
-                        <ConditionHeart condition={p.condition} />
-                      </td>
-                      <td className="center-text">
-                        <FreshnessBadge freshness={p.freshness} />
-                      </td>
+                      {!picking && (
+                        <>
+                          <td className="muted small v3t-pos-str">{posList}</td>
+                          <td className="center-text">
+                            <ConditionHeart condition={p.condition} />
+                          </td>
+                          <td className="center-text">
+                            <FreshnessBadge freshness={p.freshness} />
+                          </td>
+                        </>
+                      )}
                     </tr>
                   );
                 })}
@@ -1415,6 +1556,7 @@ export default function TacticsV3Screen({
           catalogue={catalogue}
           view={view}
           disabled={disabled}
+          initialPhase={pitchPhase}
           teammates={view.slots
             .map((s, k) => ({
               slot: k,

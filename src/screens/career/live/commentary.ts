@@ -351,7 +351,13 @@ export function buildCommentary(
         lines.push({ ...at, text: pick(n.frame, [`Corner to ${side}. ${w.name(k.taker)} jogs over to take it.`, `${w.name(k.taker)} swings in a corner for ${side}...`, `${side} win a corner. Bodies in the box.`]), tone: "set_piece", kind: "corner" });
         break;
       case "tactical":
-        lines.push({ ...at, text: `${side}: ${k.text}`, tone: "info", kind: "tactical" });
+        if (k.text.startsWith("RED CARD ON THE TOUCHLINE!")) {
+          lines.push({ ...at, text: k.text, tone: "red", kind: "card" });
+        } else if (k.text.startsWith("Manager booked:")) {
+          lines.push({ ...at, text: k.text, tone: "yellow", kind: "card" });
+        } else {
+          lines.push({ ...at, text: `${side}: ${k.text}`, tone: "info", kind: "tactical" });
+        }
         break;
       case "offside":
         lines.push({

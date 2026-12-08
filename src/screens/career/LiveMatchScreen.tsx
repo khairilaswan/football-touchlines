@@ -2220,6 +2220,15 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
         return (
               <>
                 <StatBars stats={shown.stats} home={home.short_name} away={away.short_name} rows={o.rows} />
+                {(touch?.sent_off != null || touch?.yellow) && (
+                  <p className="small" style={{ margin: "6px 0 4px" }}>
+                    <span className={touch.sent_off != null ? "card-r" : "card-y"} aria-hidden />{" "}
+                    <strong>Touchline:</strong>{" "}
+                    {touch.sent_off != null
+                      ? `You were sent to the stands (${touch.sent_off}').`
+                      : "You have been booked on the touchline."}
+                  </p>
+                )}
                 {o.facts !== false && <h3>Match facts</h3>}
                 {o.facts !== false && <div className="facts">
                   {[0, 1].map((t) => (

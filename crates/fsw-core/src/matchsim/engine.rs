@@ -5830,6 +5830,22 @@ impl LiveMatch {
         }
     }
 
+    /// Logs a manager's touchline yellow or red card into match stats and
+    /// the live commentary ticker.
+    pub fn record_manager_card(&mut self, team: usize, red: bool, manager_name: &str) {
+        if self.finished {
+            return;
+        }
+        let who = if manager_name.trim().is_empty() { "The manager" } else { manager_name.trim() };
+        if red {
+            self.e.stats[team].red += 1;
+            self.e.tactical_note(team, format!("RED CARD ON THE TOUCHLINE! {who} has been sent to the stands!"));
+        } else {
+            self.e.stats[team].yellow += 1;
+            self.e.tactical_note(team, format!("Manager booked: {who} is shown a yellow card on the touchline."));
+        }
+    }
+
     /// Applies a manager's change for `team`; returns a line for the match
     /// report (the players' reaction to a shout, for example).
     pub fn command(&mut self, team: usize, cmd: MatchCommand) -> Result<String, String> {

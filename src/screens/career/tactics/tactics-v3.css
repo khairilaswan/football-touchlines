@@ -929,14 +929,36 @@
 }
 
 .v3t-pitch-svg .chem-link.good {
-  stroke: #a3e635;
-  stroke-width: 2.8;
-  opacity: 0.9;
+  stroke: #34d399;
+  stroke-width: 3.4;
+  stroke-linecap: round;
+  opacity: 0.58;
+}
+
+.v3t-pitch-svg .chem-link.bad {
+  stroke: #fb7185;
+  stroke-width: 2.6;
+  stroke-dasharray: 4 3;
+  opacity: 0.72;
 }
 
 .v3t-pitch-svg .partner-link {
-  stroke: #bef264;
-  stroke-width: 3.2;
+  stroke: #38bdf8;
+  stroke-width: 3.6;
+  stroke-linecap: round;
+  opacity: 0.62;
+}
+
+.v3t-pitch-svg .role-move.ball {
+  stroke: #fde047;
+  stroke-width: 2.2;
+  opacity: 0.95;
+}
+
+.v3t-pitch-svg .role-move.def {
+  stroke: #fb7185;
+  stroke-width: 2.2;
+  opacity: 0.92;
 }
 
 .v3t-fluidity {
@@ -2106,4 +2128,83 @@ small.d-de { color: #f87171; }
   border-top: 1px solid rgba(255, 255, 255, 0.08);
   font-size: 12px;
   color: #4ade80;
+}
+
+/* Sticky bench drop dock & quick-sub picker for lower squad rows */
+.v3t-bench-drop-dock {
+  position: sticky;
+  top: 0;
+  z-index: 12;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  padding: 6px 8px;
+  background: rgba(18, 22, 34, 0.96);
+  border-bottom: 1px solid var(--v3-violet, #7c3aed);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.35);
+}
+
+.v3t-bench-drop-dock-lbl {
+  font-size: 10px;
+  font-weight: 700;
+  color: #c4b5fd;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  margin-right: 4px;
+}
+
+.v3t-bench-drop-pill {
+  padding: 3px 7px;
+  border-radius: 4px;
+  border: 1px dashed rgba(167, 139, 250, 0.55);
+  background: rgba(124, 58, 237, 0.16);
+  color: #ede9fe;
+  font-size: 10.5px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.v3t-bench-drop-pill.is-hover,
+.v3t-bench-drop-pill:hover {
+  background: rgba(124, 58, 237, 0.45);
+  border-style: solid;
+  border-color: #c4b5fd;
+}
+
+.v3t-sub-quick-btn {
+  padding: 2px 6px;
+  border-radius: 4px;
+  border: 1px solid rgba(148, 163, 184, 0.28);
+  background: rgba(148, 163, 184, 0.1);
+  color: var(--text, #e2e8f0);
+  font-size: 10px;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.v3t-sub-quick-btn:hover {
+  background: rgba(124, 58, 237, 0.28);
+  border-color: rgba(167, 139, 250, 0.7);
+  color: #fff;
+}
+
+.v3t-bench-picker-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 6px;
+  background: rgba(30, 41, 59, 0.92);
+  border-radius: 5px;
+}
+
+.v3t-pos-tag.tone-sub.clickable {
+  cursor: pointer;
+}
+
+.v3t-pos-tag.tone-sub.clickable:hover {
+  filter: brightness(1.2);
+  outline: 1px solid rgba(167, 139, 250, 0.7);
 }

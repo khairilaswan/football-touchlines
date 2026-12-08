@@ -77,6 +77,19 @@ export default function ContextMenu({
             items.push({ kind: "item", label: "Compare Player…", action: () => nav.openCompare?.(pid) });
           }
           items.push({ kind: "sep" });
+          const moveSquad = (team: "senior" | "reserve" | "youth") => {
+            void api
+              .setPlayerSquad(pid, team)
+              .then((msg) => {
+                onToast?.(msg);
+                window.dispatchEvent(new CustomEvent("fsw-squad-changed"));
+              })
+              .catch((err) => onToast?.(String(err)));
+          };
+          items.push({ kind: "item", label: "Move to First Team", action: () => moveSquad("senior") });
+          items.push({ kind: "item", label: "Move to U21 / Reserves", action: () => moveSquad("reserve") });
+          items.push({ kind: "item", label: "Move to U18 Squad", action: () => moveSquad("youth") });
+          items.push({ kind: "sep" });
           if (nav.openKickfeed) {
             items.push({ kind: "item", label: "Show Kickfeed Account", action: () => nav.openKickfeed?.({ kind: "player", id: pid }) });
           }

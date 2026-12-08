@@ -200,22 +200,46 @@ export const api = {
   markRead: (id: number | null) => invoke<void>("mark_read", { id }),
   history: () => invoke<HistoryView[]>("history"),
   saveCareer: () => invoke<void>("save_career"),
-  closeCareer: () => invoke<void>("close_career"),
+  closeCareer: async () => {
+    const res = await invoke<void>("close_career");
+    import("./ui/PlayerHighlightStore").then((m) => m.clearPlayerHighlights()).catch(() => {});
+    return res;
+  },
 
   marketView: () => invoke<MarketView>("market_view"),
   marketSearch: (search: Search) => invoke<MarketPlayer[]>("market_search", { search }),
   prospect: (playerId: Id) => invoke<Prospect>("prospect", { playerId }),
-  makeOffer: (playerId: Id, loan: boolean, offer: Offer) => invoke<MarketView>("make_offer", { playerId, loan, offer }),
+  makeOffer: async (playerId: Id, loan: boolean, offer: Offer) => {
+    const res = await invoke<MarketView>("make_offer", { playerId, loan, offer });
+    import("./ui/PlayerHighlightStore").then((m) => m.refreshPlayerHighlights()).catch(() => {});
+    return res;
+  },
   reviseOffer: (dealId: number, offer: Offer) => invoke<MarketView>("revise_offer", { dealId, offer }),
   acceptCounter: (dealId: number) => invoke<MarketView>("accept_counter", { dealId }),
   confirmLoan: (dealId: number) => invoke<MarketView>("confirm_loan", { dealId }),
-  withdrawDeal: (dealId: number) => invoke<MarketView>("withdraw_deal", { dealId }),
+  withdrawDeal: async (dealId: number) => {
+    const res = await invoke<MarketView>("withdraw_deal", { dealId });
+    import("./ui/PlayerHighlightStore").then((m) => m.refreshPlayerHighlights()).catch(() => {});
+    return res;
+  },
   answerBid: (dealId: number, answer: Answer, fee: number | null) => invoke<MarketView>("answer_bid", { dealId, answer, fee }),
   setListing: (playerId: Id, transfer: boolean, loan: boolean) => invoke<void>("set_listing", { playerId, transfer, loan }),
   releasePlayer: (playerId: Id) => invoke<number>("release_player", { playerId }),
   exerciseOption: (playerId: Id) => invoke<void>("exercise_option", { playerId }),
-  scoutPlayer: (playerId: Id) => invoke<string>("scout_player", { playerId }),
-  toggleShortlist: (playerId: Id) => invoke<void>("toggle_shortlist", { playerId }),
+  scoutPlayer: async (playerId: Id) => {
+    const res = await invoke<string>("scout_player", { playerId });
+    import("./ui/PlayerHighlightStore").then((m) => m.refreshPlayerHighlights()).catch(() => {});
+    return res;
+  },
+  toggleShortlist: async (playerId: Id) => {
+    const res = await invoke<void>("toggle_shortlist", { playerId });
+    import("./ui/PlayerHighlightStore").then((m) => m.refreshPlayerHighlights()).catch(() => {});
+    return res;
+  },
+  setPlayerSquad: (playerId: Id, team: "senior" | "reserve" | "youth") =>
+    invoke<string>("set_player_squad", { playerId, team }),
+  processingCalendarView: () =>
+    invoke<import("./screens/career/ProcessingCalendarOverlay").ProcessingCalendarView>("processing_calendar_view"),
   setTransferBudget: (amount: number) => invoke<FinanceView>("set_transfer_budget", { amount }),
 
   editorInfo: () => invoke<EditorInfo>("editor_info"),

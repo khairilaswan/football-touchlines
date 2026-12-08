@@ -339,3 +339,92 @@ fn supporter_terrace_memory_fan_stances_drift_and_attendance_work() {
     let low_att = supporters::attendance_factor(&world, &career, club);
     assert!(high_att > low_att + 0.15, "attendance factor must respond to supporter mood ({high_att} vs {low_att})");
 }
+
+#[test]
+fn ft6_wait_squad_move_manager_card_and_tactical_discipline() {
+    let (mut world, mut career) = setup();
+    let club = career.club_id;
+
+    // 1. In-day wait advances the agenda clock in place without travelling.
+    let m0 = fsw_core::career::agenda::minute(&career);
+    let wait_msg = fsw_core::career::agenda::wait(&world, &mut career, Some(30)).unwrap();
+    let m1 = fsw_core::career::agenda::minute(&career);
+    assert!(m1 > m0 && m1 <= m0 + 30, "agenda::wait(Some(30)) must advance clock ({m0} -> {m1}): {wait_msg}");
+
+    // 2. Moving own players between First Team / U21 / U18 enforces age cap & triggers demotion fallout.
+    let senior_id = world
+        .squad(club)
+        .find(|p| p.squad == SquadRole::Senior && p.person.birth_date.age_on(career.date) >= 22)
+        .unwrap()
+        .id;
+    let u18_err = fsw_core::career::academy::move_player_squad(&mut world, &mut career, senior_id, SquadRole::Youth);
+    assert!(u18_err.is_err(), "players over 18 must not be moved to U18");
+
+    let mood_before = career.talk.mood(senior_id);
+    let demote_msg = fsw_core::career::academy::move_player_squad(&mut world, &mut career, senior_id, SquadRole::Reserve).unwrap();
+    assert!(demote_msg.contains("U21"), "expected U21 move message, got: {demote_msg}");
+    assert_eq!(world.player(senior_id).unwrap().squad, SquadRole::Reserve);
+    assert!(career.talk.mood(senior_id) < mood_before, "demoting senior player should drop mood");
+    assert!(
+        memory::recall(&career, Who::Player(senior_id), &[]).contains("demoted"),
+        "demoted senior player should remember demotion"
+    );
+
+    // 3. Manager touchline booking is recorded into live match stats & commentary ticker.
+    let opp_id = world.competitions.iter().find(|c| c.tier == Some(1)).unwrap().club_ids[1];
+    let home = sheets::build_sheet(&world, &career, club, false);
+    let away = sheets::build_sheet(&world, &career, opp_id, true);
+    let cond = MatchConditions {
+        pitch_length: 105.0,
+        pitch_width: 68.0,
+        weather: Weather::Clear,
+        home_advantage: true,
+        referee_strictness: 50,
+        referee: Default::default(),
+        pitch: fsw_core::matchsim::NEUTRAL_PITCH,
+        temperature: 14,
+        knockout: false,
+        seed: 91,
+        aggregate: [0, 0],
+    };
+    let mut lm = LiveMatch::new(home, away, cond, [true, false]);
+    let yellow_before = lm.snapshot().stats[0].yellow;
+    lm.record_manager_card(0, false, "Alex Boss");
+    let snap = lm.snapshot();
+    assert_eq!(snap.stats[0].yellow, yellow_before + 1, "manager yellow card must increment match stats");
+    let outcome = lm.finish();
+    assert!(
+        outcome.notes.iter().any(|n| format!("{:?}", n.kind).contains("Manager booked: Alex Boss")),
+        "manager yellow card must appear in match commentary ticker notes"
+    );
+
+    // 4. Staff LLM prompt explicitly instructs coaching within the current formation by default.
+    let assman_id = world
+        .staff
+        .iter()
+        .find(|s| s.club_id == Some(club) && s.role == StaffRole::AssistantManager)
+        .unwrap()
+        .id;
+    let cid = chat::start(&world, &mut career, chat::Kind::Staff { staff: assman_id }).unwrap();
+    let conv = career.talk.conversations.iter().find(|c| c.id == cid).unwrap().clone();
+    let (p, _) = prompt::build_with(&world, &career, &conv, "Is this tactic good?", "", true);
+    assert!(
+        p.system.contains("Coaching discipline: real coaches rarely tear up their formation"),
+        "staff prompt must discourage constant formation changes"
+    );
+
+    // 5. Player interest markers mark an external player as scouted immediately on assignment + shortlist.
+    let ext_pid = world.players.iter().find(|pl| pl.club_id.is_some() && pl.club_id != Some(club)).unwrap().id;
+    let _ = fsw_core::career::market::scout(&world, &mut career, ext_pid);
+    fsw_core::career::market::toggle_shortlist(&mut career, ext_pid);
+    let markers = fsw_core::career::view::player_interest_markers(&world, &career);
+    assert!(markers.scouted.contains(&ext_pid), "assigned scout target should appear in scouted markers immediately");
+    assert!(markers.shortlisted.contains(&ext_pid), "shortlisted external player should appear in markers");
+    assert!(!markers.shortlisted.contains(&senior_id), "own club players must never be marked yellow");
+
+    // 6. 7-day FM-style processing calendar view renders cleanly with today highlighted.
+    let cal = fsw_core::career::view::processing_calendar(&world, &career);
+    assert_eq!(cal.days.len(), 7, "processing calendar should cover 7 days");
+    assert_eq!(cal.days.iter().filter(|d| d.is_today).count(), 1, "exactly one day should be marked today");
+    assert!(!cal.hint.is_empty());
+}

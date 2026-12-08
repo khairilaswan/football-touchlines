@@ -1,0 +1,343 @@
+/* Unified In-Match Tactics V3 (Slides 7 & 9) */
+.imt-root {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.imt-top-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.imt-top-mid {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.imt-saved-pills {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.imt-body {
+  display: grid;
+  grid-template-columns: 270px minmax(340px, 1.05fr) minmax(360px, 1.15fr);
+  gap: 10px;
+  align-items: stretch;
+  min-height: 540px;
+}
+
+@media (max-width: 1180px) {
+  .imt-body {
+    grid-template-columns: 1fr;
+  }
+}
+
+.imt-left-rail {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  overflow: hidden;
+  max-height: 600px;
+}
+
+.imt-rail-tabs {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  border-bottom: 1px solid var(--border);
+  background: var(--surface-2);
+}
+
+.imt-rail-tabs button {
+  padding: 6px 4px;
+  border: none;
+  border-radius: 0;
+  background: transparent;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.imt-rail-tabs button.active {
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: inset 0 -2px 0 var(--accent);
+}
+
+.imt-rail-scroll {
+  overflow-y: auto;
+  padding: 8px;
+  flex: 1;
+}
+
+.imt-pitch-col {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.imt-pitch {
+  min-height: 520px !important;
+  flex: 1;
+}
+
+.imt-pitch-node {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  z-index: 4;
+  cursor: grab;
+  transition: transform 0.12s ease;
+}
+
+.imt-pitch-node.is-hover {
+  transform: translate(-50%, -50%) scale(1.08);
+  filter: drop-shadow(0 0 8px rgba(168, 85, 247, 0.85));
+}
+
+.imt-pitch-node.is-pick-off .imt-card-box {
+  outline: 2px solid #f59e0b;
+}
+
+.imt-pitch-node.is-queued .imt-card-box {
+  outline: 2px solid #22c55e;
+}
+
+.imt-shirt {
+  position: relative;
+  width: 34px;
+  height: 30px;
+  border-radius: 7px 7px 4px 4px;
+  background: var(--club, #2563eb);
+  border: 1.5px solid rgba(255, 255, 255, 0.72);
+  color: var(--club-text, #fff);
+  display: grid;
+  place-items: center;
+  font-size: 12px;
+  font-weight: 800;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.45);
+}
+
+.imt-shirt.is-gk {
+  background: #eab308;
+  color: #111827;
+}
+
+.imt-card-y {
+  position: absolute;
+  top: -4px;
+  left: -4px;
+  width: 8px;
+  height: 11px;
+  border-radius: 1px;
+  background: #facc15;
+  border: 1px solid #0006;
+}
+
+.imt-inj {
+  position: absolute;
+  bottom: -4px;
+  left: -4px;
+  width: 13px;
+  height: 13px;
+  border-radius: 50%;
+  background: #ef4444;
+  color: #fff;
+  font-size: 10px;
+  font-style: normal;
+  font-weight: 900;
+  display: grid;
+  place-items: center;
+}
+
+.imt-rat {
+  position: absolute;
+  top: -6px;
+  right: -12px;
+  padding: 0 4px;
+  border-radius: 4px;
+  background: rgba(15, 23, 42, 0.92);
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  color: #f8fafc;
+  font-size: 9.5px;
+  font-style: normal;
+  font-weight: 700;
+}
+
+.imt-card-box {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  min-width: 74px;
+  max-width: 96px;
+  background: rgba(15, 23, 42, 0.88);
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  border-radius: 5px;
+  overflow: hidden;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.35);
+}
+
+.imt-role-pill {
+  width: 100%;
+  padding: 1px 4px;
+  border: none;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.06);
+  color: #fde047;
+  font-size: 9.5px;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.imt-role-pill.is-edited {
+  background: rgba(124, 58, 237, 0.45);
+  color: #fff;
+}
+
+.imt-name-pill {
+  width: 100%;
+  padding: 2px 4px;
+  border: none;
+  background: transparent;
+  color: #f8fafc;
+  font-size: 10.5px;
+  font-weight: 700;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+
+.imt-mini-bar {
+  width: 100%;
+  height: 3px;
+  background: rgba(255, 255, 255, 0.12);
+}
+
+.imt-mini-bar span {
+  display: block;
+  height: 100%;
+}
+
+.imt-right-squad {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  overflow: hidden;
+  max-height: 600px;
+}
+
+.imt-queued-box {
+  padding: 8px 10px;
+  background: color-mix(in srgb, var(--accent) 12%, var(--surface-2));
+  border-bottom: 1px solid var(--border);
+  display: grid;
+  gap: 6px;
+}
+
+.imt-queued-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 12px;
+}
+
+.imt-sub-item {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+}
+
+.imt-sub-item-main {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  gap: 4px;
+}
+
+.imt-squad-scroll {
+  overflow: auto;
+  flex: 1;
+}
+
+.imt-squad-table .is-pick-off {
+  background: rgba(245, 158, 11, 0.16) !important;
+}
+
+.imt-squad-table .is-queued {
+  background: rgba(34, 197, 94, 0.14) !important;
+}
+
+.imt-row-player-btn {
+  background: none;
+  border: none;
+  padding: 0;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.imt-row-player-btn:disabled {
+  opacity: 0.7;
+  cursor: default;
+}
+
+.imt-bl-good { color: #4ade80; }
+.imt-bl-warn { color: #fbbf24; }
+.imt-bl-bad { color: #f87171; }
+.imt-bl-neutral { color: var(--muted); }
+
+.imt-fit-good { color: #4ade80; font-size: 11px; }
+.imt-fit-mid { color: #93c5fd; font-size: 11px; }
+.imt-fit-low { color: #fbbf24; font-size: 11px; }
+.imt-fit-bad { color: #f87171; font-size: 11px; }
+
+.imt-subs-made {
+  padding: 8px 10px;
+  border-top: 1px solid var(--border);
+  background: var(--surface-2);
+}
+
+.imt-confirm-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+}
+
+.imt-confirm-status {
+  flex: 1;
+  text-align: center;
+}
+
+.imt-role-pop {
+  width: min(760px, 94vw);
+  max-height: 86vh;
+  overflow: auto;
+  padding: 16px;
+}

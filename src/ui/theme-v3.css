@@ -993,6 +993,15 @@
   background: var(--surface-3);
 }
 
+[data-ui-version="v3"] .speeds button.secondary.active,
+[data-ui-version="v3"] .speeds button.secondary.active:hover {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-text, #fff);
+  font-weight: 700;
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.22) inset;
+}
+
 [data-ui-version="v3"] button.link {
   background: none;
   border: none;

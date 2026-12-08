@@ -60,3 +60,23 @@ button.entity-link.link.inline { color: inherit; font-weight: 600; }
 /* Rule #12: every name looks and behaves like a player name in Match Centre:
    highlighted and underlined on hover, a click opens the profile. */
 .entity-link:hover, button.link.club-link:hover, button.link.player-link:hover, button.link.name-link:hover { color: var(--accent); text-decoration: underline; border-bottom-color: transparent; }
+
+/* Scouted / shortlisted / active-bid external players highlighted in classic FM yellow. */
+.entity-link.k-player.player-tracked,
+button.entity-link.link.inline.k-player.player-tracked,
+.player-link.player-tracked,
+button.link.inline.player-link.player-tracked {
+  color: var(--scout-yellow, #f2c94c);
+}
+[data-theme="light"] .entity-link.k-player.player-tracked,
+[data-theme="light"] button.entity-link.link.inline.k-player.player-tracked,
+[data-theme="light"] .player-link.player-tracked,
+[data-theme="light"] button.link.inline.player-link.player-tracked {
+  color: #b58100;
+}
+.entity-link.k-player.player-tracked:hover,
+button.entity-link.link.inline.k-player.player-tracked:hover,
+.player-link.player-tracked:hover,
+button.link.inline.player-link.player-tracked:hover {
+  color: #ffd966;
+}

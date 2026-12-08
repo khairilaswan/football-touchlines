@@ -4,6 +4,7 @@ import Crest from "../components/Crest";
 import Face, { lookFromSeed, type FaceLook } from "../components/Face";
 import HoverCard from "./HoverCard";
 import { useGameNav } from "./GameNav";
+import { refreshPlayerHighlights, usePlayerHighlight } from "./PlayerHighlightStore";
 import type { Id, Who } from "../types";
 import "./entity.css";
 
@@ -40,6 +41,7 @@ export interface EntityCardData {
 const cache = new Map<string, Promise<EntityCardData | null>>();
 export function clearEntityCards() {
   cache.clear();
+  void refreshPlayerHighlights();
 }
 
 /** The card behind a name, fetched once per screen refresh. */
@@ -191,6 +193,7 @@ export function EntityLink({
   className?: string;
 }) {
   const nav = useGameNav();
+  const hl = usePlayerHighlight(id, kind === "player");
   const text = typeof children === "string" ? children : undefined;
   const open = (e: React.MouseEvent) => {
     e.stopPropagation();
@@ -203,21 +206,23 @@ export function EntityLink({
     }
   };
   const clickable = !!nav && kind !== "nation" && kind !== "competition";
+  const trackedCls = hl.kind ? "player-tracked" : "";
   const ctxProps = {
     "data-ctx-player": kind === "player" ? id : undefined,
     "data-ctx-club": kind === "club" ? id : undefined,
     "data-ctx-comp": kind === "competition" ? id : undefined,
     "data-ctx-nation": kind === "nation" && code ? code : undefined,
     "data-ctx-label": text,
+    title: hl.title,
   };
   return (
     <HoverCard className="ec-anchor" card={() => <EntityCardView kind={kind} id={id} code={code} fallback={text ? { title: text, detail } : undefined} />}>
       {clickable ? (
-        <button type="button" className={`link inline name-link entity-link k-${kind} ${className ?? ""}`} {...ctxProps} onClick={open}>
+        <button type="button" className={`link inline name-link entity-link k-${kind} ${trackedCls} ${className ?? ""}`} {...ctxProps} onClick={open}>
           {children}
         </button>
       ) : (
-        <span className={`name-link entity-link k-${kind} ${className ?? ""}`} {...ctxProps}>
+        <span className={`name-link entity-link k-${kind} ${trackedCls} ${className ?? ""}`} {...ctxProps}>
           {children}
         </span>
       )}

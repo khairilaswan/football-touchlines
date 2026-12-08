@@ -281,3 +281,15 @@ button.event-pill { cursor: pointer; }
 .scout-banner { display: grid; gap: 3px; margin-bottom: 8px; }
 .planner-cell.k-club_event { border-left-color: #d18b3a; }
 .planner-cell.k-media_spot { border-left-color: #c9a227; }
+
+.campus-wait {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 6px 8px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+}

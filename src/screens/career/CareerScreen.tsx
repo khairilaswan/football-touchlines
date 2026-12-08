@@ -46,6 +46,7 @@ import { commsApi } from "../../comms/api";
 import { NameIndexProvider } from "../../comms/names";
 import { NpcCardDialog } from "../../npc/NpcCard";
 import ChatDialog from "./ChatDialog";
+import ProcessingCalendarOverlay, { type ProcessingCalendarView } from "./ProcessingCalendarOverlay";
 import AssistantDock from "../../assistant/AssistantDock";
 import type { AssistantAction } from "../../assistant/types";
 import type { TalkKind, Who } from "../../types";
@@ -164,8 +165,10 @@ export default function CareerScreen({
       .squad()
       .then((list) => setOwnPlayerIds(new Set(list.map((p) => p.id))))
       .catch(() => {});
+    import("../../ui/PlayerHighlightStore").then((m) => m.refreshPlayerHighlights()).catch(() => {});
   }, [refresh, header.club_id, header.out_of_work]);
   useEffect(() => {
+    const onSquadChanged = () => setRefresh((r) => r + 1);
     const settings = () => setArtOpen(true);
     const studio = (e: Event) => {
       const d = (e as CustomEvent).detail as
@@ -180,11 +183,13 @@ export default function CareerScreen({
     const browse = () => setBrowseOpen(true);
     // Any screen can ask to open another: detail is the tab key.
     const go = (e: Event) => setTab((e as CustomEvent).detail as Tab);
+    window.addEventListener("fsw-squad-changed", onSquadChanged);
     window.addEventListener("fsw-go", go);
     window.addEventListener("fsw-studio-settings", settings);
     window.addEventListener("fsw-studio-open", studio);
     window.addEventListener("fsw-studio-browse", browse);
     return () => {
+      window.removeEventListener("fsw-squad-changed", onSquadChanged);
       window.removeEventListener("fsw-studio-settings", settings);
       window.removeEventListener("fsw-studio-open", studio);
       window.removeEventListener("fsw-studio-browse", browse);
@@ -236,15 +241,30 @@ export default function CareerScreen({
     else if (header.out_of_work) setTab((t) => (t === "inbox" || t === "news" || t === "history" || t === "tables" || t === "comp_analysis" || t === "profile" ? t : "page:jobs"));
   }, [header.sacked, header.out_of_work, header.club_id]);
 
+  const [procCal, setProcCal] = useState<ProcessingCalendarView | null>(null);
+  const [procDismissed, setProcDismissed] = useState(false);
+
   async function guard(label: string, task: () => Promise<void>) {
     setBusy(label);
     setError(null);
+    const isAdvancing = label === "Advancing…";
+    if (isAdvancing) {
+      setProcDismissed(false);
+      api.processingCalendarView().then(setProcCal).catch(() => {});
+    }
+    const started = Date.now();
     try {
       await task();
+      if (isAdvancing) {
+        // Brief minimum beat so the 7-day calendar strip is readable instead of flashing.
+        const waitMs = Math.max(0, 380 - (Date.now() - started));
+        if (waitMs > 0) await new Promise((r) => setTimeout(r, waitMs));
+      }
     } catch (e) {
       setError(String(e));
     } finally {
       setBusy(null);
+      if (isAdvancing) setProcCal(null);
     }
   }
 
@@ -1525,6 +1545,13 @@ export default function CareerScreen({
         <Suspense fallback={null}>
           <KickfeedAuthorDialog author={kickfeedAuthor} onClose={() => setKickfeedAuthor(null)} />
         </Suspense>
+      )}
+      {busy === "Advancing…" && !procDismissed && (
+        <ProcessingCalendarOverlay
+          data={procCal}
+          label={busy}
+          onBrowse={() => setProcDismissed(true)}
+        />
       )}
     </div>
     </NameIndexProvider>

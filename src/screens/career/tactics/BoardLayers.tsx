@@ -10,18 +10,18 @@ function arrowEnd(s: Slot, forward: number, outward: number) {
 }
 
 /**
- * Movement arrows for each spot's role: solid gold arrows for what the role
- * does with the ball, dashed red ones for its movement without it.
+ * Movement arrows for each spot's role: dashed bright gold/white arrows for
+ * what the role does with the ball, dashed coral-red ones for movement without it.
  */
 export function RoleArrows({ slots, roles, phase, selected }: { slots: Slot[]; roles: (RoleEntry | undefined)[]; phase: "ball" | "def"; selected?: number }) {
   return (
     <>
       <defs>
-        <marker id="role-arrow-ball" markerWidth="4" markerHeight="4" refX="3" refY="2" orient="auto">
-          <path d="M0,0 L4,2 L0,4 z" fill="var(--move-ball, #ffd25e)" />
+        <marker id="role-arrow-ball" markerWidth="6" markerHeight="6" refX="4.5" refY="3" orient="auto">
+          <path d="M0.5,0.5 L5.5,3 L0.5,5.5 L1.8,3 z" fill="var(--move-ball, #fde047)" />
         </marker>
-        <marker id="role-arrow-def" markerWidth="4" markerHeight="4" refX="3" refY="2" orient="auto">
-          <path d="M0,0 L4,2 L0,4 z" fill="var(--move-def, #ff8a7a)" />
+        <marker id="role-arrow-def" markerWidth="6" markerHeight="6" refX="4.5" refY="3" orient="auto">
+          <path d="M0.5,0.5 L5.5,3 L0.5,5.5 L1.8,3 z" fill="var(--move-def, #fb7185)" />
         </marker>
       </defs>
       {slots.map((s, i) =>
@@ -33,7 +33,7 @@ export function RoleArrows({ slots, roles, phase, selected }: { slots: Slot[]; r
             const b = toBoard(e.x, e.y);
             // Start a little off the badge so the arrow is not hidden under it.
             const len = Math.hypot(b.left - a.left, b.top - a.top) || 1;
-            const start = { left: a.left + ((b.left - a.left) / len) * 3.2, top: a.top + ((b.top - a.top) / len) * 3.2 };
+            const start = { left: a.left + ((b.left - a.left) / len) * 3.4, top: a.top + ((b.top - a.top) / len) * 3.4 };
             if (len < 4) return null;
             return (
               <line
@@ -43,7 +43,7 @@ export function RoleArrows({ slots, roles, phase, selected }: { slots: Slot[]; r
                 y1={start.top}
                 x2={b.left}
                 y2={b.top}
-                strokeDasharray={kind === "def" ? "1.6 1" : undefined}
+                strokeDasharray={kind === "def" ? "1.6 1.2" : "2.4 1.3"}
                 markerEnd={`url(#role-arrow-${kind})`}
                 vectorEffect="non-scaling-stroke"
               />
@@ -54,24 +54,34 @@ export function RoleArrows({ slots, roles, phase, selected }: { slots: Slot[]; r
   );
 }
 
-/** Lines between spots: good role pairings, clashes and partnerships. */
+/** Curved connection arcs between spots: good role pairings, clashes and partnerships. */
 export function LinkLines({ slots, links, partnerships, showChemistry, showPartners }: { slots: Slot[]; links: ChemistryLink[]; partnerships: Partnership[]; showChemistry: boolean; showPartners: boolean }) {
-  const line = (a: number, b: number, cls: string, key: string, title: string) => {
+  const arc = (a: number, b: number, cls: string, key: string, title: string, bend: number) => {
     const sa = slots[a];
     const sb = slots[b];
     if (!sa || !sb) return null;
     const p = toBoard(sa.x, sa.y);
     const q = toBoard(sb.x, sb.y);
+    const mx = (p.left + q.left) / 2;
+    const my = (p.top + q.top) / 2;
+    const dx = q.left - p.left;
+    const dy = q.top - p.top;
+    const len = Math.hypot(dx, dy) || 1;
+    // Gently curve the connector perpendicular to the pair so straight vertical
+    // movement arrows never merge visually into chemistry links.
+    const nx = (-dy / len) * bend;
+    const ny = (dx / len) * bend;
+    const d = `M ${p.left} ${p.top} Q ${mx + nx} ${my + ny} ${q.left} ${q.top}`;
     return (
-      <line key={key} className={cls} x1={p.left} y1={p.top} x2={q.left} y2={q.top} vectorEffect="non-scaling-stroke">
+      <path key={key} className={cls} d={d} fill="none" vectorEffect="non-scaling-stroke">
         <title>{title}</title>
-      </line>
+      </path>
     );
   };
   return (
     <>
-      {showChemistry && links.map((l, k) => line(l.a, l.b, `chem-link ${l.good ? "good" : "bad"}`, `c${k}`, l.text))}
-      {showPartners && partnerships.map((p, k) => line(p.a, p.b, "partner-link", `p${k}`, "Partnership"))}
+      {showChemistry && links.map((l, k) => arc(l.a, l.b, `chem-link ${l.good ? "good" : "bad"}`, `c${k}`, l.text, 4.2))}
+      {showPartners && partnerships.map((p, k) => arc(p.a, p.b, "partner-link", `p${k}`, "Partnership", -4.2))}
     </>
   );
 }
