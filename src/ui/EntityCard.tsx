@@ -2,6 +2,7 @@ import { type ReactNode, useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import Crest from "../components/Crest";
 import Face, { lookFromSeed, type FaceLook } from "../components/Face";
+import Flag from "../intl/Flag";
 import HoverCard from "./HoverCard";
 import { useGameNav } from "./GameNav";
 import { refreshPlayerHighlights, usePlayerHighlight } from "./PlayerHighlightStore";
@@ -121,6 +122,8 @@ export function EntityCardView({ kind, id, code, fallback }: { kind: EntityKind;
             <Face look={(card.look as FaceLook) ?? lookFromSeed(`${card.kind}-${card.id}`)} size={54} shirt={primary} collar={secondary} />
           ) : card.kit ? (
             <Crest seed={card.kit.crest} primary={card.kit.primary} secondary={card.kit.secondary} code={card.kit.code} size={52} />
+          ) : card.kind === "nation" && card.code ? (
+            <Flag code={card.code} size={36} title={card.title} />
           ) : (
             <div className="ec-flag">{(card.code ?? card.title).slice(0, 3).toUpperCase()}</div>
           )}
