@@ -49,9 +49,9 @@ pub(crate) mod asking {
         pub AMBITION_DIVISOR: f64 = 400.0;
         pub NO_OWNER: f64 = 1.1;
         /// Most an AI buyer pays: value x need x BUYER_MARGIN, need being BUYER_NEED for a starter and BUYER_SPARE otherwise.
-        pub BUYER_NEED: f64 = 1.15;
-        pub BUYER_SPARE: f64 = 0.95;
-        pub BUYER_MARGIN: f64 = 1.1;
+        pub BUYER_NEED: f64 = 1.45;
+        pub BUYER_SPARE: f64 = 1.05;
+        pub BUYER_MARGIN: f64 = 1.18;
     }
 }
 /// News items kept.
@@ -660,16 +660,27 @@ fn asking_price_at(world: &World, career: &Career, player: &Player, club_id: Id,
 
 /// The most an AI club is prepared to pay for a player.
 fn buyer_limit(world: &World, career: &Career, buyer: Id, player: &Player) -> i64 {
-    let need = if role_at(world, buyer, player) <= Role::Regular { asking::BUYER_NEED() } else { asking::BUYER_SPARE() };
+    let starter = role_at(world, buyer, player) <= Role::Regular;
+    let need = if starter { asking::BUYER_NEED() } else { asking::BUYER_SPARE() };
     let id_mult = match club_identity(world, buyer) {
-        ClubIdentity::WinNow => 1.12,
-        ClubIdentity::Developer if world.age(&player.person) <= 22 && player.hidden.potential >= player.ability + 6 => 1.10,
-        ClubIdentity::BargainHunter => 0.92,
+        ClubIdentity::WinNow => 1.14,
+        ClubIdentity::Developer if world.age(&player.person) <= 22 && player.hidden.potential >= player.ability + 6 => 1.12,
+        ClubIdentity::BargainHunter => 0.94,
         _ => 1.0,
     };
-    let budget = world.club(buyer).map(|c| c.finances.transfer_budget).unwrap_or(0);
-    let worth = round_fee(player.value as f64 * career.market.inflation * need * asking::BUYER_MARGIN() * id_mult);
-    worth.min(budget.max(0))
+    let (budget, balance) = world.club(buyer).map(|c| (c.finances.transfer_budget, c.finances.balance)).unwrap_or((0, 0));
+    let warchest_mult = if starter && balance >= 200_000_000 {
+        1.15
+    } else if starter && balance >= 100_000_000 {
+        1.08
+    } else {
+        1.0
+    };
+    let worth = round_fee(player.value as f64 * career.market.inflation * need * asking::BUYER_MARGIN() * id_mult * warchest_mult);
+    // Keep ~12% headroom inside large transfer budgets so signing-on and agent
+    // fees do not collapse an already agreed transfer in personal terms.
+    let fee_cap = if budget > 500_000 { budget * 88 / 100 } else { budget.max(0) };
+    worth.min(fee_cap.max(0))
 }
 
 pub(crate) fn round_fee(v: f64) -> i64 {
@@ -3070,14 +3081,26 @@ pub fn trim_squads(world: &mut World, career: &mut Career) {
         }
         squad.sort_by(|a, b| b.1.cmp(&a.1).then(a.2.cmp(&b.2)));
         let excess = squad.len() - max_seniors;
-        // Never trim the squad below two goalkeepers.
+        // Never trim the squad below two goalkeepers, and trim excess GKs above
+        // 3 first so clubs do not hoard 5-6 keepers while cutting outfield depth.
         let mut keepers = squad.iter().filter(|x| x.4).count();
         let mut out = Vec::with_capacity(excess);
+        if keepers > 3 {
+            for &(idx, _, id, is_loan, is_gk) in squad.iter().rev() {
+                if out.len() >= excess || keepers <= 3 {
+                    break;
+                }
+                if is_gk && !is_loan {
+                    keepers -= 1;
+                    out.push((idx, id));
+                }
+            }
+        }
         for &(idx, _, id, is_loan, is_gk) in squad.iter().rev() {
             if out.len() >= excess {
                 break;
             }
-            if is_loan {
+            if is_loan || out.iter().any(|&(_, oid)| oid == id) {
                 continue;
             }
             if is_gk {
@@ -3206,6 +3229,21 @@ fn ai_plan(world: &World, career: &Career, club: Id, window: bool, ranks: &BTree
             }
         }
     }
+    // Proactively shed surplus senior goalkeepers beyond 3 (top 3 kept).
+    if window {
+        let gks: Vec<&Player> = seniors.iter().copied().filter(|p| p.position == Position::GK && p.loan.is_none()).collect();
+        if gks.len() > 3 {
+            for p in gks.iter().skip(3) {
+                if world.age(&p.person) <= 21 {
+                    if !plan.loan_list.contains(&p.id) {
+                        plan.loan_list.push(p.id);
+                    }
+                } else if !plan.list.contains(&p.id) {
+                    plan.list.push(p.id);
+                }
+            }
+        }
+    }
     // Over the wage budget: the board wants the bill back within it, so
     // the director offers the best-paid players outside the key fourteen
     // for sale (youngsters on loan, where the borrower pays half) until
@@ -3257,7 +3295,7 @@ fn ai_plan(world: &World, career: &Career, club: Id, window: bool, ranks: &BTree
             }
         }
     }
-    if seniors.len() >= MAX_SENIORS() - 1 {
+    if seniors.len() >= MAX_SENIORS() {
         return plan;
     }
     // A director works on two signings at a time at most.
@@ -3269,14 +3307,28 @@ fn ai_plan(world: &World, career: &Career, club: Id, window: bool, ranks: &BTree
     let club_obj = world.club(club);
     let club_nation = club_obj.map(|c| c.nation.as_str()).unwrap_or("");
     let club_comp = club_obj.map(|c| c.competition_id);
+    let club_rep = club_obj.map(|c| c.reputation).unwrap_or(50);
     let club_ins = career.clubs.get(&club).map(|cs| &cs.tactic.instructions);
     let n = seniors.len().clamp(1, 11);
     let level = seniors.iter().take(n).map(|p| f64::from(p.ability)).sum::<f64>() / n as f64;
     let need = need_position_for_club(career, club, &seniors, level);
     let Some((pos, upgrade)) = need else { return plan };
     let budget = club_obj.map(|c| c.finances.transfer_budget).unwrap_or(0).max(0);
+    let max_fee = if budget > 500_000 { budget * 88 / 100 } else { budget };
+    let rich_buyer = tier <= 2 && budget >= 20_000_000;
     let today = career.date;
-    let (mut lo, hi) = if upgrade { (level + 1.0, level + 9.0) } else { (level - 6.0, level + 4.0) };
+    let (mut lo, mut hi) = if upgrade { (level + 1.0, level + 9.0) } else { (level - 6.0, level + 4.0) };
+    // A wealthy high-reputation club whose squad dipped searches up to its
+    // true reputation bracket so fallen giants actively reinvest.
+    if budget >= 25_000_000 {
+        let rep_level = (f64::from(club_rep) - 4.0).clamp(50.0, 86.0);
+        if rep_level > level {
+            hi = hi.max(rep_level + 4.0);
+            if upgrade {
+                lo = lo.max(level + 2.0);
+            }
+        }
+    }
     if identity == ClubIdentity::Developer {
         lo = (lo - 5.0).max(30.0);
     }
@@ -3393,7 +3445,13 @@ fn ai_plan(world: &World, career: &Career, club: Id, window: bool, ranks: &BTree
             if wage > room {
                 continue;
             }
-            let free_bonus = if identity == ClubIdentity::BargainHunter { 4.0 } else { 2.2 };
+            let free_bonus = if rich_buyer {
+                if identity == ClubIdentity::BargainHunter { 1.4 } else { 0.5 }
+            } else if identity == ClubIdentity::BargainHunter {
+                3.8
+            } else {
+                2.0
+            };
             let score = a + free_bonus + id_age_pot + fit_bonus + form_bonus + geo_bonus + shortlist_bonus;
             cands.push((score, p.id, DealKind::Free));
             continue;
@@ -3421,7 +3479,7 @@ fn ai_plan(world: &World, career: &Career, club: Id, window: bool, ranks: &BTree
             DealKind::Loan
         } else if pre_contract_allowed_for(world, p, club, today) {
             let fee = effective_ask.min(clause.unwrap_or(i64::MAX));
-            if (upgrade || a >= level) && fee <= budget && identity != ClubIdentity::BargainHunter {
+            if (upgrade || a >= level) && fee <= max_fee && identity != ClubIdentity::BargainHunter {
                 DealKind::Permanent
             } else {
                 DealKind::PreContract
@@ -3438,22 +3496,27 @@ fn ai_plan(world: &World, career: &Career, club: Id, window: bool, ranks: &BTree
         } else {
             0
         };
-        if kind == DealKind::Permanent && (budget <= 0 || super::extra::fairplay::club_embargo(career, club).is_some()) {
+        if kind == DealKind::Permanent && (max_fee <= 0 || super::extra::fairplay::club_embargo(career, club).is_some()) {
             continue;
         }
-        if price > budget {
+        if price > max_fee {
             continue;
         }
         let listed = career.market.listed.contains(&p.id) || career.market.loan_listed.contains(&p.id);
         let ffp_bargain = is_ffp_stressed(world, career, owner);
-        let clause_snipe = clause.is_some_and(|b| b <= budget && (b as f64) <= (p.value as f64 * career.market.inflation * 0.92));
+        let clause_snipe = clause.is_some_and(|b| b <= max_fee && (b as f64) <= (p.value as f64 * career.market.inflation * 0.92));
         let cost_weight = match identity {
-            ClubIdentity::WinNow => 3.5,
-            ClubIdentity::BargainHunter => 8.5,
-            _ => 6.0,
+            ClubIdentity::WinNow => 1.5,
+            ClubIdentity::BargainHunter => 5.5,
+            _ if rich_buyer => 2.2,
+            _ => 4.0,
         };
+        let perm_starter_bonus = if kind == DealKind::Permanent && rich_buyer && a >= level + 1.0 { 2.0 } else { 0.0 };
+        let loan_penalty = if kind == DealKind::Loan && rich_buyer && upgrade { -1.5 } else { 0.0 };
         let score = a
-            - (price as f64 / budget.max(1) as f64) * cost_weight
+            - (price as f64 / max_fee.max(1) as f64) * cost_weight
+            + perm_starter_bonus
+            + loan_penalty
             + if listed { if identity == ClubIdentity::BargainHunter { 3.5 } else { 2.0 } } else { 0.0 }
             + if ffp_bargain { 2.2 } else { 0.0 }
             + if clause_snipe { 3.5 } else { 0.0 }
@@ -3592,7 +3655,7 @@ fn ai_apply(world: &mut World, career: &mut Career, club: Id, plan: AiPlan, rng:
     // reverse scouting can detect when big clubs are watching your players.
     let target_ids: Vec<Id> = plan.targets.iter().map(|(id, _)| *id).collect();
     career.market.ai_shortlists.insert(club, (career.date, target_ids));
-    if world.squad(club).filter(|p| p.squad == SquadRole::Senior).count() >= MAX_SENIORS() - 1 {
+    if world.squad(club).filter(|p| p.squad == SquadRole::Senior).count() >= MAX_SENIORS() {
         return;
     }
     if career.market.deals.iter().filter(|d| d.ai_next.is_some() && d.open() && d.to == club).count() >= 2 {
@@ -4205,10 +4268,12 @@ pub fn squad_need(world: &World, club: Id) -> Option<Position> {
 
 /// Formation-, injury-, and domino-aware squad need for a specific club.
 fn need_position_for_club(career: &Career, club: Id, seniors: &[&Player], level: f64) -> Option<(Position, bool)> {
+    const MAX_SENIOR_GKS: usize = 3;
     let today = career.date;
+    let senior_gks = seniors.iter().filter(|p| p.position == Position::GK).count();
     // 1. Domino replacement priority: a club that just sold a top-14 player hunts a replacement.
     if let Some(pending) = career.market.pending_needs.get(&club) {
-        if let Some(&(pos, _)) = pending.iter().find(|(_, exp)| *exp >= today) {
+        if let Some(&(pos, _)) = pending.iter().find(|&&(pos, exp)| exp >= today && (pos != Position::GK || senior_gks < MAX_SENIOR_GKS)) {
             return Some((pos, true));
         }
     }
@@ -4243,12 +4308,15 @@ fn need_position_for_club(career: &Career, club: Id, seniors: &[&Player], level:
         .map(|&(pos, n)| (pos, available.iter().filter(|p| p.position == pos).count() as i32 - n))
         .collect();
     if let Some(&(pos, gap)) = gaps.iter().min_by_key(|(_, g)| *g) {
-        if gap < 0 {
+        if gap < 0 && (pos != Position::GK || senior_gks < MAX_SENIOR_GKS) {
             return Some((pos, false));
         }
     }
     let mut weakest: Option<(Position, f64)> = None;
     for &(pos, _) in &wanted {
+        if pos == Position::GK && senior_gks >= MAX_SENIOR_GKS {
+            continue;
+        }
         let best = available.iter().filter(|p| p.position == pos).map(|p| f64::from(p.ability)).fold(0.0, f64::max);
         if best < level - 3.0 && weakest.map(|(_, b)| best < b).unwrap_or(true) {
             weakest = Some((pos, best));
@@ -4259,16 +4327,21 @@ fn need_position_for_club(career: &Career, club: Id, seniors: &[&Player], level:
 
 fn need_position(seniors: &[&Player], level: f64) -> Option<(Position, bool)> {
     use Position::*;
+    const MAX_SENIOR_GKS: usize = 3;
+    let senior_gks = seniors.iter().filter(|p| p.position == GK).count();
     let wanted = [(GK, 2), (CB, 4), (LB, 2), (RB, 2), (DM, 2), (CM, 4), (LW, 2), (RW, 2), (AM, 1), (ST, 3)];
     let gaps: Vec<(Position, i32)> = wanted.iter().map(|&(pos, n)| (pos, seniors.iter().filter(|p| p.position == pos).count() as i32 - n)).collect();
     if let Some(&(pos, gap)) = gaps.iter().min_by_key(|(_, g)| *g) {
-        if gap < 0 {
+        if gap < 0 && (pos != GK || senior_gks < MAX_SENIOR_GKS) {
             return Some((pos, false));
         }
     }
     // Squad is covered: upgrade the weakest first-choice position.
     let mut weakest: Option<(Position, f64)> = None;
     for &(pos, _) in &wanted {
+        if pos == GK && senior_gks >= MAX_SENIOR_GKS {
+            continue;
+        }
         let best = seniors.iter().filter(|p| p.position == pos).map(|p| f64::from(p.ability)).fold(0.0, f64::max);
         if best < level - 3.0 && weakest.map(|(_, b)| best < b).unwrap_or(true) {
             weakest = Some((pos, best));

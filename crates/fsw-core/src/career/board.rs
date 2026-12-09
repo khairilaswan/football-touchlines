@@ -34,7 +34,7 @@ crate::knobs! {
     /// Days an owner has to answer the manager before the request lapses.
     ANSWER_DAYS: i64 = 14;
     /// League matches an ultimatum covers.
-    ULTIMATUM_MATCHES: u8 = 3;
+    ULTIMATUM_MATCHES: u8 = 5;
     /// League games played before the board starts warning.
     SETTLE_GAMES: usize = 8;
 }
@@ -911,6 +911,14 @@ fn security(world: &mut World, career: &mut Career) {
                     format!("{chair}: you took {points} points from {played} games. The board is satisfied for now, but the pressure stays on."),
                 );
                 note(career, format!("Ultimatum met: {points} points from {played} games."), "good");
+            } else if c >= warn.max(50.0) {
+                career.board.stage = Stage::Warned;
+                career.message(
+                    "Board",
+                    "Ultimatum lifted",
+                    format!("{chair}: you fell short of the points target ({points} from {played} games), but confidence has recovered enough for the board to give you more time."),
+                );
+                note(career, format!("Ultimatum cleared on recovered confidence ({:.0}%).", c), "good");
             } else {
                 dismiss(world, career, &format!("The board asked for {} points from {} league games and got {points}.", u.points_needed, u.matches));
             }
@@ -983,7 +991,7 @@ fn league_matches_left(career: &Career) -> u8 {
 fn ultimatum_progress(world: &World, career: &Career, u: &Ultimatum) -> (u8, u8, u8) {
     let club = career.club_id;
     let mut games: Vec<&super::Fixture> =
-        career.season.fixtures.iter().filter(|f| f.kind == FixtureKind::League && f.date >= u.from && (f.home == club || f.away == club)).collect();
+        career.season.fixtures.iter().filter(|f| f.kind == FixtureKind::League && f.date > u.from && (f.home == club || f.away == club)).collect();
     games.sort_by_key(|f| (f.date, f.id));
     let mut played = 0u8;
     let mut points = 0u8;
@@ -1002,7 +1010,7 @@ fn ultimatum_progress(world: &World, career: &Career, u: &Ultimatum) -> (u8, u8,
     // the board's target.
     let my_rep = world.club(club).map(|c| c.reputation).unwrap_or(50);
     let mut cup_bonus = 0u8;
-    for f in career.season.fixtures.iter().filter(|f| f.kind != FixtureKind::League && f.kind != FixtureKind::Friendly && f.date >= u.from && (f.home == club || f.away == club)) {
+    for f in career.season.fixtures.iter().filter(|f| f.kind != FixtureKind::League && f.kind != FixtureKind::Friendly && f.date > u.from && (f.home == club || f.away == club)) {
         let Some(r) = &f.result else { continue };
         let won = r.winner().is_some_and(|w| (w == 0) == (f.home == club));
         if !won {

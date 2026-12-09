@@ -335,9 +335,10 @@ pub fn weekly_for(reputation: u8, brand: u8, fan_base: u32, tier: u8) -> i64 {
     let tier_scale = [1.0, 0.38, 0.16, 0.08, 0.04][ti];
     let fan_factor = 0.75 + 0.25 * (f64::from(fan_base).max(1_000.0) / 40_000.0).sqrt().clamp(0.4, 2.0);
     // Exponential curve matching real-world football commercial revenue:
-    // ~£105m-£170m/yr for rep 88-92 top-flight giants, ~£20m-£45m/yr for
-    // mid-table top-flight clubs, and realistic step-downs on relegation.
-    let annual = 500_000.0 * 2.0_f64.powf((eff_rep - 38.0) / 6.5) * tier_scale * fan_factor;
+    // ~£145m-£335m/yr combined (shop + sponsorship) for rep 84-92 top-flight
+    // giants, ~£20m-£55m/yr for mid-table top-flight clubs, and realistic
+    // step-downs on relegation.
+    let annual = (650_000.0 * 2.0_f64.powf((eff_rep - 36.0) / 6.2) * tier_scale * fan_factor).min(380_000_000.0);
     let scaled_weekly = (annual / 52.0).round() as i64;
     scaled_weekly.max(legacy)
 }

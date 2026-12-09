@@ -370,7 +370,8 @@ pub(super) fn rollover(world: &mut World, career: &mut Career, pack: &Pack) {
         for p in world.players.iter().filter(|p| p.club_id.is_none() && Some(p.id) != me && !wanted.contains(&p.id)) {
             let age = world.age(&p.person);
             let fading = if age >= 30 || p.ability < 42 { 0.25 } else { 0.0 };
-            if rng.chance(FREE_AGENT_DROP() + fading) {
+            let gk_glut = if p.position == Position::GK && age >= 26 { 0.20 } else { 0.0 };
+            if rng.chance((FREE_AGENT_DROP() + fading + gk_glut).min(0.95)) {
                 gone.push(p.id);
             }
         }
@@ -381,11 +382,26 @@ pub(super) fn rollover(world: &mut World, career: &mut Career, pack: &Pack) {
             career.players.remove(id);
         }
     }
+    // Precompute senior GK counts per club so AI clubs do not keep renewing
+    // 4th/5th/6th senior goalkeepers past contract expiry.
+    let mut club_gk_top3: std::collections::HashMap<Id, Vec<Id>> = std::collections::HashMap::new();
+    {
+        let mut by_c: std::collections::HashMap<Id, Vec<(u8, Id)>> = std::collections::HashMap::new();
+        for p in world.players.iter().filter(|p| p.squad == SquadRole::Senior && p.position == Position::GK) {
+            if let Some(c) = p.club_id {
+                by_c.entry(c).or_default().push((p.ability, p.id));
+            }
+        }
+        for (c, mut list) in by_c {
+            list.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
+            club_gk_top3.insert(c, list.into_iter().take(3).map(|(_, id)| id).collect());
+        }
+    }
     for i in 0..world.players.len() {
-        let (club, expired, age, ability, potential, squad_role) = {
+        let (club, expired, age, ability, potential, squad_role, pos) = {
             let p = &world.players[i];
             let expired = p.contract.as_ref().map(|c| c.expires < today).unwrap_or(false);
-            (p.club_id, expired, world.age(&p.person), p.ability, p.hidden.potential, p.squad)
+            (p.club_id, expired, world.age(&p.person), p.ability, p.hidden.potential, p.squad, p.position)
         };
         let Some(club) = club else { continue };
         if !expired {
@@ -414,6 +430,9 @@ pub(super) fn rollover(world: &mut World, career: &mut Career, pack: &Pack) {
             ability + 4 >= median(club) && age < 34
         } else if career.market.ai_refused.contains(&pid) {
             // He turned down a new deal during the season.
+            false
+        } else if pos == Position::GK && !club_gk_top3.get(&club).is_none_or(|top| top.len() < 3 || top.contains(&pid)) && age > 21 {
+            // Do not auto-renew a 4th+ senior goalkeeper at an AI club.
             false
         } else {
             // The board renews anyone it wants while the wage bill stays
@@ -580,17 +599,27 @@ pub(super) fn rollover(world: &mut World, career: &mut Career, pack: &Pack) {
         .filter(|c| c.tier <= 3 && world.competition(c.competition_id).map(|l| l.playable).unwrap_or(true))
         .map(|c| c.id)
         .collect();
+    let mut senior_gk_count: std::collections::HashMap<Id, usize> = std::collections::HashMap::new();
+    for p in world.players.iter().filter(|p| p.squad == SquadRole::Senior && p.position == Position::GK) {
+        if let Some(c) = p.club_id {
+            *senior_gk_count.entry(c).or_insert(0) += 1;
+        }
+    }
     let mut graduates_user = Vec::new();
     let mut u21_grads_user = Vec::new();
     let mut reserve_promoted_user = Vec::new();
     for p in world.players.iter_mut() {
         let Some(club) = p.club_id else { continue };
         let age = p.person.birth_date.age_on(today);
+        let gk_capped = club != user && p.position == Position::GK && senior_gk_count.get(&club).copied().unwrap_or(0) >= 3;
         if p.squad == SquadRole::Youth && age >= 19 {
             let tier = 4u8; // graduates sign a modest first deal
             let has_res = club_has_reserves.contains(&club);
-            if p.ability + 4 >= median(club) || (!has_res && (p.ability + 10 >= median(club) || p.hidden.potential >= median(club) + 5)) {
+            if !gk_capped && (p.ability + 4 >= median(club) || (!has_res && (p.ability + 10 >= median(club) || p.hidden.potential >= median(club) + 5))) {
                 p.squad = SquadRole::Senior;
+                if p.position == Position::GK {
+                    *senior_gk_count.entry(club).or_insert(0) += 1;
+                }
                 if let Some(c) = p.contract.as_mut() {
                     c.wage_weekly = c.wage_weekly.max(wage_for(tier, p.ability) / 2);
                     c.expires = crate::date::Date::new(today.year + 1, 6, 30);
@@ -613,8 +642,11 @@ pub(super) fn rollover(world: &mut World, career: &mut Career, pack: &Pack) {
                 p.squad = SquadRole::Senior;
             }
         } else if p.squad == SquadRole::Reserve && age >= 22 {
-            if club == user || p.ability + 6 >= median(club) || p.hidden.potential >= median(club) + 6 {
+            if club == user || (!gk_capped && (p.ability + 6 >= median(club) || p.hidden.potential >= median(club) + 6)) {
                 p.squad = SquadRole::Senior;
+                if p.position == Position::GK {
+                    *senior_gk_count.entry(club).or_insert(0) += 1;
+                }
                 if club == user {
                     reserve_promoted_user.push(p.person.full_name());
                 }

@@ -825,6 +825,9 @@ pub fn new_career(world: &mut World, club_id: Id, seat: Seat) -> Result<Career, 
     for p in &world.players {
         career.players.insert(p.id, PlayerState::default());
     }
+    // Clean any scraped placeholder youth-team names (e.g. "AHLU19-1") in
+    // pre-built databases before starting the career.
+    crate::tidy::sanitize_placeholder_names(world, None);
     // Injuries, bans, agreed moves and history a real-data pack carries.
     hydrate::hydrate_from_world(world, &mut career);
     let shields = initial_shields(world);
@@ -942,21 +945,59 @@ pub(crate) fn start_season(world: &mut World, career: &mut Career, year: i32, sh
             }
         }
     });
-    // The career club's budgets for the new season (first season keeps the
-    // generated ones). Even an Owner-Manager cannot hold a phantom positive
-    // transfer budget while overdrawn or under a transfer fee embargo.
-    if !career.history.is_empty() && career.seat.at_club() {
+    // Season budgets. Even an Owner-Manager cannot hold a phantom positive
+    // transfer budget while overdrawn or under a transfer fee embargo, but once
+    // solvent and clear of embargo an Owner-Manager recovers sensible budgets
+    // instead of remaining trapped at £0 TB / negative wage room.
+    if career.history.is_empty() {
+        // First season keeps valid generated/database budgets, but lifts any
+        // solvent, non-embargoed club whose DB wage budget starts below its
+        // actual payroll or whose transfer budget is £0 despite healthy cash.
+        let all_w = market::all_weekly_wages(world);
+        for c in &mut world.clubs {
+            let embargoed = extra::fairplay::club_embargo(career, c.id).is_some();
+            let current_w = all_w.get(&c.id).map(|(p, s)| p + s).unwrap_or(0);
+            if embargoed || c.finances.balance < 0 {
+                c.finances.transfer_budget = 0;
+            } else {
+                if c.finances.transfer_budget <= 0 && c.finances.balance >= 2_000_000 {
+                    c.finances.transfer_budget = transfer_budget(c.finances.balance, 0, 0.35, 0.0);
+                }
+                let min_wage = (current_w * 108 / 100 / 50 * 50).max(1_000);
+                if c.finances.wage_budget_weekly < current_w {
+                    c.finances.wage_budget_weekly = min_wage;
+                }
+            }
+        }
+    } else if career.seat.at_club() {
         let embargoed = extra::fairplay::club_embargo(career, career.club_id).is_some();
         let (pw, sw) = market::weekly_wages(world, career.club_id);
+        let current_w = pw + sw;
         if let Some(c) = world.clubs.iter_mut().find(|c| c.id == career.club_id) {
             let income = revenue.get(&c.id).copied().unwrap_or(0);
             if embargoed || c.finances.balance < 0 {
                 c.finances.transfer_budget = 0;
-            } else if !career.seat.owner {
-                c.finances.transfer_budget = transfer_budget(c.finances.balance, income, 0.3, 0.1);
+            } else {
+                let default_tb = transfer_budget(c.finances.balance, income, 0.35, 0.12);
+                if !career.seat.owner || c.finances.transfer_budget <= 0 {
+                    c.finances.transfer_budget = default_tb;
+                }
             }
+            let min_wage = (current_w * 110 / 100 / 50 * 50).max(1_000);
+            let reserve_weekly = if c.finances.balance > 0 {
+                (((c.finances.balance as f64 * 0.12) / 52.0) as i64 / 50 * 50).max(0)
+            } else {
+                0
+            };
+            let target_wage = if c.finances.balance >= 0 {
+                min_wage.max(c.finances.wage_budget_weekly).max((((income as f64 * 0.72) / 52.0) as i64 / 50 * 50 + reserve_weekly).min(current_w * 135 / 100 / 50 * 50))
+            } else {
+                c.finances.wage_budget_weekly
+            };
             if !career.seat.owner {
-                c.finances.wage_budget_weekly = c.finances.wage_budget_weekly.max((pw + sw) * 108 / 100 / 50 * 50);
+                c.finances.wage_budget_weekly = target_wage.max(min_wage);
+            } else if c.finances.balance >= 0 && c.finances.wage_budget_weekly < current_w {
+                c.finances.wage_budget_weekly = target_wage.max(min_wage);
             }
         }
     }
@@ -1065,13 +1106,13 @@ pub(crate) fn ai_budgets(world: &mut World, career: &Career) {
                 Some(&old) => last + division(c.competition_id, c) - division(old, c),
                 None => last,
             };
+            let current_w = all.get(&c.id).map(|(p, s)| p + s).unwrap_or(0);
             let balance = c.finances.balance;
             // In debt, or with too little in the bank, the board plans a
             // surplus: a smaller share for wages and a thinner slice for fees.
             let thin = balance < 0 || (balance as f64) < income as f64 * THIN_RESERVES();
             let wage_budget = if income <= 0 {
-                let w = all.get(&c.id).map(|(p, s)| p + s).unwrap_or(0);
-                c.finances.wage_budget_weekly.max(w * 108 / 100 / 50 * 50)
+                c.finances.wage_budget_weekly.max(current_w * 108 / 100 / 50 * 50)
             } else {
                 let share = if thin {
                     WAGE_SHARE_DEBT()
@@ -1082,7 +1123,22 @@ pub(crate) fn ai_budgets(world: &mut World, career: &Career) {
                 };
                 let interest = ((-balance).max(0) as f64 * interest_rate).min(income as f64 * 0.12);
                 let extra = extras.get(&c.id).copied().unwrap_or(0.0);
-                (((income as f64 * share - extra - interest) / 52.0) as i64 / 50 * 50).max(1_000)
+                // Cash-rich clubs can sustainably deploy a slice of surplus
+                // bank reserves into wages instead of starving their squad
+                // while hoarding hundreds of millions.
+                let reserve_cushion = if balance > 0 {
+                    (balance as f64 - income as f64 * RICH_RESERVES()).max(0.0) * 0.18
+                } else {
+                    0.0
+                };
+                let base_weekly = (((income as f64 * share + reserve_cushion - extra - interest) / 52.0) as i64 / 50 * 50).max(1_000);
+                if !thin && balance > 0 {
+                    let ceiling = (((income as f64 * 1.15 + reserve_cushion) / 52.0) as i64 / 50 * 50).max(base_weekly);
+                    let floor = (current_w * 108 / 100 / 50 * 50).min(ceiling);
+                    base_weekly.max(floor)
+                } else {
+                    base_weekly
+                }
             };
             let embargoed = extra::fairplay::club_embargo(career, c.id).is_some();
             let tb = if embargoed || balance < -(income / 2).max(5_000_000) {
@@ -1274,9 +1330,11 @@ pub fn play_match(world: &mut World, career: &mut Career, pack: &Pack, watch: bo
     duties::matchday::before_kickoff(world, career);
     let fixture = career.season.fixtures[idx].clone();
     let presence = agenda::matchday_presence(world, career, &fixture);
-    // When instant-simming (`!watch`), let the touchline AI make substitutions,
-    // shouts and tactical adjustments instead of leaving `manual = true` idle.
-    let force_assistant = !watch || matches!(presence, agenda::MatchdayPresence::Absent { .. });
+    // `play_match` always simulates the full match synchronously without live
+    // human touchline input (even when `watch = true` saves a replay), so let
+    // the assistant manage substitutions, shouts and half-time talks while
+    // still honouring any configured MatchPlan rules.
+    let force_assistant = true;
     // Always recorded, so the analysts can cut clips of the key moments;
     // the frames go to the screen only when the match is watched.
     let mut played = play_fixture(world, career, idx, true, true, force_assistant);

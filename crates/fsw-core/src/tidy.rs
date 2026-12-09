@@ -254,6 +254,10 @@ pub fn world(world: &mut World, pack: &Pack) -> Vec<String> {
     if pools > 0 {
         notes.push(format!("Made name pools for {pools} nations without a nation pack"));
     }
+    let placeholders = sanitize_placeholder_names(world, Some(pack));
+    if placeholders > 0 {
+        notes.push(format!("Replaced {placeholders} scraped placeholder names (e.g. U19 codes)"));
+    }
     let parked = park_other_confederations(world);
     if parked > 0 {
         notes.push(format!("Set aside {parked} continental cups outside the home confederation"));
@@ -464,6 +468,11 @@ pub fn valid_person_name_part(s: &str) -> bool {
         "ii",
         "iii",
         "b-team",
+        "u18",
+        "u19",
+        "u20",
+        "u21",
+        "u23",
     ];
     for w in &words {
         let lower = w.trim_matches(|c: char| !c.is_alphabetic() && c != '-').to_ascii_lowercase();
@@ -561,6 +570,128 @@ pub fn localise_new_people(world: &mut World, players_from: Id, staff_from: Id) 
     }
 }
 
+/// Replaces scraped placeholder names (e.g. `"AHLU19-1"`, `"ARAU19-2"`,
+/// `"CityU1"`) already present on players or staff in an imported or pre-built
+/// database. Only invalid name parts are replaced, deterministically from each
+/// person's nationality pool (falling back to their club's nation, the world's
+/// clean pool, or a built-in international list). Safe and idempotent to call
+/// on both pack import and career start.
+pub fn sanitize_placeholder_names(world: &mut World, _pack: Option<&Pack>) -> usize {
+    const FALLBACK_FIRST: &[&str] = &[
+        "Alex", "Daniel", "David", "Gabriel", "Hugo", "Ivan", "Lucas", "Marco", "Mateo", "Miguel", "Nico", "Oliver", "Pedro", "Rafael", "Samuel", "Tomas",
+    ];
+    const FALLBACK_LAST: &[&str] = &[
+        "Alvarez", "Costa", "Fernandez", "Garcia", "Gomez", "Lopez", "Martinez", "Mendez", "Morales", "Navarro", "Pereira", "Reyes", "Romero", "Santos", "Silva", "Torres",
+    ];
+
+    let has_bad = |p: &Person| -> bool {
+        (!p.first_name.trim().is_empty() && !valid_person_name_part(&p.first_name))
+            || !valid_person_name_part(&p.last_name)
+            || p.identity.known_as.as_deref().is_some_and(|k| !k.trim().is_empty() && !valid_person_name_part(k))
+    };
+
+    if !world.players.iter().any(|p| has_bad(&p.person)) && !world.staff.iter().any(|s| has_bad(&s.person)) {
+        return 0;
+    }
+
+    let club_nation: BTreeMap<Id, String> = world.clubs.iter().map(|c| (c.id, c.nation.clone())).collect();
+    let mut by_nation: BTreeMap<String, (BTreeSet<String>, BTreeSet<String>)> = BTreeMap::new();
+    for (code, pool) in &world.meta.name_pools {
+        let entry = by_nation.entry(code.clone()).or_default();
+        for f in &pool.first {
+            let t = f.trim();
+            if valid_person_name_part(t) {
+                entry.0.insert(t.to_string());
+            }
+        }
+        for l in &pool.last {
+            let t = l.trim();
+            if valid_person_name_part(t) {
+                entry.1.insert(t.to_string());
+            }
+        }
+    }
+    for p in &world.players {
+        let code = p.person.nationality.trim();
+        if code.is_empty() {
+            continue;
+        }
+        let f = p.person.first_name.trim();
+        let l = p.person.last_name.trim();
+        let f_ok = valid_person_name_part(f);
+        let l_ok = valid_person_name_part(l);
+        if f_ok || l_ok {
+            let entry = by_nation.entry(code.to_string()).or_default();
+            if f_ok {
+                entry.0.insert(f.to_string());
+            }
+            if l_ok {
+                entry.1.insert(l.to_string());
+            }
+        }
+    }
+    let pools: BTreeMap<String, (Vec<String>, Vec<String>)> = by_nation
+        .into_iter()
+        .map(|(k, (f, l))| (k, (f.into_iter().collect(), l.into_iter().collect())))
+        .collect();
+    let global_first: Vec<String> = pools.values().flat_map(|(f, _)| f.iter().take(8).cloned()).collect();
+    let global_last: Vec<String> = pools.values().flat_map(|(_, l)| l.iter().take(12).cloned()).collect();
+
+    let seed = world.meta.seed;
+    let fix_one = |p: &mut Person, club: Option<Id>, label: String| -> bool {
+        let first_bad = !p.first_name.trim().is_empty() && !valid_person_name_part(&p.first_name);
+        let last_bad = !valid_person_name_part(&p.last_name);
+        let known_bad = p.identity.known_as.as_deref().is_some_and(|k| !k.trim().is_empty() && !valid_person_name_part(k));
+        if !first_bad && !last_bad && !known_bad {
+            return false;
+        }
+        let nat = p.nationality.trim();
+        let cnat = club.and_then(|cid| club_nation.get(&cid).map(String::as_str)).unwrap_or("");
+        let mut rng = Rng::new(seed).fork(&label);
+        if first_bad {
+            let list = pools
+                .get(nat)
+                .map(|(f, _)| f.as_slice())
+                .filter(|f| !f.is_empty())
+                .or_else(|| pools.get(cnat).map(|(f, _)| f.as_slice()).filter(|f| !f.is_empty()))
+                .or_else(|| (!global_first.is_empty()).then_some(global_first.as_slice()));
+            p.first_name = match list {
+                Some(items) => rng.pick(items).clone(),
+                None => (*rng.pick(FALLBACK_FIRST)).to_string(),
+            };
+        }
+        if last_bad {
+            let list = pools
+                .get(nat)
+                .map(|(_, l)| l.as_slice())
+                .filter(|l| !l.is_empty())
+                .or_else(|| pools.get(cnat).map(|(_, l)| l.as_slice()).filter(|l| !l.is_empty()))
+                .or_else(|| (!global_last.is_empty()).then_some(global_last.as_slice()));
+            p.last_name = match list {
+                Some(items) => rng.pick(items).clone(),
+                None => (*rng.pick(FALLBACK_LAST)).to_string(),
+            };
+        }
+        if known_bad {
+            p.identity.known_as = None;
+        }
+        true
+    };
+
+    let mut fixed = 0usize;
+    for pl in &mut world.players {
+        if fix_one(&mut pl.person, pl.club_id, format!("clean-placeholder-player-{}", pl.id)) {
+            fixed += 1;
+        }
+    }
+    for s in &mut world.staff {
+        if fix_one(&mut s.person, s.club_id, format!("clean-placeholder-staff-{}", s.id)) {
+            fixed += 1;
+        }
+    }
+    fixed
+}
+
 /// The next player and staff ids, to hand to [`localise_new_people`] once
 /// the generator has run.
 pub fn next_ids(world: &World) -> (Id, Id) {
@@ -622,6 +753,8 @@ mod tests {
         assert!(valid_person_name_part("Estêvão"));
         assert!(!valid_person_name_part("Guayaquil CityU1"));
         assert!(!valid_person_name_part("SaprissaU19-6"));
+        assert!(!valid_person_name_part("AHLU19-1"));
+        assert!(!valid_person_name_part("ARAU19-2"));
         assert!(!valid_person_name_part("Chelsea U21"));
         assert!(!valid_person_name_part("Arsenal FC"));
         assert!(!valid_person_name_part(""));

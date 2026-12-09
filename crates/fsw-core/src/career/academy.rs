@@ -570,6 +570,12 @@ fn random_position(rng: &mut Rng) -> Position {
     *rng.pick(&all)
 }
 
+fn random_outfield_position(rng: &mut Rng) -> Position {
+    use Position::*;
+    let all = [LB, CB, CB, RB, DM, CM, CM, LW, AM, RW, ST, ST];
+    *rng.pick(&all)
+}
+
 crate::knobs! {
     KNOBS_2 in "academy", group "youth", section "Academy";
     /// The fewest youngsters an academy should have at the start of a career.
@@ -598,7 +604,7 @@ pub fn top_up(world: &mut World, career: &mut Career, pack: &Pack) -> Vec<Id> {
     let mut next_id = world.players.iter().map(|p| p.id).max().unwrap_or(0) + 1;
     let mut rng = Rng::new(career.seed).fork(&format!("academy-start-{club}-{}", today.year));
     use Position::*;
-    let spread = [GK, CB, CM, ST, LB, RB, CB, DM, AM, LW, RW, CM, ST, GK, CB, CM];
+    let spread = [GK, CB, CM, ST, LB, RB, CB, DM, AM, LW, RW, CM, ST, LB, CB, CM];
     let mut ids = Vec::new();
     let club_rep = world.club(club).map(|c| c.reputation);
     let first_new = next_id;
@@ -664,8 +670,12 @@ pub fn intake(world: &mut World, career: &mut Career, pack: &Pack, year: i32) {
         let count = (count + extra).clamp(2, 8);
         let mut ids = Vec::new();
         let first_new = next_id;
+        let mut intake_gks = 0usize;
         for _ in 0..count {
-            let pos = random_position(&mut rng);
+            let pos = if intake_gks >= 1 { random_outfield_position(&mut rng) } else { random_position(&mut rng) };
+            if pos == Position::GK {
+                intake_gks += 1;
+            }
             let age = rng.range_u32(15, 16);
             let target = (PlayerFactory::tier_ability(tier) + league - 22.0 + rng.normal(0.0, 5.0) + 1.2 * f64::from(junior) + head_bonus).clamp(25.0, 62.0);
             let mut p = factory.player_in(&nation, &mut rng, next_id, tier, pos, target, age, Some(club), true);
@@ -688,7 +698,10 @@ pub fn intake(world: &mut World, career: &mut Career, pack: &Pack, year: i32) {
                 let n_prospects = if rng.chance(0.45) { 2 } else { 1 };
                 let yr_bonus = world.nations.iter().find(|n| n.code == sat.nation).map(|n| f64::from(n.record.youth_rating) / 25.0).unwrap_or(2.0);
                 for _ in 0..n_prospects {
-                    let pos = random_position(&mut rng);
+                    let pos = if intake_gks >= 1 { random_outfield_position(&mut rng) } else { random_position(&mut rng) };
+                    if pos == Position::GK {
+                        intake_gks += 1;
+                    }
                     let age = rng.range_u32(15, 16);
                     let target = (PlayerFactory::tier_ability(tier) + league - 21.0 + rng.normal(0.0, 4.8) + yr_bonus).clamp(25.0, 64.0);
                     let mut p = factory.player_in(&sat.nation, &mut rng, next_id, tier, pos, target, age, Some(club), true);

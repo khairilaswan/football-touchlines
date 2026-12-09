@@ -272,12 +272,22 @@ pub fn season_end(world: &mut World, career: &mut Career) {
         let limit = wage_limit(world, club);
         let rev = revenue(&l);
         let (w, ls, al) = (wage_pct(&l), loss(&l), allowed_loss(&l));
-        let sev = classify_breach(rev, w, limit, ls, al);
+        let balance = world.club(club).map(|c| c.finances.balance).unwrap_or(0);
+        let cash_safe = ls <= al && balance >= (rev / 2).max(25_000_000);
+        let sev = match classify_breach(rev, w, limit, ls, al) {
+            Severity::None => Severity::None,
+            _ if cash_safe => Severity::Minor,
+            s => s,
+        };
         let breach = sev != Severity::None;
         let mut sanction = String::new();
         if breach {
-            career.extra.fairplay.strikes = career.extra.fairplay.strikes.saturating_add(1);
-            let strikes = career.extra.fairplay.strikes;
+            let strikes = if cash_safe {
+                1
+            } else {
+                career.extra.fairplay.strikes = career.extra.fairplay.strikes.saturating_add(1);
+                career.extra.fairplay.strikes
+            };
             let (fine, emb, pts) = penalty_for(year, rev, w, limit, ls, al, sev, strikes);
             if let Some(until) = emb {
                 career.extra.fairplay.embargo_until = Some(career.extra.fairplay.embargo_until.map(|d| d.max(until)).unwrap_or(until));
@@ -326,13 +336,13 @@ pub fn season_end(world: &mut World, career: &mut Career) {
     }
 
     // 2. Judge AI clubs so extreme or repeated overspending brings real sanctions and stories.
-    let ai_ids: Vec<(Id, String, Id, u8)> = world
+    let ai_ids: Vec<(Id, String, Id, u8, i64)> = world
         .clubs
         .iter()
         .filter(|c| Some(c.id) != user_club)
-        .map(|c| (c.id, c.name.clone(), c.competition_id, c.tier))
+        .map(|c| (c.id, c.name.clone(), c.competition_id, c.tier, c.finances.balance))
         .collect();
-    for (club, name, comp_id, tier) in ai_ids {
+    for (club, name, comp_id, tier, balance) in ai_ids {
         let Some(cs) = career.clubs.get(&club) else { continue };
         let l = cs.ledger.clone();
         let rev = revenue(&l);
@@ -341,7 +351,12 @@ pub fn season_end(world: &mut World, career: &mut Career) {
         }
         let limit = wage_limit(world, club);
         let (w, ls, al) = (wage_pct(&l), loss(&l), allowed_loss(&l));
-        let sev = classify_breach(rev, w, limit, ls, al);
+        let cash_safe = ls <= al && balance >= (rev / 2).max(25_000_000);
+        let sev = match classify_breach(rev, w, limit, ls, al) {
+            Severity::None => Severity::None,
+            _ if cash_safe => Severity::Minor,
+            s => s,
+        };
         if sev == Severity::None {
             if let Some(st) = career.extra.fairplay.ai_strikes.get_mut(&club) {
                 if *st <= 1 {
@@ -352,7 +367,9 @@ pub fn season_end(world: &mut World, career: &mut Career) {
             }
             continue;
         }
-        let strikes = {
+        let strikes = if cash_safe {
+            1
+        } else {
             let e = career.extra.fairplay.ai_strikes.entry(club).or_insert(0);
             *e = e.saturating_add(1);
             *e
