@@ -27,20 +27,35 @@ export interface ClubFilterParams {
   sort: ClubSort;
 }
 
-export function matchesChallenge(club: ClubChoice, challenge: ChallengePreset, budgetThreshold: number): boolean {
+export const RECOMMENDED_NATION_CODES = new Set(["ENG", "ESP", "ITA", "GER", "DEU", "FRA"]);
+export const RECOMMENDED_NATION_NAMES = new Set(["england", "spain", "italy", "germany", "france"]);
+
+export function isRecommendedNation(league: Pick<LeagueChoice, "nation" | "nation_name">): boolean {
+  return (
+    RECOMMENDED_NATION_CODES.has(league.nation.toUpperCase()) ||
+    RECOMMENDED_NATION_NAMES.has(league.nation_name.trim().toLowerCase())
+  );
+}
+
+export function matchesChallenge(
+  club: ClubChoice,
+  challenge: ChallengePreset,
+  budgetThreshold: number,
+  leagueScoped = false,
+): boolean {
   if (challenge === "all") return true;
   const size = Math.max(club.league_size || 20, 4);
   const topCut = Math.max(4, Math.ceil(size * 0.22));
   const midCut = Math.ceil(size * 0.65);
 
   if (challenge === "contenders") {
-    return club.tier <= 1 && club.expected_position <= topCut;
+    return leagueScoped ? club.expected_position <= topCut : club.tier <= 1 && club.expected_position <= topCut;
   }
   if (challenge === "midtable") {
     return club.expected_position > topCut && club.expected_position <= midCut;
   }
   if (challenge === "underdogs") {
-    return club.tier >= 2 || club.expected_position > midCut;
+    return leagueScoped ? club.expected_position > midCut : club.tier >= 2 || club.expected_position > midCut;
   }
   if (challenge === "wealthy") {
     return club.transfer_budget >= budgetThreshold;
@@ -49,7 +64,8 @@ export function matchesChallenge(club: ClubChoice, challenge: ChallengePreset, b
 }
 
 export function filterAndSortClubs(clubs: readonly ClubChoice[], params: ClubFilterParams): ClubChoice[] {
-  const inLeague = clubs.filter((c) => params.league === "all" || c.competition_id === params.league);
+  const leagueScoped = params.league !== "all";
+  const inLeague = clubs.filter((c) => !leagueScoped || c.competition_id === params.league);
   const sortedBudgets = inLeague.map((c) => c.transfer_budget).sort((a, b) => b - a);
   const topQuartileIdx = Math.max(0, Math.floor(sortedBudgets.length * 0.25) - 1);
   const budgetThreshold = sortedBudgets[topQuartileIdx] ?? 0;
@@ -57,7 +73,7 @@ export function filterAndSortClubs(clubs: readonly ClubChoice[], params: ClubFil
   const q = params.query.trim().toLowerCase();
 
   return inLeague
-    .filter((c) => matchesChallenge(c, params.challenge, budgetThreshold))
+    .filter((c) => matchesChallenge(c, params.challenge, budgetThreshold, leagueScoped))
     .filter((c) => !q || `${c.name} ${c.town} ${c.competition}`.toLowerCase().includes(q))
     .sort((a, b) => {
       if (params.sort === "name") return a.name.localeCompare(b.name);
@@ -69,13 +85,17 @@ export function filterAndSortClubs(clubs: readonly ClubChoice[], params: ClubFil
 
 export function applyLeaguePreset(leagues: readonly LeagueChoice[], preset: LeaguePreset, requiredLeagueId?: Id | null): Set<Id> {
   const next = new Set<Id>();
+  const hasBigFive = leagues.some(isRecommendedNation);
+
   for (const l of leagues) {
     if (preset === "all") {
       next.add(l.id);
     } else if (preset === "recommended") {
-      if (l.default_on) next.add(l.id);
+      if (hasBigFive ? isRecommendedNation(l) : l.default_on) {
+        next.add(l.id);
+      }
     } else if (preset === "top_tiers") {
-      if (l.default_on || l.tier === 1) next.add(l.id);
+      if (l.tier === 1 || (l.tier === null && l.default_on)) next.add(l.id);
     }
   }
   if (requiredLeagueId !== null && requiredLeagueId !== undefined) {
@@ -159,4 +179,27 @@ export function canAdvanceStep(step: number, state: StepValidationState): { vali
     return { valid: true, reason: null };
   }
   return { valid: false, reason: null };
+}
+
+/**
+ * Option A contract sign gating: signing is only clickable once the user is on Step 3
+ * (World & Leagues) and all 3 steps are valid.
+ */
+export function canSignContractNow(
+  step: number,
+  state: StepValidationState,
+): { allowed: boolean; label: string } {
+  if (!state.hasWorld || !state.hasClub) {
+    return { allowed: false, label: "Select a club in Step 1" };
+  }
+  if (state.profileError) {
+    return { allowed: false, label: "Complete Step 2 (Profile)" };
+  }
+  if (step < 2) {
+    return { allowed: false, label: "Review Step 3 (Leagues) to sign" };
+  }
+  if (!state.hasPlayableLeague) {
+    return { allowed: false, label: "Keep a playable league active" };
+  }
+  return { allowed: true, label: "Sign contract & start season →" };
 }

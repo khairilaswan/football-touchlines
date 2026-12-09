@@ -5,6 +5,7 @@ import {
   addNationToActive,
   buildActiveNationRows,
   estimateGameSpeed,
+  filterNationGroups,
   groupLeaguesByNation,
   removeNationFromActive,
   setNationDepth,
@@ -19,9 +20,13 @@ const leagues: LeagueChoice[] = [
   { id: 30, name: "Bundesliga", nation: "GER", nation_name: "Germany", tier: 1, clubs: 18, players: 560, playable: true, default_on: false },
 ];
 
-test("nation grouping, cumulative depth dropdowns, and club-nation lock work cleanly", () => {
+test("nation grouping, search filter, cumulative depth dropdowns, and club-nation lock work cleanly", () => {
   const groups = groupLeaguesByNation(leagues);
   assert.equal(groups.length, 3);
+
+  // Search matches by nation name, code, or league name
+  assert.deepEqual(filterNationGroups(groups, "bundes").map((g) => g.code), ["GER"]);
+  assert.deepEqual(filterNationGroups(groups, "esp").map((g) => g.code), ["ESP"]);
 
   const eng = groups.find((g) => g.code === "ENG")!;
   const esp = groups.find((g) => g.code === "ESP")!;
@@ -30,15 +35,12 @@ test("nation grouping, cumulative depth dropdowns, and club-nation lock work cle
   active = setNationDepth(active, eng, 3, 10);
   assert.deepEqual([...active].sort((a, b) => a - b), [10, 11, 12]);
 
-  // Reducing depth to 1 keeps Premier Division (10) and removes 11 & 12
   active = setNationDepth(active, eng, 1, 10);
   assert.deepEqual([...active], [10]);
 
-  // Cannot remove the player's club nation
   const triedRemove = removeNationFromActive(active, eng, 10);
   assert.deepEqual([...triedRemove], [10]);
 
-  // Adding and removing Spain works
   active = addNationToActive(active, esp);
   assert.ok(active.has(20));
 
@@ -52,30 +54,39 @@ test("nation grouping, cumulative depth dropdowns, and club-nation lock work cle
   assert.equal(active.has(20), false);
 });
 
-test("estimateGameSpeed adjusts based on both active player load and PC hardware spec", () => {
-  const heavySet = new Set<number>(leagues.map((l) => l.id));
-  const lightSet = new Set<number>([10]);
-
-  const lightFast = estimateGameSpeed(leagues, lightSet, { ramGb: 16, cpuThreads: 12, gpuName: null });
-  assert.equal(lightFast.stars, 5);
-  assert.equal(lightFast.label, "Very Fast");
-
-  // Same larger database on low-spec PC vs high-spec PC
-  const bigLeagues: LeagueChoice[] = Array.from({ length: 14 }, (_, i) => ({
+test("estimateGameSpeed scales accurately to a 67k-player database and PC hardware specs", () => {
+  // Simulate full 96-league / ~67,000-player world
+  const worldLeagues: LeagueChoice[] = Array.from({ length: 96 }, (_, i) => ({
     id: 100 + i,
     name: `League ${i + 1}`,
-    nation: `N${i}`,
-    nation_name: `Nation ${i + 1}`,
-    tier: 1,
+    nation: i < 7 ? "ENG" : `N${Math.floor(i / 2)}`,
+    nation_name: i < 7 ? "England" : `Nation ${Math.floor(i / 2)}`,
+    tier: (i % 4) + 1,
     clubs: 20,
-    players: 650,
+    players: 700,
     playable: true,
-    default_on: false,
+    default_on: i < 7,
   }));
-  const allBig = new Set(bigLeagues.map((l) => l.id));
 
-  const lowSpec = estimateGameSpeed(bigLeagues, allBig, { ramGb: 8, cpuThreads: 4, gpuName: null });
-  const highSpec = estimateGameSpeed(bigLeagues, allBig, { ramGb: 32, cpuThreads: 16, gpuName: null });
-  assert.ok(highSpec.stars > lowSpec.stars);
-  assert.equal(heavySet.size, 6);
+  const userPc = { ramGb: 64, cpuThreads: 12, gpuName: "NVIDIA GeForce RTX 5060 Ti" };
+  const budgetPc = { ramGb: 8, cpuThreads: 4, gpuName: null };
+
+  // 1 nation (England, 7 tiers = 4,900 players) on 64GB / 12-thread PC -> 5/5 Very Fast
+  const engOnly = new Set(worldLeagues.slice(0, 7).map((l) => l.id));
+  const oneNationSpeed = estimateGameSpeed(worldLeagues, engOnly, userPc);
+  assert.equal(oneNationSpeed.stars, 5);
+  assert.equal(oneNationSpeed.label, "Very Fast");
+
+  // Big 5 (~30 leagues = 21,000 players) on 64GB / 12-thread PC -> 4/5 Fast, vs slower on budget PC
+  const bigFive = new Set(worldLeagues.slice(0, 30).map((l) => l.id));
+  const bigFiveUser = estimateGameSpeed(worldLeagues, bigFive, userPc);
+  const bigFiveBudget = estimateGameSpeed(worldLeagues, bigFive, budgetPc);
+  assert.equal(bigFiveUser.stars, 4);
+  assert.ok(bigFiveUser.stars > bigFiveBudget.stars);
+
+  // All 96 leagues (~67,200 players) -> Heavy (1/5)
+  const allLeagues = new Set(worldLeagues.map((l) => l.id));
+  const fullWorldUser = estimateGameSpeed(worldLeagues, allLeagues, userPc);
+  assert.equal(fullWorldUser.stars, 1);
+  assert.equal(fullWorldUser.label, "Heavy");
 });

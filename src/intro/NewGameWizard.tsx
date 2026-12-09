@@ -31,6 +31,7 @@ import {
   applyLeaguePreset,
   calculateAge,
   canAdvanceStep,
+  canSignContractNow,
   filterAndSortClubs,
   validateProfile,
   type ChallengePreset,
@@ -100,13 +101,13 @@ export default function NewGameWizard({
   onStarted: (h: CareerHeader, summary: WorldSummary, tour: boolean) => void;
 }) {
   const [step, setStep] = useState(0);
-  const [maxStep, setMaxStep] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
 
   // World & leagues
   const [db, setDb] = useState<DbKind>(DEFAULT_WORLD_DB);
   const [seed, setSeed] = useState("");
+  const [packName, setPackName] = useState<string | null>(null);
   const [world, setWorld] = useState<WorldSummary | null>(null);
   const [builtFrom, setBuiltFrom] = useState<string | null>(null);
   const [leagues, setLeagues] = useState<LeagueChoice[]>([]);
@@ -144,16 +145,23 @@ export default function NewGameWizard({
         let summary: WorldSummary;
         if (kind === "main") {
           summary = await api.loadMainDatabase();
+          setPackName(null);
         } else if (kind === "pack") {
           const r = await api.importPack();
           if (!r) throw new Error("No file chosen.");
           summary = r.summary;
+          setPackName(
+            `${r.summary.clubs.toLocaleString()} clubs · ${r.summary.players.toLocaleString()} players${
+              r.warnings.length > 0 ? ` (${r.warnings.length} warning${r.warnings.length === 1 ? "" : "s"})` : ""
+            }`,
+          );
         } else {
           const num = Number(targetSeed);
           if (targetSeed.trim() === "" || !Number.isInteger(num)) {
             throw new Error("Enter a valid numeric world seed.");
           }
           summary = await api.generateWorld(num);
+          setPackName(null);
         }
         const ls = await introApi.leagues();
         const defaultActive = applyLeaguePreset(ls, "recommended");
@@ -255,17 +263,16 @@ export default function NewGameWizard({
   };
 
   const stepCheck = canAdvanceStep(step, validationState);
-  const canSignContract = canAdvanceStep(2, validationState).valid;
+  const signGate = canSignContractNow(step, validationState);
   const stepDone = [
     Boolean(world && chosen),
     profileError === null,
-    playableOn && maxStep >= 2,
+    step === 2 && playableOn && Boolean(world && chosen) && profileError === null,
   ];
 
   const goToStep = (nextStep: number) => {
     setError(null);
     setStep(nextStep);
-    setMaxStep((m) => Math.max(m, nextStep));
   };
 
   const handleDbSwitch = (kind: DbKind) => {
@@ -277,7 +284,7 @@ export default function NewGameWizard({
   };
 
   const signContract = async () => {
-    if (!chosen || !world || !canSignContract) return;
+    if (!chosen || !world || !signGate.allowed) return;
     setError(null);
     setPhase("loading");
     try {
@@ -456,38 +463,58 @@ export default function NewGameWizard({
                 </div>
 
                 {db === "seed" && (
-                  <div className="world-source-inline">
-                    <label className="field grow">
-                      <span className="small muted">Fictional world seed</span>
+                  <div className="world-source-drawer">
+                    <div className="world-source-info">
+                      <strong>Fictional World Generator</strong>
+                      <p className="small muted">
+                        Creates a brand-new football universe of fictional clubs, players, histories and rivalries from any number. Enter the same seed anytime to recreate or share the exact same world.
+                      </p>
+                    </div>
+                    <div className="world-source-controls">
                       <input
-                        placeholder="Enter a number, e.g. 2026"
+                        aria-label="Fictional world seed"
+                        placeholder="Enter a seed number, e.g. 2026"
                         inputMode="numeric"
                         value={seed}
                         onChange={(e) => setSeed(e.target.value.replace(/[^0-9]/g, ""))}
                       />
-                    </label>
-                    <button
-                      type="button"
-                      disabled={busy !== null || !seedValid}
-                      onClick={() => void loadWorldSource("seed", seed)}
-                    >
-                      {busy ? "Building…" : "Build world"}
-                    </button>
+                      <button
+                        type="button"
+                        className="secondary"
+                        disabled={busy !== null}
+                        onClick={() => setSeed(String(100000 + Math.floor(Math.random() * 900000)))}
+                      >
+                        Random seed
+                      </button>
+                      <button
+                        type="button"
+                        disabled={busy !== null || !seedValid}
+                        onClick={() => void loadWorldSource("seed", seed)}
+                      >
+                        {busy ? "Building…" : "Build world"}
+                      </button>
+                    </div>
                   </div>
                 )}
 
                 {db === "pack" && (
-                  <div className="world-source-inline">
-                    <span className="small muted">
-                      Load a custom <code>.json</code> or <code>.rar</code> database exported from the editor.
-                    </span>
-                    <button
-                      type="button"
-                      disabled={busy !== null}
-                      onClick={() => void loadWorldSource("pack")}
-                    >
-                      {busy ? "Importing…" : "Choose pack file…"}
-                    </button>
+                  <div className="world-source-drawer">
+                    <div className="world-source-info">
+                      <strong>Custom Editor Database (.json / .rar)</strong>
+                      <p className="small muted">
+                        Import a community or custom-edited world pack exported from the World Editor. Replaces clubs, squads and leagues for this career without modifying the main 2026/27 database.
+                        {packName ? ` Loaded: ${packName}.` : ""}
+                      </p>
+                    </div>
+                    <div className="world-source-controls">
+                      <button
+                        type="button"
+                        disabled={busy !== null}
+                        onClick={() => void loadWorldSource("pack")}
+                      >
+                        {busy ? "Importing…" : "Choose pack file…"}
+                      </button>
+                    </div>
                   </div>
                 )}
               </div>
@@ -726,9 +753,11 @@ export default function NewGameWizard({
                   Continue to {WIZARD_STEPS[step + 1].label} →
                 </button>
               ) : (
-                <button type="button" onClick={signContract} disabled={!canSignContract || busy !== null}>
-                  Sign contract &amp; start season →
-                </button>
+                <span className="small muted">
+                  {signGate.allowed
+                    ? "All 3 steps complete — sign your contract in the dossier →"
+                    : signGate.label}
+                </span>
               )}
             </div>
           </footer>
@@ -832,10 +861,10 @@ export default function NewGameWizard({
           <button
             type="button"
             className="contract-sign-btn"
-            disabled={!canSignContract || busy !== null}
+            disabled={!signGate.allowed || busy !== null}
             onClick={signContract}
           >
-            {canSignContract ? "Sign contract & start season →" : "Complete all 3 steps to sign"}
+            {signGate.label}
           </button>
         </aside>
       </div>

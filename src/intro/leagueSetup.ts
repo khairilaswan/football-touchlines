@@ -141,9 +141,22 @@ export function removeNationFromActive(
   return next;
 }
 
+/** Filter nation groups by nation name, code, or any league name inside that nation. */
+export function filterNationGroups(groups: readonly NationGroup[], query: string): NationGroup[] {
+  const q = query.trim().toLowerCase();
+  if (!q) return [...groups];
+  return groups.filter(
+    (g) =>
+      g.name.toLowerCase().includes(q) ||
+      g.code.toLowerCase().includes(q) ||
+      g.leagues.some((l) => l.name.toLowerCase().includes(q)),
+  );
+}
+
 /**
- * Estimates simulation turn speed from active player/league load weighted
- * against the player's actual PC hardware (CPU threads + RAM).
+ * Estimates simulation turn speed from full-detail active players plus a small
+ * lightweight share for background leagues, calibrated to the full ~67,000-player
+ * database and weighted against the player's actual PC hardware (CPU threads + RAM).
  */
 export function estimateGameSpeed(
   leagues: readonly LeagueChoice[],
@@ -153,37 +166,40 @@ export function estimateGameSpeed(
   const active = leagues.filter((l) => activeIds.has(l.id));
   const activePlayers = active.reduce((s, l) => s + l.players, 0);
   const totalPlayers = leagues.reduce((s, l) => s + l.players, 0);
+  const backgroundPlayers = Math.max(0, totalPlayers - activePlayers);
   const activeNations = new Set(active.map((l) => l.nation)).size;
 
-  // Hardware capacity score: baseline 1.0 = 8 threads & 16 GB RAM
-  const cpuFactor = Math.max(0.55, Math.min(1.65, (spec.cpuThreads || 8) / 8));
-  const ramFactor = Math.max(0.65, Math.min(1.4, (spec.ramGb || 16) / 16));
-  const capacity = cpuFactor * 0.65 + ramFactor * 0.35;
+  // Hardware capacity score: baseline 1.0 = 8 CPU threads & 16 GB RAM
+  const threads = Math.max(2, spec.cpuThreads || 8);
+  const ramGb = Math.max(4, spec.ramGb || 16);
+  const cpuFactor = Math.max(0.55, Math.min(2.0, threads / 8));
+  const ramFactor = Math.max(0.7, Math.min(1.45, 0.75 + 0.19 * Math.log2(ramGb / 8)));
+  const capacity = cpuFactor * 0.72 + ramFactor * 0.28;
 
-  // Normalized load score
-  const rawLoad = activePlayers + active.length * 140;
+  // Full-detail leagues carry full cost; unselected nations run lightly (~10% overhead)
+  const rawLoad = activePlayers + backgroundPlayers * 0.1 + active.length * 35;
   const effectiveLoad = rawLoad / capacity;
 
   let stars: 1 | 2 | 3 | 4 | 5 = 5;
   let label: SpeedEstimate["label"] = "Very Fast";
-  let detail = `Instant turn transitions — comfortably within your PC's ${spec.ramGb} GB RAM and ${spec.cpuThreads}-thread capacity.`;
+  let detail = `Instant turn transitions — easily within your PC's ${ramGb} GB RAM and ${threads}-thread capacity.`;
 
-  if (effectiveLoad > 12000) {
+  if (effectiveLoad > 46000) {
     stars = 1;
     label = "Heavy";
-    detail = `High simulation load for ${spec.cpuThreads} threads / ${spec.ramGb} GB RAM. Expect longer pauses between matchdays.`;
-  } else if (effectiveLoad > 8000) {
+    detail = `Maximum world load for ${threads} threads / ${ramGb} GB RAM. Expect noticeably longer pauses between matchdays.`;
+  } else if (effectiveLoad > 35000) {
     stars = 2;
     label = "Demanding";
-    detail = `Dense world detail. Weekly processing will be noticeably slower on ${spec.cpuThreads} threads.`;
-  } else if (effectiveLoad > 4800) {
+    detail = `Very dense simulation scope. Weekly processing will slow down on ${threads} threads.`;
+  } else if (effectiveLoad > 24500) {
     stars = 3;
     label = "Balanced";
-    detail = `Good depth with moderate processing breaks on your ${spec.ramGb} GB RAM / ${spec.cpuThreads}-thread PC.`;
-  } else if (effectiveLoad > 2400) {
+    detail = `Broad global coverage with moderate processing breaks on your ${ramGb} GB RAM / ${threads}-thread PC.`;
+  } else if (effectiveLoad > 14500) {
     stars = 4;
     label = "Fast";
-    detail = `Brief processing breaks — your PC handles this database size smoothly.`;
+    detail = `Brief processing breaks — your ${ramGb} GB RAM / ${threads}-thread PC handles this setup smoothly.`;
   }
 
   return {

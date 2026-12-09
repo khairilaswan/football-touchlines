@@ -1,10 +1,12 @@
-import { useMemo } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { niceDate } from "../api";
+import Flag from "../intl/Flag";
 import type { Id, WorldSummary } from "../types";
 import type { ClubChoice, LeagueChoice } from "./types";
 import {
   addNationToActive,
   buildActiveNationRows,
+  filterNationGroups,
   groupLeaguesByNation,
   removeNationFromActive,
   setNationDepth,
@@ -30,6 +32,11 @@ export default function LeaguesStep({
   pcSpec: PcSpec;
   speed: SpeedEstimate;
 }) {
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const [nationQuery, setNationQuery] = useState("");
+  const pickerRef = useRef<HTMLDivElement | null>(null);
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
+
   const clubLeagueId = chosenClub?.competition_id ?? null;
 
   const nationGroups = useMemo(() => groupLeaguesByNation(leagues), [leagues]);
@@ -48,6 +55,38 @@ export default function LeaguesStep({
         .sort((a, b) => a.name.localeCompare(b.name)),
     [nationGroups, activeNationCodes],
   );
+
+  const filteredInactiveNations = useMemo(
+    () => filterNationGroups(inactiveNations, nationQuery),
+    [inactiveNations, nationQuery],
+  );
+
+  // Close searchable nation picker on outside click or Escape
+  useEffect(() => {
+    if (!pickerOpen) return;
+    searchInputRef.current?.focus();
+    const onDocClick = (e: MouseEvent) => {
+      if (pickerRef.current && !pickerRef.current.contains(e.target as Node)) {
+        setPickerOpen(false);
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setPickerOpen(false);
+    };
+    document.addEventListener("mousedown", onDocClick);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", onDocClick);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [pickerOpen]);
+
+  // Auto-close picker if all nations have been added
+  useEffect(() => {
+    if (pickerOpen && inactiveNations.length === 0) {
+      setPickerOpen(false);
+    }
+  }, [pickerOpen, inactiveNations.length]);
 
   const playableOn = useMemo(
     () => leagues.some((l) => active.has(l.id) && l.playable),
@@ -82,33 +121,83 @@ export default function LeaguesStep({
         <section className="leagues-panel" aria-label="Active nations and leagues">
           <div className="leagues-toolbar">
             <div className="leagues-toolbar-left">
-              <label className="sr-only" htmlFor="add-nation-select">
-                Add nation to active leagues
-              </label>
-              <select
-                id="add-nation-select"
-                className="add-nation-select"
-                value=""
-                disabled={inactiveNations.length === 0}
-                onChange={(e) => {
-                  if (e.target.value) handleAddNation(e.target.value);
-                }}
-                aria-label="Add nation"
-              >
-                <option value="">
-                  {inactiveNations.length > 0
-                    ? `+ Add nation (${inactiveNations.length} available)`
-                    : "All nations active"}
-                </option>
-                {inactiveNations.map((g) => {
-                  const totalP = g.leagues.reduce((s, l) => s + l.players, 0);
-                  return (
-                    <option key={g.code} value={g.code}>
-                      {g.name} · {g.leagues.length} {g.leagues.length === 1 ? "tier" : "tiers"} ({totalP.toLocaleString()} players)
-                    </option>
-                  );
-                })}
-              </select>
+              <div className="nation-picker-wrap" ref={pickerRef}>
+                <button
+                  type="button"
+                  className="secondary nation-picker-trigger"
+                  aria-expanded={pickerOpen}
+                  aria-haspopup="dialog"
+                  disabled={inactiveNations.length === 0}
+                  onClick={() => {
+                    setPickerOpen((v) => !v);
+                    setNationQuery("");
+                  }}
+                >
+                  <span>
+                    {inactiveNations.length > 0
+                      ? `+ Add nation (${inactiveNations.length} available)`
+                      : "All nations active"}
+                  </span>
+                  <span className="picker-caret" aria-hidden="true">▾</span>
+                </button>
+
+                {pickerOpen && (
+                  <div className="nation-picker-popover" role="dialog" aria-label="Search and add nations">
+                    <div className="nation-picker-search">
+                      <input
+                        ref={searchInputRef}
+                        type="search"
+                        aria-label="Search nations or leagues"
+                        placeholder="Search nation or league (e.g. Brazil, La Liga)…"
+                        value={nationQuery}
+                        onChange={(e) => setNationQuery(e.target.value)}
+                      />
+                      <button
+                        type="button"
+                        className="secondary small"
+                        onClick={() => setPickerOpen(false)}
+                      >
+                        Done
+                      </button>
+                    </div>
+
+                    <ul className="nation-picker-list" aria-label="Available nations">
+                      {filteredInactiveNations.length === 0 ? (
+                        <li className="nation-picker-empty small muted">
+                          No inactive nations match "{nationQuery}".
+                        </li>
+                      ) : (
+                        filteredInactiveNations.map((g) => {
+                          const totalP = g.leagues.reduce((s, l) => s + l.players, 0);
+                          return (
+                            <li key={g.code}>
+                              <button
+                                type="button"
+                                className="nation-picker-row"
+                                onClick={() => handleAddNation(g.code)}
+                              >
+                                <Flag code={g.code} size={16} title={g.name} />
+                                <span className="nation-picker-info">
+                                  <strong>{g.name}</strong>
+                                  <small className="muted">
+                                    {g.leagues.length} {g.leagues.length === 1 ? "tier" : "tiers"}
+                                    {g.leagues[0] ? ` · ${g.leagues[0].name}` : ""}
+                                  </small>
+                                </span>
+                                <span className="nation-picker-meta">
+                                  <span className="small muted num">{totalP.toLocaleString()}</span>
+                                  <span className="nation-picker-add">+ Add</span>
+                                </span>
+                              </button>
+                            </li>
+                          );
+                        })
+                      )}
+                    </ul>
+                  </div>
+                )}
+              </div>
+
               <span className="small muted num leagues-count-summary">
                 {speed.activeNations} {speed.activeNations === 1 ? "nation" : "nations"} · {speed.activeLeagues} of {speed.totalLeagues} leagues
               </span>
@@ -117,15 +206,16 @@ export default function LeaguesStep({
             <div className="world-source-seg compact-seg" role="group" aria-label="Quick league presets">
               {(
                 [
-                  ["recommended", "Recommended"],
-                  ["top_tiers", "Top tiers"],
-                  ["all", "All nations"],
-                ] as [LeaguePreset, string][]
-              ).map(([preset, label]) => (
+                  ["recommended", "Recommended", "England, Spain, Italy, Germany & France (all tiers)"],
+                  ["top_tiers", "Top tiers", "Top division of every nation"],
+                  ["all", "All nations", "Every nation and tier in the database"],
+                ] as [LeaguePreset, string, string][]
+              ).map(([preset, label, tip]) => (
                 <button
                   key={preset}
                   type="button"
                   className="seg-btn"
+                  title={tip}
                   onClick={() => onChangeActive(applyLeaguePreset(leagues, preset, clubLeagueId ?? undefined))}
                 >
                   {label}
@@ -156,11 +246,14 @@ export default function LeaguesStep({
                   return (
                     <tr key={row.code} className={row.lockedByClub ? "is-club-nation" : ""}>
                       <td>
-                        <div className="nation-cell">
-                          <strong>{row.name}</strong>
-                          {row.lockedByClub && (
-                            <span className="small muted">Your club ({chosenClub?.name})</span>
-                          )}
+                        <div className="nation-cell-row">
+                          <Flag code={row.code} size={18} title={row.name} />
+                          <div className="nation-cell">
+                            <strong>{row.name}</strong>
+                            {row.lockedByClub && (
+                              <span className="small muted">Your club ({chosenClub?.name})</span>
+                            )}
+                          </div>
                         </div>
                       </td>
 
@@ -290,7 +383,7 @@ export default function LeaguesStep({
             <span className="dossier-kicker">Season start date</span>
             <strong>{world ? niceDate(world.start_date) : "—"}</strong>
             <span className="small muted">
-              Inactive nations still play every fixture lightly in the background.
+              Unselected nations run lightly in the background with minimal speed impact.
             </span>
           </div>
         </section>

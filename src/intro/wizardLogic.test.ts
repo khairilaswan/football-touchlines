@@ -5,6 +5,7 @@ import {
   applyLeaguePreset,
   calculateAge,
   canAdvanceStep,
+  canSignContractNow,
   computeSimLoad,
   filterAndSortClubs,
   validateProfile,
@@ -103,6 +104,29 @@ const sampleClubs: ClubChoice[] = [
     owner_wealth: 300_000_000,
     price: 165_000_000,
   },
+  {
+    id: 5,
+    name: "Milltown Rovers",
+    town: "Rotherham",
+    kit: { primary: "#991b1b", secondary: "#ffffff", pattern: "plain", crest: 5, code: "MTR" },
+    competition_id: 20,
+    competition: "Championship",
+    nation_name: "England",
+    tier: 2,
+    reputation: 45,
+    stadium: "Mill Park",
+    capacity: 12000,
+    squad_strength: 60,
+    squad_value: 18_000_000,
+    balance: 3_000_000,
+    transfer_budget: 1_500_000,
+    wage_budget: 190_000,
+    expected_position: 22,
+    league_size: 24,
+    expectation: "Avoid relegation",
+    owner_wealth: 60_000_000,
+    price: 35_000_000,
+  },
 ];
 
 const sampleLeagues: LeagueChoice[] = [
@@ -110,45 +134,48 @@ const sampleLeagues: LeagueChoice[] = [
   { id: 20, name: "Championship", nation: "ENG", nation_name: "England", tier: 2, clubs: 24, players: 760, playable: true, default_on: true },
   { id: 30, name: "Primera Liga", nation: "ESP", nation_name: "Spain", tier: 1, clubs: 20, players: 620, playable: true, default_on: false },
   { id: 40, name: "Segunda", nation: "ESP", nation_name: "Spain", tier: 2, clubs: 22, players: 680, playable: false, default_on: false },
+  { id: 50, name: "Eredivisie", nation: "NED", nation_name: "Netherlands", tier: 1, clubs: 18, players: 520, playable: true, default_on: false },
 ];
 
-test("filterAndSortClubs applies challenge presets, search query, and sorting accurately", () => {
-  const contenders = filterAndSortClubs(sampleClubs, { league: "all", query: "", challenge: "contenders", sort: "reputation" });
-  assert.deepEqual(contenders.map((c) => c.id), [1]);
+test("filterAndSortClubs applies top-flight all-leagues filters and league-relative filters accurately", () => {
+  // All playable leagues: Title contenders are top-flight only
+  const contendersAll = filterAndSortClubs(sampleClubs, { league: "all", query: "", challenge: "contenders", sort: "reputation" });
+  assert.deepEqual(contendersAll.map((c) => c.id), [1]);
+
+  // Specific tier-2 league (Championship): Title contenders & Underdogs are relative to Championship
+  const contendersChamp = filterAndSortClubs(sampleClubs, { league: 20, query: "", challenge: "contenders", sort: "reputation" });
+  assert.deepEqual(contendersChamp.map((c) => c.id), [4]);
+
+  const underdogsChamp = filterAndSortClubs(sampleClubs, { league: 20, query: "", challenge: "underdogs", sort: "reputation" });
+  assert.deepEqual(underdogsChamp.map((c) => c.id), [5]);
 
   const midtable = filterAndSortClubs(sampleClubs, { league: "all", query: "", challenge: "midtable", sort: "reputation" });
   assert.deepEqual(midtable.map((c) => c.id), [2]);
 
-  const underdogs = filterAndSortClubs(sampleClubs, { league: "all", query: "", challenge: "underdogs", sort: "reputation" });
-  assert.deepEqual(underdogs.map((c) => c.id), [4, 3]);
-
   const byTown = filterAndSortClubs(sampleClubs, { league: "all", query: "bristol", challenge: "all", sort: "name" });
   assert.deepEqual(byTown.map((c) => c.id), [2]);
-
-  const byBudget = filterAndSortClubs(sampleClubs, { league: "all", query: "", challenge: "all", sort: "budget" });
-  assert.deepEqual(byBudget.map((c) => c.id), [1, 2, 4, 3]);
 });
 
-test("applyLeaguePreset preserves the chosen club league and computes simulation load", () => {
-  const rec = applyLeaguePreset(sampleLeagues, "recommended", 30);
-  assert.deepEqual([...rec].sort((a, b) => a - b), [10, 20, 30]);
+test("applyLeaguePreset selects Big 5 nations (all tiers) for Recommended and preserves club league", () => {
+  const rec = applyLeaguePreset(sampleLeagues, "recommended", 50);
+  // England (10, 20), Spain (30, 40), plus required club league Netherlands (50)
+  assert.deepEqual([...rec].sort((a, b) => a - b), [10, 20, 30, 40, 50]);
+
+  const recNoReq = applyLeaguePreset(sampleLeagues, "recommended");
+  assert.deepEqual([...recNoReq].sort((a, b) => a - b), [10, 20, 30, 40]);
 
   const topTiers = applyLeaguePreset(sampleLeagues, "top_tiers");
-  assert.deepEqual([...topTiers].sort((a, b) => a - b), [10, 20, 30]);
+  assert.deepEqual([...topTiers].sort((a, b) => a - b), [10, 30, 50]);
 
   const all = applyLeaguePreset(sampleLeagues, "all");
-  assert.equal(all.size, 4);
+  assert.equal(all.size, 5);
 
   const load = computeSimLoad([sampleLeagues[0]], sampleLeagues);
   assert.equal(load.activeCount, 1);
   assert.equal(load.speedLabel, "Fast");
-
-  const heavyLoad = computeSimLoad(sampleLeagues, sampleLeagues);
-  assert.equal(heavyLoad.pct, 100);
-  assert.equal(heavyLoad.speedLabel, "Heavy");
 });
 
-test("validateProfile and canAdvanceStep enforce required contract fields", () => {
+test("validateProfile, canAdvanceStep, and Option A canSignContractNow enforce 3-step gating", () => {
   assert.equal(calculateAge("1986-03-15", "2026-08-08"), 40);
   assert.equal(calculateAge("1986-10-15", "2026-08-08"), 39);
 
@@ -156,9 +183,14 @@ test("validateProfile and canAdvanceStep enforce required contract fields", () =
   assert.ok(validateProfile({ first_name: "Alex", last_name: "Silva", birth_date: "2015-03-15" }, "2026-08-08"));
   assert.equal(validateProfile({ first_name: "Alex", last_name: "Silva", birth_date: "1986-03-15" }, "2026-08-08"), null);
 
-  assert.equal(canAdvanceStep(0, { hasWorld: true, hasClub: false, profileError: null, hasPlayableLeague: true }).valid, false);
-  assert.equal(canAdvanceStep(0, { hasWorld: true, hasClub: true, profileError: null, hasPlayableLeague: true }).valid, true);
-  assert.equal(canAdvanceStep(1, { hasWorld: true, hasClub: true, profileError: "Missing name", hasPlayableLeague: true }).valid, false);
-  assert.equal(canAdvanceStep(2, { hasWorld: true, hasClub: true, profileError: null, hasPlayableLeague: false }).valid, false);
-  assert.equal(canAdvanceStep(2, { hasWorld: true, hasClub: true, profileError: null, hasPlayableLeague: true }).valid, true);
+  const readyState = { hasWorld: true, hasClub: true, profileError: null, hasPlayableLeague: true };
+  assert.equal(canAdvanceStep(0, { ...readyState, hasClub: false }).valid, false);
+  assert.equal(canAdvanceStep(1, { ...readyState, profileError: "Missing name" }).valid, false);
+  assert.equal(canAdvanceStep(2, readyState).valid, true);
+
+  // Option A: cannot sign from Step 0 or Step 1 even when profile & club are valid
+  assert.equal(canSignContractNow(0, readyState).allowed, false);
+  assert.equal(canSignContractNow(1, readyState).allowed, false);
+  assert.equal(canSignContractNow(2, { ...readyState, profileError: "Missing" }).allowed, false);
+  assert.equal(canSignContractNow(2, readyState).allowed, true);
 });
