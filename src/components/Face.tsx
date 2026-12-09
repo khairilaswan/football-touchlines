@@ -1,13 +1,33 @@
 import { useMemo } from "react";
 import { pick, rng, shade, uid } from "./art";
 
+export type FaceFacialHair = "none" | "stubble" | "goatee" | "moustache" | "full";
+export type FaceAttire = "tracksuit" | "suit" | "knit";
+
 export interface FaceLook {
   skin_tone: number;
   hair_style: string;
   hair_colour: string;
   build: string;
   face_seed?: number;
+  facial_hair?: FaceFacialHair;
+  glasses?: boolean;
+  attire?: FaceAttire;
 }
+
+export const FACIAL_HAIRS: { key: FaceFacialHair; label: string }[] = [
+  { key: "none", label: "Clean-shaven" },
+  { key: "stubble", label: "Stubble" },
+  { key: "goatee", label: "Goatee" },
+  { key: "moustache", label: "Moustache" },
+  { key: "full", label: "Full beard" },
+];
+
+export const ATTIRES: { key: FaceAttire; label: string }[] = [
+  { key: "suit", label: "Suit & tie" },
+  { key: "knit", label: "Smart knit" },
+  { key: "tracksuit", label: "Tracksuit" },
+];
 
 export const SKIN_TONES = ["#f6d7c3", "#eac0a0", "#d49f7a", "#b57b55", "#8d5a3b", "#5e3b27"];
 export const HAIR_COLOURS: Record<string, string> = {
@@ -255,7 +275,10 @@ export default function Face({
   const headW = 25 + wide * 0.8;
   const jawW = headW - 6 + f.jaw * 4 + wide * 0.4;
   const line = shade(skin, -0.35);
+  const beardKind = look.facial_hair ?? f.beardKind;
+  const attire = look.attire ?? "tracksuit";
   const head = `M${50 - headW} 46 Q${50 - headW} 18 50 17 Q${50 + headW} 18 ${50 + headW} 46 Q${50 + headW} 70 ${50 + jawW * 0.55} 82 Q50 92 ${50 - jawW * 0.55} 82 Q${50 - headW} 70 ${50 - headW} 46 Z`;
+  const shoulderPath = `M${8 - wide} 120 Q${10 - wide} 98 36 94 L64 94 Q${90 + wide} 98 ${92 + wide} 120 Z`;
   return (
     <svg width={size} height={h} viewBox="0 0 100 120" className="face" role={title ? "img" : undefined} aria-label={title} aria-hidden={title ? undefined : true}>
       <defs>
@@ -266,25 +289,45 @@ export default function Face({
       <g clipPath={`url(#${id})`}>
         <rect width="100" height="120" fill="#e9ece8" />
         {backHair(look.hair_style, hair)}
-        {/* shoulders and shirt */}
-        <path d={`M${8 - wide} 120 Q${10 - wide} 98 36 94 L64 94 Q${90 + wide} 98 ${92 + wide} 120 Z`} fill={shirt} />
-        <path d="M38 94 L50 106 L62 94" fill="none" stroke={collar} strokeWidth="4" />
+        {/* shoulders and attire */}
+        {attire === "suit" ? (
+          <>
+            <path d={shoulderPath} fill="#1f252c" />
+            {/* white dress shirt & tie */}
+            <path d="M39 94 L50 118 L61 94 Z" fill="#f5f7f9" />
+            <path d="M47 97 L53 97 L51.6 102 L53 118 L50 120 L47 118 L48.4 102 Z" fill={shirt} />
+            {/* blazer lapels */}
+            <path d="M36 94 L44 108 L39 112 L46 120 M64 94 L56 108 L61 112 L54 120" fill="none" stroke="#313942" strokeWidth="2.2" strokeLinejoin="round" />
+          </>
+        ) : attire === "knit" ? (
+          <>
+            <path d={shoulderPath} fill={shade(shirt, -0.35)} />
+            <path d="M40 94 L50 104 L60 94 Z" fill="#f4f6f8" />
+            <path d="M38 94 Q50 108 62 94" fill="none" stroke={shade(shirt, -0.5)} strokeWidth="3.2" />
+            <line x1="50" y1="104" x2="50" y2="117" stroke="#d5dce3" strokeWidth="1.5" strokeLinecap="round" />
+          </>
+        ) : (
+          <>
+            <path d={shoulderPath} fill={shirt} />
+            <path d="M38 94 L50 106 L62 94" fill="none" stroke={collar} strokeWidth="4" />
+          </>
+        )}
         <rect x="42" y="80" width="16" height="16" fill={skin} />
         {/* ears */}
         <ellipse cx={50 - headW + 1} cy="52" rx={f.ear * 0.6} ry={f.ear} fill={skin} stroke={line} strokeWidth="0.8" />
         <ellipse cx={50 + headW - 1} cy="52" rx={f.ear * 0.6} ry={f.ear} fill={skin} stroke={line} strokeWidth="0.8" />
         <path d={head} fill={skin} stroke={line} strokeWidth="1" />
-        {(f.beardKind === "full" || f.beardKind === "stubble") && (
+        {(beardKind === "full" || beardKind === "stubble") && (
           <path
             d={`M${50 - jawW * 0.7} 62 Q${50 - jawW * 0.6} 80 ${50 - jawW * 0.5} 82 Q50 93 ${50 + jawW * 0.5} 82 Q${50 + jawW * 0.6} 80 ${50 + jawW * 0.7} 62 Q50 74 ${50 - jawW * 0.7} 62 Z`}
             fill={hair}
-            opacity={f.beardKind === "full" ? 0.85 : 0.25}
+            opacity={beardKind === "full" ? 0.85 : 0.25}
           />
         )}
-        {f.beardKind === "goatee" && (
+        {beardKind === "goatee" && (
           <path d="M42 74 Q50 88 58 74 Q54 80 50 80 Q46 80 42 74 Z" fill={hair} opacity="0.82" />
         )}
-        {f.beardKind === "moustache" && (
+        {beardKind === "moustache" && (
           <path d={`M${50 - f.mouthW * 0.65} ${f.eyeY + f.noseLen + 6} Q50 ${f.eyeY + f.noseLen + 3} ${50 + f.mouthW * 0.65} ${f.eyeY + f.noseLen + 6}`} stroke={hair} strokeWidth="2.8" fill="none" strokeLinecap="round" />
         )}
         {topHair(look.hair_style, hair)}
@@ -301,6 +344,16 @@ export default function Face({
             <circle cx={50 + s * f.eyeGap} cy={f.eyeY} r={f.eyeSize * 0.75} fill="#2b2420" />
           </g>
         ))}
+        {/* eyewear */}
+        {look.glasses && (
+          <g fill="rgba(255,255,255,0.16)" stroke="#1e2228" strokeWidth="1.6">
+            <rect x={50 - f.eyeGap - 7.5} y={f.eyeY - 5.2} width="15" height="10.4" rx="2.8" />
+            <rect x={50 + f.eyeGap - 7.5} y={f.eyeY - 5.2} width="15" height="10.4" rx="2.8" />
+            <path d={`M${50 - f.eyeGap + 7.5} ${f.eyeY - 0.5} Q50 ${f.eyeY - 2.2} ${50 + f.eyeGap - 7.5} ${f.eyeY - 0.5}`} fill="none" />
+            <line x1={50 - headW + 1} y1={f.eyeY - 1} x2={50 - f.eyeGap - 7.5} y2={f.eyeY - 1} />
+            <line x1={50 + f.eyeGap + 7.5} y1={f.eyeY - 1} x2={50 + headW - 1} y2={f.eyeY - 1} />
+          </g>
+        )}
         {/* nose and mouth */}
         <path
           d={`M50 ${f.eyeY + 2} L${50 + f.noseW * 0.4} ${f.eyeY + f.noseLen} Q50 ${f.eyeY + f.noseLen + 2} ${50 - f.noseW} ${f.eyeY + f.noseLen}`}

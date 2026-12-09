@@ -1,14 +1,14 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { api, money, niceDate, ordinal } from "../api";
-import type { CareerHeader, Id, Seat, WorldSummary } from "../types";
+import type { CareerHeader, Id, WorldSummary } from "../types";
 import Crest from "../components/Crest";
-import Face from "../components/Face";
+import Face, { HAIR_COLOURS, HAIR_STYLES } from "../components/Face";
 import Kit from "../components/Kit";
 import Icon from "../ui/icons";
-import AiSetup from "./AiSetup";
 import { introApi } from "./api";
-import type { Background, ClubChoice, Gender, LeagueChoice, Profile } from "./types";
-import { BACKGROUNDS } from "./types";
+import LeaguesStep from "./LeaguesStep";
+import ProfileStep, { type ManagerDraft } from "./ProfileStep";
+import type { ClubChoice, LeagueChoice } from "./types";
 import {
   DEFAULT_WORLD_DB,
   WORLD_CHOICES,
@@ -16,63 +16,33 @@ import {
   worldSummaryHeadline,
   type DbKind,
 } from "./worldOptions";
+import { DEFAULT_EARLY_ACCESS_ROLE, roleToSeat } from "./roleOptions";
 import {
-  DEFAULT_EARLY_ACCESS_ROLE,
-  EARLY_ACCESS_ROLES,
-  roleToSeat,
-  selectRole,
-  type RoleKey,
-} from "./roleOptions";
+  DEFAULT_MANAGER_DOB,
+  DEFAULT_MANAGER_GENDER,
+  PEDIGREES,
+  QUALIFICATIONS,
+  buildBackendProfile,
+  createDefaultDna,
+} from "./managerProfile";
+import { estimateGameSpeed, type PcSpec } from "./leagueSetup";
 import {
   CHALLENGE_PRESETS,
   applyLeaguePreset,
   calculateAge,
   canAdvanceStep,
-  computeSimLoad,
   filterAndSortClubs,
   validateProfile,
   type ChallengePreset,
   type ClubSort,
-  type LeaguePreset,
 } from "./wizardLogic";
 import "./intro.css";
 
 const WIZARD_STEPS = [
   { id: "club", label: "Club & World", sub: "Pick your dugout" },
-  { id: "profile", label: "Manager Profile", sub: "Identity & role" },
-  { id: "sign", label: "Leagues, AI & Sign", sub: "Final terms" },
+  { id: "profile", label: "Manager Profile", sub: "Identity & DNA" },
+  { id: "leagues", label: "World & Leagues", sub: "Active nations & speed" },
 ] as const;
-
-const SOON_ROLES = [
-  "Director of football",
-  "First-team coach",
-  "Chief scout",
-  "Head physio",
-  "Performance analyst",
-  "Footballer",
-  "Agent",
-  "Journalist",
-];
-
-const GENDERS: [Gender, string][] = [
-  ["male", "Man"],
-  ["female", "Woman"],
-  ["non_binary", "Non-binary"],
-  ["unsaid", "Prefer not to say"],
-];
-
-const HAIR_STYLES = [
-  "Short crop", "Buzz cut", "Crew cut", "Side parting", "Quiff", "Curly top", "Fade", "Shaved",
-  "Messy fringe", "Afro", "Locs", "Twists", "Braids", "Receding", "Slicked back", "Long tied back", "Man bun",
-];
-const HAIR_COLOURS = ["Brown", "Dark brown", "Black", "Light brown", "Blond", "Ginger", "Grey"];
-
-const COUNTRIES = [
-  "England", "Scotland", "Wales", "Northern Ireland", "Ireland", "France", "Germany", "Italy", "Spain", "Portugal", "Netherlands", "Belgium",
-  "Denmark", "Norway", "Sweden", "Finland", "Poland", "Czechia", "Austria", "Switzerland", "Croatia", "Serbia", "Greece", "Turkey", "Ukraine",
-  "United States", "Canada", "Mexico", "Brazil", "Argentina", "Uruguay", "Colombia", "Chile", "Nigeria", "Ghana", "Senegal", "Ivory Coast",
-  "Cameroon", "Morocco", "Egypt", "South Africa", "Japan", "South Korea", "China", "India", "Malaysia", "Indonesia", "Australia", "New Zealand",
-];
 
 const TIPS = [
   "Continue moves you through the day: meetings, training, then the match. Space does the same.",
@@ -84,26 +54,41 @@ const TIPS = [
   "Active leagues are simulated in full; the rest still play every match, just more lightly.",
 ];
 
-const shuffleLook = () => ({
-  skin_tone: 1 + Math.floor(Math.random() * 6),
-  hair_style: HAIR_STYLES[Math.floor(Math.random() * HAIR_STYLES.length)],
-  hair_colour: HAIR_COLOURS[Math.floor(Math.random() * HAIR_COLOURS.length)],
-  face_seed: Math.floor(Math.random() * 1e9),
-});
+const INITIAL_HAIR_COLOURS = Object.keys(HAIR_COLOURS);
 
-function blankProfile(start: string | null): Profile {
-  const year = start ? Number(start.slice(0, 4)) : 2026;
+function createInitialDraft(): ManagerDraft {
   return {
     first_name: "",
     last_name: "",
-    birth_date: `${year - 40}-03-15`,
-    gender: "unsaid",
+    address_as: "",
+    birth_date: DEFAULT_MANAGER_DOB,
+    gender: DEFAULT_MANAGER_GENDER,
     birth_city: "",
     birth_country: "England",
     nationality: "",
-    background: "newcomer",
-    look: shuffleLook(),
+    favourite_club_id: null,
+    favourite_club_name: "",
+    appearance: {
+      skin_tone: 1 + Math.floor(Math.random() * 6),
+      hair_style: HAIR_STYLES[Math.floor(Math.random() * HAIR_STYLES.length)],
+      hair_colour: INITIAL_HAIR_COLOURS[Math.floor(Math.random() * INITIAL_HAIR_COLOURS.length)],
+      build: "athletic",
+      facial_hair: "none",
+      attire: "suit",
+      glasses: false,
+      face_seed: Math.floor(Math.random() * 1e9),
+      photo_data_url: null,
+    },
+    dna: createDefaultDna(),
   };
+}
+
+function defaultPcSpec(): PcSpec {
+  const cpuThreads =
+    typeof navigator !== "undefined" && typeof navigator.hardwareConcurrency === "number" && navigator.hardwareConcurrency > 0
+      ? navigator.hardwareConcurrency
+      : 8;
+  return { ramGb: 16, cpuThreads, gpuName: null };
 }
 
 /** Streamlined 3-step Contract Signing wizard with live Manager Contract Dossier. */
@@ -135,13 +120,9 @@ export default function NewGameWizard({
   const [query, setQuery] = useState("");
   const [sort, setSort] = useState<ClubSort>("reputation");
 
-  // Manager profile & Early Access role
-  const [role, setRole] = useState<RoleKey>(DEFAULT_EARLY_ACCESS_ROLE);
-  const [profile, setProfile] = useState<Profile>(() => blankProfile(null));
-
-  // AI settings bridge for Step 3
-  const aiSaveRef = useRef<(() => Promise<boolean>) | null>(null);
-  const [aiSummary, setAiSummary] = useState<string>("Configured in Step 3");
+  // Manager profile & detected PC hardware
+  const [draft, setDraft] = useState<ManagerDraft>(() => createInitialDraft());
+  const [pcSpec, setPcSpec] = useState<PcSpec>(() => defaultPcSpec());
 
   // Loading & tour
   const [phase, setPhase] = useState<"wizard" | "loading" | "tour">("wizard");
@@ -183,7 +164,6 @@ export default function NewGameWizard({
         setLeagueFilter("all");
         setChallenge("all");
         setClub(null);
-        setProfile((p) => (p.first_name ? p : { ...blankProfile(summary.start_date), look: p.look }));
       } catch (e) {
         setError(String(e));
       } finally {
@@ -193,27 +173,25 @@ export default function NewGameWizard({
     [builtFrom, seed, world],
   );
 
-  // Auto-load the main 2026/27 database immediately on entry so players land straight in club selection.
+  // Load main 2026/27 world and detect PC hardware specs for league speed estimates.
   useEffect(() => {
     void loadWorldSource("main");
     api
       .aiSettings()
       .then((s) => {
-        const c = s.config;
-        const p = s.catalogue.providers.find((x) => x.id === c.provider);
-        setAiSummary(
-          c.mode === "off"
-            ? "Classic written lines (no AI)"
-            : c.mode === "local"
-              ? `Local built-in (${c.local_model ?? "model"})`
-              : `${p?.name ?? c.provider} · ${c.quick_model}`,
-        );
+        if (s?.hardware) {
+          setPcSpec((prev) => ({
+            ramGb: s.hardware.ram_gb > 0 ? Math.round(s.hardware.ram_gb) : prev.ramGb,
+            cpuThreads: prev.cpuThreads,
+            gpuName: s.hardware.gpu || null,
+          }));
+        }
       })
-      .catch(() => setAiSummary("Classic written lines"));
+      .catch(() => {
+        // Keep safe defaults when hardware probe is unavailable.
+      });
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Load clubs for all playable leagues in Step 1 so the player can pick any playable club freely;
-  // picking a club automatically activates its league.
   const playableLeagueIds = useMemo(
     () => leagues.filter((l) => l.playable).map((l) => l.id),
     [leagues],
@@ -233,7 +211,7 @@ export default function NewGameWizard({
       .catch((e) => setError(String(e)));
   }, [world, playableLeagueIds]);
 
-  // Ensure the selected club's league is always active.
+  // Keep the chosen club's league active at all times.
   useEffect(() => {
     if (!chosen) return;
     setActive((prev) => {
@@ -250,40 +228,24 @@ export default function NewGameWizard({
     return () => window.clearInterval(t);
   }, [phase]);
 
-  const nations = useMemo(() => {
-    const out: { code: string; name: string; rows: LeagueChoice[] }[] = [];
-    for (const l of leagues) {
-      let n = out.find((x) => x.code === l.nation);
-      if (!n) out.push((n = { code: l.nation, name: l.nation_name, rows: [] }));
-      n.rows.push(l);
-    }
-    return out;
-  }, [leagues]);
-
-  const activeRows = useMemo(() => leagues.filter((l) => active.has(l.id)), [leagues, active]);
-  const simLoad = useMemo(() => computeSimLoad(activeRows, leagues), [activeRows, leagues]);
-  const playableOn = activeRows.some((l) => l.playable);
-
-  const toggleLeagues = (ids: Id[], on: boolean) =>
-    setActive((s) => {
-      const next = new Set(s);
-      for (const id of ids) {
-        if (!on && chosen && id === chosen.competition_id) continue;
-        if (on) next.add(id);
-        else next.delete(id);
-      }
-      return next;
-    });
+  const speed = useMemo(() => estimateGameSpeed(leagues, active, pcSpec), [leagues, active, pcSpec]);
+  const playableOn = useMemo(
+    () => leagues.some((l) => active.has(l.id) && l.playable),
+    [leagues, active],
+  );
 
   const shownClubs = useMemo(
     () => filterAndSortClubs(clubs, { league: leagueFilter, query, challenge, sort }),
     [clubs, leagueFilter, query, challenge, sort],
   );
 
-  const profileError = useMemo(() => validateProfile(profile, today), [profile, today]);
-  const managerAge = calculateAge(profile.birth_date, today);
-  const fullName = `${profile.first_name.trim()} ${profile.last_name.trim()}`.trim();
-  const seat = (): Seat => roleToSeat(role);
+  const backendProfile = useMemo(() => buildBackendProfile(draft), [draft]);
+  const profileError = useMemo(() => validateProfile(backendProfile, today), [backendProfile, today]);
+  const managerAge = calculateAge(draft.birth_date, today);
+  const fullName = `${draft.first_name.trim()} ${draft.last_name.trim()}`.trim();
+  const greetingName = draft.address_as.trim() || draft.first_name.trim() || "Boss";
+  const qualShort = QUALIFICATIONS.find((q) => q.id === draft.dna.qualification)?.short ?? "National";
+  const pedigreeShort = PEDIGREES.find((p) => p.id === draft.dna.pedigree)?.short ?? "Domestic Pro";
 
   const validationState = {
     hasWorld: Boolean(world),
@@ -304,7 +266,6 @@ export default function NewGameWizard({
     setError(null);
     setStep(nextStep);
     setMaxStep((m) => Math.max(m, nextStep));
-    window.scrollTo({ top: 0, behavior: "instant" as ScrollBehavior });
   };
 
   const handleDbSwitch = (kind: DbKind) => {
@@ -315,25 +276,15 @@ export default function NewGameWizard({
     }
   };
 
-  const handleAiSaveReady = useCallback((saveFn: () => Promise<boolean>, summary: string) => {
-    aiSaveRef.current = saveFn;
-    setAiSummary(summary);
-  }, []);
-
   const signContract = async () => {
     if (!chosen || !world || !canSignContract) return;
     setError(null);
-    if (aiSaveRef.current) {
-      const saved = await aiSaveRef.current();
-      if (!saved) return;
-    }
     setPhase("loading");
     try {
-      const p: Profile = { ...profile, nationality: profile.nationality.trim() || profile.birth_country };
       const finalActive = new Set(active);
       finalActive.add(chosen.competition_id);
       const [h] = await Promise.all([
-        introApi.start(chosen.id, seat(), p, [...finalActive]),
+        introApi.start(chosen.id, roleToSeat(DEFAULT_EARLY_ACCESS_ROLE), backendProfile, [...finalActive]),
         new Promise((r) => window.setTimeout(r, 2200)),
       ]);
       setStarted(h);
@@ -380,7 +331,8 @@ export default function NewGameWizard({
             world && (
               <>
                 <Face
-                  look={{ ...profile.look, build: "athletic" }}
+                  look={draft.appearance}
+                  portrait={draft.appearance.photo_data_url}
                   size={112}
                   shirt={chosen?.kit.primary}
                   collar={chosen?.kit.secondary}
@@ -390,7 +342,7 @@ export default function NewGameWizard({
                   <span aria-hidden="true">·</span>
                   <span>{started.club}</span>
                 </div>
-                <h1>Welcome to {started.club}, {profile.first_name}</h1>
+                <h1>Welcome to {started.club}, {greetingName}</h1>
                 <p className="stage-lead">
                   Your assistant is waiting outside your office to walk you through your first morning. It takes a minute.
                 </p>
@@ -433,7 +385,7 @@ export default function NewGameWizard({
         <div className="wizard-banner-inner">
           <div className="wizard-banner-top">
             <button type="button" className="stage-back-btn" disabled={busy !== null} onClick={onCancel}>
-              ← Title screen
+              ← Title
             </button>
             <div className="wizard-banner-title">
               <div className="stage-kicker">
@@ -449,7 +401,9 @@ export default function NewGameWizard({
             {WIZARD_STEPS.map((s, idx) => {
               const isCurrent = idx === step;
               const isDone = stepDone[idx] && idx !== step;
-              const canJump = busy === null && (idx === 0 || (idx === 1 && Boolean(world && chosen)) || (idx === 2 && Boolean(world && chosen)));
+              const canJump =
+                busy === null &&
+                (idx === 0 || (idx === 1 && Boolean(world && chosen)) || (idx === 2 && Boolean(world && chosen)));
               return (
                 <button
                   key={s.id}
@@ -474,7 +428,7 @@ export default function NewGameWizard({
       <div className="wizard-workspace">
         <section className="wizard-main" aria-label={WIZARD_STEPS[step].label}>
           {step === 0 && (
-            <div className="wizard-section">
+            <div className="wizard-section club-onepage">
               <div className="world-source-bar">
                 <div className="world-source-head">
                   <div>
@@ -524,7 +478,9 @@ export default function NewGameWizard({
 
                 {db === "pack" && (
                   <div className="world-source-inline">
-                    <span className="small muted">Load a custom <code>.json</code> or <code>.rar</code> database exported from the editor.</span>
+                    <span className="small muted">
+                      Load a custom <code>.json</code> or <code>.rar</code> database exported from the editor.
+                    </span>
                     <button
                       type="button"
                       disabled={busy !== null}
@@ -632,7 +588,7 @@ export default function NewGameWizard({
                                 primary={c.kit.primary}
                                 secondary={c.kit.secondary}
                                 code={c.kit.code}
-                                size={30}
+                                size={28}
                               />
                               <span className="club-row-info">
                                 <strong>{c.name}</strong>
@@ -661,13 +617,13 @@ export default function NewGameWizard({
                               primary={chosen.kit.primary}
                               secondary={chosen.kit.secondary}
                               code={chosen.kit.code}
-                              size={54}
+                              size={52}
                             />
                             <Kit
                               primary={chosen.kit.primary}
                               secondary={chosen.kit.secondary}
                               pattern={chosen.kit.pattern}
-                              size={44}
+                              size={42}
                             />
                           </div>
                           <div>
@@ -732,334 +688,39 @@ export default function NewGameWizard({
           )}
 
           {step === 1 && (
-            <div className="wizard-section">
-              <div className="section-intro">
-                <h2>2. Manager profile &amp; role</h2>
-                <p className="muted small">Create the face and background the dressing room, board and press will know you by.</p>
-              </div>
-
-              <div className="profile-studio-card">
-                <div className="profile-form">
-                  <div className="avatar-col">
-                    <div className="avatar-stage">
-                      <Face
-                        look={{ ...profile.look, build: "athletic" }}
-                        size={136}
-                        shirt={chosen?.kit.primary}
-                        collar={chosen?.kit.secondary}
-                      />
-                    </div>
-                    <button
-                      type="button"
-                      className="secondary small"
-                      onClick={() => setProfile({ ...profile, look: shuffleLook() })}
-                    >
-                      Shuffle appearance
-                    </button>
-                    <label className="field">
-                      <span>Skin tone</span>
-                      <input
-                        type="range"
-                        min={1}
-                        max={6}
-                        value={profile.look.skin_tone}
-                        onChange={(e) => setProfile({ ...profile, look: { ...profile.look, skin_tone: Number(e.target.value) } })}
-                      />
-                    </label>
-                    <label className="field">
-                      <span>Hair style</span>
-                      <select
-                        value={profile.look.hair_style}
-                        onChange={(e) => setProfile({ ...profile, look: { ...profile.look, hair_style: e.target.value } })}
-                      >
-                        {HAIR_STYLES.map((h) => (
-                          <option key={h}>{h}</option>
-                        ))}
-                      </select>
-                    </label>
-                    <label className="field">
-                      <span>Hair colour</span>
-                      <select
-                        value={profile.look.hair_colour}
-                        onChange={(e) => setProfile({ ...profile, look: { ...profile.look, hair_colour: e.target.value } })}
-                      >
-                        {HAIR_COLOURS.map((h) => (
-                          <option key={h}>{h}</option>
-                        ))}
-                      </select>
-                    </label>
-                  </div>
-
-                  <div className="fields-col">
-                    <div className="field-row">
-                      <label className="field">
-                        <span>First name</span>
-                        <input
-                          autoFocus
-                          maxLength={40}
-                          placeholder="e.g. Alex"
-                          value={profile.first_name}
-                          onChange={(e) => setProfile({ ...profile, first_name: e.target.value })}
-                        />
-                      </label>
-                      <label className="field">
-                        <span>Last name</span>
-                        <input
-                          maxLength={40}
-                          placeholder="e.g. Morgan"
-                          value={profile.last_name}
-                          onChange={(e) => setProfile({ ...profile, last_name: e.target.value })}
-                        />
-                      </label>
-                    </div>
-
-                    <div className="field-row">
-                      <label className="field">
-                        <span>Date of birth</span>
-                        <input
-                          type="date"
-                          value={profile.birth_date ?? ""}
-                          onChange={(e) => setProfile({ ...profile, birth_date: e.target.value || null })}
-                        />
-                      </label>
-                      <label className="field">
-                        <span>Gender</span>
-                        <select
-                          value={profile.gender}
-                          onChange={(e) => setProfile({ ...profile, gender: e.target.value as Gender })}
-                        >
-                          {GENDERS.map(([k, t]) => (
-                            <option key={k} value={k}>
-                              {t}
-                            </option>
-                          ))}
-                        </select>
-                      </label>
-                      {managerAge !== null && (
-                        <span className="small muted age">Age {managerAge} at kick-off</span>
-                      )}
-                    </div>
-
-                    <div className="field-row">
-                      <label className="field">
-                        <span>Birth city or town</span>
-                        <input
-                          maxLength={60}
-                          placeholder="e.g. Leeds"
-                          value={profile.birth_city}
-                          onChange={(e) => setProfile({ ...profile, birth_city: e.target.value })}
-                        />
-                      </label>
-                      <label className="field">
-                        <span>Country</span>
-                        <input
-                          list="intro-countries"
-                          maxLength={60}
-                          value={profile.birth_country}
-                          onChange={(e) => setProfile({ ...profile, birth_country: e.target.value })}
-                        />
-                      </label>
-                      <label className="field">
-                        <span>Nationality</span>
-                        <input
-                          list="intro-countries"
-                          maxLength={60}
-                          placeholder={profile.birth_country || "Same as birth"}
-                          value={profile.nationality}
-                          onChange={(e) => setProfile({ ...profile, nationality: e.target.value })}
-                        />
-                      </label>
-                      <datalist id="intro-countries">
-                        {COUNTRIES.map((c) => (
-                          <option key={c} value={c} />
-                        ))}
-                      </datalist>
-                    </div>
-
-                    <div className="subsection-head">
-                      <h3>Coaching background</h3>
-                      <span className="small muted">Sets your starting reputation and how players &amp; board view you</span>
-                    </div>
-                    <div className="choice-grid two">
-                      {BACKGROUNDS.map((b) => (
-                        <button
-                          key={b.key}
-                          type="button"
-                          className={`choice ${profile.background === b.key ? "active" : ""}`}
-                          onClick={() => setProfile({ ...profile, background: b.key as Background })}
-                          aria-pressed={profile.background === b.key}
-                        >
-                          <strong>{b.title}</strong>
-                          <span className="small muted">{b.body}</span>
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                </div>
-              </div>
-
-              <div className="role-panel-card">
-                <div className="subsection-head">
-                  <h3>Club role · Early Access</h3>
-                  <span className="small muted">Only Manager is playable in Early Access — Owner and additional roles unlock in future updates.</span>
-                </div>
-                <div className="choice-grid three">
-                  {EARLY_ACCESS_ROLES.map((r) => {
-                    const selected = r.available && role === r.key;
-                    return (
-                      <button
-                        key={r.key}
-                        type="button"
-                        className={`choice ${selected ? "active" : ""} ${r.available ? "" : "disabled"}`}
-                        disabled={!r.available}
-                        aria-disabled={!r.available}
-                        aria-pressed={selected}
-                        data-tip={r.tip}
-                        onClick={() => r.available && setRole((cur) => selectRole(cur, r.key))}
-                      >
-                        <strong>{r.title}</strong>
-                        <span className="small muted">{r.body}</span>
-                        {!r.available && r.badge && <span className="role-locked-note">{r.badge}</span>}
-                      </button>
-                    );
-                  })}
-                </div>
-                <div className="soon-strip" aria-label="Upcoming roles">
-                  <span className="small muted">More roles coming later:</span>
-                  <span className="small muted soon-inline-list">{SOON_ROLES.join(" · ")}</span>
-                </div>
-              </div>
-            </div>
+            <ProfileStep
+              draft={draft}
+              onChange={setDraft}
+              clubs={clubs}
+              chosenClub={chosen}
+              seasonStart={today}
+            />
           )}
 
           {step === 2 && (
-            <div className="wizard-section">
-              <div className="section-intro">
-                <h2>3. Leagues, AI &amp; final terms</h2>
-                <p className="muted small">
-                  Tune how deeply the football world simulates and how players, agents and reporters speak to you.
-                </p>
-              </div>
-
-              <section className="wizard-panel-card">
-                <div className="panel-card-head">
-                  <div>
-                    <h3>Simulation scope</h3>
-                    <p className="small muted">
-                      Active leagues run full transfers, scouting and detailed stats. Other leagues simulate lightly in the background.
-                    </p>
-                  </div>
-                  <div className="world-source-seg" role="group" aria-label="League presets">
-                    {(
-                      [
-                        ["recommended", "Recommended"],
-                        ["top_tiers", "Top tiers"],
-                        ["all", "All leagues"],
-                      ] as [LeaguePreset, string][]
-                    ).map(([preset, label]) => (
-                      <button
-                        key={preset}
-                        type="button"
-                        className="seg-btn"
-                        onClick={() => setActive(applyLeaguePreset(leagues, preset, chosen?.competition_id))}
-                      >
-                        {label}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                <div className="sim-load-bar">
-                  <div className="sim-load-meta">
-                    <strong>Speed: {simLoad.speedLabel}</strong>
-                    <span className="small muted num">
-                      {simLoad.activeCount} of {simLoad.totalCount} leagues · {simLoad.activePlayers.toLocaleString()} of {simLoad.totalPlayers.toLocaleString()} players in full detail
-                    </span>
-                  </div>
-                  <span className="track">
-                    <span className="fill" style={{ width: `${simLoad.pct}%` }} />
-                  </span>
-                </div>
-
-                <div className="nation-grid">
-                  {nations.map((n) => {
-                    const ids = n.rows.map((r) => r.id);
-                    const onCount = ids.filter((id) => active.has(id)).length;
-                    return (
-                      <div key={n.code} className="card nation-card">
-                        <label className="check nation-head">
-                          <input
-                            type="checkbox"
-                            checked={onCount === ids.length}
-                            ref={(el) => {
-                              if (el) el.indeterminate = onCount > 0 && onCount < ids.length;
-                            }}
-                            onChange={(e) => toggleLeagues(ids, e.target.checked)}
-                          />
-                          <strong>{n.name}</strong>
-                          {n.rows.some((r) => r.default_on) && <span className="small muted">· Recommended</span>}
-                        </label>
-                        <ul className="plain">
-                          {n.rows.map((l) => {
-                            const lockedByClub = chosen?.competition_id === l.id;
-                            return (
-                              <li key={l.id}>
-                                <label className="check">
-                                  <input
-                                    type="checkbox"
-                                    checked={active.has(l.id)}
-                                    disabled={lockedByClub}
-                                    onChange={(e) => toggleLeagues([l.id], e.target.checked)}
-                                  />
-                                  <span>
-                                    {l.name}
-                                    <span className="small muted">
-                                      {" "}
-                                      · {l.clubs} clubs
-                                      {lockedByClub ? " · Your club's league" : l.playable ? "" : " · background only"}
-                                    </span>
-                                  </span>
-                                </label>
-                              </li>
-                            );
-                          })}
-                        </ul>
-                      </div>
-                    );
-                  })}
-                </div>
-                {!playableOn && <p className="error small">Keep at least one playable league active.</p>}
-              </section>
-
-              <section className="wizard-panel-card">
-                <div className="panel-card-head">
-                  <div>
-                    <h3>AI conversations</h3>
-                    <p className="small muted">
-                      Optional AI wording for players, staff, agents and press. Simulation rules always decide outcomes; the game is fully playable without AI.
-                    </p>
-                  </div>
-                </div>
-                <AiSetup
-                  embedded
-                  name={fullName || undefined}
-                  onDone={() => {}}
-                  onSaveReady={handleAiSaveReady}
-                />
-              </section>
-            </div>
+            <LeaguesStep
+              leagues={leagues}
+              active={active}
+              onChangeActive={setActive}
+              chosenClub={chosen}
+              world={world}
+              pcSpec={pcSpec}
+              speed={speed}
+            />
           )}
 
-          {error && <p className="error" role="alert">{error}</p>}
+          {error && (
+            <p className="error" role="alert">
+              {error}
+            </p>
+          )}
 
           <footer className="wizard-foot-bar">
             <button type="button" className="secondary" onClick={back} disabled={busy !== null}>
               {step === 0 ? "Cancel" : "← Back"}
             </button>
             <div className="wizard-foot-right">
-              {!stepCheck.valid && stepCheck.reason && (
-                <span className="small muted">{stepCheck.reason}</span>
-              )}
+              {!stepCheck.valid && stepCheck.reason && <span className="small muted">{stepCheck.reason}</span>}
               {step < 2 ? (
                 <button type="button" onClick={next} disabled={!stepCheck.valid || busy !== null}>
                   Continue to {WIZARD_STEPS[step + 1].label} →
@@ -1087,7 +748,7 @@ export default function NewGameWizard({
                   primary={chosen.kit.primary}
                   secondary={chosen.kit.secondary}
                   code={chosen.kit.code}
-                  size={44}
+                  size={42}
                 />
                 <div>
                   <strong>{chosen.name}</strong>
@@ -1101,22 +762,25 @@ export default function NewGameWizard({
 
           <div className="contract-manager-row">
             <Face
-              look={{ ...profile.look, build: "athletic" }}
-              size={54}
+              look={draft.appearance}
+              portrait={draft.appearance.photo_data_url}
+              size={52}
               shirt={chosen?.kit.primary}
               collar={chosen?.kit.secondary}
             />
             <div>
               <strong>{fullName || "Unnamed Manager"}</strong>
               <span className="small muted">
-                First-Team Manager · {BACKGROUNDS.find((b) => b.key === profile.background)?.title}
+                {qualShort} · {pedigreeShort}
               </span>
-              {managerAge !== null && (
-                <span className="small muted">
-                  Age {managerAge}
-                  {profile.birth_country ? ` · ${profile.birth_country}` : ""}
-                </span>
-              )}
+              <span className="small muted">
+                {managerAge !== null ? `Age ${managerAge}` : ""}
+                {draft.address_as.trim()
+                  ? `${managerAge !== null ? " · " : ""}"${draft.address_as.trim()}"`
+                  : draft.birth_country
+                    ? `${managerAge !== null ? " · " : ""}${draft.birth_country}`
+                    : ""}
+              </span>
             </div>
           </div>
 
@@ -1129,19 +793,21 @@ export default function NewGameWizard({
               <dt>Transfer budget</dt>
               <dd className="num">{chosen ? money(chosen.transfer_budget) : "—"}</dd>
             </div>
+            {draft.favourite_club_name && (
+              <div>
+                <dt>Favourite team</dt>
+                <dd>{draft.favourite_club_name}</dd>
+              </div>
+            )}
             <div>
               <dt>Season kick-off</dt>
               <dd>{world ? niceDate(world.start_date) : "—"}</dd>
             </div>
             <div>
-              <dt>Active world</dt>
+              <dt>World &amp; speed</dt>
               <dd className="num">
-                {leagues.length > 0 ? `${simLoad.activeCount} leagues · ${simLoad.speedLabel}` : "—"}
+                {leagues.length > 0 ? `${speed.activeLeagues} leagues · ${speed.label}` : "—"}
               </dd>
-            </div>
-            <div>
-              <dt>Conversations</dt>
-              <dd>{aiSummary}</dd>
             </div>
           </dl>
 

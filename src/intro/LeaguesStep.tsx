@@ -1,0 +1,300 @@
+import { useMemo } from "react";
+import { niceDate } from "../api";
+import type { Id, WorldSummary } from "../types";
+import type { ClubChoice, LeagueChoice } from "./types";
+import {
+  addNationToActive,
+  buildActiveNationRows,
+  groupLeaguesByNation,
+  removeNationFromActive,
+  setNationDepth,
+  type PcSpec,
+  type SpeedEstimate,
+} from "./leagueSetup";
+import { applyLeaguePreset, type LeaguePreset } from "./wizardLogic";
+
+export default function LeaguesStep({
+  leagues,
+  active,
+  onChangeActive,
+  chosenClub,
+  world,
+  pcSpec,
+  speed,
+}: {
+  leagues: LeagueChoice[];
+  active: Set<Id>;
+  onChangeActive: (next: Set<Id>) => void;
+  chosenClub: ClubChoice | null;
+  world: WorldSummary | null;
+  pcSpec: PcSpec;
+  speed: SpeedEstimate;
+}) {
+  const clubLeagueId = chosenClub?.competition_id ?? null;
+
+  const nationGroups = useMemo(() => groupLeaguesByNation(leagues), [leagues]);
+
+  const activeRows = useMemo(
+    () => buildActiveNationRows(nationGroups, active, clubLeagueId),
+    [nationGroups, active, clubLeagueId],
+  );
+
+  const activeNationCodes = useMemo(() => new Set(activeRows.map((r) => r.code)), [activeRows]);
+
+  const inactiveNations = useMemo(
+    () =>
+      nationGroups
+        .filter((g) => !activeNationCodes.has(g.code))
+        .sort((a, b) => a.name.localeCompare(b.name)),
+    [nationGroups, activeNationCodes],
+  );
+
+  const playableOn = useMemo(
+    () => leagues.some((l) => active.has(l.id) && l.playable),
+    [leagues, active],
+  );
+
+  const handleAddNation = (code: string) => {
+    const group = nationGroups.find((g) => g.code === code);
+    if (!group) return;
+    onChangeActive(addNationToActive(active, group));
+  };
+
+  const handleDepthChange = (code: string, depth: number) => {
+    const group = nationGroups.find((g) => g.code === code);
+    if (!group) return;
+    onChangeActive(setNationDepth(active, group, depth, clubLeagueId));
+  };
+
+  const handleRemoveNation = (code: string) => {
+    const group = nationGroups.find((g) => g.code === code);
+    if (!group) return;
+    onChangeActive(removeNationFromActive(active, group, clubLeagueId));
+  };
+
+  const speedToneClass =
+    speed.stars >= 4 ? "is-fast" : speed.stars === 3 ? "is-balanced" : "is-heavy";
+
+  return (
+    <div className="wizard-section leagues-onepage">
+      <div className="leagues-workspace">
+        {/* Left: Clean dropdown-based Active Nations & Leagues table */}
+        <section className="leagues-panel" aria-label="Active nations and leagues">
+          <div className="leagues-toolbar">
+            <div className="leagues-toolbar-left">
+              <label className="sr-only" htmlFor="add-nation-select">
+                Add nation to active leagues
+              </label>
+              <select
+                id="add-nation-select"
+                className="add-nation-select"
+                value=""
+                disabled={inactiveNations.length === 0}
+                onChange={(e) => {
+                  if (e.target.value) handleAddNation(e.target.value);
+                }}
+                aria-label="Add nation"
+              >
+                <option value="">
+                  {inactiveNations.length > 0
+                    ? `+ Add nation (${inactiveNations.length} available)`
+                    : "All nations active"}
+                </option>
+                {inactiveNations.map((g) => {
+                  const totalP = g.leagues.reduce((s, l) => s + l.players, 0);
+                  return (
+                    <option key={g.code} value={g.code}>
+                      {g.name} · {g.leagues.length} {g.leagues.length === 1 ? "tier" : "tiers"} ({totalP.toLocaleString()} players)
+                    </option>
+                  );
+                })}
+              </select>
+              <span className="small muted num leagues-count-summary">
+                {speed.activeNations} {speed.activeNations === 1 ? "nation" : "nations"} · {speed.activeLeagues} of {speed.totalLeagues} leagues
+              </span>
+            </div>
+
+            <div className="world-source-seg compact-seg" role="group" aria-label="Quick league presets">
+              {(
+                [
+                  ["recommended", "Recommended"],
+                  ["top_tiers", "Top tiers"],
+                  ["all", "All nations"],
+                ] as [LeaguePreset, string][]
+              ).map(([preset, label]) => (
+                <button
+                  key={preset}
+                  type="button"
+                  className="seg-btn"
+                  onClick={() => onChangeActive(applyLeaguePreset(leagues, preset, clubLeagueId ?? undefined))}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="leagues-table-wrap">
+            <table className="leagues-table">
+              <thead>
+                <tr>
+                  <th scope="col">Nation</th>
+                  <th scope="col">Lowest active tier</th>
+                  <th scope="col">Simulation mode</th>
+                  <th scope="col" className="num">Players</th>
+                  <th scope="col" className="action-col">
+                    <span className="sr-only">Remove nation</span>
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                {activeRows.map((row) => {
+                  const clubTierIdx =
+                    clubLeagueId !== null
+                      ? row.leagues.findIndex((l) => l.id === clubLeagueId)
+                      : -1;
+                  return (
+                    <tr key={row.code} className={row.lockedByClub ? "is-club-nation" : ""}>
+                      <td>
+                        <div className="nation-cell">
+                          <strong>{row.name}</strong>
+                          {row.lockedByClub && (
+                            <span className="small muted">Your club ({chosenClub?.name})</span>
+                          )}
+                        </div>
+                      </td>
+
+                      <td>
+                        <select
+                          aria-label={`Lowest active tier for ${row.name}`}
+                          className="league-row-select"
+                          value={row.depth}
+                          onChange={(e) => handleDepthChange(row.code, Number(e.target.value))}
+                        >
+                          {row.leagues.map((l, idx) => {
+                            const optionDepth = idx + 1;
+                            const tooShallow = clubTierIdx >= 0 && idx < clubTierIdx;
+                            const tierLabel =
+                              idx === 0 ? `${l.name} only` : `${l.name} & above (${optionDepth} tiers)`;
+                            return (
+                              <option key={l.id} value={optionDepth} disabled={tooShallow}>
+                                {tierLabel}
+                              </option>
+                            );
+                          })}
+                        </select>
+                      </td>
+
+                      <td>
+                        <select
+                          aria-label={`Simulation mode for ${row.name}`}
+                          className="league-row-select"
+                          value="full"
+                          disabled={row.lockedByClub}
+                          onChange={(e) => {
+                            if (e.target.value === "background") {
+                              handleRemoveNation(row.code);
+                            }
+                          }}
+                        >
+                          <option value="full">
+                            {row.playable ? "Playable (Full detail)" : "View-only (Full detail)"}
+                          </option>
+                          {!row.lockedByClub && (
+                            <option value="background">Background (Light sim)</option>
+                          )}
+                        </select>
+                      </td>
+
+                      <td className="num muted">{row.activePlayers.toLocaleString()}</td>
+
+                      <td className="action-col">
+                        <button
+                          type="button"
+                          className="nation-remove-btn"
+                          disabled={row.lockedByClub}
+                          title={
+                            row.lockedByClub
+                              ? "Cannot remove your selected club's nation"
+                              : `Move ${row.name} to background simulation`
+                          }
+                          aria-label={`Remove ${row.name}`}
+                          onClick={() => handleRemoveNation(row.code)}
+                        >
+                          ×
+                        </button>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+
+          {!playableOn && (
+            <p className="error small">Keep at least one playable league active to start your career.</p>
+          )}
+        </section>
+
+        {/* Right: PC-Spec-Aware Estimated Game Speed Panel */}
+        <section className="speed-panel" aria-label="Estimated game speed and PC hardware">
+          <div className="speed-block">
+            <span className="dossier-kicker">Approximate player count</span>
+            <div className="speed-big-num num">{speed.activePlayers.toLocaleString()}</div>
+            <p className="small muted num">
+              Full detail · {speed.totalPlayers.toLocaleString()} total in world
+            </p>
+          </div>
+
+          <div className="speed-block speed-rating-block">
+            <div className="speed-rating-head">
+              <span className="dossier-kicker">Estimated game speed</span>
+              <strong className={`speed-label ${speedToneClass}`}>{speed.label}</strong>
+            </div>
+
+            <div
+              className="speed-bars"
+              role="img"
+              aria-label={`Estimated speed ${speed.stars} out of 5: ${speed.label}`}
+            >
+              {[1, 2, 3, 4, 5].map((n) => (
+                <span
+                  key={n}
+                  className={`speed-bar ${n <= speed.stars ? `is-filled ${speedToneClass}` : ""}`}
+                />
+              ))}
+            </div>
+
+            <p className="small muted speed-detail">{speed.detail}</p>
+          </div>
+
+          <div className="speed-block">
+            <span className="dossier-kicker">Detected PC hardware</span>
+            <dl className="pc-spec-list">
+              <div>
+                <dt>Memory</dt>
+                <dd className="num">{pcSpec.ramGb} GB RAM</dd>
+              </div>
+              <div>
+                <dt>Processor</dt>
+                <dd className="num">{pcSpec.cpuThreads} CPU threads</dd>
+              </div>
+              <div>
+                <dt>Graphics</dt>
+                <dd>{pcSpec.gpuName || "Standard / Integrated"}</dd>
+              </div>
+            </dl>
+          </div>
+
+          <div className="speed-block speed-kickoff-block">
+            <span className="dossier-kicker">Season start date</span>
+            <strong>{world ? niceDate(world.start_date) : "—"}</strong>
+            <span className="small muted">
+              Inactive nations still play every fixture lightly in the background.
+            </span>
+          </div>
+        </section>
+      </div>
+    </div>
+  );
+}
