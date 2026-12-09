@@ -26,7 +26,7 @@ export interface Line {
   minute: string;
   text: string;
   /** For styling. */
-  tone: "goal" | "red" | "yellow" | "chance" | "set_piece" | "info" | "whistle" | "build" | "play" | "analysis" | "colour";
+  tone: "goal" | "red" | "yellow" | "chance" | "save" | "set_piece" | "info" | "whistle" | "build" | "play" | "analysis" | "colour";
   kind: MomentKind;
   /** Who said it, for colour lines from the commentary team. */
   speaker?: string;

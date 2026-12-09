@@ -189,7 +189,7 @@ export default function PlayerProfile({
   onContact?: (kind: TalkKind) => void;
 }) {
   const [prefs] = usePrefs();
-  const isV3 = prefs.uiVersion === "v3";
+  const isV3 = prefs.uiVersion === "v3" || prefs.uiVersion === "v4";
   const [p, setP] = useState<Profile | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);

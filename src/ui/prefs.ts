@@ -23,13 +23,21 @@ export const LAYOUTS: { id: string; name: string; description: string }[] = [
   { id: "comfort", name: "Comfort", description: "Larger text and more space between rows." },
 ];
 
-export type UiVersion = "v1" | "v2" | "v3";
+export type UiVersion = "v1" | "v2" | "v3" | "v4";
 export type V2LayoutId = "telemetry" | "bento" | "broadcast" | "sidebar";
 export type V2ColorId = "floodlight" | "midnight" | "royal" | "claret" | "contrast";
 export type V3LayoutId = "portal" | "telemetry" | "bento" | "broadcast" | "sidebar";
 export type V3ScalingMode = "default" | "detailed" | "condensed";
 export type V3AccentId = "magenta" | "emerald" | "cobalt" | "gold" | "contrast";
 export type V3HeaderStyle = "club" | "obsidian";
+export type V4LayoutId = "portal" | "telemetry" | "bento" | "sidebar";
+export type V4ColorId =
+  | "prime-volt"
+  | "ucl-electric"
+  | "derby-inferno"
+  | "pitch-emerald"
+  | "copa-sunset"
+  | "platinum-studio";
 export type AttrScale = "100" | "20";
 
 /** Format a 0–100 attribute according to the user's preferred scale (0–100 or 0–20 FM style: 1-5=1, 6-10=2, ..., 96-100=20). */
@@ -92,7 +100,81 @@ export const V3_HEADER_STYLES: { id: V3HeaderStyle; name: string; description: s
   { id: "obsidian", name: "Obsidian Slate", description: "Neutral deep dark top navigation bar with subtle accent highlights." },
 ];
 
-/** Attribute colour preview scale shown in Theme V3 Options. */
+/** Theme V4 (Super Sunday Broadcast) layouts — 4 layouts inspired by V3 architecture. */
+export const V4_LAYOUTS: { id: V4LayoutId; name: string; description: string }[] = [
+  {
+    id: "portal",
+    name: "Broadcast Portal",
+    description:
+      "4-column glossy frosted-glass bento dashboard with 3D extruded scorebug, Messages, News, Fixture Schedule, League Table and Telemetry Rail.",
+  },
+  {
+    id: "telemetry",
+    name: "Location Parallax POV",
+    description:
+      "Full-bleed photorealistic multi-location Manager POV stage framed with smoked broadcast glass HUD, floodlight glows and travel rail.",
+  },
+  {
+    id: "bento",
+    name: "Broadcast POV + Bento Rail",
+    description:
+      "Interactive Location Parallax stage paired with translucent glossy glass V4 cards for Next Match, Priority Inbox and League Snapshot.",
+  },
+  {
+    id: "sidebar",
+    name: "Sidebar Broadcast POV",
+    description:
+      "Left-hand frosted carbon-glass sidebar paired with the full interactive Location Parallax POV stage and Super Sunday club header.",
+  },
+];
+
+/** Theme V4 (Super Sunday Broadcast) 6 curated colorful studio packs. */
+export const V4_COLORS: { id: V4ColorId; name: string; tagline: string; swatch: [string, string, string] }[] = [
+  {
+    id: "prime-volt",
+    name: "Prime Volt",
+    tagline: "Acid Volt, Electric Cyan & Live Crimson stadium beams",
+    swatch: ["#090e1c", "#d4ff00", "#00e5ff"],
+  },
+  {
+    id: "ucl-electric",
+    name: "UCL Electric",
+    tagline: "Starball Cyan, Electric Cobalt & Neon Magenta glass",
+    swatch: ["#090f24", "#00e5ff", "#ec4899"],
+  },
+  {
+    id: "derby-inferno",
+    name: "Derby Inferno",
+    tagline: "Championship Gold, Flare Crimson & Stadium Amber floodlights",
+    swatch: ["#160b12", "#facc15", "#ff2e4c"],
+  },
+  {
+    id: "pitch-emerald",
+    name: "Pitch Emerald",
+    tagline: "Floodlight Emerald, Broadcast Turquoise & Trophy Lime glow",
+    swatch: ["#071514", "#10f5a0", "#06b6d4"],
+  },
+  {
+    id: "copa-sunset",
+    name: "Copa Sunset",
+    tagline: "Solar Tangerine, Carnival Fuchsia & Warm Gold studio sheen",
+    swatch: ["#170d16", "#ff6b2c", "#f43f8e"],
+  },
+  {
+    id: "platinum-studio",
+    name: "Platinum Studio",
+    tagline: "Titanium Ice, Arctic Blue & Champagne Brass chrome",
+    swatch: ["#0d121d", "#e2f1ff", "#38bdf8"],
+  },
+];
+
+/** Theme V4 top navigation bar finishes. */
+export const V4_HEADER_STYLES: { id: V3HeaderStyle; name: string; description: string }[] = [
+  { id: "club", name: "Club Colours Gloss", description: "Translucent glossy top bar tinted dynamically in your club's kit colour." },
+  { id: "obsidian", name: "Broadcast Glass", description: "Smoked carbon-glass top bar lit by the active V4 studio colour pack." },
+];
+
+/** Attribute colour preview scale shown in Theme V3 / V4 Options. */
 export const V3_ATTR_PREVIEW: { value: number; bg: string; color: string }[] = [
   { value: 1, bg: "#7f1d1d", color: "#fecaca" },
   { value: 4, bg: "#9a3412", color: "#fed7aa" },
@@ -147,10 +229,14 @@ export interface DevThemeDefaults {
   v3Scaling: V3ScalingMode;
   v3Accent: V3AccentId;
   v3Header: V3HeaderStyle;
+  v4Layout: V4LayoutId;
+  v4Color: V4ColorId;
+  v4Scaling: V3ScalingMode;
+  v4Header: V3HeaderStyle;
 }
 
 export interface Prefs {
-  /** Theme generation: "v1" (classic), "v2" (Floodlight POV), or "v3" (Modern Obsidian Portal). */
+  /** Theme generation: "v1" (classic), "v2" (Floodlight POV), "v3" (Modern Portal), or "v4" (Super Sunday Broadcast). */
   uiVersion: UiVersion;
   /** V1 colour theme. */
   theme: string;
@@ -168,6 +254,14 @@ export interface Prefs {
   v3Accent: V3AccentId;
   /** V3 primary top bar finish (Club Colours or Obsidian Slate). */
   v3Header: V3HeaderStyle;
+  /** V4 Broadcast Home layout (4 layouts: Portal, Telemetry POV, Bento POV, Sidebar POV). */
+  v4Layout: V4LayoutId;
+  /** V4 Broadcast Studio colour pack (6 colorful studio packs). */
+  v4Color: V4ColorId;
+  /** V4 density / scaling mode (Default, Detailed, Condensed). */
+  v4Scaling: V3ScalingMode;
+  /** V4 primary top bar finish (Club Colours Gloss or Broadcast Glass). */
+  v4Header: V3HeaderStyle;
   /** Attribute display scale: "100" (0-100) or "20" (0-20 FM style). */
   attrScale: AttrScale;
   /** Show hover help on settings and stats. */
@@ -204,7 +298,7 @@ function systemDark() {
 
 export function builtinThemeDefaults(): DevThemeDefaults {
   return {
-    uiVersion: "v2",
+    uiVersion: "v4",
     theme: systemDark() ? "floodlight" : "pitch",
     layout: "classic",
     v2Layout: "telemetry",
@@ -213,25 +307,39 @@ export function builtinThemeDefaults(): DevThemeDefaults {
     v3Scaling: "default",
     v3Accent: "magenta",
     v3Header: "club",
+    v4Layout: "portal",
+    v4Color: "prime-volt",
+    v4Scaling: "default",
+    v4Header: "obsidian",
   };
+}
+
+export function sanitizeDevThemeDefaults(raw: Partial<DevThemeDefaults>, base = builtinThemeDefaults()): DevThemeDefaults {
+  const d = { ...base, ...raw } as DevThemeDefaults;
+  if (d.uiVersion !== "v1" && d.uiVersion !== "v2" && d.uiVersion !== "v3" && d.uiVersion !== "v4") {
+    d.uiVersion = base.uiVersion;
+  }
+  if (!THEMES.some((t) => t.id === d.theme)) d.theme = base.theme;
+  if (!LAYOUTS.some((l) => l.id === d.layout)) d.layout = base.layout;
+  if (!V2_LAYOUTS.some((l) => l.id === d.v2Layout)) d.v2Layout = base.v2Layout;
+  if (!V2_COLORS.some((c) => c.id === d.v2Color)) d.v2Color = base.v2Color;
+  if (!V3_LAYOUTS.some((l) => l.id === d.v3Layout)) d.v3Layout = base.v3Layout;
+  if (!V3_SCALINGS.some((s) => s.id === d.v3Scaling)) d.v3Scaling = base.v3Scaling;
+  if (!V3_ACCENTS.some((a) => a.id === d.v3Accent)) d.v3Accent = base.v3Accent;
+  if (!V3_HEADER_STYLES.some((h) => h.id === d.v3Header)) d.v3Header = base.v3Header;
+  if (!V4_LAYOUTS.some((l) => l.id === d.v4Layout)) d.v4Layout = base.v4Layout;
+  if (!V4_COLORS.some((c) => c.id === d.v4Color)) d.v4Color = base.v4Color;
+  if (!V3_SCALINGS.some((s) => s.id === d.v4Scaling)) d.v4Scaling = base.v4Scaling;
+  if (!V4_HEADER_STYLES.some((h) => h.id === d.v4Header)) d.v4Header = base.v4Header;
+  return d;
 }
 
 export function loadDevThemeDefaults(): DevThemeDefaults {
   const base = builtinThemeDefaults();
   try {
-    const raw = localStorage.getItem(DEV_DEFAULTS_KEY);
+    const raw = typeof localStorage !== "undefined" ? localStorage.getItem(DEV_DEFAULTS_KEY) : null;
     if (!raw) return base;
-    const d = { ...base, ...JSON.parse(raw) } as DevThemeDefaults;
-    if (d.uiVersion !== "v1" && d.uiVersion !== "v2" && d.uiVersion !== "v3") d.uiVersion = base.uiVersion;
-    if (!THEMES.some((t) => t.id === d.theme)) d.theme = base.theme;
-    if (!LAYOUTS.some((l) => l.id === d.layout)) d.layout = base.layout;
-    if (!V2_LAYOUTS.some((l) => l.id === d.v2Layout)) d.v2Layout = base.v2Layout;
-    if (!V2_COLORS.some((c) => c.id === d.v2Color)) d.v2Color = base.v2Color;
-    if (!V3_LAYOUTS.some((l) => l.id === d.v3Layout)) d.v3Layout = base.v3Layout;
-    if (!V3_SCALINGS.some((s) => s.id === d.v3Scaling)) d.v3Scaling = base.v3Scaling;
-    if (!V3_ACCENTS.some((a) => a.id === d.v3Accent)) d.v3Accent = base.v3Accent;
-    if (!V3_HEADER_STYLES.some((h) => h.id === d.v3Header)) d.v3Header = base.v3Header;
-    return d;
+    return sanitizeDevThemeDefaults(JSON.parse(raw) as Partial<DevThemeDefaults>, base);
   } catch {
     return base;
   }
@@ -239,6 +347,39 @@ export function loadDevThemeDefaults(): DevThemeDefaults {
 
 export function saveDevThemeDefaults(d: DevThemeDefaults) {
   localStorage.setItem(DEV_DEFAULTS_KEY, JSON.stringify(d));
+}
+
+export function resolveEffectiveLayout(p: Pick<Prefs, "uiVersion" | "v4Layout" | "v3Layout" | "v2Layout" | "layout">): string {
+  if (p.uiVersion === "v4") return p.v4Layout === "sidebar" ? "classic" : "topbar";
+  if (p.uiVersion === "v3") return p.v3Layout === "sidebar" ? "classic" : "topbar";
+  if (p.uiVersion === "v2") return p.v2Layout === "sidebar" ? "classic" : "topbar";
+  return p.layout;
+}
+
+export function sanitizePrefs(raw: Partial<Prefs>, fallback: Prefs): Prefs {
+  const p = { ...fallback, ...raw } as Prefs;
+  if (p.uiVersion !== "v1" && p.uiVersion !== "v2" && p.uiVersion !== "v3" && p.uiVersion !== "v4") {
+    p.uiVersion = fallback.uiVersion;
+  }
+  if (!THEMES.some((t) => t.id === p.theme)) p.theme = fallback.theme;
+  if (!LAYOUTS.some((l) => l.id === p.layout)) p.layout = fallback.layout;
+  if (!V2_LAYOUTS.some((l) => l.id === p.v2Layout)) p.v2Layout = fallback.v2Layout;
+  if (!V2_COLORS.some((c) => c.id === p.v2Color)) p.v2Color = fallback.v2Color;
+  if (!V3_LAYOUTS.some((l) => l.id === p.v3Layout)) p.v3Layout = fallback.v3Layout;
+  if (!V3_SCALINGS.some((s) => s.id === p.v3Scaling)) p.v3Scaling = fallback.v3Scaling;
+  if (!V3_ACCENTS.some((a) => a.id === p.v3Accent)) p.v3Accent = fallback.v3Accent;
+  if (!V3_HEADER_STYLES.some((h) => h.id === p.v3Header)) p.v3Header = fallback.v3Header;
+  if (!V4_LAYOUTS.some((l) => l.id === p.v4Layout)) p.v4Layout = fallback.v4Layout;
+  if (!V4_COLORS.some((c) => c.id === p.v4Color)) p.v4Color = fallback.v4Color;
+  if (!V3_SCALINGS.some((s) => s.id === p.v4Scaling)) p.v4Scaling = fallback.v4Scaling;
+  if (!V4_HEADER_STYLES.some((h) => h.id === p.v4Header)) p.v4Header = fallback.v4Header;
+  if (p.attrScale !== "100" && p.attrScale !== "20") p.attrScale = "100";
+  if (p.menu !== "simple" && p.menu !== "full") p.menu = "simple";
+  if (!Array.isArray(p.pins)) p.pins = [];
+  p.pins = p.pins.filter((k) => typeof k === "string").slice(0, 12);
+  if (!["system", "full", "reduce"].includes(p.motion)) p.motion = "system";
+  if (p.chatQuickReplies !== "collapsed" && p.chatQuickReplies !== "expanded") p.chatQuickReplies = "collapsed";
+  return p;
 }
 
 export function loadPrefs(): Prefs {
@@ -253,6 +394,10 @@ export function loadPrefs(): Prefs {
     v3Scaling: dev.v3Scaling,
     v3Accent: dev.v3Accent,
     v3Header: dev.v3Header,
+    v4Layout: dev.v4Layout,
+    v4Color: dev.v4Color,
+    v4Scaling: dev.v4Scaling,
+    v4Header: dev.v4Header,
     attrScale: "100",
     tips: true,
     undo: true,
@@ -265,25 +410,9 @@ export function loadPrefs(): Prefs {
     chatQuickReplies: "collapsed",
   };
   try {
-    const raw = localStorage.getItem(KEY);
+    const raw = typeof localStorage !== "undefined" ? localStorage.getItem(KEY) : null;
     if (!raw) return fallback;
-    const p = { ...fallback, ...JSON.parse(raw) } as Prefs;
-    if (p.uiVersion !== "v1" && p.uiVersion !== "v2" && p.uiVersion !== "v3") p.uiVersion = fallback.uiVersion;
-    if (!THEMES.some((t) => t.id === p.theme)) p.theme = fallback.theme;
-    if (!LAYOUTS.some((l) => l.id === p.layout)) p.layout = fallback.layout;
-    if (!V2_LAYOUTS.some((l) => l.id === p.v2Layout)) p.v2Layout = fallback.v2Layout;
-    if (!V2_COLORS.some((c) => c.id === p.v2Color)) p.v2Color = fallback.v2Color;
-    if (!V3_LAYOUTS.some((l) => l.id === p.v3Layout)) p.v3Layout = fallback.v3Layout;
-    if (!V3_SCALINGS.some((s) => s.id === p.v3Scaling)) p.v3Scaling = fallback.v3Scaling;
-    if (!V3_ACCENTS.some((a) => a.id === p.v3Accent)) p.v3Accent = fallback.v3Accent;
-    if (!V3_HEADER_STYLES.some((h) => h.id === p.v3Header)) p.v3Header = fallback.v3Header;
-    if (p.attrScale !== "100" && p.attrScale !== "20") p.attrScale = "100";
-    if (p.menu !== "simple" && p.menu !== "full") p.menu = "simple";
-    if (!Array.isArray(p.pins)) p.pins = [];
-    p.pins = p.pins.filter((k) => typeof k === "string").slice(0, 12);
-    if (!["system", "full", "reduce"].includes(p.motion)) p.motion = "system";
-    if (p.chatQuickReplies !== "collapsed" && p.chatQuickReplies !== "expanded") p.chatQuickReplies = "collapsed";
-    return p;
+    return sanitizePrefs(JSON.parse(raw) as Partial<Prefs>, fallback);
   } catch {
     return fallback;
   }
@@ -298,22 +427,15 @@ export function applyPrefs(p: Prefs) {
   root.dataset.v3Scaling = p.v3Scaling;
   root.dataset.v3Accent = p.v3Accent;
   root.dataset.v3Header = p.v3Header;
+  root.dataset.v4Layout = p.v4Layout;
+  root.dataset.v4Color = p.v4Color;
+  root.dataset.v4Scaling = p.v4Scaling;
+  root.dataset.v4Header = p.v4Header;
   root.dataset.theme = p.theme;
-  // V3 uses a dedicated dual-tier topbar shell by default, except in "sidebar" POV mode
-  // which keeps the left-hand navigation sidebar alongside the interactive Location Parallax POV stage.
-  root.dataset.layout =
-    p.uiVersion === "v3"
-      ? p.v3Layout === "sidebar"
-        ? "classic"
-        : "topbar"
-      : p.uiVersion === "v2"
-        ? p.v2Layout === "sidebar"
-          ? "classic"
-          : "topbar"
-        : p.layout;
+  root.dataset.layout = resolveEffectiveLayout(p);
   root.dataset.tips = p.tips ? "on" : "off";
   root.style.colorScheme =
-    p.uiVersion === "v2" || p.uiVersion === "v3"
+    p.uiVersion === "v2" || p.uiVersion === "v3" || p.uiVersion === "v4"
       ? "dark"
       : THEMES.find((t) => t.id === p.theme)?.dark
         ? "dark"
@@ -367,6 +489,10 @@ export function resetThemeToDevDefaults() {
     v3Scaling: dev.v3Scaling,
     v3Accent: dev.v3Accent,
     v3Header: dev.v3Header,
+    v4Layout: dev.v4Layout,
+    v4Color: dev.v4Color,
+    v4Scaling: dev.v4Scaling,
+    v4Header: dev.v4Header,
   });
 }
 

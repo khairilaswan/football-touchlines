@@ -129,7 +129,7 @@ export default function CompetitionsHub({
   if (error) return <p className="error">{error}</p>;
   if (!hub) return <p className="muted">Loading competitions…</p>;
 
-  const isV3Cards = prefs.uiVersion === "v3" && !!careerCtx?.header;
+  const isV3Cards = (prefs.uiVersion === "v3" || prefs.uiVersion === "v4") && !!careerCtx?.header;
   const allEntries = [
     ...hub.club_domestic,
     ...hub.club_continental,

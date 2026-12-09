@@ -9,7 +9,7 @@ import type { Id, Who } from "../types";
 import "./entity.css";
 
 /** What a name can point at. */
-export type EntityKind = "player" | "staff" | "owner" | "agent" | "journalist" | "referee" | "club" | "nation" | "competition";
+export type EntityKind = "player" | "staff" | "owner" | "agent" | "journalist" | "referee" | "guardian" | "club" | "nation" | "competition";
 
 interface Kit {
   primary: string;
@@ -62,6 +62,7 @@ const KIND_WORD: Record<EntityKind, string> = {
   agent: "Agent",
   journalist: "Journalist",
   referee: "Referee",
+  guardian: "Guardian",
   club: "Club",
   nation: "Nation",
   competition: "Competition",

@@ -7,6 +7,7 @@ import StartScreen from "./screens/StartScreen";
 import WorldScreen from "./screens/WorldScreen";
 import CareerScreen from "./screens/career/CareerScreen";
 import SceneLab from "./scenelab/SceneLab";
+import ThemeLab from "./themelab/ThemeLab";
 
 export default function App() {
   const [world, setWorld] = useState<WorldSummary | null>(null);
@@ -16,8 +17,15 @@ export default function App() {
   /** Show the first-day tour when the career opens. */
   const [tour, setTour] = useState(false);
   const [prefs] = usePrefs();
+  const initialLab =
+    typeof window !== "undefined" && new URLSearchParams(window.location.search).get("scene-lab") === "1"
+      ? "scene"
+      : "theme";
+  const [browserLab, setBrowserLab] = useState<"theme" | "scene">(initialLab);
   const forceSceneLab =
     typeof window !== "undefined" && new URLSearchParams(window.location.search).get("scene-lab") === "1";
+  const forceThemeLab =
+    typeof window !== "undefined" && new URLSearchParams(window.location.search).get("theme-lab") === "1";
 
   useEffect(() => {
     void refreshLayoutState();
@@ -37,8 +45,11 @@ export default function App() {
     return () => window.removeEventListener("contextmenu", blockBrowserMenu);
   }, []);
 
-  if (!inDesktop || forceSceneLab) {
-    return <SceneLab standaloneBrowser={!inDesktop} />;
+  if (!inDesktop || forceSceneLab || forceThemeLab) {
+    if (browserLab === "scene") {
+      return <SceneLab standaloneBrowser={!inDesktop} onBack={() => setBrowserLab("theme")} />;
+    }
+    return <ThemeLab onOpenSceneLab={() => setBrowserLab("scene")} />;
   }
   const exit = () => {
     setLiveEdit(false);

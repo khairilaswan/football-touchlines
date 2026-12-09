@@ -11,6 +11,9 @@ import {
   V3_HEADER_STYLES,
   V3_LAYOUTS,
   V3_SCALINGS,
+  V4_COLORS,
+  V4_HEADER_STYLES,
+  V4_LAYOUTS,
   builtinThemeDefaults,
   loadDevThemeDefaults,
   resetThemeToDevDefaults,
@@ -22,6 +25,8 @@ import {
   type V3HeaderStyle,
   type V3LayoutId,
   type V3ScalingMode,
+  type V4ColorId,
+  type V4LayoutId,
 } from "../../ui/prefs";
 
 export default function ShellBuilder({ layout }: { layout: LayoutConfig }) {
@@ -96,6 +101,13 @@ export default function ShellBuilder({ layout }: { layout: LayoutConfig }) {
               <div className="ds-segment">
                 <button
                   type="button"
+                  className={themeDef.uiVersion === "v4" ? "active" : ""}
+                  onClick={() => updateThemeDef("uiVersion", "v4")}
+                >
+                  Theme V4 (Super Sunday)
+                </button>
+                <button
+                  type="button"
                   className={themeDef.uiVersion === "v3" ? "active" : ""}
                   onClick={() => updateThemeDef("uiVersion", "v3")}
                 >
@@ -117,6 +129,62 @@ export default function ShellBuilder({ layout }: { layout: LayoutConfig }) {
                 </button>
               </div>
             </div>
+
+            <label className="lp-field">
+              <span className="lp-field-label">Default V4 broadcast layout</span>
+              <select
+                value={themeDef.v4Layout}
+                onChange={(e) => updateThemeDef("v4Layout", e.target.value as V4LayoutId)}
+              >
+                {V4_LAYOUTS.map((l) => (
+                  <option key={l.id} value={l.id}>
+                    {l.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+
+            <label className="lp-field">
+              <span className="lp-field-label">Default V4 studio colour pack</span>
+              <select
+                value={themeDef.v4Color}
+                onChange={(e) => updateThemeDef("v4Color", e.target.value as V4ColorId)}
+              >
+                {V4_COLORS.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+
+            <label className="lp-field">
+              <span className="lp-field-label">Default V4 scaling mode</span>
+              <select
+                value={themeDef.v4Scaling}
+                onChange={(e) => updateThemeDef("v4Scaling", e.target.value as V3ScalingMode)}
+              >
+                {V3_SCALINGS.map((sc) => (
+                  <option key={sc.id} value={sc.id}>
+                    {sc.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+
+            <label className="lp-field">
+              <span className="lp-field-label">Default V4 header finish</span>
+              <select
+                value={themeDef.v4Header}
+                onChange={(e) => updateThemeDef("v4Header", e.target.value as V3HeaderStyle)}
+              >
+                {V4_HEADER_STYLES.map((h) => (
+                  <option key={h.id} value={h.id}>
+                    {h.name}
+                  </option>
+                ))}
+              </select>
+            </label>
 
             <label className="lp-field">
               <span className="lp-field-label">Default V3 home layout</span>

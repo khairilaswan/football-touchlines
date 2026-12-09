@@ -2123,16 +2123,20 @@ img.crest.studio-crest {
   filter: brightness(1.08);
 }
 
-/* Protect dark Studio form controls from light/V3 global form overrides. */
+/* Protect dark Studio form controls from light/V3/V4 global form overrides. */
 [data-ui-version="v3"] .studio .studio-text,
 [data-ui-version="v3"] .studio .studio-input,
-[data-ui-version="v3"] .studio .studio-select {
+[data-ui-version="v3"] .studio .studio-select,
+[data-ui-version="v4"] .studio .studio-text,
+[data-ui-version="v4"] .studio .studio-input,
+[data-ui-version="v4"] .studio .studio-select {
   background: var(--s-raise);
   color: var(--s-text);
   border-color: var(--s-line);
 }
 
-[data-ui-version="v3"] .studio .canvas-editor-sliders input[type="range"] {
+[data-ui-version="v3"] .studio .canvas-editor-sliders input[type="range"],
+[data-ui-version="v4"] .studio .canvas-editor-sliders input[type="range"] {
   padding: 0;
   border: 0;
   background: transparent;

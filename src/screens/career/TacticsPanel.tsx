@@ -42,7 +42,7 @@ export default function TacticsPanel({
   team?: "senior" | "reserve" | "youth";
 }) {
   const [prefs] = usePrefs();
-  const isV3 = prefs.uiVersion === "v3";
+  const isV3 = prefs.uiVersion === "v3" || prefs.uiVersion === "v4";
   const [view, setView] = useState<TacticView | null>(null);
   const [catalogue, setCatalogue] = useState<Catalogue | null>(null);
   const [squad, setSquad] = useState<SquadRow[]>([]);

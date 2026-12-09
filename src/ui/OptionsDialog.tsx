@@ -11,6 +11,9 @@ import {
   V3_HEADER_STYLES,
   V3_LAYOUTS,
   V3_SCALINGS,
+  V4_COLORS,
+  V4_HEADER_STYLES,
+  V4_LAYOUTS,
   motionReduced,
   resetThemeToDevDefaults,
   usePrefs,
@@ -62,7 +65,21 @@ export default function OptionsDialog({ onClose, onShortcuts, name }: { onClose:
             Reset to default
           </button>
         </div>
-        <div className="v2-version-bar v3-version-bar" role="radiogroup" aria-label="Theme Version">
+        <div className="v2-version-bar v4-version-bar" role="radiogroup" aria-label="Theme Version">
+          <button
+            type="button"
+            className={`v2-version-card ${prefs.uiVersion === "v4" ? "active" : ""}`}
+            aria-pressed={prefs.uiVersion === "v4"}
+            onClick={() => save({ ...prefs, uiVersion: "v4" })}
+          >
+            <span className="v3-ver-head">
+              <strong>Theme V4 — Super Sunday Broadcast</strong>
+              <span className="v4-ver-badge">NEW</span>
+            </span>
+            <small className="muted">
+              Glossy translucent matchday studio with floodlight beams, carbon weave, 3D depth, 4 layouts and 6 vivid colour packs.
+            </small>
+          </button>
           <button
             type="button"
             className={`v2-version-card ${prefs.uiVersion === "v3" ? "active" : ""}`}
@@ -71,10 +88,9 @@ export default function OptionsDialog({ onClose, onShortcuts, name }: { onClose:
           >
             <span className="v3-ver-head">
               <strong>Theme V3 — Modern Portal</strong>
-              <span className="v3-ver-badge">NEW</span>
             </span>
             <small className="muted">
-              Sleek obsidian-indigo tile portal or interactive Location Parallax POV, dual-tier club navigation, vertical competition cards, dual-pitch tactics and visual instruction tiles.
+              Sleek obsidian-indigo tile portal or interactive Location Parallax POV, dual-tier club navigation, vertical competition cards and dual-pitch tactics.
             </small>
           </button>
           <button
@@ -102,7 +118,106 @@ export default function OptionsDialog({ onClose, onShortcuts, name }: { onClose:
         </div>
       </section>
 
-      {prefs.uiVersion === "v3" ? (
+      {prefs.uiVersion === "v4" ? (
+        <>
+          <section className="v3-opt-group">
+            <h3>V4 Broadcast Layout</h3>
+            <div className="v4-layout-grid">
+              {V4_LAYOUTS.map((l) => (
+                <button
+                  key={l.id}
+                  type="button"
+                  className={`layout-pick ${prefs.v4Layout === l.id ? "active" : ""}`}
+                  onClick={() => save({ ...prefs, v4Layout: l.id })}
+                  aria-pressed={prefs.v4Layout === l.id}
+                >
+                  <strong>{l.name}</strong>
+                  <small className="muted">{l.description}</small>
+                </button>
+              ))}
+            </div>
+          </section>
+
+          <section className="v3-opt-group">
+            <h3>V4 Studio Colour Pack</h3>
+            <div className="v4-color-grid">
+              {V4_COLORS.map((c) => (
+                <button
+                  key={c.id}
+                  type="button"
+                  className={`theme-pick v4-color-pick ${prefs.v4Color === c.id ? "active" : ""}`}
+                  onClick={() => save({ ...prefs, v4Color: c.id })}
+                  aria-pressed={prefs.v4Color === c.id}
+                >
+                  <span className="v4-color-swatch-bar" aria-hidden="true">
+                    <span style={{ background: c.swatch[0] }} />
+                    <span style={{ background: c.swatch[1] }} />
+                    <span style={{ background: c.swatch[2] }} />
+                  </span>
+                  <span className="v4-color-pick-name">{c.name}</span>
+                  <small className="muted">{c.tagline}</small>
+                </button>
+              ))}
+            </div>
+            <div className="v3-attr-preview-bar" aria-label="Attribute colour scale preview">
+              <span className="small muted">Rating Scale Preview</span>
+              <div className="v3-attr-pills">
+                {V3_ATTR_PREVIEW.map((item) => (
+                  <span
+                    key={item.value}
+                    className="v3-attr-pill"
+                    style={{ background: item.bg, color: item.color }}
+                  >
+                    {item.value}
+                  </span>
+                ))}
+              </div>
+            </div>
+          </section>
+
+          <section className="v3-opt-group">
+            <h3>Scaling Mode</h3>
+            <div className="v3-scale-seg" role="radiogroup" aria-label="Scaling Mode">
+              {V3_SCALINGS.map((s) => (
+                <button
+                  key={s.id}
+                  type="button"
+                  className={prefs.v4Scaling === s.id ? "active" : ""}
+                  aria-pressed={prefs.v4Scaling === s.id}
+                  onClick={() => save({ ...prefs, v4Scaling: s.id })}
+                  title={s.description}
+                >
+                  {s.name}
+                </button>
+              ))}
+            </div>
+            <p className="small muted" style={{ marginTop: 6 }}>
+              {V3_SCALINGS.find((s) => s.id === prefs.v4Scaling)?.description}
+            </p>
+          </section>
+
+          <section className="v3-opt-group">
+            <h3>Top Navigation Bar Style</h3>
+            <div className="v3-scale-seg v3-seg-two" role="radiogroup" aria-label="Top Navigation Bar Style">
+              {V4_HEADER_STYLES.map((h) => (
+                <button
+                  key={h.id}
+                  type="button"
+                  className={prefs.v4Header === h.id ? "active" : ""}
+                  aria-pressed={prefs.v4Header === h.id}
+                  onClick={() => save({ ...prefs, v4Header: h.id })}
+                  title={h.description}
+                >
+                  {h.name}
+                </button>
+              ))}
+            </div>
+            <p className="small muted" style={{ marginTop: 6 }}>
+              {V4_HEADER_STYLES.find((h) => h.id === prefs.v4Header)?.description}
+            </p>
+          </section>
+        </>
+      ) : prefs.uiVersion === "v3" ? (
         <>
           <section className="v3-opt-group">
             <h3>V3 Home Layout</h3>

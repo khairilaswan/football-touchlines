@@ -417,17 +417,21 @@ export default function CareerScreen({
   const shell = activeLayout.shell;
   const liveEditActive = layoutStore.liveEdit && prefs.devStudio;
 
-  // Apply custom shell layout mode when set, respecting Theme V3 & Theme V2 topbar vs sidebar POV.
+  // Apply custom shell layout mode when set, respecting Theme V4, V3 & V2 topbar vs sidebar POV.
   const effectiveLayout =
-    prefs.uiVersion === "v3"
-      ? prefs.v3Layout === "sidebar"
+    prefs.uiVersion === "v4"
+      ? prefs.v4Layout === "sidebar"
         ? "classic"
         : "topbar"
-      : prefs.uiVersion === "v2"
-        ? prefs.v2Layout === "sidebar"
+      : prefs.uiVersion === "v3"
+        ? prefs.v3Layout === "sidebar"
           ? "classic"
           : "topbar"
-        : prefs.layout;
+        : prefs.uiVersion === "v2"
+          ? prefs.v2Layout === "sidebar"
+            ? "classic"
+            : "topbar"
+          : prefs.layout;
   useEffect(() => {
     const root = document.documentElement;
     if (shell.layoutMode !== "inherit") {
@@ -919,8 +923,12 @@ export default function CareerScreen({
 
   const isCustomPage = tab.startsWith("custom:");
   const isCustomHome = tab === "home" && activeLayout.customizeHome;
-  const isV3Topbar = prefs.uiVersion === "v3" && prefs.v3Layout !== "sidebar";
-  const isV3Sidebar = prefs.uiVersion === "v3" && prefs.v3Layout === "sidebar";
+  const isV3Topbar =
+    (prefs.uiVersion === "v4" && prefs.v4Layout !== "sidebar") ||
+    (prefs.uiVersion === "v3" && prefs.v3Layout !== "sidebar");
+  const isV3Sidebar =
+    (prefs.uiVersion === "v4" && prefs.v4Layout === "sidebar") ||
+    (prefs.uiVersion === "v3" && prefs.v3Layout === "sidebar");
 
   return (
     <GameNavProvider value={navValue}>
