@@ -1468,6 +1468,8 @@ pub(crate) fn daily(world: &mut World, career: &mut Career) {
     }
     if delegated(career, Duty::Renewals) && today.weekday() == 0 {
         renewals(world, career);
+    } else if career.seat.trades() && !delegated(career, Duty::Renewals) {
+        expiry_warnings(world, career);
     }
     if delegated(career, Duty::Scouting) && today.weekday() == 0 {
         scouting(world, career);
@@ -1562,6 +1564,81 @@ fn bids(world: &mut World, career: &mut Career) {
         let title = format!("{verb} {buyer}'s {fee} bid for {}", d.player_name);
         let detail = format!("{buyer} bid {fee} for {}: {why}.", d.player_name);
         act(world, career, Duty::IncomingBids, title, detail, Action::AnswerBid { deal_id: d.id, answer, fee: counter });
+    }
+}
+
+/// Sends escalating contract-expiry alerts when `Duty::Renewals` is handled
+/// directly by the user (1 Jan, 1 Apr, 15 May, 15 Jun), and schedules a
+/// stopping reminder before 30 June if key/regular senior starters are still
+/// unrenewed with no open talks.
+fn expiry_warnings(world: &World, career: &mut Career) {
+    let today = career.date;
+    let checkpoint = matches!((today.month, today.day), (1, 1) | (4, 1) | (5, 15) | (6, 15));
+    if !checkpoint {
+        return;
+    }
+    let club = career.club_id;
+    let cutoff = career.season.rollover;
+    let mut starters: Vec<(u8, String)> = Vec::new();
+    let mut backups: Vec<(u8, String)> = Vec::new();
+    for p in world.squad(club) {
+        if p.squad != SquadRole::Senior || p.loan.is_some() {
+            continue;
+        }
+        let Some(c) = &p.contract else { continue };
+        if c.expires > cutoff || c.expires < today {
+            continue;
+        }
+        if market::has_pre_contract(career, p.id) {
+            continue;
+        }
+        if career.talk.negotiations.iter().any(|n| n.player == p.id && n.live()) {
+            continue;
+        }
+        let entry = (p.ability, format!("{} ({:?}, {} OVR)", p.person.full_name(), p.position, p.ability));
+        if matches!(market::role_at(world, club, p), Role::Backup) {
+            backups.push(entry);
+        } else {
+            starters.push(entry);
+        }
+    }
+    if starters.is_empty() && backups.is_empty() {
+        return;
+    }
+    starters.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
+    backups.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
+    let urgent = matches!(today.month, 5 | 6);
+    let subject = if urgent && !starters.is_empty() {
+        format!("Urgent: {} first-team contract(s) expire on 30 June", starters.len())
+    } else {
+        format!("{} senior contract(s) expiring on 30 June", starters.len() + backups.len())
+    };
+    let mut parts = Vec::new();
+    if !starters.is_empty() {
+        let names: Vec<&str> = starters.iter().take(8).map(|x| x.1.as_str()).collect();
+        let tail = if starters.len() > 8 { format!(" and {} more", starters.len() - 8) } else { String::new() };
+        parts.push(format!("First-team regulars without renewal talks: {}{}.", names.join(", "), tail));
+    }
+    if !backups.is_empty() {
+        let names: Vec<&str> = backups.iter().take(6).map(|x| x.1.as_str()).collect();
+        let tail = if backups.len() > 6 { format!(" and {} more", backups.len() - 6) } else { String::new() };
+        parts.push(format!("Squad/backup players expiring: {}{}.", names.join(", "), tail));
+    }
+    parts.push("Open contract talks on the Contracts screen, or delegate Renewals to your staff, before they leave on free transfers on 30 June.".into());
+    career.message("Club secretary", subject, parts.join("\n"));
+
+    // Add a stopping reminder in May/June if key/regular starters are still at risk.
+    if urgent && !starters.is_empty() {
+        let stop_date = today.add_days(1);
+        let reminder = format!(
+            "Contract expiry check: {} first-team starter(s) ({}) expire on 30 June",
+            starters.len(),
+            starters.iter().take(3).map(|x| x.1.as_str()).collect::<Vec<_>>().join(", ")
+        );
+        let already = career.diary.reminders.iter().any(|r| r.date == stop_date && r.text.starts_with("Contract expiry check:"));
+        if !already {
+            let _ = super::schedule::add_reminder(career, stop_date, &reminder, true);
+        }
     }
 }
 

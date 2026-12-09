@@ -449,7 +449,12 @@ pub(super) fn after_archive(world: &mut World, career: &mut Career, year: i32) {
         let total_goals: u32 = seasons.iter().map(|s| u32::from(s.goals)).sum();
         let season_apps: u32 = seasons.iter().filter(|s| s.year == year).map(|s| u32::from(s.apps)).sum();
         let season_goals: u32 = seasons.iter().filter(|s| s.year == year).map(|s| u32::from(s.goals)).sum();
-        let name = world.player(pid).map(|p| p.person.display_name()).unwrap_or_default();
+        let name = world
+            .player(pid)
+            .map(|p| p.person.display_name())
+            .or_else(|| career.departed.get(&pid).cloned())
+            .or_else(|| career.statlab.names.get(&pid).cloned())
+            .unwrap_or_else(|| format!("Player #{pid}"));
         let mut marks = Vec::new();
         for m in [100, 200, 300, 400, 500, 600] {
             if total_apps >= m && total_apps - season_apps < m {
@@ -570,7 +575,12 @@ pub fn club_facts(world: &World, career: &Career, club_id: Id) -> Vec<Fact> {
         })
         .filter(|x| x.1 > 0)
         .collect();
-    let pname = |id: Id| world.player(id).map(|p| p.person.display_name()).unwrap_or_else(|| format!("Player {id}"));
+    let pname = |id: Id| {
+        world
+            .player(id)
+            .map(|p| p.person.display_name())
+            .unwrap_or_else(|| career.player_name(world, id))
+    };
     apps.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
     if let Some(top) = apps.first() {
         add(&mut out, "Records", "Most appearances", format!("{} ({})", pname(top.0), top.1));

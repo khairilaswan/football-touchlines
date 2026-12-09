@@ -318,10 +318,44 @@ impl Commercial {
 
 // ---------------------------------------------------------------- money
 
-/// The club's weekly commercial income from the old formula.
+/// Baseline weekly commercial income for a club profile at a given tier.
+///
+/// Scales smoothly with club reputation (blended with global brand strength
+/// when set), division tier, and supporter base, floored at the legacy
+/// per-fan figure so smaller clubs never lose income.
+pub fn weekly_for(reputation: u8, brand: u8, fan_base: u32, tier: u8) -> i64 {
+    let ti = crate::worldgen::tier_index(tier);
+    let legacy = (f64::from(fan_base) * COMMERCIAL_PER_FAN()[ti]) as i64;
+    let rep = f64::from(reputation);
+    let eff_rep = if brand > 0 {
+        (rep * 0.7 + f64::from(brand) * 0.3).clamp(1.0, 100.0)
+    } else {
+        rep.clamp(1.0, 100.0)
+    };
+    let tier_scale = [1.0, 0.38, 0.16, 0.08, 0.04][ti];
+    let fan_factor = 0.75 + 0.25 * (f64::from(fan_base).max(1_000.0) / 40_000.0).sqrt().clamp(0.4, 2.0);
+    // Exponential curve matching real-world football commercial revenue:
+    // ~£105m-£170m/yr for rep 88-92 top-flight giants, ~£20m-£45m/yr for
+    // mid-table top-flight clubs, and realistic step-downs on relegation.
+    let annual = 500_000.0 * 2.0_f64.powf((eff_rep - 38.0) / 6.5) * tier_scale * fan_factor;
+    let scaled_weekly = (annual / 52.0).round() as i64;
+    scaled_weekly.max(legacy)
+}
+
+/// Baseline weekly commercial income for a club at a given division tier.
+pub fn weekly_for_tier(club: &crate::model::Club, tier: u8) -> i64 {
+    weekly_for(club.reputation, club.record.heritage.brand, club.fan_base, tier)
+}
+
+/// Baseline weekly commercial income for a club in its current tier.
+pub fn weekly_for_club(club: &crate::model::Club) -> i64 {
+    weekly_for_tier(club, club.tier)
+}
+
+/// The club's weekly commercial income.
 pub fn base_weekly(world: &World, club: Id) -> i64 {
     let Some(c) = world.club(club) else { return 0 };
-    (f64::from(c.fan_base) * COMMERCIAL_PER_FAN()[crate::worldgen::tier_index(c.tier)]) as i64
+    weekly_for_club(c)
 }
 
 /// What a year of sponsorship is worth to the club, before any one deal.
@@ -1293,5 +1327,17 @@ mod tests {
     fn deals_end_in_june() {
         assert_eq!(end_of(Date::new(2026, 8, 8), 1), Date::new(2027, 6, 30));
         assert_eq!(end_of(Date::new(2027, 3, 1), 2), Date::new(2028, 6, 30));
+    }
+
+    #[test]
+    fn commercial_scales_with_reputation_and_tier() {
+        let annual_pl = weekly_for(90, 90, 50_000, 1) * 52;
+        assert!(annual_pl > 80_000_000 && annual_pl < 220_000_000, "big PL annual commercial: {annual_pl}");
+
+        let annual_champ = weekly_for(90, 90, 50_000, 2) * 52;
+        assert!(annual_champ > 25_000_000 && annual_champ < annual_pl, "relegated annual commercial: {annual_champ}");
+
+        let annual_mid = weekly_for(65, 0, 20_000, 1) * 52;
+        assert!(annual_mid < annual_pl / 4, "mid-table commercial should be well below elite: {annual_mid}");
     }
 }

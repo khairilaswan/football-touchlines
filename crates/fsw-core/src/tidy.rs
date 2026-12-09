@@ -418,6 +418,76 @@ fn u21_from_youth(world: &mut World) -> usize {
 /// The fewest different surnames a nation needs for a pool of its own.
 const MIN_SURNAMES: usize = 20;
 
+/// True when `s` is a clean human first or last name (no digits, youth-team
+/// suffixes like `CityU1` / `SaprissaU19-6`, club abbreviations, or code junk).
+pub fn valid_person_name_part(s: &str) -> bool {
+    let trimmed = s.trim();
+    if trimmed.is_empty() || trimmed.chars().count() > 28 {
+        return false;
+    }
+    if trimmed.chars().any(|c| c.is_ascii_digit() || matches!(c, '_' | '/' | '#' | '[' | ']' | '(' | ')' | '@' | '*')) {
+        return false;
+    }
+    let words: Vec<&str> = trimmed.split_whitespace().collect();
+    if words.is_empty() || words.len() > 3 {
+        return false;
+    }
+    const BANNED_TOKENS: &[&str] = &[
+        "fc",
+        "cf",
+        "sc",
+        "cd",
+        "ca",
+        "ac",
+        "afc",
+        "bfc",
+        "fk",
+        "sk",
+        "bk",
+        "nk",
+        "sd",
+        "ud",
+        "rc",
+        "rcd",
+        "club",
+        "city",
+        "united",
+        "rovers",
+        "wanderers",
+        "reserves",
+        "reserve",
+        "academy",
+        "youth",
+        "juvenil",
+        "cantera",
+        "team",
+        "ii",
+        "iii",
+        "b-team",
+    ];
+    for w in &words {
+        let lower = w.trim_matches(|c: char| !c.is_alphabetic() && c != '-').to_ascii_lowercase();
+        if lower.is_empty() {
+            return false;
+        }
+        if BANNED_TOKENS.contains(&lower.as_str()) {
+            return false;
+        }
+        // Catch embedded youth/club tags like "CityU" or "SaprissaU" even without digits.
+        if lower.ends_with("cityu") || lower.ends_with("clubu") || lower.ends_with("fcu") {
+            return false;
+        }
+    }
+    // Reject strings with an uppercase 'U' jammed onto the end of a lowercase word (e.g. "CityU").
+    let chars: Vec<char> = trimmed.chars().collect();
+    for pair in chars.windows(2) {
+        if pair[0].is_ascii_lowercase() && pair[1] == 'U' && trimmed.ends_with('U') {
+            return false;
+        }
+    }
+    true
+}
+
 /// For each nation with clubs but no nation pack, the first and last names
 /// of its own players, so youngsters and staff made there later are named
 /// like the nation instead of like the home pack.
@@ -431,11 +501,13 @@ fn build_name_pools(world: &mut World, pack: &Pack) -> usize {
         let mut first = BTreeSet::new();
         let mut last = BTreeSet::new();
         for p in world.players.iter().filter(|p| p.person.nationality == code) {
-            if !p.person.first_name.trim().is_empty() {
-                first.insert(p.person.first_name.clone());
+            let f = p.person.first_name.trim();
+            if valid_person_name_part(f) {
+                first.insert(f.to_string());
             }
-            if !p.person.last_name.trim().is_empty() {
-                last.insert(p.person.last_name.clone());
+            let l = p.person.last_name.trim();
+            if valid_person_name_part(l) {
+                last.insert(l.to_string());
             }
         }
         if last.len() >= MIN_SURNAMES {
@@ -456,13 +528,27 @@ pub fn localise_new_people(world: &mut World, players_from: Id, staff_from: Id) 
     }
     let nation_of: BTreeMap<Id, String> = world.clubs.iter().map(|c| (c.id, c.nation.clone())).collect();
     let seed = world.meta.seed;
-    let pools = &world.meta.name_pools;
+    // Filter pools on the fly as well so saves imported before this fix stop
+    // drawing polluted club/youth-suffix surnames.
+    let clean_pools: BTreeMap<String, (Vec<String>, Vec<String>)> = world
+        .meta
+        .name_pools
+        .iter()
+        .filter_map(|(nation, pool)| {
+            let first: Vec<String> = pool.first.iter().filter(|s| valid_person_name_part(s)).cloned().collect();
+            let last: Vec<String> = pool.last.iter().filter(|s| valid_person_name_part(s)).cloned().collect();
+            (!last.is_empty()).then(|| (nation.clone(), (first, last)))
+        })
+        .collect();
+    if clean_pools.is_empty() {
+        return;
+    }
     let rename = |p: &mut Person, club: Option<Id>, label: String| {
         let Some(nation) = club.and_then(|c| nation_of.get(&c)) else { return };
-        let Some(pool) = pools.get(nation) else { return };
+        let Some((first, last)) = clean_pools.get(nation) else { return };
         let mut rng = Rng::new(seed).fork(&label);
-        p.first_name = if pool.first.is_empty() { String::new() } else { rng.pick(&pool.first).clone() };
-        p.last_name = rng.pick(&pool.last).clone();
+        p.first_name = if first.is_empty() { String::new() } else { rng.pick(first).clone() };
+        p.last_name = rng.pick(last).clone();
         p.nationality = nation.clone();
         p.identity.known_as = p.first_name.is_empty().then(|| p.last_name.clone());
         p.identity.other_nationalities.clear();
@@ -526,5 +612,18 @@ mod tests {
         assert_eq!(clean_part("(footballer, born 1995)"), "");
         assert_eq!(clean_part("Šarić (footballer)"), "Šarić");
         assert_eq!(clean_part("Jefferson Júnior"), "Jefferson Júnior");
+    }
+
+    #[test]
+    fn person_name_part_filters_club_suffixes() {
+        assert!(valid_person_name_part("Wilman"));
+        assert!(valid_person_name_part("O'Connor"));
+        assert!(valid_person_name_part("De Bruyne"));
+        assert!(valid_person_name_part("Estêvão"));
+        assert!(!valid_person_name_part("Guayaquil CityU1"));
+        assert!(!valid_person_name_part("SaprissaU19-6"));
+        assert!(!valid_person_name_part("Chelsea U21"));
+        assert!(!valid_person_name_part("Arsenal FC"));
+        assert!(!valid_person_name_part(""));
     }
 }

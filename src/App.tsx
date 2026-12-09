@@ -6,6 +6,7 @@ import { usePrefs } from "./ui/prefs";
 import StartScreen from "./screens/StartScreen";
 import WorldScreen from "./screens/WorldScreen";
 import CareerScreen from "./screens/career/CareerScreen";
+import SceneLab from "./scenelab/SceneLab";
 
 export default function App() {
   const [world, setWorld] = useState<WorldSummary | null>(null);
@@ -15,6 +16,8 @@ export default function App() {
   /** Show the first-day tour when the career opens. */
   const [tour, setTour] = useState(false);
   const [prefs] = usePrefs();
+  const forceSceneLab =
+    typeof window !== "undefined" && new URLSearchParams(window.location.search).get("scene-lab") === "1";
 
   useEffect(() => {
     void refreshLayoutState();
@@ -34,13 +37,8 @@ export default function App() {
     return () => window.removeEventListener("contextmenu", blockBrowserMenu);
   }, []);
 
-  if (!inDesktop) {
-    return (
-      <main className="center">
-        <h1>Football Simworld</h1>
-        <p className="muted">Open this page through the desktop app: run <code>pnpm tauri dev</code>.</p>
-      </main>
-    );
+  if (!inDesktop || forceSceneLab) {
+    return <SceneLab standaloneBrowser={!inDesktop} />;
   }
   const exit = () => {
     setLiveEdit(false);

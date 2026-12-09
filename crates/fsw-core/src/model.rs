@@ -416,6 +416,90 @@ pub struct Club {
     pub record: ClubRecord,
 }
 
+impl Club {
+    /// True when the club is a reserve, B-team, or youth affiliate squad that
+    /// should not be promoted to the top flight or enter continental cups.
+    pub fn is_reserve_team(&self) -> bool {
+        if self.record.heritage.affiliations.iter().any(|a| {
+            a.kind == AffiliationKind::Parent && {
+                let t = a.terms.to_ascii_lowercase();
+                t.contains("reserve") || t.contains("b team") || t.contains("b-team") || t.contains("second team")
+            }
+        }) {
+            return true;
+        }
+        is_reserve_club_name(&self.name) || is_reserve_club_name(&self.short_name)
+    }
+}
+
+/// Name-based detector for reserve / B-team / youth-team clubs across world
+/// databases (e.g. `RC Celta Fortuna`, `Real Madrid Castilla`, `Barcelona B`,
+/// `Bayern München II`, `Jong Ajax`, `Juventus Next Gen`, `Milan Futuro`).
+pub fn is_reserve_club_name(raw: &str) -> bool {
+    let name = raw.trim();
+    if name.is_empty() {
+        return false;
+    }
+    let lower = name.to_ascii_lowercase();
+    if lower.starts_with("jong ") {
+        return true;
+    }
+    const SUFFIXES: &[&str] = &[
+        " b",
+        " c",
+        " ii",
+        " iii",
+        " u23",
+        " u21",
+        " u20",
+        " u19",
+        " u-23",
+        " u-21",
+        " u-20",
+        " u-19",
+        " reserves",
+        " reserve",
+        " youth",
+        " castilla",
+        " mestalla",
+        " vetusta",
+        " promesas",
+        " fabril",
+        " mirandilla",
+        " next gen",
+        " futuro",
+        " fortuna",
+        " b-team",
+        " ii fc",
+        " b fc",
+    ];
+    if SUFFIXES.iter().any(|s| lower.ends_with(s)) {
+        return true;
+    }
+    // Well-known Spanish / European B-teams whose suffix is unique to reserves.
+    const KNOWN_RESERVES: &[&str] = &[
+        "barça atlètic",
+        "barca atletic",
+        "barcelona atlètic",
+        "barcelona atletic",
+        "bilbao athletic",
+        "sevilla atlético",
+        "sevilla atletico",
+        "atlético malagueño",
+        "atletico malagueno",
+        "betis deportivo",
+        "real sociedad sanse",
+        "sporting atlético",
+        "sporting atletico",
+        "atlético baleares b",
+    ];
+    if KNOWN_RESERVES.iter().any(|k| lower == *k || lower.contains(k)) {
+        return true;
+    }
+    // Check parenthesised reserve markers like "Club (B)" or "Club (II)".
+    lower.ends_with("(b)") || lower.ends_with("(ii)") || lower.ends_with("(reserves)")
+}
+
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum Surface {
@@ -1564,9 +1648,69 @@ impl World {
     }
 
     /// The `strength` of a club's league (0 for English-level leagues and
-    /// clubs outside any league).
+    /// clubs outside any league). Guarded against mis-scaled 0..100 values.
     pub fn league_strength(&self, club_id: Id) -> i8 {
-        self.club(club_id).and_then(|c| self.competition(c.competition_id)).map(|c| c.strength).unwrap_or(0)
+        let raw = self.club(club_id).and_then(|c| self.competition(c.competition_id)).map(|c| c.strength).unwrap_or(0);
+        if raw > 15 {
+            (i16::from(raw) - 75).clamp(-25, 5) as i8
+        } else {
+            raw.clamp(-25, 5)
+        }
+    }
+
+    /// The senior parent club of a reserve/B-team, when recorded via a
+    /// same-nation `Parent` affiliation or matched by name stem.
+    pub fn parent_club(&self, club_id: Id) -> Option<Id> {
+        let club = self.club(club_id)?;
+        if let Some(aff) = club.record.heritage.affiliations.iter().find(|a| {
+            a.kind == AffiliationKind::Parent
+                && self.club(a.club_id).is_some_and(|p| p.id != club.id && p.nation == club.nation)
+        }) {
+            return Some(aff.club_id);
+        }
+        if !club.is_reserve_team() {
+            return None;
+        }
+        let lower = club.name.trim().to_ascii_lowercase();
+        let stem = [
+            " b", " c", " ii", " iii", " u23", " u21", " u19", " reserves", " reserve", " castilla", " mestalla",
+            " vetusta", " promesas", " fabril", " mirandilla", " next gen", " futuro", " fortuna",
+        ]
+        .iter()
+        .find_map(|s| lower.strip_suffix(s))
+        .or_else(|| lower.strip_prefix("jong "))
+        .map(str::trim)
+        .filter(|s| s.len() >= 3)?;
+        self.clubs
+            .iter()
+            .find(|other| {
+                other.id != club.id
+                    && other.nation == club.nation
+                    && !other.is_reserve_team()
+                    && (other.name.to_ascii_lowercase().contains(stem) || other.short_name.to_ascii_lowercase().contains(stem))
+            })
+            .map(|c| c.id)
+    }
+
+    /// True when `club_id` is a reserve / B-team / second squad.
+    pub fn is_reserve_club(&self, club_id: Id) -> bool {
+        let Some(club) = self.club(club_id) else { return false };
+        if club.is_reserve_team() {
+            return true;
+        }
+        club.record.heritage.affiliations.iter().any(|a| {
+            a.kind == AffiliationKind::Parent
+                && self.club(a.club_id).is_some_and(|parent| {
+                    parent.id != club.id
+                        && parent.nation == club.nation
+                        && !parent.is_reserve_team()
+                        && club.tier > parent.tier
+                        && {
+                            let pn = parent.short_name.trim().to_ascii_lowercase();
+                            pn.len() >= 4 && club.name.to_ascii_lowercase().starts_with(&pn)
+                        }
+                })
+        })
     }
 
     /// A nation's display name; the world's country for older worlds.
@@ -1710,5 +1854,32 @@ pub mod squad_index {
         }
         let _guard = Guard(at, index);
         f()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reserve_club_name_detection() {
+        assert!(is_reserve_club_name("RC Celta Fortuna"));
+        assert!(is_reserve_club_name("Real Madrid Castilla"));
+        assert!(is_reserve_club_name("Valencia Mestalla"));
+        assert!(is_reserve_club_name("Jong Ajax"));
+        assert!(is_reserve_club_name("Borussia Dortmund II"));
+        assert!(is_reserve_club_name("FC Barcelona B"));
+        assert!(is_reserve_club_name("Barça Atlètic"));
+        assert!(is_reserve_club_name("Bilbao Athletic"));
+        assert!(is_reserve_club_name("Juventus Next Gen"));
+        assert!(is_reserve_club_name("Chelsea U21"));
+
+        // Must NOT false-positive on senior clubs with overlapping words.
+        assert!(!is_reserve_club_name("Fortuna Düsseldorf"));
+        assert!(!is_reserve_club_name("Fortuna Sittard"));
+        assert!(!is_reserve_club_name("Athletic Club"));
+        assert!(!is_reserve_club_name("Charlton Athletic"));
+        assert!(!is_reserve_club_name("Atlético Madrid"));
+        assert!(!is_reserve_club_name("Chelsea"));
     }
 }

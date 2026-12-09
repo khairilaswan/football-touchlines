@@ -3,7 +3,7 @@
 
 use std::collections::BTreeMap;
 
-use crate::model::{CompetitionKind, DevelopmentCurve, Id, Player, Position, SquadRole, World};
+use crate::model::{CompetitionKind, DevelopmentCurve, Id, Position, SquadRole, World};
 use crate::pack::Pack;
 use crate::rng::Rng;
 use crate::worldgen::{tier_index, wage_for, PlayerFactory};
@@ -74,20 +74,33 @@ pub(super) fn rollover(world: &mut World, career: &mut Career, pack: &Pack) {
         let down = usize::from(upper_comp.relegation);
         let upper_order = &tables[&upper];
         let going_down: Vec<Id> = upper_order.iter().rev().take(down).copied().collect();
-        // Who each league below sends up: its automatic places, then its
-        // play-off winner (or the next club when it held none).
+        let can_promote = |club_id: Id| -> bool {
+            if !world.is_reserve_club(club_id) {
+                return true;
+            }
+            // Reserve/B-teams may never enter the top flight (tier 1) or
+            // promote into/above their parent club's tier.
+            if tier <= 1 {
+                return false;
+            }
+            world.parent_club(club_id).and_then(|pid| world.club(pid)).is_none_or(|p| p.tier < tier)
+        };
+        // Who each league below sends up: its automatic places (skipping
+        // promotion-ineligible reserve teams), then its play-off winner (or
+        // the next eligible club when it held none).
         let ups: Vec<Vec<Id>> = lowers
             .iter()
             .map(|lower| {
                 let lower_comp = world.competition(*lower).unwrap();
                 let up_auto = usize::from(lower_comp.auto_promotion);
                 let lower_order = &tables[lower];
-                let mut going_up: Vec<Id> = lower_order.iter().take(up_auto).copied().collect();
-                let playoff_winner = career.season.playoffs.iter().find(|p| p.competition_id == *lower).and_then(|p| p.winner);
+                let eligible: Vec<Id> = lower_order.iter().copied().filter(|&c| can_promote(c)).collect();
+                let mut going_up: Vec<Id> = eligible.iter().take(up_auto).copied().collect();
+                let playoff_winner = career.season.playoffs.iter().find(|p| p.competition_id == *lower).and_then(|p| p.winner).filter(|&w| can_promote(w));
                 match playoff_winner {
                     Some(w) if !going_up.contains(&w) => going_up.push(w),
                     _ => {
-                        if let Some(&next) = lower_order.get(up_auto) {
+                        if let Some(&next) = eligible.get(up_auto) {
                             going_up.push(next);
                         }
                     }
@@ -164,27 +177,33 @@ pub(super) fn rollover(world: &mut World, career: &mut Career, pack: &Pack) {
             promoted.push(c);
         }
     }
+    let club_idx: std::collections::HashMap<Id, usize> = world.clubs.iter().enumerate().map(|(i, c)| (c.id, i)).collect();
     for &(club, comp, tier) in &moves {
-        if let Some(c) = world.clubs.iter_mut().find(|c| c.id == club) {
-            c.competition_id = comp;
-            c.tier = tier;
+        if let Some(&ci) = club_idx.get(&club) {
+            world.clubs[ci].competition_id = comp;
+            world.clubs[ci].tier = tier;
         }
     }
-    let league_ids: Vec<Id> = leagues.iter().map(|(id, _, _)| *id).collect();
-    for comp in world.competitions.iter_mut().filter(|c| league_ids.contains(&c.id)) {
-        comp.club_ids = Vec::new();
+    let league_set: std::collections::HashSet<Id> = leagues.iter().map(|(id, _, _)| *id).collect();
+    let mut comp_idx: std::collections::HashMap<Id, usize> = std::collections::HashMap::with_capacity(world.competitions.len());
+    for (i, comp) in world.competitions.iter_mut().enumerate() {
+        comp_idx.insert(comp.id, i);
+        if league_set.contains(&comp.id) {
+            comp.club_ids.clear();
+        }
     }
-    let membership: Vec<(Id, Id)> = world.clubs.iter().map(|c| (c.competition_id, c.id)).collect();
-    for (comp, club) in membership {
-        if let Some(c) = world.competitions.iter_mut().find(|c| c.id == comp) {
-            c.club_ids.push(club);
+    for c in &world.clubs {
+        if let Some(&ki) = comp_idx.get(&c.competition_id) {
+            world.competitions[ki].club_ids.push(c.id);
         }
     }
     // Reputation follows the division a little.
+    let promoted_set: std::collections::HashSet<Id> = promoted.iter().copied().collect();
+    let relegated_set: std::collections::HashSet<Id> = relegated.iter().copied().collect();
     for c in world.clubs.iter_mut() {
-        if promoted.contains(&c.id) {
+        if promoted_set.contains(&c.id) {
             c.reputation = c.reputation.saturating_add(3).min(95);
-        } else if relegated.contains(&c.id) {
+        } else if relegated_set.contains(&c.id) {
             c.reputation = c.reputation.saturating_sub(3).max(5);
         }
     }
@@ -311,33 +330,33 @@ pub(super) fn rollover(world: &mut World, career: &mut Career, pack: &Pack) {
     let mut bill: BTreeMap<Id, i64> = market::all_weekly_wages(world).into_iter().map(|(c, (p, s))| (c, p + s)).collect();
     let budget: BTreeMap<Id, i64> = world.clubs.iter().map(|c| (c.id, c.finances.wage_budget_weekly)).collect();
 
-    // Contracts that ran out.
-    let mut squad_ability: BTreeMap<Id, Vec<u8>> = BTreeMap::new();
+    // Contracts that ran out. Precompute each club's median ability and
+    // 14th-best key-player level once in O(N log S) instead of re-sorting per player.
+    let mut squad_ability: std::collections::HashMap<Id, Vec<u8>> = std::collections::HashMap::new();
     for p in world.players.iter().filter(|p| p.squad == SquadRole::Senior) {
         if let Some(c) = p.club_id {
             squad_ability.entry(c).or_default().push(p.ability);
         }
     }
-    let median = |club: Id| -> u8 {
-        let mut v = squad_ability.get(&club).cloned().unwrap_or_default();
+    let mut medians: std::collections::HashMap<Id, u8> = std::collections::HashMap::with_capacity(squad_ability.len());
+    let mut key_levels: std::collections::HashMap<Id, u8> = std::collections::HashMap::with_capacity(squad_ability.len());
+    for (club, mut v) in squad_ability {
         v.sort_unstable();
-        v.get(v.len() / 2).copied().unwrap_or(40)
-    };
-    // The ability of each club's key players (its best fourteen seniors):
-    // a board over its wage budget stretches to keep them.
-    let key_level = |club: Id| -> u8 {
-        let mut v = squad_ability.get(&club).cloned().unwrap_or_default();
-        v.sort_unstable_by(|a, b| b.cmp(a));
-        v.get(13).copied().unwrap_or(0)
-    };
+        medians.insert(club, v.get(v.len() / 2).copied().unwrap_or(40));
+        let k = if v.len() >= 14 { v[v.len() - 14] } else { 0 };
+        key_levels.insert(club, k);
+    }
+    let median = |club: Id| -> u8 { medians.get(&club).copied().unwrap_or(40) };
+    let key_level = |club: Id| -> u8 { key_levels.get(&club).copied().unwrap_or(0) };
+    let club_tier: std::collections::HashMap<Id, u8> = world.clubs.iter().map(|c| (c.id, c.tier)).collect();
     let mut user_left = Vec::new();
     let mut user_renewed = 0;
     // Key players an AI club over its wage budget renews at the going rate.
-    let mut going_rate: std::collections::BTreeSet<Id> = std::collections::BTreeSet::new();
+    let mut going_rate: std::collections::HashSet<Id> = std::collections::HashSet::new();
     let mut user_options: Vec<String> = Vec::new();
     // (player, club) for everyone released, so the top-up below does not
     // sign a player straight back to the club that just let them go.
-    let mut released: Vec<(Id, Id)> = Vec::new();
+    let mut released: std::collections::HashSet<(Id, Id)> = std::collections::HashSet::new();
     // Players who spent the whole season without a club mostly drift out of
     // the professional game, so the free agent list does not grow for ever.
     {
@@ -401,7 +420,7 @@ pub(super) fn rollover(world: &mut World, career: &mut Career, pack: &Pack) {
             // within its budget. Over it, a key player is offered the going
             // rate, and kept if that leaves the bill within a stretch of the
             // budget; anyone else leaves.
-            let tier = world.club(club).map(|c| c.tier).unwrap_or(4);
+            let tier = club_tier.get(&club).copied().unwrap_or(4);
             let old = world.players[i].contract.as_ref().map(|c| c.wage_weekly).unwrap_or(0);
             let going = wage_for(tier, ability) * 9 / 10;
             let (now, limit) = (bill.get(&club).copied().unwrap_or(0), budget.get(&club).copied().unwrap_or(0));
@@ -412,7 +431,7 @@ pub(super) fn rollover(world: &mut World, career: &mut Career, pack: &Pack) {
             }
             age < 33 && ability + 6 >= median(club) && (fits || stretch) && rng.chance(AI_RENEW())
         };
-        let tier = world.club(club).map(|c| c.tier).unwrap_or(4);
+        let tier = club_tier.get(&club).copied().unwrap_or(4);
         let p = &mut world.players[i];
         let old_wage = p.contract.as_ref().map(|c| c.wage_weekly).unwrap_or(0);
         if keep {
@@ -440,7 +459,7 @@ pub(super) fn rollover(world: &mut World, career: &mut Career, pack: &Pack) {
                 user_left.push(p.person.full_name());
             }
             *bill.entry(club).or_insert(0) -= old_wage;
-            released.push((p.id, club));
+            released.insert((p.id, club));
             p.club_id = None;
             p.contract = None;
             p.squad = SquadRole::Senior;
@@ -501,8 +520,11 @@ pub(super) fn rollover(world: &mut World, career: &mut Career, pack: &Pack) {
         let curve = p.hidden.development_curve.effective(p.id);
         let breakout_age_cap = if curve == DevelopmentCurve::LateBloomer { 26 } else { 23 };
         if age <= breakout_age_cap && mins >= 1200 && avg_rating >= 7.15 && (prof >= 55 || amb >= 60) {
-            if rng.chance(if avg_rating >= 7.5 || milestone { 0.45 } else { 0.25 }) {
-                pot_delta += if avg_rating >= 7.6 || milestone { 2 } else { 1 };
+            // Taper upward potential breakouts near elite tiers to prevent 90+ inflation.
+            let elite_damp = if p.hidden.potential >= 88 { 0.2 } else if p.hidden.potential >= 84 { 0.5 } else { 1.0 };
+            let chance = (if avg_rating >= 7.5 || milestone { 0.45 } else { 0.25 }) * elite_damp;
+            if rng.chance(chance) {
+                pot_delta += if (avg_rating >= 7.6 || milestone) && p.hidden.potential < 85 { 2 } else { 1 };
             }
         }
         if long_inj && rng.chance(0.45) {
@@ -513,11 +535,12 @@ pub(super) fn rollover(world: &mut World, career: &mut Career, pack: &Pack) {
         }
         if pot_delta != 0 {
             let cur_shift = i32::from(p.hidden.potential_shift);
-            let next_shift = (cur_shift + pot_delta).clamp(-10, 8);
+            let next_shift = (cur_shift + pot_delta).clamp(-10, 6);
             let applied = next_shift - cur_shift;
             if applied != 0 {
                 let floor = i32::from(p.ability);
-                p.hidden.potential = (i32::from(p.hidden.potential) + applied).clamp(floor, 99) as u8;
+                let ceiling = i32::from(p.hidden.potential).max(96);
+                p.hidden.potential = (i32::from(p.hidden.potential) + applied).clamp(floor, ceiling) as u8;
                 p.hidden.potential_shift = next_shift as i8;
             }
         }
@@ -537,11 +560,12 @@ pub(super) fn rollover(world: &mut World, career: &mut Career, pack: &Pack) {
         }
     }
     career.pds.season_long_injured.clear();
-    let user_retired: Vec<String> = world.players.iter().filter(|p| retired.contains(&p.id) && p.club_id == Some(user)).map(|p| p.person.full_name()).collect();
+    let retired_set: std::collections::HashSet<Id> = retired.iter().copied().collect();
+    let user_retired: Vec<String> = world.players.iter().filter(|p| retired_set.contains(&p.id) && p.club_id == Some(user)).map(|p| p.person.full_name()).collect();
     super::extra::staffroom::players_retiring(world, career, &retired);
     super::extra::tactics_plus::retiring(world, career, &retired);
     career.note_departed(world, retired.iter().copied());
-    world.players.retain(|p| !retired.contains(&p.id));
+    world.players.retain(|p| !retired_set.contains(&p.id));
     for id in &retired {
         career.players.remove(id);
     }
@@ -629,64 +653,109 @@ pub(super) fn rollover(world: &mut World, career: &mut Career, pack: &Pack) {
     let first_new = next_id;
 
     // Squad top-ups from free agents, or new signings when nobody fits.
+    // Pre-index senior positional counts and free agents by position & ability
+    // once in O(P log F) so every club's top-up is O(log F) instead of scanning
+    // all 68k players per signing.
     let mut user_signed = Vec::new();
     // Retirements and graduates have changed the wage bills since.
     let mut bill: BTreeMap<Id, i64> = market::all_weekly_wages(world).into_iter().map(|(c, (p, s))| (c, p + s)).collect();
+    let mut senior_counts: std::collections::HashMap<Id, [usize; 10]> = std::collections::HashMap::with_capacity(clubs.len());
+    let mut senior_totals: std::collections::HashMap<Id, usize> = std::collections::HashMap::with_capacity(clubs.len());
+    let mut free_by_pos: [Vec<(u8, Id, usize)>; 10] = Default::default();
+    for (idx, p) in world.players.iter().enumerate() {
+        if p.squad != SquadRole::Senior {
+            continue;
+        }
+        let pi = pos_index(p.position);
+        if let Some(cid) = p.club_id {
+            senior_counts.entry(cid).or_insert([0; 10])[pi] += 1;
+            *senior_totals.entry(cid).or_insert(0) += 1;
+        } else {
+            free_by_pos[pi].push((p.ability, p.id, idx));
+        }
+    }
+    for bucket in &mut free_by_pos {
+        bucket.sort_unstable_by_key(|&(ab, id, _)| (ab, id));
+    }
+    let club_solvent: std::collections::HashMap<Id, bool> = world.clubs.iter().map(|c| (c.id, c.finances.balance >= 0)).collect();
+    let club_level: std::collections::HashMap<Id, f64> = world
+        .clubs
+        .iter()
+        .map(|c| (c.id, PlayerFactory::tier_ability(c.tier) + f64::from(world.league_strength(c.id))))
+        .collect();
     for (club, tier, nation, _) in &clubs {
         let (club, tier) = (*club, *tier);
+        let mut counts = senior_counts.remove(&club).unwrap_or([0; 10]);
+        let mut total = senior_totals.remove(&club).unwrap_or(0);
+        let solvent = club_solvent.get(&club).copied().unwrap_or(false);
+        let level = club_level.get(&club).copied().unwrap_or_else(|| PlayerFactory::tier_ability(tier));
+        let limit = budget.get(&club).copied().unwrap_or(0);
+        let min_seniors = MIN_SENIORS();
+        let min_keepers = MIN_KEEPERS();
+        let ai_target = AI_SQUAD()[tier_index(tier)];
+        let cheap_wage = wage_for(tier, (level - 3.0).clamp(1.0, 99.0) as u8);
+        let lo_ab = (level - 10.0).ceil().clamp(0.0, 99.0) as u8;
+        let hi_ab = (level + 4.0).floor().clamp(0.0, 99.0) as u8;
         loop {
-            let seniors: Vec<&Player> = world.squad(club).filter(|p| p.squad == SquadRole::Senior).collect();
-            let keepers = seniors.iter().filter(|p| p.position == Position::GK).count();
-            let level = PlayerFactory::tier_ability(tier) + f64::from(world.league_strength(club));
+            let keepers = counts[pos_index(Position::GK)];
             // AI clubs rebuild to a working squad while the wage budget
             // allows; nobody drops below the minimum.
-            let solvent = world.club(club).is_some_and(|c| c.finances.balance >= 0);
-            let (now, limit) = (bill.get(&club).copied().unwrap_or(0), budget.get(&club).copied().unwrap_or(0));
-            let affordable = now + wage_for(tier, (level - 3.0).clamp(1.0, 99.0) as u8) <= limit;
-            let target = if club == user || !solvent || !affordable { MIN_SENIORS() } else { AI_SQUAD()[tier_index(tier)] };
-            if seniors.len() >= target && keepers >= MIN_KEEPERS() {
+            let now = bill.get(&club).copied().unwrap_or(0);
+            let affordable = now + cheap_wage <= limit;
+            let target = if club == user || !solvent || !affordable { min_seniors } else { ai_target };
+            if total >= target && keepers >= min_keepers {
                 break;
             }
-            let need = if keepers < MIN_KEEPERS() { Some(Position::GK) } else { thinnest_position(&seniors) };
+            let need_pos = if keepers < min_keepers { Position::GK } else { thinnest_from_counts(&counts) };
+            let pi = pos_index(need_pos);
             // Squad fillers are ordinary players for the level, not the
             // best man on the market, or every division creeps upwards. An
             // AI club that cannot afford that signs the cheapest it can use.
             let cheap = club != user && !affordable;
             let base = if cheap { level - 9.0 } else { level - 3.0 };
             let want = base + rng.normal(0.0, if cheap { 1.0 } else { 3.0 });
-            let pick = world
-                .players
-                .iter()
-                .filter(|p| p.club_id.is_none() && p.squad == SquadRole::Senior)
-                .filter(|p| !released.contains(&(p.id, club)))
-                .filter(|p| need.map(|n| p.position == n).unwrap_or(true))
-                .filter(|p| f64::from(p.ability) <= level + 4.0 && f64::from(p.ability) >= level - 10.0)
-                .min_by_key(|p| ((f64::from(p.ability) - want).abs() * 10.0) as i64)
-                .map(|p| p.id);
-            let id = match pick {
-                Some(id) => id,
+            let bucket = &mut free_by_pos[pi];
+            let start = bucket.partition_point(|&(ab, _, _)| ab < lo_ab);
+            let end = bucket.partition_point(|&(ab, _, _)| ab <= hi_ab);
+            let mut best: Option<(usize, i64, usize)> = None;
+            for (bi, &(ab, pid, p_idx)) in bucket[start..end].iter().enumerate() {
+                if released.contains(&(pid, club)) {
+                    continue;
+                }
+                let dist = ((f64::from(ab) - want).abs() * 10.0) as i64;
+                if best.is_none_or(|(_, bd, _)| dist < bd) {
+                    best = Some((start + bi, dist, p_idx));
+                }
+            }
+            let p_idx = match best {
+                Some((bi, _, p_idx)) => {
+                    bucket.remove(bi);
+                    p_idx
+                }
                 None => {
-                    let pos = need.unwrap_or(Position::CM);
                     let age = rng.range_u32(21, 30);
-                    let target = base + rng.normal(0.0, if cheap { 1.5 } else { 4.0 });
-                    let p = factory.player_in(nation, &mut rng, next_id, tier, pos, target, age, None, false);
+                    let target_ab = base + rng.normal(0.0, if cheap { 1.5 } else { 4.0 });
+                    let p = factory.player_in(nation, &mut rng, next_id, tier, need_pos, target_ab, age, None, false);
                     career.players.insert(p.id, PlayerState::default());
                     world.players.push(p);
                     next_id += 1;
-                    next_id - 1
+                    world.players.len() - 1
                 }
             };
-            let p = world.players.iter_mut().find(|p| p.id == id).unwrap();
+            let p = &mut world.players[p_idx];
             p.club_id = Some(club);
             let years = if p.person.birth_date.age_on(today) < 29 { 2 } else { 1 };
-            *bill.entry(club).or_insert(0) += wage_for(tier, p.ability);
+            let w = wage_for(tier, p.ability);
+            *bill.entry(club).or_insert(0) += w;
             p.contract = Some(crate::model::Contract {
-                wage_weekly: wage_for(tier, p.ability),
+                wage_weekly: w,
                 expires: crate::date::Date::new(today.year + years, 6, 30),
                 squad_number: None,
                 release_clause: None,
                 terms: Default::default(),
             });
+            counts[pos_index(p.position)] += 1;
+            total += 1;
             if club == user {
                 user_signed.push(format!("{} ({})", p.person.full_name(), pos_label(p.position)));
             }
@@ -768,9 +837,30 @@ fn pos_label(p: Position) -> &'static str {
     }
 }
 
-fn thinnest_position(seniors: &[&Player]) -> Option<Position> {
+fn pos_index(p: Position) -> usize {
+    use Position::*;
+    match p {
+        GK => 0,
+        CB => 1,
+        LB => 2,
+        RB => 3,
+        DM => 4,
+        CM => 5,
+        LW => 6,
+        RW => 7,
+        AM => 8,
+        ST => 9,
+    }
+}
+
+fn thinnest_from_counts(counts: &[usize; 10]) -> Position {
     use Position::*;
     // Wanted numbers for a balanced squad of 20.
     let wanted = [(GK, 2), (CB, 4), (LB, 1), (RB, 1), (DM, 1), (CM, 4), (LW, 1), (RW, 1), (AM, 1), (ST, 3)];
-    wanted.iter().map(|&(pos, n)| (pos, seniors.iter().filter(|p| p.position == pos).count() as i32 - n)).min_by_key(|&(_, gap)| gap).map(|(pos, _)| pos)
+    wanted
+        .iter()
+        .map(|&(pos, n)| (pos, counts[pos_index(pos)] as i32 - n))
+        .min_by_key(|&(_, gap)| gap)
+        .map(|(pos, _)| pos)
+        .unwrap_or(CM)
 }

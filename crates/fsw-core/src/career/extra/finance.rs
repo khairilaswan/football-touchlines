@@ -232,13 +232,37 @@ pub fn note_league_prize(career: &mut Career, amount: i64) {
     career.extra.finance.mine.league_prize += amount;
 }
 
-/// First of the month: interest on an overdrawn balance.
+/// Fast O(1) annual revenue estimate for a club (without scanning all players).
+fn fast_annual_revenue(world: &World, career: &Career, c: &crate::model::Club) -> i64 {
+    let t = crate::worldgen::tier_index(c.tier);
+    let tv = world.competition(c.competition_id).and_then(|x| x.record.money.tv_weekly).unwrap_or(crate::career::TV_WEEKLY()[t]);
+    let comm = crate::career::commercial::weekly_for_club(c);
+    let baseline = 52 * (tv + comm);
+    let from_ledger = career.clubs.get(&c.id).map(|cs| fairplay::revenue(&cs.ledger)).unwrap_or(0);
+    baseline.max(from_ledger).max(1_000_000)
+}
+
+/// First of the month: interest on an overdrawn balance, capped relative to
+/// annual revenue so deep debt does not compound infinitely faster than a club
+/// can possibly cut costs.
 pub fn monthly(world: &mut World, career: &mut Career) {
     let rate = OVERDRAFT_MONTHLY() / 100.0;
     let me = career.club_id;
+    let tv_by_comp: BTreeMap<Id, i64> = world
+        .competitions
+        .iter()
+        .filter_map(|k| k.record.money.tv_weekly.map(|tv| (k.id, tv)))
+        .collect();
     let mut charged = Vec::new();
     for c in world.clubs.iter_mut().filter(|c| c.finances.balance < 0) {
-        let interest = ((-c.finances.balance) as f64 * rate).round() as i64;
+        let t = crate::worldgen::tier_index(c.tier);
+        let tv = tv_by_comp.get(&c.competition_id).copied().unwrap_or(crate::career::TV_WEEKLY()[t]);
+        let comm = crate::career::commercial::weekly_for_club(c);
+        let ledger_rev = career.clubs.get(&c.id).map(|cs| fairplay::revenue(&cs.ledger)).unwrap_or(0);
+        let annual_rev = (52 * (tv + comm)).max(ledger_rev).max(1_000_000);
+        // Cap monthly overdraft interest at 1.0% of annual revenue (12%/yr max).
+        let max_interest = (annual_rev as f64 * 0.01).round() as i64;
+        let interest = (((-c.finances.balance) as f64 * rate).round() as i64).min(max_interest);
         c.finances.balance -= interest;
         charged.push((c.id, interest));
     }
@@ -249,6 +273,83 @@ pub fn monthly(world: &mut World, career: &mut Career) {
         if club == me {
             fresh_year(career);
             career.extra.finance.mine.overdraft_interest += interest;
+        }
+    }
+}
+
+/// Season-end administration / CVA debt restructuring for deeply insolvent
+/// clubs, preventing unrecoverable multi-hundred-million debt spirals.
+pub fn check_insolvency(world: &mut World, career: &mut Career) {
+    let year = career.season.year;
+    let me = career.club_id;
+    let at_club = career.seat.at_club();
+    let mut restructured: Vec<(Id, String, u8, i64, i64)> = Vec::new();
+    for idx in 0..world.clubs.len() {
+        let balance = world.clubs[idx].finances.balance;
+        if balance >= -30_000_000 {
+            continue;
+        }
+        let rev = fast_annual_revenue(world, career, &world.clubs[idx]);
+        let threshold = -((rev as f64 * 1.5).round() as i64).max(50_000_000);
+        if balance >= threshold {
+            continue;
+        }
+        // Restructure into a manageable CVA balance so wage-cutting clubs can recover.
+        let target = -((rev as f64 * 0.20).round() as i64).min(10_000_000).max(0);
+        let written_off = (target - balance).max(0);
+        let c = &mut world.clubs[idx];
+        c.finances.balance = target;
+        c.finances.transfer_budget = 0;
+        restructured.push((c.id, c.name.clone(), c.tier, written_off, target));
+    }
+    for (club, name, tier, written_off, new_balance) in restructured {
+        let entry = career.extra.fairplay.deductions.entry(club).or_insert(0);
+        *entry = (*entry).max(9).min(12);
+        let until = Date::new(year + 1, 12, 31);
+        if at_club && club == me {
+            career.extra.fairplay.embargo_until = Some(career.extra.fairplay.embargo_until.map(|d| d.max(until)).unwrap_or(until));
+            // Give the club a realistic path back once wages are brought in line.
+            career.extra.fairplay.strikes = career.extra.fairplay.strikes.min(1);
+            career.message(
+                "Administrators",
+                "Club enters administration & debt restructuring",
+                format!(
+                    "Mounting debt forced {name} into a creditors' voluntary arrangement. {} of debt has been restructured (new balance {}), transfer spending is frozen until {until}, and the club will start next season on -{} points.",
+                    market::money(written_off),
+                    market::money(new_balance),
+                    career.extra.fairplay.deductions[&club],
+                ),
+            );
+            crate::career::news::club_story(
+                world,
+                career,
+                crate::career::news::Category::Club,
+                &format!("{name} enter administration"),
+                &format!(
+                    "{name} have completed a debt restructuring after severe losses, taking a {}-point deduction for next season and a transfer fee freeze.",
+                    career.extra.fairplay.deductions[&club]
+                ),
+                92,
+            );
+        } else {
+            let prev = career.extra.fairplay.embargoes.get(&club).copied();
+            career.extra.fairplay.embargoes.insert(club, prev.map(|d| d.max(until)).unwrap_or(until));
+            if let Some(st) = career.extra.fairplay.ai_strikes.get_mut(&club) {
+                *st = (*st).min(1);
+            }
+            if tier <= 2 {
+                crate::career::news::club_story(
+                    world,
+                    career,
+                    crate::career::news::Category::Club,
+                    &format!("{name} enter administration"),
+                    &format!(
+                        "{name} have restructured their debts via administration and will start next season with a {}-point deduction.",
+                        career.extra.fairplay.deductions[&club]
+                    ),
+                    82,
+                );
+            }
         }
     }
 }
@@ -270,7 +371,7 @@ fn season_revenue(world: &World, career: &Career, club: Id) -> i64 {
         .map(|c| {
             let t = crate::worldgen::tier_index(c.tier);
             let tv = world.competition(c.competition_id).and_then(|x| x.record.money.tv_weekly).unwrap_or(crate::career::TV_WEEKLY()[t]);
-            let commercial = (f64::from(c.fan_base) * crate::career::COMMERCIAL_PER_FAN()[t]) as i64;
+            let commercial = crate::career::commercial::weekly_for_club(c);
             let (pw, sw) = market::weekly_wages(world, club);
             (52 * (tv + commercial)).max((pw + sw) * 52 * 9 / 10)
         })

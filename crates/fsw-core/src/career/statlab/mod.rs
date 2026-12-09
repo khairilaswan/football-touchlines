@@ -609,7 +609,11 @@ pub fn view(world: &World, career: &Career) -> StatLabView {
             let p = world.player(id);
             PlayerOpt {
                 id,
-                name: p.map(|p| p.person.display_name()).or_else(|| lab.names.get(&id).cloned()).unwrap_or_else(|| format!("Player {id}")),
+                name: p
+                    .map(|p| p.person.display_name())
+                    .or_else(|| lab.names.get(&id).cloned())
+                    .or_else(|| career.departed.get(&id).cloned())
+                    .unwrap_or_else(|| career.player_name(world, id)),
                 position: p.map(|p| format!("{:?}", p.position)).unwrap_or_default(),
                 apps: a,
                 starts: s,

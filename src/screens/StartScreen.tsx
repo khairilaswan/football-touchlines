@@ -12,6 +12,7 @@ import OptionsDialog from "../ui/OptionsDialog";
 import { usePrefs } from "../ui/prefs";
 
 const DevStudio = lazy(() => import("../devstudio/DevStudio"));
+const SceneLab = lazy(() => import("../scenelab/SceneLab"));
 
 const STAGE_SCENES = [
   { id: "stadium", label: "Stadium", src: "/v2/stadium.jpg", caption: "Matchday under the lights" },
@@ -36,7 +37,7 @@ export default function StartScreen({
   const [latestPreview, setLatestPreview] = useState<SavePreview | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [mode, setMode] = useState<"menu" | "new" | "load" | "explore" | "studio">("menu");
+  const [mode, setMode] = useState<"menu" | "new" | "load" | "explore" | "studio" | "scenelab">("menu");
   const [optionsOpen, setOptionsOpen] = useState(false);
   const [sceneIdx, setSceneIdx] = useState(0);
   const [manualScene, setManualScene] = useState(false);
@@ -99,6 +100,13 @@ export default function StartScreen({
     return (
       <Suspense fallback={<p className="muted" style={{ padding: 24 }}>Loading Dev Studio…</p>}>
         <DevStudio inCareer={false} onBack={() => setMode("menu")} />
+      </Suspense>
+    );
+
+  if (mode === "scenelab")
+    return (
+      <Suspense fallback={<p className="muted" style={{ padding: 24 }}>Loading Location SVG Lab…</p>}>
+        <SceneLab onBack={() => setMode("menu")} />
       </Suspense>
     );
 
@@ -229,6 +237,10 @@ export default function StartScreen({
               <button type="button" className="stage-util-btn" onClick={() => setMode("explore")}>
                 <Icon name="group:world" size={16} />
                 <span>Explore world</span>
+              </button>
+              <button type="button" className="stage-util-btn" onClick={() => setMode("scenelab")}>
+                <Icon name="stadium" size={16} />
+                <span>Location SVG Lab</span>
               </button>
               <button type="button" className="stage-util-btn" onClick={() => setOptionsOpen(true)}>
                 <Icon name="tool:options" size={16} />

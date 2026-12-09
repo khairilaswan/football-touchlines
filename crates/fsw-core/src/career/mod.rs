@@ -610,14 +610,25 @@ pub struct TableRow {
 impl Career {
     /// A player's name, also for one who has since left the game.
     pub fn player_name(&self, world: &World, id: Id) -> String {
-        world.player(id).map(|p| p.person.full_name()).or_else(|| self.departed.get(&id).cloned()).unwrap_or_else(|| format!("Player #{id}"))
+        world
+            .player(id)
+            .map(|p| p.person.full_name())
+            .or_else(|| self.departed.get(&id).cloned())
+            .or_else(|| self.statlab.names.get(&id).cloned())
+            .or_else(|| self.chronicle.hall_of_fame.iter().find(|l| l.player_id == id && !l.name.is_empty()).map(|l| l.name.clone()))
+            .or_else(|| self.market.deals.iter().rev().find(|d| d.player_id == id && !d.player_name.is_empty()).map(|d| d.player_name.clone()))
+            .unwrap_or_else(|| format!("Player #{id}"))
     }
 
-    /// Notes the names of players about to leave the game.
+    /// Notes the names of players about to leave the game in a single O(P) pass.
     pub(crate) fn note_departed(&mut self, world: &World, ids: impl IntoIterator<Item = Id>) {
-        for id in ids {
-            if let Some(p) = world.player(id) {
-                self.departed.insert(id, p.person.full_name());
+        let want: std::collections::HashSet<Id> = ids.into_iter().collect();
+        if want.is_empty() {
+            return;
+        }
+        for p in &world.players {
+            if want.contains(&p.id) {
+                self.departed.insert(p.id, p.person.full_name());
             }
         }
     }
@@ -913,32 +924,40 @@ pub(crate) fn start_season(world: &mut World, career: &mut Career, year: i32, sh
     let revenue: BTreeMap<Id, i64> = career.clubs.iter().map(|(id, cs)| (*id, regular_income(&cs.ledger))).collect();
     // Board expectations: rank by squad strength (best fourteen players),
     // with reputation breaking ties.
-    for clubs in leagues.values() {
-        let strength = |id: Id| -> u32 {
-            let mut a: Vec<u32> = world.squad(id).filter(|p| p.squad == crate::model::SquadRole::Senior).map(|p| u32::from(p.ability)).collect();
-            a.sort_unstable_by(|x, y| y.cmp(x));
-            a.iter().take(14).sum::<u32>() * 10 + world.club(id).map(|c| u32::from(c.reputation)).unwrap_or(0) / 10
-        };
-        let mut ranked: Vec<(Id, u32)> = clubs.iter().map(|&id| (id, strength(id))).collect();
-        ranked.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
-        for (i, (id, _)) in ranked.iter().enumerate() {
-            if let Some(cs) = career.clubs.get_mut(id) {
-                cs.expected_position = i as u8 + 1;
-                cs.board_confidence = cs.board_confidence.max(50.0);
-                cs.ledger = Ledger::default();
+    crate::model::squad_index::with(world, || {
+        for clubs in leagues.values() {
+            let strength = |id: Id| -> u32 {
+                let mut a: Vec<u32> = world.squad(id).filter(|p| p.squad == crate::model::SquadRole::Senior).map(|p| u32::from(p.ability)).collect();
+                a.sort_unstable_by(|x, y| y.cmp(x));
+                a.iter().take(14).sum::<u32>() * 10 + world.club(id).map(|c| u32::from(c.reputation)).unwrap_or(0) / 10
+            };
+            let mut ranked: Vec<(Id, u32)> = clubs.iter().map(|&id| (id, strength(id))).collect();
+            ranked.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
+            for (i, (id, _)) in ranked.iter().enumerate() {
+                if let Some(cs) = career.clubs.get_mut(id) {
+                    cs.expected_position = i as u8 + 1;
+                    cs.board_confidence = cs.board_confidence.max(50.0);
+                    cs.ledger = Ledger::default();
+                }
             }
         }
-    }
-    // The career club's budgets for the new season, when its board sets
-    // them (the first season keeps the generated ones). Every other club's
-    // board has set its own at the rollover.
-    if !career.history.is_empty() && !career.seat.owner {
+    });
+    // The career club's budgets for the new season (first season keeps the
+    // generated ones). Even an Owner-Manager cannot hold a phantom positive
+    // transfer budget while overdrawn or under a transfer fee embargo.
+    if !career.history.is_empty() && career.seat.at_club() {
+        let embargoed = extra::fairplay::club_embargo(career, career.club_id).is_some();
         let (pw, sw) = market::weekly_wages(world, career.club_id);
         if let Some(c) = world.clubs.iter_mut().find(|c| c.id == career.club_id) {
             let income = revenue.get(&c.id).copied().unwrap_or(0);
-            let slice = if c.finances.balance < 0 { 0.03 } else { 0.1 };
-            c.finances.transfer_budget = transfer_budget(c.finances.balance, income, 0.3, slice);
-            c.finances.wage_budget_weekly = c.finances.wage_budget_weekly.max((pw + sw) * 108 / 100 / 50 * 50);
+            if embargoed || c.finances.balance < 0 {
+                c.finances.transfer_budget = 0;
+            } else if !career.seat.owner {
+                c.finances.transfer_budget = transfer_budget(c.finances.balance, income, 0.3, 0.1);
+            }
+            if !career.seat.owner {
+                c.finances.wage_budget_weekly = c.finances.wage_budget_weekly.max((pw + sw) * 108 / 100 / 50 * 50);
+            }
         }
     }
     let finished = career.season.year;
@@ -1004,13 +1023,14 @@ fn transfer_budget(balance: i64, income: i64, from_bank: f64, slice: f64) -> i64
 /// one-off costs: they come out of the transfer budget, as fees do.
 pub(crate) fn ai_budgets(world: &mut World, career: &Career) {
     let old_comp: BTreeMap<Id, Id> = career.season.leagues.iter().flat_map(|(comp, clubs)| clubs.iter().map(move |c| (*c, *comp))).collect();
-    // What a division pays a club with this many supporters in a season:
-    // central TV money, commercial income and an average share of the prize.
-    let division = |comp: Id, fans: u32| -> i64 {
+    // What a division pays a club in a season: central TV money, commercial
+    // income scaled to club reputation/tier, and an average share of the prize.
+    let division = |comp: Id, club: &crate::model::Club| -> i64 {
         let Some(k) = world.competition(comp) else { return 0 };
-        let t = crate::worldgen::tier_index(k.tier.unwrap_or(5));
+        let tier = k.tier.unwrap_or(5);
+        let t = crate::worldgen::tier_index(tier);
         let tv = k.record.money.tv_weekly.unwrap_or(TV_WEEKLY()[t]);
-        let commercial = (f64::from(fans) * COMMERCIAL_PER_FAN()[t]) as i64;
+        let commercial = commercial::weekly_for_tier(club, tier);
         let prize = k.record.money.prize_pot.unwrap_or(PRIZE_POT()[t]) / k.club_ids.len().max(1) as i64;
         52 * (tv + commercial) + prize
     };
@@ -1042,7 +1062,7 @@ pub(crate) fn ai_budgets(world: &mut World, career: &Career) {
             // A club that has gone up or down expects its new division's money.
             let moved = old_comp.get(&c.id).filter(|&&old| old != c.competition_id);
             let income = match moved {
-                Some(&old) => last + division(c.competition_id, c.fan_base) - division(old, c.fan_base),
+                Some(&old) => last + division(c.competition_id, c) - division(old, c),
                 None => last,
             };
             let balance = c.finances.balance;
@@ -1060,18 +1080,25 @@ pub(crate) fn ai_budgets(world: &mut World, career: &Career) {
                 } else {
                     WAGE_SHARE()
                 };
-                let interest = (-balance).max(0) as f64 * interest_rate;
+                let interest = ((-balance).max(0) as f64 * interest_rate).min(income as f64 * 0.12);
                 let extra = extras.get(&c.id).copied().unwrap_or(0.0);
                 (((income as f64 * share - extra - interest) / 52.0) as i64 / 50 * 50).max(1_000)
             };
-            let slice = if thin { TRANSFER_SLICE_DEBT() } else { TRANSFER_SLICE() };
-            (c.id, transfer_budget(balance, income, TRANSFER_FROM_BANK(), slice), wage_budget)
+            let embargoed = extra::fairplay::club_embargo(career, c.id).is_some();
+            let tb = if embargoed || balance < -(income / 2).max(5_000_000) {
+                0
+            } else {
+                let slice = if thin { TRANSFER_SLICE_DEBT() } else { TRANSFER_SLICE() };
+                transfer_budget(balance, income, TRANSFER_FROM_BANK(), slice)
+            };
+            (c.id, tb, wage_budget)
         })
         .collect();
+    let club_idx: std::collections::HashMap<Id, usize> = world.clubs.iter().enumerate().map(|(i, c)| (c.id, i)).collect();
     for (id, transfer, wage) in plans {
-        if let Some(c) = world.clubs.iter_mut().find(|c| c.id == id) {
-            c.finances.transfer_budget = transfer;
-            c.finances.wage_budget_weekly = wage;
+        if let Some(&i) = club_idx.get(&id) {
+            world.clubs[i].finances.transfer_budget = transfer;
+            world.clubs[i].finances.wage_budget_weekly = wage;
         }
     }
 }
@@ -1247,7 +1274,9 @@ pub fn play_match(world: &mut World, career: &mut Career, pack: &Pack, watch: bo
     duties::matchday::before_kickoff(world, career);
     let fixture = career.season.fixtures[idx].clone();
     let presence = agenda::matchday_presence(world, career, &fixture);
-    let force_assistant = matches!(presence, agenda::MatchdayPresence::Absent { .. });
+    // When instant-simming (`!watch`), let the touchline AI make substitutions,
+    // shouts and tactical adjustments instead of leaving `manual = true` idle.
+    let force_assistant = !watch || matches!(presence, agenda::MatchdayPresence::Absent { .. });
     // Always recorded, so the analysts can cut clips of the key moments;
     // the frames go to the screen only when the match is watched.
     let mut played = play_fixture(world, career, idx, true, true, force_assistant);
@@ -1302,7 +1331,9 @@ fn play_day(world: &mut World, career: &mut Career, todays: &[usize]) {
             let light = speed::level(w, c, &c.season.fixtures[idx]) == speed::Level::Light;
             let prep = prepare_fixture_at(w, c, idx, light);
             let outcome = if user {
-                matchsim::engine::simulate_managed(&prep.home, &prep.away, &prep.cond, true, prep.manual)
+                // Unwatched / holiday-simmed user matches hand touchline
+                // management to the assistant rather than freezing subs.
+                matchsim::engine::simulate_managed(&prep.home, &prep.away, &prep.cond, true, [false, false])
             } else {
                 span("quick sim", || matchsim::quick::simulate(&prep.home, &prep.away, &prep.cond))
             };
@@ -2138,7 +2169,7 @@ fn weekly_finances(world: &mut World, career: &mut Career) {
         // Part of the central money is held back and paid as facility fees
         // for televised matches and merit payments at the season's end.
         let tv = extra::finance::weekly_tv(career, club.id, full_tv);
-        let commercial = (f64::from(club.fan_base) * COMMERCIAL_PER_FAN()[t]) as i64;
+        let commercial = commercial::weekly_for_club(club);
         if let (true, Some(w)) = (club.id == career.club_id, &user_week) {
             // The career's club: sponsors are paid deal by deal.
             club.finances.balance += tv + w.shop + w.sponsorship - pw - sw - w.wages;
@@ -2318,7 +2349,19 @@ fn run_draws(world: &World, career: &mut Career, pack: &Pack) {
             }
             if !career.season.playoffs.iter().any(|p| p.competition_id == comp.id) {
                 let table = career.table(comp.id);
-                let clubs: Vec<Id> = table.iter().skip(usize::from(lo) - 1).take(usize::from(hi - lo + 1)).map(|r| r.club_id).collect();
+                let target_tier = comp.tier.unwrap_or(5).saturating_sub(1);
+                let eligible = |club_id: Id| -> bool {
+                    if !world.is_reserve_club(club_id) {
+                        return true;
+                    }
+                    if target_tier <= 1 {
+                        return false;
+                    }
+                    world.parent_club(club_id).and_then(|pid| world.club(pid)).is_none_or(|p| p.tier < target_tier)
+                };
+                let skip = usize::from(lo).saturating_sub(1);
+                let need = usize::from(hi - lo + 1);
+                let clubs: Vec<Id> = table.iter().map(|r| r.club_id).filter(|&id| eligible(id)).skip(skip).take(need).collect();
                 if clubs.len() < 4 {
                     continue;
                 }

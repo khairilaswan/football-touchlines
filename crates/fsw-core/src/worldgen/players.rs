@@ -99,15 +99,15 @@ pub fn ability_for(pos: Position, attributes: &Attributes) -> u8 {
             continue;
         }
         let w = match emphasis(pos, name) {
-            1 => 3.0,
-            0 => 1.0,
-            -1 => 0.25,
+            1 => 3.5,
+            0 => 0.75,
+            -1 => 0.15,
             _ => 0.0,
         };
         sum += w * f64::from(value);
         weight += w;
     }
-    clamp_u8(sum / weight - 4.0, 1, 99)
+    clamp_u8(sum / weight - 5.6, 1, 99)
 }
 
 pub(crate) fn attributes_for(rng: &mut Rng, pos: Position, target: f64, age: u32) -> Attributes {
@@ -185,16 +185,29 @@ fn height_mean(pos: Position) -> f64 {
     }
 }
 
+/// Applies diminishing returns to high potential rolls so 85+ potential is
+/// scarce and 90+ potential remains genuinely generational across a 62-nation world.
+pub(crate) fn compress_potential(ability: u8, raw: f64) -> u8 {
+    let tapered = if raw <= 78.0 {
+        raw
+    } else if raw <= 88.0 {
+        78.0 + (raw - 78.0) * 0.50
+    } else {
+        83.0 + (raw - 88.0) * 0.25
+    };
+    clamp_u8(tapered, ability, 96)
+}
+
 fn potential(rng: &mut Rng, ability: u8, age: u32) -> u8 {
     let a = f64::from(ability);
     let gain = if age <= 21 {
-        rng.normal(9.0 + f64::from(21 - age) * 1.5, 7.0).max(0.0)
+        rng.normal(7.0 + f64::from(21 - age) * 1.15, 5.2).max(0.0)
     } else if age <= 27 {
-        rng.normal(3.0, 3.0).max(0.0)
+        rng.normal(2.5, 2.5).max(0.0)
     } else {
         0.0
     };
-    clamp_u8(a + gain, ability, 99)
+    compress_potential(ability, a + gain)
 }
 
 fn hidden(rng: &mut Rng, ability: u8, age: u32) -> HiddenTraits {
@@ -647,5 +660,13 @@ mod tests {
         assert!(market_value(70, 70, 25) > market_value(60, 60, 25));
         assert!(market_value(65, 65, 33) < market_value(65, 65, 26));
         assert!(market_value(55, 75, 19) > market_value(55, 55, 19));
+    }
+
+    #[test]
+    fn potential_compression_tapers_elite_tail() {
+        assert_eq!(compress_potential(60, 74.0), 74);
+        assert!(compress_potential(60, 92.0) < 90);
+        assert!(compress_potential(60, 110.0) <= 96);
+        assert_eq!(compress_potential(88, 82.0), 88);
     }
 }

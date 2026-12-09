@@ -541,7 +541,8 @@ fn build_entries(world: &World, career: Option<&Career>, order: &dyn Fn(&str) ->
     let live: [bool; 4] = [false, live(1), live(2), live(3)];
     let mut taken: BTreeSet<Id> = BTreeSet::new();
     let mut placed: Vec<(u8, Stage, Path, Id)> = Vec::new();
-    let orders: BTreeMap<String, Vec<Id>> = ranked.iter().map(|n| (n.clone(), order(n).into_iter().filter(|&c| world.club(c).is_some()).collect())).collect();
+    let eligible = |c: Id| world.club(c).is_some() && !world.is_reserve_club(c);
+    let orders: BTreeMap<String, Vec<Id>> = ranked.iter().map(|n| (n.clone(), order(n).into_iter().filter(|&c| eligible(c)).collect())).collect();
     let next_in = |nation: &str, taken: &BTreeSet<Id>| orders.get(nation).and_then(|o| o.iter().copied().find(|c| !taken.contains(c)));
     // Pass 1: the Supereuro League places and the performance spots.
     for (ri, nation) in ranked.iter().enumerate() {
@@ -567,7 +568,7 @@ fn build_entries(world: &World, career: Option<&Career>, order: &dyn Fn(&str) ->
     // Supereuro league phase, the Segundoeuro holders into the Premieuro one,
     // unless they are already in the Supereuro League.
     for (i, h) in holders.iter().enumerate() {
-        let Some(h) = h.filter(|h| world.club(*h).is_some() && !taken.contains(h)) else { continue };
+        let Some(h) = h.filter(|h| eligible(*h) && !taken.contains(h)) else { continue };
         let level = if i < 2 { 1 } else { 2 };
         if live[usize::from(level)] {
             taken.insert(h);
@@ -581,7 +582,7 @@ fn build_entries(world: &World, career: Option<&Career>, order: &dyn Fn(&str) ->
                 continue;
             }
             let club = match src {
-                Src::Cup => cup_winner(nation).filter(|w| !taken.contains(w) && world.club(*w).is_some()).or_else(|| next_in(nation, &taken)),
+                Src::Cup => cup_winner(nation).filter(|w| !taken.contains(w) && eligible(*w)).or_else(|| next_in(nation, &taken)),
                 Src::Pos(_) => next_in(nation, &taken),
             };
             if let Some(club) = club {
@@ -677,7 +678,7 @@ fn balance(world: &World, career: Option<&Career>, entries: &mut Entries, ranked
 /// cup winner.
 pub(crate) fn initial_entries(world: &World) -> Entries {
     let order = |nation: &str| -> Vec<Id> {
-        let mut clubs: Vec<&crate::model::Club> = world.clubs.iter().filter(|c| c.tier == 1 && c.nation == nation).collect();
+        let mut clubs: Vec<&crate::model::Club> = world.clubs.iter().filter(|c| c.tier == 1 && c.nation == nation && !world.is_reserve_club(c.id)).collect();
         clubs.sort_by(|a, b| b.reputation.cmp(&a.reputation).then(a.id.cmp(&b.id)));
         clubs.iter().map(|c| c.id).collect()
     };
@@ -685,7 +686,7 @@ pub(crate) fn initial_entries(world: &World) -> Entries {
     // The Supereuro Cup: the two best-known clubs of different nations.
     if let Some(sc) = world.competitions.iter().find(|c| c.is_continental_super()) {
         let ranked = ranking(world);
-        let mut clubs: Vec<&crate::model::Club> = world.clubs.iter().filter(|c| c.tier == 1 && ranked.contains(&c.nation)).collect();
+        let mut clubs: Vec<&crate::model::Club> = world.clubs.iter().filter(|c| c.tier == 1 && ranked.contains(&c.nation) && !world.is_reserve_club(c.id)).collect();
         clubs.sort_by(|a, b| b.reputation.cmp(&a.reputation).then(a.id.cmp(&b.id)));
         if let Some(a) = clubs.first() {
             if let Some(b) = clubs.iter().find(|c| c.nation != a.nation) {
@@ -719,7 +720,7 @@ pub(crate) fn qualify(world: &World, career: &Career, tables: &BTreeMap<Id, Vec<
     let mut e = build_entries(world, Some(career), &order, &cup, holders);
     if let Some(sc) = world.competitions.iter().find(|c| c.is_continental_super()) {
         if let (Some(a), Some(b)) = (holders[0], holders[1]) {
-            if a != b && world.club(a).is_some() && world.club(b).is_some() {
+            if a != b && world.club(a).is_some() && world.club(b).is_some() && !world.is_reserve_club(a) && !world.is_reserve_club(b) {
                 e.super_cup = Some((sc.id, a, b));
             }
         }

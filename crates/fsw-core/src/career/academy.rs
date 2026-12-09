@@ -605,8 +605,8 @@ pub fn top_up(world: &mut World, career: &mut Career, pack: &Pack) -> Vec<Id> {
     for i in 0..START_FILL().saturating_sub(have) {
         let pos = spread[i % spread.len()];
         let age = rng.range_u32(15, 18);
-        // Older youngsters are a little further on.
-        let target = PlayerFactory::tier_ability(tier) + league - 22.0 + 2.5 * f64::from(age - 15) + rng.normal(0.0, 6.0);
+        // Older youngsters are a little further on, capped to realistic U18 ceilings.
+        let target = (PlayerFactory::tier_ability(tier) + league - 22.0 + 2.2 * f64::from(age - 15) + rng.normal(0.0, 5.0)).clamp(25.0, 66.0);
         let mut p = factory.player_in(&nation, &mut rng, next_id, tier, pos, target, age, Some(club), true);
         p.value = crate::worldgen::market_value_with_rep(&p, age, club_rep);
         ids.push(p.id);
@@ -667,10 +667,11 @@ pub fn intake(world: &mut World, career: &mut Career, pack: &Pack, year: i32) {
         for _ in 0..count {
             let pos = random_position(&mut rng);
             let age = rng.range_u32(15, 16);
-            let target = PlayerFactory::tier_ability(tier) + league - 20.0 + rng.normal(0.0, 6.0) + 1.5 * f64::from(junior) + head_bonus;
+            let target = (PlayerFactory::tier_ability(tier) + league - 22.0 + rng.normal(0.0, 5.0) + 1.2 * f64::from(junior) + head_bonus).clamp(25.0, 62.0);
             let mut p = factory.player_in(&nation, &mut rng, next_id, tier, pos, target, age, Some(club), true);
-            let lift = (gen * 3.0 + f64::from(recruit)).round() as i32 + school_lift;
-            p.hidden.potential = (i32::from(p.hidden.potential) + lift).clamp(i32::from(p.ability), 99) as u8;
+            let lift = (gen * 2.0 + f64::from(recruit) * 0.75).round() as i32 + school_lift;
+            let raw_pot = f64::from(p.hidden.potential) + f64::from(lift);
+            p.hidden.potential = crate::worldgen::players::compress_potential(p.ability, raw_pot);
             p.value = crate::worldgen::market_value_with_rep(&p, age, Some(club_rep));
             ids.push(p.id);
             career.players.insert(p.id, super::PlayerState::default());
@@ -689,10 +690,11 @@ pub fn intake(world: &mut World, career: &mut Career, pack: &Pack, year: i32) {
                 for _ in 0..n_prospects {
                     let pos = random_position(&mut rng);
                     let age = rng.range_u32(15, 16);
-                    let target = PlayerFactory::tier_ability(tier) + league - 19.0 + rng.normal(0.0, 5.5) + yr_bonus;
+                    let target = (PlayerFactory::tier_ability(tier) + league - 21.0 + rng.normal(0.0, 4.8) + yr_bonus).clamp(25.0, 64.0);
                     let mut p = factory.player_in(&sat.nation, &mut rng, next_id, tier, pos, target, age, Some(club), true);
-                    let lift = (gen * 3.0 + f64::from(recruit) + yr_bonus).round() as i32;
-                    p.hidden.potential = (i32::from(p.hidden.potential) + lift).clamp(i32::from(p.ability), 99) as u8;
+                    let lift = (gen * 2.0 + f64::from(recruit) * 0.75 + yr_bonus * 0.75).round() as i32;
+                    let raw_pot = f64::from(p.hidden.potential) + f64::from(lift);
+                    p.hidden.potential = crate::worldgen::players::compress_potential(p.ability, raw_pot);
                     p.value = crate::worldgen::market_value_with_rep(&p, age, Some(club_rep));
                     ids.push(p.id);
                     career.players.insert(p.id, super::PlayerState::default());
@@ -704,7 +706,8 @@ pub fn intake(world: &mut World, career: &mut Career, pack: &Pack, year: i32) {
         // A golden generation has a standout.
         if Grade::from_roll(gen) == Grade::Golden {
             if let Some(best) = world.players.iter_mut().filter(|p| ids.contains(&p.id)).max_by_key(|p| p.hidden.potential) {
-                best.hidden.potential = best.hidden.potential.saturating_add(6).min(99);
+                let bonus = if best.hidden.potential >= 86 { 2 } else { 4 };
+                best.hidden.potential = best.hidden.potential.saturating_add(bonus).min(96);
                 best.value = crate::worldgen::market_value_with_rep(best, 16, Some(club_rep));
             }
         }

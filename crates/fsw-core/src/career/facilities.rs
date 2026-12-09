@@ -1454,19 +1454,15 @@ pub fn view(world: &World, career: &Career) -> FacilitiesView {
         }
     }
     if let Some((pid, g)) = club_goals.into_iter().filter(|(_, g)| *g >= 10).max_by_key(|&(_, g)| g) {
-        if let Some(p) = world.player(pid) {
-            let n = p.person.full_name();
-            if seen_names.insert(n.clone()) {
-                statue_candidates.push((n, format!("Club Top Scorer ({g} goals)")));
-            }
+        let n = career.player_name(world, pid);
+        if !n.starts_with("Player #") && seen_names.insert(n.clone()) {
+            statue_candidates.push((n, format!("Club Top Scorer ({g} goals)")));
         }
     }
     if let Some((pid, a)) = club_apps.into_iter().filter(|(_, a)| *a >= 30).max_by_key(|&(_, a)| a) {
-        if let Some(p) = world.player(pid) {
-            let n = p.person.full_name();
-            if seen_names.insert(n.clone()) {
-                statue_candidates.push((n, format!("Club Icon ({a} apps)")));
-            }
+        let n = career.player_name(world, pid);
+        if !n.starts_with("Player #") && seen_names.insert(n.clone()) {
+            statue_candidates.push((n, format!("Club Icon ({a} apps)")));
         }
     }
     // Current top senior players & manager.

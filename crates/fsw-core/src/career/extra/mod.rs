@@ -364,6 +364,7 @@ pub fn season_end(world: &mut World, career: &mut Career) {
     crate::talk::memory::fold(world, career);
     finance::season_end(world, career);
     fairplay::season_end(world, career);
+    finance::check_insolvency(world, career);
     jobs::season_end(world, career);
     clubhouse::season_end(world, career);
     vision::season_end(world, career);

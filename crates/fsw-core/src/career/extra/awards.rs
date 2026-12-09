@@ -239,8 +239,8 @@ pub struct Awards {
     pub monthly: Vec<MonthlyAward>,
 }
 
-fn player_name(world: &World, id: Id) -> String {
-    world.player(id).map(|p| p.person.full_name()).unwrap_or_else(|| "Unknown".into())
+fn player_name(world: &World, career: &Career, id: Id) -> String {
+    career.player_name(world, id)
 }
 
 fn staff_name(world: &World, id: Id) -> String {
@@ -264,7 +264,7 @@ fn league_awards(world: &World, career: &Career, table: &StatTable, places: &[(I
             shortlist: ranked(world, table, k, today)
                 .into_iter()
                 .take(n)
-                .map(|(id, l, d)| Nominee { player: Some(id), staff: None, name: player_name(world, id), club: l.club_id, detail: d })
+                .map(|(id, l, d)| Nominee { player: Some(id), staff: None, name: player_name(world, career, id), club: l.club_id, detail: d })
                 .collect(),
         })
         .collect();
@@ -285,12 +285,12 @@ fn league_awards(world: &World, career: &Career, table: &StatTable, places: &[(I
     out
 }
 
-fn picks(world: &World, table: &StatTable) -> Vec<Pick> {
+fn picks(world: &World, career: &Career, table: &StatTable) -> Vec<Pick> {
     team_of_season(world, table)
         .into_iter()
         .map(|(id, line, l)| Pick {
             player: id,
-            name: player_name(world, id),
+            name: player_name(world, career, id),
             club: l.club_id,
             position: world.player(id).map(|p| format!("{:?}", p.position)).unwrap_or_default(),
             line: line as u8,
@@ -328,7 +328,7 @@ fn club_awards(world: &World, club: Id, career: &Career, today: Date) -> Vec<Awa
         shortlist: ranked(world, &t, kind, today)
             .into_iter()
             .take(n)
-            .map(|(id, _, d)| Nominee { player: Some(id), staff: None, name: player_name(world, id), club, detail: d })
+            .map(|(id, _, d)| Nominee { player: Some(id), staff: None, name: player_name(world, career, id), club, detail: d })
             .collect(),
     };
     let mut apps: Vec<(&Id, &StatLine)> = t.iter().filter(|(_, l)| l.apps > 0).collect();
@@ -346,7 +346,7 @@ fn club_awards(world: &World, club: Id, career: &Career, today: Date) -> Vec<Awa
                 .map(|(id, l)| Nominee {
                     player: Some(*id),
                     staff: None,
-                    name: player_name(world, *id),
+                    name: player_name(world, career, *id),
                     club,
                     detail: format!("{} games, {} minutes", l.apps, l.minutes),
                 })
@@ -449,7 +449,7 @@ pub fn season_closed(world: &World, career: &mut Career, record: &SeasonRecord) 
     }
 
     let awards = league_awards(world, career, &stats, &places, today);
-    let team = picks(world, &stats);
+    let team = picks(world, career, &stats);
     let club_awards = club_awards(world, club, career, today);
     let promoted = record.promoted.contains(&club);
     let relegated = record.relegated.contains(&club);
@@ -746,7 +746,7 @@ fn race(world: &World, career: &Career) -> Vec<Block> {
     let table = career.table(comp);
     let places: Vec<(Id, u8)> = table.iter().enumerate().filter(|(_, r)| r.played > 0).map(|(i, r)| (r.club_id, i as u8 + 1)).collect();
     let awards = league_awards(world, career, &stats, &places, career.date);
-    let team = picks(world, &stats);
+    let team = picks(world, career, &stats);
     let mut b = vec![
         note("If the season ended today. The awards are decided after the last league game; players need to play at least half as many games as the most-used player to be up for the rating awards."),
         cards("Leading now", awards.iter().filter_map(|a| a.winner().map(|w| nominee_card(world, &a.title, w, Some(club)))).collect()),

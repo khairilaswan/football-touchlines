@@ -102,14 +102,33 @@ fn discover_unloaded_nations(world: &mut World, career: &mut Career) {
         if !rng.chance(chance) {
             continue;
         }
-        // Pick name from existing players of that nationality if any, otherwise from the world pool.
+        // Pick name from existing players of that nationality if any, otherwise from the world pool,
+        // filtering out club names or youth-team tags (e.g. `CityU1`, `SaprissaU19-6`).
         let pool: Vec<&Player> = world.players.iter().filter(|p| p.person.nationality == code).collect();
         let fallback_pool: Vec<&Player> = if pool.is_empty() { world.players.iter().collect() } else { pool };
         if fallback_pool.is_empty() {
             continue;
         }
-        let first = rng.pick(&fallback_pool).person.first_name.clone();
-        let last = rng.pick(&fallback_pool).person.last_name.clone();
+        let clean_first: Vec<&str> = fallback_pool
+            .iter()
+            .map(|p| p.person.first_name.trim())
+            .filter(|s| crate::tidy::valid_person_name_part(s))
+            .collect();
+        let clean_last: Vec<&str> = fallback_pool
+            .iter()
+            .map(|p| p.person.last_name.trim())
+            .filter(|s| crate::tidy::valid_person_name_part(s))
+            .collect();
+        let first = if !clean_first.is_empty() {
+            (*rng.pick(&clean_first)).to_string()
+        } else {
+            rng.pick(&fallback_pool).person.first_name.clone()
+        };
+        let last = if !clean_last.is_empty() {
+            (*rng.pick(&clean_last)).to_string()
+        } else {
+            rng.pick(&fallback_pool).person.last_name.clone()
+        };
         let pos = wanted_pos.unwrap_or_else(|| {
             *rng.pick(&[
                 Position::GK,
@@ -126,11 +145,11 @@ fn discover_unloaded_nations(world: &mut World, career: &mut Career) {
         });
         let age = rng.range_u32(16, 21);
         let birth = crate::date::Date::new(today.year - age as i32, rng.range_u32(1, 12) as u8, rng.range_u32(1, 28) as u8);
-        let base_target = [56.0, 50.0, 45.0, 40.0, 35.0][club_tier.min(4)] + rng.normal(0.0, 6.0);
-        let attributes = crate::worldgen::players::attributes_for(&mut rng, pos, base_target.clamp(28.0, 74.0), age);
+        let base_target = [56.0, 50.0, 45.0, 40.0, 35.0][club_tier.min(4)] + rng.normal(0.0, 5.5);
+        let attributes = crate::worldgen::players::attributes_for(&mut rng, pos, base_target.clamp(28.0, 70.0), age);
         let ability = crate::worldgen::ability_for(pos, &attributes);
-        let pot_boost = rng.normal(14.0 + jp * 8.0, 7.0).clamp(4.0, 32.0);
-        let potential = (f64::from(ability) + pot_boost).round().clamp(f64::from(ability), 94.0) as u8;
+        let pot_boost = rng.normal(12.0 + jp * 6.0, 5.5).clamp(4.0, 26.0);
+        let potential = crate::worldgen::players::compress_potential(ability, f64::from(ability) + pot_boost);
         let next_id = world.players.iter().map(|p| p.id).max().unwrap_or(0) + 1;
         let curve = [
             crate::model::DevelopmentCurve::EarlyBloomer,

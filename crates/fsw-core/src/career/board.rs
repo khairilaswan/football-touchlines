@@ -368,17 +368,29 @@ pub fn new_season(world: &World, career: &mut Career) {
         career.board.objectives.push(Objective { id, kind, importance, graded: None });
     };
 
+    let embargoed = under_embargo(career);
+
     // League.
     let (aim, target) = if expected == 1 && tier == 1 {
-        (LeagueAim::Title, 1)
+        if embargoed {
+            // Under a transfer fee embargo, qualify for top European football
+            // rather than demanding an unconditional title defence.
+            (LeagueAim::Finish, 4.min(size))
+        } else {
+            (LeagueAim::Title, 1)
+        }
     } else if tier > 1 && auto > 0 && expected <= auto {
-        (LeagueAim::Promotion, auto)
+        if embargoed && playoff_hi > 0 {
+            (LeagueAim::Playoffs, playoff_hi)
+        } else {
+            (LeagueAim::Promotion, auto)
+        }
     } else if tier > 1 && playoff_hi > 0 && expected <= playoff_hi {
         (LeagueAim::Playoffs, playoff_hi)
     } else if relegation > 0 && expected + 2 > safe {
         (LeagueAim::Survive, safe)
     } else {
-        let t = if ambition >= 75 { expected.saturating_sub(1).max(1) } else { expected };
+        let t = if ambition >= 75 && !embargoed { expected.saturating_sub(1).max(1) } else { expected };
         (LeagueAim::Finish, t)
     };
     push(career, ObjectiveKind::League { aim, target }, Importance::Critical);
@@ -412,7 +424,8 @@ pub fn new_season(world: &World, career: &mut Career) {
     let (pw, sw) = market::weekly_wages(world, club.id);
     let wages = pw + sw;
     if club.finances.balance < wages * 12 {
-        push(career, ObjectiveKind::BreakEven, Importance::Important);
+        let importance = if embargoed { Importance::Minor } else { Importance::Important };
+        push(career, ObjectiveKind::BreakEven, importance);
     } else {
         let importance = if wages > club.finances.wage_budget_weekly { Importance::Important } else { Importance::Minor };
         push(career, ObjectiveKind::Wages, importance);
@@ -663,12 +676,80 @@ fn overachievement_bonus(world: &World, career: &Career, o: &Objective) -> f32 {
     }
 }
 
+/// True while the career club is operating under a transfer fee embargo.
+fn under_embargo(career: &Career) -> bool {
+    super::extra::fairplay::embargo(career).is_some()
+}
+
+/// Goodwill earned from silverware won at this club over the current and past
+/// three seasons (decays with age, capped at +28.0). Prevents knee-jerk
+/// sackings of managers who recently delivered league titles or major cups.
+pub(crate) fn recent_silverware_credit(world: &World, career: &Career) -> f32 {
+    let club = career.club_id;
+    let now_year = career.season.year;
+    let mut credit = 0.0_f32;
+
+    // Completed seasons in the last three years.
+    for h in &career.history {
+        let age = now_year - h.year;
+        if !(1..=3).contains(&age) {
+            continue;
+        }
+        let decay = 1.0 - 0.25 * (age as f32);
+        for &(comp_id, winner) in &h.champions {
+            if winner == club {
+                let tier = world.competition(comp_id).and_then(|c| c.tier).unwrap_or(2);
+                credit += if tier == 1 { 14.0 } else { 8.0 } * decay;
+            }
+        }
+        for &(comp_id, winner) in &h.cup_winners {
+            if winner == club {
+                let Some(comp) = world.competition(comp_id) else { continue };
+                if comp.is_super_cup() || comp.is_continental_super() {
+                    continue;
+                }
+                let pts = if comp.is_continental() && comp.level <= 1 { 12.0 } else { 7.0 };
+                credit += pts * decay;
+            }
+        }
+    }
+
+    // Current season trophies already secured.
+    if let Some(cl) = world.club(club) {
+        let pos = career.table(cl.competition_id).iter().position(|r| r.club_id == club).map(|i| i as u8 + 1);
+        if pos == Some(1) {
+            credit += if cl.tier == 1 { 14.0 } else { 8.0 };
+        }
+    }
+    for cup in &career.season.cups {
+        if cup.winner == Some(club) && !world.competition(cup.competition_id).is_some_and(|c| c.is_super_cup()) {
+            credit += 7.0;
+        }
+    }
+    for eu in &career.season.euro {
+        if eu.winner == Some(club) {
+            credit += if eu.level <= 1 { 12.0 } else { 8.0 };
+        }
+    }
+    for co in &career.season.continental {
+        if co.winner == Some(club) {
+            let lvl = world.competition(co.competition_id).map(|c| c.level).unwrap_or(1);
+            credit += if lvl <= 1 { 12.0 } else { 8.0 };
+        }
+    }
+
+    credit.min(28.0)
+}
+
 /// Grades the season's objectives (called on the day before the rollover)
 /// and decides a manager's or director's future.
 pub fn grade_season(world: &mut World, career: &mut Career) {
     if !career.seat.at_club() || career.sacked || career.board.year != career.season.year {
         return;
     }
+    let embargoed = under_embargo(career);
+    let silverware = recent_silverware_credit(world, career);
+    let fail_scale = if embargoed { 2.6 } else { 4.0 };
     let mut lines = Vec::new();
     let mut delta = 0.0;
     let mut failed_critical = false;
@@ -682,7 +763,7 @@ pub fn grade_season(world: &mut World, career: &mut Career) {
         let w = o.importance.weight();
         let base_met = if o.importance == Importance::Critical { w * 4.0 } else { w * 3.0 };
         let bonus = if met { overachievement_bonus(world, career, &o) } else { 0.0 };
-        delta += if met { base_met + bonus } else { -w * 4.0 };
+        delta += if met { base_met + bonus } else { -w * fail_scale };
         if !met && o.importance == Importance::Critical {
             failed_critical = true;
         }
@@ -714,7 +795,17 @@ pub fn grade_season(world: &mut World, career: &mut Career) {
 
     if sackable(career) && days_since(career, career.board.appointed) > GRACE_DAYS() * 2 {
         let (warn, _, _, _) = thresholds(world, career);
-        if c < warn - 4.0 || (failed_critical && c < warn + 4.0) {
+        let strong_finish = world.club(career.club_id).is_some_and(|cl| {
+            let pos = career.table(cl.competition_id).iter().position(|r| r.club_id == cl.id).map(|i| i as u8 + 1).unwrap_or(99);
+            let exp = career.clubs.get(&cl.id).map(|cs| cs.expected_position).unwrap_or(10);
+            (cl.tier == 1 && pos <= 4) || pos <= exp.saturating_add(1)
+        });
+        // Recent major silverware buys patience when the club still finishes near its target.
+        if silverware >= 10.0 && strong_finish && c >= 32.0 {
+            return;
+        }
+        let bar = (warn - silverware * 0.55 - if embargoed { 6.0 } else { 0.0 }).max(18.0);
+        if c < bar - 4.0 || (failed_critical && c < bar + 4.0) {
             dismiss(world, career, "After reviewing the season the board has decided to make a change before the new campaign.");
         }
     }

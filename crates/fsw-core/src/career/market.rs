@@ -3040,10 +3040,21 @@ pub fn rollover_start(world: &mut World, career: &mut Career) {
 /// After the close season (loans back, graduates up), AI clubs over the
 /// registration limit let their weakest senior players go.
 pub fn trim_squads(world: &mut World, career: &mut Career) {
-    let clubs: Vec<Id> = world.clubs.iter().map(|c| c.id).collect();
-    for club in clubs {
-        let ranked: Vec<Id> = ranked_seniors(world, club).iter().map(|p| p.id).collect();
-        if ranked.len() <= MAX_SENIORS() {
+    let max_seniors = MAX_SENIORS();
+    // Single O(N) pass over all players instead of scanning world.players per club.
+    let mut by_club: std::collections::HashMap<Id, Vec<(usize, u8, Id, bool, bool)>> = std::collections::HashMap::new();
+    for (idx, p) in world.players.iter().enumerate() {
+        if p.squad != SquadRole::Senior {
+            continue;
+        }
+        if let Some(club) = p.club_id {
+            by_club.entry(club).or_default().push((idx, p.ability, p.id, p.loan.is_some(), p.position == Position::GK));
+        }
+    }
+    let club_ids: Vec<Id> = world.clubs.iter().map(|c| c.id).collect();
+    for club in club_ids {
+        let Some(mut squad) = by_club.remove(&club) else { continue };
+        if squad.len() <= max_seniors {
             continue;
         }
         if user_runs(career, club) {
@@ -3051,38 +3062,39 @@ pub fn trim_squads(world: &mut World, career: &mut Career) {
                 "Club secretary",
                 "Squad over the limit",
                 format!(
-                    "The senior squad has {} players; only {MAX_SENIORS} can be registered. Sell, loan or release players before you sign anyone.",
-                    ranked.len(),
-                    MAX_SENIORS = MAX_SENIORS()
+                    "The senior squad has {} players; only {max_seniors} can be registered. Sell, loan or release players before you sign anyone.",
+                    squad.len(),
                 ),
             );
             continue;
         }
-        let own: Vec<Id> = ranked.iter().copied().filter(|id| world.player(*id).map(|p| p.loan.is_none()).unwrap_or(false)).collect();
-        let excess = ranked.len() - MAX_SENIORS();
+        squad.sort_by(|a, b| b.1.cmp(&a.1).then(a.2.cmp(&b.2)));
+        let excess = squad.len() - max_seniors;
         // Never trim the squad below two goalkeepers.
-        let mut keepers = ranked.iter().filter(|id| world.player(**id).is_some_and(|p| p.position == Position::GK)).count();
-        let mut out = Vec::new();
-        for id in own.iter().rev() {
+        let mut keepers = squad.iter().filter(|x| x.4).count();
+        let mut out = Vec::with_capacity(excess);
+        for &(idx, _, id, is_loan, is_gk) in squad.iter().rev() {
             if out.len() >= excess {
                 break;
             }
-            if world.player(*id).is_some_and(|p| p.position == Position::GK) {
+            if is_loan {
+                continue;
+            }
+            if is_gk {
                 if keepers <= 2 {
                     continue;
                 }
                 keepers -= 1;
             }
-            out.push(*id);
+            out.push((idx, id));
         }
-        for id in &out {
-            if let Some(p) = world.players.iter_mut().find(|p| p.id == *id) {
-                p.club_id = None;
-                p.contract = None;
-                p.loan = None;
-            }
-            career.market.listed.remove(id);
-            career.market.loan_listed.remove(id);
+        for (idx, id) in out {
+            let p = &mut world.players[idx];
+            p.club_id = None;
+            p.contract = None;
+            p.loan = None;
+            career.market.listed.remove(&id);
+            career.market.loan_listed.remove(&id);
         }
     }
 }
@@ -3426,6 +3438,9 @@ fn ai_plan(world: &World, career: &Career, club: Id, window: bool, ranks: &BTree
         } else {
             0
         };
+        if kind == DealKind::Permanent && (budget <= 0 || super::extra::fairplay::club_embargo(career, club).is_some()) {
+            continue;
+        }
         if price > budget {
             continue;
         }
@@ -3670,9 +3685,16 @@ fn ai_offer(world: &mut World, career: &mut Career, club: Id, pid: Id, kind: Dea
             let opening = round_fee((asking as f64 * rng.uniform(0.78, 0.96)).min(limit as f64));
             // A release clause (or a buy-back it holds) within what the club
             // would pay: it pays that in one payment, and the seller has no say.
-            match binding_fee(world, career, &player, club) {
+            let offer = match binding_fee(world, career, &player, club) {
                 Some(b) if b <= limit => Offer::fee(b),
                 _ => {
+                    // Reject £0 or derisory permanent bids for valued contracted players.
+                    if asking > 0 {
+                        let min_credible = round_fee((asking as f64 * 0.35).max(5_000.0));
+                        if opening <= 0 || opening < min_credible {
+                            return Err("cannot afford a credible permanent offer".into());
+                        }
+                    }
                     let mut o = Offer::fee(opening);
                     // On unlisted targets, cash-tight or savvy buyers structure deals
                     // with instalments and/or a sell-on clause for young talent.
@@ -3686,7 +3708,11 @@ fn ai_offer(world: &mut World, career: &mut Career, club: Id, pid: Id, kind: Dea
                     }
                     o
                 }
+            };
+            if asking > 0 && offer.fee <= 0 {
+                return Err("cannot submit a zero-fee bid for a contracted player".into());
             }
+            offer
         }
         DealKind::Loan => {
             let loan_listed = career.market.loan_listed.contains(&pid);

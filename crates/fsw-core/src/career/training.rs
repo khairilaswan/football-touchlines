@@ -1772,14 +1772,19 @@ fn yearly_change(p: &Player, age: u32, play: f64, luck: f64) -> f64 {
     let age_i = age as i32;
 
     if age_i <= fast_end {
-        headroom * 0.27 * early_mult * luck_mult * drive * (0.60 + 0.40 * play)
+        let rate = if age_i <= 18 { 0.16 } else { 0.20 };
+        let raw = headroom * rate * early_mult * luck_mult * drive * (0.40 + 0.60 * play);
+        if age_i <= 18 { raw.min(5.5) } else { raw.min(7.0) }
     } else if age_i <= slow_end {
-        headroom * 0.18 * luck_mult * drive * (0.55 + 0.45 * play)
+        (headroom * 0.14 * luck_mult * drive * (0.40 + 0.60 * play)).min(5.0)
     } else if age_i < decline_start {
-        // Peak plateau: ambitious/professional players with remaining headroom can still
-        // squeeze out late gains; otherwise gentle stability.
-        let late_gain = if headroom > 0.0 { headroom * 0.05 * drive * play } else { 0.0 };
-        late_gain + 0.25 * (prof - 0.5) + 0.6 * (luck - 0.5)
+        // Peak plateau: players with remaining headroom can still squeeze out
+        // modest late gains; players already at potential stay stable.
+        if headroom > 0.0 {
+            (headroom * 0.05 * drive * play).min(2.5)
+        } else {
+            0.0
+        }
     } else {
         // Decline: professionalism and resilience help hold off the drop.
         let resist = (1.20 - 0.30 * prof - 0.15 * res).clamp(0.65, 1.25);
@@ -1922,12 +1927,14 @@ pub fn weekly(world: &mut World, career: &mut Career) {
                 } else {
                     d *= growth_mult * coach;
                 }
-                d += rng.normal(0.0, 0.08);
+                let at_cap = !declining && p.ability >= p.hidden.potential;
+                let noise = rng.normal(0.0, if at_cap { 0.03 } else { 0.06 });
+                d += if at_cap { noise.min(0.0) } else { noise };
                 let acc = &mut pt.progress[i];
                 *acc += d as f32;
                 while *acc >= 1.0 {
                     *acc -= 1.0;
-                    if values[i] < 99 {
+                    if !at_cap && values[i] < 99 {
                         values[i] += 1;
                         pt.season_change += 1;
                         report.changes.push((p.id, name.to_string(), 1));
@@ -1982,9 +1989,16 @@ pub fn weekly(world: &mut World, career: &mut Career) {
             pt.days_trained = 0;
         }
         if changed {
+            // Apply ability delta from attribute changes so imported real-world
+            // specialists keep their authentic Year-1 OVR without ratcheting
+            // potential upward via weekly noise.
+            let before_calc = ability_for(p.position, &p.attributes);
             p.attributes = Attributes::from_values(&values.iter().map(|v| *v as u8).collect::<Vec<_>>());
-            p.ability = ability_for(p.position, &p.attributes);
-            p.hidden.potential = p.hidden.potential.max(p.ability);
+            let after_calc = ability_for(p.position, &p.attributes);
+            let diff = i32::from(after_calc) - i32::from(before_calc);
+            let ceiling = p.ability.max(p.hidden.potential);
+            let next_ability = (i32::from(p.ability) + diff).clamp(1, i32::from(ceiling)) as u8;
+            p.ability = next_ability;
             let club_rep = value_rep_ref.get(&p.id).copied().or_else(|| p.club_id.and_then(|cid| club_reps.get(&cid).copied()));
             p.value = market_value_with_rep(p, age, club_rep);
         }
@@ -2001,7 +2015,13 @@ pub fn weekly(world: &mut World, career: &mut Career) {
         let age = p.person.birth_date.age_on(today);
         let luck = Rng::new(seed).fork(&format!("dev-{year}-{}", p.id)).f64();
         let play = play_share(career, p.id, today, start);
-        let base_weekly = yearly_change(p, age, play, luck) / 52.0;
+        // Unattached free agents have no club training or competitive match
+        // rhythm: they stagnate or gently lose sharpness instead of growing.
+        let base_weekly = if p.club_id.is_none() {
+            yearly_change(p, age, 0.0, luck).min(-0.6) / 52.0
+        } else {
+            yearly_change(p, age, play, luck) / 52.0
+        };
         let declining = base_weekly < 0.0;
         let pds_mult = pds_growth_factor(career, p.id, p.club_id, declining);
         let weekly = base_weekly * pds_mult;
@@ -2029,15 +2049,20 @@ pub fn weekly(world: &mut World, career: &mut Career) {
         let mut changed = false;
         // Other clubs: the standard week, with whole points by chance.
         let factor = if injured { 0.5 } else { 1.0 };
+        let at_cap = !declining && p.ability >= p.hidden.potential;
         for (i, name) in names.iter().enumerate() {
-            let d = weekly * base_weight(name, age, declining) * factor * personal(name) + rng.normal(0.0, 0.08);
+            let noise = rng.normal(0.0, if at_cap { 0.02 } else { 0.04 });
+            let d = weekly * base_weight(name, age, declining) * factor * personal(name) + if at_cap { noise.min(0.0) } else { noise };
             let whole = d.trunc();
             let frac = d - whole;
             let mut step = whole as i32;
-            if frac > 0.0 && rng.chance(frac) {
+            if !at_cap && frac > 0.0 && rng.chance(frac) {
                 step += 1;
             } else if frac < 0.0 && rng.chance(-frac) {
                 step -= 1;
+            }
+            if at_cap && step > 0 {
+                step = 0;
             }
             if step != 0 {
                 values[i] = (values[i] + step).clamp(1, 99);
@@ -2045,9 +2070,13 @@ pub fn weekly(world: &mut World, career: &mut Career) {
             }
         }
         if changed {
+            let before_calc = ability_for(p.position, &p.attributes);
             p.attributes = Attributes::from_values(&values.iter().map(|v| *v as u8).collect::<Vec<_>>());
-            p.ability = ability_for(p.position, &p.attributes);
-            p.hidden.potential = p.hidden.potential.max(p.ability);
+            let after_calc = ability_for(p.position, &p.attributes);
+            let diff = i32::from(after_calc) - i32::from(before_calc);
+            let ceiling = p.ability.max(p.hidden.potential);
+            let next_ability = (i32::from(p.ability) + diff).clamp(1, i32::from(ceiling)) as u8;
+            p.ability = next_ability;
             let club_rep = value_rep_ref.get(&p.id).copied().or_else(|| p.club_id.and_then(|cid| club_reps_ref.get(&cid).copied()));
             p.value = market_value_with_rep(p, age, club_rep);
         }
