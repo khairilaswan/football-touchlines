@@ -1625,7 +1625,7 @@ fn expiry_warnings(world: &World, career: &mut Career) {
         parts.push(format!("Squad/backup players expiring: {}{}.", names.join(", "), tail));
     }
     parts.push("Open contract talks on the Contracts screen, or delegate Renewals to your staff, before they leave on free transfers on 30 June.".into());
-    career.message("Club secretary", subject, parts.join("\n"));
+    career.message("Club secretary", &subject, parts.join("\n"));
 
     // Add a stopping reminder in May/June if key/regular starters are still at risk.
     if urgent && !starters.is_empty() {
