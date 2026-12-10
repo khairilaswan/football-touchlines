@@ -1133,14 +1133,15 @@ pub(crate) fn ai_budgets(world: &mut World, career: &Career) {
                 // bank reserves into wages instead of starving their squad
                 // while hoarding hundreds of millions.
                 let reserve_cushion = if balance > 0 {
-                    (balance as f64 - income as f64 * RICH_RESERVES()).max(0.0) * 0.18
+                    (balance as f64 - income as f64 * RICH_RESERVES()).max(0.0) * 0.22
                 } else {
                     0.0
                 };
                 let base_weekly = (((income as f64 * share + reserve_cushion - extra - interest) / 52.0) as i64 / 50 * 50).max(1_000);
                 if !thin && balance > 0 {
                     let ceiling = (((income as f64 * 1.15 + reserve_cushion) / 52.0) as i64 / 50 * 50).max(base_weekly);
-                    let floor = (current_w * 108 / 100 / 50 * 50).min(ceiling);
+                    let pct = if balance >= 100_000_000 { 116 } else { 108 };
+                    let floor = (current_w * pct / 100 / 50 * 50).min(ceiling);
                     base_weekly.max(floor)
                 } else {
                     base_weekly

@@ -1518,10 +1518,51 @@ fn bids(world: &mut World, career: &mut Career) {
         career.market.deals.iter().filter(|d| d.stage == Stage::AwaitingUser && d.from == Some(club) && d.rounds == 0).cloned().collect();
     for d in waiting {
         let Some(p) = world.player(d.player_id).cloned() else { continue };
-        let asking = market::asking_price(world, career, &p).max(1);
-        let share = d.offer.fee * 100 / asking;
         let key = matches!(market::role_at(world, club, &p), Role::Star | Role::Key | Role::Regular);
         let buyer = world.club(d.to).map(|c| c.name.clone()).unwrap_or_default();
+        if d.kind == market::DealKind::Loan {
+            let pct = d.offer.loan_wage_pct;
+            let opt = d.offer.option_to_buy.map(|v| format!(", {} option to buy", market::money(v))).unwrap_or_default();
+            let offer_desc = format!("loan ({pct}% wages{opt})");
+            if key && r.protect_key_players {
+                let who = holder_name(world, career, holder(career, Duty::IncomingBids));
+                let title = format!("Loan offer for {}: {offer_desc} from {buyer}", d.player_name);
+                if !career.duties.proposals.iter().any(|x| x.title == title) {
+                    career.duties.next_id += 1;
+                    let id = career.duties.next_id;
+                    let detail = format!(
+                        "{buyer} proposed a {offer_desc} for {}, one of our best eleven. I would turn it down, but it is your call.",
+                        d.player_name
+                    );
+                    career.duties.proposals.push(Proposal {
+                        id,
+                        duty: Duty::IncomingBids,
+                        date: career.date,
+                        from: who,
+                        title,
+                        detail,
+                        action: Action::AnswerBid { deal_id: d.id, answer: Answer::Reject, fee: None },
+                        advice: false,
+                        over_limit: false,
+                    });
+                }
+                continue;
+            }
+            let loan_listed = career.market.loan_listed.contains(&p.id);
+            let min_pct = if loan_listed { 50 } else { 75 };
+            let (answer, why) = if pct >= min_pct {
+                (Answer::Accept, format!("they cover {pct}% of his wages (meeting our {min_pct}% threshold)"))
+            } else {
+                (Answer::Reject, format!("they only cover {pct}% of his wages (below our {min_pct}% threshold)"))
+            };
+            let verb = if answer == Answer::Accept { "Accept" } else { "Reject" };
+            let title = format!("{verb} {buyer}'s {offer_desc} for {}", d.player_name);
+            let detail = format!("{buyer} proposed a {offer_desc} for {}: {why}.", d.player_name);
+            act(world, career, Duty::IncomingBids, title, detail, Action::AnswerBid { deal_id: d.id, answer, fee: None });
+            continue;
+        }
+        let asking = market::asking_price(world, career, &p).max(1);
+        let share = d.offer.fee * 100 / asking;
         let fee = market::money(d.offer.fee);
         let (answer, counter, why) = if key && r.protect_key_players {
             // A key player always comes to the player, whatever the mode.

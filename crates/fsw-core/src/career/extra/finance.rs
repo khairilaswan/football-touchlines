@@ -366,17 +366,20 @@ pub fn distribute_surplus(world: &mut World, career: &mut Career) {
     let mut user_paid: Option<(i64, i64, i64)> = None;
     for c in &mut world.clubs {
         let threshold: i64 = match c.tier {
-            1 => 350_000_000,
-            2 => 180_000_000,
-            _ => 80_000_000,
+            1 => 300_000_000,
+            2 => 150_000_000,
+            _ => 70_000_000,
         };
         if c.finances.balance <= threshold {
             continue;
         }
         let excess = c.finances.balance - threshold;
+        let super_excess = (c.finances.balance - threshold * 2).max(0);
         let is_user_owner = at_club && c.id == me && owner_seat;
-        let rate = if is_user_owner { 0.15 } else { 0.22 };
-        let paid = (((excess as f64 * rate).round() as i64) / 100_000 * 100_000).max(0);
+        let base_rate = if is_user_owner { 0.15 } else { 0.25 };
+        let super_rate = if is_user_owner { 0.12 } else { 0.20 };
+        let raw = excess as f64 * base_rate + super_excess as f64 * super_rate;
+        let paid = ((raw.round() as i64) / 100_000 * 100_000).max(0);
         if paid < 1_000_000 {
             continue;
         }
