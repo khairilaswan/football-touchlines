@@ -354,6 +354,51 @@ pub fn check_insolvency(world: &mut World, career: &mut Career) {
     }
 }
 
+/// Annual post-PSR corporate tax, shareholder dividend and capital-reserve
+/// distribution for clubs sitting on very large unspent cash piles. Runs after
+/// fair-play judgement and does not count as an operating loss, preventing
+/// multi-billion-pound cash hoarding across decade-long saves while leaving
+/// normal and rebuilding clubs untouched.
+pub fn distribute_surplus(world: &mut World, career: &mut Career) {
+    let me = career.club_id;
+    let at_club = career.seat.at_club();
+    let owner_seat = career.seat.owner;
+    let mut user_paid: Option<(i64, i64, i64)> = None;
+    for c in &mut world.clubs {
+        let threshold: i64 = match c.tier {
+            1 => 350_000_000,
+            2 => 180_000_000,
+            _ => 80_000_000,
+        };
+        if c.finances.balance <= threshold {
+            continue;
+        }
+        let excess = c.finances.balance - threshold;
+        let is_user_owner = at_club && c.id == me && owner_seat;
+        let rate = if is_user_owner { 0.15 } else { 0.22 };
+        let paid = (((excess as f64 * rate).round() as i64) / 100_000 * 100_000).max(0);
+        if paid < 1_000_000 {
+            continue;
+        }
+        c.finances.balance -= paid;
+        if at_club && c.id == me {
+            user_paid = Some((paid, threshold, c.finances.balance));
+        }
+    }
+    if let Some((paid, threshold, after)) = user_paid {
+        career.message(
+            "Finance director",
+            "Annual tax & dividend distribution",
+            format!(
+                "With cash reserves above {}, the club paid {} in annual corporate tax, capital reserves and shareholder distributions (closing balance {}).",
+                market::money(threshold),
+                market::money(paid),
+                market::money(after),
+            ),
+        );
+    }
+}
+
 // ------------------------------------------------------------ credit
 
 /// Revenue over a season so far, scaled up to a full season.

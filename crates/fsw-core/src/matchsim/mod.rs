@@ -24,6 +24,9 @@ pub struct MatchPlayer {
     pub name: String,
     pub number: u8,
     pub natural_position: Position,
+    /// Overall player ability (1–99; 0 when synthetic/unset, falling back to attributes).
+    #[serde(default)]
+    pub ability: u8,
     pub attributes: Attributes,
     /// Match fitness at kick-off, 0 to 1.
     pub condition: f32,

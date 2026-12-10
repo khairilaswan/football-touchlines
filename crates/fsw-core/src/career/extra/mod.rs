@@ -365,6 +365,7 @@ pub fn season_end(world: &mut World, career: &mut Career) {
     finance::season_end(world, career);
     fairplay::season_end(world, career);
     finance::check_insolvency(world, career);
+    finance::distribute_surplus(world, career);
     jobs::season_end(world, career);
     clubhouse::season_end(world, career);
     vision::season_end(world, career);

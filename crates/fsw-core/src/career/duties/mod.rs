@@ -452,7 +452,7 @@ impl Default for Guardrails {
         Guardrails {
             renew_max_rise: 25,
             renew_max_years: 3,
-            renew_age_limit: 32,
+            renew_age_limit: 34,
             bid_accept: 120,
             bid_reject: 80,
             protect_key_players: true,
@@ -1654,7 +1654,7 @@ fn renewals(world: &mut World, career: &mut Career) {
             p.squad == SquadRole::Senior
                 && p.loan.is_none()
                 && p.contract.as_ref().is_some_and(|c| today.days_until(c.expires) <= 183)
-                && world.age(&p.person) < u32::from(r.renew_age_limit)
+                && world.age(&p.person) < u32::from(r.renew_age_limit) + if p.position == crate::model::Position::GK { 3 } else { 0 }
                 && !matches!(market::role_at(world, club, p), Role::Backup)
                 && career.market.renewal_rounds.get(&p.id).copied().unwrap_or(0) == 0
                 && !market::has_pre_contract(career, p.id)

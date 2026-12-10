@@ -16,7 +16,7 @@ crate::knobs! {
     /// Expected goals for each side between two equal teams, before home advantage and form.
     BASE_XG: f64 = 1.35;
     /// Goal-expectation ratio per point of team-strength difference.
-    STRENGTH_K: f64 = 0.04;
+    STRENGTH_K: f64 = 0.065;
 }
 
 fn poisson(rng: &mut Rng, lambda: f64) -> u8 {
@@ -32,8 +32,31 @@ fn poisson(rng: &mut Rng, lambda: f64) -> u8 {
     }
 }
 
+/// Effective ability in `pos`, anchored to the player's true overall `ability`
+/// when set so specialized real-database stars are not under-rated by generic
+/// attribute weights, while preserving live PDS form deltas and out-of-position
+/// attribute drop-off.
+fn anchored_ability(p: &MatchPlayer, pos: Position) -> f64 {
+    let attr_rating = f64::from(ability_for(pos, &p.attributes));
+    if p.ability == 0 {
+        return attr_rating;
+    }
+    let pds_delta = match &p.pds.base {
+        Some(orig) => attr_rating - f64::from(ability_for(pos, orig)),
+        None => 0.0,
+    };
+    let pos_delta = if pos == p.natural_position {
+        0.0
+    } else {
+        let nat_attr = f64::from(ability_for(p.natural_position, &p.attributes));
+        (attr_rating - nat_attr).min(4.0)
+    };
+    let anchored = (f64::from(p.ability) + pds_delta + pos_delta).clamp(1.0, 115.0);
+    anchored.max(attr_rating)
+}
+
 fn player_rating(p: &MatchPlayer, slot: &Slot, fitness: f32) -> f64 {
-    let base = f64::from(ability_for(slot.position, &p.attributes));
+    let base = anchored_ability(p, slot.position);
     let familiar = if p.natural_position == slot.position {
         0.0
     } else if p.natural_position == GK || slot.position == GK {
@@ -785,13 +808,13 @@ pub fn simulate(home: &TeamSheet, away: &TeamSheet, cond: &MatchConditions) -> M
                         let worth = |k: usize| {
                             let (si, p) = side.on_pitch[k];
                             let pos = slot_of(side.sheet, si).position;
-                            let ability = |q: &MatchPlayer| f32::from(ability_for(pos, &q.attributes)) - if q.natural_position == pos { 0.0 } else { 5.0 };
+                            let ability = |q: &MatchPlayer| anchored_ability(q, pos) as f32 - if q.natural_position == pos { 0.0 } else { 5.0 };
                             let fresh = side
                                 .sheet
                                 .bench
                                 .iter()
                                 .filter(|q| !used.contains(&q.id) && q.natural_position != GK)
-                                .max_by_key(|q| ability_for(pos, &q.attributes));
+                                .max_by(|a, b| anchored_ability(a, pos).total_cmp(&anchored_ability(b, pos)));
                             fresh.is_some_and(|q| super::engine::fresh_legs_pay(ability(p), condition(p.id), ability(q), q.condition, minute))
                         };
                         match tired.into_iter().take(3).find(|&k| worth(k)) {
@@ -819,7 +842,7 @@ pub fn simulate(home: &TeamSheet, away: &TeamSheet, cond: &MatchConditions) -> M
                         .bench
                         .iter()
                         .filter(|p| !used.contains(&p.id) && (p.natural_position == GK) == (pos == GK))
-                        .max_by_key(|p| ability_for(pos, &p.attributes));
+                        .max_by(|a, b| anchored_ability(a, pos).total_cmp(&anchored_ability(b, pos)));
                     let Some(on) = pick else {
                         if injured {
                             line(side, off.id).minutes = inc.minute;
@@ -1052,6 +1075,7 @@ mod tests {
                 name: format!("P{i}"),
                 number: i as u8 + 1,
                 natural_position: s.position,
+                ability: 0,
                 attributes: Attributes::from_values(&vec![60; Attributes::NAMES.len()]),
                 condition: 1.0,
                 injury_proneness: 30,

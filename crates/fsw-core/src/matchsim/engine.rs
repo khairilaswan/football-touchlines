@@ -6389,6 +6389,7 @@ mod tests {
                 name: format!("P{i}"),
                 number: i as u8 + 1,
                 natural_position: s.position,
+                ability: 0,
                 attributes: Attributes::from_values(&vec![60; Attributes::NAMES.len()]),
                 condition: 1.0,
                 injury_proneness: 30,

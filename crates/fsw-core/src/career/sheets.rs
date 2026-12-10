@@ -253,6 +253,7 @@ pub(crate) fn match_player(p: &Player, condition: f32, number: u8) -> MatchPlaye
         name: p.person.full_name(),
         number: p.contract.as_ref().and_then(|c| c.squad_number).unwrap_or(number),
         natural_position: p.position,
+        ability: p.ability,
         attributes: p.attributes.clone(),
         condition,
         injury_proneness: p.hidden.injury_proneness,

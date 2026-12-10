@@ -225,6 +225,7 @@ pub fn options_at_expiry(world: &mut World, career: &Career, idx: usize, club: I
     let p = &mut world.players[idx];
     let name = p.person.full_name();
     let ability = p.ability;
+    let pos = p.position;
     let c = p.contract.as_mut()?;
     let k = &mut c.terms.clauses;
     if k.player_option_years > 0 {
@@ -242,7 +243,14 @@ pub fn options_at_expiry(world: &mut World, career: &Career, idx: usize, club: I
         let years = k.club_option_years;
         k.club_option_years = 0;
         let user_decides = club == user && career.seat.trades();
-        if !user_decides && age < 33 && ability + 6 >= median && c.expires < today {
+        let max_age = if pos == crate::model::Position::GK {
+            37
+        } else if ability >= median.saturating_add(4) {
+            35
+        } else {
+            33
+        };
+        if !user_decides && age < max_age && ability + 6 >= median && c.expires < today {
             extend(c, years);
             return Some(format!("The club takes up its option on {name}: his contract now runs to {}.", ends(c.expires)));
         }
