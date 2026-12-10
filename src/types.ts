@@ -1064,6 +1064,7 @@ export interface MatchClips {
   home: boolean;
   home_colour: string;
   away_colour: string;
+  slot_ids?: Id[];
   clips: MatchClip[];
 }
 
@@ -1738,6 +1739,69 @@ export interface SuggestedOffer {
   label?: string | null;
 }
 
+export interface FilmMomentRef {
+  fixture_id?: number | null;
+  minute: number;
+  actor_id?: Id | null;
+  target_id?: Id | null;
+  label?: string | null;
+  summary?: string | null;
+}
+
+export interface CoachingImprint {
+  target?: Id | null;
+  pass_bias: number;
+  shot_bias: number;
+  hesitation: number;
+  track_bias: number;
+  matches_left: number;
+  label: string;
+  source_fixture?: number | null;
+}
+
+export interface TapeHighlight {
+  fixture_id: number;
+  minute: number;
+  second: number;
+  category: "missed_pass" | "wasteful_shot" | "off_ball_lapse" | "standout_play" | string;
+  verdict_tag: string;
+  actor_id: Id;
+  actor_name: string;
+  target_id?: Id | null;
+  target_name?: string | null;
+  title: string;
+  detail: string;
+  starter_question: string;
+  severity: number;
+  can_mediate: boolean;
+}
+
+export interface SlotPlayerInfo {
+  slot: number;
+  id: Id;
+  name: string;
+  number: number;
+  us: boolean;
+}
+
+export interface PlayerImprintView {
+  player_id: Id;
+  player_name: string;
+  imprints: CoachingImprint[];
+}
+
+export interface MatchFilmView {
+  fixture_id: number;
+  opponent: string;
+  score: string;
+  has_film_data: boolean;
+  manager_credibility: number;
+  credibility_label: string;
+  highlights: TapeHighlight[];
+  slot_players: SlotPlayerInfo[];
+  active_imprints: PlayerImprintView[];
+}
+
 export interface ScreenContext {
   screen: string;
   player_id?: Id | null;
@@ -1747,6 +1811,7 @@ export interface ScreenContext {
   prospect_id?: Id | null;
   offer_draft?: OfferDraft | null;
   user_showing?: boolean;
+  film_moment?: FilmMomentRef | null;
 }
 
 export interface Turn {

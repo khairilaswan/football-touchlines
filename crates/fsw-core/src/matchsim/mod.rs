@@ -51,6 +51,34 @@ pub struct MatchPlayer {
     /// Player reacts badly to being substituted early (from `will::Refuse::SubReluctance`).
     #[serde(default)]
     pub sub_reluctant: bool,
+    /// Short-term behavioral imprints from post-match film-room coaching.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub imprints: Vec<CoachingImprint>,
+}
+
+/// Short-term behavioral adjustment picked up from post-match film-room coaching.
+/// Decays after each match until `matches_left == 0`.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct CoachingImprint {
+    /// Optional teammate the player was coached to look for more often.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target: Option<Id>,
+    /// Multiplier shift on pass utility to `target` (or general passing when `target` is None).
+    pub pass_bias: f32,
+    /// Multiplier shift on low-xG / long-shot utility (negative = shoot less rashly).
+    pub shot_bias: f32,
+    /// Extra decision hesitation noise from over-coaching flair players (0.0 = none).
+    pub hesitation: f32,
+    /// Off-ball tracking/workrate boost when coached on defensive lapses.
+    pub track_bias: f32,
+    /// Matches remaining before this imprint fades out.
+    pub matches_left: u8,
+    /// Human-readable coaching note (e.g. "Look for Sánchez in space").
+    pub label: String,
+    /// Fixture ID where this imprint originated, if any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_fixture: Option<u32>,
 }
 
 /// What the Performance Dynamics System brings to a match for one player.

@@ -214,6 +214,9 @@ pub struct ScreenContext {
     /// True when the manager explicitly clicked "Show this to [NPC]" for this turn.
     #[serde(default)]
     pub user_showing: bool,
+    /// Optional match-film moment attached from Coach's Tape or the 2D Telestrator.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub film_moment: Option<super::film::FilmMomentRef>,
 }
 
 /// Lightweight snapshot of live tactical & training board settings taken between

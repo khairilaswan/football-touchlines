@@ -264,6 +264,7 @@ pub(crate) fn match_player(p: &Player, condition: f32, number: u8) -> MatchPlaye
         traits: p.traits.clone(),
         pds: Default::default(),
         sub_reluctant: false,
+        imprints: Vec::new(),
     }
 }
 
@@ -409,6 +410,11 @@ pub fn build_sheet_vs(world: &World, career: &Career, club_id: Id, away: bool, v
             if refused.iter().any(|o| o.player == p.id && o.refuse == super::will::Refuse::SubReluctance) {
                 mp.sub_reluctant = true;
             }
+            if career.manages(club_id) {
+                if let Some(imps) = career.talk.coaching_imprints.get(&p.id) {
+                    mp.imprints = imps.clone();
+                }
+            }
             sheet_starters.push(mp);
         }
     }
@@ -495,7 +501,20 @@ pub fn build_sheet_vs(world: &World, career: &Career, club_id: Id, away: bool, v
         }
     };
     match_plan.touchline = super::duties::matchday::touchline(world, career, club_id);
-    let sheet_bench = bench.iter().filter_map(|&id| by_id(id)).enumerate().map(|(i, p)| match_player(p, condition(career, p.id), 12 + i as u8)).collect();
+    let sheet_bench = bench
+        .iter()
+        .filter_map(|&id| by_id(id))
+        .enumerate()
+        .map(|(i, p)| {
+            let mut mp = match_player(p, condition(career, p.id), 12 + i as u8);
+            if career.manages(club_id) {
+                if let Some(imps) = career.talk.coaching_imprints.get(&p.id) {
+                    mp.imprints = imps.clone();
+                }
+            }
+            mp
+        })
+        .collect();
     let kit = if away { &club.away_kit } else { &club.home_kit };
     TeamSheet {
         club_id,

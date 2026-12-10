@@ -7,10 +7,20 @@ import { pdsApi } from "../../pds/api";
 import { PeakLines } from "../../pds/PdsPanel";
 import type { MatchReport } from "../../pds/types";
 import ClipPlayer from "../../scouting/ClipPlayer";
+import ChatDialog from "./ChatDialog";
 import "./tactics/tactics-plus.css";
 import "../../scouting/scouting.css";
 import type { Clips } from "../../scouting/types";
-import type { MatchClips } from "../../types";
+import type { FilmMomentRef, MatchClips, MatchFilmView, SlotPlayerInfo, TalkKind, TalkView, TapeHighlight } from "../../types";
+import {
+  buildMediationReason,
+  buildTelestratorFilmRef,
+  buildTelestratorStarter,
+  categoryBadge,
+  highlightToFilmRef,
+  shortSurname,
+  type TelestratorSelection,
+} from "../../talk/filmHelpers";
 import { api } from "../../api";
 
 const SPEEDS = [1, 4, 8, 16, 32];
@@ -143,19 +153,98 @@ export default function MatchScreen({
       .catch(() => setPeaks(null));
   }, [played.fixture.id]);
   const [clips, setClips] = useState<MatchClips | null>(null);
+  const [filmView, setFilmView] = useState<MatchFilmView | null>(null);
+  const [filmChat, setFilmChat] = useState<{
+    kind: TalkKind;
+    initialView?: TalkView | null;
+    filmMoment?: FilmMomentRef | null;
+    draft?: string | null;
+  } | null>(null);
+  const [filmBusy, setFilmBusy] = useState(false);
+
   useEffect(() => {
     if (saved) return;
     api
       .tacticsPlus<MatchClips | null>("clips")
       .then(setClips)
       .catch(() => setClips(null));
-  }, [played.fixture.id]);
+    api
+      .matchFilmView(played.fixture.id)
+      .then(setFilmView)
+      .catch(() => setFilmView(null));
+  }, [saved, played.fixture.id]);
 
   const people = useMemo(() => {
     const m = new Map<Id, MatchPlayer & { team: number }>();
     [home, away].forEach((s, t) => [...s.starters, ...s.bench].forEach((p) => m.set(p.id, { ...p, team: t })));
     return m;
   }, [home, away]);
+
+  const slotPlayers = useMemo((): SlotPlayerInfo[] => {
+    if (filmView?.slot_players && filmView.slot_players.length > 0) {
+      return filmView.slot_players;
+    }
+    const ourHome = home.club_id === userClub;
+    const out: SlotPlayerInfo[] = [];
+    home.starters.slice(0, 11).forEach((p, idx) => {
+      out.push({ slot: idx, id: p.id, name: p.name, number: p.number, us: ourHome });
+    });
+    away.starters.slice(0, 11).forEach((p, idx) => {
+      out.push({ slot: 11 + idx, id: p.id, name: p.name, number: p.number, us: !ourHome });
+    });
+    return out;
+  }, [filmView?.slot_players, home.starters, away.starters, home.club_id, userClub]);
+
+  const openFilmChatForHighlight = async (h: TapeHighlight, mediate = false) => {
+    if (filmBusy) return;
+    if (mediate && h.target_id && h.target_name) {
+      setFilmBusy(true);
+      try {
+        const reason = buildMediationReason(h.actor_name, h.target_name, h.minute, h.detail);
+        const view = await api.talkStartMediation(h.actor_id, h.target_id, reason);
+        setFilmChat({
+          kind: view.kind,
+          initialView: view,
+          filmMoment: highlightToFilmRef(h),
+          draft: h.starter_question,
+        });
+      } catch {
+        setFilmChat({
+          kind: { kind: "player", player: h.actor_id },
+          filmMoment: highlightToFilmRef(h),
+          draft: h.starter_question,
+        });
+      } finally {
+        setFilmBusy(false);
+      }
+      return;
+    }
+    setFilmChat({
+      kind: { kind: "player", player: h.actor_id },
+      filmMoment: highlightToFilmRef(h),
+      draft: h.starter_question,
+    });
+  };
+
+  const handleTelestratorDiscuss = async (sel: TelestratorSelection, mediate = false) => {
+    if (filmBusy) return;
+    const filmMoment = buildTelestratorFilmRef(sel);
+    const draft = buildTelestratorStarter(sel);
+    if (mediate && sel.targetId && sel.targetName) {
+      setFilmBusy(true);
+      try {
+        const reason = buildMediationReason(sel.actorName, sel.targetName, sel.minute, sel.label);
+        const view = await api.talkStartMediation(sel.actorId, sel.targetId, reason);
+        setFilmChat({ kind: view.kind, initialView: view, filmMoment, draft });
+      } catch {
+        setFilmChat({ kind: { kind: "player", player: sel.actorId }, filmMoment, draft });
+      } finally {
+        setFilmBusy(false);
+      }
+      return;
+    }
+    setFilmChat({ kind: { kind: "player", player: sel.actorId }, filmMoment, draft });
+  };
   const name = (id: Id) => people.get(id)?.name ?? "?";
   const short = (id: Id) => name(id).split(" ").slice(-1)[0];
 
@@ -631,6 +720,73 @@ export default function MatchScreen({
                 })}
               </div>
             </section>
+            {userInvolved && !saved && filmView && (
+              <section className="ms-card ms-film-card">
+                <div className="ms-card-head">
+                  <h3 data-tip="Auto-flagged coaching moments grounded in match decisions and 0.5 Hz tracking data">
+                    Coach's Tape · Film Room
+                  </h3>
+                  <span className="muted small" title={`Tape credibility: ${filmView.manager_credibility}`}>
+                    {filmView.credibility_label}
+                  </span>
+                </div>
+                {filmView.highlights.length > 0 ? (
+                  <ul className="ms-film-list">
+                    {filmView.highlights.map((h, idx) => {
+                      const badge = categoryBadge(h.category);
+                      return (
+                        <li key={idx} className={`ms-film-item sev-${h.severity}`}>
+                          <div className="ms-film-top">
+                            <span className={`tag ${badge.tone}`}>{h.minute}' · {badge.label}</span>
+                            <strong className="small">{h.title}</strong>
+                          </div>
+                          <p className="muted small">{h.detail}</p>
+                          <div className="ms-film-actions">
+                            <button
+                              type="button"
+                              className="small"
+                              disabled={filmBusy}
+                              onClick={() => openFilmChatForHighlight(h, false)}
+                            >
+                              Pull {shortSurname(h.actor_name)} into film room
+                            </button>
+                            {h.can_mediate && h.target_id && h.target_name && (
+                              <button
+                                type="button"
+                                className="secondary small"
+                                disabled={filmBusy}
+                                onClick={() => openFilmChatForHighlight(h, true)}
+                                title={`Bring ${shortSurname(h.actor_name)} and ${shortSurname(h.target_name)} in together`}
+                              >
+                                3-Way Review
+                              </button>
+                            )}
+                          </div>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                ) : (
+                  <p className="muted small">
+                    No glaring missed options flagged. Pause any clip with Telestrator or click Tape beside a player in Ratings to review any minute.
+                  </p>
+                )}
+                {filmView.active_imprints.length > 0 && (
+                  <div className="ms-film-imprints">
+                    <span className="small muted">Active coaching imprints:</span>
+                    <div className="row wrap tight">
+                      {filmView.active_imprints.slice(0, 4).map((pi) =>
+                        pi.imprints.map((imp, j) => (
+                          <span key={`${pi.player_id}-${j}`} className="tag">
+                            {shortSurname(pi.player_name)}: {imp.label} ({imp.matches_left}g)
+                          </span>
+                        )),
+                      )}
+                    </div>
+                  </div>
+                )}
+              </section>
+            )}
           </div>
 
           {/* COLUMN 2: ALWAYS-VISIBLE KEY MOMENT REPLAYS + MATCH TIMELINE */}
@@ -650,6 +806,9 @@ export default function MatchScreen({
                     compact
                     width={440}
                     data={asClips(clips, home.name, away.name, `${score[0]}-${score[1]}`)}
+                    slotPlayers={userInvolved && !saved ? slotPlayers : undefined}
+                    fixtureId={played.fixture.id}
+                    onDiscussMoment={userInvolved && !saved ? handleTelestratorDiscuss : undefined}
                   />
                 ) : (
                   <div className="ms-clips-fallback">
@@ -785,6 +944,7 @@ export default function MatchScreen({
                       {ratings.map((p) => {
                         const info = people.get(p.id);
                         const isMotm = motm?.id === p.id;
+                        const isOurs = userInvolved && !saved && (p.team === 0 ? home.club_id === userClub : away.club_id === userClub);
                         return (
                           <tr key={p.id} className={isMotm ? "is-motm" : ""}>
                             <td>
@@ -792,6 +952,28 @@ export default function MatchScreen({
                                 {info && <span className="ms-shirt-num">{info.number}</span>}
                                 <span className="ms-player-name">{name(p.id)}</span>
                                 {isMotm && <span className="ms-motm-star" title="Player of the match">★</span>}
+                                {isOurs && (
+                                  <button
+                                    type="button"
+                                    className="link small ms-rate-tape-btn"
+                                    onClick={() =>
+                                      setFilmChat({
+                                        kind: { kind: "player", player: p.id },
+                                        filmMoment: {
+                                          fixture_id: played.fixture.id,
+                                          minute: 45,
+                                          actor_id: p.id,
+                                          label: `${home.short_name} vs ${away.short_name} review`,
+                                          summary: `Post-match film review (${p.rating.toFixed(1)} rating)`,
+                                        },
+                                        draft: `Let's look back at the ${home.club_id === userClub ? away.name : home.name} game — `,
+                                      })
+                                    }
+                                    title={`Pull ${name(p.id)} into the film room`}
+                                  >
+                                    Tape
+                                  </button>
+                                )}
                               </span>
                             </td>
                             <td className="num muted">{p.minutes}'</td>
@@ -824,7 +1006,13 @@ export default function MatchScreen({
           <div className="ms-card-head">
             <h3 data-tip="The analysts cut the key moments of the match: goals, big chances and the moves that made them">Key moments</h3>
           </div>
-          <ClipPlayer data={asClips(clips, home.name, away.name, `${score[0]}-${score[1]}`)} caption="Your analysts cut these from the match. The ball is white." />
+          <ClipPlayer
+            data={asClips(clips, home.name, away.name, `${score[0]}-${score[1]}`)}
+            caption="Your analysts cut these from the match. Pause or toggle Telestrator to click two players and discuss a passing lane."
+            slotPlayers={userInvolved && !saved ? slotPlayers : undefined}
+            fixtureId={played.fixture.id}
+            onDiscussMoment={userInvolved && !saved ? handleTelestratorDiscuss : undefined}
+          />
         </section>
       )}
 
@@ -839,6 +1027,21 @@ export default function MatchScreen({
           {canKeep && keep?.saved && !keepMsg && <span className="muted small">Saved in Matches &gt; Saved matches</span>}
           <button onClick={onDone}>{saved ? "Close" : finished ? "Continue" : "Leave match"}</button>
         </div>
+      )}
+
+      {filmChat && (
+        <ChatDialog
+          kind={filmChat.kind}
+          initialView={filmChat.initialView}
+          initialFilmMoment={filmChat.filmMoment}
+          initialDraft={filmChat.draft}
+          onClose={() => {
+            setFilmChat(null);
+            if (!saved) {
+              api.matchFilmView(played.fixture.id).then(setFilmView).catch(() => {});
+            }
+          }}
+        />
       )}
     </div>
   );

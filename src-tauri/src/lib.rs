@@ -1147,6 +1147,7 @@ pub fn run() {
             statlab::analytics_move_pin,
             statlab::analytics_add_alert,
             statlab::analytics_remove_alert,
+            statlab::match_film_view,
             staffing::staff_view,
             staffing::staff_profile,
             staffing::staff_renew,

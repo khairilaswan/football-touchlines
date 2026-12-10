@@ -123,3 +123,10 @@ pub(crate) fn analytics_remove_alert(state: State<AppState>, id: u32) -> Result<
         Ok(())
     })
 }
+
+/// Post-match Film Room bundle: auto-flagged Coach's Tape moments, 22-slot player lookup,
+/// manager tape credibility, and active coaching imprints.
+#[tauri::command(async)]
+pub(crate) fn match_film_view(state: State<AppState>, fixture_id: Option<u32>) -> Result<fsw_core::talk::film::MatchFilmView, String> {
+    with_career(&state, |w, c, _| Ok(fsw_core::talk::film::match_film_view(w, c, fixture_id)))
+}

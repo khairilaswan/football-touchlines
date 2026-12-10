@@ -14,6 +14,7 @@ pub mod comms;
 pub mod early;
 pub mod events;
 pub mod facts;
+pub mod film;
 pub mod fresh;
 pub mod grounding;
 pub mod initiative;
@@ -144,6 +145,12 @@ pub struct Talk {
     /// Per-player transfer eagerness shift (-15..=20) from tactical role pitching, player talks, or agent work.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub transfer_interest_boost: BTreeMap<Id, i8>,
+    /// Manager's post-match film-room credibility ("ball knowledge", -50..=50).
+    #[serde(default)]
+    pub film_credibility: i8,
+    /// Active short-term behavioral imprints from film-room coaching per player.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub coaching_imprints: BTreeMap<Id, Vec<crate::matchsim::CoachingImprint>>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]

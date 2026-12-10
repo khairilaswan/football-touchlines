@@ -292,6 +292,9 @@ export const api = {
   /** Start a two-player mediation / mentoring meeting in the manager's office. */
   talkStartMediation: (playerA: Id, playerB: Id, reason?: string | null) =>
     invoke<TalkView>("talk_start_mediation", { playerA, playerB, reason: reason ?? null }),
+  /** Post-match Film Room bundle (Coach's Tape highlights, Telestrator slot map, active coaching imprints). */
+  matchFilmView: (fixtureId?: number | null) =>
+    invoke<import("./types").MatchFilmView>("match_film_view", { fixtureId: fixtureId ?? null }),
   talkSetConfidential: (id: number, confidential: boolean) =>
     invoke<TalkView>("talk_set_confidential", { id, confidential }),
   talkBringIn: (id: number, who: Who) => invoke<TalkView>("talk_bring_in", { id, who }),

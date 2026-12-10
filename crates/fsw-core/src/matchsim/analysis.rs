@@ -215,6 +215,131 @@ pub struct SetPieceRecord {
     pub xg: f32,
 }
 
+/// Action chosen by the ball carrier at a logged decision moment.
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum DecisionAction {
+    Shot,
+    #[default]
+    Pass,
+    Cross,
+    Dribble,
+    Hold,
+    Clear,
+}
+
+/// A teammate who was a viable passing option at a logged decision moment.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct OpenOption {
+    pub id: Id,
+    /// Distance from carrier to teammate in metres.
+    pub dist: f32,
+    /// Distance from teammate to their nearest opponent in metres.
+    pub nearest_opp_dist: f32,
+    /// Whether the straight passing corridor had no defender within ~2.2m.
+    pub lane_clear: bool,
+    /// Estimated pass completion probability (0.0..=1.0).
+    pub pass_prob: f32,
+    /// Estimated shot xG the receiver would have immediately on receiving.
+    pub receiver_xg: f32,
+    /// Rough open window in milliseconds before a defender closes the lane/receiver.
+    pub window_ms: u16,
+    /// Cosine similarity between carrier's facing vector and direction to teammate (-1..=1).
+    pub facing_dot: f32,
+    /// Teammate position in team frame (0..=1, 0..=1).
+    pub pos: (f32, f32),
+}
+
+/// One high-leverage on-ball decision recorded for post-match film-room grounding.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct DecisionMoment {
+    pub team: u8,
+    pub minute: u16,
+    pub second: u8,
+    pub actor_id: Id,
+    pub action: DecisionAction,
+    /// Carrier position in team frame (0..=1, 0..=1).
+    pub actor_pos: (f32, f32),
+    /// Immediate pressure on carrier (0.0..=1.0).
+    pub pressure: f32,
+    /// Carrier fitness/stamina at the moment (0.0..=1.0).
+    pub stamina: f32,
+    /// Score difference from actor's team perspective at that moment (goals_for - goals_against).
+    pub score_diff: i8,
+    /// True if the actor was forced onto their weaker foot (`foot_factor < 0.82`).
+    pub weak_foot: bool,
+    /// Shot xG if `action == Shot`, else 0.0.
+    pub xg: f32,
+    /// Target teammate ID if `action == Pass`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target_id: Option<Id>,
+    /// Whether the chosen action succeeded (pass completed / shot on target or goal).
+    pub succeeded: bool,
+    /// Whether a shot resulted in a goal (guards against manager outcome bias).
+    pub outcome_goal: bool,
+    /// Top open teammate alternatives ranked by threat & openness.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub open_teammates: Vec<OpenOption>,
+}
+
+/// One 0.5 Hz quantized pitch snapshot for arbitrary-minute lookups and off-the-ball checks.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct RingSample {
+    pub minute: u16,
+    pub second: u8,
+    /// Ball quantized `(x, y)` in 0..=200 (home attacks 0 -> 200).
+    pub ball: [u8; 2],
+    /// Index `0..22` of the ball holder, or `255` when free/dead.
+    pub holder: u8,
+    /// 22 slots * 2 bytes `(x, y)` quantized 0..=200 (0..11 home, 11..22 away; 255 = off pitch).
+    pub pos: Vec<u8>,
+}
+
+/// Ultra-compact 0.5 Hz position ring kept for the most recent matches.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct FrameRing {
+    pub pitch_length: f32,
+    pub pitch_width: f32,
+    /// Starting player IDs for each of the 22 on-pitch slots (0..11 home, 11..22 away).
+    pub slot_ids: Vec<Id>,
+    /// Substitutions recorded as `(minute, slot_index, new_player_id)`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub subs: Vec<(u16, u8, Id)>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub samples: Vec<RingSample>,
+}
+
+impl FrameRing {
+    /// Resolves which player occupied `slot` (0..22) at `minute`.
+    pub fn player_at(&self, slot: usize, minute: u16) -> Option<Id> {
+        let mut id = *self.slot_ids.get(slot)?;
+        for &(m, s, new_id) in &self.subs {
+            if usize::from(s) == slot && m <= minute {
+                id = new_id;
+            }
+        }
+        Some(id)
+    }
+
+    /// Finds the on-pitch slot index (0..22) of `player_id` at `minute`, if on pitch.
+    pub fn slot_of(&self, player_id: Id, minute: u16) -> Option<usize> {
+        (0..self.slot_ids.len()).find(|&slot| self.player_at(slot, minute) == Some(player_id))
+    }
+
+    /// Decodes a quantized coordinate byte (0..=200) into metres along `extent`.
+    pub fn decode(v: u8, extent: f32) -> Option<f32> {
+        if v == 255 {
+            None
+        } else {
+            Some((f32::from(v) / 200.0) * extent)
+        }
+    }
+}
+
 /// Everything recorded for analysis in one match.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
@@ -233,6 +358,12 @@ pub struct MatchAnalysis {
     pub field_tilt: f32,
     /// Minute by minute, for the momentum graph.
     pub minutes: Vec<MinuteMark>,
+    /// High-leverage on-ball decision logs for post-match film-room grounding.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub decisions: Vec<DecisionMoment>,
+    /// 0.5 Hz quantized pitch position ring for arbitrary-minute and off-the-ball queries.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ring: Option<FrameRing>,
 }
 
 impl MatchAnalysis {

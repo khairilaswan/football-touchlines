@@ -1086,6 +1086,7 @@ mod tests {
                 traits: Vec::new(),
                 pds: Default::default(),
                 sub_reluctant: false,
+                imprints: Vec::new(),
             })
             .collect();
         TeamSheet { club_id: id, formation: "4-4-2".into(), slots, starters, ..TeamSheet::default() }

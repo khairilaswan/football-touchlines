@@ -23,6 +23,8 @@ pub const KEEP_HEAT: usize = 12;
 pub const KEEP_EVENTS: usize = 45;
 /// Matches that keep their clips.
 pub const KEEP_CLIPS: usize = 6;
+/// Matches that keep film-room decision logs and 0.5 Hz position rings.
+pub const KEEP_FILM: usize = 3;
 /// Weekly snapshots kept (about three seasons).
 pub const KEEP_WEEKS: usize = 160;
 
@@ -227,6 +229,9 @@ pub struct DClips {
     pub home: bool,
     pub home_colour: String,
     pub away_colour: String,
+    /// Starting player IDs for the 22 replay slots (0..11 home, 11..22 away).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub slot_ids: Vec<Id>,
     pub clips: Vec<DClip>,
 }
 
@@ -264,6 +269,12 @@ pub struct MatchDetail {
     pub opp_style: Option<String>,
     pub opp_manager: Option<Id>,
     pub clips: Option<DClips>,
+    /// High-leverage on-ball decision logs (kept for the latest `KEEP_FILM` matches).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub decisions: Vec<crate::matchsim::analysis::DecisionMoment>,
+    /// 0.5 Hz quantized pitch position ring (kept for the latest `KEEP_FILM` matches).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ring: Option<crate::matchsim::analysis::FrameRing>,
 }
 
 impl MatchDetail {
@@ -526,6 +537,17 @@ pub(crate) fn build(
     let opp_manager = world.staff.iter().find(|st| st.club_id == Some(opp) && st.role == crate::model::StaffRole::Manager).map(|st| st.id);
     let clips = cut_clips(outcome, side, home, away, &shots);
 
+    let decisions: Vec<crate::matchsim::analysis::DecisionMoment> = a
+        .decisions
+        .iter()
+        .map(|d| {
+            let mut copy = d.clone();
+            copy.team = if us(d.team) { 0 } else { 1 };
+            copy
+        })
+        .collect();
+    let ring = a.ring.clone();
+
     Some(MatchDetail {
         shots,
         minutes,
@@ -549,6 +571,8 @@ pub(crate) fn build(
         opp_style,
         opp_manager,
         clips,
+        decisions,
+        ring,
     })
 }
 
@@ -609,6 +633,19 @@ fn cut_clips(outcome: &MatchOutcome, side: u8, home: &TeamSheet, away: &TeamShee
             DClip { label, minute, us, shot, frames: r.frames[start * fl..end * fl].to_vec(), key_frame: frame as usize - start }
         })
         .collect();
+    let mut slot_ids: Vec<Id> = Vec::with_capacity(22);
+    for p in home.starters.iter().take(11) {
+        slot_ids.push(p.id);
+    }
+    while slot_ids.len() < 11 {
+        slot_ids.push(0);
+    }
+    for p in away.starters.iter().take(11) {
+        slot_ids.push(p.id);
+    }
+    while slot_ids.len() < 22 {
+        slot_ids.push(0);
+    }
     Some(DClips {
         fps,
         frame_len: fl,
@@ -617,6 +654,7 @@ fn cut_clips(outcome: &MatchOutcome, side: u8, home: &TeamSheet, away: &TeamShee
         home: side == 0,
         home_colour: home.kit_primary.clone(),
         away_colour: away.kit_primary.clone(),
+        slot_ids,
         clips,
     })
 }
@@ -637,6 +675,10 @@ pub(crate) fn prune(career: &mut Career) {
             }
             if seen > KEEP_CLIPS {
                 d.clips = None;
+            }
+            if seen > KEEP_FILM {
+                d.decisions.clear();
+                d.ring = None;
             }
         }
     }

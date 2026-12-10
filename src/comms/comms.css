@@ -513,4 +513,119 @@ button.link.name-link.chat-name-link:hover {
   }
 }
 
+/* Post-match Film Room: attached tape chip, tape picker, Coach's Tape card */
+.film-attached-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 10px;
+  border-radius: 7px;
+  background: color-mix(in srgb, #d4a72c 14%, var(--surface-2));
+  border: 1px solid color-mix(in srgb, #d4a72c 42%, var(--border));
+}
+.film-picker-pop {
+  display: grid;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 7px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+}
+.film-picker-list {
+  display: grid;
+  gap: 5px;
+  max-height: 180px;
+  overflow: auto;
+}
+.film-picker-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  text-align: left;
+  padding: 6px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--text);
+  cursor: pointer;
+}
+.film-picker-item:hover {
+  border-color: var(--accent);
+}
+.film-picker-text {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+.film-picker-custom {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+.film-picker-custom input {
+  width: 150px;
+  font-size: 12px;
+  padding: 4px 8px;
+}
+
+.ms-film-card {
+  display: grid;
+  gap: 10px;
+}
+.ms-film-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 8px;
+}
+.ms-film-item {
+  display: grid;
+  gap: 5px;
+  padding: 9px 10px;
+  border-radius: 7px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--accent);
+}
+.ms-film-item.sev-3 {
+  border-left-color: var(--negative);
+}
+.ms-film-item.sev-2 {
+  border-left-color: #d4a72c;
+}
+.ms-film-item p {
+  margin: 0;
+}
+.ms-film-top {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.ms-film-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-top: 2px;
+}
+.ms-film-imprints {
+  display: grid;
+  gap: 5px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+}
+.ms-rate-tape-btn {
+  margin-left: auto;
+  font-size: 11px;
+  padding: 1px 5px;
+  opacity: 0.78;
+}
+.ms-rate-tape-btn:hover {
+  opacity: 1;
+}
+
+
 

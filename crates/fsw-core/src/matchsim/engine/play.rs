@@ -1051,6 +1051,16 @@ impl Engine {
                     shot_xg: 0.0,
                 });
                 self.stats[k.team].passes_completed += 1;
+                if let Some(dm) = self
+                    .an
+                    .decisions
+                    .iter_mut()
+                    .rev()
+                    .take(6)
+                    .find(|d| d.actor_id == from_id && d.action == super::analysis::DecisionAction::Pass && d.minute.abs_diff(minute) <= 1)
+                {
+                    dm.succeeded = true;
+                }
                 self.agents[k.kicker].stats.rating += 0.012;
                 self.last_passer = Some(k.kicker);
                 self.last_pass_idx = Some(self.an.passes.len() - 1);
@@ -1131,6 +1141,18 @@ impl Engine {
         let player = self.agents[s.shooter].player.id;
         if on_target {
             self.an.player(player, s.team as u8).shots_on_target += 1;
+        }
+        let shot_min = s.minute + s.stoppage;
+        if let Some(dm) = self
+            .an
+            .decisions
+            .iter_mut()
+            .rev()
+            .take(6)
+            .find(|d| d.actor_id == player && d.action == super::analysis::DecisionAction::Shot && d.minute.abs_diff(shot_min) <= 1)
+        {
+            dm.succeeded = on_target;
+            dm.outcome_goal = goal;
         }
         if goal {
             if let Some(idx) = s.key_pass_idx {

@@ -2308,10 +2308,15 @@ pub fn prepare_led_with_context(
     let conv = &seated(&mentioned, addr.as_ref().map(|x| x.speaker));
     let o = resolve(world, career, conv, a);
     let said = user_line(conv, clean_text, a);
-    let fallback = template_reply(world, career, conv, &o);
+    let mut fallback = template_reply(world, career, conv, &o);
     let mut extra = turn_extra(world, career, conv, clean_text, &o);
     if let Some(t) = tone {
         extra.push_str(&format!("\nThe manager spoke in a {t} tone."));
+    }
+    if let Some(fa) = super::film::analyze_turn(world, career, conv, clean_text, tone, screen_ctx.and_then(|c| c.film_moment.as_ref())) {
+        fallback = fa.classic_reply;
+        extra.push('\n');
+        extra.push_str(&fa.prompt_block);
     }
     let ctx_note = super::screen::context_note(world, career, conv, screen_ctx);
     if !ctx_note.is_empty() {
@@ -2362,8 +2367,13 @@ fn prepare_ai_led(
     let conv = &seated(&mentioned, addr.as_ref().map(|x| x.speaker));
     let said = user_line(conv, text, a);
     // Only used if the model fails: then the game's own rules run instead.
-    let fallback = template_reply(world, career, conv, &resolve(world, career, conv, resolve_approach(conv, text, approach)));
+    let mut fallback = template_reply(world, career, conv, &resolve(world, career, conv, resolve_approach(conv, text, approach)));
     let mut extra = led_extra(world, career, conv, text, approach, user_tone);
+    if let Some(fa) = super::film::analyze_turn(world, career, conv, text, user_tone, screen_ctx.and_then(|c| c.film_moment.as_ref())) {
+        fallback = fa.classic_reply;
+        extra.push('\n');
+        extra.push_str(&fa.prompt_block);
+    }
     let ctx_note = super::screen::context_note(world, career, conv, screen_ctx);
     if !ctx_note.is_empty() {
         extra.push('\n');
@@ -2702,6 +2712,8 @@ pub fn apply_led_with_context(
     // The model's verdict, read and capped (AI-led chats only).
     let mut led_patience = 0;
     let mut led_notes: Vec<String> = Vec::new();
+    let mut explicit_imprint: Option<String> = None;
+    let film_analysis = super::film::analyze_turn(world, career, &conv, clean_text, user_tone, screen_ctx.and_then(|c| c.film_moment.as_ref()));
     let (sanitized_reply, recovered_changes) = ai
         .as_ref()
         .map(|r| super::verdict::strip_leaked_verdict(&r.reply))
@@ -2714,7 +2726,8 @@ pub fn apply_led_with_context(
             .and_then(|c| super::verdict::read(c, conv.kind));
         if let Some(v) = verdict {
             v_resolved = v.resolved.clone();
-            if v.promise.is_some() || v.grant_leave.is_some() || v.training_adjust.is_some() || v.extra_training.is_some() || v.action.is_some() || v.contract_interest {
+            explicit_imprint = v.coaching_imprint.clone();
+            if v.promise.is_some() || v.grant_leave.is_some() || v.training_adjust.is_some() || v.extra_training.is_some() || v.coaching_imprint.is_some() || v.action.is_some() || v.contract_interest {
                 made_promise_or_action = true;
             }
             if let Some(draft) = v.show_screen.as_ref() {
@@ -2799,6 +2812,33 @@ pub fn apply_led_with_context(
             o.interest_adj = i32::from(shifted);
             if shifted > 0 {
                 led_notes.push(format!("Interest in a move increased (+{shifted})."));
+            }
+        }
+    }
+    if let Some(fa) = film_analysis.as_ref() {
+        let film_pid = match conv.kind {
+            Kind::Player { player } => Some(player),
+            _ => match conv.with {
+                Who::Player(player) => Some(player),
+                _ => None,
+            },
+        };
+        if let Some(pid) = film_pid {
+            let before_notes = led_notes.len();
+            let (ft, fr, fm) = super::film::apply_consequences(world, career, pid, fa, led, explicit_imprint.as_deref(), &mut led_notes);
+            if !led {
+                fallback = fa.classic_reply.clone();
+                o.trust += ft;
+                o.respect += fr;
+                o.mood += fm;
+            }
+            for note in &led_notes[before_notes..] {
+                let kind = if note.starts_with("Factual slip") || note.starts_with("Over-coaching") {
+                    LogKind::Warning
+                } else {
+                    LogKind::Info
+                };
+                career.talk.conversations[i].log.push(LogEntry { kind, text: note.clone() });
             }
         }
     }

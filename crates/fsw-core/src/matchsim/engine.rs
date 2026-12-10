@@ -5,7 +5,10 @@
 //! fatigue, tactics, weather and the pitch size. The engine records a replay
 //! that the 2D viewer plays back; the viewer never changes the result.
 
-use super::analysis::{self, ActionKind, ActionRecord, MatchAnalysis, PassRecord, Phase, SetPieceRecord, ShotRecord, TouchRecord};
+use super::analysis::{
+    self, ActionKind, ActionRecord, DecisionAction, DecisionMoment, FrameRing, MatchAnalysis, OpenOption, PassRecord, Phase, RingSample, SetPieceRecord,
+    ShotRecord, TouchRecord,
+};
 use super::physics::{self, BallBody, PathPoint};
 use super::*;
 use crate::model::Position::{self, *};
@@ -2084,6 +2087,10 @@ impl Engine {
         if discipline < 1.0 {
             noise_sd *= 1.25 - 0.4 * discipline;
         }
+        let imprint_hesitation: f32 = self.agents[c].player.imprints.iter().map(|imp| imp.hesitation).sum::<f32>().clamp(0.0, 0.18);
+        if imprint_hesitation > 0.0 {
+            noise_sd *= 1.0 + imprint_hesitation * 2.5;
+        }
         let adv = instr.advanced.clone();
         let is_gk = self.agents[c].slot.position == GK;
         let b = *self.beh(c);
@@ -2204,6 +2211,10 @@ impl Engine {
                     if instr.shots == Amount::Less {
                         u *= 0.6;
                     }
+                }
+                let imprint_shot_bias: f32 = self.agents[c].player.imprints.iter().map(|imp| imp.shot_bias).sum::<f32>().clamp(-0.35, 0.25);
+                if imprint_shot_bias != 0.0 && (d_goal > 15.0 || xg < 0.14) {
+                    u *= 1.0 + imprint_shot_bias;
                 }
             }
             let mut rng = std::mem::replace(&mut self.rng, Rng::new(0));
@@ -2412,6 +2423,18 @@ impl Engine {
                     u *= 1.15;
                 }
             }
+            let mate_id = self.agents[m].player.id;
+            let mut imprint_pass = 0.0f32;
+            for imp in &self.agents[c].player.imprints {
+                if imp.target == Some(mate_id) {
+                    imprint_pass += imp.pass_bias;
+                } else if imp.target.is_none() && imp.pass_bias > 0.0 {
+                    imprint_pass += imp.pass_bias * 0.5;
+                }
+            }
+            if imprint_pass != 0.0 {
+                u *= 1.0 + imprint_pass.clamp(-0.25, 0.35);
+            }
             pass_options.push((u, m));
         }
         // Every option is seen through the same haze: each pass, like every
@@ -2575,6 +2598,9 @@ impl Engine {
                 best.0,
                 hold
             );
+        }
+        if !is_gk && !dead && (best.1 == 1 || (frac >= 0.48 && matches!(best.1, 2 | 3 | 4))) {
+            self.record_decision(c, best.1, best.2, foot);
         }
         match best.1 {
             1 => {
@@ -3932,6 +3958,182 @@ impl Engine {
                 None => {}
             }
         }
+        self.record_ring_sample();
+    }
+
+    /// Captures a high-leverage on-ball decision and the top open teammate
+    /// alternatives for grounded post-match film-room conversations.
+    fn record_decision(&mut self, c: usize, kind: u8, target_idx: usize, foot: f32) {
+        if self.an.decisions.len() >= 260 {
+            return;
+        }
+        let team = self.agents[c].team;
+        let actor_id = self.agents[c].player.id;
+        let p = self.pos(c);
+        let hx = self.agents[c].hx;
+        let hy = self.agents[c].hy;
+        let goal = self.goal_centre(team);
+        let action = match kind {
+            1 => DecisionAction::Shot,
+            2 => DecisionAction::Cross,
+            3 => DecisionAction::Pass,
+            4 => DecisionAction::Dribble,
+            5 => DecisionAction::Clear,
+            _ => DecisionAction::Hold,
+        };
+        let target_id = if kind == 3 && target_idx < self.agents.len() && target_idx != c {
+            Some(self.agents[target_idx].player.id)
+        } else {
+            None
+        };
+        let pressure = self.pressure(c, 3.0).clamp(0.0, 1.0);
+        let shot_xg = if kind == 1 { self.chance_at(team, p, self.pressure(c, 2.0)) } else { 0.0 };
+
+        let opps = self.on_pitch(1 - team);
+        let mates = self.on_pitch(team);
+        let mut options: Vec<OpenOption> = Vec::new();
+        for &m in mates.iter() {
+            if m == c || self.agents[m].slot.position == GK {
+                continue;
+            }
+            let mate_id = self.agents[m].player.id;
+            if target_id == Some(mate_id) {
+                continue;
+            }
+            let mp = self.pos(m);
+            let d = dist(p, mp);
+            if !(5.0..=42.0).contains(&d) {
+                continue;
+            }
+            // Only care about teammates in or near the attacking half.
+            let m_frac = self.to_frac(team, mp.0);
+            if m_frac < 0.45 {
+                continue;
+            }
+            let mut nearest_opp = 30.0f32;
+            let mut lane_clear = true;
+            for &o in opps.iter() {
+                let op = self.pos(o);
+                let od = dist(mp, op);
+                if od < nearest_opp {
+                    nearest_opp = od;
+                }
+                let (lane_d, t) = segment_distance(op, p, mp);
+                if t > 0.08 && t < 0.92 && lane_d < 2.1 {
+                    lane_clear = false;
+                }
+            }
+            let lead = self.lead_point(m);
+            let pass_prob = self.pass_success(c, m, lead).0.clamp(0.0, 1.0);
+            let receiver_xg = if dist(mp, goal) < 28.0 {
+                self.chance_at(team, mp, self.pressure(m, 2.0))
+            } else {
+                0.0
+            };
+            let facing_dot = ((hx * (mp.0 - p.0) + hy * (mp.1 - p.1)) / d.max(0.01)).clamp(-1.0, 1.0);
+            let window_ms = (nearest_opp / 6.2 * 1000.0).clamp(250.0, 3000.0).round() as u16;
+            let mate_frame = self.frame(team, mp);
+            options.push(OpenOption {
+                id: mate_id,
+                dist: (d * 10.0).round() / 10.0,
+                nearest_opp_dist: (nearest_opp * 10.0).round() / 10.0,
+                lane_clear,
+                pass_prob: (pass_prob * 100.0).round() / 100.0,
+                receiver_xg: (receiver_xg * 1000.0).round() / 1000.0,
+                window_ms,
+                facing_dot: (facing_dot * 100.0).round() / 100.0,
+                pos: ((mate_frame.0 * 100.0).round() / 100.0, (mate_frame.1 * 100.0).round() / 100.0),
+            });
+        }
+
+        // Rank alternatives by combined openness and goal threat.
+        options.sort_by(|a, b| {
+            let sa = a.receiver_xg * 3.0 + (a.nearest_opp_dist.min(10.0) / 10.0) * 0.45 + if a.lane_clear { 0.25 } else { 0.0 } + a.pass_prob * 0.2;
+            let sb = b.receiver_xg * 3.0 + (b.nearest_opp_dist.min(10.0) / 10.0) * 0.45 + if b.lane_clear { 0.25 } else { 0.0 } + b.pass_prob * 0.2;
+            sb.total_cmp(&sa)
+        });
+        options.truncate(3);
+
+        // Keep every shot, and keep attacking-half passes/crosses/dribbles where
+        // either a genuinely open teammate existed or it was a risky pass.
+        let notable_option = options.iter().any(|o| o.lane_clear && (o.nearest_opp_dist >= 3.6 || o.receiver_xg >= 0.10));
+        let keep = action == DecisionAction::Shot || notable_option;
+        if !keep {
+            return;
+        }
+
+        let actor_frame = self.frame(team, p);
+        let minute = self.minute_now();
+        let second = (self.clock.max(0.0) as u32 % 60) as u8;
+        let score_diff = (i16::from(self.goals[team]) - i16::from(self.goals[1 - team])).clamp(-12, 12) as i8;
+        self.an.decisions.push(DecisionMoment {
+            team: team as u8,
+            minute,
+            second,
+            actor_id,
+            action,
+            actor_pos: ((actor_frame.0 * 100.0).round() / 100.0, (actor_frame.1 * 100.0).round() / 100.0),
+            pressure: (pressure * 100.0).round() / 100.0,
+            stamina: (self.agents[c].fitness * 100.0).round() / 100.0,
+            score_diff,
+            weak_foot: foot < 0.82,
+            xg: (shot_xg * 1000.0).round() / 1000.0,
+            target_id,
+            succeeded: false,
+            outcome_goal: false,
+            open_teammates: options,
+        });
+    }
+
+    /// Appends one 0.5 Hz quantized pitch snapshot into `self.an.ring` during active play.
+    fn record_ring_sample(&mut self) {
+        if matches!(self.ball, Ball::Dead) {
+            return;
+        }
+        let len = self.cond.pitch_length.max(1.0);
+        let wid = self.cond.pitch_width.max(1.0);
+        let minute = self.minute_now();
+        let second = (self.clock.max(0.0) as u32 % 60) as u8;
+        let quant = |v: f32, max_v: f32| ((v / max_v).clamp(0.0, 1.0) * 200.0).round() as u8;
+
+        let ring = self.an.ring.get_or_insert_with(|| FrameRing {
+            pitch_length: len,
+            pitch_width: wid,
+            slot_ids: self.agents.iter().take(22).map(|a| a.player.id).collect(),
+            subs: Vec::new(),
+            samples: Vec::new(),
+        });
+
+        // Detect any slot substitutions automatically.
+        for (slot, a) in self.agents.iter().take(22).enumerate() {
+            if let Some(prev_id) = ring.player_at(slot, minute) {
+                if prev_id != a.player.id {
+                    ring.subs.push((minute, slot as u8, a.player.id));
+                }
+            }
+        }
+
+        let holder = match self.ball {
+            Ball::Held(c) if c < 22 => c as u8,
+            _ => 255,
+        };
+        let mut pos = Vec::with_capacity(44);
+        for a in self.agents.iter().take(22) {
+            if a.on_pitch {
+                pos.push(quant(a.x, len));
+                pos.push(quant(a.y, wid));
+            } else {
+                pos.push(255);
+                pos.push(255);
+            }
+        }
+        ring.samples.push(RingSample {
+            minute,
+            second,
+            ball: [quant(self.bx, len), quant(self.by, wid)],
+            holder,
+            pos,
+        });
     }
 
     /// Note for the commentary when a plan or the assistant changes something.
@@ -6444,6 +6646,7 @@ mod tests {
                 traits: Vec::new(),
                 pds: Default::default(),
                 sub_reluctant: false,
+                imprints: Vec::new(),
             })
             .collect();
         TeamSheet {

@@ -56,6 +56,7 @@ pub fn on_result(world: &World, career: &mut Career, idx: usize, outcome: &Match
             crate::career::agenda::ensure_post_match_press(career, f.id, f.ko() + 125);
         }
         super::memory::after_match(world, career, &f, outcome);
+        super::film::after_match(world, career, &f, outcome);
 
         let side = usize::from(f.away == user);
         for line in outcome.players.iter().filter(|l| usize::from(l.team) == side) {

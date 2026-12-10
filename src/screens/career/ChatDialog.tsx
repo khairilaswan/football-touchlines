@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { listen } from "@tauri-apps/api/event";
 import { api, money } from "../../api";
-import type { Approach, ScreenCue, SuggestedOffer, TalkKind, TalkView } from "../../types";
+import type { Approach, FilmMomentRef, MatchFilmView, ScreenContext, ScreenCue, SuggestedOffer, TalkKind, TalkView } from "../../types";
 import type { Topic } from "../../agenda/types";
 import Modal from "../../ui/Modal";
 import { isTopBackdrop, nextModalZ } from "../../ui/modalStack";
@@ -21,6 +21,7 @@ import "../../comms/comms.css";
 import "../../talk/room.css";
 import { PressHeadlines, PressRoom } from "../../talk/PressRoom";
 import { pressSuggestionsFor } from "../../talk/chatHelpers";
+import { categoryBadge, highlightsForPlayer, highlightToFilmRef } from "../../talk/filmHelpers";
 import type { Who } from "../../types";
 import { bargeInNow, speakTurns, stop as stopVoice, useVoice } from "../../voice/player";
 import { voiceApi, type VoiceConfig } from "../../voice/api";
@@ -82,6 +83,8 @@ export default function ChatDialog({
   resumeId,
   initialView,
   initialDocked,
+  initialFilmMoment,
+  initialDraft,
   hostedByCareer,
   onLiveChange,
   onClose,
@@ -91,6 +94,8 @@ export default function ChatDialog({
   resumeId?: number;
   initialView?: TalkView | null;
   initialDocked?: boolean;
+  initialFilmMoment?: FilmMomentRef | null;
+  initialDraft?: string | null;
   hostedByCareer?: boolean;
   onLiveChange?: () => void;
   onClose: (changed: boolean) => void;
@@ -106,6 +111,12 @@ export default function ChatDialog({
   const [docked, setDocked] = useState(!!initialDocked && kind.kind !== "press");
   const [dockSideOpen, setDockSideOpen] = useState(false);
   const [showCurrent, setShowCurrent] = useState(false);
+  const [attachedFilm, setAttachedFilm] = useState<FilmMomentRef | null>(initialFilmMoment ?? null);
+  const [filmPickerOpen, setFilmPickerOpen] = useState(false);
+  const [filmView, setFilmView] = useState<MatchFilmView | null>(null);
+  const [filmLoading, setFilmLoading] = useState(false);
+  const [customMin, setCustomMin] = useState("");
+  const initDraftApplied = useRef(false);
   const [screenMode, setScreenMode] = useState<ScreenMode>(() => {
     try {
       const saved = localStorage.getItem("fsw.chat.screenMode");
@@ -409,6 +420,28 @@ export default function ChatDialog({
     }
   };
 
+  useEffect(() => {
+    if (initialDraft && !initDraftApplied.current && view?.open) {
+      initDraftApplied.current = true;
+      setDraft({ text: initialDraft, nonce: Date.now() + Math.random(), triggerMention: false });
+    }
+  }, [initialDraft, view?.open]);
+
+  const toggleFilmPicker = async () => {
+    const next = !filmPickerOpen;
+    setFilmPickerOpen(next);
+    if (next && !filmView && !filmLoading) {
+      setFilmLoading(true);
+      try {
+        setFilmView(await api.matchFilmView(null));
+      } catch {
+        setFilmView(null);
+      } finally {
+        setFilmLoading(false);
+      }
+    }
+  };
+
   const say = async (words: string, approach: Approach | null, overrideTone?: string) => {
     if (!view || busy || (!words.trim() && !approach)) return;
     bargeInNow();
@@ -419,10 +452,17 @@ export default function ChatDialog({
     const chosenTone = overrideTone ?? userTone;
     const toneToUse = chosenTone === "auto" ? null : chosenTone;
     const isPress = kind.kind === "press";
-    const ctx =
+    let ctx: ScreenContext | null =
       !isPress && (docked || showCurrent) && nav?.activeScreenCtx
         ? { ...nav.activeScreenCtx, user_showing: showCurrent }
         : null;
+    if (!isPress && attachedFilm) {
+      ctx = {
+        screen: nav?.activeScreenCtx?.screen ?? "match",
+        ...(ctx ?? {}),
+        film_moment: attachedFilm,
+      };
+    }
     try {
       setView(await api.talkSay(view.id, words, approach, isPress ? null : toneToUse, ctx));
       setChanged(true);
@@ -1065,19 +1105,113 @@ export default function ChatDialog({
                   >
                     {quickOpen ? "▾" : "▸"} Quick replies & suggestions
                   </button>
-                  <button
-                    type="button"
-                    className="secondary small"
-                    disabled={busy || aiSuggesting}
-                    onClick={() => {
-                      setQuickOpen(true);
-                      fetchAiSuggestions();
-                    }}
-                    title="Generate 3 custom tone-tagged replies tailored to the last message"
-                  >
-                    {aiSuggesting ? "Thinking…" : "✨ AI Suggest"}
-                  </button>
+                  <div className="row tight">
+                    {!press && (kind.kind === "player" || !!room) && (
+                      <button
+                        type="button"
+                        className={`secondary small ${filmPickerOpen || attachedFilm ? "active" : ""}`}
+                        disabled={busy}
+                        onClick={toggleFilmPicker}
+                        title="Attach a specific minute or Coach's Tape clip from the last match"
+                      >
+                        🎞 {attachedFilm ? `Tape ${attachedFilm.minute}'` : "Attach tape"}
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      className="secondary small"
+                      disabled={busy || aiSuggesting}
+                      onClick={() => {
+                        setQuickOpen(true);
+                        fetchAiSuggestions();
+                      }}
+                      title="Generate 3 custom tone-tagged replies tailored to the last message"
+                    >
+                      {aiSuggesting ? "Thinking…" : "✨ AI Suggest"}
+                    </button>
+                  </div>
                 </div>
+                {filmPickerOpen && !press && (
+                  <div className="film-picker-pop">
+                    <div className="row spread">
+                      <strong className="small">
+                        Film Room Tape{filmView?.opponent ? ` · vs ${filmView.opponent} (${filmView.score})` : ""}
+                      </strong>
+                      {filmView && (
+                        <span className="small muted" title="Manager film-room credibility">
+                          {filmView.credibility_label}
+                        </span>
+                      )}
+                    </div>
+                    {filmLoading ? (
+                      <p className="small muted">Loading last match tape…</p>
+                    ) : (
+                      <>
+                        {(() => {
+                          const pid = kind.kind === "player" ? kind.player : 0;
+                          const items = highlightsForPlayer(filmView, pid);
+                          if (items.length === 0) {
+                            return <p className="small muted">No auto-flagged clips from the last match — type any minute below to pull that moment.</p>;
+                          }
+                          return (
+                            <div className="film-picker-list">
+                              {items.map((h, idx) => {
+                                const badge = categoryBadge(h.category);
+                                return (
+                                  <button
+                                    key={idx}
+                                    type="button"
+                                    className="film-picker-item"
+                                    onClick={() => {
+                                      setAttachedFilm(highlightToFilmRef(h));
+                                      fillDraft(h.starter_question);
+                                      setFilmPickerOpen(false);
+                                    }}
+                                  >
+                                    <span className={`tag ${badge.tone}`}>{h.minute}'</span>
+                                    <span className="film-picker-text">
+                                      <strong>{h.title}</strong>
+                                      <span className="small muted">{h.detail}</span>
+                                    </span>
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          );
+                        })()}
+                        <div className="film-picker-custom">
+                          <input
+                            type="number"
+                            min={1}
+                            max={120}
+                            placeholder="Any minute (e.g. 16)"
+                            value={customMin}
+                            onChange={(e) => setCustomMin(e.target.value)}
+                          />
+                          <button
+                            type="button"
+                            className="secondary small"
+                            disabled={!customMin || Number(customMin) < 1}
+                            onClick={() => {
+                              const m = Math.max(1, Math.min(120, Math.round(Number(customMin))));
+                              setAttachedFilm({
+                                fixture_id: filmView?.fixture_id ?? null,
+                                minute: m,
+                                actor_id: kind.kind === "player" ? kind.player : null,
+                                label: `Minute ${m}'`,
+                                summary: `Minute ${m}' review`,
+                              });
+                              setFilmPickerOpen(false);
+                              setCustomMin("");
+                            }}
+                          >
+                            Pin minute
+                          </button>
+                        </div>
+                      </>
+                    )}
+                  </div>
+                )}
                 {quickOpen && (
                   <div className="quick-replies-body">
                     <div className="row wrap tight">
@@ -1144,6 +1278,22 @@ export default function ChatDialog({
                     <span className="small">the whole room</span>
                   )}
                   <span className="small muted"> · Say a name, a role ("skipper", "coach") or click someone in the room.</span>
+                </div>
+              )}
+              {attachedFilm && !press && (
+                <div className="film-attached-bar">
+                  <span className="small">
+                    <strong>🎞 Film tape · {attachedFilm.minute}'</strong>{" "}
+                    <span className="muted">{attachedFilm.summary || attachedFilm.label || "Attached match clip"}</span>
+                  </span>
+                  <button
+                    type="button"
+                    className="link small"
+                    onClick={() => setAttachedFilm(null)}
+                    aria-label="Remove attached match tape"
+                  >
+                    × Clear
+                  </button>
                 </div>
               )}
               <MentionInput

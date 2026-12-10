@@ -83,6 +83,7 @@ pub enum Change {
     ViewOfYou,
     Action,
     ExtraTraining,
+    CoachingImprint,
     GrantLeave,
     TrainingAdjust,
     KickfeedPost,
@@ -112,6 +113,7 @@ impl Change {
             Change::ViewOfYou => "view_of_you",
             Change::Action => "action",
             Change::ExtraTraining => "extra_training",
+            Change::CoachingImprint => "coaching_imprint",
             Change::GrantLeave => "grant_leave",
             Change::TrainingAdjust => "training_adjust",
             Change::KickfeedPost => "kickfeed_post",
@@ -129,7 +131,7 @@ impl Change {
 pub fn allowed(kind: Kind) -> Vec<Change> {
     use Change::*;
     match kind {
-        Kind::Player { .. } => vec![Morale, Happiness, Relationship, Respect, Patience, TransferInterest, Promise, ContractInterest, ViewOfYou, ExtraTraining, GrantLeave, KickfeedPost, ShowScreen, Summon, Share, Resolved, Close],
+        Kind::Player { .. } => vec![Morale, Happiness, Relationship, Respect, Patience, TransferInterest, Promise, ContractInterest, ViewOfYou, ExtraTraining, CoachingImprint, GrantLeave, KickfeedPost, ShowScreen, Summon, Share, Resolved, Close],
         Kind::Agent { .. } => vec![Relationship, Respect, Patience, WageDemand, TransferInterest, Promise, ContractInterest, ShowScreen, SuggestOffer, Share, Resolved, Close],
         Kind::ClubRep { .. } => vec![Relationship, Respect, Patience, AskingPrice, SuggestOffer, Promise, ShowScreen, Share, Resolved, Close],
         Kind::Staff { .. } => vec![Relationship, Respect, Patience, Promise, ContractInterest, ViewOfYou, Action, TrainingAdjust, ShowScreen, SuggestOffer, Summon, Share, Resolved, Close],
@@ -196,6 +198,8 @@ pub struct Verdict {
     pub action: Option<String>,
     /// Extra training session agreed to today ("finishing", "passing", "defending", "fitness", "set_pieces", "general").
     pub extra_training: Option<String>,
+    /// Short-term film-room behavioral commitment ("pass_to:<Name>", "shoot_less", "track_back").
+    pub coaching_imprint: Option<String>,
     /// Number of days of rest/leave granted by the manager (1..=14) when accepted by the player.
     pub grant_leave: Option<u8>,
     /// Staff training adjustment agreed to in chat ("recovery", "light_technical", "set_pieces", "tactical", "rest_tired").
@@ -286,6 +290,14 @@ pub fn read(raw: &Value, kind: Kind) -> Option<Verdict> {
                         _ => "general",
                     };
                     v.extra_training = Some(clean.into());
+                }
+            }
+            Change::CoachingImprint => {
+                if let Some(t) = text(val) {
+                    let l = t.to_lowercase();
+                    if l.starts_with("pass_to:") || matches!(l.as_str(), "shoot_less" | "track_back") {
+                        v.coaching_imprint = Some(t);
+                    }
                 }
             }
             Change::GrantLeave => {
@@ -517,6 +529,7 @@ pub fn instructions(conv: &Conversation, shareable: &[u32]) -> String {
             Change::ViewOfYou => "\"view_of_you\": \"favoured\" / \"disliked\" only when this talk truly changes whether they are one of your favoured or disliked people; else null".into(),
             Change::Action => "\"action\": \"scout\" if asked to scout a player or club mentioned and you are a scout, \"second_look\" if asked to look again at a player you rated, \"shortlist\" if you agree to add a mentioned target to the shortlist; else null".into(),
             Change::ExtraTraining => "\"extra_training\": \"finishing\"|\"passing\"|\"defending\"|\"fitness\"|\"set_pieces\"|\"general\" ONLY if asked to stay back for extra training today AND you agree (refuse in character and use null if tired, unhappy or unwilling); else null".into(),
+            Change::CoachingImprint => "\"coaching_imprint\": \"pass_to:<Teammate Name>\"|\"shoot_less\"|\"track_back\" ONLY when reviewing a genuine match-film mistake AND you genuinely accept the manager's coaching point to adjust your play over the next few matches (use null if you disagree, if the boss misread the tape, or if you scored); else null".into(),
             Change::GrantLeave => "\"grant_leave\": number of days off (1 to 14) ONLY if the manager explicitly granted you days off / a holiday and you accept; else null".into(),
             Change::TrainingAdjust => "\"training_adjust\": \"recovery\"|\"light_technical\"|\"set_pieces\"|\"tactical\"|\"rest_tired\" ONLY when the manager explicitly approves a training/recovery adjustment you suggested (e.g. 'ok, do it'); else null".into(),
             Change::KickfeedPost => "\"kickfeed_post\": {\"caption\": \"your KickFeed post text\", \"photo_scene\": \"optional candid photo scene description, e.g. practising free kicks on the training pitch, or smiling with his partner at a cafe\"} ONLY if asked to post or share a photo on KickFeed AND you agree based on your personality and trust (private/annoyed players can politely decline and use null); else null".into(),
@@ -558,6 +571,7 @@ pub fn strip_leaked_verdict(raw: &str) -> (String, Option<Value>) {
         "\"suggest_offer\":",
         "\"summon\":",
         "\"resolved\":",
+        "\"coaching_imprint\":",
         "\"changes\":",
     ];
     let lower = raw.to_lowercase();
