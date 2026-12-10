@@ -27,6 +27,9 @@ crate::knobs! {
     /// How readily a defender within reach goes in when the ball is there
     /// to be won (a second).
     LUNGE: f32 = 1.3;
+    /// How loose the ball must be on its carrier (see `exposure`) before a
+    /// defender who reads the game at arm's length sees it there to win.
+    CLOSE_SHOWN: f32 = 0.3;
     /// How much likelier a challenge from behind is a foul than one
     /// front-on; one from the side is in between.
     FOUL_BEHIND: f32 = 2.4;
@@ -3461,7 +3464,13 @@ impl Engine {
             // turn; a rash one goes in anyway.
             let behind = if side == 2 { (0.8 - 0.6 * self.attr(o, |a| a.decisions)).max(0.15) } else { 1.0 };
             let mut attempt = behind * if gap < 1.0 && !settling {
-                CLOSE_TACKLE()
+                // At arm's length a defender who reads the game stays on his
+                // man and goes in when the ball shows: a ball under the
+                // man's body, as he shields it, is not there to win. A rash
+                // one goes anyway.
+                let read = 0.5 * self.attr(o, |a| a.decisions) + 0.5 * self.anticipation(o);
+                let shown = (expo / CLOSE_SHOWN()).min(1.0);
+                CLOSE_TACKLE() * (read * shown + (1.0 - read) * (0.4 + 0.6 * aggression))
             } else {
                 let read = 0.5 * self.attr(o, |a| a.decisions) + 0.5 * self.anticipation(o);
                 let want = expo * (0.5 + read) + (0.15 + 0.25 * aggression + 0.15 * pressing) * (1.1 - read);

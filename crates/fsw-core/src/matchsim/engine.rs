@@ -489,6 +489,19 @@ crate::knobs! {
     /// The chance, at full pressure, that a player receiving the ball in his
     /// own third loses it before he can play it on.
     NEXT_PASS_LOSS: f32 = 0.3;
+    /// How much of a player's misreading of an option carries over from
+    /// one look to the next while he keeps the ball (0: every look is read
+    /// afresh; 1: he never revises it).
+    READ_STICK: f32 = 0.8;
+    /// Metres a carrier who holds the ball with a man near him steps away
+    /// from the man each look, keeping his body between man and ball.
+    SHIELD_STEP: f32 = 1.2;
+    /// Metres within which a man near a carrier who holds the ball makes
+    /// him protect it rather than walk on into the man.
+    HOLD_ROOM: f32 = 3.5;
+    /// Seconds a carrier protecting the ball waits before he looks again
+    /// for the lay-off or the turn.
+    SHIELD_LOOK: f32 = 0.4;
     /// Calibration: how willing a carrier is to take on a defender who stands
     /// in his way rather than pass.
     TAKE_ON: f32 = 0.5;
@@ -2136,10 +2149,23 @@ impl Engine {
         }
         // Holding on is a choice like any other, judged with the same error
         // (it used to be the only one seen perfectly).
-        let hold_noise = self.rng.normal(0.0, f64::from(noise_sd)) as f32;
+        // A misreading stays with him while he has the ball: each time he
+        // looks again he sees much what he saw a moment ago, so a spell on
+        // the ball is not a fresh lottery every second, where sooner or
+        // later a poor option gets lucky. The error of any one look is as
+        // large as it ever was.
+        let stick = f64::from(READ_STICK());
+        let fresh_w = (1.0 - stick * stick).max(0.0).sqrt();
+        let spell = self.cond.seed.rotate_left(29) ^ (u64::from(self.held_at.to_bits()) << 16) ^ (c as u64);
+        let read_err = move |rng: &mut Rng, kind: u8, idx: usize| -> f32 {
+            let key = spell ^ (((u64::from(kind) << 32) | idx as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15));
+            let kept = Rng::new(key).normal(0.0, 1.0);
+            ((stick * kept + fresh_w * rng.normal(0.0, 1.0)) * f64::from(noise_sd)) as f32
+        };
+        let hold_noise = read_err(&mut self.rng, 0, c);
         let mut best: (f32, u8, usize) = (hold + hold_noise, 0, c); // 0 hold
         let consider = |rng: &mut Rng, u: f32, kind: u8, idx: usize, best: &mut (f32, u8, usize)| {
-            let u = u + rng.normal(0.0, f64::from(noise_sd)) as f32;
+            let u = u + read_err(rng, kind, idx);
             if u > best.0 {
                 *best = (u, kind, idx);
             }
@@ -2620,13 +2646,31 @@ impl Engine {
                 } else {
                     None
                 };
+                let crowded = self.pressure(c, 2.5) > 0.6 * b.composure.max(0.3) * if b.hold_up && frac > 0.55 { 1.5 } else { 1.0 };
                 if let Some(m) = free_mate {
                     // Roll it out to the player the keeper is told to find.
                     self.pass(c, m);
-                } else if self.pressure(c, 2.5) > 0.6 * b.composure.max(0.3) * if b.hold_up && frac > 0.55 { 1.5 } else { 1.0 }
-                    || (is_gk && self.pressure(c, 10.0) > 0.0 && b.composure <= 1.0)
-                {
+                } else if (is_gk || frac < 0.5) && (crowded || (is_gk && self.pressure(c, 10.0) > 0.0 && b.composure <= 1.0)) {
                     self.clear(c);
+                } else if !is_gk && !killing && (crowded || self.pressure(c, HOLD_ROOM()) > 0.0) {
+                    // With a man near him he keeps it: body between the man
+                    // and the ball, a step away from him, and he looks again
+                    // for the lay-off or the turn. He does not walk on into
+                    // the man. In the other half there is nothing to clear
+                    // and usually nobody to clear it to, so he does not kick
+                    // it away just because he is crowded: a ball forward is a
+                    // pass or a cross he chooses because it scores.
+                    let (ux, uy) = match self.nearest(1 - team, p, None) {
+                        Some(o) => {
+                            let op = self.pos(o);
+                            let d = dist(op, p).max(0.1);
+                            ((p.0 - op.0) / d, (p.1 - op.1) / d)
+                        }
+                        None => (if team == 0 { 1.0 } else { -1.0 }, 0.0),
+                    };
+                    let (l, w) = (self.length(), self.width());
+                    self.dribble_target = Some(((p.0 + ux * SHIELD_STEP()).clamp(1.5, l - 1.5), (p.1 + uy * SHIELD_STEP()).clamp(1.5, w - 1.5)));
+                    self.decision_timer = SHIELD_LOOK();
                 } else if killing {
                     // Towards the corner flag, body between man and ball.
                     let flag = (self.attack_goal_x(team).clamp(1.0, self.length() - 1.0), if p.1 < self.width() / 2.0 { 1.0 } else { self.width() - 1.0 });
