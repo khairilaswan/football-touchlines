@@ -285,6 +285,8 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
     if (v === "off" || v === "lines" || v === "mine" || v === "theirs" || v === "both") return v;
     return localStorage.getItem("fsw.tac_overlay") === "1" ? "lines" : "off";
   });
+  // Floating "Line X m · Y m deep · Z m wide" pills on team blocks (hidden by default).
+  const [blockLabels, setBlockLabels] = useState<boolean>(() => localStorage.getItem("fsw.block_labels") === "1");
   // How big people and the ball are drawn: Broadcast (about 6x life size, so
   // shirt numbers read at any window size) or Realistic (about 3.5x, so tight
   // marking and the ball's distance from a player look as they are in play).
@@ -369,6 +371,10 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
   }, [blockView]);
 
   useEffect(() => {
+    localStorage.setItem("fsw.block_labels", blockLabels ? "1" : "0");
+  }, [blockLabels]);
+
+  useEffect(() => {
     localStorage.setItem("fsw.scale", scaleView);
   }, [scaleView]);
 
@@ -396,6 +402,7 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
     nameMode,
     hasLiveHeat: liveHeat !== null,
     blockView,
+    blockLabels,
     offsideView,
     tickerPos,
     trails,
@@ -1625,43 +1632,46 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
     ctx.textAlign = "left";
 
     // The blocks' numbers, in screen space so they stay readable in Zoom
-    // mode: the home side's along the top touchline, the away side's along
-    // the bottom one, each at its own defensive line.
-    const prevEase = blockEase.current;
-    const easing = playing && !replay && prevEase !== null && viewFrame >= prevEase.frame && viewFrame - prevEase.frame < fps * 3;
-    const a = easing ? 1 - Math.exp(-(viewFrame - prevEase.frame) / fps) : 1;
-    const eased: ([number, number, number] | null)[] = [null, null];
-    for (const b of blocks) {
-      const raw: [number, number, number] = [b.shape.lineHeight, b.shape.length, b.shape.width];
-      const was = easing ? prevEase.v[b.team] : null;
-      const v = was ? (raw.map((x, k) => was[k] + a * (x - was[k])) as [number, number, number]) : raw;
-      eased[b.team] = v;
-      // The kit-coloured dot says whose block it is.
-      const label = `Line ${v[0].toFixed(0)} m · ${v[1].toFixed(0)} m deep · ${v[2].toFixed(0)} m wide`;
-      const fs = Math.max(10, Math.min(12, Math.round(cssH / 40)));
-      ctx.font = `600 ${fs}px system-ui, sans-serif`;
-      ctx.textBaseline = "middle";
-      const chip = fs * 0.7;
-      const tw = ctx.measureText(label).width + chip + 14;
-      const th = fs + 8;
-      const lineX = cam.tx + (ox + b.shape.line * sx) * cam.z;
-      const edgeY = cam.ty + (b.team === 0 ? oy + 3 : oy + W * sy - 3 - th / cam.z) * cam.z;
-      const lx = Math.min(Math.max(lineX - tw / 2, 4), cssW - tw - 4);
-      const ly = Math.min(Math.max(edgeY, 24), cssH - th - 4);
-      ctx.fillStyle = "rgba(10, 16, 24, 0.66)";
-      ctx.beginPath();
-      ctx.roundRect(lx, ly, tw, th, th / 2);
-      ctx.fill();
-      ctx.fillStyle = b.colour;
-      ctx.beginPath();
-      ctx.arc(lx + 6 + chip / 2, ly + th / 2, chip / 2, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.fillStyle = "#f1f5f9";
-      ctx.fillText(label, lx + 10 + chip, ly + th / 2 + 0.5);
+    // mode: hidden by default, toggleable via "Line metrics" in Overlays.
+    if (blockLabels) {
+      const prevEase = blockEase.current;
+      const easing = playing && !replay && prevEase !== null && viewFrame >= prevEase.frame && viewFrame - prevEase.frame < fps * 3;
+      const a = easing ? 1 - Math.exp(-(viewFrame - prevEase.frame) / fps) : 1;
+      const eased: ([number, number, number] | null)[] = [null, null];
+      for (const b of blocks) {
+        const raw: [number, number, number] = [b.shape.lineHeight, b.shape.length, b.shape.width];
+        const was = easing ? prevEase.v[b.team] : null;
+        const v = was ? (raw.map((x, k) => was[k] + a * (x - was[k])) as [number, number, number]) : raw;
+        eased[b.team] = v;
+        // The kit-coloured dot says whose block it is.
+        const label = `Line ${v[0].toFixed(0)} m · ${v[1].toFixed(0)} m deep · ${v[2].toFixed(0)} m wide`;
+        const fs = Math.max(10, Math.min(12, Math.round(cssH / 40)));
+        ctx.font = `600 ${fs}px system-ui, sans-serif`;
+        ctx.textBaseline = "middle";
+        const chip = fs * 0.7;
+        const tw = ctx.measureText(label).width + chip + 14;
+        const th = fs + 8;
+        const lineX = cam.tx + (ox + b.shape.line * sx) * cam.z;
+        const edgeY = cam.ty + (b.team === 0 ? oy + 3 : oy + W * sy - 3 - th / cam.z) * cam.z;
+        const lx = Math.min(Math.max(lineX - tw / 2, 4), cssW - tw - 4);
+        const ly = Math.min(Math.max(edgeY, 24), cssH - th - 4);
+        ctx.fillStyle = "rgba(10, 16, 24, 0.66)";
+        ctx.beginPath();
+        ctx.roundRect(lx, ly, tw, th, th / 2);
+        ctx.fill();
+        ctx.fillStyle = b.colour;
+        ctx.beginPath();
+        ctx.arc(lx + 6 + chip / 2, ly + th / 2, chip / 2, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = "#f1f5f9";
+        ctx.fillText(label, lx + 10 + chip, ly + th / 2 + 0.5);
+      }
+      blockEase.current = blocks.length > 0 ? { frame: viewFrame, v: eased } : null;
+    } else {
+      blockEase.current = null;
     }
-    blockEase.current = blocks.length > 0 ? { frame: viewFrame, v: eased } : null;
     }
-  }, [viewFrame, replay, frameCount, events, notes, home, away, known, shown, start, fl, trails, marks, box, periods, speech, liveHeatGrid, cameraMode, nameMode, scaleView, tacOverlay, blockView, offsideView, side, playing, atBreak, speed, varBanner, triggerCrowd]);
+  }, [viewFrame, replay, frameCount, events, notes, home, away, known, shown, start, fl, trails, marks, box, periods, speech, liveHeatGrid, cameraMode, nameMode, scaleView, tacOverlay, blockView, blockLabels, offsideView, side, playing, atBreak, speed, varBanner, triggerCrowd]);
 
   const shownEvents = events.filter((e) => e.frame <= frame);
   const score = [0, 0];
@@ -2724,7 +2734,7 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
               </div>
             );
           })()}
-          {showBottom && frameCount > 1 && (
+          {(showBottom || expanded) && frameCount > 1 && (
             <Timeline
               frame={frame}
               total={frameCount}
@@ -2858,6 +2868,7 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
                         setOffsideView("off");
                         setTickerPos("below");
                         setTrails(false);
+                        setBlockLabels(false);
                         setAutoReplay(true);
                         setVarEnabled(true);
                       }}
@@ -2949,6 +2960,10 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
                   </div>
 
                   <div className="overlays-checks">
+                    <label className="check small" data-tip="Show the 'Line X m · deep · wide' dimension labels on team blocks.">
+                      <input type="checkbox" checked={blockLabels} onChange={(e) => setBlockLabels(e.target.checked)} />
+                      Line metrics
+                    </label>
                     <label className="check small" data-tip="Show where each player has run over the last few seconds.">
                       <input type="checkbox" checked={trails} onChange={(e) => setTrails(e.target.checked)} />
                       Player trails

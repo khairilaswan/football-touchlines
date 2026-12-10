@@ -25,6 +25,7 @@ import {
   SwapPlayerPopoverV3,
 } from "./TacticsV3Popovers";
 import { getTeamWarnings } from "./instructionConflicts";
+import { nextSortState, positionRank, sortReserveRows, sortTacticsGroup, type TacticsSortKey, type TacticsSortState } from "./squadSort";
 import "./tactics-v3.css";
 import "./roles-fm.css";
 
@@ -387,19 +388,73 @@ export default function TacticsV3Screen({
     return s;
   }, [lineup, bench]);
 
+  const [sortState, setSortState] = useState<TacticsSortState | null>(null);
+
   const unselectedSquad = useMemo(() => {
     return squad
       .filter((p) => !p.loaned_to && !pickedSet.has(p.id))
       .filter((p) => (squadFilter === "available" ? p.injury_days === 0 && p.suspended === 0 : true));
   }, [squad, pickedSet, squadFilter]);
 
-  // Display order for starting XI rows in the right table (attackers top -> GK bottom, or tactical order reversed like image.png).
+  // Display order for starting XI rows in the right table (attackers top -> GK bottom).
   const xiOrder = useMemo(() => {
     return view.slots
       .map((s, idx) => ({ s, idx }))
       .sort((a, b) => b.s.x - a.s.x || a.s.y - b.s.y)
       .map((x) => x.idx);
   }, [view.slots]);
+
+  const sortedXiOrder = useMemo(() => {
+    return sortTacticsGroup(
+      xiOrder.map((idx, naturalOrder) => {
+        const s = view.slots[idx];
+        const pid = lineup[idx] ?? null;
+        const p = pid !== null ? byId.get(pid) : undefined;
+        const pl = tactic.plans[idx];
+        const rRating = p && pl?.role ? (view.role_ratings[p.id]?.[pl.role] ?? p.ability) : (p?.ability ?? 0);
+        return {
+          item: idx,
+          naturalOrder,
+          hasPlayer: !!p,
+          slotRank: positionRank(s.position),
+          slotLabel: spotLabel(s.x, s.y, s.position),
+          ability: rRating,
+          playerName: p?.name ?? "",
+          position: p?.position ?? s.position,
+          condition: p?.condition ?? -1,
+          freshness: p?.freshness ?? null,
+        };
+      }),
+      sortState,
+    );
+  }, [xiOrder, view.slots, view.role_ratings, lineup, byId, tactic.plans, sortState]);
+
+  const sortedBenchIndices = useMemo(() => {
+    return sortTacticsGroup(
+      Array.from({ length: BENCH_SIZE }, (_, bi) => {
+        const pid = bench[bi] ?? null;
+        const p = pid !== null ? byId.get(pid) : undefined;
+        return {
+          item: bi,
+          naturalOrder: bi,
+          hasPlayer: !!p,
+          slotRank: bi,
+          slotLabel: `S${bi + 1}`,
+          ability: p?.ability ?? 0,
+          playerName: p?.name ?? "",
+          position: p?.position ?? null,
+          condition: p?.condition ?? -1,
+          freshness: p?.freshness ?? null,
+        };
+      }),
+      sortState,
+    );
+  }, [bench, byId, sortState]);
+
+  const sortedUnselectedSquad = useMemo(
+    () => sortReserveRows(unselectedSquad, sortState),
+    [unselectedSquad, sortState],
+  );
 
   // Canonical outfield pitch spots not currently occupied by any active formation slot.
   const emptySpots = useMemo(() => {
@@ -1263,17 +1318,39 @@ export default function TacticsV3Screen({
             <table className="v3t-squad-table">
               <thead>
                 <tr>
-                  <th>POS / ROLE</th>
-                  <th>ABILITY</th>
-                  <th>PLAYER</th>
-                  <th>POSITION</th>
-                  <th className="center-text">CON</th>
-                  <th className="center-text">SHP</th>
+                  {(
+                    [
+                      ["pos_role", "POS / ROLE", false],
+                      ["ability", "ABILITY", false],
+                      ["player", "PLAYER", false],
+                      ["position", "POSITION", false],
+                      ["con", "CON", true],
+                      ["shp", "SHP", true],
+                    ] as [TacticsSortKey, string, boolean][]
+                  ).map(([colKey, colLabel, centered]) => {
+                    const active = sortState?.key === colKey;
+                    const ariaSort = active ? (sortState.dir === "asc" ? "ascending" : "descending") : "none";
+                    return (
+                      <th key={colKey} className={centered ? "center-text" : undefined} aria-sort={ariaSort}>
+                        <button
+                          type="button"
+                          className={`v3t-sort-btn ${centered ? "is-center" : ""} ${active ? "is-active" : ""}`}
+                          onClick={() => setSortState((cur) => nextSortState(cur, colKey))}
+                          title={`Sort XI, bench, and reserves independently by ${colLabel}`}
+                        >
+                          <span>{colLabel}</span>
+                          <span className="v3t-sort-arrow" aria-hidden="true">
+                            {active ? (sortState.dir === "asc" ? "▲" : "▼") : "⇅"}
+                          </span>
+                        </button>
+                      </th>
+                    );
+                  })}
                 </tr>
               </thead>
               <tbody>
                 {/* 11 STARTING XI SLOTS */}
-                {xiOrder.map((idx) => {
+                {sortedXiOrder.map((idx) => {
                   const s = view.slots[idx];
                   const pid = lineup[idx] ?? null;
                   const p = pid !== null ? byId.get(pid) : undefined;
@@ -1353,7 +1430,7 @@ export default function TacticsV3Screen({
                 })}
 
                 {/* SUBSTITUTES S1–S7 */}
-                {Array.from({ length: BENCH_SIZE }, (_, bi) => {
+                {sortedBenchIndices.map((bi) => {
                   const pid = bench[bi] ?? null;
                   const p = pid !== null ? byId.get(pid) : undefined;
                   const posList = p ? [p.position, ...p.other_positions].join(", ") : "—";
@@ -1450,7 +1527,7 @@ export default function TacticsV3Screen({
                 })}
 
                 {/* UNSELECTED SQUAD */}
-                {unselectedSquad.map((p) => {
+                {sortedUnselectedSquad.map((p) => {
                   const posList = [p.position, ...p.other_positions].join(", ");
                   const unavail = p.injury_days > 0 || p.suspended > 0;
                   const picking = benchPickPlayer === p.id;

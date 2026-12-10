@@ -20,6 +20,7 @@ import { endChat, parkChat } from "../../talk/openChats";
 import "../../comms/comms.css";
 import "../../talk/room.css";
 import { PressHeadlines, PressRoom } from "../../talk/PressRoom";
+import { pressSuggestionsFor } from "../../talk/chatHelpers";
 import type { Who } from "../../types";
 import { bargeInNow, speakTurns, stop as stopVoice, useVoice } from "../../voice/player";
 import { voiceApi, type VoiceConfig } from "../../voice/api";
@@ -927,7 +928,7 @@ export default function ChatDialog({
                 </div>
               ) : (
               <div key={i} className={`turn with-face ${t.user ? "me" : "them"} ${t.tone === "aside" || t.tone === "room" ? "aside" : ""} ${playing.conv === view.id && playing.turn === i ? "speaking-now" : ""}`}>
-                <ChatFace who={speakers[i] ?? null} name={t.user ? "You" : (t.speaker?.split(" · ")[0] ?? (speakers[i] ? view.with_name : "The room"))} size={t.tone === "aside" ? 28 : 34} reaction={ringFor(t, speakers[i] ?? null)} />
+                <ChatFace who={speakers[i] ?? null} name={t.user ? (view.user_name?.trim() || "You") : (t.speaker?.split(" · ")[0] ?? (speakers[i] ? view.with_name : "The room"))} size={t.tone === "aside" ? 28 : 34} reaction={ringFor(t, speakers[i] ?? null)} />
                 <div className="turn-body">
                 <div className="bubble">
                   {!t.user && t.speaker && <span className="speaker"><MentionText text={t.speaker} preferred={preferredNames} /></span>}
@@ -1016,7 +1017,7 @@ export default function ChatDialog({
             {presser && view && !view.open && <PressHeadlines presser={presser} />}
             {busy && pendingUserTurn && (
               <div className="turn with-face me pending-turn">
-                <ChatFace who={{ kind: "user" }} name="You" size={34} reaction={null} />
+                <ChatFace who={{ kind: "user" }} name={view?.user_name?.trim() || "You"} size={34} reaction={null} />
                 <div className="turn-body">
                   <div className="bubble">
                     <MentionText text={pendingUserTurn} preferred={preferredNames} />
@@ -1088,38 +1089,44 @@ export default function ChatDialog({
                           </button>
                         ))}
                     </div>
-                    {(customSuggestions ?? view.suggested_replies ?? []).length > 0 && (
-                      <div className="suggestions-bar">
-                        {(customSuggestions ?? view.suggested_replies ?? []).map((s, idx) => (
-                          <span key={idx} className={`suggestion-group ${s.tone === userTone ? "match" : ""}`}>
-                            <button
-                              type="button"
-                              className="suggestion-chip"
-                              disabled={busy}
-                              onClick={() => {
-                                if (["calm", "encouraging", "assertive", "cautious", "passionate"].includes(s.tone)) {
-                                  setUserTone(s.tone as typeof userTone);
-                                }
-                                fillDraft(s.text);
-                              }}
-                              title="Click to edit in the box before sending"
-                            >
-                              <span className={`tone-pill tone-${s.tone}`}>{s.tone}</span> {s.text}
-                            </button>
-                            <button
-                              type="button"
-                              className="suggestion-send"
-                              disabled={busy}
-                              onClick={() => say(s.text, null, s.tone)}
-                              title={`Send now with ${s.tone} tone`}
-                              aria-label="Send suggestion immediately"
-                            >
-                              ➤
-                            </button>
-                          </span>
-                        ))}
-                      </div>
-                    )}
+                    {(() => {
+                      const activeSuggestions =
+                        customSuggestions ??
+                        (presser ? pressSuggestionsFor(presser, view.suggested_replies) : (view.suggested_replies ?? []));
+                      if (activeSuggestions.length === 0) return null;
+                      return (
+                        <div className="suggestions-bar">
+                          {activeSuggestions.map((s, idx) => (
+                            <span key={idx} className={`suggestion-group ${s.tone === userTone ? "match" : ""}`}>
+                              <button
+                                type="button"
+                                className="suggestion-chip"
+                                disabled={busy}
+                                onClick={() => {
+                                  if (["calm", "encouraging", "assertive", "cautious", "passionate"].includes(s.tone)) {
+                                    setUserTone(s.tone as typeof userTone);
+                                  }
+                                  fillDraft(s.text);
+                                }}
+                                title="Click to edit in the box before sending"
+                              >
+                                <span className={`tone-pill tone-${s.tone}`}>{s.tone}</span> {s.text}
+                              </button>
+                              <button
+                                type="button"
+                                className="suggestion-send"
+                                disabled={busy}
+                                onClick={() => say(s.text, null, s.tone)}
+                                title={`Send now with ${s.tone} tone`}
+                                aria-label="Send suggestion immediately"
+                              >
+                                ➤
+                              </button>
+                            </span>
+                          ))}
+                        </div>
+                      );
+                    })()}
                   </div>
                 )}
               </div>

@@ -519,6 +519,8 @@ pub struct ConversationView {
     #[serde(flatten)]
     pub conv: Conversation,
     pub with_role: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub user_name: Option<String>,
     pub approaches: Vec<(Approach, String)>,
     /// Things the player can do from here (grant leave, open contract talks).
     pub actions: Vec<super::actions::ActionDef>,
@@ -711,12 +713,65 @@ fn build_suggestions(world: &World, career: &Career, conv: &Conversation) -> Vec
             SuggestedReply { tone: "assertive".into(), text: "If we want to compete at the top, we need extra backing in the next window.".into() },
             SuggestedReply { tone: "encouraging".into(), text: "The dressing room is right behind the plan — stick with us and results will follow.".into() },
         ],
-        Kind::Press { .. } => vec![
-            SuggestedReply { tone: "calm".into(), text: "We take it one game at a time and stay focused on our own preparation.".into() },
-            SuggestedReply { tone: "encouraging".into(), text: "I'm proud of the lads' effort and the fans were brilliant as always.".into() },
-            SuggestedReply { tone: "cautious".into(), text: "I'm not going to comment on rumours or individual decisions today.".into() },
-            SuggestedReply { tone: "passionate".into(), text: "We showed real fight out there and we're ready to take on anyone!".into() },
-        ],
+        Kind::Press { .. } => {
+            use super::press::Angle;
+            let occ = conv.presser.as_ref().map(|p| p.occasion.to_lowercase()).unwrap_or_default();
+            let is_post = occ.contains("post");
+            let angle = conv.presser.as_ref().and_then(|p| p.current.as_ref()).map(|q| q.angle);
+            match angle {
+                Some(Angle::Tactics) => vec![
+                    SuggestedReply { tone: "calm".into(), text: "We've been refining our shape in training and we'll adapt where needed.".into() },
+                    SuggestedReply { tone: "assertive".into(), text: "We have a clear tactical plan and we're sticking to our principles.".into() },
+                    SuggestedReply { tone: "cautious".into(), text: "I won't reveal our tactical tweaks before kick-off, but we have options.".into() },
+                    SuggestedReply { tone: "encouraging".into(), text: "The squad understands what we want on the ball and out of possession.".into() },
+                ],
+                Some(Angle::Transfers) => vec![
+                    SuggestedReply { tone: "calm".into(), text: "Our scouting team is always working, and we'll act if the right player is available.".into() },
+                    SuggestedReply { tone: "cautious".into(), text: "I won't name individual transfer targets out of respect to other clubs.".into() },
+                    SuggestedReply { tone: "assertive".into(), text: "Anyone we bring in has to improve the starting XI straight away.".into() },
+                    SuggestedReply { tone: "encouraging".into(), text: "Right now my focus is getting the best out of the players already here.".into() },
+                ],
+                Some(Angle::Player | Angle::DressingRoom | Angle::Discipline) => vec![
+                    SuggestedReply { tone: "encouraging".into(), text: "He's working hard in training and knows he has my full backing.".into() },
+                    SuggestedReply { tone: "calm".into(), text: "Selection and standards are always decided on the training pitch.".into() },
+                    SuggestedReply { tone: "assertive".into(), text: "Every player here knows the level required to earn and keep their shirt.".into() },
+                    SuggestedReply { tone: "cautious".into(), text: "Conversations about individual players stay inside the dressing room.".into() },
+                ],
+                Some(Angle::Injuries) => vec![
+                    SuggestedReply { tone: "calm".into(), text: "The medical team is managing recovery carefully and we won't rush anyone back.".into() },
+                    SuggestedReply { tone: "encouraging".into(), text: "It's an opportunity for other members of the squad to step up and show their quality.".into() },
+                    SuggestedReply { tone: "cautious".into(), text: "We'll make a late call after the final training session.".into() },
+                ],
+                Some(Angle::Fixture | Angle::Rivalry) => vec![
+                    SuggestedReply { tone: "calm".into(), text: "We respect the opposition, but our focus is on executing our own game plan.".into() },
+                    SuggestedReply { tone: "assertive".into(), text: "We're preparing to impose our tempo and go out there to win.".into() },
+                    SuggestedReply { tone: "encouraging".into(), text: "The lads have looked sharp in preparation and we're looking forward to kick-off.".into() },
+                    SuggestedReply { tone: "cautious".into(), text: "Every fixture is a test, so we won't take anything for granted.".into() },
+                ],
+                Some(Angle::Human) => vec![
+                    SuggestedReply { tone: "encouraging".into(), text: "I'm settling in well — the staff, players, and supporters have made me feel welcome.".into() },
+                    SuggestedReply { tone: "calm".into(), text: "It's been busy getting to know everyone, and I'm focused on building strong habits.".into() },
+                    SuggestedReply { tone: "assertive".into(), text: "There's plenty of work to do, and I'm here to push this club forward.".into() },
+                ],
+                Some(Angle::Board | Angle::Future | Angle::Table) => vec![
+                    SuggestedReply { tone: "calm".into(), text: "We're aligned on our targets and taking things step by step across the season.".into() },
+                    SuggestedReply { tone: "assertive".into(), text: "Expectations here should always be high, and we embrace that challenge.".into() },
+                    SuggestedReply { tone: "cautious".into(), text: "My conversations with the board remain private, as they should be.".into() },
+                ],
+                _ if is_post => vec![
+                    SuggestedReply { tone: "calm".into(), text: "We take it one game at a time and stay focused on what we can improve.".into() },
+                    SuggestedReply { tone: "encouraging".into(), text: "I'm proud of the lads' effort out there and the fans were right behind us.".into() },
+                    SuggestedReply { tone: "cautious".into(), text: "I'll review the match closely before drawing any big conclusions.".into() },
+                    SuggestedReply { tone: "passionate".into(), text: "We showed real fight out there and we'll carry that mentality into the next one!".into() },
+                ],
+                _ => vec![
+                    SuggestedReply { tone: "calm".into(), text: "Preparation has been focused and we're clear on what we want to do on matchday.".into() },
+                    SuggestedReply { tone: "encouraging".into(), text: "The squad is in good spirits and everyone is competing hard for a place.".into() },
+                    SuggestedReply { tone: "cautious".into(), text: "We'll keep our focus internal and do our talking on the pitch.".into() },
+                    SuggestedReply { tone: "assertive".into(), text: "We know the standards expected here and we're ready to deliver.".into() },
+                ],
+            }
+        }
         Kind::Team => vec![
             SuggestedReply { tone: "encouraging".into(), text: "Believe in yourselves, lads — stick together and we'll get the results we deserve.".into() },
             SuggestedReply { tone: "assertive".into(), text: "Standards have to be higher every single day in training and on match day.".into() },
@@ -875,9 +930,15 @@ pub fn view(world: &World, career: &Career, conv: &Conversation) -> Conversation
     };
     let priorities = super::quick::build_priorities(world, career, conv);
     let bring_in = super::quick::bring_in_candidates(world, career, conv);
+    let user_name = career
+        .seat
+        .person
+        .map(|p| super::name(world, career, p.who()))
+        .or_else(|| career.profile.name());
     ConversationView {
         conv: conv.clone(),
         with_role,
+        user_name,
         approaches,
         actions,
         agenda_items,

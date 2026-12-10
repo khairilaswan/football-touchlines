@@ -2581,6 +2581,10 @@ dl.bg-facts,
   padding: 4px 6px 6px;
 }
 
+.live.expanded .timeline {
+  margin: 0 2px;
+}
+
 .live.no-left.no-right .live-body {
   grid-template-columns: minmax(0, 1fr) !important;
 }

@@ -1478,7 +1478,8 @@ pub fn led_plan(world: &World, career: &Career, conv: &Conversation, text: &str,
     let can_press = p.follow_ups < MAX_FOLLOW_UPS() && !q.follow_up;
     system.push_str(&format!(
         "Judge the manager's answer as the room would: what he actually said and meant, not single words. A dodge, a joke, a bold claim, backing or blaming players, mind games at the opponent, or a measured answer. Then:\n\
-         1) In \"reply\", {} reacts in one short line, in character, as the reporter: a reporter's remark about the answer (\"Bold words.\", \"That's not really an answer, is it?\"). \
+         1) In \"reply\", {} reacts in one short STATEMENT (never a question — no '?' in \"reply\"), in character, as the reporter (\"Bold words.\", \"Fair enough.\"). \
+         If \"follow_up\" is true, leave \"reply\" as \"\" (empty string) and put the entire reaction and follow-up question together in \"question\" so the reporter does not speak twice in a row. \
          You only ever speak as the reporters. The manager has already answered; never answer the question for him, never repeat or expand his answer, never speak as the club (no \"we\", \"us\" or \"our\" meaning the club).\n",
         r.name
     ));
@@ -1486,13 +1487,13 @@ pub fn led_plan(world: &World, career: &Career, conv: &Conversation, text: &str,
         (Some(n), true) => {
             let nr = &p.reporters[n.by.min(p.reporters.len() - 1)];
             system.push_str(&format!(
-                "2) If {} presses the point (a dodge, a bold line worth more, something to dig into), set \"follow_up\": true and write the follow-up in \"question\". Otherwise \"follow_up\": false and in \"question\" {} of {} asks, in their own words: \"{}\"\n",
+                "2) If {} presses the point (a dodge, a bold line worth more, something to dig into), set \"follow_up\": true, set \"reply\": \"\", and write the full follow-up in \"question\". Otherwise \"follow_up\": false and in \"question\" {} of {} asks, in their own words: \"{}\"\n",
                 r.name, nr.name, nr.outlet, n.text
             ));
         }
         (Some(n), false) => {
             let nr = &p.reporters[n.by.min(p.reporters.len() - 1)];
-            system.push_str(&format!("2) In \"question\", {} of {} asks, in their own words: \"{}\". \"follow_up\" is false.\n", nr.name, nr.outlet, n.text));
+            system.push_str(&format!("2) In \"question\", {} of {} asks, in their own words: \"{}\". \"follow_up\" is false (and \"reply\" must be a short statement, NOT a question).\n", nr.name, nr.outlet, n.text));
         }
         (None, true) => system.push_str(&format!(
             "2) If {} presses the point, set \"follow_up\": true and write it in \"question\"; otherwise \"follow_up\": false, \"question\" is null and the press officer closes the conference.\n",
@@ -1559,6 +1560,25 @@ pub fn speaks_for_club(line: &str) -> bool {
     club >= 1 && !lower.contains('?') || club >= 2
 }
 
+/// True when a reporter reaction actually ends in a direct question, which
+/// would otherwise hang unanswered if the floor immediately moves on.
+pub fn ends_with_question(line: &str) -> bool {
+    line.trim().trim_end_matches(['"', '\'', '”', '’', ')']).ends_with('?')
+}
+
+/// Strips a trailing question sentence from a reaction statement, returning
+/// the preceding statement if one remains.
+pub fn strip_trailing_question(line: &str) -> Option<String> {
+    let trimmed = line.trim();
+    if !ends_with_question(trimmed) {
+        return Some(trimmed.to_string());
+    }
+    let before_q = trimmed.trim_end_matches(['?', '"', '\'', '”', '’', ')']);
+    let split_at = before_q.rfind(['.', '!']).map(|idx| idx + 1)?;
+    let prefix = trimmed[..split_at].trim();
+    if prefix.len() >= 4 { Some(prefix.to_string()) } else { None }
+}
+
 /// Applies an answer.
 pub fn apply(
     world: &World,
@@ -1585,7 +1605,20 @@ pub fn apply(
     if a == Approach::Goodbye {
         return chat::finish(world, career, conv_id);
     }
-    let follow = verdict.as_ref().map(|v| v.as_ref().is_some_and(|v| v.follow_up));
+    let raw_ai_reply = ai
+        .as_ref()
+        .map(|x| x.reply.trim().chars().take(300).collect::<String>())
+        .filter(|s| !s.is_empty() && !speaks_for_club(s));
+    let can_press = conv
+        .presser
+        .as_ref()
+        .is_some_and(|pr| pr.follow_ups < MAX_FOLLOW_UPS() && pr.current.as_ref().is_some_and(|q| !q.follow_up));
+    let raw_follow = verdict.as_ref().map(|v| v.as_ref().is_some_and(|v| v.follow_up));
+    // If the reporter asked a direct question inside `reply` while setting
+    // `follow_up: false`, promote it into a real follow-up so the manager can
+    // actually answer it instead of another reporter cutting in.
+    let promoted_follow = raw_follow != Some(true) && can_press && raw_ai_reply.as_deref().is_some_and(ends_with_question);
+    let follow = if promoted_follow { Some(true) } else { raw_follow };
     let mut ans = answer_with(world, career, &conv, clean_text, a, follow).ok_or("The press conference is over.")?;
     let mut angle = None;
     let mut board_cap = None;
@@ -1625,6 +1658,12 @@ pub fn apply(
     let r = p.reporters[q.by].clone();
     let mut rng = Rng::new(career.seed ^ hash_str(&format!("press-r-{}-{}", conv.id, conv.turns.len())));
     let mut notes: Vec<String> = Vec::new();
+
+    // Dodging a non-player question (e.g. tactics or transfers) irritates the
+    // press room rather than alienating the dressing room.
+    if a == Approach::Deflect && ans.squad < 0 && !matches!(q.angle, Angle::DressingRoom | Angle::Player) {
+        ans.squad = 0;
+    }
 
     // The squad and the board read the papers (capped per conference).
     let cap = SQUAD_CONFERENCE();
@@ -1675,33 +1714,53 @@ pub fn apply(
     }
 
     // The words: the reporter's reaction and the next question.
-    let by_ai = ai.as_ref().is_some_and(|x| !x.reply.trim().is_empty() && !speaks_for_club(&x.reply));
-    let reaction = ai
-        .as_ref()
-        .map(|x| x.reply.trim().chars().take(300).collect::<String>())
-        .filter(|s| !s.is_empty() && !speaks_for_club(s))
-        .unwrap_or_else(|| reaction_line(ans.reaction, &r, &mut rng));
-    let ai_question = ai.as_ref().and_then(|x| x.question.clone()).map(|s| s.trim().chars().take(400).collect::<String>()).filter(|s| s.len() > 8);
+    let same_reporter_follow = ans.next.as_ref().is_some_and(|n| n.follow_up && n.by == q.by);
+    let cleaned_ai_reply = raw_ai_reply.as_deref().and_then(|s| {
+        if same_reporter_follow {
+            None
+        } else if ends_with_question(s) {
+            strip_trailing_question(s)
+        } else {
+            Some(s.to_string())
+        }
+    });
+    let by_ai = cleaned_ai_reply.is_some();
+    let reaction = cleaned_ai_reply.unwrap_or_else(|| reaction_line(ans.reaction, &r, &mut rng));
+    let ai_question = if promoted_follow {
+        raw_ai_reply.clone()
+    } else {
+        ai.as_ref()
+            .and_then(|x| x.question.clone())
+            .map(|s| s.trim().chars().take(400).collect::<String>())
+            .filter(|s| s.len() > 8)
+            .or_else(|| if same_reporter_follow { raw_ai_reply.clone() } else { None })
+    };
+    let merged_note = (!notes.is_empty()).then(|| notes.join(" "));
+    let ai_tone = ai.as_ref().and_then(|x| x.tone.clone());
 
     // Book-keeping.
     let mut stance_saved = None;
     {
         let c = &mut career.talk.conversations[i];
         c.turns.push(Turn { user: true, text: ans.said.clone(), tone: None, by_ai: false, note: None, speaker: None, pace: None, mood: None, deltas: Vec::new(), delta_reasons: Vec::new(), quote: None, show: None, suggested_offer: None });
-        c.turns.push(Turn {
-            user: false,
-            text: reaction,
-            tone: ai.as_ref().and_then(|x| x.tone.clone()),
-            by_ai,
-            note: (!notes.is_empty()).then(|| notes.join(" ")),
-            speaker: Some(speaker(&r)),
-            pace: None,
-            mood: None,
-            deltas: Vec::new(), delta_reasons: Vec::new(),
-            quote: None,
-            show: None,
-            suggested_offer: None,
-        });
+        // When the same reporter immediately pushes with a follow-up, merge
+        // into one punchy follow-up turn instead of double-posting two bubbles.
+        if !same_reporter_follow {
+            c.turns.push(Turn {
+                user: false,
+                text: reaction,
+                tone: ai_tone.clone(),
+                by_ai,
+                note: merged_note.clone(),
+                speaker: Some(speaker(&r)),
+                pace: None,
+                mood: None,
+                deltas: Vec::new(), delta_reasons: Vec::new(),
+                quote: None,
+                show: None,
+                suggested_offer: None,
+            });
+        }
         if let Some(room) = &ans.room {
             c.turns.push(Turn { user: false, text: room.clone(), tone: Some("room".into()), by_ai: false, note: None, speaker: None, pace: None, mood: None, deltas: Vec::new(), delta_reasons: Vec::new(), quote: None, show: None, suggested_offer: None });
         }
@@ -1780,6 +1839,7 @@ pub fn apply(
         }
         if let Some(nq) = pr.current.clone() {
             let nr = pr.reporters[nq.by].clone();
+            let has_ai_q = ai_question.is_some();
             let qt = ai_question.unwrap_or(nq.text.clone());
             if let Some(cur) = pr.current.as_mut() {
                 cur.text = qt.clone();
@@ -1803,16 +1863,16 @@ pub fn apply(
             c.turns.push(Turn {
                 user: false,
                 text: qt,
-                tone: None,
-                by_ai: by_ai && ai.as_ref().is_some_and(|x| x.question.is_some()),
-                note: None,
+                tone: if same_reporter_follow { ai_tone.clone() } else { None },
+                by_ai: has_ai_q,
+                note: if same_reporter_follow { merged_note.clone() } else { None },
                 speaker: Some(speaker(&nr)),
                 pace: None,
                 mood: None,
                 deltas: Vec::new(), delta_reasons: Vec::new(),
                 quote: nq.quote.clone(),
                 show: None,
-            suggested_offer: None,
+                suggested_offer: None,
             });
             c.with = Who::Journalist(nr.id);
             c.with_name = nr.name.clone();

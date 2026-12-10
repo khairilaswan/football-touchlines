@@ -17,7 +17,7 @@ export default function BookDialog({
   onBooked,
 }: {
   view: AgendaView;
-  initial: { kind?: Kind; date?: string; slot?: Slot; urgent?: boolean; club?: number };
+  initial: { kind?: Kind; date?: string; slot?: Slot; minute?: number; urgent?: boolean; club?: number };
   onClose: () => void;
   /** `start`: a meeting called now, to open straight away. */
   onBooked: (v: AgendaView, message: string, start?: number) => void;
@@ -25,7 +25,7 @@ export default function BookDialog({
   const [kind, setKind] = useState<Kind>(initial.kind && !COMING_SOON.includes(initial.kind) ? initial.kind : "team_meeting");
   const [urgent, setUrgent] = useState(!!initial.urgent);
   const [date, setDate] = useState(initial.date ?? "");
-  const [minute, setMinute] = useState<number>(SLOT_START[initial.slot ?? "morning"]);
+  const [minute, setMinute] = useState<number>(initial.minute ?? SLOT_START[initial.slot ?? "morning"]);
   const [times, setTimes] = useState<TimeOption[]>([]);
   /** A meeting called right now, with the people here. */
   const [now, setNow] = useState(false);

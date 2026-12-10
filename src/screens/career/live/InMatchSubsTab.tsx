@@ -8,15 +8,22 @@ import type {
   MatchPlayer,
   Position,
   Slot,
+  SlotPlan,
 } from "../../../types";
 import { roleShort } from "../tactics/controls";
 import { toBoard } from "../tactics/ShapeBoard";
 import { spotLabel } from "../../../ui/pitchSpots";
 import { autoAssign, energyColour, EnergyMeter, energyTip, SubWord } from "./TouchlineDialog";
-import { computeSubAllowance } from "./matchUiHelpers";
+import { computeSubAllowance, queueSubPair, swapPitchAssignment } from "./matchUiHelpers";
 import "../tactics/tactics-v3.css";
 import "../tactics/roles-fm.css";
 import "./in-match-tactics.css";
+
+const planOf = (p: LivePlayer): SlotPlan => ({
+  role: p.role,
+  oop_role: p.oop_role,
+  instructions: p.instructions,
+});
 
 const GROUP: Record<Position, string> = {
   GK: "gk",
@@ -114,7 +121,11 @@ export default function InMatchSubsTab({
   const [pairs, setPairs] = useState<[Id, Id][]>([]);
   const [pickOff, setPickOff] = useState<Id | null>(preselectOff);
   const [dragBenchId, setDragBenchId] = useState<Id | null>(null);
+  const [dragSlotIdx, setDragSlotIdx] = useState<number | null>(null);
+  const [dragPitchId, setDragPitchId] = useState<Id | null>(null);
   const [hoverSlot, setHoverSlot] = useState<number | null>(null);
+  const [hoverBenchId, setHoverBenchId] = useState<Id | null>(null);
+  const [shapeDirty, setShapeDirty] = useState(false);
   const [applying, setApplying] = useState(false);
 
   useEffect(() => {
@@ -126,7 +137,7 @@ export default function InMatchSubsTab({
     [catalogue.layouts, snapshot.formation, side],
   );
 
-  const assignment = useMemo(
+  const baseAssignment = useMemo(
     () =>
       autoAssign(
         layout.map((s) => s.position),
@@ -135,29 +146,41 @@ export default function InMatchSubsTab({
     [layout, onPitch, natural],
   );
 
+  const [assignment, setAssignment] = useState<(Id | null)[]>(baseAssignment);
+
+  useEffect(() => {
+    if (!shapeDirty) {
+      setAssignment(baseAssignment);
+    }
+  }, [baseAssignment, shapeDirty]);
+
   const displaySlots: Slot[] = useMemo(
     () =>
       layout.map((s, i) => {
-        const pid = assignment[i];
+        const pid = baseAssignment[i];
         const p = pid != null ? onPitch.find((x) => x.id === pid) : undefined;
         if (!p) return s;
         return p.ip_slot.position === s.position ? p.ip_slot : s;
       }),
-    [layout, assignment, onPitch],
+    [layout, baseAssignment, onPitch],
   );
 
   const byPitchId = useMemo(() => new Map(onPitch.map((p) => [p.id, p])), [onPitch]);
   const byBenchId = useMemo(() => new Map(bench.map((p) => [p.id, p])), [bench]);
-  const posOf = (id: Id): Position => byPitchId.get(id)?.position ?? natural(id);
+  const slotPosOf = (id: Id): Position => {
+    const idx = assignment.indexOf(id);
+    if (idx >= 0 && displaySlots[idx]) return displaySlots[idx].position;
+    return byPitchId.get(id)?.position ?? natural(id);
+  };
 
   const allowance = computeSubAllowance(snapshot.subs_used[side], snapshot.max_subs, pairs.length);
 
   const benchSorted = useMemo(() => {
     if (pickOff === null) return freeBench;
     return [...freeBench].sort(
-      (a, b) => fitRank(a.natural_position, posOf(pickOff)) - fitRank(b.natural_position, posOf(pickOff)),
+      (a, b) => fitRank(a.natural_position, slotPosOf(pickOff)) - fitRank(b.natural_position, slotPosOf(pickOff)),
     );
-  }, [freeBench, pickOff, byPitchId]);
+  }, [freeBench, pickOff, assignment, displaySlots, byPitchId]);
 
   const xiOrder = useMemo(
     () =>
@@ -168,25 +191,106 @@ export default function InMatchSubsTab({
     [displaySlots],
   );
 
+  const clearDragState = () => {
+    setDragBenchId(null);
+    setDragSlotIdx(null);
+    setDragPitchId(null);
+    setHoverSlot(null);
+    setHoverBenchId(null);
+  };
+
+  const swapSlots = (fromIdx: number, toIdx: number) => {
+    if (fromIdx === toIdx) return;
+    setAssignment((prev) => swapPitchAssignment(prev, fromIdx, toIdx));
+    setShapeDirty(true);
+  };
+
   const queueSub = (offId: Id, onId: Id) => {
-    if (pairs.some(([o, n]) => o === offId || n === onId)) return;
-    if (!allowance.canQueueMore) {
-      onFeedback("No substitutions remaining.");
+    const res = queueSubPair(pairs, offId, onId, allowance.canQueueMore);
+    if (!res.changed) {
+      if (res.reason) onFeedback(res.reason);
       return;
     }
-    setPairs((prev) => [...prev, [offId, onId]]);
+    setPairs(res.pairs);
     setPickOff(null);
   };
 
+  const hasChanges = pairs.length > 0 || shapeDirty;
+
   const confirmSubs = async () => {
-    if (applying || pairs.length === 0) return;
+    if (applying || !hasChanges) return;
     setApplying(true);
+    const notes: string[] = [];
     try {
-      const line = await onCommand({ type: "substitutions", pairs });
-      if (line !== null) {
-        setPairs([]);
-        setPickOff(null);
-        onFeedback(line);
+      if (shapeDirty) {
+        const stagedPlans: SlotPlan[] = assignment.map((_, k) => {
+          const origPid = baseAssignment[k];
+          const origLp = origPid != null ? byPitchId.get(origPid) : undefined;
+          if (origLp) return planOf(origLp);
+          const curPid = assignment[k];
+          const curLp = curPid != null ? byPitchId.get(curPid) : undefined;
+          if (curLp) return planOf(curLp);
+          const pos = layout[k]?.position ?? "CM";
+          const defRole = catalogue.defaults.find(([p]) => p === pos)?.[1] ?? "central_midfielder";
+          return {
+            role: defRole,
+            oop_role: null,
+            instructions: {
+              shooting: 0,
+              dribbling: 0,
+              passing: 0,
+              crossing: 0,
+              forward_runs: 0,
+              width: 0,
+              channels: false,
+              hold_position: false,
+              roam: false,
+              dribble_direction: "standard",
+              hold_up: false,
+              cross_from: "standard",
+              cross_target: "any",
+              pressing: 0,
+              tackling: 0,
+              mark_tightly: false,
+              mark_position: null,
+              mark_player: null,
+              stay_back: false,
+              attack_space: "auto",
+              through_balls: 0,
+              cutbacks: false,
+              weak_side: false,
+              third_man: false,
+              stay_forward: false,
+              drop_deeper: false,
+              press_player: null,
+              protect: null,
+              shadow_playmaker: false,
+              cover_full_back: false,
+              zone: null,
+              effort: 0,
+            },
+          };
+        });
+        const line = await onCommand({
+          type: "formation",
+          formation: snapshot.formation[side],
+          assignment,
+          plans: stagedPlans,
+          oop_formation: null,
+        });
+        if (line) notes.push(line);
+        setShapeDirty(false);
+      }
+      if (pairs.length > 0) {
+        const line = await onCommand({ type: "substitutions", pairs });
+        if (line !== null) {
+          setPairs([]);
+          setPickOff(null);
+          notes.push(line);
+        }
+      }
+      if (notes.length > 0) {
+        onFeedback(notes.join(" · "));
       }
     } finally {
       setApplying(false);
@@ -216,10 +320,10 @@ export default function InMatchSubsTab({
           <span className="ims-step-hint">
             {pickOff !== null ? (
               <>
-                Replacing <strong>{name(pickOff)}</strong> ({posOf(pickOff)}) — choose a substitute from the bench
+                Replacing <strong>{name(pickOff)}</strong> ({slotPosOf(pickOff)}) — choose a substitute from the bench
               </>
             ) : (
-              "Click a player on the pitch or XI list to replace, or drag any bench player directly onto a pitch spot."
+              "Drag players on the pitch or XI list to swap positions, or drag between pitch and bench to substitute."
             )}
           </span>
         </div>
@@ -232,11 +336,11 @@ export default function InMatchSubsTab({
 
       {/* 2-Column Substitutions Workspace */}
       <div className="ims-body">
-        {/* LEFT: Live emerald pitch with instant sub targets */}
+        {/* LEFT: Live emerald pitch with instant sub & position-swap targets */}
         <section className="v3t-center-stage ims-pitch-stage">
           <div className="ims-stage-head">
             <span>LIVE MATCHDAY XI · {snapshot.formation[side]}</span>
-            <span className="muted small">Drop a sub onto any player</span>
+            <span className="muted small">Drag to swap positions or drop a sub</span>
           </div>
           <div className="v3t-green-pitch imt-pitch">
             <div className="v3t-pitch-lines" aria-hidden="true">
@@ -254,15 +358,31 @@ export default function InMatchSubsTab({
               const pos = toBoard(s.x, s.y);
               const queued = pid != null ? pairs.find(([o]) => o === pid) : undefined;
               const subIn = queued ? byBenchId.get(queued[1]) : undefined;
-              const rEntry = lp ? catalogue.roles.find((r) => r.role === lp.role) : undefined;
+              const origPid = baseAssignment[idx] ?? null;
+              const origLp = origPid != null ? byPitchId.get(origPid) : undefined;
+              const roleHolder = origLp ?? lp;
+              const rEntry = roleHolder ? catalogue.roles.find((r) => r.role === roleHolder.role) : undefined;
               const rCode = rEntry ? roleShort(rEntry.name) : spotLabel(s.x, s.y, s.position);
               const isSelectedOff = pid != null && pickOff === pid;
+              const isMoved = shapeDirty && pid !== origPid;
+              const isHoverSwap = hoverSlot === idx && dragSlotIdx !== null && dragSlotIdx !== idx;
+              const isHoverSub = hoverSlot === idx && dragBenchId !== null;
 
               return (
                 <div
                   key={`sub-slot-${idx}`}
-                  className={`imt-pitch-node ${hoverSlot === idx ? "is-hover" : ""} ${queued ? "is-queued" : ""} ${isSelectedOff ? "is-pick-off" : ""}`}
+                  className={`imt-pitch-node ${isHoverSub ? "is-hover" : ""} ${isHoverSwap ? "is-swap-hover" : ""} ${queued ? "is-queued" : ""} ${isSelectedOff ? "is-pick-off" : ""} ${isMoved ? "is-moved" : ""}`}
                   style={{ left: `${pos.left}%`, top: `${pos.top}%` }}
+                  draggable={lp != null}
+                  onDragStart={(e) => {
+                    if (!lp) return;
+                    setDragSlotIdx(idx);
+                    setDragPitchId(lp.id);
+                    e.dataTransfer.setData("text/fsw-ims-slot", String(idx));
+                    e.dataTransfer.setData("text/fsw-ims-pitch-player", String(lp.id));
+                    e.dataTransfer.effectAllowed = "move";
+                  }}
+                  onDragEnd={clearDragState}
                   onDragOver={(e) => {
                     e.preventDefault();
                     if (hoverSlot !== idx) setHoverSlot(idx);
@@ -272,14 +392,18 @@ export default function InMatchSubsTab({
                   }}
                   onDrop={(e) => {
                     e.preventDefault();
-                    setHoverSlot(null);
-                    const fromBench = e.dataTransfer.getData("text/fsw-ims-bench");
-                    if (dragBenchId != null && pid != null) {
+                    const fromSlotRaw = e.dataTransfer.getData("text/fsw-ims-slot");
+                    const fromBenchRaw = e.dataTransfer.getData("text/fsw-ims-bench");
+                    if (dragSlotIdx !== null) {
+                      swapSlots(dragSlotIdx, idx);
+                    } else if (fromSlotRaw !== "") {
+                      swapSlots(Number(fromSlotRaw), idx);
+                    } else if (dragBenchId != null && pid != null) {
                       queueSub(pid, dragBenchId);
-                    } else if (fromBench && pid != null) {
-                      queueSub(pid, Number(fromBench));
+                    } else if (fromBenchRaw !== "" && pid != null) {
+                      queueSub(pid, Number(fromBenchRaw));
                     }
-                    setDragBenchId(null);
+                    clearDragState();
                   }}
                 >
                   <div className={`imt-shirt ${s.position === "GK" ? "is-gk" : ""}`}>
@@ -293,13 +417,13 @@ export default function InMatchSubsTab({
                     <button
                       type="button"
                       className="imt-name-pill"
-                      disabled={!lp || !!queued || !allowance.canQueueMore}
+                      disabled={!lp || (!queued && !allowance.canQueueMore)}
                       onClick={() => lp && setPickOff(pickOff === lp.id ? null : lp.id)}
                       title={
                         queued
-                          ? `Queued off for ${subIn?.name ?? "sub"}`
+                          ? `Queued off for ${subIn?.name ?? "sub"} — drag onto another slot to swap or drop a different sub`
                           : lp
-                            ? `Select ${name(lp.id)} to substitute`
+                            ? `Click to replace ${name(lp.id)}, or drag onto another spot to swap positions`
                             : undefined
                       }
                     >
@@ -354,7 +478,7 @@ export default function InMatchSubsTab({
             <section className="ims-panel">
               <div className="ims-panel-head">
                 <strong>On the pitch ({onPitch.length})</strong>
-                <span className="muted small">Fitness &amp; Rating</span>
+                <span className="muted small">Drag to swap or sub</span>
               </div>
               <div className="ims-panel-scroll">
                 <table className="v3t-squad-table imt-squad-table">
@@ -377,17 +501,41 @@ export default function InMatchSubsTab({
                       const bl = bodyLanguage(lp);
                       const queued = pairs.find(([o]) => o === lp.id);
                       const isOff = pickOff === lp.id;
+                      const isRowSwapHover = hoverSlot === idx && dragSlotIdx !== null && dragSlotIdx !== idx;
                       return (
                         <tr
                           key={`ims-xi-${lp.id}`}
-                          className={`v3t-sq-row is-xi ${isOff ? "is-pick-off" : ""} ${queued ? "is-queued" : ""}`}
-                          onDragOver={(e) => e.preventDefault()}
+                          className={`v3t-sq-row is-xi ${isOff ? "is-pick-off" : ""} ${queued ? "is-queued" : ""} ${isRowSwapHover ? "is-swap-hover" : ""}`}
+                          draggable
+                          onDragStart={(e) => {
+                            setDragSlotIdx(idx);
+                            setDragPitchId(lp.id);
+                            e.dataTransfer.setData("text/fsw-ims-slot", String(idx));
+                            e.dataTransfer.setData("text/fsw-ims-pitch-player", String(lp.id));
+                            e.dataTransfer.effectAllowed = "move";
+                          }}
+                          onDragEnd={clearDragState}
+                          onDragOver={(e) => {
+                            e.preventDefault();
+                            if (hoverSlot !== idx) setHoverSlot(idx);
+                          }}
+                          onDragLeave={() => {
+                            if (hoverSlot === idx) setHoverSlot(null);
+                          }}
                           onDrop={(e) => {
                             e.preventDefault();
-                            const fromBench = e.dataTransfer.getData("text/fsw-ims-bench");
-                            if (dragBenchId != null) queueSub(lp.id, dragBenchId);
-                            else if (fromBench) queueSub(lp.id, Number(fromBench));
-                            setDragBenchId(null);
+                            const fromSlotRaw = e.dataTransfer.getData("text/fsw-ims-slot");
+                            const fromBenchRaw = e.dataTransfer.getData("text/fsw-ims-bench");
+                            if (dragSlotIdx !== null) {
+                              swapSlots(dragSlotIdx, idx);
+                            } else if (fromSlotRaw !== "") {
+                              swapSlots(Number(fromSlotRaw), idx);
+                            } else if (dragBenchId != null) {
+                              queueSub(lp.id, dragBenchId);
+                            } else if (fromBenchRaw !== "") {
+                              queueSub(lp.id, Number(fromBenchRaw));
+                            }
+                            clearDragState();
                           }}
                         >
                           <td>
@@ -429,7 +577,7 @@ export default function InMatchSubsTab({
               <div className="ims-panel-head">
                 <strong>Substitutes bench ({freeBench.length})</strong>
                 <span className="muted small">
-                  {pickOff !== null ? `Sorted by fit for ${posOf(pickOff)}` : "Drag onto pitch or pick XI"}
+                  {pickOff !== null ? `Sorted by fit for ${slotPosOf(pickOff)}` : "Drag onto pitch or drop a starter here"}
                 </span>
               </div>
               <div className="ims-panel-scroll">
@@ -451,22 +599,38 @@ export default function InMatchSubsTab({
                     <tbody>
                       {benchSorted.map((bp, bi) => {
                         const queued = pairs.some(([, n]) => n === bp.id);
-                        const f = pickOff != null ? fitBadge(bp.natural_position, posOf(pickOff)) : null;
+                        const f = pickOff != null ? fitBadge(bp.natural_position, slotPosOf(pickOff)) : null;
                         const prep = snapshot.bench_prep?.find((b) => b.team === side && b.player === bp.id);
                         const canBringOn = !queued && pickOff !== null && allowance.canQueueMore;
+                        const isBenchDrop = hoverBenchId === bp.id && dragPitchId !== null && !queued;
                         return (
                           <tr
                             key={`ims-bench-${bp.id}`}
-                            className={`v3t-sq-row is-sub ${queued ? "is-queued" : ""}`}
+                            className={`v3t-sq-row is-sub ${queued ? "is-queued" : ""} ${isBenchDrop ? "is-drop-target" : ""}`}
                             draggable={!queued && allowance.canQueueMore}
                             onDragStart={(e) => {
                               setDragBenchId(bp.id);
                               e.dataTransfer.setData("text/fsw-ims-bench", String(bp.id));
                               e.dataTransfer.effectAllowed = "move";
                             }}
-                            onDragEnd={() => {
-                              setDragBenchId(null);
-                              setHoverSlot(null);
+                            onDragEnd={clearDragState}
+                            onDragOver={(e) => {
+                              if (queued) return;
+                              e.preventDefault();
+                              if (hoverBenchId !== bp.id) setHoverBenchId(bp.id);
+                            }}
+                            onDragLeave={() => {
+                              if (hoverBenchId === bp.id) setHoverBenchId(null);
+                            }}
+                            onDrop={(e) => {
+                              e.preventDefault();
+                              const fromPitchRaw = e.dataTransfer.getData("text/fsw-ims-pitch-player");
+                              if (dragPitchId != null) {
+                                queueSub(dragPitchId, bp.id);
+                              } else if (fromPitchRaw !== "") {
+                                queueSub(Number(fromPitchRaw), bp.id);
+                              }
+                              clearDragState();
                             }}
                           >
                             <td>
@@ -495,7 +659,7 @@ export default function InMatchSubsTab({
                                 title={
                                   pickOff !== null
                                     ? `Bring ${bp.name} on for ${surname(pickOff)}`
-                                    : "Select a player to take off first"
+                                    : "Select a player to take off first, or drag them here"
                                 }
                               >
                                 {queued ? "On" : "Bring on"}
@@ -529,33 +693,47 @@ export default function InMatchSubsTab({
         <button
           type="button"
           className="secondary"
-          disabled={(pairs.length === 0 && pickOff === null) || applying}
+          disabled={(!hasChanges && pickOff === null) || applying}
           onClick={() => {
             setPairs([]);
             setPickOff(null);
+            setShapeDirty(false);
+            setAssignment(baseAssignment);
           }}
         >
           Clear
         </button>
         <div className="imt-confirm-status small muted">
-          {pairs.length > 0 ? (
+          {pairs.length > 0 && shapeDirty ? (
+            <span>
+              <strong>{pairs.length}</strong> {pairs.length === 1 ? "substitution" : "substitutions"} queued + <strong>position swaps</strong> staged — click Confirm to apply.
+            </span>
+          ) : pairs.length > 0 ? (
             <span>
               <strong>{pairs.length}</strong> {pairs.length === 1 ? "substitution" : "substitutions"} queued — click Confirm to send {pairs.length === 1 ? "him" : "them"} on at the next stoppage.
             </span>
+          ) : shapeDirty ? (
+            <span>
+              <strong>Position swaps</strong> staged — click Confirm to apply on the pitch.
+            </span>
           ) : (
-            <span>No substitutions queued yet.</span>
+            <span>No substitutions or position swaps queued yet.</span>
           )}
         </div>
         <button
           type="button"
-          disabled={pairs.length === 0 || applying}
+          disabled={!hasChanges || applying}
           onClick={() => void confirmSubs()}
         >
           {applying
             ? "Applying…"
-            : pairs.length > 1
-              ? `Confirm ${pairs.length} Substitutions`
-              : "Confirm Substitution"}
+            : pairs.length > 0 && shapeDirty
+              ? "Confirm Subs & Swaps"
+              : shapeDirty
+                ? "Confirm Position Swaps"
+                : pairs.length > 1
+                  ? `Confirm ${pairs.length} Substitutions`
+                  : "Confirm Substitution"}
         </button>
       </div>
     </div>

@@ -226,12 +226,39 @@
   filter: drop-shadow(0 0 8px rgba(168, 85, 247, 0.85));
 }
 
+.imt-pitch-node.is-swap-hover {
+  transform: translate(-50%, -50%) scale(1.08);
+  filter: drop-shadow(0 0 9px rgba(56, 189, 248, 0.92));
+}
+
+.imt-pitch-node.is-swap-hover .imt-card-box {
+  outline: 2px solid #38bdf8;
+}
+
+.imt-pitch-node.is-moved .imt-card-box {
+  outline: 2px solid #38bdf8;
+}
+
 .imt-pitch-node.is-pick-off .imt-card-box {
   outline: 2px solid #f59e0b;
 }
 
 .imt-pitch-node.is-queued .imt-card-box {
   outline: 2px solid #22c55e;
+}
+
+.imt-squad-table .v3t-sq-row.is-xi[draggable="true"] {
+  cursor: grab;
+}
+
+.imt-squad-table .v3t-sq-row.is-xi.is-swap-hover {
+  background: rgba(56, 189, 248, 0.2) !important;
+  outline: 1px solid rgba(56, 189, 248, 0.7);
+}
+
+.imt-squad-table .v3t-sq-row.is-sub.is-drop-target {
+  background: rgba(34, 197, 94, 0.2) !important;
+  outline: 1px solid rgba(34, 197, 94, 0.75);
 }
 
 .imt-shirt {

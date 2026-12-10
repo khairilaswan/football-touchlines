@@ -1,0 +1,115 @@
+import type { Presser, SuggestedReply } from "../types";
+
+/**
+ * Compute the visible label and accessible name for a user avatar chip.
+ * Uses manager initials when a full name is known, otherwise falls back to "You".
+ */
+export function userAvatarLabel(userName?: string | null): { text: string; isInitials: boolean; title: string } {
+  const trimmed = (userName ?? "").trim();
+  if (!trimmed || trimmed.toLowerCase() === "you") {
+    return { text: "You", isInitials: false, title: "You" };
+  }
+  const parts = trimmed
+    .replace(/[^\p{L}\p{N} ]/gu, " ")
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean);
+  if (parts.length === 0) {
+    return { text: "You", isInitials: false, title: "You" };
+  }
+  const abbr = ((parts[0]?.[0] ?? "") + (parts.length > 1 ? parts[parts.length - 1][0] : "")).toUpperCase();
+  return { text: abbr || "You", isInitials: abbr.length > 0 && abbr.length <= 2, title: trimmed };
+}
+
+/**
+ * Build context-aware press conference quick replies when the server did not
+ * tailor suggestions to the active question angle & occasion (e.g. legacy saves).
+ */
+export function pressSuggestionsFor(presser: Presser | null | undefined, serverSuggestions?: SuggestedReply[]): SuggestedReply[] {
+  if (!presser) return serverSuggestions ?? [];
+  const occ = (presser.occasion ?? "").toLowerCase();
+  const isPostMatch = occ.includes("post");
+  const isPreMatch = occ.includes("pre");
+  const angle = presser.current?.angle ?? "";
+
+  // Detect stale generic post-match suggestions showing up in pre-match or tactical questions.
+  const looksGenericLegacy =
+    !!serverSuggestions &&
+    serverSuggestions.some(
+      (s) =>
+        s.text.includes("proud of the lads' effort and the fans were brilliant") ||
+        s.text.includes("We showed real fight out there"),
+    );
+
+  if (serverSuggestions && serverSuggestions.length > 0 && (!looksGenericLegacy || isPostMatch)) {
+    return serverSuggestions;
+  }
+
+  switch (angle) {
+    case "tactics":
+      return [
+        { tone: "calm", text: "We've been refining our shape on the training pitch and we'll adapt where needed." },
+        { tone: "assertive", text: "We have a clear tactical plan and we're sticking to our principles." },
+        { tone: "cautious", text: "I won't give away our tactical adjustments before kick-off, but we have options." },
+        { tone: "encouraging", text: "The squad understands what we want on the ball and out of possession." },
+      ];
+    case "transfers":
+      return [
+        { tone: "calm", text: "Our scouting team is always working, and we'll act if the right player is available." },
+        { tone: "cautious", text: "I don't discuss individual transfer targets in public out of respect to other clubs." },
+        { tone: "assertive", text: "If we bring anyone in, they have to improve the starting XI straight away." },
+        { tone: "encouraging", text: "Right now my main focus is getting the very best out of the players we have here." },
+      ];
+    case "player":
+    case "dressing_room":
+    case "discipline":
+      return [
+        { tone: "encouraging", text: "He's working hard in training and knows he has my full backing." },
+        { tone: "calm", text: "Selection and standards are always decided on what we see on the training pitch." },
+        { tone: "assertive", text: "Every player here knows the level required to earn and keep their shirt." },
+        { tone: "cautious", text: "Conversations about individual players stay inside the dressing room." },
+      ];
+    case "injuries":
+      return [
+        { tone: "calm", text: "The medical team is managing recovery carefully and we won't rush anyone back." },
+        { tone: "encouraging", text: "It's an opportunity for other members of the squad to step up and show their quality." },
+        { tone: "cautious", text: "We'll make a late call after the final training session." },
+      ];
+    case "fixture":
+    case "rivalry":
+      return [
+        { tone: "calm", text: "We respect the opposition, but our focus is on executing our own game plan." },
+        { tone: "assertive", text: "We're preparing to go out there, impose our tempo, and win the match." },
+        { tone: "encouraging", text: "The lads have looked sharp in preparation and we're looking forward to it." },
+        { tone: "cautious", text: "Every fixture is a test, so we won't take anything for granted." },
+      ];
+    case "human":
+      return [
+        { tone: "encouraging", text: "I'm settling in well — the staff, players, and supporters have made me feel welcome." },
+        { tone: "calm", text: "It's been busy getting to know everyone, and I'm focused on building good habits." },
+        { tone: "assertive", text: "There's plenty of work to do, and I'm here to push this club forward." },
+      ];
+    case "board":
+    case "future":
+    case "table":
+      return [
+        { tone: "calm", text: "We're aligned on our targets and taking things step by step across the season." },
+        { tone: "assertive", text: "Expectations here should always be high, and we embrace that challenge." },
+        { tone: "cautious", text: "My conversations with the board remain private, as they should be." },
+      ];
+    default:
+      if (isPreMatch) {
+        return [
+          { tone: "calm", text: "Preparation has been focused and we're clear on what we want to do on matchday." },
+          { tone: "encouraging", text: "The squad is in good spirits and everyone is competing for a place." },
+          { tone: "cautious", text: "We'll keep our focus internal and do our talking on the pitch." },
+          { tone: "assertive", text: "We know the standards expected here and we're ready to deliver." },
+        ];
+      }
+      return serverSuggestions ?? [
+        { tone: "calm", text: "We take it one game at a time and stay focused on our own preparation." },
+        { tone: "encouraging", text: "The players put in a real shift and the supporters were right behind us." },
+        { tone: "cautious", text: "I'll review the match closely before drawing any big conclusions." },
+      ];
+  }
+}

@@ -236,7 +236,7 @@ impl Kind {
     /// How long it takes, in minutes.
     pub fn minutes(self) -> u16 {
         match self {
-            Kind::Training => 120,
+            Kind::Training => 60,
             Kind::Academy => 90,
             Kind::Office => 180,
             Kind::DayOff => 0,
@@ -1890,10 +1890,8 @@ fn default_routines(seat: super::Seat) -> Vec<Routine> {
         Routine { kind: Kind::ClubMeeting, cadence: Cadence::Monthly, slot: Slot::Morning, on: seat.manager || seat.director, auto: true, topic: None },
         Routine { kind: Kind::BoardMeeting, cadence: Cadence::Monthly, slot: Slot::Afternoon, on: seat.owner || seat.director, auto: true, topic: None },
         Routine { kind: Kind::PressConference, cadence: Cadence::PreMatch, slot: Slot::Afternoon, on: seat.manager, auto: true, topic: None },
+        Routine { kind: Kind::Training, cadence: Cadence::Weekly { weekday: 2 }, slot: Slot::Morning, on: seat.manager, auto: true, topic: None },
     ];
-    if seat.owner && !seat.manager {
-        v.push(Routine { kind: Kind::Training, cadence: Cadence::Monthly, slot: Slot::Morning, on: false, auto: true, topic: None });
-    }
     with_all_kinds(v)
 }
 

@@ -4,6 +4,8 @@ import {
   computeSubAllowance,
   countActiveOverlays,
   normalizeTouchTab,
+  queueSubPair,
+  swapPitchAssignment,
   type OverlaySettingsSnapshot,
 } from "./matchUiHelpers";
 import {
@@ -20,6 +22,7 @@ const DEFAULT_OVERLAYS: OverlaySettingsSnapshot = {
   nameMode: "auto",
   hasLiveHeat: false,
   blockView: "off",
+  blockLabels: false,
   offsideView: "off",
   tickerPos: "below",
   trails: false,
@@ -60,8 +63,12 @@ const BASE_INSTRUCTIONS: Instructions = {
   },
 } as unknown as Instructions;
 
-test("countActiveOverlays returns 0 for defaults and counts non-default camera/overlay toggles", () => {
+test("countActiveOverlays returns 0 for defaults and counts non-default camera/overlay toggles including blockLabels", () => {
   assert.equal(countActiveOverlays(DEFAULT_OVERLAYS), 0);
+  // blockLabels only counts when blockView is active
+  assert.equal(countActiveOverlays({ ...DEFAULT_OVERLAYS, blockLabels: true }), 0);
+  assert.equal(countActiveOverlays({ ...DEFAULT_OVERLAYS, blockView: "both", blockLabels: false }), 1);
+  assert.equal(countActiveOverlays({ ...DEFAULT_OVERLAYS, blockView: "both", blockLabels: true }), 2);
   assert.equal(
     countActiveOverlays({
       ...DEFAULT_OVERLAYS,
@@ -82,6 +89,36 @@ test("countActiveOverlays returns 0 for defaults and counts non-default camera/o
     }),
     4,
   );
+});
+
+test("swapPitchAssignment swaps two slots immutably and ignores out-of-bounds or identical indices", () => {
+  const initial = [10, 20, 30, 40];
+  const swapped = swapPitchAssignment(initial, 0, 3);
+  assert.deepEqual(swapped, [40, 20, 30, 10]);
+  assert.deepEqual(initial, [10, 20, 30, 40]);
+  assert.equal(swapPitchAssignment(initial, 1, 1), initial);
+  assert.equal(swapPitchAssignment(initial, -1, 2), initial);
+  assert.equal(swapPitchAssignment(initial, 0, 99), initial);
+});
+
+test("queueSubPair queues new subs, replaces an existing off-player sub without extra cost, and respects caps", () => {
+  const r1 = queueSubPair([], 101, 201, true);
+  assert.equal(r1.changed, true);
+  assert.deepEqual(r1.pairs, [[101, 201]]);
+
+  // Rejects duplicate incoming sub
+  const rDup = queueSubPair(r1.pairs, 102, 201, true);
+  assert.equal(rDup.changed, false);
+
+  // Replaces existing queued sub for the same off-player even when canQueueMore is false
+  const rReplace = queueSubPair(r1.pairs, 101, 202, false);
+  assert.equal(rReplace.changed, true);
+  assert.deepEqual(rReplace.pairs, [[101, 202]]);
+
+  // Blocks new sub pair when allowance is exhausted
+  const rFull = queueSubPair(rReplace.pairs, 103, 203, false);
+  assert.equal(rFull.changed, false);
+  assert.equal(rFull.reason, "No substitutions remaining.");
 });
 
 test("normalizeTouchTab keeps Tactics and Substitutions distinct while normalizing legacy tabs", () => {

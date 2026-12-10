@@ -1928,6 +1928,7 @@ export interface TalkView {
   with: Who;
   with_name: string;
   with_role: string;
+  user_name?: string | null;
   date: string;
   turns: Turn[];
   open: boolean;

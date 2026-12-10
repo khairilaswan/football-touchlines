@@ -11,11 +11,12 @@ import { agendaApi } from "./api";
 import BookDialog from "./BookDialog";
 import type { TalkKind } from "../types";
 import type { AgendaView, Candidate, EntryView, Kind, PersonHere, Place, PlaceInfo, Report, Slot, Who } from "./types";
-import { COMING_SOON_PLACES, PLACE_TITLE, SLOTS, SLOT_TITLE, clockOf, duration, whoKey } from "./types";
+import { COMING_SOON_PLACES, PLACE_TITLE, SLOT_TITLE, clockOf, duration, whoKey } from "./types";
 import { useMoveGuard } from "./MoveGuard";
 import VisitDialog from "./VisitDialog";
 import RoutineSetup from "./RoutineSetup";
 import { ReportDialog } from "./MeetingReport";
+import HybridPlanner from "./HybridPlanner";
 import "./agenda.css";
 
 type View = "today" | "planner" | "meetings" | "routines";
@@ -28,7 +29,7 @@ export default function SchedulePanel({ refresh, onChange, onPlayer, embedded }:
   const [tab, setTab] = useState<View>("today");
   const [note, setNote] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [booking, setBooking] = useState<{ kind?: Kind; date?: string; slot?: Slot; urgent?: boolean; club?: number } | null>(null);
+  const [booking, setBooking] = useState<{ kind?: Kind; date?: string; slot?: Slot; minute?: number; urgent?: boolean; club?: number } | null>(null);
   /** A meeting under way, as a conversation. */
   const [meeting, setMeeting] = useState<number | null>(null);
   const [meetingPress, setMeetingPress] = useState(false);
@@ -434,28 +435,11 @@ export default function SchedulePanel({ refresh, onChange, onPlayer, embedded }:
       )}
 
       {tab === "planner" && (
-        <section className="card">
-          <p className="small muted">Click a free slot to book it. Matches take the afternoon and evening; routine meetings are marked with a dot.</p>
-          <div className="planner">
-            <div />
-            {SLOTS.map((s) => (
-              <div key={s} className="planner-head">
-                {SLOT_TITLE[s]}
-              </div>
-            ))}
-            {view.week.map((d) => (
-              <PlannerRow
-                key={d.date}
-                day={d}
-                today={d.date === n.date}
-                gone={d.date === n.date ? (n.day_over ? 3 : SLOTS.indexOf(n.slot)) : 0}
-                entries={[...view.today, ...view.upcoming]}
-                onBook={(slot) => setBooking({ date: d.date, slot, kind: "training" })}
-                onOpen={(e) => (e.date === n.date && e.topics.length > 0 ? hold(e) : setTab("meetings"))}
-              />
-            ))}
-          </div>
-        </section>
+        <HybridPlanner
+          view={view}
+          onBook={(opts) => setBooking(opts)}
+          onOpen={(e) => (e.date === n.date && e.topics.length > 0 ? hold(e) : setTab("meetings"))}
+        />
       )}
 
       {tab === "meetings" && (
@@ -720,46 +704,5 @@ function HereRow({
         </div>
       </span>
     </li>
-  );
-}
-
-function PlannerRow({
-  day,
-  today,
-  gone,
-  entries,
-  onBook,
-  onOpen,
-}: {
-  day: AgendaView["week"][number];
-  today: boolean;
-  gone: number;
-  entries: EntryView[];
-  onBook: (s: Slot) => void;
-  onOpen: (e: EntryView) => void;
-}) {
-  return (
-    <>
-      <div className={`planner-day ${today ? "today" : ""}`}>{niceDate(day.date, false)}</div>
-      {SLOTS.map((s, i) => {
-        const label = day.slots[i];
-        const id = day.entry_ids[i];
-        const e = id !== null ? entries.find((x) => x.id === id) : undefined;
-        if (i < gone && !e) return <div key={s} className="planner-cell match" />;
-        if (label === "Match") return <div key={s} className="planner-cell match">Match</div>;
-        if (e)
-          return (
-            <button key={s} className={`planner-cell booked k-${e.kind}`} onClick={() => onOpen(e)} data-tip={e.outcome ?? e.invitee_names.slice(0, 8).join(", ")}>
-              {e.routine && <i className="routine-dot" />}
-              {e.title}
-            </button>
-          );
-        return (
-          <button key={s} className="planner-cell free" onClick={() => onBook(s)} aria-label={`Book ${SLOT_TITLE[s].toLowerCase()}`}>
-            +
-          </button>
-        );
-      })}
-    </>
   );
 }

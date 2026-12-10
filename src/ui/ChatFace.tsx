@@ -4,6 +4,7 @@ import { useStudioArt } from "../studio/art";
 import HoverCard from "./HoverCard";
 import { EntityCardView, loadEntityCard, type EntityCardData } from "./EntityCard";
 import { useGameNav } from "./GameNav";
+import { userAvatarLabel } from "../talk/chatHelpers";
 import "./chatface.css";
 
 /** How someone took a line: -2 angry, -1 unhappy, 0 neutral, +1 pleased, +2 delighted. */
@@ -103,15 +104,25 @@ export default function ChatFace({
   const person = !!who && who.kind !== "user";
   const fallback = person ? standing(card?.mood ?? card?.trust ?? null) : null;
   const r: Reaction | null = reaction === null ? null : reaction === undefined ? fallback : toReaction(reaction);
-  const bg = card?.kit?.primary ?? (who?.kind === "user" ? "var(--accent)" : who?.kind === "journalist" ? "#3a4250" : "#4a5566");
-  const fg = card?.kit?.secondary ?? "#fff";
+  const isUser = who?.kind === "user";
+  const bg = card?.kit?.primary ?? (isUser ? "var(--accent)" : who?.kind === "journalist" ? "#3a4250" : "#4a5566");
+  const fg = card?.kit?.secondary ?? (isUser ? "var(--accent-text, #060912)" : "#fff");
+  const userChip = isUser ? userAvatarLabel(name) : null;
   const mood = r === null ? "" : `, ${REACTION_WORD[r].toLowerCase()}`;
-  const label = `${name}${mood}`;
+  const label = `${userChip ? userChip.title : name}${mood}`;
   const inner = art ? (
     <img src={art.url} alt="" style={{ objectPosition: `${art.focus[0]}% ${art.focus[1]}%` }} draggable={false} />
   ) : (
-    <span className="cf-initials" style={{ background: bg, color: fg, fontSize: Math.max(9, size * (who?.kind === "user" ? 0.3 : 0.36)) }}>
-      {who?.kind === "user" ? "You" : initials(name)}
+    <span
+      className="cf-initials"
+      style={{
+        background: bg,
+        color: fg,
+        fontWeight: 700,
+        fontSize: Math.max(9, size * (userChip ? (userChip.isInitials ? 0.36 : 0.3) : 0.36)),
+      }}
+    >
+      {userChip ? userChip.text : initials(name)}
     </span>
   );
   const ring = r === null ? "none" : String(r);
