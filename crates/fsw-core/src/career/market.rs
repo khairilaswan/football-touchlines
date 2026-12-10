@@ -3131,9 +3131,16 @@ fn refuses_renewal(world: &World, career: &Career, club: Id, p: &Player) -> Opti
     if career.talk.mood(p.id) <= -50 {
         return Some(format!("{name} is unhappy here and will not sign a new deal."));
     }
+    let club_obj = world.club(club);
+    let club_rep = club_obj.map(|c| c.reputation).unwrap_or(50);
+    let club_tier = club_obj.map(|c| c.tier).unwrap_or(4);
+    let in_euro = career.season.euro.iter().any(|c| c.entrants.contains(&club));
+    // Generational stars already at top-flight European superpowers do not
+    // refuse renewal claiming they want to "play at a higher level".
+    let elite_club = club_tier == 1 && (club_rep >= 84 || (club_rep >= 78 && in_euro));
     let level = first_eleven_level(world, club);
     let mut rng = Rng::new(career.seed ^ hash_str(&format!("renew-{}-{}", p.id, career.season.year)));
-    if f64::from(p.ability) > level + 10.0 && p.hidden.personality.ambition > 60 && rng.chance(0.6) {
+    if !elite_club && f64::from(p.ability) > level + 10.0 && p.hidden.personality.ambition > 60 && rng.chance(0.6) {
         return Some(format!("{name} wants to play at a higher level and will not sign a new deal."));
     }
     None
@@ -3141,9 +3148,9 @@ fn refuses_renewal(world: &World, career: &Career, club: Id, p: &Player) -> Opti
 
 /// First of the month: clubs the AI runs offer their key players new
 /// contracts in the last 18 months of the old ones, as real clubs do, rather
-/// than letting them walk into a pre-contract. Key players are a club's best
-/// 14 seniors, under 30 (under 33 for its best three). A player who refuses
-/// leaves when his contract runs out.
+/// than letting them walk into a pre-contract. Age cutoffs scale by role
+/// (goalkeepers and top starters earn extensions well into their thirties).
+/// A player who refuses leaves when his contract runs out.
 pub fn ai_renewals(world: &mut World, career: &mut Career) {
     let today = career.date;
     let ranks = all_ranks(world);
@@ -3161,7 +3168,16 @@ pub fn ai_renewals(world: &mut World, career: &mut Career) {
                 continue;
             }
             let age = world.age(&p.person);
-            if age >= if rank < 3 { 33 } else { 30 } {
+            let max_age = if p.position == Position::GK {
+                if rank < 11 { 37 } else { 35 }
+            } else if rank < 5 {
+                35
+            } else if rank < 11 {
+                33
+            } else {
+                31
+            };
+            if age >= max_age {
                 continue;
             }
             if career.market.ai_refused.contains(&pid) || has_pre_contract(career, pid) || busy(career, pid) {
@@ -3184,15 +3200,16 @@ pub fn ai_renewals(world: &mut World, career: &mut Career) {
         if terms.wage_weekly - current > wage_room(world, club) {
             continue;
         }
-        // The signing-on and the agent's fee come out of the transfer budget,
-        // as they would on a signing.
+        // The signing-on and the agent's fee come out of the transfer budget
+        // when available, or directly from healthy cash reserves so solvent
+        // clubs do not lose core players just because TB is low.
         let fee = renewal_agent_fee(world, &p, terms.wage_weekly);
         let upfront = terms.signing_bonus + fee;
         let Some(c) = world.clubs.iter_mut().find(|c| c.id == club) else { continue };
-        if upfront > c.finances.transfer_budget.max(0) {
+        if upfront > c.finances.transfer_budget.max(0) && upfront > c.finances.balance / 5 {
             continue;
         }
-        c.finances.transfer_budget -= upfront;
+        c.finances.transfer_budget = (c.finances.transfer_budget - upfront).max(0);
         write_renewal(world, career, club, pid, &terms, ContractTerms::default(), fee);
     }
 }
@@ -3311,22 +3328,22 @@ fn ai_plan(world: &World, career: &Career, club: Id, window: bool, ranks: &BTree
     let club_ins = career.clubs.get(&club).map(|cs| &cs.tactic.instructions);
     let n = seniors.len().clamp(1, 11);
     let level = seniors.iter().take(n).map(|p| f64::from(p.ability)).sum::<f64>() / n as f64;
-    let need = need_position_for_club(career, club, &seniors, level);
-    let Some((pos, upgrade)) = need else { return plan };
     let budget = club_obj.map(|c| c.finances.transfer_budget).unwrap_or(0).max(0);
+    let rep_level = (f64::from(club_rep) - 4.0).clamp(50.0, 86.0);
+    let need = need_position_for_club(career, club, &seniors, level, rep_level, budget);
+    let Some((pos, upgrade)) = need else { return plan };
     let max_fee = if budget > 500_000 { budget * 88 / 100 } else { budget };
     let rich_buyer = tier <= 2 && budget >= 20_000_000;
+    let in_euro = career.season.euro.iter().any(|c| c.entrants.contains(&club));
+    let euro_bonus = if in_euro { 6 } else { 0 };
     let today = career.date;
     let (mut lo, mut hi) = if upgrade { (level + 1.0, level + 9.0) } else { (level - 6.0, level + 4.0) };
     // A wealthy high-reputation club whose squad dipped searches up to its
     // true reputation bracket so fallen giants actively reinvest.
-    if budget >= 25_000_000 {
-        let rep_level = (f64::from(club_rep) - 4.0).clamp(50.0, 86.0);
-        if rep_level > level {
-            hi = hi.max(rep_level + 4.0);
-            if upgrade {
-                lo = lo.max(level + 2.0);
-            }
+    if budget >= 25_000_000 && rep_level > level {
+        hi = hi.max(rep_level + 4.0);
+        if upgrade {
+            lo = lo.max(level + 2.0);
         }
     }
     if identity == ClubIdentity::Developer {
@@ -3349,7 +3366,7 @@ fn ai_plan(world: &World, career: &Career, club: Id, window: bool, ranks: &BTree
             }
         })
         .unwrap_or_default();
-    let mut cands: Vec<(f64, Id, DealKind)> = Vec::new();
+    let mut cands: Vec<(f64, usize, DealKind)> = Vec::new();
     // Only skip players already locked into an Agreed move or already in talks with THIS club.
     let busy_now: std::collections::HashSet<Id> = career
         .market
@@ -3358,7 +3375,7 @@ fn ai_plan(world: &World, career: &Career, club: Id, window: bool, ranks: &BTree
         .filter(|d| d.open() && (d.stage == Stage::Agreed || d.to == club))
         .map(|d| d.player_id)
         .collect();
-    for p in &world.players {
+    for (idx, p) in world.players.iter().enumerate() {
         if p.club_id == Some(club) || p.loan.is_some() {
             continue;
         }
@@ -3453,16 +3470,17 @@ fn ai_plan(world: &World, career: &Career, club: Id, window: bool, ranks: &BTree
                 2.0
             };
             let score = a + free_bonus + id_age_pot + fit_bonus + form_bonus + geo_bonus + shortlist_bonus;
-            cands.push((score, p.id, DealKind::Free));
+            cands.push((score, idx, DealKind::Free));
             continue;
         };
         if !window && !pre_contract_allowed_for(world, p, club, today) {
             continue;
         }
-        if let Some(owner_club) = world.club(owner) {
-            if Some(owner_club.competition_id) == club_comp {
+        let owner_club = world.club(owner);
+        if let Some(oc) = owner_club {
+            if Some(oc.competition_id) == club_comp {
                 geo_bonus += 0.8;
-            } else if !club_nation.is_empty() && !owner_club.nation.is_empty() && owner_club.nation != club_nation && tier >= 3 {
+            } else if !club_nation.is_empty() && !oc.nation.is_empty() && oc.nation != club_nation && tier >= 3 {
                 geo_bonus -= 1.8;
             }
         }
@@ -3503,6 +3521,33 @@ fn ai_plan(world: &World, career: &Career, club: Id, window: bool, ranks: &BTree
             continue;
         }
         let listed = career.market.listed.contains(&p.id) || career.market.loan_listed.contains(&p.id);
+        // Fast O(1) interest pre-filter so unreachable superstars do not crowd
+        // out realistically willing targets before exact verification below.
+        let mut drop_penalty = 0.0;
+        if kind != DealKind::Loan {
+            if let Some(oc) = owner_club {
+                let mood = career.talk.mood(p.id);
+                let unhappy = mood <= -20;
+                if let Some(started) = p.contract.as_ref().and_then(|c| c.terms.started) {
+                    let days_here = started.days_until(today);
+                    let big_jump = i32::from(club_rep) >= i32::from(oc.reputation) + 15;
+                    if (0..120).contains(&days_here) && !listed && !unhappy && !big_jump {
+                        continue;
+                    }
+                }
+                let home_bonus = if !club_nation.is_empty() && club_nation == p.person.nationality { 6 } else { 0 };
+                let escape_bonus = if listed || unhappy { 16 } else if mood <= -10 { 8 } else { 0 };
+                let eff_buyer_rep = i32::from(club_rep) + euro_bonus + home_bonus + 4 + escape_bonus;
+                let drop = i32::from(oc.reputation) - eff_buyer_rep;
+                let hard_wall = if listed || unhappy { 38 } else { 25 };
+                if drop > hard_wall {
+                    continue;
+                }
+                if drop > 8 {
+                    drop_penalty = (drop - 8) as f64 * 0.45;
+                }
+            }
+        }
         let ffp_bargain = is_ffp_stressed(world, career, owner);
         let clause_snipe = clause.is_some_and(|b| b <= max_fee && (b as f64) <= (p.value as f64 * career.market.inflation * 0.92));
         let cost_weight = match identity {
@@ -3515,6 +3560,7 @@ fn ai_plan(world: &World, career: &Career, club: Id, window: bool, ranks: &BTree
         let loan_penalty = if kind == DealKind::Loan && rich_buyer && upgrade { -1.5 } else { 0.0 };
         let score = a
             - (price as f64 / max_fee.max(1) as f64) * cost_weight
+            - drop_penalty
             + perm_starter_bonus
             + loan_penalty
             + if listed { if identity == ClubIdentity::BargainHunter { 3.5 } else { 2.0 } } else { 0.0 }
@@ -3526,11 +3572,29 @@ fn ai_plan(world: &World, career: &Career, club: Id, window: bool, ranks: &BTree
             + form_bonus
             + geo_bonus
             + shortlist_bonus;
-        cands.push((score, p.id, kind));
+        cands.push((score, idx, kind));
     }
-    cands.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap().then(a.1.cmp(&b.1)));
-    cands.truncate(5);
-    plan.targets = cands.into_iter().map(|(_, id, kind)| (id, kind)).collect();
+    cands.sort_by(|a, b| {
+        b.0.partial_cmp(&a.0)
+            .unwrap_or(std::cmp::Ordering::Equal)
+            .then(world.players[a.1].id.cmp(&world.players[b.1].id))
+    });
+    let mut picked: Vec<(Id, DealKind)> = Vec::with_capacity(5);
+    for (_, idx, kind) in cands.into_iter().take(60) {
+        let p = &world.players[idx];
+        let ok = if kind == DealKind::Loan {
+            p.club_id.is_none_or(|from| super::extra::registration::loan_check(world, p, from, club).is_ok())
+        } else {
+            player_interest(world, career, club, p).is_ok()
+        };
+        if ok {
+            picked.push((p.id, kind));
+            if picked.len() >= 5 {
+                break;
+            }
+        }
+    }
+    plan.targets = picked;
     plan
 }
 
@@ -3546,8 +3610,9 @@ pub(crate) fn recruitment_briefing(world: &World, career: &Career, club: Id) -> 
     let n = seniors.len().clamp(1, 11);
     let level = seniors.iter().take(n).map(|p| f64::from(p.ability)).sum::<f64>() / n as f64;
     let budget = world.club(club).map(|c| c.finances.transfer_budget).unwrap_or(0).max(0);
+    let rep_level = (f64::from(world.club(club).map(|c| c.reputation).unwrap_or(50)) - 4.0).clamp(50.0, 86.0);
     let room = wage_room(world, club).max(0);
-    if let Some((pos, upgrade)) = need_position_for_club(career, club, &seniors, level) {
+    if let Some((pos, upgrade)) = need_position_for_club(career, club, &seniors, level, rep_level, budget) {
         let kind = if upgrade { "first-team upgrade" } else { "squad depth" };
         out.push(format!(
             "- Squad recruitment priority: {pos:?} ({kind}). Transfer budget: {}, spare wage room: {}/wk.",
@@ -3671,7 +3736,8 @@ fn ai_apply(world: &mut World, career: &mut Career, club: Id, plan: AiPlan, rng:
     if free.is_empty() {
         return;
     }
-    // Weighted pick favouring the #1 and #2 ranked targets decisively.
+    // Weighted pick favouring the #1 and #2 ranked targets decisively, falling
+    // through the shortlist if the chosen offer cannot proceed.
     let r = rng.f64();
     let idx = if r < 0.50 || free.len() == 1 {
         0
@@ -3680,8 +3746,12 @@ fn ai_apply(world: &mut World, career: &mut Career, club: Id, plan: AiPlan, rng:
     } else {
         (rng.range_u32(2, free.len() as u32 - 1) as usize).min(free.len() - 1)
     };
-    let (pid, kind) = free[idx];
-    let _ = ai_offer(world, career, club, pid, kind, rng);
+    for offset in 0..free.len() {
+        let (pid, kind) = free[(idx + offset) % free.len()];
+        if ai_offer(world, career, club, pid, kind, rng).is_ok() {
+            break;
+        }
+    }
 }
 
 /// A club asked to look at a player (a scout's report or an agent's pitch):
@@ -4266,8 +4336,8 @@ pub fn squad_need(world: &World, club: Id) -> Option<Position> {
     need_position(&seniors, first_eleven_level(world, club)).map(|(p, _)| p)
 }
 
-/// Formation-, injury-, and domino-aware squad need for a specific club.
-fn need_position_for_club(career: &Career, club: Id, seniors: &[&Player], level: f64) -> Option<(Position, bool)> {
+/// Formation-, injury-, budget-, and domino-aware squad need for a specific club.
+fn need_position_for_club(career: &Career, club: Id, seniors: &[&Player], level: f64, target_level: f64, budget: i64) -> Option<(Position, bool)> {
     const MAX_SENIOR_GKS: usize = 3;
     let today = career.date;
     let senior_gks = seniors.iter().filter(|p| p.position == Position::GK).count();
@@ -4294,32 +4364,43 @@ fn need_position_for_club(career: &Career, club: Id, seniors: &[&Player], level:
     if slot_counts.is_empty() {
         return need_position(&available, level);
     }
-    let mut wanted: Vec<(Position, i32)> = Vec::new();
+    let mut wanted: Vec<(Position, i32, i32)> = Vec::new();
     for (pos, starters) in slot_counts {
         let depth = match pos {
             Position::GK => 2,
             Position::CB => (starters * 2).clamp(3, 5),
             _ => (starters * 2).clamp(2, 4),
         };
-        wanted.push((pos, depth));
+        wanted.push((pos, depth, starters));
     }
     let gaps: Vec<(Position, i32)> = wanted
         .iter()
-        .map(|&(pos, n)| (pos, available.iter().filter(|p| p.position == pos).count() as i32 - n))
+        .map(|&(pos, n, _)| (pos, available.iter().filter(|p| p.position == pos).count() as i32 - n))
         .collect();
     if let Some(&(pos, gap)) = gaps.iter().min_by_key(|(_, g)| *g) {
         if gap < 0 && (pos != Position::GK || senior_gks < MAX_SENIOR_GKS) {
             return Some((pos, false));
         }
     }
+    // Wealthy clubs (and hollowed-out giants below their reputation bracket)
+    // actively upgrade their weakest starting slot instead of idling when the
+    // XI happens to be evenly mediocre or evenly balanced.
+    let upgrade_ceiling = if budget >= 10_000_000 {
+        (level - 3.0).max(target_level.min(86.0))
+    } else {
+        level - 3.0
+    };
     let mut weakest: Option<(Position, f64)> = None;
-    for &(pos, _) in &wanted {
+    for &(pos, _, starters) in &wanted {
         if pos == Position::GK && senior_gks >= MAX_SENIOR_GKS {
             continue;
         }
-        let best = available.iter().filter(|p| p.position == pos).map(|p| f64::from(p.ability)).fold(0.0, f64::max);
-        if best < level - 3.0 && weakest.map(|(_, b)| best < b).unwrap_or(true) {
-            weakest = Some((pos, best));
+        let mut by_pos: Vec<f64> = available.iter().filter(|p| p.position == pos).map(|p| f64::from(p.ability)).collect();
+        by_pos.sort_by(|a, b| b.partial_cmp(a).unwrap_or(std::cmp::Ordering::Equal));
+        let slot_idx = (starters.max(1) as usize) - 1;
+        let starter_ability = by_pos.get(slot_idx).copied().unwrap_or(0.0);
+        if starter_ability < upgrade_ceiling && weakest.map(|(_, b)| starter_ability < b).unwrap_or(true) {
+            weakest = Some((pos, starter_ability));
         }
     }
     weakest.map(|(p, _)| (p, true))

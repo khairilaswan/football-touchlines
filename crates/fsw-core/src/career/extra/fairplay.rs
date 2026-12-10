@@ -259,6 +259,16 @@ pub fn monthly(world: &World, career: &mut Career) {
     }
 }
 
+/// A club is shielded from escalating into a transfer embargo or points
+/// deduction when either (a) it kept its loss within the allowance while
+/// holding healthy reserves, or (b) its liquid bank balance comfortably dwarfs
+/// its operating loss so it is nowhere near financial distress.
+fn is_cash_safe(balance: i64, rev: i64, ls: i64, al: i64) -> bool {
+    let within_loss = ls <= al && balance >= (rev / 2).max(25_000_000);
+    let deep_reserves = balance >= 150_000_000 && balance >= ls.max(0).saturating_mul(5);
+    within_loss || deep_reserves
+}
+
 /// The end-of-season judgement, made before the ledgers are cleared.
 pub fn season_end(world: &mut World, career: &mut Career) {
     career.extra.fairplay.deductions.clear();
@@ -273,7 +283,7 @@ pub fn season_end(world: &mut World, career: &mut Career) {
         let rev = revenue(&l);
         let (w, ls, al) = (wage_pct(&l), loss(&l), allowed_loss(&l));
         let balance = world.club(club).map(|c| c.finances.balance).unwrap_or(0);
-        let cash_safe = ls <= al && balance >= (rev / 2).max(25_000_000);
+        let cash_safe = is_cash_safe(balance, rev, ls, al);
         let sev = match classify_breach(rev, w, limit, ls, al) {
             Severity::None => Severity::None,
             _ if cash_safe => Severity::Minor,
@@ -351,7 +361,7 @@ pub fn season_end(world: &mut World, career: &mut Career) {
         }
         let limit = wage_limit(world, club);
         let (w, ls, al) = (wage_pct(&l), loss(&l), allowed_loss(&l));
-        let cash_safe = ls <= al && balance >= (rev / 2).max(25_000_000);
+        let cash_safe = is_cash_safe(balance, rev, ls, al);
         let sev = match classify_breach(rev, w, limit, ls, al) {
             Severity::None => Severity::None,
             _ if cash_safe => Severity::Minor,

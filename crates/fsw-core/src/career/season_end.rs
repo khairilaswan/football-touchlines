@@ -427,7 +427,14 @@ pub(super) fn rollover(world: &mut World, career: &mut Career, pack: &Pack) {
         } else if reserve {
             age <= 22 && (potential >= median(club) + 2 || ability + 8 >= median(club)) && rng.chance(AI_RENEW())
         } else if club == user {
-            ability + 4 >= median(club) && age < 34
+            let max_age = if pos == Position::GK {
+                37
+            } else if ability >= key_level(club) {
+                35
+            } else {
+                34
+            };
+            ability + 4 >= median(club) && age < max_age
         } else if career.market.ai_refused.contains(&pid) {
             // He turned down a new deal during the season.
             false
@@ -448,7 +455,16 @@ pub(super) fn rollover(world: &mut World, career: &mut Career, pack: &Pack) {
             if !fits {
                 going_rate.insert(pid);
             }
-            age < 33 && ability + 6 >= median(club) && (fits || stretch) && rng.chance(AI_RENEW())
+            let max_age = if pos == Position::GK {
+                if ability >= key_level(club) { 38 } else { 36 }
+            } else if ability >= key_level(club) {
+                35
+            } else if ability >= median(club) {
+                33
+            } else {
+                31
+            };
+            age < max_age && ability + 6 >= median(club) && (fits || stretch) && rng.chance(AI_RENEW())
         };
         let tier = club_tier.get(&club).copied().unwrap_or(4);
         let p = &mut world.players[i];
@@ -462,7 +478,7 @@ pub(super) fn rollover(world: &mut World, career: &mut Career, pack: &Pack) {
                 1
             };
             if let Some(c) = p.contract.as_mut() {
-                c.expires = crate::date::Date::new(today.year + years - 1, 6, 30);
+                c.expires = crate::date::Date::new(today.year + years, 6, 30);
                 if going_rate.contains(&p.id) {
                     c.wage_weekly = wage_for(tier, p.ability) * 9 / 10;
                 } else if !youth && !reserve {

@@ -979,8 +979,14 @@ pub(crate) fn start_season(world: &mut World, career: &mut Career, year: i32, sh
                 c.finances.transfer_budget = 0;
             } else {
                 let default_tb = transfer_budget(c.finances.balance, income, 0.35, 0.12);
-                if !career.seat.owner || c.finances.transfer_budget <= 0 {
+                if !career.seat.owner {
                     c.finances.transfer_budget = default_tb;
+                } else {
+                    // Keep any higher manual Owner-Manager allocation (capped
+                    // safely to available cash), while lifting small leftover
+                    // budgets back to the club's seasonal default each summer.
+                    let cap = (c.finances.balance.saturating_mul(80) / 100).max(default_tb);
+                    c.finances.transfer_budget = c.finances.transfer_budget.min(cap).max(default_tb);
                 }
             }
             let min_wage = (current_w * 110 / 100 / 50 * 50).max(1_000);
@@ -996,7 +1002,7 @@ pub(crate) fn start_season(world: &mut World, career: &mut Career, year: i32, sh
             };
             if !career.seat.owner {
                 c.finances.wage_budget_weekly = target_wage.max(min_wage);
-            } else if c.finances.balance >= 0 && c.finances.wage_budget_weekly < current_w {
+            } else if c.finances.balance >= 0 && c.finances.wage_budget_weekly < min_wage {
                 c.finances.wage_budget_weekly = target_wage.max(min_wage);
             }
         }
