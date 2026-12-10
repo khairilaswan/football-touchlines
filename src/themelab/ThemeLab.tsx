@@ -35,6 +35,7 @@ import "./themeLab.css";
 
 interface ThemeLabProps {
   onOpenSceneLab?: () => void;
+  onOpenV4Preview?: () => void;
   onBack?: () => void;
 }
 
@@ -45,7 +46,7 @@ const MENTALITIES: { id: MentalityKey; label: string; note: string }[] = [
   { id: "high-press", label: "High Press", note: "Aggressive counter-press in final third" },
 ];
 
-export default function ThemeLab({ onOpenSceneLab, onBack }: ThemeLabProps) {
+export default function ThemeLab({ onOpenSceneLab, onOpenV4Preview, onBack }: ThemeLabProps) {
   const [prefs, savePrefs] = usePrefs();
   const [optionsOpen, setOptionsOpen] = useState(false);
 
@@ -211,6 +212,11 @@ export default function ThemeLab({ onOpenSceneLab, onBack }: ThemeLabProps) {
         </nav>
 
         <div className="tl-topbar-action">
+          {onOpenV4Preview && (
+            <button type="button" className="tl-ghost-btn" onClick={onOpenV4Preview}>
+              V4 Game
+            </button>
+          )}
           <button
             type="button"
             className="tl-primary-btn tl-options-btn"

@@ -43,6 +43,7 @@ const PlayerCompareDialog = lazy(() => import("../../ui/PlayerCompareDialog"));
 const DeadlineDayDialog = lazy(() => import("./DeadlineDayDialog"));
 import { talkKindFor } from "../../npc/talkKind";
 import { commsApi } from "../../comms/api";
+import { backdropForTab } from "./v4BroadcastHelpers";
 import { NameIndexProvider } from "../../comms/names";
 import { NpcCardDialog } from "../../npc/NpcCard";
 import ChatDialog from "./ChatDialog";
@@ -935,7 +936,14 @@ export default function CareerScreen({
     <CareerModuleProvider value={moduleCtx}>
     <ContextMenu onNavigate={(t) => setTab(t as Tab)} ownPlayerIds={ownPlayerIds} onToast={setStepNote} />
     <NameIndexProvider refresh={refresh}>
-    <div className={`shell career ${isV3Topbar ? "v3-shell" : ""} ${isV3Sidebar ? "v3-sidebar-shell" : ""} density-${shell.contentDensity} ${liveEditActive ? "has-live-edit" : ""} ${chatDockedLayout ? "chat-docked" : ""}`} style={shellVars}>
+    <div className={`shell career ${isV3Topbar ? "v3-shell" : ""} ${isV3Sidebar ? "v3-sidebar-shell" : ""} ${prefs.uiVersion === "v4" ? "v4-broadcast-shell" : ""} density-${shell.contentDensity} ${liveEditActive ? "has-live-edit" : ""} ${chatDockedLayout ? "chat-docked" : ""}`} style={shellVars}>
+      {prefs.uiVersion === "v4" && (
+        <div className="v4-studio-backdrop" aria-hidden="true">
+          <img src={backdropForTab(tab)} alt="" className="v4-studio-photo" />
+          <div className="v4-studio-beams" />
+          <div className="v4-studio-carbon" />
+        </div>
+      )}
       {!isV3Topbar && (
       <aside className="sidebar">
         {shell.showClubBrand && (

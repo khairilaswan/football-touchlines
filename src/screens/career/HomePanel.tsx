@@ -14,6 +14,7 @@ import ChatDialog from "./ChatDialog";
 import LeagueTable from "./LeagueTable";
 import PortalV2 from "./PortalV2";
 import PortalV3 from "./PortalV3";
+import PortalV4 from "./PortalV4";
 
 function confidenceWord(c: number) {
   if (c >= 80) return "Delighted";
@@ -44,7 +45,7 @@ type HomePanelProps = {
 export default function HomePanel(props: HomePanelProps) {
   const [prefs] = usePrefs();
   if (prefs.uiVersion === "v4") {
-    return prefs.v4Layout === "portal" ? <PortalV3 {...props} /> : <PortalV2 {...props} />;
+    return prefs.v4Layout === "portal" ? <PortalV4 {...props} /> : <PortalV2 {...props} />;
   }
   if (prefs.uiVersion === "v3") {
     return prefs.v3Layout === "portal" ? <PortalV3 {...props} /> : <PortalV2 {...props} />;

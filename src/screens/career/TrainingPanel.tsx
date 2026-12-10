@@ -19,6 +19,8 @@ import Modal from "../../ui/Modal";
 import "./tactics/analysis.css";
 import { COLUMNS, KEEPING, TIPS } from "./PlayerProfile";
 import { FreshnessTag } from "./SquadPanel";
+import { usePrefs } from "../../ui/prefs";
+import { computeTrainingReadiness } from "./v4BroadcastHelpers";
 
 type View = "plan" | "squad" | "coaches" | "report";
 
@@ -108,6 +110,8 @@ export default function TrainingPanel({
   onPlayer?: (id: Id) => void;
   team?: "senior" | "reserve" | "youth";
 }) {
+  const [prefs] = usePrefs();
+  const isV4 = prefs.uiVersion === "v4";
   const [view, setView] = useState<TrainingView | null>(null);
   const [catalogue, setCatalogue] = useState<Catalogue | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -148,16 +152,58 @@ export default function TrainingPanel({
   const player = view.players.find((p) => p.id === picked) ?? null;
 
   const isSubTeam = !!team && team !== "senior";
+  const readiness = computeTrainingReadiness(view);
 
   return (
-    <div className="training">
+    <div className={`training ${isV4 ? "v4-training-screen" : ""}`}>
+      {isV4 && (
+        <section className="v4-screen-hero v4-training-hero" aria-label="Training Ground broadcast telemetry">
+          <div className="v4-hero-top">
+            <div>
+              <span className="v4-hero-kicker">TRAINING COMPLEX · {view.formation}</span>
+              <h1 className="v4-hero-title">{isSubTeam ? `${label(team!)} Training` : "Training Ground"}</h1>
+              <p className="muted small" style={{ margin: "2px 0 0" }}>
+                {view.delegate ? "Coach-led schedule" : "Manager-led schedule"} · {view.plan_name} · {label(view.intensity)} intensity
+              </p>
+            </div>
+            <span className={`v4-hero-ribbon ${readiness.statusTone === "crimson" ? "is-live" : ""}`}>
+              <span>{readiness.statusLabel}</span>
+            </span>
+          </div>
+
+          <div className="v4-kpi-grid">
+            <div className="v4-kpi-card tone-volt">
+              <span className="v4-kpi-label">Tactical Familiarity</span>
+              <strong className="v4-kpi-val">{readiness.familiarityPct}%</strong>
+              <span className="v4-kpi-sub">{view.formation} shape drill</span>
+            </div>
+            <div className="v4-kpi-card tone-cyan">
+              <span className="v4-kpi-label">Squad Cohesion</span>
+              <strong className="v4-kpi-val">{readiness.cohesionPct}%</strong>
+              <span className="v4-kpi-sub">Dressing room chemistry</span>
+            </div>
+            <div className="v4-kpi-card tone-gold">
+              <span className="v4-kpi-label">Match Sharpness</span>
+              <strong className="v4-kpi-val">{readiness.avgSharpnessPct}%</strong>
+              <span className="v4-kpi-sub">Condition {readiness.avgConditionPct}% avg</span>
+            </div>
+            <div className="v4-kpi-card tone-crimson">
+              <span className="v4-kpi-label">Load &amp; Injuries</span>
+              <strong className="v4-kpi-val">{readiness.atRiskCount} risk</strong>
+              <span className="v4-kpi-sub">{readiness.injuredCount} currently injured</span>
+            </div>
+          </div>
+        </section>
+      )}
       <div className="page-head">
+        {!isV4 && (
         <div>
           {!isSubTeam && <h1>Training</h1>}
           <p className="muted">
             {view.delegate ? "Your coach is running training" : "You are running training"} · {view.plan_name} · {label(view.intensity)} intensity
           </p>
         </div>
+        )}
         <span className="spacer" />
         {error && <span className="error small">{error}</span>}
       </div>

@@ -8,6 +8,7 @@ import WorldScreen from "./screens/WorldScreen";
 import CareerScreen from "./screens/career/CareerScreen";
 import SceneLab from "./scenelab/SceneLab";
 import ThemeLab from "./themelab/ThemeLab";
+import V4GamePreview from "./screens/career/V4GamePreview";
 
 export default function App() {
   const [world, setWorld] = useState<WorldSummary | null>(null);
@@ -17,15 +18,19 @@ export default function App() {
   /** Show the first-day tour when the career opens. */
   const [tour, setTour] = useState(false);
   const [prefs] = usePrefs();
-  const initialLab =
+  const initialLab: "theme" | "scene" | "v4" =
     typeof window !== "undefined" && new URLSearchParams(window.location.search).get("scene-lab") === "1"
       ? "scene"
-      : "theme";
-  const [browserLab, setBrowserLab] = useState<"theme" | "scene">(initialLab);
+      : typeof window !== "undefined" && new URLSearchParams(window.location.search).get("v4-preview") === "1"
+        ? "v4"
+        : "theme";
+  const [browserLab, setBrowserLab] = useState<"theme" | "scene" | "v4">(initialLab);
   const forceSceneLab =
     typeof window !== "undefined" && new URLSearchParams(window.location.search).get("scene-lab") === "1";
   const forceThemeLab =
     typeof window !== "undefined" && new URLSearchParams(window.location.search).get("theme-lab") === "1";
+  const forceV4Preview =
+    typeof window !== "undefined" && new URLSearchParams(window.location.search).get("v4-preview") === "1";
 
   useEffect(() => {
     void refreshLayoutState();
@@ -45,11 +50,19 @@ export default function App() {
     return () => window.removeEventListener("contextmenu", blockBrowserMenu);
   }, []);
 
-  if (!inDesktop || forceSceneLab || forceThemeLab) {
+  if (!inDesktop || forceSceneLab || forceThemeLab || forceV4Preview) {
     if (browserLab === "scene") {
       return <SceneLab standaloneBrowser={!inDesktop} onBack={() => setBrowserLab("theme")} />;
     }
-    return <ThemeLab onOpenSceneLab={() => setBrowserLab("scene")} />;
+    if (browserLab === "v4") {
+      return <V4GamePreview onBackToThemeLab={() => setBrowserLab("theme")} />;
+    }
+    return (
+      <ThemeLab
+        onOpenSceneLab={() => setBrowserLab("scene")}
+        onOpenV4Preview={() => setBrowserLab("v4")}
+      />
+    );
   }
   const exit = () => {
     setLiveEdit(false);

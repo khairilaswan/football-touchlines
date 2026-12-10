@@ -10,6 +10,8 @@ import PlayerFinder from "../../recruitment/PlayerFinder";
 import { DealCard, ProspectDialog, abilityText } from "./market";
 import { EntityLink } from "../../ui/EntityCard";
 import { ListOrValueChart } from "../../recruitment/ValueScatter";
+import { usePrefs } from "../../ui/prefs";
+import { computeTransfersPulse } from "./v4BroadcastHelpers";
 
 type Sub = "search" | "deals" | "news";
 
@@ -26,6 +28,8 @@ export default function TransfersPanel({
   onChange: () => void;
   onDeadlineDay?: () => void;
 }) {
+  const [prefs] = usePrefs();
+  const isV4 = prefs.uiVersion === "v4";
   const [view, setView] = useState<MarketView | null>(null);
   const [sub, setSub] = useState<Sub>(() => (header.bids_waiting > 0 && !sessionStorage.getItem("fsw.finder") ? "deals" : "search"));
   // The assistant opened the player search with a filter on.
@@ -59,8 +63,68 @@ export default function TransfersPanel({
   const finished = view.deals.filter((d) => d.stage === "done" || d.stage === "collapsed");
   const isDeadline = header.date.endsWith("-08-31") || header.date.endsWith("-01-31");
 
+  const pulse = computeTransfersPulse(view);
+
   return (
     <>
+      {isV4 ? (
+        <section className="v4-screen-hero v4-transfers-hero" aria-label="Transfer Room broadcast overview">
+          <div className="v4-hero-top">
+            <div>
+              <span className="v4-hero-kicker">RECRUITMENT &amp; NEGOTIATIONS</span>
+              <h1 className="v4-hero-title">Transfer Room</h1>
+            </div>
+            <div className="row tight">
+              {onDeadlineDay && isDeadline && (
+                <button
+                  type="button"
+                  className="v4-cta-gloss"
+                  onClick={onDeadlineDay}
+                  data-tip="Enter live hour-by-hour Transfer Deadline Day coverage (09:00 → 23:00)"
+                >
+                  🔥 Enter Deadline Day
+                </button>
+              )}
+              <span className={`v4-hero-ribbon ${pulse.windowOpen ? "is-live" : ""}`}>
+                <span>
+                  {view.window_open && view.window_closes
+                    ? `WINDOW OPEN · CLOSES ${niceDate(view.window_closes, false)}`
+                    : `WINDOW SHUT · OPENS ${niceDate(view.window_opens, false)}`}
+                </span>
+              </span>
+            </div>
+          </div>
+
+          <div className="v4-kpi-grid">
+            <div className="v4-kpi-card tone-volt">
+              <span className="v4-kpi-label">Transfer Budget</span>
+              <strong className="v4-kpi-val"><CountUp value={view.transfer_budget} format={money} /></strong>
+              <span className="v4-kpi-sub">{pulse.windowLabel}</span>
+            </div>
+            <div className="v4-kpi-card tone-cyan">
+              <span className="v4-kpi-label">Wage Headroom</span>
+              <strong className={`v4-kpi-val ${view.wage_room < 0 ? "negative" : ""}`}>
+                <CountUp value={view.wage_room} format={money} />/wk
+              </strong>
+              <div className="v4-meter-bar" aria-label={`Wage budget ${pulse.wageUsedPct}% committed`}>
+                <span style={{ width: `${pulse.wageUsedPct}%` }} />
+              </div>
+              <span className="v4-kpi-sub">{pulse.wageUsedPct}% of {money(view.wage_budget)}/wk used</span>
+            </div>
+            <div className="v4-kpi-card tone-gold">
+              <span className="v4-kpi-label">Active Deals</span>
+              <strong className="v4-kpi-val">{pulse.liveDealsCount}</strong>
+              <span className="v4-kpi-sub">{pulse.finishedDealsCount} completed / closed this window</span>
+            </div>
+            <div className="v4-kpi-card tone-crimson">
+              <span className="v4-kpi-label">Instalments</span>
+              <strong className="v4-kpi-val">{money(view.installments_due_to_us)}</strong>
+              <span className="v4-kpi-sub">In · {money(view.installments_owed)} owed out</span>
+            </div>
+          </div>
+        </section>
+      ) : (
+      <>
       <header className="page-head spread">
         <h1>Transfers</h1>
         <div className="row tight">
@@ -97,6 +161,8 @@ export default function TransfersPanel({
           </strong>
         </div>
       </div>
+      </>
+      )}
       {!view.can_trade && (
         <p className="muted small">
           {header.seat.owner && !header.seat.manager
