@@ -6,16 +6,24 @@ import type {
   LivePlayer,
   LiveSnapshot,
   MatchCommand,
-  MatchPlayer,
   Position,
   Slot,
   SlotPlan,
 } from "../../../types";
 import { api } from "../../../api";
-import { PlanEditor, roleShort, TeamInstructions } from "../tactics/controls";
+import { PlanEditor, roleShort } from "../tactics/controls";
 import { toBoard } from "../tactics/ShapeBoard";
+import TacticsV3Instructions from "../tactics/TacticsV3Instructions";
+import {
+  countActiveRailItems,
+  structuredInPossession,
+  structuredOutOfPossession,
+  structuredTransition,
+} from "../tactics/structuredInstructions";
 import { spotLabel } from "../../../ui/pitchSpots";
-import { autoAssign, energyColour, EnergyMeter, energyTip, SubWord } from "./TouchlineDialog";
+import { autoAssign, energyColour, EnergyMeter, energyTip } from "./TouchlineDialog";
+import "../tactics/tactics-v3.css";
+import "../tactics/roles-fm.css";
 import "./in-match-tactics.css";
 
 type PhaseTab = "ip" | "oop" | "transition";
@@ -41,30 +49,6 @@ function mentalityLabel(v: number): string {
     }
   }
   return best;
-}
-
-const GROUP: Record<Position, string> = {
-  GK: "gk",
-  LB: "def",
-  CB: "def",
-  RB: "def",
-  DM: "mid",
-  CM: "mid",
-  AM: "mid",
-  LW: "att",
-  RW: "att",
-  ST: "att",
-};
-
-function fitBadge(natural: Position, slot: Position): { cls: string; label: string } {
-  if (natural === slot) return { cls: "good", label: "Natural" };
-  if (GROUP[natural] === GROUP[slot]) return { cls: "mid", label: "Can cover" };
-  if ((natural === "GK") !== (slot === "GK")) return { cls: "bad", label: "Out of pos." };
-  return { cls: "low", label: "Unfamiliar" };
-}
-
-function fitRank(natural: Position, slot: Position): number {
-  return natural === slot ? 0 : GROUP[natural] === GROUP[slot] ? 1 : (natural === "GK") !== (slot === "GK") ? 3 : 2;
 }
 
 function lineTone(pos: Position): "gk" | "def" | "mid" | "att" {
@@ -109,13 +93,10 @@ export interface InMatchTacticsV3Props {
   side: number;
   name: (id: Id) => string;
   natural: (id: Id) => Position;
-  bench: MatchPlayer[];
-  subsMade: { off: Id; on: Id; minute: string }[];
-  preselectOff: Id | null;
   initialPhase?: PhaseTab;
-  onSnapshot: (s: LiveSnapshot) => void;
   onCommand: (c: MatchCommand) => Promise<string | null>;
   onFeedback: (msg: string) => void;
+  onOpenSubs?: () => void;
 }
 
 export default function InMatchTacticsV3({
@@ -124,33 +105,26 @@ export default function InMatchTacticsV3({
   side,
   name,
   natural,
-  bench,
-  subsMade,
-  preselectOff,
   initialPhase = "ip",
-  onSnapshot,
   onCommand,
   onFeedback,
+  onOpenSubs,
 }: InMatchTacticsV3Props) {
   const onPitch = useMemo(
     () => snapshot.players.filter((p) => p.team === side && p.on_pitch),
     [snapshot.players, side],
   );
-  const used = useMemo(
-    () => new Set(snapshot.players.filter((p) => p.team === side).map((p) => p.id)),
-    [snapshot.players, side],
-  );
-  const freeBench = useMemo(() => bench.filter((p) => !used.has(p.id)), [bench, used]);
   const subsLeft = snapshot.max_subs - snapshot.subs_used[side];
   const surname = (id: Id) => name(id).split(" ").slice(-1)[0];
 
   const [phaseTab, setPhaseTab] = useState<PhaseTab>(initialPhase);
+  const [editingInstructions, setEditingInstructions] = useState(false);
   const [savedNames, setSavedNames] = useState<string[]>([]);
   useEffect(() => {
     api.tacticView().then((v) => setSavedNames(v.saved)).catch(() => setSavedNames([]));
   }, []);
 
-  // --- Staged tactical state (FM Slide 9 atomic Undo / Cancel / Confirm Changes) ---
+  // --- Staged tactical state (atomic Undo / Cancel / Confirm Changes) ---
   const [instr, setInstr] = useState<Instructions>(snapshot.instructions[side]);
   const [instrDirty, setInstrDirty] = useState(false);
 
@@ -161,11 +135,9 @@ export default function InMatchTacticsV3({
   const [assignment, setAssignment] = useState<(Id | null)[]>([]);
   const [shapeDirty, setShapeDirty] = useState(false);
 
-  const [pairs, setPairs] = useState<[Id, Id][]>([]);
-  const [pickOff, setPickOff] = useState<Id | null>(preselectOff);
   const [roleEdits, setRoleEdits] = useState<Record<number, SlotPlan>>({});
   const [editingPlayer, setEditingPlayer] = useState<Id | null>(null);
-  const [dragPayload, setDragPayload] = useState<{ kind: "pitch" | "bench"; id: Id; slotIdx?: number } | null>(null);
+  const [dragSlotIdx, setDragSlotIdx] = useState<number | null>(null);
   const [hoverSlot, setHoverSlot] = useState<number | null>(null);
   const [applying, setApplying] = useState(false);
 
@@ -208,30 +180,10 @@ export default function InMatchTacticsV3({
   }, [phaseTab, oopLayout, layout, formation, oopFormation, snapshot.formation, side, assignment, onPitch]);
 
   const byPitchId = useMemo(() => new Map(onPitch.map((p) => [p.id, p])), [onPitch]);
-  const byBenchId = useMemo(() => new Map(bench.map((p) => [p.id, p])), [bench]);
 
   const effectivePlan = (p: LivePlayer): SlotPlan => roleEdits[p.id] ?? planOf(p);
   const roleEditCount = Object.keys(roleEdits).length;
-  const totalChanges = (instrDirty ? 1 : 0) + (shapeDirty ? 1 : 0) + pairs.length + roleEditCount;
-
-  const posOf = (id: Id): Position => byPitchId.get(id)?.position ?? natural(id);
-
-  const benchSorted = useMemo(() => {
-    if (pickOff === null) return freeBench;
-    return [...freeBench].sort(
-      (a, b) => fitRank(a.natural_position, posOf(pickOff)) - fitRank(b.natural_position, posOf(pickOff)),
-    );
-  }, [freeBench, pickOff, byPitchId]);
-
-  const queueSub = (offId: Id, onId: Id) => {
-    if (pairs.some(([o, n]) => o === offId || n === onId)) return;
-    if (pairs.length >= subsLeft) {
-      onFeedback("No substitutions remaining.");
-      return;
-    }
-    setPairs((prev) => [...prev, [offId, onId]]);
-    setPickOff(null);
-  };
+  const totalChanges = (instrDirty ? 1 : 0) + (shapeDirty ? 1 : 0) + roleEditCount;
 
   const swapSlots = (a: number, b: number) => {
     if (a === b) return;
@@ -257,8 +209,6 @@ export default function InMatchTacticsV3({
       ),
     );
     setShapeDirty(false);
-    setPairs([]);
-    setPickOff(null);
     setRoleEdits({});
     setEditingPlayer(null);
   };
@@ -276,7 +226,44 @@ export default function InMatchTacticsV3({
               if (lp) return effectivePlan(lp);
               const pos = layout[k]?.position ?? "CM";
               const defRole = catalogue.defaults.find(([p]) => p === pos)?.[1] ?? "central_midfielder";
-              return { role: defRole, oop_role: null, instructions: { shooting: 0, dribbling: 0, passing: 0, crossing: 0, forward_runs: 0, width: 0, channels: false, hold_position: false, roam: false, dribble_direction: "standard", hold_up: false, cross_from: "standard", cross_target: "any", pressing: 0, tackling: 0, mark_tightly: false, mark_position: null, mark_player: null, stay_back: false, attack_space: "auto", through_balls: 0, cutbacks: false, weak_side: false, third_man: false, stay_forward: false, drop_deeper: false, press_player: null, protect: null, shadow_playmaker: false, cover_full_back: false, zone: null, effort: 0 } };
+              return {
+                role: defRole,
+                oop_role: null,
+                instructions: {
+                  shooting: 0,
+                  dribbling: 0,
+                  passing: 0,
+                  crossing: 0,
+                  forward_runs: 0,
+                  width: 0,
+                  channels: false,
+                  hold_position: false,
+                  roam: false,
+                  dribble_direction: "standard",
+                  hold_up: false,
+                  cross_from: "standard",
+                  cross_target: "any",
+                  pressing: 0,
+                  tackling: 0,
+                  mark_tightly: false,
+                  mark_position: null,
+                  mark_player: null,
+                  stay_back: false,
+                  attack_space: "auto",
+                  through_balls: 0,
+                  cutbacks: false,
+                  weak_side: false,
+                  third_man: false,
+                  stay_forward: false,
+                  drop_deeper: false,
+                  press_player: null,
+                  protect: null,
+                  shadow_playmaker: false,
+                  cover_full_back: false,
+                  zone: null,
+                  effort: 0,
+                },
+              };
             })
           : [];
         const line = await onCommand({
@@ -288,12 +275,6 @@ export default function InMatchTacticsV3({
         });
         if (line) notes.push(line);
         setShapeDirty(false);
-      }
-      if (pairs.length > 0) {
-        const line = await onCommand({ type: "substitutions", pairs });
-        if (line) notes.push(line);
-        setPairs([]);
-        setPickOff(null);
       }
       for (const [pidStr, pl] of Object.entries(roleEdits)) {
         const pid = Number(pidStr);
@@ -361,6 +342,17 @@ export default function InMatchTacticsV3({
 
   const instrPhase: "in" | "transition" | "out" =
     phaseTab === "transition" ? "transition" : phaseTab === "oop" ? "out" : "in";
+
+  const railGroups = useMemo(() => {
+    if (phaseTab === "oop") return structuredOutOfPossession(instr);
+    if (phaseTab === "transition") return structuredTransition(instr);
+    return structuredInPossession(instr);
+  }, [phaseTab, instr]);
+
+  const activeRailCount = useMemo(() => countActiveRailItems(railGroups), [railGroups]);
+  const railPhaseLabel =
+    phaseTab === "oop" ? "OUT OF POSSESSION" : phaseTab === "transition" ? "IN TRANSITION" : "IN POSSESSION";
+  const railPhaseIcon = phaseTab === "oop" ? "🛡" : phaseTab === "transition" ? "⇄" : "⚽";
 
   const editedLivePlayer = editingPlayer != null ? byPitchId.get(editingPlayer) : undefined;
 
@@ -436,21 +428,6 @@ export default function InMatchTacticsV3({
         </div>
 
         <div className="imt-top-mid">
-          <span className="subs-count" data-tip="Substitutions left in this match">
-            {Array.from({ length: snapshot.max_subs }, (_, k) => (
-              <span
-                key={k}
-                className={
-                  k < snapshot.subs_used[side]
-                    ? "used"
-                    : k < snapshot.subs_used[side] + pairs.length
-                      ? "queued"
-                      : ""
-                }
-              />
-            ))}
-            <strong>{subsLeft - pairs.length}</strong> / {snapshot.max_subs} subs left
-          </span>
           {savedNames.length > 0 && (
             <div className="imt-saved-pills">
               <span className="muted small">Saved:</span>
@@ -468,209 +445,214 @@ export default function InMatchTacticsV3({
               ))}
             </div>
           )}
+          {onOpenSubs && (
+            <button
+              type="button"
+              className="secondary small"
+              onClick={onOpenSubs}
+              title="Open the dedicated Substitutions tab"
+            >
+              Substitutions ({subsLeft} left) →
+            </button>
+          )}
         </div>
       </div>
 
-      {/* ==================== 3-COLUMN MAIN-GAME V3 + FM SLIDE 9 BODY ==================== */}
+      {/* ==================== 3-COLUMN MAIN-GAME V3 BODY ==================== */}
       <div className="imt-body">
-        {/* COLUMN 1: PHASE INSTRUCTIONS RAIL */}
-        <aside className="imt-left-rail">
-          <div className="imt-rail-tabs">
-            <button
-              type="button"
-              className={phaseTab === "ip" ? "active" : ""}
-              onClick={() => setPhaseTab("ip")}
-            >
-              In poss.
-            </button>
-            <button
-              type="button"
-              className={phaseTab === "transition" ? "active" : ""}
-              onClick={() => setPhaseTab("transition")}
-            >
-              Transition
-            </button>
-            <button
-              type="button"
-              className={phaseTab === "oop" ? "active" : ""}
-              onClick={() => setPhaseTab("oop")}
-            >
-              Out of poss.
-            </button>
+        {/* COLUMN 1: STRUCTURED PHASE INSTRUCTIONS RAIL (MATCHING MAIN TACTICS V3) */}
+        <aside className={`v3t-left-rail imt-v3-rail ${editingInstructions ? "is-editing" : ""}`}>
+          <div className="v3t-rail-phase-head">
+            <span className="v3t-rail-phase-title">
+              <span className="v3t-rail-phase-icon" aria-hidden="true">
+                {railPhaseIcon}
+              </span>
+              {railPhaseLabel}
+            </span>
+            <span className="v3t-rail-count" title="Active team instructions in this phase">
+              {activeRailCount}
+            </span>
           </div>
-          <div className="imt-rail-scroll">
-            <TeamInstructions
-              value={instr}
-              phase={instrPhase}
-              onChange={(next) => {
-                setInstr(next);
-                setInstrDirty(true);
-              }}
-            />
+
+          <div className="v3t-rail-items">
+            {railGroups.map((grp) => (
+              <div key={grp.title} className="v3t-rail-group">
+                <div className="v3t-rail-group-title">{grp.title}</div>
+                {grp.items.map((item) => (
+                  <button
+                    key={item.label}
+                    type="button"
+                    className={`v3t-rail-row ${item.active ? "is-active" : ""}`}
+                    onClick={() => setEditingInstructions(true)}
+                    title={`Click to adjust ${item.label}`}
+                  >
+                    <span className="v3t-rail-lbl">{item.label}</span>
+                    <span className="v3t-rail-val">{item.value}</span>
+                  </button>
+                ))}
+              </div>
+            ))}
           </div>
+
+          <button
+            type="button"
+            className={`v3t-change-btn ${editingInstructions ? "is-open" : ""}`}
+            onClick={() => setEditingInstructions((v) => !v)}
+          >
+            {editingInstructions ? "← BACK TO PITCH" : "» CHANGE"}
+          </button>
         </aside>
 
-        {/* COLUMN 2: INTERACTIVE PITCH */}
-        <section className="imt-pitch-col">
-          <div className="v3t-center-tabs">
+        {/* COLUMN 2: INTERACTIVE PITCH OR VISUAL INSTRUCTIONS EDITOR */}
+        <section className={`v3t-center-stage imt-pitch-col ${editingInstructions ? "is-instr-mode" : ""}`}>
+          <div className="v3t-stage-tabs" role="tablist" aria-label="Tactical phase">
             <button
               type="button"
-              className={phaseTab === "ip" ? "active" : ""}
+              role="tab"
+              aria-selected={phaseTab === "ip"}
+              className={`v3t-stage-tab ${phaseTab === "ip" ? "active" : ""}`}
               onClick={() => setPhaseTab("ip")}
             >
               In possession
             </button>
             <button
               type="button"
-              className={phaseTab === "oop" ? "active" : ""}
+              role="tab"
+              aria-selected={phaseTab === "oop"}
+              className={`v3t-stage-tab ${phaseTab === "oop" ? "active" : ""}`}
               onClick={() => setPhaseTab("oop")}
             >
               Out of possession
             </button>
             <button
               type="button"
-              className={phaseTab === "transition" ? "active" : ""}
+              role="tab"
+              aria-selected={phaseTab === "transition"}
+              className={`v3t-stage-tab ${phaseTab === "transition" ? "active" : ""}`}
               onClick={() => setPhaseTab("transition")}
             >
               In transition
             </button>
           </div>
 
-          <div className="v3t-green-pitch imt-pitch">
-            <div className="v3t-pitch-lines" aria-hidden="true">
-              <div className="v3t-pl-half" />
-              <div className="v3t-pl-circle" />
-              <div className="v3t-pl-box-top" />
-              <div className="v3t-pl-six-top" />
-              <div className="v3t-pl-box-bot" />
-              <div className="v3t-pl-six-bot" />
+          {editingInstructions ? (
+            <div className="v3t-instr-stage imt-instr-stage">
+              <TacticsV3Instructions
+                value={instr}
+                phase={instrPhase}
+                compact
+                onBackToPitch={() => setEditingInstructions(false)}
+                onChange={(next) => {
+                  setInstr(next);
+                  setInstrDirty(true);
+                }}
+              />
             </div>
-
-            {displaySlots.map((s, idx) => {
-              const pid = assignment[idx] ?? null;
-              const lp = pid != null ? byPitchId.get(pid) : undefined;
-              const pos = toBoard(s.x, s.y);
-              const queued = pid != null ? pairs.find(([o]) => o === pid) : undefined;
-              const subIn = queued ? byBenchId.get(queued[1]) : undefined;
-              const pl = lp ? effectivePlan(lp) : undefined;
-              const activeRoleId = phaseTab === "oop" ? (pl?.oop_role ?? pl?.role) : pl?.role;
-              const rEntry = activeRoleId ? catalogue.roles.find((r) => r.role === activeRoleId) : undefined;
-              const rCode = rEntry ? roleShort(rEntry.name) : spotLabel(s.x, s.y, s.position);
-              const hasRoleEdit = pid != null && roleEdits[pid] !== undefined;
-              const isSelectedOff = pid != null && pickOff === pid;
-
-              return (
-                <div
-                  key={`slot-${idx}`}
-                  className={`imt-pitch-node ${hoverSlot === idx ? "is-hover" : ""} ${queued ? "is-queued" : ""} ${isSelectedOff ? "is-pick-off" : ""}`}
-                  style={{ left: `${pos.left}%`, top: `${pos.top}%` }}
-                  draggable={pid != null}
-                  onDragStart={(e) => {
-                    if (pid == null) return;
-                    setDragPayload({ kind: "pitch", id: pid, slotIdx: idx });
-                    e.dataTransfer.setData("text/fsw-imt-pitch", String(idx));
-                    e.dataTransfer.effectAllowed = "move";
-                  }}
-                  onDragEnd={() => {
-                    setDragPayload(null);
-                    setHoverSlot(null);
-                  }}
-                  onDragOver={(e) => {
-                    e.preventDefault();
-                    if (hoverSlot !== idx) setHoverSlot(idx);
-                  }}
-                  onDragLeave={() => {
-                    if (hoverSlot === idx) setHoverSlot(null);
-                  }}
-                  onDrop={(e) => {
-                    e.preventDefault();
-                    setHoverSlot(null);
-                    const fromBench = e.dataTransfer.getData("text/fsw-imt-bench");
-                    const fromPitch = e.dataTransfer.getData("text/fsw-imt-pitch");
-                    if (dragPayload?.kind === "bench" && pid != null) {
-                      queueSub(pid, dragPayload.id);
-                    } else if (fromBench && pid != null) {
-                      queueSub(pid, Number(fromBench));
-                    } else if (dragPayload?.kind === "pitch" && dragPayload.slotIdx !== undefined) {
-                      swapSlots(dragPayload.slotIdx, idx);
-                    } else if (fromPitch) {
-                      swapSlots(Number(fromPitch), idx);
-                    }
-                    setDragPayload(null);
-                  }}
-                >
-                  <div className={`imt-shirt ${s.position === "GK" ? "is-gk" : ""}`}>
-                    <span>{lp?.number ?? "?"}</span>
-                    {lp && lp.yellow > 0 && <i className="imt-card-y" title="Yellow card" />}
-                    {lp?.injured && <i className="imt-inj" title="Injured">+</i>}
-                    {lp && <em className="imt-rat">{lp.rating.toFixed(1)}</em>}
-                  </div>
-                  <div className="imt-card-box">
-                    <button
-                      type="button"
-                      className={`imt-role-pill ${hasRoleEdit ? "is-edited" : ""}`}
-                      disabled={!lp}
-                      onClick={() => lp && setEditingPlayer(lp.id)}
-                      title="Click to edit role & player instructions"
-                    >
-                      {rCode}
-                    </button>
-                    <button
-                      type="button"
-                      className="imt-name-pill"
-                      disabled={!lp}
-                      onClick={() => lp && setPickOff(pickOff === lp.id ? null : lp.id)}
-                      title="Click to select for substitution, or drag a bench player here"
-                    >
-                      {subIn ? `▲ ${subIn.name.split(" ").slice(-1)[0]}` : lp ? surname(lp.id) : "Empty"}
-                    </button>
-                    {lp && (
-                      <div className="imt-mini-bar" title={energyTip(lp)}>
-                        <span style={{ width: `${Math.round(lp.fitness * 100)}%`, background: energyColour(lp.fitness) }} />
-                      </div>
-                    )}
-                  </div>
+          ) : (
+            <>
+              <div className="v3t-green-pitch imt-pitch">
+                <div className="v3t-pitch-lines" aria-hidden="true">
+                  <div className="v3t-pl-half" />
+                  <div className="v3t-pl-circle" />
+                  <div className="v3t-pl-box-top" />
+                  <div className="v3t-pl-six-top" />
+                  <div className="v3t-pl-box-bot" />
+                  <div className="v3t-pl-six-bot" />
                 </div>
-              );
-            })}
-          </div>
-          <div className="v3t-pitch-hint">
-            Drag players on pitch to swap · Drag a sub onto a player to queue a change · Click a role badge to edit instructions
-          </div>
+
+                {displaySlots.map((s, idx) => {
+                  const pid = assignment[idx] ?? null;
+                  const lp = pid != null ? byPitchId.get(pid) : undefined;
+                  const pos = toBoard(s.x, s.y);
+                  const pl = lp ? effectivePlan(lp) : undefined;
+                  const activeRoleId = phaseTab === "oop" ? (pl?.oop_role ?? pl?.role) : pl?.role;
+                  const rEntry = activeRoleId ? catalogue.roles.find((r) => r.role === activeRoleId) : undefined;
+                  const rCode = rEntry ? roleShort(rEntry.name) : spotLabel(s.x, s.y, s.position);
+                  const hasRoleEdit = pid != null && roleEdits[pid] !== undefined;
+
+                  return (
+                    <div
+                      key={`slot-${idx}`}
+                      className={`imt-pitch-node ${hoverSlot === idx ? "is-hover" : ""}`}
+                      style={{ left: `${pos.left}%`, top: `${pos.top}%` }}
+                      draggable={pid != null}
+                      onDragStart={(e) => {
+                        if (pid == null) return;
+                        setDragSlotIdx(idx);
+                        e.dataTransfer.setData("text/fsw-imt-pitch", String(idx));
+                        e.dataTransfer.effectAllowed = "move";
+                      }}
+                      onDragEnd={() => {
+                        setDragSlotIdx(null);
+                        setHoverSlot(null);
+                      }}
+                      onDragOver={(e) => {
+                        e.preventDefault();
+                        if (hoverSlot !== idx) setHoverSlot(idx);
+                      }}
+                      onDragLeave={() => {
+                        if (hoverSlot === idx) setHoverSlot(null);
+                      }}
+                      onDrop={(e) => {
+                        e.preventDefault();
+                        setHoverSlot(null);
+                        const fromPitch = e.dataTransfer.getData("text/fsw-imt-pitch");
+                        if (dragSlotIdx !== null) {
+                          swapSlots(dragSlotIdx, idx);
+                        } else if (fromPitch) {
+                          swapSlots(Number(fromPitch), idx);
+                        }
+                        setDragSlotIdx(null);
+                      }}
+                    >
+                      <div className={`imt-shirt ${s.position === "GK" ? "is-gk" : ""}`}>
+                        <span>{lp?.number ?? "?"}</span>
+                        {lp && lp.yellow > 0 && <i className="imt-card-y" title="Yellow card" />}
+                        {lp?.injured && <i className="imt-inj" title="Injured">+</i>}
+                        {lp && <em className="imt-rat">{lp.rating.toFixed(1)}</em>}
+                      </div>
+                      <div className="imt-card-box">
+                        <button
+                          type="button"
+                          className={`imt-role-pill ${hasRoleEdit ? "is-edited" : ""}`}
+                          disabled={!lp}
+                          onClick={() => lp && setEditingPlayer(lp.id)}
+                          title="Click to edit role & player instructions"
+                        >
+                          {rCode}
+                        </button>
+                        <button
+                          type="button"
+                          className="imt-name-pill"
+                          disabled={!lp}
+                          onClick={() => lp && setEditingPlayer(lp.id)}
+                          title="Drag to swap positions or click to adjust role & instructions"
+                        >
+                          {lp ? surname(lp.id) : "Empty"}
+                        </button>
+                        {lp && (
+                          <div className="imt-mini-bar" title={energyTip(lp)}>
+                            <span style={{ width: `${Math.round(lp.fitness * 100)}%`, background: energyColour(lp.fitness) }} />
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+              <div className="v3t-pitch-hint">
+                Drag players on the pitch to swap positions · Click any player or role badge to edit role &amp; instructions
+              </div>
+            </>
+          )}
         </section>
 
-        {/* COLUMN 3: FM SLIDE 9 MATCHDAY SQUAD + BENCH + QUEUED SUBS */}
+        {/* COLUMN 3: ON-PITCH XI TACTICAL ROLES & LIVE PERFORMANCE */}
         <aside className="imt-right-squad">
-          {pairs.length > 0 && (
-            <div className="imt-queued-box">
-              <div className="imt-queued-head">
-                <strong>Queued substitutions ({pairs.length})</strong>
-                <button type="button" className="link small" onClick={() => setPairs([])}>
-                  Clear
-                </button>
-              </div>
-              {pairs.map(([o, n], k) => (
-                <div className="imt-sub-item" key={`${o}-${n}`}>
-                  <div className="imt-sub-item-main">
-                    <div className="small">
-                      <span className="sub-off">▼ {surname(o)}</span> →{" "}
-                      <span className="sub-on">▲ {name(n)}</span>
-                    </div>
-                    <SubWord player={n} name={name(n)} snapshot={snapshot} side={side} onSnapshot={onSnapshot} />
-                  </div>
-                  <button
-                    type="button"
-                    className="secondary small"
-                    aria-label="Remove queued sub"
-                    onClick={() => setPairs(pairs.filter((_, j) => j !== k))}
-                  >
-                    ×
-                  </button>
-                </div>
-              ))}
-            </div>
-          )}
-
+          <div className="ims-panel-head">
+            <strong>On-Pitch XI Roles ({onPitch.length})</strong>
+            <span className="muted small">Click role to edit</span>
+          </div>
           <div className="imt-squad-scroll">
             <table className="v3t-squad-table imt-squad-table">
               <thead>
@@ -690,24 +672,13 @@ export default function InMatchTacticsV3({
                   const lp = pid != null ? byPitchId.get(pid) : undefined;
                   if (!lp) return null;
                   const pl = effectivePlan(lp);
-                  const rEntry = catalogue.roles.find((r) => r.role === pl.role);
+                  const activeRoleId = phaseTab === "oop" ? (pl.oop_role ?? pl.role) : pl.role;
+                  const rEntry = catalogue.roles.find((r) => r.role === activeRoleId);
                   const rCode = rEntry ? roleShort(rEntry.name) : spotLabel(s.x, s.y, s.position);
                   const bl = bodyLanguage(lp);
-                  const queued = pairs.find(([o]) => o === lp.id);
-                  const isOff = pickOff === lp.id;
+                  const hasRoleEdit = roleEdits[lp.id] !== undefined;
                   return (
-                    <tr
-                      key={`xi-${lp.id}`}
-                      className={`v3t-sq-row is-xi ${isOff ? "is-pick-off" : ""} ${queued ? "is-queued" : ""}`}
-                      onDragOver={(e) => e.preventDefault()}
-                      onDrop={(e) => {
-                        e.preventDefault();
-                        const fromBench = e.dataTransfer.getData("text/fsw-imt-bench");
-                        if (dragPayload?.kind === "bench") queueSub(lp.id, dragPayload.id);
-                        else if (fromBench) queueSub(lp.id, Number(fromBench));
-                        setDragPayload(null);
-                      }}
-                    >
+                    <tr key={`xi-${lp.id}`} className={`v3t-sq-row is-xi ${hasRoleEdit ? "is-queued" : ""}`}>
                       <td>
                         <div className="v3t-pos-role-cell">
                           <span className={`v3t-pos-tag tone-${lineTone(s.position)}`}>{s.position}</span>
@@ -725,13 +696,12 @@ export default function InMatchTacticsV3({
                         <button
                           type="button"
                           className="imt-row-player-btn"
-                          onClick={() => setPickOff(isOff ? null : lp.id)}
-                          title="Click to replace with a substitute"
+                          onClick={() => setEditingPlayer(lp.id)}
+                          title="Click to edit role & player instructions"
                         >
                           <span className="muted">{lp.number}</span> <strong>{surname(lp.id)}</strong>
                           {lp.yellow > 0 && <span className="card-y" title="Booked" />}
                           {lp.injured && <span className="negative small"> Inj</span>}
-                          {queued && <span className="sub-out-tag"> ▼ {surname(queued[1])}</span>}
                         </button>
                       </td>
                       <td className="center-text" data-tip={energyTip(lp)}>
@@ -745,89 +715,19 @@ export default function InMatchTacticsV3({
                     </tr>
                   );
                 })}
-
-                {/* BENCH S1..Sn */}
-                {benchSorted.map((bp, bi) => {
-                  const queued = pairs.some(([, n]) => n === bp.id);
-                  const f = pickOff != null ? fitBadge(bp.natural_position, posOf(pickOff)) : null;
-                  const prep = snapshot.bench_prep?.find((b) => b.team === side && b.player === bp.id);
-                  return (
-                    <tr
-                      key={`bench-${bp.id}`}
-                      className={`v3t-sq-row is-sub ${queued ? "is-queued" : ""}`}
-                      draggable={!queued && subsLeft - pairs.length > 0}
-                      onDragStart={(e) => {
-                        setDragPayload({ kind: "bench", id: bp.id });
-                        e.dataTransfer.setData("text/fsw-imt-bench", String(bp.id));
-                        e.dataTransfer.effectAllowed = "move";
-                      }}
-                      onDragEnd={() => {
-                        setDragPayload(null);
-                        setHoverSlot(null);
-                      }}
-                    >
-                      <td>
-                        <span className="v3t-pos-tag tone-sub">S{bi + 1}</span>
-                      </td>
-                      <td>
-                        <button
-                          type="button"
-                          className="imt-row-player-btn"
-                          disabled={queued || pickOff === null || subsLeft - pairs.length <= 0}
-                          onClick={() => pickOff !== null && queueSub(pickOff, bp.id)}
-                          title={
-                            pickOff !== null
-                              ? `Bring ${bp.name} on for ${surname(pickOff)}`
-                              : "Drag onto any pitch/XI player or click an XI player first"
-                          }
-                        >
-                          <span className="muted">{bp.number}</span> {bp.name}
-                          <span className="muted small"> ({bp.natural_position})</span>
-                          {f && <span className={`imt-fit-${f.cls}`}> · {f.label}</span>}
-                          {queued && <span className="sub-in-tag"> ▲ on</span>}
-                        </button>
-                      </td>
-                      <td className="center-text">
-                        <span className="energy" title={`Condition ${Math.round(bp.condition * 100)}%`}>
-                          <span style={{ width: `${bp.condition * 100}%`, background: energyColour(bp.condition) }} />
-                        </span>
-                      </td>
-                      <td className="small muted">
-                        {prep?.ready ? "Warmed up" : prep?.warming != null ? `Warming (${prep.warming}')` : "Ready on bench"}
-                      </td>
-                      <td className="center-text muted small">–</td>
-                      <td className="center-text muted small">–</td>
-                    </tr>
-                  );
-                })}
               </tbody>
             </table>
-
-            {subsMade.length > 0 && (
-              <div className="imt-subs-made">
-                <span className="muted small">Already made: </span>
-                {subsMade.map((m) => (
-                  <span key={`${m.off}-${m.on}`} className="small" style={{ marginRight: 10 }}>
-                    {m.minute} ▼ {surname(m.off)} / ▲ {surname(m.on)}
-                  </span>
-                ))}
-              </div>
-            )}
           </div>
         </aside>
       </div>
 
-      {/* ==================== FM SLIDE 9 ATOMIC BOTTOM CONFIRMATION BAR ==================== */}
+      {/* ==================== ATOMIC BOTTOM CONFIRMATION BAR ==================== */}
       <div className="imt-confirm-bar">
         <button type="button" className="secondary" disabled={totalChanges === 0 || applying} onClick={resetAll}>
           Undo
         </button>
         <div className="imt-confirm-status small muted">
-          {pickOff !== null ? (
-            <span>
-              Selected <strong>{name(pickOff)}</strong> to come off — click a substitute on the bench or drag one onto the pitch.
-            </span>
-          ) : totalChanges > 0 ? (
+          {totalChanges > 0 ? (
             <span>
               <strong>{totalChanges}</strong> pending tactical {totalChanges === 1 ? "change" : "changes"} staged — click Confirm Changes to apply.
             </span>

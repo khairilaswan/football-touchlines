@@ -1651,15 +1651,19 @@ dl.club-dossier-metrics dd {
   width: 360px;
   max-width: calc(100vw - 48px);
   max-height: 360px;
-  z-index: 45;
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: 11px;
+  z-index: 90;
+  background-color: var(--bg, #0d1320);
+  background: color-mix(in srgb, var(--bg, #0d1320) 92%, var(--text, #ffffff) 8%);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  border: 1px solid color-mix(in srgb, var(--border-strong, var(--border)) 80%, var(--accent) 20%);
+  border-radius: 12px;
   padding: 10px;
-  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.48);
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.72), 0 0 0 1px rgba(255, 255, 255, 0.06) inset;
   display: flex;
   flex-direction: column;
   gap: 8px;
+  isolation: isolate;
 }
 
 .nation-picker-search {
@@ -1673,6 +1677,7 @@ dl.club-dossier-metrics dd {
   min-width: 0;
   padding: 6px 9px;
   font-size: 12.5px;
+  background: color-mix(in srgb, var(--bg, #0b101b) 96%, #000000 4%);
 }
 
 .nation-picker-list {
@@ -1706,8 +1711,8 @@ dl.club-dossier-metrics dd {
 }
 
 .nation-picker-row:hover {
-  background: var(--surface-2);
-  border-color: var(--border);
+  background: color-mix(in srgb, var(--accent) 14%, var(--bg, #111827));
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--border));
 }
 
 .nation-picker-info {

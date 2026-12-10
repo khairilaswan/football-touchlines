@@ -3,7 +3,19 @@ import { useEffect, useRef, useState } from "react";
 import { drawPitch, fitPitch, pxScale } from "../screens/career/live/pitchDraw";
 import type { Clips } from "./types";
 
-export default function ClipPlayer({ data, width = 620, caption, empty }: { data: Clips; width?: number; caption?: string; empty?: string }) {
+export default function ClipPlayer({
+  data,
+  width = 620,
+  caption,
+  empty,
+  compact = false,
+}: {
+  data: Clips;
+  width?: number;
+  caption?: string;
+  empty?: string;
+  compact?: boolean;
+}) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const [clip, setClip] = useState(0);
   const [frame, setFrame] = useState(0);
@@ -13,7 +25,7 @@ export default function ClipPlayer({ data, width = 620, caption, empty }: { data
   const total = c ? Math.floor(c.frames.length / fl) : 0;
   const L = data.pitch_length,
     W = data.pitch_width;
-  const { cssW, cssH } = fitPitch(width, width * 0.66, L, W);
+  const { cssW, cssH } = fitPitch(width, width * (compact ? 0.56 : 0.66), L, W);
 
   useEffect(() => {
     setFrame(0);
@@ -80,26 +92,28 @@ export default function ClipPlayer({ data, width = 620, caption, empty }: { data
   if (data.clips.length === 0) return <p className="muted">{empty ?? "He did nothing worth a clip in this match."}</p>;
   const atKey = c && Math.abs(frame - c.key_frame) < data.fps;
   return (
-    <div className="sc-clips">
+    <div className={`sc-clips${compact ? " is-compact" : ""}`}>
       <div className="sc-clip-list">
         {data.clips.map((x, i) => (
-          <button key={i} className={`secondary small ${i === clip ? "active" : ""}`} onClick={() => setClip(i)}>
+          <button key={i} type="button" className={`secondary small ${i === clip ? "active" : ""}`} onClick={() => setClip(i)}>
             <span className="muted">{x.minute}'</span> {x.label}
           </button>
         ))}
       </div>
       <div className="sc-clip-stage">
-        <canvas ref={canvas} style={{ width: cssW, height: cssH }} />
+        <canvas ref={canvas} style={compact ? { width: "100%", height: "auto", aspectRatio: `${cssW} / ${cssH}` } : { width: cssW, height: cssH }} />
         <div className="sc-clip-bar">
-          <button className="secondary small" onClick={() => (frame + 1 >= total ? (setFrame(0), setPlaying(true)) : setPlaying(!playing))}>
+          <button type="button" className="secondary small" onClick={() => (frame + 1 >= total ? (setFrame(0), setPlaying(true)) : setPlaying(!playing))}>
             {playing ? "Pause" : frame + 1 >= total ? "Replay" : "Play"}
           </button>
-          <input type="range" min={0} max={Math.max(0, total - 1)} value={frame} onChange={(e) => (setPlaying(false), setFrame(Number(e.target.value)))} />
+          <input type="range" aria-label="Replay position" min={0} max={Math.max(0, total - 1)} value={frame} onChange={(e) => (setPlaying(false), setFrame(Number(e.target.value)))} />
           <span className={`small ${atKey ? "sc-key" : "muted"}`}>{atKey ? c.label : `${c.minute}'`}</span>
         </div>
-        <p className="muted small">
-          {caption ?? `${data.score}. ${data.name} is the player with the yellow ring.`}
-        </p>
+        {!compact && (
+          <p className="muted small">
+            {caption ?? `${data.score}. ${data.name} is the player with the yellow ring.`}
+          </p>
+        )}
       </div>
     </div>
   );

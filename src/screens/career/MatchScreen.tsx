@@ -443,9 +443,15 @@ export default function MatchScreen({
 
   const homeScorers = goalsByTeam(0);
   const awayScorers = goalsByTeam(1);
+  const isSingleSummary = finished && !replay;
+  const hasStandouts = Boolean(peaks && peaks.lines.length > 0);
+  const [showStandouts, setShowStandouts] = useState(false);
+  const highlightMoments = shownEvents.filter(
+    (e) => e.kind.type === "goal" || e.kind.type === "red" || e.kind.type === "penalties",
+  );
 
   return (
-    <div className="match-screen ms-screen">
+    <div className={`match-screen ms-screen${isSingleSummary ? " ms-summary-single" : ""}`}>
       <header className="ms-hero">
         <div
           className="ms-hero-stripe"
@@ -457,13 +463,19 @@ export default function MatchScreen({
             <strong>{played.fixture.round_name}</strong> · {played.stadium}
             {!played.conditions && <> · {played.weather}</>}
           </span>
+          {isSingleSummary && played.conditions && (
+            <div className="ms-conditions-inline">
+              <ConditionsStrip c={played.conditions} advice={false} />
+            </div>
+          )}
           <div className="ms-hero-actions">
+            {keepMsg && <span className="muted small">{keepMsg}</span>}
             {canKeep && !keep?.saved && (
               <button className="secondary small" onClick={saveMatch} data-tip="Keep the whole match: 2D recording, events, offsides, stats and ratings">
                 Save full match
               </button>
             )}
-            {canKeep && keep?.saved && <span className="muted small">Saved</span>}
+            {canKeep && keep?.saved && !keepMsg && <span className="muted small">Saved</span>}
             <button onClick={onDone} data-tip={finished ? "Back to the club" : "Leave the match"}>
               {saved ? "Close" : finished ? "Continue" : "Leave match"}
             </button>
@@ -510,7 +522,7 @@ export default function MatchScreen({
           </div>
         </div>
 
-        {played.conditions && (
+        {!isSingleSummary && played.conditions && (
           <div className="ms-conditions">
             <ConditionsStrip c={played.conditions} advice={false} />
           </div>
@@ -583,9 +595,10 @@ export default function MatchScreen({
       )}
 
       {finished && (
-        <div className="ms-grid">
-          <div className="ms-col">
-            <section className="ms-card">
+        <div className={isSingleSummary ? "ms-grid ms-bento-3" : "ms-grid"}>
+          {/* COLUMN 1: MATCH STATISTICS */}
+          <div className="ms-col ms-bento-col">
+            <section className="ms-card ms-stats-card">
               <div className="ms-card-head">
                 <h3>Match statistics</h3>
                 <div className="ms-stat-legend">
@@ -618,9 +631,45 @@ export default function MatchScreen({
                 })}
               </div>
             </section>
+          </div>
 
-            {!replay && (
-              <section className="ms-card">
+          {/* COLUMN 2: ALWAYS-VISIBLE KEY MOMENT REPLAYS + MATCH TIMELINE */}
+          {!replay && (
+            <div className="ms-col ms-bento-col">
+              <section className="ms-card ms-clips-card">
+                <div className="ms-card-head">
+                  <h3 data-tip="The analysts cut the key moments of the match: goals, big chances and the moves that made them">
+                    Key moment replays
+                  </h3>
+                  {clips && clips.clips.length > 0 && (
+                    <span className="muted small">{clips.clips.length} clips</span>
+                  )}
+                </div>
+                {clips && clips.clips.length > 0 ? (
+                  <ClipPlayer
+                    compact
+                    width={440}
+                    data={asClips(clips, home.name, away.name, `${score[0]}-${score[1]}`)}
+                  />
+                ) : (
+                  <div className="ms-clips-fallback">
+                    {highlightMoments.length > 0 ? (
+                      <ul className="ms-timeline ms-highlights-mini">
+                        {highlightMoments.map((e, i) => (
+                          <li key={i} className={e.kind.type === "goal" ? "goal" : ""}>
+                            <span className="ms-ev-min">{e.kind.type === "penalties" ? "" : eventMinute(e)}</span>
+                            {describe(e)}
+                          </li>
+                        ))}
+                      </ul>
+                    ) : (
+                      <p className="muted small">No 2D highlight clips recorded for this fixture.</p>
+                    )}
+                  </div>
+                )}
+              </section>
+
+              <section className="ms-card ms-timeline-card">
                 <div className="ms-card-head">
                   <h3>Match timeline</h3>
                   <div className="chip-group">
@@ -659,10 +708,11 @@ export default function MatchScreen({
                   ))}
                 </ul>
               </section>
-            )}
-          </div>
+            </div>
+          )}
 
-          <div className="ms-col">
+          {/* COLUMN 3: PLAYER OF THE MATCH + PLAYER RATINGS / STANDOUTS */}
+          <div className="ms-col ms-bento-col">
             {motm && (
               <section className="ms-motm">
                 <div className="ms-motm-info">
@@ -680,83 +730,96 @@ export default function MatchScreen({
               </section>
             )}
 
-            <section className="ms-card">
+            <section className="ms-card ms-ratings-card">
               <div className="ms-card-head">
-                <h3>Player ratings</h3>
+                <h3>{showStandouts && hasStandouts ? "Standouts & why" : "Player ratings"}</h3>
                 <div className="chip-group">
                   <button
                     type="button"
-                    className={`chip small ${ratingTeam === 0 ? "active" : ""}`}
-                    onClick={() => setRatingTeam(0)}
+                    className={`chip small ${!showStandouts && ratingTeam === 0 ? "active" : ""}`}
+                    onClick={() => {
+                      setShowStandouts(false);
+                      setRatingTeam(0);
+                    }}
                   >
                     {home.short_name}
                   </button>
                   <button
                     type="button"
-                    className={`chip small ${ratingTeam === 1 ? "active" : ""}`}
-                    onClick={() => setRatingTeam(1)}
+                    className={`chip small ${!showStandouts && ratingTeam === 1 ? "active" : ""}`}
+                    onClick={() => {
+                      setShowStandouts(false);
+                      setRatingTeam(1);
+                    }}
                   >
                     {away.short_name}
                   </button>
+                  {hasStandouts && (
+                    <button
+                      type="button"
+                      className={`chip small ${showStandouts ? "active" : ""}`}
+                      onClick={() => setShowStandouts(true)}
+                      data-tip="Standout performances and the Performance Dynamics states behind them"
+                    >
+                      Standouts
+                    </button>
+                  )}
                 </div>
               </div>
-              <table className="ms-ratings-table">
-                <thead>
-                  <tr>
-                    <th>Player</th>
-                    <th className="num">Mins</th>
-                    <th>Events</th>
-                    <th className="num">Rating</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {ratings.map((p) => {
-                    const info = people.get(p.id);
-                    const isMotm = motm?.id === p.id;
-                    return (
-                      <tr key={p.id} className={isMotm ? "is-motm" : ""}>
-                        <td>
-                          <span className="ms-player-cell">
-                            {info && <span className="ms-shirt-num">{info.number}</span>}
-                            <span className="ms-player-name">{name(p.id)}</span>
-                            {isMotm && <span className="ms-motm-star" title="Player of the match">★</span>}
-                          </span>
-                        </td>
-                        <td className="num muted">{p.minutes}'</td>
-                        <td className="small ms-player-ev">
-                          {p.goals > 0 && <span>{"⚽".repeat(p.goals)}</span>}
-                          {p.assists > 0 && <span className="ms-ast-pill">{p.assists} ast</span>}
-                          {p.yellow > 0 && <span className="card-y" />}
-                          {p.red && <span className="card-r" />}
-                          {p.injury_days !== null && <span className="negative">+{p.injury_days}d inj</span>}
-                        </td>
-                        <td className="num">
-                          <span className="ms-rating-pill" style={{ background: ratingColor(p.rating) }}>
-                            {p.rating.toFixed(1)}
-                          </span>
-                        </td>
+              <div className="ms-ratings-scroll">
+                {showStandouts && peaks ? (
+                  <div className="ms-standouts">
+                    <PeakLines report={peaks} ours={home.club_id === userClub ? 0 : 1} />
+                  </div>
+                ) : (
+                  <table className="ms-ratings-table">
+                    <thead>
+                      <tr>
+                        <th>Player</th>
+                        <th className="num">Mins</th>
+                        <th>Events</th>
+                        <th className="num">Rating</th>
                       </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
+                    </thead>
+                    <tbody>
+                      {ratings.map((p) => {
+                        const info = people.get(p.id);
+                        const isMotm = motm?.id === p.id;
+                        return (
+                          <tr key={p.id} className={isMotm ? "is-motm" : ""}>
+                            <td>
+                              <span className="ms-player-cell">
+                                {info && <span className="ms-shirt-num">{info.number}</span>}
+                                <span className="ms-player-name">{name(p.id)}</span>
+                                {isMotm && <span className="ms-motm-star" title="Player of the match">★</span>}
+                              </span>
+                            </td>
+                            <td className="num muted">{p.minutes}'</td>
+                            <td className="small ms-player-ev">
+                              {p.goals > 0 && <span>{"⚽".repeat(p.goals)}</span>}
+                              {p.assists > 0 && <span className="ms-ast-pill">{p.assists} ast</span>}
+                              {p.yellow > 0 && <span className="card-y" />}
+                              {p.red && <span className="card-r" />}
+                              {p.injury_days !== null && <span className="negative">+{p.injury_days}d inj</span>}
+                            </td>
+                            <td className="num">
+                              <span className="ms-rating-pill" style={{ background: ratingColor(p.rating) }}>
+                                {p.rating.toFixed(1)}
+                              </span>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                )}
+              </div>
             </section>
-
-            {peaks && peaks.lines.length > 0 && (
-              <section className="ms-card ms-standouts">
-                <div className="ms-card-head">
-                  <h3 data-tip="Standout performances and the Performance Dynamics states you know were behind them">
-                    Standouts &amp; why
-                  </h3>
-                </div>
-                <PeakLines report={peaks} ours={home.club_id === userClub ? 0 : 1} />
-              </section>
-            )}
           </div>
         </div>
       )}
 
-      {finished && clips && clips.clips.length > 0 && (
+      {finished && replay && clips && clips.clips.length > 0 && (
         <section className="ms-card match-clips">
           <div className="ms-card-head">
             <h3 data-tip="The analysts cut the key moments of the match: goals, big chances and the moves that made them">Key moments</h3>
@@ -765,16 +828,18 @@ export default function MatchScreen({
         </section>
       )}
 
-      <div className="row end done-row">
-        {keepMsg && <span className="muted small">{keepMsg}</span>}
-        {canKeep && !keep?.saved && (
-          <button className="secondary" onClick={saveMatch} data-tip="Keep the whole match: the 2D recording, events, offsides, stats and ratings, to watch again from Matches > Saved matches">
-            Save full match
-          </button>
-        )}
-        {canKeep && keep?.saved && !keepMsg && <span className="muted small">Saved in Matches &gt; Saved matches</span>}
-        <button onClick={onDone}>{saved ? "Close" : finished ? "Continue" : "Leave match"}</button>
-      </div>
+      {!isSingleSummary && (
+        <div className="row end done-row">
+          {keepMsg && <span className="muted small">{keepMsg}</span>}
+          {canKeep && !keep?.saved && (
+            <button className="secondary" onClick={saveMatch} data-tip="Keep the whole match: the 2D recording, events, offsides, stats and ratings, to watch again from Matches > Saved matches">
+              Save full match
+            </button>
+          )}
+          {canKeep && keep?.saved && !keepMsg && <span className="muted small">Saved in Matches &gt; Saved matches</span>}
+          <button onClick={onDone}>{saved ? "Close" : finished ? "Continue" : "Leave match"}</button>
+        </div>
+      )}
     </div>
   );
 }

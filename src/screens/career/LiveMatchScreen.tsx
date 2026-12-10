@@ -58,6 +58,7 @@ import { useCrowd } from "../../voice/useCrowd";
 import { motionReduced } from "../../ui/prefs";
 import { useBump } from "../../ui/motion";
 import { CompetitionLink } from "../../ui/GameNav";
+import { countActiveOverlays } from "./live/matchUiHelpers";
 
 const SPEEDS = [1, 2, 4, 8, 16, 32];
 
@@ -201,6 +202,8 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
   const [moments, setMoments] = useState<MomentKind[]>(prefs0.moments);
   const [feedMode, setFeedMode] = useState<"all" | "key">(prefs0.feed);
   const [momentsOpen, setMomentsOpen] = useState(false);
+  const [overlaysOpen, setOverlaysOpen] = useState(false);
+  const overlaysMenuRef = useRef<HTMLDivElement>(null);
   const [colourLines, setColourLines] = useState<Line[]>([]);
   const [intensity, setIntensity] = useState<Intensity>("normal");
   const [speech, setSpeech] = useState<{ id: Id; text: string; until: number }[]>([]);
@@ -368,6 +371,37 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
   useEffect(() => {
     localStorage.setItem("fsw.scale", scaleView);
   }, [scaleView]);
+
+  useEffect(() => {
+    if (!overlaysOpen) return;
+    const onDown = (e: MouseEvent) => {
+      if (overlaysMenuRef.current && !overlaysMenuRef.current.contains(e.target as Node)) {
+        setOverlaysOpen(false);
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setOverlaysOpen(false);
+    };
+    window.addEventListener("mousedown", onDown);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("mousedown", onDown);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [overlaysOpen]);
+
+  const activeOverlayCount = countActiveOverlays({
+    cameraMode,
+    scaleView,
+    nameMode,
+    hasLiveHeat: liveHeat !== null,
+    blockView,
+    offsideView,
+    tickerPos,
+    trails,
+    autoReplay,
+    varEnabled,
+  });
 
   // The commentary team's colour follows the AI's intensity setting.
   useEffect(() => {
@@ -2790,88 +2824,147 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
                 </div>
               )}
             </div>
-            <label className="check small" data-tip="Switch between Full Pitch and Broadcast Zoom following the ball.">
-              <span>Cam</span>
-              <select value={cameraMode} onChange={(e) => setCameraMode(e.target.value as "full" | "zoom")} aria-label="2D camera mode">
-                <option value="full">Full pitch</option>
-                <option value="zoom">Zoom follow</option>
-              </select>
-            </label>
-            <label className="check small" data-tip="How big players, officials and the ball are drawn. Broadcast makes them big and easy to read. Realistic draws them closer to life size, so you can see the real gaps between players and how far the ball is from them. Works well with Zoom follow.">
-              <span>Scale</span>
-              <select value={scaleView} onChange={(e) => setScaleView(e.target.value as "broadcast" | "realistic")} aria-label="Size of players and ball on the 2D pitch">
-                <option value="broadcast">Broadcast</option>
-                <option value="realistic">Realistic</option>
-              </select>
-            </label>
-            <label className="check small" data-tip="Show player surnames on the 2D pitch.">
-              <span>Names</span>
-              <select value={nameMode} onChange={(e) => setNameMode(e.target.value as "auto" | "all" | "off")} aria-label="2D player names">
-                <option value="auto">Near ball</option>
-                <option value="all">All</option>
-                <option value="off">Off</option>
-              </select>
-            </label>
-            <label className="check small" data-tip="Paint where a side has been on the pitch itself, updated every half a minute of play: the whole match or the last 15 minutes.">
-              <span>Heat</span>
-              <select
-                value={liveHeat ? `${liveHeat.team}${liveHeat.recent ? "r" : ""}` : ""}
-                onChange={(e) => {
-                  const v = e.target.value;
-                  setLiveHeat(v === "" ? null : { team: Number(v[0]), recent: v.endsWith("r") });
+            <div className="overlays-menu" ref={overlaysMenuRef}>
+              <button
+                type="button"
+                className={`secondary small overlays-trigger ${overlaysOpen || activeOverlayCount > 0 ? "has-active" : ""}`}
+                onClick={() => {
+                  setMomentsOpen(false);
+                  setOverlaysOpen((o) => !o);
                 }}
-                aria-label="Live heat on the pitch"
+                aria-expanded={overlaysOpen}
+                aria-haspopup="dialog"
+                data-tip="Camera angle, player scale, names, heat map, tactical block, offside line, ticker, trails, replays and VAR"
               >
-                <option value="">Off</option>
-                <option value={`${side}`}>{mine.short_name}: whole match</option>
-                <option value={`${side}r`}>{mine.short_name}: last 15 min</option>
-                <option value={`${1 - side}`}>{(side === 0 ? away : home).short_name}: whole match</option>
-                <option value={`${1 - side}r`}>{(side === 0 ? away : home).short_name}: last 15 min</option>
-              </select>
-            </label>
-            <label className="check small" data-tip="Show each side's block on the pitch: how high its defensive line stands, and how deep and wide the team is. Lines shows both defensive lines only. Any setting also shows your man-marking and other targeted orders.">
-              <span>Block</span>
-              <select value={blockView} onChange={(e) => setBlockView(e.target.value as BlockView)} aria-label="Team block on the pitch">
-                <option value="off">Off</option>
-                <option value="lines">Lines only</option>
-                <option value="mine">{mine.short_name}</option>
-                <option value="theirs">{(side === 0 ? away : home).short_name}</option>
-                <option value="both">Both</option>
-              </select>
-            </label>
-            <label className="check small" data-tip="Show the live FIFA Law 11 offside line(s) and highlight attackers in an offside position.">
-              <span>Offside</span>
-              <select value={offsideView} onChange={(e) => setOffsideView(e.target.value as "off" | "attacking" | "both")} aria-label="Show live offside line">
-                <option value="off">Off</option>
-                <option value="attacking">Attacking</option>
-                <option value="both">Both halves</option>
-              </select>
-            </label>
-            <label className="check small" data-tip="Choose where the live commentary ticker is shown.">
-              <span>Ticker</span>
-              <select value={tickerPos} onChange={(e) => setTickerPos(e.target.value as TickerPos)} aria-label="Commentary ticker location">
-                <option value="below">Below pitch</option>
-                <option value="bottom-center">Bottom center</option>
-                <option value="bottom-left">Bottom left</option>
-                <option value="bottom-right">Bottom right</option>
-                <option value="top-center">Top center</option>
-                <option value="top-left">Top left</option>
-                <option value="top-right">Top right</option>
-                <option value="hidden">Hidden</option>
-              </select>
-            </label>
-            <label className="check small" data-tip="Show where each player has run over the last few seconds.">
-              <input type="checkbox" checked={trails} onChange={(e) => setTrails(e.target.checked)} />
-              Trails
-            </label>
-            <label className="check small" data-tip="Show goals and red cards again straight after they happen.">
-              <input type="checkbox" checked={autoReplay} onChange={(e) => setAutoReplay(e.target.checked)} />
-              Replays
-            </label>
-            <label className="check small" data-tip="Show VAR review drama overlays on goals and red cards.">
-              <input type="checkbox" checked={varEnabled} onChange={(e) => setVarEnabled(e.target.checked)} />
-              VAR
-            </label>
+                <span>Camera &amp; Overlays</span>
+                {activeOverlayCount > 0 && <span className="overlays-badge">{activeOverlayCount}</span>}
+                <span className="overlays-caret" aria-hidden="true">
+                  {overlaysOpen ? "▴" : "▾"}
+                </span>
+              </button>
+              {overlaysOpen && (
+                <div className="overlays-pop" role="dialog" aria-label="Camera and overlays">
+                  <div className="overlays-pop-head">
+                    <strong>Camera &amp; Overlays</strong>
+                    <button
+                      type="button"
+                      className="link small"
+                      onClick={() => {
+                        setCameraMode("full");
+                        setScaleView("broadcast");
+                        setNameMode("auto");
+                        setLiveHeat(null);
+                        setBlockView("off");
+                        setOffsideView("off");
+                        setTickerPos("below");
+                        setTrails(false);
+                        setAutoReplay(true);
+                        setVarEnabled(true);
+                      }}
+                    >
+                      Reset
+                    </button>
+                  </div>
+
+                  <div className="overlays-section">
+                    <span className="overlays-sec-lbl">Camera &amp; Broadcast</span>
+                    <div className="overlays-grid">
+                      <label className="overlays-field" data-tip="Switch between Full Pitch and Broadcast Zoom following the ball.">
+                        <span>Camera</span>
+                        <select value={cameraMode} onChange={(e) => setCameraMode(e.target.value as "full" | "zoom")} aria-label="2D camera mode">
+                          <option value="full">Full pitch</option>
+                          <option value="zoom">Zoom follow</option>
+                        </select>
+                      </label>
+                      <label className="overlays-field" data-tip="Broadcast makes players larger and easy to read; Realistic draws them closer to life size.">
+                        <span>Scale</span>
+                        <select value={scaleView} onChange={(e) => setScaleView(e.target.value as "broadcast" | "realistic")} aria-label="Size of players and ball on the 2D pitch">
+                          <option value="broadcast">Broadcast</option>
+                          <option value="realistic">Realistic</option>
+                        </select>
+                      </label>
+                      <label className="overlays-field" data-tip="Show player surnames on the 2D pitch.">
+                        <span>Names</span>
+                        <select value={nameMode} onChange={(e) => setNameMode(e.target.value as "auto" | "all" | "off")} aria-label="2D player names">
+                          <option value="auto">Near ball</option>
+                          <option value="all">All</option>
+                          <option value="off">Off</option>
+                        </select>
+                      </label>
+                      <label className="overlays-field" data-tip="Choose where the live commentary ticker is shown.">
+                        <span>Ticker</span>
+                        <select value={tickerPos} onChange={(e) => setTickerPos(e.target.value as TickerPos)} aria-label="Commentary ticker location">
+                          <option value="below">Below pitch</option>
+                          <option value="bottom-center">Bottom center</option>
+                          <option value="bottom-left">Bottom left</option>
+                          <option value="bottom-right">Bottom right</option>
+                          <option value="top-center">Top center</option>
+                          <option value="top-left">Top left</option>
+                          <option value="top-right">Top right</option>
+                          <option value="hidden">Hidden</option>
+                        </select>
+                      </label>
+                    </div>
+                  </div>
+
+                  <div className="overlays-section">
+                    <span className="overlays-sec-lbl">Tactical Overlays</span>
+                    <div className="overlays-grid">
+                      <label className="overlays-field" data-tip="Paint where a side has been on the pitch itself, updated every 30s.">
+                        <span>Heat map</span>
+                        <select
+                          value={liveHeat ? `${liveHeat.team}${liveHeat.recent ? "r" : ""}` : ""}
+                          onChange={(e) => {
+                            const v = e.target.value;
+                            setLiveHeat(v === "" ? null : { team: Number(v[0]), recent: v.endsWith("r") });
+                          }}
+                          aria-label="Live heat on the pitch"
+                        >
+                          <option value="">Off</option>
+                          <option value={`${side}`}>{mine.short_name}: whole match</option>
+                          <option value={`${side}r`}>{mine.short_name}: last 15 min</option>
+                          <option value={`${1 - side}`}>{(side === 0 ? away : home).short_name}: whole match</option>
+                          <option value={`${1 - side}r`}>{(side === 0 ? away : home).short_name}: last 15 min</option>
+                        </select>
+                      </label>
+                      <label className="overlays-field" data-tip="Show each side's defensive line and tactical block on the pitch.">
+                        <span>Team block</span>
+                        <select value={blockView} onChange={(e) => setBlockView(e.target.value as BlockView)} aria-label="Team block on the pitch">
+                          <option value="off">Off</option>
+                          <option value="lines">Lines only</option>
+                          <option value="mine">{mine.short_name}</option>
+                          <option value="theirs">{(side === 0 ? away : home).short_name}</option>
+                          <option value="both">Both</option>
+                        </select>
+                      </label>
+                      <label className="overlays-field" data-tip="Show the live FIFA Law 11 offside line(s) and highlight attackers in an offside position.">
+                        <span>Offside line</span>
+                        <select value={offsideView} onChange={(e) => setOffsideView(e.target.value as "off" | "attacking" | "both")} aria-label="Show live offside line">
+                          <option value="off">Off</option>
+                          <option value="attacking">Attacking</option>
+                          <option value="both">Both halves</option>
+                        </select>
+                      </label>
+                    </div>
+                  </div>
+
+                  <div className="overlays-checks">
+                    <label className="check small" data-tip="Show where each player has run over the last few seconds.">
+                      <input type="checkbox" checked={trails} onChange={(e) => setTrails(e.target.checked)} />
+                      Player trails
+                    </label>
+                    <label className="check small" data-tip="Show goals and red cards again straight after they happen.">
+                      <input type="checkbox" checked={autoReplay} onChange={(e) => setAutoReplay(e.target.checked)} />
+                      Auto replays
+                    </label>
+                    <label className="check small" data-tip="Show VAR review drama overlays on goals and red cards.">
+                      <input type="checkbox" checked={varEnabled} onChange={(e) => setVarEnabled(e.target.checked)} />
+                      VAR overlays
+                    </label>
+                  </div>
+                </div>
+              )}
+            </div>
             <span className="spacer" />
             {error && <span className="error small">{error}</span>}
           </div>

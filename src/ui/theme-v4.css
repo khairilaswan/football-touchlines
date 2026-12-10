@@ -565,16 +565,28 @@
 
 [data-ui-version="v4"] .child-tabs-slot.v3-screen-tabs .tabs.header-tabs button {
   color: var(--muted);
-  border-bottom: 2px solid transparent;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid var(--border);
 }
 
 [data-ui-version="v4"] .child-tabs-slot.v3-screen-tabs .tabs.header-tabs button:hover {
   color: #ffffff;
+  border-color: color-mix(in srgb, var(--v4-accent-1) 55%, var(--border));
+  background: rgba(255, 255, 255, 0.09);
 }
 
 [data-ui-version="v4"] .child-tabs-slot.v3-screen-tabs .tabs.header-tabs button.active {
-  color: var(--v4-accent-1);
-  border-bottom-color: var(--v4-accent-1);
+  background: var(--v4-accent-1);
+  border-color: var(--v4-accent-1);
+  color: var(--accent-text);
+  font-weight: 800;
+  box-shadow: 0 3px 14px -4px color-mix(in srgb, var(--v4-accent-1) 65%, transparent);
+}
+
+[data-ui-version="v4"] .v3-sub-badge,
+[data-ui-version="v4"] .v3-bm-badge {
+  background: var(--v4-accent-1);
+  color: var(--accent-text);
 }
 
 [data-ui-version="v4"] table {
@@ -663,13 +675,22 @@
 }
 
 [data-ui-version="v4"] .tabs button {
+  background: transparent;
   color: var(--muted);
   border-bottom: 2px solid transparent;
 }
 
 [data-ui-version="v4"] .tabs button.active {
+  background: transparent;
   color: var(--v4-accent-1);
   border-bottom-color: var(--v4-accent-1);
+}
+
+[data-ui-version="v4"] .hub-subtab.active {
+  background: var(--v4-accent-1);
+  border-color: var(--v4-accent-1);
+  color: var(--accent-text);
+  font-weight: 800;
 }
 
 [data-ui-version="v4"] input,
@@ -712,6 +733,7 @@
 }
 
 [data-ui-version="v4"] .modal .tabs button.active {
+  background: transparent;
   color: var(--v4-accent-1);
   border-bottom-color: var(--v4-accent-1);
 }

@@ -13,6 +13,8 @@ import { sayLines } from "../../../voice/say";
 import ChatFace from "../../../ui/ChatFace";
 import { EntityLink } from "../../../ui/EntityCard";
 import InMatchTacticsV3 from "./InMatchTacticsV3";
+import InMatchSubsTab from "./InMatchSubsTab";
+import { normalizeTouchTab } from "./matchUiHelpers";
 
 export type TouchTab = "tactics" | "talk" | "subs" | "in" | "transition" | "out" | "roles" | "shape" | "plan" | "analysis";
 
@@ -114,17 +116,6 @@ const NEUTRAL: PlayerInstructions = {
   effort: 0,
 };
 
-const GROUP: Record<Position, string> = { GK: "gk", LB: "def", CB: "def", RB: "def", DM: "mid", CM: "mid", AM: "mid", LW: "att", RW: "att", ST: "att" };
-
-/** How well a bench player's position fits the one he would take over. */
-function fit(natural: Position, slot: Position): [string, string] | null {
-  if (natural === slot) return ["natural", "Natural"];
-  if (GROUP[natural] === GROUP[slot]) return ["ok", "Can cover"];
-  if ((natural === "GK") !== (slot === "GK")) return ["bad", "Out of position"];
-  return ["poor", "Unfamiliar"];
-}
-const fitRank = (natural: Position, slot: Position) => (natural === slot ? 0 : GROUP[natural] === GROUP[slot] ? 1 : (natural === "GK") !== (slot === "GK") ? 3 : 2);
-
 const planOf = (p: LivePlayer): SlotPlan => ({ role: p.role, oop_role: p.oop_role, instructions: p.instructions });
 
 export default function TouchlineDialog({
@@ -168,14 +159,13 @@ export default function TouchlineDialog({
   /** Sends a change; resolves to the reaction line, or null when it failed. */
   onCommand: (c: MatchCommand) => Promise<string | null>;
 }) {
-  const normalizeTab = (t: TouchTab): TouchTab =>
-    t === "talk" || t === "plan" || t === "analysis" ? t : "tactics";
   const initialPhase: "ip" | "oop" | "transition" =
     initialTab === "out" ? "oop" : initialTab === "transition" ? "transition" : "ip";
-  const [tab, setTab] = useState<TouchTab>(normalizeTab(initialTab));
+  const [tab, setTab] = useState<TouchTab>(
+    normalizeTouchTab(preselectOff !== null ? "subs" : initialTab, Boolean(talkPhase)),
+  );
   const [feedback, setFeedback] = useState<string | null>(null);
   const onPitch = snapshot.players.filter((p) => p.team === side && p.on_pitch);
-  const used = new Set(snapshot.players.filter((p) => p.team === side).map((p) => p.id));
   const subsLeft = snapshot.max_subs - snapshot.subs_used[side];
   const surname = (id: Id) => name(id).split(" ").slice(-1)[0];
 
@@ -199,13 +189,6 @@ export default function TouchlineDialog({
     const p = onPitch.find((x) => x.id === id);
     if (p) setPlan(planOf(p));
   }
-
-  // ----- substitutions
-  const [off, setOff] = useState<Id | null>(preselectOff);
-  const [pairs, setPairs] = useState<[Id, Id][]>([]);
-  const freeBench = bench.filter((p) => !used.has(p.id));
-  const posOf = (id: Id): Position => onPitch.find((p) => p.id === id)?.position ?? natural(id);
-  const benchSorted = off === null ? freeBench : [...freeBench].sort((a, b) => fitRank(a.natural_position, posOf(off)) - fitRank(b.natural_position, posOf(off)));
 
   // ----- formation
   const layoutOf = (f: string): Slot[] => catalogue.layouts.find(([n]) => n === f)?.[1] ?? catalogue.layouts[0][1];
@@ -275,7 +258,8 @@ export default function TouchlineDialog({
 
   const tabs: [TouchTab, string, string?, string?][] = [
     ...(talkPhase ? [["talk", "Team talk", undefined, "Talk to the team and to individual players"] as [TouchTab, string, string?, string?]] : []),
-    ["tactics", "Tactics & Subs", `${subsLeft}`, "Main-game V3 tactics board, live matchday squad, substitutions and roles"],
+    ["tactics", "Tactics", undefined, "Formation, team instructions, pitch shape and player roles"],
+    ["subs", "Substitutions", `${subsLeft}`, "Live matchday pitch, XI, bench and substitutions"],
     ["plan", "Assistant and plan", snapshot.suggestions?.[side]?.length ? `${snapshot.suggestions[side].length}` : undefined, "The assistant's suggestions, quick changes and the match plan"],
     ["analysis", "Analysis", undefined, "Maps of the match so far"],
   ];
@@ -320,139 +304,34 @@ export default function TouchlineDialog({
           side={side}
           name={name}
           natural={natural}
-          bench={bench}
-          subsMade={subsMade}
-          preselectOff={preselectOff}
           initialPhase={initialPhase}
-          onSnapshot={onSnapshot}
           onCommand={onCommand}
           onFeedback={setFeedback}
+          onOpenSubs={() => {
+            setTab("subs");
+            setFeedback(null);
+          }}
         />
       )}
 
       {tab === "subs" && (
-        <div className="subs-board">
-          <div className="subs-head">
-            <span className="subs-count" data-tip="Substitutions left in this match">
-              {Array.from({ length: snapshot.max_subs }, (_, k) => (
-                <span key={k} className={k < snapshot.subs_used[side] ? "used" : k < snapshot.subs_used[side] + pairs.length ? "queued" : ""} />
-              ))}
-              <strong>{subsLeft - pairs.length}</strong> of {snapshot.max_subs} left
-            </span>
-            <span className="muted small">
-              {off === null ? "1. Pick the player to take off." : `2. Pick who replaces ${surname(off)}. The bench is sorted by fit for ${posOf(off)}.`}
-            </span>
-          </div>
-          <div className="subs-cols">
-            <section>
-              <h3>On the pitch</h3>
-              <div className="picker-list">
-                {onPitch.map((p) => {
-                  const queued = pairs.find(([o]) => o === p.id);
-                  return (
-                    <button key={p.id} className={`${off === p.id ? "on" : ""}${queued ? " queued" : ""}`} disabled={!!queued || subsLeft - pairs.length <= 0} onClick={() => setOff(off === p.id ? null : p.id)}>
-                      <span className={`pos pos-${p.position}`}>{p.position}</span>
-                      <span>
-                        <span className="muted">{p.number}</span> {name(p.id)}
-                        {p.injured && <span className="negative"> injured</span>}
-                        {p.yellow > 0 && <span className="card-y" data-tip="Booked" />}
-                        {queued && <span className="sub-out-tag"> ▼ off for {surname(queued[1])}</span>}
-                      </span>
-                      <span data-tip={energyTip(p)}>
-                        <EnergyMeter p={p} />
-                      </span>
-                      <strong data-tip="Match rating so far">{p.rating.toFixed(1)}</strong>
-                    </button>
-                  );
-                })}
-              </div>
-            </section>
-            <section>
-              <h3>Bench</h3>
-              <div className="picker-list">
-                {freeBench.length === 0 && <p className="muted">Nobody left on the bench.</p>}
-                {benchSorted.map((p) => {
-                  const queued = pairs.some(([, n]) => n === p.id);
-                  const f = off === null ? null : fit(p.natural_position, posOf(off));
-                  return (
-                    <button
-                      key={p.id}
-                      className={queued ? "queued" : ""}
-                      disabled={queued || off === null}
-                      data-tip={off === null ? "Pick a player to take off first" : undefined}
-                      onClick={() => {
-                        if (off === null) return;
-                        setPairs([...pairs, [off, p.id]]);
-                        setOff(null);
-                      }}
-                    >
-                      <span className={`pos pos-${p.natural_position}`}>{p.natural_position}</span>
-                      <span>
-                        <span className="muted">{p.number}</span> {p.name}
-                        {f && <span className={`fit fit-${f[0]}`}> {f[1]}</span>}
-                        {queued && <span className="sub-in-tag"> ▲ coming on</span>}
-                        <WarmTag snapshot={snapshot} side={side} player={p.id} />
-                      </span>
-                      <span className="energy" data-tip={`Condition ${Math.round(p.condition * 100)}%`}>
-                        <span style={{ width: `${p.condition * 100}%`, background: energyColour(p.condition) }} />
-                      </span>
-                      <span />
-                    </button>
-                  );
-                })}
-              </div>
-            </section>
-            <section className="subs-summary">
-              <h3>Changes to make</h3>
-              {pairs.length === 0 && <p className="muted small">None yet. Each change you pick appears here; nothing happens on the pitch until you confirm.</p>}
-              {pairs.map(([o, n], k) => (
-                <div className="sub-card" key={`${o}-${n}`}>
-                  <div>
-                    <div className="sub-off">
-                      ▼ <span className={`pos pos-${posOf(o)}`}>{posOf(o)}</span> {name(o)}
-                    </div>
-                    <div className="sub-on">
-                      ▲ {name(n)} <span className="muted small">takes the same position and role</span>
-                    </div>
-                    <SubWord player={n} name={name(n)} snapshot={snapshot} side={side} onSnapshot={onSnapshot} />
-                  </div>
-                  <button className="secondary small" aria-label={`Cancel ${surname(o)} off for ${surname(n)}`} onClick={() => setPairs(pairs.filter((_, j) => j !== k))}>
-                    ×
-                  </button>
-                </div>
-              ))}
-              <div className="row spread">
-                <button className="secondary" disabled={pairs.length === 0 && off === null} onClick={() => (setPairs([]), setOff(null))}>
-                  Clear
-                </button>
-                <button
-                  disabled={pairs.length === 0 || pairs.length > subsLeft}
-                  onClick={async () => {
-                    if ((await send({ type: "substitutions", pairs })) !== null) setPairs([]);
-                    setOff(null);
-                  }}
-                >
-                  {pairs.length > 1 ? `Confirm ${pairs.length} substitutions` : "Confirm substitution"}
-                </button>
-              </div>
-              <h3>Already made</h3>
-              {subsMade.length === 0 ? (
-                <p className="muted small">No substitutions yet.</p>
-              ) : (
-                <ul className="subs-made">
-                  {subsMade.map((m) => (
-                    <li key={`${m.off}-${m.on}`}>
-                      <span className="minute">{m.minute}</span>
-                      <span className="sub-off">▼ {name(m.off)}</span>
-                      <span className="sub-on">▲ {name(m.on)}</span>
-                    </li>
-                  ))}
-                </ul>
-              )}
-              <p className="muted small">Use Roles or Formation to move players around after a change.</p>
-            </section>
-          </div>
-        </div>
+        <InMatchSubsTab
+          catalogue={catalogue}
+          snapshot={snapshot}
+          side={side}
+          name={name}
+          natural={natural}
+          bench={bench}
+          subsMade={subsMade}
+          preselectOff={preselectOff}
+          onSnapshot={onSnapshot}
+          onCommand={onCommand}
+          onFeedback={setFeedback}
+          onOpenTactics={() => {
+            setTab("tactics");
+            setFeedback(null);
+          }}
+        />
       )}
 
       {(tab === "in" || tab === "transition" || tab === "out") && (
@@ -716,23 +595,6 @@ export default function TouchlineDialog({
 
       {tab === "analysis" && (analysis ? <AnalysisMaps view={analysis} /> : <p className="muted">Loading…</p>)}
     </Modal>
-  );
-}
-
-/** Whether a substitute is warm, warming up or cold. */
-function WarmTag({ snapshot, side, player }: { snapshot: LiveSnapshot; side: number; player: Id }) {
-  const prep = snapshot.bench_prep?.find((b) => b.team === side && b.player === player);
-  if (!prep || prep.warming === null) return null;
-  return prep.ready ? (
-    <span className="tag good small" data-tip="Warmed up: he comes on sharp">
-      {" "}
-      warm
-    </span>
-  ) : (
-    <span className="tag small" data-tip="Still warming up">
-      {" "}
-      warming {prep.warming}'
-    </span>
   );
 }
 
