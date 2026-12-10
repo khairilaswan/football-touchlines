@@ -1674,10 +1674,10 @@ pub fn after_match(world: &World, career: &mut Career, f: &Fixture, outcome: &Ma
             let pname = player_name(world, career, pid);
             let tname = surname(&player_name(world, career, tid));
             let text = format!("followed up on film-room coaching by finding {tname} {completed_to_target} times against {opp_name}");
-            memory::remember(career, Who::Player(pid), MemKind::Match, &[Who::User], &text, 2, 4);
+            memory::remember(career, Who::Player(pid), MemKind::Starred, &[Who::User], &text, 2, 4);
             career.talk.add(
                 today,
-                Draft::new(Topic::Performance, Scope::Group(Group::Club(user)), 2, format!("{pname} {text}."))
+                Draft::new(Topic::Result, Scope::Group(Group::Club(user)), 2, format!("{pname} {text}."))
                     .about(Who::Player(pid))
                     .club(user),
             );
