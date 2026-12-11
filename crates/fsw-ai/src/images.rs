@@ -684,6 +684,8 @@ impl LocalImages {
                 let _ = std::fs::set_permissions(&srv, std::fs::Permissions::from_mode(0o755));
             }
         }
+        #[cfg(not(unix))]
+        let _ = exe;
         if let Some(f) = self.missing_runtime() {
             return Err(format!("The graphics card runtime is missing {f}."));
         }

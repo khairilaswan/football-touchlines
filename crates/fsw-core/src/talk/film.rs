@@ -1608,7 +1608,7 @@ fn find_off_ball_lapses(
         let mut best_for_slot: Option<(f32, u16, u8, f32, (f32, f32), Id)> = None;
 
         for pair in ring.samples.windows(2) {
-            let (s0, s1) = (pair[0], pair[1]);
+            let (s0, s1) = (&pair[0], &pair[1]);
             let opp_has_ball = opp_range.contains(&usize::from(s0.holder));
             let bx = FrameRing::decode(s0.ball[0], len).unwrap_or(len * 0.5);
             let by = FrameRing::decode(s0.ball[1], wid).unwrap_or(wid * 0.5);

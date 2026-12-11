@@ -1885,7 +1885,7 @@ pub fn set_auto(career: &mut Career, id: u32, auto: bool) -> Result<(), String> 
 // ------------------------------------------------------------ routines
 
 fn default_routines(seat: super::Seat) -> Vec<Routine> {
-    let mut v = vec![
+    let v = vec![
         Routine { kind: Kind::TeamMeeting, cadence: Cadence::Weekly { weekday: 0 }, slot: Slot::Morning, on: seat.manager, auto: true, topic: None },
         Routine { kind: Kind::ClubMeeting, cadence: Cadence::Monthly, slot: Slot::Morning, on: seat.manager || seat.director, auto: true, topic: None },
         Routine { kind: Kind::BoardMeeting, cadence: Cadence::Monthly, slot: Slot::Afternoon, on: seat.owner || seat.director, auto: true, topic: None },
