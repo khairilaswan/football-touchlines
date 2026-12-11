@@ -21,7 +21,7 @@ import "../../comms/comms.css";
 import "../../talk/room.css";
 import { PressHeadlines, PressRoom } from "../../talk/PressRoom";
 import { pressSuggestionsFor } from "../../talk/chatHelpers";
-import { categoryBadge, highlightsForPlayer, highlightToFilmRef } from "../../talk/filmHelpers";
+import { categoryBadge, highlightsForPlayer, highlightToFilmRef, stripLeadingMinute } from "../../talk/filmHelpers";
 import type { Who } from "../../types";
 import { bargeInNow, speakTurns, stop as stopVoice, useVoice } from "../../voice/player";
 import { voiceApi, type VoiceConfig } from "../../voice/api";
@@ -1179,7 +1179,7 @@ export default function ChatDialog({
                                   >
                                     <span className={`tag ${badge.tone}`}>{h.minute}'</span>
                                     <span className="film-picker-text">
-                                      <strong>{h.title}</strong>
+                                      <strong>{stripLeadingMinute(h.title, h.minute)}</strong>
                                       <span className="small muted">{h.detail}</span>
                                     </span>
                                   </button>

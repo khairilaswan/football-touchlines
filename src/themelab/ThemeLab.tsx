@@ -29,6 +29,7 @@ import {
   TrainingPressView,
   TransfersView,
 } from "./GamePages";
+import HeadersPreview from "./HeadersPreview";
 import OptionsDialog from "../ui/OptionsDialog";
 import { V4_LAYOUTS, usePrefs } from "../ui/prefs";
 import "./themeLab.css";
@@ -52,7 +53,7 @@ export default function ThemeLab({ onOpenSceneLab, onOpenV4Preview, onBack }: Th
 
   // Start directly on High-Impact Broadcast & Club Culture -> Super Sunday Broadcast
   const [activeTheme, setActiveTheme] = useState<ShowcaseThemeId>("super-sunday");
-  const [activeTab, setActiveTab] = useState<LabScreenTab>("portal");
+  const [activeTab, setActiveTab] = useState<LabScreenTab>("headers");
   const ratingScale: "100" | "20" = prefs.attrScale === "20" ? "20" : "100";
 
   // Theme-specific interactive sub-modes (Super Sunday colour pack stays synced with V4 Options)
@@ -189,6 +190,7 @@ export default function ThemeLab({ onOpenSceneLab, onOpenV4Preview, onBack }: Th
         <nav className="tl-topbar-nav" aria-label="Game screen examples">
           {(
             [
+              ["headers", "Headers"],
               ["portal", "Portal"],
               ["live-match", "Live Match"],
               ["tactics", "Tactics"],
@@ -240,44 +242,46 @@ export default function ThemeLab({ onOpenSceneLab, onOpenV4Preview, onBack }: Th
         </div>
       </header>
 
-      {/* Theme Selector Bar — Grouped, starting with High-Impact Broadcast & Club Culture */}
+      {/* Theme Selector Bar — Compact studio-pack bar on Headers tab; full 7-theme dock on other tabs */}
       <section className="tl-theme-dock" aria-label="Theme showcase selector">
-        <div className="tl-dock-inner">
-          {THEME_GROUPS.map((group) => {
-            const groupThemes = SHOWCASE_THEMES.filter((t) => t.group === group.id);
-            return (
-              <div key={group.id} className="tl-dock-group">
-                <div className="tl-dock-group-head">
-                  <span className="tl-dock-group-title">{group.title}</span>
-                  <span className="tl-dock-group-sub">{group.subtitle}</span>
+        {activeTab !== "headers" && (
+          <div className="tl-dock-inner">
+            {THEME_GROUPS.map((group) => {
+              const groupThemes = SHOWCASE_THEMES.filter((t) => t.group === group.id);
+              return (
+                <div key={group.id} className="tl-dock-group">
+                  <div className="tl-dock-group-head">
+                    <span className="tl-dock-group-title">{group.title}</span>
+                    <span className="tl-dock-group-sub">{group.subtitle}</span>
+                  </div>
+                  <div className="tl-theme-buttons" role="radiogroup" aria-label={group.title}>
+                    {groupThemes.map((t) => {
+                      const isSelected = activeTheme === t.id;
+                      return (
+                        <button
+                          key={t.id}
+                          type="button"
+                          className={`tl-theme-btn ${isSelected ? "is-active" : ""}`}
+                          aria-pressed={isSelected}
+                          onClick={() => setActiveTheme(t.id)}
+                        >
+                          <span className="tl-mini-swatches" aria-hidden="true">
+                            <span style={{ background: t.swatches[0] }} />
+                            <span style={{ background: t.swatches[2] }} />
+                            <span style={{ background: t.swatches[3] }} />
+                          </span>
+                          <span className="tl-theme-btn-name">
+                            {t.id === "terrace-retro" ? "Terrace Retro ’90s" : t.name}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
-                <div className="tl-theme-buttons" role="radiogroup" aria-label={group.title}>
-                  {groupThemes.map((t) => {
-                    const isSelected = activeTheme === t.id;
-                    return (
-                      <button
-                        key={t.id}
-                        type="button"
-                        className={`tl-theme-btn ${isSelected ? "is-active" : ""}`}
-                        aria-pressed={isSelected}
-                        onClick={() => setActiveTheme(t.id)}
-                      >
-                        <span className="tl-mini-swatches" aria-hidden="true">
-                          <span style={{ background: t.swatches[0] }} />
-                          <span style={{ background: t.swatches[2] }} />
-                          <span style={{ background: t.swatches[3] }} />
-                        </span>
-                        <span className="tl-theme-btn-name">
-                          {t.id === "terrace-retro" ? "Terrace Retro ’90s" : t.name}
-                        </span>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-            );
-          })}
-        </div>
+              );
+            })}
+          </div>
+        )}
 
         {/* Active Theme Context Strip + Theme-Specific Live Controls */}
         <div className="tl-context-strip">
@@ -442,6 +446,8 @@ export default function ThemeLab({ onOpenSceneLab, onOpenV4Preview, onBack }: Th
 
       {/* Main Interactive Preview Viewport */}
       <main className="tl-stage" data-screen="theme-lab-stage">
+        {activeTab === "headers" && <HeadersPreview ratingScale={ratingScale} />}
+
         {activeTab === "portal" && (
           <div className="tl-portal">
             {/* Dominant Focal Anchor: Matchday Broadcast / Editorial Hero Banner */}

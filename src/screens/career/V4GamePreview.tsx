@@ -9,6 +9,7 @@ import { V4_COLORS, V4_LAYOUTS, usePrefs } from "../../ui/prefs";
 import Crest from "../../components/Crest";
 import PortalV4, { type PortalV4PreviewBundle } from "./PortalV4";
 import PreMatch from "./PreMatch";
+import HeadersPreview from "../../themelab/HeadersPreview";
 import type { Tab } from "./CareerScreen";
 import { backdropForTab } from "./v4BroadcastHelpers";
 
@@ -219,6 +220,7 @@ const SAMPLE_PREVIEW_BUNDLE: PortalV4PreviewBundle = {
 export default function V4GamePreview({ onBackToThemeLab }: { onBackToThemeLab: () => void }) {
   const [prefs, savePrefs] = usePrefs();
   const [tab, setTab] = useState<Tab>("home");
+  const [showHeaders, setShowHeaders] = useState(true);
   const [optionsOpen, setOptionsOpen] = useState(false);
   const [preMatchOpen, setPreMatchOpen] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
@@ -288,6 +290,13 @@ export default function V4GamePreview({ onBackToThemeLab }: { onBackToThemeLab: 
                     />
                   </button>
                   <nav className="v3-primary-nav" aria-label="V4 Career Navigation">
+                    <button
+                      type="button"
+                      className={`v3-pillar-btn ${showHeaders ? "active" : ""}`}
+                      onClick={() => setShowHeaders(true)}
+                    >
+                      Entity Headers
+                    </button>
                     {(
                       [
                         ["home", "Portal"],
@@ -301,8 +310,11 @@ export default function V4GamePreview({ onBackToThemeLab }: { onBackToThemeLab: 
                       <button
                         key={id}
                         type="button"
-                        className={`v3-pillar-btn ${tab === id ? "active" : ""}`}
-                        onClick={() => setTab(id)}
+                        className={`v3-pillar-btn ${!showHeaders && tab === id ? "active" : ""}`}
+                        onClick={() => {
+                          setShowHeaders(false);
+                          setTab(id);
+                        }}
                       >
                         {label}
                       </button>
@@ -353,29 +365,35 @@ export default function V4GamePreview({ onBackToThemeLab }: { onBackToThemeLab: 
             </header>
 
             <main className="content">
-              {toast && (
-                <div className="v4-glass-panel" style={{ marginBottom: 14, display: "flex", justifyContent: "space-between", alignItems: "center", padding: "10px 16px" }}>
-                  <span className="small">{toast}</span>
-                  <button type="button" className="secondary small" onClick={() => { setTab("home"); setToast(null); }}>
-                    Back to PortalV4
-                  </button>
-                </div>
-              )}
+              {showHeaders ? (
+                <HeadersPreview ratingScale={prefs.attrScale === "20" ? "20" : "100"} />
+              ) : (
+                <>
+                  {toast && (
+                    <div className="v4-glass-panel" style={{ marginBottom: 14, display: "flex", justifyContent: "space-between", alignItems: "center", padding: "10px 16px" }}>
+                      <span className="small">{toast}</span>
+                      <button type="button" className="secondary small" onClick={() => { setTab("home"); setToast(null); }}>
+                        Back to PortalV4
+                      </button>
+                    </div>
+                  )}
 
-              <PortalV4
-                header={SAMPLE_HEADER}
-                refresh={0}
-                onTab={(t) => {
-                  setTab(t);
-                  if (t !== "home") {
-                    setToast(`Live V4 Backdrop switched to ${backdropForTab(t)} for "${t}". Click "Matchday →" to inspect the 3D Pre-Match Studio modal.`);
-                  } else {
-                    setToast(null);
-                  }
-                }}
-                onChange={() => {}}
-                previewData={SAMPLE_PREVIEW_BUNDLE}
-              />
+                  <PortalV4
+                    header={SAMPLE_HEADER}
+                    refresh={0}
+                    onTab={(t) => {
+                      setTab(t);
+                      if (t !== "home") {
+                        setToast(`Live V4 Backdrop switched to ${backdropForTab(t)} for "${t}". Click "Matchday →" to inspect the 3D Pre-Match Studio modal.`);
+                      } else {
+                        setToast(null);
+                      }
+                    }}
+                    onChange={() => {}}
+                    previewData={SAMPLE_PREVIEW_BUNDLE}
+                  />
+                </>
+              )}
             </main>
           </div>
         </div>

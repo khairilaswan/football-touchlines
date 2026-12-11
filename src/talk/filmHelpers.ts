@@ -211,25 +211,87 @@ export function stripLeadingMinute(title: string, minute?: number): string {
   return trimmed;
 }
 
+/** Returns which match period a frame belongs to (0 = 1st half, 1 = 2nd half, 2/3 = ET). */
+export function periodIndexAt(
+  periods: { start_minute: number; length_minutes: number; frame: number }[] | undefined,
+  frame: number,
+): number {
+  if (!periods || periods.length === 0) return 0;
+  let k = 0;
+  for (let i = 0; i < periods.length; i++) {
+    if (periods[i].frame <= frame) k = i;
+  }
+  return k;
+}
+
+/**
+ * Computes whether the user's team is attacking left-to-right (`true`) or
+ * right-to-left (`false`) on the 2D pitch at the moment of a Coach's Tape clip,
+ * matching the half-time / extra-time end swaps on the live & post-match replay.
+ */
+export function isAttackingRight(
+  userIsHome: boolean,
+  periods: { start_minute: number; length_minutes: number; frame: number }[] | undefined,
+  highlight: Pick<TapeHighlight, "minute" | "frame">,
+): boolean {
+  let periodIdx = 0;
+  if (periods && periods.length > 0) {
+    if (typeof highlight.frame === "number" && highlight.frame > 0) {
+      periodIdx = periodIndexAt(periods, highlight.frame);
+    } else {
+      const elapsedMin = Math.max(0, highlight.minute - 1);
+      for (let i = 0; i < periods.length; i++) {
+        if (periods[i].start_minute <= elapsedMin) periodIdx = i;
+      }
+    }
+  } else {
+    // Fallback when replay periods aren't loaded: standard halves (46'–90' = 2nd half, 106'+ = 2nd ET).
+    if (highlight.minute >= 46 && highlight.minute <= 90) {
+      periodIdx = 1;
+    } else if (highlight.minute >= 106) {
+      periodIdx = 3;
+    } else {
+      periodIdx = 0;
+    }
+  }
+  const swapped = periodIdx % 2 === 1;
+  return userIsHome !== swapped;
+}
+
+/** Formats the staff attribution byline ("Asst. Manager Parrilla") when present. */
+export function formatStaffByline(h: Pick<TapeHighlight, "staff_role" | "staff_name">): string | null {
+  const role = h.staff_role?.trim();
+  const name = h.staff_name?.trim();
+  if (role && name) return `${role} ${name}`;
+  if (role) return role;
+  return null;
+}
+
 export interface ThumbnailGeometry {
   actor: { x: number; y: number };
   target: { x: number; y: number } | null;
   shotGoal: { x: number; y: number } | null;
   openSpaceM: number | null;
   isPositive: boolean;
+  isOffBall: boolean;
+  attacksRight: boolean;
 }
 
 /**
  * Produces normalized SVG coordinates (0..100 x, 0..64 y) for a Coach's Tape
- * mini-pitch thumbnail. Uses real engine coordinates when present, and derives
- * clean deterministic tactical zone defaults if viewing legacy data.
+ * mini-pitch thumbnail, optionally flipped 180° when the team attacks right-to-left
+ * in that half so the thumbnail matches the 2D replay pitch orientation.
  */
-export function buildThumbnailGeometry(h: TapeHighlight): ThumbnailGeometry {
+export function buildThumbnailGeometry(h: TapeHighlight, attacksRight = true): ThumbnailGeometry {
   const clamp01 = (v: number) => Math.max(0.08, Math.min(0.94, v));
-  const toSvg = ([nx, ny]: [number, number]) => ({
-    x: 6 + clamp01(nx) * 88,
-    y: 4 + clamp01(ny) * 56,
-  });
+  const toSvg = ([rawX, rawY]: [number, number]) => {
+    const nx = attacksRight ? rawX : 1 - rawX;
+    const ny = attacksRight ? rawY : 1 - rawY;
+    return {
+      x: 6 + clamp01(nx) * 88,
+      y: 4 + clamp01(ny) * 56,
+    };
+  };
 
   // Fallback normalized positions if backend didn't attach coordinates yet.
   const detailLower = h.detail.toLowerCase();
@@ -243,7 +305,9 @@ export function buildThumbnailGeometry(h: TapeHighlight): ThumbnailGeometry {
       ? [0.76, yFromText]
       : h.category === "standout_play"
         ? [0.80, 0.46]
-        : [0.64, yFromText < 0.5 ? 0.64 : 0.36];
+        : h.category === "off_ball_lapse"
+          ? [0.42, 0.50]
+          : [0.64, yFromText < 0.5 ? 0.64 : 0.36];
   const fallbackTarget: [number, number] | null = h.target_name
     ? [
         h.category === "wasteful_shot" ? 0.84 : 0.78,
@@ -259,7 +323,7 @@ export function buildThumbnailGeometry(h: TapeHighlight): ThumbnailGeometry {
       : null;
 
   const isShot = h.category === "wasteful_shot" || h.action_kind === "shot";
-  const shotGoal = isShot ? { x: 96, y: 32 } : null;
+  const shotGoal = isShot ? { x: attacksRight ? 96 : 4, y: 32 } : null;
 
   return {
     actor,
@@ -267,6 +331,8 @@ export function buildThumbnailGeometry(h: TapeHighlight): ThumbnailGeometry {
     shotGoal,
     openSpaceM: h.open_space_m ?? null,
     isPositive: h.category === "standout_play",
+    isOffBall: h.category === "off_ball_lapse",
+    attacksRight,
   };
 }
 

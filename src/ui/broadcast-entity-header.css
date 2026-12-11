@@ -1,0 +1,989 @@
+/* =====================================================================
+   BroadcastEntityHeader — Theme V4 Super Sunday Broadcast Entity Headers
+   Works seamlessly inside both ThemeLab (.tl-app) and live Theme V4
+   ([data-ui-version="v4"]) by binding to V4/TL studio colour tokens.
+   ===================================================================== */
+
+.beh-card {
+  --beh-a1: var(--v4-accent-1, var(--tl-accent, #d4ff00));
+  --beh-a2: var(--v4-accent-2, var(--tl-accent-2, #00e5ff));
+  --beh-a3: var(--v4-accent-3, var(--tl-accent-3, #ff2a5f));
+  --beh-a1-text: var(--accent-text, var(--tl-accent-text, #060912));
+  --beh-beam-1: var(--v4-beam-1, var(--ss-beam-1, rgba(0, 229, 255, 0.28)));
+  --beh-beam-2: var(--v4-beam-2, var(--ss-beam-2, rgba(255, 42, 95, 0.24)));
+  --beh-glass-dark: var(--v4-glass-strong, var(--ss-glass-strong, rgba(8, 13, 24, 0.88)));
+  --beh-spec: var(--v4-spec-top, var(--ss-spec-top, rgba(255, 255, 255, 0.24)));
+
+  position: relative;
+  overflow: hidden;
+  border-radius: 14px;
+  background: rgba(8, 13, 25, 0.86);
+  backdrop-filter: blur(22px) saturate(150%);
+  -webkit-backdrop-filter: blur(22px) saturate(150%);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  box-shadow:
+    inset 0 1px 0 var(--beh-spec),
+    0 24px 52px -18px rgba(0, 0, 0, 0.82),
+    0 0 36px -20px var(--beh-a2);
+  color: #f4f7fc;
+  font-family: "Plus Jakarta Sans", system-ui, sans-serif;
+}
+
+/* Top 3px luminous broadcast energy beam */
+.beh-top-beam {
+  height: 3px;
+  width: 100%;
+  background: linear-gradient(
+    90deg,
+    var(--beh-a1) 0%,
+    var(--beh-a2) 48%,
+    var(--beh-tint, var(--beh-a2)) 100%
+  );
+  box-shadow: 0 0 18px color-mix(in srgb, var(--beh-a1) 55%, transparent);
+}
+
+/* =====================================================================
+   UPPER HERO STAGE
+   ===================================================================== */
+.beh-hero {
+  position: relative;
+  min-height: 184px;
+  display: flex;
+  align-items: stretch;
+  overflow: hidden;
+}
+
+.beh-backdrop {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  overflow: hidden;
+}
+
+.beh-backdrop-img {
+  position: absolute;
+  top: 0;
+  right: 0;
+  width: 68%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center 42%;
+  opacity: 0.56;
+  filter: saturate(1.18) contrast(1.08);
+  mask-image: linear-gradient(90deg, transparent 0%, rgba(0, 0, 0, 0.35) 24%, #000 62%);
+  -webkit-mask-image: linear-gradient(90deg, transparent 0%, rgba(0, 0, 0, 0.35) 24%, #000 62%);
+}
+
+.beh-backdrop-overlay {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  padding-right: 20%;
+  opacity: 0.46;
+  mask-image: linear-gradient(90deg, transparent 18%, rgba(0, 0, 0, 0.9) 52%, rgba(0, 0, 0, 0.45) 100%);
+  -webkit-mask-image: linear-gradient(90deg, transparent 18%, rgba(0, 0, 0, 0.9) 52%, rgba(0, 0, 0, 0.45) 100%);
+}
+
+/* Measured left-to-right broadcast scrim ensuring >= 4.5:1 contrast everywhere */
+.beh-backdrop-scrim {
+  position: absolute;
+  inset: 0;
+  background:
+    linear-gradient(
+      95deg,
+      rgba(7, 11, 22, 0.94) 0%,
+      rgba(9, 14, 28, 0.86) 44%,
+      rgba(8, 13, 25, 0.42) 76%,
+      rgba(7, 11, 22, 0.62) 100%
+    ),
+    linear-gradient(180deg, rgba(255, 255, 255, 0.06) 0%, transparent 36%, rgba(5, 8, 17, 0.56) 100%);
+}
+
+/* Entity-reactive studio floodlight beams */
+.beh-backdrop-beams {
+  position: absolute;
+  inset: 0;
+  background:
+    radial-gradient(
+      ellipse 44% 85% at 10% 35%,
+      color-mix(in srgb, var(--beh-tint, #00e5ff) 30%, transparent),
+      transparent 72%
+    ),
+    radial-gradient(
+      ellipse 38% 72% at 88% 12%,
+      var(--beh-beam-1),
+      transparent 70%
+    ),
+    radial-gradient(
+      ellipse 36% 65% at 72% 96%,
+      var(--beh-beam-2),
+      transparent 72%
+    );
+}
+
+/* Subtle diagonal broadcast carbon weave */
+.beh-backdrop-carbon {
+  position: absolute;
+  inset: 0;
+  opacity: 0.22;
+  background-image:
+    repeating-linear-gradient(
+      45deg,
+      rgba(255, 255, 255, 0.04) 0px,
+      rgba(255, 255, 255, 0.04) 1px,
+      transparent 1px,
+      transparent 7px
+    ),
+    repeating-linear-gradient(
+      -45deg,
+      rgba(0, 0, 0, 0.32) 0px,
+      rgba(0, 0, 0, 0.32) 1px,
+      transparent 1px,
+      transparent 7px
+    );
+}
+
+@keyframes beh-sheen-pass {
+  0%,
+  72% {
+    transform: translateX(-140%) skewX(-18deg);
+  }
+  100% {
+    transform: translateX(340%) skewX(-18deg);
+  }
+}
+
+.beh-sheen {
+  position: absolute;
+  inset: 0;
+  width: 28%;
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.075), transparent);
+  animation: beh-sheen-pass 8.5s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .beh-sheen {
+    animation: none;
+    display: none;
+  }
+}
+
+/* Hero Foreground Grid */
+.beh-hero-inner {
+  position: relative;
+  z-index: 2;
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 24px;
+  padding: 20px 26px 18px;
+}
+
+.beh-left {
+  display: flex;
+  align-items: center;
+  gap: 22px;
+  min-width: 0;
+  flex: 1;
+}
+
+/* Emblem / Portrait Pedestals */
+.beh-emblem {
+  flex: none;
+  display: grid;
+  place-items: center;
+  position: relative;
+}
+
+.beh-emblem-club,
+.beh-emblem-competition {
+  width: 102px;
+  height: 112px;
+  border-radius: 14px;
+  background:
+    linear-gradient(160deg, rgba(255, 255, 255, 0.10) 0%, rgba(255, 255, 255, 0.02) 48%, transparent 100%),
+    rgba(6, 10, 20, 0.56);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.24),
+    0 14px 28px -12px rgba(0, 0, 0, 0.78),
+    0 0 26px -12px var(--beh-tint, var(--beh-a2));
+}
+
+.beh-emblem-player {
+  width: 112px;
+  height: 122px;
+  border-radius: 12px;
+  background:
+    radial-gradient(circle at 50% 24%, color-mix(in srgb, var(--beh-tint, #00e5ff) 32%, transparent), transparent 72%),
+    rgba(6, 10, 20, 0.74);
+  border: 1px solid rgba(255, 255, 255, 0.20);
+  border-bottom: 3px solid var(--beh-tint, var(--beh-a1));
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.26),
+    0 14px 30px -10px rgba(0, 0, 0, 0.85);
+  overflow: visible;
+}
+
+.beh-portrait-num {
+  position: absolute;
+  bottom: -6px;
+  right: -6px;
+  padding: 2px 8px;
+  border-radius: 4px;
+  transform: skewX(-10deg);
+  background: linear-gradient(135deg, var(--beh-a1) 0%, var(--beh-a2) 100%);
+  color: var(--beh-a1-text);
+  font-family: "Barlow Condensed", sans-serif;
+  font-size: 14px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  line-height: 1.1;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.55);
+}
+
+.beh-portrait-num > span {
+  display: inline-block;
+  transform: skewX(10deg);
+}
+
+/* Identity Typography Block */
+.beh-identity {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.beh-kicker-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+/* Signature -10deg Super Sunday Broadcast Plate */
+.beh-plate {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 12px;
+  border-radius: 4px;
+  transform: skewX(-10deg);
+  font-family: "Barlow Condensed", sans-serif;
+  font-size: 12.5px;
+  font-weight: 800;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  line-height: 1.2;
+  white-space: nowrap;
+  flex: none;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.42),
+    0 6px 18px -6px rgba(0, 0, 0, 0.65);
+}
+
+.beh-plate > span {
+  display: inline-block;
+  transform: skewX(10deg);
+}
+
+.beh-plate-accent {
+  background: linear-gradient(135deg, var(--beh-a1) 0%, color-mix(in srgb, var(--beh-a2) 45%, var(--beh-a1)) 100%);
+  color: var(--beh-a1-text);
+}
+
+.beh-plate-cyan,
+.beh-plate-mid {
+  background: linear-gradient(135deg, #00e5ff 0%, #3b82f6 100%);
+  color: #04101d;
+}
+
+.beh-plate-gold,
+.beh-plate-gk {
+  background: linear-gradient(135deg, #fde047 0%, #f59e0b 100%);
+  color: #160c02;
+}
+
+.beh-plate-crimson,
+.beh-plate-att {
+  background: linear-gradient(135deg, #ff2a5f 0%, #fb7185 100%);
+  color: #ffffff;
+}
+
+.beh-plate-def {
+  background: linear-gradient(135deg, #34d399 0%, #059669 100%);
+  color: #031911;
+}
+
+.beh-kicker-text {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-family: "JetBrains Mono", monospace;
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: rgba(226, 234, 248, 0.80);
+}
+
+.beh-title-row {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.beh-title {
+  margin: 0;
+  font-family: "Barlow Condensed", "Plus Jakarta Sans", sans-serif;
+  font-size: clamp(30px, 3.1vw, 44px);
+  font-weight: 800;
+  letter-spacing: 0.015em;
+  line-height: 0.98;
+  color: #ffffff;
+  text-shadow: 0 4px 20px rgba(0, 0, 0, 0.62);
+  text-wrap: balance;
+}
+
+.beh-title-aside {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.beh-meta-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  font-size: 13.5px;
+  font-weight: 500;
+  color: rgba(232, 240, 252, 0.86);
+  margin-top: 2px;
+}
+
+.beh-inline-item,
+.beh-meta-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  white-space: nowrap;
+}
+
+.beh-sep {
+  opacity: 0.42;
+  margin-right: 2px;
+}
+
+/* Right Column: Actions (top) + Visual Showcase (bottom) */
+.beh-right {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  justify-content: space-between;
+  align-self: stretch;
+  gap: 12px;
+}
+
+.beh-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+.beh-action-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border-radius: 7px;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+  cursor: pointer;
+  background: rgba(8, 13, 25, 0.66);
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  color: #f4f7fc;
+  backdrop-filter: blur(10px);
+  transition: transform 0.16s cubic-bezier(0.16, 1, 0.3, 1), border-color 0.16s ease, background 0.16s ease;
+}
+
+.beh-action-btn:hover {
+  transform: translateY(-1px);
+  background: rgba(16, 24, 44, 0.84);
+  border-color: var(--beh-a2);
+}
+
+.beh-action-btn.is-active {
+  background: linear-gradient(135deg, var(--beh-a1) 0%, var(--beh-a2) 100%);
+  border-color: rgba(255, 255, 255, 0.42);
+  color: var(--beh-a1-text);
+  box-shadow: 0 6px 18px -6px var(--beh-a1);
+}
+
+.beh-showcase {
+  display: flex;
+  align-items: flex-end;
+  gap: 14px;
+  margin-top: auto;
+}
+
+/* Kit trio stage inside Club Header */
+.beh-kits-stage {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+}
+
+.beh-kit-item {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  transition: transform 0.18s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.beh-kit-item:hover {
+  transform: translateY(-4px);
+}
+
+.beh-kit-item svg {
+  filter: drop-shadow(0 10px 14px rgba(0, 0, 0, 0.68));
+}
+
+.beh-kit-tag {
+  font-family: "JetBrains Mono", monospace;
+  font-size: 9.5px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: rgba(226, 234, 248, 0.70);
+}
+
+.beh-seal-pair {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding-left: 10px;
+  border-left: 1px solid rgba(255, 255, 255, 0.14);
+}
+
+.beh-fed-seal {
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: radial-gradient(circle at 30% 25%, rgba(255, 255, 255, 0.22), rgba(8, 13, 26, 0.85));
+  border: 1.5px solid rgba(255, 255, 255, 0.28);
+  font-family: "Barlow Condensed", sans-serif;
+  font-size: 13px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  color: #ffffff;
+  box-shadow: 0 8px 18px rgba(0, 0, 0, 0.55);
+}
+
+.beh-trophy-svg {
+  filter: drop-shadow(0 12px 24px rgba(0, 0, 0, 0.72));
+}
+
+/* Form pips (W/D/L) */
+.beh-form-strip {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.beh-form-pip {
+  width: 18px;
+  height: 18px;
+  border-radius: 4px;
+  display: grid;
+  place-items: center;
+  font-family: "JetBrains Mono", monospace;
+  font-size: 10px;
+  font-weight: 700;
+}
+
+.beh-form-pip.is-W {
+  background: rgba(16, 185, 129, 0.24);
+  color: #6ee7b7;
+  border: 1px solid rgba(52, 211, 153, 0.42);
+}
+
+.beh-form-pip.is-D {
+  background: rgba(245, 158, 11, 0.22);
+  color: #fcd34d;
+  border: 1px solid rgba(251, 191, 36, 0.38);
+}
+
+.beh-form-pip.is-L {
+  background: rgba(244, 63, 94, 0.24);
+  color: #fda4af;
+  border: 1px solid rgba(251, 113, 133, 0.42);
+}
+
+/* =====================================================================
+   LOWER-THIRD 5-COLUMN TELEMETRY DOCK
+   ===================================================================== */
+.beh-dock {
+  position: relative;
+  z-index: 2;
+  display: grid;
+  grid-template-columns: repeat(var(--beh-cols, 5), minmax(0, 1fr));
+  background: var(--beh-glass-dark);
+  border-top: 1px solid rgba(255, 255, 255, 0.13);
+}
+
+.beh-stat-col {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 5px;
+  padding: 14px 20px 15px;
+  min-width: 0;
+  position: relative;
+}
+
+.beh-stat-col + .beh-stat-col {
+  border-left: 1px solid rgba(255, 255, 255, 0.09);
+}
+
+.beh-stat-label {
+  font-family: "JetBrains Mono", monospace;
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  color: rgba(168, 184, 210, 0.76);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.beh-stat-value {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-family: "Barlow Condensed", "Plus Jakarta Sans", sans-serif;
+  font-size: 26px;
+  font-weight: 800;
+  letter-spacing: 0.015em;
+  line-height: 1.05;
+  color: #ffffff;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.beh-stat-value.is-accent {
+  color: var(--beh-a1);
+}
+
+.beh-stat-sub {
+  font-size: 12px;
+  font-weight: 500;
+  color: rgba(176, 192, 218, 0.80);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Broadcast Meter Bars */
+.beh-meters {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  margin-top: 2px;
+}
+
+.beh-meter-row {
+  display: grid;
+  grid-template-columns: 32px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 9px;
+}
+
+.beh-meter-key {
+  font-family: "JetBrains Mono", monospace;
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  color: rgba(203, 214, 232, 0.84);
+}
+
+.beh-meter-track {
+  position: relative;
+  height: 7px;
+  border-radius: 3px;
+  background: rgba(255, 255, 255, 0.11);
+  overflow: hidden;
+}
+
+.beh-meter-fill {
+  position: absolute;
+  inset: 0 auto 0 0;
+  border-radius: 3px;
+  transition: width 0.25s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.beh-meter-fill.is-primary {
+  background: linear-gradient(90deg, color-mix(in srgb, var(--beh-a1) 70%, #10b981) 0%, var(--beh-a1) 100%);
+  box-shadow: 0 0 10px color-mix(in srgb, var(--beh-a1) 45%, transparent);
+}
+
+.beh-meter-fill.is-secondary {
+  background: linear-gradient(90deg, color-mix(in srgb, var(--beh-a2) 70%, #3b82f6) 0%, var(--beh-a2) 100%);
+  box-shadow: 0 0 10px color-mix(in srgb, var(--beh-a2) 45%, transparent);
+}
+
+.beh-meter-fill.is-warning {
+  background: linear-gradient(90deg, #f59e0b 0%, #fde047 100%);
+}
+
+.beh-meter-fill.is-muted {
+  background: rgba(255, 255, 255, 0.36);
+}
+
+.beh-meter-fill.is-soft {
+  opacity: 0.48;
+}
+
+.beh-meter-range {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  border-radius: 3px;
+  border: 1px solid rgba(255, 255, 255, 0.65);
+  background: repeating-linear-gradient(
+    -45deg,
+    color-mix(in srgb, var(--beh-a2) 85%, transparent) 0px,
+    color-mix(in srgb, var(--beh-a2) 85%, transparent) 3px,
+    rgba(255, 255, 255, 0.22) 3px,
+    rgba(255, 255, 255, 0.22) 6px
+  );
+}
+
+.beh-meter-val {
+  font-family: "JetBrains Mono", monospace;
+  font-size: 12px;
+  font-weight: 700;
+  color: #ffffff;
+  font-variant-numeric: tabular-nums;
+  min-width: 34px;
+  text-align: right;
+}
+
+/* Broadcast Stars */
+.beh-stat-stars-row {
+  display: flex;
+  align-items: center;
+  margin-top: 2px;
+}
+
+.beh-stars {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  color: #facc15;
+}
+
+.beh-stat-sub-stars {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 2px;
+}
+
+.beh-stat-sub-prefix {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: rgba(176, 192, 218, 0.80);
+}
+
+/* =====================================================================
+   COMPACT (MODAL) & MOBILE RESPONSIVENESS
+   ===================================================================== */
+.beh-card.is-compact .beh-hero-inner {
+  padding: 16px 20px;
+  gap: 16px;
+}
+
+.beh-card.is-compact .beh-emblem-club,
+.beh-card.is-compact .beh-emblem-competition {
+  width: 84px;
+  height: 92px;
+}
+
+.beh-card.is-compact .beh-emblem-player {
+  width: 92px;
+  height: 102px;
+}
+
+.beh-card.is-compact .beh-title {
+  font-size: clamp(24px, 2.5vw, 34px);
+}
+
+.beh-card.is-compact .beh-stat-col {
+  padding: 12px 14px;
+}
+
+.beh-card.is-compact .beh-stat-value {
+  font-size: 22px;
+}
+
+@media (max-width: 1020px) {
+  .beh-hero-inner {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+
+  .beh-right {
+    width: 100%;
+    flex-direction: row-reverse;
+    align-items: center;
+    justify-content: space-between;
+    padding-top: 10px;
+    border-top: 1px solid rgba(255, 255, 255, 0.09);
+  }
+
+  .beh-dock {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .beh-stat-col:nth-child(4) {
+    border-left: none;
+  }
+
+  .beh-stat-col:nth-child(n + 4) {
+    border-top: 1px solid rgba(255, 255, 255, 0.09);
+  }
+}
+
+@media (max-width: 640px) {
+  .beh-hero-inner {
+    padding: 16px;
+  }
+
+  .beh-left {
+    gap: 14px;
+    align-items: flex-start;
+  }
+
+  .beh-emblem-club,
+  .beh-emblem-competition {
+    width: 72px;
+    height: 80px;
+  }
+
+  .beh-emblem-player {
+    width: 78px;
+    height: 88px;
+  }
+
+  .beh-title {
+    font-size: 26px;
+  }
+
+  .beh-right {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+
+  .beh-dock {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .beh-stat-col {
+    padding: 12px 14px;
+  }
+
+  .beh-stat-col + .beh-stat-col {
+    border-left: none;
+  }
+
+  .beh-stat-col:nth-child(even) {
+    border-left: 1px solid rgba(255, 255, 255, 0.09);
+  }
+
+  .beh-stat-col:nth-child(n + 3) {
+    border-top: 1px solid rgba(255, 255, 255, 0.09);
+  }
+
+  .beh-stat-col:last-child:nth-child(odd) {
+    grid-column: 1 / -1;
+    border-left: none;
+  }
+}
+
+/* =====================================================================
+   PREVIEW SHOWCASE LAYOUT (HeadersPreview in ThemeLab)
+   ===================================================================== */
+.beh-preview-shell {
+  display: flex;
+  flex-direction: column;
+  gap: 28px;
+  width: 100%;
+  max-width: 1320px;
+  margin: 0 auto;
+  transition: max-width 0.22s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.beh-preview-shell.is-modal-frame {
+  max-width: 960px;
+}
+
+.beh-preview-bar {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+  padding-bottom: 12px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.12);
+}
+
+.beh-preview-intro {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.beh-preview-heading {
+  margin: 0;
+  font-family: "Barlow Condensed", "Plus Jakarta Sans", sans-serif;
+  font-size: 28px;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  line-height: 1.05;
+  color: #ffffff;
+}
+
+.beh-preview-sub {
+  margin: 0;
+  font-size: 13px;
+  color: rgba(176, 192, 218, 0.84);
+}
+
+.beh-preview-controls {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.beh-preview-block {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.beh-block-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.beh-block-title {
+  font-family: "Barlow Condensed", "Plus Jakarta Sans", sans-serif;
+  font-size: 16px;
+  font-weight: 800;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--v4-accent-1, var(--tl-accent, #d4ff00));
+}
+
+.beh-block-tools {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.beh-portrait-clip {
+  width: 100%;
+  height: 100%;
+  border-radius: 11px;
+  overflow: hidden;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+}
+
+.beh-portrait-clip svg {
+  display: block;
+  transform: translateY(4px);
+}
+
+.beh-stat-entity {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 21px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.beh-stat-entity > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.beh-portrait-echo {
+  transform: translateY(22px) scale(1.06);
+  filter: saturate(1.1) contrast(1.06);
+  opacity: 0.9;
+}
+
+.beh-preview-shell .tl-seg {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 8px;
+  background: rgba(8, 13, 25, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+}
+
+.beh-preview-shell .tl-seg button {
+  border: none;
+  background: transparent;
+  color: rgba(186, 200, 224, 0.86);
+  padding: 5px 10px;
+  border-radius: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.beh-preview-shell .tl-seg button:hover {
+  color: #ffffff;
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.beh-preview-shell .tl-seg button.is-active {
+  background: var(--v4-accent-1, var(--tl-accent, #d4ff00));
+  color: var(--accent-text, var(--tl-accent-text, #060912));
+  font-weight: 800;
+}
+
+
+

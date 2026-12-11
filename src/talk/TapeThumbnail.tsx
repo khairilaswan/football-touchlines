@@ -9,17 +9,19 @@ import { buildThumbnailGeometry, stripLeadingMinute } from "./filmHelpers";
 export default function TapeThumbnail({
   highlight,
   teamColor = "#3b82f6",
+  attacksRight = true,
   active = false,
   canWatch = false,
   onWatch,
 }: {
   highlight: TapeHighlight;
   teamColor?: string;
+  attacksRight?: boolean;
   active?: boolean;
   canWatch?: boolean;
   onWatch?: () => void;
 }) {
-  const geo = buildThumbnailGeometry(highlight);
+  const geo = buildThumbnailGeometry(highlight, attacksRight);
   const laneColor = geo.isPositive ? "#34d399" : "#facc15";
   const cleanTitle = stripLeadingMinute(highlight.title, highlight.minute);
 
@@ -58,15 +60,36 @@ export default function TapeThumbnail({
       <rect x="48" y="0" width="16" height="64" fill="rgba(255,255,255,0.035)" />
       <rect x="80" y="0" width="16" height="64" fill="rgba(255,255,255,0.035)" />
 
-      {/* Pitch markings (attacking left -> right) */}
+      {/* Pitch markings (attacking goal highlighted on matching side of half) */}
       <rect x="4" y="4" width="92" height="56" fill="none" stroke="rgba(255,255,255,0.28)" strokeWidth="0.9" />
       <line x1="50" y1="4" x2="50" y2="60" stroke="rgba(255,255,255,0.22)" strokeWidth="0.8" />
       <circle cx="50" cy="32" r="8.5" fill="none" stroke="rgba(255,255,255,0.22)" strokeWidth="0.8" />
-      {/* Left penalty box */}
-      <rect x="4" y="16" width="14" height="32" fill="none" stroke="rgba(255,255,255,0.24)" strokeWidth="0.8" />
-      {/* Right (attacking) penalty box + goal */}
-      <rect x="82" y="16" width="14" height="32" fill="none" stroke="rgba(255,255,255,0.34)" strokeWidth="0.9" />
-      <rect x="96" y="25" width="2.5" height="14" fill="none" stroke="rgba(255,255,255,0.5)" strokeWidth="0.9" />
+      {/* Left penalty box + goal */}
+      <rect
+        x="4"
+        y="16"
+        width="14"
+        height="32"
+        fill="none"
+        stroke={geo.attacksRight ? "rgba(255,255,255,0.22)" : "rgba(255,255,255,0.38)"}
+        strokeWidth={geo.attacksRight ? "0.8" : "0.95"}
+      />
+      {!geo.attacksRight && (
+        <rect x="1.5" y="25" width="2.5" height="14" fill="none" stroke="rgba(255,255,255,0.55)" strokeWidth="0.9" />
+      )}
+      {/* Right penalty box + goal */}
+      <rect
+        x="82"
+        y="16"
+        width="14"
+        height="32"
+        fill="none"
+        stroke={geo.attacksRight ? "rgba(255,255,255,0.38)" : "rgba(255,255,255,0.22)"}
+        strokeWidth={geo.attacksRight ? "0.95" : "0.8"}
+      />
+      {geo.attacksRight && (
+        <rect x="96" y="25" width="2.5" height="14" fill="none" stroke="rgba(255,255,255,0.55)" strokeWidth="0.9" />
+      )}
 
       {/* Shot line (for wasteful_shot / clinical finish) */}
       {geo.shotGoal && (
@@ -115,28 +138,49 @@ export default function TapeThumbnail({
         </>
       )}
 
-      {/* Actor dot + ball */}
+      {/* Off-ball defensive tracking halo */}
+      {geo.isOffBall && (
+        <circle
+          cx={geo.actor.x}
+          cy={geo.actor.y}
+          r="9"
+          fill="rgba(251, 191, 36, 0.14)"
+          stroke="rgba(251, 191, 36, 0.65)"
+          strokeWidth="1"
+          strokeDasharray="2.2 1.8"
+        />
+      )}
+
+      {/* Actor dot + ball (ball omitted on off-ball tracking lapses) */}
       <circle
         cx={geo.actor.x}
         cy={geo.actor.y}
         r="4.3"
         fill={teamColor}
-        stroke="#38d9a9"
+        stroke={geo.isOffBall ? "#fbbf24" : "#38d9a9"}
         strokeWidth="1.6"
       />
-      <circle
-        cx={geo.actor.x + 3.2}
-        cy={geo.actor.y + 2.6}
-        r="1.8"
-        fill="#ffffff"
-        stroke="#111827"
-        strokeWidth="0.6"
-      />
+      {!geo.isOffBall && (
+        <circle
+          cx={geo.actor.x + (geo.attacksRight ? 3.2 : -3.2)}
+          cy={geo.actor.y + 2.6}
+          r="1.8"
+          fill="#ffffff"
+          stroke="#111827"
+          strokeWidth="0.6"
+        />
+      )}
 
       {/* Minute stamp */}
       <rect x="5" y="5" width="19" height="10" rx="2" fill="rgba(8, 13, 22, 0.8)" />
       <text x="14.5" y="12" textAnchor="middle" fontSize="6.4" fontWeight="700" fill="#f8fafc">
         {highlight.minute}'
+      </text>
+
+      {/* Attacking direction cue matching replay half */}
+      <rect x="81" y="5" width="14" height="10" rx="2" fill="rgba(8, 13, 22, 0.72)" />
+      <text x="88" y="12.2" textAnchor="middle" fontSize="6.5" fontWeight="700" fill="rgba(248, 250, 252, 0.88)">
+        {geo.attacksRight ? "→" : "←"}
       </text>
 
       {/* Open space tag bottom-left when available */}

@@ -1058,7 +1058,11 @@ impl Engine {
                     .iter_mut()
                     .rev()
                     .take(6)
-                    .find(|d| d.actor_id == from_id && d.action == super::analysis::DecisionAction::Pass && d.minute.abs_diff(minute) <= 1)
+                    .find(|d| {
+                        d.actor_id == from_id
+                            && matches!(d.action, super::analysis::DecisionAction::Pass | super::analysis::DecisionAction::Cross)
+                            && d.minute.abs_diff(minute) <= 1
+                    })
                 {
                     dm.succeeded = true;
                 }
@@ -3676,6 +3680,17 @@ impl Engine {
                 // off the man, whoever ends up with it.
                 self.stats[1 - team].tackles += 1;
                 self.record_action(o, ActionKind::Tackle);
+                let tackle_min = self.minute_now();
+                if let Some(dm) = self
+                    .an
+                    .decisions
+                    .iter_mut()
+                    .rev()
+                    .take(6)
+                    .find(|d| d.actor_id == cid && d.action == super::analysis::DecisionAction::Dribble && d.minute.abs_diff(tackle_min) <= 1)
+                {
+                    dm.succeeded = false;
+                }
                 self.agents[o].stats.rating += 0.1;
                 self.agents[c].stats.rating -= 0.03;
                 if rough || reckless {

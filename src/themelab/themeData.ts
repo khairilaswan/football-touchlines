@@ -23,6 +23,7 @@ export type BroadcastPaletteMode =
 export type FormationKey = "4-3-3" | "4-2-3-1" | "3-4-2-1";
 export type MentalityKey = "controlled" | "balanced" | "high-press";
 export type LabScreenTab =
+  | "headers"
   | "portal"
   | "live-match"
   | "tactics"

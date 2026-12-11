@@ -2756,7 +2756,7 @@ impl Engine {
                 hold
             );
         }
-        if !is_gk && !dead && (best.1 == 1 || (frac >= 0.48 && matches!(best.1, 2 | 3 | 4))) {
+        if !is_gk && !dead && (best.1 == 1 || (frac >= 0.60 && matches!(best.1, 2 | 3 | 4))) {
             self.record_decision(c, best.1, best.2, foot);
         }
         match best.1 {
@@ -4188,6 +4188,7 @@ impl Engine {
         let pressure = self.pressure(c, 3.0).clamp(0.0, 1.0);
         let shot_xg = if kind == 1 { self.chance_at(team, p, self.pressure(c, 2.0)) } else { 0.0 };
 
+        let actor_frac = self.to_frac(team, p.0);
         let opps = self.on_pitch(1 - team);
         let mates = self.on_pitch(team);
         let mut options: Vec<OpenOption> = Vec::new();
@@ -4201,12 +4202,24 @@ impl Engine {
             }
             let mp = self.pos(m);
             let d = dist(p, mp);
-            if !(5.0..=42.0).contains(&d) {
+            if !(4.5..=34.0).contains(&d) {
                 continue;
             }
-            // Only care about teammates in or near the attacking half.
+            // Option A: Only count final-third / penalty-box attacking options,
+            // never deep midfield or backward recycle outlets.
             let m_frac = self.to_frac(team, mp.0);
-            if m_frac < 0.45 {
+            let d_mate_goal = dist(mp, goal);
+            if m_frac < 0.67 && d_mate_goal >= 28.0 {
+                continue;
+            }
+            // Allow genuine box cutbacks when carrier is deep in the attacking area,
+            // otherwise require the teammate to be ahead of the ball.
+            let min_prog = if actor_frac >= 0.80 && m_frac >= 0.76 {
+                actor_frac - 0.06
+            } else {
+                actor_frac + 0.03
+            };
+            if m_frac < min_prog {
                 continue;
             }
             let mut nearest_opp = 30.0f32;
@@ -4224,7 +4237,7 @@ impl Engine {
             }
             let lead = self.lead_point(m);
             let pass_prob = self.pass_success(c, m, lead).0.clamp(0.0, 1.0);
-            let receiver_xg = if dist(mp, goal) < 28.0 {
+            let receiver_xg = if d_mate_goal < 28.0 {
                 self.chance_at(team, mp, self.pressure(m, 2.0))
             } else {
                 0.0
@@ -4245,17 +4258,28 @@ impl Engine {
             });
         }
 
-        // Rank alternatives by combined openness and goal threat.
+        // Rank alternatives by goal threat, box depth, and capped openness (8m cap
+        // prevents deep touchline grass from outscoring an open striker in the box).
         options.sort_by(|a, b| {
-            let sa = a.receiver_xg * 3.0 + (a.nearest_opp_dist.min(10.0) / 10.0) * 0.45 + if a.lane_clear { 0.25 } else { 0.0 } + a.pass_prob * 0.2;
-            let sb = b.receiver_xg * 3.0 + (b.nearest_opp_dist.min(10.0) / 10.0) * 0.45 + if b.lane_clear { 0.25 } else { 0.0 } + b.pass_prob * 0.2;
-            sb.total_cmp(&sa)
+            let score = |o: &OpenOption| {
+                o.receiver_xg * 3.8
+                    + (o.pos.0 - 0.65).max(0.0) * 0.70
+                    + (o.nearest_opp_dist.min(8.0) / 8.0) * 0.35
+                    + if o.lane_clear { 0.25 } else { 0.0 }
+                    + o.pass_prob * 0.20
+            };
+            score(b).total_cmp(&score(a))
         });
         options.truncate(3);
 
-        // Keep every shot, and keep attacking-half passes/crosses/dribbles where
-        // either a genuinely open teammate existed or it was a risky pass.
-        let notable_option = options.iter().any(|o| o.lane_clear && (o.nearest_opp_dist >= 3.6 || o.receiver_xg >= 0.10));
+        // Keep every shot, and keep final-third passes/crosses/dribbles where a
+        // genuinely dangerous, passable teammate was free in front of the carrier.
+        let notable_option = options.iter().any(|o| {
+            o.lane_clear
+                && o.pass_prob >= 0.58
+                && o.facing_dot >= -0.10
+                && (o.receiver_xg >= 0.08 || (o.pos.0 >= 0.78 && o.nearest_opp_dist >= 3.8))
+        });
         let keep = action == DecisionAction::Shot || notable_option;
         if !keep {
             return;
@@ -4280,7 +4304,8 @@ impl Engine {
             weak_foot: foot < 0.82,
             xg: (shot_xg * 1000.0).round() / 1000.0,
             target_id,
-            succeeded: false,
+            // Dribbles succeed unless the carrier is dispossessed on a tackle.
+            succeeded: action == DecisionAction::Dribble,
             outcome_goal: false,
             open_teammates: options,
         });

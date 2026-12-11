@@ -1779,6 +1779,8 @@ export interface TapeHighlight {
   open_space_m?: number | null;
   action_kind?: string | null;
   frame?: number | null;
+  staff_role?: string | null;
+  staff_name?: string | null;
 }
 
 export interface SlotPlayerInfo {

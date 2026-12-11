@@ -20,7 +20,7 @@ use crate::career::statlab::{detail::MatchDetail, BookMatch, Venue};
 use crate::career::Career;
 use crate::matchsim::analysis::{DecisionAction, DecisionMoment, FrameRing, OpenOption};
 use crate::matchsim::{CoachingImprint, MatchOutcome};
-use crate::model::{Id, Player, World};
+use crate::model::{Id, Player, StaffRole, World};
 
 /// Structured reference to a specific match moment attached from the Film Room,
 /// Coach's Tape, or interactive 2D Telestrator.
@@ -125,6 +125,12 @@ pub struct TapeHighlight {
     /// Exact replay frame index when available (avoids minute/stoppage rounding drift).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub frame: Option<u32>,
+    /// Short role title of the club staff member who flagged this clip (e.g. "Asst. Manager").
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub staff_role: Option<String>,
+    /// Surname of the club staff member who flagged this clip (e.g. "Parrilla").
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub staff_name: Option<String>,
 }
 
 /// Maps one of the 22 replay slots to player info for the 2D Telestrator.
@@ -1461,8 +1467,249 @@ fn parse_imprint_verdict(world: &World, career: &Career, code: &str, analysis: &
     None
 }
 
-/// Builds the auto-flagged "Coach's Tape" view (3–5 highest-leverage coaching moments,
-/// replay slot player map for the 2D Telestrator, and active coaching imprints).
+#[derive(Debug, Clone, Copy)]
+enum StaffVoiceKind {
+    Assistant,
+    Analyst,
+    AttackingCoach,
+}
+
+#[derive(Debug, Clone)]
+struct StaffVoice {
+    role: String,
+    surname: Option<String>,
+    /// Formatted "Role Surname" (e.g. "Asst. Manager Parrilla") or role fallback if vacant.
+    byline: String,
+}
+
+fn short_staff_role(role: StaffRole) -> &'static str {
+    match role {
+        StaffRole::AssistantManager => "Asst. Manager",
+        StaffRole::HeadPerformanceAnalyst => "Lead Analyst",
+        StaffRole::Analyst => "Performance Analyst",
+        StaffRole::Coach => "Coach",
+        StaffRole::SetPieceCoach => "Set-Piece Coach",
+        _ => role.title(),
+    }
+}
+
+fn pick_staff_voice(world: &World, club_id: Id, kind: StaffVoiceKind) -> StaffVoice {
+    let staff: Vec<_> = world.club_staff(club_id).collect();
+    let picked = match kind {
+        StaffVoiceKind::Assistant => staff
+            .iter()
+            .copied()
+            .find(|s| s.role == StaffRole::AssistantManager)
+            .or_else(|| {
+                staff
+                    .iter()
+                    .copied()
+                    .filter(|s| s.role == StaffRole::Coach)
+                    .max_by_key(|s| s.attributes.tactical)
+            }),
+        StaffVoiceKind::Analyst => staff
+            .iter()
+            .copied()
+            .filter(|s| matches!(s.role, StaffRole::HeadPerformanceAnalyst | StaffRole::Analyst))
+            .max_by_key(|s| (u8::from(s.role == StaffRole::HeadPerformanceAnalyst), s.attributes.analysing_data))
+            .or_else(|| staff.iter().copied().find(|s| s.role == StaffRole::AssistantManager)),
+        StaffVoiceKind::AttackingCoach => staff
+            .iter()
+            .copied()
+            .filter(|s| s.role == StaffRole::Coach)
+            .max_by_key(|s| s.attributes.attacking)
+            .or_else(|| staff.iter().copied().find(|s| s.role == StaffRole::AssistantManager)),
+    };
+
+    if let Some(s) = picked {
+        let role = short_staff_role(s.role).to_string();
+        let sn = surname(&s.person.full_name());
+        let byline = format!("{role} {sn}");
+        StaffVoice { role, surname: Some(sn), byline }
+    } else {
+        let role = match kind {
+            StaffVoiceKind::Assistant => "Asst. Manager",
+            StaffVoiceKind::Analyst => "Performance Analyst",
+            StaffVoiceKind::AttackingCoach => "Coach",
+        }
+        .to_string();
+        StaffVoice { byline: role.clone(), role, surname: None }
+    }
+}
+
+/// Option A filter: only treat a teammate as a genuine missed attacking option when
+/// they are in the final third / box, ahead of the carrier (or a box cutback), in
+/// clear sight, and with a realistic pass probability.
+fn is_dangerous_final_third_option(actor_pos: (f32, f32), opt: &OpenOption) -> bool {
+    if !opt.lane_clear || opt.pass_prob < 0.58 || opt.facing_dot < -0.10 || opt.dist > 34.0 {
+        return false;
+    }
+    if opt.pos.0 < 0.67 {
+        return false;
+    }
+    let min_prog = if actor_pos.0 >= 0.80 && opt.pos.0 >= 0.76 {
+        actor_pos.0 - 0.06
+    } else {
+        actor_pos.0 + 0.03
+    };
+    if opt.pos.0 < min_prog {
+        return false;
+    }
+    opt.receiver_xg >= 0.08 || (opt.pos.0 >= 0.78 && opt.nearest_opp_dist >= 3.8)
+}
+
+fn failed_action_phrase(a: DecisionAction) -> &'static str {
+    match a {
+        DecisionAction::Dribble => "was dispossessed dribbling",
+        DecisionAction::Pass => "misplaced the pass",
+        DecisionAction::Cross => "failed to connect on the cross",
+        DecisionAction::Hold => "held onto the ball too long",
+        DecisionAction::Clear => "cleared it hurriedly",
+        DecisionAction::Shot => "shot",
+    }
+}
+
+/// Scans the 0.5 Hz position ring for moments where an outfield player switched off
+/// (slow recovery jogging) while the opposition carried the ball into our half.
+fn find_off_ball_lapses(
+    world: &World,
+    career: &Career,
+    m: &BookMatch,
+    ring: &FrameRing,
+    our_home: bool,
+    analyst: &StaffVoice,
+) -> Vec<(f32, TapeHighlight)> {
+    let len = ring.pitch_length.max(1.0);
+    let wid = ring.pitch_width.max(1.0);
+    let our_range = if our_home { 0..11 } else { 11..22 };
+    let opp_range = if our_home { 11..22 } else { 0..11 };
+    let gk_slot = our_range.start;
+
+    let pos_m = |pos: &[u8], slot: usize| -> Option<(f32, f32)> {
+        let x = FrameRing::decode(*pos.get(slot * 2)?, len)?;
+        let y = FrameRing::decode(*pos.get(slot * 2 + 1)?, wid)?;
+        Some((x, y))
+    };
+    let to_team_frame = |p: (f32, f32)| -> (f32, f32) {
+        if our_home {
+            ((p.0 / len).clamp(0.0, 1.0), (p.1 / wid).clamp(0.0, 1.0))
+        } else {
+            ((1.0 - p.0 / len).clamp(0.0, 1.0), (1.0 - p.1 / wid).clamp(0.0, 1.0))
+        }
+    };
+
+    let mut out: Vec<(f32, TapeHighlight)> = Vec::new();
+    for slot in our_range.clone() {
+        if slot == gk_slot {
+            continue;
+        }
+        let mut streak_speeds: Vec<f32> = Vec::new();
+        let mut streak_mid_sample: Option<(u16, u8, (f32, f32))> = None;
+        let mut best_for_slot: Option<(f32, u16, u8, f32, (f32, f32), Id)> = None;
+
+        for pair in ring.samples.windows(2) {
+            let (s0, s1) = (pair[0], pair[1]);
+            let opp_has_ball = opp_range.contains(&usize::from(s0.holder));
+            let bx = FrameRing::decode(s0.ball[0], len).unwrap_or(len * 0.5);
+            let by = FrameRing::decode(s0.ball[1], wid).unwrap_or(wid * 0.5);
+            let ball_tf = to_team_frame((bx, by));
+            let in_our_half = ball_tf.0 < 0.50;
+            let dt_ok = s1.minute.abs_diff(s0.minute) <= 1;
+
+            let mut pushed = false;
+            if opp_has_ball && in_our_half && dt_ok {
+                if let (Some(p0), Some(p1)) = (pos_m(&s0.pos, slot), pos_m(&s1.pos, slot)) {
+                    let tf0 = to_team_frame(p0);
+                    let d_ball = ((p0.0 - bx).powi(2) + (p0.1 - by).powi(2)).sqrt();
+                    let d_move = ((p1.0 - p0.0).powi(2) + (p1.1 - p0.1).powi(2)).sqrt();
+                    // Focus on players who should be defending in/around the play
+                    // (not an isolated striker staying high as an outlet).
+                    if tf0.0 <= 0.62 && d_ball <= 32.0 && d_move < 20.0 {
+                        let speed = d_move / 2.0;
+                        if speed < 2.35 {
+                            streak_speeds.push(speed);
+                            if streak_speeds.len() == 2 {
+                                streak_mid_sample = Some((s0.minute, s0.second, tf0));
+                            }
+                            pushed = true;
+                        }
+                    }
+                }
+            }
+
+            if !pushed {
+                if streak_speeds.len() >= 3 {
+                    if let Some((min, sec, tf)) = streak_mid_sample {
+                        if let Some(pid) = ring.player_at(slot, min) {
+                            let avg_speed = streak_speeds.iter().sum::<f32>() / streak_speeds.len() as f32;
+                            let score = 2.1 + (2.4 - avg_speed).max(0.0) * 1.1 + (streak_speeds.len() as f32 * 0.15).min(0.6);
+                            if best_for_slot.as_ref().is_none_or(|prev| score > prev.0) {
+                                best_for_slot = Some((score, min, sec, avg_speed, tf, pid));
+                            }
+                        }
+                    }
+                }
+                streak_speeds.clear();
+                streak_mid_sample = None;
+            }
+        }
+        if streak_speeds.len() >= 3 {
+            if let Some((min, sec, tf)) = streak_mid_sample {
+                if let Some(pid) = ring.player_at(slot, min) {
+                    let avg_speed = streak_speeds.iter().sum::<f32>() / streak_speeds.len() as f32;
+                    let score = 2.1 + (2.4 - avg_speed).max(0.0) * 1.1 + (streak_speeds.len() as f32 * 0.15).min(0.6);
+                    if best_for_slot.as_ref().is_none_or(|prev| score > prev.0) {
+                        best_for_slot = Some((score, min, sec, avg_speed, tf, pid));
+                    }
+                }
+            }
+        }
+
+        if let Some((score, min, sec, avg_speed, tf, pid)) = best_for_slot {
+            let actor_name = player_name(world, career, pid);
+            let actor_short = surname(&actor_name);
+            out.push((
+                score,
+                TapeHighlight {
+                    fixture_id: m.fixture_id,
+                    minute: min,
+                    second: sec,
+                    category: "off_ball_lapse".into(),
+                    verdict_tag: FilmVerdict::OffBallLapse.tag().into(),
+                    actor_id: pid,
+                    actor_name: actor_name.clone(),
+                    target_id: None,
+                    target_name: None,
+                    title: format!("{} thinks {actor_short} was slow to track back in minute {min}", analyst.byline),
+                    detail: format!(
+                        "Opposition broke into our half while {actor_short} jogged at {:.1} m/s instead of recovering shape.",
+                        avg_speed
+                    ),
+                    starter_question: format!(
+                        "{} flagged this minute {min} clip — when they carried into our half, why did your recovery speed drop off?",
+                        analyst.byline
+                    ),
+                    severity: 2,
+                    can_mediate: false,
+                    actor_pos: Some([(tf.0 * 100.0).round() / 100.0, (tf.1 * 100.0).round() / 100.0]),
+                    target_pos: None,
+                    open_space_m: None,
+                    action_kind: Some("tracking".into()),
+                    frame: None,
+                    staff_role: Some(analyst.role.clone()),
+                    staff_name: analyst.surname.clone(),
+                },
+            ));
+        }
+    }
+    out.sort_by(|a, b| b.0.total_cmp(&a.0));
+    out.truncate(2);
+    out
+}
+
+/// Builds the auto-flagged "Coach's Tape" view (balanced 1–5 highest-leverage
+/// staff-attributed moments, replay slot player map for the 2D Telestrator, and
+/// active coaching imprints).
 pub fn match_film_view(world: &World, career: &Career, fixture_id: Option<u32>) -> MatchFilmView {
     let cred = career.talk.film_credibility;
     let active_imprints: Vec<PlayerImprintView> = career
@@ -1528,14 +1775,20 @@ pub fn match_film_view(world: &World, career: &Career, fixture_id: Option<u32>) 
         })
         .collect();
 
-    let mut scored: Vec<(f32, TapeHighlight)> = Vec::new();
+    let asst_voice = pick_staff_voice(world, career.club_id, StaffVoiceKind::Assistant);
+    let analyst_voice = pick_staff_voice(world, career.club_id, StaffVoiceKind::Analyst);
+    let coach_voice = pick_staff_voice(world, career.club_id, StaffVoiceKind::AttackingCoach);
 
-    // 1. Mine DecisionMoments for missed passes, wasteful shots, and standout plays.
+    let mut issues: Vec<(f32, TapeHighlight)> = Vec::new();
+    let mut positives: Vec<(f32, TapeHighlight)> = Vec::new();
+
+    // 1. Mine DecisionMoments for Option A final-third/box issues and standout finishes.
     for dm in detail.decisions.iter().filter(|d| d.team == 0) {
         let actor_name = player_name(world, career, dm.actor_id);
+        let actor_short = surname(&actor_name);
         if dm.action == DecisionAction::Shot && dm.outcome_goal {
-            scored.push((
-                1.8 + dm.xg,
+            positives.push((
+                2.4 + dm.xg * 2.0,
                 TapeHighlight {
                     fixture_id: m.fixture_id,
                     minute: dm.minute,
@@ -1546,9 +1799,12 @@ pub fn match_film_view(world: &World, career: &Career, fixture_id: Option<u32>) 
                     actor_name: actor_name.clone(),
                     target_id: None,
                     target_name: None,
-                    title: format!("{}' — Clinical finish by {}", dm.minute, surname(&actor_name)),
-                    detail: format!("Converted {:.2} xG chance from {}.", dm.xg, zone_word(dm.actor_pos)),
-                    starter_question: format!("Brilliant finish at minute {} — loved how you took that chance.", dm.minute),
+                    title: format!("{} highlights clinical finish by {actor_short} in minute {}", coach_voice.byline, dm.minute),
+                    detail: format!("Converted a {:.2} xG chance from {}.", dm.xg, zone_word(dm.actor_pos)),
+                    starter_question: format!(
+                        "{} pulled this minute {} clip — brilliant finish, loved how you took that chance.",
+                        coach_voice.byline, dm.minute
+                    ),
                     severity: 1,
                     can_mediate: false,
                     actor_pos: Some([dm.actor_pos.0, dm.actor_pos.1]),
@@ -1556,18 +1812,25 @@ pub fn match_film_view(world: &World, career: &Career, fixture_id: Option<u32>) 
                     open_space_m: None,
                     action_kind: Some("shot".into()),
                     frame: (dm.frame > 0).then_some(dm.frame),
+                    staff_role: Some(coach_voice.role.clone()),
+                    staff_name: coach_voice.surname.clone(),
                 },
             ));
             continue;
         }
-        if let Some(best_opt) = dm.open_teammates.iter().find(|o| o.lane_clear && o.nearest_opp_dist >= 3.6) {
+        if let Some(best_opt) = dm
+            .open_teammates
+            .iter()
+            .find(|o| is_dangerous_final_third_option(dm.actor_pos, o) && o.nearest_opp_dist >= 3.6)
+        {
             let target_name = player_name(world, career, best_opt.id);
             let target_short = surname(&target_name);
             let is_shot = dm.action == DecisionAction::Shot;
             let xg_gap = best_opt.receiver_xg - dm.xg;
-            if is_shot && !dm.outcome_goal && (xg_gap >= 0.05 || (dm.xg < 0.14 && best_opt.nearest_opp_dist >= 4.2)) {
-                let weight = 3.0 + xg_gap * 6.0 + (best_opt.nearest_opp_dist / 8.0);
-                scored.push((
+            let capped_space = best_opt.nearest_opp_dist.min(8.0);
+            if is_shot && !dm.outcome_goal && (xg_gap >= 0.05 || (dm.xg < 0.14 && best_opt.receiver_xg >= 0.09)) {
+                let weight = 3.2 + xg_gap.max(0.0) * 8.0 + best_opt.receiver_xg * 2.5 + (capped_space / 8.0) * 0.6;
+                issues.push((
                     weight,
                     TapeHighlight {
                         fixture_id: m.fixture_id,
@@ -1579,14 +1842,20 @@ pub fn match_film_view(world: &World, career: &Career, fixture_id: Option<u32>) 
                         actor_name: actor_name.clone(),
                         target_id: Some(best_opt.id),
                         target_name: Some(target_name.clone()),
-                        title: format!("{}' — {} shot instead of squaring to {target_short}", dm.minute, surname(&actor_name)),
+                        title: format!(
+                            "{} suggests {actor_short} shot instead of squaring to {target_short} in minute {}",
+                            asst_voice.byline, dm.minute
+                        ),
                         detail: format!(
-                            "Took a {:.2} xG shot while {target_short} was unmarked ({:.1}m space, {:.2} est. xG, clear lane).",
-                            dm.xg, best_opt.nearest_opp_dist, best_opt.receiver_xg
+                            "Took a {:.2} xG shot while {target_short} was unmarked {} ({:.1}m space, {:.2} est. xG, clear lane).",
+                            dm.xg,
+                            zone_word(best_opt.pos),
+                            best_opt.nearest_opp_dist,
+                            best_opt.receiver_xg
                         ),
                         starter_question: format!(
-                            "Why did you shoot at minute {} instead of passing to {target_short}? He was unmarked with a clear lane.",
-                            dm.minute
+                            "{} flagged this minute {} clip — why did you shoot instead of squaring to {target_short}? He was unmarked with a clear lane.",
+                            asst_voice.byline, dm.minute
                         ),
                         severity: if xg_gap >= 0.12 { 3 } else { 2 },
                         can_mediate: true,
@@ -1595,10 +1864,12 @@ pub fn match_film_view(world: &World, career: &Career, fixture_id: Option<u32>) 
                         open_space_m: Some(best_opt.nearest_opp_dist),
                         action_kind: Some("shot".into()),
                         frame: (dm.frame > 0).then_some(dm.frame),
+                        staff_role: Some(asst_voice.role.clone()),
+                        staff_name: asst_voice.surname.clone(),
                     },
                 ));
-            } else if !is_shot && !dm.succeeded && best_opt.nearest_opp_dist >= 4.2 {
-                let weight = 2.4 + best_opt.receiver_xg * 4.0 + (best_opt.nearest_opp_dist / 10.0);
+            } else if !is_shot && !dm.succeeded && best_opt.nearest_opp_dist >= 3.8 {
+                let weight = 2.4 + best_opt.receiver_xg * 6.0 + (best_opt.pos.0 - 0.65).max(0.0) * 1.4 + (capped_space / 8.0) * 0.6;
                 let act_kind = match dm.action {
                     DecisionAction::Shot => "shot",
                     DecisionAction::Pass => "pass",
@@ -1607,7 +1878,12 @@ pub fn match_film_view(world: &World, career: &Career, fixture_id: Option<u32>) 
                     DecisionAction::Hold => "hold",
                     DecisionAction::Clear => "clear",
                 };
-                scored.push((
+                let miss_phrase = if best_opt.pos.0 >= 0.84 {
+                    format!("missed {target_short} free in the box")
+                } else {
+                    format!("missed a final-third ball to {target_short}")
+                };
+                issues.push((
                     weight,
                     TapeHighlight {
                         fixture_id: m.fixture_id,
@@ -1619,76 +1895,164 @@ pub fn match_film_view(world: &World, career: &Career, fixture_id: Option<u32>) 
                         actor_name: actor_name.clone(),
                         target_id: Some(best_opt.id),
                         target_name: Some(target_name.clone()),
-                        title: format!("{}' — Missed open run by {target_short}", dm.minute),
+                        title: format!("{} thinks {actor_short} {miss_phrase} in minute {}", analyst_voice.byline, dm.minute),
                         detail: format!(
-                            "{} {} while {target_short} had {:.1}m of space {} with a clear passing lane.",
-                            surname(&actor_name),
-                            action_verb(dm.action),
-                            best_opt.nearest_opp_dist,
-                            zone_word(best_opt.pos)
+                            "{actor_short} {} while {target_short} was open {} ({:.1}m space, clear passing lane).",
+                            failed_action_phrase(dm.action),
+                            zone_word(best_opt.pos),
+                            best_opt.nearest_opp_dist
                         ),
                         starter_question: format!(
-                            "Why didn't you pass to {target_short} at minute {}? He was completely unmarked.",
-                            dm.minute
+                            "{} pulled this minute {} clip — why didn't you play {target_short} in? He was free {}.",
+                            analyst_voice.byline,
+                            dm.minute,
+                            zone_word(best_opt.pos)
                         ),
-                        severity: 2,
+                        severity: if best_opt.receiver_xg >= 0.16 { 3 } else { 2 },
                         can_mediate: true,
                         actor_pos: Some([dm.actor_pos.0, dm.actor_pos.1]),
                         target_pos: Some([best_opt.pos.0, best_opt.pos.1]),
                         open_space_m: Some(best_opt.nearest_opp_dist),
                         action_kind: Some(act_kind.into()),
                         frame: (dm.frame > 0).then_some(dm.frame),
+                        staff_role: Some(analyst_voice.role.clone()),
+                        staff_name: analyst_voice.surname.clone(),
                     },
                 ));
             }
         }
     }
 
-    // 2. Fallback: mine key chances / assists if decisions are sparse.
-    if scored.len() < 3 {
-        for ch in detail.chances.iter().filter(|c| c.us && (c.assist || c.xg >= 0.22)).take(2) {
-            let creator_name = player_name(world, career, ch.creator);
-            let shooter_name = player_name(world, career, ch.shooter);
-            scored.push((
-                1.5 + ch.xg,
-                TapeHighlight {
-                    fixture_id: m.fixture_id,
-                    minute: ch.minute,
-                    second: 0,
-                    category: "standout_play".into(),
-                    verdict_tag: FilmVerdict::PraiseGrounded.tag().into(),
-                    actor_id: ch.creator,
-                    actor_name: creator_name.clone(),
-                    target_id: (ch.shooter > 0 && ch.shooter != ch.creator).then_some(ch.shooter),
-                    target_name: (ch.shooter > 0 && ch.shooter != ch.creator).then_some(shooter_name.clone()),
-                    title: format!("{}' — Key pass from {} to {}", ch.minute, surname(&creator_name), surname(&shooter_name)),
-                    detail: format!("Created a {:.2} xG chance{}.", ch.xg, if ch.assist { " (assist)" } else { "" }),
-                    starter_question: format!("Great vision to find {} at minute {} — keep playing those balls.", surname(&shooter_name), ch.minute),
-                    severity: 1,
-                    can_mediate: false,
-                    actor_pos: None,
-                    target_pos: None,
-                    open_space_m: None,
-                    action_kind: Some("key_pass".into()),
-                    frame: None,
-                },
-            ));
-        }
+    // 2. Mine Performance Analyst off-ball tracking lapses from the 0.5 Hz FrameRing.
+    if let Some(ring) = detail.ring.as_ref() {
+        issues.extend(find_off_ball_lapses(world, career, m, ring, our_home, &analyst_voice));
     }
 
-    // Sort highest leverage first, deduplicate by (actor, minute ± 3), keep top 5.
-    scored.sort_by(|a, b| b.0.total_cmp(&a.0));
-    let mut highlights: Vec<TapeHighlight> = Vec::new();
-    for (_, h) in scored {
-        if highlights.iter().any(|x| x.actor_id == h.actor_id && x.minute.abs_diff(h.minute) <= 3) {
+    // 3. Mine key chances / assists for balanced match-review positives (including 2nd-half goals/assists).
+    for ch in detail.chances.iter().filter(|c| c.us && (c.assist || c.xg >= 0.22)) {
+        let creator_name = player_name(world, career, ch.creator);
+        let shooter_name = player_name(world, career, ch.shooter);
+        let creator_short = surname(&creator_name);
+        let shooter_short = surname(&shooter_name);
+        positives.push((
+            1.7 + ch.xg * 2.0 + if ch.assist { 0.5 } else { 0.0 },
+            TapeHighlight {
+                fixture_id: m.fixture_id,
+                minute: ch.minute,
+                second: 0,
+                category: "standout_play".into(),
+                verdict_tag: FilmVerdict::PraiseGrounded.tag().into(),
+                actor_id: ch.creator,
+                actor_name: creator_name.clone(),
+                target_id: (ch.shooter > 0 && ch.shooter != ch.creator).then_some(ch.shooter),
+                target_name: (ch.shooter > 0 && ch.shooter != ch.creator).then_some(shooter_name.clone()),
+                title: format!(
+                    "{} highlights key pass from {creator_short} to {shooter_short} in minute {}",
+                    coach_voice.byline, ch.minute
+                ),
+                detail: format!("Created a {:.2} xG chance{}.", ch.xg, if ch.assist { " (assist)" } else { "" }),
+                starter_question: format!(
+                    "{} picked out this minute {} pass to {shooter_short} — great vision, keep playing those balls.",
+                    coach_voice.byline, ch.minute
+                ),
+                severity: 1,
+                can_mediate: false,
+                actor_pos: None,
+                target_pos: None,
+                open_space_m: None,
+                action_kind: Some("key_pass".into()),
+                frame: None,
+                staff_role: Some(coach_voice.role.clone()),
+                staff_name: coach_voice.surname.clone(),
+            },
+        ));
+    }
+
+    // Also include goals scored after the decision buffer or without a logged DecisionMoment.
+    for sh in detail.shots.iter().filter(|s| s.us && s.goal) {
+        let already = positives.iter().any(|(_, h)| h.actor_id == sh.player && h.minute.abs_diff(sh.minute) <= 1);
+        if already {
             continue;
         }
-        highlights.push(h);
-        if highlights.len() >= 5 {
+        let actor_name = player_name(world, career, sh.player);
+        let actor_short = surname(&actor_name);
+        positives.push((
+            2.3 + sh.xg * 2.0,
+            TapeHighlight {
+                fixture_id: m.fixture_id,
+                minute: sh.minute,
+                second: 0,
+                category: "standout_play".into(),
+                verdict_tag: FilmVerdict::PraiseGrounded.tag().into(),
+                actor_id: sh.player,
+                actor_name: actor_name.clone(),
+                target_id: None,
+                target_name: None,
+                title: format!("{} highlights clinical finish by {actor_short} in minute {}", coach_voice.byline, sh.minute),
+                detail: format!("Converted a {:.2} xG chance from {}.", sh.xg, zone_word((sh.x, sh.y))),
+                starter_question: format!(
+                    "{} pulled this minute {} clip — clinical finish, loved the composure.",
+                    coach_voice.byline, sh.minute
+                ),
+                severity: 1,
+                can_mediate: false,
+                actor_pos: Some([(sh.x * 100.0).round() / 100.0, (sh.y * 100.0).round() / 100.0]),
+                target_pos: None,
+                open_space_m: None,
+                action_kind: Some("shot".into()),
+                frame: None,
+                staff_role: Some(coach_voice.role.clone()),
+                staff_name: coach_voice.surname.clone(),
+            },
+        ));
+    }
+
+    // Balanced match review curation: up to 5 clips total (never padded with weak noise).
+    // Reserve up to 2 slots for standout positives when available, and cap off-ball lapses at 2.
+    issues.sort_by(|a, b| b.0.total_cmp(&a.0));
+    positives.sort_by(|a, b| b.0.total_cmp(&a.0));
+
+    let mut chosen_positives: Vec<TapeHighlight> = Vec::new();
+    for (_, h) in positives {
+        if chosen_positives.iter().any(|x| (x.actor_id == h.actor_id && x.minute.abs_diff(h.minute) <= 3) || x.minute.abs_diff(h.minute) <= 1) {
+            continue;
+        }
+        chosen_positives.push(h);
+        if chosen_positives.len() >= 2 {
             break;
         }
     }
-    highlights.sort_by_key(|h| h.minute);
+
+    let max_issues = 5usize.saturating_sub(chosen_positives.len().min(2)).max(3);
+    let mut chosen_issues: Vec<TapeHighlight> = Vec::new();
+    let mut off_ball_count = 0usize;
+    for (_, h) in issues {
+        if h.category == "off_ball_lapse" && off_ball_count >= 2 {
+            continue;
+        }
+        if chosen_issues.iter().any(|x| x.actor_id == h.actor_id && x.minute.abs_diff(h.minute) <= 3) {
+            continue;
+        }
+        if h.category == "off_ball_lapse" {
+            off_ball_count += 1;
+        }
+        chosen_issues.push(h);
+        if chosen_issues.len() >= max_issues {
+            break;
+        }
+    }
+
+    let mut highlights: Vec<TapeHighlight> = chosen_issues;
+    for h in chosen_positives {
+        if highlights.len() >= 5 {
+            break;
+        }
+        if highlights.iter().any(|x| x.minute.abs_diff(h.minute) <= 1 && x.actor_id == h.actor_id) {
+            continue;
+        }
+        highlights.push(h);
+    }
+    highlights.sort_by_key(|h| (h.minute, h.second));
 
     let has_film_data = !detail.decisions.is_empty() || detail.ring.is_some() || !highlights.is_empty();
 

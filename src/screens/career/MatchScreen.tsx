@@ -20,6 +20,8 @@ import {
   credibilityMeter,
   highlightToFilmRef,
   highlightToReplayWindow,
+  isAttackingRight,
+  periodIndexAt,
   shortSurname,
   stripLeadingMinute,
   type TelestratorSelection,
@@ -324,6 +326,9 @@ export default function MatchScreen({
     }
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     const fl0 = replay.frame_len;
+    const flip = periodIndexAt(replay.periods, frame) % 2 === 1;
+    const fx = (x: number) => (flip ? L - x : x);
+    const fy = (y: number) => (flip ? W - y : y);
     const ballAt = (f: number) => replay.frames[Math.max(0, Math.min(total - 1, Math.floor(f))) * fl0] / 10;
     const nets = goalPulses(
       outcome.events.filter((e) => e.kind.type === "goal"),
@@ -331,7 +336,7 @@ export default function MatchScreen({
       L,
       replay.fps,
       frame,
-    );
+    ).map((n) => (flip ? { ...n, side: (1 - n.side) as 0 | 1 } : n));
     drawPitch(ctx, cssW, cssH, L, W, nets);
     const { sx, sy, ox, oy } = pxScale(cssW, cssH, L, W);
     const f0 = Math.floor(frame),
@@ -368,8 +373,8 @@ export default function MatchScreen({
     for (let i = 0; i < 22; i++) {
       const kx = 3 + i * 2;
       if (at(f0, kx) < 0 && at(f0, kx + 1) < 0) continue;
-      const x = ox + lerp(kx) * sx,
-        y = oy + lerp(kx + 1) * sy;
+      const x = ox + fx(lerp(kx)) * sx,
+        y = oy + fy(lerp(kx + 1)) * sy;
       const team = i < 11 ? 0 : 1;
       const gk = i % 11 === 0;
       let fill = team === 0 ? home.kit_primary : awayPrimary;
@@ -446,14 +451,14 @@ export default function MatchScreen({
       const i = slots.indexOf(om.player);
       const kx = 3 + i * 2;
       const pf = Math.min(total - 1, om.pass);
-      const man = i >= 0 && at(f0, kx) >= 0 ? { x: ox + lerp(kx) * sx, y: oy + lerp(kx + 1) * sy } : null;
-      const then = i >= 0 && at(pf, kx) >= 0 ? ox + (at(pf, kx) / 10) * sx : null;
-      drawOffsideLine(ctx, ox + om.line * sx, cssH, r, man, then, frame < om.pass + replay.fps * 0.6);
+      const man = i >= 0 && at(f0, kx) >= 0 ? { x: ox + fx(lerp(kx)) * sx, y: oy + fy(lerp(kx + 1)) * sy } : null;
+      const then = i >= 0 && at(pf, kx) >= 0 ? ox + fx(at(pf, kx) / 10) * sx : null;
+      drawOffsideLine(ctx, ox + fx(om.line) * sx, cssH, r, man, then, frame < om.pass + replay.fps * 0.6);
     }
     // Ball, with a shadow that grows with height.
-    const bm = lerp(0),
+    const bm = fx(lerp(0)),
       bx = ox + bm * sx,
-      by = oy + lerp(1) * sy,
+      by = oy + fy(lerp(1)) * sy,
       bz = Math.max(0, lerp(2));
     const inNet = nets.find((n) => (n.side === 0 ? bm < 2 : bm > L - 2));
     const pushed = inNet ? (inNet.side === 0 ? -1 : 1) * 1.1 * inNet.amp * sx : 0;
@@ -929,6 +934,7 @@ export default function MatchScreen({
                                     <TapeThumbnail
                                       highlight={h}
                                       teamColor={userTeamColor}
+                                      attacksRight={isAttackingRight(home.club_id === userClub, fullReplay?.periods, h)}
                                       active={isFocused}
                                       canWatch={Boolean(fullReplay)}
                                       onWatch={() => watchTapeHighlight(h)}

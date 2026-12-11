@@ -8,11 +8,14 @@ import {
   categoryBadge,
   credibilityMeter,
   formatCredibilityText,
+  formatStaffByline,
   highlightsForPlayer,
   highlightToFilmRef,
   highlightToReplayWindow,
   hitTestSlot,
+  isAttackingRight,
   minuteToReplayWindow,
+  periodIndexAt,
   stripLeadingMinute,
   type TelestratorDot,
 } from "./filmHelpers";
@@ -189,5 +192,73 @@ describe("filmHelpers", () => {
     assert.equal(credibilityMeter(0, "Unproven in the film room").tier, 2);
     assert.equal(credibilityMeter(14, "Respected on tape").tier, 3);
     assert.equal(credibilityMeter(28, "Sharp eye for detail").tier, 4);
+  });
+
+  it("computes half-accurate attacking direction and flips thumbnail geometry 180° for right-to-left halves", () => {
+    const periods = [
+      { start_minute: 0, length_minutes: 45, frame: 0 },
+      { start_minute: 45, length_minutes: 45, frame: 28000 },
+    ];
+    assert.equal(periodIndexAt(periods, 1000), 0);
+    assert.equal(periodIndexAt(periods, 29000), 1);
+
+    // Home attacks right in 1st half, left in 2nd half.
+    assert.equal(isAttackingRight(true, periods, { minute: 12, frame: 6000 }), true);
+    assert.equal(isAttackingRight(true, periods, { minute: 48, frame: 29500 }), false);
+    // Away attacks left in 1st half, right in 2nd half.
+    assert.equal(isAttackingRight(false, periods, { minute: 12, frame: 6000 }), false);
+    assert.equal(isAttackingRight(false, periods, { minute: 48, frame: 29500 }), true);
+    // Fallback without periods uses minute boundaries.
+    assert.equal(isAttackingRight(true, undefined, { minute: 45, frame: null }), true);
+    assert.equal(isAttackingRight(true, undefined, { minute: 46, frame: null }), false);
+
+    const shot: TapeHighlight = {
+      fixture_id: 55,
+      minute: 48,
+      second: 10,
+      category: "wasteful_shot",
+      verdict_tag: "CLEAR_MISS",
+      actor_id: 18,
+      actor_name: "Danny Welbeck",
+      target_id: 25,
+      target_name: "Moisés Caicedo",
+      title: "Asst. Manager Parrilla suggests Welbeck shot instead of squaring to Caicedo in minute 48",
+      detail: "Took a 0.04 xG shot while Caicedo was unmarked.",
+      starter_question: "Asst. Manager Parrilla flagged this minute 48 clip.",
+      severity: 2,
+      can_mediate: true,
+      actor_pos: [0.85, 0.80],
+      target_pos: [0.80, 0.45],
+      open_space_m: 12.1,
+      action_kind: "shot",
+      staff_role: "Asst. Manager",
+      staff_name: "Parrilla",
+    };
+
+    const gRight = buildThumbnailGeometry(shot, true);
+    const gLeft = buildThumbnailGeometry(shot, false);
+    assert.equal(gRight.attacksRight, true);
+    assert.equal(gLeft.attacksRight, false);
+    assert.equal(gRight.shotGoal?.x, 96);
+    assert.equal(gLeft.shotGoal?.x, 4);
+    assert.ok(gRight.actor.x > 70 && gLeft.actor.x < 30);
+    assert.ok(gRight.actor.y > 40 && gLeft.actor.y < 24);
+
+    const lapse: TapeHighlight = {
+      ...shot,
+      category: "off_ball_lapse",
+      target_id: null,
+      target_name: null,
+      target_pos: null,
+      action_kind: "tracking",
+      open_space_m: null,
+    };
+    const gLapse = buildThumbnailGeometry(lapse, false);
+    assert.equal(gLapse.isOffBall, true);
+    assert.equal(gLapse.shotGoal, null);
+
+    assert.equal(formatStaffByline({ staff_role: "Asst. Manager", staff_name: "Parrilla" }), "Asst. Manager Parrilla");
+    assert.equal(formatStaffByline({ staff_role: "Performance Analyst", staff_name: null }), "Performance Analyst");
+    assert.equal(formatStaffByline({ staff_role: null, staff_name: null }), null);
   });
 });
