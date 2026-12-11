@@ -4656,6 +4656,88 @@ impl Engine {
         out
     }
 
+    /// The nearest team-mates come to show for a carrier who has had the
+    /// ball a while, or has a man on him: each picks a spot 9 to 17 m away
+    /// where a pass to him would arrive (read as the carrier reads it), out
+    /// of the presser's shadow and with nobody on top of him, not too far
+    /// for him to get to. The two take different spots. Chosen afresh
+    /// every `SUPPORT_LOOK` seconds.
+    fn plan_support(&mut self, carrier: Option<usize>, dead: bool) {
+        let Some(c) = carrier.filter(|_| !dead) else {
+            self.support.clear();
+            self.support_for = None;
+            return;
+        };
+        if self.agents[c].slot.position == GK || self.guard == Some(c) {
+            self.support.clear();
+            self.support_for = None;
+            return;
+        }
+        let held = self.clock - self.held_at;
+        let needs = held >= SUPPORT_AFTER() || (held >= 0.8 && self.pressure(c, HOLD_ROOM()) > 0.0);
+        if !needs {
+            self.support.clear();
+            self.support_for = None;
+            return;
+        }
+        if self.support_for == Some(c) && self.clock - self.support_at < SUPPORT_LOOK() {
+            return;
+        }
+        self.support_for = Some(c);
+        self.support_at = self.clock;
+        self.support.clear();
+        let team = self.agents[c].team;
+        let cp = self.pos(c);
+        let (l, w) = (self.length(), self.width());
+        let frac = self.to_frac(team, cp.0);
+        let offside = self.offside_line(team);
+        let mut mates: Vec<(f32, usize)> = self
+            .on_pitch(team)
+            .into_iter()
+            .filter(|&m| m != c && Some(m) != self.last_passer && self.agents[m].slot.position != GK && self.agents[m].busy <= 0.0)
+            .map(|m| (dist(self.pos(m), cp), m))
+            .filter(|&(d, _)| d < SUPPORT_RANGE())
+            .collect();
+        mates.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+        let opps = self.on_pitch(1 - team);
+        for &(_, m) in mates.iter().take(SUPPORT_N()) {
+            let mp = self.pos(m);
+            let speed = self.max_speed(m) * (0.6 + 0.2 * self.attr(m, |a| a.off_ball) + 0.1 * self.attr(m, |a| a.teamwork));
+            let mut best: Option<(f32, (f32, f32))> = None;
+            for r in [9.0f32, 13.0, 17.0] {
+                for k in 0..12 {
+                    let ang = k as f32 * std::f32::consts::TAU / 12.0;
+                    let s = (cp.0 + r * ang.cos(), cp.1 + r * ang.sin());
+                    if s.0 < 2.0 || s.0 > l - 2.0 || s.1 < 2.0 || s.1 > w - 2.0 {
+                        continue;
+                    }
+                    let sf = self.to_frac(team, s.0);
+                    if sf > offside && sf > 0.5 {
+                        continue;
+                    }
+                    let open = opps.iter().map(|&o| dist(self.pos(o), s)).fold(f32::MAX, f32::min);
+                    if open < 3.5 || self.support.iter().any(|x| dist(x.1, s) < 8.0) {
+                        continue;
+                    }
+                    // He has to get there in time to be of use.
+                    let travel = dist(mp, s);
+                    if travel / speed.max(1.0) > 3.0 {
+                        continue;
+                    }
+                    let ps = self.pass_success(c, m, s).0;
+                    let progress = (sf - frac).clamp(-0.15, 0.25);
+                    let score = ps * (1.0 + 0.6 * progress) * (0.85 + 0.15 * ((open - 3.5) / 6.0).min(1.0)) - 0.01 * travel;
+                    if best.is_none_or(|b| score > b.0) {
+                        best = Some((score, s));
+                    }
+                }
+            }
+            if let Some((_, s)) = best {
+                self.support.push((m, s));
+            }
+        }
+    }
+
     /// Decides where every player wants to go and how fast.
     fn plan_moves(&mut self) {
         let carrier = match self.ball {
@@ -4672,6 +4754,9 @@ impl Engine {
         // Near goal both step in to close the carrier down; further out the
         // second holds off as cover.
         let mut cover_on = false;
+        // A carrier pinned against a touchline or the byline with a man on
+        // him and nowhere to go: the presser goes in, a second man comes.
+        let mut pinned = false;
         // Pressers past the first two screen the carrier's nearest passing
         // options: (defender, receiver whose lane he stands in).
         let mut lanes: Vec<(usize, usize)> = Vec::new();
@@ -4819,6 +4904,15 @@ impl Engine {
                     range *= 0.6;
                 }
             }
+            {
+                let (l, w) = (self.length(), self.width());
+                let edge = cp.1.min(w - cp.1).min(cp.0).min(l - cp.0);
+                pinned = edge < PIN_EDGE() && self.clock - self.held_at > 1.0 && self.pressure(c, HOLD_ROOM()) > 0.0 && !self.keeper_in_box(c);
+            }
+            if pinned {
+                count = count.max(2);
+                range = range.max(14.0);
+            }
             if runner {
                 count = count.max(1);
                 range = range.max(ENGAGE_RANGE());
@@ -4839,7 +4933,7 @@ impl Engine {
             // the cover in tighter, and sends the rest to cut off the
             // carrier's nearest passes rather than pile onto him.
             cover_gap = (COVER_GAP() - 1.2 * count.saturating_sub(2) as f32).max(3.2);
-            cover_on = !danger || dist(cp, self.goal_centre(attacking)) > 11.0;
+            cover_on = (!danger || dist(cp, self.goal_centre(attacking)) > 11.0) && !pinned;
             pressers.truncate(4);
             if pressers.len() > 2 {
                 let mut options: Vec<usize> = self
@@ -4869,6 +4963,7 @@ impl Engine {
             }
         }
         self.pressers = pressers.clone();
+        self.plan_support(carrier, dead);
         let chase: Vec<(usize, (f32, f32), f32)> = if self.ball == Ball::Free { self.pick_chasers() } else { Vec::new() };
         self.chasers = chase.iter().map(|c| c.0).collect();
 
@@ -5005,7 +5100,13 @@ impl Engine {
                     // He jockeys at arm's length and goes in when the moment
                     // comes (see `challenges`); near goal he gets tighter to
                     // stop the shot.
-                    let hold = if d < 22.0 { CONTAIN() * 0.75 } else { CONTAIN() };
+                    let hold = if pinned {
+                        PIN_GAP()
+                    } else if d < 22.0 {
+                        CONTAIN() * 0.75
+                    } else {
+                        CONTAIN()
+                    };
                     let gap = if goal_side { (apart - JOCKEY()).clamp(hold, 5.5).min(d - 0.5).max(0.35) } else { 1.2 };
                     // Smart defenders angle slightly inside to shepherd the carrier toward the touchline.
                     let mid_y = self.width() / 2.0;
@@ -5015,7 +5116,21 @@ impl Engine {
                     } else {
                         0.0
                     };
-                    let mut spot = (cp.0 + (own.0 - cp.0) / d * gap, (cp.1 + (own.1 - cp.1) / d * gap + shepherd_y).clamp(1.0, self.width() - 1.0));
+                    // The angle goes across the line to goal, never along
+                    // it: along it, on the byline, it would hold him off
+                    // the man for good.
+                    let (ux, uy) = ((own.0 - cp.0) / d, (own.1 - cp.1) / d);
+                    let (mut nx, mut ny) = (-uy, ux);
+                    if ny * shepherd_y < 0.0 || (ny.abs() < 0.2 && (self.length() / 2.0 - cp.0) * nx < 0.0) {
+                        (nx, ny) = (-nx, -ny);
+                    }
+                    let mut side = shepherd_y.abs();
+                    if pinned && pressers.get(1) == Some(&i) {
+                        // The second man comes round the other side.
+                        side = -1.2;
+                    }
+                    let mut spot =
+                        ((cp.0 + ux * gap + nx * side).clamp(0.5, self.length() - 0.5), (cp.1 + uy * gap + ny * side).clamp(1.0, self.width() - 1.0));
                     // Out of danger, in the carrier's own half, the first
                     // presser curves his run to stand in the way of the
                     // pass straight back to whoever just gave it to him,
@@ -5193,6 +5308,13 @@ impl Engine {
                             target = (target.0, (me.1 + away * shake).clamp(mid - half, mid + half));
                         }
                     }
+                }
+            }
+            // Showing for a team-mate who needs help with the ball.
+            if !defending {
+                if let Some(&(_, spot)) = self.support.iter().find(|x| x.0 == i) {
+                    target = spot;
+                    showing = true;
                 }
             }
             let urgency = dist(self.pos(i), target);

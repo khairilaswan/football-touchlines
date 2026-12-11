@@ -658,6 +658,31 @@ crate::knobs! {
     BOX_FOUL: f32 = 0.06;
     /// Calibration: how often a foul is a card.
     CARD_RATE: f32 = 1.0;
+    /// Seconds over which a player's misreading of an option fades while
+    /// he keeps the ball: a moment later he sees much what he saw, but a
+    /// few seconds on the picture has changed and he reads it afresh.
+    READ_FADE: f32 = 1.5;
+    /// Most metres a carrier protecting the ball gives up towards his own
+    /// goal with each step: he rolls it across, he does not back off.
+    SHIELD_BACK: f32 = 0.3;
+    /// Seconds ahead a carrier deciding whether to keep the ball looks at
+    /// where the men around him will be.
+    HOLD_AHEAD: f32 = 0.6;
+    /// Seconds a team-mate keeps the ball before the nearest team-mates
+    /// come to show for it (0.8 s once a man is within `HOLD_ROOM` of him).
+    SUPPORT_AFTER: f32 = 2.5;
+    /// How many team-mates come to show for a carrier who needs help.
+    SUPPORT_N: usize = 2;
+    /// Seconds between a supporting team-mate's choices of spot.
+    SUPPORT_LOOK: f32 = 1.0;
+    /// Metres within which a team-mate comes to show for the carrier.
+    SUPPORT_RANGE: f32 = 25.0;
+    /// Metres from a touchline or the byline inside which a carrier with a
+    /// man on him and nowhere to go is pinned: the presser goes in and a
+    /// second man comes to help.
+    PIN_EDGE: f32 = 5.0;
+    /// Metres off the man a presser closes to once the carrier is pinned.
+    PIN_GAP: f32 = 0.8;
 }
 
 pub(crate) mod injury_risk {
@@ -995,6 +1020,11 @@ struct Engine {
     no_shot_until: f32,
     /// Who was closing the carrier down a moment ago: they stay on the job.
     pressers: Vec<usize>,
+    /// Team-mates showing for a carrier who needs help, and where: who
+    /// they show for and when the spots were last chosen.
+    support: Vec<(usize, (f32, f32))>,
+    support_for: Option<usize>,
+    support_at: f32,
     /// The man each defender picked up at the last look, if any: he sticks
     /// with him until he is passed on.
     marking: Vec<Option<usize>>,
@@ -1302,6 +1332,9 @@ impl Engine {
             held_at: 0.0,
             no_shot_until: 0.0,
             pressers: Vec::new(),
+            support: Vec::new(),
+            support_for: None,
+            support_at: -10.0,
             marking: Vec::new(),
             restart: None,
             spots: Vec::new(),
@@ -2139,7 +2172,22 @@ impl Engine {
 
         // Standing on the ball with a man closing in is how it gets lost.
         let closing = self.pressure(c, 3.5).min(1.0);
-        let mut hold = (self.threat(team, p) * 0.8 + KEEP_VALUE) * (1.0 - 0.7 * closing) - 0.5 * closing * self.threat(1 - team, p);
+        // Keeping it means still having it when he looks again: he judges
+        // that by where the men around him will be by then, not where they
+        // stand now, so a man running at him counts before he arrives.
+        let hold_ahead = HOLD_AHEAD();
+        let closing_ahead = self
+            .on_pitch(1 - team)
+            .into_iter()
+            .map(|o| {
+                let a = &self.agents[o];
+                let d = dist((a.x + a.vx * hold_ahead, a.y + a.vy * hold_ahead), p);
+                (1.0 - d / 3.5).max(0.0)
+            })
+            .sum::<f32>()
+            .max(closing)
+            .min(1.0);
+        let mut hold = (self.threat(team, p) * 0.8 + KEEP_VALUE) * (1.0 - 0.7 * closing_ahead) - 0.5 * closing_ahead * self.threat(1 - team, p);
         if b.hold_up && frac > 0.55 {
             // Shield it and wait for runners.
             hold *= 1.4;
@@ -2161,12 +2209,19 @@ impl Engine {
         // the ball is not a fresh lottery every second, where sooner or
         // later a poor option gets lucky. The error of any one look is as
         // large as it ever was.
+        // The kept part fades as the spell goes on (`READ_FADE`): a few
+        // seconds later the picture has changed and he reads it afresh, so
+        // one early misreading cannot keep him on the ball for half a minute.
         let stick = f64::from(READ_STICK());
         let fresh_w = (1.0 - stick * stick).max(0.0).sqrt();
         let spell = self.cond.seed.rotate_left(29) ^ (u64::from(self.held_at.to_bits()) << 16) ^ (c as u64);
+        let since = f64::from(((self.clock - self.held_at) / READ_FADE().max(0.05)).max(0.0));
+        let (phase, w) = (since.floor() as u64, since.fract());
+        let blend = ((1.0 - w) * (1.0 - w) + w * w).sqrt();
         let read_err = move |rng: &mut Rng, kind: u8, idx: usize| -> f32 {
             let key = spell ^ (((u64::from(kind) << 32) | idx as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15));
-            let kept = Rng::new(key).normal(0.0, 1.0);
+            let at = |k: u64| Rng::new(key ^ k.wrapping_mul(0xD1B5_4A32_D192_ED03)).normal(0.0, 1.0);
+            let kept = ((1.0 - w) * at(phase) + w * at(phase + 1)) / blend;
             ((stick * kept + fresh_w * rng.normal(0.0, 1.0)) * f64::from(noise_sd)) as f32
         };
         let hold_noise = read_err(&mut self.rng, 0, c);
@@ -2686,16 +2741,44 @@ impl Engine {
                     // and usually nobody to clear it to, so he does not kick
                     // it away just because he is crowded: a ball forward is a
                     // pass or a cross he chooses because it scores.
-                    let (ux, uy) = match self.nearest(1 - team, p, None) {
+                    //
+                    // He shields by rolling the ball across, away from the
+                    // man's side, not by backing off: a man goal-side of him
+                    // would otherwise walk him all the way to his own corner.
+                    // He rolls it towards the team-mate he would give it to,
+                    // or away from the nearer touchline, and gives up at
+                    // most `SHIELD_BACK` metres towards his own goal a step.
+                    let (l, w) = (self.length(), self.width());
+                    let dir = if team == 0 { 1.0 } else { -1.0 };
+                    let (ax, ay) = match self.nearest(1 - team, p, None) {
                         Some(o) => {
                             let op = self.pos(o);
                             let d = dist(op, p).max(0.1);
                             ((p.0 - op.0) / d, (p.1 - op.1) / d)
                         }
-                        None => (if team == 0 { 1.0 } else { -1.0 }, 0.0),
+                        None => (dir, 0.0),
                     };
-                    let (l, w) = (self.length(), self.width());
-                    self.dribble_target = Some(((p.0 + ux * SHIELD_STEP()).clamp(1.5, l - 1.5), (p.1 + uy * SHIELD_STEP()).clamp(1.5, w - 1.5)));
+                    let (nx, ny) = (-ay, ax);
+                    let towards = match best_pass {
+                        Some((_, m)) => {
+                            let mp = self.pos(m);
+                            (mp.0 - p.0) * nx + (mp.1 - p.1) * ny
+                        }
+                        None => (w / 2.0 - p.1) * ny,
+                    };
+                    let side = if towards.abs() > 0.5 {
+                        towards.signum()
+                    } else if (w / 2.0 - p.1) * ny >= 0.0 {
+                        1.0
+                    } else {
+                        -1.0
+                    };
+                    let step = SHIELD_STEP();
+                    let (mut sx, sy) = (side * nx * step + ax * 0.35 * step, side * ny * step + ay * 0.35 * step);
+                    if sx * dir < -SHIELD_BACK() {
+                        sx = -SHIELD_BACK() * dir;
+                    }
+                    self.dribble_target = Some(((p.0 + sx).clamp(1.5, l - 1.5), (p.1 + sy).clamp(1.5, w - 1.5)));
                     self.decision_timer = SHIELD_LOOK();
                 } else if killing {
                     // Towards the corner flag, body between man and ball.
@@ -2703,7 +2786,14 @@ impl Engine {
                     self.dribble_target = Some(flag);
                     self.decision_timer = 1.0 + 0.8 * (1.0 - tempo);
                 } else {
-                    self.dribble_target = Some((p.0 + if team == 0 { 1.5 } else { -1.5 }, p.1));
+                    // A step on while he looks. On the byline there is no
+                    // more pitch ahead: the step goes along the line towards
+                    // the goal instead of into it.
+                    let (l, w) = (self.length(), self.width());
+                    let dir = if team == 0 { 1.0 } else { -1.0 };
+                    let x = (p.0 + dir * 1.5).clamp(1.5, l - 1.5);
+                    let along = if (x - p.0).abs() < 0.75 && (p.1 - w / 2.0).abs() > GOAL_WIDTH / 2.0 + 1.0 { (w / 2.0 - p.1).signum() * 1.5 } else { 0.0 };
+                    self.dribble_target = Some((x, (p.1 + along).clamp(1.5, w - 1.5)));
                     self.decision_timer = 0.6 + 0.8 * (1.0 - tempo);
                 }
             }
