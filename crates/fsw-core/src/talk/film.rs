@@ -122,6 +122,9 @@ pub struct TapeHighlight {
     /// Short action label (`"shot"`, `"pass"`, `"dribble"`, `"cross"`, `"key_pass"`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub action_kind: Option<String>,
+    /// Exact replay frame index when available (avoids minute/stoppage rounding drift).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub frame: Option<u32>,
 }
 
 /// Maps one of the 22 replay slots to player info for the 2D Telestrator.
@@ -1552,6 +1555,7 @@ pub fn match_film_view(world: &World, career: &Career, fixture_id: Option<u32>) 
                     target_pos: None,
                     open_space_m: None,
                     action_kind: Some("shot".into()),
+                    frame: (dm.frame > 0).then_some(dm.frame),
                 },
             ));
             continue;
@@ -1590,6 +1594,7 @@ pub fn match_film_view(world: &World, career: &Career, fixture_id: Option<u32>) 
                         target_pos: Some([best_opt.pos.0, best_opt.pos.1]),
                         open_space_m: Some(best_opt.nearest_opp_dist),
                         action_kind: Some("shot".into()),
+                        frame: (dm.frame > 0).then_some(dm.frame),
                     },
                 ));
             } else if !is_shot && !dm.succeeded && best_opt.nearest_opp_dist >= 4.2 {
@@ -1632,6 +1637,7 @@ pub fn match_film_view(world: &World, career: &Career, fixture_id: Option<u32>) 
                         target_pos: Some([best_opt.pos.0, best_opt.pos.1]),
                         open_space_m: Some(best_opt.nearest_opp_dist),
                         action_kind: Some(act_kind.into()),
+                        frame: (dm.frame > 0).then_some(dm.frame),
                     },
                 ));
             }
@@ -1664,6 +1670,7 @@ pub fn match_film_view(world: &World, career: &Career, fixture_id: Option<u32>) 
                     target_pos: None,
                     open_space_m: None,
                     action_kind: Some("key_pass".into()),
+                    frame: None,
                 },
             ));
         }

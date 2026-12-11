@@ -2907,9 +2907,9 @@ dl.bg-facts,
 
 .ms-timeline li {
   display: grid;
-  grid-template-columns: 44px minmax(0, 1fr);
+  grid-template-columns: 44px minmax(0, 1fr) auto;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   padding: 6px 8px;
   border-radius: 6px;
   font-size: 13px;
@@ -3240,12 +3240,22 @@ dl.bg-facts,
   margin-bottom: 8px;
 }
 
-.ms-summary-single .ms-stats-card {
+.ms-summary-single .ms-stats-card,
+.ms-summary-single .ms-left-panel {
   flex: 1;
   min-height: 0;
   display: flex;
   flex-direction: column;
-  overflow: auto;
+  overflow: hidden;
+}
+
+.ms-left-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  padding-right: 2px;
 }
 
 .ms-summary-single .ms-stats {

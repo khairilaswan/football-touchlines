@@ -10,8 +10,10 @@ import {
   formatCredibilityText,
   highlightsForPlayer,
   highlightToFilmRef,
+  highlightToReplayWindow,
   hitTestSlot,
   minuteToReplayWindow,
+  stripLeadingMinute,
   type TelestratorDot,
 } from "./filmHelpers";
 import type { MatchFilmView, TapeHighlight } from "../types";
@@ -104,19 +106,35 @@ describe("filmHelpers", () => {
     assert.equal(highlightsForPlayer(film, 999).length, 2);
   });
 
-  it("maps match minutes across halves into bounded replay clip windows", () => {
+  it("maps 1-indexed match minutes across halves and exact frames into bounded replay clip windows", () => {
     const periods = [
       { start_minute: 0, length_minutes: 45, frame: 0 },
       { start_minute: 45, length_minutes: 45, frame: 28000 },
     ];
-    const win1 = minuteToReplayWindow(periods, 10, 56000, 15, 20, 4, 5);
-    assert.equal(win1.focusFrame, (15 * 60 + 20) * 10);
+    // 6th minute, 20s = 5m 20s elapsed (NOT 6m 20s which would show 7').
+    const win1 = minuteToReplayWindow(periods, 10, 56000, 6, 20, 4, 5);
+    assert.equal(win1.focusFrame, (5 * 60 + 20) * 10);
     assert.equal(win1.startFrame, win1.focusFrame - 40);
     assert.equal(win1.endFrame, win1.focusFrame + 50);
 
-    const win2 = minuteToReplayWindow(periods, 10, 56000, 50, 0, 4, 5);
-    assert.equal(win2.focusFrame, 28000 + 5 * 60 * 10);
+    // 45th minute still belongs to 1st half (start_minute 0), not 2nd half.
+    const win45 = minuteToReplayWindow(periods, 10, 56000, 45, 10, 4, 5);
+    assert.equal(win45.focusFrame, (44 * 60 + 10) * 10);
+
+    // 49th minute = 3m elapsed into 2nd half (start_minute 45).
+    const win2 = minuteToReplayWindow(periods, 10, 56000, 49, 0, 4, 5);
+    assert.equal(win2.focusFrame, 28000 + 3 * 60 * 10);
     assert.ok(win2.startFrame < win2.focusFrame && win2.endFrame > win2.focusFrame);
+
+    // Explicit engine frame takes priority over minute/second estimate.
+    const exact = highlightToReplayWindow(periods, 10, 56000, { minute: 49, second: 0, frame: 29123 }, 4, 5);
+    assert.equal(exact.focusFrame, 29123);
+    assert.equal(exact.startFrame, 29083);
+    assert.equal(exact.endFrame, 29173);
+
+    // Strips redundant minute prefix cleanly.
+    assert.equal(stripLeadingMinute("6' — Missed open run by Gusto", 6), "Missed open run by Gusto");
+    assert.equal(stripLeadingMinute("Missed open run by Gusto", 6), "Missed open run by Gusto");
   });
 
   it("builds mini-pitch thumbnail geometry from explicit coordinates or fallback zones", () => {

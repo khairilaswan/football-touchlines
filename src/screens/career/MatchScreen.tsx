@@ -19,8 +19,9 @@ import {
   categoryBadge,
   credibilityMeter,
   highlightToFilmRef,
-  minuteToReplayWindow,
+  highlightToReplayWindow,
   shortSurname,
+  stripLeadingMinute,
   type TelestratorSelection,
 } from "../../talk/filmHelpers";
 import TapeThumbnail from "../../talk/TapeThumbnail";
@@ -484,7 +485,7 @@ export default function MatchScreen({
   };
   const watchTapeHighlight = (h: TapeHighlight) => {
     if (!fullReplay) return;
-    const win = minuteToReplayWindow(fullReplay.periods, fullReplay.fps, total, h.minute, h.second, 4, 5);
+    const win = highlightToReplayWindow(fullReplay.periods, fullReplay.fps, total, h, 4, 5);
     setActiveTapeFocus({ highlight: h, startFrame: win.startFrame, endFrame: win.endFrame });
     setReplayMode("full");
     seek(win.startFrame);
@@ -503,6 +504,7 @@ export default function MatchScreen({
 
   const [ratingTeam, setRatingTeam] = useState<number>(() => (home.club_id === userClub ? 0 : 1));
   const [eventsFilter, setEventsFilter] = useState<"all" | "key">("all");
+  const [leftTab, setLeftTab] = useState<"stats" | "tape">("stats");
   const resolvedAwayKit = useMemo(
     () => resolveAwayKit(home.kit_primary, away.kit_primary, away.kit_secondary),
     [home.kit_primary, away.kit_primary, away.kit_secondary],
@@ -715,8 +717,9 @@ export default function MatchScreen({
           <div className="viewer">
             {activeTapeFocus && (
               <div className="ms-clip-focus-bar">
-                <span className="small">
-                  <strong>{activeTapeFocus.highlight.minute}'</strong> · {activeTapeFocus.highlight.title}
+                <span className="small ms-clip-focus-title">
+                  <strong>{activeTapeFocus.highlight.minute}'</strong> ·{" "}
+                  {stripLeadingMinute(activeTapeFocus.highlight.title, activeTapeFocus.highlight.minute)}
                 </span>
                 <div className="row tight">
                   <button
@@ -822,146 +825,187 @@ export default function MatchScreen({
 
       {finished && (
         <div className={isSingleSummary ? "ms-grid ms-bento-3" : "ms-grid"}>
-          {/* COLUMN 1: MATCH STATISTICS */}
+          {/* COLUMN 1: MATCH STATISTICS / COACH'S TAPE (TABBED SO NEITHER CRUSHES THE OTHER) */}
           <div className="ms-col ms-bento-col">
-            <section className="ms-card ms-stats-card">
-              <div className="ms-card-head">
-                <h3>Match statistics</h3>
-                <div className="ms-stat-legend">
-                  <span>
-                    <i style={{ background: home.kit_primary }} /> {home.short_name}
-                  </span>
-                  <span>
-                    <i style={{ background: awayPrimary }} /> {away.short_name}
-                  </span>
-                </div>
-              </div>
-              <div className="ms-stats">
-                {statBars.map((row) => {
-                  const sum = row.aVal + row.bVal;
-                  const aPct = sum > 0 ? (row.aVal / sum) * 100 : 50;
-                  const bPct = sum > 0 ? (row.bVal / sum) * 100 : 50;
-                  return (
-                    <div key={row.label} className="ms-stat-row">
-                      <div className="ms-stat-nums">
-                        <span className={row.aVal > row.bVal ? "strong" : ""}>{row.aText}</span>
-                        <span className="muted ms-stat-lbl">{row.label}</span>
-                        <span className={`r ${row.bVal > row.aVal ? "strong" : ""}`}>{row.bText}</span>
+            {(() => {
+              const hasCoachTape = Boolean(userInvolved && !saved && filmView);
+              const showTape = hasCoachTape && leftTab === "tape";
+              const tapeCount = filmView?.highlights.length ?? 0;
+              return (
+                <section className="ms-card ms-stats-card ms-left-panel">
+                  <div className="ms-card-head ms-left-head">
+                    {hasCoachTape ? (
+                      <div className="chip-group" role="tablist" aria-label="Match overview view">
+                        <button
+                          type="button"
+                          role="tab"
+                          aria-selected={!showTape}
+                          className={`chip small ${!showTape ? "active" : ""}`}
+                          onClick={() => setLeftTab("stats")}
+                        >
+                          Match stats
+                        </button>
+                        <button
+                          type="button"
+                          role="tab"
+                          aria-selected={showTape}
+                          className={`chip small ${showTape ? "active" : ""}`}
+                          onClick={() => setLeftTab("tape")}
+                          data-tip="Auto-flagged coaching moments grounded in match decisions and 0.5 Hz tracking data"
+                        >
+                          Coach's Tape{tapeCount > 0 ? ` (${tapeCount})` : ""}
+                        </button>
                       </div>
-                      <div className="ms-stat-track">
-                        <span className="ms-bar-home" style={{ width: `${aPct}%`, background: home.kit_primary }} />
-                        <span className="ms-bar-away" style={{ width: `${bPct}%`, background: awayPrimary }} />
+                    ) : (
+                      <h3>Match statistics</h3>
+                    )}
+                    {!showTape ? (
+                      <div className="ms-stat-legend">
+                        <span>
+                          <i style={{ background: home.kit_primary }} /> {home.short_name}
+                        </span>
+                        <span>
+                          <i style={{ background: awayPrimary }} /> {away.short_name}
+                        </span>
+                      </div>
+                    ) : (
+                      filmView &&
+                      (() => {
+                        const cred = credibilityMeter(filmView.manager_credibility, filmView.credibility_label);
+                        return (
+                          <span
+                            className={`ms-cred-pill tone-${cred.tone}`}
+                            title={`Your film-room credibility score is ${cred.score}. Accurate video calls build trust with players; inaccurate complaints cost credibility.`}
+                          >
+                            <span className="ms-cred-bars" aria-hidden="true">
+                              {[0, 1, 2, 3, 4].map((step) => (
+                                <i
+                                  key={step}
+                                  className={`ms-cred-bar${step <= cred.tier ? " is-on" : ""}${step === cred.tier ? " is-cur" : ""}`}
+                                />
+                              ))}
+                            </span>
+                            <span>{cred.label}</span>
+                          </span>
+                        );
+                      })()
+                    )}
+                  </div>
+
+                  {!showTape ? (
+                    <div className="ms-left-body">
+                      <div className="ms-stats">
+                        {statBars.map((row) => {
+                          const sum = row.aVal + row.bVal;
+                          const aPct = sum > 0 ? (row.aVal / sum) * 100 : 50;
+                          const bPct = sum > 0 ? (row.bVal / sum) * 100 : 50;
+                          return (
+                            <div key={row.label} className="ms-stat-row">
+                              <div className="ms-stat-nums">
+                                <span className={row.aVal > row.bVal ? "strong" : ""}>{row.aText}</span>
+                                <span className="muted ms-stat-lbl">{row.label}</span>
+                                <span className={`r ${row.bVal > row.aVal ? "strong" : ""}`}>{row.bText}</span>
+                              </div>
+                              <div className="ms-stat-track">
+                                <span className="ms-bar-home" style={{ width: `${aPct}%`, background: home.kit_primary }} />
+                                <span className="ms-bar-away" style={{ width: `${bPct}%`, background: awayPrimary }} />
+                              </div>
+                            </div>
+                          );
+                        })}
                       </div>
                     </div>
-                  );
-                })}
-              </div>
-            </section>
-            {userInvolved && !saved && filmView && (
-              <section className="ms-card ms-film-card">
-                <div className="ms-card-head">
-                  <h3 data-tip="Auto-flagged coaching moments grounded in match decisions and 0.5 Hz tracking data">
-                    Coach's Tape · Film Room
-                  </h3>
-                  {(() => {
-                    const cred = credibilityMeter(filmView.manager_credibility, filmView.credibility_label);
-                    return (
-                      <span
-                        className={`ms-cred-pill tone-${cred.tone}`}
-                        title={`Your film-room credibility score is ${cred.score}. Accurate video calls build trust with players; inaccurate complaints cost credibility.`}
-                      >
-                        <span className="ms-cred-bars" aria-hidden="true">
-                          {[0, 1, 2, 3, 4].map((step) => (
-                            <i
-                              key={step}
-                              className={`ms-cred-bar${step <= cred.tier ? " is-on" : ""}${step === cred.tier ? " is-cur" : ""}`}
-                            />
-                          ))}
-                        </span>
-                        <span>{cred.label}</span>
-                      </span>
-                    );
-                  })()}
-                </div>
-                {filmView.highlights.length > 0 ? (
-                  <ul className="ms-film-list">
-                    {filmView.highlights.map((h, idx) => {
-                      const badge = categoryBadge(h.category);
-                      const isFocused = activeTapeFocus?.highlight === h;
-                      return (
-                        <li key={idx} className={`ms-film-item sev-${h.severity}${isFocused ? " is-focused" : ""}`}>
-                          <div className="ms-tape-row">
-                            <TapeThumbnail
-                              highlight={h}
-                              teamColor={userTeamColor}
-                              active={isFocused}
-                              canWatch={Boolean(fullReplay)}
-                              onWatch={() => watchTapeHighlight(h)}
-                            />
-                            <div className="ms-tape-body">
-                              <div className="ms-film-top">
-                                <span className={`tag ${badge.tone}`}>{h.minute}' · {badge.label}</span>
-                                <strong className="small">{h.title}</strong>
-                              </div>
-                              <p className="muted small">{h.detail}</p>
+                  ) : (
+                    filmView && (
+                      <div className="ms-left-body ms-film-body">
+                        {filmView.highlights.length > 0 ? (
+                          <ul className="ms-film-list">
+                            {filmView.highlights.map((h, idx) => {
+                              const badge = categoryBadge(h.category);
+                              const isFocused = activeTapeFocus?.highlight === h;
+                              return (
+                                <li key={idx} className={`ms-film-item sev-${h.severity}${isFocused ? " is-focused" : ""}`}>
+                                  <div className="ms-tape-row">
+                                    <TapeThumbnail
+                                      highlight={h}
+                                      teamColor={userTeamColor}
+                                      active={isFocused}
+                                      canWatch={Boolean(fullReplay)}
+                                      onWatch={() => watchTapeHighlight(h)}
+                                    />
+                                    <div className="ms-tape-body">
+                                      <div className="ms-film-top">
+                                        <span className={`tag ${badge.tone}`}>
+                                          {h.minute}' · {badge.label}
+                                        </span>
+                                      </div>
+                                      <strong className="small ms-tape-title">
+                                        {stripLeadingMinute(h.title, h.minute)}
+                                      </strong>
+                                      <p className="muted small ms-tape-detail">{h.detail}</p>
+                                    </div>
+                                  </div>
+                                  <div className="ms-film-actions">
+                                    {fullReplay && (
+                                      <button
+                                        type="button"
+                                        className={`secondary small${isFocused ? " active" : ""}`}
+                                        onClick={() => watchTapeHighlight(h)}
+                                        title="Jump to this moment on the 2D pitch with passing lane highlighted"
+                                      >
+                                        ▶ Watch
+                                      </button>
+                                    )}
+                                    <button
+                                      type="button"
+                                      className="secondary small ms-film-discuss-btn"
+                                      disabled={filmBusy}
+                                      onClick={() => openFilmChatForHighlight(h, false)}
+                                      title={`Pull ${shortSurname(h.actor_name)} into the film room to review this moment`}
+                                    >
+                                      Film room · {shortSurname(h.actor_name)}
+                                    </button>
+                                    {h.can_mediate && h.target_id && h.target_name && (
+                                      <button
+                                        type="button"
+                                        className="secondary small"
+                                        disabled={filmBusy}
+                                        onClick={() => openFilmChatForHighlight(h, true)}
+                                        title={`Bring ${shortSurname(h.actor_name)} and ${shortSurname(h.target_name)} in together`}
+                                      >
+                                        3-Way
+                                      </button>
+                                    )}
+                                  </div>
+                                </li>
+                              );
+                            })}
+                          </ul>
+                        ) : (
+                          <p className="muted small">
+                            No glaring missed options flagged. Pause any clip with Telestrator or click Tape beside a player in Ratings to review any minute.
+                          </p>
+                        )}
+                        {filmView.active_imprints.length > 0 && (
+                          <div className="ms-film-imprints">
+                            <span className="small muted">Active coaching imprints:</span>
+                            <div className="row wrap tight">
+                              {filmView.active_imprints.slice(0, 4).map((pi) =>
+                                pi.imprints.map((imp, j) => (
+                                  <span key={`${pi.player_id}-${j}`} className="tag">
+                                    {shortSurname(pi.player_name)}: {imp.label} ({imp.matches_left}g)
+                                  </span>
+                                )),
+                              )}
                             </div>
                           </div>
-                          <div className="ms-film-actions">
-                            {fullReplay && (
-                              <button
-                                type="button"
-                                className={`secondary small${isFocused ? " active" : ""}`}
-                                onClick={() => watchTapeHighlight(h)}
-                                title="Jump to this moment on the 2D pitch with passing lane highlighted"
-                              >
-                                ▶ Watch clip
-                              </button>
-                            )}
-                            <button
-                              type="button"
-                              className="small"
-                              disabled={filmBusy}
-                              onClick={() => openFilmChatForHighlight(h, false)}
-                            >
-                              Pull {shortSurname(h.actor_name)} into film room
-                            </button>
-                            {h.can_mediate && h.target_id && h.target_name && (
-                              <button
-                                type="button"
-                                className="secondary small"
-                                disabled={filmBusy}
-                                onClick={() => openFilmChatForHighlight(h, true)}
-                                title={`Bring ${shortSurname(h.actor_name)} and ${shortSurname(h.target_name)} in together`}
-                              >
-                                3-Way Review
-                              </button>
-                            )}
-                          </div>
-                        </li>
-                      );
-                    })}
-                  </ul>
-                ) : (
-                  <p className="muted small">
-                    No glaring missed options flagged. Pause any clip with Telestrator or click Tape beside a player in Ratings to review any minute.
-                  </p>
-                )}
-                {filmView.active_imprints.length > 0 && (
-                  <div className="ms-film-imprints">
-                    <span className="small muted">Active coaching imprints:</span>
-                    <div className="row wrap tight">
-                      {filmView.active_imprints.slice(0, 4).map((pi) =>
-                        pi.imprints.map((imp, j) => (
-                          <span key={`${pi.player_id}-${j}`} className="tag">
-                            {shortSurname(pi.player_name)}: {imp.label} ({imp.matches_left}g)
-                          </span>
-                        )),
-                      )}
-                    </div>
-                  </div>
-                )}
-              </section>
-            )}
+                        )}
+                      </div>
+                    )
+                  )}
+                </section>
+              );
+            })()}
           </div>
 
           {/* COLUMN 2: ALWAYS-VISIBLE KEY MOMENT REPLAYS / FULL MATCH + MATCH TIMELINE */}
@@ -1024,8 +1068,9 @@ export default function MatchScreen({
                   <div className="ms-replay-inline">
                     {activeTapeFocus && (
                       <div className="ms-clip-focus-bar">
-                        <span className="small">
-                          <strong>{activeTapeFocus.highlight.minute}'</strong> · {activeTapeFocus.highlight.title}
+                        <span className="small ms-clip-focus-title">
+                          <strong>{activeTapeFocus.highlight.minute}'</strong> ·{" "}
+                          {stripLeadingMinute(activeTapeFocus.highlight.title, activeTapeFocus.highlight.minute)}
                         </span>
                         <div className="row tight">
                           <button

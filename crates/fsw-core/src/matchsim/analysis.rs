@@ -258,6 +258,9 @@ pub struct DecisionMoment {
     pub team: u8,
     pub minute: u16,
     pub second: u8,
+    /// Exact replay frame index when `record` is enabled (0 if unrecorded).
+    #[serde(default)]
+    pub frame: u32,
     pub actor_id: Id,
     pub action: DecisionAction,
     /// Carrier position in team frame (0..=1, 0..=1).

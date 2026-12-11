@@ -139,8 +139,9 @@ export interface ReplayWindow {
 }
 
 /**
- * Converts a match minute + second into a replay frame window `[startFrame, focusFrame, endFrame]`
- * using the replay's period markers and FPS.
+ * Converts a 1-indexed match minute + second into a replay frame window
+ * `[startFrame, focusFrame, endFrame]` using the replay's period markers and FPS.
+ * Engine minutes are 1-indexed (e.g. minute 6, second 12 = 5m 12s elapsed).
  */
 export function minuteToReplayWindow(
   periods: { start_minute: number; length_minutes: number; frame: number }[],
@@ -154,24 +155,60 @@ export function minuteToReplayWindow(
   if (totalFrames <= 0 || fps <= 0) {
     return { startFrame: 0, focusFrame: 0, endFrame: 0 };
   }
-  const safeMin = Math.max(0, minute);
+  const elapsedMatchMin = Math.max(0, minute - 1);
   const safeSec = Math.max(0, Math.min(59, second));
 
-  // Find the matching period mark (e.g. 1st half starts at 0', 2nd half starts at 45').
+  // Find the matching period mark (e.g. 1st half start_minute 0 covers 1'–45'; 2nd half start_minute 45 covers 46'–90').
   let mark = periods[0];
   for (const p of periods) {
-    if (p.start_minute <= safeMin) {
+    if (p.start_minute <= elapsedMatchMin) {
       mark = p;
     }
   }
   const focusRaw = mark
-    ? mark.frame + ((safeMin - mark.start_minute) * 60 + safeSec) * fps
-    : (safeMin * 60 + safeSec) * fps;
+    ? mark.frame + ((elapsedMatchMin - mark.start_minute) * 60 + safeSec) * fps
+    : (elapsedMatchMin * 60 + safeSec) * fps;
 
   const focusFrame = Math.max(0, Math.min(totalFrames - 1, Math.round(focusRaw)));
   const startFrame = Math.max(0, focusFrame - Math.round(leadSeconds * fps));
   const endFrame = Math.min(totalFrames - 1, focusFrame + Math.round(trailSeconds * fps));
   return { startFrame, focusFrame, endFrame };
+}
+
+/**
+ * Resolves a Coach's Tape highlight to its exact replay clip window, preferring
+ * the engine's recorded `frame` when available and falling back to 1-indexed minute math.
+ */
+export function highlightToReplayWindow(
+  periods: { start_minute: number; length_minutes: number; frame: number }[],
+  fps: number,
+  totalFrames: number,
+  highlight: Pick<TapeHighlight, "minute" | "second" | "frame">,
+  leadSeconds = 4,
+  trailSeconds = 5,
+): ReplayWindow {
+  if (totalFrames <= 0 || fps <= 0) {
+    return { startFrame: 0, focusFrame: 0, endFrame: 0 };
+  }
+  if (typeof highlight.frame === "number" && highlight.frame > 0) {
+    const focusFrame = Math.max(0, Math.min(totalFrames - 1, Math.round(highlight.frame)));
+    const startFrame = Math.max(0, focusFrame - Math.round(leadSeconds * fps));
+    const endFrame = Math.min(totalFrames - 1, focusFrame + Math.round(trailSeconds * fps));
+    return { startFrame, focusFrame, endFrame };
+  }
+  return minuteToReplayWindow(periods, fps, totalFrames, highlight.minute, highlight.second, leadSeconds, trailSeconds);
+}
+
+/** Removes redundant leading minute stamps like "6' — " when the minute is already displayed as a badge. */
+export function stripLeadingMinute(title: string, minute?: number): string {
+  const trimmed = title.trim();
+  const stripped = trimmed.replace(/^\d+(?:\+\d+)?'\s*[—–\-:·]\s*/, "");
+  if (stripped && stripped !== trimmed) return stripped;
+  if (minute !== undefined) {
+    const exact = new RegExp(`^${minute}'\\s*`);
+    return trimmed.replace(exact, "").trim() || trimmed;
+  }
+  return trimmed;
 }
 
 export interface ThumbnailGeometry {

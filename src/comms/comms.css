@@ -569,8 +569,7 @@ button.link.name-link.chat-name-link:hover {
   padding: 4px 8px;
 }
 
-.ms-film-card {
-  display: grid;
+.ms-film-body {
   gap: 10px;
 }
 .ms-film-list {
@@ -582,9 +581,9 @@ button.link.name-link.chat-name-link:hover {
 }
 .ms-film-item {
   display: grid;
-  gap: 5px;
+  gap: 7px;
   padding: 9px 10px;
-  border-radius: 7px;
+  border-radius: 8px;
   background: var(--surface-2);
   border: 1px solid var(--border);
   border-left: 3px solid var(--accent);
@@ -601,15 +600,28 @@ button.link.name-link.chat-name-link:hover {
 .ms-film-top {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
   flex-wrap: wrap;
+}
+.ms-tape-title {
+  line-height: 1.25;
+  color: var(--text);
+}
+.ms-tape-detail {
+  line-height: 1.32;
 }
 .ms-film-actions {
   display: flex;
   align-items: center;
   gap: 6px;
   flex-wrap: wrap;
-  margin-top: 2px;
+  padding-top: 2px;
+}
+.ms-film-actions button {
+  white-space: nowrap;
+}
+.ms-film-discuss-btn {
+  border-color: color-mix(in srgb, var(--accent) 42%, var(--border));
 }
 .ms-film-imprints {
   display: grid;
@@ -629,11 +641,11 @@ button.link.name-link.chat-name-link:hover {
 .ms-cred-pill {
   display: inline-flex;
   align-items: center;
-  gap: 7px;
-  font-size: 11px;
+  gap: 6px;
+  font-size: 10.5px;
   font-weight: 600;
   color: var(--muted);
-  padding: 3px 9px;
+  padding: 2px 8px;
   border-radius: 999px;
   border: 1px solid var(--border);
   background: var(--surface-2);
@@ -679,7 +691,7 @@ button.link.name-link.chat-name-link:hover {
   min-width: 0;
   flex: 1;
   display: grid;
-  gap: 4px;
+  gap: 3px;
 }
 .ms-tape-thumb-btn,
 .ms-tape-thumb-wrap {
@@ -708,12 +720,12 @@ button.link.name-link.chat-name-link:hover {
   position: absolute;
   right: 4px;
   bottom: 4px;
-  width: 18px;
-  height: 18px;
+  width: 17px;
+  height: 17px;
   border-radius: 999px;
-  background: rgba(8, 13, 22, 0.82);
+  background: rgba(8, 13, 22, 0.84);
   color: #facc15;
-  font-size: 9px;
+  font-size: 8.5px;
   display: grid;
   place-items: center;
   border: 1px solid rgba(250, 204, 21, 0.5);
@@ -749,16 +761,23 @@ button.link.name-link.chat-name-link:hover {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   padding: 6px 9px;
   border-radius: 6px;
   background: rgba(250, 204, 21, 0.1);
   border: 1px solid rgba(250, 204, 21, 0.35);
 }
+.ms-clip-focus-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .ms-ev-jump-btn {
-  margin-left: auto;
-  opacity: 0.65;
+  justify-self: end;
+  opacity: 0.6;
   padding: 0 4px;
+  line-height: 1;
 }
 .ms-ev-clickable:hover .ms-ev-jump-btn {
   opacity: 1;

@@ -1,5 +1,5 @@
 import type { TapeHighlight } from "../types";
-import { buildThumbnailGeometry, shortSurname } from "./filmHelpers";
+import { buildThumbnailGeometry, stripLeadingMinute } from "./filmHelpers";
 
 /**
  * Compact static mini-pitch thumbnail for a Coach's Tape moment.
@@ -20,16 +20,36 @@ export default function TapeThumbnail({
   onWatch?: () => void;
 }) {
   const geo = buildThumbnailGeometry(highlight);
-  const actorShort = shortSurname(highlight.actor_name);
-  const targetShort = highlight.target_name ? shortSurname(highlight.target_name) : null;
   const laneColor = geo.isPositive ? "#34d399" : "#facc15";
+  const cleanTitle = stripLeadingMinute(highlight.title, highlight.minute);
+
+  // Compute arrowhead tip shortened to the target dot's perimeter.
+  let arrowPoints: string | null = null;
+  if (geo.target) {
+    const dx = geo.target.x - geo.actor.x;
+    const dy = geo.target.y - geo.actor.y;
+    const len = Math.hypot(dx, dy);
+    if (len > 10) {
+      const ux = dx / len;
+      const uy = dy / len;
+      const tx = geo.target.x - ux * 5.2;
+      const ty = geo.target.y - uy * 5.2;
+      const angle = Math.atan2(dy, dx);
+      const head = 4.6;
+      const p1x = tx - head * Math.cos(angle - Math.PI / 6);
+      const p1y = ty - head * Math.sin(angle - Math.PI / 6);
+      const p2x = tx - head * Math.cos(angle + Math.PI / 6);
+      const p2y = ty - head * Math.sin(angle + Math.PI / 6);
+      arrowPoints = `${tx.toFixed(1)},${ty.toFixed(1)} ${p1x.toFixed(1)},${p1y.toFixed(1)} ${p2x.toFixed(1)},${p2y.toFixed(1)}`;
+    }
+  }
 
   const svg = (
     <svg
       className="ms-tape-thumb-svg"
       viewBox="0 0 100 64"
-      width="112"
-      height="72"
+      width="98"
+      height="63"
       aria-hidden="true"
     >
       {/* Grass stripes */}
@@ -62,7 +82,7 @@ export default function TapeThumbnail({
         />
       )}
 
-      {/* Unmarked teammate halo + passing lane */}
+      {/* Unmarked teammate halo + passing lane + arrowhead */}
       {geo.target && (
         <>
           <circle
@@ -83,26 +103,15 @@ export default function TapeThumbnail({
             strokeWidth="1.8"
             strokeDasharray="3.2 2.2"
           />
+          {arrowPoints && <polygon points={arrowPoints} fill={laneColor} />}
           <circle
             cx={geo.target.x}
             cy={geo.target.y}
-            r="3.8"
+            r="4"
             fill={teamColor}
             stroke={laneColor}
-            strokeWidth="1.4"
+            strokeWidth="1.5"
           />
-          {targetShort && (
-            <text
-              x={geo.target.x}
-              y={geo.target.y < 18 ? geo.target.y + 10.5 : geo.target.y - 6}
-              textAnchor="middle"
-              fontSize="6.4"
-              fontWeight="700"
-              fill="#fef08a"
-            >
-              {targetShort.slice(0, 9)}
-            </text>
-          )}
         </>
       )}
 
@@ -110,35 +119,35 @@ export default function TapeThumbnail({
       <circle
         cx={geo.actor.x}
         cy={geo.actor.y}
-        r="4.1"
+        r="4.3"
         fill={teamColor}
         stroke="#38d9a9"
-        strokeWidth="1.5"
+        strokeWidth="1.6"
       />
       <circle
         cx={geo.actor.x + 3.2}
         cy={geo.actor.y + 2.6}
-        r="1.7"
+        r="1.8"
         fill="#ffffff"
         stroke="#111827"
         strokeWidth="0.6"
       />
-      <text
-        x={geo.actor.x}
-        y={geo.actor.y > 48 ? geo.actor.y - 6.5 : geo.actor.y + 10.5}
-        textAnchor="middle"
-        fontSize="6.4"
-        fontWeight="700"
-        fill="#ecfdf5"
-      >
-        {actorShort.slice(0, 9)}
-      </text>
 
       {/* Minute stamp */}
-      <rect x="5" y="5" width="18" height="9.5" rx="2" fill="rgba(8, 13, 22, 0.78)" />
-      <text x="14" y="11.8" textAnchor="middle" fontSize="6.2" fontWeight="700" fill="#f8fafc">
+      <rect x="5" y="5" width="19" height="10" rx="2" fill="rgba(8, 13, 22, 0.8)" />
+      <text x="14.5" y="12" textAnchor="middle" fontSize="6.4" fontWeight="700" fill="#f8fafc">
         {highlight.minute}'
       </text>
+
+      {/* Open space tag bottom-left when available */}
+      {geo.openSpaceM !== null && geo.openSpaceM >= 3 && (
+        <>
+          <rect x="5" y="49" width="23" height="10" rx="2" fill="rgba(8, 13, 22, 0.78)" />
+          <text x="16.5" y="56" textAnchor="middle" fontSize="5.8" fontWeight="700" fill="#fde047">
+            {Math.round(geo.openSpaceM)}m
+          </text>
+        </>
+      )}
     </svg>
   );
 
@@ -148,7 +157,7 @@ export default function TapeThumbnail({
         type="button"
         className={`ms-tape-thumb-btn${active ? " is-active" : ""}`}
         onClick={onWatch}
-        aria-label={`Watch ${highlight.minute}' clip: ${highlight.title}`}
+        aria-label={`Watch ${highlight.minute}' clip: ${cleanTitle}`}
         title="Play this moment on the 2D pitch"
       >
         {svg}

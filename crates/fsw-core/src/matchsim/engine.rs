@@ -4154,12 +4154,14 @@ impl Engine {
 
         let actor_frame = self.frame(team, p);
         let minute = self.minute_now();
-        let second = (self.clock.max(0.0) as u32 % 60) as u8;
+        let second = (self.period_clock.max(0.0) as u32 % 60) as u8;
+        let frame = if self.record { self.step / FRAME_EVERY } else { 0 };
         let score_diff = (i16::from(self.goals[team]) - i16::from(self.goals[1 - team])).clamp(-12, 12) as i8;
         self.an.decisions.push(DecisionMoment {
             team: team as u8,
             minute,
             second,
+            frame,
             actor_id,
             action,
             actor_pos: ((actor_frame.0 * 100.0).round() / 100.0, (actor_frame.1 * 100.0).round() / 100.0),
