@@ -925,6 +925,7 @@ impl Engine {
         self.record_touch(i);
         self.ball = Ball::Held(i);
         self.held_at = self.clock;
+        self.touch_loose = 0.0;
         self.no_shot_until = self.clock + if self.pressure(i, 2.2) > 0.25 { TURN_TIME() } else { 0.0 };
         self.stop_ball();
         self.bz = 0.0;
@@ -1836,19 +1837,40 @@ impl Engine {
         let a = &self.agents[i];
         let rel = ((b.vx - a.vx).powi(2) + (b.vy - a.vy).powi(2)).sqrt();
         let skill = 0.7 * self.attr(i, |x| x.first_touch) + 0.3 * self.attr_or(i, |x| x.technique, |x| x.first_touch);
-        let mut p =
-            (0.99 - TOUCH_ERROR() * (1.0 - skill) * (rel / 18.0).min(1.6)).min(0.995) - 0.05 * self.pressure(i, 2.0).min(2.0) - 0.12 * (b.z / HEAD_LOW());
+        // How hard the ball is to kill: its pace onto him (a firm pass is
+        // easy for a professional, a fizzed one is not), whether he has it
+        // in front of him or it comes across him or over his shoulder, and
+        // its height.
+        let bs = b.vx.hypot(b.vy);
+        let facing = if bs > 0.5 { (-(b.vx * a.hx + b.vy * a.hy) / bs).clamp(-1.0, 1.0) } else { 1.0 };
+        let pace = (rel / 18.0).powi(2).min(2.5);
+        let awkward = TOUCH_AWKWARD() * (1.0 - facing) * 0.5 * (0.5 + pace);
+        let pressed = self.pressure(i, 2.0).min(2.0);
+        let mut miss = TOUCH_ERROR() * (1.0 - skill) * (pace + awkward) + 0.05 * pressed + 0.12 * (b.z / HEAD_LOW());
         if theirs && matches!(k.kind, KickKind::Pass | KickKind::Cross) {
             // Cutting out a pass at a stretch.
-            p -= 0.12;
+            miss += 0.12;
         }
         if matches!(self.cond.weather, Weather::Rain | Weather::Snow) {
-            p -= 0.03;
+            miss += 0.03;
         }
         // A bobbly or heavy pitch makes the ball harder to kill.
-        p -= PITCH_TOUCH() * self.pitch_gap();
-        if self.rng.chance(f64::from(p.clamp(0.35, 0.99))) {
+        miss += PITCH_TOUCH() * self.pitch_gap();
+        let p = (1.0 - miss).clamp(0.35, 0.995);
+        if self.rng.chance(f64::from(p)) {
             self.give_ball(i);
+            return true;
+        }
+        // Not clean. Mostly it is a heavy touch he keeps: the ball a yard
+        // off him while he gets it back under control. It gets away from
+        // him when a man is on him, when it is in the air, or when he is
+        // stretching to cut out the other side's ball.
+        let loose = (TOUCH_LOOSE() + 0.35 * pressed + 0.4 * (b.z / HEAD_LOW()) + if theirs { 0.6 } else { 0.0 }).clamp(0.0, 1.0);
+        if !self.rng.chance(f64::from(loose)) {
+            count(21);
+            self.give_ball(i);
+            self.touch_loose = HEAVY_LOOSE();
+            self.decision_timer = self.decision_timer.max(0.5);
             return true;
         }
         // A heavy touch: the ball gets away from him.
@@ -2675,12 +2697,47 @@ impl Engine {
         let (l, w) = (self.length(), self.width());
         let margin_y = if s > 1.2 || lead.abs() > 0.5 { 2.6 } else { 1.4 };
         let margin_x = if s > 1.2 || lead.abs() > 0.5 { 2.0 } else { 1.2 };
-        (x.clamp(margin_x, l - margin_x), y.clamp(margin_y, w - margin_y))
+        let mut aim = (x.clamp(margin_x, l - margin_x), y.clamp(margin_y, w - margin_y));
+        // Weighted for the runner: a ball into space is a race, and a passer
+        // who sees a defender winning it plays it shorter, into the runner's
+        // path before the defender gets there, rather than to the spot the
+        // runner would reach in his own time.
+        let here = (a.x, a.y);
+        if dist(aim, here) > RACE_LEAD() && self.race_margin(m, self.ball_pos(), aim) < RACE_MARGIN() {
+            for f in [0.75f32, 0.5, 0.25] {
+                let pt = (here.0 + (aim.0 - here.0) * f, here.1 + (aim.1 - here.1) * f);
+                if self.race_margin(m, self.ball_pos(), pt) >= RACE_MARGIN() {
+                    aim = pt;
+                    break;
+                }
+            }
+        }
+        aim
+    }
+
+    /// Seconds by which `m` gets to a ball played from `from` to `pt` before
+    /// the quickest opponent does (negative when an opponent gets there
+    /// first): the ball's flight, the receiver's run, and each opponent's
+    /// run once he has read it.
+    pub(super) fn race_margin(&self, m: usize, from: (f32, f32), pt: (f32, f32)) -> f32 {
+        let team = self.agents[m].team;
+        let d = dist(from, pt);
+        let t_ball = if d > 28.0 { d / 15.0 } else { self.ground_time(team, d) };
+        let t_m = self.reach_time(m, pt, 0.7).max(t_ball);
+        let mut t_o = f32::INFINITY;
+        for o in self.on_pitch(1 - team) {
+            if dist(self.pos(o), pt) > 30.0 {
+                continue;
+            }
+            let react = (0.2 + 0.4 * (1.0 - self.anticipation(o))).max(0.06);
+            t_o = t_o.min(self.reach_time(o, pt, 0.9) + react);
+        }
+        t_o - t_m
     }
 
     /// Roughly how long a pass along the ground of `d` metres from `team`
     /// takes to get there.
-    fn ground_time(&self, team: usize, d: f32) -> f32 {
+    pub(super) fn ground_time(&self, team: usize, d: f32) -> f32 {
         let tempo = f32::from(self.instr(team).tempo) / 100.0;
         let arrive = 6.5 + 3.5 * tempo + if d > 18.0 { 1.5 } else { 0.0 };
         let v0 = (arrive * arrive + 2.0 * 1.2 * self.friction() * d).sqrt();
@@ -3373,9 +3430,13 @@ impl Engine {
         let openness = ((space_ahead - 5.0) / 8.0).clamp(0.0, 1.0);
         let mut speed = self.max_speed(c) * (close_fac + (open_fac - close_fac) * openness);
         // A defender standing in the way slows the carrier to a shuffle.
+        // Only a man in front of him, in the way he is going, does that: one
+        // running at his shoulder is a race, not a wall.
         let blocked = self.on_pitch(1 - team).into_iter().any(|o| {
             let op = self.pos(o);
-            dist(op, p) < 2.5 && dist(op, target) < dist(p, target) && self.agents[o].beaten_timer <= 0.0
+            let od = dist(op, p);
+            let ahead = ((op.0 - p.0) * (target.0 - p.0) + (op.1 - p.1) * (target.1 - p.1)) / (od.max(0.1) * td);
+            od < 2.5 && ahead > BLOCK_CONE() && self.agents[o].beaten_timer <= 0.0
         });
         if blocked {
             speed *= 0.35;
@@ -3422,7 +3483,7 @@ impl Engine {
         let since = self.clock - self.held_at;
         // Loosest as it arrives, then under his body as he settles it.
         let settling = (1.0 - since / SETTLE_TIME()).clamp(0.0, 1.0);
-        let control = settling * (0.1 + 0.45 * (1.0 - self.attr(c, |x| x.first_touch)));
+        let control = settling * (0.1 + 0.45 * (1.0 - self.attr(c, |x| x.first_touch)) + self.touch_loose);
         let run = ((speed - 2.0) / 4.0).clamp(0.0, 1.0) * (0.6 - 0.35 * self.attr(c, |x| x.dribbling));
         (0.12 + control + run).clamp(0.05, 1.0)
     }
@@ -4032,7 +4093,7 @@ impl Engine {
     /// the way he is moving. As in the movement model he has to swing his
     /// momentum round before he can run at it: a man running the wrong way
     /// has to stop first, and one already running that way is there sooner.
-    fn reach_time(&self, i: usize, to: (f32, f32), reach: f32) -> f32 {
+    pub(super) fn reach_time(&self, i: usize, to: (f32, f32), reach: f32) -> f32 {
         let a = &self.agents[i];
         let (dx, dy) = (to.0 - a.x, to.1 - a.y);
         let full = (dx * dx + dy * dy).sqrt();

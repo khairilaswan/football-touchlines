@@ -458,8 +458,21 @@ crate::knobs! {
     /// his miss at the goal grows with the distance; 1 keeps the miss at
     /// the goal what it is from the edge of the box.
     LONG_SHOT_SET: f32 = 1.0;
-    /// Calibration: how often a first touch gets away from a player.
+    /// Calibration: how often a first touch is not clean, for a ball as
+    /// hard to kill as a fizzed pass coming straight at him.
     TOUCH_ERROR: f32 = 0.22;
+    /// How much harder a ball is to control when it comes across him or
+    /// over his shoulder than one he faces (a ball from straight behind
+    /// is this much harder again than one he has in front of him).
+    TOUCH_AWKWARD: f32 = 0.6;
+    /// Share of touches that are not clean which get away from him
+    /// altogether with nobody near him. The rest are heavy: he keeps the
+    /// ball, but it sits a yard off him for a moment, and a man close to
+    /// him can nick it.
+    TOUCH_LOOSE: f32 = 0.25;
+    /// How much looser the ball sits on a player after a heavy touch he
+    /// keeps, until he has it under control.
+    HEAVY_LOOSE: f32 = 0.35;
     /// Calibration: how long players take on the ball before the next decision.
     HOLD_TIME: f32 = 1.4;
     /// Calibration: how far a poor cross lands from where it was aimed, in metres.
@@ -483,7 +496,10 @@ crate::knobs! {
     INTERCEPT_GROUND: f32 = 1.0;
     /// Calibration: how much a player trusts a long ball to stick, before the
     /// defenders around the target are counted.
-    LONG_BALL: f32 = 0.38;
+    LONG_BALL: f32 = 0.75;
+    /// Calibration: how much a player trusts a shorter ball he has to clip
+    /// over a man, before the defenders around the target are counted.
+    LOFT_READ: f32 = 0.65;
     /// Calibration: how strongly players prefer the pass that is sure to arrive.
     SAFETY: f32 = 0.5;
     /// The share of passes a team keeps when it clears its lines upfield (a
@@ -683,6 +699,40 @@ crate::knobs! {
     PIN_EDGE: f32 = 5.0;
     /// Metres off the man a presser closes to once the carrier is pinned.
     PIN_GAP: f32 = 0.8;
+    /// How square in front of a carrier (cosine of the angle off the way
+    /// he is going) a man within a stride must be to block his path and
+    /// slow him to a shuffle. A man at his shoulder is a race, not a wall.
+    BLOCK_CONE: f32 = 0.6;
+    /// Seconds ahead a carrier thinking of holding the ball looks at who
+    /// will be back goal-side of him by the time he looks again.
+    RECOVER_LOOK: f32 = 1.0;
+    /// Share of what his spot is worth that each man who gets back
+    /// goal-side of the carrier while he holds the ball takes away. Holding
+    /// on gives the chasers time; running on, or shooting, does not.
+    HOLD_RECOVER: f32 = 0.5;
+    /// How much easier a man who chases a carrier from behind or from the
+    /// side is to hold off than one who gets set in front of him: he can
+    /// still catch him and go through the back of him, but he is not a
+    /// man to take on.
+    CHASE_DUEL: f32 = 0.3;
+    /// Metres from goal inside which a carrier with no outfielder goal-side
+    /// of him runs at the goal rather than down his channel.
+    THROUGH_RUN: f32 = 40.0;
+    /// Metres ahead of a team-mate beyond which a pass to him is a ball
+    /// into space, a race for it with the defenders.
+    RACE_LEAD: f32 = 3.0;
+    /// Seconds a passer wants the runner to get to a ball into space before
+    /// any defender can; short of that he plays it shorter, into the runner's
+    /// path, where he can.
+    RACE_MARGIN: f32 = 0.2;
+    /// How surely a passer reads that a ball into space will be lost when a
+    /// defender wins the race to it.
+    RACE_READ: f32 = 0.9;
+    /// What having the ball is worth when it is lost, as a share of what the
+    /// side has in it where it is now (its threat there, and the worth of
+    /// keeping it). A risky pass or run that loses it costs that, as well as
+    /// what the other side then has.
+    POSS_WORTH: f32 = 0.75;
 }
 
 pub(crate) mod injury_risk {
@@ -1016,6 +1066,9 @@ struct Engine {
     chasers: Vec<usize>,
     /// When the carrier got the ball under control.
     held_at: f32,
+    /// How loose the carrier's last touch left the ball: a heavy touch he
+    /// kept still sits a yard off him until he has it under control.
+    touch_loose: f32,
     /// A player who takes the ball with a man on him has to turn before he can shoot.
     no_shot_until: f32,
     /// Who was closing the carrier down a moment ago: they stay on the job.
@@ -1330,6 +1383,7 @@ impl Engine {
             guard_at: -1.0,
             chasers: Vec::new(),
             held_at: 0.0,
+            touch_loose: 0.0,
             no_shot_until: 0.0,
             pressers: Vec::new(),
             support: Vec::new(),
@@ -2187,7 +2241,32 @@ impl Engine {
             .sum::<f32>()
             .max(closing)
             .min(1.0);
-        let mut hold = (self.threat(team, p) * 0.8 + KEEP_VALUE) * (1.0 - 0.7 * closing_ahead) - 0.5 * closing_ahead * self.threat(1 - team, p);
+        // Time is not free either. Men who are not goal-side of him now but
+        // will be by the time he looks again (chasing back, or running
+        // across) take away much of what his spot is worth: through on goal,
+        // stopping on the ball lets them back in.
+        let goal_at = self.goal_centre(team);
+        let d_goal_now = dist(p, goal_at).max(0.1);
+        let gate_step = (0.4 * d_goal_now).min(4.0);
+        let gate = (p.0 + (goal_at.0 - p.0) / d_goal_now * gate_step, p.1 + (goal_at.1 - p.1) / d_goal_now * gate_step);
+        let recovering = if is_gk || dead {
+            0
+        } else {
+            self.on_pitch(1 - team)
+                .into_iter()
+                .filter(|&o| {
+                    self.agents[o].slot.position != GK
+                        && dist(self.pos(o), goal_at) >= d_goal_now - 1.0
+                        && self.reach_time(o, gate, 1.0) + (self.agents[o].react_at - self.clock).max(0.0) <= RECOVER_LOOK()
+                })
+                .count()
+        };
+        let kept_worth = (1.0 - HOLD_RECOVER()).powi(recovering as i32);
+        // What the side has in the ball where it is now: losing it costs
+        // that, whatever the option that loses it.
+        let own_worth = self.threat(team, p) + KEEP_VALUE;
+        let mut hold = (self.threat(team, p) * 0.8 * kept_worth + KEEP_VALUE) * (1.0 - 0.7 * closing_ahead)
+            - 0.5 * closing_ahead * (self.threat(1 - team, p) + POSS_WORTH() * own_worth);
         if b.hold_up && frac > 0.55 {
             // Shield it and wait for runners.
             hold *= 1.4;
@@ -2342,7 +2421,7 @@ impl Engine {
             } else {
                 (1.08 - 0.25 * directness) * b.short * build_short
             };
-            let loss = self.threat(1 - team, target) * 1.1;
+            let loss = self.threat(1 - team, target) * 1.1 + POSS_WORTH() * own_worth;
             let backward = if progress < -0.05 { 0.88 } else { 1.0 };
             let rec_press = self.pressure(m, 3.6).min(1.5);
             // Deep in his own half the next pass counts too: a team-mate
@@ -2550,8 +2629,20 @@ impl Engine {
                     clear_ahead = clear_ahead.min(t * 16.0);
                 }
             }
-            let carry_step = if clear_ahead > 11.0 { 10.5 } else { 7.0 };
-            let ahead = ((p.0 + dir_x * carry_step).clamp(1.5, self.length() - 1.5), ahead_y);
+            let carry_step: f32 = if clear_ahead > 11.0 { 10.5 } else { 7.0 };
+            // Clean through, with no outfielder goal-side of him, he runs at
+            // the goal (at the near half of it, to keep the angle open), not
+            // on down his channel to the corner of the box.
+            let through = d_goal < THROUGH_RUN()
+                && !self.on_pitch(1 - team).into_iter().any(|o| self.agents[o].slot.position != GK && dist(self.pos(o), goal) < d_goal - 1.0);
+            let ahead = if through {
+                let aim = (goal.0, goal.1 + (p.1 - goal.1).clamp(-GOAL_WIDTH * 0.3, GOAL_WIDTH * 0.3));
+                let da = dist(p, aim).max(0.1);
+                let step = carry_step.min(da - 1.0).max(1.0);
+                ((p.0 + (aim.0 - p.0) / da * step).clamp(1.5, self.length() - 1.5), (p.1 + (aim.1 - p.1) / da * step).clamp(1.0, self.width() - 1.0))
+            } else {
+                ((p.0 + dir_x * carry_step).clamp(1.5, self.length() - 1.5), ahead_y)
+            };
             // Every defender who can get to his path before he does has to
             // be beaten there: a race of the carrier's speed with the ball
             // against each man's pace and how soon he reads it. One who gets
@@ -2582,10 +2673,20 @@ impl Engine {
                     }
                 }
                 if let Some(spare) = lead {
-                    in_front += 1;
                     let duel = (one + 0.2 * (dribbling - self.attr(o, |a| a.tackling))).clamp(0.1, 0.95);
                     let set = (spare / 0.6).clamp(0.0, 1.0);
-                    beat *= 0.95 + (duel - 0.95) * set;
+                    // A man coming from behind him or from the side is in a
+                    // race: he may catch him and go through the back of him,
+                    // but he is not set in front to be taken on.
+                    let od = dist(op, p).max(0.1);
+                    let front = ((op.0 - p.0) * (ahead.0 - p.0) + (op.1 - p.1) * (ahead.1 - p.1)) / (od * run_len);
+                    if front > 0.3 {
+                        in_front += 1;
+                        beat *= 0.95 + (duel - 0.95) * set;
+                    } else {
+                        let duel = (duel + CHASE_DUEL()).min(0.95);
+                        beat *= 0.95 + (duel - 0.95) * set;
+                    }
                 }
             }
             if in_front == 0 {
@@ -2593,7 +2694,8 @@ impl Engine {
             }
             // Running with the ball while a man snaps at the heels is a risk too.
             let beat = beat * (1.0 - 0.6 * closing);
-            let mut u = beat * (self.threat(team, ahead) * (0.9 + 0.2 * mentality) + KEEP_VALUE) - (1.0 - beat) * self.threat(1 - team, p) * 0.6;
+            let mut u = beat * (self.threat(team, ahead) * (0.9 + 0.2 * mentality) + KEEP_VALUE)
+                - (1.0 - beat) * (self.threat(1 - team, p) * 0.6 + POSS_WORTH() * own_worth);
             if u > 0.0 {
                 u *= b.dribble;
                 if in_front > 0 {
@@ -2932,7 +3034,7 @@ impl Engine {
         if lofted {
             // A ball in the air is anybody's: it has to be clipped over a
             // man, or it drops into a duel.
-            keep *= if long { LONG_BALL() } else { 0.45 };
+            keep *= if long { LONG_BALL() } else { LOFT_READ() };
         }
         let pace = (9.0 + 0.2 * d).min(15.0);
         for o in self.on_pitch(1 - team) {
@@ -2970,6 +3072,13 @@ impl Engine {
                     worst = (p, Some(o));
                 }
             }
+        }
+        // A ball into space is a race: if a defender will get to it before
+        // the receiver, it is his.
+        if dist(target, self.pos(m)) > RACE_LEAD() {
+            let margin = self.race_margin(m, from, target);
+            let lose = clamp01(0.5 - margin / 0.5) * RACE_READ();
+            keep *= 1.0 - lose.min(0.95);
         }
         // Opponents close to the receiver contest the ball on arrival.
         let receiver_skill = 0.5 * self.attr(m, |a| a.first_touch) + 0.3 * self.phys_attr(m, |a| a.strength) + 0.2 * self.attr(m, |a| a.composure);
