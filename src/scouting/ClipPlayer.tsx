@@ -3,6 +3,7 @@
 // grounded film-room conversations.
 import { useEffect, useMemo, useRef, useState, type MouseEvent } from "react";
 import { drawPitch, fitPitch, pxScale } from "../screens/career/live/pitchDraw";
+import { resolveAwayKit } from "../screens/career/live/kitColors";
 import type { SlotPlayerInfo } from "../types";
 import { hitTestSlot, shortSurname, type TelestratorDot, type TelestratorSelection } from "../talk/filmHelpers";
 import type { Clips } from "./types";
@@ -140,6 +141,8 @@ export default function ClipPlayer({
     let actorPos: { x: number; y: number } | null = null;
     let targetPos: { x: number; y: number } | null = null;
 
+    const awayDotColour = resolveAwayKit(data.home_colour, data.away_colour, "#ffffff").primary;
+
     for (let k = 0; k < 22; k++) {
       const x = f[base + 3 + 2 * k],
         y = f[base + 4 + 2 * k];
@@ -154,7 +157,7 @@ export default function ClipPlayer({
 
       ctx.beginPath();
       ctx.arc(px, py, me || isActor || isTarget ? r * 1.38 : r, 0, Math.PI * 2);
-      ctx.fillStyle = k < 11 ? data.home_colour : data.away_colour;
+      ctx.fillStyle = k < 11 ? data.home_colour : awayDotColour;
       ctx.globalAlpha = me || isActor || isTarget ? 1 : 0.82;
       ctx.fill();
       ctx.globalAlpha = 1;

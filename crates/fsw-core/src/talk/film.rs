@@ -739,11 +739,16 @@ pub fn analyze_turn(
         (u8::from(!target_hit), dist_m)
     });
 
-    // 3. Inspect 0.5 Hz FrameRing if available.
-    let ring_info = detail
-        .ring
-        .as_ref()
-        .and_then(|ring| inspect_ring(ring, our_home, actor_id, target_id, minute, window.min(3)));
+    // 3. Inspect 0.5 Hz FrameRing only when a specific minute was actually requested or attached.
+    let has_specific_minute = has_ref || parsed_window.is_some();
+    let ring_info = if has_specific_minute {
+        detail
+            .ring
+            .as_ref()
+            .and_then(|ring| inspect_ring(ring, our_home, actor_id, target_id, minute, window.min(3)))
+    } else {
+        None
+    };
 
     // 4. Evaluate Praise case first if manager is praising a real positive moment.
     if tone == FilmTone::Praise {
@@ -921,7 +926,7 @@ pub fn analyze_turn(
         });
     }
 
-    if actor_pass.is_none() && !ring_info.as_ref().is_some_and(|r| r.actor_held_ball) {
+    if has_specific_minute && actor_pass.is_none() && !ring_info.as_ref().is_some_and(|r| r.actor_held_ball) {
         // Player genuinely wasn't on the ball around that minute!
         let culprit = other_decision
             .map(|d| (d.actor_id, d.minute, action_verb(d.action)))

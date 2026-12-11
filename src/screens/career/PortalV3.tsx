@@ -414,7 +414,9 @@ export default function PortalV3({
                       <div className="v3-msg-bottom">
                         <span className="v3-msg-subj">{m.subject}</span>
                         {m.days_left !== null && (
-                          <span className="v3-msg-time">{m.days_left <= 0 ? "Due" : `${m.days_left}d`}</span>
+                          <span className="v3-msg-time">
+                            {m.days_left <= 0 ? (m.kind === "decision" ? "Due" : "Today") : m.days_left === 1 ? "Tomorrow" : `${m.days_left}d`}
+                          </span>
                         )}
                       </div>
                     </button>

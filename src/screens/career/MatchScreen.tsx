@@ -17,7 +17,7 @@ import {
   buildTelestratorFilmRef,
   buildTelestratorStarter,
   categoryBadge,
-  formatCredibilityText,
+  credibilityMeter,
   highlightToFilmRef,
   minuteToReplayWindow,
   shortSurname,
@@ -468,7 +468,7 @@ export default function MatchScreen({
     ctx.lineWidth = 1;
     ctx.stroke();
     }
-  }, [frame, replay, total, home, away, outcome.events, people, offMark, activeTapeFocus, expandedReplay]);
+  }, [frame, replay, total, home, away, outcome.events, people, offMark, activeTapeFocus, expandedReplay, replayMode]);
 
   const seek = (f: number) => {
     frameRef.current = f;
@@ -863,12 +863,25 @@ export default function MatchScreen({
                   <h3 data-tip="Auto-flagged coaching moments grounded in match decisions and 0.5 Hz tracking data">
                     Coach's Tape · Film Room
                   </h3>
-                  <span
-                    className="ms-cred-pill"
-                    title={`Your film-room credibility score is ${filmView.manager_credibility}. Accurate video calls build trust with players; inaccurate complaints cost credibility.`}
-                  >
-                    {formatCredibilityText(filmView.credibility_label)}
-                  </span>
+                  {(() => {
+                    const cred = credibilityMeter(filmView.manager_credibility, filmView.credibility_label);
+                    return (
+                      <span
+                        className={`ms-cred-pill tone-${cred.tone}`}
+                        title={`Your film-room credibility score is ${cred.score}. Accurate video calls build trust with players; inaccurate complaints cost credibility.`}
+                      >
+                        <span className="ms-cred-bars" aria-hidden="true">
+                          {[0, 1, 2, 3, 4].map((step) => (
+                            <i
+                              key={step}
+                              className={`ms-cred-bar${step <= cred.tier ? " is-on" : ""}${step === cred.tier ? " is-cur" : ""}`}
+                            />
+                          ))}
+                        </span>
+                        <span>{cred.label}</span>
+                      </span>
+                    );
+                  })()}
                 </div>
                 {filmView.highlights.length > 0 ? (
                   <ul className="ms-film-list">
@@ -1083,7 +1096,7 @@ export default function MatchScreen({
                   <ClipPlayer
                     compact
                     width={440}
-                    data={asClips(clips, home.name, away.name, `${score[0]}-${score[1]}`)}
+                    data={asClips(clips, home.name, away.name, `${score[0]}-${score[1]}`, awayPrimary)}
                     slotPlayers={userInvolved && !saved ? slotPlayers : undefined}
                     fixtureId={played.fixture.id}
                     onDiscussMoment={userInvolved && !saved ? handleTelestratorDiscuss : undefined}
@@ -1299,7 +1312,7 @@ export default function MatchScreen({
             <h3 data-tip="The analysts cut the key moments of the match: goals, big chances and the moves that made them">Key moments</h3>
           </div>
           <ClipPlayer
-            data={asClips(clips, home.name, away.name, `${score[0]}-${score[1]}`)}
+            data={asClips(clips, home.name, away.name, `${score[0]}-${score[1]}`, awayPrimary)}
             caption="Your analysts cut these from the match. Pause or toggle Telestrator to click two players and discuss a passing lane."
             slotPlayers={userInvolved && !saved ? slotPlayers : undefined}
             fixtureId={played.fixture.id}
@@ -1340,7 +1353,7 @@ export default function MatchScreen({
 }
 
 /** The post-match clips in the shape the clip player draws. */
-function asClips(c: MatchClips, home: string, away: string, score: string): Clips {
+function asClips(c: MatchClips, home: string, away: string, score: string, awayColourOverride?: string): Clips {
   return {
     player: 0,
     name: "",
@@ -1352,7 +1365,7 @@ function asClips(c: MatchClips, home: string, away: string, score: string): Clip
     home,
     away,
     home_colour: c.home_colour,
-    away_colour: c.away_colour,
+    away_colour: awayColourOverride ?? c.away_colour,
     score: `${home} ${score} ${away}`,
     clips: c.clips.map((x) => ({ label: x.label, minute: x.minute, frames: x.frames, key_frame: x.key_frame })),
     summary: "",

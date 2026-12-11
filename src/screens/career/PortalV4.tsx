@@ -25,7 +25,7 @@ import {
 } from "./v4BroadcastHelpers";
 import { formatInboxWhen, inboxStatusBadge } from "./inboxHelpers";
 
-type MsgFilter = "all" | "unread" | "tasks";
+type MsgFilter = "all" | "unread" | "decisions" | "upcoming";
 
 const CAT_LABELS: Record<InboxCategory, string> = {
   board: "Board",
@@ -137,7 +137,8 @@ export default function PortalV4({
     return all
       .filter((m) => {
         if (msgFilter === "unread") return !m.read;
-        if (msgFilter === "tasks") return m.kind === "decision" || m.kind === "deadline" || m.urgent;
+        if (msgFilter === "decisions") return m.kind === "decision";
+        if (msgFilter === "upcoming") return m.kind === "deadline";
         return true;
       })
       .slice(0, 14);
@@ -152,7 +153,8 @@ export default function PortalV4({
     return visibleMessages[0];
   }, [visibleMessages, selectedMsgKey]);
 
-  const tasksCount = (inboxView?.decisions ?? 0) + (inboxView?.deadlines ?? 0);
+  const decisionsCount = inboxView?.decisions ?? 0;
+  const upcomingCount = inboxView?.deadlines ?? 0;
   const unreadCount = inboxView?.unread ?? header.unread;
 
   const tableSlice = useMemo(() => {
@@ -397,10 +399,17 @@ export default function PortalV4({
                 </button>
                 <button
                   type="button"
-                  className={msgFilter === "tasks" ? "active" : ""}
-                  onClick={() => setMsgFilter("tasks")}
+                  className={msgFilter === "decisions" ? "active" : ""}
+                  onClick={() => setMsgFilter("decisions")}
                 >
-                  Decisions {tasksCount > 0 ? `(${tasksCount})` : ""}
+                  Decisions {decisionsCount > 0 ? `(${decisionsCount})` : ""}
+                </button>
+                <button
+                  type="button"
+                  className={msgFilter === "upcoming" ? "active" : ""}
+                  onClick={() => setMsgFilter("upcoming")}
+                >
+                  Upcoming {upcomingCount > 0 ? `(${upcomingCount})` : ""}
                 </button>
               </div>
             </div>

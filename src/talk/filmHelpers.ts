@@ -240,3 +240,26 @@ export function formatCredibilityText(label: string): string {
   return `Film credibility: ${trimmed}`;
 }
 
+export interface CredibilityMeter {
+  /** 0..4 tier index matching film.rs credibility_label thresholds. */
+  tier: 0 | 1 | 2 | 3 | 4;
+  tone: "bad" | "warn" | "neutral" | "good" | "great";
+  score: number;
+  label: string;
+}
+
+/** Maps manager_credibility score into a 5-segment visual gauge model. */
+export function credibilityMeter(score: number, label: string): CredibilityMeter {
+  const tier: 0 | 1 | 2 | 3 | 4 =
+    score >= 25 ? 4 : score >= 8 ? 3 : score >= -7 ? 2 : score >= -24 ? 1 : 0;
+  const tone: CredibilityMeter["tone"] =
+    tier === 4 ? "great" : tier === 3 ? "good" : tier === 2 ? "neutral" : tier === 1 ? "warn" : "bad";
+  return {
+    tier,
+    tone,
+    score,
+    label: formatCredibilityText(label),
+  };
+}
+
+

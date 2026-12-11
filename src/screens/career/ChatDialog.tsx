@@ -467,6 +467,7 @@ export default function ChatDialog({
       setView(await api.talkSay(view.id, words, approach, isPress ? null : toneToUse, ctx));
       setChanged(true);
       setShowCurrent(false);
+      setAttachedFilm(null);
       if (docked) onLiveChange?.();
     } catch (e) {
       setError(String(e));

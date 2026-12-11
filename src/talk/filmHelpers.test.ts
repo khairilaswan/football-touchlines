@@ -6,6 +6,7 @@ import {
   buildTelestratorStarter,
   buildThumbnailGeometry,
   categoryBadge,
+  credibilityMeter,
   formatCredibilityText,
   highlightsForPlayer,
   highlightToFilmRef,
@@ -157,5 +158,18 @@ describe("filmHelpers", () => {
     assert.ok(g2.target !== null);
 
     assert.equal(formatCredibilityText("Unproven in the film room"), "Film credibility: Unproven in the film room");
+  });
+
+  it("maps credibility scores across all five visual meter tiers", () => {
+    assert.deepEqual(credibilityMeter(-30, "Known to misread footage"), {
+      tier: 0,
+      tone: "bad",
+      score: -30,
+      label: "Film credibility: Known to misread footage",
+    });
+    assert.equal(credibilityMeter(-12, "Questioned on details").tier, 1);
+    assert.equal(credibilityMeter(0, "Unproven in the film room").tier, 2);
+    assert.equal(credibilityMeter(14, "Respected on tape").tier, 3);
+    assert.equal(credibilityMeter(28, "Sharp eye for detail").tier, 4);
   });
 });

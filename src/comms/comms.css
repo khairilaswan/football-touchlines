@@ -627,15 +627,45 @@ button.link.name-link.chat-name-link:hover {
   opacity: 1;
 }
 .ms-cred-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
   font-size: 11px;
   font-weight: 600;
   color: var(--muted);
-  padding: 2px 8px;
+  padding: 3px 9px;
   border-radius: 999px;
   border: 1px solid var(--border);
   background: var(--surface-2);
   white-space: nowrap;
 }
+.ms-cred-bars {
+  display: inline-flex;
+  align-items: flex-end;
+  gap: 2px;
+  height: 11px;
+}
+.ms-cred-bar {
+  display: block;
+  width: 3px;
+  border-radius: 1.5px;
+  background: rgba(148, 163, 184, 0.28);
+  transition: background-color 140ms ease;
+}
+.ms-cred-bar:nth-child(1) { height: 5px; }
+.ms-cred-bar:nth-child(2) { height: 6.5px; }
+.ms-cred-bar:nth-child(3) { height: 8px; }
+.ms-cred-bar:nth-child(4) { height: 9.5px; }
+.ms-cred-bar:nth-child(5) { height: 11px; }
+.ms-cred-pill.tone-bad .ms-cred-bar.is-on { background: #ef4444; }
+.ms-cred-pill.tone-warn .ms-cred-bar.is-on { background: #f59e0b; }
+.ms-cred-pill.tone-neutral .ms-cred-bar.is-on { background: #94a3b8; }
+.ms-cred-pill.tone-good .ms-cred-bar.is-on { background: #22c55e; }
+.ms-cred-pill.tone-great .ms-cred-bar.is-on { background: #38d9a9; }
+.ms-cred-pill.tone-bad { color: #fca5a5; border-color: rgba(239, 68, 68, 0.35); }
+.ms-cred-pill.tone-warn { color: #fcd34d; border-color: rgba(245, 158, 11, 0.35); }
+.ms-cred-pill.tone-good { color: #86efac; border-color: rgba(34, 197, 94, 0.35); }
+.ms-cred-pill.tone-great { color: #5eead4; border-color: rgba(56, 217, 169, 0.45); }
 .ms-film-item.is-focused {
   border-color: rgba(250, 204, 21, 0.55);
   box-shadow: 0 0 0 1px rgba(250, 204, 21, 0.25);
