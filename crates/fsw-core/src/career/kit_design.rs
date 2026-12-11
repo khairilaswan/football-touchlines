@@ -107,6 +107,116 @@ fn colour_distance(a: &str, b: &str) -> f64 {
     }
 }
 
+/// Perceptual RGB distance (redmean weighting, range ~0..765).
+fn perceptual_distance(a: &str, b: &str) -> f64 {
+    match (rgb(a), rgb(b)) {
+        (Some(x), Some(y)) => {
+            let r_mean = (x.0 + y.0) * 0.5;
+            let dr = x.0 - y.0;
+            let dg = x.1 - y.1;
+            let db = x.2 - y.2;
+            ((2.0 + r_mean / 256.0) * dr * dr
+                + 4.0 * dg * dg
+                + (2.0 + (255.0 - r_mean) / 256.0) * db * db)
+                .sqrt()
+        }
+        _ => 999.0,
+    }
+}
+
+/// Convert RGB (0..255) to HSL: hue in [0, 360), saturation & lightness in [0, 1].
+fn rgb_to_hsl(r0: f64, g0: f64, b0: f64) -> (f64, f64, f64) {
+    let (r, g, b) = (r0 / 255.0, g0 / 255.0, b0 / 255.0);
+    let max = r.max(g).max(b);
+    let min = r.min(g).min(b);
+    let l = (max + min) * 0.5;
+    let d = max - min;
+    if d < 1e-6 {
+        return (0.0, 0.0, l);
+    }
+    let s = if l > 0.5 { d / (2.0 - max - min) } else { d / (max + min) };
+    let h = if (max - r).abs() < 1e-6 {
+        ((g - b) / d + if g < b { 6.0 } else { 0.0 }) * 60.0
+    } else if (max - g).abs() < 1e-6 {
+        ((b - r) / d + 2.0) * 60.0
+    } else {
+        ((r - g) / d + 4.0) * 60.0
+    };
+    (h, s, l)
+}
+
+fn hue_diff(h1: f64, h2: f64) -> f64 {
+    let diff = (h1 - h2).abs() % 360.0;
+    if diff > 180.0 { 360.0 - diff } else { diff }
+}
+
+/// True when a colour blends into the green pitch grass.
+pub fn is_pitch_green(hex: &str) -> bool {
+    let Some((r, g, b)) = rgb(hex) else {
+        return false;
+    };
+    let (h, s, l) = rgb_to_hsl(r, g, b);
+    (85.0..=160.0).contains(&h) && s >= 0.28 && (0.16..=0.62).contains(&l)
+}
+
+/// True when two kit colours are too close to tell apart cleanly on the 2D pitch.
+pub fn kits_clash(a: &str, b: &str) -> bool {
+    if perceptual_distance(a, b) < 170.0 {
+        return true;
+    }
+    let (Some((ra, ga, ba)), Some((rb, gb, bb))) = (rgb(a), rgb(b)) else {
+        return false;
+    };
+    let (ha, sa, la) = rgb_to_hsl(ra, ga, ba);
+    let (hb, sb, lb) = rgb_to_hsl(rb, gb, bb);
+    // Same chromatic hue family (e.g. bright red vs crimson red).
+    if sa >= 0.28 && sb >= 0.28 && hue_diff(ha, hb) <= 28.0 && (la - lb).abs() < 0.26 {
+        return true;
+    }
+    // Near-neutral colours (whites, greys, blacks) with similar lightness.
+    if sa < 0.18 && sb < 0.18 && (la - lb).abs() < 0.28 {
+        return true;
+    }
+    false
+}
+
+/// Picks the best clash-free primary/secondary kit colours for the away side
+/// against `home_primary`: prefers away kit, then home kit (e.g. blue Chelsea
+/// home against red Sunderland home), then third kit, then inverted away trim,
+/// then a high-contrast fallback palette that avoids pitch green.
+pub fn resolve_away_kit(home_primary: &str, away_club: &Club) -> (String, String) {
+    if !kits_clash(home_primary, &away_club.away_kit.primary) {
+        return (away_club.away_kit.primary.clone(), away_club.away_kit.secondary.clone());
+    }
+    let third_kit = third(away_club);
+    let mut candidates: Vec<(String, String)> = vec![
+        (away_club.home_kit.primary.clone(), away_club.home_kit.secondary.clone()),
+        (third_kit.primary, third_kit.secondary),
+        (away_club.away_kit.secondary.clone(), away_club.away_kit.primary.clone()),
+    ];
+    for &(p, s) in &[
+        ("#f8fafc", "#111827"),
+        ("#facc15", "#111827"),
+        ("#1d4ed8", "#ffffff"),
+        ("#111827", "#f8fafc"),
+        ("#7c3aed", "#ffffff"),
+        ("#ea580c", "#111827"),
+    ] {
+        candidates.push((p.to_string(), s.to_string()));
+    }
+    for (p, s) in &candidates {
+        if !kits_clash(home_primary, p) && !is_pitch_green(p) {
+            let trim = if kits_clash(p, s) {
+                if p == "#f8fafc" || p == "#ffffff" { "#111827".to_string() } else { "#ffffff".to_string() }
+            } else {
+                s.clone()
+            };
+            return (p.clone(), trim);
+        }
+    }
+    ("#f8fafc".to_string(), "#111827".to_string())
+}
+
 /// The third kit a club wears (designed, or made up).
 pub fn third(c: &Club) -> Kit {
     c.third_kit.clone().unwrap_or_else(|| third_default(c))

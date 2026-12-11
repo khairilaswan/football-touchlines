@@ -2168,13 +2168,43 @@ fn storm_out(world: &World, career: &mut Career, i: usize, p: &Presser) {
     c.log.push(LogEntry { kind: LogKind::Warning, text: "You left before the last question. It looks like you stormed out.".into() });
 }
 
-/// Puts the model's headlines in place of the template ones (and in the news).
+/// Picks the manager quote that best matches a newspaper headline by word overlap.
+fn best_quote_for_headline(headline: &str, quotes: &[(Approach, String)], used: &[bool]) -> Option<(usize, String)> {
+    let h_words: Vec<String> = headline
+        .to_lowercase()
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| w.len() >= 4 && !matches!(*w, "that" | "this" | "with" | "from" | "have" | "will" | "been" | "were" | "what" | "when" | "boss" | "manager" | "club"))
+        .map(String::from)
+        .collect();
+    let mut best: Option<(usize, usize)> = None;
+    for (idx, (_, q)) in quotes.iter().enumerate() {
+        if q.trim().is_empty() {
+            continue;
+        }
+        let ql = q.to_lowercase();
+        let overlap = h_words.iter().filter(|w| ql.contains(w.as_str())).count();
+        let score = overlap * 10 + usize::from(!used.get(idx).copied().unwrap_or(false));
+        if overlap > 0 && best.is_none_or(|(_, bs)| score > bs) {
+            best = Some((idx, score));
+        }
+    }
+    best.map(|(idx, _)| (idx, quotes[idx].1.clone()))
+}
+
+/// Puts the model's headlines in place of the template ones (and in the news),
+/// re-matching each card's pull-quote so it fits the rewritten headline.
 pub fn reword_headlines(career: &mut Career, conv_id: u32, lines: Vec<String>) {
     let Some(c) = career.talk.conversations.iter_mut().find(|c| c.id == conv_id) else { return };
+    let quotes = c.quotes.clone();
     let Some(p) = c.presser.as_mut() else { return };
     let mut swaps: Vec<(String, String)> = Vec::new();
+    let mut used = vec![false; quotes.len()];
     for (h, l) in p.headlines.iter_mut().zip(lines) {
         swaps.push((h.text.clone(), l.clone()));
+        if let Some((idx, matched_q)) = best_quote_for_headline(&l, &quotes, &used) {
+            used[idx] = true;
+            h.quote = matched_q;
+        }
         h.text = l;
         h.by_ai = true;
     }

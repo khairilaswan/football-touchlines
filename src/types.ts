@@ -1774,6 +1774,10 @@ export interface TapeHighlight {
   starter_question: string;
   severity: number;
   can_mediate: boolean;
+  actor_pos?: [number, number] | null;
+  target_pos?: [number, number] | null;
+  open_space_m?: number | null;
+  action_kind?: string | null;
 }
 
 export interface SlotPlayerInfo {
@@ -1822,6 +1826,8 @@ export interface Turn {
   note: string | null;
   /** Who said it, in a meeting with several people. */
   speaker: string | null;
+  /** Who the manager was addressing in a multi-person room (shown on user bubble). */
+  addressed_to?: string | null;
   /** How they took it, -2 (angry) to 2 (delighted), for the mood ring. */
   mood?: number | null;
   /** Compact stat-shift pills (e.g. ["Morale", -2], ["Respect", 1]) rendered below the bubble. */

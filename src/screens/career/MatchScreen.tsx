@@ -17,10 +17,14 @@ import {
   buildTelestratorFilmRef,
   buildTelestratorStarter,
   categoryBadge,
+  formatCredibilityText,
   highlightToFilmRef,
+  minuteToReplayWindow,
   shortSurname,
   type TelestratorSelection,
 } from "../../talk/filmHelpers";
+import TapeThumbnail from "../../talk/TapeThumbnail";
+import { kitsClash, resolveAwayKit } from "./live/kitColors";
 import { api } from "../../api";
 
 const SPEEDS = [1, 4, 8, 16, 32];
@@ -49,12 +53,7 @@ export function ink(hex: string) {
 }
 
 export function clash(a: string, b: string) {
-  const p = (h: string) => {
-    const v = parseInt(h.replace("#", ""), 16);
-    return [(v >> 16) & 255, (v >> 8) & 255, v & 255];
-  };
-  const [x, y] = [p(a), p(b)];
-  return Math.hypot(x[0] - y[0], x[1] - y[1], x[2] - y[2]) < 90;
+  return kitsClash(a, b);
 }
 
 
@@ -109,10 +108,21 @@ export default function MatchScreen({
   saved?: SavedMatchInfo;
 }) {
   const { home, away, outcome } = played;
-  const replay = watch ? outcome.replay : null;
-  const total = replay ? Math.floor(replay.frames.length / replay.frame_len) : 0;
+  const fullReplay = outcome.replay;
+  const [replayMode, setReplayMode] = useState<"clips" | "full">(() => (watch && fullReplay ? "full" : "clips"));
+  const [expandedReplay, setExpandedReplay] = useState<boolean>(() => watch && !!fullReplay);
+  const [activeTapeFocus, setActiveTapeFocus] = useState<{
+    highlight: TapeHighlight;
+    startFrame: number;
+    endFrame: number;
+  } | null>(null);
+  const activeTapeRef = useRef(activeTapeFocus);
+  activeTapeRef.current = activeTapeFocus;
+
+  const replay = (watch || replayMode === "full") ? fullReplay : null;
+  const total = fullReplay ? Math.floor(fullReplay.frames.length / fullReplay.frame_len) : 0;
   const [frame, setFrame] = useState(0);
-  const [playing, setPlaying] = useState(true);
+  const [playing, setPlaying] = useState(() => watch && !!fullReplay);
   const [speed, setSpeed] = useState(8);
   const canvas = useRef<HTMLCanvasElement>(null);
   const wrap = useRef<HTMLDivElement>(null);
@@ -248,8 +258,9 @@ export default function MatchScreen({
   const name = (id: Id) => people.get(id)?.name ?? "?";
   const short = (id: Id) => name(id).split(" ").slice(-1)[0];
 
-  const finished = !replay || frame >= total - 1;
-  const shownEvents = outcome.events.filter((e) => !replay || e.frame <= frame);
+  const isWatchPlayback = watch && !!fullReplay;
+  const finished = !isWatchPlayback || frame >= total - 1;
+  const shownEvents = outcome.events.filter((e) => !isWatchPlayback || e.frame <= frame);
   const score = [0, 0];
   for (const e of shownEvents) if (e.kind.type === "goal" && e.team < 2) score[e.team]++;
   const pens = finished ? outcome.penalties : null;
@@ -263,16 +274,18 @@ export default function MatchScreen({
     const step = (now: number) => {
       const dt = (now - last) / 1000;
       last = now;
-      const next = Math.min(total - 1, frameRef.current + dt * replay.fps * speed);
+      const focus = activeTapeRef.current;
+      const stopAt = focus ? Math.min(total - 1, focus.endFrame) : total - 1;
+      const next = Math.min(stopAt, frameRef.current + dt * replay.fps * speed);
       frameRef.current = next;
       // The pitch is drawn every screen frame; the clock and event list
       // around it catch up about ten times a second.
       drawRef.current();
-      if (now - pushedAt >= 100 || next >= total - 1) {
+      if (now - pushedAt >= 100 || next >= stopAt) {
         pushedAt = now;
         setFrame(next);
       }
-      if (next >= total - 1) {
+      if (next >= stopAt) {
         setPlaying(false);
         return;
       }
@@ -340,12 +353,17 @@ export default function MatchScreen({
         if (i >= 0) slots[i] = e.kind.on;
       }
     }
-    const awayPrimary = clash(home.kit_primary, away.kit_primary) ? away.kit_secondary : away.kit_primary;
-    const awaySecondary = awayPrimary === away.kit_primary ? away.kit_secondary : away.kit_primary;
-    const r = Math.max(6, 1.25 * sx);
+    const resolvedAway = resolveAwayKit(home.kit_primary, away.kit_primary, away.kit_secondary);
+    const awayPrimary = resolvedAway.primary;
+    const awaySecondary = resolvedAway.secondary;
+    const r = Math.max(5, Math.min(1.25 * sx, cssW / 68));
     ctx.font = `600 ${Math.round(r * 1.05)}px system-ui, sans-serif`;
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
+    const focusHighlight = activeTapeRef.current?.highlight ?? null;
+    let focusActorPt: { x: number; y: number } | null = null;
+    let focusTargetPt: { x: number; y: number } | null = null;
+
     for (let i = 0; i < 22; i++) {
       const kx = 3 + i * 2;
       if (at(f0, kx) < 0 && at(f0, kx + 1) < 0) continue;
@@ -359,6 +377,19 @@ export default function MatchScreen({
         fill = team === 0 ? "#e8c14a" : "#9b59b6";
         edge = "#222";
       }
+      const pid = slots[i];
+      const isFocusActor = focusHighlight !== null && pid === focusHighlight.actor_id;
+      const isFocusTarget = focusHighlight !== null && focusHighlight.target_id != null && pid === focusHighlight.target_id;
+      if (isFocusActor) focusActorPt = { x, y };
+      if (isFocusTarget) focusTargetPt = { x, y };
+
+      if (isFocusActor || isFocusTarget) {
+        ctx.beginPath();
+        ctx.arc(x, y, r * 1.75, 0, Math.PI * 2);
+        ctx.strokeStyle = isFocusActor ? "#38d9a9" : "#facc15";
+        ctx.lineWidth = 2.4;
+        ctx.stroke();
+      }
       ctx.beginPath();
       ctx.arc(x, y, r, 0, Math.PI * 2);
       ctx.fillStyle = fill;
@@ -367,12 +398,47 @@ export default function MatchScreen({
       ctx.strokeStyle = edge;
       ctx.stroke();
       // Facing is still simulated; the pitch view no longer draws a pointer for it.
-      const p = people.get(slots[i]);
+      const p = people.get(pid);
       if (p) {
         ctx.fillStyle = ink(fill);
         ctx.fillText(String(p.number), x, y + 0.5);
       }
     }
+
+    // Draw Coach's Tape passing-lane highlight when inspecting a tape clip.
+    if (focusHighlight && focusActorPt && focusTargetPt) {
+      const dx = focusTargetPt.x - focusActorPt.x;
+      const dy = focusTargetPt.y - focusActorPt.y;
+      const len = Math.hypot(dx, dy);
+      if (len > 8) {
+        const ux = dx / len;
+        const uy = dy / len;
+        const x1 = focusActorPt.x + ux * (r + 4);
+        const y1 = focusActorPt.y + uy * (r + 4);
+        const x2 = focusTargetPt.x - ux * (r + 5);
+        const y2 = focusTargetPt.y - uy * (r + 5);
+        ctx.save();
+        ctx.strokeStyle = "#facc15";
+        ctx.fillStyle = "#facc15";
+        ctx.lineWidth = 2.6;
+        ctx.setLineDash([6, 4]);
+        ctx.beginPath();
+        ctx.moveTo(x1, y1);
+        ctx.lineTo(x2, y2);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        const head = 8;
+        const angle = Math.atan2(dy, dx);
+        ctx.beginPath();
+        ctx.moveTo(x2, y2);
+        ctx.lineTo(x2 - head * Math.cos(angle - Math.PI / 6), y2 - head * Math.sin(angle - Math.PI / 6));
+        ctx.lineTo(x2 - head * Math.cos(angle + Math.PI / 6), y2 - head * Math.sin(angle + Math.PI / 6));
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+      }
+    }
+
     // Showing an offside again: the line when the ball was played.
     const om = offRef.current;
     if (om && frame >= om.pass - replay.fps * 0.5 && frame <= om.until) {
@@ -402,23 +468,47 @@ export default function MatchScreen({
     ctx.lineWidth = 1;
     ctx.stroke();
     }
-  }, [frame, replay, total, home, away, outcome.events, people, offMark]);
+  }, [frame, replay, total, home, away, outcome.events, people, offMark, activeTapeFocus, expandedReplay]);
 
   const seek = (f: number) => {
     frameRef.current = f;
     setFrame(f);
   };
+  const watchFullMatch = (startFrame = 0, playSpeed = 8) => {
+    if (!fullReplay) return;
+    setActiveTapeFocus(null);
+    setReplayMode("full");
+    seek(Math.max(0, Math.min(total - 1, startFrame)));
+    setSpeed(playSpeed);
+    setPlaying(true);
+  };
+  const watchTapeHighlight = (h: TapeHighlight) => {
+    if (!fullReplay) return;
+    const win = minuteToReplayWindow(fullReplay.periods, fullReplay.fps, total, h.minute, h.second, 4, 5);
+    setActiveTapeFocus({ highlight: h, startFrame: win.startFrame, endFrame: win.endFrame });
+    setReplayMode("full");
+    seek(win.startFrame);
+    setSpeed(1);
+    setPlaying(true);
+  };
   const showOffside = (n: (typeof offsides)[number]) => {
-    if (!replay || n.kind.type !== "offside" || !n.kind.line || !n.kind.pass_frame) return;
-    setOffMark({ player: n.kind.player, line: n.kind.line, pass: n.kind.pass_frame, until: n.frame + replay.fps * 1.5 });
-    seek(Math.max(0, n.kind.pass_frame - replay.fps * 4));
+    if (!fullReplay || n.kind.type !== "offside" || !n.kind.line || !n.kind.pass_frame) return;
+    setActiveTapeFocus(null);
+    setReplayMode("full");
+    setOffMark({ player: n.kind.player, line: n.kind.line, pass: n.kind.pass_frame, until: n.frame + fullReplay.fps * 1.5 });
+    seek(Math.max(0, n.kind.pass_frame - fullReplay.fps * 4));
     setSpeed(1);
     setPlaying(true);
   };
 
   const [ratingTeam, setRatingTeam] = useState<number>(() => (home.club_id === userClub ? 0 : 1));
   const [eventsFilter, setEventsFilter] = useState<"all" | "key">("all");
-  const awayPrimary = clash(home.kit_primary, away.kit_primary) ? away.kit_secondary : away.kit_primary;
+  const resolvedAwayKit = useMemo(
+    () => resolveAwayKit(home.kit_primary, away.kit_primary, away.kit_secondary),
+    [home.kit_primary, away.kit_primary, away.kit_secondary],
+  );
+  const awayPrimary = resolvedAwayKit.primary;
+  const awaySecondary = resolvedAwayKit.secondary;
 
   const ratingColor = (r: number) => {
     if (r >= 8.0) return "#2e9e5b";
@@ -532,7 +622,9 @@ export default function MatchScreen({
 
   const homeScorers = goalsByTeam(0);
   const awayScorers = goalsByTeam(1);
-  const isSingleSummary = finished && !replay;
+  const showTopFullViewer = Boolean(replay && expandedReplay);
+  const isSingleSummary = finished && !showTopFullViewer;
+  const userTeamColor = userIsHome ? home.kit_primary : awayPrimary;
   const hasStandouts = Boolean(peaks && peaks.lines.length > 0);
   const [showStandouts, setShowStandouts] = useState(false);
   const highlightMoments = shownEvents.filter(
@@ -583,7 +675,7 @@ export default function MatchScreen({
           <div className="ms-score-center">
             <div className="ms-status-row">
               <span className="ms-status-pill">
-                {replay && !finished ? clockAt(replay, frame) : outcome.extra_time ? "AET" : "FULL TIME"}
+                {isWatchPlayback && replay && !finished ? clockAt(replay, frame) : outcome.extra_time ? "AET" : "FULL TIME"}
               </span>
               {resultTag && <span className={`ms-result-pill ${resultTone}`}>{resultTag}</span>}
             </div>
@@ -604,7 +696,7 @@ export default function MatchScreen({
 
           <div className="ms-team away">
             <div className="ms-team-head">
-              <span className="kit" style={{ background: awayPrimary, borderColor: away.kit_secondary }} />
+              <span className="kit" style={{ background: awayPrimary, borderColor: awaySecondary }} />
               <strong>{away.name}</strong>
             </div>
             {awayScorers.length > 0 && <div className="ms-scorers">{awayScorers.join(" · ")}</div>}
@@ -618,14 +710,49 @@ export default function MatchScreen({
         )}
       </header>
 
-      {replay && (
+      {showTopFullViewer && replay && (
         <div className="match-body">
           <div className="viewer">
+            {activeTapeFocus && (
+              <div className="ms-clip-focus-bar">
+                <span className="small">
+                  <strong>{activeTapeFocus.highlight.minute}'</strong> · {activeTapeFocus.highlight.title}
+                </span>
+                <div className="row tight">
+                  <button
+                    type="button"
+                    className="secondary small"
+                    onClick={() => {
+                      seek(activeTapeFocus.startFrame);
+                      setSpeed(1);
+                      setPlaying(true);
+                    }}
+                  >
+                    Replay clip
+                  </button>
+                  <button
+                    type="button"
+                    className="secondary small"
+                    onClick={() => {
+                      setActiveTapeFocus(null);
+                      setPlaying(true);
+                    }}
+                  >
+                    Watch full
+                  </button>
+                </div>
+              </div>
+            )}
             <div ref={wrap} className="canvas-wrap">
               <canvas ref={canvas} aria-label="Match view" />
             </div>
             <div className="controls">
-              <button onClick={() => setPlaying((p) => !p)} disabled={finished}>
+              <button
+                onClick={() => {
+                  if (!playing && frame >= total - 1) seek(0);
+                  setPlaying((p) => !p);
+                }}
+              >
                 {playing ? "Pause" : "Play"}
               </button>
               <div className="speeds">
@@ -641,11 +768,21 @@ export default function MatchScreen({
                 min={0}
                 max={total - 1}
                 value={Math.floor(frame)}
-                onChange={(e) => seek(Number(e.target.value))}
+                onChange={(e) => {
+                  setActiveTapeFocus(null);
+                  seek(Number(e.target.value));
+                }}
               />
-              <button className="secondary" onClick={() => seek(total - 1)} disabled={finished}>
-                Skip to end
-              </button>
+              {!watch && (
+                <button type="button" className="secondary small" onClick={() => setExpandedReplay(false)}>
+                  Compact ⤡
+                </button>
+              )}
+              {watch && (
+                <button className="secondary" onClick={() => seek(total - 1)} disabled={finished}>
+                  Skip to end
+                </button>
+              )}
             </div>
           </div>
           <aside className="feed card ms-card">
@@ -726,22 +863,47 @@ export default function MatchScreen({
                   <h3 data-tip="Auto-flagged coaching moments grounded in match decisions and 0.5 Hz tracking data">
                     Coach's Tape · Film Room
                   </h3>
-                  <span className="muted small" title={`Tape credibility: ${filmView.manager_credibility}`}>
-                    {filmView.credibility_label}
+                  <span
+                    className="ms-cred-pill"
+                    title={`Your film-room credibility score is ${filmView.manager_credibility}. Accurate video calls build trust with players; inaccurate complaints cost credibility.`}
+                  >
+                    {formatCredibilityText(filmView.credibility_label)}
                   </span>
                 </div>
                 {filmView.highlights.length > 0 ? (
                   <ul className="ms-film-list">
                     {filmView.highlights.map((h, idx) => {
                       const badge = categoryBadge(h.category);
+                      const isFocused = activeTapeFocus?.highlight === h;
                       return (
-                        <li key={idx} className={`ms-film-item sev-${h.severity}`}>
-                          <div className="ms-film-top">
-                            <span className={`tag ${badge.tone}`}>{h.minute}' · {badge.label}</span>
-                            <strong className="small">{h.title}</strong>
+                        <li key={idx} className={`ms-film-item sev-${h.severity}${isFocused ? " is-focused" : ""}`}>
+                          <div className="ms-tape-row">
+                            <TapeThumbnail
+                              highlight={h}
+                              teamColor={userTeamColor}
+                              active={isFocused}
+                              canWatch={Boolean(fullReplay)}
+                              onWatch={() => watchTapeHighlight(h)}
+                            />
+                            <div className="ms-tape-body">
+                              <div className="ms-film-top">
+                                <span className={`tag ${badge.tone}`}>{h.minute}' · {badge.label}</span>
+                                <strong className="small">{h.title}</strong>
+                              </div>
+                              <p className="muted small">{h.detail}</p>
+                            </div>
                           </div>
-                          <p className="muted small">{h.detail}</p>
                           <div className="ms-film-actions">
+                            {fullReplay && (
+                              <button
+                                type="button"
+                                className={`secondary small${isFocused ? " active" : ""}`}
+                                onClick={() => watchTapeHighlight(h)}
+                                title="Jump to this moment on the 2D pitch with passing lane highlighted"
+                              >
+                                ▶ Watch clip
+                              </button>
+                            )}
                             <button
                               type="button"
                               className="small"
@@ -789,19 +951,135 @@ export default function MatchScreen({
             )}
           </div>
 
-          {/* COLUMN 2: ALWAYS-VISIBLE KEY MOMENT REPLAYS + MATCH TIMELINE */}
-          {!replay && (
+          {/* COLUMN 2: ALWAYS-VISIBLE KEY MOMENT REPLAYS / FULL MATCH + MATCH TIMELINE */}
+          {!showTopFullViewer && (
             <div className="ms-col ms-bento-col">
               <section className="ms-card ms-clips-card">
                 <div className="ms-card-head">
-                  <h3 data-tip="The analysts cut the key moments of the match: goals, big chances and the moves that made them">
-                    Key moment replays
+                  <h3 data-tip="Switch between analyst key clips and the complete 90-minute 2D match recording">
+                    {replayMode === "full" && fullReplay ? "Full match replay" : "Key moment replays"}
                   </h3>
-                  {clips && clips.clips.length > 0 && (
-                    <span className="muted small">{clips.clips.length} clips</span>
-                  )}
+                  <div className="row tight">
+                    {fullReplay ? (
+                      <div className="chip-group" role="tablist" aria-label="Replay view mode">
+                        <button
+                          type="button"
+                          role="tab"
+                          aria-selected={replayMode === "clips"}
+                          className={`chip small ${replayMode === "clips" ? "active" : ""}`}
+                          onClick={() => {
+                            setPlaying(false);
+                            setActiveTapeFocus(null);
+                            setReplayMode("clips");
+                          }}
+                        >
+                          Key moments{clips && clips.clips.length > 0 ? ` (${clips.clips.length})` : ""}
+                        </button>
+                        <button
+                          type="button"
+                          role="tab"
+                          aria-selected={replayMode === "full"}
+                          className={`chip small ${replayMode === "full" ? "active" : ""}`}
+                          onClick={() => {
+                            if (replayMode !== "full") {
+                              watchFullMatch(frame >= total - 1 ? 0 : frame, speed);
+                            }
+                          }}
+                        >
+                          Full match
+                        </button>
+                      </div>
+                    ) : (
+                      clips && clips.clips.length > 0 && (
+                        <span className="muted small">{clips.clips.length} clips</span>
+                      )
+                    )}
+                    {replayMode === "full" && fullReplay && (
+                      <button
+                        type="button"
+                        className="secondary small"
+                        onClick={() => setExpandedReplay(true)}
+                        title="Expand full-match 2D viewer"
+                      >
+                        ⤢
+                      </button>
+                    )}
+                  </div>
                 </div>
-                {clips && clips.clips.length > 0 ? (
+
+                {replayMode === "full" && fullReplay ? (
+                  <div className="ms-replay-inline">
+                    {activeTapeFocus && (
+                      <div className="ms-clip-focus-bar">
+                        <span className="small">
+                          <strong>{activeTapeFocus.highlight.minute}'</strong> · {activeTapeFocus.highlight.title}
+                        </span>
+                        <div className="row tight">
+                          <button
+                            type="button"
+                            className="secondary small"
+                            onClick={() => {
+                              seek(activeTapeFocus.startFrame);
+                              setSpeed(1);
+                              setPlaying(true);
+                            }}
+                          >
+                            Replay clip
+                          </button>
+                          <button
+                            type="button"
+                            className="secondary small"
+                            onClick={() => {
+                              setActiveTapeFocus(null);
+                              setPlaying(true);
+                            }}
+                          >
+                            Watch full
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                    <div ref={wrap} className="canvas-wrap ms-inline-canvas-wrap">
+                      <canvas ref={canvas} aria-label="Full match 2D replay" />
+                    </div>
+                    <div className="controls ms-inline-controls">
+                      <button
+                        type="button"
+                        className="small"
+                        onClick={() => {
+                          if (!playing && frame >= total - 1) seek(0);
+                          setPlaying((p) => !p);
+                        }}
+                      >
+                        {playing ? "Pause" : "Play"}
+                      </button>
+                      <span className="ms-inline-clock small">{clockAt(fullReplay, frame)}</span>
+                      <div className="speeds">
+                        {[1, 4, 8, 16].map((s) => (
+                          <button
+                            key={s}
+                            type="button"
+                            className={`secondary small ${speed === s ? "active" : ""}`}
+                            onClick={() => setSpeed(s)}
+                          >
+                            {s}×
+                          </button>
+                        ))}
+                      </div>
+                      <input
+                        type="range"
+                        aria-label="Full match position"
+                        min={0}
+                        max={Math.max(0, total - 1)}
+                        value={Math.floor(frame)}
+                        onChange={(e) => {
+                          setActiveTapeFocus(null);
+                          seek(Number(e.target.value));
+                        }}
+                      />
+                    </div>
+                  </div>
+                ) : clips && clips.clips.length > 0 ? (
                   <ClipPlayer
                     compact
                     width={440}
@@ -850,21 +1128,35 @@ export default function MatchScreen({
                 </div>
                 <ul className="ms-timeline">
                   {feed.length === 0 && <li className="muted small">No events recorded.</li>}
-                  {feed.map((e, i) => (
-                    <li
-                      key={i}
-                      className={
-                        e.kind.type === "goal"
-                          ? "goal"
-                          : e.kind.type === "half_time" || e.kind.type === "full_time"
-                            ? "marker"
-                            : ""
-                      }
-                    >
-                      <span className="ms-ev-min">{e.kind.type === "penalties" ? "" : eventMinute(e)}</span>
-                      {describe(e)}
-                    </li>
-                  ))}
+                  {feed.map((e, i) => {
+                    const canSeekEvent = Boolean(fullReplay && e.frame > 0 && e.kind.type !== "half_time" && e.kind.type !== "full_time");
+                    return (
+                      <li
+                        key={i}
+                        className={[
+                          e.kind.type === "goal"
+                            ? "goal"
+                            : e.kind.type === "half_time" || e.kind.type === "full_time"
+                              ? "marker"
+                              : "",
+                          canSeekEvent ? "ms-ev-clickable" : "",
+                        ].filter(Boolean).join(" ")}
+                      >
+                        <span className="ms-ev-min">{e.kind.type === "penalties" ? "" : eventMinute(e)}</span>
+                        {describe(e)}
+                        {canSeekEvent && fullReplay && (
+                          <button
+                            type="button"
+                            className="link small ms-ev-jump-btn"
+                            title={`Jump to ${eventMinute(e)} in full match replay`}
+                            onClick={() => watchFullMatch(Math.max(0, e.frame - fullReplay.fps * 3), 1)}
+                          >
+                            ▶
+                          </button>
+                        )}
+                      </li>
+                    );
+                  })}
                 </ul>
               </section>
             </div>
@@ -1001,7 +1293,7 @@ export default function MatchScreen({
         </div>
       )}
 
-      {finished && replay && clips && clips.clips.length > 0 && (
+      {finished && showTopFullViewer && clips && clips.clips.length > 0 && (
         <section className="ms-card match-clips">
           <div className="ms-card-head">
             <h3 data-tip="The analysts cut the key moments of the match: goals, big chances and the moves that made them">Key moments</h3>

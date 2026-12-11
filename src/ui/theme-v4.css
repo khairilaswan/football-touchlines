@@ -1589,6 +1589,16 @@ button.v4-kpi-card:hover {
   font-weight: 700;
 }
 
+.v4-badge-soon {
+  color: #fbbf24;
+  font-weight: 700;
+}
+
+.v4-badge-scheduled {
+  color: #93c5fd;
+  font-weight: 600;
+}
+
 .v4-inbox-reader {
   display: flex;
   flex-direction: column;

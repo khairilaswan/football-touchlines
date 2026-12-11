@@ -23,6 +23,7 @@ import {
   computeMatchdayHeroModel,
   computePortalV4Kpis,
 } from "./v4BroadcastHelpers";
+import { formatInboxWhen, inboxStatusBadge } from "./inboxHelpers";
 
 type MsgFilter = "all" | "unread" | "tasks";
 
@@ -417,6 +418,13 @@ export default function PortalV4({
               <div className="v4-inbox-list" role="listbox" aria-label="Recent messages">
                 {visibleMessages.map((m) => {
                   const isActive = activeMsg?.key === m.key;
+                  const badge = inboxStatusBadge(m);
+                  const badgeClass =
+                    badge?.tone === "action"
+                      ? "v4-needs-reply"
+                      : badge?.tone === "soon"
+                        ? "v4-badge-soon"
+                        : "v4-badge-scheduled";
                   return (
                     <button
                       key={m.key}
@@ -428,14 +436,12 @@ export default function PortalV4({
                     >
                       <div className="v4-inbox-item-top">
                         <strong>{m.from}</strong>
-                        <span>{niceDate(m.date, false)}</span>
+                        <span>{formatInboxWhen(m, niceDate, false)}</span>
                       </div>
                       <div className="v4-inbox-item-subj">{m.subject}</div>
                       <div className="v4-inbox-item-meta">
                         <span>{CAT_LABELS[m.category] ?? "Brief"}</span>
-                        {(m.kind === "decision" || m.urgent) && (
-                          <span className="v4-needs-reply">Action required</span>
-                        )}
+                        {badge && <span className={badgeClass}>{badge.label}</span>}
                       </div>
                     </button>
                   );
@@ -449,7 +455,7 @@ export default function PortalV4({
                     <span className="v4-dot" aria-hidden="true">·</span>
                     <span>{CAT_LABELS[activeMsg.category] ?? "Brief"}</span>
                     <span className="v4-dot" aria-hidden="true">·</span>
-                    <span>{niceDate(activeMsg.date)}</span>
+                    <span>{formatInboxWhen(activeMsg, niceDate, true)}</span>
                   </div>
                   <h4>{activeMsg.subject}</h4>
                   <p className="v4-reader-body">{activeMsg.body}</p>

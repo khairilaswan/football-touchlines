@@ -1486,6 +1486,13 @@ fn prepare_fixture_at(world: &World, career: &Career, idx: usize, light: bool) -
     let vs = |opp: Id| (fixture.kind != FixtureKind::Friendly).then_some((opp, league, fixture.competition_id));
     let mut home = span("prep sheet", || sheets::build_sheet_vs(world, career, fixture.home, false, vs(fixture.away)));
     let mut away = span("prep sheet", || sheets::build_sheet_vs(world, career, fixture.away, true, vs(fixture.home)));
+    // Prevent kit clashes (e.g. red home vs red away) by switching the away
+    // side to their home kit, third kit, or a high-contrast fallback.
+    if let Some(away_club) = world.club(fixture.away) {
+        let (ap, as_) = kit_design::resolve_away_kit(&home.kit_primary, away_club);
+        away.kit_primary = ap;
+        away.kit_secondary = as_;
+    }
     for (sheet, opp) in [(&mut home, fixture.away), (&mut away, fixture.home)] {
         // The analyst's report and the physio's fragile returns.
         span("prep staff", || roles::staff::adjust(career, sheet.club_id, fixture.id, opp, &mut sheet.instructions));

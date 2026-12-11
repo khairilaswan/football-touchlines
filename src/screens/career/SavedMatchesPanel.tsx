@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { api } from "../../api";
 import { ClubLink } from "../../ui/GameNav";
-import type { LastMatchState, SavedMatch, SavedMatchInfo } from "../../types";
+import type { LastMatchState, PlayedMatch, SavedMatch, SavedMatchInfo } from "../../types";
 
 /**
  * Matches > Saved matches: matches kept in full, to watch again in 2D with
@@ -10,9 +10,11 @@ import type { LastMatchState, SavedMatch, SavedMatchInfo } from "../../types";
 export default function SavedMatchesPanel({
   refresh,
   onWatch,
+  onWatchLast,
 }: {
   refresh: number;
   onWatch: (m: SavedMatch) => void;
+  onWatchLast?: (played: PlayedMatch) => void;
 }) {
   const [list, setList] = useState<SavedMatchInfo[] | null>(null);
   const [last, setLast] = useState<LastMatchState | null>(null);
@@ -53,6 +55,23 @@ export default function SavedMatchesPanel({
       .finally(() => setBusy(null));
   };
 
+  const watchLast = () => {
+    if (!onWatchLast) return;
+    setBusy("last");
+    setError(null);
+    api
+      .lastMatch()
+      .then((played) => {
+        if (!played || !played.outcome.replay) {
+          setError("No full 2D recording is available for the last match.");
+          return;
+        }
+        onWatchLast(played);
+      })
+      .catch((e) => setError(String(e)))
+      .finally(() => setBusy(null));
+  };
+
   const mb = (b: number) =>
     b > 1e6
       ? `${(b / 1e6).toFixed(1)} MB`
@@ -68,15 +87,34 @@ export default function SavedMatchesPanel({
         </p>
       </div>
       {error && <p className="negative">{error}</p>}
-      {last?.can_save && !last.saved && (
+      {last?.can_save && (
         <div className="card row wrap">
-          <span>Your last match is not saved yet.</span>
-          <button
-            disabled={busy === "save"}
-            onClick={() => run("save", () => api.savedMatchSave())}
-          >
-            {busy === "save" ? "Saving…" : "Save last match"}
-          </button>
+          <span>
+            {last.saved
+              ? "Your last match is ready to replay in full."
+              : "Your last match is buffered in full and not saved yet."}
+          </span>
+          <div className="row tight">
+            {onWatchLast && (
+              <button
+                type="button"
+                disabled={busy === "last"}
+                onClick={watchLast}
+              >
+                {busy === "last" ? "Opening…" : "Watch last match"}
+              </button>
+            )}
+            {!last.saved && (
+              <button
+                type="button"
+                className={onWatchLast ? "secondary" : undefined}
+                disabled={busy === "save"}
+                onClick={() => run("save", () => api.savedMatchSave())}
+              >
+                {busy === "save" ? "Saving…" : "Save last match"}
+              </button>
+            )}
+          </div>
         </div>
       )}
       {list === null ? (

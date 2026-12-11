@@ -4,10 +4,13 @@ import {
   buildMediationReason,
   buildTelestratorFilmRef,
   buildTelestratorStarter,
+  buildThumbnailGeometry,
   categoryBadge,
+  formatCredibilityText,
   highlightsForPlayer,
   highlightToFilmRef,
   hitTestSlot,
+  minuteToReplayWindow,
   type TelestratorDot,
 } from "./filmHelpers";
 import type { MatchFilmView, TapeHighlight } from "../types";
@@ -98,5 +101,61 @@ describe("filmHelpers", () => {
     };
     assert.equal(highlightsForPlayer(film, 12).length, 1);
     assert.equal(highlightsForPlayer(film, 999).length, 2);
+  });
+
+  it("maps match minutes across halves into bounded replay clip windows", () => {
+    const periods = [
+      { start_minute: 0, length_minutes: 45, frame: 0 },
+      { start_minute: 45, length_minutes: 45, frame: 28000 },
+    ];
+    const win1 = minuteToReplayWindow(periods, 10, 56000, 15, 20, 4, 5);
+    assert.equal(win1.focusFrame, (15 * 60 + 20) * 10);
+    assert.equal(win1.startFrame, win1.focusFrame - 40);
+    assert.equal(win1.endFrame, win1.focusFrame + 50);
+
+    const win2 = minuteToReplayWindow(periods, 10, 56000, 50, 0, 4, 5);
+    assert.equal(win2.focusFrame, 28000 + 5 * 60 * 10);
+    assert.ok(win2.startFrame < win2.focusFrame && win2.endFrame > win2.focusFrame);
+  });
+
+  it("builds mini-pitch thumbnail geometry from explicit coordinates or fallback zones", () => {
+    const withPos: TapeHighlight = {
+      fixture_id: 55,
+      minute: 15,
+      second: 0,
+      category: "missed_pass",
+      verdict_tag: "CLEAR_MISS",
+      actor_id: 10,
+      actor_name: "Malo Gusto",
+      target_id: 25,
+      target_name: "Moisés Caicedo",
+      title: "15' — Missed open run by Caicedo",
+      detail: "Gusto passed while Caicedo had 5.0m of space on the right.",
+      starter_question: "Why didn't you pass to Caicedo at minute 15?",
+      severity: 2,
+      can_mediate: true,
+      actor_pos: [0.6, 0.3],
+      target_pos: [0.8, 0.7],
+      open_space_m: 5.0,
+      action_kind: "pass",
+    };
+    const g1 = buildThumbnailGeometry(withPos);
+    assert.ok(g1.actor.x > 50 && g1.actor.x < 95);
+    assert.ok(g1.target && g1.target.x > g1.actor.x);
+    assert.equal(g1.shotGoal, null);
+    assert.equal(g1.openSpaceM, 5.0);
+
+    const legacyShot: TapeHighlight = {
+      ...withPos,
+      category: "wasteful_shot",
+      actor_pos: null,
+      target_pos: null,
+      action_kind: null,
+    };
+    const g2 = buildThumbnailGeometry(legacyShot);
+    assert.ok(g2.shotGoal && g2.shotGoal.x === 96);
+    assert.ok(g2.target !== null);
+
+    assert.equal(formatCredibilityText("Unproven in the film room"), "Film credibility: Unproven in the film room");
   });
 });

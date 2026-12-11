@@ -626,6 +626,114 @@ button.link.name-link.chat-name-link:hover {
 .ms-rate-tape-btn:hover {
   opacity: 1;
 }
+.ms-cred-pill {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--muted);
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  white-space: nowrap;
+}
+.ms-film-item.is-focused {
+  border-color: rgba(250, 204, 21, 0.55);
+  box-shadow: 0 0 0 1px rgba(250, 204, 21, 0.25);
+}
+.ms-tape-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+.ms-tape-body {
+  min-width: 0;
+  flex: 1;
+  display: grid;
+  gap: 4px;
+}
+.ms-tape-thumb-btn,
+.ms-tape-thumb-wrap {
+  position: relative;
+  flex: 0 0 auto;
+  padding: 0;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 6px;
+  background: #143a24;
+  overflow: hidden;
+  line-height: 0;
+}
+.ms-tape-thumb-btn {
+  cursor: pointer;
+  transition: border-color 140ms ease, transform 140ms ease;
+}
+.ms-tape-thumb-btn:hover,
+.ms-tape-thumb-btn.is-active {
+  border-color: #facc15;
+  transform: translateY(-1px);
+}
+.ms-tape-thumb-svg {
+  display: block;
+}
+.ms-tape-thumb-play {
+  position: absolute;
+  right: 4px;
+  bottom: 4px;
+  width: 18px;
+  height: 18px;
+  border-radius: 999px;
+  background: rgba(8, 13, 22, 0.82);
+  color: #facc15;
+  font-size: 9px;
+  display: grid;
+  place-items: center;
+  border: 1px solid rgba(250, 204, 21, 0.5);
+  pointer-events: none;
+}
+.ms-replay-inline {
+  display: grid;
+  gap: 8px;
+}
+.ms-inline-canvas-wrap {
+  width: 100%;
+  display: flex;
+  justify-content: center;
+}
+.ms-inline-controls {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.ms-inline-controls input[type="range"] {
+  flex: 1 1 120px;
+  min-width: 90px;
+}
+.ms-inline-clock {
+  font-variant-numeric: tabular-nums;
+  font-weight: 700;
+  min-width: 30px;
+  color: var(--ink);
+}
+.ms-clip-focus-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 6px 9px;
+  border-radius: 6px;
+  background: rgba(250, 204, 21, 0.1);
+  border: 1px solid rgba(250, 204, 21, 0.35);
+}
+.ms-ev-jump-btn {
+  margin-left: auto;
+  opacity: 0.65;
+  padding: 0 4px;
+}
+.ms-ev-clickable:hover .ms-ev-jump-btn {
+  opacity: 1;
+}
+
 
 
 

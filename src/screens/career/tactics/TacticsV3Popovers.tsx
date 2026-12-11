@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import type {
   Catalogue,
   Id,
+  Instructions,
   KitView,
   OpponentPlayer,
   Position,
@@ -195,6 +196,7 @@ export function RolePopoverV3({
   plan,
   catalogue,
   view,
+  teamInstructions,
   disabled,
   initialPhase = "ip",
   teammates,
@@ -207,16 +209,17 @@ export function RolePopoverV3({
   slotIndex: number;
   slot: Slot;
   oopSlot: Slot;
-  player: SquadRow | undefined;
+  player: Pick<SquadRow, "id" | "name"> | undefined;
   plan: SlotPlan | undefined;
   catalogue: Catalogue;
-  view: TacticView;
+  view?: TacticView;
+  teamInstructions?: Instructions;
   disabled: boolean;
   initialPhase?: "ip" | "oop";
-  teammates: { slot: number; label: string }[];
+  teammates: { slot: number; label: string; plan?: SlotPlan }[];
   opponents?: OpponentPlayer[];
   onChangePlan: (next: SlotPlan) => void;
-  onSwitchToSwap: () => void;
+  onSwitchToSwap?: () => void;
   onOpenProfile?: (id: Id) => void;
   onClose: () => void;
 }) {
@@ -238,10 +241,11 @@ export function RolePopoverV3({
   const activeRoleEntry = catalogue.roles.find((r) => r.role === currentRoleId);
   const ipEntry = catalogue.roles.find((r) => r.role === plan?.role);
   const oopEntry = catalogue.roles.find((r) => r.role === (plan?.oop_role ?? plan?.role));
-  const famPair = view.role_familiarity[slotIndex];
-  const famPct = famPair ? Math.round((rolePhase === "ip" ? famPair[0] : famPair[1]) * 100) : 80;
-  const ratings = player ? view.role_ratings[player.id] : undefined;
+  const famPair = view?.role_familiarity?.[slotIndex];
+  const famPct = famPair ? Math.round((rolePhase === "ip" ? famPair[0] : famPair[1]) * 100) : null;
+  const ratings = player && view ? view.role_ratings[player.id] : undefined;
   const instrSummary = plan ? summarisePlayerInstructions(plan, ipEntry, oopEntry) : [];
+  const resolvedTeamInstr = teamInstructions ?? view?.tactic.instructions;
 
   const selectRole = (role: TacticalRole) => {
     if (!plan || disabled) return;
@@ -259,7 +263,7 @@ export function RolePopoverV3({
           <div className="v3t-role-pop-badges">
             <span className="v3t-pill-pos">Position</span>
             <span className="v3t-pill-pers">
-              {player && view.tactic.personalized?.some((p) => p.player === player.id && p.position === slot.position)
+              {player && view?.tactic.personalized?.some((p) => p.player === player.id && p.position === slot.position)
                 ? `Personalized · ${player.name}`
                 : player
                   ? `${player.name} · ${spotCode}`
@@ -267,14 +271,18 @@ export function RolePopoverV3({
             </span>
           </div>
           <div className="v3t-role-pop-right">
-            <span className="v3t-fam-badge">
-              {positionFullTitle(activePos, spotCode)} Familiarity:
-              <i className={`v3t-fam-dot ${famPct >= 75 ? "good" : famPct >= 50 ? "mid" : "low"}`} />
-              <strong>{famPct}%</strong>
-            </span>
-            <button type="button" className="v3t-pop-switch" onClick={onSwitchToSwap}>
-              Swap Player
-            </button>
+            {famPct !== null && (
+              <span className="v3t-fam-badge">
+                {positionFullTitle(activePos, spotCode)} Familiarity:
+                <i className={`v3t-fam-dot ${famPct >= 75 ? "good" : famPct >= 50 ? "mid" : "low"}`} />
+                <strong>{famPct}%</strong>
+              </span>
+            )}
+            {onSwitchToSwap && (
+              <button type="button" className="v3t-pop-switch" onClick={onSwitchToSwap}>
+                Swap Player
+              </button>
+            )}
             {player && onOpenProfile && (
               <button type="button" className="v3t-pop-switch" onClick={() => { onClose(); onOpenProfile(player.id); }}>
                 Profile
@@ -305,8 +313,8 @@ export function RolePopoverV3({
           {validRoles.map((r) => {
             const selected = r.role === currentRoleId;
             const rRating = ratings?.[r.role];
-            const liked = player && view.likes[player.id]?.includes(r.role);
-            const disliked = player && view.dislikes[player.id]?.includes(r.role);
+            const liked = player && view?.likes[player.id]?.includes(r.role);
+            const disliked = player && view?.dislikes[player.id]?.includes(r.role);
             return (
               <div key={r.role} className={`v3t-role-item-row ${selected ? "selected" : ""}`}>
                 <button
@@ -357,7 +365,7 @@ export function RolePopoverV3({
           </div>
         </div>
 
-        {editInstr && plan && (
+        {editInstr && plan && resolvedTeamInstr && (
           <PlayerInstructionsModal
             plan={plan}
             slotIndex={slotIndex}
@@ -365,12 +373,12 @@ export function RolePopoverV3({
             oopSlot={oopSlot}
             targetLabel={player ? `${player.name} (${spotCode})` : `Position (${spotCode})`}
             catalogue={catalogue}
-            teamInstructions={view.tactic.instructions}
+            teamInstructions={resolvedTeamInstr}
             ratings={ratings}
-            likes={player ? view.likes[player.id] : undefined}
-            dislikes={player ? view.dislikes[player.id] : undefined}
+            likes={player ? view?.likes[player.id] : undefined}
+            dislikes={player ? view?.dislikes[player.id] : undefined}
             opponents={opponents}
-            teammates={teammates.map((t) => ({ ...t, plan: view.tactic.plans[t.slot] }))}
+            teammates={teammates.map((t) => ({ ...t, plan: t.plan ?? view?.tactic.plans[t.slot] }))}
             disabled={disabled}
             onSave={onChangePlan}
             onClose={() => setEditInstr(false)}

@@ -971,6 +971,9 @@ export default function ChatDialog({
                 <ChatFace who={speakers[i] ?? null} name={t.user ? (view.user_name?.trim() || "You") : (t.speaker?.split(" · ")[0] ?? (speakers[i] ? view.with_name : "The room"))} size={t.tone === "aside" ? 28 : 34} reaction={ringFor(t, speakers[i] ?? null)} />
                 <div className="turn-body">
                 <div className="bubble">
+                  {t.user && (t.addressed_to || t.speaker) && !t.text.trimStart().startsWith("@") && (
+                    <span className="bubble-to">To {t.addressed_to ?? t.speaker}</span>
+                  )}
                   {!t.user && t.speaker && <span className="speaker"><MentionText text={t.speaker} preferred={preferredNames} /></span>}
                   {t.tone && t.tone !== "aside" && t.tone !== "room" && (
                     <span className={`tone-pill tone-${t.tone}`} title={t.user ? `Your tone: ${t.tone}` : `Emotion / tone: ${t.tone}`}>
@@ -1060,6 +1063,11 @@ export default function ChatDialog({
                 <ChatFace who={{ kind: "user" }} name={view?.user_name?.trim() || "You"} size={34} reaction={null} />
                 <div className="turn-body">
                   <div className="bubble">
+                    {room?.pinned && !pendingUserTurn.trimStart().startsWith("@") && (
+                      <span className="bubble-to">
+                        To {room.members.find((m) => sameWho(m.who, room.pinned))?.name ?? view?.with_name}
+                      </span>
+                    )}
                     <MentionText text={pendingUserTurn} preferred={preferredNames} />
                   </div>
                 </div>

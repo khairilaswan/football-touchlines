@@ -6,14 +6,17 @@ import type {
   LivePlayer,
   LiveSnapshot,
   MatchCommand,
+  OpponentPlayer,
   Position,
   Slot,
   SlotPlan,
+  TacticView,
 } from "../../../types";
 import { api } from "../../../api";
-import { PlanEditor, roleShort } from "../tactics/controls";
+import { roleShort } from "../tactics/controls";
 import { toBoard } from "../tactics/ShapeBoard";
 import TacticsV3Instructions from "../tactics/TacticsV3Instructions";
+import { RolePopoverV3 } from "../tactics/TacticsV3Popovers";
 import {
   countActiveRailItems,
   structuredInPossession,
@@ -120,8 +123,12 @@ export default function InMatchTacticsV3({
   const [phaseTab, setPhaseTab] = useState<PhaseTab>(initialPhase);
   const [editingInstructions, setEditingInstructions] = useState(false);
   const [savedNames, setSavedNames] = useState<string[]>([]);
+  const [tacticView, setTacticView] = useState<TacticView | undefined>(undefined);
   useEffect(() => {
-    api.tacticView().then((v) => setSavedNames(v.saved)).catch(() => setSavedNames([]));
+    api.tacticView().then((v) => {
+      setSavedNames(v.saved);
+      setTacticView(v);
+    }).catch(() => setSavedNames([]));
   }, []);
 
   // --- Staged tactical state (atomic Undo / Cancel / Confirm Changes) ---
@@ -355,6 +362,42 @@ export default function InMatchTacticsV3({
   const railPhaseIcon = phaseTab === "oop" ? "🛡" : phaseTab === "transition" ? "⇄" : "⚽";
 
   const editedLivePlayer = editingPlayer != null ? byPitchId.get(editingPlayer) : undefined;
+  const editedSlotIndex = useMemo(() => {
+    if (!editedLivePlayer) return 0;
+    const idx = assignment.indexOf(editedLivePlayer.id);
+    return idx >= 0 ? idx : 0;
+  }, [editedLivePlayer, assignment]);
+
+  const liveTeammates = useMemo(
+    () =>
+      assignment
+        .map((pid, idx) => {
+          const lp = pid != null ? byPitchId.get(pid) : undefined;
+          const sl = displaySlots[idx];
+          if (!lp || !sl) return null;
+          return {
+            slot: idx,
+            label: `${spotLabel(sl.x, sl.y, sl.position)} · ${surname(lp.id)}`,
+            plan: effectivePlan(lp),
+          };
+        })
+        .filter((x): x is { slot: number; label: string; plan: SlotPlan } => x !== null),
+    [assignment, byPitchId, displaySlots, roleEdits],
+  );
+
+  const liveOpponents: OpponentPlayer[] = useMemo(
+    () =>
+      snapshot.players
+        .filter((p) => p.team !== side && p.on_pitch)
+        .map((p) => ({
+          id: p.id,
+          name: name(p.id),
+          position: p.position,
+          ability: Math.round(p.rating * 10),
+          foot: "right" as const,
+        })),
+    [snapshot.players, side, name],
+  );
 
   return (
     <div className="v3t-root imt-root">
@@ -747,31 +790,27 @@ export default function InMatchTacticsV3({
 
       {/* ==================== PLAYER ROLE & INSTRUCTIONS POPOVER ==================== */}
       {editedLivePlayer && (
-        <div className="v3t-pop-backdrop" onMouseDown={(e) => e.target === e.currentTarget && setEditingPlayer(null)}>
-          <div className="v3t-pop imt-role-pop" role="dialog" aria-label="Edit player role">
-            <header className="row spread" style={{ marginBottom: 10 }}>
-              <strong>
-                {name(editedLivePlayer.id)} ({editedLivePlayer.position}) — Role &amp; Instructions
-              </strong>
-              <button type="button" className="secondary small" onClick={() => setEditingPlayer(null)}>
-                Done
-              </button>
-            </header>
-            <PlanEditor
-              plan={effectivePlan(editedLivePlayer)}
-              roles={catalogue.roles}
-              defaults={catalogue.defaults}
-              position={editedLivePlayer.position}
-              oopPosition={editedLivePlayer.oop_slot.position}
-              onChange={(next) =>
-                setRoleEdits((prev) => ({
-                  ...prev,
-                  [editedLivePlayer.id]: next,
-                }))
-              }
-            />
-          </div>
-        </div>
+        <RolePopoverV3
+          slotIndex={editedSlotIndex}
+          slot={editedLivePlayer.ip_slot}
+          oopSlot={editedLivePlayer.oop_slot}
+          player={{ id: editedLivePlayer.id, name: name(editedLivePlayer.id) }}
+          plan={effectivePlan(editedLivePlayer)}
+          catalogue={catalogue}
+          view={tacticView}
+          teamInstructions={instr}
+          disabled={applying}
+          initialPhase={phaseTab === "oop" ? "oop" : "ip"}
+          teammates={liveTeammates}
+          opponents={liveOpponents}
+          onChangePlan={(next) =>
+            setRoleEdits((prev) => ({
+              ...prev,
+              [editedLivePlayer.id]: next,
+            }))
+          }
+          onClose={() => setEditingPlayer(null)}
+        />
       )}
     </div>
   );

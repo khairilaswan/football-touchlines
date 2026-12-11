@@ -2304,7 +2304,7 @@ pub fn prepare_led_with_context(
     }
     let mentioned = with_mentions(world, career, &career.talk.conversations[i], clean_text);
     let a = resolve_approach(&mentioned, clean_text, approach);
-    let addr = super::room::address(world, career, &mentioned, clean_text, a);
+    let addr = super::room::address_with_film(world, career, &mentioned, clean_text, a, screen_ctx.and_then(|c| c.film_moment.as_ref()));
     let conv = &seated(&mentioned, addr.as_ref().map(|x| x.speaker));
     let o = resolve(world, career, conv, a);
     let said = user_line(conv, clean_text, a);
@@ -2363,7 +2363,7 @@ fn prepare_ai_led(
     // for multi-person room routing & asides (C1.2).
     let a = approach.unwrap_or(Approach::Other);
     let room_a = resolve_approach(&mentioned, text, approach);
-    let addr = super::room::address(world, career, &mentioned, text, room_a);
+    let addr = super::room::address_with_film(world, career, &mentioned, text, room_a, screen_ctx.and_then(|c| c.film_moment.as_ref()));
     let conv = &seated(&mentioned, addr.as_ref().map(|x| x.speaker));
     let said = user_line(conv, text, a);
     // Only used if the model fails: then the game's own rules run instead.
@@ -2676,7 +2676,7 @@ pub fn apply_led_with_context(
     career.talk.conversations[i].mentions = mentioned.mentions.clone();
     let a = if led { approach.unwrap_or(Approach::Other) } else { resolve_approach(&mentioned, clean_text, approach) };
     let room_a = resolve_approach(&mentioned, clean_text, approach);
-    let addr = super::room::address(world, career, &mentioned, clean_text, room_a);
+    let addr = super::room::address_with_film(world, career, &mentioned, clean_text, room_a, screen_ctx.and_then(|c| c.film_moment.as_ref()));
     let speaker = addr.as_ref().map(|x| x.speaker);
     let aside = addr.as_ref().and_then(|ad| super::room::aside(world, career, &mentioned, ad, clean_text, room_a));
     let conv = seated(&mentioned, speaker);
@@ -3455,13 +3455,20 @@ pub fn apply_led_with_context(
             c.used.push(a);
         }
         super::quick::update_resolution(c, v_resolved.as_deref(), a, &o, made_promise_or_action, &said_lower);
+        let user_addressed_to = if c.room.is_some() {
+            addr.as_ref()
+                .filter(|ad| !ad.group && (ad.how.personal() || matches!(ad.how, super::room::How::Subject)))
+                .map(|_| conv.with_name.clone())
+        } else {
+            None
+        };
         c.turns.push(Turn {
             user: true,
             text: said,
             tone: user_tone.map(str::to_string),
             by_ai: false,
             note: None,
-            speaker: None,
+            speaker: user_addressed_to,
             pace: None,
             mood: None,
             deltas: Vec::new(),

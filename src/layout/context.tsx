@@ -26,6 +26,7 @@ export interface CareerModuleContextValue {
   onDeadlineDay: () => void;
   onOpenAnalytics: (section: string, sub: string, args: Record<string, unknown>) => void;
   onWatchSaved: (m: { played: PlayedMatch; info: SavedMatchInfo }) => void;
+  onWatchLast?: (played: PlayedMatch) => void;
   onReadKickfeed: () => void;
 }
 

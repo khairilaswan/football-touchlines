@@ -360,6 +360,20 @@ fn names_of(world: &World, career: &Career, who: Who) -> Vec<String> {
 
 /// Who answers the player's line in a meeting. None outside a meeting.
 pub fn address(world: &World, career: &Career, conv: &Conversation, text: &str, a: Approach) -> Option<Addressed> {
+    address_with_film(world, career, conv, text, a, None)
+}
+
+/// Film-aware variant of [`address`]: routes attached Coach's Tape clips or minute-specific
+/// questions to the clip's actor (if present) and prevents unused bench players from answering
+/// questions about on-pitch match moments.
+pub fn address_with_film(
+    world: &World,
+    career: &Career,
+    conv: &Conversation,
+    text: &str,
+    a: Approach,
+    film_ref: Option<&super::film::FilmMomentRef>,
+) -> Option<Addressed> {
     let room = conv.room.as_ref()?;
     let live: Vec<usize> = room.members.iter().enumerate().filter(|(_, m)| !m.left).map(|(i, _)| i).collect();
     if live.is_empty() {
@@ -427,6 +441,14 @@ pub fn address(world: &World, career: &Career, conv: &Conversation, text: &str, 
             return Some(Addressed { speaker: i, how: How::Pinned, referenced, group: false });
         }
     }
+    // 2b. Attached Coach's Tape clip or referenced match-minute decision actor.
+    if !group {
+        if let Some(actor_id) = super::film::clip_actor_for_text(world, career, text, film_ref) {
+            if let Some(i) = live.iter().copied().find(|&i| room.members[i].who == Who::Player(actor_id)) {
+                return Some(Addressed { speaker: i, how: How::Subject, referenced, group: false });
+            }
+        }
+    }
     // 3. The flow: a follow-up to whoever the player was just talking to, or
     //    an answer to the question someone just asked.
     if !group {
@@ -472,8 +494,18 @@ pub fn address(world: &World, career: &Career, conv: &Conversation, text: &str, 
     }
     // 5. To the room: whoever has most to say answers, the lead more often
     //    than not, but not every time. Someone just talked about is keen to
-    //    answer.
-    let i = voice(world, career, conv, &live, &referenced, a);
+    //    answer. On match-film questions, restrict to players who actually played.
+    let pool: Vec<usize> = if let Some(played_ids) = super::film::match_participants(career, text, film_ref) {
+        let played_live: Vec<usize> = live
+            .iter()
+            .copied()
+            .filter(|&i| matches!(room.members[i].who, Who::Player(id) if played_ids.contains(&id)))
+            .collect();
+        if played_live.is_empty() { live.clone() } else { played_live }
+    } else {
+        live.clone()
+    };
+    let i = voice(world, career, conv, &pool, &referenced, a);
     let how = if live.len() > 1 && (group || matches!(room.base, Kind::Team)) { How::Group } else { How::Lead };
     Some(Addressed { speaker: i, how, referenced, group })
 }

@@ -3,7 +3,8 @@ import ConditionsStrip from "../../components/ConditionsStrip";
 import { api } from "../../api";
 import type { Catalogue, ConfrontView, Id, Incident, LiveSnapshot, LiveStart, MatchCommand, MatchEvent, Note, PeriodMark, PlayedMatch, TableView, TeamStats } from "../../types";
 import Tabs from "../../ui/Tabs";
-import { clash, eventMinute, ink } from "./MatchScreen";
+import { eventMinute, ink } from "./MatchScreen";
+import { resolveAwayKit } from "./live/kitColors";
 import { roleShort } from "./tactics/controls";
 import {
   createOfficialsState,
@@ -1011,8 +1012,9 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
         if (i >= 0) slots[i] = e.kind.on;
       }
     }
-    const awayPrimary = clash(home.kit_primary, away.kit_primary) ? away.kit_secondary : away.kit_primary;
-    const awaySecondary = awayPrimary === away.kit_primary ? away.kit_secondary : away.kit_primary;
+    const resolvedAway = resolveAwayKit(home.kit_primary, away.kit_primary, away.kit_secondary);
+    const awayPrimary = resolvedAway.primary;
+    const awaySecondary = resolvedAway.secondary;
     // uiR sizes what is laid over play (bubbles, labels, lines, clicks), r the
     // people themselves: 1.25 m in Broadcast, 0.8 m in Realistic.
     const uiR = Math.max(6, 1.25 * sx);
@@ -2141,7 +2143,7 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
       prevA = Math.max(prevA, s.stats[1].xg);
     }
     const maxVal = Math.max(0.35, ...homeBars, ...awayBars);
-    const awayColor = clash(home.kit_primary, away.kit_primary) ? away.kit_secondary : away.kit_primary;
+    const awayColor = resolveAwayKit(home.kit_primary, away.kit_primary, away.kit_secondary).primary;
     const goalsSoFar = shownEvents.filter((e) => e.kind.type === "goal");
 
     return (
@@ -2505,7 +2507,10 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
         </div>
         <div className="team">
           {away.name}
-          <span className="kit-dot" style={{ background: away.kit_primary, borderColor: away.kit_secondary }} />
+          {(() => {
+            const awayKit = resolveAwayKit(home.kit_primary, away.kit_primary, away.kit_secondary);
+            return <span className="kit-dot" style={{ background: awayKit.primary, borderColor: awayKit.secondary }} />;
+          })()}
           <div className="scorers">{scorers(1).join(", ")}</div>
         </div>
         <div className="live-top-actions">

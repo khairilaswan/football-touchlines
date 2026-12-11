@@ -127,7 +127,10 @@ export function PressHeadlines({ presser }: { presser: Presser }) {
   if (presser.headlines.length === 0) return null;
   return (
     <div className="headlines">
-      <h4>Tomorrow's papers</h4>
+      <div className="headlines-head">
+        <h4>Tomorrow's papers</h4>
+        <span className="small muted">Published to your News feed · Reporters remember these quotes</span>
+      </div>
       <div className="papers">
         {presser.headlines.map((h: Headline, i) => (
           <article key={i} className={`paper tone-${h.tone}`}>
@@ -136,7 +139,7 @@ export function PressHeadlines({ presser }: { presser: Presser }) {
               <span className="small muted">{h.medium}</span>
             </header>
             <h3>{h.text}</h3>
-            {h.quote && <p className="small muted">“{h.quote.length > 120 ? `${h.quote.slice(0, 120)}…` : h.quote}”</p>}
+            {h.quote && <p className="paper-quote">“{h.quote.length > 120 ? `${h.quote.slice(0, 120)}…` : h.quote}”</p>}
             {h.by_ai && (
               <span className="ai-mark" title="Worded by the AI">
                 AI

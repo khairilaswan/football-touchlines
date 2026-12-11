@@ -917,6 +917,7 @@ export default function CareerScreen({
     onDeadlineDay: () => setDeadlineOpen(true),
     onOpenAnalytics: openAnalytics,
     onWatchSaved: (m: { played: PlayedMatch; info: SavedMatchInfo }) => setOverlay({ kind: "match", played: m.played, watch: true, saved: m.info }),
+    onWatchLast: (played: PlayedMatch) => setOverlay({ kind: "match", played, watch: true }),
     onReadKickfeed: () => {
       void api.careerHeader().then(setHeader);
     },

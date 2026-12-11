@@ -110,6 +110,18 @@ pub struct TapeHighlight {
     /// 1 = notable, 2 = important, 3 = critical coaching moment.
     pub severity: u8,
     pub can_mediate: bool,
+    /// Actor pitch position normalized `(x, y)` in `0..=1` (attacking left -> right).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub actor_pos: Option<[f32; 2]>,
+    /// Unmarked teammate / target pitch position normalized `(x, y)` in `0..=1`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target_pos: Option<[f32; 2]>,
+    /// Nearest defender distance to the open target in metres.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub open_space_m: Option<f32>,
+    /// Short action label (`"shot"`, `"pass"`, `"dribble"`, `"cross"`, `"key_pass"`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub action_kind: Option<String>,
 }
 
 /// Maps one of the 22 replay slots to player info for the 2D Telestrator.
@@ -329,13 +341,43 @@ fn mentions_match_decision(text: &str) -> bool {
     (has_match && has_action) || l.contains("why didn't you pass") || l.contains("why didnt you pass") || l.contains("why did you shoot") || l.contains("was unmarked") || l.contains("wide open")
 }
 
+fn asks_about_on_ball(text: &str) -> bool {
+    let l = text.to_lowercase();
+    l.contains("pass")
+        || l.contains("passed")
+        || l.contains("passing")
+        || l.contains("shoot")
+        || l.contains("shot")
+        || l.contains("square")
+        || l.contains("cutback")
+        || l.contains("cross")
+        || l.contains("dribble")
+        || l.contains("unmarked")
+        || l.contains("wide open")
+        || l.contains("on the ball")
+}
+
 fn asks_about_off_ball(text: &str) -> bool {
     let l = text.to_lowercase();
+    // Never treat an explicit passing/shooting question (e.g. "Why didn't you pass... He was unmarked")
+    // as an off-ball jogging/marking complaint.
+    if asks_about_on_ball(&l)
+        && !(l.contains("track back") || l.contains("jogging") || l.contains("switched off") || l.contains("work rate"))
+    {
+        return false;
+    }
     l.contains("track back")
         || l.contains("tracking")
         || l.contains("jogging")
         || l.contains("switched off")
-        || l.contains("mark")
+        || l.contains("not marking")
+        || l.contains("failed to mark")
+        || l.contains("didn't mark")
+        || l.contains("didnt mark")
+        || l.contains("tight marking")
+        || l.contains("lost your man")
+        || l.contains("lost his man")
+        || l.contains("lost your marker")
         || l.contains("closing down")
         || l.contains("press")
         || l.contains("run back")
@@ -733,8 +775,10 @@ pub fn analyze_turn(
         }
     }
 
-    // 5. Off-the-ball tracking / defending check when manager asks about off-ball work.
-    if asks_about_off_ball(text) {
+    // 5. Off-the-ball tracking / defending check when manager asks about off-ball work
+    // (skip when a passing-lane clip with target_id is attached or an on-ball decision question is asked).
+    let has_passing_ref = film_ref.and_then(|r| r.target_id).is_some();
+    if asks_about_off_ball(text) && !has_passing_ref {
         if let Some(ref rc) = ring_info {
             let verdict = if rc.actor_jogged_defending {
                 FilmVerdict::OffBallLapse
@@ -1499,6 +1543,10 @@ pub fn match_film_view(world: &World, career: &Career, fixture_id: Option<u32>) 
                     starter_question: format!("Brilliant finish at minute {} — loved how you took that chance.", dm.minute),
                     severity: 1,
                     can_mediate: false,
+                    actor_pos: Some([dm.actor_pos.0, dm.actor_pos.1]),
+                    target_pos: None,
+                    open_space_m: None,
+                    action_kind: Some("shot".into()),
                 },
             ));
             continue;
@@ -1533,10 +1581,22 @@ pub fn match_film_view(world: &World, career: &Career, fixture_id: Option<u32>) 
                         ),
                         severity: if xg_gap >= 0.12 { 3 } else { 2 },
                         can_mediate: true,
+                        actor_pos: Some([dm.actor_pos.0, dm.actor_pos.1]),
+                        target_pos: Some([best_opt.pos.0, best_opt.pos.1]),
+                        open_space_m: Some(best_opt.nearest_opp_dist),
+                        action_kind: Some("shot".into()),
                     },
                 ));
             } else if !is_shot && !dm.succeeded && best_opt.nearest_opp_dist >= 4.2 {
                 let weight = 2.4 + best_opt.receiver_xg * 4.0 + (best_opt.nearest_opp_dist / 10.0);
+                let act_kind = match dm.action {
+                    DecisionAction::Shot => "shot",
+                    DecisionAction::Pass => "pass",
+                    DecisionAction::Cross => "cross",
+                    DecisionAction::Dribble => "dribble",
+                    DecisionAction::Hold => "hold",
+                    DecisionAction::Clear => "clear",
+                };
                 scored.push((
                     weight,
                     TapeHighlight {
@@ -1563,6 +1623,10 @@ pub fn match_film_view(world: &World, career: &Career, fixture_id: Option<u32>) 
                         ),
                         severity: 2,
                         can_mediate: true,
+                        actor_pos: Some([dm.actor_pos.0, dm.actor_pos.1]),
+                        target_pos: Some([best_opt.pos.0, best_opt.pos.1]),
+                        open_space_m: Some(best_opt.nearest_opp_dist),
+                        action_kind: Some(act_kind.into()),
                     },
                 ));
             }
@@ -1591,6 +1655,10 @@ pub fn match_film_view(world: &World, career: &Career, fixture_id: Option<u32>) 
                     starter_question: format!("Great vision to find {} at minute {} — keep playing those balls.", surname(&shooter_name), ch.minute),
                     severity: 1,
                     can_mediate: false,
+                    actor_pos: None,
+                    target_pos: None,
+                    open_space_m: None,
+                    action_kind: Some("key_pass".into()),
                 },
             ));
         }
@@ -1623,6 +1691,67 @@ pub fn match_film_view(world: &World, career: &Career, fixture_id: Option<u32>) 
         slot_players,
         active_imprints,
     }
+}
+
+/// Identifies which player should answer a match-film question in a multi-person room
+/// (e.g. when a Coach's Tape clip is attached or a match minute is referenced without `@mention`).
+pub fn clip_actor_for_text(
+    world: &World,
+    career: &Career,
+    text: &str,
+    film_ref: Option<&FilmMomentRef>,
+) -> Option<Id> {
+    if let Some(id) = film_ref.and_then(|r| r.actor_id).filter(|&id| id > 0) {
+        return Some(id);
+    }
+    let m = find_match(career, film_ref.and_then(|r| r.fixture_id))?;
+    let detail = m.detail.as_deref()?;
+    let (minute, window) = parse_minute_window(text, m)?;
+    let lo = minute.saturating_sub(window);
+    let hi = minute.saturating_add(window);
+    let lower = text.to_lowercase();
+
+    let mut candidates: Vec<&DecisionMoment> = detail
+        .decisions
+        .iter()
+        .filter(|d| d.team == 0 && d.minute >= lo && d.minute <= hi)
+        .collect();
+    if candidates.is_empty() {
+        return None;
+    }
+    candidates.sort_by_key(|d| d.minute.abs_diff(minute));
+
+    // If the manager asks "Why didn't you pass to <Target> at minute X?", prefer the decision
+    // where <Target> was an open teammate option (not the actor themselves).
+    for dm in &candidates {
+        let matches_open_target = dm.open_teammates.iter().any(|opt| {
+            let full = player_name(world, career, opt.id).to_lowercase();
+            let sur = surname(&full);
+            (full.len() >= 3 && lower.contains(&full)) || (sur.len() >= 3 && lower.contains(&sur))
+        });
+        if matches_open_target {
+            return Some(dm.actor_id);
+        }
+    }
+    Some(candidates[0].actor_id)
+}
+
+/// Returns the player IDs who actually played in the referenced match whenever the manager's
+/// line discusses match film or a specific minute, so unused subs aren't picked to answer.
+pub fn match_participants(
+    career: &Career,
+    text: &str,
+    film_ref: Option<&FilmMomentRef>,
+) -> Option<Vec<Id>> {
+    let m = find_match(career, film_ref.and_then(|r| r.fixture_id))?;
+    let is_film_turn = film_ref.is_some()
+        || parse_minute_window(text, m).is_some()
+        || mentions_match_decision(text);
+    if !is_film_turn {
+        return None;
+    }
+    let played: Vec<Id> = m.players.iter().filter(|p| p.minutes > 0).map(|p| p.id).collect();
+    if played.is_empty() { None } else { Some(played) }
 }
 
 /// Post-match lifecycle hook:

@@ -76,6 +76,7 @@ export default function ScreenRenderer({ screenKey }: { screenKey: Tab }) {
     onDeadlineDay,
     onOpenAnalytics,
     onWatchSaved,
+    onWatchLast,
     onReadKickfeed,
   } = ctx;
 
@@ -112,7 +113,7 @@ export default function ScreenRenderer({ screenKey }: { screenKey: Tab }) {
           onLogo={(c) => window.dispatchEvent(new CustomEvent("fsw-studio-open", { detail: { target: { kind: "sponsor", id: c.id } } }))}
         />
       )}
-      {screenKey === "saved" && <SavedMatchesPanel refresh={refresh} onWatch={onWatchSaved} />}
+      {screenKey === "saved" && <SavedMatchesPanel refresh={refresh} onWatch={onWatchSaved} onWatchLast={onWatchLast} />}
       {screenKey === "club" && <ClubPanel refresh={refresh} header={header} onChange={onChange} />}
       {screenKey === "history" && <HistoryPanel refresh={refresh} />}
       {screenKey === "people" && <PeoplePanel refresh={refresh} />}

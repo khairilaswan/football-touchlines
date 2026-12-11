@@ -131,3 +131,112 @@ export function highlightsForPlayer(film: MatchFilmView | null, playerId: Id): T
   const direct = film.highlights.filter((h) => h.actor_id === playerId || h.target_id === playerId);
   return direct.length > 0 ? direct : film.highlights;
 }
+
+export interface ReplayWindow {
+  startFrame: number;
+  focusFrame: number;
+  endFrame: number;
+}
+
+/**
+ * Converts a match minute + second into a replay frame window `[startFrame, focusFrame, endFrame]`
+ * using the replay's period markers and FPS.
+ */
+export function minuteToReplayWindow(
+  periods: { start_minute: number; length_minutes: number; frame: number }[],
+  fps: number,
+  totalFrames: number,
+  minute: number,
+  second = 0,
+  leadSeconds = 4,
+  trailSeconds = 5,
+): ReplayWindow {
+  if (totalFrames <= 0 || fps <= 0) {
+    return { startFrame: 0, focusFrame: 0, endFrame: 0 };
+  }
+  const safeMin = Math.max(0, minute);
+  const safeSec = Math.max(0, Math.min(59, second));
+
+  // Find the matching period mark (e.g. 1st half starts at 0', 2nd half starts at 45').
+  let mark = periods[0];
+  for (const p of periods) {
+    if (p.start_minute <= safeMin) {
+      mark = p;
+    }
+  }
+  const focusRaw = mark
+    ? mark.frame + ((safeMin - mark.start_minute) * 60 + safeSec) * fps
+    : (safeMin * 60 + safeSec) * fps;
+
+  const focusFrame = Math.max(0, Math.min(totalFrames - 1, Math.round(focusRaw)));
+  const startFrame = Math.max(0, focusFrame - Math.round(leadSeconds * fps));
+  const endFrame = Math.min(totalFrames - 1, focusFrame + Math.round(trailSeconds * fps));
+  return { startFrame, focusFrame, endFrame };
+}
+
+export interface ThumbnailGeometry {
+  actor: { x: number; y: number };
+  target: { x: number; y: number } | null;
+  shotGoal: { x: number; y: number } | null;
+  openSpaceM: number | null;
+  isPositive: boolean;
+}
+
+/**
+ * Produces normalized SVG coordinates (0..100 x, 0..64 y) for a Coach's Tape
+ * mini-pitch thumbnail. Uses real engine coordinates when present, and derives
+ * clean deterministic tactical zone defaults if viewing legacy data.
+ */
+export function buildThumbnailGeometry(h: TapeHighlight): ThumbnailGeometry {
+  const clamp01 = (v: number) => Math.max(0.08, Math.min(0.94, v));
+  const toSvg = ([nx, ny]: [number, number]) => ({
+    x: 6 + clamp01(nx) * 88,
+    y: 4 + clamp01(ny) * 56,
+  });
+
+  // Fallback normalized positions if backend didn't attach coordinates yet.
+  const detailLower = h.detail.toLowerCase();
+  const yFromText = detailLower.includes("left")
+    ? 0.24
+    : detailLower.includes("right")
+      ? 0.76
+      : 0.48;
+  const fallbackActor: [number, number] =
+    h.category === "wasteful_shot"
+      ? [0.76, yFromText]
+      : h.category === "standout_play"
+        ? [0.80, 0.46]
+        : [0.64, yFromText < 0.5 ? 0.64 : 0.36];
+  const fallbackTarget: [number, number] | null = h.target_name
+    ? [
+        h.category === "wasteful_shot" ? 0.84 : 0.78,
+        yFromText < 0.5 ? 0.24 : 0.74,
+      ]
+    : null;
+
+  const actor = toSvg(h.actor_pos ?? fallbackActor);
+  const target = h.target_pos
+    ? toSvg(h.target_pos)
+    : fallbackTarget
+      ? toSvg(fallbackTarget)
+      : null;
+
+  const isShot = h.category === "wasteful_shot" || h.action_kind === "shot";
+  const shotGoal = isShot ? { x: 96, y: 32 } : null;
+
+  return {
+    actor,
+    target,
+    shotGoal,
+    openSpaceM: h.open_space_m ?? null,
+    isPositive: h.category === "standout_play",
+  };
+}
+
+/** Clearer film-room credibility prefix so players immediately know what the badge measures. */
+export function formatCredibilityText(label: string): string {
+  const trimmed = label.trim();
+  if (!trimmed) return "Film credibility: Unproven";
+  return `Film credibility: ${trimmed}`;
+}
+
