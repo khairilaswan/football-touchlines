@@ -299,7 +299,7 @@ fn main() {
             "heavy touches",
             "deflections",
             "headers won",
-            "",
+            "heavy touches kept",
             "own goals",
             "",
             "short passes to a teammate",
