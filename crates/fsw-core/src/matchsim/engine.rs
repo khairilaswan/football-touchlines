@@ -697,6 +697,11 @@ crate::knobs! {
     STAND_FOUL: f32 = 0.1;
     /// ...and wins the ball this much less often.
     STAND_WIN: f32 = 0.1;
+    /// ...but when he does not win it he is left beaten this share as often
+    /// as one who went to ground: he stays in front of the man.
+    STAND_BEATEN: f32 = 0.35;
+    /// DIAG 1 = real xT grid for threat.
+    XT_REAL: f32 = 0.0;
     /// Calibration: how often a foul is a card.
     CARD_RATE: f32 = 1.0;
     /// Seconds over which a player's misreading of an option fades while
@@ -758,6 +763,20 @@ crate::knobs! {
     /// keeping it). A risky pass or run that loses it costs that, as well as
     /// what the other side then has.
     POSS_WORTH: f32 = 0.75;
+    /// Share of shots that do not score after which the side still has the
+    /// ball (a corner, a rebound or a block falling to a team-mate). The
+    /// rest give it away, and a shot pays for that like a pass that is
+    /// lost: POSS_WORTH of what the side had in the ball where he shot.
+    /// Measured: 18% of shots that do not score leave the shooting side
+    /// with the next ball (192 matches, Dec 2026).
+    SHOT_KEEP: f32 = 0.18;
+    /// How a shooter reads his chance: xG x (this + SHOT_READ_SKILL x his
+    /// finishing, or long shots from beyond 18 m). Fitted to what shooters
+    /// actually score against xG by skill (about 0.85 below 70, 1.0 at 75,
+    /// 1.05 at 85), so he reads the chance he really has.
+    SHOT_READ_BASE: f32 = 0.4;
+    /// See SHOT_READ_BASE.
+    SHOT_READ_SKILL: f32 = 0.75;
 }
 
 pub(crate) mod injury_risk {
@@ -803,6 +822,7 @@ struct Agent {
     on_pitch: bool,
     yellow: u8,
     beaten_timer: f32,
+    pub(super) diag_role: u8,
     /// Seconds until this player may attempt another tackle.
     tackle_cd: f32,
     stats: Line,
@@ -1345,6 +1365,7 @@ impl Engine {
                     on_pitch: true,
                     yellow: 0,
                     beaten_timer: 0.0,
+                    diag_role: 0,
                     tackle_cd: 0.0,
                     stats: Line { rating: 6.0, ..Line::default() },
                     minutes_from: 0.0,
@@ -2012,8 +2033,28 @@ impl Engine {
 
     /// Threat of having the ball at a point, for a team: rises sharply near goal.
     fn threat(&self, team: usize, p: (f32, f32)) -> f32 {
+        if XT_REAL() > 0.5 {
+            return self.xt(team, p);
+        }
         let d = dist(p, self.goal_centre(team));
         0.015 + 0.32 * (-d / 13.0).exp()
+    }
+
+    fn xt(&self, team: usize, p: (f32, f32)) -> f32 {
+        const COL: [f32; 12] = [0.00941, 0.01083, 0.01017, 0.01132, 0.01263, 0.01485, 0.0169, 0.01997, 0.02385, 0.03511, 0.10805, 0.25745];
+        const ROWS: [[f32; 12]; 4] = [
+            [0.00638, 0.0078, 0.00845, 0.00978, 0.01126, 0.01248, 0.01474, 0.01745, 0.02122, 0.02756, 0.03485, 0.03793],
+            [0.0075, 0.00879, 0.00942, 0.01059, 0.01215, 0.01385, 0.01612, 0.0187, 0.02402, 0.02953, 0.04067, 0.04648],
+            [0.00888, 0.00978, 0.01001, 0.0111, 0.01269, 0.01429, 0.01686, 0.01935, 0.02412, 0.02855, 0.05491, 0.06443],
+            COL,
+        ];
+        let fx = (self.to_frac(team, p.0) * 12.0 - 0.5).clamp(0.0, 11.0);
+        let fy = ((0.5 - (p.1 / self.width() - 0.5).abs()) * 8.0 - 0.5).clamp(0.0, 3.0);
+        let (c0, r0) = (fx.floor() as usize, fy.floor() as usize);
+        let (c1, r1) = ((c0 + 1).min(11), (r0 + 1).min(3));
+        let (tx, ty) = (fx - c0 as f32, fy - r0 as f32);
+        let row = |r: usize| ROWS[r][c0] * (1.0 - tx) + ROWS[r][c1] * tx;
+        row(r0) * (1.0 - ty) + row(r1) * ty
     }
 
     fn pressure(&self, i: usize, radius: f32) -> f32 {
@@ -2352,7 +2393,7 @@ impl Engine {
             // same currency as a pass: the chance the move ends in a goal.
             // His foot, his finishing and his mentality colour the reading;
             // nothing scales shots down as a whole.
-            let mut u = if xg < min_xg { -1.0 } else { xg * foot * (0.75 + 0.6 * skill) * (0.9 + 0.3 * mentality) };
+            let mut u = if xg < min_xg { -1.0 } else { xg * foot * (SHOT_READ_BASE() + SHOT_READ_SKILL() * skill) * (0.9 + 0.3 * mentality) };
             if u > 0.0 {
                 u *= b.shoot;
                 match instr.shots {
@@ -2375,6 +2416,10 @@ impl Engine {
                 if imprint_shot_bias != 0.0 && (d_goal > 15.0 || xg < 0.14) {
                     u *= 1.0 + imprint_shot_bias;
                 }
+                // A shot that does not go in usually gives the ball away,
+                // the same as a pass that is lost: it pays what the side
+                // had in the ball here, in the same currency.
+                u -= (1.0 - xg.min(1.0)) * (1.0 - SHOT_KEEP()) * POSS_WORTH() * own_worth;
             }
             let mut rng = std::mem::replace(&mut self.rng, Rng::new(0));
             consider(&mut rng, u, 1, c, &mut best);
