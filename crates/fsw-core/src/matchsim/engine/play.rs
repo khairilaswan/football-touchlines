@@ -43,15 +43,6 @@ crate::knobs! {
     JOG_SPEED: f32 = 3.0;
     /// Walking pace, for getting into place while the ball is dead.
     WALK_SPEED: f32 = 1.0;
-    /// Metres from goal inside which a carrier with nobody in his line to
-    /// goal is met by the goal-side defender who can get across first.
-    BLOCK_ZONE: f32 = 24.0;
-    /// Metres in front of the carrier, on his line to goal, that defender
-    /// aims for: close enough to block the shot.
-    BLOCK_GAP: f32 = 1.8;
-    /// How far off the line from the ball to goal a defender can stand and
-    /// still be in the way of a shot, metres.
-    BLOCK_WIDTH: f32 = 1.0;
     /// Seconds an off-ball player gives himself to reach his spot in the
     /// shape when the ball is at his feet; he has longer the further away
     /// the ball is (SHAPE_BALL_PACE), so far from it he jogs across.
@@ -3146,46 +3137,6 @@ impl Engine {
         let free_kick = std::mem::take(&mut self.shot_free_kick);
         let first_time = std::mem::take(&mut self.first_time);
         let xg_stat = if penalty { xg } else { self.xg_stat(c, header, free_kick) };
-        if std::env::var("DIAG_SHOT").is_ok() && !penalty && !free_kick {
-            let p = self.pos(c);
-            let goal = self.goal_centre(team);
-            let d = dist(p, goal);
-            let mut lane = 0;
-            let mut nearest = 99.0f32;
-            let mut goal_side = 0;
-            for o in self.on_pitch(1 - team) {
-                if self.agents[o].slot.position == GK {
-                    continue;
-                }
-                let op = self.pos(o);
-                nearest = nearest.min(dist(op, p));
-                let (sd, t) = segment_distance(op, p, goal);
-                if t > 0.02 && t < 0.98 && sd < 1.2 {
-                    lane += 1;
-                }
-                if dist(op, goal) < d {
-                    goal_side += 1;
-                }
-            }
-            let held = self.clock - self.held_at;
-            let mut near3: Vec<(f32, usize)> = self.on_pitch(1 - team).into_iter().filter(|&o| self.agents[o].slot.position != GK).map(|o| (dist(self.pos(o), p), o)).collect();
-            near3.sort_by(|a, b| a.0.total_cmp(&b.0));
-            let roles: String = near3
-                .iter()
-                .take(3)
-                .map(|&(dd, o)| {
-                    let a = &self.agents[o];
-                    let gsd = dist(self.pos(o), goal) < d;
-                    format!("{}:{:.1}:{}{}{}{}", a.diag_role, dd, if gsd { "g" } else { "-" }, if a.beaten_timer > 0.0 { "b" } else { "" }, if a.busy > 0.0 { "u" } else { "" }, if a.tackle_cd > 0.0 { "t" } else { "" })
-                })
-                .collect::<Vec<_>>()
-                .join(",");
-            let inbox = self.on_pitch(1 - team).into_iter().filter(|&o| self.agents[o].slot.position != GK && self.in_box(1 - team, self.pos(o))).count();
-            eprintln!(
-                "DIAG SHOT d={:.1} xg={:.3} hdr={} ft={} held={:.2} p2={:.2} near={:.1} lane={} gs={} box={} inbox={} roles={}",
-                d, xg_stat, header as u8, first_time as u8, held, self.pressure(c, 2.0), nearest, lane, goal_side, self.in_box(1 - team, p) as u8, inbox, roles
-            );
-        }
         self.stats[team].shots += 1;
         self.stats[team].xg += xg_stat;
         let id = self.agents[c].player.id;
@@ -3792,10 +3743,7 @@ impl Engine {
                 self.maybe_injure(c, if reckless { 0.014 } else if rough { 0.006 } else { 0.002 });
                 return;
             }
-            // On his feet he is rarely left behind: he stays in front of the
-            // man, which is why he chose it.
-            let beaten = clamp01(BEATEN() + 0.6 * (evade - tackle)) * if standing { STAND_BEATEN() } else { 1.0 };
-            if !self.rng.chance(f64::from(beaten)) {
+            if !self.rng.chance(f64::from(clamp01(BEATEN() + 0.6 * (evade - tackle)))) {
                 // Neither wins it: the defender stays on his feet and in
                 // the way, and the carrier has to think again.
                 // Late-game corner-flag shielding when protecting a narrow lead.
@@ -5147,33 +5095,6 @@ impl Engine {
                     pressers.insert(0, i);
                 }
             }
-            // Near goal, a carrier with nobody goal-side of him on the ball
-            // has a free run at the keeper: whoever is goal-side and can get
-            // across first leaves his man or his zone and steps into the line
-            // between the ball and the goal. The ball is the danger now.
-            if cd < BLOCK_ZONE() && !self.keeper_in_box(c) {
-                let in_front = |e: &Self, i: usize| dist(e.pos(i), own) < cd - 0.5 && e.agents[i].beaten_timer <= 0.0;
-                // Goal-side is not enough: a presser level with him or off to
-                // one side leaves the line to goal open.
-                let in_line = |e: &Self, i: usize| {
-                    let (sd, t) = segment_distance(e.pos(i), cp, own);
-                    t > 0.0 && sd < BLOCK_WIDTH() && e.agents[i].beaten_timer <= 0.0
-                };
-                if !self.on_pitch(def).into_iter().any(|i| self.agents[i].slot.position != GK && in_line(self, i)) {
-                    let (ux, uy) = ((own.0 - cp.0) / cd.max(0.1), (own.1 - cp.1) / cd.max(0.1));
-                    let gap = BLOCK_GAP().min(cd - 0.5).max(0.5);
-                    let spot = (cp.0 + ux * gap, cp.1 + uy * gap);
-                    let step = self
-                        .on_pitch(def)
-                        .into_iter()
-                        .filter(|&i| self.agents[i].slot.position != GK && !pressers.contains(&i) && in_front(self, i) && self.agents[i].busy <= 0.0)
-                        .map(|i| (self.reach_time(i, spot, CONTROL_REACH()) + (self.agents[i].react_at - self.clock).max(0.0), i))
-                        .min_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
-                    if let Some((_, i)) = step {
-                        pressers.insert(0, i);
-                    }
-                }
-            }
             // One presser and one cover go to the ball. More pressing brings
             // the cover in tighter, and sends the rest to cut off the
             // carrier's nearest passes rather than pile onto him.
@@ -5293,9 +5214,7 @@ impl Engine {
                 }
                 continue;
             }
-            self.agents[i].diag_role = 9;
             if let Some(&(_, p, pace)) = chase.iter().find(|c| c.0 == i) {
-                self.agents[i].diag_role = 1;
                 moves.push((i, p, pace));
                 continue;
             }
@@ -5315,7 +5234,6 @@ impl Engine {
                     let spot = (cp.0 + (own.0 - cp.0) / d * gap, cp.1 + (own.1 - cp.1) / d * gap + inside);
                     let cover_d = dist(self.pos(i), spot);
                     let cover_spd = if cover_d > 5.0 { max * 0.82 } else { (cover_d * 1.4).clamp(max * 0.35, max * 0.72) };
-                    self.agents[i].diag_role = 2;
                     moves.push((i, spot, cover_spd));
                     continue;
                 }
@@ -5330,7 +5248,6 @@ impl Engine {
                 let spot = (mid.0 + (own.0 - mid.0) / d * 1.0, mid.1 + (own.1 - mid.1) / d * 1.0);
                 let gap = dist(self.pos(i), spot);
                 let speed = if gap > 5.0 { max * (0.8 + 0.1 * self.attr(i, |a| a.work_rate)) } else { (gap * 1.4).clamp(max * 0.3, max * 0.7) };
-                self.agents[i].diag_role = 3;
                 moves.push((i, spot, speed));
                 continue;
             }
@@ -5437,7 +5354,6 @@ impl Engine {
                     } else {
                         base
                     };
-                    self.agents[i].diag_role = 4;
                     moves.push((i, spot, speed));
                     continue;
                 }
@@ -5446,7 +5362,6 @@ impl Engine {
             if let Some(&(_, o, gap)) = marks.iter().find(|m| m.0 == i) {
                 let spot = self.mark_spot(i, o, gap, caps[i]);
                 let speed = self.follow_pace(i, o, spot, max * 0.95);
-                self.agents[i].diag_role = 5;
                 moves.push((i, spot, speed));
                 continue;
             }
@@ -5478,7 +5393,6 @@ impl Engine {
                     }
                 }
             }
-            self.agents[i].diag_role = if loose.iter().any(|m| m.0 == i) { 6 } else { 7 };
             let mut target = match loose.iter().find(|m| m.0 == i) {
                 Some(&(_, o, gap)) => self.mark_spot(i, o, gap, caps[i]),
                 None => self.shape_target(i, !defending),
