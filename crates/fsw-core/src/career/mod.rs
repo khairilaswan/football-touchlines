@@ -1376,11 +1376,17 @@ pub fn play_match(world: &mut World, career: &mut Career, pack: &Pack, watch: bo
     // Always recorded, so the analysts can cut clips of the key moments;
     // the frames go to the screen only when the match is watched.
     let mut played = play_fixture(world, career, idx, true, true, force_assistant);
-    // The full recording stays in memory so the match can be saved.
-    career.last_match = Some(played.clone());
-    if !watch {
-        played.outcome.replay = None;
-        played.outcome.notes.clear();
+    // Instant results only return the report. Move the large tracks into
+    // the retained match so an unwatched match never duplicates them.
+    if watch {
+        career.last_match = Some(played.clone());
+    } else {
+        let replay = played.outcome.replay.take();
+        let notes = std::mem::take(&mut played.outcome.notes);
+        let mut retained = played.clone();
+        retained.outcome.replay = replay;
+        retained.outcome.notes = notes;
+        career.last_match = Some(retained);
     }
     agenda::settle_matchday_presence(world, career, &played.fixture, &presence);
     end_day(world, career, pack);

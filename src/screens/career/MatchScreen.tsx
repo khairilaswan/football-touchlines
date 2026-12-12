@@ -1,9 +1,11 @@
-import { sampleMatch, stageMatch } from "./live/matchFrame";
+import { clock, commentarySamples, minuteParts, presentMatch } from "./live/presentation";
+import { buildCommentary } from "./live/commentary";
+import { useCrowd } from "../../voice/useCrowd";
 import { useMatchView } from "./live/MatchView";
-import { drawPitch, fitPitch, createOfficialsState, pxScale } from "./live/pitchDraw";
+import { drawOfficials, drawPlayer2D, drawPitch, fitPitch, createOfficialsState, pxScale } from "./live/pitchDraw";
 import { useEffect, useMemo, useRef, useState } from "react";
 import ConditionsStrip from "../../components/ConditionsStrip";
-import type { Id, LastMatchState, MatchEvent, MatchPlayer, PlayedMatch, Replay, SavedMatchInfo, TeamStats } from "../../types";
+import type { Id, LastMatchState, MatchEvent, MatchPlayer, PlayedMatch, SavedMatchInfo, TeamStats } from "../../types";
 import { drawOffsideLine } from "./live/offside";
 import { pdsApi } from "../../pds/api";
 import { PeakLines } from "../../pds/PdsPanel";
@@ -32,16 +34,6 @@ import { kitsClash, resolveAwayKit } from "./live/kitColors";
 import { api } from "../../api";
 
 const SPEEDS = [0.5, 1, 4, 8, 16, 32];
-
-function clockAt(replay: Replay, frame: number): string {
-  const marks = replay.periods;
-  if (marks.length === 0) return `${Math.floor(frame / replay.fps / 60) + 1}'`;
-  let m = marks[0];
-  for (const p of marks) if (p.frame <= frame) m = p;
-  const elapsed = (frame - m.frame) / replay.fps / 60;
-  if (elapsed >= m.length_minutes) return `${m.start_minute + m.length_minutes}+${Math.floor(elapsed - m.length_minutes) + 1}'`;
-  return `${m.start_minute + Math.floor(elapsed) + 1}'`;
-}
 
 export function eventMinute(e: MatchEvent) {
   return e.stoppage > 0 ? `${e.minute}+${e.stoppage}'` : `${e.minute}'`;
@@ -269,6 +261,40 @@ export default function MatchScreen({
   for (const e of shownEvents) if (e.kind.type === "goal" && e.team < 2) score[e.team]++;
   const pens = finished ? outcome.penalties : null;
 
+  const lines = useMemo(() => {
+    if (!replay) return [];
+    const names = (id: Id) => people.get(id)?.name ?? "?";
+    return buildCommentary(outcome.events, outcome.notes ?? [],
+      commentarySamples(replay, replay, replay.periods, outcome.events), replay.fps, {
+        name: names, short: id => names(id).split(" ").slice(-1)[0],
+        team: t => (t ? away : home).short_name, sideOf: id => people.get(id)?.team,
+      }, replay.pitch_length, replay.pitch_width, {
+        stadium: played.stadium, weather: played.weather, competition: played.fixture.round_name,
+        formations: [home.formation, away.formation], attendance: played.fixture.result?.attendance,
+      });
+  }, [replay, outcome, home, away, people, played]);
+  const line = useMemo(() => {
+    for (let i = lines.length - 1; i >= 0; i--) {
+      if (lines[i].frame <= frame) return frame - lines[i].frame < (replay?.fps ?? 10) * 5 ? lines[i] : null;
+    }
+    return null;
+  }, [lines, frame, replay]);
+  const ticker = line && <div className="match-caption">{line.minute} {line.text}</div>;
+  const [muted, setMuted] = useState(() => localStorage.getItem("fsw.crowd.muted") === "1");
+  const [volume] = useState(() => {
+    const saved = Number(localStorage.getItem("fsw.crowd.vol") ?? 0.6);
+    return Number.isFinite(saved) && saved >= 0 && saved <= 1 ? saved : 0.6;
+  });
+  const sound = <button className="secondary small" aria-pressed={!muted} onClick={() => setMuted(v => !v)}>
+    {muted ? "Unmute" : "Mute"}
+  </button>;
+  useCrowd({
+    track: replay ?? undefined, fps: replay?.fps, events: outcome.events, notes: outcome.notes, frame,
+    minute: replay ? minuteParts(replay.periods, replay.fps, frame)[0] : 0,
+    playing: !!replay && playing, quiet: !replay, ended: false, fast: speed >= 16,
+    volume, muted: muted || !replay,
+  });
+
   // Animation loop.
   useEffect(() => {
     if (!replay || !playing) return;
@@ -319,13 +345,13 @@ export default function MatchScreen({
       W = replay.pitch_width;
     // Fit the pitch to the width, but keep the controls on screen.
     const maxH = Math.max(240, window.innerHeight - 250);
-    const sample = sampleMatch(replay, replay.frames, replay.periods, outcome.events, frame);
-    if (!sample) return;
+    const picture = presentMatch(replay, replay, replay.periods, outcome.events, outcome.notes ?? [], frame, officials.current);
+    if (!picture) return;
+    const { sample, actors } = picture;
     const {fx, fy, f0, at, lerp, slots, nets, bm, bym, bz} = sample;
     const focusHighlight = activeTapeRef.current?.highlight ?? null;
     const om = offRef.current;
     if (stadium) {
-      const actors = stageMatch(sample, outcome.events, outcome.notes ?? [], officials.current);
       const width = wrap.current.clientWidth;
       stadium.draw(ctx, sample, actors, outcome.events, {
         width, height: Math.min(maxH, Math.round(width * 0.59)), names: "auto",
@@ -351,6 +377,7 @@ export default function MatchScreen({
     ctx.font = `600 ${Math.round(r * 1.05)}px system-ui, sans-serif`;
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
+    drawOfficials(ctx, actors.officials, { L, W, ox, oy, sx, sy, r, offsideSide: actors.offsideSide, whistlePulse: actors.whistlePulse });
     let focusActorPt: { x: number; y: number } | null = null;
     let focusTargetPt: { x: number; y: number } | null = null;
 
@@ -378,19 +405,13 @@ export default function MatchScreen({
         ctx.lineWidth = 2.4;
         ctx.stroke();
       }
-      ctx.beginPath();
-      ctx.arc(x, y, r, 0, Math.PI * 2);
-      ctx.fillStyle = fill;
-      ctx.fill();
-      ctx.lineWidth = Math.max(1.5, r / 4);
-      ctx.strokeStyle = edge;
-      ctx.stroke();
-      // Facing is still simulated; the pitch view no longer draws a pointer for it.
-      const p = people.get(pid);
-      if (p) {
-        ctx.fillStyle = ink(fill);
-        ctx.fillText(String(p.number), x, y + 0.5);
-      }
+      drawPlayer2D(ctx, {
+        x, y, r, angle: actors.diveAngles.get(i) ?? pos.angle, fill, edge, inkColor: ink(fill),
+        number: people.get(pid)?.number ?? i + 1,
+        isCarrier: i === sample.carrierIdx, fitness: 1, energy: 1,
+        diving: actors.dives.has(i), pose: actors.poses.get(i), tick: frame,
+        jump: actors.jumps.get(i), challenge: actors.challenges.get(i),
+      });
     }
 
     // Draw Coach's Tape passing-lane highlight when inspecting a tape clip.
@@ -660,7 +681,7 @@ export default function MatchScreen({
           <div className="ms-score-center">
             <div className="ms-status-row">
               <span className="ms-status-pill">
-                {isWatchPlayback && replay && !finished ? clockAt(replay, frame) : outcome.extra_time ? "AET" : "FULL TIME"}
+                {isWatchPlayback && replay && !finished ? clock(replay.periods, replay.fps, frame) : outcome.extra_time ? "AET" : "FULL TIME"}
               </span>
               {resultTag && <span className={`ms-result-pill ${resultTone}`}>{resultTag}</span>}
             </div>
@@ -732,6 +753,7 @@ export default function MatchScreen({
             <div ref={wrap} className="canvas-wrap">
               {layer}
               <canvas ref={canvas} aria-label="Match view" />
+              {ticker}
             </div>
             <div className="controls">
               <button
@@ -742,7 +764,7 @@ export default function MatchScreen({
               >
                 {playing ? "Pause" : "Play"}
               </button>
-              {selector}
+              {selector} {sound}
               <div className="speeds">
                 {SPEEDS.map((s) => (
                   <button key={s} className={`secondary small ${speed === s ? "active" : ""}`} onClick={() => setSpeed(s)}>
@@ -1086,6 +1108,7 @@ export default function MatchScreen({
                     <div ref={wrap} className="canvas-wrap ms-inline-canvas-wrap">
                       {layer}
                       <canvas ref={canvas} aria-label="Full match replay" />
+                      {ticker}
                     </div>
                     <div className="controls ms-inline-controls">
                       <button
@@ -1098,8 +1121,8 @@ export default function MatchScreen({
                       >
                         {playing ? "Pause" : "Play"}
                       </button>
-                      <span className="ms-inline-clock small">{clockAt(fullReplay, frame)}</span>
-                      {selector}
+                      <span className="ms-inline-clock small">{clock(fullReplay.periods, fullReplay.fps, frame)}</span>
+                      {selector} {sound}
                       <div className="speeds">
                         {[1, 4, 8, 16].map((s) => (
                           <button

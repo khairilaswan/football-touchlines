@@ -92,8 +92,15 @@ pub fn save(dir: &Path, world: &World, played: &PlayedMatch, title: Option<Strin
         bytes: 0,
     };
     std::fs::create_dir_all(dir).map_err(|e| format!("could not make the saved matches folder: {e}"))?;
-    let json = serde_json::to_vec(&SavedMatch { info: info.clone(), played: played.clone() }).map_err(|e| e.to_string())?;
-    let z = zstd::bulk::compress(&json, 6).map_err(|e| e.to_string())?;
+    // Stream borrowed data directly into zstd instead of cloning a whole replay.
+    #[derive(Serialize)]
+    struct SaveRef<'a> {
+        info: &'a SavedInfo,
+        played: &'a PlayedMatch,
+    }
+    let mut encoder = zstd::Encoder::new(Vec::new(), 6).map_err(|e| e.to_string())?;
+    serde_json::to_writer(&mut encoder, &SaveRef { info: &info, played }).map_err(|e| e.to_string())?;
+    let z = encoder.finish().map_err(|e| e.to_string())?;
     info.bytes = z.len() as u64;
     std::fs::write(data_path(dir, &id), &z).map_err(|e| format!("could not save the match: {e}"))?;
     std::fs::write(info_path(dir, &id), serde_json::to_vec(&info).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
@@ -116,9 +123,9 @@ pub fn list(dir: &Path) -> Vec<SavedInfo> {
 /// Reads one saved match back.
 pub fn load(dir: &Path, id: &str) -> Result<SavedMatch, String> {
     let id = clean(id)?;
-    let z = std::fs::read(data_path(dir, id)).map_err(|_| "That saved match is no longer there.".to_string())?;
-    let raw = zstd::stream::decode_all(&z[..]).map_err(|e| e.to_string())?;
-    serde_json::from_slice(&raw).map_err(|e| format!("could not read the saved match: {e}"))
+    let file = std::fs::File::open(data_path(dir, id)).map_err(|_| "That saved match is no longer there.".to_string())?;
+    let stream = zstd::Decoder::new(file).map_err(|e| e.to_string())?;
+    serde_json::from_reader(std::io::BufReader::new(stream)).map_err(|e| format!("could not read the saved match: {e}"))
 }
 
 /// Renames a saved match.

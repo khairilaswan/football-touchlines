@@ -75,7 +75,7 @@ export default function ReplayPanel({
     return () => cancelAnimationFrame(raf);
   }, [playing, replay, total, speed]);
 
-  const at = (f: number) => (replay ? replay.frames.slice(f * replay.frame_len, (f + 1) * replay.frame_len) : null);
+  const at = (f: number) => (replay ? Array.from(replay.frames.subarray(f * replay.frame_len, (f + 1) * replay.frame_len)) : null);
   const current = useMemo(() => (replay ? at(Math.max(0, Math.min(total - 1, frame))) : null), [replay, frame, total]); // eslint-disable-line react-hooks/exhaustive-deps
   const trail = useMemo(() => {
     if (!overlays.trails || !replay) return undefined;

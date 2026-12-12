@@ -18,3 +18,19 @@
   font-size: 12px;
   font-weight: 600;
 }
+.match-caption {
+  position: absolute;
+  top: 8px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 5px 12px;
+  border-radius: 6px;
+  background: rgba(9, 20, 29, 0.92);
+  color: white;
+  font-size: 12px;
+  line-height: 1.35;
+  text-align: center;
+  width: max-content;
+  max-width: 90%;
+  pointer-events: none;
+}

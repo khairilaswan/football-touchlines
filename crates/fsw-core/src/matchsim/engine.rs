@@ -10,6 +10,7 @@ use super::analysis::{
     ShotRecord, TouchRecord,
 };
 use super::physics::{self, BallBody, PathPoint};
+use super::presentation::{bearing, Move, MoveKind, MOTION_STRIDE};
 use super::*;
 use crate::model::Position::{self, *};
 use crate::rng::Rng;
@@ -1147,6 +1148,8 @@ struct Engine {
     frames: Vec<i16>,
     /// The ball's state in each recorded frame (see `Replay::ball_state`).
     ball_state: Vec<u8>,
+    motion: Vec<u8>,
+    moves: Vec<Move>,
     periods: Vec<PeriodMark>,
     step: u32,
     subs_used: [u8; 2],
@@ -1443,6 +1446,8 @@ impl Engine {
             events: Vec::new(),
             frames: Vec::new(),
             ball_state: Vec::new(),
+            motion: Vec::new(),
+            moves: Vec::new(),
             periods: Vec::new(),
             step: 0,
             subs_used: [0; 2],
@@ -5521,6 +5526,8 @@ impl Engine {
                 frames: std::mem::take(&mut self.frames),
                 periods: std::mem::take(&mut self.periods),
                 ball_state: std::mem::take(&mut self.ball_state),
+                motion: std::mem::take(&mut self.motion),
+                moves: std::mem::take(&mut self.moves),
                 slot_players,
             })
         } else {
@@ -6054,7 +6061,16 @@ pub struct BenchPrep {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct LiveChunk {
     /// New replay frames, in the replay's layout.
+    #[serde(with = "replay_codec::positions")]
     pub frames: Vec<i16>,
+    #[serde(default)]
+    #[serde(with = "replay_codec::possession")]
+    pub ball_state: Vec<u8>,
+    #[serde(default)]
+    #[serde(with = "replay_codec::motion")]
+    pub motion: Vec<u8>,
+    #[serde(default)]
+    pub moves: Vec<Move>,
     /// Index of the first new frame.
     pub first_frame: u32,
     pub events: Vec<MatchEvent>,
@@ -6232,7 +6248,13 @@ impl LiveMatch {
         self.notes_sent = self.e.notes.len();
         let periods = self.e.periods[self.periods_sent..].to_vec();
         self.periods_sent = self.e.periods.len();
-        LiveChunk { frames, first_frame, events, notes, periods, snapshot: self.snapshot(), at_break, incident, finished: self.finished, shapes }
+        let from = first_frame as usize;
+        let ball_state = self.e.ball_state[from..].to_vec();
+        let motion = self.e.motion[from * MOTION_STRIDE..].to_vec();
+        let start = self.e.moves.partition_point(|m| m.frame < first_frame);
+        let end = self.e.moves.partition_point(|m| m.frame < self.e.ball_state.len() as u32);
+        let moves = self.e.moves[start..end].to_vec();
+        LiveChunk { frames, ball_state, motion, moves, first_frame, events, notes, periods, snapshot: self.snapshot(), at_break, incident, finished: self.finished, shapes }
     }
 
     /// Where each replay slot plays now (as [`LivePlayer::position`] gives it).
@@ -6993,10 +7015,18 @@ mod tests {
             let whole = simulate(&a, &b, &conditions(seed));
             let mut live = LiveMatch::new(a, b, conditions(seed), [false, false]);
             let mut frames = Vec::new();
+            let mut states = Vec::new();
+            let mut motion = Vec::new();
+            let mut moves = Vec::new();
             let mut breaks = 0;
             while !live.finished() {
                 let chunk = live.advance(37.0);
                 assert_eq!(chunk.first_frame as usize * live.frame_len(), frames.len());
+                assert_eq!(chunk.motion.len(), chunk.ball_state.len() * MOTION_STRIDE);
+                assert_eq!(chunk.frames.len(), chunk.ball_state.len() * live.frame_len());
+                states.extend(chunk.ball_state);
+                motion.extend(chunk.motion);
+                moves.extend(chunk.moves);
                 frames.extend(chunk.frames);
                 breaks += usize::from(chunk.at_break);
             }
@@ -7005,7 +7035,18 @@ mod tests {
             assert_eq!(out.home_goals, whole.home_goals);
             assert_eq!(out.events, whole.events);
             assert_eq!(out.players, whole.players);
-            assert_eq!(out.replay.as_ref().unwrap().frames, frames);
+            let replay = out.replay.unwrap();
+            assert_eq!(replay.frames, frames);
+            assert_eq!(replay.ball_state, states);
+            assert_eq!(replay.motion, motion);
+            assert_eq!(replay.moves, moves);
+            assert!(states.iter().all(|s| match s & 3 {
+                0 => (1..=22).contains(&(s >> 3)) && ((s >> 3) - 1) / 11 == ((s >> 2) & 1),
+                _ => s >> 3 == 0,
+            }));
+            assert!(moves.iter().any(|m| m.left.is_some()));
+            assert!(moves.windows(2).all(|w| w[0].frame <= w[1].frame));
+            assert_eq!(whole.replay.as_ref().unwrap(), &replay);
         }
     }
 

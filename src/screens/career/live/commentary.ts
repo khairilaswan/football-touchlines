@@ -59,7 +59,8 @@ export interface Sample {
   /** Ball position in metres, along the pitch and across it, and height. */
   ball: [number, number];
   height?: number;
-  /** Player nearest the ball when it is within reach, if any. */
+  phase?: "held" | "free" | "dead" | "unknown";
+  /** Recorded ball carrier, or null during loose balls and stoppages. */
   holder: Id | null;
   /** Replay slot of the holder (0 and 11 are the keepers). */
   holderSlot?: number;
@@ -888,7 +889,7 @@ export function buildCommentary(
         carrierSince = s;
       }
       lastTeam = team;
-    } else if (s.holder === null && before === null && sinceLine > 14 && sinceEvent > 6 && untilEvent > 3) {
+    } else if (s.phase !== "dead" && prev?.phase !== "dead" && (s.height ?? 0) < 0.6 && s.holder === null && before === null && sinceLine > 14 && sinceEvent > 6 && untilEvent > 3) {
       push(pick(s.frame, ["A scramble in midfield, and the ball is loose.", "Nobody can control it. Both sides scrapping for it.", "Second ball up for grabs..."]));
     } else if (s.holder !== null && before === null) {
       carrierSince = s;

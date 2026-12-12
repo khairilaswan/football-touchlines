@@ -8,8 +8,10 @@
 pub mod analysis;
 pub mod engine;
 pub mod physics;
+pub mod presentation;
 pub mod quick;
 pub mod realism;
+mod replay_codec;
 
 use serde::{Deserialize, Serialize};
 
@@ -429,6 +431,7 @@ pub struct Replay {
     pub fps: f32,
     pub pitch_length: f32,
     pub pitch_width: f32,
+    #[serde(with = "replay_codec::positions")]
     pub frames: Vec<i16>,
     pub frame_len: usize,
     /// Player id in each slot at kick-off; substitutions arrive as events.
@@ -438,9 +441,17 @@ pub struct Replay {
     pub periods: Vec<PeriodMark>,
     /// The ball's state in each frame: the low two bits are 0 when a player
     /// has it, 1 when it is loose or in flight and 2 when it is dead; bit 2
-    /// is the side in possession (0 home, 1 away). Older replays have none.
+    /// is the side in possession (0 home, 1 away). Bits 3..7 hold the
+    /// carrier slot plus one (zero for no carrier or legacy state).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(with = "replay_codec::possession")]
     pub ball_state: Vec<u8>,
+    /// For each frame, 22 triples of bearing, vx and vy (signed dm/s).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(with = "replay_codec::motion")]
+    pub motion: Vec<u8>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub moves: Vec<presentation::Move>,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
