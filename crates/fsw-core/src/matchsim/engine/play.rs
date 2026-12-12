@@ -3417,7 +3417,11 @@ impl Engine {
                 return;
             }
         }
-        // Carry the ball towards the dribble target, or shield it.
+        // Carry the ball towards the dribble target, or shield it. Before his
+        // first decision he has none: he moves on towards goal at his feet
+        // while he looks up. Knocking it ahead and sprinting after it is a
+        // choice he makes in `decide`, where the men in his way are weighed.
+        let undecided = self.dribble_target.is_none();
         let target = self.dribble_target.unwrap_or_else(|| {
             let g = self.goal_centre(team);
             let step = 6.0;
@@ -3448,7 +3452,7 @@ impl Engine {
         let pace = self.attr(c, |a| a.pace);
         let close_fac = CARRY_SPEED() + 0.25 * drib;
         let open_fac = (0.82 + 0.11 * (0.5 * drib + 0.5 * pace)).clamp(close_fac, 0.94);
-        let openness = ((space_ahead - 5.0) / 8.0).clamp(0.0, 1.0);
+        let openness = if undecided { 0.0 } else { ((space_ahead - 5.0) / 8.0).clamp(0.0, 1.0) };
         let mut speed = self.max_speed(c) * (close_fac + (open_fac - close_fac) * openness);
         // A defender standing in the way slows the carrier to a shuffle.
         // Only a man in front of him, in the way he is going, does that: one
