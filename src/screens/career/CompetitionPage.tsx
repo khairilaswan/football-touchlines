@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { api, niceDate } from "../../api";
-import type { CompetitionDetail, FixtureRow, Id } from "../../types";
+import type { CompetitionDetail, FixtureRow, Id, LeagueStats } from "../../types";
 import Tabs from "../../ui/Tabs";
 import { ClubLink } from "../../ui/GameNav";
 import { MatchLink } from "../../ui/MatchLink";
@@ -9,6 +9,8 @@ import Flag from "../../intl/Flag";
 import EuroBadge from "../../ui/EuroBadge";
 import { useFollows } from "../../ui/FollowStore";
 import CompetitionStatsPanel from "../../ui/CompetitionStatsPanel";
+import { usePrefs } from "../../ui/prefs";
+import { V4CompetitionBroadcastHeader } from "../../ui/V4EntityHeaders";
 
 type TabKey = "table" | "fixtures" | "stats" | "rules";
 
@@ -92,13 +94,17 @@ export default function CompetitionPage({
   clubId: Id;
   onBack?: () => void;
 }) {
+  const [prefs] = usePrefs();
+  const isV4 = prefs.uiVersion === "v4";
   const [data, setData] = useState<CompetitionDetail | null>(null);
+  const [leagueStats, setLeagueStats] = useState<LeagueStats | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [tab, setTab] = useState<TabKey>("table");
   const follows = useFollows();
 
   useEffect(() => {
     setData(null);
+    setLeagueStats(null);
     setError(null);
     api
       .competitionDetail(competitionId, intlKey)
@@ -107,7 +113,13 @@ export default function CompetitionPage({
         setTab(d.table || d.intl_groups.length > 0 || d.cup ? "table" : "fixtures");
       })
       .catch((e) => setError(String(e)));
-  }, [competitionId, intlKey]);
+    if (isV4 && competitionId !== null) {
+      api
+        .leagueStats(competitionId)
+        .then(setLeagueStats)
+        .catch(() => setLeagueStats(null));
+    }
+  }, [competitionId, intlKey, isV4]);
 
   const intl = data?.kind === "international";
   const allFixtures = intl ? (data?.intl_fixtures ?? []) : (data?.fixtures ?? []);
@@ -146,30 +158,57 @@ export default function CompetitionPage({
 
   return (
     <div className="stack comp-full-page">
-      <header className="page-head spread">
-        <div className="row tight">
-          {onBack && (
-            <button type="button" className="secondary small" onClick={onBack}>
-              ← Competitions
+      {isV4 ? (
+        <div className="beh-page-wrap">
+          <V4CompetitionBroadcastHeader
+            detail={data}
+            leagueStats={leagueStats}
+            actions={
+              <>
+                {onBack && (
+                  <button type="button" className="secondary small" onClick={onBack}>
+                    ← Competitions
+                  </button>
+                )}
+                {followId !== null && (
+                  <button
+                    type="button"
+                    className={follows.has("competition", followId) ? "small" : "secondary small"}
+                    onClick={() => follows.toggle("competition", followId, data.title)}
+                  >
+                    {follows.has("competition", followId) ? "★ Following" : "☆ Follow"}
+                  </button>
+                )}
+              </>
+            }
+          />
+        </div>
+      ) : (
+        <header className="page-head spread">
+          <div className="row tight">
+            {onBack && (
+              <button type="button" className="secondary small" onClick={onBack}>
+                ← Competitions
+              </button>
+            )}
+            {data.cup && data.cup.level > 0 && <EuroBadge level={data.cup.level} size={42} />}
+            {data.nation && data.nation !== "EUR" && data.nation !== "INT" && <Flag code={data.nation} size={28} />}
+            <div>
+              <h1>{data.title}</h1>
+              <p className="muted small">{data.subtitle}</p>
+            </div>
+          </div>
+          {followId !== null && (
+            <button
+              type="button"
+              className={follows.has("competition", followId) ? "small" : "secondary small"}
+              onClick={() => follows.toggle("competition", followId, data.title)}
+            >
+              {follows.has("competition", followId) ? "★ Following" : "☆ Follow"}
             </button>
           )}
-          {data.cup && data.cup.level > 0 && <EuroBadge level={data.cup.level} size={42} />}
-          {data.nation && data.nation !== "EUR" && data.nation !== "INT" && <Flag code={data.nation} size={28} />}
-          <div>
-            <h1>{data.title}</h1>
-            <p className="muted small">{data.subtitle}</p>
-          </div>
-        </div>
-        {followId !== null && (
-          <button
-            type="button"
-            className={follows.has("competition", followId) ? "small" : "secondary small"}
-            onClick={() => follows.toggle("competition", followId, data.title)}
-          >
-            {follows.has("competition", followId) ? "★ Following" : "☆ Follow"}
-          </button>
-        )}
-      </header>
+        </header>
+      )}
 
       <Tabs
         tabs={[

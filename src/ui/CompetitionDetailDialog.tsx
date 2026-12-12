@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { api, niceDate } from "../api";
-import type { CompetitionDetail, FixtureRow, Id } from "../types";
+import type { CompetitionDetail, FixtureRow, Id, LeagueStats } from "../types";
 import Modal from "./Modal";
 import Tabs from "./Tabs";
 import { ClubLink } from "./GameNav";
@@ -10,6 +10,8 @@ import Flag from "../intl/Flag";
 import EuroBadge from "./EuroBadge";
 import { useFollows } from "./FollowStore";
 import CompetitionStatsPanel from "./CompetitionStatsPanel";
+import { usePrefs } from "./prefs";
+import { V4CompetitionBroadcastHeader } from "./V4EntityHeaders";
 
 type TabKey = "table" | "fixtures" | "stats" | "rules";
 
@@ -95,13 +97,17 @@ export default function CompetitionDetailDialog({
   onClose: () => void;
   onOpenFullPage?: () => void;
 }) {
+  const [prefs] = usePrefs();
+  const isV4 = prefs.uiVersion === "v4";
   const [data, setData] = useState<CompetitionDetail | null>(null);
+  const [leagueStats, setLeagueStats] = useState<LeagueStats | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [tab, setTab] = useState<TabKey>("table");
   const follows = useFollows();
 
   useEffect(() => {
     setData(null);
+    setLeagueStats(null);
     setError(null);
     api
       .competitionDetail(competitionId, intlKey)
@@ -110,46 +116,79 @@ export default function CompetitionDetailDialog({
         setTab("table");
       })
       .catch((e) => setError(String(e)));
-  }, [competitionId, intlKey]);
+    if (isV4 && competitionId !== null) {
+      api
+        .leagueStats(competitionId)
+        .then(setLeagueStats)
+        .catch(() => setLeagueStats(null));
+    }
+  }, [competitionId, intlKey, isV4]);
 
   const intl = data?.kind === "international";
   const allFixtures = intl ? (data?.intl_fixtures ?? []) : (data?.fixtures ?? []);
   const followId = competitionId ?? (intlKey ? Array.from(intlKey).reduce((acc, ch) => acc * 31 + ch.charCodeAt(0), 7) : null);
 
   return (
-    <Modal onClose={onClose} size="profile" expandable={!onOpenFullPage}>
+    <Modal onClose={onClose} size="profile" expandable={!onOpenFullPage} className={isV4 ? "v4-entity-modal" : undefined}>
       {error ? (
         <p className="error">{error}</p>
       ) : !data ? (
         <p className="muted">Loading competition details…</p>
       ) : (
         <>
-          <header className="page-head spread">
-            <div className="row tight">
-              {data.cup && data.cup.level > 0 && <EuroBadge level={data.cup.level} size={40} />}
-              {data.nation && data.nation !== "EUR" && data.nation !== "INT" && <Flag code={data.nation} size={28} />}
-              <div>
-                <h2>{data.title}</h2>
-                <p className="muted small">{data.subtitle}</p>
+          {isV4 ? (
+            <V4CompetitionBroadcastHeader
+              detail={data}
+              leagueStats={leagueStats}
+              compact
+              modalBleed
+              actions={
+                <>
+                  {onOpenFullPage && (
+                    <button type="button" className="secondary small" onClick={onOpenFullPage}>
+                      Open full page ↗
+                    </button>
+                  )}
+                  {followId !== null && (
+                    <button
+                      type="button"
+                      className={follows.has("competition", followId) ? "small" : "secondary small"}
+                      onClick={() => follows.toggle("competition", followId, data.title)}
+                    >
+                      {follows.has("competition", followId) ? "★ Following" : "☆ Follow"}
+                    </button>
+                  )}
+                </>
+              }
+            />
+          ) : (
+            <header className="page-head spread">
+              <div className="row tight">
+                {data.cup && data.cup.level > 0 && <EuroBadge level={data.cup.level} size={40} />}
+                {data.nation && data.nation !== "EUR" && data.nation !== "INT" && <Flag code={data.nation} size={28} />}
+                <div>
+                  <h2>{data.title}</h2>
+                  <p className="muted small">{data.subtitle}</p>
+                </div>
               </div>
-            </div>
-            <div className="row tight">
-              {onOpenFullPage && (
-                <button type="button" className="secondary small" onClick={onOpenFullPage}>
-                  Open full page ↗
-                </button>
-              )}
-              {followId !== null && (
-                <button
-                  type="button"
-                  className={follows.has("competition", followId) ? "small" : "secondary small"}
-                  onClick={() => follows.toggle("competition", followId, data.title)}
-                >
-                  {follows.has("competition", followId) ? "★ Following" : "☆ Follow"}
-                </button>
-              )}
-            </div>
-          </header>
+              <div className="row tight">
+                {onOpenFullPage && (
+                  <button type="button" className="secondary small" onClick={onOpenFullPage}>
+                    Open full page ↗
+                  </button>
+                )}
+                {followId !== null && (
+                  <button
+                    type="button"
+                    className={follows.has("competition", followId) ? "small" : "secondary small"}
+                    onClick={() => follows.toggle("competition", followId, data.title)}
+                  >
+                    {follows.has("competition", followId) ? "★ Following" : "☆ Follow"}
+                  </button>
+                )}
+              </div>
+            </header>
+          )}
 
           <Tabs
             tabs={[

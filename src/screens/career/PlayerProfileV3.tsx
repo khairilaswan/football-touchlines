@@ -237,6 +237,7 @@ export default function PlayerProfileV3Overview({
   setFocusRole,
   attrScale,
   onSelectTab,
+  hideIdentityBar = false,
 }: {
   playerId: Id;
   p: Profile;
@@ -248,6 +249,7 @@ export default function PlayerProfileV3Overview({
   setFocusRole: (role: string) => void;
   attrScale: AttrScale;
   onSelectTab: (tab: ProfileTab) => void;
+  hideIdentityBar?: boolean;
 }) {
   const d = p.detail;
   const pl = d.player;
@@ -542,8 +544,9 @@ export default function PlayerProfileV3Overview({
   return (
     <div className="v3p-overview">
       {/* =================================================================
-          1. THREE-ZONE IDENTITY BAR
+          1. THREE-ZONE IDENTITY BAR (omitted in Theme V4 where V4PlayerBroadcastHeader leads)
          ================================================================= */}
+      {!hideIdentityBar && (
       <section className="v3p-identity">
         {/* Zone 1: Portrait, Nation, Age, Caps */}
         <div className="v3p-id-zone">
@@ -660,6 +663,7 @@ export default function PlayerProfileV3Overview({
           </div>
         </div>
       </section>
+      )}
 
       {/* =================================================================
           2. FIVE-COLUMN MAIN GRID (POSITIONS | 3x ATTRIBUTES | BIO RAIL)

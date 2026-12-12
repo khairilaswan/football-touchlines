@@ -1,10 +1,14 @@
 import { useEffect, useState } from "react";
 import { CountUp } from "../../ui/motion";
 import { api, money, ordinal } from "../../api";
-import type { CareerHeader, FinanceView, Ledger } from "../../types";
+import type { CareerHeader, FinanceView, Id, Ledger } from "../../types";
+import { recruitApi } from "../../recruitment/api";
+import type { ClubPage } from "../../recruitment/types";
 import Tabs from "../../ui/Tabs";
 import CommercialPanel from "./CommercialPanel";
 import Visuals from "../../analytics/Visuals";
+import { usePrefs } from "../../ui/prefs";
+import { V4ClubBroadcastHeader } from "../../ui/V4EntityHeaders";
 
 const LINES: [keyof Ledger, string, boolean][] = [
   ["gate", "Ticket sales", true],
@@ -53,7 +57,11 @@ function LedgerTable({ season, last }: { season: Ledger; last: Ledger | null }) 
 }
 
 export default function ClubPanel({ refresh, header, onChange }: { refresh: number; header: CareerHeader; onChange: () => void }) {
+  const [prefs] = usePrefs();
+  const isV4 = prefs.uiVersion === "v4";
   const [f, setF] = useState<FinanceView | null>(null);
+  const [clubPage, setClubPage] = useState<ClubPage | null>(null);
+  const [captainId, setCaptainId] = useState<Id | null>(null);
   const [price, setPrice] = useState("");
   const [wage, setWage] = useState("");
   const [amount, setAmount] = useState("");
@@ -70,6 +78,22 @@ export default function ClubPanel({ refresh, header, onChange }: { refresh: numb
       setTransfer(String(v.transfer_budget));
     });
   }, [refresh]);
+
+  useEffect(() => {
+    if (!isV4) return;
+    let live = true;
+    recruitApi
+      .clubPage(header.club_id)
+      .then((res) => live && setClubPage(res))
+      .catch(() => live && setClubPage(null));
+    api
+      .tacticView()
+      .then((t) => live && setCaptainId(t.tactic?.takers?.captain ?? null))
+      .catch(() => live && setCaptainId(null));
+    return () => {
+      live = false;
+    };
+  }, [isV4, header.club_id, refresh]);
 
   async function act(task: () => Promise<FinanceView>, done: string) {
     setError(null);
@@ -91,11 +115,28 @@ export default function ClubPanel({ refresh, header, onChange }: { refresh: numb
 
   return (
     <>
-      <header className="page-head spread">
-        <h1>{owner ? "Club and money" : "Club"}</h1>
-        {note && <span className="muted">{note}</span>}
-        {error && <span className="error">{error}</span>}
-      </header>
+      {isV4 && clubPage ? (
+        <div className="beh-page-wrap">
+          <V4ClubBroadcastHeader
+            page={clubPage}
+            preferredCaptainId={captainId}
+            actions={
+              (note || error) ? (
+                <>
+                  {note && <span className="tag good">{note}</span>}
+                  {error && <span className="error">{error}</span>}
+                </>
+              ) : undefined
+            }
+          />
+        </div>
+      ) : (
+        <header className="page-head spread">
+          <h1>{owner ? "Club and money" : "Club"}</h1>
+          {note && <span className="muted">{note}</span>}
+          {error && <span className="error">{error}</span>}
+        </header>
+      )}
       <Tabs header
         tabs={[
           ["overview", "Overview", undefined, "Money, stadium, the board and the accounts"],

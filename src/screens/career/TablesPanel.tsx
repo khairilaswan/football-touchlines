@@ -1,11 +1,13 @@
 import { useEffect, useMemo, useState } from "react";
 import { ClubLink } from "../../ui/GameNav";
 import { api } from "../../api";
-import type { CareerHeader, CompetitionRow, FixtureRow, Id, LeaguePlayerLine, LeagueStats, TableRowView, TableView } from "../../types";
+import type { CareerHeader, CompetitionDetail, CompetitionRow, FixtureRow, Id, LeaguePlayerLine, LeagueStats, TableRowView, TableView } from "../../types";
 import Tabs from "../../ui/Tabs";
 import Visuals from "../../analytics/Visuals";
 import LeagueTable from "./LeagueTable";
 import FixtureList from "./FixtureList";
+import { usePrefs } from "../../ui/prefs";
+import { V4CompetitionBroadcastHeader } from "../../ui/V4EntityHeaders";
 
 type Show = "table" | "home" | "away" | "form" | "results" | "players" | "teams" | "charts";
 
@@ -94,6 +96,8 @@ function Leaderboard({ board, lines, minApps, highlight, onPlayer }: { board: Bo
 }
 
 export default function TablesPanel({ refresh, header, onPlayer }: { refresh: number; header: CareerHeader; onPlayer?: (id: Id) => void }) {
+  const [prefs] = usePrefs();
+  const isV4 = prefs.uiVersion === "v4";
   const [leagues, setLeagues] = useState<CompetitionRow[]>([]);
   const [comp, setComp] = useState<Id>(header.competition_id);
   const [table, setTable] = useState<TableView | null>(null);
@@ -117,25 +121,64 @@ export default function TablesPanel({ refresh, header, onPlayer }: { refresh: nu
   const teams = useMemo(() => stats?.teams ?? [], [stats]);
   // Leagues grouped by nation, in world order (the home nation first).
   const nations = useMemo(() => [...new Set(leagues.map((l) => l.nation_name))], [leagues]);
+  const activeLeague = useMemo(() => leagues.find((l) => l.id === comp) ?? null, [leagues, comp]);
+
+  const v4CompDetail = useMemo<CompetitionDetail | null>(() => {
+    if (!isV4 || !table) return null;
+    const tierLabel = activeLeague?.tier ? `Tier ${activeLeague.tier}` : "Playable League";
+    return {
+      title: table.name,
+      subtitle: activeLeague ? `${tierLabel} · ${activeLeague.format}` : tierLabel,
+      kind: "league",
+      nation: activeLeague?.nation ?? "",
+      nation_name: activeLeague?.nation_name ?? "",
+      intl_key: null,
+      competition_id: comp,
+      rules: activeLeague?.tier ? [["Tier", String(activeLeague.tier)]] : [],
+      table,
+      cup: null,
+      fixtures,
+      intl_groups: [],
+      intl_fixtures: [],
+      top_scorers: [],
+      top_assists: [],
+      top_rated: [],
+      past_winners: [],
+    };
+  }, [isV4, table, activeLeague, comp, fixtures]);
+
+  const leagueSelect = (
+    <select value={comp} onChange={(e) => setComp(Number(e.target.value))} aria-label="League">
+      {nations.map((n) => (
+        <optgroup key={n} label={n}>
+          {leagues
+            .filter((l) => l.nation_name === n)
+            .map((l) => (
+              <option key={l.id} value={l.id}>
+                {l.name}
+              </option>
+            ))}
+        </optgroup>
+      ))}
+    </select>
+  );
 
   return (
     <>
-      <header className="page-head spread">
-        <h1 className="keep">{table?.name ?? "Tables"}</h1>
-        <select value={comp} onChange={(e) => setComp(Number(e.target.value))} aria-label="League">
-          {nations.map((n) => (
-            <optgroup key={n} label={n}>
-              {leagues
-                .filter((l) => l.nation_name === n)
-                .map((l) => (
-                  <option key={l.id} value={l.id}>
-                    {l.name}
-                  </option>
-                ))}
-            </optgroup>
-          ))}
-        </select>
-      </header>
+      {isV4 && v4CompDetail ? (
+        <div className="beh-page-wrap">
+          <V4CompetitionBroadcastHeader
+            detail={v4CompDetail}
+            leagueStats={stats}
+            actions={leagueSelect}
+          />
+        </div>
+      ) : (
+        <header className="page-head spread">
+          <h1 className="keep">{table?.name ?? "Tables"}</h1>
+          {leagueSelect}
+        </header>
+      )}
       <Tabs header
         value={show}
         onChange={setShow}

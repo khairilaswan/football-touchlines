@@ -10,7 +10,6 @@ import BroadcastEntityHeader, {
   type BroadcastStatColumn,
 } from "../ui/BroadcastEntityHeader";
 import {
-  formatAbilityReadout,
   positionGroupTone,
   reputationLabel,
   scoreToHalfStars,
@@ -42,8 +41,8 @@ interface ClubSample {
   thirdSecondary: string;
   thirdPattern: KitPattern;
   homePattern: KitPattern;
-  strengthNow: number;
-  strengthPot: number;
+  manager: string;
+  captain: string;
   reputation: number;
   transferBudget: string;
   balance: string;
@@ -80,8 +79,8 @@ const CLUB_SAMPLES: ClubSample[] = [
     thirdPrimary: "#be123c",
     thirdSecondary: "#ffe4e6",
     thirdPattern: "sash",
-    strengthNow: 92,
-    strengthPot: 99,
+    manager: "C. Antonelli",
+    captain: "D. Mendoza",
     reputation: 98,
     transferBudget: "£43m",
     balance: "Balance £86m",
@@ -114,8 +113,8 @@ const CLUB_SAMPLES: ClubSample[] = [
     thirdPrimary: "#0284c7",
     thirdSecondary: "#0c4a6e",
     thirdPattern: "hoops",
-    strengthNow: 89,
-    strengthPot: 95,
+    manager: "M. Alvarez",
+    captain: "M. Lindholm",
     reputation: 92,
     transferBudget: "£84.5m",
     balance: "Balance £142m",
@@ -148,8 +147,8 @@ const CLUB_SAMPLES: ClubSample[] = [
     thirdPrimary: "#f8fafc",
     thirdSecondary: "#facc15",
     thirdPattern: "pinstripes",
-    strengthNow: 84,
-    strengthPot: 91,
+    manager: "N. Richter",
+    captain: "E. Demir",
     reputation: 84,
     transferBudget: "£38m",
     balance: "Balance £94m",
@@ -160,6 +159,11 @@ const CLUB_SAMPLES: ClubSample[] = [
     form: ["W", "L", "W", "W", "D"],
   },
 ];
+
+interface CompetitionLeader {
+  name: string;
+  sub: string;
+}
 
 interface CompetitionSample {
   id: string;
@@ -176,24 +180,20 @@ interface CompetitionSample {
   euroLevel?: number;
   primary: string;
   secondary: string;
-  // Database Summary metrics (like Example 2)
-  strengthNow: number;
-  strengthPot: number;
+  bestGk: CompetitionLeader;
+  bestDef: CompetitionLeader;
+  bestMid: CompetitionLeader;
+  bestFwd: CompetitionLeader;
+  bestTeam: {
+    name: string;
+    seed: number;
+    primary: string;
+    secondary: string;
+    code: string;
+    sub: string;
+  };
   reputationNum: number;
   reputationStars: number;
-  avgBalance: string;
-  avgBudget: string;
-  avgAge: string;
-  avgAttendance: string;
-  strongestClub: { name: string; seed: number; primary: string; secondary: string; code: string; sub: string };
-  // Live Season Telemetry metrics
-  seasonProgressPct: number;
-  goalsPerGame: string;
-  goalsPct: number;
-  holders: { name: string; sub: string };
-  topScorer: { name: string; sub: string };
-  topRated: { name: string; sub: string };
-  currentLeader: { name: string; sub: string };
 }
 
 const COMPETITION_SAMPLES: CompetitionSample[] = [
@@ -211,29 +211,20 @@ const COMPETITION_SAMPLES: CompetitionSample[] = [
     trophyVariant: "league",
     primary: "#1e3a8a",
     secondary: "#f43f5e",
-    strengthNow: 78,
-    strengthPot: 85,
-    reputationNum: 180,
-    reputationStars: 4.5,
-    avgBalance: "£31m",
-    avgBudget: "Budget £12m",
-    avgAge: "27.48",
-    avgAttendance: "Attendance 36,115",
-    strongestClub: {
-      name: "Castilla Royal C.F.",
+    bestGk: { name: "T. Vermeulen", sub: "16 CS · 7.42 Avg" },
+    bestDef: { name: "R. Santoro", sub: "7.54 Avg · Castilla" },
+    bestMid: { name: "J. Bellamy", sub: "14A · 7.61 Avg" },
+    bestFwd: { name: "K. Moreau", sub: "24G · 7.68 Avg" },
+    bestTeam: {
+      name: "Castilla Royal",
       seed: 1902,
       primary: "#1e40af",
       secondary: "#facc15",
       code: "RMC",
-      sub: "Average CA of best 16: 84",
+      sub: "68 pts · +41 GD",
     },
-    seasonProgressPct: 74,
-    goalsPerGame: "2.74",
-    goalsPct: 78,
-    holders: { name: "Castilla Royal C.F.", sub: "2024–25 Champions" },
-    topScorer: { name: "K. Moreau", sub: "24 goals · Castilla Royal" },
-    topRated: { name: "7.68", sub: "K. Moreau · 9 assists" },
-    currentLeader: { name: "Castilla Royal", sub: "68 pts · +41 GD" },
+    reputationNum: 180,
+    reputationStars: 4.5,
   },
   {
     id: "supereuro",
@@ -250,29 +241,20 @@ const COMPETITION_SAMPLES: CompetitionSample[] = [
     euroLevel: 1,
     primary: "#1d4ed8",
     secondary: "#00e5ff",
-    strengthNow: 91,
-    strengthPot: 96,
-    reputationNum: 198,
-    reputationStars: 5,
-    avgBalance: "£96m",
-    avgBudget: "Prize Pool £85m",
-    avgAge: "26.12",
-    avgAttendance: "Attendance 54,820",
-    strongestClub: {
+    bestGk: { name: "D. Costa", sub: "7 CS · 7.51 Avg" },
+    bestDef: { name: "W. Salibane", sub: "7.64 Avg · N. London" },
+    bestMid: { name: "M. Lindholm", sub: "6A · 7.79 Avg" },
+    bestFwd: { name: "E. Lindqvist", sub: "11G · 7.84 Avg" },
+    bestTeam: {
       name: "North London FC",
       seed: 1886,
       primary: "#dc2626",
       secondary: "#ffffff",
       code: "NLD",
-      sub: "Average CA of best 16: 88",
+      sub: "22 pts · Unbeaten",
     },
-    seasonProgressPct: 62,
-    goalsPerGame: "3.12",
-    goalsPct: 88,
-    holders: { name: "Castilla Royal C.F.", sub: "15× European Winners" },
-    topScorer: { name: "E. Lindqvist", sub: "11 goals · East Manchester" },
-    topRated: { name: "7.84", sub: "B. Vance · 6 assists" },
-    currentLeader: { name: "Quarter-Finals", sub: "8 clubs remaining" },
+    reputationNum: 198,
+    reputationStars: 5,
   },
   {
     id: "premier-div",
@@ -288,29 +270,20 @@ const COMPETITION_SAMPLES: CompetitionSample[] = [
     trophyVariant: "league",
     primary: "#4338ca",
     secondary: "#d4ff00",
-    strengthNow: 86,
-    strengthPot: 92,
-    reputationNum: 195,
-    reputationStars: 5,
-    avgBalance: "£74m",
-    avgBudget: "Budget £38m",
-    avgAge: "26.35",
-    avgAttendance: "Attendance 41,290",
-    strongestClub: {
+    bestGk: { name: "D. Rayera", sub: "15 CS · 7.38 Avg" },
+    bestDef: { name: "G. Magalhaes", sub: "7.58 Avg · N. London" },
+    bestMid: { name: "M. Lindholm", sub: "14A · 7.72 Avg" },
+    bestFwd: { name: "B. Vance", sub: "19G · 7.76 Avg" },
+    bestTeam: {
       name: "North London FC",
       seed: 1886,
       primary: "#dc2626",
       secondary: "#ffffff",
       code: "NLD",
-      sub: "Average CA of best 16: 88",
+      sub: "68 pts · +41 GD",
     },
-    seasonProgressPct: 76,
-    goalsPerGame: "2.91",
-    goalsPct: 83,
-    holders: { name: "East Manchester", sub: "2024–25 Champions" },
-    topScorer: { name: "B. Vance", sub: "19 goals · North London FC" },
-    topRated: { name: "7.72", sub: "M. Odegaard · 14 assists" },
-    currentLeader: { name: "North London FC", sub: "68 pts · +41 GD" },
+    reputationNum: 195,
+    reputationStars: 5,
   },
 ];
 
@@ -331,17 +304,18 @@ interface PlayerSample {
   age: number;
   dob: string;
   heightCm: number;
-  ca100: number;
-  pa100: number;
-  fogCaRange: [number, number];
-  fogPaRange: [number, number];
-  knowledgePct: number;
+  apps: number;
+  starts: number;
+  minutes: string;
+  goals: number;
+  assists: number;
+  avgRating: string;
+  contribPer90: string;
   estCost: string;
   wage: string;
   contractExpiry: string;
   contractNote: string;
   reputation: number;
-  seasonForm: string;
   look: FaceLook;
 }
 
@@ -363,17 +337,18 @@ const PLAYER_SAMPLES: PlayerSample[] = [
     age: 27,
     dob: "20 Dec 1998",
     heightCm: 178,
-    ca100: 96,
-    pa100: 98,
-    fogCaRange: [88, 97],
-    fogPaRange: [92, 99],
-    knowledgePct: 68,
+    apps: 34,
+    starts: 31,
+    minutes: "2,740 min",
+    goals: 24,
+    assists: 9,
+    avgRating: "7.68",
+    contribPer90: "1.08 / 90",
     estCost: "Not for sale",
     wage: "Wage £577k / wk",
     contractExpiry: "30 Jun 2029",
     contractNote: "Full Time · signed 1 Jul 2024",
     reputation: 97,
-    seasonForm: "7.68 Avg · 24G 9A",
     look: {
       skin_tone: 4,
       hair_style: "Buzz cut",
@@ -400,17 +375,18 @@ const PLAYER_SAMPLES: PlayerSample[] = [
     age: 24,
     dob: "5 Sep 2001",
     heightCm: 178,
-    ca100: 91,
-    pa100: 95,
-    fogCaRange: [84, 93],
-    fogPaRange: [88, 96],
-    knowledgePct: 74,
+    apps: 32,
+    starts: 30,
+    minutes: "2,615 min",
+    goals: 19,
+    assists: 12,
+    avgRating: "7.72",
+    contribPer90: "1.07 / 90",
     estCost: "£138m",
     wage: "Wage £295k / wk",
     contractExpiry: "30 Jun 2028",
     contractNote: "Star Player · Homegrown",
     reputation: 88,
-    seasonForm: "7.72 Avg · 19G 12A",
     look: {
       skin_tone: 5,
       hair_style: "Fade",
@@ -437,17 +413,18 @@ const PLAYER_SAMPLES: PlayerSample[] = [
     age: 19,
     dob: "14 Apr 2006",
     heightCm: 181,
-    ca100: 78,
-    pa100: 94,
-    fogCaRange: [70, 82],
-    fogPaRange: [85, 96],
-    knowledgePct: 54,
+    apps: 28,
+    starts: 22,
+    minutes: "1,980 min",
+    goals: 6,
+    assists: 11,
+    avgRating: "7.31",
+    contribPer90: "0.77 / 90",
     estCost: "£46m – £58m",
     wage: "Wage £64k / wk",
     contractExpiry: "30 Jun 2030",
     contractNote: "Wonderkid · Release £68m",
     reputation: 72,
-    seasonForm: "7.31 Avg · 6G 11A",
     look: {
       skin_tone: 3,
       hair_style: "Curly top",
@@ -460,23 +437,22 @@ const PLAYER_SAMPLES: PlayerSample[] = [
 ];
 
 export default function HeadersPreview({
-  ratingScale,
+  ratingScale: _ratingScale,
 }: {
-  ratingScale: RatingDisplayScale;
+  ratingScale?: RatingDisplayScale;
 }) {
   const [containerMode, setContainerMode] = useState<"full" | "modal">("full");
   const [clubIdx, setClubIdx] = useState(0);
   const [compIdx, setCompIdx] = useState(0);
   const [playerIdx, setPlayerIdx] = useState(0);
 
-  const [compDockMode, setCompDockMode] = useState<"summary" | "live">("summary");
-  const [playerFog, setPlayerFog] = useState(false);
   const [playerEcho, setPlayerEcho] = useState(true);
 
   const [followedClub, setFollowedClub] = useState(true);
   const [scoutedClub, setScoutedClub] = useState(false);
   const [followedComp, setFollowedComp] = useState(false);
   const [shortlistedPlayer, setShortlistedPlayer] = useState(true);
+  const [contactedPlayer, setContactedPlayer] = useState(false);
 
   const club = CLUB_SAMPLES[clubIdx];
   const comp = COMPETITION_SAMPLES[compIdx];
@@ -484,24 +460,14 @@ export default function HeadersPreview({
 
   const isCompact = containerMode === "modal";
 
-  // 1. Club 5-Column Lower-Third Telemetry
+  // 1. Club 5-Column Lower-Third Telemetry (Manager & Captain replacing Squad Strength)
   const clubStats: BroadcastStatColumn[] = [
     {
-      id: "strength",
-      label: "Squad Strength",
-      meters: [
-        {
-          label: "NOW",
-          valueText: `${club.strengthNow}%`,
-          pct: club.strengthNow,
-          tone: "primary",
-        },
-        {
-          label: "POT",
-          valueText: `${club.strengthPot}%`,
-          pct: club.strengthPot,
-          tone: "secondary",
-        },
+      id: "leadership",
+      label: "Manager & Captain",
+      pairs: [
+        { role: "MGR", value: club.manager, tone: "primary" },
+        { role: "CPT", value: club.captain, tone: "secondary" },
       ],
     },
     {
@@ -534,171 +500,78 @@ export default function HeadersPreview({
     },
   ];
 
-  // 2. Competition 5-Column Lower-Third Telemetry (Database Summary vs Live Season)
-  const compStats: BroadcastStatColumn[] =
-    compDockMode === "summary"
-      ? [
-          {
-            id: "comp-strength",
-            label: "Squad Strength",
-            meters: [
-              {
-                label: "NOW",
-                valueText: `${comp.strengthNow}%`,
-                pct: comp.strengthNow,
-                tone: "primary",
-              },
-              {
-                label: "POT",
-                valueText: `${comp.strengthPot}%`,
-                pct: comp.strengthPot,
-                tone: "secondary",
-              },
-            ],
-          },
-          {
-            id: "comp-rep",
-            label: "Reputation",
-            value: String(comp.reputationNum),
-            stars: { solid: comp.reputationStars },
-          },
-          {
-            id: "comp-balance",
-            label: "Average Balance",
-            value: comp.avgBalance,
-            subtext: comp.avgBudget,
-          },
-          {
-            id: "comp-age",
-            label: "Average Age",
-            value: comp.avgAge,
-            subtext: comp.avgAttendance,
-          },
-          {
-            id: "comp-strongest",
-            label: "Strongest Squad",
-            value: (
-              <span className="beh-stat-entity">
-                <Crest
-                  seed={comp.strongestClub.seed}
-                  primary={comp.strongestClub.primary}
-                  secondary={comp.strongestClub.secondary}
-                  code={comp.strongestClub.code}
-                  size={20}
-                />
-                <span>{comp.strongestClub.name}</span>
-              </span>
-            ),
-            valueAccent: true,
-            subtext: comp.strongestClub.sub,
-          },
-        ]
-      : [
-          {
-            id: "comp-pace",
-            label: "Season Telemetry",
-            meters: [
-              {
-                label: "PLAY",
-                valueText: `${comp.seasonProgressPct}%`,
-                pct: comp.seasonProgressPct,
-                tone: "primary",
-              },
-              {
-                label: "GPG",
-                valueText: comp.goalsPerGame,
-                pct: comp.goalsPct,
-                tone: "secondary",
-              },
-            ],
-          },
-          {
-            id: "comp-holders",
-            label: "Title Holders",
-            value: comp.holders.name,
-            subtext: comp.holders.sub,
-          },
-          {
-            id: "comp-scorer",
-            label: "Golden Boot",
-            value: comp.topScorer.name,
-            valueAccent: true,
-            subtext: comp.topScorer.sub,
-          },
-          {
-            id: "comp-rated",
-            label: "Top Rated",
-            value: comp.topRated.name,
-            subtext: comp.topRated.sub,
-          },
-          {
-            id: "comp-leader",
-            label: "Current Leader",
-            value: comp.currentLeader.name,
-            subtext: comp.currentLeader.sub,
-          },
-        ];
-
-  // 3. Player 5-Column Lower-Third Telemetry (Exact vs Fog-of-War)
-  const caReadout = formatAbilityReadout(
-    player.ca100,
-    ratingScale,
-    playerFog ? player.fogCaRange : null,
-  );
-  const paReadout = formatAbilityReadout(
-    player.pa100,
-    ratingScale,
-    playerFog ? player.fogPaRange : null,
-  );
-  const caStars = scoreToHalfStars(player.ca100, 100);
-  const paStars = scoreToHalfStars(player.pa100, 100);
-
-  const playerStats: BroadcastStatColumn[] = [
+  // 2. League / Competition 6-Column Lower-Third Telemetry
+  const compStats: BroadcastStatColumn[] = [
     {
-      id: "ability",
-      label: playerFog ? `Ability · ${player.knowledgePct}% Scouted` : "Ability",
-      meters: [
-        {
-          label: "CA",
-          valueText: caReadout.label,
-          pct: caReadout.pct,
-          tone: "primary",
-          rangePct:
-            caReadout.rangeMinPct !== undefined && caReadout.rangeMaxPct !== undefined
-              ? [caReadout.rangeMinPct, caReadout.rangeMaxPct]
-              : undefined,
-        },
-        {
-          label: "PA",
-          valueText: paReadout.label,
-          pct: paReadout.pct,
-          tone: "secondary",
-          rangePct:
-            paReadout.rangeMinPct !== undefined && paReadout.rangeMaxPct !== undefined
-              ? [paReadout.rangeMinPct, paReadout.rangeMaxPct]
-              : undefined,
-        },
-      ],
+      id: "best-gk",
+      label: "Best Goalkeeper",
+      value: comp.bestGk.name,
+      subtext: comp.bestGk.sub,
     },
     {
-      id: "rating",
-      label: "Rating",
-      stars: {
-        solid: playerFog ? Math.max(0.5, caStars - 0.5) : caStars,
-        ceiling: playerFog ? caStars : undefined,
-        label: `Current ability ${caStars} stars`,
-      },
-      subStars: {
-        prefix: "Potential",
-        solid: playerFog ? Math.max(caStars, paStars - 1) : paStars,
-        ceiling: paStars,
-      },
+      id: "best-def",
+      label: "Best Defender",
+      value: comp.bestDef.name,
+      subtext: comp.bestDef.sub,
+    },
+    {
+      id: "best-mid",
+      label: "Best Midfielder",
+      value: comp.bestMid.name,
+      subtext: comp.bestMid.sub,
+    },
+    {
+      id: "best-fwd",
+      label: "Best Striker",
+      value: comp.bestFwd.name,
+      valueAccent: true,
+      subtext: comp.bestFwd.sub,
+    },
+    {
+      id: "best-team",
+      label: "Best Team",
+      value: (
+        <span className="beh-stat-entity">
+          <Crest
+            seed={comp.bestTeam.seed}
+            primary={comp.bestTeam.primary}
+            secondary={comp.bestTeam.secondary}
+            code={comp.bestTeam.code}
+            size={18}
+          />
+          <span>{comp.bestTeam.name}</span>
+        </span>
+      ),
+      subtext: comp.bestTeam.sub,
+    },
+    {
+      id: "comp-rep",
+      label: "Reputation",
+      value: String(comp.reputationNum),
+      stars: { solid: comp.reputationStars },
+    },
+  ];
+
+  // 3. Player 5-Column Lower-Third Telemetry:
+  // | Appearance | Goal & Assist | Est. Cost | Contract | Reputation |
+  const playerStats: BroadcastStatColumn[] = [
+    {
+      id: "appearance",
+      label: "Appearance",
+      value: String(player.apps),
+      subtext: `${player.starts} starts · ${player.minutes}`,
+    },
+    {
+      id: "goal-assist",
+      label: "Goal & Assist",
+      value: `${player.goals}G · ${player.assists}A`,
+      valueAccent: true,
+      subtext: `${player.avgRating} Avg · ${player.contribPer90}`,
     },
     {
       id: "cost",
       label: "Est. Cost",
       value: player.estCost,
-      valueAccent: player.estCost !== "Not for sale",
       subtext: player.wage,
     },
     {
@@ -905,24 +778,6 @@ export default function HeadersPreview({
                 </button>
               ))}
             </div>
-            <div className="tl-seg" role="group" aria-label="Competition telemetry mode">
-              <button
-                type="button"
-                className={compDockMode === "summary" ? "is-active" : ""}
-                aria-pressed={compDockMode === "summary"}
-                onClick={() => setCompDockMode("summary")}
-              >
-                DB Summary
-              </button>
-              <button
-                type="button"
-                className={compDockMode === "live" ? "is-active" : ""}
-                aria-pressed={compDockMode === "live"}
-                onClick={() => setCompDockMode("live")}
-              >
-                Live Season
-              </button>
-            </div>
           </div>
         </div>
 
@@ -1002,24 +857,6 @@ export default function HeadersPreview({
                   {p.name}
                 </button>
               ))}
-            </div>
-            <div className="tl-seg" role="group" aria-label="Scouting fog mode">
-              <button
-                type="button"
-                className={!playerFog ? "is-active" : ""}
-                aria-pressed={!playerFog}
-                onClick={() => setPlayerFog(false)}
-              >
-                Scouted
-              </button>
-              <button
-                type="button"
-                className={playerFog ? "is-active" : ""}
-                aria-pressed={playerFog}
-                onClick={() => setPlayerFog(true)}
-              >
-                Fog of War
-              </button>
             </div>
             <div className="tl-seg" role="group" aria-label="Player right backdrop style">
               <button
@@ -1110,10 +947,10 @@ export default function HeadersPreview({
               </button>
               <button
                 type="button"
-                className="beh-action-btn"
-                onClick={() => setPlayerFog((v) => !v)}
+                className={`beh-action-btn ${contactedPlayer ? "is-active" : ""}`}
+                onClick={() => setContactedPlayer((v) => !v)}
               >
-                {playerFog ? "Reveal Report" : "Compare Fog"}
+                {contactedPlayer ? "Offer Sent" : "Make Offer"}
               </button>
             </>
           }

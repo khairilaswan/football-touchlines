@@ -13,11 +13,19 @@ export interface BroadcastMeterRow {
   rangePct?: [number, number];
 }
 
+export interface BroadcastPairRow {
+  role: string;
+  value: ReactNode;
+  tone?: "primary" | "secondary";
+}
+
 export interface BroadcastStatColumn {
   id: string;
   label: string;
   /** Optional dual or single broadcast progress meters. */
   meters?: BroadcastMeterRow[];
+  /** Optional compact role-value stack (e.g. Manager & Captain). */
+  pairs?: BroadcastPairRow[];
   /** Primary headline metric value (e.g. "Worldwide", "£43M", "1st", "30 Jun 2029"). */
   value?: ReactNode;
   /** Optional star rating rendered right under/alongside the headline. */
@@ -70,6 +78,8 @@ export interface BroadcastEntityHeaderProps {
   stats: BroadcastStatColumn[];
   /** Compact container hint (for modal previews). */
   compact?: boolean;
+  /** Flush edge-to-edge placement inside a V4 profile modal. */
+  modalBleed?: boolean;
   /** Optional test identifier. */
   testId?: string;
 }
@@ -286,6 +296,7 @@ export default function BroadcastEntityHeader({
   secondaryHex,
   stats,
   compact = false,
+  modalBleed = false,
   testId,
 }: BroadcastEntityHeaderProps) {
   const styleVars = {
@@ -295,7 +306,7 @@ export default function BroadcastEntityHeader({
 
   return (
     <section
-      className={`beh-card beh-kind-${kind} ${compact ? "is-compact" : ""}`}
+      className={`beh-card beh-kind-${kind} ${compact ? "is-compact" : ""} ${modalBleed ? "is-modal-bleed" : ""}`}
       style={styleVars}
       data-testid={testId ?? `broadcast-header-${kind}`}
       aria-label={`${title} broadcast header`}
@@ -379,14 +390,27 @@ export default function BroadcastEntityHeader({
         </div>
       </div>
 
-      {/* Lower-Third 5-Column Broadcast Telemetry Dock */}
+      {/* Lower-Third Broadcast Telemetry Dock (5 or 6 columns) */}
       <div
-        className="beh-dock"
+        className={`beh-dock ${stats.length >= 6 ? "is-six" : ""}`}
         style={{ "--beh-cols": Math.max(1, stats.length) } as CSSProperties}
       >
         {stats.map((col) => (
           <div key={col.id} className="beh-stat-col">
             <span className="beh-stat-label">{col.label}</span>
+
+            {col.pairs && col.pairs.length > 0 && (
+              <div className="beh-pairs">
+                {col.pairs.map((row) => (
+                  <div key={row.role} className="beh-pair-row">
+                    <span className={`beh-pair-role is-${row.tone ?? "primary"}`}>
+                      {row.role}
+                    </span>
+                    <span className="beh-pair-val">{row.value}</span>
+                  </div>
+                ))}
+              </div>
+            )}
 
             {col.meters && col.meters.length > 0 && (
               <div className="beh-meters">

@@ -3,6 +3,8 @@ import { api, label, money } from "../api";
 import type { ClubDetail, Id, PlayerRow } from "../types";
 import Crest from "../components/Crest";
 import Kit from "../components/Kit";
+import { usePrefs } from "../ui/prefs";
+import { V4ClubViewBroadcastHeader } from "../ui/V4EntityHeaders";
 
 type Tab = "squad" | "reserves" | "youth" | "staff";
 
@@ -61,6 +63,8 @@ export default function ClubView({
   onPlayer: (id: Id) => void;
   onStartCareer?: (id: Id) => void;
 }) {
+  const [prefs] = usePrefs();
+  const isV4 = prefs.uiVersion === "v4";
   const [detail, setDetail] = useState<ClubDetail | null>(null);
   const [tab, setTab] = useState<Tab>("squad");
   const [error, setError] = useState<string | null>(null);
@@ -80,22 +84,33 @@ export default function ClubView({
       <button className="link" onClick={onBack}>
         ← {detail.competition}
       </button>
-      <header className="page-head club-head">
-        <Crest seed={detail.crest} primary={club.home_kit.primary} secondary={club.home_kit.secondary} code={club.code} size={56} title={`${club.name} crest`} />
-        <Kit primary={club.home_kit.primary} secondary={club.home_kit.secondary} pattern={club.home_kit.pattern} size={48} />
-        <Kit primary={club.away_kit.primary} secondary={club.away_kit.secondary} pattern={club.away_kit.pattern} size={48} />
-        <div>
-          <h1>{club.name}</h1>
-          <p className="muted">
-            “{club.nickname}” · {club.town}, {club.region}, {detail.nation_name} · founded {club.founded} · {club.colours.join(" and ")}
-          </p>
-        </div>
-        {onStartCareer && (
-          <button className="push" onClick={() => onStartCareer(clubId)}>
-            Start career
-          </button>
-        )}
-      </header>
+      {isV4 ? (
+        <V4ClubViewBroadcastHeader
+          detail={detail}
+          actions={
+            onStartCareer ? (
+              <button onClick={() => onStartCareer(clubId)}>Start career</button>
+            ) : undefined
+          }
+        />
+      ) : (
+        <header className="page-head club-head">
+          <Crest seed={detail.crest} primary={club.home_kit.primary} secondary={club.home_kit.secondary} code={club.code} size={56} title={`${club.name} crest`} />
+          <Kit primary={club.home_kit.primary} secondary={club.home_kit.secondary} pattern={club.home_kit.pattern} size={48} />
+          <Kit primary={club.away_kit.primary} secondary={club.away_kit.secondary} pattern={club.away_kit.pattern} size={48} />
+          <div>
+            <h1>{club.name}</h1>
+            <p className="muted">
+              “{club.nickname}” · {club.town}, {club.region}, {detail.nation_name} · founded {club.founded} · {club.colours.join(" and ")}
+            </p>
+          </div>
+          {onStartCareer && (
+            <button className="push" onClick={() => onStartCareer(clubId)}>
+              Start career
+            </button>
+          )}
+        </header>
+      )}
 
       <div className="cards">
         <section className="card">

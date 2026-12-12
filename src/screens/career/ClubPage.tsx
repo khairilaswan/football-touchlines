@@ -16,6 +16,8 @@ import { roleName } from "../../recruitment/types";
 import type { ClubPage as Page, ClubPlayer } from "../../recruitment/types";
 import "../../recruitment/recruitment.css";
 import { EntityLink } from "../../ui/EntityCard";
+import { usePrefs } from "../../ui/prefs";
+import { V4ClubBroadcastHeader } from "../../ui/V4EntityHeaders";
 
 type Sub = "overview" | "squad" | "staff" | "fixtures" | "history" | "transfers" | "ground";
 
@@ -121,17 +123,29 @@ function PlayerTable({ rows, own, loanColumn }: { rows: ClubPlayer[]; own: boole
 
 /** The page for any club, opened by clicking its name anywhere in a career. */
 export default function ClubPage({ clubId, onClose, onScout }: { clubId: Id; onClose: () => void; onScout?: (clubId: Id) => void }) {
+  const [prefs] = usePrefs();
+  const isV4 = prefs.uiVersion === "v4";
   const [page, setPage] = useState<Page | null>(null);
+  const [ownCaptainId, setOwnCaptainId] = useState<Id | null>(null);
   const [sub, setSub] = useState<Sub>("overview");
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     setPage(null);
+    setOwnCaptainId(null);
     setError(null);
     setSub("overview");
     recruitApi
       .clubPage(clubId)
-      .then(setPage)
+      .then((res) => {
+        setPage(res);
+        if (res.own) {
+          api
+            .tacticView()
+            .then((t) => setOwnCaptainId(t.tactic?.takers?.captain ?? null))
+            .catch(() => setOwnCaptainId(null));
+        }
+      })
       .catch((e) => setError(String(e)));
   }, [clubId]);
 
@@ -162,26 +176,45 @@ export default function ClubPage({ clubId, onClose, onScout }: { clubId: Id; onC
   ];
 
   return (
-    <Modal onClose={onClose} size="profile">
-      <header className="page-head club-head club-page-head">
-        <Crest club={club.id} seed={page.kit.crest} primary={page.kit.primary} secondary={page.kit.secondary} code={page.kit.code} size={60} title={`${club.name} crest`} />
-        <Kit primary={club.home_kit.primary} secondary={club.home_kit.secondary} pattern={club.home_kit.pattern} size={44} />
-        <Kit primary={club.away_kit.primary} secondary={club.away_kit.secondary} pattern={club.away_kit.pattern} size={44} />
-        <div>
-          <h2>{club.name}</h2>
-          <p className="muted">
-            “{club.nickname}” · {club.town}, {location.region} · founded {club.founded} · <CompetitionLink id={page.competition_id} name={page.competition} />
-          </p>
-        </div>
-        <div className="push row tight">
-          <ClubFollowButton clubId={club.id} clubName={club.name} />
-          {page.can_scout && onScout && (
-            <button className="secondary" onClick={() => onScout(clubId)} data-tip="Send a scout to watch this club's players">
-              {page.scouted_by ? `Scouted by ${page.scouted_by}` : "Scout this club"}
-            </button>
-          )}
-        </div>
-      </header>
+    <Modal onClose={onClose} size="profile" className={isV4 ? "v4-entity-modal" : undefined}>
+      {isV4 ? (
+        <V4ClubBroadcastHeader
+          page={page}
+          preferredCaptainId={ownCaptainId}
+          compact
+          modalBleed
+          actions={
+            <>
+              <ClubFollowButton clubId={club.id} clubName={club.name} />
+              {page.can_scout && onScout && (
+                <button className="secondary" onClick={() => onScout(clubId)} data-tip="Send a scout to watch this club's players">
+                  {page.scouted_by ? `Scouted by ${page.scouted_by}` : "Scout this club"}
+                </button>
+              )}
+            </>
+          }
+        />
+      ) : (
+        <header className="page-head club-head club-page-head">
+          <Crest club={club.id} seed={page.kit.crest} primary={page.kit.primary} secondary={page.kit.secondary} code={page.kit.code} size={60} title={`${club.name} crest`} />
+          <Kit primary={club.home_kit.primary} secondary={club.home_kit.secondary} pattern={club.home_kit.pattern} size={44} />
+          <Kit primary={club.away_kit.primary} secondary={club.away_kit.secondary} pattern={club.away_kit.pattern} size={44} />
+          <div>
+            <h2>{club.name}</h2>
+            <p className="muted">
+              “{club.nickname}” · {club.town}, {location.region} · founded {club.founded} · <CompetitionLink id={page.competition_id} name={page.competition} />
+            </p>
+          </div>
+          <div className="push row tight">
+            <ClubFollowButton clubId={club.id} clubName={club.name} />
+            {page.can_scout && onScout && (
+              <button className="secondary" onClick={() => onScout(clubId)} data-tip="Send a scout to watch this club's players">
+                {page.scouted_by ? `Scouted by ${page.scouted_by}` : "Scout this club"}
+              </button>
+            )}
+          </div>
+        </header>
+      )}
       <Tabs tabs={tabs} value={sub} onChange={setSub} small />
 
       {sub === "overview" && (

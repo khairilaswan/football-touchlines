@@ -1,11 +1,28 @@
-import { useMemo, useState } from "react";
-import type { CareerHeader, FinanceView, FixtureRow, TableView, TrainingView } from "../../types";
+import { useEffect, useMemo, useState } from "react";
+import type {
+  CareerHeader,
+  CompetitionDetail,
+  FinanceView,
+  FixtureRow,
+  LeagueStats,
+  PlayerProfile,
+  TableView,
+  TrainingView,
+} from "../../types";
+import type { ClubPage } from "../../recruitment/types";
 import type { InboxView } from "../../inbox/types";
 import type { NewsFeed } from "../../officeTypes";
 import { CareerModuleProvider, type CareerModuleContextValue } from "../../layout/context";
-import { GameNavProvider } from "../../ui/GameNav";
+import { ClubLink, GameNavProvider, PlayerLink } from "../../ui/GameNav";
+import Modal from "../../ui/Modal";
+import Tabs from "../../ui/Tabs";
 import OptionsDialog from "../../ui/OptionsDialog";
 import { V4_COLORS, V4_LAYOUTS, usePrefs } from "../../ui/prefs";
+import {
+  V4ClubBroadcastHeader,
+  V4CompetitionBroadcastHeader,
+  V4PlayerBroadcastHeader,
+} from "../../ui/V4EntityHeaders";
 import Crest from "../../components/Crest";
 import PortalV4, { type PortalV4PreviewBundle } from "./PortalV4";
 import PreMatch from "./PreMatch";
@@ -90,6 +107,194 @@ const SAMPLE_TABLE: TableView = {
     { position: 6, club_id: 6, club: "Midlands Villa", played: 28, won: 14, drawn: 7, lost: 7, goals_for: 45, goals_against: 34, goal_difference: 11, points: 49, form: "WDDWL", zone: "" },
   ],
 };
+
+const SAMPLE_CLUB_PAGE = {
+  club: {
+    id: 1,
+    name: "North London FC",
+    short_name: "NLD",
+    code: "NLD",
+    nickname: "The Gunners",
+    town: "London",
+    region: "London",
+    nation: "ENG",
+    founded: 1886,
+    tier: 1,
+    reputation: 92,
+    fan_base: 148000,
+    colours: ["Red", "White"],
+    home_kit: { primary: "#dc2626", secondary: "#ffffff", pattern: "plain" },
+    away_kit: { primary: "#0f172a", secondary: "#d4ff00", pattern: "stripes" },
+    finances: { balance: 112_000_000, wage_budget_weekly: 4_200_000, transfer_budget: 84_500_000 },
+    stadium_id: 1,
+    rival_ids: [2, 4],
+  },
+  own: true,
+  kit: { primary: "#dc2626", secondary: "#ffffff", pattern: "plain", crest: 1, code: "NLD" },
+  away_kit: { primary: "#0f172a", secondary: "#d4ff00", pattern: "stripes", crest: 1, code: "NLD" },
+  competition_id: 1,
+  competition: "Premier Division",
+  reputation_word: "Worldwide",
+  standing: {
+    competition_id: 1,
+    competition: "Premier Division",
+    position: 1,
+    of: 20,
+    played: 28,
+    points: 68,
+    goal_difference: 41,
+    form: "WWDWW",
+  },
+  expected_position: 2,
+  manager: [10, "Alex Mercer"],
+  stadium: {
+    name: "Ashburton Park",
+    capacity: 60704,
+    pitch_length_m: 105,
+    pitch_width_m: 68,
+    surface: "grass",
+    covered_pct: 100,
+    opened: 2006,
+    town: "London",
+  },
+  owner: null,
+  location: {
+    town: "London",
+    region: "London",
+    country: "England",
+    population_k: 9000,
+    half: "South",
+    neighbours: [],
+  },
+  rivals: [],
+  finances: { balance: 112_000_000, wage_budget_weekly: 4_200_000, transfer_budget: 84_500_000 },
+  finance_word: "Rich",
+  wage_bill_weekly: 2_280_000,
+  squad_value: 890_000_000,
+  average_age: 25.4,
+  squad: [
+    { id: 101, name: "M. Lindholm", position: "CM", age: 26, apps: 28, goals: 8, assists: 14, ability: 90, value: 98_000_000 },
+    { id: 102, name: "B. Vance", position: "RW", age: 24, apps: 27, goals: 16, assists: 11, ability: 92, value: 128_000_000 },
+    { id: 103, name: "W. Salibane", position: "CB", age: 24, apps: 27, goals: 2, assists: 1, ability: 90, value: 94_000_000 },
+    { id: 104, name: "D. Rayera", position: "GK", age: 29, apps: 28, goals: 0, assists: 0, ability: 87, value: 42_000_000 },
+  ],
+  youth: [],
+  loaned_out: [],
+  staff: [],
+  fixtures: [],
+  history: [],
+  honours: [],
+  moves: [],
+  biggest_win: null,
+  worst_defeat: null,
+  can_scout: false,
+  scouted_by: null,
+} as unknown as ClubPage;
+
+const SAMPLE_COMP_DETAIL: CompetitionDetail = {
+  title: "Premier Division",
+  subtitle: "Playable · Top Flight England",
+  kind: "league",
+  nation: "ENG",
+  nation_name: "England",
+  intl_key: null,
+  competition_id: 1,
+  rules: [
+    ["Reputation", "195"],
+    ["Format", "20 clubs · Home & Away (38 matches)"],
+    ["Champions Cup", "Top 4 qualify directly"],
+  ],
+  table: SAMPLE_TABLE,
+  cup: null,
+  fixtures: [],
+  intl_groups: [],
+  intl_fixtures: [],
+  top_scorers: [],
+  top_assists: [],
+  top_rated: [],
+  past_winners: [{ season: 2025, winner: "East Manchester", club_id: 3, nation_code: null }],
+};
+
+const SAMPLE_LEAGUE_STATS: LeagueStats = {
+  competition_id: 1,
+  name: "Premier Division",
+  players: [
+    { player_id: 104, name: "D. Rayera", club_id: 1, club: "North London FC", position: "GK", age: 29, apps: 28, starts: 28, minutes: 2520, goals: 0, assists: 0, average_rating: 7.42, yellow: 1, red: 0, clean_sheets: 15, best: 2 },
+    { player_id: 103, name: "W. Salibane", club_id: 1, club: "North London FC", position: "CB", age: 24, apps: 27, starts: 27, minutes: 2430, goals: 2, assists: 1, average_rating: 7.64, yellow: 3, red: 0, clean_sheets: 14, best: 4 },
+    { player_id: 101, name: "M. Lindholm", club_id: 1, club: "North London FC", position: "CM", age: 26, apps: 26, starts: 26, minutes: 2290, goals: 8, assists: 14, average_rating: 7.75, yellow: 2, red: 0, clean_sheets: 0, best: 6 },
+    { player_id: 209, name: "K. Moreau", club_id: 2, club: "Merseyside Reds", position: "ST", age: 27, apps: 28, starts: 27, minutes: 2410, goals: 24, assists: 6, average_rating: 7.68, yellow: 1, red: 0, clean_sheets: 0, best: 7 },
+  ],
+  teams: [],
+  home: [],
+  away: [],
+  form: [],
+};
+
+const SAMPLE_PLAYER_PROFILE = {
+  detail: {
+    player: {
+      id: 102,
+      person: {
+        first_name: "Bukayo",
+        last_name: "Vance",
+        birth_date: "2001-09-05",
+        nationality: "ENG",
+      },
+      position: "RW",
+      other_positions: ["LW", "AM"],
+      foot: "left",
+      left_foot: 96,
+      right_foot: 72,
+      ability: 92,
+      attributes: {},
+      hidden: {},
+      appearance: {
+        height_cm: 178,
+        weight_kg: 72,
+        build: "athletic",
+        skin_tone: 5,
+        hair_style: "Short Fade",
+        hair_colour: "Black",
+        face_seed: 102,
+      },
+      contract: {
+        wage_weekly: 295_000,
+        expires: "2029-06-30",
+        squad_number: 7,
+      },
+      value: 128_000_000,
+      reputation: { home: 96, current: 94, world: 91 },
+    },
+    age: 24,
+    club: [1, "North London FC"],
+    agent: "E. Walters",
+    attribute_names: [],
+    kit: ["#dc2626", "#ffffff"],
+  },
+  own: true,
+  condition: 0.96,
+  injury_days: 0,
+  suspended: 0,
+  season: [
+    { competition_id: 1, competition: "Premier Division", apps: 27, starts: 26, minutes: 2310, goals: 16, assists: 11, average_rating: 7.72, yellow: 3, red: 0, clean_sheets: 0, best: 6 },
+    { competition_id: 2, competition: "Champions Cup", apps: 8, starts: 8, minutes: 690, goals: 5, assists: 4, average_rating: 7.81, yellow: 1, red: 0, clean_sheets: 0, best: 2 },
+  ],
+  history: [],
+  positions: [],
+  roles: [],
+  strengths: ["Dribbling", "Cutting inside", "Crossing"],
+  weaknesses: ["Aerial duels"],
+  personality: ["Model Professional"],
+  potential_hint: "World-class",
+  listed: false,
+  loan_listed: false,
+  knowledge: 100,
+  attribute_ranges: null,
+  ability_range: null,
+  potential_range: null,
+  traits: [],
+  hidden_known: true,
+} as unknown as PlayerProfile;
 
 const SAMPLE_PREVIEW_BUNDLE: PortalV4PreviewBundle = {
   inboxView: {
@@ -214,16 +419,29 @@ const SAMPLE_PREVIEW_BUNDLE: PortalV4PreviewBundle = {
 
 /**
  * Interactive standalone preview of the REAL Theme V4 Career Shell (PortalV4 +
- * screen-aware full-bleed backdrop + PreMatch 3D modal + Options) for web preview
- * when Tauri desktop runtime is not active.
+ * live V4 Entity Header modals + screen-aware full-bleed backdrop + PreMatch 3D modal + Options)
+ * for web preview when Tauri desktop runtime is not active.
  */
 export default function V4GamePreview({ onBackToThemeLab }: { onBackToThemeLab: () => void }) {
   const [prefs, savePrefs] = usePrefs();
   const [tab, setTab] = useState<Tab>("home");
-  const [showHeaders, setShowHeaders] = useState(true);
+  const [showHeaders, setShowHeaders] = useState(false);
+  const [entityModal, setEntityModal] = useState<"club" | "league" | "player" | null>(null);
+  const [modalTab, setModalTab] = useState<string>("overview");
   const [optionsOpen, setOptionsOpen] = useState(false);
   const [preMatchOpen, setPreMatchOpen] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (prefs.uiVersion !== "v4") {
+      savePrefs({ ...prefs, uiVersion: "v4" });
+    }
+  }, [prefs, savePrefs]);
+
+  const openEntityModal = (kind: "club" | "league" | "player") => {
+    setModalTab("overview");
+    setEntityModal(kind);
+  };
 
   const activeLayout = V4_LAYOUTS.find((l) => l.id === prefs.v4Layout) ?? V4_LAYOUTS[0];
   const isSidebar = prefs.v4Layout === "sidebar";
@@ -243,7 +461,7 @@ export default function V4GamePreview({ onBackToThemeLab }: { onBackToThemeLab: 
         setToast(t === "home" ? null : `Switched V4 backdrop to ${backdropForTab(t)} (${t})`);
       },
       onChange: () => {},
-      onPlayer: () => {},
+      onPlayer: () => openEntityModal("player"),
       onResume: () => {},
       onContinue: () => setPreMatchOpen(true),
       onDeadlineDay: () => {},
@@ -257,10 +475,10 @@ export default function V4GamePreview({ onBackToThemeLab }: { onBackToThemeLab: 
   return (
     <GameNavProvider
       value={{
-        openPlayer: () => {},
-        openClub: () => {},
+        openPlayer: () => openEntityModal("player"),
+        openClub: () => openEntityModal("club"),
         openNpc: () => {},
-        openCompetition: () => {},
+        openCompetition: () => openEntityModal("league"),
       }}
     >
       <CareerModuleProvider value={moduleCtx}>
@@ -279,7 +497,12 @@ export default function V4GamePreview({ onBackToThemeLab }: { onBackToThemeLab: 
             <header className="v3-chrome">
               <div className="v3-topbar-primary">
                 <div className="v3-tb-left">
-                  <button type="button" className="v3-club-crest-btn" onClick={() => setTab("home")} title="Portal">
+                  <button
+                    type="button"
+                    className="v3-club-crest-btn"
+                    onClick={() => openEntityModal("club")}
+                    title="Open Club Broadcast Header"
+                  >
                     <Crest
                       club={SAMPLE_HEADER.club_id}
                       seed={SAMPLE_HEADER.kit.crest}
@@ -290,13 +513,6 @@ export default function V4GamePreview({ onBackToThemeLab }: { onBackToThemeLab: 
                     />
                   </button>
                   <nav className="v3-primary-nav" aria-label="V4 Career Navigation">
-                    <button
-                      type="button"
-                      className={`v3-pillar-btn ${showHeaders ? "active" : ""}`}
-                      onClick={() => setShowHeaders(true)}
-                    >
-                      Entity Headers
-                    </button>
                     {(
                       [
                         ["home", "Portal"],
@@ -319,6 +535,13 @@ export default function V4GamePreview({ onBackToThemeLab }: { onBackToThemeLab: 
                         {label}
                       </button>
                     ))}
+                    <button
+                      type="button"
+                      className={`v3-pillar-btn ${showHeaders ? "active" : ""}`}
+                      onClick={() => setShowHeaders(true)}
+                    >
+                      Entity Headers
+                    </button>
                   </nav>
                 </div>
 
@@ -346,9 +569,32 @@ export default function V4GamePreview({ onBackToThemeLab }: { onBackToThemeLab: 
                   borderBottom: "1px solid rgba(255, 255, 255, 0.10)",
                 }}
               >
-                <span className="small muted">
-                  Theme V4 Broadcast Suite · Live Backdrop: <strong style={{ color: "var(--v4-accent-1)" }}>{backdropForTab(tab)}</strong>
-                </span>
+                <div className="row tight" style={{ flexWrap: "wrap" }}>
+                  <span className="small muted">
+                    Theme V4 · Live Modals:
+                  </span>
+                  <button
+                    type="button"
+                    className={entityModal === "club" ? "small" : "secondary small"}
+                    onClick={() => openEntityModal("club")}
+                  >
+                    Club Header Modal
+                  </button>
+                  <button
+                    type="button"
+                    className={entityModal === "league" ? "small" : "secondary small"}
+                    onClick={() => openEntityModal("league")}
+                  >
+                    League Header Modal
+                  </button>
+                  <button
+                    type="button"
+                    className={entityModal === "player" ? "small" : "secondary small"}
+                    onClick={() => openEntityModal("player")}
+                  >
+                    Player Header Modal
+                  </button>
+                </div>
                 <div className="v4-filter-pills" role="group" aria-label="Quick V4 Colour Pack">
                   {V4_COLORS.map((c) => (
                     <button
@@ -397,6 +643,221 @@ export default function V4GamePreview({ onBackToThemeLab }: { onBackToThemeLab: 
             </main>
           </div>
         </div>
+
+        {entityModal === "club" && (
+          <Modal onClose={() => setEntityModal(null)} size="profile" className="v4-entity-modal">
+            <V4ClubBroadcastHeader
+              page={SAMPLE_CLUB_PAGE}
+              preferredCaptainId={101}
+              compact
+              modalBleed
+              actions={
+                <>
+                  <button type="button" className="secondary small" onClick={() => openEntityModal("league")}>
+                    Premier Division ↗
+                  </button>
+                  <button type="button" className="secondary small">
+                    ★ Following
+                  </button>
+                </>
+              }
+            />
+            <Tabs
+              value={modalTab}
+              onChange={setModalTab}
+              tabs={[
+                ["overview", "Squad", 4],
+                ["finances", "Finances"],
+              ]}
+            />
+            {modalTab === "overview" ? (
+              <div className="table-scroll">
+                <table className="league compact">
+                  <thead>
+                    <tr>
+                      <th>Player</th>
+                      <th>Pos</th>
+                      <th className="num">Age</th>
+                      <th className="num">Apps</th>
+                      <th className="num">G</th>
+                      <th className="num">A</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {(SAMPLE_CLUB_PAGE.squad as unknown as { id: number; name: string; position: string; age: number; apps: number; goals: number; assists: number }[]).map((pl) => (
+                      <tr key={pl.id}>
+                        <td><PlayerLink id={pl.id} name={pl.name} /></td>
+                        <td><span className={`pos pos-${pl.position}`}>{pl.position}</span></td>
+                        <td className="num">{pl.age}</td>
+                        <td className="num">{pl.apps}</td>
+                        <td className="num">{pl.goals}</td>
+                        <td className="num">{pl.assists}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            ) : (
+              <div className="card">
+                <p className="muted small">Transfer budget £84.5M · Bank balance £112.0M · Weekly wage budget £4.2M.</p>
+              </div>
+            )}
+          </Modal>
+        )}
+
+        {entityModal === "league" && (
+          <Modal onClose={() => setEntityModal(null)} size="profile" className="v4-entity-modal">
+            <V4CompetitionBroadcastHeader
+              detail={SAMPLE_COMP_DETAIL}
+              leagueStats={SAMPLE_LEAGUE_STATS}
+              compact
+              modalBleed
+              actions={
+                <>
+                  <button type="button" className="secondary small" onClick={() => openEntityModal("club")}>
+                    Club View ↗
+                  </button>
+                  <button type="button" className="secondary small">
+                    ★ Following
+                  </button>
+                </>
+              }
+            />
+            <Tabs
+              value={modalTab}
+              onChange={setModalTab}
+              tabs={[
+                ["overview", "Table"],
+                ["stats", "Leaders", SAMPLE_LEAGUE_STATS.players.length],
+              ]}
+              small
+            />
+            {modalTab === "overview" ? (
+              <div className="table-scroll">
+                <table className="league compact">
+                  <thead>
+                    <tr>
+                      <th className="num">#</th>
+                      <th>Club</th>
+                      <th className="num">P</th>
+                      <th className="num">W</th>
+                      <th className="num">D</th>
+                      <th className="num">L</th>
+                      <th className="num">GD</th>
+                      <th className="num">Pts</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {SAMPLE_TABLE.rows.map((r) => (
+                      <tr key={r.club_id} className={r.club_id === 1 ? "me" : ""}>
+                        <td className="num">{r.position}</td>
+                        <td><ClubLink id={r.club_id} name={r.club} /></td>
+                        <td className="num">{r.played}</td>
+                        <td className="num">{r.won}</td>
+                        <td className="num">{r.drawn}</td>
+                        <td className="num">{r.lost}</td>
+                        <td className="num">+{r.goal_difference}</td>
+                        <td className="num strong">{r.points}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            ) : (
+              <div className="table-scroll">
+                <table className="league compact">
+                  <thead>
+                    <tr>
+                      <th>Player</th>
+                      <th>Pos</th>
+                      <th>Club</th>
+                      <th className="num">Apps</th>
+                      <th className="num">G/A</th>
+                      <th className="num">Avg</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {SAMPLE_LEAGUE_STATS.players.map((l) => (
+                      <tr key={l.player_id}>
+                        <td><PlayerLink id={l.player_id} name={l.name} /></td>
+                        <td><span className={`pos pos-${l.position}`}>{l.position}</span></td>
+                        <td><ClubLink id={l.club_id} name={l.club} /></td>
+                        <td className="num">{l.apps}</td>
+                        <td className="num">{l.goals}G · {l.assists}A</td>
+                        <td className="num strong">{l.average_rating?.toFixed(2)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </Modal>
+        )}
+
+        {entityModal === "player" && (
+          <Modal onClose={() => setEntityModal(null)} size="profile" className="v3-profile-modal v4-entity-modal">
+            <V4PlayerBroadcastHeader
+              playerId={102}
+              profile={SAMPLE_PLAYER_PROFILE}
+              portrait={null}
+              compact
+              modalBleed
+              actions={
+                <>
+                  <button type="button" className="secondary small">
+                    Contact
+                  </button>
+                  <button type="button" className="secondary small">
+                    Compare…
+                  </button>
+                  <button type="button" className="secondary small">
+                    ★ Following
+                  </button>
+                </>
+              }
+            />
+            <Tabs
+              value={modalTab}
+              onChange={setModalTab}
+              tabs={[
+                ["overview", "Season Stats", 35],
+                ["contract", "Contract"],
+              ]}
+            />
+            {modalTab === "overview" ? (
+              <div className="table-scroll">
+                <table className="league compact">
+                  <thead>
+                    <tr>
+                      <th>Competition</th>
+                      <th className="num">Apps</th>
+                      <th className="num">Mins</th>
+                      <th className="num">Goals</th>
+                      <th className="num">Assists</th>
+                      <th className="num">Avg</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {SAMPLE_PLAYER_PROFILE.season.map((s) => (
+                      <tr key={s.competition_id}>
+                        <td>{s.competition}</td>
+                        <td className="num">{s.apps} ({s.starts})</td>
+                        <td className="num">{s.minutes}</td>
+                        <td className="num">{s.goals}</td>
+                        <td className="num">{s.assists}</td>
+                        <td className="num strong">{s.average_rating?.toFixed(2)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            ) : (
+              <div className="card">
+                <p className="muted small">Full Time · £295,000 / wk · Expires 30 Jun 2029 · Est. Cost £128M.</p>
+              </div>
+            )}
+          </Modal>
+        )}
 
         {preMatchOpen && (
           <PreMatch

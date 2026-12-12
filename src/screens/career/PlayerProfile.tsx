@@ -32,6 +32,7 @@ import PlayerAnalysisPanel from "./analysis/PlayerAnalysisPanel";
 import PlayerMatchLog from "./analysis/PlayerMatchLog";
 import ReportDialog from "../../scouting/ReportDialog";
 import PlayerProfileV3Overview from "./PlayerProfileV3";
+import { V4PlayerBroadcastHeader } from "../../ui/V4EntityHeaders";
 
 export const COLUMNS: [string, string[]][] = [
   [
@@ -189,7 +190,8 @@ export default function PlayerProfile({
   onContact?: (kind: TalkKind) => void;
 }) {
   const [prefs] = usePrefs();
-  const isV3 = prefs.uiVersion === "v3" || prefs.uiVersion === "v4";
+  const isV4 = prefs.uiVersion === "v4";
+  const isV3 = prefs.uiVersion === "v3" || isV4;
   const [p, setP] = useState<Profile | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -290,14 +292,131 @@ export default function PlayerProfile({
         ? `Suspended, ${p.suspended} match${p.suspended > 1 ? "es" : ""}`
         : "Available";
 
+  const v4PlayerActions = (
+    <>
+      {p.own && onContact && (
+        <button
+          type="button"
+          className="secondary small"
+          onClick={() => onContact({ kind: "player", player: playerId })}
+          data-tip="Start a conversation with this player"
+        >
+          Contact
+        </button>
+      )}
+      {p.own && (
+        <button
+          type="button"
+          className="secondary small"
+          onClick={async () => {
+            try {
+              const msg = await api.languageCourseStart({ kind: "player", id: playerId }, null, true);
+              setError(null);
+              setNotice(msg);
+              reload();
+            } catch (e) {
+              setError(String(e));
+            }
+          }}
+          data-tip="Enroll this player in club-funded classes for the local language (£600/wk)"
+        >
+          Language class
+        </button>
+      )}
+      {!p.own && (
+        p.scout_ready ? (
+          <button
+            type="button"
+            className="secondary small"
+            disabled
+            data-tip={`A scout is currently watching this player. Full report due ${niceDate(p.scout_ready, false)}.`}
+          >
+            Scouting ({niceDate(p.scout_ready, false)})
+          </button>
+        ) : p.has_scout_report || p.knowledge >= 100 ? (
+          <button
+            type="button"
+            className="secondary small"
+            onClick={() => setReportOpen(true)}
+            data-tip="Open the full scouting report on this player"
+          >
+            Scout report
+          </button>
+        ) : (
+          <button
+            type="button"
+            className="secondary small"
+            onClick={async () => {
+              try {
+                const due = await api.scoutPlayer(playerId);
+                setError(null);
+                setNotice(`Scouting started — report due ${niceDate(due, false)}`);
+                reload();
+              } catch (e) {
+                setError(String(e));
+              }
+            }}
+            data-tip="Send a scout to watch this player and reveal their attributes & potential"
+          >
+            Scout player
+          </button>
+        )
+      )}
+      {!p.own && onContact && (
+        <>
+          <button
+            type="button"
+            className="secondary small"
+            onClick={() => onContact({ kind: "player", player: playerId })}
+            data-tip="Approach this player directly (legal for Bosman/free agents; risky tapping-up otherwise)"
+          >
+            Approach
+          </button>
+          {d.agent && (
+            <button
+              type="button"
+              className="secondary small"
+              onClick={() => onContact({ kind: "agent", player: playerId })}
+              data-tip={`Sound out ${d.agent} on interest and wage expectations`}
+            >
+              Call agent
+            </button>
+          )}
+        </>
+      )}
+      {d.age <= 19 && onContact && (
+        <button
+          type="button"
+          className="secondary small"
+          onClick={() => onContact({ kind: "guardian", player: playerId })}
+          data-tip="Speak with the player's parent/guardian about pathway and welfare"
+        >
+          Talk to parent
+        </button>
+      )}
+      <CompareFollowButtons playerId={playerId} playerName={`${pl.person.first_name} ${pl.person.last_name}`} />
+      {notice && <span className="tag good">{notice}</span>}
+    </>
+  );
+
   return (
     <Modal
       onClose={onClose}
       size="profile"
-      className={isV3 ? "v3-profile-modal" : undefined}
+      className={isV4 ? "v3-profile-modal v4-entity-modal" : isV3 ? "v3-profile-modal" : undefined}
       style={clubVars(d.kit?.[0] ?? "#2f3d36", d.kit?.[1])}
     >
-      {isV3 ? (
+      {isV4 ? (
+        <V4PlayerBroadcastHeader
+          playerId={playerId}
+          profile={p}
+          portrait={portrait}
+          bannerUrl={banner?.url}
+          compact
+          modalBleed
+          actions={v4PlayerActions}
+        />
+      ) : isV3 ? (
         <div
           className={`v3p-tophead ${banner ? "with-banner" : ""}`}
           style={
@@ -675,6 +794,7 @@ export default function PlayerProfile({
           setFocusRole={setFocusRole}
           attrScale={prefs.attrScale}
           onSelectTab={setTab}
+          hideIdentityBar={isV4}
         />
       )}
 
