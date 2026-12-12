@@ -1,3 +1,4 @@
+import { moveFrame } from "../tracking";
 import * as T from "three";
 import { presets, playerLevel, type Budget } from "./quality";
 import { fitRig, identity } from "./identity";
@@ -120,7 +121,7 @@ export function buildPlayers(
       const { preferred } = profile;
       const strike = f.tracked ? release(f, i) : legacyStrike;
       const touch = closestTouch(f, i);
-      const touchAge = touch ? (viewFrame - touch.frame) / fps : Infinity;
+      const touchAge = touch ? (viewFrame - moveFrame(touch, fps)) / fps : Infinity;
       const proximity = 1 - ease(Math.abs(touchAge) / 0.19);
       if (touch) contactPoint(f, touch, impact);
       const glove = keeper && touch?.kind === "keeper_touch";
@@ -206,7 +207,7 @@ export function buildPlayers(
       }
       for (const move of f.moves) {
         if (move.slot !== i) continue;
-        const age = (viewFrame - move.frame) / fps;
+        const age = (viewFrame - moveFrame(move, fps)) / fps;
         const clip = clipFor(f, move, speed);
         const side = move.left === undefined ? kickingSide : move.left ? 1 : -1;
         const weight = move.kind === "tackle" ? profile.tackle : move.kind === "shot" ? profile.power : 1;

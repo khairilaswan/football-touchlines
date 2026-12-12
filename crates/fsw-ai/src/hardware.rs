@@ -148,3 +148,30 @@ mod tests {
         let _ = detect();
     }
 }
+
+/// Available system RAM and free device memory in MiB. Missing driver
+/// counters are unknown, never zero. The desktop calls this off-thread.
+pub fn available(hw: &Hardware) -> (Option<u64>, Option<u64>) {
+    let ram = sysinfo::System::new().ok().map(|mut s| {
+        s.refresh_memory();
+        s.available_memory() / (1024 * 1024)
+    });
+    let vram = hw.gpu.as_ref().and_then(|gpu| {
+        if gpu.to_lowercase().contains("nvidia") {
+            let out = run("nvidia-smi", &["--query-gpu=name,memory.free", "--format=csv,noheader,nounits"])?;
+            return out.lines().find_map(|line| {
+                let (id, value) = line.rsplit_once(',')?;
+                if id.trim() == gpu { value.trim().parse().ok() } else { None }
+            });
+        }
+        if hw.os == "linux" {
+            let read = |i: usize, key: &str| {
+                std::fs::read_to_string(format!("/sys/class/drm/card{i}/device/mem_info_vram_{key}")).ok()?.trim().parse::<u64>().ok()
+            };
+            return (0..16).filter_map(|i| Some((read(i, "total")?, read(i, "used")?))).max()
+                .map(|(total, used)| total.saturating_sub(used) / (1024 * 1024));
+        }
+        None
+    });
+    (ram, vram)
+}

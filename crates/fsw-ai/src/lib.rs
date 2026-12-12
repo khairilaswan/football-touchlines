@@ -13,6 +13,7 @@ pub mod hardware;
 pub mod images;
 pub mod keys;
 pub mod local;
+pub mod resources;
 pub mod voice;
 
 pub use catalogue::Catalogue;

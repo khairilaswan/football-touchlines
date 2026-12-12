@@ -1,3 +1,4 @@
+import { moveFrame } from "../tracking";
 import * as T from "three";
 import type { MatchMove } from "../../../../types";
 import type { MatchFrame } from "../matchFrame";
@@ -51,7 +52,7 @@ export function closestTouch(f: MatchFrame, slot: number) {
   let distance = Infinity;
   for (const m of f.moves) {
     if (m.slot !== slot || !m.contact || m.kind === "throw") continue;
-    const dt = Math.abs(f.viewFrame - m.frame) / f.fps;
+    const dt = Math.abs(f.viewFrame - moveFrame(m, f.fps)) / f.fps;
     if (dt > 0.35 || dt > distance) continue;
     if (dt === distance && best && (best.left !== undefined || best.kind === "keeper_touch" || best.kind === "header")) continue;
     distance = dt;

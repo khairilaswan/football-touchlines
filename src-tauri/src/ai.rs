@@ -18,7 +18,15 @@ use tauri::{Emitter, State};
 
 use super::{with_career, AppState};
 
+use fsw_ai::resources::{self, Profile, Stage};
+mod match_resources;
+pub use match_resources::*;
+
 pub struct AiState {
+    pub(crate) allocation: tokio::sync::RwLock<()>,
+    stage: Mutex<Stage>,
+    paused_voice: Mutex<Option<crate::voice::VoicePause>>,
+    timings: Mutex<match_resources::Timings>,
     dir: PathBuf,
     gateway: Gateway,
     config: Mutex<AiConfig>,
@@ -47,6 +55,10 @@ pub(crate) const RESTING: &str = "the AI is resting while a picture is drawn";
 impl AiState {
     pub fn new(dir: PathBuf) -> AiState {
         AiState {
+            allocation: Default::default(),
+            stage: Default::default(),
+            paused_voice: Default::default(),
+            timings: Default::default(),
             gateway: Gateway::new(),
             config: Mutex::new(AiConfig::load(&dir)),
             catalogue: Catalogue::load(&dir),
@@ -80,7 +92,6 @@ impl AiState {
             // Taking turns: replies already being written finish first (a
             // few seconds at most), then the engines make way for the picture.
             self.gateway.drain(std::time::Duration::from_secs(8)).await;
-            // Also ends engines a previous run left behind.
             self.local.lock().await.stop().await;
             self.small.lock().await.stop().await;
         }
@@ -123,7 +134,7 @@ pub struct AiSettings {
 async fn settings(ai: &AiState) -> AiSettings {
     let config = ai.config();
     let hardware = ai.hardware();
-    let recommended = hardware::recommend(&hardware, &ai.catalogue).map(|m| m.id.clone());
+    let recommended = resources::recommend(&hardware, &ai.catalogue).map(|m| m.id.clone());
     let local = ai.local.lock().await.status(&ai.catalogue);
     let keys = ai.catalogue.providers.iter().filter(|p| p.needs_key).filter_map(|p| keys::masked(&p.id).map(|k| (p.id.clone(), k))).collect();
     let season_cost = ai.catalogue.season_cost(&config.provider, &config.quick_model, &config.big_model);
@@ -137,11 +148,12 @@ pub async fn ai_settings(ai: State<'_, AiState>) -> Result<AiSettings, String> {
 
 #[tauri::command(async)]
 pub async fn ai_save(ai: State<'_, AiState>, config: AiConfig) -> Result<AiSettings, String> {
+    let _exclusive = ai.allocation.write().await;
     config.save(&ai.dir).map_err(|e| format!("Could not save the AI settings: {e}"))?;
-    let stop_local = config.mode != Mode::Local || config.local_model != ai.config().local_model;
+    let stop_local = config != ai.config();
     *ai.config.lock().unwrap() = config;
     if stop_local {
-        ai.local.lock().await.stop().await;
+        ai.shutdown().await;
     }
     Ok(settings(&ai).await)
 }
@@ -167,7 +179,7 @@ struct Progress {
 
 /// Downloads the engine and a model (with progress events), then starts it.
 #[tauri::command(async)]
-pub async fn ai_install(app: tauri::AppHandle, ai: State<'_, AiState>, model: String) -> Result<AiSettings, String> {
+pub async fn ai_install(app: tauri::AppHandle, ai: State<'_, AiState>, model: String, download_only: Option<bool>) -> Result<AiSettings, String> {
     let m = ai.catalogue.model(&model).ok_or("unknown model")?.clone();
     let platform = ai.hardware().platform();
     let report = move |label: &str, done: u64, total: Option<u64>| {
@@ -178,6 +190,10 @@ pub async fn ai_install(app: tauri::AppHandle, ai: State<'_, AiState>, model: St
         local.install_server(ai.gateway.http(), &ai.catalogue, &platform, &report).await?;
         local.download_model(ai.gateway.http(), &m, &report).await?;
     }
+    if download_only == Some(true) {
+        return Ok(settings(&ai).await);
+    }
+    let _exclusive = ai.allocation.write().await;
     let cfg = {
         let mut c = ai.config.lock().unwrap();
         c.mode = Mode::Local;
@@ -186,32 +202,30 @@ pub async fn ai_install(app: tauri::AppHandle, ai: State<'_, AiState>, model: St
         c.clone()
     };
     cfg.save(&ai.dir).map_err(|e| e.to_string())?;
-    ai.local.lock().await.start(&m, cfg.gpu_layers, cfg.context).await?;
+    ensure_local(&ai, &ai.effective()).await?;
     Ok(settings(&ai).await)
 }
 
 #[tauri::command(async)]
 pub async fn ai_start(ai: State<'_, AiState>) -> Result<AiSettings, String> {
-    ensure_local(&ai).await?;
+    let _guard = ai.allocation.read().await;
+    ensure_local(&ai, &ai.effective()).await?;
     Ok(settings(&ai).await)
 }
 
 #[tauri::command(async)]
 pub async fn ai_stop(ai: State<'_, AiState>) -> Result<AiSettings, String> {
-    ai.local.lock().await.stop().await;
+    let _exclusive = ai.allocation.write().await;
+    ai.shutdown().await;
     Ok(settings(&ai).await)
 }
 
 /// Starts the local engine if the settings call for it. Returns its port.
-async fn ensure_local(ai: &AiState) -> Result<Option<u16>, String> {
-    let cfg = ai.config();
+async fn ensure_local(ai: &AiState, cfg: &AiConfig) -> Result<Option<u16>, String> {
     if cfg.mode != Mode::Local {
         return Ok(None);
     }
     let mut local = ai.local.lock().await;
-    if let Some(p) = local.port() {
-        return Ok(Some(p));
-    }
     let m = cfg.local_model.as_deref().and_then(|id| ai.catalogue.model(id)).ok_or("Pick a model for the AI engine first.")?.clone();
     local.start_with_threads(&m, cfg.gpu_layers, cfg.context, cfg.engine_slots(), cfg.threads).await.map(Some)
 }
@@ -220,10 +234,16 @@ pub(crate) async fn ask(ai: &AiState, req: &Request) -> Result<fsw_ai::Completio
     if ai.resting() {
         return Err(RESTING.into());
     }
-    let cfg = ai.config();
-    let port = ensure_local(ai).await?;
-    let route = Gateway::route(&cfg, &ai.catalogue, req.big, port, keys::get).map_err(|e| e.to_string())?;
-    ai.gateway.complete(&cfg, &ai.catalogue, route, req).await.map_err(|e| e.to_string())
+    let start = std::time::Instant::now();
+    let _guard = ai.allocation.read().await;
+    let result = async {
+        let cfg = ai.effective();
+        let port = ensure_local(ai, &cfg).await?;
+        let route = Gateway::route(&cfg, &ai.catalogue, req.big, port, keys::get).map_err(|e| e.to_string())?;
+        ai.gateway.complete(&cfg, &ai.catalogue, route, req).await.map_err(|e| e.to_string())
+    }.await;
+    ai.timings.lock().unwrap().observe(start.elapsed(), &result);
+    result
 }
 
 /// Keeps a model's answer inside the game world: when `text_of(answer)`
@@ -277,8 +297,7 @@ pub(crate) async fn grounded<T>(
 }
 
 /// Starts the small model's engine if one is chosen. Returns its port.
-async fn ensure_small(ai: &AiState) -> Result<Option<u16>, String> {
-    let cfg = ai.config();
+async fn ensure_small(ai: &AiState, cfg: &AiConfig) -> Result<Option<u16>, String> {
     if cfg.mode != Mode::Local {
         return Ok(None);
     }
@@ -286,9 +305,6 @@ async fn ensure_small(ai: &AiState) -> Result<Option<u16>, String> {
         return Ok(None);
     };
     let mut small = ai.small.lock().await;
-    if let Some(p) = small.port() {
-        return Ok(Some(p));
-    }
     // Short posts need little context.
     small.start_with(&m, cfg.gpu_layers, cfg.context.min(4096), cfg.parallel).await.map(Some)
 }
@@ -309,14 +325,22 @@ pub(crate) async fn ask_background(ai: &AiState, req: &Request) -> Result<fsw_ai
     if ai.resting() {
         return Err(RESTING.into());
     }
-    let cfg = ai.config();
+    let _guard = ai.allocation.read().await;
+    if ai.in_match() {
+        return Err(fsw_ai::gateway::AiError::Busy.to_string());
+    }
+    let mut cfg = ai.effective();
     if cfg.templates_when_busy && cfg.mode == Mode::Local && weak_pc(ai) {
         return Err(fsw_ai::gateway::AiError::Busy.to_string());
     }
-    let route = match ensure_small(ai).await {
-        Ok(Some(port)) => Gateway::route(&cfg, &ai.catalogue, false, Some(port), keys::get),
+    let route = match ensure_small(ai, &cfg).await {
+        Ok(Some(port)) => {
+            cfg.local_model = cfg.small_model.clone();
+            cfg.context = cfg.context.min(4096);
+            Gateway::route(&cfg, &ai.catalogue, false, Some(port), keys::get)
+        }
         _ => {
-            let port = ensure_local(ai).await?;
+            let port = ensure_local(ai, &cfg).await?;
             Gateway::route(&cfg, &ai.catalogue, req.big, port, keys::get)
         }
     }
@@ -421,21 +445,27 @@ async fn ask_streaming(app: &tauri::AppHandle, ai: &AiState, conv_id: u32, req: 
     if ai.resting() {
         return Err(RESTING.into());
     }
-    let cfg = ai.config();
-    let port = ensure_local(ai).await?;
-    let route = Gateway::route(&cfg, &ai.catalogue, req.big, port, keys::get).map_err(|e| e.to_string())?;
-    let mut last_len = 0usize;
-    ai.gateway
-        .complete_streaming(&cfg, &ai.catalogue, route, req, |raw| {
-            if let Some(reply) = fsw_ai::gateway::extract_reply_prefix(raw) {
-                if reply.len() > last_len {
-                    last_len = reply.len();
-                    let _ = app.emit("talk-stream", TalkStream { id: conv_id, text: reply });
+    let start = std::time::Instant::now();
+    let _guard = ai.allocation.read().await;
+    let result = async {
+        let cfg = ai.effective();
+        let port = ensure_local(ai, &cfg).await?;
+        let route = Gateway::route(&cfg, &ai.catalogue, req.big, port, keys::get).map_err(|e| e.to_string())?;
+        let mut last_len = 0usize;
+        ai.gateway
+            .complete_streaming(&cfg, &ai.catalogue, route, req, |raw| {
+                if let Some(reply) = fsw_ai::gateway::extract_reply_prefix(raw) {
+                    if reply.len() > last_len {
+                        last_len = reply.len();
+                        let _ = app.emit("talk-stream", TalkStream { id: conv_id, text: reply });
+                    }
                 }
-            }
-        })
-        .await
-        .map_err(|e| e.to_string())
+            })
+            .await
+            .map_err(|e| e.to_string())
+    }.await;
+    ai.timings.lock().unwrap().observe(start.elapsed(), &result);
+    result
 }
 
 #[tauri::command(async)]

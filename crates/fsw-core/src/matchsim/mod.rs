@@ -433,6 +433,10 @@ pub struct Replay {
     pub pitch_width: f32,
     #[serde(with = "replay_codec::positions")]
     pub frames: Vec<i16>,
+    /// Three centimetre samples (ball xyz + 22 player xy pairs) ending on
+    /// each legacy frame. Empty on recordings made before this track.
+    #[serde(default, skip_serializing_if = "Vec::is_empty", with = "replay_codec::positions")]
+    pub fine: Vec<i16>,
     pub frame_len: usize,
     /// Player id in each slot at kick-off; substitutions arrive as events.
     pub slot_players: Vec<Id>,
