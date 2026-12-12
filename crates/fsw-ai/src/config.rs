@@ -42,6 +42,10 @@ pub struct AiConfig {
     pub wizard_done: bool,
     /// Built-in local runtime.
     pub local_model: Option<String>,
+    pub profile: crate::resources::Profile,
+    /// None chooses automatically, "same" keeps the career model.
+    pub match_model: Option<String>,
+    pub match_device: crate::resources::Device,
     /// Layers offloaded to the GPU (99 = all).
     pub gpu_layers: u32,
     /// CPU threads for local llama-server (None = auto).
@@ -123,6 +127,9 @@ impl Default for AiConfig {
             intensity: Intensity::Normal,
             wizard_done: false,
             local_model: None,
+            profile: Default::default(),
+            match_model: None,
+            match_device: Default::default(),
             gpu_layers: 99,
             threads: None,
             context: DEFAULT_CONTEXT,

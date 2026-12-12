@@ -234,7 +234,9 @@ export async function createStadium(
     const spin = new T.Vector3(),
       targetBall = new T.Vector3();
     let lastRatio = 0;
-    const metrics = { nearFans: 0, draws: 0, triangles: 0, textureCount: 0, resolution: 1 };
+    const intervals: number[] = [];
+    let lastDraw = 0;
+    const metrics = { fps: 0, p95: 0, nearFans: 0, draws: 0, triangles: 0, textureCount: 0, resolution: 1 };
     renderer.info.autoReset = false;
     function draw(mode: CameraMode, ctx: CanvasRenderingContext2D, f: MatchFrame, actors: MatchActors, events: MatchEvent[], opts: ViewOptions) {
       const { width, height } = opts;
@@ -244,7 +246,21 @@ export async function createStadium(
         const dt = last < 0 || time < last || time - last > 0.7 || flip !== f.flip ? -1 : time - last;
         last = time;
         flip = f.flip;
-        governor.observe(performance.now(), dt > 0);
+        const now = performance.now();
+        governor.observe(now, dt > 0);
+        const gap = now - lastDraw;
+        if (dt <= 0 || gap >= 1000) {
+          lastDraw = 0;
+          intervals.length = 0;
+        } else {
+          if (lastDraw && gap > 0) intervals.push(gap);
+          lastDraw = now;
+          if (intervals.length >= 45) {
+            metrics.fps = Math.round((1000 * intervals.length) / intervals.reduce((sum, n) => sum + n, 0));
+            metrics.p95 = Math.round(intervals.sort((a, b) => a - b)[Math.ceil(intervals.length * 0.95) - 1]);
+            intervals.length = 0;
+          }
+        }
         const hudRatio = pixelRatio(budget, width, height, window.devicePixelRatio, maxSize);
         const ratio = hudRatio * governor.scale;
         const hud = ctx.canvas;

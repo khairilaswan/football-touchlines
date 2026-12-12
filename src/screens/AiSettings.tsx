@@ -1,3 +1,4 @@
+import MatchAiOptions from "../intro/MatchAiOptions";
 import { useEffect, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { api } from "../api";
@@ -50,11 +51,14 @@ export default function AiSettings({ wizard, onClose }: { wizard?: boolean; onCl
     );
   }
 
-  const run = async (label: string, task: () => Promise<Settings>) => {
+  const run = async (label: string, task: () => Promise<Settings>, draft?: AiConfig) => {
     setBusy(label);
     setError(null);
     try {
-      take(await task());
+      const updated = await task();
+      // Engine controls refresh installation status without discarding unsaved choices.
+      setS(updated);
+      setCfg(draft ?? updated.config);
       return true;
     } catch (e) {
       setError(String(e));
@@ -64,11 +68,17 @@ export default function AiSettings({ wizard, onClose }: { wizard?: boolean; onCl
       setProgress(null);
     }
   };
-  const save = (c: AiConfig) => run("Saving", () => api.aiSave(c));
   const provider = s.catalogue.providers.find((p) => p.id === cfg.provider);
   const savedKey = s.keys.find(([p]) => p === cfg.provider)?.[1];
   const model = s.catalogue.models.find((m) => m.id === (cfg.local_model ?? s.recommended));
   const downloaded = (id: string) => s.local.models.some(([m, ok]) => m === id && ok);
+  const save = async (c: AiConfig) => {
+    if (c.mode === "local" && (!model || !s.local.server_installed || !downloaded(model.id))) {
+      setError("Download and start the selected career model before saving.");
+      return false;
+    }
+    return run("Saving", () => api.aiSave(c.mode === "local" ? { ...c, local_model: model!.id } : c));
+  };
   const hw = s.hardware;
   const m = s.meter;
 
@@ -122,18 +132,18 @@ export default function AiSettings({ wizard, onClose }: { wizard?: boolean; onCl
               </p>
             )}
             <div className="row wrap tight">
-              <button disabled={!!busy || !model} onClick={() => model && run("Installing", () => api.aiInstall(model.id))}>
+              <button disabled={!!busy || !model} onClick={() => model && run("Installing", () => api.aiInstall(model.id), { ...cfg, local_model: model.id })}>
                 {model && downloaded(model.id) && s.local.server_installed ? "Use this model" : "Download and start"}
               </button>
               {s.local.running ? (
-                <button className="secondary" disabled={!!busy} onClick={() => run("Stopping", api.aiStop)}>
+                <button className="secondary" disabled={!!busy} onClick={() => run("Stopping", api.aiStop, cfg)}>
                   Stop the engine
                 </button>
               ) : (
                 s.local.server_installed &&
                 model &&
                 downloaded(model.id) && (
-                  <button className="secondary" disabled={!!busy} onClick={() => run("Starting", api.aiStart)}>
+                  <button className="secondary" disabled={!!busy} onClick={() => run("Starting", api.aiStart, cfg)}>
                     Start the engine
                   </button>
                 )
@@ -239,6 +249,14 @@ export default function AiSettings({ wizard, onClose }: { wizard?: boolean; onCl
             </label>
           </section>
         )}
+
+        <MatchAiOptions
+          settings={s}
+          cfg={cfg}
+          setCfg={setCfg}
+          busy={!!busy}
+          download={(id) => run("Downloading", () => api.aiInstall(id, true), cfg)}
+        />
 
         {cfg.mode !== "off" && !wizard && (
           <section>

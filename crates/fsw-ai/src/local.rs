@@ -29,11 +29,12 @@ pub struct Local {
     child: Option<Child>,
     port: Option<u16>,
     model: Option<String>,
+    launch: Option<(u32, u32, u32, Option<u32>)>,
 }
 
 impl Local {
     pub fn new(dir: &Path) -> Local {
-        Local { dir: dir.join("ai"), child: None, port: None, model: None }
+        Local { dir: dir.join("ai"), child: None, port: None, model: None, launch: None }
     }
 
     fn server_dir(&self) -> PathBuf {
@@ -134,10 +135,14 @@ impl Local {
         self.start_with_threads(m, gpu_layers, context, slots, None).await
     }
 
+    pub fn matches(&mut self, id: &str, layers: u32, context: u32, slots: u32, threads: Option<u32>) -> bool {
+        self.running() && self.model.as_deref() == Some(id) && self.launch == Some((layers, context, slots, threads))
+    }
+
     /// Starts the server with optional CPU thread count (`-t`).
     pub async fn start_with_threads(&mut self, m: &LocalModel, gpu_layers: u32, context: u32, slots: u32, threads: Option<u32>) -> Result<u16, String> {
         let slots = slots.clamp(1, 16);
-        if self.running() && self.model.as_deref() == Some(m.id.as_str()) {
+        if self.matches(&m.id, gpu_layers, context, slots, threads) {
             return Ok(self.port.unwrap());
         }
         self.stop().await;
@@ -167,6 +172,7 @@ impl Local {
         self.child = Some(child);
         self.port = Some(port);
         self.model = Some(m.id.clone());
+        self.launch = Some((gpu_layers, context, slots, threads));
         let http = reqwest::Client::new();
         for _ in 0..240 {
             if !self.running() {
@@ -189,7 +195,9 @@ impl Local {
         }
         self.port = None;
         self.model = None;
-        self.kill_strays();
+        // A normal stop owns exactly one child. The optional second
+        // background process shares this executable and must be left alone.
+        self.launch = None;
     }
 
     /// Ends engines left running by an earlier run of the game (one that

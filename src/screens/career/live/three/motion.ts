@@ -1,3 +1,4 @@
+import { moveFrame } from "../tracking";
 import type { MatchFrame } from "../matchFrame";
 import type { MatchEvent } from "../../../../types";
 const clamp = (x: number) => Math.max(0, Math.min(1, x));
@@ -45,7 +46,7 @@ export function release(f: MatchFrame, slot?: number) {
   let strike: { index: number; age: number; yaw: number; power: number; left?: boolean } | undefined;
   if (f.tracked) {
     for (const m of f.moves) {
-      const age = (f.viewFrame - m.frame) / fps;
+      const age = (f.viewFrame - moveFrame(m, fps)) / fps;
       if ((slot !== undefined && m.slot !== slot) || m.left === undefined || age < -0.32 || age > 0.46 || Math.abs(age) >= best || !f.coords[m.slot]) continue;
       best = Math.abs(age);
       const yaw = Math.PI / 2 - ((m.direction ?? 0) / 128 + Number(f.flip)) * Math.PI;
@@ -90,9 +91,9 @@ export function strikePose(age: number, power: number) {
 export function interception(f: MatchFrame, events: MatchEvent[], i: number) {
   const { at, viewFrame, fps, slots } = f;
   if (f.tracked) {
-    const dive = f.moves.find((m) => m.kind === "dive" && m.slot === i && m.frame <= viewFrame && viewFrame - m.frame < 1.35 * fps);
+    const dive = f.moves.find((m) => m.kind === "dive" && m.slot === i && moveFrame(m, fps) <= viewFrame && viewFrame - moveFrame(m, fps) < 1.35 * fps);
     if (!dive) return;
-    const age = (viewFrame - dive.frame) / fps;
+    const age = (viewFrame - moveFrame(dive, fps)) / fps;
     const across = Math.sin(((dive.direction ?? 0) * Math.PI) / 128) * (f.flip ? -1 : 1);
     const weight = ease(age / 0.25) * (1 - ease((age - 0.62) / 0.73));
     const stretch = 0.48 + Math.abs(across) * 0.52;

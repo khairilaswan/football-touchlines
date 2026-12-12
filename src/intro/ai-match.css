@@ -1,0 +1,19 @@
+.ai-match-options {
+  min-width: 0;
+  display: grid;
+  gap: 10px;
+  margin: 14px 0;
+  padding: 12px;
+  border: 1px solid var(--border, #80889555);
+  border-radius: 10px;
+}
+.ai-match-options label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.ai-match-options select {
+  max-width: 100%;
+}

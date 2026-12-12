@@ -5,7 +5,8 @@
 Select a 3D camera beside the playback controls in a live match or full replay.
 The adjacent quality menu changes the renderer while leaving the match clock
 and replay position alone. The first run uses Medium on devices reporting one
-to four logical CPU cores and High otherwise. A saved choice takes priority.
+to four logical CPU cores and High otherwise. The game remembers a saved choice.
+[Resource profiles](match-resources.md) can temporarily lower its effective quality.
 
 | Preset | Maximum render pixels | Shadow map | Nearby 3D spectators | Touchline grass tufts | Depth blur samples |
 | --- | ---: | ---: | ---: | ---: | ---: |
@@ -63,12 +64,51 @@ renderer reports draw calls, triangle and texture counts, nearby spectators
 and resolution scale in `metrics`. Measure frame times on the target GPU after
 warm-up, including a sustained session to check for memory growth.
 
-## Movement frequency decision
+## Simulation and replay timing
 
-Keep the game at 10 Hz with adaptive ball substeps. The test-only experiment
-changes how often players move inside each simulation tick. Decisions, ball
-updates and replay sampling keep their existing cadence. The benchmark checks
-that all replay tracks stay aligned. Graphics settings do not enter the engine.
+Both views use one match simulation. Physics rates stay the same across
+graphics presets and [AI profiles](match-resources.md).
+
+| System | Rate | Purpose |
+| --- | --- | --- |
+| Match clock | 10 Hz | Tactical decisions, fatigue, commentary and event indexing |
+| Player movement | 30 Hz | Three steps per tick for acceleration, turning and stopping |
+| Ball in flight | 60–240 Hz | Six to 24 steps per tick, at least 12 on shots |
+| Playback | Display refresh | Interpolate recorded positions in both 2D and 3D |
+
+Flight steps align with the player samples. The engine aims for about 25 cm
+of travel per step up to the limit. For outfield contacts it checks the
+nearest point of the ball's path relative to the moving player between
+successive steps. Recorded contacts can occur between samples. Their
+positions and millisecond offsets from the end of the tick drive playback,
+including the ball path, player actions and sound.
+
+New live chunks and saved replays keep the original 10 Hz frames and add
+an optional R1 position track called `fine`. Each tick ends with three
+samples at centimetre precision. Each sample stores the ball's three
+coordinates and 22 pairs of player coordinates. At 60,000 ticks this adds
+about 16.1 MiB per decoded copy (60,000 × 3 × 47 × 2 bytes). Actual disk
+size varies with compression. Unrecorded matches skip this track. Replays
+without it keep their original 10 Hz interpolation. The decoder rejects
+misaligned tracks.
+
+## Paired match comparison
+
+The paired test uses the same squads, weather and seed in each pair, and
+alternates execution order. The baseline uses one movement step per tick,
+the previous adaptive flight solver and endpoint contacts. The new run uses
+all three changes together. Both use the current decision logic, including
+first-time passes, with replay capture disabled. The default is 1,000 pairs.
+Set `FSW_PAIRS` to adjust the sample size.
+
+```sh
+cargo test --release -p fsw-core --lib paired_match_rates -- --ignored --nocapture
+```
+
+## Earlier movement experiment
+
+These results predate the flight and recording changes above. The four-rate
+test still exists for comparing movement rates with today's solver.
 
 Run the experiment on a target desktop with the following command.
 
@@ -91,8 +131,6 @@ matches per rate.
 | 30 Hz | 1,664.2 ms | 6.18 cm | 3/4 | 129 | 5,127 | 11.00 | 71 |
 | 60 Hz | 2,057.5 ms | 2.07 cm | 2/4 | 107 | 5,107 | 8.06 | 96 |
 
-The finer steps reduced numerical error and cost more time. The four paired
-fixtures show sensitivity to the rate. They are too few to establish a gameplay
-improvement. Before changing the default, repeat release timings on target
-hardware and compare a larger fixture set for goal distribution, possession,
-fouls, stamina, keeper contacts, and live versus recorded match consistency.
+Finer movement reduced numerical error and took more time in this drill.
+The four fixtures alone cannot establish a gameplay improvement. Measure
+recording time, match playback and inference on each target PC separately.

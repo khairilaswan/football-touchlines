@@ -355,6 +355,10 @@ pub(crate) async fn render(
 ) -> Result<Vec<u8>, String> {
     // Online services draw elsewhere; everything else uses this PC's card.
     let here = config.mode != ImageMode::Online;
+    let _allocation = if here { Some(ai.allocation.read().await) } else { None };
+    if here && ai.in_match() {
+        return Err("Local portraits resume after match day.".into());
+    }
     // The voice server steps aside too (it starts again afterwards).
     let _voice = match here {
         true => Some(voice.pause_for_picture().await),
@@ -424,6 +428,9 @@ pub fn portraits_start(
         let _ = std::fs::create_dir_all(&dir);
         let mut failures_in_a_row = 0;
         for spec in todo {
+            while running.load(Ordering::SeqCst) && handle.state::<crate::ai::AiState>().in_match() {
+                tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+            }
             if !running.load(Ordering::SeqCst) {
                 break;
             }

@@ -1207,6 +1207,8 @@ pub fn run() {
             agenda::agenda_summon,
             agenda::agenda_next,
             ai::ai_settings,
+            ai::ai_match_stage,
+            ai::ai_resources,
             ai::ai_save,
             ai::ai_set_key,
             ai::ai_clear_key,

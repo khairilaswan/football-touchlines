@@ -1,3 +1,4 @@
+import MatchAiOptions from "./MatchAiOptions";
 import { useEffect, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { api } from "../api";
@@ -72,18 +73,24 @@ export default function AiSetup({
   // Look for Ollama or LM Studio when "on this PC" is picked.
   useEffect(() => {
     if (choice !== "pc" || found !== null) return;
+    let cancelled = false;
     introApi
       .detect()
+      .catch(() => [] as FoundServer[])
       .then((f) => {
+        if (cancelled) return;
         setFound(f);
         // Beginners: pick the first server found unless one is already chosen.
         setCfg((c) => {
-          if (!c || f.length === 0 || c.mode === "local" || (c.mode === "api" && f.some((x) => x.provider === c.provider))) return c;
+          if (!c || c.mode === "local" || (c.mode === "api" && f.some((x) => x.provider === c.provider))) return c;
+          if (!f.length) return { ...c, mode: "local" };
           const m = f[0].models[0] ?? c.quick_model;
           return { ...c, mode: "api", provider: f[0].provider, base_url: null, quick_model: m, big_model: m };
         });
-      })
-      .catch(() => setFound([]));
+      });
+    return () => {
+      cancelled = true;
+    };
   }, [choice, found]);
 
   useEffect(() => {
@@ -97,10 +104,14 @@ export default function AiSetup({
           ? `Local built-in (${mod?.name ?? cfg.local_model ?? "model"})`
           : `${prov?.name ?? cfg.provider} · ${cfg.quick_model}`;
     const saveCurrent = async () => {
+      if (cfg.mode === "local" && (!mod || !s.local.server_installed || !s.local.models.some(([id, ready]) => id === mod.id && ready))) {
+        setError("Download and start the selected career model before saving.");
+        return false;
+      }
       setBusy("Saving");
       setError(null);
       try {
-        const v = await api.aiSave({ ...cfg, wizard_done: true });
+        const v = await api.aiSave({ ...cfg, local_model: cfg.mode === "local" ? mod!.id : cfg.local_model, wizard_done: true });
         if (v) take(v);
         return !!v;
       } catch (e) {
@@ -122,6 +133,10 @@ export default function AiSetup({
   const model = s.catalogue.models.find((m) => m.id === (cfg.local_model ?? s.recommended));
   const downloaded = (id: string) => s.local.models.some(([m, ok]) => m === id && ok);
   const hw = s.hardware;
+  const options = [...s.catalogue.models].sort((a, b) => a.params_b - b.params_b);
+  const managed =
+    cfg.mode === "local" &&
+    (cfg.profile == null || cfg.profile === "auto" ? hw.ram_gb < 24 || (hw.vram_gb ?? 0) < 11 : cfg.profile !== "custom");
 
   const pick = (c: Choice) => {
     setChoice(c);
@@ -156,7 +171,13 @@ export default function AiSetup({
   }
 
   const save = async () => {
-    const v = await run("Saving", () => api.aiSave({ ...cfg, wizard_done: true }));
+    if (cfg.mode === "local" && (!model || !s.local.server_installed || !downloaded(model.id))) {
+      setError("Download and start the selected career model before saving.");
+      return false;
+    }
+    const v = await run("Saving", () =>
+      api.aiSave({ ...cfg, local_model: cfg.mode === "local" ? model!.id : cfg.local_model, wizard_done: true }),
+    );
     if (v) take(v);
     return !!v;
   };
@@ -238,18 +259,41 @@ export default function AiSetup({
                 Your PC: {hw.ram_gb} GB memory · {hw.gpu ? `${hw.gpu}${hw.vram_gb ? `, ${hw.vram_gb} GB` : ""}` : "no graphics card found"}.{" "}
                 {model ? (
                   <>
-                    Recommended: <strong>{model.name}</strong> ({model.size_gb} GB download).
+                    {cfg.local_model ? "Selected" : "Recommended"} <strong>{model.name}</strong> ({model.size_gb} GB download).
                   </>
                 ) : (
                   "This PC is below the minimum for a local model; an API key will work better."
                 )}
               </p>
+              <label className="row tight wrap">
+                Career model
+                <select
+                  aria-label="Career model"
+                  value={model?.id ?? ""}
+                  disabled={!!busy}
+                  onChange={(e) => setCfg({ ...cfg, mode: "local", local_model: e.target.value })}
+                >
+                  {!model && (
+                    <option disabled value="">
+                      Choose a model
+                    </option>
+                  )}
+                  {options.map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {m.name} · {m.size_gb} GB{downloaded(m.id) ? " · installed" : ""}
+                    </option>
+                  ))}
+                </select>
+              </label>
               {model && (
                 <button
                   disabled={!!busy}
                   onClick={async () => {
                     const v = await run("Downloading", () => api.aiInstall(model.id));
-                    if (v) take(v);
+                    if (v) {
+                      setS(v);
+                      setCfg({ ...cfg, mode: "local", local_model: model.id, wizard_done: true });
+                    }
                   }}
                 >
                   {downloaded(model.id) && s.local.server_installed ? "Use this model" : "Download and start"}
@@ -295,7 +339,12 @@ export default function AiSetup({
             </label>
             <label className="field grow">
               <span>API key</span>
-              <input type="password" placeholder={savedKey ? `Saved: ${savedKey}` : "Paste your key here"} value={key} onChange={(e) => setKey(e.target.value)} />
+              <input
+                type="password"
+                placeholder={savedKey ? `Saved: ${savedKey}` : "Paste your key here"}
+                value={key}
+                onChange={(e) => setKey(e.target.value)}
+              />
             </label>
             <button
               className="secondary"
@@ -319,10 +368,23 @@ export default function AiSetup({
                 Get one at <code>{provider.signup_url}</code>.
               </>
             )}
-            {s.season_cost !== null && cfg.provider === s.config.provider ? ` About $${s.season_cost.toFixed(2)} a season at these models' prices.` : ""}
+            {s.season_cost !== null && cfg.provider === s.config.provider
+              ? ` About $${s.season_cost.toFixed(2)} a season at these models' prices.`
+              : ""}
           </p>
         </section>
       )}
+
+      <MatchAiOptions
+        settings={s}
+        cfg={cfg}
+        setCfg={setCfg}
+        busy={!!busy}
+        download={async (id) => {
+          const v = await run("Downloading", () => api.aiInstall(id, true));
+          if (v) setS(v);
+        }}
+      />
 
       {choice !== "off" && (
         <div className="row tight wrap">
@@ -331,7 +393,10 @@ export default function AiSetup({
           </button>
           {test && (
             <span className="small test-reply">
-              “{test.text}” <span className="muted">({test.model}, {(test.millis / 1000).toFixed(1)} s)</span>
+              “{test.text}”{" "}
+              <span className="muted">
+                ({test.model}, {(test.millis / 1000).toFixed(1)} s)
+              </span>
             </span>
           )}
         </div>
@@ -342,7 +407,15 @@ export default function AiSetup({
           <h4>How much AI</h4>
           <div className="seg" role="radiogroup" aria-label="AI intensity">
             {INTENSITY.map(([k, label, tip]) => (
-              <button key={k} type="button" role="radio" aria-checked={(cfg.intensity ?? "normal") === k} className={(cfg.intensity ?? "normal") === k ? "on" : ""} data-tip={tip} onClick={() => setCfg({ ...cfg, intensity: k })}>
+              <button
+                key={k}
+                type="button"
+                role="radio"
+                aria-checked={(cfg.intensity ?? "normal") === k}
+                className={(cfg.intensity ?? "normal") === k ? "on" : ""}
+                data-tip={tip}
+                onClick={() => setCfg({ ...cfg, intensity: k })}
+              >
                 {label}
               </button>
             ))}
@@ -353,13 +426,20 @@ export default function AiSetup({
 
       {choice !== "off" && (
         <section className="ai-rest">
-          <label className="row tight" data-tip="Pictures and the AI both need the graphics card. Resting the AI stops them running out of memory together.">
-            <input type="checkbox" checked={cfg.rest_while_drawing ?? true} onChange={(e) => setCfg({ ...cfg, rest_while_drawing: e.target.checked })} />
+          <label
+            className="row tight"
+            data-tip="Pictures and the AI both need the graphics card. Resting the AI stops them running out of memory together."
+          >
+            <input
+              type="checkbox"
+              checked={cfg.rest_while_drawing ?? true}
+              onChange={(e) => setCfg({ ...cfg, rest_while_drawing: e.target.checked })}
+            />
             <strong>Rest the AI while a picture is drawing</strong>
           </label>
           <p className="small muted">
-            While the image studio draws a picture on this PC, people talk with the game's classic replies and the AI model is unloaded from the graphics card. It comes back for the next
-            reply after the picture is done. Online AI services are not affected.
+            While the image studio draws a picture on this PC, people talk with the game's classic replies and the AI model is unloaded from the
+            graphics card. It comes back for the next reply after the picture is done. Online AI services are not affected.
           </p>
         </section>
       )}
@@ -367,9 +447,16 @@ export default function AiSetup({
       {choice !== "off" && (
         <section className="ai-speed">
           <h4>Speed</h4>
-          <label className="row tight" data-tip="How many requests the AI answers at once. The built-in engine answers them together as one batch, so ten Kickfeed posts take little longer than one. More uses more graphics memory.">
+          <label
+            className="row tight"
+            data-tip="How many requests the AI answers at once. The built-in engine answers them together as one batch, so ten Kickfeed posts take little longer than one. More uses more graphics memory."
+          >
             <span>Answers at once</span>
-            <select value={cfg.parallel ?? 4} onChange={(e) => setCfg({ ...cfg, parallel: Number(e.target.value) })}>
+            <select
+              disabled={managed}
+              value={managed ? 1 : (cfg.parallel ?? 4)}
+              onChange={(e) => setCfg({ ...cfg, parallel: Number(e.target.value) })}
+            >
               {[1, 2, 4, 6, 8].map((n) => (
                 <option key={n} value={n}>
                   {n}
@@ -377,8 +464,11 @@ export default function AiSetup({
               ))}
             </select>
           </label>
-          {cfg.mode === "local" && (
-            <label className="row tight" data-tip="A tiny, fast model writes short posts and reactions; your main model keeps the real conversations. It runs beside the main model, so it needs some extra graphics memory.">
+          {cfg.mode === "local" && !managed && (
+            <label
+              className="row tight"
+              data-tip="A tiny, fast model writes short posts and reactions; your main model keeps the real conversations. It runs beside the main model, so it needs some extra graphics memory."
+            >
               <span>Small model for short jobs</span>
               <select value={cfg.small_model ?? ""} onChange={(e) => setCfg({ ...cfg, small_model: e.target.value || null })}>
                 <option value="">None (the main model does everything)</option>
@@ -394,12 +484,20 @@ export default function AiSetup({
               </select>
             </label>
           )}
-          <label className="row tight" data-tip="Posts and reactions nobody is waiting on use the game's written lines when the AI is busy, or when this PC has no graphics card with room for a model. Conversations always wait for the AI.">
-            <input type="checkbox" checked={cfg.templates_when_busy ?? true} onChange={(e) => setCfg({ ...cfg, templates_when_busy: e.target.checked })} />
+          <label
+            className="row tight"
+            data-tip="Posts and reactions nobody is waiting on use the game's written lines when the AI is busy, or when this PC has no graphics card with room for a model. Conversations always wait for the AI."
+          >
+            <input
+              type="checkbox"
+              checked={cfg.templates_when_busy ?? true}
+              onChange={(e) => setCfg({ ...cfg, templates_when_busy: e.target.checked })}
+            />
             <strong>Never wait: written lines when the AI is busy</strong>
           </label>
           <p className="small muted">
-            The AI also writes ahead while you read a screen (Kickfeed posts and the next day's headlines), so most words are ready before you get there.
+            The AI also writes ahead while you read a screen (Kickfeed posts and the next day's headlines), so most words are ready before you
+            get there.
           </p>
         </section>
       )}

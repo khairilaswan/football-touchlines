@@ -1221,6 +1221,7 @@ export interface PlayerMatchStats {
 }
 
 export interface MatchMove {
+  early_ms?: number;
   /** Ball coordinates in centimetres before the engine resolves contact. */
   contact?: [number, number, number];
   frame: number;
@@ -1234,6 +1235,8 @@ export interface MatchMove {
 }
 
 export interface MatchTrack {
+  /** Three 47-coordinate centimetre samples ending on each clock frame. */
+  fine?: Int16Array;
   frames: Int16Array;
   ball_state?: Uint8Array;
   motion?: Uint8Array;
@@ -1634,7 +1637,30 @@ export type AiMode = "off" | "local" | "api";
 
 export type AiIntensity = "low" | "normal" | "rich";
 
+export type AiStage = "career" | "live" | "replay";
+export type AiProfile = "auto" | "compact" | "balanced" | "custom";
+export interface AiAllocation {
+  stage: AiStage;
+  profile: AiProfile;
+  mode: AiMode;
+  model: string | null;
+  context: number;
+  slots: number;
+  gpu_layers: number;
+  quality: "low" | "medium" | "high" | "manual";
+}
+export interface AiResources {
+  allocation: AiAllocation;
+  loaded: string | null;
+  pending: number;
+  free_ram_mib: number | null;
+  free_vram_mib: number | null;
+  timings: { requests: number; failures: number; cached: number; last_ms: number; tokens_per_sec: number | null };
+}
 export interface AiConfig {
+  profile?: AiProfile;
+  match_model?: string | null;
+  match_device?: "auto" | "cpu" | "gpu";
   mode: AiMode;
   /** How much the model is used: low, normal or rich. */
   intensity?: AiIntensity;

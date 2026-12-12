@@ -3877,12 +3877,13 @@ pub fn hold(world: &mut World, career: &mut Career, id: u32, topic: Topic) -> Re
         return Err("That is not on the agenda for this meeting.".into());
     }
     // The player goes there.
-    let (minutes, _) = route(world, career, None, e.place());
+    let dest = entry_town(world, career, &e);
+    let (minutes, _) = route(world, career, dest.as_ref(), e.place());
     let arrive = n.minute + minutes;
     if arrive > DAY_END {
         return Err(format!("You are {} away and could not get there today.", travel::duration(minutes)));
     }
-    move_to(world, career, None, e.place(), arrive.max(e.start()));
+    move_to(world, career, dest, e.place(), arrive.max(e.start()));
     let open_press = topic == Topic::FacePress;
     let mut text = run_meeting(world, career, &e, topic, 1.0);
     if e.urgent {
@@ -3932,7 +3933,8 @@ pub fn open_meeting(world: &mut World, career: &mut Career, id: u32) -> Result<u
     }
     let n = now(career);
     let late = n.day_over || n.minute > e.start() + 30;
-    let (minutes, _) = route(world, career, None, e.place());
+    let dest = entry_town(world, career, &e);
+    let (minutes, _) = route(world, career, dest.as_ref(), e.place());
     let arrive = n.minute + minutes;
     if arrive > DAY_END {
         return Err(format!("You are {} away and could not get there today.", travel::duration(minutes)));
@@ -3940,7 +3942,7 @@ pub fn open_meeting(world: &mut World, career: &mut Career, id: u32) -> Result<u
     if e.invitees.is_empty() {
         return Err("Nobody was invited, so there is nobody to talk to.".into());
     }
-    move_to(world, career, None, e.place(), arrive.max(e.start()));
+    move_to(world, career, dest, e.place(), arrive.max(e.start()));
     let conv = talk::chat::open_meeting(world, career, &e)?;
     let mut notes: Vec<String> = Vec::new();
     if late {
@@ -5772,6 +5774,11 @@ mod tests {
         (pack, world, career)
     }
 
+    // Starting the manager's day does not bring the squad in early.
+    fn start_training(career: &mut Career) {
+        set_minute(career, career.training.daily_blocks.morning_start);
+    }
+
     /// Continue, past the reminders it shows first.
     fn go_on(world: &mut World, career: &mut Career, pack: &Pack) -> Step {
         loop {
@@ -5850,6 +5857,7 @@ mod tests {
         assert!(v.upcoming.iter().any(|e| e.entry.kind == Kind::TeamMeeting && e.entry.routine));
         assert_eq!(v.now.place, Place::TrainingGround, "a manager's day starts at the training ground");
         go(&world, &mut career, Place::Office).unwrap();
+        start_training(&mut career);
         go(&world, &mut career, Place::TrainingGround).unwrap();
         let v = view(&world, &mut career);
         assert!(v.here.iter().any(|p| matches!(p.who, Who::Player(_))));
@@ -6027,6 +6035,7 @@ mod tests {
         let p = squad_ids(&world, &career)[0];
         go(&world, &mut career, Place::Boardroom).unwrap();
         assert!(have_a_word(&world, &mut career, Who::Player(p), Word::Encourage).is_err());
+        start_training(&mut career);
         go(&world, &mut career, Place::TrainingGround).unwrap();
         assert!(face_to_face(&world, &career, Who::Player(p)));
         let before = career.talk.mood(p);
@@ -6063,13 +6072,13 @@ mod tests {
             s => panic!("expected a reminder, got {s:?}"),
         }
         assert_eq!(place(&career), Place::Office, "a reminder does not move the player");
-        // The training visit: the drive takes time and the visit takes two hours.
+        // The training visit: the drive takes time and the visit takes one training block.
         match next(&mut world, &mut career, &pack) {
             Step::Event { text, .. } => assert!(text.contains("10:00"), "{text}"),
             s => panic!("expected the visit, got {s:?}"),
         }
         assert_eq!(place(&career), Place::TrainingGround);
-        assert_eq!(now(&career).minute, 12 * 60);
+        assert_eq!(now(&career).minute, 10 * 60 + Kind::Training.minutes());
         // Then nothing more: on to tomorrow, at the office at eight.
         match next(&mut world, &mut career, &pack) {
             Step::Day { .. } => {}
@@ -6207,6 +6216,7 @@ mod tests {
         go(&world, &mut career, Place::Office).unwrap();
         let err = book(&world, &mut career, booking(Kind::TeamMeeting, today, None, true, true)).unwrap_err();
         assert!(err.contains("Nobody"), "{err}");
+        start_training(&mut career);
         go(&world, &mut career, Place::TrainingGround).unwrap();
         let id = book(&world, &mut career, booking(Kind::TeamMeeting, today, None, true, true)).unwrap();
         let e = career.agenda.entries.iter().find(|e| e.id == id).unwrap().clone();
@@ -6219,6 +6229,7 @@ mod tests {
     fn a_meeting_is_a_conversation_that_takes_an_hour() {
         use crate::talk::chat;
         let (_, mut world, mut career) = setup(Seat::club(false, true), 33);
+        start_training(&mut career);
         go(&world, &mut career, Place::TrainingGround).unwrap();
         let start = now(&career).minute;
         let today = career.date;
@@ -6230,10 +6241,11 @@ mod tests {
         assert!(room.members.len() >= 2);
         assert!(c.patience >= 6, "meetings start with double patience");
         assert!(c.turns[0].speaker.is_some(), "replies name who is speaking");
-        // One agenda item, then a word, then the end.
+        // Different items can be raised, but none can be repeated.
         let text = raise(&mut world, &mut career, conv, Topic::SetTargets).unwrap();
         assert!(!text.is_empty());
-        assert!(raise(&mut world, &mut career, conv, Topic::Rally).is_err(), "one item per meeting");
+        assert!(raise(&mut world, &mut career, conv, Topic::Rally).is_ok());
+        assert!(raise(&mut world, &mut career, conv, Topic::SetTargets).is_err());
         let v = chat::apply(&world, &mut career, conv, "", Some(chat::Approach::Motivate), None).unwrap();
         assert!(v.conv.turns.last().unwrap().speaker.is_some());
         chat::finish(&world, &mut career, conv).unwrap();
@@ -6247,6 +6259,7 @@ mod tests {
         use crate::talk::chat::{self, Kind as Talk, Opening};
         use crate::talk::comms::{Method, Subject};
         let (_, world, mut career) = setup(Seat::club(false, true), 34);
+        start_training(&mut career);
         go(&world, &mut career, Place::TrainingGround).unwrap();
         let ids = squad_ids(&world, &career);
         let open = |m| Opening { method: m, subject: Subject::General, urgent: true };

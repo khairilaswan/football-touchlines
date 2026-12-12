@@ -9,8 +9,9 @@ const conditionStride = 44;
 const conditionBytes = (frames: number) => Math.ceil(frames / conditionInterval) * conditionStride;
 
 type WireStream = string | number[];
-export type WireTrack<T> = Omit<T, "frames" | "ball_state" | "motion" | "condition"> & {
+export type WireTrack<T> = Omit<T, "fine" | "frames" | "ball_state" | "motion" | "condition"> & {
   frames: WireStream;
+  fine?: WireStream;
   ball_state?: WireStream;
   motion?: WireStream;
   condition?: WireStream;
@@ -53,6 +54,7 @@ export function unpack(data: WireStream, stride: number, wide: boolean) {
 
 export function decodeTrack<T extends LiveChunk | Replay>(input: WireTrack<T>): T {
   const frames = unpack(input.frames, 47, true);
+  const fine = input.fine?.length ? unpack(input.fine, 47, true) : undefined;
   const ball_state = input.ball_state?.length ? unpack(input.ball_state, 1, false) : undefined;
   const motion = input.motion?.length ? unpack(input.motion, 66, false) : undefined;
   const condition = input.condition?.length ? unpack(input.condition, conditionStride, false) : undefined;
@@ -61,12 +63,13 @@ export function decodeTrack<T extends LiveChunk | Replay>(input: WireTrack<T>): 
   const n = frames.length / stride;
   if (
     !Number.isInteger(n) ||
+    (fine && fine.length !== n * 141) ||
     (condition && condition.length !== conditionBytes(first + n) - conditionBytes(first)) ||
     (ball_state && ball_state.length !== n) ||
     (motion && motion.length !== n * 66)
   )
     throw new Error("Misaligned replay tracks");
-  return { ...input, frames, ball_state, motion, condition } as T;
+  return { ...input, frames, fine, ball_state, motion, condition } as T;
 }
 
 export function decodePlayed(input: WirePlayed): PlayedMatch {
@@ -89,6 +92,7 @@ function append<T extends Int16Array | Uint8Array>(view: T, chunk: T): T {
 }
 
 export class MatchBuffer {
+  fine: Int16Array = new Int16Array();
   frames: Int16Array = new Int16Array();
   motion: Uint8Array = new Uint8Array();
   ball_state: Uint8Array = new Uint8Array();
@@ -96,7 +100,7 @@ export class MatchBuffer {
   moves: MatchMove[] = [];
   constructor(readonly stride: number) {}
 
-  push(chunk: Pick<LiveChunk, "first_frame" | "frames" | "ball_state" | "motion" | "condition" | "moves">) {
+  push(chunk: Pick<LiveChunk, "fine" | "first_frame" | "frames" | "ball_state" | "motion" | "condition" | "moves">) {
     const count = chunk.frames.length / this.stride;
     const first = chunk.first_frame;
     if (first !== this.frames.length / this.stride || !Number.isInteger(count)) throw new Error("Live frames arrived out of order");
@@ -105,11 +109,13 @@ export class MatchBuffer {
       ((this.condition.length || chunk.condition) &&
         (this.condition.length !== conditionBytes(first) ||
           this.condition.length + (chunk.condition?.length ?? 0) !== conditionBytes(first + count))) ||
+      (chunk.fine ? chunk.fine.length !== count * 141 || this.fine.length !== first * 141 : this.fine.length) ||
       (chunk.motion ? chunk.motion.length !== count * 66 || this.motion.length !== first * 66 : this.motion.length) ||
       (chunk.ball_state ? chunk.ball_state.length !== count || this.ball_state.length !== first : this.ball_state.length)
     )
       throw new Error("Live tracking data is incomplete");
     this.frames = append(this.frames, chunk.frames);
+    if (chunk.fine) this.fine = append(this.fine, chunk.fine);
     if (chunk.condition) this.condition = append(this.condition, chunk.condition);
     if (chunk.motion) this.motion = append(this.motion, chunk.motion);
     if (chunk.ball_state) this.ball_state = append(this.ball_state, chunk.ball_state);
