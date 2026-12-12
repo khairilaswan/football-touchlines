@@ -255,6 +255,14 @@ crate::knobs! {
     pub PITCH_INJURY: f32 = 1.5;
     /// Energy drains x (1 + this) for every 100 points below a good pitch (heavy going).
     pub PITCH_DRAIN: f32 = 0.4;
+    /// Metres from goal beyond which a foul is never judged to deny an obvious goal-scoring chance.
+    pub DOGSO_MAX_DIST: f32 = 32.0;
+    /// Metres from goal the referee pictures the attacker shooting from when he judges a breakaway.
+    pub DOGSO_SHOOT_AT: f32 = 12.0;
+    /// Least chance of scoring (xG from that shooting spot, with nobody closing) that still counts as an obvious chance.
+    pub DOGSO_MIN_XG: f32 = 0.08;
+    /// Seconds: a defender who would reach the attacker's line to goal within this of the attacker could still have stopped him, so it is no clear chance.
+    pub DOGSO_COVER: f32 = 0.25;
 }
 
 /// Touchline shouts and dressing-room talks: what each tone adds to team
@@ -670,8 +678,25 @@ crate::knobs! {
     LINE_STEP: f32 = 3.0;
     /// Calibration: how often a challenge is a foul.
     FOUL_RATE: f32 = 1.8;
-    /// Calibration: how much rarer fouls are inside the box.
-    BOX_FOUL: f32 = 0.06;
+    /// Share of challenges in his own box a defender makes on his feet
+    /// (blocking, jockeying) rather than going to ground, before his read
+    /// of the game: base + BOX_STAND_READ x (decisions + composure) / 2.
+    BOX_STAND: f32 = 0.55;
+    /// Extra share on his feet for the best reader of the game, in the box
+    /// or on a booking.
+    BOX_STAND_READ: f32 = 0.45;
+    /// Share of challenges a defender already on a booking makes on his
+    /// feet, before his read of the game.
+    BOOKED_STAND: f32 = 0.4;
+    /// Share of challenges on his feet for a defender who can see that a
+    /// foul would deny a clear chance (a straight red), before his read of
+    /// the game.
+    LAST_MAN_STAND: f32 = 0.4;
+    /// A challenge made on his feet is a foul this share as often as one
+    /// going to ground.
+    STAND_FOUL: f32 = 0.1;
+    /// ...and wins the ball this much less often.
+    STAND_WIN: f32 = 0.1;
     /// Calibration: how often a foul is a card.
     CARD_RATE: f32 = 1.0;
     /// Seconds over which a player's misreading of an option fades while
@@ -7908,13 +7933,15 @@ mod tests {
             e.agents[1].burst,
             e.agents[2].burst
         );
-        // Long rest refills up to fitness hard cap and never exceeds it.
-        for _ in 0..200 {
+        // Long rest refills up to the energy cap (fitness plus the
+        // CAP_HEADROOM a fit player can still reach) and never past it.
+        for _ in 0..1200 {
             e.step += 1;
             e.drain_energy();
         }
-        assert!(e.agents[1].burst <= e.agents[1].fitness + 1e-4, "hard cap respected");
-        assert!(e.agents[1].burst >= e.agents[1].fitness - 0.02, "refilled to cap");
+        let cap = energy_cap(e.agents[1].fitness);
+        assert!(e.agents[1].burst <= cap + 1e-4, "cap respected: burst {} cap {cap}", e.agents[1].burst);
+        assert!(e.agents[1].burst >= cap - 0.02, "refilled to cap: burst {} cap {cap}", e.agents[1].burst);
     }
 
     #[test]
