@@ -270,7 +270,7 @@ fn nation_officials_and_media(g: &mut Gen, world: &mut World, abroad: bool) {
     let target = world.agencies.len() + if abroad { AGENCIES_ABROAD() } else { AGENCIES() };
     while world.agencies.len() < target {
         let pattern = rng.pick(&naming.agency_patterns);
-        let name = pattern.replace("{surname}", rng.pick(surnames)).replace("{word}", rng.pick(&naming.agency_words));
+        let name = pattern.replace("{surname}", rng.pick(surnames).as_str()).replace("{word}", rng.pick(&naming.agency_words).as_str());
         if used.insert(name.clone()) {
             world.agencies.push(Agency {
                 id: world.agencies.len() as Id + 1,
