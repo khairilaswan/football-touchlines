@@ -105,6 +105,27 @@ Set `FSW_PAIRS` to adjust the sample size.
 cargo test --release -p fsw-core --lib paired_match_rates -- --ignored --nocapture
 ```
 
+### Phase 12 results
+
+The Linux test build ran 1,000 pairs (2,000 simulations) with optimization
+level 1, debug information disabled and seven Rayon workers. Values are
+means per full match. Other build and test jobs shared the machine.
+
+| Solver | Home goals | Away goals | Shots | Passes | xG | Fouls | Elapsed per simulation |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Previous movement and flight | 1.483 | 1.334 | 32.843 | 1,302.376 | 2.794 | 20.882 | 2.552 s |
+| 30 Hz movement and new flight | 1.441 | 1.334 | 31.709 | 1,290.575 | 2.805 | 20.803 | 2.965 s |
+
+Mean total goals moved from 2.817 to 2.775 and shots fell by 1.134 per
+match. Expected goals increased by 0.011. Final scores changed in 922
+pairs. Re-simulating an old seed can produce a different result. Existing
+recordings still play their saved events and positions.
+
+The full simulation took about 16% longer on average under this load.
+This comparison measures the combined physics changes for one matchup.
+It does not establish a realism improvement or predict frame rate, peak
+memory or live AI latency on a target PC.
+
 ## Earlier movement experiment
 
 These results predate the flight and recording changes above. The four-rate
