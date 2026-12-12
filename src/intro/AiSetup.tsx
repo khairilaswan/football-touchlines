@@ -1,4 +1,4 @@
-import "./ai-match.css";
+import MatchAiOptions from "./MatchAiOptions";
 import { useEffect, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { api } from "../api";
@@ -127,7 +127,6 @@ export default function AiSetup({
   const model = s.catalogue.models.find((m) => m.id === (cfg.local_model ?? s.recommended));
   const downloaded = (id: string) => s.local.models.some(([m, ok]) => m === id && ok);
   const hw = s.hardware;
-  const matchModel = s.catalogue.models.find((m) => m.id === cfg.match_model);
   const options = [...s.catalogue.models].sort((a, b) => a.params_b - b.params_b);
   const managed =
     cfg.mode === "local" &&
@@ -295,63 +294,16 @@ export default function AiSetup({
                 </button>
               )}
               {cfg.mode === "local" && (
-                <fieldset className="ai-match-options" disabled={!!busy}>
-                  <legend>Match day</legend>
-                  <label>
-                    Resource profile
-                    <select value={cfg.profile ?? "auto"} onChange={(e) => setCfg({ ...cfg, profile: e.target.value as AiConfig["profile"] })}>
-                      <option value="auto">Automatic · based on this PC</option>
-                      <option value="compact">Compact · 4,096 tokens or less</option>
-                      <option value="balanced">Balanced · up to 8,192 in career</option>
-                      <option value="custom">Custom · use advanced limits</option>
-                    </select>
-                  </label>
-                  <label>
-                    Live conversation model
-                    <select value={cfg.match_model ?? ""} onChange={(e) => setCfg({ ...cfg, match_model: e.target.value || null })}>
-                      <option value="">Automatic · installed models</option>
-                      <option value="same">Keep the career model</option>
-                      {options
-                        .filter((m) => m.id !== model?.id || m.id === cfg.match_model)
-                        .map((m) => (
-                          <option key={m.id} value={m.id}>
-                            {m.name} · {m.size_gb} GB{downloaded(m.id) ? " · installed" : ""}
-                          </option>
-                        ))}
-                    </select>
-                  </label>
-                  {matchModel && !downloaded(matchModel.id) && (
-                    <>
-                      <button
-                        onClick={async () => {
-                          const v = await run("Downloading", () => api.aiInstall(matchModel.id, true));
-                          if (v) setS(v);
-                        }}
-                      >
-                        Download match model · {matchModel.size_gb} GB
-                      </button>
-                      <p className="small muted">The game uses your career model until this download is installed.</p>
-                    </>
-                  )}
-                  <label>
-                    Run live conversations on
-                    <select
-                      value={cfg.match_device ?? "auto"}
-                      onChange={(e) => setCfg({ ...cfg, match_device: e.target.value as AiConfig["match_device"] })}
-                    >
-                      <option value="auto">Automatic</option>
-                      <option value="gpu">Graphics card</option>
-                      <option value="cpu">CPU · limited threads</option>
-                    </select>
-                  </label>
-                  <p className="small muted">
-                    One live conversation runs at a time. Background posts use written lines and local portraits wait until after the match.
-                    Compact and Balanced can lower 3D detail temporarily.
-                  </p>
-                  {hw.ram_gb < 12 && cfg.match_device === "cpu" && (
-                    <p className="small">CPU inference uses system memory. Try Automatic first on this PC.</p>
-                  )}
-                </fieldset>
+                <MatchAiOptions
+                  settings={s}
+                  cfg={cfg}
+                  setCfg={setCfg}
+                  busy={!!busy}
+                  download={async (id) => {
+                    const v = await run("Downloading", () => api.aiInstall(id, true));
+                    if (v) setS(v);
+                  }}
+                />
               )}
               {progress && (
                 <div>
