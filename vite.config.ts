@@ -23,6 +23,7 @@ export default defineConfig({
     rollupOptions: {
       output: {
         manualChunks(id) {
+          if (id.includes("/node_modules/three/")) return "three";
           if (id.includes("node_modules")) return "vendor";
           if (id.includes("/src/analytics/")) return "analytics";
           if (id.includes("/src/studio/")) return "studio";

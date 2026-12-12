@@ -429,9 +429,40 @@ pub struct SeasonRecord {
     pub positions: BTreeMap<Id, (Id, u8)>,
 }
 
+/// Presentation data captured only for viewable matches. Keep it out of
+/// the simulation and the frame stream, including for older recordings.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct MatchVisuals {
+    pub capacity: u32,
+    pub covered_pct: u8,
+    pub surface: crate::model::Surface,
+    pub kickoff: u16,
+    pub looks: BTreeMap<Id, crate::model::Appearance>,
+}
+
+impl Prepared {
+    fn visuals(&self, world: &World, fixture: &Fixture) -> MatchVisuals {
+        let venue = world.club(fixture.home).and_then(|c| world.stadium(c.stadium_id)).filter(|_| !fixture.neutral);
+        let looks = [&self.home, &self.away]
+            .into_iter()
+            .flat_map(|s| s.starters.iter().chain(&s.bench))
+            .filter_map(|p| world.player(p.id).map(|player| (p.id, player.appearance.clone())))
+            .collect();
+        MatchVisuals {
+            capacity: venue.map_or(90_000, |v| v.capacity),
+            covered_pct: venue.map_or(100, |v| v.covered_pct),
+            surface: venue.map_or(crate::model::Surface::Grass, |v| v.surface),
+            kickoff: fixture.ko(),
+            looks,
+        }
+    }
+}
+
 /// A match the player just played, kept in memory for the viewer.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct PlayedMatch {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub visuals: Option<MatchVisuals>,
     pub fixture: Fixture,
     pub home: TeamSheet,
     pub away: TeamSheet,
@@ -1570,13 +1601,14 @@ fn prepare_fixture_at(world: &World, career: &Career, idx: usize, light: bool) -
 }
 
 pub(crate) fn conclude_fixture(world: &mut World, career: &mut Career, prep: Prepared, outcome: MatchOutcome) -> PlayedMatch {
+    let visuals = outcome.replay.as_ref().map(|_| prep.visuals(world, &career.season.fixtures[prep.idx]));
     let Prepared { idx, home, away, stadium, attendance, away_attendance, weather, conditions, squads, .. } = prep;
     let fixture = career.season.fixtures[idx].clone();
     apply_result(world, career, idx, &home, &away, &outcome, attendance, away_attendance, &squads);
     extra::referees::record(world, career, &fixture, &conditions, &outcome);
     span("finance after match", || extra::finance::after_fixture(world, career, &fixture, &outcome));
     confront::serve(career, &fixture);
-    PlayedMatch { fixture: career.season.fixtures[idx].clone(), home, away, outcome, stadium, weather, conditions: Some(conditions) }
+    PlayedMatch { fixture: career.season.fixtures[idx].clone(), home, away, outcome, stadium, weather, conditions: Some(conditions), visuals }
 }
 
 /// Where a neutral fixture is played: its own venue, else the home club's

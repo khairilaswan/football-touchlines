@@ -1,4 +1,6 @@
-import { drawPitch, fitPitch, goalPulses, pxScale } from "./live/pitchDraw";
+import { sampleMatch, stageMatch } from "./live/matchFrame";
+import { useMatchView } from "./live/MatchView";
+import { drawPitch, fitPitch, createOfficialsState, pxScale } from "./live/pitchDraw";
 import { useEffect, useMemo, useRef, useState } from "react";
 import ConditionsStrip from "../../components/ConditionsStrip";
 import type { Id, LastMatchState, MatchEvent, MatchPlayer, PlayedMatch, Replay, SavedMatchInfo, TeamStats } from "../../types";
@@ -21,7 +23,6 @@ import {
   highlightToFilmRef,
   highlightToReplayWindow,
   isAttackingRight,
-  periodIndexAt,
   shortSurname,
   stripLeadingMinute,
   type TelestratorSelection,
@@ -303,6 +304,8 @@ export default function MatchScreen({
 
   // Draw the current frame.
   const drawRef = useRef<() => void>(() => {});
+  const officials = useRef(createOfficialsState(fullReplay?.pitch_length ?? 105, fullReplay?.pitch_width ?? 68));
+  const { layer, selector, stadium } = useMatchView(played, replay, drawRef, expandedReplay);
   useEffect(() => {
     drawRef.current = draw;
     draw();
@@ -316,49 +319,31 @@ export default function MatchScreen({
       W = replay.pitch_width;
     // Fit the pitch to the width, but keep the controls on screen.
     const maxH = Math.max(240, window.innerHeight - 250);
+    const sample = sampleMatch(replay, replay.frames, replay.periods, outcome.events, frame);
+    if (!sample) return;
+    const {fx, fy, f0, at, lerp, slots, nets, bm, bym, bz} = sample;
+    const focusHighlight = activeTapeRef.current?.highlight ?? null;
+    const om = offRef.current;
+    if (stadium) {
+      const actors = stageMatch(sample, outcome.events, outcome.notes ?? [], officials.current);
+      const width = wrap.current.clientWidth;
+      stadium.draw(ctx, sample, actors, outcome.events, {
+        width, height: Math.min(maxH, Math.round(width * 0.59)), names: "auto",
+        offside: om && frame <= om.until ? om : undefined, focus: focusHighlight,
+      });
+      return;
+    }
     const { cssW, cssH } = fitPitch(wrap.current.clientWidth, maxH, L, W);
     const dpr = window.devicePixelRatio || 1;
-    if (c.width !== Math.round(cssW * dpr)) {
+    if (c.width !== Math.round(cssW * dpr) || c.height !== Math.round(cssH * dpr)) {
       c.width = Math.round(cssW * dpr);
       c.height = Math.round(cssH * dpr);
       c.style.width = `${cssW}px`;
       c.style.height = `${cssH}px`;
     }
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    const fl0 = replay.frame_len;
-    const flip = periodIndexAt(replay.periods, frame) % 2 === 1;
-    const fx = (x: number) => (flip ? L - x : x);
-    const fy = (y: number) => (flip ? W - y : y);
-    const ballAt = (f: number) => replay.frames[Math.max(0, Math.min(total - 1, Math.floor(f))) * fl0] / 10;
-    const nets = goalPulses(
-      outcome.events.filter((e) => e.kind.type === "goal"),
-      ballAt,
-      L,
-      replay.fps,
-      frame,
-    ).map((n) => (flip ? { ...n, side: (1 - n.side) as 0 | 1 } : n));
     drawPitch(ctx, cssW, cssH, L, W, nets);
     const { sx, sy, ox, oy } = pxScale(cssW, cssH, L, W);
-    const f0 = Math.floor(frame),
-      f1 = Math.min(total - 1, f0 + 1),
-      t = frame - f0;
-    const fl = replay.frame_len;
-    const at = (f: number, k: number) => replay.frames[f * fl + k];
-    const lerp = (k: number) => {
-      const a = at(f0, k),
-        b = at(f1, k);
-      return (a + (b - a) * t) / 10;
-    };
-
-    // Who is in each slot right now.
-    const slots = [...replay.slot_players];
-    for (const e of outcome.events) {
-      if (e.frame > frame) break;
-      if (e.kind.type === "substitution") {
-        const i = slots.indexOf(e.kind.off);
-        if (i >= 0) slots[i] = e.kind.on;
-      }
-    }
     const resolvedAway = resolveAwayKit(home.kit_primary, away.kit_primary, away.kit_secondary);
     const awayPrimary = resolvedAway.primary;
     const awaySecondary = resolvedAway.secondary;
@@ -366,17 +351,14 @@ export default function MatchScreen({
     ctx.font = `600 ${Math.round(r * 1.05)}px system-ui, sans-serif`;
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
-    const focusHighlight = activeTapeRef.current?.highlight ?? null;
     let focusActorPt: { x: number; y: number } | null = null;
     let focusTargetPt: { x: number; y: number } | null = null;
 
     for (let i = 0; i < 22; i++) {
-      const kx = 3 + i * 2;
-      if (at(f0, kx) < 0 && at(f0, kx + 1) < 0) continue;
-      const x = ox + fx(lerp(kx)) * sx,
-        y = oy + fy(lerp(kx + 1)) * sy;
-      const team = i < 11 ? 0 : 1;
-      const gk = i % 11 === 0;
+      const pos = sample.coords[i];
+      if (!pos) continue;
+      const x = ox + pos.xm * sx, y = oy + pos.ym * sy;
+      const { team, gk } = pos;
       let fill = team === 0 ? home.kit_primary : awayPrimary;
       let edge = team === 0 ? home.kit_secondary : awaySecondary;
       if (gk) {
@@ -446,7 +428,6 @@ export default function MatchScreen({
     }
 
     // Showing an offside again: the line when the ball was played.
-    const om = offRef.current;
     if (om && frame >= om.pass - replay.fps * 0.5 && frame <= om.until) {
       const i = slots.indexOf(om.player);
       const kx = 3 + i * 2;
@@ -456,10 +437,7 @@ export default function MatchScreen({
       drawOffsideLine(ctx, ox + fx(om.line) * sx, cssH, r, man, then, frame < om.pass + replay.fps * 0.6);
     }
     // Ball, with a shadow that grows with height.
-    const bm = fx(lerp(0)),
-      bx = ox + bm * sx,
-      by = oy + fy(lerp(1)) * sy,
-      bz = Math.max(0, lerp(2));
+    const bx = ox + bm * sx, by = oy + bym * sy;
     const inNet = nets.find((n) => (n.side === 0 ? bm < 2 : bm > L - 2));
     const pushed = inNet ? (inNet.side === 0 ? -1 : 1) * 1.1 * inNet.amp * sx : 0;
     ctx.beginPath();
@@ -474,7 +452,7 @@ export default function MatchScreen({
     ctx.lineWidth = 1;
     ctx.stroke();
     }
-  }, [frame, replay, total, home, away, outcome.events, people, offMark, activeTapeFocus, expandedReplay, replayMode]);
+  }, [stadium, frame, replay, total, home, away, outcome.notes, outcome.events, people, offMark, activeTapeFocus, expandedReplay, replayMode]);
 
   const seek = (f: number) => {
     frameRef.current = f;
@@ -752,6 +730,7 @@ export default function MatchScreen({
               </div>
             )}
             <div ref={wrap} className="canvas-wrap">
+              {layer}
               <canvas ref={canvas} aria-label="Match view" />
             </div>
             <div className="controls">
@@ -763,6 +742,7 @@ export default function MatchScreen({
               >
                 {playing ? "Pause" : "Play"}
               </button>
+              {selector}
               <div className="speeds">
                 {SPEEDS.map((s) => (
                   <button key={s} className={`secondary small ${speed === s ? "active" : ""}`} onClick={() => setSpeed(s)}>
@@ -1104,7 +1084,8 @@ export default function MatchScreen({
                       </div>
                     )}
                     <div ref={wrap} className="canvas-wrap ms-inline-canvas-wrap">
-                      <canvas ref={canvas} aria-label="Full match 2D replay" />
+                      {layer}
+                      <canvas ref={canvas} aria-label="Full match replay" />
                     </div>
                     <div className="controls ms-inline-controls">
                       <button
@@ -1118,6 +1099,7 @@ export default function MatchScreen({
                         {playing ? "Pause" : "Play"}
                       </button>
                       <span className="ms-inline-clock small">{clockAt(fullReplay, frame)}</span>
+                      {selector}
                       <div className="speeds">
                         {[1, 4, 8, 16].map((s) => (
                           <button

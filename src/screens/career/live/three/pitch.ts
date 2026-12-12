@@ -1,0 +1,235 @@
+import * as T from "three";
+import { Blocks, randomStream, texture } from "./surfaces";
+import type { MatchFrame } from "../matchFrame";
+
+function grass(L: number, W: number, weather: string, condition: number, night: boolean, surface?: string) {
+  const random = randomStream(203);
+  const width = 3072,
+    scale = width / (L + 16),
+    height = Math.round((W + 16) * scale);
+  const snow = weather === "snow";
+  return texture(width, height, (g) => {
+    const ground = snow
+      ? "#bdd0bc"
+      : surface === "artificial"
+        ? "#338555"
+        : weather === "rain"
+          ? "#366836"
+          : weather === "hot"
+            ? "#608a3a"
+            : surface === "hybrid"
+              ? "#437f42"
+              : "#467e37";
+    g.fillStyle = ground;
+    g.fillRect(0, 0, width, height);
+    g.save();
+    g.scale(scale, scale);
+    g.translate(8, 8);
+    // Alternate the cut along both axes. Slight offsets keep the roller
+    // tracks and the mow lines visible at shallow viewing angles.
+    for (let i = 0; i < 18; i++) {
+      const x = (i * L) / 18;
+      g.fillStyle = i % 2 ? "#b4d75d21" : "#082d2416";
+      g.fillRect(x, -0.5, L / 18, W + 1);
+      g.fillStyle = "#e7f4ad12";
+      g.fillRect(x, -0.5, 0.07, W + 1);
+    }
+    for (let i = 0; i < 12; i += 2) {
+      g.fillStyle = "#0722140d";
+      g.fillRect(-0.5, (i * W) / 12, L + 1, W / 12);
+    }
+    // High traffic areas around the penalty spots, the six-yard boxes
+    // and the centre circle wear away first.
+    const worn = surface === "artificial" ? 0 : (1.1 - condition / 105) * (surface === "hybrid" ? 0.55 : 1);
+    for (const side of [0, L, L / 2]) {
+      for (let i = 0; i < 3200; i++) {
+        const x = side + (random() - random()) * (side === L / 2 ? 10 : 5);
+        const z = W / 2 + (random() - random()) * 9;
+        g.fillStyle = random() < 0.7 ? "#aa8b4e" : "#574631";
+        g.globalAlpha = worn * (0.05 + random() * 0.24);
+        g.fillRect(x, z, 0.05 + random() * 0.45, 0.05 + random() * 0.24);
+      }
+    }
+    g.globalAlpha = 1;
+    g.strokeStyle = g.fillStyle = snow ? "#e57226" : "#fcfff1";
+    g.lineWidth = 0.125;
+    const arc = (x: number, y: number, r: number, a = 0, b = Math.PI * 2, fill = false) => {
+      g.beginPath();
+      g.arc(x, y, r, a, b);
+      if (fill) g.fill();
+      else g.stroke();
+    };
+    g.strokeRect(0, 0, L, W);
+    g.beginPath();
+    g.moveTo(L / 2, 0);
+    g.lineTo(L / 2, W);
+    g.stroke();
+    arc(L / 2, W / 2, 9.15);
+    arc(L / 2, W / 2, 0.17, 0, Math.PI * 2, true);
+    for (const end of [0, 1]) {
+      g.save();
+      if (end) {
+        g.translate(L, W);
+        g.rotate(Math.PI);
+      }
+      g.strokeRect(0, W / 2 - 20.16, 16.5, 40.32);
+      g.strokeRect(0, W / 2 - 9.16, 5.5, 18.32);
+      arc(11, W / 2, 0.15, 0, Math.PI * 2, true);
+      const a = Math.acos(5.5 / 9.15);
+      arc(11, W / 2, 9.15, -a, a);
+      arc(0, 0, 1, 0, Math.PI / 2);
+      arc(0, W, 1, -Math.PI / 2, 0);
+      g.restore();
+    }
+    g.setLineDash([0.75, 0.5]);
+    for (const x of [L / 2 - 15, L / 2 + 4]) g.strokeRect(x, W + 1, 11, 3.4);
+    g.setLineDash([]);
+    g.fillStyle = "#07191442";
+    g.fillRect(-8, -8, L + 16, 6);
+    g.fillRect(-8, W + 2, L + 16, 6);
+    for (const x of [-8, L + 2]) g.fillRect(x, -2, 6, W + 4);
+    if (!night && (weather === "clear" || weather === "hot" || weather === "wind")) {
+      // The cantilever canopy casts a broad, cool-edged shadow.
+      const shade = g.createLinearGradient(0, 0, 2.4, 12);
+      shade.addColorStop(0, "#07173580");
+      shade.addColorStop(0.93, "#081a387b");
+      shade.addColorStop(1, "#0a183400");
+      g.fillStyle = shade;
+      g.fillRect(-8, -8, L + 16, W + 16);
+    }
+    g.restore();
+    // Multiscale grain, clover and divots baked once, rather than a costly
+    // per-pixel noise function for every match frame.
+    for (const size of [32, 128, 512]) {
+      const layer = document.createElement("canvas");
+      layer.width = size;
+      layer.height = size;
+      const c = layer.getContext("2d")!;
+      const noise = c.createImageData(size, size);
+      for (let i = 0; i < noise.data.length; i += 4) {
+        noise.data[i] = noise.data[i + 1] = noise.data[i + 2] = random() * 255;
+        noise.data[i + 3] = 255;
+      }
+      c.putImageData(noise, 0, 0);
+      g.globalCompositeOperation = "soft-light";
+      g.globalAlpha = 0.09;
+      g.drawImage(layer, 0, 0, width, height);
+    }
+    const img = g.getImageData(0, 0, width, height);
+    for (let i = 0; i < img.data.length; i += 4) {
+      const n = (random() - 0.5) * 36;
+      img.data[i] += n * 0.85;
+      img.data[i + 1] += n;
+      img.data[i + 2] += n * 0.65;
+    }
+    g.putImageData(img, 0, 0);
+  });
+}
+
+function goal(scene: T.Scene, x: number, z: number, sign: number) {
+  const frame = new Blocks();
+  for (const d of [-3.66, 3.66]) {
+    frame.add(x, 1.22, z + d, 0.12, 2.44, 0.12, 0xffffff);
+    frame.add(x + sign * 1.2, 0.04, z + d, 2.4, 0.08, 0.08, 0xe3e6ec);
+    frame.add(x + sign * 2.5, 1.35, z + d * 1.07, 0.045, 2.7, 0.045, 0x8e949b);
+  }
+  frame.add(x, 2.49, z, 0.12, 0.12, 7.44, 0xffffff);
+  frame.add(x + sign * 2.4, 0.04, z, 0.075, 0.08, 7.4, 0xd9dfe8);
+  frame.build(scene, true)!.castShadow = true;
+  const points: number[] = [],
+    weights: number[] = [];
+  function mesh(cols: number, rows: number, surface: (u: number, v: number) => number[]) {
+    const at = (i: number, j: number) => {
+      const [d, h, w] = surface(i / cols, j / rows);
+      points.push(x + sign * d, h, z + w);
+      weights.push(Math.max(0, 1 - (w / 3.66) ** 2) * Math.sin((Math.PI * h) / 2.48) * sign);
+    };
+    for (let i = 0; i <= cols; i++)
+      for (let j = 0; j <= rows; j++) {
+        if (i) {
+          at(i - 1, j);
+          at(i, j);
+        }
+        if (j) {
+          at(i, j - 1);
+          at(i, j);
+        }
+      }
+  }
+  mesh(48, 16, (u, v) => [2.4 - v * 0.68, 2.47 * v, 7.32 * u - 3.66]);
+  mesh(48, 11, (u, v) => [1.72 * v, 2.47 - 0.055 * Math.sin(v * Math.PI), 7.32 * u - 3.66]);
+  for (const w of [-3.66, 3.66]) mesh(14, 16, (u, v) => [(2.4 - v * 0.68) * u, 2.47 * v, w]);
+  const geo = new T.BufferGeometry();
+  const attr = new T.Float32BufferAttribute(points, 3);
+  geo.setAttribute("position", attr);
+  scene.add(new T.LineSegments(geo, new T.LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.34, depthWrite: false })));
+  let last = 0;
+  return (amp: number) => {
+    if (amp === last) return;
+    last = amp;
+    for (let i = 0; i < weights.length; i++) attr.setX(i, points[3 * i] + weights[i] * amp);
+    attr.needsUpdate = true;
+  };
+}
+
+export function buildPitch(scene: T.Scene, L: number, W: number, weather: string, condition: number, night: boolean, surface?: string) {
+  const turf = new T.Mesh(
+    new T.PlaneGeometry(L + 16, W + 16),
+    new T.MeshPhongMaterial({
+      map: grass(L, W, weather, condition, night, surface),
+      specular: weather === "rain" ? 0x344641 : 0x080b07,
+      shininess: 16,
+    }),
+  );
+  turf.rotation.x = -Math.PI / 2;
+  turf.position.set(L / 2, 0, W / 2);
+  turf.receiveShadow = true;
+  scene.add(turf);
+  const goals = [goal(scene, 0, W / 2, -1), goal(scene, L, W / 2, 1)];
+  const flags: T.Mesh[] = [];
+  for (const x of [0, L])
+    for (const z of [0, W]) {
+      const pole = new T.Mesh(new T.CylinderGeometry(0.025, 0.025, 1.6, 8), new T.MeshLambertMaterial({ color: 0xffffff }));
+      pole.position.set(x, 0.8, z);
+      pole.castShadow = true;
+      scene.add(pole);
+      const cloth = new T.Mesh(
+        new T.PlaneGeometry(0.49, 0.31, 6, 2).translate(0.245, 0, 0),
+        new T.MeshLambertMaterial({ color: 0xff5b14, side: T.DoubleSide }),
+      );
+      cloth.position.set(x, 1.44, z);
+      scene.add(cloth);
+      flags.push(cloth);
+    }
+  return (f: MatchFrame) => {
+    goals.forEach((animate, i) => animate(f.nets.find((n) => n.side === i)?.amp ?? 0));
+    const time = f.viewFrame / f.fps;
+    flags.forEach((flag, i) => {
+      const p = flag.geometry.attributes.position;
+      flag.rotation.y = 0.45 + Math.sin(time * 2 + i) * 0.25;
+      for (let k = 0; k < p.count; k++) p.setZ(k, p.getX(k) * 0.22 * Math.sin(16 * p.getX(k) - time * (weather === "wind" ? 16 : 8) + i));
+      p.needsUpdate = true;
+    });
+  };
+}
+
+export function ballMesh(snow: boolean) {
+  const ball = new T.Mesh(new T.SphereGeometry(0.119, 24, 16), new T.MeshPhongMaterial({ color: snow ? 0xff6500 : 0xffffff, shininess: 28 }));
+  const patches = new T.MeshLambertMaterial({ color: 0x132440 });
+  const phi = (1 + Math.sqrt(5)) / 2;
+  for (const a of [-1, 1])
+    for (const b of [-phi, phi])
+      for (const v of [
+        [0, a, b],
+        [a, b, 0],
+        [b, 0, a],
+      ]) {
+        const n = new T.Vector3(...v).normalize();
+        const patch = new T.Mesh(new T.CircleGeometry(0.039, 5), patches);
+        patch.position.copy(n).multiplyScalar(0.116);
+        patch.quaternion.setFromUnitVectors(new T.Vector3(0, 0, 1), n);
+        ball.add(patch);
+      }
+  ball.castShadow = true;
+  return ball;
+}

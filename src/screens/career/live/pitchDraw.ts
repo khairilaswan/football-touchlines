@@ -947,8 +947,9 @@ export function stepOfficials(
   const { bxM, byM, L, W, viewFrame, fps, flip, rightOffsideLineX, leftOffsideLineX, incidentSpot, setPiece } = opts;
 
   // Snap cleanly on initial frame, scrub/seek jumps (> 2.5s), or half-time end-change.
-  const df = Math.abs(viewFrame - st.lastFrame);
-  const dt = st.lastFrame < 0 || df > fps * 2.5 || flip !== st.lastFlip ? -1 : Math.min(0.25, Math.max(0.008, df / Math.max(1, fps)));
+  const df = viewFrame - st.lastFrame;
+  if (df === 0 && flip === st.lastFlip && st.lastFrame >= 0) return st;
+  const dt = st.lastFrame < 0 || df < 0 || df > fps * 2.5 || flip !== st.lastFlip ? -1 : Math.min(0.25, df / Math.max(1, fps));
 
   // Smooth the centre of play (~1.1s time constant) so quick sideways passes don't jerk the ref.
   if (dt < 0) {

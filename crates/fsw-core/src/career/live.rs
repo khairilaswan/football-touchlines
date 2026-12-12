@@ -77,6 +77,8 @@ pub struct OtherMatch {
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct LiveStart {
+    #[serde(default)]
+    pub visuals: Option<super::MatchVisuals>,
     pub fixture_id: u32,
     pub competition_id: Id,
     pub competition: String,
@@ -212,6 +214,7 @@ pub fn start(world: &World, career: &Career) -> Result<(LiveSession, LiveStart),
         }
     };
     let start = LiveStart {
+        visuals: Some(prep.visuals(world, &fixture)),
         fixture_id: fixture.id,
         competition_id: fixture.competition_id,
         competition: if fixture.kind == super::FixtureKind::Friendly { "Friendly".to_string() } else { comp_name(fixture.competition_id) },

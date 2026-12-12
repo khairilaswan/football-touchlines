@@ -1,0 +1,20 @@
+.match-stadium {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  pointer-events: none;
+  overflow: hidden;
+  border-radius: 8px;
+}
+.match-stadium + canvas {
+  position: relative;
+}
+.controls .match-view-select {
+  width: auto;
+  min-width: 0;
+  max-width: 9.5rem;
+  padding: 5px 6px;
+  font-size: 12px;
+  font-weight: 600;
+}

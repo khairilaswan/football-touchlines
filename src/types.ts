@@ -1241,12 +1241,24 @@ export interface MatchOutcome {
   notes?: Note[];
 }
 
+/** Optional on matches recorded before the 3D viewer. */
+export interface MatchVisuals {
+  capacity: number;
+  covered_pct: number;
+  surface: "grass" | "hybrid" | "artificial";
+  /** Local kick-off time in minutes after midnight. */
+  kickoff: number;
+  looks: Record<Id, { skin_tone: number; hair_style: string; hair_colour: string; build: string }>;
+}
+
 export interface PlayedMatch {
+  visuals?: MatchVisuals;
   fixture: {
     id: number;
     date: string;
     round_name: string;
     competition_id: Id;
+    result?: { attendance: number; away_attendance?: number } | null;
     neutral: boolean;
   };
   home: TeamSheet;
@@ -2769,6 +2781,7 @@ export interface OtherMatch {
 }
 
 export interface LiveStart {
+  visuals?: MatchVisuals;
   fixture_id: number;
   competition_id: Id;
   competition: string;

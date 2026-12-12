@@ -6,10 +6,6 @@ The bundled packs generate clubs, players, grounds and competitions around real 
 regions (a real-name block is ready for release, see below). Real-world names and data can still be entered in the editor or imported as
 world packs.
 
-This is **phase 0 (foundations)**: the app shell, the simulation core, the save format and a
-seeded world generator, plus a read-only browser for the generated world. Matches, seasons
-and careers start in phase 1.
-
 ## What a world contains
 
 From one seed the generator builds, identically every time:
@@ -36,6 +32,27 @@ alone has no continental competitions.
 
 The top divisions of Italy, Spain, Germany and France are playable; their second divisions run in
 the background without academies.
+
+## Watching a match in 3D
+
+In a live career match or a full match replay, open **2D · Tactical** beside the playback
+controls. Pick **3D · Broadcast**, **3D · Touchline**, **3D · Behind goal** or **3D · Aerial**.
+Switch views at any time, including while paused. The game remembers your last choice.
+Three.js loads on demand, works offline and requires WebGL 2. If the graphics context is
+unavailable or lost, the match continues in 2D.
+
+Both views use the Rust match clock, events and recorded positions through
+`src/screens/career/live/matchFrame.ts`. The 3D view interpolates between samples and
+animates the players from their movement and actions. Changing the camera cannot affect
+the result. New recordings include player appearance and ground details. Older recordings
+use generated defaults when those details are missing.
+
+To check the integration, run `bun test src`, `pnpm build` and the two Rust regression tests.
+
+```sh
+cargo test -p fsw-core --lib live_match_without_changes_matches_simulate
+cargo test -p fsw-core --test life_feed_fixes a_played_match_saves_in_full_with_offside_lines
+```
 
 ## Repository layout
 

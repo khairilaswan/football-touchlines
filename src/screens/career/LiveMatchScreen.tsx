@@ -1,3 +1,5 @@
+import { sampleMatch, stageMatch, tacticalFrame, type BlockView } from "./live/matchFrame";
+import { useMatchView } from "./live/MatchView";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import ConditionsStrip from "../../components/ConditionsStrip";
 import { api } from "../../api";
@@ -18,15 +20,12 @@ import {
   drawSpeech,
   drawTacticalLines,
   fitPitch,
-  goalPulses,
   pxScale,
   SHOUT_GLYPH,
   SHOUT_SHOW_SECONDS,
-  stepOfficials,
   type OfficialsState,
   type PitchFx,
   type WarmingSub,
-  type PlayerPose,
   type BenchSide,
   type ManagerPose,
   type SubBoard,
@@ -34,7 +33,7 @@ import {
   PHYSIO_OUT,
   PHYSIO_TREAT,
 } from "./live/pitchDraw";
-import { hull, teamShape, type Pt, type TeamShape } from "./live/teamShape";
+import { hull } from "./live/teamShape";
 import { buildCommentary, DEFAULT_MOMENTS, keyFrames, MOMENT_CHOICES, type Line, type MomentKind, type OffsideMark, type Sample, type Who } from "./live/commentary";
 import { drawLiveOffsideLine, drawOffsideLine } from "./live/offside";
 import TouchlineDock from "./live/TouchlineDock";
@@ -94,15 +93,6 @@ const COLOUR_FOR: Record<Intensity, MomentKind[]> = {
   normal: ["goal", "penalty", "woodwork", "offside", "whistle", "save"],
   rich: ["goal", "penalty", "woodwork", "offside", "whistle", "save", "card", "chance", "analysis"],
 };
-
-/** Which half a frame is in: 0 first half, 1 second, 2 and 3 extra time. */
-function periodIndex(periods: PeriodMark[], frame: number) {
-  let k = 0;
-  periods.forEach((p, i) => {
-    if (p.frame <= frame) k = i;
-  });
-  return k;
-}
 
 /** Minute and stoppage minute at a replay frame. */
 function minuteParts(periods: PeriodMark[], fps: number, frame: number): [number, number] {
@@ -168,9 +158,6 @@ function StatBars({ stats, home, away, rows: only }: { stats: [TeamStats, TeamSt
 type Flash = { title: string; sub: string; tone: "goal" | "red" | "penalty" | "ft"; key: number };
 type Replay = { from: number; to: number; label: string; offside?: OffsideMark };
 type DialogState = { tab: TouchTab; notice: string | null; preselectOff: Id | null; resume: boolean };
-/** What the Block view shows: nothing, both defensive lines, or one or both blocks. */
-type BlockView = "off" | "lines" | "mine" | "theirs" | "both";
-
 /** How often, in milliseconds, the screen around the pitch catches up while the match plays. */
 const SCREEN_MS = 100;
 
@@ -546,6 +533,7 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
   // rate; the rest of the screen (clock, score, banners) catches up about ten
   // times a second, and at once whenever something happens.
   const drawRef = useRef<() => void>(() => {});
+  const { layer, selector, stadium } = useMatchView(start, frameCount > 0 ? start : null, drawRef);
   const replayRef = useRef(0);
   const crossRef = useRef<(a: number, b: number) => boolean>(() => true);
   crossRef.current = (a, b) => {
@@ -932,12 +920,52 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
     if (!ctx) return;
     const L = start.pitch_length,
       W = start.pitch_width;
+    const data = frames.current;
+    const sample = sampleMatch(start, data, periods, events, viewFrame);
+    if (!sample) return;
+    const { flip, fx, fy, total, f0, at, lerp, ballAt, bm, bym, bz, nets, slots, carrierIdx } = sample;
+    const cast = stageMatch(sample, events, notes, officialsRef.current);
+    const { officials, offsideSide, whistlePulse, recentCardEv, leftDefTeam, rightDefTeam, leftOffsideLineX, rightOffsideLineX, poses } = cast;
+    // Reactive home crowd burst whenever the home side cleanly steals possession from the away side!
+    if (playing && !replay && !atBreak && speed <= 8 && carrierIdx >= 0) {
+      const curTeam = carrierIdx < 11 ? 0 : 1;
+      const prevTeam = lastHolderTeamRef.current;
+      if (prevTeam === 1 && curTeam === 0 && carrierIdx !== 0) {
+        triggerCrowd("steal_home");
+      }
+      lastHolderTeamRef.current = curTeam;
+    }
+
+    const showFor = SHOUT_SHOW_SECONDS * fps;
+    const bubble = new Map<number, { glyph: string; alpha: number }>();
+    for (let k = 0; k < marks.length; k++) {
+      const m = marks[k];
+      const from = shoutStart.current.get(k) ?? m.frame;
+      const age = viewFrame - from;
+      if (age < 0 || age > showFor) continue;
+      const alpha = age > showFor * 0.7 ? Math.max(0.15, (showFor - age) / (showFor * 0.3)) : 1;
+      const glyph = SHOUT_GLYPH[m.shout] ?? "!";
+      for (let i = m.team * 11; i < m.team * 11 + 11; i++) {
+        if (m.player !== null && slots[i] !== m.player) continue;
+        bubble.set(i, { glyph, alpha });
+      }
+    }
+
+    const resolvedAway = resolveAwayKit(home.kit_primary, away.kit_primary, away.kit_secondary);
+    const awayPrimary = resolvedAway.primary;
+    const awaySecondary = resolvedAway.secondary;
+    const tactics = tacticalFrame(sample, blockView, side, [home.kit_primary, awayPrimary], shown.orders);
+    const { blocks, lines, links } = tactics;
+    if (stadium) {
+      const hits = stadium.draw(ctx, sample, cast, events, {
+        width: box.w, height: box.h, names: nameMode, side, offside: replay?.offside,
+        offsideView, tactics, blockLabels, trails, heat: replay ? null : liveHeatGrid,
+        bubble, speech, lastTeam: lastHolderTeamRef.current,
+      });
+      pitchHitsRef.current = hits;
+      return;
+    }
     const { cssW, cssH } = fitPitch(Math.max(200, box.w), Math.max(120, box.h), L, W);
-    // The teams change ends at half-time (and again in extra time): the
-    // picture turns round; the engine's own frame does not.
-    const flip = periodIndex(periods, viewFrame) % 2 === 1;
-    const fx = (x: number) => (flip ? L - x : x);
-    const fy = (y: number) => (flip ? W - y : y);
     const dpr = window.devicePixelRatio || 1;
     if (c.width !== Math.round(cssW * dpr) || c.height !== Math.round(cssH * dpr)) {
       c.width = Math.round(cssW * dpr);
@@ -946,23 +974,9 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
       c.style.height = `${cssH}px`;
     }
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    const data = frames.current;
-    const total = data.length / fl;
-    const f0 = Math.max(0, Math.min(Math.floor(viewFrame), total - 1)),
-      f1 = Math.min(total - 1, f0 + 1),
-      t = viewFrame - f0;
-    const at = (f: number, k: number) => data[f * fl + k];
-    const lerp = (k: number) => {
-      const a = at(f0, k),
-        b = at(f1, k);
-      return (a + (b - a) * t) / 10;
-    };
     const { sx, sy, ox, oy } = pxScale(cssW, cssH, L, W);
-    const bm = fx(lerp(0)),
-      bym = fy(lerp(1)),
-      bx = ox + bm * sx,
-      by = oy + bym * sy,
-      bz = Math.max(0, lerp(2));
+    const bx = ox + bm * sx, by = oy + bym * sy;
+    const coords = sample.coords.map(p => p && ({ ...p, x: ox + p.xm * sx, y: oy + p.ym * sy }));
 
     // Broadcast Zoom camera (1.45x) smoothly tracking ball with clamped bounds.
     ctx.save();
@@ -987,14 +1001,6 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
       camRef.current = null;
     }
 
-    const ballAt = (f: number) => data[Math.max(0, Math.min(total - 1, Math.floor(f))) * fl] / 10;
-    const nets = goalPulses(
-      events.filter((e) => e.kind.type === "goal"),
-      ballAt,
-      L,
-      fps,
-      viewFrame,
-    ).map((n) => (flip ? { ...n, side: (1 - n.side) as 0 | 1 } : n));
     drawPitch(ctx, cssW, cssH, L, W, nets);
     drawPitchAtmosphere(ctx, cssW, cssH, L, W, {
       weather: String(start.weather),
@@ -1004,17 +1010,6 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
     });
     if (liveHeatGrid && !replay) paintHeat(ctx, liveHeatGrid, sx, sy, ox, oy, L, W, flip);
 
-    const slots = [...start.slot_players];
-    for (const e of events) {
-      if (e.frame > viewFrame) break;
-      if (e.kind.type === "substitution") {
-        const i = slots.indexOf(e.kind.off);
-        if (i >= 0) slots[i] = e.kind.on;
-      }
-    }
-    const resolvedAway = resolveAwayKit(home.kit_primary, away.kit_primary, away.kit_secondary);
-    const awayPrimary = resolvedAway.primary;
-    const awaySecondary = resolvedAway.secondary;
     // uiR sizes what is laid over play (bubbles, labels, lines, clicks), r the
     // people themselves: 1.25 m in Broadcast, 0.8 m in Realistic.
     const uiR = Math.max(6, 1.25 * sx);
@@ -1128,33 +1123,6 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
       r,
     });
 
-    // Find closest player to the ball (for possession halo, Auto labels, and steal crowd trigger).
-    let carrierIdx = -1;
-    let carrierDist = Infinity;
-    const coords: ({ x: number; y: number; xm: number; ym: number; team: number; gk: boolean; angle: number } | null)[] = new Array(22).fill(null);
-    const fPrev = Math.max(0, f0 - 2);
-    for (let i = 0; i < 22; i++) {
-      const kx = 3 + i * 2;
-      if (at(f0, kx) < 0 && at(f0, kx + 1) < 0) continue;
-      const xm = fx(lerp(kx));
-      const ym = fy(lerp(kx + 1));
-      const x = ox + xm * sx;
-      const y = oy + ym * sy;
-      const d2 = (xm - bm) ** 2 + (ym - bym) ** 2;
-      if (d2 < carrierDist) {
-        carrierDist = d2;
-        carrierIdx = i;
-      }
-      // Compute facing angle from recent movement, or toward the ball when stationary.
-      const pxm = at(fPrev, kx) >= 0 ? fx(at(fPrev, kx) / 10) : xm;
-      const pym = at(fPrev, kx + 1) >= 0 ? fy(at(fPrev, kx + 1) / 10) : ym;
-      const mvx = xm - pxm;
-      const mvy = ym - pym;
-      const angle = mvx * mvx + mvy * mvy > 0.04 ? Math.atan2(mvy, mvx) : Math.atan2(by - y, bx - x);
-      coords[i] = { x, y, xm, ym, team: i < 11 ? 0 : 1, gk: i % 11 === 0, angle };
-    }
-    if (carrierDist > 2.6 * 2.6) carrierIdx = -1;
-
     // Cache clickable screen coordinates of user's own players for instant click-to-order on the 2D pitch.
     const hits: { id: Id; x: number; y: number; r: number }[] = [];
     for (let i = 0; i < 22; i++) {
@@ -1164,37 +1132,7 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
     }
     pitchHitsRef.current = hits;
 
-    // Reactive home crowd burst whenever the home side cleanly steals possession from the away side!
-    if (playing && !replay && !atBreak && speed <= 8 && carrierIdx >= 0) {
-      const curTeam = carrierIdx < 11 ? 0 : 1;
-      const prevTeam = lastHolderTeamRef.current;
-      if (prevTeam === 1 && curTeam === 0 && carrierIdx !== 0) {
-        triggerCrowd("steal_home");
-      }
-      lastHolderTeamRef.current = curTeam;
-    }
-
-    // Optional live tactical overlay: each side's block (hull, defensive line and its numbers) or both defensive lines only, plus targeted order tethers (man-mark / provoke / rough-up).
-    let blocks: { team: 0 | 1; shape: TeamShape; colour: string }[] = [];
     if (tacOverlay) {
-      // Each side's block from its outfielders, in the picture's metres: the
-      // home side defends the left end until the teams change ends.
-      const shapeFor = (team: 0 | 1) => {
-        const pts: Pt[] = [];
-        for (let i = team * 11 + 1; i < team * 11 + 11; i++) {
-          const c = coords[i];
-          if (c) pts.push([c.xm, c.ym]);
-        }
-        return teamShape(pts, (team === 0) !== flip, L);
-      };
-      const shapes = [shapeFor(0), shapeFor(1)];
-      const colours = [home.kit_primary, awayPrimary];
-      const shows = (team: 0 | 1) =>
-        blockView === "both" || (blockView === "mine" && team === side) || (blockView === "theirs" && team !== side);
-      blocks = ([0, 1] as const).flatMap((team) => {
-        const shape = shapes[team];
-        return shape && shows(team) ? [{ team, shape, colour: colours[team] }] : [];
-      });
       for (const b of blocks) {
         const h = hull(b.shape.pts);
         ctx.beginPath();
@@ -1210,38 +1148,17 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
         ctx.stroke();
         ctx.restore();
       }
-      // The defensive lines: both in "Lines", else those of the blocks shown.
-      const lineX = (team: 0 | 1) => {
-        const shape = shapes[team];
-        if (!shape || (blockView !== "lines" && !shows(team))) return null;
-        return ox + shape.line * sx;
-      };
+      const lineX = (team: number) => lines[team] === null ? null : ox + lines[team] * sx;
       drawTacticalLines(ctx, lineX(0), lineX(1), oy, W * sy, home.kit_primary, awayPrimary);
-
-      const activeTargets = new Map<Id, { target: Id; kind: string }>();
-      for (const om of latest.orders ?? []) {
-        if (om.order.kind === "clear") activeTargets.delete(om.player);
-        else if ("target" in om.order) activeTargets.set(om.player, { target: om.order.target, kind: om.order.kind });
-      }
-      if (activeTargets.size > 0) {
+      if (links.length > 0) {
         ctx.save();
         ctx.setLineDash([4, 4]);
         ctx.lineWidth = 1.6;
-        for (const [pid, info] of activeTargets) {
-          const pi = slots.indexOf(pid);
-          const ti = slots.indexOf(info.target);
-          const pc = pi >= 0 ? coords[pi] : null;
-          const tc = ti >= 0 ? coords[ti] : null;
-          if (!pc || !tc) continue;
-          ctx.strokeStyle =
-            info.kind === "reckless" || info.kind === "rough_up"
-              ? "rgba(239, 68, 68, 0.85)"
-              : info.kind === "provoke"
-                ? "rgba(250, 204, 21, 0.88)"
-                : "rgba(56, 189, 248, 0.85)";
+        for (const {from, to, colour} of links) {
+          ctx.strokeStyle = colour;
           ctx.beginPath();
-          ctx.moveTo(pc.x, pc.y);
-          ctx.lineTo(tc.x, tc.y);
+          ctx.moveTo(ox + from.xm * sx, oy + from.ym * sy);
+          ctx.lineTo(ox + to.xm * sx, oy + to.ym * sy);
           ctx.stroke();
         }
         ctx.restore();
@@ -1274,115 +1191,11 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
       trail(0, "#ffffff");
     }
 
-    // Compute real 2nd-last defender X positions (screen-oriented metres) for both halves
-    // so both Assistant Referees genuinely track the live offside lines.
-    const leftDefTeam = flip ? 1 : 0;
-    const rightDefTeam = 1 - leftDefTeam;
-    const leftDefs = coords
-      .filter((c): c is NonNullable<typeof c> => c !== null && c.team === leftDefTeam)
-      .map((c) => c.xm)
-      .sort((a, b) => a - b);
-    const rightDefs = coords
-      .filter((c): c is NonNullable<typeof c> => c !== null && c.team === rightDefTeam)
-      .map((c) => c.xm)
-      .sort((a, b) => b - a);
-    const leftOffsideLineX = leftDefs.length >= 2 ? leftDefs[1] : L * 0.25;
-    const rightOffsideLineX = rightDefs.length >= 2 ? rightDefs[1] : L * 0.75;
-
-    // Check recent foul/card/penalty so the referee jogs toward the incident & blows whistle ring.
-    const recentCallNote = notes.find(
-      (n) =>
-        (n.kind.type === "foul" || n.kind.type === "tactical_foul" || n.kind.type === "penalty") &&
-        viewFrame >= n.frame &&
-        viewFrame <= n.frame + fps * 2.2,
-    );
-    const recentCardEv = events.find(
-      (e) => (e.kind.type === "yellow" || e.kind.type === "red") && viewFrame >= e.frame && viewFrame <= e.frame + fps * 2.8,
-    );
-    let incidentSpot: { x: number; y: number } | null = null;
-    if (recentCardEv && (recentCardEv.kind.type === "yellow" || recentCardEv.kind.type === "red")) {
-      const ci = slots.indexOf(recentCardEv.kind.player);
-      const cp = ci >= 0 ? coords[ci] : null;
-      if (cp) incidentSpot = { x: cp.xm, y: cp.ym };
-    } else if (recentCallNote) {
-      incidentSpot = { x: bm, y: bym };
-    }
-    const whistleRefFrame = recentCardEv ? recentCardEv.frame : recentCallNote ? recentCallNote.frame : -1;
-    const whistlePulse =
-      whistleRefFrame >= 0 && viewFrame - whistleRefFrame <= fps * 1.15
-        ? Math.max(0, 1 - (viewFrame - whistleRefFrame) / (fps * 1.15))
-        : 0;
-    const recentOffsideNote = notes.find((n) => n.kind.type === "offside" && viewFrame >= n.frame && viewFrame <= n.frame + fps * 3.8);
-    const offsideSide: "right" | "left" | null = recentOffsideNote ? (bm >= L * 0.5 ? "right" : "left") : null;
-    const recentSetPieceNote = notes.find(
-      (n) =>
-        (n.kind.type === "corner" || n.kind.type === "free_kick" || n.kind.type === "penalty" || n.kind.type === "goal_kick") &&
-        viewFrame >= n.frame &&
-        viewFrame <= n.frame + fps * 3.2,
-    );
-    const setPiece = recentSetPieceNote ? (recentSetPieceNote.kind.type as "corner" | "free_kick" | "penalty" | "goal_kick") : viewFrame < fps * 1.5 ? "kickoff" : null;
-
-    const officials = stepOfficials(officialsRef.current, {
-      bxM: bm,
-      byM: bym,
-      L,
-      W,
-      viewFrame,
-      fps,
-      flip,
-      rightOffsideLineX,
-      leftOffsideLineX,
-      incidentSpot,
-      setPiece,
-    });
     drawOfficials(ctx, officials, { L, W, ox, oy, sx, sy, r, offsideSide, whistlePulse });
 
     // Recent save / shot triggers goalkeeper dive arms visual.
     const recentSave = events.some((e) => (e.kind.type === "save" || e.kind.type === "shot") && viewFrame >= e.frame - fps * 0.4 && viewFrame <= e.frame + fps * 1.1);
     const liveMap = new Map(shown.players.map((lp) => [lp.id, lp]));
-    // Body language for the moment: the scorer's arms up and team-mates
-    // jumping with him, the beaten keeper's hands on his head, a booked
-    // player's hands on his head, a fouled player down on the grass, a
-    // diving header stretched out full length.
-    const poses = new Map<number, PlayerPose>();
-    {
-      const since = (f: number) => (viewFrame - f) / fps;
-      const fresh = (f: number, secs: number) => f <= viewFrame && since(f) <= secs;
-      for (const n of notes) {
-        if (n.kind.type === "foul" && fresh(n.frame, 2)) {
-          const vi = slots.indexOf(n.kind.victim);
-          if (vi >= 0) poses.set(vi, "down");
-        }
-        if (n.kind.type === "diving_header" && fresh(n.frame, 1.2)) {
-          const di = slots.indexOf(n.kind.player);
-          if (di >= 0) poses.set(di, "dive");
-        }
-      }
-      for (const e of events) {
-        if ((e.kind.type === "yellow" || e.kind.type === "red") && fresh(e.frame, 3)) {
-          const ci = slots.indexOf(e.kind.player);
-          if (ci >= 0) poses.set(ci, "hands_head");
-        }
-      }
-      for (const e of events) {
-        if (e.kind.type !== "goal" || !fresh(e.frame, 10)) continue;
-        const si = slots.indexOf(e.kind.scorer);
-        if (e.kind.own_goal) {
-          if (si >= 0) poses.set(si, "hands_head");
-          continue;
-        }
-        const keeper = (1 - e.team) * 11;
-        if (since(e.frame) <= 6) poses.set(keeper, "hands_head");
-        const sc = si >= 0 ? coords[si] : null;
-        if (si >= 0) poses.set(si, "arms_up");
-        if (!sc) continue;
-        for (let k = e.team * 11 + 1; k < e.team * 11 + 11; k++) {
-          const c = coords[k];
-          if (k !== si && c && (c.xm - sc.xm) ** 2 + (c.ym - sc.ym) ** 2 < 4.5 ** 2) poses.set(k, "jump");
-        }
-      }
-    }
-
     for (let i = 0; i < 22; i++) {
       const cPos = coords[i];
       if (!cPos) continue;
@@ -1472,20 +1285,6 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
       drawOffsideLine(ctx, ox + fx(o.line) * sx, cssH, uiR, man, then, viewFrame < o.pass + fps * 0.6);
     }
     // Bubbles by the players a recent shout or talk reached.
-    const showFor = SHOUT_SHOW_SECONDS * fps;
-    const bubble = new Map<number, { glyph: string; alpha: number }>();
-    for (let k = 0; k < marks.length; k++) {
-      const m = marks[k];
-      const from = shoutStart.current.get(k) ?? m.frame;
-      const age = viewFrame - from;
-      if (age < 0 || age > showFor) continue;
-      const alpha = age > showFor * 0.7 ? Math.max(0.15, (showFor - age) / (showFor * 0.3)) : 1;
-      const glyph = SHOUT_GLYPH[m.shout] ?? "!";
-      for (let i = m.team * 11; i < m.team * 11 + 11; i++) {
-        if (m.player !== null && slots[i] !== m.player) continue;
-        bubble.set(i, { glyph, alpha });
-      }
-    }
     for (const [i, b] of bubble) {
       const kx = 3 + i * 2;
       if (at(f0, kx) < 0 && at(f0, kx + 1) < 0) continue;
@@ -1673,7 +1472,7 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
       blockEase.current = null;
     }
     }
-  }, [viewFrame, replay, frameCount, events, notes, home, away, known, shown, start, fl, trails, marks, box, periods, speech, liveHeatGrid, cameraMode, nameMode, scaleView, tacOverlay, blockView, blockLabels, offsideView, side, playing, atBreak, speed, varBanner, triggerCrowd]);
+  }, [stadium, viewFrame, replay, frameCount, events, notes, home, away, known, shown, start, fl, trails, marks, box, periods, speech, liveHeatGrid, cameraMode, nameMode, scaleView, tacOverlay, blockView, blockLabels, offsideView, side, playing, atBreak, speed, varBanner, triggerCrowd]);
 
   const shownEvents = events.filter((e) => e.frame <= frame);
   const score = [0, 0];
@@ -2617,15 +2416,16 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
             </div>
           )}
           <div ref={wrap} className="canvas-wrap">
+            {layer}
             {frameCount < 1 ? (
               <p className="muted">Kicking off…</p>
             ) : (
               <canvas
                 ref={canvas}
                 aria-label="Match view"
-                style={{ cursor: start.controls && !ended && cameraMode === "full" ? "pointer" : undefined }}
+                style={{ cursor: start.controls && !ended && (stadium || cameraMode === "full") ? "pointer" : undefined }}
                 onClick={(ev) => {
-                  if (!start.controls || ended || cameraMode !== "full") return;
+                  if (!start.controls || ended || (!stadium && cameraMode !== "full")) return;
                   const el = canvas.current;
                   if (!el) return;
                   const rect = el.getBoundingClientRect();
@@ -2797,6 +2597,7 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
                 </button>
               ))}
             </div>
+            {selector}
             <div className="moments-menu">
               <label className="check small" data-tip="Drop to normal speed for the key moments you choose.">
                 <input type="checkbox" checked={smart} onChange={(e) => setSmart(e.target.checked)} />
@@ -2886,22 +2687,22 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
                     <span className="overlays-sec-lbl">Camera &amp; Broadcast</span>
                     <div className="overlays-grid">
                       <label className="overlays-field" data-tip="Switch between Full Pitch and Broadcast Zoom following the ball.">
-                        <span>Camera</span>
-                        <select value={cameraMode} onChange={(e) => setCameraMode(e.target.value as "full" | "zoom")} aria-label="2D camera mode">
+                        <span>2D camera</span>
+                        <select disabled={!!stadium} value={cameraMode} onChange={(e) => setCameraMode(e.target.value as "full" | "zoom")} aria-label="2D camera mode">
                           <option value="full">Full pitch</option>
                           <option value="zoom">Zoom follow</option>
                         </select>
                       </label>
                       <label className="overlays-field" data-tip="Broadcast makes players larger and easy to read; Realistic draws them closer to life size.">
-                        <span>Scale</span>
-                        <select value={scaleView} onChange={(e) => setScaleView(e.target.value as "broadcast" | "realistic")} aria-label="Size of players and ball on the 2D pitch">
+                        <span>2D scale</span>
+                        <select disabled={!!stadium} value={scaleView} onChange={(e) => setScaleView(e.target.value as "broadcast" | "realistic")} aria-label="Size of players and ball on the 2D pitch">
                           <option value="broadcast">Broadcast</option>
                           <option value="realistic">Realistic</option>
                         </select>
                       </label>
-                      <label className="overlays-field" data-tip="Show player surnames on the 2D pitch.">
+                      <label className="overlays-field" data-tip="Show player surnames on the pitch.">
                         <span>Names</span>
-                        <select value={nameMode} onChange={(e) => setNameMode(e.target.value as "auto" | "all" | "off")} aria-label="2D player names">
+                        <select value={nameMode} onChange={(e) => setNameMode(e.target.value as "auto" | "all" | "off")} aria-label="Player names">
                           <option value="auto">Near ball</option>
                           <option value="all">All</option>
                           <option value="off">Off</option>

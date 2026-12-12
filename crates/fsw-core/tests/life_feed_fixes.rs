@@ -150,7 +150,13 @@ fn a_played_match_saves_in_full_with_offside_lines() {
     assert!(info.has_replay && info.bytes > 0);
     assert_eq!(saved_matches::list(&dir).len(), 1);
     let back = saved_matches::load(&dir, &info.id).unwrap();
+    let visuals = back.played.visuals.as_ref().unwrap();
+    assert_eq!(visuals.kickoff, back.played.fixture.ko());
+    assert!(visuals.capacity > 0);
     let r = back.played.outcome.replay.as_ref().unwrap();
+    for id in &r.slot_players {
+        assert_eq!(visuals.looks.get(id), world.player(*id).map(|p| &p.appearance));
+    }
     let frames = (r.frames.len() / r.frame_len) as u32;
     assert!(frames > 40_000, "only {frames} frames: not the whole match");
     let offs: Vec<_> = back
