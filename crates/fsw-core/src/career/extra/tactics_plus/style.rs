@@ -261,7 +261,7 @@ pub fn monthly(world: &mut World, career: &mut Career) {
         }
     }
     if fans != 0 {
-        career.kickfeed.fan_mood = (i32::from(career.kickfeed.fan_mood) + FAN_STEP() * i32::from(fans)).clamp(-100, 100) as i8;
+        crate::career::supporters::nudge_fan_mood(career, FAN_STEP() * i32::from(fans));
     }
     if board.abs() >= 1 {
         career.message("Chairman", "The board on our playing style", format!("{board_text} The board will keep judging the style each month."));

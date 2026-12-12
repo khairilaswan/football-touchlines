@@ -131,67 +131,13 @@ pub fn template(kind: K, s: Style, rng: &mut Rng) -> &'static str {
                 "Frustrating, but I'll be back soon.",
             ],
         ),
-        (K::Goal, true) => pick(
-            rng,
-            &[
-                "WHAT A FEELING ⚽🔥 {score}",
-                "Get in!!! {score} 💥 Thank you {club} fans!",
-                "That's why we work every day 😤⚽ {score}",
-                "Feeling unstoppable right now 🚀 {score}",
-                "Limbs in the away end! ⚽🔥 {score} #Matchday",
-                "Back of the net — nothing beats that roar 🙌 {score}",
-                "Put it on a plate and buried it ⚽🎯 {score}",
-            ],
-        ),
-        (K::Goal, false) => pick(
-            rng,
-            &[
-                "Happy to help the team. {score} Big three points.",
-                "Great team performance. Pleased to get on the scoresheet. {score}",
-                "{score} On to the next one.",
-                "Important goal at a big moment. Proud of the shift from everyone. {score}",
-                "Three points and a goal — can't ask for much more. {score}",
-            ],
-        ),
-        (K::GreatGame, true) => pick(
-            rng,
-            &[
-                "What a night 🔥 {score} Proud of this team!",
-                "Big performance from the boys 💪 {score}",
-                "This is what we do 😤 {score}",
-                "Under the lights, three points in the bag ⚡ {score} #Matchday",
-                "Statement win from start to finish! 🔥🙌 {score}",
-            ],
-        ),
-        (K::GreatGame, false) => pick(
-            rng,
-            &[
-                "Good team effort today. {score}",
-                "Pleased with the performance. Recover and go again. {score}",
-                "{score} Thanks for the support as always.",
-                "Solid display and a deserved result. Focus turns to the next fixture. {score}",
-                "Every single player fought for the badge today. {score}",
-            ],
-        ),
-        (K::BadGame, true) => pick(
-            rng,
-            &[
-                "Not good enough today. I know that. I'll fix it.",
-                "On me today. Back stronger.",
-                "Tough one. Heads up 🙏",
-                "No excuses from us. The fans deserved way better today.",
-                "Hurts to lose like that. We owe everyone a reaction next match.",
-            ],
-        ),
-        (K::BadGame, false) => pick(
-            rng,
-            &[
-                "Not our day. We go again.",
-                "Disappointing result. We'll learn from it.",
-                "Hard to take. Thank you to the fans who travelled.",
-                "Below our standards today. Back on the training pitch tomorrow.",
-            ],
-        ),
+        (K::Goal | K::GreatGame | K::BadGame, _) => match_template(kind, s, MatchCtx::WIN, rng),
+        (K::Status, true) => {
+            pick(rng, &["Good day today 🙌", "Back at it tomorrow 💪", "Grateful for every day doing this ⚽", "Locked in 🔒", "Vibes are good 😎"])
+        }
+        (K::Status, false) => {
+            pick(rng, &["Good day at the training ground.", "Back at it tomorrow.", "Enjoying the week. Thanks for the support.", "Rest day. Recharging."])
+        }
         (K::Dropped, _) | (K::Cryptic, _) => pick(
             rng,
             &[
@@ -237,7 +183,7 @@ pub fn template(kind: K, s: Style, rng: &mut Rng) -> &'static str {
             rng,
             &[
                 "🏟️ MATCHDAY | {club} v {opp} | Kick-off {what} #Matchday",
-                "It's matchday! 🆚 {opp} | {what} #Matchday",
+                "It's matchday! {club} 🆚 {opp} | {what} #Matchday",
                 "Game day. {club} v {opp}, {what}. Let's go! #Matchday",
             ],
         ),
@@ -285,6 +231,143 @@ pub fn template(kind: K, s: Style, rng: &mut Rng) -> &'static str {
         (K::Sleuth, _) => pick(rng, &["👀 {what}", "Anyone else noticed {what}? 👀", "Not reading into it but... {what} 🤔"]),
         _ => pick(rng, &["{what}"]),
     }
+}
+
+/// A match result from one side's point of view.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Res {
+    Win,
+    Draw,
+    Loss,
+}
+
+/// What the words of a match post must agree with: the result, the venue
+/// and the competition (no "three points" in a cup tie, no "away end" at
+/// home, no "big three points" after a draw).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MatchCtx {
+    pub res: Res,
+    pub home: bool,
+    pub cup: bool,
+}
+
+impl MatchCtx {
+    pub const WIN: MatchCtx = MatchCtx { res: Res::Win, home: true, cup: false };
+
+    /// The match as `club` saw it (a cup tie won on penalties is a win).
+    pub fn of(f: &Fixture, club: Id, home_goals: u8, away_goals: u8, penalties: Option<(u8, u8)>) -> MatchCtx {
+        let home = f.home == club;
+        let (gf, ga) = if home { (home_goals, away_goals) } else { (away_goals, home_goals) };
+        let res = match gf.cmp(&ga) {
+            std::cmp::Ordering::Greater => Res::Win,
+            std::cmp::Ordering::Less => Res::Loss,
+            std::cmp::Ordering::Equal => match penalties {
+                Some((h, a)) if (h > a) == home => Res::Win,
+                Some(_) => Res::Loss,
+                None => Res::Draw,
+            },
+        };
+        MatchCtx { res, home, cup: f.kind != FixtureKind::League && f.kind != FixtureKind::Friendly }
+    }
+}
+
+/// A line can be said after this match.
+fn fits(line: &str, m: MatchCtx) -> bool {
+    let l = line.to_lowercase();
+    if m.cup && (l.contains("three points") || l.contains(" point") || l.contains("points")) {
+        return false;
+    }
+    if m.home && (l.contains("away end") || l.contains("travelled")) {
+        return false;
+    }
+    if !m.home && l.contains("home crowd") {
+        return false;
+    }
+    if !m.cup && l.contains("next round") {
+        return false;
+    }
+    true
+}
+
+fn pick_fit(rng: &mut Rng, lines: &[&'static str], m: MatchCtx) -> &'static str {
+    let ok: Vec<&'static str> = lines.iter().copied().filter(|l| fits(l, m)).collect();
+    if ok.is_empty() {
+        "{score}"
+    } else {
+        pick(rng, &ok)
+    }
+}
+
+/// Words for a player's post after a match, by the result, venue and competition.
+pub fn match_template(kind: K, s: Style, m: MatchCtx, rng: &mut Rng) -> &'static str {
+    let l = loud(s);
+    let lines: &[&'static str] = match (kind, m.res, l) {
+        (K::Goal, Res::Win, true) => &[
+            "WHAT A FEELING ⚽🔥 {score}",
+            "Get in!!! {score} 💥 Thank you {club} fans!",
+            "That's why we work every day 😤⚽ {score}",
+            "Feeling unstoppable right now 🚀 {score}",
+            "Limbs in the away end! ⚽🔥 {score} #Matchday",
+            "Home crowd was unreal tonight 🏟️⚽ {score}",
+            "Back of the net — nothing beats that roar 🙌 {score}",
+            "Put it on a plate and buried it ⚽🎯 {score}",
+        ],
+        (K::Goal, Res::Win, false) => &[
+            "Happy to help the team. {score} Big three points.",
+            "Great team performance. Pleased to get on the scoresheet. {score}",
+            "{score} On to the next one.",
+            "Important goal at a big moment. Proud of the shift from everyone. {score}",
+            "Three points and a goal — can't ask for much more. {score}",
+            "Through to the next round and on the scoresheet. Proud of the lads. {score}",
+        ],
+        (K::Goal, Res::Draw, true) => {
+            &["Buzzing to score, gutted not to win it 😤 {score}", "Got one, wanted the win. Go again 💪 {score}", "Goal's nice, the point isn't 😤 {score}"]
+        }
+        (K::Goal, Res::Draw, false) => &[
+            "Pleased to score, but we wanted the win. {score}",
+            "A point. We take the positives and go again. {score}",
+            "Happy to get on the scoresheet. Still everything to play for. {score}",
+        ],
+        (K::Goal, Res::Loss, true) => &["Scoring means nothing without the result. We go again 😤 {score}", "Gutted. The goal doesn't matter today. {score}"],
+        (K::Goal, Res::Loss, false) => {
+            &["Nice to score, but the result is what counts. We'll be back. {score}", "Disappointing result. Thanks for the support as always. {score}"]
+        }
+        (K::GreatGame, Res::Win, true) => &[
+            "What a night 🔥 {score} Proud of this team!",
+            "Big performance from the boys 💪 {score}",
+            "This is what we do 😤 {score}",
+            "Under the lights, three points in the bag ⚡ {score} #Matchday",
+            "Statement win from start to finish! 🔥🙌 {score}",
+            "Into the next round 🔥 What a team. {score}",
+        ],
+        (K::GreatGame, Res::Win, false) => &[
+            "Good team effort today. {score}",
+            "Pleased with the performance. Recover and go again. {score}",
+            "{score} Thanks for the support as always.",
+            "Solid display and a deserved result. Focus turns to the next fixture. {score}",
+            "Every single player fought for the badge today. {score}",
+        ],
+        (K::GreatGame, Res::Draw, true) => &["Left everything out there 💪 {score}", "Proud of the fight. Should've won it 😤 {score}"],
+        (K::GreatGame, Res::Draw, false) => &["Good performance, frustrating result. {score}", "Gave everything. We go again. {score}"],
+        (K::GreatGame, Res::Loss, _) => &["Proud of the boys even if the result didn't come. {score}", "Gave it everything. Not our day. {score}"],
+        (K::BadGame, Res::Loss, true) => &[
+            "Not good enough today. I know that. I'll fix it.",
+            "On me today. Back stronger.",
+            "Tough one. Heads up 🙏",
+            "No excuses from us. The fans deserved way better today.",
+            "Hurts to lose like that. We owe everyone a reaction next match.",
+        ],
+        (K::BadGame, Res::Loss, false) => &[
+            "Not our day. We go again.",
+            "Disappointing result. We'll learn from it.",
+            "Hard to take. Thank you to the fans who travelled.",
+            "Below our standards today. Back on the training pitch tomorrow.",
+        ],
+        (K::BadGame, Res::Draw, _) => &["Not good enough from me today. {score}", "Should have won that. I'll be better."],
+        (K::BadGame, Res::Win, _) => &["The team got me through today. I'll be better.", "Glad of the result. My own game wasn't there."],
+        _ => &["{score}"],
+    };
+    pick_fit(rng, lines, m)
 }
 
 /// What fans say, by mood and kind of fan.
@@ -349,12 +432,12 @@ fn fan_line(mood: i8, kind: super::FanKind, rng: &mut Rng) -> (&'static str, Ton
 }
 
 pub(crate) fn club_tag(world: &World, club: Id) -> String {
-    world.club(club).map(|c| c.short_name.chars().filter(|c| c.is_ascii_alphanumeric()).collect::<String>()).unwrap_or_default()
+    world.club(club).map(|c| super::slug(&c.short_name)).unwrap_or_default()
 }
 
 /// The "#...Out" tag for the human player (or the board if he owns the club).
 pub(crate) fn out_tag(world: &World, career: &Career) -> String {
-    let last = career.profile.last_name.chars().filter(|c| c.is_ascii_alphanumeric()).collect::<String>();
+    let last = super::slug(&career.profile.last_name);
     if career.seat.manager && !last.is_empty() {
         format!("{last}Out")
     } else if career.seat.manager {
@@ -368,7 +451,8 @@ fn rng_for(career: &Career, label: &str) -> Rng {
     Rng::new(career.seed ^ hash_str(&format!("kickfeed-{label}-{}", career.date)))
 }
 
-fn first(world: &World, who: Who) -> String {
+/// A player's surname, as a scoreline or a highlight names him.
+fn surname(world: &World, who: Who) -> String {
     match who {
         Who::Player(i) => world.player(i).map(|p| p.person.last_name.clone()).unwrap_or_default(),
         _ => String::new(),
@@ -376,7 +460,7 @@ fn first(world: &World, who: Who) -> String {
 }
 
 fn handles(world: &World, career: &Career, mates: &[Who]) -> String {
-    mates.iter().map(|m| super::handle(world, career, Author::of(*m))).collect::<Vec<_>>().join(" ")
+    mates.iter().filter_map(|m| Author::of(*m)).map(|a| super::handle(world, career, a)).collect::<Vec<_>>().join(" ")
 }
 
 fn score_line(world: &World, f: &Fixture) -> String {
@@ -497,14 +581,14 @@ fn life_posts(world: &World, career: &mut Career) {
             .topic(format!("{}: {}", p.person.full_name(), a.note))
             .at(minute)
             .photo(Author::Player(id), preset, scene);
-        for m in &mates {
-            d = d.tag(Author::of(*m));
+        for a in mates.iter().filter_map(|m| Author::of(*m)) {
+            d = d.tag(a);
         }
         // A night out posted before a match: the hangover shows.
         if kind == K::NightOut && crate::career::pds::has(career, id, S::Hungover) {
             d = d.hint(S::Hungover);
         }
-        let post = publish(world, career, d);
+        publish(world, career, d);
         // The player finds out about a night out from the post itself.
         if kind == K::NightOut {
             if let Some(act) = career.talk.life.log.iter_mut().rev().find(|x| x.d == today && x.who == a.who && x.a == Activity::NightOut) {
@@ -512,16 +596,16 @@ fn life_posts(world: &World, career: &mut Career) {
                     act.heard = Some(Heard::Social);
                 }
             }
-            let _ = post;
         }
     }
 }
 
-fn pick_journalist(world: &World, rng: &mut Rng) -> Option<Id> {
+/// A reporter, any of them (not always the same few).
+pub(crate) fn pick_journalist(world: &World, rng: &mut Rng) -> Option<Id> {
     if world.journalists.is_empty() {
         return None;
     }
-    let n = world.journalists.len().min(12);
+    let n = world.journalists.len();
     Some(world.journalists[rng.range_u32(0, n as u32 - 1) as usize].id)
 }
 
@@ -741,7 +825,6 @@ fn news_posts(world: &World, career: &mut Career) {
                         .at(14 * 60)
                         .tag(Author::Club(club));
                         publish(world, career, d);
-                        career.kickfeed.fan_mood = (i32::from(career.kickfeed.fan_mood) + tune::mood::SIGNING()).clamp(-100, 100) as i8;
                     } else if p.club_id != Some(club) && career.kickfeed.posts.iter().all(|x| !(x.kind == K::Farewell && x.by == Author::Player(pid))) {
                         // Leaving: a farewell.
                         let text = fill(template(K::Farewell, Style::Humble, &mut rng), &[("club", club_name.clone())]);
@@ -914,7 +997,8 @@ fn fan_chatter(world: &World, career: &mut Career) {
 // ------------------------------------------------------------ matches
 
 /// After one of the club's matches: the club account, the scorers, the
-/// heroes and villains, the journalists, a rival's gloat and the fans.
+/// heroes and villains, the journalists, a rival's gloat and the fans. (The
+/// fan mood itself moves in `supporters`, whatever the Kickfeed settings.)
 pub fn after_match(world: &World, career: &mut Career, f: &Fixture, outcome: &MatchOutcome) {
     let club = career.club_id;
     if f.home != club && f.away != club {
@@ -923,44 +1007,21 @@ pub fn after_match(world: &World, career: &mut Career, f: &Fixture, outcome: &Ma
     let side: u8 = if f.home == club { 0 } else { 1 };
     let opp = if side == 0 { f.away } else { f.home };
     let (gf, ga) = if side == 0 { (outcome.home_goals, outcome.away_goals) } else { (outcome.away_goals, outcome.home_goals) };
+    let ctx = MatchCtx::of(f, club, outcome.home_goals, outcome.away_goals, outcome.penalties);
     let mut rng = rng_for(career, &format!("match-{}", f.id));
     let names = |c: Id| world.club(c).map(|x| x.short_name.clone()).unwrap_or_default();
-    let score = format!("{} {}-{} {}", names(f.home), outcome.home_goals, outcome.away_goals, names(f.away));
+    let pens = outcome.penalties.map(|(h, a)| format!(" ({h}-{a} pens)")).unwrap_or_default();
+    let score = format!("{} {}-{} {}{pens}", names(f.home), outcome.home_goals, outcome.away_goals, names(f.away));
     let ko = f.ko();
     let ft = ko + 115;
     let friendly = f.kind == FixtureKind::Friendly;
-    // Fan mood (weighted by derby rivalry and cup-final/semi stakes).
-    if !friendly {
-        let mut m = i32::from(career.kickfeed.fan_mood);
-        let diff = i32::from(gf) - i32::from(ga);
-        let derby = world.club(club).is_some_and(|c| c.rival_ids.contains(&opp)) || world.club(opp).is_some_and(|c| c.rival_ids.contains(&club));
-        let round_lc = f.round_name.to_ascii_lowercase();
-        let big_cup = (round_lc.contains("final") && !round_lc.contains("quarter")) || round_lc.contains("semi");
-        let mult = if derby {
-            1.6
-        } else if big_cup {
-            1.5
-        } else {
-            1.0
-        };
-        let mut delta = match diff.signum() {
-            1 => tune::mood::WIN(),
-            0 => tune::mood::DRAW(),
-            _ => tune::mood::LOSS(),
-        };
-        if diff.abs() >= 3 {
-            delta += tune::mood::BIG() * diff.signum();
-        }
-        m += (delta as f32 * mult).round() as i32;
-        career.kickfeed.fan_mood = m.clamp(-100, 100) as i8;
-    }
     // The club account.
     let ours: Vec<&crate::matchsim::PlayerMatchStats> = outcome.players.iter().filter(|p| p.team == side && p.minutes > 0).collect();
     let goal_names: Vec<String> = ours
         .iter()
         .filter(|p| p.goals > 0)
         .map(|p| {
-            let n = first(world, Who::Player(p.id));
+            let n = surname(world, Who::Player(p.id));
             if p.goals > 1 {
                 format!("{n} ({})", p.goals)
             } else {
@@ -976,10 +1037,10 @@ pub fn after_match(world: &World, career: &mut Career, f: &Fixture, outcome: &Ma
             format!("{base}\n⚽ {}", goal_names.join(", "))
         }
     };
-    let tone = match gf.cmp(&ga) {
-        std::cmp::Ordering::Greater => Tone::Happy,
-        std::cmp::Ordering::Equal => Tone::Neutral,
-        std::cmp::Ordering::Less => Tone::Sad,
+    let tone = match ctx.res {
+        Res::Win => Tone::Happy,
+        Res::Draw => Tone::Neutral,
+        Res::Loss => Tone::Sad,
     };
     let d = Draft::new(Author::Club(club), K::Result, tone, result_text, if friendly { 3 } else { 6 })
         .at(ft)
@@ -1002,12 +1063,12 @@ pub fn after_match(world: &World, career: &mut Career, f: &Fixture, outcome: &Ma
         let t = &p.hidden.personality;
         let st = style(t);
         let (kind, base, imp, tone) = if l.goals >= 3 {
-            (K::Goal, 1.0, 9, Tone::Proud)
-        } else if l.goals > 0 && gf >= ga {
-            (K::Goal, tune::rate::GOAL(), 6 + l.goals.min(2), Tone::Happy)
-        } else if l.rating >= tune::GREAT_RATING() && gf >= ga {
-            (K::GreatGame, tune::rate::GREAT_GAME(), 6, Tone::Happy)
-        } else if l.rating <= tune::BAD_RATING() && gf < ga {
+            (K::Goal, 1.0, 9, if ctx.res == Res::Loss { Tone::Sad } else { Tone::Proud })
+        } else if l.goals > 0 && ctx.res != Res::Loss {
+            (K::Goal, tune::rate::GOAL(), 6 + l.goals.min(2), if ctx.res == Res::Win { Tone::Happy } else { Tone::Neutral })
+        } else if l.rating >= tune::GREAT_RATING() && ctx.res != Res::Loss {
+            (K::GreatGame, tune::rate::GREAT_GAME(), 6, if ctx.res == Res::Win { Tone::Happy } else { Tone::Neutral })
+        } else if l.rating <= tune::BAD_RATING() && ctx.res == Res::Loss {
             (K::BadGame, tune::rate::BAD_GAME(), 5, Tone::Sad)
         } else {
             continue;
@@ -1016,13 +1077,14 @@ pub fn after_match(world: &World, career: &mut Career, f: &Fixture, outcome: &Ma
             continue;
         }
         posted += 1;
-        let text = fill(template(kind, st, &mut rng), &[("score", score.clone()), ("club", names(club))]);
+        let text = fill(match_template(kind, st, ctx, &mut rng), &[("score", score.clone()), ("club", names(club))]);
         let scene = match kind {
-            K::Goal => "celebrating a goal in front of the fans, arms wide",
+            K::Goal if ctx.res == Res::Win => "celebrating a goal in front of the fans, arms wide",
+            K::Goal => "jogging back to the centre circle after scoring, focused",
             K::GreatGame => "applauding the fans after the final whistle",
             _ => "walking off the pitch, head down, after the final whistle",
         };
-        let preset = if kind == K::BadGame { "portrait" } else { "celebration" };
+        let preset = if kind == K::BadGame || ctx.res != Res::Win { "portrait" } else { "celebration" };
         let topic = match kind {
             K::Goal if l.goals >= 3 => format!("{} scored a hat-trick in {score}", p.person.full_name()),
             K::Goal => format!("{} scored in {score}", p.person.full_name()),
@@ -1035,15 +1097,21 @@ pub fn after_match(world: &World, career: &mut Career, f: &Fixture, outcome: &Ma
             .fixture(f.id)
             .topic(topic);
         let id = publish(world, career, d);
-        if kind == K::BadGame || l.rating <= tune::BAD_RATING() {
+        if kind == K::BadGame {
             super::react::pile_on(world, career, id, l.id);
         } else if l.rating >= tune::GREAT_RATING() + 0.4 {
             super::react::fan_love(world, career, id, l.id);
         }
     }
-    // Dropped and unhappy: a cryptic post.
-    let starters: Vec<Id> = outcome.players.iter().filter(|p| p.team == side && p.minutes > 0).map(|p| p.id).collect();
-    for p in world.squad(club).filter(|p| p.squad == SquadRole::Senior && p.loan.is_none() && !starters.contains(&p.id)) {
+    // Fit, available and left out, and unhappy about it: a cryptic post.
+    let played: Vec<Id> = outcome.players.iter().filter(|p| p.team == side && p.minutes > 0).map(|p| p.id).collect();
+    let unavailable = |id: Id| {
+        career.players.get(&id).is_some_and(|s| s.injury_days > 0 || s.suspended > 0 || s.competition_bans.get(&f.competition_id).is_some_and(|n| *n > 0))
+    };
+    for p in world.squad(club).filter(|p| p.squad == SquadRole::Senior && p.loan.is_none() && !played.contains(&p.id)) {
+        if unavailable(p.id) || outcome.players.iter().any(|l| l.id == p.id && l.injury_days.is_some()) {
+            continue;
+        }
         if career.talk.mood(p.id) > -15 || p.ability < 55 || !rng.chance(tune::rate::DROPPED() * posty(&p.hidden.personality)) {
             continue;
         }
@@ -1056,7 +1124,7 @@ pub fn after_match(world: &World, career: &mut Career, f: &Fixture, outcome: &Ma
         break;
     }
     // A rival manager enjoys beating you.
-    if ga > gf && world.club(club).is_some_and(|c| c.rival_ids.contains(&opp)) {
+    if ctx.res == Res::Loss && world.club(club).is_some_and(|c| c.rival_ids.contains(&opp)) {
         if let Some(m) = world.club_staff(opp).find(|s| s.role == crate::model::StaffRole::Manager) {
             let text = fill(
                 template(K::Gloat, style(&m.personality), &mut rng),
@@ -1071,114 +1139,44 @@ pub fn after_match(world: &World, career: &mut Career, f: &Fixture, outcome: &Ma
             publish(world, career, d);
         }
     }
-    // Viral U5 signature match moments -> pundit/fan Kickfeed buzz.
-    let mut viral_posts = 0u8;
-    for note in &outcome.notes {
-        if viral_posts >= 2 {
-            break;
-        }
-        use crate::matchsim::engine::NoteKind as NK;
-        let maybe_line: Option<(Id, String, Tone, u8)> = match &note.kind {
-            NK::OlympicGoal { taker } => Some((
-                *taker,
-                format!("AN OLYMPIC GOAL directly from the corner flag by {} in {}! Pure magic. #GoalOfTheSeason", first(world, Who::Player(*taker)), score),
-                Tone::Happy,
-                8,
-            )),
-            NK::Panenka { taker, scored: true } => Some((
-                *taker,
-                format!("Ice in the veins! {} just pulled off a Panenka penalty in {}. Unbelievable nerve.", first(world, Who::Player(*taker)), score),
-                Tone::Happy,
-                7,
-            )),
-            NK::Panenka { taker, scored: false } => Some((
-                *taker,
-                format!("{} tried a Panenka in {} and the keeper caught it standing still... you cannot live that down.", first(world, Who::Player(*taker)), score),
-                Tone::Funny,
-                7,
-            )),
-            NK::ScorpionKick { shooter } => Some((
-                *shooter,
-                format!("Did {} seriously just attempt a scorpion kick in {}?! Instant highlight reel.", first(world, Who::Player(*shooter)), score),
-                Tone::Happy,
-                7,
-            )),
-            NK::BicycleKick { shooter } => Some((
-                *shooter,
-                format!("Overhead bicycle kick attempt from {} in {} — the whole stadium gasped!", first(world, Who::Player(*shooter)), score),
-                Tone::Happy,
-                6,
-            )),
-            NK::Nutmeg { attacker, defender } => Some((
-                *attacker,
-                format!("Filthy nutmeg from {} on {} in {}! Someone check on the defender.", first(world, Who::Player(*attacker)), first(world, Who::Player(*defender)), score),
-                Tone::Funny,
-                5,
-            )),
-            NK::GoalLineClearance { defender } => Some((
-                *defender,
-                format!("Heroic goal-line clearance by {} in {}! Worth a goal on its own.", first(world, Who::Player(*defender)), score),
-                Tone::Happy,
-                6,
-            )),
-            NK::DoubleSave { keeper } => Some((
-                *keeper,
-                format!("Sensational double save by {} in {}! Brick wall between the sticks.", first(world, Who::Player(*keeper)), score),
-                Tone::Happy,
-                6,
-            )),
-            _ => None,
-        };
-        if let Some((pid, text, tone, imp)) = maybe_line {
-            let d = Draft::new(Author::Club(club), K::Goal, tone, text, imp)
-                .at(ft + 25 + u16::from(viral_posts) * 35)
-                .tag(Author::Player(pid))
-                .fixture(f.id)
-                .topic(format!("Match highlight in {score}"));
-            publish(world, career, d);
-            viral_posts += 1;
-        }
-    }
+    highlights(world, career, f, outcome, side, &score, ft, &mut rng);
     // A journalist's verdict.
     if let Some(j) = pick_journalist(world, &mut rng) {
-        let verdict = match gf.cmp(&ga) {
-            std::cmp::Ordering::Greater if gf - ga >= 3 => format!("Statement win from {}. {score}", names(club)),
-            std::cmp::Ordering::Greater => format!("Important three points for {}. {score}", names(club)),
-            std::cmp::Ordering::Equal => format!("Honours even. {score}"),
-            std::cmp::Ordering::Less if ga - gf >= 3 => format!("Humbling afternoon for {}. Questions will be asked. {score}", names(club)),
-            std::cmp::Ordering::Less => format!("Frustration for {}. {score}", names(club)),
+        let n = names(club);
+        let verdict = match ctx.res {
+            Res::Win if outcome.penalties.is_some() => format!("{n} through on penalties. Nerves of steel. {score}"),
+            Res::Loss if outcome.penalties.is_some() => format!("Heartbreak for {n}, out on penalties. {score}"),
+            Res::Win if gf >= ga + 3 => format!("Statement win from {n}. {score}"),
+            Res::Win if ctx.cup => format!("Job done for {n}. {score}"),
+            Res::Win => format!("Important three points for {n}. {score}"),
+            Res::Draw => format!("Honours even. {score}"),
+            Res::Loss if ga >= gf + 3 => format!("Humbling day for {n}. Questions will be asked. {score}"),
+            Res::Loss => format!("Frustration for {n}. {score}"),
         };
-        let d = Draft::new(Author::Journalist(j), K::Story, if ga > gf { Tone::Critical } else { Tone::Neutral }, verdict, 4)
+        let d = Draft::new(Author::Journalist(j), K::Story, if ctx.res == Res::Loss { Tone::Critical } else { Tone::Neutral }, verdict, 4)
             .at(ft + 25)
             .tag(Author::Club(club))
             .fixture(f.id)
             .topic(score.clone());
         publish(world, career, d);
     }
-    // The fans.
+    // The fans: each reads the result against the table, the form, the
+    // opponent and their own view of the manager.
     let fans = fans_of(world, career, club);
-    let mood = career.kickfeed.fan_mood;
+    let read = FanContext::new(world, career, f, outcome, side);
     let tag = club_tag(world, club);
     let out = out_tag(world, career);
     let nick = world.club(club).map(|c| if c.nickname.is_empty() { c.short_name.clone() } else { c.nickname.clone() }).unwrap_or_default();
     for i in 0..2.min(fans.len()) {
         let fan = fans[(rng.range_u32(0, fans.len() as u32 - 1) as usize + i) % fans.len()];
-        let kind = career.kickfeed.fans.iter().find(|x| x.id == fan).map(|x| x.kind).unwrap_or(super::FanKind::Ultra);
-        let fan_stance = career.kickfeed.fans.iter().find(|x| x.id == fan).map(|x| x.stance).unwrap_or(0);
-        let eff_mood = (i32::from(mood) + i32::from(fan_stance) / 2).clamp(-100, 100) as i8;
-        let (line, tone) = if gf > ga {
-            fan_line(tune::mood::HYPE().max(eff_mood), kind, &mut rng)
-        } else if gf < ga {
-            fan_line(eff_mood.min(tune::mood::OUT()), kind, &mut rng)
-        } else {
-            fan_line(eff_mood / 2, kind, &mut rng)
-        };
+        let (kind, stance) = career.kickfeed.fans.iter().find(|x| x.id == fan).map(|x| (x.kind, x.stance)).unwrap_or((super::FanKind::Ultra, 0));
+        let (line, tone) = fan_after(read.verdict(career.kickfeed.fan_mood, kind, stance), kind, ctx, &mut rng);
         let mut text = fill(line, &[("club", names(club)), ("tag", tag.clone()), ("out", out.clone()), ("nick", nick.clone())]);
         // Occasionally cite a vivid terrace memory in classic mode.
         if rng.chance(0.35) {
             if let Some(mem) = crate::career::supporters::recall(career, club, 2)
                 .into_iter()
-                .find(|m| (gf < ga && m.sentiment < 0) || (gf > ga && m.sentiment > 0))
+                .find(|m| (ctx.res == Res::Loss && m.sentiment < 0) || (ctx.res == Res::Win && m.sentiment > 0))
             {
                 text.push_str(&format!(" ({})", mem.headline));
             }
@@ -1186,20 +1184,282 @@ pub fn after_match(world: &World, career: &mut Career, f: &Fixture, outcome: &Ma
         let d = Draft::new(Author::Fan(fan), K::FanTalk, tone, text, 3).at(ft + 5 + rng.range_u32(0, 60) as u16).fixture(f.id).topic(score.clone());
         publish(world, career, d);
     }
-    // A public promise to win this one.
-    let win = gf > ga;
-    let pledges: Vec<super::Pledge> = career.kickfeed.pledges.iter().filter(|p| p.kind == "win" && p.fixture == Some(f.id)).cloned().collect();
-    career.kickfeed.pledges.retain(|p| !(p.kind == "win" && p.fixture == Some(f.id)));
-    for pl in pledges {
-        if win {
-            career.kickfeed.fan_mood = (i32::from(career.kickfeed.fan_mood) + 3).clamp(-100, 100) as i8;
-            crate::career::supporters::on_pledge(career, club, true, &format!("beat {}", names(opp)));
-            super::note(career, pl.post, "You promised a win and delivered. The fans love it.".into());
+}
+
+/// The match's moments worth a post: ours on the club account, the other
+/// side's (and our own blushes) from a reporter.
+#[allow(clippy::too_many_arguments)]
+fn highlights(world: &World, career: &mut Career, f: &Fixture, outcome: &MatchOutcome, side: u8, score: &str, ft: u16, rng: &mut Rng) {
+    use crate::matchsim::engine::NoteKind as NK;
+    let club = career.club_id;
+    let team_of = |id: Id| outcome.players.iter().find(|p| p.id == id).map(|p| p.team);
+    let mut posts = 0u16;
+    for note in &outcome.notes {
+        if posts >= 2 {
+            break;
+        }
+        let n = |id: Id| surname(world, Who::Player(id));
+        // (who it is about, good for his side, the words, tone, importance, a goal)
+        let line: Option<(Id, bool, String, Tone, u8, bool)> = match &note.kind {
+            NK::OlympicGoal { taker } => Some((
+                *taker,
+                true,
+                format!("AN OLYMPIC GOAL directly from the corner flag by {} in {score}! Pure magic. #GoalOfTheSeason", n(*taker)),
+                Tone::Happy,
+                8,
+                true,
+            )),
+            NK::Panenka { taker, scored: true } => Some((
+                *taker,
+                true,
+                format!("Ice in the veins! {} just pulled off a Panenka penalty in {score}. Unbelievable nerve.", n(*taker)),
+                Tone::Happy,
+                7,
+                true,
+            )),
+            NK::Panenka { taker, scored: false } => Some((
+                *taker,
+                false,
+                format!("{} tried a Panenka in {score} and the keeper caught it standing still... you cannot live that down.", n(*taker)),
+                Tone::Funny,
+                7,
+                false,
+            )),
+            NK::ScorpionKick { shooter } => Some((
+                *shooter,
+                true,
+                format!("Did {} seriously just attempt a scorpion kick in {score}?! Instant highlight reel.", n(*shooter)),
+                Tone::Happy,
+                7,
+                false,
+            )),
+            NK::BicycleKick { shooter } => Some((
+                *shooter,
+                true,
+                format!("Overhead bicycle kick attempt from {} in {score} — the whole stadium gasped!", n(*shooter)),
+                Tone::Happy,
+                6,
+                false,
+            )),
+            NK::Nutmeg { attacker, defender } => Some((
+                *attacker,
+                true,
+                format!("Filthy nutmeg from {} on {} in {score}! Someone check on the defender.", n(*attacker), n(*defender)),
+                Tone::Funny,
+                5,
+                false,
+            )),
+            NK::GoalLineClearance { defender } => {
+                Some((*defender, true, format!("Heroic goal-line clearance by {} in {score}! Worth a goal on its own.", n(*defender)), Tone::Happy, 6, false))
+            }
+            NK::DoubleSave { keeper } => {
+                Some((*keeper, true, format!("Sensational double save by {} in {score}! Brick wall between the sticks.", n(*keeper)), Tone::Happy, 6, false))
+            }
+            _ => None,
+        };
+        let Some((pid, good, text, tone, imp, goal)) = line else { continue };
+        let Some(team) = team_of(pid) else { continue };
+        let by = if team == side && good {
+            Author::Club(club)
         } else {
-            career.kickfeed.fan_mood = (i32::from(career.kickfeed.fan_mood) + tune::own::PROMISE_BROKEN()).clamp(-100, 100) as i8;
-            crate::career::supporters::on_pledge(career, club, false, &format!("beat {}", names(opp)));
-            crate::career::pds::put_manager(career, S::CredibilityHit, "promised a win on Kickfeed and didn't deliver");
-            super::note(career, pl.post, "You promised a win on Kickfeed. The fans are throwing your post back at you.".into());
+            match pick_journalist(world, rng) {
+                Some(j) => Author::Journalist(j),
+                None => continue,
+            }
+        };
+        let kind = if goal && by == Author::Club(club) { K::Goal } else { K::Story };
+        let d =
+            Draft::new(by, kind, tone, text, imp).at(ft + 25 + posts * 35).tag(Author::Player(pid)).fixture(f.id).topic(format!("Match highlight in {score}"));
+        publish(world, career, d);
+        posts += 1;
+    }
+}
+
+/// How the fans read a result: the table against what was expected, the
+/// recent form, the opponent and the margin.
+struct FanContext {
+    res: Res,
+    margin: i32,
+    derby: bool,
+    big_cup: bool,
+    /// The opponent's reputation minus ours.
+    opp_gap: i32,
+    /// Places above (positive) or below the board's expectation, once five
+    /// league games are played.
+    standing: Option<i32>,
+    /// Defeats and wins in the last five competitive matches, this one included.
+    losses: usize,
+    wins: usize,
+}
+
+/// What a fan makes of the result.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Verdict {
+    /// Fed up: "#...Out".
+    Furious,
+    /// A bad defeat, but no calls for anyone's head.
+    Gutted,
+    /// A defeat in a good season: "one bad day".
+    Unlucky,
+    /// A win while fed up: "about time".
+    Grudging,
+    Pleased,
+    Ecstatic,
+    DrawOk,
+    DrawAnnoyed,
+}
+
+impl FanContext {
+    fn new(world: &World, career: &Career, f: &Fixture, outcome: &MatchOutcome, side: u8) -> FanContext {
+        let club = career.club_id;
+        let opp = if side == 0 { f.away } else { f.home };
+        let (gf, ga) = if side == 0 { (outcome.home_goals, outcome.away_goals) } else { (outcome.away_goals, outcome.home_goals) };
+        let ctx = MatchCtx::of(f, club, outcome.home_goals, outcome.away_goals, outcome.penalties);
+        let rep = |c: Id| world.club(c).map(|x| i32::from(x.reputation)).unwrap_or(50);
+        let derby = world.club(club).is_some_and(|c| c.rival_ids.contains(&opp)) || world.club(opp).is_some_and(|c| c.rival_ids.contains(&club));
+        let round = f.round_name.to_ascii_lowercase();
+        let big_cup = (round.contains("final") && !round.contains("quarter")) || round.contains("semi");
+        let standing = world.club(club).and_then(|c| {
+            let table = career.table(c.competition_id);
+            let pos = table.iter().position(|r| r.club_id == club)?;
+            let played = table.get(pos).map(|r| r.played).unwrap_or(0);
+            if played < 5 {
+                return None;
+            }
+            let expected = career.clubs.get(&club).map(|c| i32::from(c.expected_position)).filter(|e| *e > 0)?;
+            Some(expected - (pos as i32 + 1))
+        });
+        // The last four before this one, newest first.
+        let mut dated: Vec<(crate::date::Date, u32, Res)> = career
+            .season
+            .fixtures
+            .iter()
+            .filter(|x| x.id != f.id && x.kind != FixtureKind::Friendly && x.result.is_some() && (x.home == club || x.away == club) && x.date <= f.date)
+            .map(|x| {
+                let r = x.result.as_ref().expect("filtered");
+                (x.date, x.id, MatchCtx::of(x, club, r.home_goals, r.away_goals, r.penalties).res)
+            })
+            .collect();
+        dated.sort_by_key(|x| std::cmp::Reverse((x.0, x.1)));
+        let mut recent: Vec<Res> = vec![ctx.res];
+        recent.extend(dated.into_iter().take(4).map(|x| x.2));
+        FanContext {
+            res: ctx.res,
+            margin: i32::from(gf) - i32::from(ga),
+            derby,
+            big_cup,
+            opp_gap: rep(opp) - rep(club),
+            standing,
+            losses: recent.iter().filter(|r| **r == Res::Loss).count(),
+            wins: recent.iter().filter(|r| **r == Res::Win).count(),
+        }
+    }
+
+    /// One fan's verdict, from the fan mood after the match, his kind and his stance.
+    fn verdict(&self, mood: i8, kind: super::FanKind, stance: i8) -> Verdict {
+        use super::FanKind as F;
+        let bias = match kind {
+            F::Doomer => -12,
+            F::Optimist => 12,
+            F::Ultra => 4,
+            _ => 0,
+        };
+        let eff = i32::from(mood) + i32::from(stance) / 2 + bias;
+        let out = i32::from(tune::mood::OUT());
+        let hype = i32::from(tune::mood::HYPE());
+        let behind = self.standing.is_some_and(|s| s < 0);
+        let ahead = self.standing.unwrap_or(0) >= 0;
+        match self.res {
+            Res::Loss => {
+                let heavy = self.margin <= -3;
+                let weaker = self.opp_gap <= -8;
+                if eff <= out || self.losses >= 4 || (self.losses >= 3 && behind) || (heavy && weaker && eff < 10) {
+                    Verdict::Furious
+                } else if eff >= 20 && !heavy && ahead && self.losses <= 2 && (!self.derby || eff >= 50) {
+                    Verdict::Unlucky
+                } else if self.opp_gap >= 10 && !heavy && eff > out + 20 && !self.derby {
+                    Verdict::Unlucky
+                } else {
+                    Verdict::Gutted
+                }
+            }
+            Res::Win => {
+                if eff <= out && self.wins <= 1 {
+                    Verdict::Grudging
+                } else if eff >= hype || self.derby || self.big_cup || self.opp_gap >= 10 || (self.margin >= 3 && eff > 0) {
+                    Verdict::Ecstatic
+                } else {
+                    Verdict::Pleased
+                }
+            }
+            Res::Draw => {
+                if eff < 0 || self.opp_gap <= -10 {
+                    Verdict::DrawAnnoyed
+                } else {
+                    Verdict::DrawOk
+                }
+            }
+        }
+    }
+}
+
+/// What a fan posts after a match, from his verdict.
+pub(crate) fn fan_after(v: Verdict, kind: super::FanKind, m: MatchCtx, rng: &mut Rng) -> (&'static str, Tone) {
+    use super::FanKind as F;
+    match v {
+        Verdict::Furious => fan_line(tune::mood::OUT(), kind, rng),
+        Verdict::Ecstatic => fan_line(tune::mood::HYPE(), kind, rng),
+        Verdict::Gutted => match kind {
+            F::Doomer => (pick(rng, &["Here we go again...", "Knew it. Always the same when it matters."]), Tone::Critical),
+            F::Stats => (pick(rng, &["Lost the xG battle and the game. Needs fixing 📉", "Too many chances given away today."]), Tone::Critical),
+            _ => (
+                pick_fit(
+                    rng,
+                    &[
+                        "Gutted. Need a reaction next game.",
+                        "Poor today. Not acceptable.",
+                        "That one hurts. Too many mistakes.",
+                        "Not good enough today, simple as that.",
+                    ],
+                    m,
+                ),
+                Tone::Critical,
+            ),
+        },
+        Verdict::Unlucky => match kind {
+            F::Stats => (pick(rng, &["One result. The underlying numbers are still good 📊", "Should've had more from that on the chances 📊"]), Tone::Neutral),
+            F::Banter => (pick(rng, &["Fine, we lost. I'm still top of my fantasy league 😂", "Every team has an off day. Ours was today 😅"]), Tone::Funny),
+            _ => (
+                pick_fit(
+                    rng,
+                    &[
+                        "Unlucky today. Still a good season so far 👏",
+                        "One bad day. Onto the next one #{tag}",
+                        "Didn't go our way. Still behind the lads 💪",
+                        "Not our day. Keep the faith.",
+                    ],
+                    m,
+                ),
+                Tone::Sad,
+            ),
+        },
+        Verdict::Grudging => {
+            (pick(rng, &["About time. One win doesn't fix everything.", "Finally. Now do it again.", "A win. Still a long way to go."]), Tone::Neutral)
+        }
+        Verdict::Pleased => (
+            pick_fit(
+                rng,
+                &["Good win. Keep it going #{tag}", "Job done 👏", "Solid. On to the next.", "Get in! Up the {nick}", "Three points, happy days 🙌"],
+                m,
+            ),
+            Tone::Happy,
+        ),
+        Verdict::DrawOk => (
+            pick_fit(rng, &["Point's fine. Keep building.", "Not bad, not great. On to the next. #{tag}", "Could've been worse. Come on {club}!"], m),
+            Tone::Neutral,
+        ),
+        Verdict::DrawAnnoyed => {
+            (pick_fit(rng, &["Should have won that.", "Two points dropped. Again.", "Expected more today. Come on {club}."], m), Tone::Critical)
         }
     }
 }

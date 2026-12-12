@@ -1347,6 +1347,7 @@ pub fn run() {
             kickfeed::kickfeed_words,
             kickfeed::kickfeed_queue,
             kickfeed::kickfeed_photo,
+            kickfeed::kickfeed_upload,
             kickfeed::kickfeed_draw,
             kickfeed::kickfeed_likeness,
             kickfeed::kickfeed_follow,

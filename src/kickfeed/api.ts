@@ -23,6 +23,8 @@ export const kickfeedApi = {
   words: (max?: number) => invoke<{ done: number; note: string | null }>("kickfeed_words", { max: max ?? null }),
   queue: () => invoke<number[]>("kickfeed_queue"),
   photo: (id: number) => invoke<string | null>("kickfeed_photo", { id }),
+  /** The picture you uploaded for a post (a data URL), kept outside the save. */
+  upload: (id: number) => invoke<string | null>("kickfeed_upload", { id }),
   draw: (id: number, auto = false) => invoke<string | null>("kickfeed_draw", { id, auto }),
   /** Why a post's photo may not look like the person (null: it should). */
   likeness: (id: number) => invoke<string | null>("kickfeed_likeness", { id }),

@@ -117,6 +117,8 @@ pub struct PostView {
     pub tags: Vec<AuthorView>,
     pub photo: Option<PhotoView>,
     pub custom_image: Option<String>,
+    /// You uploaded a picture for it: ask for it with `kickfeed_upload`.
+    pub upload: bool,
     pub card: Option<Card>,
     pub quote: Option<QuotePreview>,
     pub poll: Option<super::Poll>,
@@ -125,6 +127,8 @@ pub struct PostView {
     /// The best-known people who liked it.
     pub liked_by: Vec<String>,
     pub comments: Vec<CommentView>,
+    /// All the comments under the post (the feed sends only the top two).
+    pub comment_count: usize,
     pub importance: u8,
     /// The staff can be asked what it means.
     pub can_ask: bool,
@@ -369,15 +373,12 @@ pub fn post(world: &World, career: &Career, p: &Post, now: u16, all_comments: bo
         comments.truncate(2);
         comments.sort_by_key(|c| c.id);
     }
-    let _ = total;
     let mut liked_by: Vec<(u32, String)> =
         p.likes.iter().filter(|a| **a != Author::User).map(|a| (followers(world, career, *a), name(world, career, *a))).collect();
     liked_by.sort_by_key(|x| std::cmp::Reverse(x.0));
     let can_ask = p.hint.is_some() || matches!(p.kind, PostKind::Cryptic | PostKind::Dropped | PostKind::Rant | PostKind::Sleuth);
     let ours = |a: Author| club_of(world, career, a) == Some(career.club_id) && matches!(a, Author::Player(_));
-    let can_manage = ours(p.by)
-        && p.managed_action.is_none()
-        && matches!(p.kind, PostKind::NightOut | PostKind::Rant | PostKind::Cryptic | PostKind::Dropped | PostKind::Leak | PostKind::ReplyCritics);
+    let can_manage = ours(p.by) && career.seat.manager && p.managed_action.is_none() && super::react::manageable(p.kind);
     let quote = p.quote_of.and_then(|qid| career.kickfeed.post(qid)).map(|qp| QuotePreview {
         id: qp.id,
         by_name: name(world, career, qp.by),
@@ -397,7 +398,10 @@ pub fn post(world: &World, career: &Career, p: &Post, now: u16, all_comments: bo
         text: p.text.clone(),
         tags: p.tags.iter().map(|t| author(world, career, *t)).collect(),
         photo: photo(&p.photo),
-        custom_image: p.custom_image.clone(),
+        // A picture you uploaded: a file next to the Kickfeed photos (the
+        // screen asks for it by post), or an old save's inline data.
+        custom_image: p.custom_image.as_ref().filter(|x| x.starts_with("data:")).cloned(),
+        upload: p.custom_image.as_ref().is_some_and(|x| !x.starts_with("data:")),
         card: card(world, career, p),
         quote,
         poll: p.poll.clone(),
@@ -405,6 +409,7 @@ pub fn post(world: &World, career: &Career, p: &Post, now: u16, all_comments: bo
         liked: p.liked_by_user(),
         liked_by: liked_by.into_iter().take(3).map(|x| x.1).collect(),
         comments,
+        comment_count: total,
         importance: p.importance,
         can_ask: can_ask && (ours(p.by) || p.tags.iter().any(|t| ours(*t))),
         asked: p.asked,
@@ -413,13 +418,6 @@ pub fn post(world: &World, career: &Career, p: &Post, now: u16, all_comments: bo
         own: p.by == Author::User,
         draft: p.draft,
         ai: p.words == Words::Ai,
-    }
-    .with_count(total)
-}
-
-impl PostView {
-    fn with_count(self, _n: usize) -> Self {
-        self
     }
 }
 

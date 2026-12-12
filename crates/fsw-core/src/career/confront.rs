@@ -1432,7 +1432,7 @@ pub(crate) fn apply(
     for x in &touch.log {
         let e = &x.effects;
         if e.fans != 0 {
-            career.kickfeed.fan_mood = (i32::from(career.kickfeed.fan_mood) + e.fans).clamp(-100, 100) as i8;
+            super::supporters::nudge_fan_mood(career, e.fans);
         }
         if e.board != 0 {
             if let Some(cs) = career.clubs.get_mut(&career.club_id) {

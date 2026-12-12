@@ -3,6 +3,9 @@ import { studioApi } from "../studio/api";
 import { kickfeedApi } from "./api";
 
 let running = false;
+// The day moved on again while a run was busy: run once more when it ends,
+// so a fast Continue streak doesn't leave posts unworded.
+let again = false;
 
 /**
  * After Continue moves the day on: the AI words the day's important posts,
@@ -11,8 +14,12 @@ let running = false;
  * the next day.
  */
 async function run() {
-  if (running) return;
+  if (running) {
+    again = true;
+    return;
+  }
   running = true;
+  again = false;
   try {
     await kickfeedApi.words().catch(() => null);
     const queue = await kickfeedApi.queue().catch(() => [] as number[]);
@@ -27,6 +34,10 @@ async function run() {
     }
   } finally {
     running = false;
+  }
+  if (again) {
+    again = false;
+    window.setTimeout(run, 1500);
   }
 }
 

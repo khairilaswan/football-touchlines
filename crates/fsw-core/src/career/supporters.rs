@@ -234,6 +234,79 @@ pub fn update_fan_stances(career: &mut Career, club_id: Id, delta: i32, derby_or
 /// Match-result hook: records derby victories/defeats, thrashings, humiliations,
 /// cup finals, and cult-hero displays, and immediately nudges long-term
 /// `supporters.culture.sentiment` on big occasions.
+// ------------------------------------------------------------ fan mood
+//
+// The short-term mood of the career club's fans, -100 to 100. It is kept in
+// `career.kickfeed.fan_mood` (where saves have it), but it is the terraces'
+// mood, not the feed's: results move it and it drifts every day whatever the
+// Kickfeed settings or the game speed, and every change goes through
+// [`nudge_fan_mood`]. The board, the crowd, attendance and the Electric and
+// Toxic atmosphere states read it.
+
+/// Moves the fan mood by `delta`, kept inside -100 to 100.
+pub fn nudge_fan_mood(career: &mut Career, delta: i32) {
+    set_fan_mood(career, i32::from(career.kickfeed.fan_mood) + delta);
+}
+
+/// Sets the fan mood, kept inside -100 to 100.
+pub fn set_fan_mood(career: &mut Career, mood: i32) {
+    career.kickfeed.fan_mood = mood.clamp(-100, 100) as i8;
+}
+
+/// What a competitive result does to the fan mood (derbies and cup semis
+/// and finals count for more).
+fn fan_mood_after_result(world: &World, career: &mut Career, f: &Fixture, outcome: &MatchOutcome) {
+    use crate::career::kickfeed::tune::mood;
+    let club = career.club_id;
+    let side = usize::from(f.away == club);
+    let opp = if side == 0 { f.away } else { f.home };
+    let (gf, ga) = if side == 0 { (outcome.home_goals, outcome.away_goals) } else { (outcome.away_goals, outcome.home_goals) };
+    let diff = i32::from(gf) - i32::from(ga);
+    let derby = world.club(club).is_some_and(|c| c.rival_ids.contains(&opp)) || world.club(opp).is_some_and(|c| c.rival_ids.contains(&club));
+    let round_lc = f.round_name.to_ascii_lowercase();
+    let big_cup = (round_lc.contains("final") && !round_lc.contains("quarter")) || round_lc.contains("semi");
+    let mult = if derby {
+        1.6
+    } else if big_cup {
+        1.5
+    } else {
+        1.0
+    };
+    let mut delta = match diff.signum() {
+        1 => mood::WIN(),
+        0 => mood::DRAW(),
+        _ => mood::LOSS(),
+    };
+    if diff.abs() >= 3 {
+        delta += mood::BIG() * diff.signum();
+    }
+    nudge_fan_mood(career, (delta as f32 * mult).round() as i32);
+}
+
+/// Every day: the fan mood drifts back towards the club's terrace goodwill
+/// ("credit in the bank") rather than to zero, and today's signings lift it.
+pub fn daily_fan_mood(world: &World, career: &mut Career) {
+    if !career.seat.at_club() || career.sacked {
+        return;
+    }
+    let anchor = f32::from(credit_in_the_bank(career, career.club_id)) * 0.5;
+    let m = f32::from(career.kickfeed.fan_mood);
+    set_fan_mood(career, (m + (anchor - m) * crate::career::kickfeed::tune::mood::DRIFT()).round() as i32);
+    let club = career.club_id;
+    let today = career.date;
+    let signed = career
+        .news
+        .items
+        .iter()
+        .filter(|n| n.date == today && n.category == crate::career::news::Category::Transfer && n.clubs.contains(&club))
+        .flat_map(|n| n.players.iter())
+        .filter(|id| world.player(**id).is_some_and(|p| p.club_id == Some(club)))
+        .count() as i32;
+    if signed > 0 {
+        nudge_fan_mood(career, signed * crate::career::kickfeed::tune::mood::SIGNING());
+    }
+}
+
 pub fn after_match(world: &mut World, career: &mut Career, f: &Fixture, outcome: &MatchOutcome) {
     if f.kind == FixtureKind::Friendly {
         return;
@@ -242,6 +315,7 @@ pub fn after_match(world: &mut World, career: &mut Career, f: &Fixture, outcome:
     if f.home != club && f.away != club {
         return;
     }
+    fan_mood_after_result(world, career, f, outcome);
     let side = usize::from(f.away == club);
     let opp = if side == 0 { f.away } else { f.home };
     let (gf, ga) = if side == 0 { (outcome.home_goals, outcome.away_goals) } else { (outcome.away_goals, outcome.home_goals) };
@@ -355,7 +429,7 @@ pub fn on_player_sold(world: &mut World, career: &mut Career, seller_id: Id, buy
             Some(player_id),
         );
         note_villain(career, seller_id, player_id);
-        career.kickfeed.fan_mood = (i32::from(career.kickfeed.fan_mood) - 14).clamp(-100, 100) as i8;
+        nudge_fan_mood(career, -14);
         if let Some(c) = world.clubs.iter_mut().find(|c| c.id == seller_id) {
             c.record.supporters.culture.sentiment = (i32::from(c.record.supporters.culture.sentiment) - 12).clamp(-100, 100) as i8;
         }
@@ -369,7 +443,7 @@ pub fn on_player_sold(world: &mut World, career: &mut Career, seller_id: Id, buy
             7,
             Some(player_id),
         );
-        career.kickfeed.fan_mood = (i32::from(career.kickfeed.fan_mood) - 6).clamp(-100, 100) as i8;
+        nudge_fan_mood(career, -6);
     }
 }
 

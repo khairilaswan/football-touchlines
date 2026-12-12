@@ -136,7 +136,10 @@ pub fn clean(text: &str, max: usize) -> Option<String> {
     let t = t.lines().find(|l| !l.trim().is_empty()).unwrap_or("").trim();
     let t = t.trim_start_matches(['"', '\'', '“']).trim_end_matches(['"', '\'', '”']);
     let lower = t.to_lowercase();
-    if t.is_empty() || lower.starts_with("here") || lower.starts_with("sure") || lower.contains("as an ai") {
+    // A preamble ("Here is the post:", "Sure!"), not a post. "Here we go!"
+    // and "Here's to the lads" are posts.
+    let preamble = ["here is", "here are", "here's a ", "here's an ", "here's the post", "here's my", "here's your", "here’s a ", "here’s the post", "sure"];
+    if t.is_empty() || preamble.iter().any(|p| lower.starts_with(p)) || lower.contains("as an ai") {
         return None;
     }
     let s: String = t.chars().take(max).collect();
