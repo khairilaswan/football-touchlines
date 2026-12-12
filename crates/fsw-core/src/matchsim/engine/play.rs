@@ -43,6 +43,13 @@ crate::knobs! {
     JOG_SPEED: f32 = 3.0;
     /// Walking pace, for getting into place while the ball is dead.
     WALK_SPEED: f32 = 1.0;
+    /// Seconds an off-ball player gives himself to reach his spot in the
+    /// shape when the ball is at his feet; he has longer the further away
+    /// the ball is (SHAPE_BALL_PACE), so far from it he jogs across.
+    SHAPE_TIME: f32 = 0.8;
+    /// Metres a second the play can come towards him (a pass on its way):
+    /// the ball 30 m away gives him 2 s more to get into place.
+    SHAPE_BALL_PACE: f32 = 8.0;
     /// How close for a player who has seen it coming but is not going for it.
     AWARE_REACH: f32 = 0.75;
     /// The same for a defender near his own goal.
@@ -3648,10 +3655,31 @@ impl Engine {
                 1 => 0.5 + 0.5 * FOUL_BEHIND(),
                 _ => FOUL_BEHIND(),
             };
+            // In his own box, on a booking, or as the last man, a defender mostly
+            // stays on his feet: he blocks and jockeys rather than going to
+            // ground. How often depends on how well he reads it and keeps
+            // his head, so a rash or poor one still dives in and gives away
+            // the penalty. On his feet he rarely fouls, and wins it less.
+            let mut on_feet = 0.0f32;
+            if !rough && !reckless {
+                let head = 0.5 * self.attr(o, |a| a.decisions) + 0.5 * self.attr(o, |a| a.composure);
+                if in_box {
+                    on_feet = (BOX_STAND() + BOX_STAND_READ() * head).min(0.97);
+                }
+                if self.agents[o].yellow > 0 {
+                    on_feet = on_feet.max((BOOKED_STAND() + BOX_STAND_READ() * head).min(0.95));
+                }
+                if !in_box && self.denied_clear_chance(o, c) {
+                    // Bring him down here and he walks: a defender who sees
+                    // that tries to stay with him instead.
+                    on_feet = on_feet.max((LAST_MAN_STAND() + BOX_STAND_READ() * head).min(0.95));
+                }
+            }
+            let standing = on_feet > 0.0 && self.rng.chance(f64::from(on_feet));
             let foul = (0.12 + 0.12 * aggression - 0.1 * tackle).max(0.03)
                 * angle
                 * (1.25 - 0.6 * expo)
-                * if in_box { BOX_FOUL() } else { 1.0 }
+                * if standing { STAND_FOUL() } else { 1.0 }
                 * f_mult
                 * FOUL_RATE()
                 * self.whistle(1 - team);
@@ -3662,7 +3690,7 @@ impl Engine {
                 self.foul(o, c);
                 return;
             }
-            let win = clamp01(0.55 + 0.6 * (tackle - evade) + 0.4 * (expo - 0.3) + [0.05, 0.0, -0.1][side]);
+            let win = clamp01(0.55 + 0.6 * (tackle - evade) + 0.4 * (expo - 0.3) + [0.05, 0.0, -0.1][side] - if standing { STAND_WIN() } else { 0.0 });
             if self.rng.chance(f64::from(win)) {
                 let (oid, oteam) = (self.agents[o].player.id, self.agents[o].team as u8);
                 self.an.player(oid, oteam).tackles_attempted += 1;
@@ -3792,6 +3820,69 @@ impl Engine {
         (fussy * lean).max(0.3)
     }
 
+    /// Whether a foul on `victim` denied an obvious goal-scoring chance,
+    /// judged the way the Laws ask: how far from goal he was, whether he
+    /// was going towards it with the ball, and whether anybody (the keeper
+    /// included, if he would have got to the ball first) could still have
+    /// stopped him. A defender level with him or just behind who would
+    /// have caught him before he could shoot means no clear chance, however
+    /// few men were goal-side.
+    fn denied_clear_chance(&self, offender: usize, victim: usize) -> bool {
+        let team = self.agents[offender].team;
+        let vteam = 1 - team;
+        let spot = self.pos(victim);
+        let goal = self.goal_centre(vteam);
+        let d = dist(spot, goal).max(0.1);
+        if d > DOGSO_MAX_DIST() {
+            return false;
+        }
+        let (ux, uy) = ((goal.0 - spot.0) / d, (goal.1 - spot.1) / d);
+        // Going towards goal, not away from it or across the pitch.
+        let (vx, vy) = (self.agents[victim].vx, self.agents[victim].vy);
+        let speed = vx.hypot(vy);
+        if speed > 1.5 && vx * ux + vy * uy < 0.3 * speed {
+            return false;
+        }
+        // Where he would have shot from, along his line to goal, and
+        // whether that is a chance at all (a tight angle near the byline
+        // is not).
+        let shoot_d = DOGSO_SHOOT_AT().min(d);
+        let shoot_at = (goal.0 - ux * shoot_d, goal.1 - uy * shoot_d);
+        if self.chance_at(vteam, shoot_at, 0.0) < DOGSO_MIN_XG() {
+            return false;
+        }
+        // Could anybody else have stopped him on his way there? Clean
+        // through, with space ahead, a carrier goes at most of his top
+        // speed (as `carry` in open space does).
+        let carry = (self.max_speed(victim) * 0.85).max(3.0);
+        let run = (d - shoot_d).max(0.0);
+        let steps = (run / 2.0).ceil().max(1.0) as usize;
+        let cover = DOGSO_COVER();
+        for o in self.on_pitch(team) {
+            if o == offender {
+                continue;
+            }
+            let keeper = self.agents[o].slot.position == GK;
+            for k in 0..=steps {
+                let s = run * k as f32 / steps as f32;
+                let at = (spot.0 + ux * s, spot.1 + uy * s);
+                let t_att = s / carry;
+                let t_def = self.reach_time(o, at, CONTROL_REACH());
+                if keeper {
+                    // A keeper standing in his goal is the one-on-one that
+                    // makes it a chance; only one who would have come out
+                    // and got there clearly first takes it away.
+                    if dist(at, goal) > shoot_d + 2.0 && t_def + cover <= t_att {
+                        return false;
+                    }
+                } else if t_def <= t_att + cover {
+                    return false;
+                }
+            }
+        }
+        true
+    }
+
     pub(super) fn foul(&mut self, offender: usize, victim: usize) {
         self.record_action(offender, ActionKind::Foul);
         let team = self.agents[offender].team;
@@ -3806,8 +3897,7 @@ impl Engine {
             .into_iter()
             .filter(|&i| i != offender && self.agents[i].slot.position != GK && self.to_frac(victim_team, self.agents[i].x) > victim_progress)
             .count();
-        let central_goal_corridor = (self.y_frac(victim_team, spot.1) - 0.5).abs() <= 0.30;
-        let clear_dogso_zone = victim_progress >= 0.64 && central_goal_corridor && defenders_back == 0;
+        let clear_dogso_zone = self.denied_clear_chance(offender, victim);
         // The referee lets play go on when the fouled side is on the attack,
         // except on a clear last-man DOGSO outside the 6-yard box where stopping
         // play for the straight red is the norm.
@@ -3832,7 +3922,10 @@ impl Engine {
         // Cynical professional foul stopping a fast breakaway in transition.
         let dogso = !waved && !advantage && clear_dogso_zone;
         let from_behind = self.to_frac(victim_team, self.agents[offender].x) < victim_progress - 0.005;
-        let tactical_foul = !in_box && !advantage && !waved && !dogso && victim_progress > 0.45 && victim_progress < 0.80 && defenders_back <= 1;
+        // Stopping a promising attack that was not an obvious chance (a
+        // man still covering, too far out, going away from goal): the
+        // cynical foul is a yellow wherever it is outside the box.
+        let tactical_foul = !in_box && !advantage && !waved && !dogso && victim_progress > 0.45 && defenders_back <= 1;
         let mut waved = waved;
         if advantage {
             self.push_note(team, NoteKind::Advantage { offender: oid, victim: vid });
@@ -3841,17 +3934,9 @@ impl Engine {
             let diver = (disc > 0 && disc < 45) || self.attr(victim, |a| a.flair) >= 0.78;
             if diver && self.rng.chance(0.22) {
                 self.push_note(victim_team, NoteKind::Simulation { player: vid, booked: true });
-                self.agents[victim].yellow += 1;
-                self.agents[victim].stats.rating -= 0.25;
-                let (minute, stoppage) = self.minute();
-                let frame = if self.record { self.step / FRAME_EVERY } else { 0 };
-                self.events.push(MatchEvent {
-                    minute,
-                    stoppage,
-                    frame,
-                    team: victim_team as u8,
-                    kind: EventKind::Yellow { player: vid },
-                });
+                // A booking like any other: it counts in the team's stats,
+                // a second one sends him off.
+                self.book(victim);
             } else if diver && in_box && self.rng.chance(0.08) {
                 // Rare controversial dive that fools the referee into pointing to the spot!
                 waved = false;
@@ -4379,6 +4464,11 @@ impl Engine {
         let near = ((26.0 - dist(p, bp)) / 16.0).clamp(0.0, 1.0);
         let jog = (JOG_SPEED() * graft).min(max);
         let hurry = jog + (max * (0.72 * graft).min(0.85) - jog).max(0.0) * near;
+        // The time he has to get there: a moment with the ball on top of
+        // him, longer when it is far away and would have to travel to him.
+        // He runs only as hard as that needs, a hard-working player a
+        // little harder.
+        let in_time = (SHAPE_TIME() + dist(p, bp) / SHAPE_BALL_PACE().max(1.0)) / graft.max(0.5);
         if defending {
             // His place is between the ball and goal but the ball has got
             // past him: a recovery run. A forward whose place is up the
@@ -4402,7 +4492,7 @@ impl Engine {
                 return (urgency * 1.4).clamp(jog, top);
             }
             // Sliding with the play near the ball is quick, but it is not a sprint.
-            return (urgency * 1.2).max(jog.min(urgency * 0.9)).min(hurry);
+            return (urgency / in_time).max(jog.min(urgency * 0.9)).min(hurry);
         }
         // In possession, the break after winning it is the time to go, if
         // there is a break on and he is one of those whose job is to go.
@@ -4424,7 +4514,7 @@ impl Engine {
             let sprint = max * (0.85 * graft).min(0.95);
             return (urgency * 1.6).clamp(jog, sprint.max(jog));
         }
-        (urgency * 1.0).max(jog.min(urgency * 0.9)).min(hurry)
+        (urgency / in_time).max(jog.min(urgency * 0.9)).min(hurry)
     }
 
     /// How much a recovery run matters, 0 (jog back) to 1 (flat out): the
