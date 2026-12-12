@@ -21,13 +21,21 @@ export type Topic =
   | "demand_more"
   | "clear_the_air"
   | "set_targets"
+  | "game_plan"
+  | "match_review"
+  | "leadership_check"
   | "progress"
   | "ask_funds"
   | "ambitions"
+  | "window_strategy"
   | "training_review"
   | "recruitment"
   | "medical"
+  | "match_prep_brief"
+  | "match_debrief"
+  | "youth_pathway"
   | "face_press"
+  | "tunnel_word"
   | "back_the_manager"
   | "announce"
   | "calm_things"
@@ -216,15 +224,33 @@ export interface EntryView {
   warned: boolean;
   /** What happened, when someone else held it (or nobody did). */
   report: Report | null;
+  routine_key?: string | null;
+  label?: string | null;
   title: string;
   place: Place;
   invitee_names: string[];
   topics: [Topic, string, string][];
 }
 
-export type Cadence = { every: "weekly"; weekday: number } | { every: "fortnightly"; weekday: number } | { every: "monthly" } | { every: "pre_match" };
+export type Cadence =
+  | { every: "weekly"; weekday: number }
+  | { every: "weekly_if_quiet"; weekday: number }
+  | { every: "fortnightly"; weekday: number }
+  | { every: "twice_monthly" }
+  | { every: "monthly" }
+  | { every: "pre_match" }
+  | { every: "match_prep" }
+  | { every: "post_match" }
+  | { every: "post_match_review" }
+  | { every: "match_day" }
+  | { every: "milestones" };
+
+export type Attendance = "always" | "big_games" | "delegate";
+
+export type RoutineCategory = "press" | "staff" | "squad" | "board" | "training";
 
 export interface Routine {
+  key?: string;
   kind: Kind;
   cadence: Cadence;
   slot: Slot;
@@ -232,6 +258,9 @@ export interface Routine {
   auto: boolean;
   /** What a delegate raises (null: what fits the moment). */
   topic: Topic | null;
+  attendance?: Attendance;
+  auto_trim?: boolean;
+  window_boost?: boolean;
 }
 
 export type Preset = "recommended" | "hands_on" | "light" | "off";
@@ -239,6 +268,7 @@ export type Preset = "recommended" | "hands_on" | "light" | "off";
 /** One routine, explained. */
 export interface RoutineCard {
   routine: Routine;
+  category?: RoutineCategory;
   title: string;
   place: Place;
   meeting: boolean;
@@ -248,6 +278,12 @@ export interface RoutineCard {
   /** The next ones booked: "Mon 16 Nov, 10:00". */
   next: string[];
   summary: string;
+  allowed_cadences?: Cadence["every"][];
+  supports_attendance?: boolean;
+  supports_auto_trim?: boolean;
+  supports_window_boost?: boolean;
+  window_boost_active?: boolean;
+  trimmed_note?: string | null;
 }
 
 export interface KindInfo {

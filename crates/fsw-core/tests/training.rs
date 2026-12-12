@@ -95,7 +95,22 @@ fn overloading_the_squad_raises_risk_and_injures_players() {
     let ids: Vec<Id> = world.squad(c.club_id).map(|p| p.id).collect();
     training::apply(&world, &mut c, Change::Preset { key: "preseason".into() }).unwrap();
     training::apply(&world, &mut c, Change::Intensity { intensity: Intensity::Hard }).unwrap();
-    training::apply(&world, &mut c, Change::Rules { rules: Rules { recover_after_match: false, ease_before_match: false, rest_below: 0 } }).unwrap();
+    training::apply(
+        &world,
+        &mut c,
+        Change::Rules {
+            rules: Rules {
+                recover_after_match: false,
+                ease_before_match: false,
+                rest_below: 0,
+                microcycle_auto: false,
+                non_starter_topup: false,
+                auto_rest_day: false,
+                auto_trim_congested: false,
+            },
+        },
+    )
+    .unwrap();
     for id in &ids {
         training::apply(&world, &mut c, Change::PlayerLoad { player: *id, load: PlayerLoad::Extra }).unwrap();
     }

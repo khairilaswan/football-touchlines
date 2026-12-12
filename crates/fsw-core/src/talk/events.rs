@@ -257,6 +257,10 @@ fn transfer_facts(world: &World, career: &mut Career) {
             d = d.club(c);
         }
         career.talk.add(today, d);
+        if n.to == Some(user) && n.fee >= 5_000_000 {
+            let who = world.player(n.player_id).map(|p| p.person.full_name()).unwrap_or_else(|| "new signing".into());
+            crate::career::agenda::schedule_milestone_press(career, format!("Signing unveiling — {who}"), 1);
+        }
     }
 
     // Interest that has not gone public: who has asked about whom.

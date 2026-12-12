@@ -125,11 +125,14 @@ export function clubSuggestionsForDay(dayIndex: number, week: DayCell[], entries
   if (hasTrainingOrOff) return [];
 
   const prevWasMatch = dayIndex > 0 && week[dayIndex - 1]?.matchday;
+  const twoAfterMatch = dayIndex > 1 && week[dayIndex - 2]?.matchday;
   const nextIsMatch = dayIndex + 1 < week.length && week[dayIndex + 1]?.matchday;
+  const twoBeforeMatch = dayIndex + 2 < week.length && week[dayIndex + 2]?.matchday;
+  const matchWithin3 = [1, 2, 3].some((o) => dayIndex + o < week.length && week[dayIndex + o]?.matchday);
   const wd = isoWeekday(day.date); // 0=Sun, 6=Sat
 
   if (prevWasMatch) {
-    // Recovery session the morning after a match
+    // +1MD: Recovery for starters + sharpness top-up for non-starters (09:00–12:00)
     const freeMin = suggestNextFreeMinute(day.date, "morning", entries, 60);
     if (freeMin === null) return [];
     return [
@@ -140,13 +143,18 @@ export function clubSuggestionsForDay(dayIndex: number, week: DayCell[], entries
         kind: "training",
         styleKind: "recovery",
         title: "Recovery session",
-        subtitle: "Staff-led · Click to attend",
+        subtitle: "+1MD · Starters recover, non-starters top-up",
       },
     ];
   }
 
+  if (twoAfterMatch && !matchWithin3) {
+    // +2MD auto rest day when next fixture is 4+ days away
+    return [];
+  }
+
   if (nextIsMatch) {
-    // Match preparation tactical session the day before a match
+    // -1MD: Light sharpness & set-piece walkthrough before matchday
     const freeMin = suggestNextFreeMinute(day.date, "morning", entries, 60);
     if (freeMin === null) return [];
     return [
@@ -157,12 +165,29 @@ export function clubSuggestionsForDay(dayIndex: number, week: DayCell[], entries
         kind: "training",
         styleKind: "training",
         title: "Match prep training",
-        subtitle: "Staff-led · Click to attend",
+        subtitle: "-1MD · Light sharpness · Click to attend",
       },
     ];
   }
 
-  // Standard weekday club training (Mon–Fri)
+  if (twoBeforeMatch) {
+    // -2MD: Tactical opponent prep
+    const freeMin = suggestNextFreeMinute(day.date, "morning", entries, 60);
+    if (freeMin === null) return [];
+    return [
+      {
+        date: day.date,
+        slot: "morning",
+        minute: freeMin,
+        kind: "training",
+        styleKind: "training",
+        title: "Opponent prep (-2MD)",
+        subtitle: "Tactical & game plan · Click to attend",
+      },
+    ];
+  }
+
+  // Standard weekday club training (Mon–Fri, 09:00–12:00 morning block)
   if (wd >= 1 && wd <= 5) {
     const freeMin = suggestNextFreeMinute(day.date, "morning", entries, 60);
     if (freeMin === null) return [];
@@ -175,7 +200,7 @@ export function clubSuggestionsForDay(dayIndex: number, week: DayCell[], entries
         kind: "training",
         styleKind: "training",
         title: focus,
-        subtitle: "Staff-led · Click to attend",
+        subtitle: "09:00–12:00 block · Click to attend",
       },
     ];
   }

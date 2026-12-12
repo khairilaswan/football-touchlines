@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { niceDate } from "../api";
+import { api, niceDate } from "../api";
 import Tabs from "../ui/Tabs";
 import Modal from "../ui/Modal";
 import ChatDialog from "../screens/career/ChatDialog";
@@ -9,7 +9,7 @@ import HoverCard from "../ui/HoverCard";
 import { EntityCardView } from "../ui/EntityCard";
 import { agendaApi } from "./api";
 import BookDialog from "./BookDialog";
-import type { TalkKind } from "../types";
+import type { DailyBlocks, TalkKind } from "../types";
 import type { AgendaView, Candidate, EntryView, Kind, PersonHere, Place, PlaceInfo, Report, Slot, Who } from "./types";
 import { COMING_SOON_PLACES, PLACE_TITLE, SLOT_TITLE, clockOf, duration, whoKey } from "./types";
 import { useMoveGuard } from "./MoveGuard";
@@ -44,10 +44,19 @@ export default function SchedulePanel({ refresh, onChange, onPlayer, embedded }:
   const [npcCard, setNpcCard] = useState<Who | null>(null);
   /** A meeting report being read. */
   const [report, setReport] = useState<{ title: string; report: Report } | null>(null);
+  const [dailyBlocks, setDailyBlocks] = useState<DailyBlocks | undefined>(undefined);
 
   useEffect(() => {
     agendaApi.view().then(setView).catch((e) => setError(String(e)));
   }, [refresh]);
+
+  useEffect(() => {
+    if (tab !== "routines") return;
+    api
+      .trainingView()
+      .then((tv) => setDailyBlocks(tv.daily_blocks))
+      .catch(() => {});
+  }, [tab, refresh]);
 
   // Reset sub-zone filter when moving to another place.
   const currentPlace = view?.now.place;
@@ -465,7 +474,24 @@ export default function SchedulePanel({ refresh, onChange, onPlayer, embedded }:
         </div>
       )}
 
-      {tab === "routines" && <RoutineSetup view={view} onSet={(r) => run(() => agendaApi.setRoutine(r))} onPreset={(p) => run(() => agendaApi.preset(p))} />}
+      {tab === "routines" && (
+        <RoutineSetup
+          view={view}
+          onSet={(r) => run(() => agendaApi.setRoutine(r))}
+          onPreset={(p) => run(() => agendaApi.preset(p))}
+          dailyBlocks={dailyBlocks}
+          onDailyBlocks={(blocks) => {
+            setDailyBlocks(blocks);
+            api
+              .trainingChange({ kind: "daily_blocks", blocks })
+              .then((tv) => {
+                setDailyBlocks(tv.daily_blocks);
+                onChange();
+              })
+              .catch((e) => setError(String(e)));
+          }}
+        />
+      )}
 
       {visiting && (
         <VisitDialog

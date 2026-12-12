@@ -491,19 +491,108 @@ impl PlayerLoad {
     }
 }
 
+fn default_true() -> bool {
+    true
+}
+
+fn default_morning_start() -> u16 {
+    9 * 60
+}
+fn default_morning_end() -> u16 {
+    12 * 60
+}
+fn default_break_start() -> u16 {
+    12 * 60
+}
+fn default_break_end() -> u16 {
+    14 * 60
+}
+fn default_afternoon_start() -> u16 {
+    14 * 60
+}
+fn default_afternoon_end() -> u16 {
+    17 * 60
+}
+fn default_extra_start() -> u16 {
+    18 * 60
+}
+fn default_extra_end() -> u16 {
+    20 * 60
+}
+
+/// Daily training-ground time blocks for a professional club (minutes from midnight).
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+pub struct DailyBlocks {
+    #[serde(default = "default_morning_start")]
+    pub morning_start: u16,
+    #[serde(default = "default_morning_end")]
+    pub morning_end: u16,
+    #[serde(default = "default_break_start")]
+    pub break_start: u16,
+    #[serde(default = "default_break_end")]
+    pub break_end: u16,
+    #[serde(default = "default_afternoon_start")]
+    pub afternoon_start: u16,
+    #[serde(default = "default_afternoon_end")]
+    pub afternoon_end: u16,
+    #[serde(default = "default_extra_start")]
+    pub extra_start: u16,
+    #[serde(default = "default_extra_end")]
+    pub extra_end: u16,
+    /// Optional evening extra session (18:00–20:00); off by default.
+    #[serde(default)]
+    pub extra_enabled: bool,
+}
+
+impl Default for DailyBlocks {
+    fn default() -> Self {
+        DailyBlocks {
+            morning_start: default_morning_start(),
+            morning_end: default_morning_end(),
+            break_start: default_break_start(),
+            break_end: default_break_end(),
+            afternoon_start: default_afternoon_start(),
+            afternoon_end: default_afternoon_end(),
+            extra_start: default_extra_start(),
+            extra_end: default_extra_end(),
+            extra_enabled: false,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct Rules {
-    /// Players who played 45 minutes or more do recovery the day after.
+    /// Players who played 45 minutes or more do recovery the day after (+1MD).
     pub recover_after_match: bool,
-    /// Sessions heavier than 2.0 become team shape the day before a match.
+    /// Sessions heavier than 2.0 become team shape the day before a match (-1MD).
     pub ease_before_match: bool,
     /// Players below this condition (percent) only do recovery. 0 is off.
     pub rest_below: u8,
+    /// Auto-adapt the weekly schedule around matchdays (MD, +1MD, +2MD, -2MD, -1MD).
+    #[serde(default = "default_true")]
+    pub microcycle_auto: bool,
+    /// On +1MD, non-starters (<45 min) get a sharpness top-up while starters recover.
+    #[serde(default = "default_true")]
+    pub non_starter_topup: bool,
+    /// On +2MD (when next match is 4+ days away), give the squad a full rest day.
+    #[serde(default = "default_true")]
+    pub auto_rest_day: bool,
+    /// In congested weeks (2+ matches within 7 days), trim heavy afternoon fitness sessions.
+    #[serde(default = "default_true")]
+    pub auto_trim_congested: bool,
 }
 
 impl Default for Rules {
     fn default() -> Self {
-        Rules { recover_after_match: true, ease_before_match: true, rest_below: 70 }
+        Rules {
+            recover_after_match: true,
+            ease_before_match: true,
+            rest_below: 70,
+            microcycle_auto: true,
+            non_starter_topup: true,
+            auto_rest_day: true,
+            auto_trim_congested: true,
+        }
     }
 }
 
@@ -624,6 +713,9 @@ pub struct Training {
     pub plan: Option<String>,
     pub intensity: Intensity,
     pub rules: Rules,
+    /// Daily training-ground time blocks (morning, midday free & easy, afternoon, optional extra).
+    #[serde(default)]
+    pub daily_blocks: DailyBlocks,
     /// The assistant picks the weekly plan to suit the fixtures.
     pub delegate: bool,
     /// Coaches named for each category; a category missing here is filled
@@ -674,6 +766,7 @@ impl Default for Training {
             plan: Some("standard".into()),
             intensity: Intensity::Normal,
             rules: Rules::default(),
+            daily_blocks: DailyBlocks::default(),
             delegate: false,
             coaches: BTreeMap::new(),
             players: BTreeMap::new(),
@@ -966,6 +1059,18 @@ pub struct DayPlan {
     pub match_today: Option<String>,
     pub after_match: bool,
     pub load: f32,
+    /// Matchday-relative label ("MD", "+1MD", "+2MD", "-2MD", "-1MD").
+    #[serde(default)]
+    pub md_tag: Option<String>,
+    /// True on +1MD when non-starters run a sharpness top-up while starters recover.
+    #[serde(default)]
+    pub non_starter_topup: bool,
+    /// True on an auto +2MD squad rest day.
+    #[serde(default)]
+    pub rest_day: bool,
+    /// True when this week has 2+ fixtures within 7 days.
+    #[serde(default)]
+    pub congested: bool,
 }
 
 fn club_match_on(career: &Career, date: Date) -> Option<&super::Fixture> {
@@ -978,22 +1083,104 @@ pub fn day_plan(world: &World, career: &Career, date: Date) -> DayPlan {
     let mut changed = Vec::new();
     let today = club_match_on(career, date);
     let tomorrow = club_match_on(career, date.add_days(1)).is_some();
+    let in_two = club_match_on(career, date.add_days(2)).is_some();
     let after = club_match_on(career, date.add_days(-1)).is_some();
-    for (i, s) in sessions.iter_mut().enumerate() {
-        if today.is_some() && s.load() > 1.0 {
-            *s = Session::Rest;
-            changed.push((i, "Match day".into()));
-        } else if tomorrow && t.rules.ease_before_match && s.load() > 2.0 {
-            *s = Session::Shape;
-            changed.push((i, "Easing off before the match".into()));
+    let two_after = club_match_on(career, date.add_days(-2)).is_some();
+    let next_within_3 = (1..=3).any(|d| club_match_on(career, date.add_days(d)).is_some());
+    let matches_7d = (-3..=3).filter(|d| club_match_on(career, date.add_days(*d)).is_some()).count();
+    let congested = matches_7d >= 2;
+    let md_tag = if today.is_some() {
+        Some("MD".into())
+    } else if tomorrow {
+        Some("-1MD".into())
+    } else if after {
+        Some("+1MD".into())
+    } else if in_two {
+        Some("-2MD".into())
+    } else if two_after && !next_within_3 {
+        Some("+2MD".into())
+    } else {
+        None
+    };
+
+    // Evening extra slot (18:00–20:00) is optional and off by default unless enabled.
+    if !t.daily_blocks.extra_enabled && sessions[2] != Session::Rest {
+        sessions[2] = Session::Rest;
+        changed.push((2, "Optional extra block off".into()));
+    }
+
+    let mut rest_day = false;
+    let mut non_starter_topup = false;
+
+    if today.is_some() {
+        for (i, s) in sessions.iter_mut().enumerate() {
+            if s.load() > 1.0 {
+                *s = Session::Rest;
+                changed.push((i, "Match day".into()));
+            }
+        }
+    } else if t.rules.microcycle_auto && two_after && !next_within_3 && !after && t.rules.auto_rest_day {
+        rest_day = true;
+        for (i, s) in sessions.iter_mut().enumerate() {
+            if *s != Session::Rest {
+                *s = Session::Rest;
+                changed.push((i, "Squad rest day (+2MD)".into()));
+            }
+        }
+    } else {
+        if after {
+            non_starter_topup = t.rules.microcycle_auto && t.rules.non_starter_topup;
+            if t.rules.microcycle_auto && t.rules.recover_after_match {
+                if !matches!(sessions[0], Session::Recovery | Session::Rest) {
+                    sessions[0] = Session::Recovery;
+                    changed.push((0, "Starters recover (+1MD)".into()));
+                }
+                if sessions[1].load() > 1.6 {
+                    sessions[1] = Session::GameReading;
+                    changed.push((1, "Post-match video & light work (+1MD)".into()));
+                }
+            }
+        }
+        if tomorrow && t.rules.ease_before_match {
+            for (i, s) in sessions.iter_mut().enumerate() {
+                if s.load() > 2.0 {
+                    *s = Session::Shape;
+                    changed.push((i, "Matchday -1 sharpness".into()));
+                }
+            }
+            if t.rules.microcycle_auto && sessions[1].load() > 1.5 {
+                sessions[1] = Session::SetPieces;
+                changed.push((1, "Pre-match set pieces (-1MD)".into()));
+            }
+        } else if t.rules.microcycle_auto && in_two && !after {
+            if !sessions.contains(&Session::OpponentReview) && sessions[1] != Session::Rest {
+                sessions[1] = Session::OpponentReview;
+                changed.push((1, "Opponent scouting & prep (-2MD)".into()));
+            }
+        }
+        if t.rules.microcycle_auto && congested && t.rules.auto_trim_congested && !tomorrow && !after && sessions[1].load() >= 2.2 {
+            sessions[1] = Session::Recovery;
+            changed.push((1, "Auto-trimmed (congested week)".into()));
         }
     }
+
     let match_today = today.map(|f| {
         let opp = if f.home == career.club_id { f.away } else { f.home };
         world.club(opp).map(|c| c.short_name.clone()).unwrap_or_default()
     });
     let load = sessions.iter().map(|s| s.load()).sum::<f32>() * t.intensity.load();
-    DayPlan { date, sessions, changed, match_today, after_match: after && t.rules.recover_after_match, load }
+    DayPlan {
+        date,
+        sessions,
+        changed,
+        match_today,
+        after_match: after && t.rules.recover_after_match,
+        load,
+        md_tag,
+        non_starter_topup,
+        rest_day,
+        congested,
+    }
 }
 
 /// What one player does today: his sessions and load.
@@ -1011,7 +1198,13 @@ fn player_day(career: &Career, p: &Player, plan: &DayPlan, played_yesterday: boo
     if resting {
         return (vec![Session::Recovery], Session::Recovery.load(), false);
     }
-    let sessions: Vec<Session> = plan.sessions.iter().copied().filter(|s| *s != Session::Rest).collect();
+    let mut sessions: Vec<Session> = plan.sessions.iter().copied().filter(|s| *s != Session::Rest).collect();
+    // On +1MD, fit non-starters (<45 mins) run a sharpness top-up while starters recover.
+    if plan.after_match && !played_yesterday && plan.non_starter_topup && !sessions.contains(&Session::MatchPractice) {
+        sessions.retain(|s| *s != Session::Recovery);
+        sessions.push(Session::BallMastery);
+        sessions.push(Session::MatchPractice);
+    }
     let mut load = sessions.iter().map(|s| s.load()).sum::<f32>() * t.intensity.load() * pt.load.load();
     if pt.focus.is_some() && !sessions.is_empty() {
         load += 0.3;
@@ -1041,11 +1234,33 @@ pub fn daily(world: &mut World, career: &mut Career) {
     let wd = usize::from(today.weekday());
     let u21_plan = career.extra.develop.u21_training.as_ref().map(|tr| {
         let sess = tr.schedule[wd];
-        DayPlan { date: today, sessions: sess, changed: Vec::new(), match_today: None, after_match: false, load: sess.iter().map(|s| s.load()).sum() }
+        DayPlan {
+            date: today,
+            sessions: sess,
+            changed: Vec::new(),
+            match_today: None,
+            after_match: false,
+            load: sess.iter().map(|s| s.load()).sum(),
+            md_tag: None,
+            non_starter_topup: false,
+            rest_day: false,
+            congested: false,
+        }
     });
     let u18_plan = career.extra.develop.u18_training.as_ref().map(|tr| {
         let sess = tr.schedule[wd];
-        DayPlan { date: today, sessions: sess, changed: Vec::new(), match_today: None, after_match: false, load: sess.iter().map(|s| s.load()).sum() }
+        DayPlan {
+            date: today,
+            sessions: sess,
+            changed: Vec::new(),
+            match_today: None,
+            after_match: false,
+            load: sess.iter().map(|s| s.load()).sum(),
+            md_tag: None,
+            non_starter_topup: false,
+            rest_day: false,
+            congested: false,
+        }
     });
     let u21_intensity = career.extra.develop.u21_training.as_ref().map(|tr| tr.intensity);
     let u18_intensity = career.extra.develop.u18_training.as_ref().map(|tr| tr.intensity);
@@ -1057,6 +1272,10 @@ pub fn daily(world: &mut World, career: &mut Career) {
         match_today: None,
         after_match: false,
         load: academy_sessions.iter().map(|s| s.load()).sum(),
+        md_tag: None,
+        non_starter_topup: false,
+        rest_day: false,
+        congested: false,
     };
     for id in ids {
         let p = world.player(id).unwrap();
@@ -2271,6 +2490,7 @@ pub enum Change {
     Preset { key: String },
     Intensity { intensity: Intensity },
     Rules { rules: Rules },
+    DailyBlocks { blocks: DailyBlocks },
     Delegate { on: bool },
     Coaches { category: Category, staff: Option<Vec<Id>> },
     PlayerLoad { player: Id, load: PlayerLoad },
@@ -2326,6 +2546,21 @@ pub fn apply_for(world: &World, career: &mut Career, team: Option<&str>, change:
                 return Err("rest threshold must be 95% or lower".into());
             }
             t.rules = rules;
+        }
+        Change::DailyBlocks { blocks } => {
+            let valid = blocks.morning_start >= 6 * 60
+                && blocks.morning_start < blocks.morning_end
+                && blocks.morning_end <= blocks.break_start
+                && blocks.break_start < blocks.break_end
+                && blocks.break_end <= blocks.afternoon_start
+                && blocks.afternoon_start < blocks.afternoon_end
+                && blocks.afternoon_end <= blocks.extra_start
+                && blocks.extra_start < blocks.extra_end
+                && blocks.extra_end <= 22 * 60;
+            if !valid {
+                return Err("training blocks must run in order between 06:00 and 22:00".into());
+            }
+            t.daily_blocks = blocks;
         }
         Change::Delegate { on } => t.delegate = on,
         Change::Coaches { category, staff } => match staff {
@@ -2479,6 +2714,7 @@ pub struct TrainingView {
     pub schedule: Schedule,
     pub intensity: Intensity,
     pub rules: Rules,
+    pub daily_blocks: DailyBlocks,
     pub baseline: f32,
     pub sessions: Vec<SessionInfo>,
     pub days: Vec<DayPlan>,
@@ -2629,6 +2865,7 @@ pub fn view_for(world: &World, career: &Career, team: Option<&str>) -> TrainingV
         schedule: t.schedule,
         intensity: t.intensity,
         rules: t.rules.clone(),
+        daily_blocks: t.daily_blocks,
         baseline: base,
         sessions: Session::ALL
             .iter()

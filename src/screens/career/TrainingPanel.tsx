@@ -1,7 +1,8 @@
-import { useEffect, useMemo, useState } from "react";
+import { Fragment, useEffect, useMemo, useState } from "react";
 import { api, label, niceDate } from "../../api";
 import type {
   Catalogue,
+  DailyBlocks,
   Id,
   PlayerLoad,
   Position,
@@ -17,10 +18,18 @@ import type {
 import Tabs from "../../ui/Tabs";
 import Modal from "../../ui/Modal";
 import "./tactics/analysis.css";
+import "../../agenda/agenda.css";
 import { COLUMNS, KEEPING, TIPS } from "./PlayerProfile";
 import { FreshnessTag } from "./SquadPanel";
 import { usePrefs } from "../../ui/prefs";
 import { computeTrainingReadiness } from "./v4BroadcastHelpers";
+import {
+  DEFAULT_DAILY_BLOCKS,
+  DEFAULT_TRAINING_RULES,
+  formatBlockRange,
+  validateDailyBlocks,
+} from "../../agenda/routineHelpers";
+import { clockOf } from "../../agenda/types";
 
 type View = "plan" | "squad" | "coaches" | "report";
 
@@ -105,39 +114,52 @@ export default function TrainingPanel({
   refresh,
   onPlayer,
   team,
+  previewView,
+  onPreviewChange,
 }: {
   refresh: number;
   onPlayer?: (id: Id) => void;
   team?: "senior" | "reserve" | "youth";
+  previewView?: TrainingView;
+  onPreviewChange?: (c: TrainingChange) => void;
 }) {
   const [prefs] = usePrefs();
   const isV4 = prefs.uiVersion === "v4";
-  const [view, setView] = useState<TrainingView | null>(null);
+  const [fetchedView, setFetchedView] = useState<TrainingView | null>(null);
   const [catalogue, setCatalogue] = useState<Catalogue | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [tab, setTab] = useState<View>("plan");
   const [picked, setPicked] = useState<Id | null>(null);
   const [pending, setPending] = useState(false);
 
+  const view = previewView ?? fetchedView;
+
   useEffect(() => {
+    if (previewView) return;
     api
       .trainingView(team)
-      .then(setView)
+      .then(setFetchedView)
       .catch((e) => setError(String(e)));
-  }, [refresh, team]);
+  }, [refresh, team, previewView]);
   useEffect(() => {
+    if (previewView) return;
     api.tacticsCatalogue().then(setCatalogue);
-  }, []);
+  }, [previewView]);
 
   const sessions = useMemo(() => new Map((view?.sessions ?? []).map((s) => [s.session, s])), [view]);
 
   if (!view) return <p className="muted">{error ?? "Loading training…"}</p>;
 
   async function change(c: TrainingChange) {
+    if (onPreviewChange) {
+      setError(null);
+      onPreviewChange(c);
+      return;
+    }
     setPending(true);
     setError(null);
     try {
-      setView(await api.trainingChange(c, team));
+      setFetchedView(await api.trainingChange(c, team));
     } catch (e) {
       setError(String(e));
     } finally {
@@ -321,9 +343,38 @@ function PlanTab({
   locked: boolean;
   change: (c: TrainingChange) => void;
 }) {
-  const dayLoad = (d: number) => view.schedule[d].reduce((a, s) => a + (sessions.get(s)?.load ?? 0), 0);
+  const blocks: DailyBlocks = view.daily_blocks ?? DEFAULT_DAILY_BLOCKS;
+  const rules = { ...DEFAULT_TRAINING_RULES, ...view.rules };
+  const [blockError, setBlockError] = useState<string | null>(null);
+
+  const dayLoad = (d: number) =>
+    view.schedule[d].reduce((a, s, idx) => {
+      if (idx === 2 && !blocks.extra_enabled) return a;
+      return a + (sessions.get(s)?.load ?? 0);
+    }, 0);
   const weekLoad = view.schedule.reduce((a, _, d) => a + dayLoad(d), 0) / 7;
   const maxDay = 9;
+
+  function updateBlocks(next: DailyBlocks) {
+    const err = validateDailyBlocks(next);
+    setBlockError(err);
+    if (!err) {
+      change({ kind: "daily_blocks", blocks: next });
+    }
+  }
+
+  const hours = Array.from({ length: 17 }, (_, i) => (i + 6) * 60); // 06:00 to 22:00
+  const slotMeta = [
+    { idx: 0, label: SLOT_NAMES[0], range: formatBlockRange(blocks.morning_start, blocks.morning_end), disabled: false },
+    { idx: 1, label: SLOT_NAMES[1], range: formatBlockRange(blocks.afternoon_start, blocks.afternoon_end), disabled: false },
+    {
+      idx: 2,
+      label: blocks.extra_enabled ? "Extra" : "Extra (Off)",
+      range: formatBlockRange(blocks.extra_start, blocks.extra_end),
+      disabled: !blocks.extra_enabled,
+    },
+  ];
+
   return (
     <div className="plan-tab">
       <div className="row training-controls">
@@ -342,6 +393,7 @@ function PlanTab({
           {INTENSITIES.map(([k, n, tip]) => (
             <button
               key={k}
+              type="button"
               className={view.intensity === k ? "on" : ""}
               disabled={locked}
               data-tip={tip}
@@ -361,6 +413,150 @@ function PlanTab({
       </div>
       {view.plan && <p className="muted small">{view.presets.find(([k]) => k === view.plan)?.[2]}</p>}
 
+      <section className="training-blocks-card" aria-label="Professional club daily routine">
+        <div className="daily-blocks-head">
+          <div>
+            <strong>Daily club training routine</strong>
+            <span className="small muted">
+              Default professional-club blocks (customisable). Midday free &amp; easy allows lunch, recovery, and individual meetings.
+            </span>
+          </div>
+          <label className="check small" data-tip="Evening extra slot (18:00–20:00) is optional and off by default for professional clubs.">
+            <input
+              type="checkbox"
+              checked={blocks.extra_enabled}
+              disabled={locked}
+              onChange={(e) => updateBlocks({ ...blocks, extra_enabled: e.target.checked })}
+              aria-label="Enable optional evening extra training session"
+            />
+            Optional extra session ({formatBlockRange(blocks.extra_start, blocks.extra_end)})
+          </label>
+        </div>
+
+        <div className="training-blocks-grid">
+          <div className="training-block-edit">
+            <label className="block-title">
+              <span>Morning session</span>
+              <span className="muted small">{formatBlockRange(blocks.morning_start, blocks.morning_end)}</span>
+            </label>
+            <div className="training-block-hours">
+              <select
+                aria-label="Morning start"
+                value={blocks.morning_start}
+                disabled={locked}
+                onChange={(e) => updateBlocks({ ...blocks, morning_start: Number(e.target.value) })}
+              >
+                {hours.filter((h) => h <= 11 * 60).map((h) => (
+                  <option key={h} value={h}>{clockOf(h)}</option>
+                ))}
+              </select>
+              <span>to</span>
+              <select
+                aria-label="Morning end"
+                value={blocks.morning_end}
+                disabled={locked}
+                onChange={(e) => updateBlocks({ ...blocks, morning_end: Number(e.target.value) })}
+              >
+                {hours.filter((h) => h >= 10 * 60 && h <= 13 * 60).map((h) => (
+                  <option key={h} value={h}>{clockOf(h)}</option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          <div className="training-block-edit">
+            <label className="block-title">
+              <span>Free &amp; easy (Midday)</span>
+              <span className="muted small">{formatBlockRange(blocks.break_start, blocks.break_end)}</span>
+            </label>
+            <div className="training-block-hours">
+              <select
+                aria-label="Break start"
+                value={blocks.break_start}
+                disabled={locked}
+                onChange={(e) => updateBlocks({ ...blocks, break_start: Number(e.target.value) })}
+              >
+                {hours.filter((h) => h >= 11 * 60 && h <= 14 * 60).map((h) => (
+                  <option key={h} value={h}>{clockOf(h)}</option>
+                ))}
+              </select>
+              <span>to</span>
+              <select
+                aria-label="Break end"
+                value={blocks.break_end}
+                disabled={locked}
+                onChange={(e) => updateBlocks({ ...blocks, break_end: Number(e.target.value) })}
+              >
+                {hours.filter((h) => h >= 12 * 60 && h <= 15 * 60).map((h) => (
+                  <option key={h} value={h}>{clockOf(h)}</option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          <div className="training-block-edit">
+            <label className="block-title">
+              <span>Afternoon session</span>
+              <span className="muted small">{formatBlockRange(blocks.afternoon_start, blocks.afternoon_end)}</span>
+            </label>
+            <div className="training-block-hours">
+              <select
+                aria-label="Afternoon start"
+                value={blocks.afternoon_start}
+                disabled={locked}
+                onChange={(e) => updateBlocks({ ...blocks, afternoon_start: Number(e.target.value) })}
+              >
+                {hours.filter((h) => h >= 13 * 60 && h <= 16 * 60).map((h) => (
+                  <option key={h} value={h}>{clockOf(h)}</option>
+                ))}
+              </select>
+              <span>to</span>
+              <select
+                aria-label="Afternoon end"
+                value={blocks.afternoon_end}
+                disabled={locked}
+                onChange={(e) => updateBlocks({ ...blocks, afternoon_end: Number(e.target.value) })}
+              >
+                {hours.filter((h) => h >= 15 * 60 && h <= 18 * 60).map((h) => (
+                  <option key={h} value={h}>{clockOf(h)}</option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          <div className={`training-block-edit ${blocks.extra_enabled ? "" : "dim"}`}>
+            <label className="block-title">
+              <span>Extra session</span>
+              <span className="muted small">{blocks.extra_enabled ? formatBlockRange(blocks.extra_start, blocks.extra_end) : "Optional · Off"}</span>
+            </label>
+            <div className="training-block-hours">
+              <select
+                aria-label="Extra start"
+                value={blocks.extra_start}
+                disabled={locked || !blocks.extra_enabled}
+                onChange={(e) => updateBlocks({ ...blocks, extra_start: Number(e.target.value) })}
+              >
+                {hours.filter((h) => h >= 17 * 60 && h <= 20 * 60).map((h) => (
+                  <option key={h} value={h}>{clockOf(h)}</option>
+                ))}
+              </select>
+              <span>to</span>
+              <select
+                aria-label="Extra end"
+                value={blocks.extra_end}
+                disabled={locked || !blocks.extra_enabled}
+                onChange={(e) => updateBlocks({ ...blocks, extra_end: Number(e.target.value) })}
+              >
+                {hours.filter((h) => h >= 18 * 60 && h <= 22 * 60).map((h) => (
+                  <option key={h} value={h}>{clockOf(h)}</option>
+                ))}
+              </select>
+            </div>
+          </div>
+        </div>
+        {blockError && <p className="error small" style={{ margin: 0 }}>{blockError}</p>}
+      </section>
+
       <table className="plan-grid">
         <thead>
           <tr>
@@ -376,24 +572,43 @@ function PlanTab({
           </tr>
         </thead>
         <tbody>
-          {SLOT_NAMES.map((slot, s) => (
-            <tr key={slot}>
-              <th>{slot}</th>
-              {view.schedule.map((day, d) => {
-                const cur = day[s];
-                return (
-                  <td key={d} className={`session f-${family(cur)}`} data-tip={sessionTip(sessions.get(cur))}>
-                    <select value={cur} disabled={locked} onChange={(e) => change({ kind: "session", day: d, slot: s, session: e.target.value as Session })}>
-                      {view.sessions.map((x) => (
-                        <option key={x.session} value={x.session}>
-                          {x.name}
-                        </option>
-                      ))}
-                    </select>
-                  </td>
-                );
-              })}
-            </tr>
+          {slotMeta.map(({ idx: s, label: slotLabel, range, disabled: slotOff }) => (
+            <Fragment key={s}>
+              {s === 1 && (
+                <tr className="break-row">
+                  <th>
+                    Free &amp; easy
+                    <div className="small muted">{formatBlockRange(blocks.break_start, blocks.break_end)}</div>
+                  </th>
+                  <td colSpan={7}>Midday recovery, lunch, physio checks &amp; 1-on-1 talks</td>
+                </tr>
+              )}
+              <tr className={slotOff ? "extra-off" : ""}>
+                <th>
+                  {slotLabel}
+                  <div className="small muted">{range}</div>
+                </th>
+                {view.schedule.map((day, d) => {
+                  const cur = day[s];
+                  return (
+                    <td key={d} className={`session f-${family(slotOff ? "rest" : cur)}`} data-tip={slotOff ? "Enable the optional extra session above to schedule evening work." : sessionTip(sessions.get(cur))}>
+                      <select
+                        value={cur}
+                        disabled={locked || slotOff}
+                        aria-label={`${DAY_NAMES[d]} ${slotLabel}`}
+                        onChange={(e) => change({ kind: "session", day: d, slot: s, session: e.target.value as Session })}
+                      >
+                        {view.sessions.map((x) => (
+                          <option key={x.session} value={x.session}>
+                            {x.name}
+                          </option>
+                        ))}
+                      </select>
+                    </td>
+                  );
+                })}
+              </tr>
+            </Fragment>
           ))}
         </tbody>
       </table>
@@ -419,32 +634,68 @@ function PlanTab({
         </span>
       </div>
 
-      <h3>Match rules</h3>
-      <div className="row">
-        <label className="check" data-tip="Players who played 45 minutes or more do recovery the day after a match.">
+      <h3>Matchday microcycle &amp; load rules</h3>
+      <div className="training-rules-grid">
+        <label className="check" data-tip="Automatically adapts each week around matchdays (-2MD opponent prep, -1MD sharpness, +1MD recovery/top-up, +2MD rest day).">
           <input
             type="checkbox"
-            checked={view.rules.recover_after_match}
+            checked={rules.microcycle_auto}
             disabled={locked}
-            onChange={(e) => change({ kind: "rules", rules: { ...view.rules, recover_after_match: e.target.checked } })}
+            onChange={(e) => change({ kind: "rules", rules: { ...rules, microcycle_auto: e.target.checked } })}
           />{" "}
-          Recover the day after a match
+          Auto-adapt microcycle to matchdays
         </label>
-        <label className="check" data-tip="Sessions heavier than 2.0 become team shape the day before a match.">
+        <label className="check" data-tip="Players who played 45 minutes or more do recovery on +1MD.">
           <input
             type="checkbox"
-            checked={view.rules.ease_before_match}
+            checked={rules.recover_after_match}
             disabled={locked}
-            onChange={(e) => change({ kind: "rules", rules: { ...view.rules, ease_before_match: e.target.checked } })}
+            onChange={(e) => change({ kind: "rules", rules: { ...rules, recover_after_match: e.target.checked } })}
           />{" "}
-          Ease off the day before a match
+          Starters recover (+1MD)
+        </label>
+        <label className="check" data-tip="On +1MD, fit non-starters (<45 min) run a ball mastery & match practice sharpness top-up while starters recover.">
+          <input
+            type="checkbox"
+            checked={rules.non_starter_topup}
+            disabled={locked || !rules.microcycle_auto}
+            onChange={(e) => change({ kind: "rules", rules: { ...rules, non_starter_topup: e.target.checked } })}
+          />{" "}
+          Non-starters sharpness top-up (+1MD)
+        </label>
+        <label className="check" data-tip="On +2MD (when next match is 4+ days away), give the squad a full rest day to clear jadedness.">
+          <input
+            type="checkbox"
+            checked={rules.auto_rest_day}
+            disabled={locked || !rules.microcycle_auto}
+            onChange={(e) => change({ kind: "rules", rules: { ...rules, auto_rest_day: e.target.checked } })}
+          />{" "}
+          Auto squad rest day (+2MD)
+        </label>
+        <label className="check" data-tip="Sessions heavier than 2.0 become team shape / set pieces on -1MD.">
+          <input
+            type="checkbox"
+            checked={rules.ease_before_match}
+            disabled={locked}
+            onChange={(e) => change({ kind: "rules", rules: { ...rules, ease_before_match: e.target.checked } })}
+          />{" "}
+          Ease off before match (-1MD)
+        </label>
+        <label className="check" data-tip="In 2+ match weeks, automatically lighten heavy afternoon fitness work to recovery.">
+          <input
+            type="checkbox"
+            checked={rules.auto_trim_congested}
+            disabled={locked || !rules.microcycle_auto}
+            onChange={(e) => change({ kind: "rules", rules: { ...rules, auto_trim_congested: e.target.checked } })}
+          />{" "}
+          Auto-trim heavy work in congested weeks
         </label>
         <label data-tip="Players below this condition only do recovery. Set to Off to train everyone.">
           Rest players below{" "}
           <select
-            value={view.rules.rest_below}
+            value={rules.rest_below}
             disabled={locked}
-            onChange={(e) => change({ kind: "rules", rules: { ...view.rules, rest_below: Number(e.target.value) } })}
+            onChange={(e) => change({ kind: "rules", rules: { ...rules, rest_below: Number(e.target.value) } })}
           >
             {[0, 60, 65, 70, 75, 80, 85, 90].map((v) => (
               <option key={v} value={v}>
@@ -454,32 +705,56 @@ function PlanTab({
           </select>
         </label>
       </div>
-      <p className="muted small">On match days only light sessions (load 1.0 or less) go ahead. These rules are never changed behind your back.</p>
+      <p className="muted small">
+        On match days only light sessions (load 1.0 or less) go ahead. Your microcycle adapts automatically around fixture dates while keeping your weekly plan intact.
+      </p>
 
       <h3>The next two weeks</h3>
       <div className="calendar-strip">
         {view.days.map((d) => (
-          <div key={d.date} className={`cal-day ${d.match_today ? "match" : ""}`}>
+          <div key={d.date} className={`cal-day ${d.match_today ? "match" : ""} ${d.rest_day ? "rest-day" : ""}`}>
             <div className="cal-date">
               <strong>{niceDate(d.date, false)}</strong>
-              {d.match_today && <span className="tag warn">v {d.match_today}</span>}
+              <span className="row tight" style={{ gap: 4 }}>
+                {d.md_tag && (
+                  <span className={`md-tag ${d.md_tag === "MD" ? "is-md" : d.rest_day ? "is-rest" : ""}`}>{d.md_tag}</span>
+                )}
+                {d.match_today && <span className="tag warn">v {d.match_today}</span>}
+              </span>
             </div>
-            {d.sessions.map((s, i) => {
-              const why = d.changed.find(([k]) => k === i)?.[1];
-              if (s === "rest" && !why) return null;
-              return (
-                <div
-                  key={i}
-                  className={`cal-session f-${family(s)} ${why ? "changed" : ""}`}
-                  data-tip={why ? `${why}: changed from the weekly plan` : sessionTip(sessions.get(s))}
-                >
-                  {why && s === "rest" ? (d.match_today ? "Match" : "Off") : sessions.get(s)?.name}
-                </div>
-              );
-            })}
+            {d.rest_day ? (
+              <div className="cal-session f-easy changed" data-tip="Full squad rest day on +2MD to clear jadedness">
+                Squad rest day (+2MD)
+              </div>
+            ) : (
+              d.sessions.map((s, i) => {
+                const why = d.changed.find(([k]) => k === i)?.[1];
+                if (s === "rest" && !why) return null;
+                if (s === "rest" && why === "Optional extra block off") return null;
+                return (
+                  <div
+                    key={i}
+                    className={`cal-session f-${family(s)} ${why ? "changed" : ""}`}
+                    data-tip={why ? `${why}: adapted from the weekly plan` : sessionTip(sessions.get(s))}
+                  >
+                    {why && s === "rest" ? (d.match_today ? "Match" : "Off") : sessions.get(s)?.name}
+                  </div>
+                );
+              })
+            )}
             {d.after_match && (
-              <div className="cal-session f-easy changed" data-tip="Players who played yesterday do recovery">
+              <div className="cal-session f-easy changed" data-tip="Players who played 45+ mins yesterday do recovery">
                 Starters recover
+              </div>
+            )}
+            {d.non_starter_topup && (
+              <div className="cal-session f-technical changed" data-tip="Fit non-starters (<45 mins) run a ball mastery & match practice sharpness top-up">
+                Non-starters top-up
+              </div>
+            )}
+            {d.congested && !d.match_today && (
+              <div className="small muted" style={{ fontSize: 10 }}>
+                Congested week
               </div>
             )}
             <Meter value={d.load} max={9} tone={d.load > 6 ? "low" : d.load > 3.5 ? "mid" : "high"} tip={`Load ${d.load.toFixed(1)}`} />

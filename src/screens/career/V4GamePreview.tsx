@@ -2,13 +2,20 @@ import { useEffect, useMemo, useState } from "react";
 import type {
   CareerHeader,
   CompetitionDetail,
+  DailyBlocks,
   FinanceView,
   FixtureRow,
   LeagueStats,
   PlayerProfile,
+  Session,
+  SessionInfo,
   TableView,
+  TeamIntensity,
+  TrainingChange,
+  TrainingRules,
   TrainingView,
 } from "../../types";
+import type { AgendaView, Preset, Routine } from "../../agenda/types";
 import type { ClubPage } from "../../recruitment/types";
 import type { InboxView } from "../../inbox/types";
 import type { NewsFeed } from "../../officeTypes";
@@ -27,8 +34,73 @@ import Crest from "../../components/Crest";
 import PortalV4, { type PortalV4PreviewBundle } from "./PortalV4";
 import PreMatch from "./PreMatch";
 import HeadersPreview from "../../themelab/HeadersPreview";
+import RoutineSetup from "../../agenda/RoutineSetup";
+import TrainingPanel from "./TrainingPanel";
+import {
+  DEFAULT_DAILY_BLOCKS,
+  DEFAULT_TRAINING_RULES,
+  SESSION_LOAD_MAP,
+  applyPresetToCards,
+  buildManagerRoutineCards,
+  computeMicrocycleDays,
+  patchRoutineCard,
+} from "../../agenda/routineHelpers";
 import type { Tab } from "./CareerScreen";
 import { backdropForTab } from "./v4BroadcastHelpers";
+
+const PREVIEW_SESSIONS: SessionInfo[] = [
+  { session: "rest", name: "Rest", description: "No training. Players recover at the normal rate.", load: 0.0, units: [] },
+  { session: "recovery", name: "Recovery", description: "Pool, stretching and massage. Restores condition faster than rest.", load: 0.2, units: [] },
+  { session: "endurance", name: "Endurance", description: "Long runs and intervals.", load: 3.0, units: [] },
+  { session: "power", name: "Power", description: "Gym and contact work.", load: 2.5, units: [] },
+  { session: "speed", name: "Speed", description: "Sprints and agility ladders.", load: 2.8, units: [] },
+  { session: "ball_mastery", name: "Ball mastery", description: "Touch, passing and close control.", load: 2.0, units: [] },
+  { session: "finishing", name: "Finishing", description: "Shooting, heading and shot-stopping.", load: 2.0, units: [] },
+  { session: "defending", name: "Defending", description: "Tackling, marking and positioning.", load: 2.0, units: [] },
+  { session: "attacking_play", name: "Attacking play", description: "Movement, crossing and final passes.", load: 2.0, units: [] },
+  { session: "shape", name: "Team shape", description: "Walk-throughs of the team's formation.", load: 1.4, units: [] },
+  { session: "game_reading", name: "Game reading", description: "Video and scenario work.", load: 0.6, units: [] },
+  { session: "set_pieces", name: "Set pieces", description: "Corners and free kicks.", load: 1.0, units: [] },
+  { session: "match_practice", name: "Practice match", description: "Eleven against eleven.", load: 3.0, units: [] },
+  { session: "opponent_review", name: "Opponent review", description: "Study of the next opponent.", load: 0.4, units: [] },
+  { session: "team_bonding", name: "Team bonding", description: "Light social session.", load: 0.5, units: [] },
+];
+
+const PREVIEW_SCHEDULE_PRESETS: Record<string, Session[][]> = {
+  standard: [
+    ["endurance", "ball_mastery", "rest"],
+    ["shape", "finishing", "rest"],
+    ["speed", "defending", "team_bonding"],
+    ["attacking_play", "match_practice", "rest"],
+    ["game_reading", "set_pieces", "rest"],
+    ["opponent_review", "shape", "rest"],
+    ["recovery", "rest", "rest"],
+  ],
+  congested: [
+    ["recovery", "game_reading", "rest"],
+    ["shape", "set_pieces", "rest"],
+    ["opponent_review", "recovery", "rest"],
+    ["recovery", "ball_mastery", "rest"],
+    ["shape", "game_reading", "rest"],
+    ["opponent_review", "set_pieces", "rest"],
+    ["recovery", "rest", "rest"],
+  ],
+  tactical: [
+    ["shape", "game_reading", "rest"],
+    ["defending", "shape", "rest"],
+    ["endurance", "match_practice", "rest"],
+    ["attacking_play", "set_pieces", "rest"],
+    ["shape", "game_reading", "team_bonding"],
+    ["opponent_review", "set_pieces", "rest"],
+    ["recovery", "rest", "rest"],
+  ],
+};
+
+const PREVIEW_MATCHES: Record<string, string> = {
+  "2026-03-15": "MRY",
+  "2026-03-21": "AVL",
+  "2026-03-24": "BAR",
+};
 
 const SAMPLE_FIXTURE: FixtureRow = {
   id: 901,
@@ -425,12 +497,106 @@ const SAMPLE_PREVIEW_BUNDLE: PortalV4PreviewBundle = {
 export default function V4GamePreview({ onBackToThemeLab }: { onBackToThemeLab: () => void }) {
   const [prefs, savePrefs] = usePrefs();
   const [tab, setTab] = useState<Tab>("home");
-  const [showHeaders, setShowHeaders] = useState(false);
+  const [previewMode, setPreviewMode] = useState<"portal" | "routines" | "training" | "headers">("portal");
   const [entityModal, setEntityModal] = useState<"club" | "league" | "player" | null>(null);
   const [modalTab, setModalTab] = useState<string>("overview");
   const [optionsOpen, setOptionsOpen] = useState(false);
   const [preMatchOpen, setPreMatchOpen] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
+
+  // Live stateful preview for Manager Routines & Training Microcycles
+  const [routineCards, setRoutineCards] = useState(() => buildManagerRoutineCards(true, true));
+  const [dailyBlocks, setDailyBlocks] = useState<DailyBlocks>(DEFAULT_DAILY_BLOCKS);
+  const [trainingPlanKey, setTrainingPlanKey] = useState<string | null>("standard");
+  const [trainingSchedule, setTrainingSchedule] = useState<Session[][]>(() => PREVIEW_SCHEDULE_PRESETS.standard.map((d) => [...d]));
+  const [trainingIntensity, setTrainingIntensity] = useState<TeamIntensity>("normal");
+  const [trainingRules, setTrainingRules] = useState<TrainingRules>(DEFAULT_TRAINING_RULES);
+  const [trainingDelegate, setTrainingDelegate] = useState(false);
+
+  const previewAgendaView = useMemo<AgendaView>(
+    () =>
+      ({
+        active: true,
+        routine_cards: routineCards,
+        presets: [
+          ["recommended", "Recommended", "Balanced manager routine with auto-trim in busy weeks and window boost."],
+          ["hands_on", "Hands-on", "You personally attend every presser, staff, squad, and board session."],
+          ["light", "Light", "Essentials only; assistant covers routine press and regular check-ins."],
+          ["off", "All off", "Clear all recurring routines from your diary."],
+        ] as [Preset, string, string][],
+      }) as unknown as AgendaView,
+    [routineCards],
+  );
+
+  const previewTrainingView = useMemo<TrainingView>(() => {
+    const days = computeMicrocycleDays({
+      startDate: "2026-03-14",
+      daysCount: 14,
+      matches: PREVIEW_MATCHES,
+      schedule: trainingSchedule,
+      intensity: trainingIntensity,
+      rules: trainingRules,
+      dailyBlocks,
+      sessionLoads: SESSION_LOAD_MAP,
+    });
+    return {
+      editable: true,
+      delegate: trainingDelegate,
+      plan: trainingPlanKey,
+      plan_name: trainingPlanKey === "congested" ? "Busy fixture list" : trainingPlanKey === "tactical" ? "Tactical focus" : trainingPlanKey === "standard" ? "Standard week" : "Custom plan",
+      presets: [
+        ["standard", "Standard week", "A balanced week of fitness, ball work and tactics."],
+        ["congested", "Busy fixture list", "Light sessions for weeks with two or more matches."],
+        ["tactical", "Tactical focus", "Shape, game reading and set pieces."],
+      ],
+      schedule: trainingSchedule,
+      intensity: trainingIntensity,
+      rules: trainingRules,
+      daily_blocks: dailyBlocks,
+      baseline: 3.1,
+      sessions: PREVIEW_SESSIONS,
+      days,
+      quality: [
+        ["fitness", 84],
+        ["technical", 89],
+        ["tactical", 92],
+        ["goalkeeping", 80],
+      ],
+      assignments: [],
+      coaches: [],
+      players: SAMPLE_PREVIEW_BUNDLE.training?.players ?? [],
+      familiarity: [["4-3-3", 0.91]],
+      formation: "4-3-3",
+      cohesion: 0.84,
+      set_pieces_drilled: 2,
+      prepared: true,
+      reports: [],
+      drilled: { in_possession: 0.88, out_of_possession: 0.85, pressing: 0.91, build_up: 0.87, transition: 0.84, set_pieces: 0.82 },
+      complexity: 68,
+      capacity: 80,
+      learning: 1.08,
+    };
+  }, [trainingSchedule, trainingIntensity, trainingRules, dailyBlocks, trainingDelegate, trainingPlanKey]);
+
+  const handlePreviewTrainingChange = (c: TrainingChange) => {
+    if (c.kind === "daily_blocks") {
+      setDailyBlocks(c.blocks);
+    } else if (c.kind === "rules") {
+      setTrainingRules(c.rules);
+    } else if (c.kind === "intensity") {
+      setTrainingIntensity(c.intensity);
+    } else if (c.kind === "delegate") {
+      setTrainingDelegate(c.on);
+    } else if (c.kind === "preset" && PREVIEW_SCHEDULE_PRESETS[c.key]) {
+      setTrainingPlanKey(c.key);
+      setTrainingSchedule(PREVIEW_SCHEDULE_PRESETS[c.key].map((d) => [...d]));
+      setTrainingDelegate(false);
+    } else if (c.kind === "session") {
+      setTrainingSchedule((prev) => prev.map((row, di) => (di === c.day ? row.map((s, si) => (si === c.slot ? c.session : s)) : row)));
+      setTrainingPlanKey(null);
+      setTrainingDelegate(false);
+    }
+  };
 
   useEffect(() => {
     if (prefs.uiVersion !== "v4") {
@@ -526,10 +692,10 @@ export default function V4GamePreview({ onBackToThemeLab }: { onBackToThemeLab: 
                       <button
                         key={id}
                         type="button"
-                        className={`v3-pillar-btn ${!showHeaders && tab === id ? "active" : ""}`}
+                        className={`v3-pillar-btn ${(id === "training" ? previewMode === "training" : previewMode === "portal" && tab === id) ? "active" : ""}`}
                         onClick={() => {
-                          setShowHeaders(false);
                           setTab(id);
+                          setPreviewMode(id === "training" ? "training" : "portal");
                         }}
                       >
                         {label}
@@ -537,8 +703,15 @@ export default function V4GamePreview({ onBackToThemeLab }: { onBackToThemeLab: 
                     ))}
                     <button
                       type="button"
-                      className={`v3-pillar-btn ${showHeaders ? "active" : ""}`}
-                      onClick={() => setShowHeaders(true)}
+                      className={`v3-pillar-btn ${previewMode === "routines" ? "active" : ""}`}
+                      onClick={() => setPreviewMode("routines")}
+                    >
+                      Routines
+                    </button>
+                    <button
+                      type="button"
+                      className={`v3-pillar-btn ${previewMode === "headers" ? "active" : ""}`}
+                      onClick={() => setPreviewMode("headers")}
                     >
                       Entity Headers
                     </button>
@@ -611,8 +784,22 @@ export default function V4GamePreview({ onBackToThemeLab }: { onBackToThemeLab: 
             </header>
 
             <main className="content">
-              {showHeaders ? (
+              {previewMode === "headers" ? (
                 <HeadersPreview ratingScale={prefs.attrScale === "20" ? "20" : "100"} />
+              ) : previewMode === "routines" ? (
+                <RoutineSetup
+                  view={previewAgendaView}
+                  onSet={(r: Routine) => setRoutineCards((prev) => patchRoutineCard(prev, r, true))}
+                  onPreset={(p: Preset) => setRoutineCards((prev) => applyPresetToCards(prev, p, true))}
+                  dailyBlocks={dailyBlocks}
+                  onDailyBlocks={setDailyBlocks}
+                />
+              ) : previewMode === "training" ? (
+                <TrainingPanel
+                  refresh={0}
+                  previewView={previewTrainingView}
+                  onPreviewChange={handlePreviewTrainingChange}
+                />
               ) : (
                 <>
                   {toast && (
@@ -629,7 +816,9 @@ export default function V4GamePreview({ onBackToThemeLab }: { onBackToThemeLab: 
                     refresh={0}
                     onTab={(t) => {
                       setTab(t);
-                      if (t !== "home") {
+                      if (t === "training") {
+                        setPreviewMode("training");
+                      } else if (t !== "home") {
                         setToast(`Live V4 Backdrop switched to ${backdropForTab(t)} for "${t}". Click "Matchday →" to inspect the 3D Pre-Match Studio modal.`);
                       } else {
                         setToast(null);

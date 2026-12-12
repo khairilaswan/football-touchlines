@@ -3119,10 +3119,26 @@ export type TrainingUnit = "keepers" | "back_line" | "front_line";
 export type TeamIntensity = "light" | "normal" | "hard";
 export type PlayerLoad = "rest" | "light" | "normal" | "extra";
 
+export interface DailyBlocks {
+  morning_start: number;
+  morning_end: number;
+  break_start: number;
+  break_end: number;
+  afternoon_start: number;
+  afternoon_end: number;
+  extra_start: number;
+  extra_end: number;
+  extra_enabled: boolean;
+}
+
 export interface TrainingRules {
   recover_after_match: boolean;
   ease_before_match: boolean;
   rest_below: number;
+  microcycle_auto?: boolean;
+  non_starter_topup?: boolean;
+  auto_rest_day?: boolean;
+  auto_trim_congested?: boolean;
 }
 
 export interface SessionInfo {
@@ -3140,6 +3156,10 @@ export interface DayPlan {
   match_today: string | null;
   after_match: boolean;
   load: number;
+  md_tag?: string | null;
+  non_starter_topup?: boolean;
+  rest_day?: boolean;
+  congested?: boolean;
 }
 
 export interface CoachRow {
@@ -3200,6 +3220,7 @@ export interface TrainingView {
   schedule: Session[][];
   intensity: TeamIntensity;
   rules: TrainingRules;
+  daily_blocks?: DailyBlocks;
   baseline: number;
   sessions: SessionInfo[];
   days: DayPlan[];
@@ -3234,6 +3255,7 @@ export type TrainingChange =
   | { kind: "preset"; key: string }
   | { kind: "intensity"; intensity: TeamIntensity }
   | { kind: "rules"; rules: TrainingRules }
+  | { kind: "daily_blocks"; blocks: DailyBlocks }
   | { kind: "delegate"; on: boolean }
   | { kind: "coaches"; category: TrainingCategory; staff: Id[] | null }
   | { kind: "player_load"; player: Id; load: PlayerLoad }

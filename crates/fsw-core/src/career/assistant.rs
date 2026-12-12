@@ -2211,9 +2211,16 @@ fn cadence_words(c: agenda::Cadence) -> String {
     const DAYS: [&str; 7] = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
     match c {
         agenda::Cadence::Weekly { weekday } => format!("every {}", DAYS[usize::from(weekday.min(6))]),
+        agenda::Cadence::WeeklyIfQuiet { weekday } => format!("{} if quiet for 7 days", DAYS[usize::from(weekday.min(6))]),
         agenda::Cadence::Fortnightly { weekday } => format!("every other {}", DAYS[usize::from(weekday.min(6))]),
+        agenda::Cadence::TwiceMonthly => "twice a month".into(),
         agenda::Cadence::Monthly => "monthly".into(),
-        agenda::Cadence::PreMatch => "the day before each match".into(),
+        agenda::Cadence::PreMatch => "the day before each match (-1MD)".into(),
+        agenda::Cadence::MatchPrep => "1–2 days before each match (-2/-1MD)".into(),
+        agenda::Cadence::PostMatch => "the day after each match (+1MD)".into(),
+        agenda::Cadence::PostMatchReview => "the day after each match (+1MD review)".into(),
+        agenda::Cadence::MatchDay => "on match days".into(),
+        agenda::Cadence::Milestones => "at key season & signing milestones".into(),
     }
 }
 

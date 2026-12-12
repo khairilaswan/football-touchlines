@@ -830,13 +830,16 @@ pub fn infer_classic_cue(
 pub fn cue_for_topic(topic: agenda::Topic) -> Option<ScreenCue> {
     let (target, reason) = match topic {
         agenda::Topic::TrainingReview => ("training", "Reviewing training & workload"),
-        agenda::Topic::Recruitment => ("recruitment", "Reviewing scouting & recruitment"),
-        agenda::Topic::Medical => ("page:medical", "Medical room update"),
+        agenda::Topic::Recruitment | agenda::Topic::WindowStrategy => ("recruitment", "Reviewing scouting & recruitment"),
+        agenda::Topic::Medical | agenda::Topic::MatchDebrief => ("page:medical", "Medical room & recovery update"),
         agenda::Topic::Facilities => ("facilities", "Reviewing facility plans"),
         agenda::Topic::AskFunds => ("page:finances", "Reviewing club budgets"),
         agenda::Topic::Progress | agenda::Topic::Ambitions => ("board", "Reviewing board objectives"),
         agenda::Topic::SetTargets => ("tables", "Reviewing league standings & targets"),
-        agenda::Topic::Rally => ("fixtures", "Looking ahead to the upcoming fixtures"),
+        agenda::Topic::Rally | agenda::Topic::GamePlan | agenda::Topic::MatchPrepBrief => ("fixtures", "Looking ahead to the upcoming fixtures"),
+        agenda::Topic::MatchReview => ("fixtures", "Reviewing the last match"),
+        agenda::Topic::LeadershipCheck => ("squad", "Checking in with the leadership group"),
+        agenda::Topic::YouthPathway => ("academy", "Reviewing academy & youth pathway"),
         _ => return None,
     };
     Some(ScreenCue {
