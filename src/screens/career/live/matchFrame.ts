@@ -25,7 +25,23 @@ export function sampleMatch(pitch: Pitch, data: ArrayLike<number>, periods: Peri
     const pair = k - ((k - 3) % 2);
     // A dismissal is a pair of sentinels, not a run to the corner flag.
     if (k >= 3 && absent(f1, pair)) return a / 10;
-    return (a + (at(f1, k) - a) * t) / 10;
+    const b = at(f1, k);
+    const delta = b - a;
+    if (!delta || !t) return a / 10;
+    // Monotone cubic Hermite interpolation rounds the 10 Hz track without
+    // overshooting a turn, a rebound or the height of a shot. Keep the
+    // observed positions exactly at each tick. Cut between restarts.
+    const limit = k >= 3 ? 16 : 55;
+    if (Math.abs(delta) > limit) return a / 10;
+    const tangent = (i: number, step: number) => {
+      if (i < 0 || i >= total || (k >= 3 && absent(i, pair))) return delta;
+      const adjacent = step < 0 ? a - at(i, k) : at(i, k) - b;
+      if (Math.abs(adjacent) > limit || adjacent * delta <= 0) return 0;
+      return (2 * adjacent * delta) / (adjacent + delta);
+    };
+    const m0 = tangent(f0 - 1, -1),
+      m1 = tangent(f1 + 1, 1);
+    return (a + delta * t + t * (1 - t) * ((1 - t) * (m0 - delta) + t * (delta - m1))) / 10;
   };
   const bm = fx(lerp(0)),
     bym = fy(lerp(1)),
@@ -216,7 +232,11 @@ export function tacticalFrame(frame: MatchFrame, view: BlockView, side: number, 
       to = coords[slots.indexOf(target)];
     if (!from || !to) continue;
     const colour =
-      kind === "reckless" || kind === "rough_up" ? "rgba(239,68,68,.85)" : kind === "provoke" ? "rgba(250,204,21,.88)" : "rgba(56,189,248,.85)";
+      kind === "reckless" || kind === "rough_up"
+        ? "rgba(239,68,68,.85)"
+        : kind === "provoke"
+          ? "rgba(250,204,21,.88)"
+          : "rgba(56,189,248,.85)";
     links.push({ from, to, colour });
   }
   return { blocks, lines, links };

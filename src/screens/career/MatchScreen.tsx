@@ -31,7 +31,7 @@ import TapeThumbnail from "../../talk/TapeThumbnail";
 import { kitsClash, resolveAwayKit } from "./live/kitColors";
 import { api } from "../../api";
 
-const SPEEDS = [1, 4, 8, 16, 32];
+const SPEEDS = [0.5, 1, 4, 8, 16, 32];
 
 function clockAt(replay: Replay, frame: number): string {
   const marks = replay.periods;

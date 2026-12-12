@@ -4,129 +4,74 @@ import type { LiveStart, PlayedMatch } from "../../../../types";
 
 type Venue = Pick<PlayedMatch, "home" | "away" | "stadium" | "visuals"> & Pick<LiveStart, "attendance" | "away_attendance">;
 
-// Each cell depicts one supporter, with the same person cheering in the
-// lower half. Rows 0 and 1 wear home and travelling colours respectively.
-function supporters(home: string, away: string) {
-  const rng = randomStream(444);
-  return texture(1024, 1024, (g) => {
-    for (let row = 0; row < 4; row++)
-      for (let i = 0; i < 16; i++) {
-        const team = row === 1 ? away : home;
-        const choices = [team, team, team, team, "#d1d5da", "#60636b", "#24293a", "#111a25", "#31446a", "#82553b", "#ffffff", "#424f55"];
-        const shirt = choices[Math.floor(rng() * choices.length)];
-        const skin = ["#743e26", "#ad653f", "#e0a676", "#d48759", "#edbf99"][Math.floor(rng() * 5)];
-        const hair = ["#201810", "#462816", "#191519", "#97724b", "#cec3b8"][Math.floor(rng() * 5)];
-        const dx = 3 * rng() - 1.5;
-        const scarf = rng() < 0.45;
-        for (let jump = 0; jump < 2; jump++) {
-          g.save();
-          g.translate(64 * i, 128 * (row + 4 * jump));
-          const oval = (x: number, y: number, w: number, h: number, fill: string) => {
-            g.beginPath();
-            g.ellipse(x, y, w, h, 0, 0, Math.PI * 2);
-            g.fillStyle = fill;
-            g.fill();
-          };
-          const box = (x: number, y: number, w: number, h: number, c: string) => {
-            g.fillStyle = c;
-            g.fillRect(x, y, w, h);
-          };
-          if (row > 1) {
-            const base = row === 2 ? home : away;
-            box(9, 68, 46, 57, base);
-            box(9, 68, 46, 57, "#0a13258c");
-            box(9, 69, 46, 4, "#ffffff20");
-            box(9, 110, 46, 10, "#10142780");
-          } else {
-            g.translate(dx, -10 * jump);
-            const jacket = g.createLinearGradient(12, 0, 50, 0);
-            jacket.addColorStop(0, "#171821");
-            jacket.addColorStop(0.32, shirt);
-            jacket.addColorStop(0.76, shirt);
-            jacket.addColorStop(1, "#131820");
-            g.fillStyle = jacket;
-            g.beginPath();
-            g.roundRect(14, 57, 36, 49, 11);
-            g.fill();
-            for (const sign of [-1, 1]) {
-              const hand = jump ? 26 : 92;
-              g.lineCap = "round";
-              g.strokeStyle = shirt;
-              g.lineWidth = 10;
-              g.beginPath();
-              g.moveTo(32 + sign * 13, 64);
-              g.lineTo(32 + sign * 23, jump ? 46 : 84);
-              g.lineTo(32 + sign * (jump ? 21 : 10), hand);
-              g.stroke();
-              oval(32 + sign * (jump ? 21 : 10), hand, 4, 5, skin);
-              oval(32 + sign * 10, 110, 8, 16, "#1c2231");
-              box(32 + sign * 10 - 6, 109, 12, 18, "#151723");
-            }
-            if (scarf) {
-              const y = jump ? 19 : 60;
-              box(10, y, 44, 8, team);
-              for (let x = 11; x < 54; x += 9) box(x, y, 3, 8, "#efeddf");
-            }
-            oval(32, 48, 9, 12, skin);
-            oval(32, 42, 10, 7, hair);
-            box(24, 50, 5, 2, "#422b25");
-            box(35, 50, 5, 2, "#422b25");
-            box(29, 55, 6, 2, "#633329");
-            const shadow = g.createLinearGradient(0, 41, 0, 128);
-            shadow.addColorStop(0, "#01050d00");
-            shadow.addColorStop(1, "#01050dad");
-            g.globalCompositeOperation = "source-atop";
-            g.fillStyle = shadow;
-            g.fillRect(0, 35, 62, 92);
-            g.globalCompositeOperation = "source-over";
-          }
-          g.restore();
-        }
-      }
-  });
-}
-
-function crowd(scene: T.Scene, venue: Venue, people: T.Matrix4[], attributes: number[]) {
+// One draw call for the occupied seats. The red fabric mask in the atlas
+// takes the local team's colours without tinting faces or neutral clothing.
+function crowd(scene: T.Scene, venue: Venue, people: T.Matrix4[], attributes: number[], image: HTMLImageElement) {
   const clock = { value: 0 },
     cheer = { value: -1 },
     energy = { value: 0 };
   const geo = new T.PlaneGeometry(1, 1).translate(0, 0.5, 0);
   geo.setAttribute("seat", new T.InstancedBufferAttribute(new Float32Array(attributes), 4));
-  const mat = new T.MeshBasicMaterial({ map: supporters(venue.home.kit_primary, venue.away.kit_primary), alphaTest: 0.35, side: T.DoubleSide });
-  mat.onBeforeCompile = (shader) => {
-    Object.assign(shader.uniforms, { clock, cheer, energy });
-    shader.vertexShader =
-      "attribute vec4 seat; uniform float clock, cheer, energy;\n" +
-      shader.vertexShader
+  const map = new T.Texture(image);
+  map.colorSpace = T.SRGBColorSpace;
+  map.needsUpdate = true;
+  const mat = new T.MeshBasicMaterial({ map, alphaTest: 0.44, side: T.DoubleSide });
+  mat.onBeforeCompile = (s) => {
+    Object.assign(s.uniforms, {
+      clock,
+      cheer,
+      energy,
+      home: { value: new T.Color(venue.home.kit_primary) },
+      away: { value: new T.Color(venue.away.kit_primary) },
+    });
+    s.vertexShader =
+      "attribute vec4 seat; uniform float clock, cheer, energy; varying vec3 fan;\n" +
+      s.vertexShader
         .replace(
           "#include <uv_vertex>",
           `#include <uv_vertex>
-        float phase = seat.z * 71.;
-        float activeFan = 1. - step(1.5, seat.y);
-        float celebration = (1. - step(.5,abs(cheer-seat.y))) * energy;
-        float wave = sin(clock * 2.3 + phase);
-        float up = activeFan * step(.925, seat.z + celebration + wave*.07);
-        vMapUv = (vec2(seat.x,7.-seat.y-up*4.) + uv*.965 + .0175) / vec2(16.,8.);`,
+      float phase=seat.z*79.;
+      float wave=sin(clock*1.74+phase);
+      float goal=(1.-step(.5,abs(cheer-seat.y)))*energy;
+      float stand = smoothstep(.92,1.,seat.z + .10*wave + goal*.98);
+      vec2 cell=vec2(mod(seat.x,8.),2.-floor(seat.x/8.));
+      vec2 localUV=vec2(mix(uv.x,1.-uv.x,step(.5,fract(seat.z*11.))),uv.y);
+      vMapUv=(cell+localUV*vec2(.942,.96)+vec2(.029,.02))/vec2(8.,3.);
+      fan=vec3(seat.y,seat.w,uv.y);`,
         )
         .replace(
           "#include <begin_vertex>",
           `#include <begin_vertex>
-        transformed.x += activeFan * .055 * wave * uv.y;
-        transformed.y += activeFan * (.025 * wave + up * (.075 + .12 * abs(sin(clock*5.+phase)))) * uv.y;`,
+      transformed.x+=.032*wave;
+      transformed.y+=.017*wave+stand*(.12+.11*abs(sin(clock*5.+phase)));`,
         );
+    s.fragmentShader =
+      "varying vec3 fan; uniform vec3 home,away;\n" +
+      s.fragmentShader.replace(
+        "#include <map_fragment>",
+        `
+      #include <map_fragment>
+      vec3 fabric=diffuseColor.rgb;
+      float red=smoothstep(.02,.1,fabric.r-3.2*fabric.g)*smoothstep(.01,.06,fabric.r-fabric.b);
+      vec3 colour=mix(home,away,fan.x);
+      diffuseColor.rgb=mix(fabric,colour*(fabric.r*1.45+.012),red);
+      diffuseColor.rgb*=vec3(.92,.97,1.1)*fan.y*(.24+.76*smoothstep(.08,.72,fan.z));
+      diffuseColor.a*=smoothstep(.0,.16,fan.z);`,
+      );
   };
   const mesh = new T.InstancedMesh(geo, mat, people.length);
-  const tint = new T.Color();
-  people.forEach((m, i) => {
-    mesh.setMatrixAt(i, m);
-    const v = attributes[i * 4 + 3];
-    mesh.setColorAt(i, tint.setRGB(v * 0.96, v * 0.98, v * 1.06));
-  });
-  scene.add(mesh);
-  return (time: number, team: number, goalAge: number) => {
+  people.forEach((m, i) => mesh.setMatrixAt(i, m));
+  if (people.length) scene.add(mesh);
+  else {
+    mesh.dispose();
+    geo.dispose();
+    map.dispose();
+    mat.dispose();
+  }
+  return (time: number, team: number, age: number) => {
     clock.value = time;
     cheer.value = team;
-    energy.value = T.MathUtils.clamp((6 - goalAge) * 0.38, 0, 1);
+    energy.value = T.MathUtils.smoothstep(age, 0, 0.45) * (1 - T.MathUtils.smoothstep(age, 3, 6));
   };
 }
 
@@ -152,7 +97,7 @@ function sign(text: string, bg: string, fg: string, led = false) {
 
 /** Straight bays and radial corner bays meet at the same tangent. Distances
  * are measured from the front row, so terraces widen towards the roof. */
-export function buildStands(scene: T.Scene, venue: Venue, L: number, W: number, night: boolean) {
+export function buildStands(scene: T.Scene, venue: Venue, L: number, W: number, night: boolean, image: HTMLImageElement) {
   const { home, away, stadium, attendance, away_attendance } = venue;
   const random = randomStream(home.club_id + 29);
   const structure = new Blocks(),
@@ -213,7 +158,11 @@ export function buildStands(scene: T.Scene, venue: Venue, L: number, W: number, 
   bays.forEach(({ x, z, yaw, width, curve }, i) => {
     const c = Math.cos(yaw),
       s = Math.sin(yaw);
-    const pos = (u: number, y: number, d: number): [number, number, number] => [x + c * u + s * (radius + d), y, z - s * u + c * (radius + d)];
+    const pos = (u: number, y: number, d: number): [number, number, number] => [
+      x + c * u + s * (radius + d),
+      y,
+      z - s * u + c * (radius + d),
+    ];
     const span = (d: number) => (curve ? 2 * (radius + d) * Math.tan(Math.PI / 20) : width);
     function block(u: number, y: number, d: number, w: number, h: number, depth: number, colour: string, roll = 0, pitch = 0) {
       structure.add(...pos(u, y, d), w, h, depth, colour, yaw, roll, pitch);
@@ -221,6 +170,8 @@ export function buildStands(scene: T.Scene, venue: Venue, L: number, W: number, 
     const visitors = (i - awayStart + bays.length) % bays.length < Math.round(bays.length * awayShare);
     block(0, 0.58, -0.45, span(0) + 0.05, 1.36, 1.1, "#202938");
     block(0, 1.29, -1, span(-1) + 0.06, 0.09, 0.11, "#b8bdc1");
+    for (let k = -1; k <= 1; k++) block(k * span(0) * 0.4, 1.52, -0.89, 0.045, 0.54, 0.05, "#9ba1a5");
+    block(0, 1.78, -0.89, span(-0.89) + 0.07, 0.04, 0.05, "#b5b7b5");
     let roofY = 0,
       back = 0;
     for (let tier = 0; tier < (upper ? 2 : 1); tier++) {
@@ -249,12 +200,18 @@ export function buildStands(scene: T.Scene, venue: Venue, L: number, W: number, 
         const start = aisle ? (tunnel ? 4 : 1.48) : 0.14;
         for (let u = -w / 2 + start + 0.26; u < w / 2 - 0.18; u += 0.56) {
           const matrix = new T.Matrix4().makeRotationY(yaw + Math.PI);
-          matrix.scale(new T.Vector3(0.78, 1.73 + random() * 0.28, 1));
-          matrix.setPosition(...pos(u + (random() - 0.5) * 0.09, y, d + (random() - 0.5) * 0.13));
-          seats.push(matrix);
+          matrix.scale(new T.Vector3(0.565 + random() * 0.075, 0.97 + random() * 0.17, 1));
+          matrix.setPosition(...pos(u + (random() - 0.5) * 0.09, y + 0.35 + random() * 0.15, d + (random() - 0.5) * 0.13));
+
           const empty = random() > occupancy;
           const shade = (0.4 + random() * 0.6) * (1 - (0.5 * row) / rows) * (night ? 0.8 : 1);
-          attrs.push(Math.floor(random() * 16), (visitors ? 1 : 0) + (empty ? 2 : 0), random(), shade);
+          if (empty) {
+            block(u, y + 0.6, d + 0.12, 0.46, 0.48, 0.08, visitors ? away.kit_primary : homeColour);
+            block(u, y + 0.38, d, 0.45, 0.08, 0.36, "#222636");
+          } else {
+            seats.push(matrix);
+            attrs.push(Math.floor(random() * 24), visitors ? 1 : 0, random(), shade);
+          }
         }
       }
       back = depth + rows * 0.8;
@@ -303,6 +260,6 @@ export function buildStands(scene: T.Scene, venue: Venue, L: number, W: number, 
     }
   }
   details.build(scene, true);
-  structure.build(scene);
-  return crowd(scene, venue, seats, attrs);
+  structure.build(scene, true);
+  return crowd(scene, venue, seats, attrs, image);
 }

@@ -37,6 +37,7 @@ the background without academies.
 
 In a live career match or a full match replay, open **2D · Tactical** beside the playback
 controls. Pick **3D · Broadcast**, **3D · Touchline**, **3D · Behind goal** or **3D · Aerial**.
+For a close look at a shot, try **3D · Touchline** at **0.5×** in a full match replay.
 Switch views at any time, including while paused. The game remembers your last choice.
 Three.js loads on demand, works offline and requires WebGL 2. If the graphics context is
 unavailable or lost, the match continues in 2D.
@@ -46,6 +47,11 @@ Both views use the Rust match clock, events and recorded positions through
 animates the players from their movement and actions. Changing the camera cannot affect
 the result. New recordings include player appearance and ground details. Older recordings
 use generated defaults when those details are missing.
+
+The player mesh uses skeletal animation. The renderer estimates foot placement, turns,
+kicks and goalkeeper dives from each track. The crowd uses individual textured planes
+with team colours. The face, crowd and turf textures in `src/screens/career/live/three/maps`
+are generated artwork bundled with the game. They load when you choose a 3D camera.
 
 To check the integration, run `bun test src`, `pnpm build` and the two Rust regression tests.
 

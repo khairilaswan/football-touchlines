@@ -1137,6 +1137,8 @@ export interface HistoryView {
 }
 
 export interface MatchPlayer {
+  left_foot?: number;
+  right_foot?: number;
   id: Id;
   name: string;
   number: number;

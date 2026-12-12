@@ -41,9 +41,10 @@ export function useMatchView(match: LiveStart | PlayedMatch, pitch: Pitch | null
     };
     const resize = new ResizeObserver(() => redraw.current());
     import("./three/stadium")
-      .then(({ createStadium }) => {
+      .then(async ({ createStadium, loadStadiumArt }) => {
+        const art = await loadStadiumArt();
         if (cancelled) return;
-        view = createStadium(match, pitch, fallback);
+        view = createStadium(match, pitch, fallback, art);
         el.appendChild(view.canvas);
         resize.observe(el);
         setEngine(view);

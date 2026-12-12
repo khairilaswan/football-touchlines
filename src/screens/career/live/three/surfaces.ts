@@ -41,7 +41,11 @@ export class Blocks {
   }
   build(parent: T.Object3D, lit = false) {
     if (!this.transforms.length) return;
-    const mesh = new T.InstancedMesh(new T.BoxGeometry(), lit ? new T.MeshLambertMaterial() : new T.MeshBasicMaterial(), this.transforms.length);
+    const mesh = new T.InstancedMesh(
+      new T.BoxGeometry(),
+      lit ? new T.MeshLambertMaterial() : new T.MeshBasicMaterial(),
+      this.transforms.length,
+    );
     this.transforms.forEach((m, i) => {
       mesh.setMatrixAt(i, m);
       mesh.setColorAt(i, this.colours[i]);
@@ -50,3 +54,22 @@ export class Blocks {
     return mesh;
   }
 }
+
+// Let Vite fingerprint the offline assets. Decode before the first render so
+// a paused replay never shows empty textures or needs a second render loop.
+export async function loadStadiumArt() {
+  const [crowd, faces, turf] = await Promise.all(
+    [
+      new URL("./maps/crowd.webp", import.meta.url),
+      new URL("./maps/faces.webp", import.meta.url),
+      new URL("./maps/turf.webp", import.meta.url),
+    ].map(async (url) => {
+      const image = new Image();
+      image.src = url.href;
+      await image.decode();
+      return image;
+    }),
+  );
+  return { crowd, faces, turf };
+}
+export type StadiumArt = Awaited<ReturnType<typeof loadStadiumArt>>;
