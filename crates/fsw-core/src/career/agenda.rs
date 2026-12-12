@@ -2399,6 +2399,11 @@ fn fill_routines(world: &World, career: &mut Career) {
                 Attendance::Always => r.auto,
             };
             let id = push(career, date, slot, r.kind, invitees, false, true, auto_cover);
+            let tunnel_minute = if r.kind == Kind::MediaSpot && r.cadence == Cadence::MatchDay {
+                Some(ko_on(career, date).saturating_sub(25).clamp(DAY_START, DAY_END - 30))
+            } else {
+                None
+            };
             if let Some(e) = career.agenda.entries.iter_mut().find(|e| e.id == id) {
                 e.routine_key = Some(r.key.clone());
                 e.label = custom_label.or_else(|| Some(routine_title(r).to_string()));
@@ -2406,9 +2411,8 @@ fn fill_routines(world: &World, career: &mut Career) {
                 if let Some(p) = custom_place {
                     e.at = Some(p);
                 }
-                if r.kind == Kind::MediaSpot && r.cadence == Cadence::MatchDay {
-                    let ko = ko_on(career, date);
-                    e.minute = Some(ko.saturating_sub(25).clamp(DAY_START, DAY_END - 30));
+                if let Some(min) = tunnel_minute {
+                    e.minute = Some(min);
                 }
             }
         }
