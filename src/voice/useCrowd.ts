@@ -103,7 +103,7 @@ export function useCrowd({
     if (!c || from < 0 || frame <= from || !playing || quiet || frame - from > fps * 6) return;
     const tracked = !!track?.motion?.length;
     if (tracked && !fast) {
-      const moves = movesBetween(track?.moves, from, frame);
+      const moves = movesBetween(track?.moves, from, frame, fps);
       if (moves.some(m => m.left !== undefined)) c.sfx("kick");
       const states = track?.ball_state;
       if (states && moves.some(m => m.kind === "control" && m.slot > 0 && m.slot < 11 && m.frame > 0 &&

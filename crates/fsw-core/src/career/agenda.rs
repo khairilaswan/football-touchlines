@@ -3877,12 +3877,13 @@ pub fn hold(world: &mut World, career: &mut Career, id: u32, topic: Topic) -> Re
         return Err("That is not on the agenda for this meeting.".into());
     }
     // The player goes there.
-    let (minutes, _) = route(world, career, None, e.place());
+    let dest = entry_town(world, career, &e);
+    let (minutes, _) = route(world, career, dest.as_ref(), e.place());
     let arrive = n.minute + minutes;
     if arrive > DAY_END {
         return Err(format!("You are {} away and could not get there today.", travel::duration(minutes)));
     }
-    move_to(world, career, None, e.place(), arrive.max(e.start()));
+    move_to(world, career, dest, e.place(), arrive.max(e.start()));
     let open_press = topic == Topic::FacePress;
     let mut text = run_meeting(world, career, &e, topic, 1.0);
     if e.urgent {
@@ -3932,7 +3933,8 @@ pub fn open_meeting(world: &mut World, career: &mut Career, id: u32) -> Result<u
     }
     let n = now(career);
     let late = n.day_over || n.minute > e.start() + 30;
-    let (minutes, _) = route(world, career, None, e.place());
+    let dest = entry_town(world, career, &e);
+    let (minutes, _) = route(world, career, dest.as_ref(), e.place());
     let arrive = n.minute + minutes;
     if arrive > DAY_END {
         return Err(format!("You are {} away and could not get there today.", travel::duration(minutes)));
@@ -3940,7 +3942,7 @@ pub fn open_meeting(world: &mut World, career: &mut Career, id: u32) -> Result<u
     if e.invitees.is_empty() {
         return Err("Nobody was invited, so there is nobody to talk to.".into());
     }
-    move_to(world, career, None, e.place(), arrive.max(e.start()));
+    move_to(world, career, dest, e.place(), arrive.max(e.start()));
     let conv = talk::chat::open_meeting(world, career, &e)?;
     let mut notes: Vec<String> = Vec::new();
     if late {
@@ -6063,13 +6065,13 @@ mod tests {
             s => panic!("expected a reminder, got {s:?}"),
         }
         assert_eq!(place(&career), Place::Office, "a reminder does not move the player");
-        // The training visit: the drive takes time and the visit takes two hours.
+        // The training visit: the drive takes time and the visit takes one training block.
         match next(&mut world, &mut career, &pack) {
             Step::Event { text, .. } => assert!(text.contains("10:00"), "{text}"),
             s => panic!("expected the visit, got {s:?}"),
         }
         assert_eq!(place(&career), Place::TrainingGround);
-        assert_eq!(now(&career).minute, 12 * 60);
+        assert_eq!(now(&career).minute, 10 * 60 + Kind::Training.minutes());
         // Then nothing more: on to tomorrow, at the office at eight.
         match next(&mut world, &mut career, &pack) {
             Step::Day { .. } => {}
@@ -6230,10 +6232,11 @@ mod tests {
         assert!(room.members.len() >= 2);
         assert!(c.patience >= 6, "meetings start with double patience");
         assert!(c.turns[0].speaker.is_some(), "replies name who is speaking");
-        // One agenda item, then a word, then the end.
+        // Different items can be raised, but none can be repeated.
         let text = raise(&mut world, &mut career, conv, Topic::SetTargets).unwrap();
         assert!(!text.is_empty());
-        assert!(raise(&mut world, &mut career, conv, Topic::Rally).is_err(), "one item per meeting");
+        assert!(raise(&mut world, &mut career, conv, Topic::Rally).is_ok());
+        assert!(raise(&mut world, &mut career, conv, Topic::SetTargets).is_err());
         let v = chat::apply(&world, &mut career, conv, "", Some(chat::Approach::Motivate), None).unwrap();
         assert!(v.conv.turns.last().unwrap().speaker.is_some());
         chat::finish(&world, &mut career, conv).unwrap();

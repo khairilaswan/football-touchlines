@@ -4,7 +4,8 @@ import { decodeTrack, MatchBuffer, unpack } from "../../../replayCodec";
 import type { Replay, MatchTrack, MatchEvent } from "../../../types";
 import { presentMatch, commentarySamples } from "./presentation";
 import { createOfficialsState } from "./pitchDraw";
-import { movesBetween, possessionAt } from "./tracking";
+import { sampleMatch } from "./matchFrame";
+import { moveFrame, movesBetween, possessionAt } from "./tracking";
 import { interception, release } from "./three/motion";
 
 const pitch = { fps: 10, frame_len: 47, pitch_length: 105, pitch_width: 68, slot_players: Array.from({ length: 22 }, (_, i) => i + 100) };
@@ -143,4 +144,35 @@ test("actions cannot leak across a change of player in the same slot", () => {
     at(28, actions).sample.moves.map((m) => m.kind),
     ["pass"],
   );
+});
+
+test("live and saved 30 Hz positions meet a sub-frame contact exactly once", () => {
+  const fine = new Int16Array(2 * 141);
+  for (let i = 0; i < 6; i++) {
+    fine[47 * i] = 3000 + 10 * i;
+    fine[47 * i + 3] = 2000 + i;
+  }
+  const base = { ...pitch, periods: [], frames: Array.from(frames.slice(0, 94)) };
+  const tr = decodeTrack<Replay>({
+    ...base,
+    fine: Array.from(fine),
+    moves: [{ frame: 1, early_ms: 50, kind: "touch", slot: 0, contact: [3049, 0, 0] }],
+  });
+  const live = new MatchBuffer(47);
+  const second = { first_frame: 1, frames: tr.frames.slice(47), moves: tr.moves };
+  live.push({ first_frame: 0, frames: tr.frames.slice(0, 47), fine: fine.slice(0, 141) });
+  assert.throws(() => live.push(second));
+  live.push({ ...second, fine: fine.slice(141) });
+  for (const t of [tr, live]) {
+    const at = (frame: number) => sampleMatch(pitch, t.frames, [], [], frame, t)!;
+    assert.equal(at(1 / 3).coords[0]!.xm, 20.03);
+    assert.equal(at(1 / 3).bm, 30.3);
+    assert.equal(at(0.5).bm, 30.49);
+    assert.equal(moveFrame(t.moves![0]), 0.5);
+    assert.deepEqual(movesBetween(t.moves, 0, 0.5), t.moves);
+    assert.deepEqual(movesBetween(t.moves, 0.5, 1), []);
+  }
+  assert.throws(() => decodeTrack<Replay>({ ...base, fine: [1, 2, 3] }));
+  const old = decodeTrack<Replay>(base);
+  assert.equal(sampleMatch(pitch, old.frames, [], [], 0.5, old)!.bm, 30);
 });

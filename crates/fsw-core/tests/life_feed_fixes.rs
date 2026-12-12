@@ -159,6 +159,8 @@ fn a_played_match_saves_in_full_with_offside_lines() {
     }
     let frames = (r.frames.len() / r.frame_len) as u32;
     assert!(frames > 40_000, "only {frames} frames: not the whole match");
+    assert_eq!(r.fine.len(), frames as usize * 3 * 47, "the 30 Hz track must survive disk storage");
+    assert!(r.moves.iter().any(|m| m.early_ms.is_some_and(|v| (1..100).contains(&v))));
     let offs: Vec<_> = back
         .played
         .outcome

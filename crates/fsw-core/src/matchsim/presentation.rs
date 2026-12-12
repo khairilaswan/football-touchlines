@@ -33,6 +33,9 @@ pub enum MoveKind {
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
 pub struct Move {
     pub frame: u32,
+    /// Milliseconds before the end of the frame, for contacts during flight.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub early_ms: Option<u8>,
     pub slot: u8,
     pub kind: MoveKind,
     /// Position in centimetres before the engine transfers possession or
@@ -53,7 +56,7 @@ pub struct Move {
 
 impl Move {
     pub fn new(frame: u32, slot: usize, kind: MoveKind) -> Self {
-        Self { frame, slot: slot as u8, kind, contact: None, left: None, direction: None, speed: None, jump: None, opponent: None }
+        Self { frame, early_ms: None, slot: slot as u8, kind, contact: None, left: None, direction: None, speed: None, jump: None, opponent: None }
     }
 }
 

@@ -8,6 +8,19 @@
 
 use super::*;
 
+// Align every solve to the three player samples. Limit travel to about
+// 25 cm per step, subject to a ceiling of 240 steps per second.
+fn flight_steps(speed: f32, shot: bool) -> usize {
+    let per_third = (speed * DT / (3.0 * 0.25)).ceil() as usize;
+    3 * per_third.clamp(if shot { 4 } else { 2 }, 8)
+}
+
+fn swept_distance(start: (f32, f32), end: (f32, f32)) -> f32 {
+    let (dx, dy) = (end.0 - start.0, end.1 - start.1);
+    let t = (-(start.0 * dx + start.1 * dy) / (dx * dx + dy * dy).max(1e-10)).clamp(0.0, 1.0);
+    ((start.0 + t * dx).powi(2) + (start.1 + t * dy).powi(2)).sqrt()
+}
+
 crate::knobs! {
     PITCH in "engine.pitch", group "match", section "Ball physics";
     /// How quickly a rolling ball slows (m/s per second) on a dry, wet and snowy pitch.
@@ -1250,15 +1263,21 @@ impl Engine {
     fn fly(&mut self) {
         let mu = self.friction();
         let v = self.body().speed3();
-        let n = ((v * DT / 0.4).ceil() as usize).clamp(1, 9);
+        let n = flight_steps(v, self.shot.is_some());
+        #[cfg(test)]
+        let n = if self.legacy_flight { ((v * DT / 0.4).ceil() as usize).clamp(1, 9) } else { n };
         let h = DT / n as f32;
-        for _ in 0..n {
+        for step in 1..=n {
             let prev = self.body();
             let mut b = prev;
             b.step(h, mu);
             self.set_body(b);
-            if self.crossed_line(prev) || self.contacts() {
-                return;
+            self.flight_ms = Some(((n - step) * 100 / n) as u8);
+            if self.crossed_line(prev) || self.contacts(prev, h) {
+                break;
+            }
+            if self.record && n % 3 == 0 && step < n && step % (n / 3) == 0 {
+                self.flight_samples[step / (n / 3) - 1] = Some(self.contact_position());
             }
         }
     }
@@ -1623,7 +1642,7 @@ impl Engine {
     // ----- touches ------------------------------------------------------------------
 
     /// Players the ball has reached. True when one of them played it.
-    fn contacts(&mut self) -> bool {
+    fn contacts(&mut self, prev: BallBody, interval: f32) -> bool {
         for team in 0..2 {
             if let Some(k) = self.keeper(team) {
                 if self.keeper_contact(k) || self.ball != Ball::Free {
@@ -1657,7 +1676,17 @@ impl Engine {
             if shot && a.team != k.team && self.keeper_in_box(i) {
                 continue;
             }
-            let d = dist((a.x, a.y), bp);
+            // Test the path relative to the moving player, including a pass
+            // that crosses the edge of their reach between two endpoints.
+            let elapsed = DT - f32::from(self.flight_ms.unwrap_or(0)) * 0.001;
+            let end = (bp.0 - a.x - a.vx * elapsed, bp.1 - a.y - a.vy * elapsed);
+            if end.0.abs() > 5.0 || end.1.abs() > 5.0 {
+                continue;
+            }
+            let start = (prev.x - a.x - a.vx * (elapsed - interval), prev.y - a.y - a.vy * (elapsed - interval));
+            let d = swept_distance(start, end);
+            #[cfg(test)]
+            let d = if self.legacy_flight { dist((a.x, a.y), bp) } else { d };
             if d < 1.4 || (blockable && a.team != k.team && d < 1.4 + BLOCK_SLIDE()) || (dive_band && d < CONTROL_REACH() + DIVE_REACH()) {
                 near.push((i, d));
             }
@@ -5721,18 +5750,37 @@ impl Engine {
     /// Moves everyone a tick towards where they want to be: they speed up,
     /// slow down and turn as bodies do.
     pub(super) fn integrate(&mut self) {
-        // Only the opt-in benchmark can change the number of player steps.
-        // Decisions, RNG, ball flight, fatigue and recording stay on the match clock.
+        // Decisions, tactics and fatigue remain on the 100 ms clock.
+        #[cfg(not(test))]
+        let steps = MOVEMENT_STEPS;
         #[cfg(test)]
-        if self.movement_steps > 1 {
-            let dt = DT / self.movement_steps as f32;
-            let decay = 0.7_f32.powf(1.0 / self.movement_steps as f32);
-            for step in 0..self.movement_steps {
-                self.integrate_step(self.clock + step as f32 * dt, dt, decay);
+        let steps = self.movement_steps;
+        let dt = DT / steps as f32;
+        let decay = 0.7_f32.powf(1.0 / steps as f32);
+        for step in 0..steps {
+            self.integrate_step(self.clock + step as f32 * dt, dt, decay);
+            if self.record && steps == MOVEMENT_STEPS && step + 1 < steps {
+                self.record_position(step as usize);
             }
-            return;
         }
-        self.integrate_step(self.clock, DT, 0.7);
+    }
+
+    fn record_position(&mut self, sample: usize) {
+        let cm = |v: f32| (v * 100.0).round() as i16;
+        // Flight is solved before movement. Use the actual flight solution
+        // until a change of possession, then track the carrier's feet.
+        let ball = self.flight_samples.get(sample).copied().flatten().unwrap_or_else(|| {
+            if let Ball::Held(i) = self.ball {
+                let a = &self.agents[i];
+                [cm((a.x + a.hx * 0.5).clamp(0.0, self.length())), cm((a.y + a.hy * 0.5).clamp(0.0, self.width())), 0]
+            } else {
+                self.contact_position()
+            }
+        });
+        self.fine.extend(ball);
+        for a in self.agents.iter().take(22) {
+            self.fine.extend(if a.on_pitch || self.clock < a.exit_until { [cm(a.x), cm(a.y)] } else { [-1, -1] });
+        }
     }
 
     fn integrate_step(&mut self, now: f32, dt: f32, busy_decay: f32) {
@@ -5853,6 +5901,7 @@ impl Engine {
     // ----- the tick ---------------------------------------------------------------------------
 
     pub(super) fn tick(&mut self) {
+        self.flight_samples = [None; 2];
         self.resolve_pending();
         if let (Some(t), Ball::Held(c)) = (self.taint, self.ball) {
             // The defending side has it: the attack is over, and an
@@ -5902,6 +5951,7 @@ impl Engine {
             Ball::Dead => self.dead_ball_step(),
             Ball::Free => {
                 self.fly();
+                self.flight_ms = None;
                 if self.ball == Ball::Free {
                     self.guard_goal();
                 }
@@ -5963,6 +6013,7 @@ impl Engine {
             return;
         }
         let mut m = Move::new(self.step / FRAME_EVERY, i, kind);
+        m.early_ms = self.flight_ms;
         m.opponent = opponent.map(|o| o as u8);
         if matches!(kind, MoveKind::KeeperTouch | MoveKind::Control | MoveKind::Header | MoveKind::Touch) {
             m.contact = Some(self.contact_position());
@@ -5993,6 +6044,7 @@ impl Engine {
             KickKind::Touch => MoveKind::Touch,
         };
         let mut m = Move::new(frame, i, action);
+        m.early_ms = self.flight_ms;
         m.contact = Some(self.contact_position());
         m.direction = Some(bearing(velocity.0, velocity.1));
         m.speed = Some(velocity.0.hypot(velocity.1).hypot(velocity.2).round() as u8);
@@ -6011,6 +6063,13 @@ impl Engine {
     }
 
     fn record_frame(&mut self) {
+        #[cfg(test)]
+        let record_fine = self.movement_steps == MOVEMENT_STEPS;
+        #[cfg(not(test))]
+        let record_fine = true;
+        if record_fine {
+            self.record_position(2);
+        }
         let dm = |v: f32| (v * 10.0).round().clamp(-32000.0, 32000.0) as i16;
         let state = match self.ball {
             Ball::Held(slot) => ((slot + 1) as u8) << 3,
@@ -6038,5 +6097,24 @@ impl Engine {
                 self.frames.push(-1);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod flight_tests {
+    use super::*;
+
+    #[test]
+    fn flight_sweeps_and_aligned_steps() {
+        assert_eq!(flight_steps(0., false), 6);
+        assert_eq!(flight_steps(10., true), 12);
+        for speed in 0..100 {
+            let steps = flight_steps(speed as f32, false);
+            assert_eq!(steps % 3, 0);
+            assert!((6..=24).contains(&steps));
+        }
+        assert_eq!(swept_distance((-1., 0.5), (1., 0.5)), 0.5);
+        assert_eq!(swept_distance((1., 0.), (2., 0.)), 1.);
+        assert_eq!(swept_distance((0., 0.), (0., 0.)), 0.);
     }
 }

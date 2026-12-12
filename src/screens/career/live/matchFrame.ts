@@ -1,5 +1,5 @@
 import { conditionInterval } from "../../../replayCodec";
-import { movesBetween, possessionAt, trackedMotion } from "./tracking";
+import { moveFrame, movesBetween, possessionAt, trackedMotion } from "./tracking";
 import type { MatchTrack } from "../../../types";
 import { teamShape, type Pt, type TeamShape } from "./teamShape";
 import type { Id, MatchEvent, Note, OrderMark, PeriodMark, Replay } from "../../../types";
@@ -30,7 +30,40 @@ export function sampleMatch(
   const t = viewFrame - f0;
   const at = (f: number, k: number) => data[f * fl + k];
   const absent = (f: number, k: number) => at(f, k) < 0 && at(f, k + 1) < 0;
+  // Each 10 Hz frame is the endpoint of three movement samples. Seek by
+  // the existing clock so every event and legacy replay keeps its index.
+  const fine = track?.fine;
+  const hasFine = fine && fine.length === total * 141;
+  const sub = 2 + viewFrame * 3;
+  const index = Math.floor(sub);
+  const touches = hasFine ? movesBetween(track?.moves, f0, f1, fps).filter((m) => m.contact && m.early_ms) : [];
   const lerp = (k: number) => {
+    if (hasFine && k < 47) {
+      const i = index * 47;
+      const j = Math.min(i + 47, fine.length - 47);
+      let x = fine[i + k],
+        y = fine[j + k];
+      const pair = k - ((k - 3) % 2);
+      if (k >= 3 && ((fine[i + pair] === -1 && fine[i + pair + 1] === -1) || (fine[j + pair] === -1 && fine[j + pair + 1] === -1)))
+        return x / 100;
+      if (Math.abs(y - x) > (k < 3 ? 550 : 155)) return x / 100;
+      let left = index,
+        right = index + 1;
+      // Preserve the contact point between samples on both sides of a deflection.
+      if (k < 3)
+        for (const move of touches) {
+          const hit = 2 + moveFrame(move, fps) * 3;
+          if (hit < left || hit > right) continue;
+          if (hit <= sub) {
+            left = hit;
+            x = move.contact![k];
+          } else {
+            right = hit;
+            y = move.contact![k];
+          }
+        }
+      return (x + ((y - x) * (sub - left)) / Math.max(1e-8, right - left)) / 100;
+    }
     const a = at(f0, k);
     const pair = k - ((k - 3) % 2);
     // A dismissal is a pair of sentinels, not a run to the corner flag.
@@ -84,7 +117,7 @@ export function sampleMatch(
   const possession = possessionAt(data, fl, f0, track?.ball_state);
   const motion = track?.motion;
   const tracked = !!motion && motion.length >= total * 66;
-  const moves = movesBetween(track?.moves, viewFrame - 2 * fps, viewFrame + 0.4 * fps).filter(
+  const moves = movesBetween(track?.moves, viewFrame - 2 * fps, viewFrame + 0.4 * fps, fps).filter(
     (m) => m.frame >= (entered.get(m.slot) ?? 0) && m.frame < (leaving.get(m.slot) ?? total),
   );
   const carrierIdx = possession.carrierIdx;
@@ -221,7 +254,7 @@ export function stageMatch(frame: MatchFrame, events: MatchEvent[], notes: Note[
   const jumps = new Map<number, number>();
   const challenges = new Map<number, number>();
   for (const move of frame.moves) {
-    const age = (viewFrame - move.frame) / fps;
+    const age = (viewFrame - moveFrame(move, fps)) / fps;
     if (move.kind === "dive" && age >= 0 && age < 1.35) {
       dives.add(move.slot);
       diveAngles.set(move.slot, Math.PI * ((move.direction ?? 0) / 128 + Number(flip)));

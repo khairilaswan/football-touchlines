@@ -1221,6 +1221,7 @@ export interface PlayerMatchStats {
 }
 
 export interface MatchMove {
+  early_ms?: number;
   /** Ball coordinates in centimetres before the engine resolves contact. */
   contact?: [number, number, number];
   frame: number;
@@ -1234,6 +1235,8 @@ export interface MatchMove {
 }
 
 export interface MatchTrack {
+  /** Three 47-coordinate centimetre samples ending on each clock frame. */
+  fine?: Int16Array;
   frames: Int16Array;
   ball_state?: Uint8Array;
   motion?: Uint8Array;

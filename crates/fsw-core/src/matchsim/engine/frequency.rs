@@ -90,6 +90,56 @@ fn benchmark_movement_frequency() {
         times[i].sort_by(f64::total_cmp);
         let median = (times[i][1] + times[i][2]) / 2.0;
         let (shots, passes, xg, fouls) = totals[i];
-        println!("{}Hz median_ms={median:.1} drill_cm={mean_cm:.2} changed={changed}/4 shots={shots} passes={passes} xg={xg:.2} fouls={fouls}", steps * HZ);
+        println!(
+            "{}Hz median_ms={median:.1} drill_cm={mean_cm:.2} changed={changed}/4 shots={shots} passes={passes} xg={xg:.2} fouls={fouls}",
+            steps * HZ
+        );
     }
+}
+
+/// Same test teams and weather, one pair per seed. Alternate which solver
+/// runs first and leave replay capture off for both.
+#[test]
+#[ignore = "full gameplay distribution benchmark"]
+fn paired_match_rates() {
+    use rayon::prelude::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let count = std::env::var("FSW_PAIRS").ok().and_then(|v| v.parse::<usize>().ok()).unwrap_or(1000);
+    assert!(count > 0);
+    let done = AtomicUsize::new(0);
+    let pairs: Vec<_> = (1..=count)
+        .into_par_iter()
+        .map(|seed| {
+            let mut results = [[0.0; 7]; 2];
+            for i in [seed % 2, 1 - seed % 2] {
+                let mut e = setup(seed as u64, [1, MOVEMENT_STEPS][i]);
+                e.legacy_flight = i == 0;
+                e.record = false;
+                let now = Instant::now();
+                e.run();
+                let o = e.finish();
+                let [a, b] = &o.stats;
+                results[i] = [
+                    o.home_goals as f64,
+                    o.away_goals as f64,
+                    (a.shots + b.shots) as f64,
+                    (a.passes + b.passes) as f64,
+                    (a.xg + b.xg) as f64,
+                    (a.fouls + b.fouls) as f64,
+                    now.elapsed().as_secs_f64(),
+                ];
+                assert!(results[i].iter().all(|v| v.is_finite()));
+            }
+            let n = done.fetch_add(1, Ordering::Relaxed) + 1;
+            if n % 25 == 0 {
+                println!("Completed {n}/{count} pairs");
+            }
+            results
+        })
+        .collect();
+    for i in 0..2 {
+        let means = std::array::from_fn::<_, 7, _>(|k| pairs.iter().map(|p| p[i][k]).sum::<f64>() / count as f64);
+        println!("{}Hz means [home, away, shots, passes, xg, fouls, elapsed_s] {means:.3?}", [10, 30][i]);
+    }
+    println!("Changed scores {}/{}", pairs.iter().filter(|p| p[0][..2] != p[1][..2]).count(), count);
 }

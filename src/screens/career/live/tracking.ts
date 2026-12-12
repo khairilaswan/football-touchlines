@@ -29,8 +29,14 @@ export function possessionAt(data: ArrayLike<number>, stride: number, f: number,
   return { phase, carrierIdx, team: team ?? (carrierIdx < 0 ? null : carrierIdx < 11 ? 0 : 1) } as const;
 }
 
+// Keep the integer frame for state lookups. Poses and sound follow the
+// fractional instant of contact within that decision interval.
+export function moveFrame(move: MatchMove, fps = 10) {
+  return Math.max(0, move.frame - ((move.early_ms ?? 0) * fps) / 1000);
+}
+
 /** The interval is open on the left so a paused clock never repeats contact. */
-export function movesBetween(moves: MatchMove[] | undefined, from: number, to: number) {
+export function movesBetween(moves: MatchMove[] | undefined, from: number, to: number, fps = 10) {
   if (!moves || from >= to) return [];
   let lo = 0,
     hi = moves.length;
@@ -40,8 +46,11 @@ export function movesBetween(moves: MatchMove[] | undefined, from: number, to: n
     else hi = mid;
   }
   let end = lo;
-  while (end < moves.length && moves[end].frame <= to) end++;
-  return moves.slice(lo, end);
+  while (end < moves.length && moves[end].frame <= Math.ceil(to)) end++;
+  return moves.slice(lo, end).filter((move) => {
+    const frame = moveFrame(move, fps);
+    return frame > from && frame <= to;
+  });
 }
 
 export function trackedMotion(data: Uint8Array, i: number, f: number, t: number, fps: number, flip: boolean, continuous: boolean) {
