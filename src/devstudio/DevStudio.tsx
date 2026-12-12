@@ -1,3 +1,4 @@
+import { ResourceMonitor } from "../screens/career/live/ResourceMonitor";
 import { useCallback, useEffect, useState } from "react";
 import Tabs from "../ui/Tabs";
 import { studioApi } from "./api";
@@ -154,6 +155,7 @@ export default function DevStudio({ inCareer, onBack, today }: { inCareer: boole
       )}
       {section === "numbers" && <NumbersView studio={studio} onSet={onSet} onReset={onReset} />}
       {section === "presets" && <PresetsView studio={studio} onChanged={load} today={today} />}
+      {section === "bench" && <ResourceMonitor />}
       {section === "bench" && <BenchView studio={studio} inCareer={inCareer} />}
       {section === "lab" && <MatchLab studio={studio} onStudioChanged={load} today={today} />}
       {section === "compare" && <CompareView studio={studio} />}

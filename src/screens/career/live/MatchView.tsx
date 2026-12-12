@@ -1,3 +1,4 @@
+import { ResourceMonitor, useMatchResources } from "./ResourceMonitor";
 import { useEffect, useMemo, useRef, useState, type MutableRefObject } from "react";
 import type { LiveStart, PlayedMatch } from "../../../types";
 import type { Pitch } from "./matchFrame";
@@ -23,17 +24,21 @@ export function useMatchView(match: LiveStart | PlayedMatch, pitch: Pitch | null
     const saved = localStorage.getItem(preference);
     return saved && Object.hasOwnProperty.call(modes, saved) ? (saved as Mode) : "flat";
   });
-  const [quality, setQuality] = useState<Quality>(() => savedQuality(localStorage.getItem(qualityKey), navigator.hardwareConcurrency));
+  const [requested, setQuality] = useState<Quality>(() => savedQuality(localStorage.getItem(qualityKey), navigator.hardwareConcurrency));
   const [failed, setFailed] = useState(false);
   const host = useRef<HTMLDivElement>(null);
   const [engine, setEngine] = useState<Awaited<ReturnType<typeof createStadium>> | null>(null);
   const enabled = mode !== "flat" && !!pitch;
+  const live = !("outcome" in match);
+  const { ready, plan, pressure } = useMatchResources(live ? "live" : enabled ? "replay" : null);
+  const limit = pressure ? "low" : plan?.quality;
+  const quality = limit && limit !== "manual" && presets[limit].detail < presets[requested].detail ? limit : requested;
   useEffect(() => {
     localStorage.setItem(preference, mode);
   }, [mode]);
   useEffect(() => {
     const el = host.current;
-    if (!enabled || !pitch || !el) return;
+    if (!ready || !enabled || !pitch || !el) return;
     const controller = new AbortController();
     let cancelled = false;
     let view: Awaited<ReturnType<typeof createStadium>> | undefined;
@@ -64,7 +69,7 @@ export function useMatchView(match: LiveStart | PlayedMatch, pitch: Pitch | null
       view?.dispose();
       setEngine(null);
     };
-  }, [match, pitch, enabled, redraw, expanded, quality]);
+  }, [match, pitch, enabled, redraw, expanded, quality, ready]);
   const stadium = useMemo(() => {
     if (!enabled || !engine) return null;
     return { draw: engine.draw.bind(engine, mode) };
@@ -90,7 +95,11 @@ export function useMatchView(match: LiveStart | PlayedMatch, pitch: Pitch | null
         <select
           className="match-quality-select"
           aria-label="3D graphics quality"
-          title="3D graphics quality"
+          title={
+            quality !== requested
+              ? "Reduced to reserve memory. Your preferred quality is saved. Select Custom in AI settings to override."
+              : "3D graphics quality"
+          }
           value={quality}
           onChange={(e) => {
             const value = e.currentTarget.value as Quality;
@@ -101,10 +110,12 @@ export function useMatchView(match: LiveStart | PlayedMatch, pitch: Pitch | null
           {Object.entries(presets).map(([key, q]) => (
             <option key={key} value={key}>
               {q.label}
+              {key === quality && quality !== requested ? " (auto)" : ""}
             </option>
           ))}
         </select>
       )}
+      {(live || enabled) && <ResourceMonitor engine={engine} pressure={pressure} />}
       {failed && (
         <span className="small" role="status">
           3D unavailable. Using 2D.
