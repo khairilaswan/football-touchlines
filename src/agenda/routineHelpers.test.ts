@@ -55,9 +55,27 @@ test("groupRoutineCards organises all 14 manager routines across Press, Staff, S
       ["training", 1],
     ],
   );
-  // Every routine has a unique key
+  // Every routine has a unique canonical key matching the Rust backend
   const keys = new Set(cards.map((c) => c.routine.key));
   assert.equal(keys.size, 14);
+  for (const expected of [
+    "press_pre_match",
+    "press_tunnel",
+    "press_milestones",
+    "staff_weekly",
+    "staff_pre_match",
+    "staff_post_match",
+    "staff_recruitment",
+    "staff_academy",
+    "squad_weekly",
+    "squad_game_plan",
+    "squad_post_review",
+    "squad_leadership",
+    "board_monthly",
+    "training_daily",
+  ]) {
+    assert.ok(keys.has(expected), `missing canonical routine key ${expected}`);
+  }
 });
 
 test("presets configure Recommended, Hands-on, Light, and Off consistently", () => {
@@ -71,7 +89,7 @@ test("presets configure Recommended, Hands-on, Light, and Off consistently", () 
 
   const light = applyPresetToCards(base, "light", true);
   const activeLight = light.filter((c) => c.routine.on).map((c) => c.routine.key);
-  assert.ok(activeLight.includes("press_prematch"));
+  assert.ok(activeLight.includes("press_pre_match"));
   assert.ok(activeLight.includes("board_monthly"));
   assert.ok(!activeLight.includes("staff_weekly"));
 

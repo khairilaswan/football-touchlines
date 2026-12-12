@@ -303,7 +303,6 @@ impl Kind {
             Kind::BoardMeeting => vec![Progress, WindowStrategy, AskFunds, Ambitions, Facilities],
             Kind::PressConference if seat.manager => vec![FacePress],
             Kind::PressConference => vec![BackTheManager, Announce, CalmThings],
-            Kind::MediaSpot if seat.manager => vec![TunnelWord],
             _ => vec![],
         }
     }
@@ -930,7 +929,7 @@ pub fn wait(world: &World, career: &mut Career, minutes: Option<u16>) -> Result<
     let arrived_at_event = upcoming.as_ref().is_some_and(|(ev_t, _)| *ev_t == target);
     if arrived_at_event {
         let ev_title = match &upcoming.unwrap().1 {
-            Next::Entry(e) => e.kind.title().to_lowercase(),
+            Next::Entry(e) => e.title().to_lowercase(),
             Next::Match(_) => "match".to_string(),
         };
         Ok(format!("You wait {} until your {ev_title} at {}.", travel::duration(waited), clock(target)))
@@ -1677,11 +1676,11 @@ fn check_inner(career: &Career, date: Date, slot: Slot, minute: Option<u16>, kin
     if matchday && matches!(kind, Kind::Training | Kind::Academy | Kind::DayOff) {
         return Err("No training on a match day.".into());
     }
-    if kind == Kind::Training && minute.is_some_and(|m| m > 20 * 60) {
-        return Err("Training finishes by 20:00 (including optional extra sessions).".into());
+    if kind == Kind::Training && minute.is_some_and(|m| m > career.training.daily_blocks.extra_end) {
+        return Err(format!("Training finishes by {} (including optional extra sessions).", clock(career.training.daily_blocks.extra_end)));
     }
     if kind == Kind::Training && slot == Slot::Evening && !career.training.daily_blocks.extra_enabled {
-        return Err("Evening extra training (18:00–20:00) is switched off in your daily routine.".into());
+        return Err("Evening extra training is switched off in your daily routine.".into());
     }
     if kind == Kind::PressConference && !career.seat.manager && !career.seat.owner && !career.seat.director {
         return Err("You have nothing to tell the press.".into());
@@ -2003,7 +2002,7 @@ fn manager_default_routines() -> Vec<Routine> {
     staff_recruit.auto_trim = true;
     staff_recruit.window_boost = true;
 
-    let mut staff_academy = make_routine("staff_academy", Kind::Academy, Cadence::Monthly, Slot::Afternoon, true, true, Some(Topic::YouthPathway));
+    let mut staff_academy = make_routine("staff_academy", Kind::ClubMeeting, Cadence::Monthly, Slot::Afternoon, true, true, Some(Topic::YouthPathway));
     staff_academy.auto_trim = true;
 
     let mut squad_weekly = make_routine("squad_weekly", Kind::TeamMeeting, Cadence::WeeklyIfQuiet { weekday: 0 }, Slot::Morning, true, true, None);
@@ -2075,7 +2074,9 @@ fn sync_routines(seat: super::Seat, existing: Vec<Routine>) -> Vec<Routine> {
                     def.key.as_str(),
                     "press_pre_match" | "staff_weekly" | "squad_weekly" | "board_monthly" | "training_daily" | "staff_academy"
                 ) || !seat.manager;
-                if legacy_match {
+                if def.key == "staff_academy" {
+                    existing.iter().find(|r| r.key.is_empty() && r.kind == Kind::Academy)
+                } else if legacy_match {
                     existing.iter().find(|r| r.key.is_empty() && r.kind == def.kind)
                 } else {
                     None
@@ -2088,6 +2089,9 @@ fn sync_routines(seat: super::Seat, existing: Vec<Routine>) -> Vec<Routine> {
                     migrated.key = def.key;
                     migrated.auto_trim = def.auto_trim;
                     migrated.window_boost = def.window_boost;
+                }
+                if migrated.key == "staff_academy" && migrated.kind == Kind::Academy {
+                    migrated.kind = Kind::ClubMeeting;
                 }
                 out.push(migrated);
             }
@@ -2272,6 +2276,9 @@ fn routine_dates_for(world: &World, career: &Career, r: &Routine, from: Date, to
             }
         }
         Cadence::MatchDay => {
+            if r.attendance == Attendance::Delegate {
+                return out;
+            }
             for f in career.season.fixtures.iter().filter(|f| (f.home == user || f.away == user) && f.result.is_none()) {
                 if f.date >= from && f.date <= to {
                     if r.attendance == Attendance::BigGames && !is_big_fixture(world, career, f) {
@@ -2283,7 +2290,7 @@ fn routine_dates_for(world: &World, career: &Career, r: &Routine, from: Date, to
             }
         }
         Cadence::Milestones => {
-            // 1) Start of season / new appointment: right before the first league match.
+            // 1) Start of season press conference: right before the first league match.
             if let Some(first_league) = career
                 .season
                 .fixtures
@@ -2293,7 +2300,7 @@ fn routine_dates_for(world: &World, career: &Career, r: &Routine, from: Date, to
             {
                 let d = first_league.date.add_days(-2);
                 if d >= from && d <= to {
-                    out.push((d, Some("Season launch / appointment press conference".into()), None, None));
+                    out.push((d, Some("Start-of-season press conference".into()), None, None));
                 }
             }
             // 2) End of season review: day after the final league match.
@@ -2339,7 +2346,9 @@ fn fill_routines(world: &World, career: &mut Career) {
         career.agenda.ready = true;
     }
     let expected_len = default_routines(career.seat).len();
-    if career.agenda.routines.len() != expected_len || career.agenda.routines.iter().any(|r| r.key.is_empty()) {
+    if career.agenda.routines.len() != expected_len
+        || career.agenda.routines.iter().any(|r| r.key.is_empty() || (r.key == "staff_academy" && r.kind == Kind::Academy))
+    {
         career.agenda.routines = sync_routines(career.seat, std::mem::take(&mut career.agenda.routines));
     }
     let today = career.date;
@@ -2378,6 +2387,17 @@ fn fill_routines(world: &World, career: &mut Career) {
                         leaders.push(Who::Staff(asst.id));
                     }
                     leaders
+                } else if r.key == "staff_academy" {
+                    let youth_staff: Vec<Who> = world
+                        .club_staff(career.club_id)
+                        .filter(|s| matches!(s.role.base(), StaffRole::YouthCoach | StaffRole::AssistantManager))
+                        .map(|s| Who::Staff(s.id))
+                        .collect();
+                    if youth_staff.is_empty() {
+                        candidates(world, career, r.kind).into_iter().filter(|c| c.default).map(|c| c.who).collect()
+                    } else {
+                        youth_staff
+                    }
                 } else {
                     candidates(world, career, r.kind).into_iter().filter(|c| c.default).map(|c| c.who).collect()
                 }
@@ -2400,7 +2420,7 @@ fn fill_routines(world: &World, career: &mut Career) {
             };
             let id = push(career, date, slot, r.kind, invitees, false, true, auto_cover);
             let tunnel_minute = if r.kind == Kind::MediaSpot && r.cadence == Cadence::MatchDay {
-                Some(ko_on(career, date).saturating_sub(25).clamp(DAY_START, DAY_END - 30))
+                Some(ko_on(career, date).saturating_sub(75).clamp(DAY_START, DAY_END - 30))
             } else {
                 None
             };
@@ -2410,6 +2430,8 @@ fn fill_routines(world: &World, career: &mut Career) {
                 e.fixture = fixture_id;
                 if let Some(p) = custom_place {
                     e.at = Some(p);
+                } else if r.key == "staff_academy" {
+                    e.at = Some(Place::Academy);
                 }
                 if let Some(min) = tunnel_minute {
                     e.minute = Some(min);
@@ -2424,8 +2446,12 @@ fn fill_routines(world: &World, career: &mut Career) {
 fn entry_town(world: &World, career: &Career, e: &Entry) -> Option<Spot> {
     if let Some(fid) = e.fixture {
         let f = career.season.fixtures.iter().find(|f| f.id == fid)?;
-        let v = venue(world, career, f);
-        return (v.town != home(world, career).town).then_some(v);
+        let at_fixture_venue = matches!(e.kind, Kind::Travel | Kind::MediaSpot)
+            || (e.kind == Kind::PressConference && (e.at == Some(Place::Stadium) || e.date == f.date));
+        if at_fixture_venue {
+            let v = venue(world, career, f);
+            return (v.town != home(world, career).town).then_some(v);
+        }
     }
     match e.kind {
         Kind::Trip | Kind::Travel => e.club.map(|c| travel::club_spot(world, c)),
@@ -2744,7 +2770,7 @@ pub(crate) fn end_of_day(world: &mut World, career: &mut Career) {
                 finish(career, id, Status::Done, text);
             }
             Kind::MediaSpot => {
-                let text = do_media_spot(world, career);
+                let text = do_media_spot(world, career, &e);
                 finish(career, id, Status::Done, text);
             }
             Kind::Travel => {
@@ -2904,7 +2930,7 @@ pub fn ongoing(world: &World, career: &Career) -> Option<Ongoing> {
         career.agenda.entries.iter().find(|e| e.date == today && e.status == Status::Planned && e.kind.meeting() && (e.reached || e.conv.is_some_and(open)))?;
     Some(Ongoing {
         entry: e.id,
-        title: e.kind.title().to_string(),
+        title: e.title(),
         place: e.place(),
         started: clock(e.start()),
         ends: clock(e.end().min(24 * 60 - 1)),
@@ -2997,7 +3023,7 @@ pub fn trip_home_choice(world: &World, career: &mut Career, choice: &str) -> Res
 /// Schedules a post-match press conference in today's diary right after the final whistle
 /// so pressing Continue shows a reminder popup just like pre-match press conferences.
 /// Honours the manager's Press Attendance routine policy (Always / BigGames / Delegate).
-pub(crate) fn ensure_post_match_press(career: &mut Career, fixture_id: u32, start_min: u16) {
+pub(crate) fn ensure_post_match_press(world: &World, career: &mut Career, fixture_id: u32, start_min: u16) {
     if !active(career) || !career.seat.manager || super::duties::delegated(career, super::duties::Duty::PressConferences) {
         return;
     }
@@ -3008,7 +3034,7 @@ pub(crate) fn ensure_post_match_press(career: &mut Career, fixture_id: u32, star
         .find(|r| r.key == "press_pre_match" || r.kind == Kind::PressConference)
         .map(|r| (r.on, r.attendance))
         .unwrap_or((true, Attendance::Always));
-    if press_policy.1 == Attendance::Delegate {
+    if !press_policy.0 || press_policy.1 == Attendance::Delegate {
         career.talk.press_due = None;
         return;
     }
@@ -3019,7 +3045,7 @@ pub(crate) fn ensure_post_match_press(career: &mut Career, fixture_id: u32, star
                 .as_ref()
                 .map(|r| if f.home == career.club_id { i32::from(r.home_goals) - i32::from(r.away_goals) } else { i32::from(r.away_goals) - i32::from(r.home_goals) })
                 .unwrap_or(0);
-            f.knockout || matches!(f.kind, FixtureKind::Cup | FixtureKind::Playoff) || gd <= -3
+            is_big_fixture(world, career, f) || gd <= -3 || crisis(world, career).is_some()
         });
         if !is_big {
             career.talk.press_due = None;
@@ -3076,7 +3102,7 @@ pub(crate) fn schedule_milestone_press(career: &mut Career, title: String, days_
     if career.agenda.entries.iter().any(|e| e.date == date && e.kind == Kind::PressConference && e.label.as_deref() == Some(title.as_str())) {
         return;
     }
-    let id = push(career, date, Slot::Morning, Kind::PressConference, Vec::new(), false, true, true);
+    let id = push(career, date, Slot::Morning, Kind::PressConference, Vec::new(), false, false, true);
     if let Some(e) = career.agenda.entries.iter_mut().find(|e| e.id == id) {
         e.routine_key = Some("press_milestones".into());
         e.label = Some(title);
@@ -3254,7 +3280,7 @@ pub fn next(world: &mut World, career: &mut Career, pack: &crate::pack::Pack) ->
                         let topic = delegate_topic(world, career, &e);
                         return match hold(world, career, e.id, topic) {
                             Ok(h) => Step::Event {
-                                text: format!("{left}{} at the {}, {at}{how}. {}", e.kind.title(), place.title().to_lowercase(), h.text),
+                                text: format!("{left}{} at the {}, {at}{how}. {}", e.title(), place.title().to_lowercase(), h.text),
                                 entry: Some(e.id),
                                 hold: false,
                                 knock: None,
@@ -3270,7 +3296,7 @@ pub fn next(world: &mut World, career: &mut Career, pack: &crate::pack::Pack) ->
                             x.reached = true;
                         }
                         return Step::Event {
-                            text: format!("{left}{} at the {}, {at}{how}. Everyone is waiting.", e.kind.title(), place.title().to_lowercase()),
+                            text: format!("{left}{} at the {}, {at}{how}. Everyone is waiting.", e.title(), place.title().to_lowercase()),
                             entry: Some(e.id),
                             hold: true,
                             knock: None,
@@ -3312,8 +3338,9 @@ pub fn next(world: &mut World, career: &mut Career, pack: &crate::pack::Pack) ->
                         format!("{at}: {outcome}")
                     }
                     Kind::MediaSpot => {
-                        spend(career, e.kind.minutes());
-                        let outcome = do_media_spot(world, career);
+                        let mins = if e.routine_key.as_deref() == Some("press_tunnel") { 10 } else { e.kind.minutes() };
+                        spend(career, mins);
+                        let outcome = do_media_spot(world, career, &e);
                         finish(career, e.id, Status::Done, outcome.clone());
                         format!("{at}: {outcome}")
                     }
@@ -3434,7 +3461,12 @@ pub fn attend(world: &mut World, career: &mut Career) -> Result<String, String> 
     if plays(career, career.date) {
         return Err("No training on a match day.".into());
     }
-    if n.minute >= 18 * 60 && kind == Kind::Training {
+    let training_cutoff = if career.training.daily_blocks.extra_enabled {
+        career.training.daily_blocks.extra_end
+    } else {
+        career.training.daily_blocks.afternoon_end.max(18 * 60)
+    };
+    if n.minute >= training_cutoff && kind == Kind::Training {
         return Err("Training finished for the day.".into());
     }
     if career.agenda.visits.contains(&career.date) && !career.seat.manager {
@@ -3540,12 +3572,22 @@ fn do_club_event(world: &World, career: &mut Career) -> String {
     "You attended the club's sponsor and charity evening in town. Sponsors and board members appreciated the appearance.".into()
 }
 
-fn do_media_spot(world: &World, career: &mut Career) -> String {
+fn do_media_spot(world: &World, career: &mut Career, e: &Entry) -> String {
     if let Some(&jid) = crate::talk::whereabouts::club_press_pack(world, career).first() {
         relations::adjust(career, Who::Journalist(jid), Who::User, 2, 2, 0);
     }
     if let Some(cs) = career.clubs.get_mut(&career.club_id) {
         cs.board_confidence = (cs.board_confidence + 0.6).clamp(0.0, 100.0);
+    }
+    if e.routine_key.as_deref() == Some("press_tunnel") {
+        let opp = e
+            .fixture
+            .and_then(|fid| career.season.fixtures.iter().find(|f| f.id == fid))
+            .map(|f| if f.home == career.club_id { f.away } else { f.home })
+            .and_then(|cid| world.club(cid))
+            .map(|c| c.short_name.clone())
+            .unwrap_or_else(|| "the opposition".into());
+        return format!("You gave a sharp pre-match tunnel interview to the broadcast cameras ahead of {opp}.");
     }
     "You sat down for an invited TV and radio interview, getting your message across to supporters and the media.".into()
 }
@@ -3875,7 +3917,8 @@ pub fn open_meeting(world: &mut World, career: &mut Career, id: u32) -> Result<u
         if !held.open_press {
             return Err(held.text);
         }
-        let kind = talk::chat::Kind::Press { fixture: career.talk.press_due };
+        let fixture = if e.routine_key.is_none() { e.fixture.or(career.talk.press_due) } else { None };
+        let kind = talk::chat::Kind::Press { fixture };
         return talk::chat::start(world, career, kind);
     }
     if let Some(c) = e.conv.filter(|c| career.talk.conversations.iter().any(|x| x.id == *c && x.open)) {
@@ -4607,7 +4650,7 @@ fn delegated(world: &mut World, career: &mut Career, e: &Entry) -> Report {
         follow_up,
         held: true,
     };
-    career.message(&name, &format!("Report: {} ({})", e.kind.title().to_lowercase(), talk::day_text(e.date)), report.text());
+    career.message(&name, &format!("Report: {} ({})", e.title(), talk::day_text(e.date)), report.text());
     let short = format!("{name} held it for you. {outcome}");
     finish(career, e.id, Status::Done, short);
     if let Some(x) = career.agenda.entries.iter_mut().find(|x| x.id == e.id) {
@@ -4641,7 +4684,7 @@ fn missed(world: &World, career: &mut Career, e: &Entry, why: &str) -> Report {
         follow_up,
         held: false,
     };
-    career.message("Diary", &format!("Missed: {} ({})", e.kind.title().to_lowercase(), talk::day_text(e.date)), report.text());
+    career.message("Diary", &format!("Missed: {} ({})", e.title(), talk::day_text(e.date)), report.text());
     finish(career, e.id, Status::Missed, format!("{why} The people who came are not impressed."));
     if let Some(x) = career.agenda.entries.iter_mut().find(|x| x.id == e.id) {
         x.report = Some(report.clone());
@@ -4865,7 +4908,7 @@ fn when_text(d: Date, minute: u16) -> String {
     format!("{} {}, {}", DAYS[usize::from(d.weekday().min(6))], talk::day_text(d), clock(minute))
 }
 
-fn routine_title(r: &Routine) -> &'static str {
+pub fn routine_title(r: &Routine) -> &'static str {
     match r.key.as_str() {
         "press_pre_match" => "Pre-match press conference",
         "press_tunnel" => "Tunnel interview",
@@ -5031,11 +5074,16 @@ fn routine_cards(world: &World, career: &Career) -> Vec<RoutineCard> {
             } else {
                 None
             };
+            let card_place = match r.key.as_str() {
+                "staff_academy" => Place::Academy,
+                "press_tunnel" => Place::Stadium,
+                _ => r.kind.place(),
+            };
             RoutineCard {
                 routine: r.clone(),
                 title: routine_title(r),
                 category: routine_category(r),
-                place: r.kind.place(),
+                place: card_place,
                 meeting: r.kind.meeting(),
                 blurb: routine_blurb_for(r),
                 allowed_cadences: routine_allowed_cadences(r),

@@ -345,7 +345,7 @@ export function buildManagerRoutineCards(windowOpen = true, congested = false): 
     },
     {
       category: "press",
-      routine: { key: "press_prematch", kind: "press_conference", cadence: { every: "pre_match" }, slot: "afternoon", on: true, auto: true, topic: "face_press", attendance: "always", auto_trim: false, window_boost: false },
+      routine: { key: "press_pre_match", kind: "press_conference", cadence: { every: "pre_match" }, slot: "afternoon", on: true, auto: true, topic: "face_press", attendance: "always", auto_trim: false, window_boost: false },
       title: "Pre-match press conference (-1MD)",
       place: "press_room",
       meeting: true,
@@ -361,14 +361,14 @@ export function buildManagerRoutineCards(windowOpen = true, congested = false): 
     },
     {
       category: "press",
-      routine: { key: "press_tunnel", kind: "media_spot", cadence: { every: "match_day" }, slot: "afternoon", on: true, auto: true, topic: "tunnel_word", attendance: "big_games", auto_trim: false, window_boost: false },
+      routine: { key: "press_tunnel", kind: "media_spot", cadence: { every: "match_day" }, slot: "afternoon", on: true, auto: true, topic: null, attendance: "big_games", auto_trim: false, window_boost: false },
       title: "Matchday tunnel interview",
       place: "stadium",
-      meeting: true,
+      meeting: false,
       blurb: "Quick 1–2 question pitchside broadcast hit before kick-off on TV, derby, and knockout fixtures.",
-      topics: [["tunnel_word", "Tunnel interview", "Short broadcast word before kick-off"]],
+      topics: [],
       chair: "Assistant manager",
-      next: ["Sun 15 Mar, 15:45 (vs Merseyside Reds)"],
+      next: ["Sun 15 Mar, 14:45 (vs Merseyside Reds)"],
       summary: "On match days. You take big games & TV clashes; assistant takes routine ties.",
       allowed_cadences: ["match_day"],
       supports_attendance: true,
@@ -398,7 +398,7 @@ export function buildManagerRoutineCards(windowOpen = true, congested = false): 
     },
     {
       category: "staff",
-      routine: { key: "staff_prematch", kind: "club_meeting", cadence: { every: "pre_match" }, slot: "morning", on: true, auto: true, topic: "match_prep_brief", attendance: "always", auto_trim: false, window_boost: false },
+      routine: { key: "staff_pre_match", kind: "club_meeting", cadence: { every: "pre_match" }, slot: "morning", on: true, auto: true, topic: "match_prep_brief", attendance: "always", auto_trim: false, window_boost: false },
       title: "Pre-match staff briefing (-1MD)",
       place: "office",
       meeting: true,
@@ -417,7 +417,7 @@ export function buildManagerRoutineCards(windowOpen = true, congested = false): 
     },
     {
       category: "staff",
-      routine: { key: "staff_postmatch", kind: "club_meeting", cadence: { every: "post_match" }, slot: "morning", on: true, auto: true, topic: "match_debrief", attendance: "always", auto_trim: false, window_boost: false },
+      routine: { key: "staff_post_match", kind: "club_meeting", cadence: { every: "post_match" }, slot: "morning", on: true, auto: true, topic: "match_debrief", attendance: "always", auto_trim: false, window_boost: false },
       title: "Post-match staff debrief (+1MD)",
       place: "office",
       meeting: true,
@@ -453,7 +453,7 @@ export function buildManagerRoutineCards(windowOpen = true, congested = false): 
     },
     {
       category: "staff",
-      routine: { key: "staff_youth", kind: "club_meeting", cadence: { every: "monthly" }, slot: "afternoon", on: true, auto: true, topic: "youth_pathway", attendance: "always", auto_trim: true, window_boost: false },
+      routine: { key: "staff_academy", kind: "club_meeting", cadence: { every: "monthly" }, slot: "afternoon", on: true, auto: true, topic: "youth_pathway", attendance: "always", auto_trim: true, window_boost: false },
       title: "Academy & youth pathway review",
       place: "academy",
       meeting: true,
@@ -490,7 +490,7 @@ export function buildManagerRoutineCards(windowOpen = true, congested = false): 
     },
     {
       category: "squad",
-      routine: { key: "squad_gameplan", kind: "team_meeting", cadence: { every: "match_prep" }, slot: "afternoon", on: true, auto: true, topic: "game_plan", attendance: "always", auto_trim: false, window_boost: false },
+      routine: { key: "squad_game_plan", kind: "team_meeting", cadence: { every: "match_prep" }, slot: "afternoon", on: true, auto: true, topic: "game_plan", attendance: "always", auto_trim: false, window_boost: false },
       title: "Opponent scouting & game plan (-2/-1MD)",
       place: "training_ground",
       meeting: true,
@@ -506,7 +506,7 @@ export function buildManagerRoutineCards(windowOpen = true, congested = false): 
     },
     {
       category: "squad",
-      routine: { key: "squad_review", kind: "team_meeting", cadence: { every: "post_match_review" }, slot: "afternoon", on: true, auto: true, topic: "match_review", attendance: "always", auto_trim: true, window_boost: false },
+      routine: { key: "squad_post_review", kind: "team_meeting", cadence: { every: "post_match_review" }, slot: "afternoon", on: true, auto: true, topic: "match_review", attendance: "always", auto_trim: true, window_boost: false },
       title: "Post-match video review (+1MD)",
       place: "training_ground",
       meeting: true,
@@ -560,7 +560,7 @@ export function buildManagerRoutineCards(windowOpen = true, congested = false): 
     },
     {
       category: "training",
-      routine: { key: "training_watch", kind: "training", cadence: { every: "weekly", weekday: 1 }, slot: "morning", on: true, auto: false, topic: null, attendance: "always", auto_trim: true, window_boost: false },
+      routine: { key: "training_daily", kind: "training", cadence: { every: "weekly", weekday: 1 }, slot: "morning", on: true, auto: false, topic: null, attendance: "always", auto_trim: true, window_boost: false },
       title: "Morning training ground presence",
       place: "training_ground",
       meeting: false,
@@ -586,7 +586,7 @@ export function applyPresetToCards(cards: RoutineCard[], preset: Preset, windowO
       r.on = false;
     } else if (preset === "recommended") {
       r.on = true;
-      r.auto = key !== "board_monthly" && key !== "press_milestones" && key !== "squad_leadership" && key !== "training_watch";
+      r.auto = key !== "board_monthly" && key !== "press_milestones" && key !== "squad_leadership" && key !== "training_daily";
       r.attendance = key === "press_tunnel" ? "big_games" : "always";
       r.auto_trim = card.supports_auto_trim ?? false;
       r.window_boost = card.supports_window_boost ?? false;
@@ -597,10 +597,10 @@ export function applyPresetToCards(cards: RoutineCard[], preset: Preset, windowO
       r.auto_trim = false;
       r.window_boost = card.supports_window_boost ?? false;
     } else if (preset === "light") {
-      const essential = ["press_milestones", "press_prematch", "staff_prematch", "staff_recruitment", "squad_gameplan", "board_monthly"];
+      const essential = ["press_milestones", "press_pre_match", "staff_pre_match", "staff_recruitment", "squad_game_plan", "board_monthly"];
       r.on = essential.includes(key);
       r.auto = true;
-      r.attendance = key === "press_prematch" ? "big_games" : "delegate";
+      r.attendance = key === "press_pre_match" ? "big_games" : "delegate";
       r.auto_trim = card.supports_auto_trim ?? false;
       r.window_boost = card.supports_window_boost ?? false;
     }

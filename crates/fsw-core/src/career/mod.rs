@@ -870,6 +870,7 @@ pub fn new_career(world: &mut World, club_id: Id, seat: Seat) -> Result<Career, 
     dynamics::ensure(world, &mut career);
 
     let club = world.club(club_id).unwrap();
+    let club_name = club.name.clone();
     let comp = world.competition(club.competition_id).map(|c| c.name.clone()).unwrap_or_default();
     let expected = career.clubs[&club_id].expected_position;
     let role = match (seat.owner, seat.manager) {
@@ -880,14 +881,14 @@ pub fn new_career(world: &mut World, club_id: Id, seat: Seat) -> Result<Career, 
     let body = if seat.manager && !seat.owner {
         format!(
             "Welcome to {}. The board expects a finish around {} in {}. Keep their confidence up: results below expectations for long enough will cost you the job.",
-            club.name,
+            club_name,
             ordinal(expected),
             comp
         )
     } else {
         format!(
             "You are now the {role} of {}. The club plays in {comp} and supporters hope for a finish around {}. Set ticket prices and budgets from the Club screen.",
-            club.name,
+            club_name,
             ordinal(expected)
         )
     };
@@ -895,6 +896,9 @@ pub fn new_career(world: &mut World, club_id: Id, seat: Seat) -> Result<Career, 
         career.message("Board", "Welcome", body);
     }
     roles::on_start(world, &mut career);
+    if seat.manager {
+        agenda::schedule_milestone_press(&mut career, format!("New appointment press conference — {club_name}"), 1);
+    }
     Ok(career)
 }
 

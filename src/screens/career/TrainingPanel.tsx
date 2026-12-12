@@ -421,16 +421,37 @@ function PlanTab({
               Default professional-club blocks (customisable). Midday free &amp; easy allows lunch, recovery, and individual meetings.
             </span>
           </div>
-          <label className="check small" data-tip="Evening extra slot (18:00–20:00) is optional and off by default for professional clubs.">
-            <input
-              type="checkbox"
-              checked={blocks.extra_enabled}
-              disabled={locked}
-              onChange={(e) => updateBlocks({ ...blocks, extra_enabled: e.target.checked })}
-              aria-label="Enable optional evening extra training session"
-            />
-            Optional extra session ({formatBlockRange(blocks.extra_start, blocks.extra_end)})
-          </label>
+          <div className="row" style={{ gap: 10 }}>
+            <label className="check small" data-tip="Evening extra slot (18:00–20:00) is optional and off by default for professional clubs.">
+              <input
+                type="checkbox"
+                checked={blocks.extra_enabled}
+                disabled={locked}
+                onChange={(e) => updateBlocks({ ...blocks, extra_enabled: e.target.checked })}
+                aria-label="Enable optional evening extra training session"
+              />
+              Optional extra session ({formatBlockRange(blocks.extra_start, blocks.extra_end)})
+            </label>
+            {!locked &&
+              (blocks.morning_start !== DEFAULT_DAILY_BLOCKS.morning_start ||
+                blocks.morning_end !== DEFAULT_DAILY_BLOCKS.morning_end ||
+                blocks.break_start !== DEFAULT_DAILY_BLOCKS.break_start ||
+                blocks.break_end !== DEFAULT_DAILY_BLOCKS.break_end ||
+                blocks.afternoon_start !== DEFAULT_DAILY_BLOCKS.afternoon_start ||
+                blocks.afternoon_end !== DEFAULT_DAILY_BLOCKS.afternoon_end ||
+                blocks.extra_start !== DEFAULT_DAILY_BLOCKS.extra_start ||
+                blocks.extra_end !== DEFAULT_DAILY_BLOCKS.extra_end ||
+                blocks.extra_enabled !== DEFAULT_DAILY_BLOCKS.extra_enabled) && (
+                <button
+                  type="button"
+                  className="ghost small"
+                  onClick={() => updateBlocks({ ...DEFAULT_DAILY_BLOCKS })}
+                  data-tip="Restore 09:00–12:00 morning, 12:00–14:00 free & easy, 14:00–17:00 afternoon, and optional 18:00–20:00 extra (off)."
+                >
+                  Reset defaults
+                </button>
+              )}
+          </div>
         </div>
 
         <div className="training-blocks-grid">

@@ -1876,7 +1876,7 @@ fn routines_help(career: &Career, t: &str, screens: &[Screen]) -> Option<Reply> 
                 } else {
                     ", you run it"
                 };
-                format!("{} ({}{cover})", r.kind.title(), cadence_words(r.cadence))
+                format!("{} ({}{cover})", agenda::routine_title(r), cadence_words(r.cadence))
             })
             .collect();
         text = if on.is_empty() { "You have no routines on. ".to_string() } else { format!("Your routines: {}. ", on.join("; ")) };
@@ -3395,14 +3395,14 @@ pub fn club_knowledge(world: &World, career: &Career, text: &str) -> Vec<String>
         out.push(format!("- Diary this week: {}.", diary.join("; ")));
     }
     if agenda::active(career) {
-        let on: Vec<String> = career.agenda.routines.iter().filter(|r| r.on).map(|r| format!("{} ({})", r.kind.title(), cadence_words(r.cadence))).collect();
+        let on: Vec<String> = career.agenda.routines.iter().filter(|r| r.on).map(|r| format!("{} ({})", agenda::routine_title(r), cadence_words(r.cadence))).collect();
         out.push(format!(
             "- Routines (set up under Home > Your day > Routine; reminders the evening before and before each one; a report when someone holds one for the player): {}.",
             if on.is_empty() { "none on".to_string() } else { on.join("; ") }
         ));
         if let Some((e, r)) = career.agenda.entries.iter().rev().filter(|e| e.date <= career.date).find_map(|e| e.report.as_ref().map(|r| (e, r))) {
             let who = if r.held { format!("held by {}", r.chair) } else { "nobody held it".to_string() };
-            out.push(format!("- Last meeting without the player: {} on {}, {who}. {}", e.kind.title(), short_date(e.date), r.outcome));
+            out.push(format!("- Last meeting without the player: {} on {}, {who}. {}", e.title(), short_date(e.date), r.outcome));
         }
     }
     let unread: Vec<String> = career.inbox.iter().rev().filter(|m| !m.read).take(3).map(|m| format!("\"{}\" from {}", m.subject, m.from)).collect();

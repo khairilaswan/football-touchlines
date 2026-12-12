@@ -239,23 +239,33 @@ pub fn whereabouts(world: &World, career: &Career, who: Who, minute: u16) -> Opt
                 return None;
             }
             let injured = career.players.get(&id).is_some_and(|s| s.injury_days > 0);
-            if minute < clock::TRAINING_IN() {
-                return w(None, "At home", Some(clock::TRAINING_IN()));
+            let b = career.training.daily_blocks;
+            if minute < b.morning_start {
+                return w(None, "At home", Some(b.morning_start));
             }
-            if minute < clock::EVENING() {
+            if minute < b.afternoon_end {
                 if injured {
-                    return w(Some(Place::TrainingGround), "Treatment with the physio", Some(clock::EVENING()));
+                    return w(Some(Place::TrainingGround), "Treatment with the physio", Some(b.afternoon_end));
                 }
                 if day_after_match(career, d) {
-                    return if minute < clock::RECOVERY_DAY_OUT() {
-                        w(Some(Place::TrainingGround), "Recovery session", Some(clock::RECOVERY_DAY_OUT()))
+                    return if minute < b.morning_end {
+                        w(Some(Place::TrainingGround), "Recovery session", Some(b.morning_end))
                     } else if coin(career, who, d, "recovery_town") < 0.25 {
-                        w(Some(Place::Town), "Having lunch in town", Some(clock::EVENING()))
+                        w(Some(Place::Town), "Having lunch in town", Some(b.afternoon_end))
                     } else {
-                        w(None, "Afternoon off after the match", Some(clock::EVENING()))
+                        w(None, "Afternoon off after the match", Some(b.afternoon_end))
                     };
                 }
-                return w(Some(Place::TrainingGround), "Training on the pitch", Some(clock::EVENING()));
+                if minute < b.morning_end {
+                    return w(Some(Place::TrainingGround), "Morning training on the pitch", Some(b.morning_end));
+                }
+                if minute < b.afternoon_start {
+                    return w(Some(Place::TrainingGround), "Free & easy (lunch & recovery)", Some(b.afternoon_start));
+                }
+                return w(Some(Place::TrainingGround), "Afternoon training session", Some(b.afternoon_end));
+            }
+            if b.extra_enabled && !injured && !day_after_match(career, d) && (b.extra_start..b.extra_end).contains(&minute) {
+                return w(Some(Place::TrainingGround), "Extra training session", Some(b.extra_end));
             }
             evening(world, career, who, minute)
         }
@@ -350,17 +360,22 @@ pub fn whereabouts(world: &World, career: &Career, who: Who, minute: u16) -> Opt
                     };
                     (Place::Academy, doing, clock::TRAINING_IN(), clock::EVENING())
                 }
-                StaffRole::Physio => (Place::TrainingGround, "In the treatment room", clock::TRAINING_IN(), clock::EVENING()),
+                StaffRole::Physio => {
+                    let b = career.training.daily_blocks;
+                    (Place::TrainingGround, "In the treatment room", b.morning_start, b.afternoon_end)
+                }
                 StaffRole::FitnessCoach => {
+                    let b = career.training.daily_blocks;
                     let doing = if matches!(role, StaffRole::SportsScientist | StaffRole::HeadOfSportsScience) {
                         "Monitoring load & gym work"
                     } else {
                         "Gym & conditioning"
                     };
-                    (Place::TrainingGround, doing, clock::TRAINING_IN(), clock::EVENING())
+                    (Place::TrainingGround, doing, b.morning_start, b.afternoon_end)
                 }
                 StaffRole::Manager | StaffRole::AssistantManager | StaffRole::Coach | StaffRole::GoalkeepingCoach => {
-                    let doing = if day_after_match(career, d) && minute >= clock::RECOVERY_DAY_OUT() {
+                    let b = career.training.daily_blocks;
+                    let doing = if day_after_match(career, d) && minute >= b.morning_end {
                         "Reviewing the match"
                     } else if role == StaffRole::SetPieceCoach {
                         "Working on set pieces"
@@ -369,7 +384,7 @@ pub fn whereabouts(world: &World, career: &Career, who: Who, minute: u16) -> Opt
                     } else {
                         "On the training pitch"
                     };
-                    (Place::TrainingGround, doing, clock::TRAINING_IN(), clock::EVENING())
+                    (Place::TrainingGround, doing, b.morning_start, b.afternoon_end)
                 }
                 _ => return None,
             };
@@ -379,6 +394,12 @@ pub fn whereabouts(world: &World, career: &Career, who: Who, minute: u16) -> Opt
             }
             if minute < to {
                 return w(Some(place), label, Some(to));
+            }
+            if place == Place::TrainingGround {
+                let b = career.training.daily_blocks;
+                if b.extra_enabled && !day_after_match(career, d) && (b.extra_start..b.extra_end).contains(&minute) {
+                    return w(Some(Place::TrainingGround), "Running extra training session", Some(b.extra_end));
+                }
             }
             staff_evening(career, who, place, minute)
         }

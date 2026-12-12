@@ -354,6 +354,7 @@ pub fn take_job(world: &mut World, career: &mut Career, pack: &Pack, club: Id) -
         "Welcome",
         format!("Welcome to {name}. You take charge today, in {comp}. The board will set out what it expects on the Board screen."),
     );
+    super::super::agenda::schedule_milestone_press(career, format!("New appointment press conference — {name}"), 1);
     Ok(format!("You are the new manager of {name}."))
 }
 
