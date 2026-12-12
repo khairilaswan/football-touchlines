@@ -73,18 +73,24 @@ export default function AiSetup({
   // Look for Ollama or LM Studio when "on this PC" is picked.
   useEffect(() => {
     if (choice !== "pc" || found !== null) return;
+    let cancelled = false;
     introApi
       .detect()
+      .catch(() => [] as FoundServer[])
       .then((f) => {
+        if (cancelled) return;
         setFound(f);
         // Beginners: pick the first server found unless one is already chosen.
         setCfg((c) => {
-          if (!c || f.length === 0 || c.mode === "local" || (c.mode === "api" && f.some((x) => x.provider === c.provider))) return c;
+          if (!c || c.mode === "local" || (c.mode === "api" && f.some((x) => x.provider === c.provider))) return c;
+          if (!f.length) return { ...c, mode: "local" };
           const m = f[0].models[0] ?? c.quick_model;
           return { ...c, mode: "api", provider: f[0].provider, base_url: null, quick_model: m, big_model: m };
         });
-      })
-      .catch(() => setFound([]));
+      });
+    return () => {
+      cancelled = true;
+    };
   }, [choice, found]);
 
   useEffect(() => {
@@ -293,18 +299,6 @@ export default function AiSetup({
                   {downloaded(model.id) && s.local.server_installed ? "Use this model" : "Download and start"}
                 </button>
               )}
-              {cfg.mode === "local" && (
-                <MatchAiOptions
-                  settings={s}
-                  cfg={cfg}
-                  setCfg={setCfg}
-                  busy={!!busy}
-                  download={async (id) => {
-                    const v = await run("Downloading", () => api.aiInstall(id, true));
-                    if (v) setS(v);
-                  }}
-                />
-              )}
               {progress && (
                 <div>
                   <p className="small">
@@ -380,6 +374,17 @@ export default function AiSetup({
           </p>
         </section>
       )}
+
+      <MatchAiOptions
+        settings={s}
+        cfg={cfg}
+        setCfg={setCfg}
+        busy={!!busy}
+        download={async (id) => {
+          const v = await run("Downloading", () => api.aiInstall(id, true));
+          if (v) setS(v);
+        }}
+      />
 
       {choice !== "off" && (
         <div className="row tight wrap">

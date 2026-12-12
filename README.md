@@ -47,6 +47,12 @@ texture workflow and movement benchmark.
 Three.js loads on demand, works offline and requires WebGL 2. If the graphics context is
 unavailable or lost, the match continues in 2D.
 
+For the built-in local engine, use **Options → AI → Use a model on this PC → Match day**
+to choose the same model for career and live conversations or a smaller match model.
+Open **Resources** beside the match camera to check memory, model activity and 3D
+performance. See [Match day on a shared GPU](docs/match-resources.md) for the automatic
+profiles and how to test them.
+
 Both views use the Rust match clock, events and recorded positions through
 `src/screens/career/live/matchFrame.ts`. The 3D view interpolates between samples and
 animates the players from their movement and actions. Changing the camera cannot affect

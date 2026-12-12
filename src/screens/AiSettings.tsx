@@ -68,11 +68,17 @@ export default function AiSettings({ wizard, onClose }: { wizard?: boolean; onCl
       setProgress(null);
     }
   };
-  const save = (c: AiConfig) => run("Saving", () => api.aiSave(c.mode === "local" ? { ...c, local_model: c.local_model ?? s.recommended } : c));
   const provider = s.catalogue.providers.find((p) => p.id === cfg.provider);
   const savedKey = s.keys.find(([p]) => p === cfg.provider)?.[1];
   const model = s.catalogue.models.find((m) => m.id === (cfg.local_model ?? s.recommended));
   const downloaded = (id: string) => s.local.models.some(([m, ok]) => m === id && ok);
+  const save = async (c: AiConfig) => {
+    if (c.mode === "local" && (!model || !s.local.server_installed || !downloaded(model.id))) {
+      setError("Download and start the selected career model before saving.");
+      return false;
+    }
+    return run("Saving", () => api.aiSave(c.mode === "local" ? { ...c, local_model: model!.id } : c));
+  };
   const hw = s.hardware;
   const m = s.meter;
 
@@ -144,13 +150,6 @@ export default function AiSettings({ wizard, onClose }: { wizard?: boolean; onCl
               )}
               <span className="small muted">{s.local.running ? `Running ${s.local.model}` : "Not running"}</span>
             </div>
-            <MatchAiOptions
-              settings={s}
-              cfg={cfg}
-              setCfg={setCfg}
-              busy={!!busy}
-              download={(id) => run("Downloading", () => api.aiInstall(id, true), cfg)}
-            />
             {progress && (
               <div>
                 <p className="small">
@@ -250,6 +249,14 @@ export default function AiSettings({ wizard, onClose }: { wizard?: boolean; onCl
             </label>
           </section>
         )}
+
+        <MatchAiOptions
+          settings={s}
+          cfg={cfg}
+          setCfg={setCfg}
+          busy={!!busy}
+          download={(id) => run("Downloading", () => api.aiInstall(id, true), cfg)}
+        />
 
         {cfg.mode !== "off" && !wizard && (
           <section>
