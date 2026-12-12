@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef } from "react";
-import type { MatchEvent, Note } from "../types";
+import { movesBetween } from "../screens/career/live/tracking";
+import type { MatchEvent, MatchTrack, Note } from "../types";
 import { voiceApi, type VoiceConfig } from "./api";
 import { Crowd, stopAllCrowds, type CrowdMoment, type PitchSfx } from "./crowd";
 
@@ -9,6 +10,7 @@ import { Crowd, stopAllCrowds, type CrowdMoment, type PitchSfx } from "./crowd";
  * granular home/away reactions, and subtle on-pitch micro-SFX.
  */
 export function useCrowd({
+  track, fps = 10,
   events,
   notes = [],
   frame,
@@ -23,6 +25,8 @@ export function useCrowd({
   volume,
   muted = false,
 }: {
+  track?: MatchTrack;
+  fps?: number;
   events: MatchEvent[];
   notes?: Note[];
   frame: number;
@@ -93,9 +97,18 @@ export function useCrowd({
   useEffect(() => {
     const c = crowd.current;
     const from = seen.current;
-    if (frame <= from) return;
     seen.current = frame;
-    if (!c || from < 0) return;
+    // Seeking is silent. A rewind resets the cursor so playing again will
+    // fire a cue once, even if a number of frames pass between renders.
+    if (!c || from < 0 || frame <= from || !playing || quiet || frame - from > fps * 6) return;
+    const tracked = !!track?.motion?.length;
+    if (tracked && !fast) {
+      const moves = movesBetween(track?.moves, from, frame);
+      if (moves.some(m => m.left !== undefined)) c.sfx("kick");
+      const states = track?.ball_state;
+      if (states && moves.some(m => m.kind === "control" && m.slot > 0 && m.slot < 11 && m.frame > 0 &&
+          (states[m.frame - 1] & 6) === 4 && states[m.frame] >> 3 === m.slot + 1)) c.moment("steal_home", false);
+    }
     for (const e of events) {
       if (e.frame <= from || e.frame > frame) continue;
       const home = e.team === 0;
@@ -105,7 +118,7 @@ export function useCrowd({
           c.moment(home ? "goal_home" : "goal_away", fast);
           break;
         case "shot":
-          if (!fast) c.sfx("kick");
+          if (!fast && !tracked) c.sfx("kick");
           if (k.on_target || k.xg >= 0.15) c.moment(home ? "chance_home" : "chance_away", fast);
           break;
         case "save":
@@ -176,7 +189,7 @@ export function useCrowd({
           break;
       }
     }
-  }, [events, notes, frame, fast]);
+  }, [events, notes, frame, fast, quiet, playing, fps, track]);
 
   const trigger = useCallback(
     (m: CrowdMoment) => {

@@ -1,4 +1,7 @@
-import { sampleMatch, stageMatch, tacticalFrame, type BlockView } from "./live/matchFrame";
+import { MatchBuffer } from "../../replayCodec";
+import { presentMatch, commentarySamples, clock } from "./live/presentation";
+import { possessionAt } from "./live/tracking";
+import { tacticalFrame, type BlockView } from "./live/matchFrame";
 import { useMatchView } from "./live/MatchView";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import ConditionsStrip from "../../components/ConditionsStrip";
@@ -34,7 +37,7 @@ import {
   PHYSIO_TREAT,
 } from "./live/pitchDraw";
 import { hull } from "./live/teamShape";
-import { buildCommentary, DEFAULT_MOMENTS, keyFrames, MOMENT_CHOICES, type Line, type MomentKind, type OffsideMark, type Sample, type Who } from "./live/commentary";
+import { buildCommentary, DEFAULT_MOMENTS, keyFrames, MOMENT_CHOICES, type Line, type MomentKind, type OffsideMark, type Who } from "./live/commentary";
 import { drawLiveOffsideLine, drawOffsideLine } from "./live/offside";
 import TouchlineDock from "./live/TouchlineDock";
 import { Spoken } from "./live/TeamTalk";
@@ -94,21 +97,6 @@ const COLOUR_FOR: Record<Intensity, MomentKind[]> = {
   rich: ["goal", "penalty", "woodwork", "offside", "whistle", "save", "card", "chance", "analysis"],
 };
 
-/** Minute and stoppage minute at a replay frame. */
-function minuteParts(periods: PeriodMark[], fps: number, frame: number): [number, number] {
-  if (periods.length === 0) return [Math.floor(frame / fps / 60) + 1, 0];
-  let m = periods[0];
-  for (const p of periods) if (p.frame <= frame) m = p;
-  const elapsed = (frame - m.frame) / fps / 60;
-  if (elapsed >= m.length_minutes) return [m.start_minute + m.length_minutes, Math.floor(elapsed - m.length_minutes) + 1];
-  return [m.start_minute + Math.floor(elapsed) + 1, 0];
-}
-
-function clock(periods: PeriodMark[], fps: number, frame: number): string {
-  const [m, s] = minuteParts(periods, fps, frame);
-  return s > 0 ? `${m}+${s}'` : `${m}'`;
-}
-
 function StatBars({ stats, home, away, rows: only }: { stats: [TeamStats, TeamStats]; home: string; away: string; rows?: string[] }) {
   const [a, b] = stats;
   const rows: [string, number, number, string, string, string][] = [
@@ -165,7 +153,7 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
   const { home, away, fps, frame_len: fl } = start;
   const side = start.side;
   const mine = side === 0 ? home : away;
-  const frames = useRef<number[]>([]);
+  const stream = useMemo(() => new MatchBuffer(fl), [start, fl]);
   const [frameCount, setFrameCount] = useState(0);
   const [periods, setPeriods] = useState<PeriodMark[]>([]);
   const [events, setEvents] = useState<MatchEvent[]>([]);
@@ -309,7 +297,6 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
   const camRef = useRef<{ x: number; y: number } | null>(null);
   const officialsRef = useRef<OfficialsState>(createOfficialsState(start.pitch_length, start.pitch_width));
   const pitchHitsRef = useRef<{ id: Id; x: number; y: number; r: number }[]>([]);
-  const lastHolderTeamRef = useRef<number | null>(null);
   const [eventPill, setEventPill] = useState<{ tag: string; detail: string; tone: "set" | "foul" | "card" | "sub" | "var"; key: number } | null>(null);
   const [varBanner, setVarBanner] = useState<{ text: string; tone: "check" | "good" | "bad"; key: number } | null>(null);
   const varSeen = useRef(0);
@@ -494,11 +481,11 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
     fetching.current = true;
     try {
       const chunk = await api.matchStep(Math.max(15, speed * 2));
-      frames.current.push(...chunk.frames);
+      stream.push(chunk);
       snaps.current.push(chunk.snapshot);
       if (snaps.current.length > 600) snaps.current.splice(1, snaps.current.length - 600);
-      const last = frames.current.length / fl - 1;
-      setFrameCount(frames.current.length / fl);
+      const last = stream.frames.length / fl - 1;
+      setFrameCount(stream.frames.length / fl);
       if (chunk.periods.length) setPeriods((p) => [...p, ...chunk.periods]);
       if (chunk.events.length) setEvents((e) => [...e, ...chunk.events]);
       if (chunk.notes.length) setNotes((n) => [...n, ...chunk.notes]);
@@ -512,7 +499,7 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
     } finally {
       fetching.current = false;
     }
-  }, [speed, fl]);
+  }, [speed, fl, stream]);
 
   // Keep a little match time buffered ahead of the picture.
   useEffect(() => {
@@ -551,7 +538,7 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
     const step = (now: number) => {
       const dt = Math.min(0.1, (now - last) / 1000);
       last = now;
-      const limit = Math.max(0, frames.current.length / fl - 1);
+      const limit = Math.max(0, stream.frames.length / fl - 1);
       const next = Math.min(limit, frameRef.current + dt * fps * effRef.current);
       frameRef.current = next;
       drawRef.current();
@@ -567,7 +554,7 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
       cancelAnimationFrame(id);
       setFrame(frameRef.current);
     };
-  }, [playing, replay, fps, fl]);
+  }, [playing, replay, fps, fl, stream]);
 
   // Replays run at normal speed, then play picks up where it was.
   useEffect(() => {
@@ -680,7 +667,7 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
       }
     }
     const pr = pendingReplay.current;
-    if (pr && frame >= pr.at && frames.current.length / fl > pr.to) {
+    if (pr && frame >= pr.at && stream.frames.length / fl > pr.to) {
       pendingReplay.current = null;
       setReplay({ from: pr.from, to: pr.to, label: pr.label, offside: pr.offside });
     }
@@ -768,6 +755,7 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
     0,
   );
   const triggerCrowd = useCrowd({
+    track: stream, fps,
     events,
     notes,
     frame,
@@ -893,9 +881,9 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
       .filter((e) => e.kind.type === "substitution")
       .map((e) => (e.kind.type === "substitution" ? { frame: e.frame, off: e.kind.off, on: e.kind.on } : null))
       .filter((x): x is { frame: number; off: Id; on: Id } => x !== null);
-    const total = Math.floor(frames.current.length / fl);
+    const total = Math.floor(stream.frames.length / fl);
     return heatGrid({
-      data: frames.current,
+      data: stream.frames,
       fl,
       total,
       fps,
@@ -906,7 +894,7 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
       from: liveHeat.recent ? total - fps * 60 * 15 : 0,
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [liveHeat, heatTick, start, fl, fps]);
+  }, [liveHeat, heatTick, start, fl, fps, stream]);
   // Draw. The animation loop calls this every screen frame through drawRef;
   // it also runs whenever what it draws changes.
   useEffect(() => {
@@ -920,22 +908,12 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
     if (!ctx) return;
     const L = start.pitch_length,
       W = start.pitch_width;
-    const data = frames.current;
-    const sample = sampleMatch(start, data, periods, events, viewFrame);
-    if (!sample) return;
+    const data = stream.frames;
+    const picture = presentMatch(start, stream, periods, events, notes, viewFrame, officialsRef.current);
+    if (!picture) return;
+    const { sample, actors: cast } = picture;
     const { flip, fx, fy, total, f0, at, lerp, ballAt, bm, bym, bz, nets, slots, carrierIdx } = sample;
-    const cast = stageMatch(sample, events, notes, officialsRef.current);
     const { officials, offsideSide, whistlePulse, recentCardEv, leftDefTeam, rightDefTeam, leftOffsideLineX, rightOffsideLineX, poses } = cast;
-    // Reactive home crowd burst whenever the home side cleanly steals possession from the away side!
-    if (playing && !replay && !atBreak && speed <= 8 && carrierIdx >= 0) {
-      const curTeam = carrierIdx < 11 ? 0 : 1;
-      const prevTeam = lastHolderTeamRef.current;
-      if (prevTeam === 1 && curTeam === 0 && carrierIdx !== 0) {
-        triggerCrowd("steal_home");
-      }
-      lastHolderTeamRef.current = curTeam;
-    }
-
     const showFor = SHOUT_SHOW_SECONDS * fps;
     const bubble = new Map<number, { glyph: string; alpha: number }>();
     for (let k = 0; k < marks.length; k++) {
@@ -960,7 +938,7 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
       const hits = stadium.draw(ctx, sample, cast, events, {
         width: box.w, height: box.h, names: nameMode, side, offside: replay?.offside,
         offsideView, tactics, blockLabels, trails, heat: replay ? null : liveHeatGrid,
-        bubble, speech, lastTeam: lastHolderTeamRef.current,
+        bubble, speech,
       });
       pitchHitsRef.current = hits;
       return;
@@ -1193,8 +1171,6 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
 
     drawOfficials(ctx, officials, { L, W, ox, oy, sx, sy, r, offsideSide, whistlePulse });
 
-    // Recent save / shot triggers goalkeeper dive arms visual.
-    const recentSave = events.some((e) => (e.kind.type === "save" || e.kind.type === "shot") && viewFrame >= e.frame - fps * 0.4 && viewFrame <= e.frame + fps * 1.1);
     const liveMap = new Map(shown.players.map((lp) => [lp.id, lp]));
     for (let i = 0; i < 22; i++) {
       const cPos = coords[i];
@@ -1217,12 +1193,12 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
           : nameMode === "all" || isCarrier || nearBall
             ? p.player.name.split(" ").slice(-1)[0]
             : null;
-      const diving = gk && recentSave && nearBall;
+      const diving = cast.dives.has(i);
       drawPlayer2D(ctx, {
         x,
         y,
         r,
-        angle,
+        angle: cast.diveAngles.get(i) ?? angle,
         fill,
         edge,
         inkColor: ink(fill),
@@ -1235,6 +1211,8 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
         diving,
         label,
         pose: poses.get(i),
+        jump: cast.jumps.get(i),
+        challenge: cast.challenges.get(i),
         tick: viewFrame,
       });
     }
@@ -1242,7 +1220,7 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
     if (offsideView !== "off" && !replay?.offside) {
       const rightLaw11X = Math.max(L * 0.5, rightOffsideLineX, bm);
       const leftLaw11X = Math.min(L * 0.5, leftOffsideLineX, bm);
-      const carrierTeam = carrierIdx >= 0 ? coords[carrierIdx]?.team ?? lastHolderTeamRef.current : lastHolderTeamRef.current;
+      const carrierTeam = sample.possession.team;
       const showRight = offsideView === "both" || carrierTeam === leftDefTeam || (carrierTeam === null && bm >= L * 0.5);
       const showLeft = offsideView === "both" || carrierTeam === rightDefTeam || (carrierTeam === null && bm < L * 0.5);
       if (showRight) {
@@ -1472,7 +1450,7 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
       blockEase.current = null;
     }
     }
-  }, [stadium, viewFrame, replay, frameCount, events, notes, home, away, known, shown, start, fl, trails, marks, box, periods, speech, liveHeatGrid, cameraMode, nameMode, scaleView, tacOverlay, blockView, blockLabels, offsideView, side, playing, atBreak, speed, varBanner, triggerCrowd]);
+  }, [stadium, stream, viewFrame, replay, frameCount, events, notes, home, away, known, shown, start, fl, trails, marks, box, periods, speech, liveHeatGrid, cameraMode, nameMode, scaleView, tacOverlay, blockView, blockLabels, offsideView, side, playing, atBreak, speed, varBanner, triggerCrowd]);
 
   const shownEvents = events.filter((e) => e.frame <= frame);
   const score = [0, 0];
@@ -1590,54 +1568,7 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
   );
   // The picture, sampled every few seconds, for the commentary between events.
   const commentary = useMemo(() => {
-    const data = frames.current;
-    const total = Math.floor(data.length / fl);
-    const step = Math.max(1, Math.round(fps));
-    const slots = [...start.slot_players];
-    const subs = events.filter((e) => e.kind.type === "substitution");
-    const samples: Sample[] = [];
-    let ei = 0,
-      si = 0;
-    const snapList = snaps.current;
-    for (let f = 0; f < total; f += step) {
-      while (ei < subs.length && subs[ei].frame <= f) {
-        const e = subs[ei++];
-        if (e.kind.type === "substitution") {
-          const k = slots.indexOf(e.kind.off);
-          if (k >= 0) slots[k] = e.kind.on;
-        }
-      }
-      const base = f * fl;
-      const bx = data[base] / 10,
-        by = data[base + 1] / 10;
-      let best = -1,
-        bd = Infinity;
-      for (let k = 0; k < 22; k++) {
-        const x = data[base + 3 + 2 * k],
-          y = data[base + 4 + 2 * k];
-        if (x < 0 && y < 0) continue;
-        const d = (x / 10 - bx) ** 2 + (y / 10 - by) ** 2;
-        if (d < bd) {
-          bd = d;
-          best = k;
-        }
-      }
-      while (si + 1 < snapList.length && snapList[si + 1].frame <= f) si++;
-      const snap = snapList[si];
-      const [minute, stoppage] = minuteParts(periods, fps, f);
-      samples.push({
-        frame: f,
-        minute,
-        stoppage,
-        ball: [bx, by],
-        height: data[base + 2] / 10,
-        holder: best >= 0 && bd < 2.5 * 2.5 ? (slots[best] ?? null) : null,
-        holderSlot: best >= 0 && bd < 2.5 * 2.5 ? best : undefined,
-        possession: snap && snap.stats ? [snap.stats[0].possession, snap.stats[1].possession] : null,
-        stats: snap?.stats ?? null,
-        players: snap?.players ?? null,
-      });
-    }
+    const samples = commentarySamples(start, stream, periods, events, snaps.current);
     const homePos = baseTable?.rows.findIndex((r) => r.club_id === home.club_id);
     const awayPos = baseTable?.rows.findIndex((r) => r.club_id === away.club_id);
     const playerMeta: Record<number, { goals?: number; assists?: number; apps?: number; age?: number; position?: string }> = {};
@@ -1657,10 +1588,10 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
       playerMeta,
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [events, notes, latest, fps, who, fl, periods, start, baseTable, known]);
+  }, [events, notes, latest, fps, who, stream, periods, start, baseTable, known]);
   // Who had the ball in each stretch of the match, for the timeline.
   const strip = useMemo(() => {
-    const data = frames.current;
+    const data = stream.frames;
     const total = Math.floor(data.length / fl);
     const step = Math.max(1, Math.round(fps * STRIP_SECONDS));
     const every = Math.max(1, Math.round(fps));
@@ -1669,31 +1600,17 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
       let homeCount = 0,
         n = 0;
       for (let f = f0; f < Math.min(total, f0 + step); f += every) {
-        const base = f * fl;
-        const bx = data[base] / 10,
-          by = data[base + 1] / 10;
-        let best = -1,
-          bd = Infinity;
-        for (let k = 0; k < 22; k++) {
-          const x = data[base + 3 + 2 * k],
-            y = data[base + 4 + 2 * k];
-          if (x < 0 && y < 0) continue;
-          const d = (x / 10 - bx) ** 2 + (y / 10 - by) ** 2;
-          if (d < bd) {
-            bd = d;
-            best = k;
-          }
-        }
-        if (best >= 0) {
+        const { phase, team } = possessionAt(data, fl, f, stream.ball_state);
+        if (phase !== "dead" && team !== null) {
           n++;
-          if (best < 11) homeCount++;
+          if (team === 0) homeCount++;
         }
       }
       out.push(n ? homeCount / n : 0.5);
     }
     return out;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [frameCount, fl, fps]);
+  }, [frameCount, fl, fps, stream]);
   function seek(f: number) {
     setReplay(null);
     setPlaying(false);
@@ -1708,9 +1625,9 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
       subs.filter((x): x is { frame: number; off: Id; on: Id } => x !== null),
     );
     return heatGrid({
-      data: frames.current,
+      data: stream.frames,
       fl,
-      total: Math.floor(frames.current.length / fl),
+      total: Math.floor(stream.frames.length / fl),
       fps,
       L: start.pitch_length,
       W: start.pitch_width,
@@ -1718,7 +1635,7 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
       pick: (id, k) => (heat.player !== null ? id === heat.player : (k < 11 ? 0 : 1) === heat.team),
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [heat, frameCount, events, start, fl, fps]);
+  }, [heat, frameCount, events, start, fl, fps, stream]);
   const allLines = useMemo(() => [...commentary, ...colourLines].sort((a, b) => a.frame - b.frame), [commentary, colourLines]);
   const shownLines = allLines.filter((l) => l.frame <= frame);
   const keyKinds = useMemo(() => new Set<MomentKind>([...moments, ...ALWAYS_KEY]), [moments]);
@@ -1808,7 +1725,7 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
       <button
         className="link small"
         data-tip="Watch it again"
-        onClick={() => setReplay({ from: Math.max(0, e.frame - fps * 9), to: Math.min(frames.current.length / fl - 1, e.frame + fps * 1.5), label: "Replay" })}
+        onClick={() => setReplay({ from: Math.max(0, e.frame - fps * 9), to: Math.min(stream.frames.length / fl - 1, e.frame + fps * 1.5), label: "Replay" })}
       >
         ▶
       </button>
@@ -2024,13 +1941,13 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
                           <span>
                             {l.speaker && <strong className="c-speaker">🎙 {l.speaker}: </strong>}
                             {l.speaker ? <Spoken text={l.text} /> : l.text}
-                            {l.offside && !replay && frames.current.length / fl > l.frame + fps && (
+                            {l.offside && !replay && stream.frames.length / fl > l.frame + fps && (
                               <button
                                 className="link small"
                                 data-tip="Watch it again, with the offside line"
                                 onClick={() => {
                                   const o = l.offside!;
-                                  setReplay({ from: Math.max(0, o.pass - fps * 4), to: Math.min(frames.current.length / fl - 1, l.frame + fps), label: `Replay: ${name(o.player)} offside`, offside: o });
+                                  setReplay({ from: Math.max(0, o.pass - fps * 4), to: Math.min(stream.frames.length / fl - 1, l.frame + fps), label: `Replay: ${name(o.player)} offside`, offside: o });
                                 }}
                               >
                                 {" "}▶
@@ -2574,7 +2491,7 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
                       onClick={() =>
                         setReplay({
                           from: Math.max(0, e.frame - fps * 8),
-                          to: Math.min(Math.max(1, frames.current.length / fl - 1), e.frame + fps * 1.5),
+                          to: Math.min(Math.max(1, stream.frames.length / fl - 1), e.frame + fps * 1.5),
                           label: k.type === "goal" ? `Replay: ${name(k.scorer)} (${eventMinute(e)})` : `Replay: Red card (${eventMinute(e)})`,
                         })
                       }

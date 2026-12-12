@@ -1,3 +1,5 @@
+import { movesBetween, possessionAt, trackedMotion } from "./tracking";
+import type { MatchTrack } from "../../../types";
 import { teamShape, type Pt, type TeamShape } from "./teamShape";
 import type { Id, MatchEvent, Note, OrderMark, PeriodMark, Replay } from "../../../types";
 import { periodIndexAt } from "../../../talk/filmHelpers";
@@ -7,7 +9,14 @@ export type Pitch = Pick<Replay, "frame_len" | "fps" | "pitch_length" | "pitch_w
 
 /** The Rust replay buffer is also the live stream. Keep both views in pitch
  * metres until the final projection. No second clock or simulation runs here. */
-export function sampleMatch(pitch: Pitch, data: ArrayLike<number>, periods: PeriodMark[], events: MatchEvent[], frame: number) {
+export function sampleMatch(
+  pitch: Pitch,
+  data: ArrayLike<number>,
+  periods: PeriodMark[],
+  events: MatchEvent[],
+  frame: number,
+  track?: Partial<MatchTrack>,
+) {
   const { frame_len: fl, fps, pitch_length: L, pitch_width: W } = pitch;
   const total = Math.floor(data.length / fl);
   if (total < 1 || fl < 47 || !(fps > 0)) return null;
@@ -63,18 +72,22 @@ export function sampleMatch(pitch: Pitch, data: ArrayLike<number>, periods: Peri
     }
   }
 
-  let carrierIdx = -1,
-    nearest = 2.6 ** 2;
+  const possession = possessionAt(data, fl, f0, track?.ball_state);
+  const motion = track?.motion;
+  const tracked = !!motion && motion.length >= total * 66;
+  const moves = movesBetween(track?.moves, viewFrame - 2 * fps, viewFrame + 0.4 * fps);
+  const carrierIdx = possession.carrierIdx;
   const prev = Math.max(0, f0 - 2);
   const coords = Array.from({ length: 22 }, (_, i) => {
     const k = 3 + i * 2;
     if (absent(f0, k)) return null;
     const xm = fx(lerp(k)),
       ym = fy(lerp(k + 1));
-    const distance2 = (xm - bm) ** 2 + (ym - bym) ** 2;
-    if (distance2 <= nearest) {
-      nearest = distance2;
-      carrierIdx = i;
+    const player = { xm, ym, team: i < 11 ? 0 : 1, gk: i % 11 === 0 };
+    if (tracked) {
+      const continuous = (a: number, b: number) =>
+        a >= 0 && !absent(a, k) && !absent(b, k) && Math.abs(at(a, k) - at(b, k)) <= 16 && Math.abs(at(a, k + 1) - at(b, k + 1)) <= 16;
+      return { ...player, ...trackedMotion(motion, i, f0, continuous(f0, f1) ? t : 0, fps, flip, continuous(f0 - 1, f0)) };
     }
     const dx = xm - fx(at(prev, k) / 10),
       dy = ym - fy(at(prev, k + 1) / 10);
@@ -82,9 +95,33 @@ export function sampleMatch(pitch: Pitch, data: ArrayLike<number>, periods: Peri
     const speed = (dist * fps) / Math.max(1, viewFrame - prev);
     const running = speed < 13 && !absent(prev, k);
     const angle = running && dist > 0.2 ? Math.atan2(dy, dx) : Math.atan2(bym - ym, bm - xm);
-    return { xm, ym, team: i < 11 ? 0 : 1, gk: i % 11 === 0, angle, speed: running ? speed : 0 };
+    const pace = running ? speed : 0;
+    return { ...player, angle, speed: pace, vx: Math.cos(angle) * pace, vy: Math.sin(angle) * pace, ax: 0, ay: 0 };
   });
-  return { L, W, viewFrame, fps, flip, fx, fy, total, f0, at, lerp, ballAt, bm, bym, bz, nets, slots, coords, carrierIdx };
+  return {
+    L,
+    W,
+    viewFrame,
+    fps,
+    flip,
+    fx,
+    fy,
+    total,
+    f0,
+    at,
+    lerp,
+    ballAt,
+    bm,
+    bym,
+    bz,
+    nets,
+    slots,
+    coords,
+    carrierIdx,
+    possession,
+    tracked,
+    moves,
+  };
 }
 
 export type MatchFrame = NonNullable<ReturnType<typeof sampleMatch>>;
@@ -160,6 +197,32 @@ export function stageMatch(frame: MatchFrame, events: MatchEvent[], notes: Note[
   // player's hands on his head, a fouled player down on the grass, a
   // diving header stretched out full length.
   const poses = new Map<number, PlayerPose>();
+  const dives = new Set<number>();
+  const diveAngles = new Map<number, number>();
+  const throws = new Map<number, number>();
+  const jumps = new Map<number, number>();
+  const challenges = new Map<number, number>();
+  for (const move of frame.moves) {
+    const age = (viewFrame - move.frame) / fps;
+    if (move.kind === "dive" && age >= 0 && age < 1.35) {
+      dives.add(move.slot);
+      diveAngles.set(move.slot, Math.PI * ((move.direction ?? 0) / 128 + Number(flip)));
+    }
+    if (move.kind === "throw" && age >= -0.4 && age < 0.35) {
+      throws.set(move.slot, age);
+      poses.set(move.slot, "arms_up");
+    }
+    if ((move.kind === "header" || move.kind === "jump") && Math.abs(age) < 0.32) {
+      jumps.set(move.slot, ((move.jump ?? 0) / 100) * (1 - (age / 0.32) ** 2));
+    }
+    if (move.kind === "tackle" && age >= 0 && age < 0.48) challenges.set(move.slot, Math.sin((Math.PI * age) / 0.48));
+    if (move.kind === "contact" && age >= 0 && age < 1) poses.set(move.slot, "down");
+  }
+  if (!frame.tracked) {
+    for (const e of events) {
+      if (e.kind.type === "save" && viewFrame >= e.frame && viewFrame <= e.frame + fps * 1.1) dives.add(slots.indexOf(e.kind.keeper));
+    }
+  }
   {
     const since = (f: number) => (viewFrame - f) / fps;
     const fresh = (f: number, secs: number) => f <= viewFrame && since(f) <= secs;
@@ -198,7 +261,22 @@ export function stageMatch(frame: MatchFrame, events: MatchEvent[], notes: Note[
     }
   }
 
-  return { officials, offsideSide, whistlePulse, recentCardEv, leftDefTeam, rightDefTeam, leftOffsideLineX, rightOffsideLineX, poses };
+  return {
+    officials,
+    offsideSide,
+    whistlePulse,
+    recentCardEv,
+    leftDefTeam,
+    rightDefTeam,
+    leftOffsideLineX,
+    rightOffsideLineX,
+    poses,
+    jumps,
+    challenges,
+    dives,
+    diveAngles,
+    throws,
+  };
 }
 export type MatchActors = ReturnType<typeof stageMatch>;
 
@@ -232,11 +310,7 @@ export function tacticalFrame(frame: MatchFrame, view: BlockView, side: number, 
       to = coords[slots.indexOf(target)];
     if (!from || !to) continue;
     const colour =
-      kind === "reckless" || kind === "rough_up"
-        ? "rgba(239,68,68,.85)"
-        : kind === "provoke"
-          ? "rgba(250,204,21,.88)"
-          : "rgba(56,189,248,.85)";
+      kind === "reckless" || kind === "rough_up" ? "rgba(239,68,68,.85)" : kind === "provoke" ? "rgba(250,204,21,.88)" : "rgba(56,189,248,.85)";
     links.push({ from, to, colour });
   }
   return { blocks, lines, links };

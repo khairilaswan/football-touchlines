@@ -11,7 +11,6 @@ export type ViewOptions = {
   height: number;
   names: "auto" | "off" | "all";
   side?: number;
-  lastTeam?: number | null;
   offside?: OffsideMark;
   offsideView?: "off" | "attacking" | "both";
   tactics?: ReturnType<typeof tacticalFrame>;
@@ -146,7 +145,7 @@ export function drawOverlays(
       label("Offside", ...project(px, pz, 2.5));
     }
   } else if (offsideView && offsideView !== "off" && !offside) {
-    const team = coords[carrierIdx]?.team ?? options.lastTeam ?? (bm >= L / 2 ? actors.leftDefTeam : actors.rightDefTeam);
+    const team = f.possession.team ?? (bm >= L / 2 ? actors.leftDefTeam : actors.rightDefTeam);
     for (const right of [false, true]) {
       if (offsideView !== "both" && right !== (team === actors.leftDefTeam)) continue;
       const line = right ? Math.max(bm, actors.rightOffsideLineX, L / 2) : Math.min(bm, actors.leftOffsideLineX, L / 2);
@@ -187,7 +186,7 @@ export function drawOverlays(
     if (!p) continue;
     const [x, y] = project(p.xm, p.ym, 0.95);
     if (Math.abs(point.z) > 1 || x < 0 || x > width || y < 0 || y > height) continue;
-    const top = project(p.xm, p.ym, 1.95)[1];
+    const top = project(p.xm, p.ym, 1.95 + (actors.jumps.get(i) ?? 0))[1];
     const id = slots[i],
       person = people.get(id);
     if (side === p.team) hits.push({ id, x, y, r: Math.max(10, y - top) });

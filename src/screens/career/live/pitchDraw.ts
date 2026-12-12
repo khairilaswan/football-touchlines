@@ -727,6 +727,8 @@ export function drawPlayer2D(
     energyCap?: number;
     overdrafting?: boolean;
     diving: boolean;
+    jump?: number;
+    challenge?: number;
     label?: string | null;
     /** A moment's body language: arms up for a goal, jumping with the
      * scorer, hands on head, down on the grass after a foul, or stretched
@@ -739,10 +741,20 @@ export function drawPlayer2D(
   const { x, y: y0, r: r0, angle, fill, edge, inkColor, number, isCarrier, fitness, energy, energyCap = 1, overdrafting = false, diving, label, pose, tick = 0 } = opts;
   const wave = Math.sin(tick * 0.5);
   // A jumping player is drawn a little bigger at the top of each jump.
-  const r = pose === "jump" ? r0 * (1 + 0.14 * Math.abs(wave)) : r0;
-  const y = pose === "jump" || pose === "arms_up" ? y0 - Math.abs(wave) * r0 * 0.25 : y0;
+  const lift = opts.jump ?? (pose === "jump" ? 0.5 * Math.abs(wave) : 0);
+  const r = r0 * (1 + lift * 0.28);
+  const y = y0 - r0 * (pose === "arms_up" ? Math.abs(wave) * 0.25 : lift * 0.5);
   ctx.save();
 
+  if (opts.challenge) {
+    ctx.beginPath();
+    ctx.moveTo(x, y);
+    ctx.lineTo(x + Math.cos(angle) * r * 1.7, y + Math.sin(angle) * r * 1.7);
+    ctx.lineWidth = r * 0.6 * opts.challenge;
+    ctx.lineCap = "round";
+    ctx.strokeStyle = edge;
+    ctx.stroke();
+  }
   // Possession halo under the ball carrier.
   if (isCarrier) {
     ctx.beginPath();

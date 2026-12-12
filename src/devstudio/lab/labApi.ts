@@ -1,3 +1,5 @@
+import { decodeTrack, type WireLab } from "../../replayCodec";
+import type { Replay } from "../../types";
 import { invoke } from "@tauri-apps/api/core";
 import type {
   About,
@@ -95,7 +97,7 @@ export const labApi = {
   runSpec: () => invoke<RunSpec | null>("lab_run_spec"),
   runExport: (summary: boolean, sides = false) => invoke<string | null>("lab_run_export", { summary, sides }),
 
-  replay: (seed: number, group?: number | null) => invoke<ReplayView>("lab_replay", { seed, group: group ?? null }),
+  replay: (seed: number, group?: number | null) => invoke<WireLab<ReplayView>>("lab_replay", { seed, group: group ?? null }).then(v => ({ ...v, replay: v.replay && decodeTrack<Replay>(v.replay) })),
 
   settingsList: () => invoke<SettingsInfo[]>("lab_settings_list"),
   settingsSave: (about: About, parts: Parts, run?: unknown, dashboard?: unknown) => invoke<SettingsInfo>("lab_settings_save", { request: { about, parts, run: run ?? null, dashboard: dashboard ?? null } }),

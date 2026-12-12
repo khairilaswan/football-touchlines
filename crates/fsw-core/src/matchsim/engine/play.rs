@@ -887,6 +887,9 @@ impl Engine {
 
     /// `i` has the ball under control.
     pub(super) fn give_ball(&mut self, i: usize) {
+        if self.ball != Ball::Held(i) {
+            self.mark_move(i, MoveKind::Control, None);
+        }
         if TRACE.load(std::sync::atomic::Ordering::Relaxed) {
             eprintln!(
                 "  {:.1} GOT {} t{} {:?} at ({:.0},{:.0}) pressure {:.1}",
@@ -1902,6 +1905,9 @@ impl Engine {
     /// Sets the ball free with a velocity after a touch that was not a
     /// deliberate kick.
     fn loose_ball(&mut self, by: Option<usize>, vel: (f32, f32, f32)) {
+        if let Some(i) = by {
+            self.mark_move(i, MoveKind::Touch, None);
+        }
         self.ball = Ball::Free;
         self.bvx = vel.0;
         self.bvy = vel.1;
@@ -2032,6 +2038,7 @@ impl Engine {
                 let lid = self.agents[loser].player.id;
                 let lt = self.agents[loser].team as u8;
                 self.an.player(lid, lt).aerials_lost += 1;
+                self.mark_move(loser, MoveKind::Jump, Some(w));
             }
         }
         count(20);
@@ -2218,6 +2225,7 @@ impl Engine {
 
     /// A header: at goal, clear, or on to a teammate.
     fn head(&mut self, w: usize) {
+        self.mark_move(w, MoveKind::Header, None);
         self.spend_action_energy(w, 0.9);
         let team = self.agents[w].team;
         let k = self.kick;
@@ -2348,6 +2356,7 @@ impl Engine {
             return false;
         }
         let v = b.speed3();
+        self.mark_move(k, MoveKind::KeeperTouch, None);
         let shot = self.shot.is_some_and(|s| s.team != team);
         if v < 7.0 && !shot {
             self.give_ball(k);
@@ -2560,6 +2569,7 @@ impl Engine {
 
     /// Sends the ball on its way.
     fn launch(&mut self, kicker: usize, vel: (f32, f32, f32), kind: KickKind, to: Option<usize>, target: (f32, f32)) {
+        self.mark_kick(kicker, vel, kind);
         // A keeper's call to come for a cross is for that ball only: once
         // anyone else plays it, he judges the next one afresh.
         self.claim = None;
@@ -3520,6 +3530,7 @@ impl Engine {
         if let Some(k) = self.keeper(1 - team) {
             if dist(self.pos(k), p) < 1.6 && self.agents[k].tackle_cd <= 0.0 && self.in_box(1 - team, self.pos(k)) {
                 self.agents[k].tackle_cd = 1.5;
+                self.mark_move(k, MoveKind::Tackle, Some(c));
                 self.spend_action_energy(k, 0.8);
                 let win = (0.3 + 0.45 * self.attr(k, |a| a.one_on_ones) - 0.2 * self.attr(c, |a| a.composure)).clamp(0.05, 0.9);
                 if self.rng.chance(f64::from(win)) {
@@ -3631,6 +3642,7 @@ impl Engine {
                 eprintln!("  {:.1} TACKLE", self.clock);
             }
             self.agents[o].tackle_cd = 2.5;
+            self.mark_move(o, MoveKind::Tackle, Some(c));
             let tackle = self.attr(o, |a| a.tackling);
             let tricks = if self.has(c, PlayerTrait::TriesTricks) { 0.04 } else { 0.0 };
             let evade = 0.5 * self.attr(c, |a| a.dribbling) + 0.3 * self.phys_attr(c, |a| a.balance) + 0.2 * self.phys_attr(c, |a| a.strength) + tricks;
@@ -3884,6 +3896,7 @@ impl Engine {
     }
 
     pub(super) fn foul(&mut self, offender: usize, victim: usize) {
+        self.mark_move(victim, MoveKind::Contact, Some(offender));
         self.record_action(offender, ActionKind::Foul);
         let team = self.agents[offender].team;
         let (oid, vid) = (self.agents[offender].player.id, self.agents[victim].player.id);
@@ -5735,6 +5748,11 @@ impl Engine {
                 } else if now >= a.dive_at {
                     // A dive: one burst, no steering.
                     let (dx, dy) = (to.0 - a.x, to.1 - a.y);
+                    if self.record && now - DT < a.dive_at {
+                        let mut m = Move::new(self.step / FRAME_EVERY, i, MoveKind::Dive);
+                        m.direction = Some(bearing(dx, dy));
+                        self.moves.push(m);
+                    }
                     let d = (dx * dx + dy * dy).sqrt();
                     let sp = DIVE_SPEED() * (0.8 + 0.4 * agile) * dive_phys;
                     if d > 0.05 {
@@ -5918,10 +5936,58 @@ impl Engine {
         }
     }
 
+    fn mark_move(&mut self, i: usize, kind: MoveKind, opponent: Option<usize>) {
+        if !self.record || i >= 22 {
+            return;
+        }
+        let mut m = Move::new(self.step / FRAME_EVERY, i, kind);
+        m.opponent = opponent.map(|o| o as u8);
+        if matches!(kind, MoveKind::Header | MoveKind::Jump) {
+            // The engine resolves the aerial duel at contact. Convert the
+            // contact height into the lift required above standing height.
+            m.jump = Some((100.0 * self.bz - f32::from(self.agents[i].player.height_cm)).clamp(0.0, 100.0).round() as u8);
+        }
+        self.moves.push(m);
+    }
+
+    fn mark_kick(&mut self, i: usize, velocity: (f32, f32, f32), kind: KickKind) {
+        if !self.record {
+            return;
+        }
+        let frame = self.step / FRAME_EVERY;
+        // A header can launch a pass, shot or clearance, never a second foot strike.
+        if self.moves.last().is_some_and(|m| m.frame == frame && m.slot as usize == i && m.kind == MoveKind::Header) {
+            return;
+        }
+        let action = match kind {
+            _ if self.throw => MoveKind::Throw,
+            KickKind::Pass => MoveKind::Pass,
+            KickKind::Cross => MoveKind::Cross,
+            KickKind::Shot => MoveKind::Shot,
+            KickKind::Clear => MoveKind::Clear,
+            KickKind::Touch => MoveKind::Touch,
+        };
+        let mut m = Move::new(frame, i, action);
+        m.direction = Some(bearing(velocity.0, velocity.1));
+        m.speed = Some(velocity.0.hypot(velocity.1).hypot(velocity.2).round() as u8);
+        if !matches!(action, MoveKind::Throw | MoveKind::Touch) {
+            let p = &self.agents[i].player;
+            let stronger_left = p.left_foot > p.right_foot;
+            // Same pressure and show-foot rule as foot_factor, without a new RNG draw.
+            m.left = Some(match self.opp_order(i).filter(|_| self.pressure(i, 5.0) >= 0.2).map(|o| o.show) {
+                Some(ShowFoot::Left) => true,
+                Some(ShowFoot::Right) => false,
+                Some(ShowFoot::Weaker) => !stronger_left,
+                _ => stronger_left,
+            });
+        }
+        self.moves.push(m);
+    }
+
     fn record_frame(&mut self) {
         let dm = |v: f32| (v * 10.0).round().clamp(-32000.0, 32000.0) as i16;
         let state = match self.ball {
-            Ball::Held(_) => 0,
+            Ball::Held(slot) => ((slot + 1) as u8) << 3,
             Ball::Free => 1,
             Ball::Dead => 2,
         };
@@ -5930,6 +5996,8 @@ impl Engine {
         self.frames.push(dm(self.by));
         self.frames.push(dm(self.bz));
         for a in self.agents.iter().take(22) {
+            let velocity = |v: f32| (v * 10.0).round() as i8 as u8;
+            self.motion.extend([bearing(a.hx, a.hy), velocity(a.vx), velocity(a.vy)]);
             if a.on_pitch || self.clock < a.exit_until {
                 self.frames.push(dm(a.x));
                 self.frames.push(dm(a.y));

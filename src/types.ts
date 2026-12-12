@@ -1219,11 +1219,28 @@ export interface PlayerMatchStats {
   injury_days: number | null;
 }
 
-export interface Replay {
+export interface MatchMove {
+  frame: number;
+  slot: number;
+  kind: "control" | "touch" | "pass" | "cross" | "shot" | "clear" | "throw" | "header" | "jump" | "dive" | "keeper_touch" | "tackle" | "contact";
+  left?: boolean;
+  direction?: number;
+  speed?: number;
+  jump?: number;
+  opponent?: number;
+}
+
+export interface MatchTrack {
+  frames: Int16Array;
+  ball_state?: Uint8Array;
+  motion?: Uint8Array;
+  moves?: MatchMove[];
+}
+
+export interface Replay extends MatchTrack {
   fps: number;
   pitch_length: number;
   pitch_width: number;
-  frames: number[];
   frame_len: number;
   slot_players: Id[];
   periods: { frame: number; start_minute: number; length_minutes: number }[];
@@ -2754,8 +2771,7 @@ export interface PeriodMark {
   length_minutes: number;
 }
 
-export interface LiveChunk {
-  frames: number[];
+export interface LiveChunk extends MatchTrack {
   first_frame: number;
   events: MatchEvent[];
   notes: Note[];

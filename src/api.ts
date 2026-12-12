@@ -1,8 +1,8 @@
+import { decodePlayed, decodeTrack, type WireTrack, type WirePlayed, type WireSaved } from "./replayCodec";
 import { invoke } from "@tauri-apps/api/core";
 import { trackDownload } from "./ui/downloads";
 import type {
   LastMatchState,
-  SavedMatch,
   SavedMatchInfo,
   WhistleAct,
   WhistleOffer,
@@ -33,7 +33,6 @@ import type {
   Id,
   Loaded,
   Message,
-  PlayedMatch,
   PlayerDetail,
   SaveInfo,
   SquadRow,
@@ -125,16 +124,16 @@ export const api = {
   portraitsStatus: () => invoke<QueueStatus>("portraits_status"),
   careerHeader: () => invoke<CareerHeader>("career_header"),
   advance: () => invoke<Advanced>("advance"),
-  playMatch: (watch: boolean) => invoke<PlayedMatch>("play_match", { watch }),
-  lastMatch: () => invoke<PlayedMatch | null>("last_match"),
+  playMatch: (watch: boolean) => invoke<WirePlayed>("play_match", { watch }).then(decodePlayed),
+  lastMatch: () => invoke<WirePlayed | null>("last_match").then(m => m && decodePlayed(m)),
   matchStart: () => invoke<LiveStart>("match_start"),
-  matchStep: (seconds: number) => invoke<LiveChunk>("match_step", { seconds }),
+  matchStep: (seconds: number) => invoke<WireTrack<LiveChunk>>("match_step", { seconds }).then(decodeTrack<LiveChunk>),
   matchCommand: (command: MatchCommand) => invoke<{ line: string; snapshot: LiveSnapshot }>("match_command", { command }),
-  matchFinish: () => invoke<PlayedMatch>("match_finish"),
+  matchFinish: () => invoke<WirePlayed>("match_finish").then(decodePlayed),
   savedMatchState: () => invoke<LastMatchState>("saved_match_state"),
   savedMatchSave: (title: string | null = null) => invoke<SavedMatchInfo>("saved_match_save", { title }),
   savedMatches: () => invoke<SavedMatchInfo[]>("saved_matches"),
-  savedMatchOpen: (id: string) => invoke<SavedMatch>("saved_match_open", { id }),
+  savedMatchOpen: (id: string) => invoke<WireSaved>("saved_match_open", { id }).then(m => ({ ...m, played: decodePlayed(m.played) })),
   savedMatchRename: (id: string, title: string) => invoke<SavedMatchInfo>("saved_match_rename", { id, title }),
   savedMatchDelete: (id: string) => invoke<void>("saved_match_delete", { id }),
   /** A team talk line; `apply` makes it take effect (once per audience and talk). */
