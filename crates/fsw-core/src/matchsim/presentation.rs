@@ -1,6 +1,13 @@
 //! Presentation telemetry only. Recording never draws randomness or changes a decision.
 use serde::{Deserialize, Serialize};
 
+/// Fixed R1 sampling cadence in recorded frames, including across live chunks.
+pub const CONDITION_INTERVAL: usize = 10;
+pub const CONDITION_STRIDE: usize = 22 * 2;
+pub fn condition_bytes(frames: usize) -> usize {
+    frames.div_ceil(CONDITION_INTERVAL) * CONDITION_STRIDE
+}
+
 pub const MOTION_STRIDE: usize = 22 * 3;
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
@@ -28,6 +35,10 @@ pub struct Move {
     pub frame: u32,
     pub slot: u8,
     pub kind: MoveKind,
+    /// Position in centimetres before the engine transfers possession or
+    /// resets the ball height. This belongs to the touch, not the next tick.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub contact: Option<[i16; 3]>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub left: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -42,7 +53,7 @@ pub struct Move {
 
 impl Move {
     pub fn new(frame: u32, slot: usize, kind: MoveKind) -> Self {
-        Self { frame, slot: slot as u8, kind, left: None, direction: None, speed: None, jump: None, opponent: None }
+        Self { frame, slot: slot as u8, kind, contact: None, left: None, direction: None, speed: None, jump: None, opponent: None }
     }
 }
 

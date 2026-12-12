@@ -1,0 +1,151 @@
+import type { MatchMove } from "../../../../types";
+import type { MatchFrame } from "../matchFrame";
+import type { PlayerPose } from "../pitchDraw";
+import { ease } from "./motion";
+
+// Additive skeletal keys. Angles are degrees, pelvis compression is cm.
+// Twist and bank are mirrored for the active side. Limb end points are
+// constrained separately, so the same clips retarget across body sizes.
+type Key = [pitch: number, twist: number, bank: number, drop: number, arm: number, spread: number, elbow: number, nod: number];
+const neutral: Key = [0, 0, 0, 0, 0, 0, 0, 0];
+function action(before: number, after: number, load: Key, hit: Key, follow: Key) {
+  return { before, after, keys: [neutral, load, hit, follow, neutral], loop: false };
+}
+function loop(start: Key, up: Key, opposite: Key, down: Key) {
+  return { before: 0, after: 1, keys: [start, up, opposite, down, start], loop: true };
+}
+
+// Authored directly for this rig. Non-looping envelopes are in match seconds
+// relative to the event, with separate anticipation and recovery durations.
+export const clips = {
+  breathe: loop([0, 0, 0, 0, 0, 0, 0, 0], [-1, 0, 0, -0.4, 1, 1, 0, 1], [0, 1, 0, 0, 0, 0, 0, 0], [1, 0, 0, 0.3, -1, 0, -1, -1]),
+  walk: loop([1, 5, 2, 1, 0, 0, 0, 0], [0, 0, 1, 0, 0, 1, -2, 0], [1, -5, -2, 1, 0, 0, 0, 0], [0, 0, -1, 0, 0, 1, -2, 0]),
+  jog: loop([3, 7, 2, 2, 0, 2, -4, -2], [2, 2, 0, 0, 1, 1, -2, -1], [3, -7, -2, 2, 0, 2, -4, -2], [2, -2, 0, 0, 1, 1, -2, -1]),
+  sprint: loop([6, 11, 4, 2, 2, 4, -6, -4], [3, 2, 1, -1, 1, 2, -4, -3], [6, -11, -4, 2, 2, 4, -6, -4], [3, -2, -1, -1, 1, 2, -4, -3]),
+  shuffle: loop([6, 3, 6, 6, -5, 13, -4, -3], [4, 0, 2, 3, -3, 10, -3, -1], [6, -3, -2, 5, -5, 12, -3, -3], [5, 0, 0, 4, -5, 10, -2, -2]),
+  backpedal: loop([-5, -5, 2, 3, 3, 9, -6, 3], [-4, 1, 0, 2, 3, 8, -2, 2], [-5, 5, -2, 3, 3, 9, -6, 3], [-3, -1, 0, 2, 3, 8, -2, 2]),
+  carry: loop([2, 5, 3, 2, -3, 6, 2, 10], [4, 1, 0, 1, -4, 7, 0, 5], [2, -5, -3, 2, -3, 6, 2, 10], [4, -1, 0, 1, -4, 7, 0, 4]),
+  bank: loop([4, 8, 6, 3, -4, 12, -6, -2], [2, 10, 8, 2, -2, 16, -5, -1], [3, 7, 5, 3, -3, 12, -8, -2], [4, 8, 7, 3, -3, 13, -6, -2]),
+  accelerate: loop([8, 4, 2, 3, 3, 2, -4, -5], [5, 0, 0, 2, 4, 1, -1, -4], [8, -4, -2, 3, 3, 2, -4, -5], [5, 0, 0, 2, 4, 1, -1, -4]),
+  brake: loop([-8, 6, 2, 8, -6, 15, -5, 5], [-6, 2, 1, 6, -3, 12, -7, 4], [-8, -6, -2, 8, -6, 15, -5, 5], [-6, -2, -1, 6, -3, 12, -7, 4]),
+  shield: loop([6, 17, 9, 5, 3, 22, -6, -2], [7, 20, 7, 4, 5, 26, -8, -3], [8, 15, 5, 6, 3, 19, -9, -3], [6, 13, 6, 5, 2, 20, -6, -2]),
+  tired: loop([6, 0, 1, 2, 1, 0, 4, 6], [3, 0, 0, 1, 0, 1, 5, 3], [6, 0, -1, 2, 1, 0, 4, 6], [9, 0, 0, 3, 0, 0, 6, 8]),
+  gasping: loop([10, 0, 0, 4, 0, 2, 5, 8], [4, 1, 0, 2, -2, 3, 4, 6], [11, 0, 1, 4, 0, 2, 4, 9], [16, -1, 0, 6, -4, 0, 8, 11]),
+  rest: loop([19, 0, 0, 6, -12, 4, 3, 10], [15, 0, -2, 5, -10, 3, 4, 6], [20, 0, 0, 6, -12, 4, 3, 11], [24, 0, 2, 7, -13, 4, 3, 13]),
+
+  layoff: action(0.14, 0.22, [2, -4, 1, 1, 1, 2, 0, 6], [4, 6, 3, 2, -1, 7, -2, 9], [3, 8, 2, 1, 0, 4, 0, 6]),
+  pass: action(0.24, 0.32, [4, -9, -3, 3, 2, 5, -4, 7], [6, 4, 5, 2, -3, 10, -6, 10], [4, 13, 3, 1, -1, 6, -2, 2]),
+  drive: action(0.32, 0.43, [9, -17, -6, 5, 6, 12, -9, 11], [4, 6, 8, 4, -4, 16, -4, 12], [9, 21, 6, 7, -8, 10, -2, 1]),
+  switchPlay: action(0.33, 0.45, [6, -13, -7, 4, 8, 10, -7, 8], [-8, 9, 13, 3, -4, 17, -4, 8], [-4, 18, 10, 2, -7, 9, -3, -1]),
+  cross: action(0.31, 0.44, [6, -19, -8, 5, 4, 12, -9, 10], [-3, 11, 12, 4, -6, 19, -5, 5], [5, 20, 8, 3, -9, 12, -3, 0]),
+  cutback: action(0.23, 0.3, [4, -16, -1, 3, 1, 6, -8, 7], [9, 3, 6, 5, -6, 12, -4, 13], [4, 16, 5, 3, -5, 10, -2, 2]),
+  place: action(0.27, 0.36, [2, -12, -3, 3, 4, 6, -7, 5], [5, 8, 6, 4, -4, 10, -6, 11], [6, 14, 4, 3, -7, 7, -4, 0]),
+  shoot: action(0.34, 0.46, [7, -23, -7, 5, 6, 11, -9, 10], [10, 5, 9, 6, -8, 18, -7, 12], [16, 25, 8, 7, -9, 14, -3, -3]),
+  volley: action(0.3, 0.43, [0, -16, -8, 6, 5, 15, -8, 7], [-15, 18, 16, 2, 2, 25, -4, 18], [8, 27, 11, 6, -9, 16, -3, 3]),
+  clear: action(0.28, 0.44, [4, -13, -4, 4, 2, 7, -4, 10], [-11, 4, 9, 3, 5, 15, -6, 8], [-8, 19, 4, 3, -7, 8, -3, -2]),
+  punt: action(0.36, 0.48, [7, -12, -3, 6, -9, 8, -3, 8], [-14, 7, 7, 2, 12, 16, -5, 4], [-5, 23, 5, 3, -5, 11, 0, -3]),
+  throwIn: action(0.39, 0.35, [-21, 0, 0, 3, 0, 0, 0, 7], [-5, 0, 0, 0, 0, 0, 0, 0], [23, 1, 0, 7, 0, 0, 0, -8]),
+  receive: action(0.18, 0.24, [5, -2, -1, 2, -2, 6, -4, 6], [8, 6, 4, 6, 1, 9, -1, 12], [6, 8, 3, 3, 3, 5, 0, 8]),
+  cushion: action(0.21, 0.29, [2, -5, -1, 4, -6, 8, -6, 8], [-5, 4, 8, 2, 0, 14, -6, 13], [8, 11, 3, 6, 4, 10, -2, 8]),
+  chest: action(0.2, 0.34, [-10, 2, 1, 2, 7, 17, -6, 3], [-15, 0, 0, 1, 11, 23, -5, 8], [11, 0, 0, 6, -3, 12, -5, 13]),
+  tap: action(0.13, 0.17, [3, -3, 2, 1, -2, 5, -3, 5], [5, 4, -3, 2, 0, 7, -1, 9], [4, 7, -1, 1, 1, 4, 0, 5]),
+  cut: action(0.19, 0.28, [6, -9, -5, 4, 6, 5, -5, 4], [9, 8, 12, 7, -3, 16, -7, 9], [4, 16, 9, 5, -5, 9, -3, 2]),
+  jab: action(0.18, 0.32, [5, -6, -1, 4, 4, 8, -8, 7], [-6, 9, 9, 10, 6, 17, -5, 10], [4, 19, 7, 9, -4, 12, -2, 6]),
+  lunge: action(0.21, 0.43, [7, -8, -4, 5, 4, 7, -6, 5], [-12, 11, 14, 14, 7, 22, -2, 9], [14, 17, 12, 10, -6, 18, -6, 6]),
+  stumble: action(0.09, 0.53, [1, -4, 2, 3, 1, 6, -3, 4], [16, 13, 10, 8, -11, 19, -7, 8], [-3, -8, -8, 4, -8, 14, -3, 2]),
+  leap: action(0.29, 0.32, [10, 0, 0, 7, 12, 9, -4, -12], [-9, 2, 1, 0, -18, 31, -18, -7], [6, 4, 0, 4, -9, 15, -6, 4]),
+  header: action(0.26, 0.32, [-12, -6, 1, 3, 6, 15, -8, -9], [6, 3, 0, 0, 1, 21, -6, 2], [21, 9, 2, 5, -9, 14, -3, 14]),
+  flick: action(0.19, 0.27, [7, -9, 2, 3, -8, 13, -5, 1], [-6, 14, 8, 1, 6, 17, -8, -9], [-9, 24, 5, 3, 7, 12, -6, -13]),
+  risingHeader: action(0.32, 0.34, [5, -10, 1, 5, 9, 12, -13, -14], [-6, 9, 2, 0, -11, 34, -18, -8], [15, 19, 4, 4, -9, 19, -9, 8]),
+  stoop: action(0.23, 0.35, [8, -3, -1, 3, 7, 9, -7, -3], [25, 7, 6, 10, 15, 19, -8, 5], [33, 9, 5, 12, -5, 16, -5, 9]),
+
+  set: loop([3, 0, 0, 2, -6, 4, -4, -3], [2, 0, 2, 1, -5, 5, -5, -1], [3, 0, 0, 2, -6, 4, -4, -3], [2, 0, -2, 1, -5, 5, -5, -1]),
+  rush: loop([7, 3, 1, 5, -7, 15, -3, -3], [5, 0, 0, 4, -5, 17, -6, -1], [7, -3, -1, 5, -7, 15, -3, -3], [5, 0, 0, 4, -5, 17, -6, -1]),
+  pushOff: action(0.19, 0.29, [5, 0, -3, 5, 7, 8, -4, 0], [13, 4, 7, 12, 3, 16, -8, -7], [2, 2, 9, 2, -9, 18, -3, -3]),
+  highDive: action(0.15, 0.46, [5, 3, 4, 3, 0, 9, -4, -3], [-9, 6, 7, -7, -13, 16, -7, -6], [-5, 4, 8, -4, -8, 11, -3, -3]),
+  lowDive: action(0.11, 0.4, [10, 0, 1, 5, -6, 9, -5, 4], [16, 6, 9, 11, -19, 17, -6, 8], [8, 2, 4, 8, -8, 12, -4, 3]),
+  catch: action(0.25, 0.47, [4, 0, 0, 2, -14, 6, -10, -3], [1, 0, 0, 1, -39, 8, -17, 7], [9, 0, 0, 4, -25, 1, -48, 14]),
+  claim: action(0.28, 0.45, [8, -2, 0, 6, -12, 11, -12, -9], [-12, 0, 0, -9, -82, 15, -12, -14], [6, 2, 0, 4, -37, 4, -35, 9]),
+  scoop: action(0.28, 0.44, [12, -3, 1, 8, -12, 9, -5, 5], [33, 0, 0, 19, -21, 2, -3, 11], [21, 3, 0, 13, -19, 1, -41, 12]),
+  parry: action(0.19, 0.32, [2, -8, 3, 3, -8, 9, -6, 2], [-6, 12, 8, 1, -31, 15, -3, -5], [-11, 21, 9, 5, -16, 18, -8, -6]),
+  tip: action(0.22, 0.37, [3, -7, 2, 4, -9, 9, -7, -4], [-16, 8, 9, -8, -61, 17, -4, -11], [-9, 13, 7, 3, -28, 20, -9, -10]),
+  block: action(0.16, 0.39, [6, -3, 1, 4, -6, 8, -4, 3], [13, 7, 5, 13, -15, 24, -5, 9], [7, 14, 3, 9, -19, 16, -12, 5]),
+  land: action(0.18, 0.35, [-4, -3, 2, 0, -3, 9, -2, 2], [8, 12, 7, 2, -12, 3, -18, 8], [16, 15, 5, 1, -14, 1, -20, 6]),
+  rise: action(0.22, 0.42, [12, 12, 6, 3, -12, 8, -13, 4], [21, 7, 2, 8, -18, 14, -9, 7], [9, 2, 0, 6, -9, 11, -6, -1]),
+
+  salute: loop([-5, 8, 3, 0, 0, 8, 0, -8], [-8, 0, 1, 0, 0, 16, 0, -11], [-6, -8, -3, 0, 0, 6, 0, -7], [-3, 0, 0, 2, 0, -5, 0, -3]),
+  celebrate: loop([3, 12, 6, 2, 0, 6, 0, 1], [-11, 1, 0, -1, 0, 19, 0, -15], [2, -11, -6, 2, 0, 3, 0, 1], [-5, -2, 0, 1, 0, -13, 0, -11]),
+  cheer: loop([6, 6, 0, 3, 0, -9, 0, 1], [-7, 4, 2, 0, 0, 9, 0, -6], [5, 1, 0, 4, 0, -11, 0, 4], [-8, -5, -2, 0, 0, 8, 0, -7]),
+  disbelief: loop([-5, 5, 1, 0, 0, 0, 0, -7], [0, 0, 0, 2, 0, 0, 0, 0], [7, -5, -1, 4, 0, 0, 0, 8], [10, 0, 0, 4, 0, 0, 0, 13]),
+  dejected: loop([8, 0, 0, 3, 0, 0, 0, 11], [11, 2, 1, 4, 0, 0, 0, 15], [9, 0, 0, 3, 0, 0, 0, 10], [6, -2, -1, 2, 0, 0, 0, 7]),
+  cover: loop([3, 8, 2, 0, -9, 3, -8, 7], [9, 12, 5, 0, -14, 1, -13, 9], [4, 9, 2, 0, -9, 4, -11, 6], [1, 5, 1, 0, -4, 6, -6, 4]),
+};
+export type ClipName = keyof typeof clips;
+
+export class Layers {
+  values = new Float32Array(8);
+  reset() {
+    this.values.fill(0);
+  }
+  add(name: ClipName, time: number, weight = 1, mirror = 1) {
+    if (weight <= 0) return;
+    const { keys, loop, before, after } = clips[name];
+    if (!loop && (time <= -before || time >= after)) return;
+    const frame = loop ? (time - Math.floor(time)) * 4 : 2 + (2 * time) / (time < 0 ? before : after);
+    const k = Math.min(3, Math.floor(frame));
+    const t = ease(frame - k);
+    for (let j = 0; j < 8; j++) {
+      this.values[j] +=
+        (keys[k][j] * (1 - t) + keys[k + 1][j] * t) * weight * (j === 1 || j === 2 ? mirror : 1) * (j === 3 ? 0.01 : Math.PI / 180);
+    }
+  }
+}
+
+export function keeperCatch(f: MatchFrame, m: MatchMove) {
+  return f.moves.some((other) => other.slot === m.slot && other.kind === "control" && other.frame === m.frame);
+}
+
+export function clipFor(f: MatchFrame, m: MatchMove, speed: number): ClipName | undefined {
+  const h = m.contact ? m.contact[2] / 100 : f.at(m.frame, 2) / 10;
+  const v = m.speed ?? 0;
+  switch (m.kind) {
+    case "pass":
+      return h > 0.43 ? "volley" : v < 10 ? "layoff" : v < 16 ? "pass" : v < 22 ? "drive" : "switchPlay";
+    case "cross":
+      return v < 15 ? "cutback" : "cross";
+    case "shot":
+      return h > 0.35 ? "volley" : v < 22 ? "place" : "shoot";
+    case "clear":
+      return m.slot % 11 === 0 ? "punt" : "clear";
+    case "throw":
+      return "throwIn";
+    case "header":
+      return h < 1.45 ? "stoop" : (m.jump ?? 0) > 28 ? "risingHeader" : speed > 4 ? "flick" : "header";
+    case "jump":
+      return "leap";
+    case "tackle":
+      return speed > 3 ? "lunge" : "jab";
+    case "contact":
+      return "stumble";
+    case "dive":
+      return "pushOff";
+    case "keeper_touch":
+      return keeperCatch(f, m) ? (h < 0.65 ? "scoop" : h > 1.64 ? "claim" : "catch") : h > 1.65 ? "tip" : h < 0.58 ? "block" : "parry";
+    case "touch":
+    case "control":
+      if (
+        f.moves.some(
+          (o) => o.slot === m.slot && o.frame === m.frame && (o.left !== undefined || o.kind === "keeper_touch" || o.kind === "header"),
+        )
+      )
+        return;
+      if (m.kind === "touch") return speed > 4 ? "cut" : "tap";
+      return h > 1 ? "chest" : h > 0.32 ? "cushion" : "receive";
+  }
+}
+export function reaction(pose: PlayerPose | undefined, keeper: boolean, flair: number): ClipName | undefined {
+  if (pose === "arms_up") return flair > 0 ? "celebrate" : "salute";
+  if (pose === "jump") return "cheer";
+  if (pose === "hands_head") return keeper ? "dejected" : "disbelief";
+  if (pose === "down") return "cover";
+}

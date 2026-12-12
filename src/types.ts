@@ -1137,6 +1137,7 @@ export interface HistoryView {
 }
 
 export interface MatchPlayer {
+  traits?: string[];
   left_foot?: number;
   right_foot?: number;
   id: Id;
@@ -1220,6 +1221,8 @@ export interface PlayerMatchStats {
 }
 
 export interface MatchMove {
+  /** Ball coordinates in centimetres before the engine resolves contact. */
+  contact?: [number, number, number];
   frame: number;
   slot: number;
   kind: "control" | "touch" | "pass" | "cross" | "shot" | "clear" | "throw" | "header" | "jump" | "dive" | "keeper_touch" | "tackle" | "contact";
@@ -1234,6 +1237,7 @@ export interface MatchTrack {
   frames: Int16Array;
   ball_state?: Uint8Array;
   motion?: Uint8Array;
+  condition?: Uint8Array;
   moves?: MatchMove[];
 }
 
@@ -1260,6 +1264,69 @@ export interface MatchOutcome {
   notes?: Note[];
 }
 
+/** Older match snapshots only carry basic kit and appearance fields. */
+export interface MatchLook {
+  skin_tone: number;
+  hair_style: string;
+  hair_colour: string;
+  build: string;
+  height_cm?: number;
+  weight_kg?: number;
+  face_seed?: number;
+  muscularity?: number;
+  body_fat?: number;
+  shoulder_width?: number;
+  arm_length?: number;
+  leg_length?: number;
+  torso_length?: number;
+  skin_shade?: number;
+  freckles?: number;
+  age_spots?: number;
+  wrinkles?: number;
+  blemishes?: number;
+  moles?: number;
+  greying?: number;
+  baldness?: number;
+  hair_density?: number;
+  beard_greying?: number;
+  beard_density?: number;
+  cheek_fullness?: number;
+  cheekbones?: number;
+  brow_thickness?: number;
+  lip_fullness?: number;
+  ear_size?: number;
+  symmetry?: number;
+  undertone?: string;
+  complexion?: string;
+  skin_texture?: string;
+  hair_length?: string;
+  hair_texture?: string;
+  facial_hair?: string;
+  beard_colour?: string;
+  beard_length?: string;
+  moustache?: string;
+  hairline?: string;
+  parting?: string;
+  eye_colour?: string;
+  eye_shape?: string;
+  brow_colour?: string;
+  brow_shape?: string;
+  face_shape?: string;
+  jaw?: string;
+  chin?: string;
+  nose?: string;
+  forehead?: string;
+  lip_shape?: string;
+  posture?: string;
+  gait?: string;
+  run_style?: string;
+  dyed_hair_colour?: string | null;
+  hair_accessory?: string | null;
+  highlights?: boolean;
+  scars?: { place: string; size: number }[];
+  tattoos?: { place: string; size: number }[];
+}
+
 /** Optional on matches recorded before the 3D viewer. */
 export interface MatchVisuals {
   capacity: number;
@@ -1267,7 +1334,7 @@ export interface MatchVisuals {
   surface: "grass" | "hybrid" | "artificial";
   /** Local kick-off time in minutes after midnight. */
   kickoff: number;
-  looks: Record<Id, { skin_tone: number; hair_style: string; hair_colour: string; build: string }>;
+  looks: Record<Id, MatchLook>;
 }
 
 export interface PlayedMatch {

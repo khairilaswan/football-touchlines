@@ -2,11 +2,18 @@ import type { LiveChunk, MatchMove, PlayedMatch, Replay, SavedMatch } from "./ty
 
 // Same low-nibble-first predictor as matchsim/replay_codec.rs. Decode once,
 // before the payload enters React state, including recordings from older saves.
+// Fitness and burst reserve are recorded per slot every ten absolute frames.
+// A chunk can start or end partway through a sampling interval.
+export const conditionInterval = 10;
+const conditionStride = 44;
+const conditionBytes = (frames: number) => Math.ceil(frames / conditionInterval) * conditionStride;
+
 type WireStream = string | number[];
-export type WireTrack<T> = Omit<T, "frames" | "ball_state" | "motion"> & {
+export type WireTrack<T> = Omit<T, "frames" | "ball_state" | "motion" | "condition"> & {
   frames: WireStream;
   ball_state?: WireStream;
   motion?: WireStream;
+  condition?: WireStream;
 };
 type WithReplay<T> = Omit<T, "replay"> & { replay: WireTrack<Replay> | null };
 export type WirePlayed = Omit<PlayedMatch, "outcome"> & { outcome: WithReplay<PlayedMatch["outcome"]> };
@@ -48,11 +55,18 @@ export function decodeTrack<T extends LiveChunk | Replay>(input: WireTrack<T>): 
   const frames = unpack(input.frames, 47, true);
   const ball_state = input.ball_state?.length ? unpack(input.ball_state, 1, false) : undefined;
   const motion = input.motion?.length ? unpack(input.motion, 66, false) : undefined;
+  const condition = input.condition?.length ? unpack(input.condition, conditionStride, false) : undefined;
+  const first = "first_frame" in input ? Number(input.first_frame) : 0;
   const stride = "frame_len" in input ? Number(input.frame_len) : 47;
   const n = frames.length / stride;
-  if (!Number.isInteger(n) || (ball_state && ball_state.length !== n) || (motion && motion.length !== n * 66))
+  if (
+    !Number.isInteger(n) ||
+    (condition && condition.length !== conditionBytes(first + n) - conditionBytes(first)) ||
+    (ball_state && ball_state.length !== n) ||
+    (motion && motion.length !== n * 66)
+  )
     throw new Error("Misaligned replay tracks");
-  return { ...input, frames, ball_state, motion } as T;
+  return { ...input, frames, ball_state, motion, condition } as T;
 }
 
 export function decodePlayed(input: WirePlayed): PlayedMatch {
@@ -78,20 +92,25 @@ export class MatchBuffer {
   frames: Int16Array = new Int16Array();
   motion: Uint8Array = new Uint8Array();
   ball_state: Uint8Array = new Uint8Array();
+  condition: Uint8Array = new Uint8Array();
   moves: MatchMove[] = [];
   constructor(readonly stride: number) {}
 
-  push(chunk: Pick<LiveChunk, "first_frame" | "frames" | "ball_state" | "motion" | "moves">) {
+  push(chunk: Pick<LiveChunk, "first_frame" | "frames" | "ball_state" | "motion" | "condition" | "moves">) {
     const count = chunk.frames.length / this.stride;
     const first = chunk.first_frame;
     if (first !== this.frames.length / this.stride || !Number.isInteger(count)) throw new Error("Live frames arrived out of order");
     if (!count) return;
     if (
+      ((this.condition.length || chunk.condition) &&
+        (this.condition.length !== conditionBytes(first) ||
+          this.condition.length + (chunk.condition?.length ?? 0) !== conditionBytes(first + count))) ||
       (chunk.motion ? chunk.motion.length !== count * 66 || this.motion.length !== first * 66 : this.motion.length) ||
       (chunk.ball_state ? chunk.ball_state.length !== count || this.ball_state.length !== first : this.ball_state.length)
     )
       throw new Error("Live tracking data is incomplete");
     this.frames = append(this.frames, chunk.frames);
+    if (chunk.condition) this.condition = append(this.condition, chunk.condition);
     if (chunk.motion) this.motion = append(this.motion, chunk.motion);
     if (chunk.ball_state) this.ball_state = append(this.ball_state, chunk.ball_state);
     for (const m of chunk.moves ?? []) this.moves.push(m);

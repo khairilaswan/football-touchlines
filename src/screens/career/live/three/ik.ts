@@ -1,0 +1,175 @@
+import * as T from "three";
+import type { MatchMove } from "../../../../types";
+import type { MatchFrame } from "../matchFrame";
+import { ease, legAngles } from "./motion";
+
+const { clamp, lerp } = T.MathUtils;
+const down = new T.Vector3(0, -1, 0);
+const legQ = new T.Quaternion(),
+  bootQ = new T.Quaternion(),
+  bootEuler = new T.Euler();
+export class Plant {
+  private anchor = new T.Vector3();
+  private held = false;
+  private heading = 0;
+  private fade = 0;
+  private lastPhase = 0;
+  // Store stance in pitch space, independent of pelvis twist. Release
+  // through toe-off, and immediately invalidate on a cut or large pivot.
+  apply(target: T.Vector3, phase: number, heading: number, stance: boolean, reset: boolean, dt: number) {
+    if (reset || this.anchor.distanceToSquared(target) > 0.19 || Math.cos(this.heading - heading) < 0.74 || phase < this.lastPhase) {
+      this.held = false;
+      this.fade = 0;
+    }
+    this.lastPhase = phase;
+    if (stance) {
+      if (!this.held) {
+        this.anchor.copy(target);
+        this.heading = heading;
+      }
+      this.fade = 1;
+    } else this.fade = Math.max(0, this.fade - dt * 14);
+    this.held = stance;
+    const mix = ease(this.fade);
+    target.x = lerp(target.x, this.anchor.x, mix);
+    target.z = lerp(target.z, this.anchor.z, mix);
+    return Math.atan2(Math.sin(this.heading - heading), Math.cos(this.heading - heading)) * mix;
+  }
+}
+
+export function contactPoint(f: MatchFrame, m: MatchMove, target: T.Vector3) {
+  const c = m.contact;
+  return target.set(
+    f.fx(c ? c[0] / 100 : f.at(m.frame, 0) / 10),
+    0.119 + Math.max(0, c ? c[2] / 100 : f.at(m.frame, 2) / 10),
+    f.fy(c ? c[1] / 100 : f.at(m.frame, 1) / 10),
+  );
+}
+
+export function closestTouch(f: MatchFrame, slot: number) {
+  let best: MatchMove | undefined;
+  let distance = Infinity;
+  for (const m of f.moves) {
+    if (m.slot !== slot || !m.contact || m.kind === "throw") continue;
+    const dt = Math.abs(f.viewFrame - m.frame) / f.fps;
+    if (dt > 0.35 || dt > distance) continue;
+    if (dt === distance && best && (best.left !== undefined || best.kind === "keeper_touch" || best.kind === "header")) continue;
+    distance = dt;
+    best = m;
+  }
+  return best;
+}
+
+// Solve the flexion plane after accounting for lateral movement, then
+// counter-rotate at the ankle to preserve sole orientation in pitch space.
+const goal = new T.Vector3();
+export function placeLeg(hip: T.Bone, shin: T.Bone, ankle: T.Bone, local: T.Vector3, pitch: number, turn: number) {
+  goal.copy(local).sub(hip.position).divideScalar(hip.scale.y);
+  const roll = clamp(Math.atan2(goal.x, Math.max(0.06, -goal.y)), -1.25, 1.25);
+  const leg = legAngles(goal.z, Math.hypot(goal.y, goal.x), pitch);
+  hip.rotation.set(leg.hip, 0, roll, "ZXY");
+  shin.rotation.set(leg.knee, 0, 0);
+  legQ.copy(hip.quaternion).multiply(shin.quaternion).invert();
+  bootQ.setFromEuler(bootEuler.set(pitch, turn, 0, "YXZ"));
+  ankle.quaternion.multiplyQuaternions(legQ, bootQ);
+}
+
+const local = new T.Vector3(),
+  axis = new T.Vector3(),
+  pole = new T.Vector3(),
+  mid = new T.Vector3(),
+  fore = new T.Vector3();
+const upperQ = new T.Quaternion(),
+  lowerQ = new T.Quaternion(),
+  palmQ = new T.Quaternion();
+// Two-link solver in clavicle space. The pole keeps the elbow beneath
+// and outside the wrist. Stop at full extension instead of stretching.
+export function reachHand(arm: T.Bone, elbow: T.Bone, wrist: T.Bone, point: T.Vector3, side: number, blend: number) {
+  const parent = arm.parent!;
+  parent.worldToLocal(local.copy(point)).sub(arm.position);
+  const length = local.length();
+  if (length < 0.001 || blend <= 0) return;
+  axis.copy(local).normalize();
+  const upper = 0.301 * arm.scale.y,
+    lower = 0.253 * arm.scale.y;
+  const distance = clamp(length - 0.17, Math.abs(upper - lower) + 0.004, upper + lower - 0.001);
+  const along = (upper ** 2 - lower ** 2 + distance ** 2) / (2 * distance);
+  pole.set(side * 0.58, -1, -0.4);
+  pole.addScaledVector(axis, -pole.dot(axis));
+  if (pole.lengthSq() < 0.00001) pole.crossVectors(axis, down);
+  mid
+    .copy(axis)
+    .multiplyScalar(along)
+    .addScaledVector(pole.normalize(), Math.sqrt(Math.max(0, upper ** 2 - along ** 2)));
+  fore.copy(axis).multiplyScalar(distance).sub(mid).normalize();
+  upperQ.setFromUnitVectors(down, mid.normalize());
+  lowerQ.setFromUnitVectors(down, fore);
+  palmQ.setFromUnitVectors(down, axis).premultiply(legQ.copy(lowerQ).invert());
+  lowerQ.premultiply(legQ.copy(upperQ).invert());
+  arm.quaternion.slerp(upperQ, blend);
+  elbow.quaternion.slerp(lowerQ, blend);
+  wrist.quaternion.slerp(palmQ, blend);
+}
+
+// The match engine resolves duels within a reach radius. During flight
+// only, offset the animated body into that radius. The feet trail the
+// lunge. Never rewrite the recorded pitch track or the ball trajectory.
+const delta = new T.Vector3(),
+  other = new T.Vector3();
+export function aerialReach(
+  root: T.Bone,
+  head: T.Bone,
+  left: T.Bone,
+  right: T.Bone,
+  point: T.Vector3,
+  age: number,
+  kind: "header" | "catch" | "parry",
+) {
+  const weight = 1 - ease(Math.abs(age) / 0.35);
+  if (!weight) return;
+  const header = kind === "header";
+  delta.setFromMatrixPosition(header ? head.matrixWorld : left.matrixWorld);
+  if (!header) {
+    other.setFromMatrixPosition(right.matrixWorld);
+    if (kind === "catch") delta.lerp(other, 0.5);
+    else if (other.distanceToSquared(point) < delta.distanceToSquared(point)) delta.copy(other);
+  }
+  delta.subVectors(point, delta);
+  const dist = delta.length();
+  const reach = header ? 0.218 : 0.554 * left.scale.y * root.scale.y + 0.17;
+  if (dist <= reach) return;
+  delta.multiplyScalar((dist - reach) / dist).clampLength(0, header ? 1.13 : 0.62);
+  delta.y = clamp(delta.y, header ? -0.32 : -0.19, 0.34);
+  root.position.addScaledVector(delta, weight);
+  root.updateMatrixWorld(true);
+}
+
+// Cushion a long first touch by bending the supporting knee. The planted
+// foot stays fixed in world space while the pelvis moves over it.
+export function bootTarget(
+  root: T.Bone,
+  hip: T.Bone,
+  impact: T.Vector3,
+  yaw: number,
+  side: number,
+  weight: number,
+  drive: boolean,
+  out: T.Vector3,
+) {
+  const scale = root.scale.y;
+  const forward = drive ? 0.198 * scale + 0.112 : 0.123 * scale;
+  const inside = drive ? 0 : side * (0.119 + 0.046 * scale);
+  out.set(
+    impact.x - Math.sin(yaw) * forward + Math.cos(yaw) * inside,
+    Math.max(0.109 * scale, impact.y - 0.02),
+    impact.z - Math.cos(yaw) * forward - Math.sin(yaw) * inside,
+  );
+  delta.setFromMatrixPosition(hip.matrixWorld).sub(out);
+  const length = delta.length(),
+    reach = 0.865 * hip.scale.y * scale;
+  if (length <= reach || weight <= 0) return;
+  delta.multiplyScalar((length - reach) / length).clampLength(0, 0.265);
+  delta.y = clamp(delta.y, 0, 0.148);
+  root.position.addScaledVector(delta, -weight);
+  root.updateMatrixWorld(true);
+}

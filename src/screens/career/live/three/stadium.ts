@@ -114,7 +114,7 @@ function atmosphere(scene: T.Scene, L: number, W: number, weather: string, night
   };
 }
 
-function contactShadows(scene: T.Scene, boots: T.Bone[]) {
+function contactShadows(scene: T.Scene, boots: T.Bone[], centres: T.Vector3[]) {
   const map = texture(64, 64, (g) => {
     const grad = g.createRadialGradient(32, 32, 0, 32, 32, 32);
     grad.addColorStop(0, "#000e09cb");
@@ -136,8 +136,8 @@ function contactShadows(scene: T.Scene, boots: T.Bone[]) {
     shadows.count = 0;
     const add = (x: number, z: number, r: number) =>
       shadows.setMatrixAt(shadows.count++, m.makeScale(r, 1, r * 0.76).setPosition(x, 0.018, z));
-    f.coords.forEach((p) => {
-      if (p) add(p.xm, p.ym, 1.09);
+    f.coords.forEach((p, i) => {
+      if (p) add(centres[i].x, centres[i].z, 1.09);
     });
     // Tight, height-weighted occlusion follows each planted boot.
     boots.forEach((boot, j) => {
@@ -206,7 +206,7 @@ export function createStadium(match: LiveStart | PlayedMatch, pitch: Pitch, onEr
     const pitchFx = buildPitch(scene, L, W, weather, match.conditions?.pitch ?? 75, night, art.turf, visuals?.surface);
     const heat = heatLayer(scene, L, W);
     const follow = cameraOperator(camera);
-    const shadow = contactShadows(scene, players.boots);
+    const shadow = contactShadows(scene, players.boots, players.centres);
     const ball = ballMesh(weather === "snow");
     scene.add(ball);
     let last = -1,

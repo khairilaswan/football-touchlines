@@ -1,3 +1,4 @@
+import { conditionInterval } from "../../../replayCodec";
 import { movesBetween, possessionAt, trackedMotion } from "./tracking";
 import type { MatchTrack } from "../../../types";
 import { teamShape, type Pt, type TeamShape } from "./teamShape";
@@ -64,18 +65,28 @@ export function sampleMatch(
     viewFrame,
   ).map((n) => (flip ? { ...n, side: (1 - n.side) as 0 | 1 } : n));
   const slots = [...pitch.slot_players];
+  const sample = Math.floor(f0 / conditionInterval);
+  const entered = new Map<number, number>();
+  const leaving = new Map<number, number>();
   for (const e of events) {
-    if (e.frame > viewFrame) break;
+    if (e.frame > viewFrame + 0.4 * fps) break;
     if (e.kind.type === "substitution") {
       const i = slots.indexOf(e.kind.off);
-      if (i >= 0) slots[i] = e.kind.on;
+      if (i < 0) continue;
+      if (e.frame > viewFrame) leaving.set(i, e.frame);
+      else {
+        slots[i] = e.kind.on;
+        entered.set(i, e.frame);
+      }
     }
   }
 
   const possession = possessionAt(data, fl, f0, track?.ball_state);
   const motion = track?.motion;
   const tracked = !!motion && motion.length >= total * 66;
-  const moves = movesBetween(track?.moves, viewFrame - 2 * fps, viewFrame + 0.4 * fps);
+  const moves = movesBetween(track?.moves, viewFrame - 2 * fps, viewFrame + 0.4 * fps).filter(
+    (m) => m.frame >= (entered.get(m.slot) ?? 0) && m.frame < (leaving.get(m.slot) ?? total),
+  );
   const carrierIdx = possession.carrierIdx;
   const prev = Math.max(0, f0 - 2);
   const coords = Array.from({ length: 22 }, (_, i) => {
@@ -83,7 +94,13 @@ export function sampleMatch(
     if (absent(f0, k)) return null;
     const xm = fx(lerp(k)),
       ym = fy(lerp(k + 1));
-    const player = { xm, ym, team: i < 11 ? 0 : 1, gk: i % 11 === 0 };
+    const offset = (sample * 22 + i) * 2;
+    const bytes = track?.condition;
+    const condition =
+      bytes && offset + 1 < bytes.length && (entered.get(i) ?? 0) <= sample * conditionInterval
+        ? { fitness: bytes[offset] / 100, reserve: (bytes[offset + 1] & 127) / 100, overdrafting: !!(bytes[offset + 1] & 128) }
+        : undefined;
+    const player = { condition, xm, ym, team: i < 11 ? 0 : 1, gk: i % 11 === 0 };
     if (tracked) {
       const continuous = (a: number, b: number) =>
         a >= 0 && !absent(a, k) && !absent(b, k) && Math.abs(at(a, k) - at(b, k)) <= 16 && Math.abs(at(a, k + 1) - at(b, k + 1)) <= 16;

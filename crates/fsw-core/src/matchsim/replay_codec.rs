@@ -95,6 +95,7 @@ macro_rules! stream {
 stream!(positions, i16, 47);
 stream!(motion, u8, crate::matchsim::presentation::MOTION_STRIDE);
 stream!(possession, u8, 1);
+stream!(condition, u8, crate::matchsim::presentation::CONDITION_STRIDE);
 
 #[cfg(test)]
 mod tests {

@@ -450,6 +450,10 @@ pub struct Replay {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[serde(with = "replay_codec::motion")]
     pub motion: Vec<u8>,
+    /// Every ten frames, fitness and remaining burst as percentages of
+    /// capacity for each slot. Bit 7 of burst indicates overdraft.
+    #[serde(default, skip_serializing_if = "Vec::is_empty", with = "replay_codec::condition")]
+    pub condition: Vec<u8>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub moves: Vec<presentation::Move>,
 }

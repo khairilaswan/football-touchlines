@@ -48,10 +48,23 @@ animates the players from their movement and actions. Changing the camera cannot
 the result. New recordings include player appearance and ground details. Older recordings
 use generated defaults when those details are missing.
 
-The player mesh uses skeletal animation. The renderer estimates foot placement, turns,
-kicks and goalkeeper dives from each track. The crowd uses individual textured planes
-with team colours. The face, crowd and turf textures in `src/screens/career/live/three/maps`
-are generated artwork bundled with the game. They load when you choose a 3D camera.
+The 3D viewer fits a shared skeleton to each player’s saved build and proportions.
+The player’s face, hair, skin, markings and kit are applied when they enter the match.
+A starting set of 58 original keyframed clips blends movement, ball actions, goalkeeper
+saves and reactions. Posture, running style and fatigue affect the stride and upper body.
+The face, crowd and turf textures in `src/screens/career/live/three/maps` are generated
+artwork bundled with the game. They load when you choose a 3D camera.
+
+New matches record the ball position in centimetres at contact, before the engine
+resolves possession. The renderer uses that point to aim a boot, head or glove. It
+limits the reach of the limbs, so a wide interception can still leave a visible gap.
+Each foot holds its ground during stance and releases on toe-off, a sharp turn or a
+replay cut. Older footage uses the movement and events available in that save.
+
+Live and saved matches share one condition track. Every ten frames it stores fitness
+and remaining sprint reserve per slot, with the high bit of reserve marking overdraft.
+The 2D indicators and 3D animations use the same sample. Substitutes wait for their
+first sample before applying fatigue, so they never inherit the outgoing player's state.
 
 To check the integration, run `bun test src`, `pnpm build` and the two Rust regression tests.
 

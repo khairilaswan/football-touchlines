@@ -1,4 +1,6 @@
 import * as T from "three";
+import { details, swatch } from "./details";
+import type { Identity } from "./identity";
 import { texture } from "./surfaces";
 import type { MatchPlayer } from "../../../../types";
 
@@ -7,22 +9,20 @@ const { smoothstep } = T.MathUtils;
 // Atlas coordinates in pixels. Each uniform contains front and back prints,
 // a frontal face projection and the swatches for the remaining surfaces.
 const size = 768;
-const swatch = (i: number) => [356 + 100 * (i % 4), 483 + 79 * Math.floor(i / 4)];
 export function uniform() {
   const map = texture(size, size, () => {});
   const g = (map.image as HTMLCanvasElement).getContext("2d")!;
   function dress(
     person: MatchPlayer | undefined,
     faces: HTMLImageElement,
-    face: number,
-    skin: string,
-    hair: string,
+    profile: Identity,
     shirt: string,
     trim: string,
     shorts: string,
-    boot: string,
+
     keeper: boolean,
   ) {
+    const { face, skin, hair, boot } = profile;
     const c = new T.Color(shirt);
     const ink = c.r * 0.3 + c.g * 0.59 + c.b * 0.11 > 0.44 ? "#111824" : "#faf9f2";
     g.fillStyle = shirt;
@@ -101,11 +101,15 @@ export function uniform() {
       keeper ? "#ecf0ea" : skin,
       keeper ? boot : "#434646",
       ink,
+      keeper ? shirt : skin,
+      skin,
+      skin,
     ].forEach((color, i) => {
       const [x, y] = swatch(i);
       g.fillStyle = color;
       g.fillRect(x - 49, y - 38, 98, 76);
     });
+    details(g, profile, keeper, trim);
     map.needsUpdate = true;
   }
   return { map, dress };
@@ -118,7 +122,7 @@ const front = 12,
 const config = [
   [-1, 0, 0, 0],
   [0, 0, 0.03, 0],
-  [1, 0, 0.68, 0.018],
+  [17, 0, 0.107, 0.01],
 ];
 for (const s of [-1, 1]) {
   const b = config.length;
@@ -126,15 +130,39 @@ for (const s of [-1, 1]) {
     [0, s * 0.092, -0.018, 0],
     [b, 0, -0.435, 0],
     [b + 1, 0, -0.435, 0],
-    [1, s * 0.199, 0.451, 0],
+    [s < 0 ? 18 : 19, s * 0.107, 0.005, 0],
     [b + 3, 0, -0.301, 0],
     [b + 4, 0, -0.253, 0],
   );
 }
-config.push([2, 0, 0, 0]);
+config.push(
+  [2, 0, 0, 0],
+  [1, 0, 0.28, 0],
+  [16, 0, 0.293, 0.008],
+  [16, -0.092, 0.166, 0],
+  [16, 0.092, 0.166, 0],
+  [5, 0, -0.055, 0.107],
+  [11, 0, -0.055, 0.107],
+  [2, 0, 0.064, -0.097],
+);
+const bonesByName = [
+  "pelvis",
+  "spine",
+  "head",
+  ...["right", "left"].flatMap((side) => ["thigh", "shin", "foot", "arm", "forearm", "hand"].map((part) => side + "_" + part)),
+  "hair",
+  "chest",
+  "neck",
+  "right_clavicle",
+  "left_clavicle",
+  "right_toes",
+  "left_toes",
+  "tie",
+];
 export function skeleton() {
   const bones = config.map(() => new T.Bone());
   config.forEach(([parent, x, y, z], i) => {
+    bones[i].name = bonesByName[i];
     bones[i].position.set(x, y, z);
     if (parent >= 0) bones[parent].add(bones[i]);
   });
@@ -151,23 +179,34 @@ export function athleteGeometry() {
     colours: number[] = [],
     joints: number[] = [],
     weights: number[] = [];
-  const origin: T.Vector3[] = [];
-  config.forEach(([parent, x, y, z]) => {
-    const p = new T.Vector3(x, y, z);
-    if (parent >= 0) p.add(origin[parent]);
-    origin.push(p);
+  const origin = config.map((_, i) => {
+    const point = new T.Vector3();
+    while (i >= 0) {
+      const [parent, x, y, z] = config[i];
+      point.x += x;
+      point.y += y;
+      point.z += z;
+      i = parent;
+    }
+    return point;
   });
-  function loft(
-    bone: number,
-    paint: number,
-    rings: Section[],
-    n = 12,
-    dx = 0,
-    dy = 0,
-    dz = 0,
-    blend?: [number, number, number],
-    cloth = 0,
-  ) {
+  const targets: Record<keyof Identity["morphs"], number[]> = {
+    mass: [],
+    muscle: [],
+    shoulders: [],
+    cheeks: [],
+    jaw: [],
+    nose: [],
+    features: [],
+    ears: [],
+    curls: [],
+    length: [],
+    recess: [],
+    crest: [],
+    sweep: [],
+    lips: [],
+  };
+  function loft(bone: number, paint: number, rings: Section[], n = 12, dx = 0, dy = 0, dz = 0, blend?: [number, number, number], cloth = 0) {
     const split = paint === front || paint === back;
     const cols = split ? n + 1 : n;
     const base = pos.length / 3;
@@ -198,20 +237,76 @@ export function athleteGeometry() {
               0.005 * bump(0.035, -0.026, 0.03, 0.021) +
               0.003 * bump(0, -0.057, 0.031, 0.012));
           const faceX = 150 + (490 * x) / 0.445;
-          u = T.MathUtils.lerp(150 + Math.sign(x) * 51, faceX, frontWeight);
+          u = T.MathUtils.lerp(150 + Math.sign(x || 1) * 129, faceX, frontWeight);
           v = 448 + T.MathUtils.lerp(151, 146 - y * 1120, frontWeight);
           shade *= 0.86 + 0.2 * frontWeight;
         } else if (bone === 15) {
+          [u, v] = swatch(1);
+          u += 42 * sin(a);
+          v += 28 - 395 * y;
           const edge = 1 - smoothstep(y, 0.0, 0.105);
           height += edge * (0.052 * Math.max(0, cos(a)) - 0.05 * Math.max(0, -cos(a)) + 0.004 * sin(a * 9));
-          height += 0.005 * cos(13 * a + 41 * y) + 0.007 * sin(a + 1) * smoothstep(y, 0.05, 0.12);
-          shade *= 1 + 0.28 * sin(a * 22 + y * 15);
+          height += 0.0025 * cos(13 * a + 41 * y) + 0.007 * sin(a + 1) * smoothstep(y, 0.05, 0.12);
+          shade *= 1 + 0.14 * sin(a * 22 + y * 15);
         }
+        if (paint === 8 || paint === 9 || (paint === 0 && bone !== 2)) {
+          const leg = bone === 3 || bone === 9;
+          const arm = paint === 8;
+          [u, v] = swatch(leg ? (bone === 3 ? 13 : 14) : arm && bone === 12 ? 12 : paint);
+          u += 34 * sin(a + 0.42);
+          v += T.MathUtils.clamp(
+            arm ? (-y - 0.36) * 148 : leg ? (-y - 0.39) * 190 : paint === 9 ? (-dy - y - 0.06) * 365 : bone === 1 ? (0.59 - y) * 360 : 0,
+            -31,
+            31,
+          );
+        }
+        // Relative deltas in bind space. Each identity reuses the same buffers.
+        const body = bone === 0 || (bone === 1 && paint !== 0);
+        const limb = bone === 3 || bone === 9 || bone === 4 || bone === 10 || bone === 6 || bone === 12;
+        const bulk = body ? 0.104 : limb ? 0.069 : 0;
+        const tone = bone === 1 ? 0.065 * smoothstep(y, 0.2, 0.38) : limb ? 0.134 : 0;
+        const shoulder = bone === 1 ? 0.115 * smoothstep(y, 0.23, 0.42) : 0;
+        targets.mass.push(x * bulk, 0, depth * bulk * 1.26);
+        targets.muscle.push(x * tone, 0, depth * tone);
+        targets.shoulders.push(x * shoulder, 0, 0);
+        const facial = Number(paint === face);
+        const near = (y0: number, width: number) => facial * exp(-(((y - y0) / width) ** 2));
+        const nose = near(-0.021, 0.029) * Math.max(0, cos(a)) ** 32;
+        const jaw = near(-0.085, 0.043);
+        targets.cheeks.push(x * 0.13 * near(-0.015, 0.09), 0, 0);
+        targets.jaw.push(x * 0.21 * jaw, 0, 0.008 * jaw);
+        targets.nose.push(x * 0.82 * nose, 0, 0.014 * nose);
+        targets.features.push(0, 0.006 * near(0.015, 0.02), 0.009 * (near(-0.02, 0.016) - near(0.012, 0.014)) * Math.max(0, cos(a)));
+        targets.ears.push(bone === 2 && !facial ? dx * 0.106 : 0, bone === 2 && !facial ? y * 0.34 : 0, 0);
+        const curl = bone === 15 ? 0.0065 * Math.sin(12 * a + 98 * y) * Math.cos(7 * a - 120 * y) : 0;
+        targets.curls.push(curl * sin(a), curl, curl * cos(a));
+        const fringe = bone === 15 ? (1 - smoothstep(y, 0.0, 0.087)) * smoothstep(-cos(a), -0.5, 0.23) : 0;
+        targets.length.push(x * 0.16 * fringe, -fringe * 0.182, -fringe * 0.024);
+        const ridge = bone === 15 ? smoothstep(y, 0.025, 0.12) : 0;
+        targets.crest.push(-x * 0.35 * ridge, 0.028 * ridge * Math.cos(2 * a), 0);
+        const quiff = bone === 15 ? Math.max(0, cos(a)) * smoothstep(y, 0.006, 0.072) : 0;
+        targets.sweep.push(0, 0.023 * quiff, -0.017 * quiff);
+        targets.recess.push(0, bone === 15 ? 0.046 * (1 - smoothstep(y, 0.0, 0.088)) * Math.max(0, cos(a)) : 0, 0);
+        targets.lips.push(0, 0, 0.008 * near(-0.056, 0.013) * Math.max(0, cos(a)) ** 9);
         pos.push(x + dx + center.x, height + dy + center.y, depth + dz + center.z);
         uv.push(u / size, 1 - v / size);
         colours.push(shade, shade, shade);
-        const weight = blend ? 1 - smoothstep(y, blend[1], blend[2]) : 0;
-        joints.push(bone, blend?.[0] ?? bone, 0, 0);
+        let primary = bone,
+          secondary = blend?.[0] ?? bone;
+        let weight = blend ? 1 - smoothstep(y, blend[1], blend[2]) : 0;
+        if (bone === 1 && y >= 0.225) {
+          secondary = 16;
+          weight = smoothstep(y, 0.225, 0.42);
+          if (paint === 0) {
+            primary = 16;
+            secondary = 17;
+            weight = smoothstep(y, 0.518, 0.62);
+          }
+        } else if (bone === 5 || bone === 11) {
+          secondary = bone === 5 ? 20 : 21;
+          weight = smoothstep(depth + dz, 0.085, 0.155);
+        }
+        joints.push(primary, secondary, 0, 0);
         weights.push(1 - weight, weight, 0, 0);
         if (j && i < n) {
           const a = base + (j - 1) * cols + i,
@@ -318,7 +413,7 @@ export function athleteGeometry() {
       [0.111, 0.047, 0.059, -0.009],
       [0.122, 0.019, 0.026, -0.009],
     ],
-    24,
+    36,
   );
   loft(
     15,
@@ -332,7 +427,7 @@ export function athleteGeometry() {
       [0.13, 0.048, 0.058],
       [0.136, 0.018, 0.026],
     ],
-    24,
+    36,
   );
   loft(
     0,
@@ -534,7 +629,14 @@ export function athleteGeometry() {
     oval(hand, 9, -0.017 * side, -0.058, 0.036, 0.013, 0.034, 0.014);
     for (let j = 0; j < 4; j++) oval(hand, 9, -0.009 * side, -0.109 + 0.004 * Math.abs(j - 2), -0.021 + j * 0.019, 0.012, 0.035, 0.01);
   }
+  oval(22, 1, 0, 0, -0.014, 0.042, 0.043, 0.045);
   const geo = new T.BufferGeometry();
+  geo.morphTargetsRelative = true;
+  geo.morphAttributes.position = Object.entries(targets).map(([name, delta]) => {
+    const attribute = new T.Float32BufferAttribute(delta, 3);
+    attribute.name = name;
+    return attribute;
+  });
   geo.setAttribute("position", new T.Float32BufferAttribute(pos, 3));
   geo.setAttribute("uv", new T.Float32BufferAttribute(uv, 2));
   geo.setAttribute("color", new T.Float32BufferAttribute(colours, 3));

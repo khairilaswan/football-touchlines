@@ -5936,12 +5936,19 @@ impl Engine {
         }
     }
 
+    fn contact_position(&self) -> [i16; 3] {
+        [self.bx, self.by, self.bz].map(|v| (v * 100.0).round() as i16)
+    }
+
     fn mark_move(&mut self, i: usize, kind: MoveKind, opponent: Option<usize>) {
         if !self.record || i >= 22 {
             return;
         }
         let mut m = Move::new(self.step / FRAME_EVERY, i, kind);
         m.opponent = opponent.map(|o| o as u8);
+        if matches!(kind, MoveKind::KeeperTouch | MoveKind::Control | MoveKind::Header | MoveKind::Touch) {
+            m.contact = Some(self.contact_position());
+        }
         if matches!(kind, MoveKind::Header | MoveKind::Jump) {
             // The engine resolves the aerial duel at contact. Convert the
             // contact height into the lift required above standing height.
@@ -5968,6 +5975,7 @@ impl Engine {
             KickKind::Touch => MoveKind::Touch,
         };
         let mut m = Move::new(frame, i, action);
+        m.contact = Some(self.contact_position());
         m.direction = Some(bearing(velocity.0, velocity.1));
         m.speed = Some(velocity.0.hypot(velocity.1).hypot(velocity.2).round() as u8);
         if !matches!(action, MoveKind::Throw | MoveKind::Touch) {
@@ -5991,6 +5999,7 @@ impl Engine {
             Ball::Free => 1,
             Ball::Dead => 2,
         };
+        let sample_condition = self.ball_state.len().is_multiple_of(presentation::CONDITION_INTERVAL);
         self.ball_state.push(state | ((self.possession_team.min(1) as u8) << 2));
         self.frames.push(dm(self.bx));
         self.frames.push(dm(self.by));
@@ -5998,6 +6007,11 @@ impl Engine {
         for a in self.agents.iter().take(22) {
             let velocity = |v: f32| (v * 10.0).round() as i8 as u8;
             self.motion.extend([bearing(a.hx, a.hy), velocity(a.vx), velocity(a.vy)]);
+            if sample_condition {
+                let percent = |v: f32| (v.clamp(0.0, 1.0) * 100.0).round() as u8;
+                let reserve = percent(a.burst / energy_cap(a.fitness).max(0.001));
+                self.condition.extend([percent(a.fitness), reserve | ((a.overdrafting as u8) << 7)]);
+            }
             if a.on_pitch || self.clock < a.exit_until {
                 self.frames.push(dm(a.x));
                 self.frames.push(dm(a.y));

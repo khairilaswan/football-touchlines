@@ -106,3 +106,41 @@ test("R1 Rust fixtures decode exactly, numeric legacy arrays load, corrupt track
   assert.equal(at(0, old).sample.carrierIdx, 0);
   assert.throws(() => decodeTrack<Replay>({ ...pitch, periods: [], frames: [1, 2] }), /Misaligned/);
 });
+
+test("fatigue samples stay aligned across short live chunks, scrubs and substitutions", () => {
+  const condition = new Uint8Array(44 * 4).fill(100);
+  condition.set([59, 128 | 13], 2 * 44 + 3 * 2);
+  const replay = { ...track, condition };
+  const stream = new MatchBuffer(47);
+  let first = 0;
+  for (const end of [1, 7, 10, 12, 21, 26, 30, 40]) {
+    const bytes = condition.slice(Math.ceil(first / 10) * 44, Math.ceil(end / 10) * 44);
+    stream.push({ first_frame: first, frames: frames.slice(47 * first, 47 * end), condition: bytes.length ? bytes : undefined });
+    first = end;
+  }
+  const status = (n: number, source: MatchTrack) => at(n, source).sample.coords[3]!.condition;
+  for (const n of [39, 27, 29, 20, 4, 19.99, 28, 30]) assert.deepEqual(status(n, stream), status(n, replay));
+  assert.deepEqual(status(27, stream), { fitness: 0.59, reserve: 0.13, overdrafting: true });
+  assert.equal(status(28, stream), undefined);
+  assert.deepEqual(status(30, stream), { fitness: 1, reserve: 1, overdrafting: false });
+  assert.equal(status(23, track), undefined);
+  assert.throws(() => decodeTrack({ ...pitch, periods: [], frames: Array.from(frames), condition: [10, 20] }), /Misaligned/);
+  assert.throws(() => stream.push({ first_frame: 40, frames: frames.slice(0, 47) }), /incomplete/);
+});
+test("actions cannot leak across a change of player in the same slot", () => {
+  const actions: MatchTrack = {
+    ...track,
+    moves: [
+      { frame: 27, slot: 3, kind: "tackle" },
+      { frame: 29, slot: 3, kind: "pass", left: true },
+    ],
+  };
+  assert.deepEqual(
+    at(27, actions).sample.moves.map((m) => m.kind),
+    ["tackle"],
+  );
+  assert.deepEqual(
+    at(28, actions).sample.moves.map((m) => m.kind),
+    ["pass"],
+  );
+});

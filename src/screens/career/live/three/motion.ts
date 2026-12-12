@@ -38,7 +38,7 @@ export function legAngles(z: number, y: number, pitch: number) {
 }
 
 // New games record strikes, including passes without commentary. Keep trajectory detection for legacy footage.
-export function release(f: MatchFrame) {
+export function release(f: MatchFrame, slot?: number) {
   const { fps, f0, total, at } = f;
   const speed = (k: number) => (Math.hypot(at(k + 1, 0) - at(k, 0), at(k + 1, 1) - at(k, 1)) * fps) / 10;
   let best = Infinity;
@@ -46,7 +46,7 @@ export function release(f: MatchFrame) {
   if (f.tracked) {
     for (const m of f.moves) {
       const age = (f.viewFrame - m.frame) / fps;
-      if (m.left === undefined || age < -0.32 || age > 0.46 || Math.abs(age) >= best || !f.coords[m.slot]) continue;
+      if ((slot !== undefined && m.slot !== slot) || m.left === undefined || age < -0.32 || age > 0.46 || Math.abs(age) >= best || !f.coords[m.slot]) continue;
       best = Math.abs(age);
       const yaw = Math.PI / 2 - ((m.direction ?? 0) / 128 + Number(f.flip)) * Math.PI;
       strike = { index: m.slot, age, yaw, power: clamp((m.speed ?? 0) / 24), left: m.left };

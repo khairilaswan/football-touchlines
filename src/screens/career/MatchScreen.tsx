@@ -408,7 +408,8 @@ export default function MatchScreen({
       drawPlayer2D(ctx, {
         x, y, r, angle: actors.diveAngles.get(i) ?? pos.angle, fill, edge, inkColor: ink(fill),
         number: people.get(pid)?.number ?? i + 1,
-        isCarrier: i === sample.carrierIdx, fitness: 1, energy: 1,
+        isCarrier: i === sample.carrierIdx, fitness: pos.condition?.fitness ?? 1, energy: pos.condition?.reserve ?? 1,
+        overdrafting: pos.condition?.overdrafting,
         diving: actors.dives.has(i), pose: actors.poses.get(i), tick: frame,
         jump: actors.jumps.get(i), challenge: actors.challenges.get(i),
       });

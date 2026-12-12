@@ -1,31 +1,28 @@
 import * as T from "three";
-import { HAIR_COLOURS } from "../../../../components/Face";
+import { fitRig, identity } from "./identity";
+import { clipFor, keeperCatch, Layers, reaction } from "./clips";
+import { aerialReach, bootTarget, closestTouch, contactPoint, placeLeg, Plant, reachHand } from "./ik";
 import type { MatchEvent, MatchVisuals, TeamSheet } from "../../../../types";
 import type { MatchActors, MatchFrame } from "../matchFrame";
 import { resolveAwayKit } from "../kitColors";
-import { randomStream } from "./surfaces";
 import { athleteGeometry, skeleton, uniform } from "./athlete";
-import { ease, footCycle, interception, legAngles, release, strikePose } from "./motion";
+import { ease, footCycle, interception, release, strikePose } from "./motion";
 
 const { sin, cos, PI } = Math;
 const { clamp, lerp } = T.MathUtils;
 const wrap = (a: number) => Math.atan2(sin(a), cos(a));
-const skin = ["#dca087", "#e3ad94", "#c78f71", "#ac7255", "#89523c", "#56392f"];
-const faces = [
-  [0, 1],
-  [1, 2],
-  [2, 4],
-  [3, 5],
-  [5, 6],
-  [6, 7],
-];
-
 export function buildPlayers(scene: T.Scene, home: TeamSheet, away: TeamSheet, portraits: HTMLImageElement, looks?: MatchVisuals["looks"]) {
   const people = new Map([...home.starters, ...away.starters, ...home.bench, ...away.bench].map((p) => [p.id, p]));
   const kit = resolveAwayKit(home.kit_primary, away.kit_primary, away.kit_secondary);
   const geometry = athleteGeometry();
-  const soles = new T.Vector3();
-  const boots: T.Bone[] = [];
+  const soles = new T.Vector3(),
+    targetFoot = new T.Vector3(),
+    impact = new T.Vector3(),
+    targetHand = new T.Vector3(),
+    localBall = new T.Vector3(),
+    footGoal = new T.Vector3();
+  const boots: T.Bone[] = [],
+    centres: T.Vector3[] = [];
   const rigs = Array.from({ length: 25 }, (_, i) => {
     const official = i >= 22,
       keeper = !official && i % 11 === 0,
@@ -38,6 +35,7 @@ export function buildPlayers(scene: T.Scene, home: TeamSheet, away: TeamSheet, p
     const rig = skeleton(),
       bones = rig.bones;
     const [root, spine, skull] = bones;
+    centres.push(root.position);
     mesh.add(root);
     mesh.bind(rig);
     mesh.boundingSphere = new T.Sphere(new T.Vector3(), 2.25);
@@ -59,8 +57,12 @@ export function buildPlayers(scene: T.Scene, home: TeamSheet, away: TeamSheet, p
         booking.position.y = -0.16;
         wrist.add(booking);
       }
-      return { hip, shin, ankle, shoulder, elbow, wrist, booking, side: index ? 1 : -1 };
+      return { hip, shin, ankle, shoulder, elbow, wrist, booking, plant: new Plant(), side: index ? 1 : -1 };
     });
+    const layers = new Layers();
+    const chest = bones[16],
+      neck = bones[17];
+    let profile = identity(-i);
     let id: number | undefined,
       phase = 0,
       yaw = 0,
@@ -71,8 +73,10 @@ export function buildPlayers(scene: T.Scene, home: TeamSheet, away: TeamSheet, p
       fall = 0,
       gaze = 0,
       bank = 0,
-      preferred = 1;
-    return (f: MatchFrame, actors: MatchActors, events: MatchEvent[], elapsed: number, strike: ReturnType<typeof release>) => {
+      fatigue = 0,
+      strain = 0,
+      breath = 0;
+    return (f: MatchFrame, actors: MatchActors, events: MatchEvent[], elapsed: number, legacyStrike: ReturnType<typeof release>) => {
       const { coords, slots, bm, bym, viewFrame, fps } = f;
       const { officials, poses, offsideSide, recentCardEv } = actors;
       const pos = coords[i],
@@ -83,6 +87,9 @@ export function buildPlayers(scene: T.Scene, home: TeamSheet, away: TeamSheet, p
         return;
       }
       const reset = elapsed < 0 || id !== pid;
+      // A paused redraw can change the camera, but must not advance the
+      // skeleton or reacquire a foot plant at the same timestamp.
+      if (!reset && elapsed === 0) return;
       const dt = reset ? 0 : elapsed;
       const damp = (a: number, b: number, rate: number) => (reset ? b : lerp(a, b, 1 - Math.exp(-dt * rate)));
       const x = pos?.xm ?? (i === 22 ? officials.refX : i === 23 ? officials.ar1X : officials.ar2X);
@@ -90,54 +97,43 @@ export function buildPlayers(scene: T.Scene, home: TeamSheet, away: TeamSheet, p
       if (id !== pid) {
         id = pid;
         mesh.visible = true;
-        const player = people.get(pid),
-          random = randomStream(pid * 9187),
-          look = looks?.[pid];
-        const tone = clamp((look?.skin_tone ?? Math.floor(random() * 6) + 1) - 1, 0, 5);
-        const style = look?.hair_style ?? ["Short crop", "Fade", "Quiff", "Short crop", "Buzz"][Math.floor(random() * 5)];
-        const colour =
-          HAIR_COLOURS[look?.hair_colour ?? ""] ?? ["#281d15", "#50372a", "#181613", "#121113", "#785339"][Math.floor(random() * 5)];
-        const hair = bones[15];
-        hair.scale.set(1, /curl|afro|quiff|pompadour|spiky/i.test(style) ? 1.22 : /buzz|fade/i.test(style) ? 0.955 : 1.03, 1);
-        if (/shaved|bald/i.test(style)) hair.scale.setScalar(0.84);
-        hair.rotation.z = /part|comb/i.test(style) ? 0.09 : 0;
-        const boot = ["#161a20", "#cbcfd3", "#ec592f", "#dbe460", "#1c6c89", "#18181a"][Math.floor(random() * 6)];
-        dress(
-          player,
-          portraits,
-          faces[tone][random() < 0.5 ? 0 : 1],
-          skin[tone],
-          colour,
-          shirt,
-          trim,
-          official || keeper ? shirt : trim,
-          boot,
-          keeper,
-        );
-        const h = clamp((player?.height_cm || 182) / 182, 0.87, 1.14),
-          build = look?.build;
-        const width =
-          build === "slim" ? 0.91 : build === "lean" ? 0.95 : build === "powerful" || build === "stocky" ? 1.09 : 0.97 + random() * 0.06;
-        root.scale.set(h * width, h, h * width);
-        preferred = (player?.left_foot ?? 0) > (player?.right_foot ?? 0) ? 1 : -1;
-        if (keeper) limbs.forEach((l) => l.wrist.scale.set(1.6, 1.28, 1.44));
+        const player = people.get(pid);
+        profile = identity(pid, player, looks?.[pid]);
+        dress(player, portraits, profile, shirt, trim, official || keeper ? shirt : trim, keeper);
+        fitRig(mesh, profile, keeper);
       }
+      const { preferred } = profile;
+      const strike = f.tracked ? release(f, i) : legacyStrike;
+      const touch = closestTouch(f, i);
+      const touchAge = touch ? (viewFrame - touch.frame) / fps : Infinity;
+      const proximity = 1 - ease(Math.abs(touchAge) / 0.19);
+      if (touch) contactPoint(f, touch, impact);
+      const glove = keeper && touch?.kind === "keeper_touch";
+      const caught = glove && keeperCatch(f, touch);
+      const header = touch?.kind === "header";
+      const bootTouch = !!touch && !glove && !header && impact.y < 1.04;
+      const fitness = pos?.condition?.fitness ?? profile.condition;
+      const reserve = pos?.condition?.reserve ?? 1;
+      fatigue = damp(fatigue, ease((0.93 - fitness) / 0.62) * (1 - 0.13 * profile.stamina), 2.2);
+      strain = damp(strain, pos?.condition?.overdrafting ? 1 : ease((0.49 - reserve) / 0.49) * 0.79, reserve < 0.3 ? 4 : 1.3);
       const time = viewFrame / fps,
         pose = poses.get(i);
       const moved = Math.hypot(x - lastX, z - lastZ);
-      const pace = pos?.speed ?? (dt > 0 ? Math.min(8, moved / dt) : speed);
+      const pace = pos?.speed ?? (reset ? 0 : dt > 0 ? Math.min(8, moved / dt) : speed);
       lastX = x;
       lastZ = z;
       speed = damp(speed, clamp(pace, 0, 9), 11);
       const effort = ease((speed - 1.1) / 6.8),
         stride = ease(speed / 1.18);
-      const length = (1.16 + speed * 0.331) * root.scale.y;
+      const length = (1.16 + speed * 0.331) * root.scale.y * profile.stride * (1 - 0.08 * fatigue - 0.055 * strain);
       if (reset) phase = (i * 0.337 + (time * speed) / length) % 1;
       else if (dt > 0 && moved < Math.max(0.96, dt * 12)) phase = (phase + moved / length) % 1;
       const angle = phase * 2 * PI;
       const contact = strike?.index === i ? strikePose(strike.age, strike.power) : undefined;
       const kick = contact?.blend ?? 0;
-      const kickingSide = strike?.left === undefined ? preferred : strike.left ? 1 : -1;
+      const offset = bootTouch && pos ? (impact.x - x) * sin(pos.angle) - (impact.z - z) * cos(pos.angle) : 0;
+      const kickingSide =
+        strike?.left === undefined ? (bootTouch && Math.abs(offset) > 0.1 ? Math.sign(offset) : preferred) : strike.left ? 1 : -1;
       const challenge = actors.challenges.get(i) ?? 0;
       const throwAge = actors.throws.get(i);
       const throwing = throwAge === undefined ? 0 : ease((throwAge + 0.4) / 0.23) * (1 - ease((throwAge - 0.1) / 0.25));
@@ -149,76 +145,187 @@ export function buildPlayers(scene: T.Scene, home: TeamSheet, away: TeamSheet, p
       let target = PI / 2 - (pos?.angle ?? (i === 22 ? officials.refAngle : i === 23 ? PI / 2 : -PI / 2));
       if (keeper) target += wrap((x < f.L / 2 ? PI / 2 : -PI / 2) - target) * Math.max(ready, ease(dive / 0.31));
       if (strike && contact) target += wrap(strike.yaw - target) * kick;
+      if (header) {
+        const bearing = Math.atan2(impact.x - x, impact.z - z);
+        target += clamp(wrap(bearing - target), -1.45, 1.45) * (1 - ease(Math.abs(touchAge) / 0.35));
+      }
       const turn = wrap(target - yaw);
       bank = damp(bank, clamp(turn, -1, 1), 7);
       if (reset) bank = 0;
-      yaw = wrap(yaw + clamp(damp(0, turn, 11), reset ? -PI : -dt * 8.5, reset ? PI : dt * 8.5));
+      yaw = wrap(yaw + clamp(damp(0, turn, 11 + profile.agility * 2.5), reset ? -PI : -dt * 8.5, reset ? PI : dt * 8.5));
       gaze = damp(gaze, clamp(wrap(toBall - yaw), -0.86, 0.86), 9);
       const down = Number(pose === "down" || pose === "dive");
       fall = damp(fall, down, 9);
       arms = damp(arms, Number(pose === "arms_up" || pose === "jump" || pose === "hands_head"), 10);
       const jump = actors.jumps.get(i) ?? (pose === "jump" ? 0.245 * Math.max(0, sin(time * 6.1 + i)) ** 2 : 0);
       const drive = stride * (1 - dive) * (1 - fall);
-      const swing = cos(angle + 0.78) * drive;
+      const forward = pos && pos.speed > 0.15 ? (pos.vx * sin(yaw) + pos.vy * cos(yaw)) / pos.speed : 1;
+      const across = pos && pos.speed > 0.15 ? (pos.vx * cos(yaw) - pos.vy * sin(yaw)) / pos.speed : 0;
+      const swing = cos(angle + 0.78) * drive * (1 - 0.17 * fatigue);
+      breath = reset ? (time * 0.47 + profile.offset) % 1 : (breath + dt * (0.47 + 0.29 * effort + 0.12 * fatigue)) % 1;
+      const carrying = f.carrierIdx === i && !keeper;
+
+      layers.reset();
+      layers.add("breathe", breath, 1 - drive);
+      layers.add("walk", phase, drive * (1 - ease((speed - 1.2) / 1.25)));
+      layers.add("jog", phase, drive * ease((speed - 1.2) / 1.25) * (1 - effort));
+      layers.add("sprint", phase, drive * effort);
+      layers.add("shuffle", phase, drive * Math.abs(across), Math.sign(across));
+      layers.add("backpedal", phase, drive * Math.max(0, -forward));
+      layers.add("bank", phase, drive * Math.abs(bank) * (1 - 0.3 * profile.balance), -Math.sign(bank));
+      layers.add("brake", phase, drive * ease(-acceleration / 6));
+      layers.add("accelerate", phase, drive * ease(acceleration / 6));
+      if (carrying) {
+        layers.add("carry", phase, drive * (1 - kick) * profile.control);
+        const pressured = coords.some((other) => other && other.team !== pos?.team && Math.hypot(other.xm - x, other.ym - z) < 1.6);
+        if (pressured) layers.add("shield", phase, (1 - effort) * (1 - kick), preferred);
+      }
+      layers.add("tired", breath, fatigue);
+      layers.add("gasping", breath, strain * (1 - 0.54 * drive));
+      layers.add("rest", breath, Math.max(fatigue, strain) * (1 - drive) * (1 - arms) * (1 - ready));
+      const reactionClip = reaction(pose, keeper, profile.flair);
+      if (reactionClip && !throwing) layers.add(reactionClip, time * 0.78 + profile.offset, pose === "down" ? fall : arms);
+      if (keeper) {
+        layers.add("set", breath, ready * (1 - drive));
+        layers.add("rush", phase, ready * drive);
+      }
+      for (const move of f.moves) {
+        if (move.slot !== i) continue;
+        const age = (viewFrame - move.frame) / fps;
+        const clip = clipFor(f, move, speed);
+        const side = move.left === undefined ? kickingSide : move.left ? 1 : -1;
+        const weight = move.kind === "tackle" ? profile.tackle : move.kind === "shot" ? profile.power : 1;
+        if (clip) layers.add(clip, age, weight, side);
+        if (move.kind === "dive") {
+          const direction = (save?.side ?? 1) * (x < f.L / 2 ? 1 : -1);
+          layers.add(f.at(move.frame, 2) > 11 ? "highDive" : "lowDive", age - 0.22, 1, direction);
+          layers.add("land", age - 0.55, 1, direction);
+          layers.add("rise", age - 0.96, 1, direction);
+        }
+      }
+      const [lean, twist, roll, drop, armPitch, spreadArm, curl, nod] = layers.values;
+      const aerial = header ? 1 - ease(Math.abs(touchAge) / 0.35) : 0;
+      const reachSide = header ? clamp((impact.x - x) * cos(yaw) - (impact.z - z) * sin(yaw), -0.43, 0.43) * aerial : 0;
+      const aim = header ? clamp((impact.x - x) * sin(yaw) + (impact.z - z) * cos(yaw), -0.55, 0.55) * aerial : 0;
       const bob = -cos(2 * (angle - PI * Math.min(0.5, 0.72 / (length / root.scale.y))));
       const hips =
-        0.967 +
-        (0.018 + 0.021 * effort) * drive * bob -
+        profile.hips -
+        clamp(drop, -0.08, 0.235) +
+        (0.018 + 0.021 * effort) * drive * bob * profile.bob -
         0.045 * drive -
         0.032 * effort -
         0.116 * ready -
         0.13 * challenge -
         0.03 * kick +
-        0.004 * sin(time * 3 + i);
-      root.position.set(x, root.scale.y * lerp(hips + jump - (save?.drop ?? 0), 0.216, fall), z);
-      mesh.boundingSphere!.center.copy(root.position);
+        0.004 * sin(breath * 2 * PI);
+      const rise = header ? clamp(impact.y - 0.12 - (hips + 0.81) * profile.scale, -0.12, 0.65) : jump;
+      root.position.set(x, root.scale.y * lerp(hips - (save?.drop ?? 0), 0.216, fall) + lerp(jump, rise, proximity) * (1 - fall), z);
       root.rotation.set(
         fall * 1.38,
-        yaw - swing * 0.092,
-        (save?.lean ?? 0) * (save?.side ?? 1) * (x < f.L / 2 ? 1 : -1) - 0.03 * swing,
+        yaw - swing * 0.092 * profile.swing,
+        (save?.lean ?? 0) * (save?.side ?? 1) * (x < f.L / 2 ? 1 : -1) - 0.03 * swing * profile.swing,
         "YXZ",
       );
       spine.rotation.set(
-        0.057 + acceleration * 0.013 + 0.20 * challenge + 0.22 * effort + 0.07 * drive + 0.22 * ready - 0.16 * kick - 0.055 * arms,
-        0.242 * swing + 0.22 * kick * kickingSide,
-        -0.17 * bank * effort + 0.058 * swing + 0.16 * kick * kickingSide,
+        0.6 * lean +
+          profile.posture +
+          profile.lean * effort +
+          aim +
+          0.057 +
+          acceleration * 0.013 +
+          0.2 * challenge +
+          0.12 * effort +
+          0.044 * drive +
+          0.22 * ready -
+          0.16 * kick -
+          0.055 * arms,
+        0.4 * twist + 0.14 * swing + 0.1 * kick * kickingSide,
+        -reachSide + 0.46 * roll - 0.11 * bank * effort + 0.058 * swing + 0.16 * kick * kickingSide,
       );
+      chest.rotation.set(0.4 * lean + 0.018 * sin(breath * 2 * PI), 0.6 * twist, 0.54 * roll);
+      neck.rotation.set(-0.45 * profile.posture + 0.4 * nod, 0.38 * gaze - 0.29 * twist, 0.045 * bank);
+      for (const side of [-1, 1])
+        bones[side === 1 ? 19 : 18].rotation.set(0, side * 0.07 * armPitch, 0.047 * swing + side * (0.16 * arms + 0.065 * ready));
       skull.rotation.set(
-        -0.045 - 0.22 * effort - 0.12 * ready - clamp((f.bz - 1.3) / Math.max(5, Math.hypot(bm - x, bym - z)), -0.12, 0.34),
-        gaze - 0.14 * swing,
+        0.6 * nod - 0.035 - 0.14 * effort - 0.12 * ready - clamp((f.bz - 1.3) / Math.max(5, Math.hypot(bm - x, bym - z)), -0.12, 0.34),
+        0.62 * gaze - 0.25 * twist - 0.14 * swing,
         0.064 * bank,
       );
-      for (const { hip, shin, ankle, shoulder, elbow, wrist, side, booking } of limbs) {
-        const foot = footCycle(phase + (side === 1 ? 0 : 0.5), length / root.scale.y, effort);
-        const strikeFoot = kickingSide === side;
-        const reach = lerp(foot.forward * drive - 0.023 + challenge * (side === preferred ? 0.35 : -0.12), contact && strikeFoot ? contact.reach : 0.07, kick);
-        const lift = lerp(foot.lift * drive, contact && strikeFoot ? contact.lift : 0, kick);
-        const pitch = lerp(foot.pitch * drive, contact && strikeFoot ? contact.pitch : 0, kick);
-        const leg = legAngles(reach, hips - 0.114 - lift - 0.08 * jump, pitch);
-        hip.rotation.set(
-          leg.hip * (1 - dive) + dive * (side * 0.24 - 0.18),
-          0.04 * side,
-          side * (0.045 + 0.21 * ready + 0.036 * dive + 0.06 * kick),
+      root.updateMatrixWorld(true);
+      if (header || glove) aerialReach(root, skull, bones[12], bones[6], impact, touchAge, header ? "header" : caught ? "catch" : "parry");
+      if (bootTouch) {
+        bootTarget(
+          root,
+          bones[kickingSide === 1 ? 9 : 3],
+          impact,
+          yaw,
+          kickingSide,
+          proximity,
+          touch.kind === "shot" || touch.kind === "clear",
+          localBall,
         );
-        shin.rotation.x = lerp(leg.knee, 0.24 + 0.16 * side, dive);
-        ankle.rotation.x = lerp(leg.ankle, 0.56, dive);
+      }
+      for (const { hip, shin, ankle, shoulder, elbow, wrist, side, booking, plant } of limbs) {
+        const u = (phase + (side === 1 ? 0 : 0.5)) % 1;
+        const foot = footCycle(u, length / profile.scale, effort);
+        const strikeFoot = kickingSide === side;
+        const blend = bootTouch && strikeFoot ? proximity : 0;
+        const reach = foot.forward * drive;
+        const push = challenge * (side === preferred ? 0.35 : -0.12);
+        const kickReach = contact && strikeFoot ? contact.reach : 0.07;
+        const lift = lerp(foot.lift * drive, contact && strikeFoot ? contact.lift : 0, kick);
+        const pitch = lerp(lerp(foot.pitch * drive, contact && strikeFoot ? contact.pitch : 0, kick), 0.11, blend);
+        const lateral = side * (0.13 + 0.135 * ready + 0.047 * kick) + reach * across * (1 - kick);
+        const travel = lerp(reach * forward - 0.023 + push, kickReach, kick);
+        const stance =
+          lift < 0.012 && fall < 0.001 && dive < 0.01 && jump < 0.01 && challenge < 0.1 && (kick < 0.05 || !strikeFoot) && blend === 0;
+        const clearance = 0.094 + Math.max(0, Math.sin(pitch)) * 0.145;
+        targetFoot.set(
+          x + (cos(yaw) * lateral + sin(yaw) * travel) * profile.scale,
+          (clearance + lift) * profile.scale + 1.08 * jump,
+          z + (-sin(yaw) * lateral + cos(yaw) * travel) * profile.scale,
+        );
+        if (header || glove) {
+          const follow = header ? 0.62 : 0.42;
+          targetFoot.x += follow * (root.position.x - x);
+          targetFoot.z += follow * (root.position.z - z);
+        }
+        const turnFoot = plant.apply(
+          targetFoot,
+          u,
+          yaw,
+          stance,
+          reset || moved > 0.9 || dt > 0.18 || blend > 0 || dive > 0.01 || fall > 0.01,
+          dt,
+        );
+        if (blend) targetFoot.lerp(localBall, blend);
+        footGoal.copy(targetFoot);
+        root.worldToLocal(footGoal);
+        placeLeg(hip, shin, ankle, footGoal, pitch, turnFoot + side * 0.055 + yaw - root.rotation.y);
+        bones[side === 1 ? 21 : 20].rotation.x = -0.66 * Math.max(0, pitch) * (1 - ease(lift / 0.145));
+        if (dive > 0 || fall > 0.001) {
+          const prone = Math.max(dive, fall);
+          hip.rotation.set(lerp(hip.rotation.x, side * 0.24 - 0.18, prone), 0, lerp(hip.rotation.z, side * 0.09, prone));
+          shin.rotation.x = lerp(shin.rotation.x, 0.24 + 0.16 * side, prone);
+          ankle.rotation.x = lerp(ankle.rotation.x, 0.56, prone);
+        }
         const signal =
           side === 1 && ((i === 23 && offsideSide === "right") || (i === 24 && offsideSide === "left") || (i === 22 && !!recentCardEv));
         if (booking) {
           booking.visible = signal;
           booking.material.color.setHex(recentCardEv?.kind.type === "red" ? 0xef2a19 : 0xffda00);
         }
-        const arm = swing * side;
+        const arm = swing * side * profile.swing * (1 - 0.3 * strain);
         const liftArm = signal ? 1 : Math.max(throwing, arms * (1 - dive), dive, pose === "dive" ? fall : 0);
         const spread = signal ? 3.07 : dive > 0.03 ? 2.92 : pose === "hands_head" ? 2.21 : 2.39 + 0.15 * sin(time * 5 + i + side);
         shoulder.rotation.set(
-          lerp(0.04 + (0.45 + 0.43 * effort) * arm + 0.32 * effort - 0.19 * ready, -0.27 * dive, liftArm),
+          armPitch + lerp(0.04 + (0.45 + 0.43 * effort) * arm + 0.32 * effort - 0.19 * ready, -0.27 * dive, liftArm),
           side * (0.12 + 0.17 * drive),
-          lerp(side * (0.104 + 0.065 * drive + 0.405 * ready + 0.79 * kick + 0.95 * fall), side * spread, liftArm),
+          side * spreadArm + lerp(side * (0.104 + 0.065 * drive + 0.405 * ready + 0.79 * kick + 0.95 * fall), side * spread, liftArm),
           "ZXY",
         );
         elbow.rotation.set(
-          lerp(-0.24 - 0.44 * drive - 0.74 * effort - 0.23 * ready - 0.13 * arm, -0.14, liftArm),
+          curl + lerp(-0.24 - 0.44 * drive - 0.74 * effort - 0.23 * ready - 0.13 * arm, -0.14, liftArm),
           0,
           side * (pose === "hands_head" && dive < 0.04 ? 1.99 : 0.15) * liftArm,
         );
@@ -228,10 +335,20 @@ export function buildPlayers(scene: T.Scene, home: TeamSheet, away: TeamSheet, p
           shoulder.rotation.z = lerp(shoulder.rotation.z, side * 2.97, throwing);
           elbow.rotation.x = lerp(elbow.rotation.x, -0.9 + 0.72 * forward, throwing);
         }
-        wrist.rotation.x = -0.08 - 0.14 * effort;
+        wrist.rotation.set(-0.08 - 0.14 * effort, 0, 0);
+        if (glove) {
+          const hold = caught ? ease((touchAge + 0.28) / 0.26) * (1 - ease((touchAge - 0.16) / 0.19)) : 1 - ease(Math.abs(touchAge) / 0.245);
+          const inset = caught ? 0.126 : 0.025;
+          targetHand.copy(impact);
+          targetHand.x += side * cos(yaw) * inset;
+          targetHand.z -= side * sin(yaw) * inset;
+          const tuck = caught ? ease(touchAge / 0.25) : 0;
+          if (tuck) targetHand.lerp(footGoal.set(side * 0.105, 0.32, 0.27).applyMatrix4(root.matrixWorld), tuck);
+          reachHand(shoulder, elbow, wrist, targetHand, side, hold);
+        }
       }
       // Arrest the landing against the turf, including the lower boot
-      // during the side roll. The engine still owns both horizontal axes.
+      // during the side roll.
       if (dive > 0 || fall > 0.001) {
         root.updateMatrixWorld(true);
         let floor = 0;
@@ -245,11 +362,12 @@ export function buildPlayers(scene: T.Scene, home: TeamSheet, away: TeamSheet, p
         }
         root.position.y -= floor;
       }
+      mesh.boundingSphere!.center.copy(root.position);
     };
   });
   const step = (f: MatchFrame, actors: MatchActors, events: MatchEvent[], dt: number) => {
-    const strike = release(f);
+    const strike = f.tracked ? undefined : release(f);
     for (const update of rigs) update(f, actors, events, dt, strike);
   };
-  return { step, boots };
+  return { step, boots, centres };
 }

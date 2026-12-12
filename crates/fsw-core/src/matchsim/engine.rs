@@ -1149,6 +1149,7 @@ struct Engine {
     /// The ball's state in each recorded frame (see `Replay::ball_state`).
     ball_state: Vec<u8>,
     motion: Vec<u8>,
+    condition: Vec<u8>,
     moves: Vec<Move>,
     periods: Vec<PeriodMark>,
     step: u32,
@@ -1447,6 +1448,7 @@ impl Engine {
             frames: Vec::new(),
             ball_state: Vec::new(),
             motion: Vec::new(),
+            condition: Vec::new(),
             moves: Vec::new(),
             periods: Vec::new(),
             step: 0,
@@ -5527,6 +5529,7 @@ impl Engine {
                 periods: std::mem::take(&mut self.periods),
                 ball_state: std::mem::take(&mut self.ball_state),
                 motion: std::mem::take(&mut self.motion),
+                condition: std::mem::take(&mut self.condition),
                 moves: std::mem::take(&mut self.moves),
                 slot_players,
             })
@@ -6069,6 +6072,10 @@ pub struct LiveChunk {
     #[serde(default)]
     #[serde(with = "replay_codec::motion")]
     pub motion: Vec<u8>,
+    /// Every ten frames, fitness and remaining burst as percentages of
+    /// capacity for each slot. Bit 7 of burst indicates overdraft.
+    #[serde(default, skip_serializing_if = "Vec::is_empty", with = "replay_codec::condition")]
+    pub condition: Vec<u8>,
     #[serde(default)]
     pub moves: Vec<Move>,
     /// Index of the first new frame.
@@ -6251,10 +6258,14 @@ impl LiveMatch {
         let from = first_frame as usize;
         let ball_state = self.e.ball_state[from..].to_vec();
         let motion = self.e.motion[from * MOTION_STRIDE..].to_vec();
+        let condition = self.e.condition[presentation::condition_bytes(from)..].to_vec();
         let start = self.e.moves.partition_point(|m| m.frame < first_frame);
         let end = self.e.moves.partition_point(|m| m.frame < self.e.ball_state.len() as u32);
         let moves = self.e.moves[start..end].to_vec();
-        LiveChunk { frames, ball_state, motion, moves, first_frame, events, notes, periods, snapshot: self.snapshot(), at_break, incident, finished: self.finished, shapes }
+        LiveChunk {
+            frames, ball_state, motion, condition, moves, first_frame, events, notes, periods,
+            snapshot: self.snapshot(), at_break, incident, finished: self.finished, shapes,
+        }
     }
 
     /// Where each replay slot plays now (as [`LivePlayer::position`] gives it).
@@ -7017,15 +7028,18 @@ mod tests {
             let mut frames = Vec::new();
             let mut states = Vec::new();
             let mut motion = Vec::new();
+            let mut condition = Vec::new();
             let mut moves = Vec::new();
             let mut breaks = 0;
             while !live.finished() {
-                let chunk = live.advance(37.0);
+                let chunk = live.advance(37.3);
                 assert_eq!(chunk.first_frame as usize * live.frame_len(), frames.len());
                 assert_eq!(chunk.motion.len(), chunk.ball_state.len() * MOTION_STRIDE);
                 assert_eq!(chunk.frames.len(), chunk.ball_state.len() * live.frame_len());
                 states.extend(chunk.ball_state);
                 motion.extend(chunk.motion);
+                condition.extend(chunk.condition);
+                assert_eq!(condition.len(), presentation::condition_bytes(states.len()));
                 moves.extend(chunk.moves);
                 frames.extend(chunk.frames);
                 breaks += usize::from(chunk.at_break);
@@ -7039,6 +7053,10 @@ mod tests {
             assert_eq!(replay.frames, frames);
             assert_eq!(replay.ball_state, states);
             assert_eq!(replay.motion, motion);
+            assert_eq!(replay.condition, condition);
+            assert!(condition.chunks_exact(2).all(|c| c[0] <= 100 && c[1] & 127 <= 100));
+            assert!(condition.chunks_exact(2).any(|c| c[0] < 99 && c[1] < 90));
+            assert!(moves.iter().filter(|m| m.left.is_some() || m.kind == MoveKind::KeeperTouch).all(|m| m.contact.is_some()));
             assert_eq!(replay.moves, moves);
             assert!(states.iter().all(|s| match s & 3 {
                 0 => (1..=22).contains(&(s >> 3)) && ((s >> 3) - 1) / 11 == ((s >> 2) & 1),
