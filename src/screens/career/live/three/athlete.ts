@@ -9,9 +9,10 @@ const { smoothstep } = T.MathUtils;
 // Atlas coordinates in pixels. Each uniform contains front and back prints,
 // a frontal face projection and the swatches for the remaining surfaces.
 const size = 768;
-export function uniform() {
-  const map = texture(size, size, () => {});
+export function uniform(resolution = size) {
+  const map = texture(resolution, resolution, () => {});
   const g = (map.image as HTMLCanvasElement).getContext("2d")!;
+  g.scale(resolution / size, resolution / size);
   function dress(
     person: MatchPlayer | undefined,
     faces: HTMLImageElement,
@@ -19,7 +20,6 @@ export function uniform() {
     shirt: string,
     trim: string,
     shorts: string,
-
     keeper: boolean,
   ) {
     const { face, skin, hair, boot } = profile;
@@ -172,7 +172,7 @@ export function skeleton() {
 
 // Build once in the bind pose. Skinning blends contiguous rings across the
 // knees, elbows and waist. Local axes are +Y up and +Z towards the ball.
-export function athleteGeometry() {
+export function athleteGeometry(level = 0) {
   const pos: number[] = [],
     uv: number[] = [],
     index: number[] = [],
@@ -207,6 +207,18 @@ export function athleteGeometry() {
     lips: [],
   };
   function loft(bone: number, paint: number, rings: Section[], n = 12, dx = 0, dy = 0, dz = 0, blend?: [number, number, number], cloth = 0) {
+    // Preserve the bind skeleton and morph order at every level. Remove
+    // unseen studs and finger joints, then thin out rings along long limbs.
+    if (level) {
+      if ((bone === 5 || bone === 11) && (dx !== 0 || paint === 7)) return;
+      if (paint === 9 && dy !== 0) return;
+      if (level === 2 && bone === 2 && paint === 0) return;
+      n = Math.max(5, Math.round(n * (level === 1 ? 0.65 : 0.39)));
+      if (rings.length > 5) {
+        const step = level === 1 ? 2 : 3;
+        rings = rings.filter((_, i) => i === 0 || i === rings.length - 1 || i % step === 1);
+      }
+    }
     const split = paint === front || paint === back;
     const cols = split ? n + 1 : n;
     const base = pos.length / 3;
@@ -630,19 +642,45 @@ export function athleteGeometry() {
     for (let j = 0; j < 4; j++) oval(hand, 9, -0.009 * side, -0.109 + 0.004 * Math.abs(j - 2), -0.021 + j * 0.019, 0.012, 0.035, 0.01);
   }
   oval(22, 1, 0, 0, -0.014, 0.042, 0.043, 0.045);
+  // All positions and deltas are local metres. Half precision keeps
+  // sub-millimetre resolution on a human-sized mesh.
+  const half = (values: number[], width: number) => new T.Float16BufferAttribute(values.map(T.DataUtils.toHalfFloat), width);
   const geo = new T.BufferGeometry();
   geo.morphTargetsRelative = true;
   geo.morphAttributes.position = Object.entries(targets).map(([name, delta]) => {
-    const attribute = new T.Float32BufferAttribute(delta, 3);
+    const attribute = half(delta, 3);
     attribute.name = name;
     return attribute;
   });
-  geo.setAttribute("position", new T.Float32BufferAttribute(pos, 3));
-  geo.setAttribute("uv", new T.Float32BufferAttribute(uv, 2));
-  geo.setAttribute("color", new T.Float32BufferAttribute(colours, 3));
-  geo.setAttribute("skinIndex", new T.Uint16BufferAttribute(joints, 4));
-  geo.setAttribute("skinWeight", new T.Float32BufferAttribute(weights, 4));
+  geo.setAttribute("position", half(pos, 3));
+  geo.setAttribute(
+    "uv",
+    new T.Uint16BufferAttribute(
+      uv.map((v) => Math.round(v * 65535)),
+      2,
+      true,
+    ),
+  );
+  geo.setAttribute("color", half(colours, 3));
+  geo.setAttribute("skinIndex", new T.Uint8BufferAttribute(joints, 4));
+  geo.setAttribute(
+    "skinWeight",
+    new T.Uint8BufferAttribute(
+      weights.map((v, i) => (i % 4 === 1 ? 255 - Math.round(weights[i - 1] * 255) : Math.round(v * 255))),
+      4,
+      true,
+    ),
+  );
   geo.setIndex(index);
   geo.computeVertexNormals();
+  const normals = geo.attributes.normal.array;
+  geo.setAttribute(
+    "normal",
+    new T.Int8BufferAttribute(
+      Array.from(normals, (v) => Math.round(127 * v)),
+      3,
+      true,
+    ),
+  );
   return geo;
 }

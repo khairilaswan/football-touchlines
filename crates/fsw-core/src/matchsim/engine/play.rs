@@ -5720,9 +5720,23 @@ impl Engine {
 
     /// Moves everyone a tick towards where they want to be: they speed up,
     /// slow down and turn as bodies do.
-    fn integrate(&mut self) {
+    pub(super) fn integrate(&mut self) {
+        // Only the opt-in benchmark can change the number of player steps.
+        // Decisions, RNG, ball flight, fatigue and recording stay on the match clock.
+        #[cfg(test)]
+        if self.movement_steps > 1 {
+            let dt = DT / self.movement_steps as f32;
+            let decay = 0.7_f32.powf(1.0 / self.movement_steps as f32);
+            for step in 0..self.movement_steps {
+                self.integrate_step(self.clock + step as f32 * dt, dt, decay);
+            }
+            return;
+        }
+        self.integrate_step(self.clock, DT, 0.7);
+    }
+
+    fn integrate_step(&mut self, now: f32, dt: f32, busy_decay: f32) {
         let (l, w) = (self.length(), self.width());
-        let now = self.clock;
         for i in 0..self.agents.len() {
             if !self.agents[i].on_pitch {
                 // Walking off.
@@ -5730,12 +5744,12 @@ impl Engine {
                 if now < a.exit_until {
                     let (dx, dy) = (a.exit_to.0 - a.x, a.exit_to.1 - a.y);
                     let d = (dx * dx + dy * dy).sqrt();
-                    let sp = 1.4f32.min(d / DT);
+                    let sp = 1.4f32.min(d / dt);
                     if d > 0.05 {
                         a.vx = dx / d * sp;
                         a.vy = dy / d * sp;
-                        a.x += a.vx * DT;
-                        a.y += a.vy * DT;
+                        a.x += a.vx * dt;
+                        a.y += a.vy * dt;
                     }
                 }
                 continue;
@@ -5752,7 +5766,7 @@ impl Engine {
                 } else if now >= a.dive_at {
                     // A dive: one burst, no steering.
                     let (dx, dy) = (to.0 - a.x, to.1 - a.y);
-                    if self.record && now - DT < a.dive_at {
+                    if self.record && now - dt < a.dive_at {
                         let mut m = Move::new(self.step / FRAME_EVERY, i, MoveKind::Dive);
                         m.direction = Some(bearing(dx, dy));
                         self.moves.push(m);
@@ -5760,7 +5774,7 @@ impl Engine {
                     let d = (dx * dx + dy * dy).sqrt();
                     let sp = DIVE_SPEED() * (0.8 + 0.4 * agile) * dive_phys;
                     if d > 0.05 {
-                        let step = (sp * DT).min(d);
+                        let step = (sp * dt).min(d);
                         a.x += dx / d * step;
                         a.y += dy / d * step;
                         a.vx = dx / d * sp;
@@ -5773,9 +5787,9 @@ impl Engine {
                 }
             }
             if a.busy > 0.0 {
-                a.busy -= DT;
-                a.vx *= 0.7;
-                a.vy *= 0.7;
+                a.busy -= dt;
+                a.vx *= busy_decay;
+                a.vy *= busy_decay;
             } else {
                 let (dx, dy) = (a.tx - a.x, a.ty - a.y);
                 let d = (dx * dx + dy * dy).sqrt();
@@ -5797,7 +5811,7 @@ impl Engine {
                 } else {
                     1.0
                 };
-                let lim = (2.6 + 3.2 * quick + 1.0 * agile) * turn_factor * DT;
+                let lim = (2.6 + 3.2 * quick + 1.0 * agile) * turn_factor * dt;
                 if da > lim {
                     a.vx += ax / da * lim;
                     a.vy += ay / da * lim;
@@ -5806,14 +5820,14 @@ impl Engine {
                     a.vy = wy;
                 }
             }
-            a.x = (a.x + a.vx * DT).clamp(-1.5, l + 1.5);
-            a.y = (a.y + a.vy * DT).clamp(-1.5, w + 1.5);
+            a.x = (a.x + a.vx * dt).clamp(-1.5, l + 1.5);
+            a.y = (a.y + a.vy * dt).clamp(-1.5, w + 1.5);
             let s = (a.vx * a.vx + a.vy * a.vy).sqrt();
             if s > 0.8 {
                 a.hx = a.vx / s;
                 a.hy = a.vy / s;
             }
-            a.run += s * DT;
+            a.run += s * dt;
         }
         // Two players cannot stand on the same spot.
         let n = self.agents.len().min(22);

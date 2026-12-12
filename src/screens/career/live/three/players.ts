@@ -1,4 +1,5 @@
 import * as T from "three";
+import { presets, playerLevel, type Budget } from "./quality";
 import { fitRig, identity } from "./identity";
 import { clipFor, keeperCatch, Layers, reaction } from "./clips";
 import { aerialReach, bootTarget, closestTouch, contactPoint, placeLeg, Plant, reachHand } from "./ik";
@@ -11,10 +12,23 @@ import { ease, footCycle, interception, release, strikePose } from "./motion";
 const { sin, cos, PI } = Math;
 const { clamp, lerp } = T.MathUtils;
 const wrap = (a: number) => Math.atan2(sin(a), cos(a));
-export function buildPlayers(scene: T.Scene, home: TeamSheet, away: TeamSheet, portraits: HTMLImageElement, looks?: MatchVisuals["looks"]) {
+export function buildPlayers(
+  scene: T.Scene,
+  home: TeamSheet,
+  away: TeamSheet,
+  portraits: HTMLImageElement,
+  looks?: MatchVisuals["looks"],
+  budget: Budget = presets.high,
+) {
   const people = new Map([...home.starters, ...away.starters, ...home.bench, ...away.bench].map((p) => [p.id, p]));
   const kit = resolveAwayKit(home.kit_primary, away.kit_primary, away.kit_secondary);
-  const geometry = athleteGeometry();
+  const geometries = new Map<number, T.BufferGeometry>();
+  function geometry(level: number) {
+    if (!geometries.has(level)) geometries.set(level, athleteGeometry(level));
+    return geometries.get(level)!;
+  }
+  const models: T.SkinnedMesh[] = [];
+  const levels = new Uint8Array(25).fill(1);
   const soles = new T.Vector3(),
     targetFoot = new T.Vector3(),
     impact = new T.Vector3(),
@@ -29,9 +43,10 @@ export function buildPlayers(scene: T.Scene, home: TeamSheet, away: TeamSheet, p
       team = i < 11 ? 0 : 1;
     const shirt = official ? "#171b24" : keeper ? ["#dda119", "#744499"][team] : [home.kit_primary, kit.primary][team];
     const trim = official ? "#d8e552" : keeper ? "#232331" : [home.kit_secondary, kit.secondary][team];
-    const { map, dress } = uniform();
+    const { map, dress } = uniform(budget.atlas);
     const material = new T.MeshPhongMaterial({ map, vertexColors: true, specular: 0x09090a, shininess: 17 });
-    const mesh = new T.SkinnedMesh(geometry, material);
+    const mesh = new T.SkinnedMesh(geometry(1), material);
+    models.push(mesh);
     const rig = skeleton(),
       bones = rig.bones;
     const [root, spine, skull] = bones;
@@ -369,5 +384,19 @@ export function buildPlayers(scene: T.Scene, home: TeamSheet, away: TeamSheet, p
     const strike = f.tracked ? undefined : release(f);
     for (const update of rigs) update(f, actors, events, dt, strike);
   };
-  return { step, boots, centres };
+  function detail(camera: T.PerspectiveCamera, height: number) {
+    const projected = height * 0.91 * camera.projectionMatrix.elements[5];
+    for (let i = 0; i < models.length; i++) {
+      const model = models[i];
+      if (!model.visible) continue;
+      const distance = camera.position.distanceTo(centres[i]);
+      const level = playerLevel(projected / Math.max(1, distance), budget.detail, levels[i]);
+      if (level !== levels[i]) {
+        model.geometry = geometry(level);
+        levels[i] = level;
+      }
+    }
+  }
+  // Geometries from previous camera distances may no longer be in the scene.
+  return { step, boots, centres, detail, geometries };
 }

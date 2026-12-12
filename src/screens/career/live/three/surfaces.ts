@@ -20,12 +20,27 @@ export function texture(w: number, h: number, paint: (g: CanvasRenderingContext2
   return map;
 }
 
-export function panel(parent: T.Object3D, map: T.Texture, w: number, h: number, x: number, y: number, z: number, yaw = 0) {
-  const mesh = new T.Mesh(new T.PlaneGeometry(w, h), new T.MeshBasicMaterial({ map }));
-  mesh.position.set(x, y, z);
-  mesh.rotation.y = yaw;
-  parent.add(mesh);
-  return mesh;
+/** Share all boards with the same artwork in one instanced draw. */
+export class Panels {
+  private groups = new Map<T.Texture, T.Matrix4[]>();
+  add(map: T.Texture, w: number, h: number, x: number, y: number, z: number, yaw: number) {
+    const matrices = this.groups.get(map) ?? [];
+    matrices.push(
+      new T.Matrix4()
+        .makeRotationY(yaw)
+        .scale(new T.Vector3(w, h, 1))
+        .setPosition(x, y, z),
+    );
+    this.groups.set(map, matrices);
+  }
+  build(scene: T.Scene) {
+    const quad = new T.PlaneGeometry();
+    for (const [map, instances] of this.groups) {
+      const mesh = new T.InstancedMesh(quad, new T.MeshBasicMaterial({ map }), instances.length);
+      instances.forEach((m, i) => mesh.setMatrixAt(i, m));
+      scene.add(mesh);
+    }
+  }
 }
 
 /** Batch structural steel, cabins, steps, seats and rails by material. */
@@ -41,11 +56,7 @@ export class Blocks {
   }
   build(parent: T.Object3D, lit = false) {
     if (!this.transforms.length) return;
-    const mesh = new T.InstancedMesh(
-      new T.BoxGeometry(),
-      lit ? new T.MeshLambertMaterial() : new T.MeshBasicMaterial(),
-      this.transforms.length,
-    );
+    const mesh = new T.InstancedMesh(new T.BoxGeometry(), lit ? new T.MeshLambertMaterial() : new T.MeshBasicMaterial(), this.transforms.length);
     this.transforms.forEach((m, i) => {
       mesh.setMatrixAt(i, m);
       mesh.setColorAt(i, this.colours[i]);
@@ -54,22 +65,3 @@ export class Blocks {
     return mesh;
   }
 }
-
-// Let Vite fingerprint the offline assets. Decode before the first render so
-// a paused replay never shows empty textures or needs a second render loop.
-export async function loadStadiumArt() {
-  const [crowd, faces, turf] = await Promise.all(
-    [
-      new URL("./maps/crowd.webp", import.meta.url),
-      new URL("./maps/faces.webp", import.meta.url),
-      new URL("./maps/turf.webp", import.meta.url),
-    ].map(async (url) => {
-      const image = new Image();
-      image.src = url.href;
-      await image.decode();
-      return image;
-    }),
-  );
-  return { crowd, faces, turf };
-}
-export type StadiumArt = Awaited<ReturnType<typeof loadStadiumArt>>;

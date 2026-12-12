@@ -38,7 +38,12 @@ the background without academies.
 In a live career match or a full match replay, open **2D · Tactical** beside the playback
 controls. Pick **3D · Broadcast**, **3D · Touchline**, **3D · Behind goal** or **3D · Aerial**.
 For a close look at a shot, try **3D · Touchline** at **0.5×** in a full match replay.
-Switch views at any time, including while paused. The game remembers your last choice.
+A second menu beside the 3D camera sets graphics quality. Choose **Low** or **Medium**
+if playback stutters. **High** and **Ultra** add individual blades of grass in the
+touchline view and moving roof shadows during daytime matches. Switch views at any
+time, including while paused. The game remembers the camera and quality separately.
+See [Match graphics and movement tests](docs/match-graphics.md) for the preset limits,
+texture workflow and movement benchmark.
 Three.js loads on demand, works offline and requires WebGL 2. If the graphics context is
 unavailable or lost, the match continues in 2D.
 

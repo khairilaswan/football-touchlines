@@ -8,6 +8,8 @@ const isTauri = Boolean(process.env.TAURI_ENV_PLATFORM || process.env.TAURI_PLAT
 
 export default defineConfig({
   plugins: [react()],
+  // Pre-bundle the on-demand stadium decoder to avoid a reload at kick-off.
+  optimizeDeps: { include: ["three", "three/examples/jsm/loaders/KTX2Loader.js"] },
   clearScreen: false,
   server: {
     host: isTauri ? "127.0.0.1" : "0.0.0.0",

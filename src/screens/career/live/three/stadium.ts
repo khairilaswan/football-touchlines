@@ -7,8 +7,11 @@ import { buildPitch, ballMesh } from "./pitch";
 import { buildStands } from "./stands";
 import { buildPlayers } from "./players";
 import { drawOverlays, heatLayer, type ViewOptions } from "./overlays";
-export { loadStadiumArt } from "./surfaces";
-import { randomStream, texture, type StadiumArt } from "./surfaces";
+import { loadStadiumArt } from "./art";
+import { lights } from "./lighting";
+import { minuteParts } from "../presentation";
+import { presets, ResolutionGovernor, pixelRatio, type Quality } from "./quality";
+import { randomStream, texture } from "./surfaces";
 
 export type CameraMode = "broadcast" | "end" | "aerial" | "touchline";
 const clamp = T.MathUtils.clamp;
@@ -70,29 +73,12 @@ function cameraOperator(camera: T.PerspectiveCamera) {
   };
 }
 
-function atmosphere(scene: T.Scene, L: number, W: number, weather: string, night: boolean) {
-  const cloudy = ["overcast", "rain", "snow"].includes(weather);
-  scene.background = new T.Color(night ? 0x101934 : cloudy ? 0xb5c7d4 : 0x90c5ed);
-  scene.fog = new T.Fog(night ? 0x27304a : cloudy ? 0xa5b2bf : 0x8da5bf, cloudy ? 26 : 38, cloudy ? 210 : 302);
-  const key = new T.DirectionalLight(night ? 0xe6f3ff : 0xfff6df, cloudy ? 1.65 : 3.25);
-  key.position.set(L / 2 - 49, 65, W / 2 - 36);
-  key.target.position.set(L / 2, 0, W / 2);
-  key.castShadow = true;
-  const d = Math.hypot(L, W) * 0.54;
-  Object.assign(key.shadow.camera, { left: -d, right: d, top: d, bottom: -d, near: 1, far: 205 });
-  key.shadow.camera.updateProjectionMatrix();
-  key.shadow.mapSize.set(2048, 2048);
-  key.shadow.normalBias = 0.006;
-  key.shadow.bias = -0.000034;
-  scene.add(key, key.target, new T.HemisphereLight(night ? 0xddeaff : 0xe3eeff, 0xc4bc8c, cloudy ? 1.96 : 1.38));
-  const fill = new T.DirectionalLight(0xc7dbf9, night ? 1.18 : 0.46);
-  fill.position.set(25, 25, 48);
-  scene.add(fill);
+function precipitation(scene: T.Scene, L: number, W: number, weather: string, detail: number) {
   if (weather !== "snow" && weather !== "rain") return () => {};
   const snow = weather === "snow";
   const geo = new T.BufferGeometry(),
     rng = randomStream(273);
-  const points = new Float32Array((snow ? 2900 : 4800) * 3);
+  const points = new Float32Array(Math.round((snow ? 2900 : 4800) * [0.24, 0.53, 1, 1.5][detail]) * 3);
   for (let i = 0; i < points.length; i += 3) {
     points[i] = rng() * (L + 10) - 5;
     points[i + 1] = rng() * 22;
@@ -134,8 +120,7 @@ function contactShadows(scene: T.Scene, boots: T.Bone[], centres: T.Vector3[]) {
     foot = new T.Vector3();
   return (f: MatchFrame, actors: MatchActors) => {
     shadows.count = 0;
-    const add = (x: number, z: number, r: number) =>
-      shadows.setMatrixAt(shadows.count++, m.makeScale(r, 1, r * 0.76).setPosition(x, 0.018, z));
+    const add = (x: number, z: number, r: number) => shadows.setMatrixAt(shadows.count++, m.makeScale(r, 1, r * 0.76).setPosition(x, 0.018, z));
     f.coords.forEach((p, i) => {
       if (p) add(centres[i].x, centres[i].z, 1.09);
     });
@@ -155,7 +140,14 @@ function contactShadows(scene: T.Scene, boots: T.Bone[], centres: T.Vector3[]) {
   };
 }
 
-export function createStadium(match: LiveStart | PlayedMatch, pitch: Pitch, onError: (error: unknown) => void, art: StadiumArt) {
+export async function createStadium(
+  match: LiveStart | PlayedMatch,
+  pitch: Pitch,
+  onError: (error: unknown) => void,
+  quality: Quality,
+  signal: AbortSignal,
+) {
+  const budget = presets[quality];
   const { pitch_length: L, pitch_width: W } = pitch;
   const { home, away } = match;
   const { visuals } = match;
@@ -166,18 +158,28 @@ export function createStadium(match: LiveStart | PlayedMatch, pitch: Pitch, onEr
   const weather = String(match.weather).toLowerCase();
   const scene = new T.Scene(),
     camera = new T.PerspectiveCamera(36, 1, 0.15, 365);
-  const renderer = new T.WebGLRenderer({ antialias: false, powerPreference: "high-performance" });
+  const renderer = new T.WebGLRenderer({ antialias: false, powerPreference: quality === "low" ? "low-power" : "high-performance" });
   const canvas = renderer.domElement;
-  renderer.shadowMap.enabled = true;
+  canvas.dataset.quality = quality;
+  const governor = new ResolutionGovernor();
+  const maxSize = Math.min(
+    renderer.capabilities.maxTextureSize,
+    renderer.getContext().getParameter(renderer.getContext().MAX_RENDERBUFFER_SIZE),
+  );
+
+  renderer.shadowMap.enabled = !!budget.shadow;
   renderer.shadowMap.type = T.PCFSoftShadowMap;
   canvas.addEventListener("webglcontextlost", onError);
-  const lens = broadcastLens(renderer, camera);
+  const lens = broadcastLens(renderer, camera, budget);
+  const resources = new Set<{ dispose(): void }>();
+  let shared: Map<number, T.BufferGeometry> | undefined;
   let disposed = false;
   function dispose() {
     if (disposed) return;
     disposed = true;
     canvas.removeEventListener("webglcontextlost", onError);
-    const resources = new Set<{ dispose(): void }>();
+    if (scene.environment) resources.add(scene.environment);
+    shared?.forEach((geometry) => resources.add(geometry));
     scene.traverse((object) => {
       if (object instanceof T.SkinnedMesh) resources.add(object.skeleton);
       if (object instanceof T.InstancedMesh) resources.add(object);
@@ -198,12 +200,30 @@ export function createStadium(match: LiveStart | PlayedMatch, pitch: Pitch, onEr
     canvas.remove();
   }
   try {
+    const art = await loadStadiumArt(renderer, signal);
+    resources.add(art.turf);
+    resources.add(art.crowd);
+    signal.throwIfAborted();
+    canvas.dataset.texture = art.turf instanceof T.CompressedTexture ? "ktx2" : "webp";
     const people = new Map([...home.starters, ...away.starters, ...home.bench, ...away.bench].map((p) => [p.id, p]));
     const colours = [home.kit_primary, resolveAwayKit(home.kit_primary, away.kit_primary, away.kit_secondary).primary];
-    const weatherFx = atmosphere(scene, L, W, weather, night);
-    const crowd = buildStands(scene, { ...match, ...attendance }, L, W, night, art.crowd);
-    const players = buildPlayers(scene, home, away, art.faces, visuals?.looks);
-    const pitchFx = buildPitch(scene, L, W, weather, match.conditions?.pitch ?? 75, night, art.turf, visuals?.surface);
+    const weatherFx = precipitation(scene, L, W, weather, budget.detail);
+    const sun = lights(scene, L, W, night, weather, visuals?.kickoff ?? 900, budget, renderer);
+    const crowd = buildStands(scene, { ...match, ...attendance }, L, W, night, art.crowd, budget);
+    const players = buildPlayers(scene, home, away, art.faces, visuals?.looks, budget);
+    shared = players.geometries;
+    const pitchFx = buildPitch(
+      scene,
+      L,
+      W,
+      weather,
+      match.conditions?.pitch ?? 75,
+      night,
+      art.turf,
+      budget,
+      Math.min(maxSize, budget.turf),
+      visuals?.surface,
+    );
     const heat = heatLayer(scene, L, W);
     const follow = cameraOperator(camera);
     const shadow = contactShadows(scene, players.boots, players.centres);
@@ -213,39 +233,42 @@ export function createStadium(match: LiveStart | PlayedMatch, pitch: Pitch, onEr
       flip = false;
     const spin = new T.Vector3(),
       targetBall = new T.Vector3();
-    function draw(
-      mode: CameraMode,
-      ctx: CanvasRenderingContext2D,
-      f: MatchFrame,
-      actors: MatchActors,
-      events: MatchEvent[],
-      opts: ViewOptions,
-    ) {
+    let lastRatio = 0;
+    const metrics = { nearFans: 0, draws: 0, triangles: 0, textureCount: 0, resolution: 1 };
+    renderer.info.autoReset = false;
+    function draw(mode: CameraMode, ctx: CanvasRenderingContext2D, f: MatchFrame, actors: MatchActors, events: MatchEvent[], opts: ViewOptions) {
       const { width, height } = opts;
       if (disposed || width < 1 || height < 1) return [];
       try {
-        const ratio = Math.min(window.devicePixelRatio || 1, 1.65, Math.sqrt(2600000 / (width * height)));
-        const hud = ctx.canvas;
-        if (
-          hud.width !== Math.round(width * ratio) ||
-          hud.height !== Math.round(height * ratio) ||
-          canvas.style.width !== width + "px" ||
-          canvas.style.height !== height + "px"
-        ) {
-          hud.width = Math.round(width * ratio);
-          hud.height = Math.round(height * ratio);
-          hud.style.width = width + "px";
-          hud.style.height = height + "px";
-          renderer.setPixelRatio(ratio);
-          renderer.setSize(width, height);
-        }
-        ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
         const time = f.viewFrame / f.fps;
         const dt = last < 0 || time < last || time - last > 0.7 || flip !== f.flip ? -1 : time - last;
         last = time;
         flip = f.flip;
+        governor.observe(performance.now(), dt > 0);
+        const hudRatio = pixelRatio(budget, width, height, window.devicePixelRatio, maxSize);
+        const ratio = hudRatio * governor.scale;
+        const hud = ctx.canvas;
+        if (hud.width !== Math.round(width * hudRatio) || hud.height !== Math.round(height * hudRatio)) {
+          hud.width = Math.round(width * hudRatio);
+          hud.height = Math.round(height * hudRatio);
+        }
+        // The 2D pitch is letterboxed. Its inline CSS dimensions must follow
+        // the full viewport in 3D so overlays and hit tests line up with play.
+        if (hud.style.width !== width + "px" || hud.style.height !== height + "px") {
+          hud.style.width = width + "px";
+          hud.style.height = height + "px";
+        }
+        if (lastRatio !== ratio || canvas.style.width !== width + "px" || canvas.style.height !== height + "px") {
+          renderer.setDrawingBufferSize(width, height, ratio);
+          canvas.style.width = width + "px";
+          canvas.style.height = height + "px";
+          lastRatio = ratio;
+        }
+        ctx.setTransform(hudRatio, 0, 0, hudRatio, 0, 0);
+        sun(time);
         follow(mode, f, width / height, dt);
         players.step(f, actors, events, dt);
+        players.detail(camera, canvas.height);
         if (dt < 0) ball.quaternion.identity();
         else {
           spin.set(f.bym - ball.position.z, 0, ball.position.x - f.bm);
@@ -258,20 +281,35 @@ export function createStadium(match: LiveStart | PlayedMatch, pitch: Pitch, onEr
         const radius = clamp(2.6 * metresPerPixel, 0.119, 0.36);
         ball.scale.setScalar(radius / 0.119);
         ball.position.set(f.bm, radius + f.bz, f.bym);
-        const goal = events.find((e) => e.kind.type === "goal" && e.frame <= f.viewFrame && f.viewFrame - e.frame < f.fps * 6);
-        crowd(time, goal?.team ?? -1, goal ? time - goal.frame / f.fps : 10);
-        pitchFx(f);
+        let cheer = -1,
+          age = Infinity;
+        const score = [0, 0];
+        for (const event of events) {
+          if (event.frame > f.viewFrame) break;
+          if (event.kind.type !== "goal" || event.team < 0 || event.team > 1) continue;
+          score[event.team]++;
+          age = time - event.frame / f.fps;
+          if (age < 6) cheer = event.team;
+        }
+        const [minute, extra] = minuteParts(f.periods, f.fps, f.viewFrame);
+        metrics.nearFans = crowd(time, cheer, age, camera, canvas.height, minute + extra, score.join(" – "));
+        pitchFx(f, mode === "touchline");
         shadow(f, actors);
         heat(opts.heat, f.flip);
         weatherFx(time);
+        renderer.info.reset();
         lens.render(scene, mode, camera.position.distanceTo(targetBall));
+        metrics.draws = renderer.info.render.calls;
+        metrics.triangles = renderer.info.render.triangles;
+        metrics.textureCount = renderer.info.memory.textures;
+        metrics.resolution = governor.scale;
         return drawOverlays(ctx, camera, f, actors, opts, people, colours);
       } catch (error) {
         onError(error);
         return [];
       }
     }
-    return { canvas, draw, dispose };
+    return { canvas, draw, dispose, metrics };
   } catch (error) {
     dispose();
     throw error;

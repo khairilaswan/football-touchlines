@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState, type MutableRefObject } from "rea
 import type { LiveStart, PlayedMatch } from "../../../types";
 import type { Pitch } from "./matchFrame";
 import type { createStadium } from "./three/stadium";
+import { presets, savedQuality, type Quality } from "./three/quality";
 import "./match-view.css";
 
 const modes = {
@@ -12,6 +13,7 @@ const modes = {
   aerial: "3D · Aerial",
 } as const;
 type Mode = keyof typeof modes;
+const qualityKey = "fsw.match.quality";
 const preference = "fsw.match.view";
 
 /** The existing canvas stays mounted as a transparent HUD, or takes back
@@ -21,9 +23,10 @@ export function useMatchView(match: LiveStart | PlayedMatch, pitch: Pitch | null
     const saved = localStorage.getItem(preference);
     return saved && Object.hasOwnProperty.call(modes, saved) ? (saved as Mode) : "flat";
   });
+  const [quality, setQuality] = useState<Quality>(() => savedQuality(localStorage.getItem(qualityKey), navigator.hardwareConcurrency));
   const [failed, setFailed] = useState(false);
   const host = useRef<HTMLDivElement>(null);
-  const [engine, setEngine] = useState<ReturnType<typeof createStadium> | null>(null);
+  const [engine, setEngine] = useState<Awaited<ReturnType<typeof createStadium>> | null>(null);
   const enabled = mode !== "flat" && !!pitch;
   useEffect(() => {
     localStorage.setItem(preference, mode);
@@ -31,8 +34,9 @@ export function useMatchView(match: LiveStart | PlayedMatch, pitch: Pitch | null
   useEffect(() => {
     const el = host.current;
     if (!enabled || !pitch || !el) return;
+    const controller = new AbortController();
     let cancelled = false;
-    let view: ReturnType<typeof createStadium> | undefined;
+    let view: Awaited<ReturnType<typeof createStadium>> | undefined;
     const fallback = (error: unknown) => {
       if (cancelled) return;
       console.warn("Returning to the 2D match", error);
@@ -41,10 +45,13 @@ export function useMatchView(match: LiveStart | PlayedMatch, pitch: Pitch | null
     };
     const resize = new ResizeObserver(() => redraw.current());
     import("./three/stadium")
-      .then(async ({ createStadium, loadStadiumArt }) => {
-        const art = await loadStadiumArt();
+      .then(async ({ createStadium }) => {
         if (cancelled) return;
-        view = createStadium(match, pitch, fallback, art);
+        view = await createStadium(match, pitch, fallback, quality, controller.signal);
+        if (cancelled) {
+          view.dispose();
+          return;
+        }
         el.appendChild(view.canvas);
         resize.observe(el);
         setEngine(view);
@@ -52,11 +59,12 @@ export function useMatchView(match: LiveStart | PlayedMatch, pitch: Pitch | null
       .catch(fallback);
     return () => {
       cancelled = true;
+      controller.abort();
       resize.disconnect();
       view?.dispose();
       setEngine(null);
     };
-  }, [match, pitch, enabled, redraw, expanded]);
+  }, [match, pitch, enabled, redraw, expanded, quality]);
   const stadium = useMemo(() => {
     if (!enabled || !engine) return null;
     return { draw: engine.draw.bind(engine, mode) };
@@ -78,6 +86,25 @@ export function useMatchView(match: LiveStart | PlayedMatch, pitch: Pitch | null
           </option>
         ))}
       </select>
+      {mode !== "flat" && (
+        <select
+          className="match-quality-select"
+          aria-label="3D graphics quality"
+          title="3D graphics quality"
+          value={quality}
+          onChange={(e) => {
+            const value = e.currentTarget.value as Quality;
+            localStorage.setItem(qualityKey, value);
+            setQuality(value);
+          }}
+        >
+          {Object.entries(presets).map(([key, q]) => (
+            <option key={key} value={key}>
+              {q.label}
+            </option>
+          ))}
+        </select>
+      )}
       {failed && (
         <span className="small" role="status">
           3D unavailable. Using 2D.

@@ -10,7 +10,8 @@
 .match-stadium + canvas {
   position: relative;
 }
-.controls .match-view-select {
+.controls .match-view-select,
+.controls .match-quality-select {
   width: auto;
   min-width: 0;
   max-width: 9.5rem;

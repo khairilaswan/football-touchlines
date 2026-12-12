@@ -1,11 +1,12 @@
 import * as T from "three";
+import { grassBlades } from "./blades";
+import type { Budget } from "./quality";
 import { Blocks, randomStream, texture } from "./surfaces";
 import type { MatchFrame } from "../matchFrame";
 
-function grass(L: number, W: number, weather: string, condition: number, night: boolean, surface?: string) {
+function grass(L: number, W: number, weather: string, condition: number, bakeShade: boolean, width: number, surface?: string) {
   const random = randomStream(203);
-  const width = 3072,
-    scale = width / (L + 16),
+  const scale = width / (L + 16),
     height = Math.round((W + 16) * scale);
   const snow = weather === "snow";
   return texture(width, height, (g) => {
@@ -88,7 +89,7 @@ function grass(L: number, W: number, weather: string, condition: number, night: 
     g.fillRect(-8, -8, L + 16, 6);
     g.fillRect(-8, W + 2, L + 16, 6);
     for (const x of [-8, L + 2]) g.fillRect(x, -2, 6, W + 4);
-    if (!night && (weather === "clear" || weather === "hot" || weather === "wind")) {
+    if (bakeShade && (weather === "clear" || weather === "hot" || weather === "wind")) {
       // The cantilever canopy casts a broad, cool-edged shadow.
       const shade = g.createLinearGradient(0, 0, 2.4, 12);
       shade.addColorStop(0, "#07173580");
@@ -115,20 +116,12 @@ function grass(L: number, W: number, weather: string, condition: number, night: 
       g.globalAlpha = 0.09;
       g.drawImage(layer, 0, 0, width, height);
     }
-    const img = g.getImageData(0, 0, width, height);
-    for (let i = 0; i < img.data.length; i += 4) {
-      const n = (random() - 0.5) * 36;
-      img.data[i] += n * 0.85;
-      img.data[i + 1] += n;
-      img.data[i + 2] += n * 0.65;
-    }
-    g.putImageData(img, 0, 0);
   });
 }
 
 function goal(scene: T.Scene, x: number, z: number, sign: number) {
   const frame = new Blocks();
-  const enamel = new T.MeshPhongMaterial({ color: 0xf9faf4, shininess: 52 });
+  const enamel = new T.MeshStandardMaterial({ color: 0xf9faf4, metalness: 0.15, roughness: 0.26 });
   const post = (y: number, w: number, length: number, horizontal = false) => {
     const p = new T.Mesh(new T.CylinderGeometry(0.06, 0.06, length, 20), enamel);
     p.position.set(x, y, z + w);
@@ -187,43 +180,63 @@ export function buildPitch(
   weather: string,
   condition: number,
   night: boolean,
-  grassImage: HTMLImageElement,
+  blades: T.Texture,
+  budget: Budget,
+  width: number,
   surface?: string,
 ) {
-  const turf = new T.Mesh(
-    new T.PlaneGeometry(L + 16, W + 16),
-    new T.MeshPhongMaterial({
-      map: grass(L, W, weather, condition, night, surface),
-      specular: weather === "rain" ? 0x344641 : 0x080b07,
-      shininess: 16,
-    }),
-  );
-  // Sample two frequencies of blade detail in ground space. The painted
-  // map supplies the exact pitch lines, wear and local mowing direction.
-  const blades = new T.Texture(grassImage);
+  const wet = weather === "rain";
+  const snow = weather === "snow";
+  const paint = grass(L, W, weather, condition, !night && budget.detail < 2, width, surface);
+  const material = new T.MeshStandardMaterial({
+    map: paint,
+    metalness: 0,
+    roughness: wet ? 0.42 : surface === "artificial" ? 0.66 : 0.85,
+    envMapIntensity: wet ? 1.35 : 0.65,
+  });
+  const turf = new T.Mesh(new T.PlaneGeometry(L + 16, W + 16), material);
   blades.wrapS = blades.wrapT = T.MirroredRepeatWrapping;
-  blades.anisotropy = 8;
-  blades.needsUpdate = true;
-  turf.material.onBeforeCompile = (s) => {
+  blades.anisotropy = budget.detail >= 2 ? 8 : 2;
+  material.onBeforeCompile = (s) => {
     s.uniforms.blades = { value: blades };
     s.uniforms.turfSize = { value: new T.Vector2(L + 16, W + 16) };
+    s.uniforms.pitchWet = { value: wet ? 1 : 0 };
     s.fragmentShader =
-      "uniform sampler2D blades; uniform vec2 turfSize;\n" +
-      s.fragmentShader.replace(
-        "#include <map_fragment>",
-        `
+      "uniform sampler2D blades; uniform vec2 turfSize; uniform float pitchWet;\n" +
+      s.fragmentShader
+        .replace(
+          "#include <map_fragment>",
+          `
       #include <map_fragment>
       vec2 ground = vMapUv*turfSize;
-      vec3 micro = texture2D(blades,ground*.246).rgb;
+      vec2 bladeUV=ground*.246;
+      vec3 micro = texture2D(blades,bladeUV).rgb;
       vec3 worn = texture2D(blades,mat2(.06,.034,-.034,.06)*ground).rgb;
-      float detail = 1.+(micro.g-.49)*1.24 + (worn.g-.49)*.53;
-      float dye = smoothstep(.12,.45,diffuseColor.r);
-      diffuseColor.rgb *= clamp(detail,.39,1.84);
-      diffuseColor.rgb += (micro-vec3(.25,.49,.025))*.044*(1.-dye);
+      float detail = 1.+(micro.g-.49)*1.18 + (worn.g-.49)*.47;
+      float fibre = 1.-smoothstep(.15,.46,diffuseColor.r);
+      diffuseColor.rgb *= mix(.96,clamp(detail,.44,1.76),fibre);
+      diffuseColor.rgb += (micro-vec3(.25,.49,.025))*.042*fibre;
       diffuseColor.rgb = max(diffuseColor.rgb,vec3(.006));`,
-      );
+        )
+        .replace(
+          "#include <roughnessmap_fragment>",
+          `
+      #include <roughnessmap_fragment>
+      float pool = smoothstep(.49,.58,worn.g)*pitchWet;
+      roughnessFactor = clamp(roughnessFactor+fibre*(.48-micro.g)*.48-pool*.20,.21,1.);`,
+        )
+        .replace(
+          "#include <normal_fragment_maps>",
+          `
+      #include <normal_fragment_maps>
+      // Blade slopes follow the cut and relax under standing water.
+      vec2 slope = vec2(texture2D(blades,bladeUV+vec2(.002,0.)).g,texture2D(blades,bladeUV+vec2(0.,.002)).g)-micro.gg;
+      float cut=sign(sin(56.54867*(ground.x-8.)/(turfSize.x-16.)));
+      vec3 grain = vec3(-slope.x*.52+cut*.041,0.,slope.y*.52);
+      normal=normalize(normal+mat3(viewMatrix)*grain*fibre*(1.-pool*.77));`,
+        );
   };
-  turf.material.addEventListener("dispose", () => blades.dispose());
+  const tuft = grassBlades(scene, material, L, W, snow ? 0 : budget.blades, weather === "wind");
   turf.rotation.x = -Math.PI / 2;
   turf.position.set(L / 2, 0, W / 2);
   turf.receiveShadow = true;
@@ -244,9 +257,10 @@ export function buildPitch(
       scene.add(cloth);
       flags.push(cloth);
     }
-  return (f: MatchFrame) => {
+  return (f: MatchFrame, close: boolean) => {
     goals.forEach((animate, i) => animate(f.nets.find((n) => n.side === i)?.amp ?? 0));
     const time = f.viewFrame / f.fps;
+    tuft(f.bm, f.bym, time, close);
     flags.forEach((flag, i) => {
       const p = flag.geometry.attributes.position;
       flag.rotation.y = 0.45 + Math.sin(time * 2 + i) * 0.25;
@@ -259,7 +273,7 @@ export function buildPitch(
 export function ballMesh(snow: boolean) {
   const ball = new T.Mesh(
     new T.SphereGeometry(0.119, 24, 16),
-    new T.MeshPhongMaterial({ color: snow ? 0xff6500 : 0xffffff, shininess: 28 }),
+    new T.MeshStandardMaterial({ color: snow ? 0xff6500 : 0xffffff, roughness: 0.36 }),
   );
   const patches = new T.MeshLambertMaterial({ color: 0x132440 });
   const phi = (1 + Math.sqrt(5)) / 2;

@@ -119,6 +119,7 @@ export function sampleMatch(
     L,
     W,
     viewFrame,
+    periods,
     fps,
     flip,
     fx,

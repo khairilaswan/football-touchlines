@@ -22,6 +22,8 @@ use crate::tactics::{
 
 mod pds;
 pub(crate) mod play;
+#[cfg(test)]
+mod frequency;
 pub(crate) mod roles;
 
 use pds::LiveState;
@@ -1067,6 +1069,8 @@ enum Ball {
 }
 
 struct Engine {
+    #[cfg(test)]
+    movement_steps: u32,
     rng: Rng,
     cond: MatchConditions,
     sheets: [TeamSheet; 2],
@@ -1440,6 +1444,8 @@ impl Engine {
             clock: 0.0,
             period: 1,
             period_clock: 0.0,
+            #[cfg(test)]
+            movement_steps: 1,
             period_length: HALF_SECONDS,
             stoppage: 0.0,
             goals: [0; 2],
@@ -6997,7 +7003,7 @@ mod tests {
         }
     }
 
-    fn conditions(seed: u64) -> MatchConditions {
+    pub(super) fn conditions(seed: u64) -> MatchConditions {
         MatchConditions {
             pitch_length: 105.0,
             pitch_width: 68.0,
@@ -7013,7 +7019,7 @@ mod tests {
         }
     }
 
-    fn with_bench(id: Id) -> TeamSheet {
+    pub(super) fn with_bench(id: Id) -> TeamSheet {
         let mut s = sheet(id);
         s.bench = s.starters.iter().take(5).map(|p| MatchPlayer { id: p.id + 50, name: format!("B{}", p.number), ..p.clone() }).collect();
         s
