@@ -183,15 +183,21 @@ export default function PlayerProfile({
   onClose,
   onManage,
   onContact,
+  fullPage = false,
+  onOpenFullPage,
 }: {
   playerId: Id;
   onClose: () => void;
   onManage?: (id: Id) => void;
   onContact?: (kind: TalkKind) => void;
+  fullPage?: boolean;
+  onOpenFullPage?: () => void;
 }) {
   const [prefs] = usePrefs();
   const isV4 = prefs.uiVersion === "v4";
   const isV3 = prefs.uiVersion === "v3" || isV4;
+  const [expanded, setExpanded] = useState(false);
+  const showV4BroadcastHeader = isV4 && (expanded || fullPage);
   const [p, setP] = useState<Profile | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -262,12 +268,25 @@ export default function PlayerProfile({
     [catalogue, focusRole],
   );
 
-  if (!p)
+  if (!p) {
+    if (fullPage) {
+      return (
+        <div className="entity-fullpage-shell">
+          <div className="entity-fullpage-topbar">
+            <button type="button" className="secondary small" onClick={onClose}>
+              ← Back
+            </button>
+          </div>
+          {error ?? <p className="muted">Loading player…</p>}
+        </div>
+      );
+    }
     return (
       <Modal onClose={onClose} size="profile">
         {error ?? <p className="muted">Loading player…</p>}
       </Modal>
     );
+  }
   const d = p.detail;
   const pl = d.player;
   const a = pl.attributes;
@@ -394,26 +413,31 @@ export default function PlayerProfile({
           Talk to parent
         </button>
       )}
+      {onOpenFullPage && !fullPage && (
+        <button
+          type="button"
+          className="secondary small"
+          onClick={onOpenFullPage}
+          data-tip="Open player profile in full-page view"
+        >
+          Open full page ↗
+        </button>
+      )}
       <CompareFollowButtons playerId={playerId} playerName={`${pl.person.first_name} ${pl.person.last_name}`} />
       {notice && <span className="tag good">{notice}</span>}
     </>
   );
 
-  return (
-    <Modal
-      onClose={onClose}
-      size="profile"
-      className={isV4 ? "v3-profile-modal v4-entity-modal" : isV3 ? "v3-profile-modal" : undefined}
-      style={clubVars(d.kit?.[0] ?? "#2f3d36", d.kit?.[1])}
-    >
-      {isV4 ? (
+  const profileBody = (
+    <>
+      {showV4BroadcastHeader ? (
         <V4PlayerBroadcastHeader
           playerId={playerId}
           profile={p}
           portrait={portrait}
           bannerUrl={banner?.url}
-          compact
-          modalBleed
+          compact={false}
+          modalBleed={!fullPage}
           actions={v4PlayerActions}
         />
       ) : isV3 ? (
@@ -541,6 +565,16 @@ export default function PlayerProfile({
                 data-tip="Speak with the player's parent/guardian about pathway and welfare"
               >
                 Talk to parent
+              </button>
+            )}
+            {onOpenFullPage && !fullPage && (
+              <button
+                type="button"
+                className="secondary small"
+                onClick={onOpenFullPage}
+                data-tip="Open player profile in full-page view"
+              >
+                Open full page ↗
               </button>
             )}
             <CompareFollowButtons playerId={playerId} playerName={`${pl.person.first_name} ${pl.person.last_name}`} />
@@ -794,7 +828,7 @@ export default function PlayerProfile({
           setFocusRole={setFocusRole}
           attrScale={prefs.attrScale}
           onSelectTab={setTab}
-          hideIdentityBar={isV4}
+          hideIdentityBar={showV4BroadcastHeader}
         />
       )}
 
@@ -1335,6 +1369,35 @@ export default function PlayerProfile({
           onTalks={onManage}
         />
       )}
+    </>
+  );
+
+  if (fullPage) {
+    return (
+      <div
+        className={`entity-fullpage-shell v3-profile-modal ${isV4 ? "v4-entity-fullpage" : ""}`}
+        style={clubVars(d.kit?.[0] ?? "#2f3d36", d.kit?.[1])}
+      >
+        <div className="entity-fullpage-topbar">
+          <button type="button" className="secondary small" onClick={onClose}>
+            ← Back
+          </button>
+        </div>
+        {profileBody}
+      </div>
+    );
+  }
+
+  return (
+    <Modal
+      onClose={onClose}
+      size="profile"
+      expanded={expanded}
+      onExpandedChange={setExpanded}
+      className={showV4BroadcastHeader ? "v3-profile-modal v4-entity-modal" : isV3 ? "v3-profile-modal" : undefined}
+      style={clubVars(d.kit?.[0] ?? "#2f3d36", d.kit?.[1])}
+    >
+      {profileBody}
     </Modal>
   );
 }

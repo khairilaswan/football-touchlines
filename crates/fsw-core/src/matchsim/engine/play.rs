@@ -1848,6 +1848,16 @@ impl Engine {
                 return true;
             }
         }
+        // A first-time / one-touch pass on a crisp teammate ground ball.
+        if !theirs
+            && k.kicker != i
+            && matches!(k.kind, KickKind::Pass | KickKind::Touch)
+            && self.agents[i].slot.position != GK
+            && b.z < 0.72
+            && self.try_one_touch_pass(i, b.vx, b.vy)
+        {
+            return true;
+        }
         let a = &self.agents[i];
         let rel = ((b.vx - a.vx).powi(2) + (b.vy - a.vy).powi(2)).sqrt();
         let skill = 0.7 * self.attr(i, |x| x.first_touch) + 0.3 * self.attr_or(i, |x| x.technique, |x| x.first_touch);
@@ -2765,7 +2775,123 @@ impl Engine {
         2.0 * d / (v0 + arrive)
     }
 
+    /// Attempts an immediate one-touch (first-time) pass right on ball arrival,
+    /// skipping the settle/control delay for wall passes, third-man layoffs,
+    /// press escapes, or high-tempo / short-passing combinations.
+    fn try_one_touch_pass(&mut self, i: usize, b_vx: f32, b_vy: f32) -> bool {
+        let bs = b_vx.hypot(b_vy);
+        if bs > 24.0 {
+            return false;
+        }
+        let team = self.agents[i].team;
+        let one_two_orig = self
+            .one_two
+            .filter(|&(orig, recv, exp)| recv == i && self.clock <= exp && self.agents[orig].on_pitch && self.agents[orig].team == team)
+            .map(|(orig, _, _)| orig);
+        let in_one_two = one_two_orig.is_some();
+        let pr = self.pressure(i, 3.0);
+        let instr = self.instr(team);
+        let short_or_fast = instr.tempo >= 60 || instr.directness <= 42 || self.has(i, PlayerTrait::PlaysShortPasses);
+        if !in_one_two && pr < 0.45 && !short_or_fast {
+            return false;
+        }
+
+        let ft = self.attr(i, |a| a.first_touch);
+        let vis = self.attr(i, |a| a.vision);
+        let dec = self.attr(i, |a| a.decisions);
+        let comp = self.attr(i, |a| a.composure);
+        let tw = self.attr(i, |a| a.teamwork);
+        let skill = (ft * 0.30 + vis * 0.22 + dec * 0.20 + comp * 0.14 + tw * 0.14).clamp(0.0, 1.0);
+
+        let mut prob = if in_one_two {
+            0.38 + 0.44 * skill
+        } else if pr >= 0.45 {
+            0.16 + 0.36 * skill
+        } else {
+            0.10 + 0.28 * skill
+        };
+        if self.has(i, PlayerTrait::PlaysShortPasses) {
+            prob += 0.10;
+        }
+        if self.has(i, PlayerTrait::DwellsOnBall) && !in_one_two {
+            prob -= 0.20;
+        }
+        if !self.rng.chance(f64::from(prob.clamp(0.03, 0.85))) {
+            return false;
+        }
+
+        let pos_i = self.pos(i);
+        let my_frac = self.to_frac(team, pos_i.0);
+        let off_line = self.offside_line(team).max(my_frac);
+        let max_d = if in_one_two { 24.0 } else { 20.0 };
+        let (hx, hy) = (self.agents[i].hx, self.agents[i].hy);
+        let flair = self.attr(i, |a| a.flair);
+
+        let mut best: Option<(f32, usize)> = None;
+        for m in self.on_pitch(team) {
+            if m == i || self.agents[m].slot.position == GK {
+                continue;
+            }
+            let pos_m = self.pos(m);
+            let d = dist(pos_i, pos_m);
+            if !(4.5..=max_d).contains(&d) {
+                continue;
+            }
+            let m_frac = self.to_frac(team, pos_m.0);
+            if m_frac > 0.5 && m_frac > off_line - 0.005 {
+                continue;
+            }
+            let lane_blocked = self.on_pitch(1 - team).into_iter().any(|o| {
+                let (lane, t) = segment_distance(self.pos(o), pos_i, pos_m);
+                lane < 1.25 && t > 0.12 && t < 0.88
+            });
+            if lane_blocked {
+                continue;
+            }
+            let m_pr = self.pressure(m, 3.0);
+            if m_pr > 0.85 {
+                continue;
+            }
+            let prog = m_frac - my_frac;
+            // Outside pressure / one-two sequences, only pop one-touch balls that advance or switch cleanly.
+            if !in_one_two && pr < 0.45 && prog < -0.02 {
+                continue;
+            }
+            let facing = ((pos_m.0 - pos_i.0) * hx + (pos_m.1 - pos_i.1) * hy) / d.max(0.1);
+            if facing < -0.35 && flair < 0.72 && one_two_orig != Some(m) {
+                continue;
+            }
+            let mut score = 0.55 + prog * 3.5 - m_pr * 1.15 + facing * 0.25;
+            if let Some(orig) = one_two_orig {
+                if m == orig && prog > 0.015 {
+                    score += 2.2;
+                } else if m != orig && prog > 0.05 {
+                    score += 1.1;
+                }
+            }
+            if best.is_none_or(|(bs_val, _)| score > bs_val) {
+                best = Some((score, m));
+            }
+        }
+
+        let Some((score, target_m)) = best else {
+            return false;
+        };
+        if score < 0.35 {
+            return false;
+        }
+
+        self.settle_kick(Some(i));
+        self.last_touch = i;
+        self.record_touch(i);
+        self.possession_team = team;
+        self.first_time_pass = true;
+        self.pass(i, target_m);
+        true
+    }
+
     pub(super) fn pass(&mut self, c: usize, m: usize) {
+        let first_time = std::mem::take(&mut self.first_time_pass);
         let team = self.agents[c].team;
         let from = self.ball_pos();
         let target = self.lead_point(m);
@@ -2852,6 +2978,10 @@ impl Engine {
             self.last_hospital = Some((c, m, self.clock + 1.8));
         }
         let mut sigma = (PASS_ERROR() + 0.085 * (1.0 - skill)).max(PASS_ERROR() * 0.35) * (1.0 + 0.5 * pr);
+        if first_time {
+            let ft = self.attr(c, |a| a.first_touch);
+            sigma *= 1.0 + 0.38 * (1.0 - ft);
+        }
         // Simple short passes under low pressure are far crisper than 25m balls.
         if d < 14.0 && pr < 0.35 {
             let short_scale = (d / 14.0).clamp(0.32, 1.0);

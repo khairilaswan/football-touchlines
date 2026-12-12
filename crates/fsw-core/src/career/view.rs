@@ -1295,6 +1295,8 @@ pub struct LeaguePlayerLine {
     pub red: u16,
     pub clean_sheets: u16,
     pub best: u16,
+    #[serde(default)]
+    pub overall: u8,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -1372,6 +1374,7 @@ pub fn league_stats(world: &World, career: &Career, competition_id: Id) -> Optio
                 red: l.red,
                 clean_sheets: l.clean_sheets,
                 best: l.best,
+                overall: p.ability,
             })
         })
         .collect();
@@ -1809,6 +1812,103 @@ pub struct PastWinnerRow {
 }
 
 #[derive(Debug, Clone, Serialize)]
+pub struct CompetitionOvrLeader {
+    pub bucket: String,
+    pub player_id: Id,
+    pub name: String,
+    pub club_id: Option<Id>,
+    pub club: String,
+    pub position: Position,
+    pub overall: u8,
+}
+
+fn position_bucket_key(pos: Position) -> &'static str {
+    match pos {
+        Position::GK => "gk",
+        Position::LB | Position::CB | Position::RB => "def",
+        Position::ST => "fwd",
+        _ => "mid",
+    }
+}
+
+fn compute_ovr_leaders_for_clubs(world: &World, club_ids: &std::collections::HashSet<Id>) -> Vec<CompetitionOvrLeader> {
+    if club_ids.is_empty() {
+        return Vec::new();
+    }
+    let mut best: [Option<&crate::model::Player>; 4] = [None, None, None, None];
+    for p in &world.players {
+        let Some(cid) = p.club_id else { continue };
+        if !club_ids.contains(&cid) {
+            continue;
+        }
+        let idx = match position_bucket_key(p.position) {
+            "gk" => 0,
+            "def" => 1,
+            "mid" => 2,
+            _ => 3,
+        };
+        if best[idx].is_none_or(|cur| (p.ability, p.reputation.current) > (cur.ability, cur.reputation.current)) {
+            best[idx] = Some(p);
+        }
+    }
+    let keys = ["gk", "def", "mid", "fwd"];
+    best.into_iter()
+        .enumerate()
+        .filter_map(|(i, opt)| {
+            let p = opt?;
+            let club = p.club_id.and_then(|cid| world.club(cid)).map(|c| c.name.clone()).unwrap_or_else(|| "Free agent".into());
+            Some(CompetitionOvrLeader {
+                bucket: keys[i].into(),
+                player_id: p.id,
+                name: p.person.full_name(),
+                club_id: p.club_id,
+                club,
+                position: p.position,
+                overall: p.ability,
+            })
+        })
+        .collect()
+}
+
+fn compute_ovr_leaders_for_nations(world: &World, nations: &std::collections::HashSet<String>) -> Vec<CompetitionOvrLeader> {
+    if nations.is_empty() {
+        return Vec::new();
+    }
+    let mut best: [Option<&crate::model::Player>; 4] = [None, None, None, None];
+    for p in &world.players {
+        if !nations.contains(&p.person.nationality) {
+            continue;
+        }
+        let idx = match position_bucket_key(p.position) {
+            "gk" => 0,
+            "def" => 1,
+            "mid" => 2,
+            _ => 3,
+        };
+        if best[idx].is_none_or(|cur| (p.ability, p.reputation.current) > (cur.ability, cur.reputation.current)) {
+            best[idx] = Some(p);
+        }
+    }
+    let keys = ["gk", "def", "mid", "fwd"];
+    best.into_iter()
+        .enumerate()
+        .filter_map(|(i, opt)| {
+            let p = opt?;
+            let club = p.club_id.and_then(|cid| world.club(cid)).map(|c| c.name.clone()).unwrap_or_else(|| world.nation_name(&p.person.nationality));
+            Some(CompetitionOvrLeader {
+                bucket: keys[i].into(),
+                player_id: p.id,
+                name: p.person.full_name(),
+                club_id: p.club_id,
+                club,
+                position: p.position,
+                overall: p.ability,
+            })
+        })
+        .collect()
+}
+
+#[derive(Debug, Clone, Serialize)]
 pub struct CompetitionDetail {
     pub title: String,
     pub subtitle: String,
@@ -1827,6 +1927,7 @@ pub struct CompetitionDetail {
     pub top_assists: Vec<CompStatRow>,
     pub top_rated: Vec<CompStatRow>,
     pub past_winners: Vec<PastWinnerRow>,
+    pub ovr_leaders: Vec<CompetitionOvrLeader>,
 }
 
 /// Rule #14: full details (tables, groups, fixtures, stats, rules and past
@@ -1896,6 +1997,7 @@ pub fn competition_detail(world: &World, career: &Career, competition_id: Option
                 top_assists: Vec::new(),
                 top_rated: Vec::new(),
                 past_winners: Vec::new(),
+                ovr_leaders: Vec::new(),
             });
         }
         if key == "world_club" {
@@ -1953,6 +2055,8 @@ pub fn competition_detail(world: &World, career: &Career, competition_id: Option
                     })
                 })
                 .collect();
+            let elite_ids: std::collections::HashSet<Id> = elite.iter().map(|c| c.id).collect();
+            let ovr_leaders = compute_ovr_leaders_for_clubs(world, &elite_ids);
             return Some(CompetitionDetail {
                 title: "World Club Championship".into(),
                 subtitle: "Global Club Competition · Top 16 World Contenders".into(),
@@ -1979,6 +2083,7 @@ pub fn competition_detail(world: &World, career: &Career, competition_id: Option
                 top_assists: Vec::new(),
                 top_rated: Vec::new(),
                 past_winners,
+                ovr_leaders,
             });
         }
         if key == "intl_friendlies" {
@@ -2044,6 +2149,7 @@ pub fn competition_detail(world: &World, career: &Career, competition_id: Option
                 top_assists: Vec::new(),
                 top_rated: Vec::new(),
                 past_winners: Vec::new(),
+                ovr_leaders: Vec::new(),
             });
         }
         let intl = &career.intl;
@@ -2172,6 +2278,17 @@ pub fn competition_detail(world: &World, career: &Career, competition_id: Option
         if let Some(w) = &ed.winner {
             rules.push(("Winner".into(), super::intl::play::nation_name(world, w)));
         }
+        let mut ed_nations: std::collections::HashSet<String> = std::collections::HashSet::new();
+        for g in &intl_groups {
+            for r in &g.rows {
+                ed_nations.insert(r.code.clone());
+            }
+        }
+        for f in intl.fixtures.iter().filter(|f| f.edition == ed.key) {
+            ed_nations.insert(f.home.clone());
+            ed_nations.insert(f.away.clone());
+        }
+        let ovr_leaders = compute_ovr_leaders_for_nations(world, &ed_nations);
         return Some(CompetitionDetail {
             title: ed.name.clone(),
             subtitle: "International competition".into(),
@@ -2190,6 +2307,7 @@ pub fn competition_detail(world: &World, career: &Career, competition_id: Option
             top_assists,
             top_rated,
             past_winners,
+            ovr_leaders,
         });
     }
 
@@ -2299,6 +2417,19 @@ pub fn competition_detail(world: &World, career: &Career, competition_id: Option
     } else {
         format!("{nation_name} · Cup")
     };
+    let mut comp_club_ids: std::collections::HashSet<Id> = career
+        .season
+        .leagues
+        .get(&id)
+        .map(|v| v.iter().copied().collect())
+        .unwrap_or_default();
+    if comp_club_ids.is_empty() {
+        for f in career.season.fixtures.iter().filter(|f| f.competition_id == id) {
+            comp_club_ids.insert(f.home);
+            comp_club_ids.insert(f.away);
+        }
+    }
+    let ovr_leaders = compute_ovr_leaders_for_clubs(world, &comp_club_ids);
     Some(CompetitionDetail {
         title: comp.name.clone(),
         subtitle,
@@ -2323,6 +2454,7 @@ pub fn competition_detail(world: &World, career: &Career, competition_id: Option
         top_assists,
         top_rated,
         past_winners,
+        ovr_leaders,
     })
 }
 

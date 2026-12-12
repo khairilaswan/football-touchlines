@@ -384,6 +384,23 @@ fn last_match(career: &Career) -> Option<(&crate::career::Fixture, u8, u8)> {
     })
 }
 
+/// Compact verified match-film moments from the last match so press prompts stay grounded.
+fn film_press_context(world: &World, career: &Career) -> Option<String> {
+    let (f, _, _) = last_match(career)?;
+    let film = super::film::match_film_view(world, career, Some(f.id));
+    let lines: Vec<String> = film
+        .highlights
+        .iter()
+        .filter(|h| matches!(h.verdict_tag.as_str(), "CLEAR_MISS" | "OFF_BALL_LAPSE" | "PRAISE_GROUNDED"))
+        .take(3)
+        .map(|h| format!("- {}': {} ({}) — {}", h.minute, h.actor_name, h.category, short_quote(&h.detail, 120)))
+        .collect();
+    if lines.is_empty() {
+        return None;
+    }
+    Some(format!("Verified match-film moments vs {} ({}):\n{}\n", film.opponent, film.score, lines.join("\n")))
+}
+
 /// Position, points, form in the league.
 fn standing(world: &World, career: &Career) -> Option<(usize, usize, Vec<char>, u16)> {
     let league = world.club(career.club_id)?.competition_id;
@@ -597,6 +614,46 @@ fn ideas(world: &World, career: &Career, fixture: Option<u32>, rng: &mut Rng) ->
                 let n = first(world, Who::Player(g.player));
                 add(&mut out, Angle::Player, format!("{n} got on the scoresheet. How important is he to this side?"), Some(Who::Player(g.player)), 3.5);
             }
+        }
+        // Match-film grounded questions: journalists call out specific mistakes and standout plays.
+        let film = super::film::match_film_view(world, career, Some(f.id));
+        if let Some(h) = film.highlights.iter().find(|h| h.verdict_tag == "CLEAR_MISS" || h.verdict_tag == "OFF_BALL_LAPSE") {
+            let actor = first(world, Who::Player(h.actor_id));
+            let min = h.minute;
+            let q = match (h.category.as_str(), h.target_id) {
+                ("wasteful_shot", Some(tid)) => {
+                    let target = first(world, Who::Player(tid));
+                    format!("In minute {min}, {actor} went for goal himself when {target} was wide open. Was that the wrong decision?")
+                }
+                ("missed_pass", Some(tid)) => {
+                    let target = first(world, Who::Player(tid));
+                    format!("Looking back at minute {min}, {actor} overlooked {target} in a dangerous area and lost it. Do your players need to be sharper in the final third?")
+                }
+                ("off_ball_lapse", _) => {
+                    format!("Fans noticed {actor} was slow to track back in minute {min} as {opp} broke into your half. Are you satisfied with the work rate off the ball?")
+                }
+                _ => {
+                    format!("There was a costly lapse from {actor} in minute {min} against {opp}. Will you be reviewing that clip with him?")
+                }
+            };
+            if gf <= ga {
+                heat += 1;
+            }
+            add(&mut out, Angle::Player, q, Some(Who::Player(h.actor_id)), if gf <= ga { 6.8 } else { 5.4 });
+        }
+        if let Some(h) = film.highlights.iter().find(|h| h.verdict_tag == "PRAISE_GROUNDED") {
+            let actor = first(world, Who::Player(h.actor_id));
+            let min = h.minute;
+            let q = match (h.action_kind.as_deref(), h.target_id) {
+                (Some("key_pass"), Some(tid)) => {
+                    let target = first(world, Who::Player(tid));
+                    format!("That pass from {actor} to pick out {target} in minute {min} had the press box talking. How pleased were you with his vision today?")
+                }
+                _ => {
+                    format!("{actor}'s clinical finish in minute {min} really caught the eye. How impressed were you with his composure in that moment?")
+                }
+            };
+            add(&mut out, Angle::Player, q, Some(Who::Player(h.actor_id)), if gf >= ga { 5.6 } else { 4.2 });
         }
     }
 
@@ -1350,6 +1407,11 @@ pub fn plan(world: &World, career: &Career, conv: &Conversation, text: &str, a: 
         system.push_str(&lines.join("\n"));
         system.push('\n');
     }
+    if p.occasion == "Post-match" {
+        if let Some(ctx) = film_press_context(world, career) {
+            system.push_str(&ctx);
+        }
+    }
     if rich > 0 {
         let old: Vec<String> = career
             .talk
@@ -1454,6 +1516,11 @@ pub fn led_plan(world: &World, career: &Career, conv: &Conversation, text: &str,
         facts.iter().filter(|(f, _)| f.scope == Scope::Public).take(n_facts).map(|(f, _)| format!("- {}", short_quote(&f.text, 140))).collect();
     if !lines.is_empty() {
         system.push_str(&format!("Public facts:\n{}\n", lines.join("\n")));
+    }
+    if p.occasion == "Post-match" {
+        if let Some(ctx) = film_press_context(world, career) {
+            system.push_str(&ctx);
+        }
     }
     let old: Vec<String> = career
         .talk

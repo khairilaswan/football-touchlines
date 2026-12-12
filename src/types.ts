@@ -2935,6 +2935,16 @@ export interface PastWinnerRow {
   nation_code: string | null;
 }
 
+export interface CompetitionOvrLeader {
+  bucket: "gk" | "def" | "mid" | "fwd";
+  player_id: Id;
+  name: string;
+  club_id: Id | null;
+  club: string;
+  position: Position;
+  overall: number;
+}
+
 export interface CompetitionDetail {
   title: string;
   subtitle: string;
@@ -2953,6 +2963,7 @@ export interface CompetitionDetail {
   top_assists: CompStatRow[];
   top_rated: CompStatRow[];
   past_winners: PastWinnerRow[];
+  ovr_leaders?: CompetitionOvrLeader[];
 }
 
 export interface HolidayOptions {
@@ -3004,6 +3015,7 @@ export interface LeaguePlayerLine {
   red: number;
   clean_sheets: number;
   best: number;
+  overall?: number;
 }
 
 export interface TeamLine {

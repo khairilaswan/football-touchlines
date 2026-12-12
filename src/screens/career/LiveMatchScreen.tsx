@@ -44,6 +44,20 @@ import { Spoken } from "./live/TeamTalk";
 import LiveTableView, { type LiveResult } from "./live/LiveTable";
 import PlayerName, { type Known } from "./live/PlayerName";
 import Timeline, { STRIP_SECONDS } from "./live/Timeline";
+import {
+  DEFAULT_REPLAY_TRIGGERS,
+  REPLAY_GROUPS,
+  REPLAY_PRESETS,
+  REPLAY_SPEEDS,
+  REPLAY_TRIGGERS,
+  collectReplayCandidates,
+  normalizeReplaySpeed,
+  normalizeReplayTriggers,
+  pickBestReplay,
+  type ReplayCandidate,
+  type ReplaySpeed,
+  type ReplayTriggerKind,
+} from "./live/replayTriggers";
 import Heatmap, { heatGrid, paintHeat, slotTracker } from "./live/Heatmap";
 import OrderDialog from "./live/OrderDialog";
 import Modal from "../../ui/Modal";
@@ -69,6 +83,10 @@ interface MatchPrefs {
   speed: number;
   smart: boolean;
   replays: boolean;
+  /** Which match events trigger automatic instant replays. */
+  replayTriggers: ReplayTriggerKind[];
+  /** Playback rate for instant replays (0.5x, 0.75x, or 1x). */
+  replaySpeed: ReplaySpeed;
   /** Which kinds of moment slow the match down. */
   moments: MomentKind[];
   /** The live feed: everything, or key moments only. */
@@ -80,9 +98,27 @@ function loadMatchPrefs(): MatchPrefs {
     const v = JSON.parse(localStorage.getItem("fsw.match") ?? "{}");
     const kinds = MOMENT_CHOICES.map(([k]) => k);
     const moments = Array.isArray(v.moments) ? (v.moments as MomentKind[]).filter((k) => kinds.includes(k)) : DEFAULT_MOMENTS;
-    return { speed: SPEEDS.includes(v.speed) ? v.speed : 4, smart: v.smart ?? true, replays: v.replays ?? true, moments, feed: v.feed === "key" ? "key" : "all" };
+    const replayTriggers = normalizeReplayTriggers(v.replayTriggers, v.replays);
+    const replaySpeed = normalizeReplaySpeed(v.replaySpeed);
+    return {
+      speed: SPEEDS.includes(v.speed) ? v.speed : 4,
+      smart: v.smart ?? true,
+      replays: replayTriggers.length > 0,
+      replayTriggers,
+      replaySpeed,
+      moments,
+      feed: v.feed === "key" ? "key" : "all",
+    };
   } catch {
-    return { speed: 4, smart: true, replays: true, moments: DEFAULT_MOMENTS, feed: "all" };
+    return {
+      speed: 4,
+      smart: true,
+      replays: true,
+      replayTriggers: [...DEFAULT_REPLAY_TRIGGERS],
+      replaySpeed: 1 as ReplaySpeed,
+      moments: DEFAULT_MOMENTS,
+      feed: "all",
+    };
   }
 }
 
@@ -174,7 +210,11 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
   const [playing, setPlaying] = useState(!start.controls || !atKickoff);
   const [speed, setSpeed] = useState(prefs0.speed);
   const [smart, setSmart] = useState(prefs0.smart);
-  const [autoReplay, setAutoReplay] = useState(prefs0.replays);
+  const [replayTriggers, setReplayTriggers] = useState<ReplayTriggerKind[]>(prefs0.replayTriggers);
+  const [replaySpeed, setReplaySpeed] = useState<ReplaySpeed>(prefs0.replaySpeed);
+  const autoReplay = replayTriggers.length > 0;
+  const [replaysOpen, setReplaysOpen] = useState(false);
+  const replaysMenuRef = useRef<HTMLDivElement>(null);
   const [moments, setMoments] = useState<MomentKind[]>(prefs0.moments);
   const [feedMode, setFeedMode] = useState<"all" | "key">(prefs0.feed);
   const [momentsOpen, setMomentsOpen] = useState(false);
@@ -238,7 +278,8 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
   const [flash, setFlash] = useState<Flash | null>(null);
   const [replay, setReplay] = useState<Replay | null>(null);
   const [replayFrame, setReplayFrame] = useState(0);
-  const pendingReplay = useRef<(Replay & { at: number }) | null>(null);
+  const pendingReplay = useRef<ReplayCandidate | null>(null);
+  const lastReplayAt = useRef(-10000);
   const lastSeen = useRef(0);
   const [crowdVol, setCrowdVol] = useState<number>(() => {
     // Nothing saved yet reads as null, and Number(null) is 0: a new player
@@ -310,8 +351,11 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
   }, [start.league, start.competition_id]);
 
   useEffect(() => {
-    localStorage.setItem("fsw.match", JSON.stringify({ speed, smart, replays: autoReplay, moments, feed: feedMode }));
-  }, [speed, smart, autoReplay, moments, feedMode]);
+    localStorage.setItem(
+      "fsw.match",
+      JSON.stringify({ speed, smart, replays: replayTriggers.length > 0, replayTriggers, replaySpeed, moments, feed: feedMode }),
+    );
+  }, [speed, smart, replayTriggers, replaySpeed, moments, feedMode]);
 
   useEffect(() => {
     localStorage.setItem("fsw.crowd.vol", String(crowdVol));
@@ -354,14 +398,21 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
   }, [scaleView]);
 
   useEffect(() => {
-    if (!overlaysOpen) return;
+    if (!overlaysOpen && !replaysOpen) return;
     const onDown = (e: MouseEvent) => {
-      if (overlaysMenuRef.current && !overlaysMenuRef.current.contains(e.target as Node)) {
+      const target = e.target as Node;
+      if (overlaysOpen && overlaysMenuRef.current && !overlaysMenuRef.current.contains(target)) {
         setOverlaysOpen(false);
+      }
+      if (replaysOpen && replaysMenuRef.current && !replaysMenuRef.current.contains(target)) {
+        setReplaysOpen(false);
       }
     };
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setOverlaysOpen(false);
+      if (e.key === "Escape") {
+        setOverlaysOpen(false);
+        setReplaysOpen(false);
+      }
     };
     window.addEventListener("mousedown", onDown);
     window.addEventListener("keydown", onKey);
@@ -369,7 +420,7 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
       window.removeEventListener("mousedown", onDown);
       window.removeEventListener("keydown", onKey);
     };
-  }, [overlaysOpen]);
+  }, [overlaysOpen, replaysOpen]);
 
   const activeOverlayCount = countActiveOverlays({
     cameraMode,
@@ -566,7 +617,7 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
     const step = (now: number) => {
       const dt = Math.min(0.1, (now - last) / 1000);
       last = now;
-      f += dt * fps;
+      f += dt * fps * replaySpeed;
       if (f >= replay.to) {
         setReplay(null);
         return;
@@ -583,7 +634,7 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
     setReplayFrame(f);
     id = requestAnimationFrame(step);
     return () => cancelAnimationFrame(id);
-  }, [replay, fps]);
+  }, [replay, fps, replaySpeed]);
 
   // Moments that just happened on screen: banners, status pills, replays, breaks, incidents.
   useEffect(() => {
@@ -595,17 +646,16 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
       const k = e.kind;
       if (k.type === "goal") {
         setFlash({ title: k.own_goal ? "OWN GOAL" : "GOAL!", sub: `${name(k.scorer)} · ${teamName(e.team)} · ${eventMinute(e)}`, tone: "goal", key: e.frame });
-        if (autoReplay) pendingReplay.current = { at: e.frame + fps * 2.5, from: Math.max(0, e.frame - fps * 9), to: e.frame + fps * 1.5, label: `Replay: ${name(k.scorer)} scores` };
       } else if (k.type === "red") {
         setFlash({ title: "RED CARD", sub: `${name(k.player)} · ${teamName(e.team)} · ${eventMinute(e)}`, tone: "red", key: e.frame });
-        if (autoReplay) pendingReplay.current = { at: e.frame + fps * 2.5, from: Math.max(0, e.frame - fps * 7), to: e.frame + fps * 1, label: `Replay: ${name(k.player)} is sent off` };
       } else if (k.type === "yellow") {
         setEventPill({ tag: "YELLOW CARD", detail: `${short(k.player)} · ${teamName(e.team)}`, tone: "card", key: e.frame * 10 + 1 });
       } else if (k.type === "substitution") {
         setEventPill({ tag: "SUB", detail: `${teamName(e.team)}: ${short(k.on)} ▲ ${short(k.off)} ▼`, tone: "sub", key: e.frame * 10 + 2 });
       }
     }
-    for (const n of notes.filter((n) => n.frame > from && n.frame <= frame)) {
+    const freshNotes = notes.filter((n) => n.frame > from && n.frame <= frame);
+    for (const n of freshNotes) {
       const k = n.kind;
       if (k.type === "penalty") {
         setFlash({ title: "PENALTY", sub: `${teamName(n.team)} · ${name(k.taker)} to take it`, tone: "penalty", key: n.frame });
@@ -629,16 +679,6 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
         setEventPill({ tag: k.bar ? "CROSSBAR!" : "POST!", detail: `${short(k.player)} hits the woodwork`, tone: "card", key: n.frame * 10 + 11 });
       } else if (k.type === "offside") {
         setEventPill({ tag: "OFFSIDE", detail: `Flag up · ${short(k.player)}`, tone: "foul", key: n.frame * 10 + 12 });
-        // A big chance flagged offside gets a replay with the line drawn.
-        if (k.chance && autoReplay && k.line && k.pass_frame) {
-          pendingReplay.current = {
-            at: n.frame + fps * 2,
-            from: Math.max(0, k.pass_frame - fps * 4),
-            to: n.frame + fps * 1,
-            label: `Replay: ${name(k.player)} offside`,
-            offside: { player: k.player, line: k.line, pass: k.pass_frame },
-          };
-        }
       } else if (k.type === "nutmeg") {
         setEventPill({ tag: "NUTMEG!", detail: `${short(k.attacker)} megs ${short(k.defender)}`, tone: "set", key: n.frame * 10 + 21 });
       } else if (k.type === "panenka") {
@@ -666,9 +706,21 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
         setEventPill({ tag: "HOSPITAL PASS", detail: `${short(k.passer)} leaves ${short(k.victim)} exposed`, tone: "foul", key: n.frame * 10 + 30 });
       }
     }
+    const candidates = collectReplayCandidates({
+      freshEvents: fresh,
+      freshNotes,
+      enabled: replayTriggers,
+      fps,
+      name,
+      teamName,
+    });
+    if (candidates.length > 0) {
+      pendingReplay.current = pickBestReplay(pendingReplay.current, candidates, lastReplayAt.current, fps * 4);
+    }
     const pr = pendingReplay.current;
     if (pr && frame >= pr.at && stream.frames.length / fl > pr.to) {
       pendingReplay.current = null;
+      lastReplayAt.current = frame;
       setReplay({ from: pr.from, to: pr.to, label: pr.label, offside: pr.offside });
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -2557,17 +2609,104 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
                 </div>
               )}
             </div>
+            <div className="overlays-menu" ref={replaysMenuRef}>
+              <button
+                type="button"
+                className={`secondary small overlays-trigger ${replaysOpen || replayTriggers.length > 0 ? "has-active" : ""}`}
+                onClick={() => {
+                  setMomentsOpen(false);
+                  setOverlaysOpen(false);
+                  setReplaysOpen((o) => !o);
+                }}
+                aria-expanded={replaysOpen}
+                aria-haspopup="dialog"
+                data-tip="Choose which match events trigger automatic instant replays, plus replay speed"
+              >
+                <span>Replays</span>
+                <span className="overlays-badge">{replayTriggers.length}</span>
+                <span className="overlays-caret" aria-hidden="true">
+                  {replaysOpen ? "▴" : "▾"}
+                </span>
+              </button>
+              {replaysOpen && (
+                <div className="overlays-pop replays-pop" role="dialog" aria-label="Instant replay triggers">
+                  <div className="overlays-pop-head">
+                    <strong>Instant Replays</strong>
+                    <div className="replays-speed-seg" role="group" aria-label="Replay speed">
+                      {REPLAY_SPEEDS.map((s) => (
+                        <button
+                          key={s.value}
+                          type="button"
+                          className={`small ${replaySpeed === s.value ? "is-active" : ""}`}
+                          aria-pressed={replaySpeed === s.value}
+                          onClick={() => setReplaySpeed(s.value)}
+                          title={`Play instant replays at ${s.label} speed`}
+                        >
+                          {s.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  <div className="replays-presets" role="group" aria-label="Replay trigger presets">
+                    {Object.entries(REPLAY_PRESETS).map(([key, preset]) => {
+                      const active =
+                        preset.triggers.length === replayTriggers.length &&
+                        preset.triggers.every((t) => replayTriggers.includes(t));
+                      return (
+                        <button
+                          key={key}
+                          type="button"
+                          className={`secondary small ${active ? "active" : ""}`}
+                          onClick={() => setReplayTriggers([...preset.triggers])}
+                        >
+                          {preset.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  {REPLAY_GROUPS.map((grp) => (
+                    <div key={grp.key} className="overlays-section">
+                      <span className="overlays-sec-lbl">{grp.title}</span>
+                      <div className="replays-checks-grid">
+                        {REPLAY_TRIGGERS.filter((t) => t.group === grp.key).map((t) => {
+                          const checked = replayTriggers.includes(t.kind);
+                          return (
+                            <label key={t.kind} className="check small" data-tip={t.tip}>
+                              <input
+                                type="checkbox"
+                                checked={checked}
+                                onChange={(e) =>
+                                  setReplayTriggers((prev) =>
+                                    e.target.checked
+                                      ? prev.includes(t.kind)
+                                        ? prev
+                                        : [...prev, t.kind]
+                                      : prev.filter((x) => x !== t.kind),
+                                  )
+                                }
+                              />
+                              {t.label}
+                            </label>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
             <div className="overlays-menu" ref={overlaysMenuRef}>
               <button
                 type="button"
                 className={`secondary small overlays-trigger ${overlaysOpen || activeOverlayCount > 0 ? "has-active" : ""}`}
                 onClick={() => {
                   setMomentsOpen(false);
+                  setReplaysOpen(false);
                   setOverlaysOpen((o) => !o);
                 }}
                 aria-expanded={overlaysOpen}
                 aria-haspopup="dialog"
-                data-tip="Camera angle, player scale, names, heat map, tactical block, offside line, ticker, trails, replays and VAR"
+                data-tip="Camera angle, player scale, names, heat map, tactical block, offside line, ticker, trails and VAR"
               >
                 <span>Camera &amp; Overlays</span>
                 {activeOverlayCount > 0 && <span className="overlays-badge">{activeOverlayCount}</span>}
@@ -2592,7 +2731,8 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
                         setTickerPos("below");
                         setTrails(false);
                         setBlockLabels(false);
-                        setAutoReplay(true);
+                        setReplayTriggers([...DEFAULT_REPLAY_TRIGGERS]);
+                        setReplaySpeed(1);
                         setVarEnabled(true);
                       }}
                     >
@@ -2690,10 +2830,6 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
                     <label className="check small" data-tip="Show where each player has run over the last few seconds.">
                       <input type="checkbox" checked={trails} onChange={(e) => setTrails(e.target.checked)} />
                       Player trails
-                    </label>
-                    <label className="check small" data-tip="Show goals and red cards again straight after they happen.">
-                      <input type="checkbox" checked={autoReplay} onChange={(e) => setAutoReplay(e.target.checked)} />
-                      Auto replays
                     </label>
                     <label className="check small" data-tip="Show VAR review drama overlays on goals and red cards.">
                       <input type="checkbox" checked={varEnabled} onChange={(e) => setVarEnabled(e.target.checked)} />

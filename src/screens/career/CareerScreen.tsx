@@ -121,6 +121,7 @@ export default function CareerScreen({
   const [clubPage, setClubPage] = useState<number | null>(null);
   const [compDetail, setCompDetail] = useState<{ id: number | null; intlKey: string | null } | null>(null);
   const [compPage, setCompPage] = useState<{ id: number | null; intlKey: string | null } | null>(null);
+  const [fullPageEntity, setFullPageEntity] = useState<{ kind: "player" | "club"; id: number } | null>(null);
   const [holidayOpen, setHolidayOpen] = useState(false);
   const [comparePair, setComparePair] = useState<{ a: number; b?: number | null } | null>(null);
   const [deadlineOpen, setDeadlineOpen] = useState(false);
@@ -145,6 +146,9 @@ export default function CareerScreen({
       delete root.dataset.chatDocked;
     };
   }, [chatDockedLayout]);
+  useEffect(() => {
+    setFullPageEntity(null);
+  }, [tab]);
   const [kickfeedAuthor, setKickfeedAuthor] = useState<{ kind: "player" | "club"; id: number } | null>(null);
   const [ownPlayerIds, setOwnPlayerIds] = useState<Set<number>>(() => new Set());
   const [scoutClub, setScoutClub] = useState<number | null>(null);
@@ -1216,7 +1220,34 @@ export default function CareerScreen({
             <div className={`child-tabs-slot ${isV3Topbar ? "v3-screen-tabs" : ""}`} ref={setTabSlot} />
           )}
           <div className="career-content-inner">
-            {isCustomPage ? (
+            {fullPageEntity?.kind === "player" ? (
+              <PlayerProfile
+                key={`fp-player-${fullPageEntity.id}`}
+                playerId={fullPageEntity.id}
+                fullPage
+                onClose={() => setFullPageEntity(null)}
+                onContact={talk || resume ? undefined : (k) => {
+                  setFullPageEntity(null);
+                  setTalk(k);
+                }}
+                onManage={
+                  trades
+                    ? (id) => {
+                        setFullPageEntity(null);
+                        setManage(id);
+                      }
+                    : undefined
+                }
+              />
+            ) : fullPageEntity?.kind === "club" ? (
+              <ClubPage
+                key={`fp-club-${fullPageEntity.id}-${clubStamp}`}
+                clubId={fullPageEntity.id}
+                fullPage
+                onClose={() => setFullPageEntity(null)}
+                onScout={trades ? (id) => setScoutClub(id) : undefined}
+              />
+            ) : isCustomPage ? (
               <CustomPageView pageId={tab.slice("custom:".length)} liveEdit={liveEditActive} onGoDevStudio={openLayoutStudio} />
             ) : isCustomHome ? (
               <CustomPageView pageId="home" liveEdit={liveEditActive} onGoDevStudio={openLayoutStudio} />
@@ -1349,6 +1380,13 @@ export default function CareerScreen({
           clubId={clubPage}
           onClose={() => setClubPage(null)}
           onScout={trades ? (id) => setScoutClub(id) : undefined}
+          onOpenFullPage={() => {
+            parkOpenChat();
+            const id = clubPage;
+            setClubPage(null);
+            setPlayer(null);
+            setFullPageEntity({ kind: "club", id });
+          }}
         />
       )}
       {scoutClub !== null && <ScoutClubDialog
@@ -1398,6 +1436,13 @@ export default function CareerScreen({
           key={player}
           playerId={player}
           onClose={() => setPlayer(null)}
+          onOpenFullPage={() => {
+            parkOpenChat();
+            const id = player;
+            setPlayer(null);
+            setClubPage(null);
+            setFullPageEntity({ kind: "player", id });
+          }}
           onContact={talk || resume ? undefined : (k) => {
             setPlayer(null);
             setClubPage(null);

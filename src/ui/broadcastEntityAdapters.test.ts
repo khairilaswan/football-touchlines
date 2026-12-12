@@ -128,10 +128,11 @@ test("buildCompetitionHeaderData selects Best GK, Best DEF, Best MID, Best ST, B
     competition_id: 1,
     name: "Premier Division",
     players: [
-      { player_id: 1, name: "D. Rayera", club_id: 1, club: "North London FC", position: "GK", age: 29, apps: 28, starts: 28, minutes: 2520, goals: 0, assists: 0, average_rating: 7.42, yellow: 1, red: 0, clean_sheets: 15, best: 2 },
-      { player_id: 2, name: "W. Salibane", club_id: 1, club: "North London FC", position: "CB", age: 24, apps: 27, starts: 27, minutes: 2430, goals: 2, assists: 1, average_rating: 7.64, yellow: 3, red: 0, clean_sheets: 14, best: 4 },
-      { player_id: 3, name: "M. Lindholm", club_id: 1, club: "North London FC", position: "CM", age: 26, apps: 26, starts: 26, minutes: 2290, goals: 8, assists: 14, average_rating: 7.75, yellow: 2, red: 0, clean_sheets: 0, best: 6 },
-      { player_id: 4, name: "K. Moreau", club_id: 2, club: "Merseyside Reds", position: "ST", age: 27, apps: 28, starts: 27, minutes: 2410, goals: 24, assists: 6, average_rating: 7.68, yellow: 1, red: 0, clean_sheets: 0, best: 7 },
+      { player_id: 1, name: "D. Rayera", club_id: 1, club: "North London FC", position: "GK", age: 29, apps: 28, starts: 28, minutes: 2520, goals: 0, assists: 0, average_rating: 7.42, yellow: 1, red: 0, clean_sheets: 15, best: 2, overall: 86 },
+      { player_id: 11, name: "A. Becker", club_id: 2, club: "Merseyside Reds", position: "GK", age: 31, apps: 20, starts: 20, minutes: 1800, goals: 0, assists: 0, average_rating: 7.10, yellow: 0, red: 0, clean_sheets: 9, best: 1, overall: 91 },
+      { player_id: 2, name: "W. Salibane", club_id: 1, club: "North London FC", position: "CB", age: 24, apps: 27, starts: 27, minutes: 2430, goals: 2, assists: 1, average_rating: 7.64, yellow: 3, red: 0, clean_sheets: 14, best: 4, overall: 89 },
+      { player_id: 3, name: "M. Lindholm", club_id: 1, club: "North London FC", position: "CM", age: 26, apps: 26, starts: 26, minutes: 2290, goals: 8, assists: 14, average_rating: 7.75, yellow: 2, red: 0, clean_sheets: 0, best: 6, overall: 90 },
+      { player_id: 4, name: "K. Moreau", club_id: 2, club: "Merseyside Reds", position: "ST", age: 27, apps: 28, starts: 27, minutes: 2410, goals: 24, assists: 6, average_rating: 7.68, yellow: 1, red: 0, clean_sheets: 0, best: 7, overall: 93 },
     ],
     teams: [],
     home: [],
@@ -139,15 +140,39 @@ test("buildCompetitionHeaderData selects Best GK, Best DEF, Best MID, Best ST, B
     form: [],
   };
 
-  const out = buildCompetitionHeaderData(detail, stats);
-  assert.equal(out.bestGk.name, "D. Rayera");
-  assert.equal(out.bestDef.name, "W. Salibane");
-  assert.equal(out.bestMid.name, "M. Lindholm");
-  assert.equal(out.bestFwd.name, "K. Moreau");
-  assert.equal(out.bestTeam.name, "North London FC");
-  assert.equal(out.bestTeam.subtext, "68 pts · +41 GD");
-  assert.equal(out.reputationScore, 195);
-  assert.equal(out.reputationStars, 5);
+  // Default mode ("ovr") selects highest OVR even when another player has better average rating
+  const ovrOut = buildCompetitionHeaderData(detail, stats);
+  assert.equal(ovrOut.bestGk.name, "A. Becker");
+  assert.equal(ovrOut.bestGk.subtext, "91 OVR · Merseyside Reds");
+  assert.equal(ovrOut.bestDef.name, "W. Salibane");
+  assert.equal(ovrOut.bestMid.name, "M. Lindholm");
+  assert.equal(ovrOut.bestFwd.name, "K. Moreau");
+  assert.equal(ovrOut.bestTeam.name, "North London FC");
+  assert.equal(ovrOut.bestTeam.subtext, "68 pts · +41 GD");
+  assert.equal(ovrOut.reputationScore, 195);
+  assert.equal(ovrOut.reputationStars, 5);
+
+  // Explicit ovr_leaders on detail works even at 0 matches played (no leagueStats)
+  const preSeasonDetail: CompetitionDetail = {
+    ...detail,
+    ovr_leaders: [
+      { bucket: "gk", player_id: 11, name: "A. Becker", club_id: 2, club: "Merseyside Reds", position: "GK", overall: 91 },
+      { bucket: "def", player_id: 2, name: "W. Salibane", club_id: 1, club: "North London FC", position: "CB", overall: 89 },
+      { bucket: "mid", player_id: 3, name: "M. Lindholm", club_id: 1, club: "North London FC", position: "CM", overall: 90 },
+      { bucket: "fwd", player_id: 4, name: "K. Moreau", club_id: 2, club: "Merseyside Reds", position: "ST", overall: 93 },
+    ],
+  };
+  const preOut = buildCompetitionHeaderData(preSeasonDetail, null, "ovr");
+  assert.equal(preOut.bestGk.name, "A. Becker");
+  assert.equal(preOut.bestFwd.subtext, "93 OVR · Merseyside Reds");
+
+  // Form mode selects season rating & stat leaders
+  const formOut = buildCompetitionHeaderData(detail, stats, "form");
+  assert.equal(formOut.bestGk.name, "D. Rayera");
+  assert.equal(formOut.bestGk.subtext, "15 CS · 7.42 Avg");
+  assert.equal(formOut.bestDef.name, "W. Salibane");
+  assert.equal(formOut.bestMid.name, "M. Lindholm");
+  assert.equal(formOut.bestFwd.name, "K. Moreau");
 
   const cupRep = deriveCompetitionReputation({ ...detail, kind: "continental", rules: [], cup: { level: 1 } as unknown as CompetitionDetail["cup"] });
   assert.equal(cupRep.score, 196);

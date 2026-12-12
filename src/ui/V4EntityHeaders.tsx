@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import type { ClubDetail, CompetitionDetail, Id, LeagueStats, PlayerProfile } from "../types";
 import type { ClubPage } from "../recruitment/types";
 import Crest from "../components/Crest";
@@ -21,6 +21,7 @@ import {
   buildCompetitionHeaderData,
   buildPlayerHeaderData,
   formatShortDate,
+  type CompetitionLeaderMode,
 } from "./broadcastEntityAdapters";
 
 /**
@@ -351,7 +352,8 @@ export function V4CompetitionBroadcastHeader({
   modalBleed?: boolean;
   testId?: string;
 }) {
-  const computed = buildCompetitionHeaderData(detail, leagueStats);
+  const [leaderMode, setLeaderMode] = useState<CompetitionLeaderMode>("ovr");
+  const computed = buildCompetitionHeaderData(detail, leagueStats, leaderMode);
 
   const renderLeader = (slot: { name: string; playerId: Id | null }) =>
     slot.playerId != null ? <PlayerLink id={slot.playerId} name={slot.name} /> : slot.name;
@@ -467,7 +469,31 @@ export function V4CompetitionBroadcastHeader({
       backdropOverlay={<BroadcastTrophySvg variant={computed.trophyVariant} size={220} />}
       tintHex={primaryTint}
       secondaryHex={secondaryTint}
-      actions={actions}
+      actions={
+        <>
+          <div className="beh-mode-seg" role="group" aria-label="Best player ranking mode">
+            <button
+              type="button"
+              className={leaderMode === "ovr" ? "is-active" : ""}
+              aria-pressed={leaderMode === "ovr"}
+              onClick={() => setLeaderMode("ovr")}
+              data-tip="Show highest-OVR players in this competition"
+            >
+              OVR
+            </button>
+            <button
+              type="button"
+              className={leaderMode === "form" ? "is-active" : ""}
+              aria-pressed={leaderMode === "form"}
+              onClick={() => setLeaderMode("form")}
+              data-tip="Show top season form & rating leaders"
+            >
+              Form
+            </button>
+          </div>
+          {actions}
+        </>
+      }
       showcase={
         <div className="beh-seal-pair" style={{ borderLeft: "none", paddingLeft: 0 }}>
           <BroadcastTrophySvg variant={computed.trophyVariant} size={compact ? 56 : 68} />

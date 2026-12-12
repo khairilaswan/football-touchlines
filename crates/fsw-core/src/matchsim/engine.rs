@@ -1136,6 +1136,7 @@ struct Engine {
     /// The next shot is a direct free kick, or struck first time.
     shot_free_kick: bool,
     first_time: bool,
+    first_time_pass: bool,
     last_touch: usize,
     possession_team: usize,
     decision_timer: f32,
@@ -1436,6 +1437,7 @@ impl Engine {
             plan_now: true,
             shot_free_kick: false,
             first_time: false,
+            first_time_pass: false,
             last_touch: 0,
             possession_team: 0,
             decision_timer: 0.0,

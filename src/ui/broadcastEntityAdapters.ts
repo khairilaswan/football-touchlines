@@ -347,13 +347,47 @@ function formatBestTeamFromRow(row: TableRowView): CompetitionBestTeamSlot {
   };
 }
 
+export type CompetitionLeaderMode = "ovr" | "form";
+
+function pickTopByOvr(
+  detail: CompetitionDetail,
+  players: LeaguePlayerLine[],
+  bucket: "gk" | "def" | "mid" | "fwd",
+): CompetitionLeaderSlot | null {
+  const fromDetail = detail.ovr_leaders?.find((l) => l.bucket === bucket);
+  if (fromDetail && fromDetail.overall > 0) {
+    return {
+      name: fromDetail.name,
+      playerId: fromDetail.player_id,
+      subtext: `${fromDetail.overall} OVR · ${fromDetail.club}`,
+    };
+  }
+  const candidates = players.filter(
+    (p) => positionBucket(p.position) === bucket && typeof p.overall === "number" && p.overall > 0,
+  );
+  if (candidates.length === 0) return null;
+  const top = [...candidates].sort(
+    (a, b) =>
+      (b.overall ?? 0) - (a.overall ?? 0) ||
+      (b.average_rating ?? 0) - (a.average_rating ?? 0) ||
+      b.apps - a.apps,
+  )[0];
+  return {
+    name: top.name,
+    playerId: top.player_id,
+    subtext: `${top.overall} OVR · ${top.club}`,
+  };
+}
+
 /**
  * Builds the exact 6-column League / Competition V4 Broadcast Header data:
  * Best Goalkeeper | Best Defender | Best Midfielder | Best Striker | Best Team | Reputation
+ * Defaults to highest OVR (`mode = "ovr"`), with `"form"` for season match ratings/stats.
  */
 export function buildCompetitionHeaderData(
   detail: CompetitionDetail,
   leagueStats?: LeagueStats | null,
+  mode: CompetitionLeaderMode = "ovr",
 ): CompetitionHeaderComputed {
   const players = leagueStats?.players ?? [];
   const gk = pickTopPlayer(players, "gk");
@@ -365,7 +399,7 @@ export function buildCompetitionHeaderData(
   const fallbackAssist = detail.top_assists[0] ?? null;
   const fallbackRated = detail.top_rated[0] ?? null;
 
-  const bestGk: CompetitionLeaderSlot = gk
+  const formGk: CompetitionLeaderSlot = gk
     ? {
         name: gk.name,
         playerId: gk.player_id,
@@ -377,7 +411,7 @@ export function buildCompetitionHeaderData(
         subtext: detail.kind === "league" ? "No matches played" : "Cup / knockouts",
       };
 
-  const bestDef: CompetitionLeaderSlot = def
+  const formDef: CompetitionLeaderSlot = def
     ? {
         name: def.name,
         playerId: def.player_id,
@@ -395,7 +429,7 @@ export function buildCompetitionHeaderData(
           subtext: "No ratings yet",
         };
 
-  const bestMid: CompetitionLeaderSlot = mid
+  const formMid: CompetitionLeaderSlot = mid
     ? {
         name: mid.name,
         playerId: mid.player_id,
@@ -413,7 +447,7 @@ export function buildCompetitionHeaderData(
           subtext: "No assists yet",
         };
 
-  const bestFwd: CompetitionLeaderSlot = fwd
+  const formFwd: CompetitionLeaderSlot = fwd
     ? {
         name: fwd.name,
         playerId: fwd.player_id,
@@ -430,6 +464,11 @@ export function buildCompetitionHeaderData(
           playerId: null,
           subtext: "No goals yet",
         };
+
+  const bestGk = mode === "ovr" ? (pickTopByOvr(detail, players, "gk") ?? formGk) : formGk;
+  const bestDef = mode === "ovr" ? (pickTopByOvr(detail, players, "def") ?? formDef) : formDef;
+  const bestMid = mode === "ovr" ? (pickTopByOvr(detail, players, "mid") ?? formMid) : formMid;
+  const bestFwd = mode === "ovr" ? (pickTopByOvr(detail, players, "fwd") ?? formFwd) : formFwd;
 
   let bestTeam: CompetitionBestTeamSlot;
   if (detail.table && detail.table.rows.length > 0) {

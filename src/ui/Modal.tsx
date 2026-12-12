@@ -12,6 +12,8 @@ export default function Modal({
   style,
   className,
   expandable,
+  expanded: controlledExpanded,
+  onExpandedChange,
 }: {
   style?: CSSProperties;
   title?: ReactNode;
@@ -23,10 +25,20 @@ export default function Modal({
   className?: string;
   /** Show an expand/restore button (defaults to true for wide/huge/profile/chat modals). */
   expandable?: boolean;
+  /** Optional controlled expanded state. */
+  expanded?: boolean;
+  /** Optional callback fired whenever expanded state toggles. */
+  onExpandedChange?: (expanded: boolean) => void;
 }) {
   const backdrop = useRef<HTMLDivElement>(null);
   const [zIndex] = useState(() => nextModalZ());
-  const [expanded, setExpanded] = useState(false);
+  const [internalExpanded, setInternalExpanded] = useState(false);
+  const expanded = controlledExpanded ?? internalExpanded;
+  const toggleExpanded = () => {
+    const next = !expanded;
+    if (controlledExpanded === undefined) setInternalExpanded(next);
+    onExpandedChange?.(next);
+  };
   const canExpand =
     expandable ??
     (size === "profile" ||
@@ -57,7 +69,7 @@ export default function Modal({
               className="modal-ctrl modal-expand"
               aria-label={expanded ? "Restore window size" : "Expand window"}
               title={expanded ? "Restore window size" : "Expand window"}
-              onClick={() => setExpanded((v) => !v)}
+              onClick={toggleExpanded}
             >
               {expanded ? (
                 <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">

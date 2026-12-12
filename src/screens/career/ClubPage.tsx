@@ -122,9 +122,23 @@ function PlayerTable({ rows, own, loanColumn }: { rows: ClubPlayer[]; own: boole
 }
 
 /** The page for any club, opened by clicking its name anywhere in a career. */
-export default function ClubPage({ clubId, onClose, onScout }: { clubId: Id; onClose: () => void; onScout?: (clubId: Id) => void }) {
+export default function ClubPage({
+  clubId,
+  onClose,
+  onScout,
+  fullPage = false,
+  onOpenFullPage,
+}: {
+  clubId: Id;
+  onClose: () => void;
+  onScout?: (clubId: Id) => void;
+  fullPage?: boolean;
+  onOpenFullPage?: () => void;
+}) {
   const [prefs] = usePrefs();
   const isV4 = prefs.uiVersion === "v4";
+  const [expanded, setExpanded] = useState(false);
+  const showV4BroadcastHeader = isV4 && (expanded || fullPage);
   const [page, setPage] = useState<Page | null>(null);
   const [ownCaptainId, setOwnCaptainId] = useState<Id | null>(null);
   const [sub, setSub] = useState<Sub>("overview");
@@ -149,18 +163,44 @@ export default function ClubPage({ clubId, onClose, onScout }: { clubId: Id; onC
       .catch((e) => setError(String(e)));
   }, [clubId]);
 
-  if (error)
+  if (error) {
+    if (fullPage) {
+      return (
+        <div className="entity-fullpage-shell">
+          <div className="entity-fullpage-topbar">
+            <button type="button" className="secondary small" onClick={onClose}>
+              ← Back
+            </button>
+          </div>
+          <p className="error">{error}</p>
+        </div>
+      );
+    }
     return (
       <Modal title="Club" onClose={onClose} size="profile">
         <p className="error">{error}</p>
       </Modal>
     );
-  if (!page)
+  }
+  if (!page) {
+    if (fullPage) {
+      return (
+        <div className="entity-fullpage-shell">
+          <div className="entity-fullpage-topbar">
+            <button type="button" className="secondary small" onClick={onClose}>
+              ← Back
+            </button>
+          </div>
+          <p className="muted">Loading club…</p>
+        </div>
+      );
+    }
     return (
       <Modal title="Club" onClose={onClose} size="profile">
         <p className="muted">Loading club…</p>
       </Modal>
     );
+  }
   const { club, stadium, owner, location, standing } = page;
   const played = page.fixtures.filter((f) => f.home_goals !== null);
   const upcoming = page.fixtures.filter((f) => f.home_goals === null);
@@ -175,24 +215,31 @@ export default function ClubPage({ clubId, onClose, onScout }: { clubId: Id; onC
     ["ground", "Stadium and location"],
   ];
 
-  return (
-    <Modal onClose={onClose} size="profile" className={isV4 ? "v4-entity-modal" : undefined}>
-      {isV4 ? (
+  const clubActions = (
+    <>
+      {onOpenFullPage && !fullPage && (
+        <button type="button" className="secondary small" onClick={onOpenFullPage} data-tip="Open club profile in full-page view">
+          Open full page ↗
+        </button>
+      )}
+      <ClubFollowButton clubId={club.id} clubName={club.name} />
+      {page.can_scout && onScout && (
+        <button className="secondary" onClick={() => onScout(clubId)} data-tip="Send a scout to watch this club's players">
+          {page.scouted_by ? `Scouted by ${page.scouted_by}` : "Scout this club"}
+        </button>
+      )}
+    </>
+  );
+
+  const clubBody = (
+    <>
+      {showV4BroadcastHeader ? (
         <V4ClubBroadcastHeader
           page={page}
           preferredCaptainId={ownCaptainId}
-          compact
-          modalBleed
-          actions={
-            <>
-              <ClubFollowButton clubId={club.id} clubName={club.name} />
-              {page.can_scout && onScout && (
-                <button className="secondary" onClick={() => onScout(clubId)} data-tip="Send a scout to watch this club's players">
-                  {page.scouted_by ? `Scouted by ${page.scouted_by}` : "Scout this club"}
-                </button>
-              )}
-            </>
-          }
+          compact={false}
+          modalBleed={!fullPage}
+          actions={clubActions}
         />
       ) : (
         <header className="page-head club-head club-page-head">
@@ -206,12 +253,7 @@ export default function ClubPage({ clubId, onClose, onScout }: { clubId: Id; onC
             </p>
           </div>
           <div className="push row tight">
-            <ClubFollowButton clubId={club.id} clubName={club.name} />
-            {page.can_scout && onScout && (
-              <button className="secondary" onClick={() => onScout(clubId)} data-tip="Send a scout to watch this club's players">
-                {page.scouted_by ? `Scouted by ${page.scouted_by}` : "Scout this club"}
-              </button>
-            )}
+            {clubActions}
           </div>
         </header>
       )}
@@ -635,6 +677,31 @@ export default function ClubPage({ clubId, onClose, onScout }: { clubId: Id; onC
           </section>
         </div>
       )}
+    </>
+  );
+
+  if (fullPage) {
+    return (
+      <div className="entity-fullpage-shell">
+        <div className="entity-fullpage-topbar">
+          <button type="button" className="secondary small" onClick={onClose}>
+            ← Back
+          </button>
+        </div>
+        {clubBody}
+      </div>
+    );
+  }
+
+  return (
+    <Modal
+      onClose={onClose}
+      size="profile"
+      expanded={expanded}
+      onExpandedChange={setExpanded}
+      className={showV4BroadcastHeader ? "v4-entity-modal" : undefined}
+    >
+      {clubBody}
     </Modal>
   );
 }
