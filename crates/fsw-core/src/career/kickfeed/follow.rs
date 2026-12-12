@@ -3,7 +3,7 @@
 
 use serde::Serialize;
 
-use super::make::{fill, posty, style, template};
+use super::make::{fill, match_template, pick_journalist, posty, style, template, MatchCtx, Res};
 use super::view::{author, AuthorView};
 use super::{publish, tune, Author, Draft, PostKind as K, Tone};
 use crate::career::{Career, Fixture, FixtureKind};
@@ -101,6 +101,7 @@ pub fn suggestions(world: &World, career: &Career) -> Suggestions {
 /// Posts from the people you follow, and the big results of the day.
 pub fn daily(world: &World, career: &mut Career) {
     followed_posts(world, career);
+    followed_others(world, career);
     big_results(world, career);
 }
 
@@ -144,24 +145,39 @@ fn followed_posts(world: &World, career: &mut Career) {
         let after = p.club_id.and_then(|c| last_match(career, c)).cloned();
         let (kind, tone, text, fixture) = match after.as_ref().and_then(|f| f.result.as_ref().map(|r| (f, r))) {
             Some((f, r)) if !career.kickfeed.posts.iter().any(|x| x.by == Author::Player(id) && x.fixture == Some(f.id)) => {
-                let side = if Some(f.home) == p.club_id { 0 } else { 1 };
+                let club_id = p.club_id.unwrap_or(f.home);
+                let m = MatchCtx::of(f, club_id, r.home_goals, r.away_goals, r.penalties);
                 let goals = r.goals.iter().filter(|g| g.player == id && !g.own_goal).count();
-                let rating = r.players.iter().find(|x| x.id() == id).map(|x| x.6).unwrap_or(0);
-                let (gf, ga) = if side == 0 { (r.home_goals, r.away_goals) } else { (r.away_goals, r.home_goals) };
+                let line = r.players.iter().find(|x| x.id() == id);
+                let rating = line.map(|x| x.6).unwrap_or(0);
                 let score = super::make::fixture_score(world, f);
                 let clubname = p.club_id.and_then(|c| world.club(c)).map(|c| c.short_name.clone()).unwrap_or_default();
                 let ctx = [("score", score), ("club", clubname)];
-                if goals > 0 {
-                    (K::Goal, Tone::Proud, fill(template(K::Goal, st, &mut rng), &ctx), Some(f.id))
-                } else if gf > ga && rating >= 70 {
-                    (K::GreatGame, Tone::Happy, fill(template(K::GreatGame, st, &mut rng), &ctx), Some(f.id))
-                } else if gf < ga {
-                    (K::BadGame, Tone::Sad, fill(template(K::BadGame, st, &mut rng), &ctx), Some(f.id))
-                } else if rating == 0 {
+                if line.is_none_or(|x| x.minutes() == 0) {
+                    // He did not play: nothing to say about the match.
                     continue;
-                } else {
-                    (K::GreatGame, Tone::Neutral, fill(template(K::GreatGame, st, &mut rng), &ctx), Some(f.id))
                 }
+                let (kind, tone) = if goals > 0 {
+                    (
+                        K::Goal,
+                        match m.res {
+                            Res::Win => Tone::Proud,
+                            Res::Draw => Tone::Neutral,
+                            Res::Loss => Tone::Sad,
+                        },
+                    )
+                } else if m.res == Res::Loss && rating <= 60 {
+                    (K::BadGame, Tone::Sad)
+                } else if m.res == Res::Loss {
+                    (K::GreatGame, Tone::Sad)
+                } else if rating >= 70 {
+                    (K::GreatGame, if m.res == Res::Win { Tone::Happy } else { Tone::Neutral })
+                } else if m.res == Res::Win {
+                    (K::GreatGame, Tone::Neutral)
+                } else {
+                    continue;
+                };
+                (kind, tone, fill(match_template(kind, st, m, &mut rng), &ctx), Some(f.id))
             }
             _ => {
                 let kind = *rng.pick(&[K::Training, K::Family, K::Hobby, K::Training, K::Status]);
@@ -243,7 +259,8 @@ fn big_results(world: &World, career: &mut Career) {
     let mut rng = rng_for(career, "big");
     for (_, f) in list.into_iter().take(tune::follow::BIG_A_DAY()) {
         let Some(r) = f.result.clone() else { continue };
-        let score = super::make::fixture_score(world, &f);
+        let pens = r.penalties.map(|(a, b)| format!(" ({a}-{b} pens)")).unwrap_or_default();
+        let score = format!("{}{pens}", super::make::fixture_score(world, &f));
         let winner = match r.home_goals.cmp(&r.away_goals) {
             std::cmp::Ordering::Greater => Some(f.home),
             std::cmp::Ordering::Less => Some(f.away),
@@ -252,10 +269,18 @@ fn big_results(world: &World, career: &mut Career) {
         let comp = world.competitions.iter().find(|c| c.id == f.competition_id).map(|c| c.name.clone()).unwrap_or_default();
         let by = match winner {
             Some(w) if rng.chance(0.6) => Author::Club(w),
-            _ => world.journalists.first().map(|j| Author::Journalist(j.id)).unwrap_or(Author::Club(f.home)),
+            _ => pick_journalist(world, &mut rng).map(Author::Journalist).unwrap_or(Author::Club(f.home)),
+        };
+        let league_win = f.kind == FixtureKind::League && r.home_goals != r.away_goals;
+        let club_lines: &[&str] = if league_win {
+            &["FT | {score} 🔥", "FULL TIME. {score} 💪", "Three points! {score}"]
+        } else if r.penalties.is_some() {
+            &["Through on penalties! {score} 🔥", "FT | {score} What a night 💪"]
+        } else {
+            &["FT | {score} 🔥", "FULL TIME. {score} 💪", "Through! {score}"]
         };
         let text = match by {
-            Author::Club(_) => fill(*rng.pick(&["FT | {score} 🔥", "FULL TIME. {score} 💪", "Three points! {score}"]), &[("score", score.clone())]),
+            Author::Club(_) => fill(*rng.pick(club_lines), &[("score", score.clone())]),
             _ => fill(
                 *rng.pick(&["FT in the {comp}: {score}", "Full time: {score}. What a game.", "Big result in the {comp}. {score}"]),
                 &[("score", score.clone()), ("comp", comp.clone())],
@@ -270,5 +295,98 @@ fn big_results(world: &World, career: &mut Career) {
     let n = career.kickfeed.big_done.len();
     if n > 400 {
         career.kickfeed.big_done.drain(..n - 400);
+    }
+}
+
+/// Clubs, reporters and managers you follow: a club posts its result, a
+/// reporter shares the day's biggest story, a manager reacts to his result.
+fn followed_others(world: &World, career: &mut Career) {
+    let today = career.date;
+    let club = career.club_id;
+    let mut rng = rng_for(career, "others");
+    let following: Vec<Author> = career.kickfeed.following.iter().copied().filter(|a| !matches!(a, Author::Player(_))).collect();
+    let mut made = 0;
+    for a in following {
+        if made >= tune::follow::POSTS_A_DAY() {
+            break;
+        }
+        if career.kickfeed.posts.iter().any(|x| x.by == a && x.d == today) {
+            continue;
+        }
+        match a {
+            Author::Club(c) if c != club => {
+                let Some(f) = last_match(career, c).filter(|f| f.date == today).cloned() else { continue };
+                if career.kickfeed.posts.iter().any(|x| x.fixture == Some(f.id) && x.by == a) {
+                    continue;
+                }
+                let Some(r) = f.result.clone() else { continue };
+                let score = super::make::fixture_score(world, &f);
+                let m = MatchCtx::of(&f, c, r.home_goals, r.away_goals, r.penalties);
+                let text = fill(template(K::Result, super::make::Style::Pro, &mut rng), &[("score", score.clone())]);
+                let tone = match m.res {
+                    Res::Win => Tone::Happy,
+                    Res::Draw => Tone::Neutral,
+                    Res::Loss => Tone::Sad,
+                };
+                let opp = if f.home == c { f.away } else { f.home };
+                let d = Draft::new(a, K::Result, tone, text, 3).fixture(f.id).tag(Author::Club(opp)).topic(score).at((f.ko() + 115).min(23 * 60 + 30));
+                publish(world, career, d);
+                made += 1;
+            }
+            Author::Journalist(_) => {
+                let Some(n) = career
+                    .news
+                    .items
+                    .iter()
+                    .filter(|n| {
+                        n.date == today
+                            && matches!(
+                                n.category,
+                                crate::career::news::Category::Rumour | crate::career::news::Category::Transfer | crate::career::news::Category::Manager
+                            )
+                    })
+                    .max_by_key(|n| (n.importance, n.id))
+                    .cloned()
+                else {
+                    continue;
+                };
+                if !rng.chance(tune::follow::DAILY() * 1.5) {
+                    continue;
+                }
+                let what = n.headline.trim_end_matches('.').to_string();
+                let kind = if n.category == crate::career::news::Category::Rumour { K::Rumour } else { K::Story };
+                let what = if kind == K::Rumour {
+                    let mut c = what.chars();
+                    c.next().map(|x| x.to_lowercase().collect::<String>() + c.as_str()).unwrap_or_default()
+                } else {
+                    what
+                };
+                let text = fill(template(kind, super::make::Style::Pro, &mut rng), &[("what", what)]);
+                let mut d = Draft::new(a, kind, Tone::Neutral, text, 3).topic(n.headline.clone()).at(10 * 60 + rng.range_u32(0, 480) as u16);
+                for &c in n.clubs.iter().take(2) {
+                    d = d.tag(Author::Club(c));
+                }
+                publish(world, career, d);
+                made += 1;
+            }
+            Author::Staff(id) => {
+                let Some(s) = world.staff.iter().find(|s| s.id == id) else { continue };
+                let Some(c) = s.club_id.filter(|c| *c != club) else { continue };
+                let Some(f) = last_match(career, c).filter(|f| f.date == today).cloned() else { continue };
+                let Some(r) = f.result.clone() else { continue };
+                let m = MatchCtx::of(&f, c, r.home_goals, r.away_goals, r.penalties);
+                let score = super::make::fixture_score(world, &f);
+                let line = match m.res {
+                    Res::Win => *rng.pick(&["Proud of the players today. {score}", "Big result. The work is paying off. {score}"]),
+                    Res::Draw => *rng.pick(&["A point. We go again. {score}", "Not the result we wanted, but the effort was there. {score}"]),
+                    Res::Loss => *rng.pick(&["Disappointing. We'll look at it and respond. {score}", "On me. We go again. {score}"]),
+                };
+                let text = fill(line, &[("score", score.clone())]);
+                let d = Draft::new(a, K::Status, Tone::Neutral, text, 3).fixture(f.id).topic(score).at((f.ko() + 160).min(23 * 60 + 30));
+                publish(world, career, d);
+                made += 1;
+            }
+            _ => {}
+        }
     }
 }

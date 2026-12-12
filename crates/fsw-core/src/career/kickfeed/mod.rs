@@ -21,6 +21,7 @@ pub mod follow;
 pub mod led;
 pub mod make;
 pub mod react;
+pub mod rules;
 pub mod tune;
 pub mod view;
 pub mod words;
@@ -65,15 +66,17 @@ impl Author {
         }
     }
 
-    pub fn of(who: Who) -> Author {
-        match who {
+    /// The account of a person, if they have one (referees do not post).
+    pub fn of(who: Who) -> Option<Author> {
+        Some(match who {
             Who::User => Author::User,
             Who::Player(i) | Who::Guardian(i) => Author::Player(i),
             Who::Staff(i) => Author::Staff(i),
             Who::Owner(i) => Author::Owner(i),
             Who::Agent(i) => Author::Agent(i),
-            Who::Journalist(i) | Who::Referee(i) => Author::Journalist(i),
-        }
+            Who::Journalist(i) => Author::Journalist(i),
+            Who::Referee(_) => return None,
+        })
     }
 
     pub fn key(self) -> String {
@@ -319,6 +322,10 @@ pub struct Post {
     /// Manager action taken on a player's risky post ("warned", "fined", "deleted").
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub managed_action: Option<String>,
+    /// What your clicks and words on this post have already done (each
+    /// counts once: see [`rules::once`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub effects: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -441,6 +448,10 @@ pub struct Pledge {
     /// For a promised win: the next match.
     #[serde(default)]
     pub fixture: Option<u32>,
+    /// For a teased signing: only news from this id on counts (a signing
+    /// announced before the tease does not keep it).
+    #[serde(default)]
+    pub news_from: u32,
 }
 
 /// Kickfeed state saved with the career.
@@ -527,8 +538,68 @@ pub fn name(world: &World, career: &Career, a: Author) -> String {
     }
 }
 
-fn slug(s: &str) -> String {
-    s.chars().filter(|c| c.is_ascii_alphanumeric()).collect()
+/// Letters and digits only, with accents folded ("Ødegaard" -> "Odegaard").
+pub(crate) fn slug(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for c in s.chars() {
+        if c.is_ascii_alphanumeric() {
+            out.push(c);
+        } else if let Some(f) = fold(c) {
+            out.push_str(f);
+        }
+    }
+    out
+}
+
+/// The plain letters for an accented Latin letter (None: drop it).
+fn fold(c: char) -> Option<&'static str> {
+    Some(match c {
+        'À' | 'Á' | 'Â' | 'Ã' | 'Ä' | 'Å' | 'Ā' | 'Ă' | 'Ą' => "A",
+        'à' | 'á' | 'â' | 'ã' | 'ä' | 'å' | 'ā' | 'ă' | 'ą' => "a",
+        'Æ' => "AE",
+        'æ' => "ae",
+        'Ç' | 'Ć' | 'Č' | 'Ĉ' | 'Ċ' => "C",
+        'ç' | 'ć' | 'č' | 'ĉ' | 'ċ' => "c",
+        'Ď' | 'Đ' | 'Ð' => "D",
+        'ď' | 'đ' | 'ð' => "d",
+        'È' | 'É' | 'Ê' | 'Ë' | 'Ē' | 'Ė' | 'Ę' | 'Ě' => "E",
+        'è' | 'é' | 'ê' | 'ë' | 'ē' | 'ė' | 'ę' | 'ě' => "e",
+        'Ğ' | 'Ģ' | 'Ġ' => "G",
+        'ğ' | 'ģ' | 'ġ' => "g",
+        'Ì' | 'Í' | 'Î' | 'Ï' | 'Ī' | 'İ' | 'Į' => "I",
+        'ì' | 'í' | 'î' | 'ï' | 'ī' | 'ı' | 'į' => "i",
+        'Ķ' => "K",
+        'ķ' => "k",
+        'Ł' | 'Ľ' | 'Ļ' | 'Ĺ' => "L",
+        'ł' | 'ľ' | 'ļ' | 'ĺ' => "l",
+        'Ñ' | 'Ń' | 'Ň' | 'Ņ' => "N",
+        'ñ' | 'ń' | 'ň' | 'ņ' => "n",
+        'Ò' | 'Ó' | 'Ô' | 'Õ' | 'Ö' | 'Ø' | 'Ō' | 'Ő' => "O",
+        'ò' | 'ó' | 'ô' | 'õ' | 'ö' | 'ø' | 'ō' | 'ő' => "o",
+        'Œ' => "OE",
+        'œ' => "oe",
+        'Ŕ' | 'Ř' => "R",
+        'ŕ' | 'ř' => "r",
+        'Ś' | 'Š' | 'Ş' | 'Ș' => "S",
+        'ś' | 'š' | 'ş' | 'ș' => "s",
+        'ß' => "ss",
+        'Ť' | 'Ţ' | 'Ț' => "T",
+        'ť' | 'ţ' | 'ț' => "t",
+        'Þ' => "Th",
+        'þ' => "th",
+        'Ù' | 'Ú' | 'Û' | 'Ü' | 'Ū' | 'Ů' | 'Ű' | 'Ų' => "U",
+        'ù' | 'ú' | 'û' | 'ü' | 'ū' | 'ů' | 'ű' | 'ų' => "u",
+        'Ý' | 'Ÿ' => "Y",
+        'ý' | 'ÿ' => "y",
+        'Ź' | 'Ž' | 'Ż' => "Z",
+        'ź' | 'ž' | 'ż' => "z",
+        _ => return None,
+    })
+}
+
+/// The first letter of a name, folded ("Álvaro" -> "A"); never cuts inside a letter.
+fn initial(s: &str) -> String {
+    s.chars().next().map(|c| slug(&c.to_string())).unwrap_or_default()
 }
 
 /// "@JWinterbottom9", "@CamdenUtd", "@RedArmyRob".
@@ -545,16 +616,16 @@ pub fn handle(world: &World, career: &Career, a: Author) -> String {
             let n = (hash_str(&format!("h{id}")) % 40) as u32;
             match n % 4 {
                 0 => format!("@{}{}", slug(&p.person.first_name), slug(&p.person.last_name)),
-                1 => format!("@{}{}{}", slug(&p.person.first_name[..1.min(p.person.first_name.len())]), slug(&p.person.last_name), n % 30 + 1),
+                1 => format!("@{}{}{}", initial(&p.person.first_name), slug(&p.person.last_name), n % 30 + 1),
                 2 => format!("@{}_official", slug(&p.person.last_name).to_lowercase()),
-                _ => format!("@{}{}", slug(&p.person.last_name), slug(&p.person.first_name[..1.min(p.person.first_name.len())])),
+                _ => format!("@{}{}", slug(&p.person.last_name), initial(&p.person.first_name)),
             }
         }
         Author::Journalist(id) => world
             .journalists
             .iter()
             .find(|j| j.id == id)
-            .map(|j| format!("@{}{}", slug(&j.person.first_name[..1.min(j.person.first_name.len())]), slug(&j.person.last_name)))
+            .map(|j| format!("@{}{}", initial(&j.person.first_name), slug(&j.person.last_name)))
             .unwrap_or_else(|| "@reporter".into()),
         Author::User => career.profile.name().map(|n| format!("@{}", slug(&n))).unwrap_or_else(|| "@you".into()),
         other => {
@@ -607,7 +678,10 @@ pub fn starting_followers(world: &World, career: &Career) -> u32 {
 
 // ------------------------------------------------------------ fans
 
-const FIRST: &[&str] = &["Rob", "Dave", "Jen", "Mo", "Kel", "Gaz", "Becky", "Tom", "Priya", "Lee", "Sam", "Nat", "Jas", "Andy", "Carl", "Sue"];
+const FIRST: &[&str] = &[
+    "Rob", "Dave", "Jen", "Mo", "Kel", "Gaz", "Becky", "Tom", "Priya", "Lee", "Sam", "Nat", "Jas", "Andy", "Carl", "Sue", "Danny", "Steph", "Raj", "Chloe",
+    "Kev", "Tash", "Ash", "Imran", "Lou", "Big Phil", "Gemma", "Ollie",
+];
 const FAN_WORDS: &[(&str, FanKind, &str)] = &[
     ("Til I Die", FanKind::Ultra, "TilIDie"),
     ("Ultras", FanKind::Ultra, "Ultras"),
@@ -624,23 +698,29 @@ const FAN_WORDS: &[(&str, FanKind, &str)] = &[
     ("Old Terrace", FanKind::Veteran, "OldTerrace"),
 ];
 
-/// The fan accounts of a club, made the first time they are needed.
+/// Fan accounts of the career's club, and of any other club.
+const OWN_FANS: usize = 14;
+const OTHER_FANS: usize = 3;
+
+/// The fan accounts of a club, made the first time they are needed (and
+/// topped up when a career from an older version has fewer).
 pub fn fans_of(world: &World, career: &mut Career, club: Id) -> Vec<u32> {
     let have: Vec<u32> = career.kickfeed.fans.iter().filter(|f| f.club == club).map(|f| f.id).collect();
-    if !have.is_empty() {
+    let n = if club == career.club_id { OWN_FANS } else { OTHER_FANS };
+    if have.len() >= n {
         return have;
     }
-    let Some(c) = world.club(club) else { return vec![] };
-    let n = if club == career.club_id { 8 } else { 3 };
+    let Some(c) = world.club(club) else { return have };
     let short = slug(if c.short_name.len() <= 12 { &c.short_name } else { &c.code });
     let nick = slug(&c.nickname);
     let base = career.kickfeed.fans.iter().map(|f| f.id).max().unwrap_or(0);
-    let mut out = Vec::new();
-    for i in 0..n {
+    let mut out = have.clone();
+    let taken: Vec<String> = career.kickfeed.fans.iter().map(|f| f.handle.clone()).collect();
+    for i in have.len()..n {
         let h = hash_str(&format!("{}-fan-{club}-{i}", career.seed));
         let (words, kind, tag) = FAN_WORDS[(h as usize + i * 5) % FAN_WORDS.len()];
         let first = FIRST[(h / 7) as usize % FIRST.len()];
-        let id = base + 1 + i as u32;
+        let id = base + 1 + (i - have.len()) as u32;
         let (name, handle) = match i % 3 {
             0 => (format!("{} {words}", c.short_name), format!("@{short}{tag}")),
             1 => (
@@ -652,6 +732,8 @@ pub fn fans_of(world: &World, career: &mut Career, club: Id) -> Vec<u32> {
                 format!("@{}{tag}", if nick.is_empty() { &short } else { &nick }),
             ),
         };
+        // Two accounts with one handle read as one person.
+        let handle = if taken.contains(&handle) { format!("{handle}{}", i + 1) } else { handle };
         let followers = 300 + (h % 9000) as u32 + if matches!(kind, FanKind::Ultra | FanKind::Stats) { 6000 } else { 0 };
         career.kickfeed.fans.push(Fan {
             id,
@@ -777,42 +859,7 @@ pub(crate) fn publish(world: &World, career: &mut Career, d: Draft) -> u32 {
         }
     }
     let auto_poll = if d.kind == PostKind::Result && d.by == Author::Club(career.club_id) {
-        d.fixture.and_then(|fid| career.season.fixtures.iter().find(|f| f.id == fid)).and_then(|f| {
-            let r = f.result.as_ref()?;
-            let mut candidates: Vec<(String, u32)> = Vec::new();
-            let mut scored_ids: Vec<Id> = r
-                .goals
-                .iter()
-                .filter(|g| !g.own_goal && world.player(g.player).is_some_and(|p| p.club_id == Some(career.club_id)))
-                .map(|g| g.player)
-                .collect();
-            scored_ids.sort();
-            scored_ids.dedup();
-            for pid in scored_ids.into_iter().take(2) {
-                if let Some(p) = world.player(pid) {
-                    candidates.push((p.person.full_name(), 120 + (pid % 90)));
-                }
-            }
-            for p in world.squad(career.club_id).filter(|p| p.squad == crate::model::SquadRole::Senior).take(6) {
-                if candidates.len() >= 3 {
-                    break;
-                }
-                let n = p.person.full_name();
-                if !candidates.iter().any(|(x, _)| x == &n) {
-                    candidates.push((n, 45 + (p.id % 65)));
-                }
-            }
-            if candidates.len() >= 2 {
-                candidates.push(("The whole team".into(), 55 + (f.id % 50)));
-                Some(Poll {
-                    question: "Who was your Man of the Match?".into(),
-                    options: candidates.into_iter().map(|(label, votes)| PollOption { label, votes }).collect(),
-                    user_vote: None,
-                })
-            } else {
-                None
-            }
-        })
+        d.fixture.and_then(|fid| career.season.fixtures.iter().find(|f| f.id == fid)).and_then(|f| motm_poll(world, career, f))
     } else if d.kind == PostKind::FanTalk && id % 3 == 0 {
         Some(Poll {
             question: "Do you back the manager's approach right now?".into(),
@@ -853,6 +900,7 @@ pub(crate) fn publish(world: &World, career: &mut Career, d: Draft) -> u32 {
         poll: auto_poll,
         custom_image: None,
         managed_action: None,
+        effects: vec![],
     };
     career.kickfeed.posts.push(post);
     if !d.draft {
@@ -896,12 +944,95 @@ fn trim(career: &mut Career) {
     super::archive::keep_posts(career, gone);
 }
 
+/// The Man of the Match poll under the club's full-time post: the three best
+/// rated of your players who played, and the votes follow the ratings.
+fn motm_poll(world: &World, career: &Career, f: &super::Fixture) -> Option<Poll> {
+    let r = f.result.as_ref()?;
+    let side = u8::from(f.away == career.club_id);
+    let mut ours: Vec<&super::calendar::ResultPlayer> = r.players.iter().filter(|x| x.team() == side && x.minutes() > 0).collect();
+    ours.sort_by_key(|x| (std::cmp::Reverse(x.6), x.id()));
+    let goals = |id: Id| r.goals.iter().filter(|g| g.player == id && !g.own_goal).count() as u32;
+    let mut options: Vec<PollOption> = ours
+        .iter()
+        .take(3)
+        .filter_map(|x| {
+            let p = world.player(x.id())?;
+            let rating = u32::from(x.6);
+            let votes = rating * rating / 12 + goals(x.id()) * 60 + (hash_str(&format!("motm-{}-{}", f.id, x.id())) % 40) as u32;
+            Some(PollOption { label: p.person.full_name(), votes })
+        })
+        .collect();
+    if options.len() < 2 {
+        return None;
+    }
+    options.push(PollOption { label: "The whole team".into(), votes: 60 + (f.id % 50) });
+    Some(Poll { question: "Who was your Man of the Match?".into(), options, user_vote: None })
+}
+
 /// When the career moves to another club: the feed starts fresh at the new
 /// club's terrace baseline rather than wiping its standing to zero.
 pub fn reset_club(career: &mut Career) {
     let base = i32::from(super::supporters::credit_in_the_bank(career, career.club_id)) / 2;
-    career.kickfeed.fan_mood = base.clamp(-100, 100) as i8;
+    super::supporters::set_fan_mood(career, base);
     career.kickfeed.pledges.clear();
+}
+
+/// Runs every day whatever the Kickfeed settings and the game speed: a
+/// promise made in public still counts when you stop looking at the feed.
+pub fn daily_always(world: &World, career: &mut Career) {
+    if !career.seat.at_club() || career.sacked {
+        return;
+    }
+    react::pledges(world, career);
+}
+
+/// After every match of the career's club, whatever the Kickfeed settings
+/// and the game speed: a public promise to win it is kept or broken. A
+/// friendly does not count: the promise moves on to the next real match.
+pub fn settle_match_pledges(world: &World, career: &mut Career, fixture: &super::Fixture, outcome: &crate::matchsim::MatchOutcome) {
+    let club = career.club_id;
+    if fixture.home != club && fixture.away != club {
+        return;
+    }
+    let due: Vec<Pledge> = career.kickfeed.pledges.iter().filter(|p| p.kind == "win" && p.fixture == Some(fixture.id)).cloned().collect();
+    if due.is_empty() {
+        return;
+    }
+    career.kickfeed.pledges.retain(|p| !(p.kind == "win" && p.fixture == Some(fixture.id)));
+    if fixture.kind == super::FixtureKind::Friendly {
+        let next = career
+            .season
+            .fixtures
+            .iter()
+            .filter(|f| f.result.is_none() && f.kind != super::FixtureKind::Friendly && (f.home == club || f.away == club))
+            .min_by_key(|f| (f.date, f.id))
+            .map(|f| f.id);
+        if let Some(next) = next {
+            for mut pl in due {
+                pl.fixture = Some(next);
+                career.kickfeed.pledges.push(pl);
+            }
+        }
+        return;
+    }
+    let side = u8::from(fixture.away == club);
+    let (gf, ga) = if side == 0 { (outcome.home_goals, outcome.away_goals) } else { (outcome.away_goals, outcome.home_goals) };
+    // A cup tie won on penalties counts as the win you promised.
+    let won = gf > ga || (gf == ga && outcome.penalties.is_some_and(|(h, a)| if side == 0 { h > a } else { a > h }));
+    let opp = if side == 0 { fixture.away } else { fixture.home };
+    let opp_name = world.club(opp).map(|c| c.short_name.clone()).unwrap_or_default();
+    for pl in due {
+        if won {
+            super::supporters::nudge_fan_mood(career, tune::own::PROMISE_KEPT());
+            super::supporters::on_pledge(career, club, true, &format!("beat {opp_name}"));
+            note(career, pl.post, "You promised a win and delivered. The fans love it.".into());
+        } else {
+            super::supporters::nudge_fan_mood(career, tune::own::PROMISE_BROKEN());
+            super::supporters::on_pledge(career, club, false, &format!("beat {opp_name}"));
+            super::pds::put_manager(career, crate::pds::Kind::CredibilityHit, "promised a win on Kickfeed and didn't deliver");
+            note(career, pl.post, "You promised a win on Kickfeed. The fans are throwing your post back at you.".into());
+        }
+    }
 }
 
 /// Runs at the end of every day, after the PDS: today's posts and reactions.
@@ -914,6 +1045,7 @@ pub fn daily(world: &World, career: &mut Career) {
     }
     make::daily(world, career);
     react::daily(world, career);
+    words::settle(career);
 }
 
 /// After one of the career club's matches (and, lightly, the rest).

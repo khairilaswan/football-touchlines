@@ -2099,6 +2099,7 @@ fn apply_result(
     pds::after_match(world, career, &fixture, home, away, outcome);
     supporters::after_match(world, career, &fixture, outcome);
     kickfeed::after_match(world, career, &fixture, outcome);
+    kickfeed::settle_match_pledges(world, career, &fixture, outcome);
     news::viral_match_highlights(world, career, &fixture, outcome);
 }
 
@@ -2140,6 +2141,7 @@ fn friendly_result(world: &mut World, career: &mut Career, fixture: &Fixture, ho
         }
     }
     kickfeed::after_match(world, career, fixture, outcome);
+    kickfeed::settle_match_pledges(world, career, fixture, outcome);
 }
 
 /// Adds one match to the competition's player statistics.
@@ -2231,6 +2233,10 @@ fn end_day(world: &mut World, career: &mut Career, pack: &Pack) -> Option<i32> {
     let w = &*world;
     crate::model::squad_index::with(w, || {
         span("pds::daily", || pds::daily(w, career));
+        // The terraces' mood and public promises count whatever the
+        // Kickfeed settings and the game speed.
+        supporters::daily_fan_mood(w, career);
+        kickfeed::daily_always(w, career);
         if !speed::quiet(career) {
             span("kickfeed::daily", || kickfeed::daily(w, career));
         }

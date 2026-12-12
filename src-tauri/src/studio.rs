@@ -253,13 +253,13 @@ fn fit(img: image::DynamicImage) -> Result<(Vec<u8>, u32, u32), String> {
     }
 }
 
-fn decode_data_url(s: &str) -> Result<Vec<u8>, String> {
+pub(crate) fn decode_data_url(s: &str) -> Result<Vec<u8>, String> {
     let b64 = s.split_once(',').map(|(_, b)| b).unwrap_or(s);
     base64::engine::general_purpose::STANDARD.decode(b64.trim()).map_err(|_| "That file could not be read.".to_string())
 }
 
 /// Any PNG, JPEG or WebP to a PNG no bigger than `side`, with its size.
-fn to_png(bytes: &[u8], side: u32) -> Result<(Vec<u8>, u32, u32), String> {
+pub(crate) fn to_png(bytes: &[u8], side: u32) -> Result<(Vec<u8>, u32, u32), String> {
     let img = decode_image(bytes)?;
     encode_png_bounded(&img, side)
 }

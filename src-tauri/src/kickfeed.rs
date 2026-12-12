@@ -25,10 +25,45 @@ fn level(ai: &AiState) -> u8 {
     }
 }
 
+/// Saves a picture you uploaded for a post next to the Kickfeed photos (as a
+/// PNG no bigger than 1600 pixels) and returns its file name: the save keeps
+/// the name, not the picture.
+fn store_upload(p: &PortraitState, seed: u64, post: u32, data_url: &str) -> Result<String, String> {
+    let bytes = studio::decode_data_url(data_url)?;
+    let (png, _, _) = studio::to_png(&bytes, 1600)?;
+    let dir = studio::feed_dir(p, seed);
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let file = format!("upload-{post}.png");
+    std::fs::write(dir.join(&file), &png).map_err(|e| format!("Could not save the picture: {e}"))?;
+    Ok(file)
+}
+
+/// Older saves kept uploaded pictures inside the save: move them to files.
+fn move_uploads_out(p: &PortraitState, w: &fsw_core::model::World, c: &mut fsw_core::career::Career) {
+    let seed = w.meta.seed;
+    let inline: Vec<(u32, String)> =
+        c.kickfeed.posts.iter().filter_map(|x| x.custom_image.as_ref().filter(|i| i.starts_with("data:")).map(|i| (x.id, i.clone()))).collect();
+    for (id, data) in inline {
+        if let Ok(file) = store_upload(p, seed, id, &data) {
+            if let Some(x) = c.kickfeed.post_mut(id) {
+                x.custom_image = Some(file);
+            }
+        }
+    }
+}
+
 #[tauri::command(async)]
-pub fn kickfeed_feed(state: State<AppState>, ai: State<AiState>, tab: Option<String>, before: Option<u32>, query: Option<String>) -> Result<FeedView, String> {
+pub fn kickfeed_feed(
+    state: State<AppState>,
+    ai: State<AiState>,
+    p: State<PortraitState>,
+    tab: Option<String>,
+    before: Option<u32>,
+    query: Option<String>,
+) -> Result<FeedView, String> {
     let on = led(&ai);
     with_career(&state, |w, c, _| {
+        move_uploads_out(&p, w, c);
         let now = agenda::minute(c);
         let mut v = view::feed_filtered(w, c, tab.as_deref().unwrap_or("for_you"), before, PAGE, now, query.as_deref());
         v.ai_led = on;
@@ -130,10 +165,24 @@ pub async fn kickfeed_comment(
 /// The player posts. With the AI on, the model reads the post and decides
 /// how the fans, the board and the people in it take it, and who comments;
 /// the post-type chip, if any, is only a hint.
+/// Saves an uploaded picture as a file and puts its name on the post.
+fn attach_upload(p: &PortraitState, w: &fsw_core::model::World, c: &mut fsw_core::career::Career, post: u32, image: Option<&String>) -> Option<String> {
+    let data = image.filter(|s| !s.trim().is_empty())?;
+    match store_upload(p, w.meta.seed, post, data) {
+        Ok(file) => {
+            react::set_custom_image(c, post, Some(file));
+            None
+        }
+        Err(e) => Some(format!("The picture was not attached: {e}")),
+    }
+}
+
 #[tauri::command(async)]
+#[allow(clippy::too_many_arguments)]
 pub async fn kickfeed_publish(
     state: State<'_, AppState>,
     ai: State<'_, AiState>,
+    p: State<'_, PortraitState>,
     kind: Option<OwnKind>,
     text: String,
     tags: Vec<Author>,
@@ -148,8 +197,11 @@ pub async fn kickfeed_publish(
             Ok(ans) => {
                 return with_career(&state, |w, c, _| {
                     let (pid, d) = led::apply_post(w, c, &plan, kind, &text, tags.clone(), photo, &ans)?;
-                    react::set_custom_image(c, pid, custom_image.clone());
-                    Ok(done(w, c, pid, Some(d.said)))
+                    let said = match attach_upload(&p, w, c, pid, custom_image.as_ref()) {
+                        Some(n) => format!("{} {n}", d.said),
+                        None => d.said,
+                    };
+                    Ok(done(w, c, pid, Some(said)))
                 });
             }
             Err(e) => note = Some(format!("Classic rules used: {e}")),
@@ -157,7 +209,10 @@ pub async fn kickfeed_publish(
     }
     with_career(&state, |w, c, _| {
         let (pid, said) = react::post(w, c, kind.unwrap_or(OwnKind::Status), &text, tags.clone(), photo)?;
-        react::set_custom_image(c, pid, custom_image.clone());
+        let said = match attach_upload(&p, w, c, pid, custom_image.as_ref()) {
+            Some(n) => format!("{said} {n}"),
+            None => said,
+        };
         let said = match &note {
             Some(n) => format!("{said} ({n})"),
             None => said,
@@ -342,6 +397,20 @@ pub fn kickfeed_queue(state: State<AppState>, ai: State<AiState>, p: State<Portr
 pub fn kickfeed_photo(state: State<AppState>, p: State<PortraitState>, id: u32) -> Result<Option<String>, String> {
     let (seed, file) = with_career(&state, |w, c, _| Ok((w.meta.seed, c.kickfeed.post(id).and_then(|x| x.photo.as_ref()).and_then(|ph| ph.file.clone()))))?;
     let Some(file) = file else { return Ok(None) };
+    Ok(std::fs::read(studio::feed_dir(&p, seed).join(file)).ok().map(|b| studio::png_url(&b)))
+}
+
+/// The picture you uploaded for a post, as a data URL.
+#[tauri::command(async)]
+pub fn kickfeed_upload(state: State<AppState>, p: State<PortraitState>, id: u32) -> Result<Option<String>, String> {
+    let (seed, file) = with_career(&state, |w, c, _| Ok((w.meta.seed, c.kickfeed.post(id).and_then(|x| x.custom_image.clone()))))?;
+    let Some(file) = file else { return Ok(None) };
+    if file.starts_with("data:") {
+        return Ok(Some(file));
+    }
+    if file.contains('/') || file.contains('\\') || file.contains("..") {
+        return Ok(None);
+    }
     Ok(std::fs::read(studio::feed_dir(&p, seed).join(file)).ok().map(|b| studio::png_url(&b)))
 }
 

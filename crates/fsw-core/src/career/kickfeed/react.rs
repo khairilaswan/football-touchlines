@@ -6,7 +6,7 @@
 use serde::{Deserialize, Serialize};
 
 use super::make::{club_tag, out_tag, style, Style};
-use super::{fans_of, name, note, publish, tune, Author, Comment, Draft, FanKind, Post, PostKind as K, Tone, Words};
+use super::{fans_of, name, note, publish, rules, tune, Author, Comment, Draft, FanKind, Post, PostKind as K, Tone, Words};
 use crate::career::Career;
 use crate::model::{Id, SquadRole, World};
 use crate::pds::Kind as S;
@@ -122,8 +122,9 @@ pub fn first_wave(world: &World, career: &mut Career, id: u32) {
     }
     // A journalist asks about a rant or a leak.
     if matches!(p.kind, K::Rant) {
-        if let Some(j) = world.journalists.first() {
-            comments.push((Author::Journalist(j.id), "Would you like to expand on this? DMs open.".into(), Tone::Neutral));
+        if let Some(j) = super::make::pick_journalist(world, &mut rng) {
+            let line = pick(&mut rng, &["Would you like to expand on this? DMs open.", "Is this about the manager? 👀", "Interesting. Who is this aimed at?"]);
+            comments.push((Author::Journalist(j), line.into(), Tone::Neutral));
         }
     }
     let minute = p.minute;
@@ -137,6 +138,34 @@ pub fn first_wave(world: &World, career: &mut Career, id: u32) {
     }
     for (i, (by, text, tone)) in comments.into_iter().enumerate() {
         comment(career, id, by, text, tone, (minute + 5 + 9 * i as u16).min(23 * 60 + 59), None);
+    }
+}
+
+/// After the AI rewords a post and its tone changed: the likes and the fans'
+/// first comments were made for the old words, so they follow the new ones.
+pub(crate) fn after_rewording(world: &World, career: &mut Career, id: u32, old: Tone) {
+    let Some(p) = career.kickfeed.post(id).cloned() else { return };
+    if p.tone == old {
+        return;
+    }
+    let mut before = p.clone();
+    before.tone = old;
+    let ratio = fan_factor(career, &p) / fan_factor(career, &before).max(0.01);
+    let mood = career.kickfeed.fan_mood;
+    let out = out_tag(world, career);
+    let tag = club_tag(world, career.club_id);
+    let mut rng = rng_for(career, &format!("reword-{id}"));
+    let kinds: Vec<(u32, FanKind)> = career.kickfeed.fans.iter().map(|f| (f.id, f.kind)).collect();
+    let Some(post) = career.kickfeed.post_mut(id) else { return };
+    post.fan_likes = (f64::from(post.fan_likes) * ratio).round() as u32;
+    for c in post.comments.iter_mut().filter(|c| c.reply_to.is_none() && c.words == Words::Template && !c.user_liked) {
+        let Author::Fan(f) = c.by else { continue };
+        let kind = kinds.iter().find(|k| k.0 == f).map(|k| k.1).unwrap_or(FanKind::Optimist);
+        let (line, tone) = fan_reply(p.kind, p.tone, mood, kind, &mut rng);
+        if !line.is_empty() {
+            c.text = line.replace("{out}", &out).replace("{tag}", &tag);
+            c.tone = tone;
+        }
     }
 }
 
@@ -194,8 +223,16 @@ fn fan_reply(kind: K, tone: Tone, mood: i8, fan: FanKind, rng: &mut Rng) -> (&'s
         (K::Signing, _) => {
             (pick(rng, &["WELCOME 🔥🔥", "What a signing!!", "Never heard of him but welcome 😂", "Big statement from the club 💪"]), Tone::Happy)
         }
-        (K::Result, Tone::Happy) => (pick(rng, &["Get in!! 🔥", "Three points 💪", "Up the lads!!", "Brilliant from start to finish"]), Tone::Happy),
-        (K::Result, Tone::Sad) => (pick(rng, &["Not good enough.", "Same old story.", "#{out}", "Changes needed. Now.", "Embarrassing"]), Tone::Angry),
+        (K::Result, Tone::Happy) => (pick(rng, &["Get in!! 🔥", "Big win 💪", "Up the lads!!", "Brilliant from start to finish"]), Tone::Happy),
+        (K::Result, Tone::Sad) => {
+            if mood <= super::tune::mood::OUT() || (fan == FanKind::Doomer && mood < 0) {
+                (pick(rng, &["Not good enough.", "Same old story.", "#{out}", "Changes needed. Now.", "Embarrassing"]), Tone::Angry)
+            } else if mood >= 20 {
+                (pick(rng, &["Unlucky. On to the next one.", "Not our day. Still behind the lads 💪", "Bad day at the office."]), Tone::Sad)
+            } else {
+                (pick(rng, &["Not good enough today.", "Gutted.", "Need a reaction next game."]), Tone::Critical)
+            }
+        }
         (K::Matchday, _) => (pick(rng, &["Come on lads!! 💪", "Big performance today please 🙏", "Let's go! #{tag}", "Predict: 2-1 us"]), Tone::Happy),
         (K::MindGames | K::Gloat, _) => (pick(rng, &["Talk is cheap 🙄", "Who even asked?", "Save it for the pitch", "Bitter much? 😂"]), Tone::Angry),
         (K::Praise | K::Thanks, _) => (pick(rng, &["Love this manager ❤️", "This is what we want to hear 👏", "Class"]), Tone::Happy),
@@ -211,10 +248,20 @@ fn fan_reply(kind: K, tone: Tone, mood: i8, fan: FanKind, rng: &mut Rng) -> (&'s
     }
 }
 
-/// Fans pile on a player after a bad game: he may be rattled.
+/// Fans react to a player's bad game: when they are fed up they pile on
+/// and he may be rattled; when things are going well they back him.
 pub fn pile_on(world: &World, career: &mut Career, post: u32, player: Id) {
     let mut rng = rng_for(career, &format!("pile-{post}"));
     let fans = fans_of(world, career, career.club_id);
+    if career.kickfeed.fan_mood >= 25 {
+        let lines = ["One off day. We go again 💪", "Still our player ❤️", "Happens to everyone. Bounce back.", "Heads up, you'll be fine"];
+        for i in 0..2.min(fans.len()) {
+            let fan = fans[(i * 3 + rng.range_u32(0, 2) as usize) % fans.len()];
+            let line = pick(&mut rng, &lines).to_string();
+            comment(career, post, Author::Fan(fan), line, Tone::Happy, 23 * 60, None);
+        }
+        return;
+    }
     let lines = [
         "Get him out of my club",
         "Worst performance I've seen in years",
@@ -246,11 +293,7 @@ pub fn fan_love(world: &World, career: &mut Career, post: u32, player: Id) {
 
 pub fn daily(world: &World, career: &mut Career) {
     let today = career.date;
-    // Fan mood drifts back towards the club's terrace goodwill baseline
-    // ("credit in the bank") rather than forgetting everything back to zero.
-    let anchor = f32::from(crate::career::supporters::credit_in_the_bank(career, career.club_id)) * 0.5;
-    let m = f32::from(career.kickfeed.fan_mood);
-    career.kickfeed.fan_mood = (m + (anchor - m) * tune::mood::DRIFT()).round().clamp(-100.0, 100.0) as i8;
+    // (The fan mood drifts in `supporters::daily_fan_mood`, every day.)
     // Posts keep collecting likes for a day.
     for p in career.kickfeed.posts.iter_mut().filter(|p| p.d.days_until(today) == 1 && p.deleted.is_none() && !p.draft) {
         p.fan_likes += p.fan_likes / 4;
@@ -264,7 +307,6 @@ pub fn daily(world: &World, career: &mut Career) {
     }
     deleted_rants(world, career);
     ignored_moments(world, career);
-    pledges(world, career);
     drafts(world, career);
 }
 
@@ -275,7 +317,8 @@ fn deleted_rants(world: &World, career: &mut Career) {
         .kickfeed
         .posts
         .iter()
-        .filter(|p| p.kind == K::Rant && p.deleted.is_none() && p.d.days_until(today) >= 1)
+        // Only other people's rants: yours stay up until you delete them.
+        .filter(|p| p.kind == K::Rant && p.by != Author::User && p.deleted.is_none() && p.d.days_until(today) >= 1)
         .map(|p| (p.id, p.by, p.text.clone()))
         .collect();
     for (id, by, text) in rants {
@@ -292,7 +335,7 @@ fn deleted_rants(world: &World, career: &mut Career) {
                 .topic("a deleted post screenshotted by fans");
             publish(world, career, d);
         }
-        if career.seat.manager {
+        if career.seat.manager && own_player(world, career, by).is_some() {
             let n = name(world, career, by);
             career.message("Media officer", &format!("{n} deleted a post"), format!("{n} posted an angry message late last night and deleted it this morning. Fans have screenshots and the press are asking about it. You may want a word with him."));
         }
@@ -325,8 +368,9 @@ fn ignored_moments(world: &World, career: &mut Career) {
     }
 }
 
-/// Teased signings: did one arrive in time?
-fn pledges(world: &World, career: &mut Career) {
+/// Teased signings: did one arrive in time? (Runs every day, see
+/// [`super::daily_always`].)
+pub(crate) fn pledges(world: &World, career: &mut Career) {
     let today = career.date;
     let club = career.club_id;
     let due: Vec<super::Pledge> = career.kickfeed.pledges.iter().filter(|p| p.kind == "tease").cloned().collect();
@@ -334,17 +378,18 @@ fn pledges(world: &World, career: &mut Career) {
         let signed = career.news.items.iter().any(|n| {
             n.category == crate::career::news::Category::Transfer
                 && n.date >= pl.d
+                && n.id >= pl.news_from
                 && n.clubs.contains(&club)
                 && n.players.iter().any(|x| world.player(*x).is_some_and(|p| p.club_id == Some(club)))
         });
         if signed {
             career.kickfeed.pledges.retain(|x| x.post != pl.post);
-            career.kickfeed.fan_mood = (i32::from(career.kickfeed.fan_mood) + tune::own::TEASE_KEPT).clamp(-100, 100) as i8;
+            crate::career::supporters::nudge_fan_mood(career, tune::own::TEASE_KEPT());
             crate::career::supporters::on_pledge(career, club, true, "delivered the teased signing");
             note(career, pl.post, "The signing you teased arrived. The fans are delighted.".into());
         } else if pl.d.days_until(today) >= tune::own::TEASE_DAYS() {
             career.kickfeed.pledges.retain(|x| x.post != pl.post);
-            career.kickfeed.fan_mood = (i32::from(career.kickfeed.fan_mood) + tune::own::TEASE_BROKEN()).clamp(-100, 100) as i8;
+            crate::career::supporters::nudge_fan_mood(career, tune::own::TEASE_BROKEN());
             crate::career::supporters::on_pledge(career, club, false, "teased a signing that never arrived");
             crate::career::pds::put_manager(career, S::CredibilityHit, "teased a signing on Kickfeed that never came");
             note(career, pl.post, "Two weeks on, no signing. Fans are asking where it is.".into());
@@ -394,6 +439,8 @@ pub(crate) fn own_player(world: &World, career: &Career, a: Author) -> Option<Id
 }
 
 /// Likes (or unlikes) a post. Returns a line on what it did, if anything.
+/// What a like does counts once per post: liking it again after unliking
+/// it changes nothing more.
 pub fn like(world: &World, career: &mut Career, id: u32) -> Result<Option<String>, String> {
     let p = career.kickfeed.post(id).cloned().ok_or("That post is gone.")?;
     if p.deleted.is_some() {
@@ -411,35 +458,36 @@ pub fn like(world: &World, career: &mut Career, id: u32) -> Result<Option<String
     // What a like says.
     let mut said = None;
     if let Some(pid) = own_player(world, career, p.by) {
-        let big = p.importance >= tune::BIG_MOMENT();
-        let first_like = !career.kickfeed.posts.iter().any(|x| x.id != id && x.by == p.by && x.liked_by_user() && x.d.days_until(career.date) <= 3);
-        if first_like {
-            relations::adjust(
-                career,
-                Who::Player(pid),
-                Who::User,
-                i32::from(if big { tune::react::LIKE_BIG_TRUST() } else { tune::react::LIKE_TRUST() }),
-                0,
-                0,
-            );
-        }
-        if matches!(p.tone, Tone::Sad | Tone::Cryptic) {
-            career.talk.shift_mood(pid, 1);
+        if rules::once(career, id, "like") {
+            let big = p.importance >= tune::BIG_MOMENT();
+            let first_like = !career.kickfeed.posts.iter().any(|x| x.id != id && x.by == p.by && x.liked_by_user() && x.d.days_until(career.date) <= 3);
+            if first_like {
+                rules::trust(career, p.by, i32::from(if big { tune::react::LIKE_BIG_TRUST() } else { tune::react::LIKE_TRUST() }));
+            }
+            if matches!(p.tone, Tone::Sad | Tone::Cryptic) {
+                rules::morale(career, pid, 1);
+            }
+            if p.kind == K::Rant {
+                career.extra.discipline.standard = (career.extra.discipline.standard - 2.0).max(0.0);
+            }
         }
         if p.kind == K::Rant {
             said = Some("Liking a player's rant reads as agreeing with him. The rest of the dressing room noticed.".to_string());
-            career.extra.discipline.standard = (career.extra.discipline.standard - 2.0).max(0.0);
         }
     }
     let author_club = super::club_of(world, career, p.by);
     if matches!(p.kind, K::Gloat | K::MindGames) && author_club != Some(career.club_id) {
-        career.kickfeed.fan_mood = (i32::from(career.kickfeed.fan_mood) + tune::react::LIKED_A_DIG()).clamp(-100, 100) as i8;
+        if rules::once(career, id, "like-dig") {
+            rules::fans(career, tune::react::LIKED_A_DIG());
+        }
         said = Some("You liked a rival's dig at your own club. The fans are not amused.".into());
     }
     if p.tone == Tone::Critical {
         for t in &p.tags {
-            if let Some(pid) = own_player(world, career, *t) {
-                relations::adjust(career, Who::Player(pid), Who::User, i32::from(tune::react::LIKED_CRITICISM()), 0, 0);
+            if own_player(world, career, *t).is_some() {
+                if rules::once(career, id, &format!("like-crit-{}", t.key())) {
+                    rules::trust(career, *t, i32::from(tune::react::LIKED_CRITICISM()));
+                }
                 said = Some(format!("{} saw you liked a post criticising him.", name(world, career, *t)));
             }
         }
@@ -447,21 +495,19 @@ pub fn like(world: &World, career: &mut Career, id: u32) -> Result<Option<String
     Ok(said)
 }
 
-/// The human player comments on a post. The author may answer.
+/// The human player comments on a post. The author may answer. What a
+/// comment does goes through [`rules`]: today's caps per person, once per
+/// post for the lasting effects, and the rules for swearing and the officials.
 pub fn comment_on(world: &World, career: &mut Career, id: u32, text: &str, say: Say) -> Result<String, String> {
-    let text = text.trim();
-    if text.is_empty() {
-        return Err("Write something first.".into());
-    }
-    if text.chars().count() > 280 {
-        return Err("Keep it under 280 characters.".into());
-    }
+    let text = rules::text_ok(text)?;
     let p = career.kickfeed.post(id).cloned().ok_or("That post is gone.")?;
     if p.deleted.is_some() {
         return Err("That post was deleted.".into());
     }
     let minute = crate::career::agenda::minute(career);
+    let reading = rules::read(text);
     let tone = match say {
+        _ if reading.abuse.is_some() => Tone::Angry,
         Say::Praise => Tone::Proud,
         Say::Support => Tone::Sad,
         Say::Banter => Tone::Funny,
@@ -489,22 +535,29 @@ pub fn comment_on(world: &World, career: &mut Career, id: u32, text: &str, say: 
         cid
     };
     user_comment_wave(world, career, id, cid, &[]);
+    let mut said: Vec<String> = Vec::new();
+    let targets = rules::targets(world, career, &p, None, &[]);
+    rules::apply_words(world, career, &reading, &targets, false, &mut said);
     let mut out = "Comment posted.".to_string();
     let Some(pid) = own_player(world, career, p.by) else {
         // A rival manager or a journalist.
-        if matches!(p.kind, K::MindGames | K::Gloat) {
+        if matches!(p.kind, K::MindGames | K::Gloat) && super::club_of(world, career, p.by) != Some(career.club_id) {
             let land = say != Say::Criticise || crate::rng::Rng::new(career.seed ^ u64::from(cid)).chance(0.5);
-            career.kickfeed.fan_mood = (i32::from(career.kickfeed.fan_mood) + if land { 4 } else { -3 }).clamp(-100, 100) as i8;
-            if let Some(club) = super::club_of(world, career, p.by) {
-                if say == Say::Criticise {
-                    crate::career::pds::put_team(career, club, S::RivalFiredUp, 1.0, "the other manager answered back on Kickfeed");
+            if rules::once(career, id, "reply-dig") {
+                rules::fans(career, if land { 4 } else { -3 });
+                if let Some(club) = super::club_of(world, career, p.by) {
+                    if say == Say::Criticise {
+                        crate::career::pds::put_team(career, club, S::RivalFiredUp, 1.0, "the other manager answered back on Kickfeed");
+                    }
                 }
+                out = if land { "The fans loved your reply.".into() } else { "Your reply backfired a little: the fans think you rose to the bait.".into() };
+            } else {
+                out = "You already answered him. Going on about it changes nothing.".into();
             }
-            out = if land { "The fans loved your reply.".into() } else { "Your reply backfired a little: the fans think you rose to the bait.".into() };
         }
-        return Ok(out);
+        said.insert(0, out);
+        return Ok(said.join(" "));
     };
-    let who = Who::Player(pid);
     let (trust, mood) = match say {
         Say::Praise => tune::react::PRAISE(),
         Say::Support => tune::react::SUPPORT(),
@@ -512,12 +565,15 @@ pub fn comment_on(world: &World, career: &mut Career, id: u32, text: &str, say: 
         Say::Criticise => tune::react::CRITICISE(),
         Say::Neutral => (0, 0),
     };
-    relations::adjust(career, who, Who::User, i32::from(trust), 0, 0);
-    career.talk.shift_mood(pid, mood);
+    rules::trust(career, p.by, i32::from(trust));
+    rules::morale(career, pid, mood);
     let player = world.player(pid).cloned();
+    let who = Who::Player(pid);
     match say {
         Say::Praise => {
-            memory::remember(career, who, Mem::Praise, &[Who::User], "praised in public on Kickfeed", 2, 4);
+            if rules::once(career, id, "comment-praise") {
+                memory::remember(career, who, Mem::Praise, &[Who::User], "praised in public on Kickfeed", 2, 4);
+            }
             if let Some(pl) = &player {
                 if p.importance >= 6 {
                     crate::career::pds::try_put(
@@ -535,41 +591,42 @@ pub fn comment_on(world: &World, career: &mut Career, id: u32, text: &str, say: 
             out = "He'll appreciate that.".into();
         }
         Say::Support => {
-            memory::remember(career, who, Mem::Praise, &[Who::User], "backed in public when down", 2, 4);
-            if let Some(pl) = &player {
-                // A kind word in public can ease what is on his mind.
-                if let Some(h) = p.hint {
-                    if matches!(h, S::Homesick | S::Frustrated | S::FamilyWorries | S::Burnout | S::Distracted) {
-                        let mut rng = crate::rng::Rng::new(career.seed ^ u64::from(cid) ^ 77);
-                        if rng.chance(0.35) {
-                            crate::career::pds::clear(career, pl.id, h, "your support on Kickfeed");
-                            out = "He took your support to heart. Something seems to have lifted.".into();
-                        } else {
-                            out = "He'll appreciate that.".into();
-                        }
+            if rules::once(career, id, "comment-support") {
+                memory::remember(career, who, Mem::Praise, &[Who::User], "backed in public when down", 2, 4);
+            }
+            out = "He'll appreciate that.".into();
+            // A kind word in public can ease what is on his mind (one try a post).
+            if let (Some(pl), Some(h)) = (&player, p.hint) {
+                if matches!(h, S::Homesick | S::Frustrated | S::FamilyWorries | S::Burnout | S::Distracted) && rules::once(career, id, "support-ease") {
+                    let mut rng = crate::rng::Rng::new(career.seed ^ u64::from(id) ^ 77);
+                    if rng.chance(0.35) {
+                        crate::career::pds::clear(career, pl.id, h, "your support on Kickfeed");
+                        out = "He took your support to heart. Something seems to have lifted.".into();
                     }
                 }
             }
         }
         Say::Criticise => {
-            memory::remember(career, who, Mem::Criticism, &[Who::User], "criticised in public on Kickfeed", -4, 7);
-            if let Some(pl) = &player {
-                let resilient = pl.hidden.personality.resilience >= 65;
-                let k = if resilient { S::PointToProve } else { S::Frustrated };
-                crate::career::pds::put(world, career, pl, k, 1.0, "criticised in public on Kickfeed", Some("you".into()));
+            if rules::once(career, id, "comment-criticise") {
+                memory::remember(career, who, Mem::Criticism, &[Who::User], "criticised in public on Kickfeed", -4, 7);
+                if let Some(pl) = &player {
+                    let resilient = pl.hidden.personality.resilience >= 65;
+                    let k = if resilient { S::PointToProve } else { S::Frustrated };
+                    crate::career::pds::put(world, career, pl, k, 1.0, "criticised in public on Kickfeed", Some("you".into()));
+                }
+                career.talk.add(
+                    career.date,
+                    crate::talk::facts::Draft::new(
+                        crate::talk::Topic::Media,
+                        crate::talk::Scope::Public,
+                        2,
+                        format!("The manager criticised {} in public on Kickfeed.", player.as_ref().map(|p| p.person.full_name()).unwrap_or_default()),
+                    )
+                    .about(who)
+                    .about(Who::User)
+                    .club(career.club_id),
+                );
             }
-            career.talk.add(
-                career.date,
-                crate::talk::facts::Draft::new(
-                    crate::talk::Topic::Media,
-                    crate::talk::Scope::Public,
-                    2,
-                    format!("The manager criticised {} in public on Kickfeed.", player.as_ref().map(|p| p.person.full_name()).unwrap_or_default()),
-                )
-                .about(who)
-                .about(Who::User)
-                .club(career.club_id),
-            );
             out = "Public criticism stings. He and the dressing room will remember it; the press will ask about it.".into();
         }
         _ => {}
@@ -577,17 +634,21 @@ pub fn comment_on(world: &World, career: &mut Career, id: u32, text: &str, say: 
     // He answers.
     if let Some(pl) = &player {
         let mut rng = crate::rng::Rng::new(career.seed ^ u64::from(cid) ^ 99);
-        let reply = match say {
-            Say::Praise | Say::Support => pick(&mut rng, &["Thanks boss 🙏", "Means a lot gaffer ❤️", "Appreciate you boss 💪", "🙏🙏"]),
-            Say::Banter => pick(&mut rng, &["😂😂 Fair", "You can't talk boss 😂", "Haha ok ok 😅"]),
-            Say::Criticise => {
-                if pl.hidden.personality.temperament < 40 {
-                    pick(&mut rng, &["Could've said that to my face.", "Nice. Very professional.", "Okay."])
-                } else {
-                    pick(&mut rng, &["Understood. I'll do better.", "Heard you boss.", ""])
+        let reply = if reading.abuse.is_some() {
+            pick(&mut rng, &["Wow. In public, boss?", "Not the way to speak to your players.", "..."])
+        } else {
+            match say {
+                Say::Praise | Say::Support => pick(&mut rng, &["Thanks boss 🙏", "Means a lot gaffer ❤️", "Appreciate you boss 💪", "🙏🙏"]),
+                Say::Banter => pick(&mut rng, &["😂😂 Fair", "You can't talk boss 😂", "Haha ok ok 😅"]),
+                Say::Criticise => {
+                    if pl.hidden.personality.temperament < 40 {
+                        pick(&mut rng, &["Could've said that to my face.", "Nice. Very professional.", "Okay."])
+                    } else {
+                        pick(&mut rng, &["Understood. I'll do better.", "Heard you boss.", ""])
+                    }
                 }
+                Say::Neutral => pick(&mut rng, &["👍", "Thanks boss", ""]),
             }
-            Say::Neutral => pick(&mut rng, &["👍", "Thanks boss", ""]),
         };
         if !reply.is_empty() {
             let rid = comment(career, id, p.by, reply.to_string(), Tone::Neutral, minute.saturating_add(12).min(23 * 60 + 59), Some(cid));
@@ -598,7 +659,8 @@ pub fn comment_on(world: &World, career: &mut Career, id: u32, text: &str, say: 
             }
         }
     }
-    Ok(out)
+    said.insert(0, out);
+    Ok(said.join(" "))
 }
 
 /// Likes a comment.
@@ -615,27 +677,13 @@ pub fn like_comment(career: &mut Career, post: u32, comment: u32) -> Result<(), 
 
 /// The human player posts. Returns the new post's id and what it did.
 pub fn post(world: &World, career: &mut Career, kind: OwnKind, text: &str, tags: Vec<Author>, photo: bool) -> Result<(u32, String), String> {
-    let text = text.trim();
-    if text.is_empty() {
-        return Err("Write something first.".into());
-    }
-    if text.chars().count() > 280 {
-        return Err("Keep it under 280 characters.".into());
-    }
+    let text = rules::text_ok(text)?;
+    rules::burst(career)?;
     let minute = crate::career::agenda::minute(career);
-    let lower = text.to_lowercase();
-    // A burst of posts: the club's media officer steps in.
-    let today = career.date;
-    let recent = career.kickfeed.posts.iter().filter(|p| p.by == Author::User && p.deleted.is_none() && p.d == today && minute.abs_diff(p.minute) < 60).count();
-    if recent >= tune::own::BURST() {
-        return Err("The club's media officer asks you to put the phone down for a while: that's a lot of posts in one hour.".into());
-    }
     // Swearing, or going after the referee, makes it a rant.
-    let abuse = crate::talk::abuse::read(text).filter(|a| a.serious());
-    let at_officials = abuse.is_some_and(|a| a.at_officials) || criticises_officials(&lower);
-    let rant = abuse.is_some() || at_officials;
+    let reading = rules::read(text);
     let (pk, tone, imp) = match kind {
-        _ if rant => (K::Rant, Tone::Angry, 7),
+        _ if reading.rant() => (K::Rant, Tone::Angry, 7),
         OwnKind::Status => (K::Status, Tone::Neutral, 4),
         OwnKind::Praise => (K::Praise, Tone::Proud, 5),
         OwnKind::ReplyCritics => (K::ReplyCritics, Tone::Angry, 5),
@@ -662,14 +710,13 @@ pub fn post(world: &World, career: &mut Career, kind: OwnKind, text: &str, tags:
     let id = publish(world, career, d);
     let mut said: Vec<String> = Vec::new();
     let mut rng = crate::rng::Rng::new(career.seed ^ u64::from(id) ^ 0x5eed);
-    let fan = |career: &mut Career, d: i32| career.kickfeed.fan_mood = (i32::from(career.kickfeed.fan_mood) + d).clamp(-100, 100) as i8;
     match kind {
         OwnKind::Praise | OwnKind::Criticise => {
             let (trust, mood) = if kind == OwnKind::Praise { tune::own::PRAISE() } else { tune::own::CRITICISE() };
             for t in &tags {
                 let Some(pid) = own_player(world, career, *t) else { continue };
-                relations::adjust(career, Who::Player(pid), Who::User, i32::from(trust), 0, 0);
-                career.talk.shift_mood(pid, mood);
+                rules::trust(career, *t, i32::from(trust));
+                rules::morale(career, pid, mood);
                 if let Some(pl) = world.player(pid) {
                     if kind == OwnKind::Praise {
                         memory::remember(career, Who::Player(pid), Mem::Praise, &[Who::User], "praised by the boss on Kickfeed", 2, 4);
@@ -695,16 +742,12 @@ pub fn post(world: &World, career: &mut Career, kind: OwnKind, text: &str, tags:
                     format!("{} won't forget being called out in public.", name(world, career, *t))
                 });
             }
-            if kind == OwnKind::Criticise {
-                fan(career, -2);
-            } else {
-                fan(career, 2);
-            }
+            rules::fans(career, if kind == OwnKind::Criticise { -2 } else { 2 });
         }
         OwnKind::Thanks => {
             let recent = career.kickfeed.thanked.is_some_and(|d| d.days_until(career.date) < tune::own::THANKS_EVERY());
             if !recent {
-                fan(career, tune::own::THANKS());
+                rules::fans(career, tune::own::THANKS());
                 career.kickfeed.thanked = Some(career.date);
                 said.push("The fans appreciate it.".into());
             } else {
@@ -713,64 +756,29 @@ pub fn post(world: &World, career: &mut Career, kind: OwnKind, text: &str, tags:
         }
         OwnKind::ReplyCritics => {
             let lands = rng.chance(tune::own::REPLY_LANDS() + f64::from(career.kickfeed.fan_mood) / 300.0);
-            fan(career, if lands { tune::own::REPLY().0 } else { tune::own::REPLY().1 });
+            rules::fans(career, if lands { tune::own::REPLY().0 } else { tune::own::REPLY().1 });
             said.push(if lands { "Your reply landed well." } else { "Your reply backfired: some fans think you can't take criticism." }.into());
         }
         OwnKind::Tease => {
-            fan(career, tune::own::TEASE());
-            career.kickfeed.pledges.push(super::Pledge { post: id, d: career.date, kind: "tease".into(), fixture: None });
-            said.push(format!("The fans are excited. Deliver a signing within {} days or they will remember.", tune::own::TEASE_DAYS()));
+            let open = career.kickfeed.pledges.iter().any(|p| p.kind == "tease");
+            if !open {
+                rules::fans(career, tune::own::TEASE());
+            }
+            rules::pledge_signing(career, id, &mut said);
         }
         OwnKind::Status => {}
     }
     // A public promise to win the next match.
-    if ["we will win", "we'll win", "promise", "guarantee"].iter().any(|w| lower.contains(w)) {
-        if let Some(f) = career.next_fixture().map(|f| f.id) {
-            career.kickfeed.pledges.push(super::Pledge { post: id, d: career.date, kind: "win".into(), fixture: Some(f) });
-            said.push("That reads as a promise to win the next match. The fans will hold you to it.".into());
-        }
+    if reading.promise {
+        rules::pledge_win(career, id, &mut said);
     }
-    // Abuse and attacks on the officials have consequences.
-    if let Some(a) = abuse {
-        fan(career, if a.severe() { -6 } else { -3 });
-        if let Some(cs) = career.clubs.get_mut(&career.club_id) {
-            cs.board_confidence = (cs.board_confidence - if a.severe() { 3.0 } else { 1.5 }).max(0.0);
-        }
-        for t in &tags {
-            if let Some(pid) = own_player(world, career, *t) {
-                relations::adjust(career, Who::Player(pid), Who::User, -12, -6, 0);
-                career.talk.shift_mood(pid, -10);
-                memory::remember(career, Who::Player(pid), Mem::Criticism, &[Who::User], "sworn at by the boss on Kickfeed", -6, 10);
-            }
-        }
-        said.push("The language makes the papers, and the board is not impressed.".into());
-    }
-    if at_officials {
-        let severe = abuse.is_some_and(|a| a.severe() || a.level >= crate::talk::abuse::Level::Abusive);
-        crate::career::confront::charge_words(career, "comments about the officials on Kickfeed", severe);
-        said.push("The competition office has seen it. Expect a misconduct charge.".into());
-    }
-    // Criticising the board in public.
-    if ["board", "owner", "chairman"].iter().any(|w| lower.contains(w))
-        && ["disappoint", "shame", "lack", "no support", "not good enough", "embarrass", "let down"].iter().any(|w| lower.contains(w))
-    {
-        if let Some(cs) = career.clubs.get_mut(&career.club_id) {
-            cs.board_confidence = (cs.board_confidence - tune::own::BOARD_HIT()).max(0.0);
-        }
-        said.push("The board did not enjoy being criticised in public.".into());
-    }
+    // Swearing, the officials and the board.
+    let at: Vec<Author> = tags.iter().copied().filter(|t| own_player(world, career, *t).is_some()).collect();
+    rules::apply_words(world, career, &reading, &at, true, &mut said);
     // Followers.
     let gain = (career.kickfeed.post(id).map(|p| p.fan_likes).unwrap_or(0) / 8).max(10);
     career.kickfeed.followers += gain;
     Ok((id, if said.is_empty() { "Posted.".into() } else { said.join(" ") }))
-}
-
-/// Questioning the officials' honesty or ability in public.
-fn criticises_officials(lower: &str) -> bool {
-    let officials = ["referee", "the ref", "refs", "officials", "linesman", "var ", "var.", "var!", "the var"];
-    let attack = ["cheat", "bent", "corrupt", "biased", "blind", "disgrace", "incompetent", "shocking", "a joke", "robbed", "useless", "clueless", "agenda"];
-    let l = format!("{lower} ");
-    officials.iter().any(|w| l.contains(w)) && attack.iter().any(|w| l.contains(w))
 }
 
 /// Approves a club announcement (or it goes out on its own after a day).
@@ -922,27 +930,25 @@ pub fn set_custom_image(career: &mut Career, post_id: u32, image: Option<String>
     }
 }
 
-/// Quote-post an earlier Kickfeed post (e.g., replying to a rival's banter or amplifying a player's win).
+/// Quote-post an earlier Kickfeed post (replying to a rival's banter or
+/// amplifying a player's win). The same rules as any post of yours: the
+/// length, the burst limit, swearing and the officials, and what it does to
+/// the person quoted counts once per post and inside today's caps.
 pub fn quote_post(world: &World, career: &mut Career, target_id: u32, text: &str, say: Say) -> Result<(u32, String), String> {
     let target = career.kickfeed.post(target_id).cloned().ok_or("Original post not found.")?;
-    let trimmed = text.trim();
-    if trimmed.is_empty() {
-        return Err("Write something to add to your quote-post.".into());
+    if target.deleted.is_some() {
+        return Err("That post was deleted.".into());
     }
-    let tone = match say {
-        Say::Praise | Say::Support => Tone::Proud,
-        Say::Banter => Tone::Funny,
-        Say::Criticise => Tone::Critical,
-        Say::Neutral => Tone::Neutral,
+    let trimmed = rules::text_ok(text)?;
+    rules::burst(career)?;
+    let reading = rules::read(trimmed);
+    let (kind, tone) = match say {
+        _ if reading.rant() => (K::Rant, Tone::Angry),
+        Say::Praise | Say::Support => (K::Praise, Tone::Proud),
+        Say::Banter => (K::Gloat, Tone::Funny),
+        Say::Criticise => (K::ReplyCritics, Tone::Critical),
+        Say::Neutral => (K::Status, Tone::Neutral),
     };
-    let kind = match say {
-        Say::Praise | Say::Support => K::Praise,
-        Say::Banter => K::Gloat,
-        Say::Criticise => K::ReplyCritics,
-        Say::Neutral => K::Status,
-    };
-    let mut tags = vec![target.by];
-    tags.dedup();
     let minute = crate::career::agenda::minute(career);
     let pid = publish(
         world,
@@ -955,7 +961,7 @@ pub fn quote_post(world: &World, career: &mut Career, target_id: u32, text: &str
             tone,
             text: trimmed.to_string(),
             topic: format!("Quoted post #{target_id}"),
-            tags,
+            tags: vec![target.by],
             photo: None,
             importance: 6,
             hint: None,
@@ -967,30 +973,57 @@ pub fn quote_post(world: &World, career: &mut Career, target_id: u32, text: &str
         p.quote_of = Some(target_id);
     }
     let author_name = name(world, career, target.by);
-    let said = match say {
+    let ours = super::club_of(world, career, target.by) == Some(career.club_id);
+    let rival_dig = matches!(target.kind, K::Gloat | K::MindGames) && !ours;
+    let mut said: Vec<String> = Vec::new();
+    match say {
         Say::Praise | Say::Support => {
-            if let Some(who) = target.by.who() {
-                relations::adjust(career, who, Who::User, 4, 2, 0);
+            if rules::once(career, target_id, "quote-praise") {
+                rules::trust(career, target.by, 4);
+                rules::respect(career, target.by, 2);
+                if ours {
+                    rules::fans(career, 2);
+                }
             }
-            career.kickfeed.fan_mood = (career.kickfeed.fan_mood + 2).clamp(-100, 100);
-            format!("Quote-posted {author_name} — fans and the dressing room liked the backing.")
+            said.push(format!("Quote-posted {author_name}: fans and the dressing room liked the backing."));
         }
         Say::Banter => {
-            career.kickfeed.fan_mood = (career.kickfeed.fan_mood + 3).clamp(-100, 100);
-            format!("Quote-posted {author_name} with banter — the timeline is buzzing!")
+            if rival_dig && rules::once(career, target_id, "quote-banter") {
+                rules::fans(career, 3);
+                said.push(format!("Quote-posted {author_name} with banter: the timeline is buzzing!"));
+            } else {
+                said.push(format!("Quote-posted {author_name}."));
+            }
         }
         Say::Criticise => {
-            if let Some(who) = target.by.who() {
-                relations::adjust(career, who, Who::User, -8, -4, 0);
+            rules::trust(career, target.by, -8);
+            rules::respect(career, target.by, -4);
+            if let Some(p) = own_player(world, career, target.by).and_then(|id| world.player(id)) {
+                if rules::once(career, target_id, "quote-criticise") {
+                    memory::remember(career, Who::Player(p.id), Mem::Criticism, &[Who::User], "called out by the boss in a quote-post", -4, 7);
+                    let k = if p.hidden.personality.resilience >= 65 { S::PointToProve } else { S::Frustrated };
+                    crate::career::pds::put(world, career, p, k, 1.0, "called out by you on Kickfeed", Some("you".into()));
+                }
             }
-            format!("Publicly called out {author_name} in a quote-post — expect a sharp reaction.")
+            if rival_dig && rules::once(career, target_id, "reply-dig") {
+                if let Some(club) = super::club_of(world, career, target.by) {
+                    crate::career::pds::put_team(career, club, S::RivalFiredUp, 1.0, "the other manager answered back on Kickfeed");
+                }
+            }
+            said.push(format!("Publicly called out {author_name} in a quote-post: expect a sharp reaction."));
         }
-        Say::Neutral => format!("Quote-posted {author_name}."),
-    };
-    Ok((pid, said))
+        Say::Neutral => said.push(format!("Quote-posted {author_name}.")),
+    }
+    if reading.promise {
+        rules::pledge_win(career, pid, &mut said);
+    }
+    let at: Vec<Author> = [target.by].into_iter().filter(|a| own_player(world, career, *a).is_some()).collect();
+    rules::apply_words(world, career, &reading, &at, true, &mut said);
+    Ok((pid, said.join(" ")))
 }
 
-/// Casts the human player's vote in an interactive Kickfeed fan poll.
+/// Casts the human player's vote in an interactive Kickfeed fan poll. A vote
+/// is one of thousands: it does not move the fan mood.
 pub fn vote_poll(career: &mut Career, post_id: u32, option_idx: usize) -> Result<String, String> {
     let p = career.kickfeed.post_mut(post_id).ok_or("Post not found.")?;
     let poll = p.poll.as_mut().ok_or("This post has no poll.")?;
@@ -1001,12 +1034,20 @@ pub fn vote_poll(career: &mut Career, post_id: u32, option_idx: usize) -> Result
     opt.votes += 1;
     let label = opt.label.clone();
     poll.user_vote = Some(option_idx);
-    career.kickfeed.fan_mood = (career.kickfeed.fan_mood + 1).clamp(-100, 100);
     Ok(format!("Voted for \"{label}\" in the poll."))
 }
 
-/// Manager discipline / intervention directly from a player's risky Kickfeed post.
-pub fn manage_player_post(world: &World, career: &mut Career, post_id: u32, action: &str) -> Result<String, String> {
+/// The kinds of a player's post the manager can act on.
+pub(crate) fn manageable(kind: K) -> bool {
+    matches!(kind, K::NightOut | K::Rant | K::Cryptic | K::Dropped | K::Leak | K::ReplyCritics)
+}
+
+/// Manager discipline straight from a player's risky Kickfeed post: a
+/// private warning, a week's wages (paid to the club, like any fine), or an
+/// order to delete it. The dressing room judges whether it was fair: a fine
+/// for a rant or a tabloid photo is fair; a fine for a cryptic post or a
+/// night out is harsh.
+pub fn manage_player_post(world: &mut World, career: &mut Career, post_id: u32, action: &str) -> Result<String, String> {
     let p = career.kickfeed.post(post_id).cloned().ok_or("Post not found.")?;
     let Author::Player(pid) = p.by else {
         return Err("You can only take social media action on a player's post.".into());
@@ -1014,35 +1055,66 @@ pub fn manage_player_post(world: &World, career: &mut Career, post_id: u32, acti
     if super::club_of(world, career, p.by) != Some(career.club_id) {
         return Err("That player is not at your club.".into());
     }
+    if !career.seat.manager {
+        return Err("The manager deals with discipline.".into());
+    }
+    if p.managed_action.is_some() {
+        return Err("You have already dealt with this post.".into());
+    }
+    if !manageable(p.kind) {
+        return Err("There is nothing in this post to take action over.".into());
+    }
     let pname = world.player(pid).map(|x| x.person.full_name()).unwrap_or_else(|| "The player".into());
+    let serious = matches!(p.kind, K::Rant | K::Leak);
+    let temperament = world.player(pid).map(|x| x.hidden.personality.temperament).unwrap_or(50);
+    let set = |career: &mut Career, what: &str| {
+        if let Some(post) = career.kickfeed.post_mut(post_id) {
+            post.managed_action = Some(what.into());
+        }
+    };
     match action {
         "warn" => {
-            if let Some(post) = career.kickfeed.post_mut(post_id) {
-                post.managed_action = Some("Warned privately".into());
-            }
-            relations::adjust(career, Who::Player(pid), Who::User, -2, 3, 0);
-            career.talk.shift_mood(pid, -2);
+            set(career, "Warned privately");
+            relations::adjust(career, Who::Player(pid), Who::User, -1, 2, 0);
+            career.talk.shift_mood(pid, -1);
             Ok(format!("Warned {pname} privately about his social media conduct."))
         }
         "fine" => {
-            if let Some(post) = career.kickfeed.post_mut(post_id) {
-                post.managed_action = Some("Fined 1 week's wages".into());
+            let wage = world.player(pid).and_then(|x| x.contract.as_ref()).map(|c| c.wage_weekly).unwrap_or(0);
+            set(career, "Fined 1 week's wages");
+            let club = career.club_id;
+            if let Some(cs) = career.clubs.get_mut(&club) {
+                cs.ledger.fines += wage;
             }
-            relations::adjust(career, Who::Player(pid), Who::User, -8, 5, 0);
-            career.talk.shift_mood(pid, -10);
-            career.kickfeed.fan_mood = (career.kickfeed.fan_mood + 2).clamp(-100, 100);
-            Ok(format!("Fined {pname} 1 week's wages for bringing the club into disrepute on Kickfeed."))
+            if let Some(c) = world.clubs.iter_mut().find(|c| c.id == club) {
+                c.finances.balance += wage;
+            }
+            career.extra.discipline.fines += wage;
+            let money = crate::career::market::money(wage);
+            if serious {
+                relations::adjust(career, Who::Player(pid), Who::User, -3, 2, 0);
+                career.talk.shift_mood(pid, -4);
+                career.extra.discipline.standard = (career.extra.discipline.standard + 2.0).min(100.0);
+                if rules::once(career, post_id, "fined") {
+                    crate::career::supporters::nudge_fan_mood(career, 2);
+                }
+                Ok(format!("Fined {pname} a week's wages ({money}) for bringing the club into disrepute. The squad thinks it fair."))
+            } else {
+                relations::adjust(career, Who::Player(pid), Who::User, -8, -2, 0);
+                career.talk.shift_mood(pid, -8 - i32::from(temperament < 40) * 3);
+                memory::remember(career, Who::Player(pid), Mem::Criticism, &[Who::User], "fined a week's wages over a social media post", -4, 7);
+                Ok(format!("Fined {pname} a week's wages ({money}). He thinks that is harsh for a post like that, and the dressing room agrees."))
+            }
         }
         "delete_request" => {
+            set(career, "Ordered deleted");
             if let Some(post) = career.kickfeed.post_mut(post_id) {
-                post.managed_action = Some("Ordered deleted".into());
                 post.deleted = Some(career.date);
             }
-            relations::adjust(career, Who::Player(pid), Who::User, -4, 2, 0);
-            career.talk.shift_mood(pid, -4);
+            relations::adjust(career, Who::Player(pid), Who::User, if serious { -2 } else { -4 }, if serious { 1 } else { 0 }, 0);
+            career.talk.shift_mood(pid, -3);
             Ok(format!("Instructed {pname} to delete the post immediately."))
         }
         _ => Err("Unknown action.".into()),
     }
 }
-

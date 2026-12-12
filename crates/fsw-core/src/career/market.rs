@@ -1706,7 +1706,7 @@ fn complete(world: &mut World, career: &mut Career, deal_id: u32) {
                     7,
                     Some(d.player_id),
                 );
-                career.kickfeed.fan_mood = (i32::from(career.kickfeed.fan_mood) + 8).clamp(-100, 100) as i8;
+                super::supporters::nudge_fan_mood(career, 8);
             }
         }
     }

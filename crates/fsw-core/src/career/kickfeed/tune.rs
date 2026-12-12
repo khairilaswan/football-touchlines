@@ -1,5 +1,6 @@
-//! Every Kickfeed number in one place, for the future tuning file. These are
-//! first values; no balancing pass has been run.
+//! Every Kickfeed number in one place (Developer Studio > Kickfeed).
+//! What your own words and clicks can move in a day is capped in
+//! [`super::led`]'s day knobs, for the classic rules and the AI alike.
 
 /// Posts kept in the save (oldest dropped first; your own are kept longest).
 pub const KEEP_POSTS: usize = 700;
@@ -163,10 +164,14 @@ pub mod own {
         /// Teasing a signing: hype now, and what happens if one arrives (or not) in time.
         pub TEASE_DAYS: i64 = 14;
     }
-    pub const TEASE_KEPT: i32 = 5;
     crate::knobs! {
         KNOBS_2 in "kickfeed.own", group "kickfeed", section "Your own posts";
+        /// A teased signing that arrives in time: fan mood.
+        pub TEASE_KEPT: i32 = 5;
+        /// A teased signing that never comes: fan mood.
         pub TEASE_BROKEN: i32 = -8;
+        /// A public promise ("we will win on Saturday") that is kept.
+        pub PROMISE_KEPT: i32 = 3;
         /// A public promise ("we will win on Saturday") that is broken.
         pub PROMISE_BROKEN: i32 = -6;
         /// Criticising the board or the owner in public: board confidence.

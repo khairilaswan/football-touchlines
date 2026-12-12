@@ -108,14 +108,20 @@ export interface PostView {
   text: string;
   tags: AuthorView[];
   photo: PhotoView | null;
+  /** Only old saves: the uploaded picture kept inline. */
   custom_image?: string | null;
+  /** You uploaded a picture for this post: fetch it with kickfeedApi.upload. */
+  upload?: boolean;
   card: Card | null;
   quote?: QuotePreview | null;
   poll?: Poll | null;
   likes: number;
   liked: boolean;
   liked_by: string[];
+  /** The comments sent (a collapsed card sends only the top two). */
   comments: CommentView[];
+  /** How many comments the post really has. */
+  comment_count?: number;
   importance: number;
   can_ask: boolean;
   asked: boolean;

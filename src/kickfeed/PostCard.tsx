@@ -106,6 +106,31 @@ function ScoreCard({ c }: { c: NonNullable<PostView["card"]> }) {
   );
 }
 
+const uploads = new Map<number, string>();
+
+/** A picture you uploaded: the save keeps only its file name. */
+function Upload({ post }: { post: PostView }) {
+  const [url, setUrl] = useState<string | null>(post.custom_image ?? uploads.get(post.id) ?? null);
+  useEffect(() => {
+    if (post.custom_image || !post.upload || uploads.has(post.id)) return;
+    kickfeedApi
+      .upload(post.id)
+      .then((u) => {
+        if (u) {
+          uploads.set(post.id, u);
+          setUrl(u);
+        }
+      })
+      .catch(() => {});
+  }, [post.id, post.upload, post.custom_image]);
+  if (!url) return null;
+  return (
+    <div className="kf-photo ready">
+      <img src={url} alt="Attached post graphic" />
+    </div>
+  );
+}
+
 function Photo({ post, onChanged }: { post: PostView; onChanged: (p?: PostView) => void }) {
   const ph = post.photo!;
   const [url, setUrl] = useState<string | null>(photos.get(post.id) ?? null);
@@ -244,7 +269,8 @@ export default function PostCard({
   onNotice: (s: string) => void;
   onHashtag?: (tag: string) => void;
 }) {
-  const [open, setOpen] = useState(post.comments.length > 0 && post.comments.length <= 3);
+  const count = post.comment_count ?? post.comments.length;
+  const [open, setOpen] = useState(count > 0 && count <= 3);
   const [all, setAll] = useState(false);
   const [text, setText] = useState("");
   const led = isAiLed();
@@ -337,6 +363,20 @@ export default function PostCard({
   const remove = () => kickfeedApi.remove(post.id).then(() => onChanged());
 
   const shown = all ? post.comments : post.comments.slice(-3);
+  // A collapsed card holds only the top comments: fetch the rest first.
+  const showAll = () => {
+    if (post.comments.length >= count) {
+      setAll(true);
+      return;
+    }
+    kickfeedApi
+      .post(post.id)
+      .then((p) => {
+        onChanged(p);
+        setAll(true);
+      })
+      .catch(() => setAll(true));
+  };
   const likedBy = post.liked_by.slice(0, 2);
   const pollTotal = post.poll ? post.poll.options.reduce((s, o) => s + o.votes, 0) : 0;
 
@@ -372,11 +412,7 @@ export default function PostCard({
         </div>
       )}
       {post.card && <ScoreCard c={post.card} />}
-      {post.custom_image && (
-        <div className="kf-photo ready">
-          <img src={post.custom_image} alt="Attached post graphic" />
-        </div>
-      )}
+      {(post.custom_image || post.upload) && <Upload post={post} />}
       {post.photo && <Photo post={post} onChanged={onChanged} />}
       {post.poll && (
         <div className="kf-poll">
@@ -410,7 +446,7 @@ export default function PostCard({
       {post.managed_action && (
         <div className="kf-managed-badge">⚖️ Club action: {post.managed_action}</div>
       )}
-      {(post.likes > 0 || post.comments.length > 0) && (
+      {(post.likes > 0 || count > 0) && (
         <div className="kf-counts">
           <span>
             {post.likes > 0 && (
@@ -419,9 +455,9 @@ export default function PostCard({
               </>
             )}
           </span>
-          {post.comments.length > 0 && (
+          {count > 0 && (
             <button type="button" className="kf-link" onClick={() => setOpen(!open)}>
-              {post.comments.length} comment{post.comments.length === 1 ? "" : "s"}
+              {count} comment{count === 1 ? "" : "s"}
             </button>
           )}
         </div>
@@ -490,9 +526,9 @@ export default function PostCard({
       )}
       {open && (
         <div className="kf-comments">
-          {post.comments.length > 3 && !all && (
-            <button type="button" className="kf-link more" onClick={() => setAll(true)}>
-              View all {post.comments.length} comments
+          {count > shown.length && !all && (
+            <button type="button" className="kf-link more" onClick={showAll}>
+              View all {count} comments
             </button>
           )}
           {shown.map((c) => (

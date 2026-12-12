@@ -26,7 +26,7 @@ use serde::Serialize;
 use serde_json::{Map, Value};
 
 use super::react::{own_player, Say};
-use super::{handle, name, publish, tune, words, Author, Draft, PostKind as K, Tone, Words};
+use super::{handle, name, publish, words, Author, Draft, PostKind as K, Tone, Words};
 use crate::career::Career;
 use crate::model::{Id, World};
 use crate::pds::Kind as S;
@@ -143,9 +143,9 @@ fn member(world: &World, career: &Career, a: Author, about: Option<Author>) -> M
                 line.push_str(&format!(", {}", crate::talk::events::mood_word(career.talk.mood(i))));
             }
         }
-        if let Some(b) = about.and_then(|b| b.who()).filter(|b| *b != who) {
+        if let Some((ab, b)) = about.and_then(|a| a.who().map(|w| (a, w))).filter(|(_, b)| *b != who) {
             let r = relations::get(world, career, who, b);
-            line.push_str(&format!(", gets on {} with {}", feel(r.trust, r.rivalry), name(world, career, Author::of(b))));
+            line.push_str(&format!(", gets on {} with {}", feel(r.trust, r.rivalry), name(world, career, ab)));
         }
         if who != Who::User {
             let r = relations::get(world, career, who, Who::User);
@@ -405,27 +405,7 @@ fn tone_of(t: &str) -> Option<Tone> {
 
 // ------------------------------------------------------------ caps
 
-/// A change as the model gave it, inside the per-use cap and what is left
-/// of today's cap for this person and change. Records what it used.
-fn take(career: &mut Career, key: &str, x: f64, turn: f64, day: f64, decimals: bool) -> f64 {
-    let today = career.date;
-    let kf = &mut career.kickfeed;
-    if kf.ai_day != Some(today) {
-        kf.ai_day = Some(today);
-        kf.ai_moved.clear();
-    }
-    let so_far = kf.ai_moved.get(key).copied().unwrap_or(0.0);
-    let mut x = x.clamp(-turn, turn);
-    x = x.clamp(-day - so_far, day - so_far);
-    if (so_far >= day && x > 0.0) || (so_far <= -day && x < 0.0) {
-        x = 0.0;
-    }
-    let x = if decimals { (x * 10.0).round() / 10.0 } else { x.round() };
-    if x != 0.0 {
-        *kf.ai_moved.entry(key.to_string()).or_default() += x;
-    }
-    x
-}
+use super::rules::take;
 
 /// What the model may change for one person.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -577,7 +557,7 @@ fn fan_mood(career: &mut Career, x: f64, turn: f64, day: f64, out: &mut Vec<Stri
     if x == 0.0 {
         return;
     }
-    career.kickfeed.fan_mood = (i32::from(career.kickfeed.fan_mood) + x as i32).clamp(-100, 100) as i8;
+    crate::career::supporters::nudge_fan_mood(career, x as i32);
     crate::career::supporters::update_fan_stances(career, career.club_id, x as i32, false, None);
     out.push(if x > 0.0 { "The fans liked that.".into() } else { "The fans did not like that.".into() });
 }
@@ -815,7 +795,8 @@ pub fn apply_comment(world: &World, career: &mut Career, plan: &CommentPlan, tex
     let p = checked(career, plan.post, text)?;
     let minute = crate::career::agenda::minute(career);
     let read_as = ans.word("read_as");
-    let tone = tone_from(read_as.as_deref(), hint);
+    let reading = super::rules::read(text);
+    let tone = if reading.abuse.is_some() { Tone::Angry } else { tone_from(read_as.as_deref(), hint) };
     let cid = super::react::comment(career, plan.post, Author::User, text.trim().to_string(), tone, minute, plan.reply_to).ok_or("That post is gone.")?;
     // Your own comment is not dated on the post's day.
     if let Some(c) = career.kickfeed.post_mut(plan.post).and_then(|x| x.comments.iter_mut().find(|c| c.id == cid)) {
@@ -845,6 +826,9 @@ pub fn apply_comment(world: &World, career: &mut Career, plan: &CommentPlan, tex
         Err(()) => broken = true,
     }
     remember(world, career, plan.speaker, read_as.as_deref());
+    // Swearing and the officials: the same floor as with the AI off.
+    let targets = super::rules::targets(world, career, &p, plan.reply_to, &[]);
+    super::rules::apply_words(world, career, &reading, &targets, false, &mut out);
     // The answer.
     let mut last = cid;
     if let Some(r) = ans.reply() {
@@ -944,13 +928,8 @@ fn kind_hint(k: Option<super::react::OwnKind>) -> &'static str {
 
 /// The plan for an AI-led reading of the human player's own post.
 pub fn post_plan(world: &World, career: &Career, kind: Option<super::react::OwnKind>, text: &str, tags: &[Author], photo: bool) -> Result<PostPlan, String> {
-    let text = text.trim();
-    if text.is_empty() {
-        return Err("Write something first.".into());
-    }
-    if text.chars().count() > 280 {
-        return Err("Keep it under 280 characters.".into());
-    }
+    let text = super::rules::text_ok(text)?;
+    super::rules::burst(career)?;
     let mut people: Vec<Author> = tags.iter().copied().filter(|t| keys_for(world, career, *t).0.len() > 2 || matches!(t, Author::Staff(_))).collect();
     for a in named_in(world, career, text) {
         if !people.contains(&a) {
@@ -1075,10 +1054,13 @@ pub fn apply_post(
     photo: bool,
     ans: &Answer,
 ) -> Result<(u32, Done), String> {
-    let text = text.trim();
+    let text = super::rules::text_ok(text)?;
+    super::rules::burst(career)?;
     let minute = crate::career::agenda::minute(career);
     let read_as = ans.word("read_as");
+    let reading = super::rules::read(text);
     let (pk, tone, imp) = match read_as.as_deref() {
+        _ if reading.rant() => (K::Rant, Tone::Angry, 7),
         Some("praise") => (K::Praise, Tone::Proud, 5),
         Some("thanks") => (K::Thanks, Tone::Happy, 4),
         Some("reply_critics") => (K::ReplyCritics, Tone::Angry, 5),
@@ -1126,16 +1108,8 @@ pub fn apply_post(
                 board(career, x, &mut out);
             }
             match str_of(ch.get("pledge")).map(|s| s.to_lowercase()).as_deref() {
-                Some("win") => {
-                    if let Some(f) = career.next_fixture().map(|f| f.id) {
-                        career.kickfeed.pledges.push(super::Pledge { post: id, d: career.date, kind: "win".into(), fixture: Some(f) });
-                        out.push("That reads as a promise to win the next match. The fans will hold you to it.".into());
-                    }
-                }
-                Some("signing") => {
-                    career.kickfeed.pledges.push(super::Pledge { post: id, d: career.date, kind: "tease".into(), fixture: None });
-                    out.push(format!("The fans expect a signing within {} days.", tune::own::TEASE_DAYS()));
-                }
+                Some("win") => super::rules::pledge_win(career, id, &mut out),
+                Some("signing") => super::rules::pledge_signing(career, id, &mut out),
                 _ => {}
             }
             if let Some(Value::Array(list)) = ch.get("people") {
@@ -1157,6 +1131,10 @@ pub fn apply_post(
     if read_as.as_deref() == Some("thanks") {
         career.kickfeed.thanked = Some(career.date);
     }
+    // Swearing and the officials: the same floor as with the AI off (the
+    // model judges what the board makes of it).
+    let at: Vec<Author> = tags.iter().copied().chain(plan.people.iter().copied()).filter(|a| own_player(world, career, *a).is_some()).collect();
+    super::rules::apply_words(world, career, &reading, &at, false, &mut out);
     // Comments by people who would react.
     let mut n = 0;
     let mut said: Vec<Author> = Vec::new();
@@ -1282,6 +1260,7 @@ pub fn apply_written(world: &World, career: &mut Career, post: u32, ans: Option<
     if p.words != Words::Ai {
         return;
     }
+    let old_tone = p.tone;
     if let Some(t) = ans.tone() {
         // A post the game marked as a cry for help stays sad or cryptic.
         if p.hint.is_none() || matches!(t, Tone::Sad | Tone::Cryptic) {
@@ -1301,6 +1280,9 @@ pub fn apply_written(world: &World, career: &mut Career, post: u32, ans: Option<
             x.with = with;
         }
     }
+    // The first reactions were made for the old words: likes and the
+    // fans' first comments follow the post as it now reads.
+    super::react::after_rewording(world, career, post, old_tone);
 }
 
 // ------------------------------------------------------------ threads
