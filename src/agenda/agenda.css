@@ -576,16 +576,344 @@ button.event-pill { cursor: pointer; }
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 45%, transparent);
 }
 
-.plan-grid th:first-child,
-.plan-grid tbody th {
-  width: 128px;
-  min-width: 128px;
-  white-space: nowrap;
-  vertical-align: middle;
+/* ---- Squad Schedule: V4 Tactical & Presence Strip ---- */
+.v4-schedule-strip {
+  display: grid;
+  grid-template-columns: minmax(260px, 1.35fr) minmax(190px, 0.85fr) minmax(280px, 1.3fr);
+  gap: 12px;
+  margin: 10px 0 12px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: color-mix(in srgb, var(--surface) 88%, transparent);
 }
 
-.plan-grid tbody th .small {
+.v4-strip-block {
+  display: grid;
+  gap: 5px;
+  align-content: start;
+  min-width: 0;
+}
+
+.v4-strip-block + .v4-strip-block {
+  border-left: 1px solid var(--border);
+  padding-left: 14px;
+}
+
+.v4-strip-label {
+  font-size: 10.5px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--muted);
+}
+
+.v4-strip-headline {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.v4-strip-headline strong {
+  font-size: 16px;
+  font-variant-numeric: tabular-nums;
+}
+
+.v4-strip-headline .presence-status {
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.v4-strip-headline .presence-status.is-ok {
+  color: var(--good, #22c55e);
+}
+
+.v4-strip-headline .presence-status.is-excused {
+  color: var(--accent, #38bdf8);
+}
+
+.v4-strip-headline .presence-status.is-warn {
+  color: var(--warn, #f59e0b);
+}
+
+.v4-strip-meta {
+  font-size: 12px;
+  color: var(--muted);
+  line-height: 1.4;
+}
+
+.v4-prep-rows {
+  display: grid;
+  gap: 6px;
+}
+
+.v4-prep-item {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12.5px;
+}
+
+.v4-prep-item strong {
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.v4-drill-compact {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px 12px;
+  font-size: 11.5px;
+}
+
+.v4-drill-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 44px 32px;
+  align-items: center;
+  gap: 6px;
+}
+
+.v4-drill-row .bar {
+  height: 5px;
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--border) 80%, transparent);
+  overflow: hidden;
+  display: block;
+}
+
+.v4-drill-row .bar i {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+}
+
+.v4-drill-row .pct {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+}
+
+/* ---- Squad Schedule: Compact Routine Bar & 1-Hour Stackable Timetable ---- */
+.squad-routine-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px 16px;
+  margin: 10px 0 12px;
+  padding: 9px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: color-mix(in srgb, var(--surface-2, rgba(127, 127, 127, 0.08)) 85%, transparent);
+  font-size: 12.5px;
+}
+
+.squad-routine-rhythm {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.squad-routine-rhythm strong {
+  color: var(--text);
+  font-weight: 600;
+}
+
+table.plan-grid.hourly-grid {
+  table-layout: fixed;
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 3px;
+  margin-bottom: 10px;
+}
+
+table.plan-grid.hourly-grid th:first-child,
+table.plan-grid.hourly-grid tbody th {
+  width: 86px;
+  min-width: 86px;
+  max-width: 86px;
+  padding: 5px 8px;
+  text-align: right;
+  vertical-align: middle;
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+table.plan-grid.hourly-grid thead th {
+  padding: 6px 6px 7px;
+  vertical-align: bottom;
+}
+
+.day-col-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px;
+  font-size: 12px;
+}
+
+.day-col-load {
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+}
+
+table.plan-grid.hourly-grid tr.band-divider td {
+  padding: 4px 10px;
+  font-size: 10.5px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--muted);
+  background: color-mix(in srgb, var(--surface-2, rgba(127, 127, 127, 0.1)) 65%, transparent);
+  border-radius: 5px;
+  text-align: left;
+  font-variant-numeric: tabular-nums;
+}
+
+table.plan-grid.hourly-grid tbody tr td.hourly-cell {
+  padding: 3px 4px;
+  border-radius: 6px;
+  border: 1px solid color-mix(in srgb, var(--border) 80%, transparent);
+  vertical-align: top;
+  transition: border-color 0.12s ease;
+}
+
+table.plan-grid.hourly-grid tbody tr td.hourly-cell.f-fitness {
+  background: color-mix(in srgb, var(--bar-low) 22%, transparent);
+}
+table.plan-grid.hourly-grid tbody tr td.hourly-cell.f-technical {
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+}
+table.plan-grid.hourly-grid tbody tr td.hourly-cell.f-tactical {
+  background: color-mix(in srgb, var(--bar-mid) 22%, transparent);
+}
+table.plan-grid.hourly-grid tbody tr td.hourly-cell.f-meeting {
+  background: color-mix(in srgb, #a855f7 22%, transparent);
+}
+table.plan-grid.hourly-grid tbody tr td.hourly-cell.f-easy {
+  background: color-mix(in srgb, var(--bar-high) 18%, transparent);
+}
+table.plan-grid.hourly-grid tbody tr td.hourly-cell.f-free {
+  background: color-mix(in srgb, var(--accent) 8%, var(--surface));
+  border-style: dashed;
+}
+table.plan-grid.hourly-grid tbody tr td.hourly-cell.f-rest {
+  background: color-mix(in srgb, var(--surface-2) 72%, transparent);
+}
+
+table.plan-grid.hourly-grid tbody tr td.hourly-cell.is-stacked {
+  border-top: 1px dashed color-mix(in srgb, var(--accent) 55%, var(--border));
+}
+
+table.plan-grid.hourly-grid tbody tr td.hourly-cell.is-heavy-stack {
+  border-color: color-mix(in srgb, var(--warn, #f59e0b) 65%, var(--border));
+}
+
+table.plan-grid.hourly-grid tbody tr td.hourly-cell.has-conflict-excused {
+  border-color: color-mix(in srgb, var(--accent) 55%, var(--border));
+}
+
+table.plan-grid.hourly-grid tbody tr td.hourly-cell.has-conflict-unexcused {
+  border-color: color-mix(in srgb, var(--negative, #ef4444) 65%, var(--border));
+}
+
+table.plan-grid.hourly-grid td.hourly-cell select {
+  width: 100%;
+  font-size: 11.5px;
+  padding: 3px 4px;
+  border: none;
+  background: transparent;
+  color: var(--text);
+  cursor: pointer;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.hourly-meta-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  padding: 0 4px 2px;
+  font-size: 10px;
+  line-height: 1.2;
+  font-variant-numeric: tabular-nums;
+}
+
+.hourly-stack-note {
+  color: var(--muted);
+  font-weight: 600;
+}
+
+.hourly-heavy-note {
+  color: var(--warn, #f59e0b);
+  font-weight: 700;
+}
+
+.hourly-conflict-note {
+  display: block;
+  padding: 1px 4px 2px;
+  font-size: 10px;
+  line-height: 1.25;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.hourly-conflict-note.excused {
+  color: var(--accent, #38bdf8);
+}
+
+.hourly-conflict-note.unexcused {
+  color: var(--negative, #ef4444);
+  font-weight: 600;
+}
+
+.cal-run {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.cal-run-time {
+  font-size: 10px;
+  color: var(--muted);
+  flex-shrink: 0;
+}
+
+.cal-conflict-note {
+  font-size: 10px;
+  color: var(--accent, #38bdf8);
+  padding: 1px 4px;
+}
+
+.cal-conflict-note.unexcused {
+  color: var(--negative, #ef4444);
+  font-weight: 600;
+}
+
+@media (max-width: 1080px) {
+  .v4-schedule-strip {
+    grid-template-columns: 1fr;
+  }
+  .v4-strip-block + .v4-strip-block {
+    border-left: none;
+    border-top: 1px solid var(--border);
+    padding-left: 0;
+    padding-top: 10px;
+  }
 }
 

@@ -838,15 +838,17 @@ button.link.name-link:hover { text-decoration: underline; color: var(--accent); 
 .track.meter { display: inline-block; width: 70px; vertical-align: middle; }
 .fill.neg { background: var(--negative); }
 .training-controls { align-items: center; gap: 14px; }
-table.plan-grid { table-layout: fixed; }
-table.plan-grid th, table.plan-grid td { white-space: normal; padding: 5px 6px; }
-table.plan-grid th:first-child { width: 78px; }
-table.plan-grid td.session select { width: 100%; font-size: 12px; padding: 3px 4px; background: transparent; }
+table.plan-grid { table-layout: fixed; width: 100%; border-collapse: separate; border-spacing: 2px; }
+table.plan-grid th, table.plan-grid td { white-space: normal; padding: 5px 6px; overflow: hidden; }
+table.plan-grid th:first-child { width: 92px; min-width: 92px; }
+table.plan-grid td.session select { width: 100%; font-size: 12px; padding: 3px 4px; background: transparent; text-overflow: ellipsis; }
 .day-load .track.meter { width: 100%; margin-top: 4px; }
 .f-fitness { background: color-mix(in srgb, var(--bar-low) 22%, transparent); }
 .f-technical { background: color-mix(in srgb, var(--bar-high) 20%, transparent); }
 .f-tactical { background: color-mix(in srgb, var(--bar-mid) 22%, transparent); }
-.f-easy { background: color-mix(in srgb, var(--accent) 10%, transparent); }
+.f-meeting { background: color-mix(in srgb, #a855f7 20%, transparent); }
+.f-easy { background: color-mix(in srgb, var(--accent) 12%, transparent); }
+.f-free { background: color-mix(in srgb, var(--surface-2) 70%, transparent); border-style: dashed; }
 .f-rest { background: var(--surface-2); }
 .legend .swatch { display: inline-block; width: 12px; height: 12px; border-radius: 3px; vertical-align: -2px; border: 1px solid var(--border); margin-right: 3px; }
 .legend span { margin-right: 14px; }

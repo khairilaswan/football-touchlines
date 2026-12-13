@@ -1,6 +1,19 @@
-import type { DailyBlocks, DayPlan, Session, TeamIntensity, TrainingRules } from "../types";
+import type { DailyBlocks, DayPlan, HourConflict, PresenceSummary, Session, TeamIntensity, TrainingRules } from "../types";
 import type { Attendance, Cadence, Preset, Routine, RoutineCard, RoutineCategory } from "./types";
 import { clockOf } from "./types";
+
+export const HOUR_STARTS: number[] = [
+  9 * 60,
+  10 * 60,
+  11 * 60,
+  12 * 60,
+  13 * 60,
+  14 * 60,
+  15 * 60,
+  16 * 60,
+  18 * 60,
+  19 * 60,
+];
 
 export const DEFAULT_DAILY_BLOCKS: DailyBlocks = {
   morning_start: 9 * 60,
@@ -76,8 +89,8 @@ export const ROUTINE_SECTIONS: RoutineSectionInfo[] = [
   },
   {
     id: "training",
-    title: "Training Ground Visits",
-    subtitle: "Pitch-side presence across the club's daily blocks (09:00–12:00 Morning, 12:00–14:00 Free & easy, 14:00–17:00 Afternoon, optional 18:00–20:00 Extra).",
+    title: "Training Ground Presence",
+    subtitle: "Your daily routine follows the First Team Squad Schedule by default (1-hour stackable modules across morning, midday free & easy, afternoon, and optional extra).",
   },
 ];
 
@@ -176,6 +189,240 @@ const INTENSITY_MULT: Record<TeamIntensity, number> = {
   hard: 1.2,
 };
 
+export function isMeetingSession(s: Session): boolean {
+  return (
+    s === "post_match_review" ||
+    s === "game_plan_meeting" ||
+    s === "squad_meeting" ||
+    s === "staff_briefing"
+  );
+}
+
+export function isActivePlayerSession(s: Session): boolean {
+  return s !== "rest" && s !== "free_easy" && s !== "staff_briefing";
+}
+
+export function isHeavyHourlySession(s: Session): boolean {
+  return (
+    s === "endurance" ||
+    s === "power" ||
+    s === "speed" ||
+    s === "match_practice" ||
+    s === "pressing_drills"
+  );
+}
+
+export function repeatWeight(occurrenceZeroBased: number): number {
+  if (occurrenceZeroBased <= 0) return 1.0;
+  if (occurrenceZeroBased === 1) return 0.75;
+  return 0.55;
+}
+
+export const HOURLY_LOAD_MAP: Record<Session, number> = {
+  rest: 0.0,
+  free_easy: 0.0,
+  staff_briefing: 0.0,
+  post_match_review: 0.1,
+  game_plan_meeting: 0.1,
+  squad_meeting: 0.1,
+  recovery: 0.1,
+  opponent_review: 0.15,
+  team_bonding: 0.2,
+  game_reading: 0.25,
+  set_pieces: 0.4,
+  shape: 0.55,
+  defensive_shape: 0.55,
+  build_up_play: 0.6,
+  attacking_shape: 0.65,
+  ball_mastery: 0.75,
+  finishing: 0.75,
+  defending: 0.8,
+  attacking_play: 0.8,
+  transitions: 0.85,
+  pressing_drills: 0.95,
+  power: 1.0,
+  speed: 1.1,
+  endurance: 1.2,
+  match_practice: 1.2,
+};
+
+export const HOURLY_PRESETS: Record<string, Session[][]> = {
+  standard: [
+    ["recovery", "recovery", "post_match_review", "free_easy", "free_easy", "ball_mastery", "rest", "rest", "rest", "rest"],
+    ["staff_briefing", "shape", "attacking_shape", "free_easy", "free_easy", "finishing", "ball_mastery", "rest", "rest", "rest"],
+    ["endurance", "defensive_shape", "speed", "free_easy", "free_easy", "defending", "transitions", "rest", "team_bonding", "rest"],
+    ["attacking_play", "match_practice", "match_practice", "free_easy", "free_easy", "game_plan_meeting", "set_pieces", "rest", "rest", "rest"],
+    ["shape", "set_pieces", "squad_meeting", "free_easy", "free_easy", "opponent_review", "recovery", "rest", "rest", "rest"],
+    ["recovery", "rest", "rest", "free_easy", "free_easy", "rest", "rest", "rest", "rest", "rest"],
+    ["recovery", "rest", "rest", "free_easy", "free_easy", "rest", "rest", "rest", "rest", "rest"],
+  ],
+  preseason: [
+    ["endurance", "endurance", "recovery", "free_easy", "free_easy", "power", "ball_mastery", "rest", "rest", "rest"],
+    ["speed", "ball_mastery", "pressing_drills", "free_easy", "free_easy", "shape", "recovery", "rest", "recovery", "rest"],
+    ["endurance", "defensive_shape", "speed", "free_easy", "free_easy", "match_practice", "match_practice", "rest", "rest", "rest"],
+    ["power", "shape", "squad_meeting", "free_easy", "free_easy", "attacking_play", "build_up_play", "rest", "team_bonding", "rest"],
+    ["speed", "transitions", "set_pieces", "free_easy", "free_easy", "match_practice", "recovery", "rest", "rest", "rest"],
+    ["endurance", "attacking_play", "game_plan_meeting", "free_easy", "free_easy", "recovery", "rest", "rest", "rest", "rest"],
+    ["recovery", "rest", "rest", "free_easy", "free_easy", "rest", "rest", "rest", "rest", "rest"],
+  ],
+  congested: [
+    ["recovery", "recovery", "post_match_review", "free_easy", "free_easy", "game_reading", "rest", "rest", "rest", "rest"],
+    ["staff_briefing", "shape", "set_pieces", "free_easy", "free_easy", "game_plan_meeting", "recovery", "rest", "rest", "rest"],
+    ["recovery", "rest", "rest", "free_easy", "free_easy", "rest", "rest", "rest", "rest", "rest"],
+    ["recovery", "recovery", "post_match_review", "free_easy", "free_easy", "ball_mastery", "rest", "rest", "rest", "rest"],
+    ["shape", "set_pieces", "game_plan_meeting", "free_easy", "free_easy", "recovery", "rest", "rest", "rest", "rest"],
+    ["recovery", "rest", "rest", "free_easy", "free_easy", "rest", "rest", "rest", "rest", "rest"],
+    ["recovery", "rest", "rest", "free_easy", "free_easy", "rest", "rest", "rest", "rest", "rest"],
+  ],
+  technical: [
+    ["recovery", "ball_mastery", "post_match_review", "free_easy", "free_easy", "ball_mastery", "finishing", "rest", "rest", "rest"],
+    ["staff_briefing", "attacking_play", "build_up_play", "free_easy", "free_easy", "endurance", "ball_mastery", "rest", "rest", "rest"],
+    ["ball_mastery", "defending", "transitions", "free_easy", "free_easy", "finishing", "ball_mastery", "rest", "rest", "rest"],
+    ["finishing", "match_practice", "match_practice", "free_easy", "free_easy", "game_plan_meeting", "set_pieces", "rest", "rest", "rest"],
+    ["attacking_play", "set_pieces", "squad_meeting", "free_easy", "free_easy", "opponent_review", "recovery", "rest", "rest", "rest"],
+    ["recovery", "rest", "rest", "free_easy", "free_easy", "rest", "rest", "rest", "rest", "rest"],
+    ["recovery", "rest", "rest", "free_easy", "free_easy", "rest", "rest", "rest", "rest", "rest"],
+  ],
+  tactical: [
+    ["recovery", "game_reading", "post_match_review", "free_easy", "free_easy", "shape", "rest", "rest", "rest", "rest"],
+    ["staff_briefing", "defensive_shape", "pressing_drills", "free_easy", "free_easy", "build_up_play", "shape", "rest", "rest", "rest"],
+    ["endurance", "defensive_shape", "transitions", "free_easy", "free_easy", "match_practice", "match_practice", "rest", "rest", "rest"],
+    ["attacking_shape", "set_pieces", "game_plan_meeting", "free_easy", "free_easy", "game_reading", "shape", "rest", "team_bonding", "rest"],
+    ["shape", "set_pieces", "squad_meeting", "free_easy", "free_easy", "opponent_review", "recovery", "rest", "rest", "rest"],
+    ["recovery", "rest", "rest", "free_easy", "free_easy", "rest", "rest", "rest", "rest", "rest"],
+    ["recovery", "rest", "rest", "free_easy", "free_easy", "rest", "rest", "rest", "rest", "rest"],
+  ],
+  youth: [
+    ["recovery", "ball_mastery", "post_match_review", "free_easy", "free_easy", "game_reading", "rest", "rest", "rest", "rest"],
+    ["staff_briefing", "finishing", "speed", "free_easy", "free_easy", "ball_mastery", "build_up_play", "rest", "rest", "rest"],
+    ["ball_mastery", "defending", "transitions", "free_easy", "free_easy", "match_practice", "ball_mastery", "rest", "team_bonding", "rest"],
+    ["attacking_play", "match_practice", "squad_meeting", "free_easy", "free_easy", "game_plan_meeting", "set_pieces", "rest", "rest", "rest"],
+    ["game_reading", "set_pieces", "shape", "free_easy", "free_easy", "opponent_review", "recovery", "rest", "rest", "rest"],
+    ["recovery", "rest", "rest", "free_easy", "free_easy", "rest", "rest", "rest", "rest", "rest"],
+    ["recovery", "rest", "rest", "free_easy", "free_easy", "rest", "rest", "rest", "rest", "rest"],
+  ],
+};
+
+export function computeHourlyDayLoad(hours: Session[], extraEnabled = true): { load: number; heavyStackIndices: number[] } {
+  const seen = new Map<Session, number>();
+  let total = 0;
+  let prevHeavy = false;
+  const heavyStackIndices: number[] = [];
+  for (let i = 0; i < hours.length; i++) {
+    const s = !extraEnabled && i >= 8 ? "rest" : hours[i];
+    const base = HOURLY_LOAD_MAP[s] ?? 0;
+    if (base > 0) {
+      const occ = seen.get(s) ?? 0;
+      seen.set(s, occ + 1);
+      total += base * repeatWeight(occ);
+      const heavy = isHeavyHourlySession(s);
+      if (heavy && prevHeavy) {
+        total += 0.25;
+        heavyStackIndices.push(i);
+      }
+      prevHeavy = heavy;
+    } else {
+      prevHeavy = false;
+    }
+  }
+  return { load: Number(total.toFixed(2)), heavyStackIndices };
+}
+
+export function syncSummaryDay(hours: Session[]): Session[] {
+  const pick = (slice: Session[]): Session => {
+    let best: Session = "rest";
+    let bestLoad = -1;
+    for (const s of slice) {
+      if (s === "rest" || s === "free_easy") continue;
+      const l = HOURLY_LOAD_MAP[s] ?? 0;
+      if (l > bestLoad) {
+        best = s;
+        bestLoad = l;
+      }
+    }
+    return best;
+  };
+  return [pick(hours.slice(0, 3)), pick(hours.slice(5, 8)), pick(hours.slice(8, 10))];
+}
+
+export interface HourlyRun {
+  startMin: number;
+  endMin: number;
+  session: Session;
+  count: number;
+  indices: number[];
+}
+
+/** Merge consecutive identical non-rest hourly slots (e.g. 09:00 + 10:00 Recovery -> 09:00–11:00 Recovery (2h)). */
+export function collapseHourlyRuns(hours: Session[], hourStarts: number[] = HOUR_STARTS): HourlyRun[] {
+  const runs: HourlyRun[] = [];
+  for (let i = 0; i < hours.length; i++) {
+    const s = hours[i];
+    if (!s || s === "rest" || s === "free_easy") continue;
+    const startMin = hourStarts[i] ?? (9 + i) * 60;
+    const prev = runs[runs.length - 1];
+    if (prev && prev.session === s && prev.endMin === startMin) {
+      prev.endMin = startMin + 60;
+      prev.count += 1;
+      prev.indices.push(i);
+    } else {
+      runs.push({ startMin, endMin: startMin + 60, session: s, count: 1, indices: [i] });
+    }
+  }
+  return runs;
+}
+
+/** Pure TypeScript mirror of Rust manager presence vs delegation efficiency rules. */
+export function computePresenceSummary(params: {
+  scheduledHours: number;
+  presentHours: number;
+  excusedHours: number;
+  unexcusedHours: number;
+  assistantName: string;
+  assistantRating: number;
+  delegateSchedule: boolean;
+}): PresenceSummary {
+  const { scheduledHours, presentHours, excusedHours, unexcusedHours, assistantName, assistantRating, delegateSchedule } = params;
+  const rating = Math.max(20, Math.min(99, assistantRating));
+  const excusedEff = Math.max(0.76, Math.min(0.90, 0.78 + (0.12 * rating) / 100));
+  const unexcusedEff = Math.max(0.55, Math.min(0.78, 0.55 + (0.23 * rating) / 100));
+  const eff =
+    scheduledHours > 0
+      ? Number(
+          Math.max(
+            0.55,
+            Math.min(1.0, (presentHours + excusedHours * excusedEff + unexcusedHours * unexcusedEff) / scheduledHours),
+          ).toFixed(3),
+        )
+      : 1.0;
+  const unexcusedShare = scheduledHours > 0 ? unexcusedHours / scheduledHours : 0;
+  const trustRisk = unexcusedHours >= 4 && unexcusedShare >= 0.25;
+  let note: string;
+  if (trustRisk) {
+    note = `Missed ${unexcusedHours}h unexcused this week — players expect you on the pitch (risk of trust dip).`;
+  } else if (unexcusedHours > 0) {
+    note = `${assistantName} covered ${unexcusedHours}h while you were away (${Math.round(eff * 100)}% efficiency).`;
+  } else if (excusedHours > 0) {
+    note = `${assistantName} covered ${excusedHours}h during club/media duties (~${Math.round(excusedEff * 100)}% efficiency, no trust penalty).`;
+  } else if (delegateSchedule) {
+    note = `${assistantName} plans the weekly schedule — your pitch attendance still unlocks full 100% session effect.`;
+  } else {
+    note = "Your daily routine follows the First Team squad schedule at 100% pitch presence.";
+  }
+  return {
+    scheduled_hours: scheduledHours,
+    present_hours: presentHours,
+    excused_hours: excusedHours,
+    unexcused_hours: unexcusedHours,
+    efficiency: eff,
+    assistant_name: assistantName,
+    assistant_rating: rating,
+    delegate_schedule: delegateSchedule,
+    trust_risk: trustRisk,
+    note,
+  };
+}
+
 /**
  * Pure TypeScript mirror of `fsw_core::career::training::day_plan` across a 14-day window.
  * Used for deterministic unit testing and interactive browser preview.
@@ -185,12 +432,14 @@ export function computeMicrocycleDays(params: {
   daysCount?: number;
   matches: Record<string, string>; // iso date -> opponent short name
   schedule: Session[][];
+  hourly?: Session[][];
+  conflictsByDate?: Record<string, HourConflict[]>;
   intensity: TeamIntensity;
   rules: TrainingRules;
   dailyBlocks: DailyBlocks;
   sessionLoads: Record<Session, number>;
 }): DayPlan[] {
-  const { startDate, daysCount = 14, matches, schedule, intensity, rules, dailyBlocks, sessionLoads } = params;
+  const { startDate, daysCount = 14, matches, schedule, hourly: hourlyTemplate, conflictsByDate, intensity, rules, dailyBlocks, sessionLoads } = params;
   const r: Required<TrainingRules> = { ...DEFAULT_TRAINING_RULES, ...rules };
   const mult = INTENSITY_MULT[intensity];
   const loadOf = (s: Session) => sessionLoads[s] ?? 0;
@@ -201,7 +450,10 @@ export function computeMicrocycleDays(params: {
     const wd = mondayFirstWeekday(date);
     const base = schedule[wd] ?? ["rest", "rest", "rest"];
     const sessions: Session[] = [base[0] ?? "rest", base[1] ?? "rest", base[2] ?? "rest"];
+    const hourlyBase = hourlyTemplate?.[wd] ?? HOURLY_PRESETS.standard[wd];
+    const hourly: Session[] = [...hourlyBase];
     const changed: [number, string][] = [];
+    const hourlyChanged: [number, string][] = [];
 
     const oppToday = matches[date] ?? null;
     const tomorrow = Boolean(matches[addDaysIso(date, 1)]);
@@ -224,9 +476,17 @@ export function computeMicrocycleDays(params: {
               ? "+2MD"
               : null;
 
-    if (!dailyBlocks.extra_enabled && sessions[2] !== "rest") {
-      sessions[2] = "rest";
-      changed.push([2, "Optional extra block off"]);
+    if (!dailyBlocks.extra_enabled) {
+      if (sessions[2] !== "rest") {
+        sessions[2] = "rest";
+        changed.push([2, "Optional extra block off"]);
+      }
+      for (let i = 8; i < hourly.length; i++) {
+        if (hourly[i] !== "rest") {
+          hourly[i] = "rest";
+          hourlyChanged.push([i, "Optional extra off"]);
+        }
+      }
     }
 
     let restDay = false;
@@ -239,12 +499,24 @@ export function computeMicrocycleDays(params: {
           changed.push([i, "Match day"]);
         }
       }
+      for (let i = 0; i < hourly.length; i++) {
+        if ((HOURLY_LOAD_MAP[hourly[i]] ?? 0) > 0.35 || (i >= 5 && hourly[i] !== "rest" && hourly[i] !== "free_easy")) {
+          hourly[i] = "rest";
+          hourlyChanged.push([i, "Match day"]);
+        }
+      }
     } else if (r.microcycle_auto && twoAfter && !nextWithin3 && !after && r.auto_rest_day) {
       restDay = true;
       for (let i = 0; i < 3; i++) {
         if (sessions[i] !== "rest") {
           sessions[i] = "rest";
           changed.push([i, "Squad rest day (+2MD)"]);
+        }
+      }
+      for (let i = 0; i < hourly.length; i++) {
+        if (hourly[i] !== "rest" && hourly[i] !== "free_easy") {
+          hourly[i] = "rest";
+          hourlyChanged.push([i, "Squad rest day (+2MD)"]);
         }
       }
     } else {
@@ -259,6 +531,22 @@ export function computeMicrocycleDays(params: {
             sessions[1] = "game_reading";
             changed.push([1, "Post-match video & light work (+1MD)"]);
           }
+          for (let i = 0; i < 2; i++) {
+            if (hourly[i] !== "recovery" && hourly[i] !== "rest" && hourly[i] !== "free_easy") {
+              hourly[i] = "recovery";
+              hourlyChanged.push([i, "Starters recover (+1MD)"]);
+            }
+          }
+          if (hourly[2] !== "post_match_review") {
+            hourly[2] = "post_match_review";
+            hourlyChanged.push([2, "Post-match review (+1MD)"]);
+          }
+          for (let i = 5; i < 8; i++) {
+            if ((HOURLY_LOAD_MAP[hourly[i]] ?? 0) > 0.65) {
+              hourly[i] = "game_reading";
+              hourlyChanged.push([i, "Light afternoon (+1MD)"]);
+            }
+          }
         }
       }
       if (tomorrow && r.ease_before_match) {
@@ -272,19 +560,45 @@ export function computeMicrocycleDays(params: {
           sessions[1] = "set_pieces";
           changed.push([1, "Pre-match set pieces (-1MD)"]);
         }
+        for (let i = 0; i < hourly.length; i++) {
+          if ((HOURLY_LOAD_MAP[hourly[i]] ?? 0) > 0.85) {
+            hourly[i] = "shape";
+            hourlyChanged.push([i, "Matchday -1 sharpness"]);
+          }
+        }
+        if (r.microcycle_auto && !hourly.includes("set_pieces") && hourly[1] !== "rest") {
+          hourly[1] = "set_pieces";
+          hourlyChanged.push([1, "Pre-match set pieces (-1MD)"]);
+        }
       } else if (r.microcycle_auto && inTwo && !after) {
         if (!sessions.includes("opponent_review") && sessions[1] !== "rest") {
           sessions[1] = "opponent_review";
           changed.push([1, "Opponent scouting & prep (-2MD)"]);
         }
+        if (!hourly.includes("game_plan_meeting") && !hourly.includes("opponent_review")) {
+          hourly[5] = "game_plan_meeting";
+          hourlyChanged.push([5, "Opponent scouting & game plan (-2MD)"]);
+        }
       }
-      if (r.microcycle_auto && congested && r.auto_trim_congested && !tomorrow && !after && loadOf(sessions[1]) >= 2.2) {
-        sessions[1] = "recovery";
-        changed.push([1, "Auto-trimmed (congested week)"]);
+      if (r.microcycle_auto && congested && r.auto_trim_congested && !tomorrow && !after) {
+        if (loadOf(sessions[1]) >= 2.2) {
+          sessions[1] = "recovery";
+          changed.push([1, "Auto-trimmed (congested week)"]);
+        }
+        for (let i = 5; i < hourly.length; i++) {
+          if (isHeavyHourlySession(hourly[i])) {
+            hourly[i] = "recovery";
+            hourlyChanged.push([i, "Auto-trimmed (congested week)"]);
+          }
+        }
       }
     }
 
-    const load = Number((sessions.reduce((acc, s) => acc + loadOf(s), 0) * mult).toFixed(2));
+    const baseLoad = hourlyTemplate
+      ? computeHourlyDayLoad(hourly, dailyBlocks.extra_enabled).load
+      : sessions.reduce((acc, s) => acc + loadOf(s), 0);
+    const load = Number((baseLoad * mult).toFixed(2));
+    const activeConflicts = (conflictsByDate?.[date] ?? []).filter((c) => isActivePlayerSession(hourly[c.hour_idx] ?? "rest"));
     out.push({
       date,
       sessions,
@@ -296,6 +610,9 @@ export function computeMicrocycleDays(params: {
       non_starter_topup: nonStarterTopup,
       rest_day: restDay,
       congested,
+      hourly,
+      hourly_changed: hourlyChanged,
+      conflicts: activeConflicts,
     });
   }
   return out;
@@ -322,6 +639,11 @@ export const SESSION_LOAD_MAP: Record<Session, number> = {
   pressing_drills: 2.4,
   build_up_play: 1.5,
   transitions: 2.2,
+  free_easy: 0.0,
+  post_match_review: 0.2,
+  game_plan_meeting: 0.2,
+  squad_meeting: 0.2,
+  staff_briefing: 0.0,
 };
 
 /** Default manager routine cards for browser preview & deterministic unit testing. */

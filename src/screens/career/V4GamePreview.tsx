@@ -39,31 +39,46 @@ import TrainingPanel from "./TrainingPanel";
 import {
   DEFAULT_DAILY_BLOCKS,
   DEFAULT_TRAINING_RULES,
+  HOURLY_LOAD_MAP,
+  HOURLY_PRESETS,
+  HOUR_STARTS,
   SESSION_LOAD_MAP,
   applyPresetToCards,
   buildManagerRoutineCards,
   computeMicrocycleDays,
+  computePresenceSummary,
   patchRoutineCard,
+  syncSummaryDay,
 } from "../../agenda/routineHelpers";
 import type { Tab } from "./CareerScreen";
 import { backdropForTab } from "./v4BroadcastHelpers";
 
 const PREVIEW_SESSIONS: SessionInfo[] = [
-  { session: "rest", name: "Rest", description: "No training. Players recover at the normal rate.", load: 0.0, units: [] },
-  { session: "recovery", name: "Recovery", description: "Pool, stretching and massage. Restores condition faster than rest.", load: 0.2, units: [] },
-  { session: "endurance", name: "Endurance", description: "Long runs and intervals.", load: 3.0, units: [] },
-  { session: "power", name: "Power", description: "Gym and contact work.", load: 2.5, units: [] },
-  { session: "speed", name: "Speed", description: "Sprints and agility ladders.", load: 2.8, units: [] },
-  { session: "ball_mastery", name: "Ball mastery", description: "Touch, passing and close control.", load: 2.0, units: [] },
-  { session: "finishing", name: "Finishing", description: "Shooting, heading and shot-stopping.", load: 2.0, units: [] },
-  { session: "defending", name: "Defending", description: "Tackling, marking and positioning.", load: 2.0, units: [] },
-  { session: "attacking_play", name: "Attacking play", description: "Movement, crossing and final passes.", load: 2.0, units: [] },
-  { session: "shape", name: "Team shape", description: "Walk-throughs of the team's formation.", load: 1.4, units: [] },
-  { session: "game_reading", name: "Game reading", description: "Video and scenario work.", load: 0.6, units: [] },
-  { session: "set_pieces", name: "Set pieces", description: "Corners and free kicks.", load: 1.0, units: [] },
-  { session: "match_practice", name: "Practice match", description: "Eleven against eleven.", load: 3.0, units: [] },
-  { session: "opponent_review", name: "Opponent review", description: "Study of the next opponent.", load: 0.4, units: [] },
-  { session: "team_bonding", name: "Team bonding", description: "Light social session.", load: 0.5, units: [] },
+  { session: "rest", name: "Rest", description: "No training. Players recover at the normal rate.", load: HOURLY_LOAD_MAP.rest, units: [] },
+  { session: "free_easy", name: "Free & easy", description: "Midday break for lunch, hydration, physio checks and 1-on-1 chats.", load: HOURLY_LOAD_MAP.free_easy, units: [] },
+  { session: "recovery", name: "Recovery", description: "Pool, stretching and massage. Restores condition faster than rest.", load: HOURLY_LOAD_MAP.recovery, units: [] },
+  { session: "endurance", name: "Endurance", description: "Long runs and intervals.", load: HOURLY_LOAD_MAP.endurance, units: [] },
+  { session: "power", name: "Power", description: "Gym and contact work.", load: HOURLY_LOAD_MAP.power, units: [] },
+  { session: "speed", name: "Speed", description: "Sprints and agility ladders.", load: HOURLY_LOAD_MAP.speed, units: [] },
+  { session: "ball_mastery", name: "Ball mastery", description: "Touch, passing and close control.", load: HOURLY_LOAD_MAP.ball_mastery, units: [] },
+  { session: "finishing", name: "Finishing", description: "Shooting, heading and shot-stopping.", load: HOURLY_LOAD_MAP.finishing, units: [] },
+  { session: "defending", name: "Defending", description: "Tackling, marking and positioning.", load: HOURLY_LOAD_MAP.defending, units: [] },
+  { session: "attacking_play", name: "Attacking play", description: "Movement, crossing and final passes.", load: HOURLY_LOAD_MAP.attacking_play, units: [] },
+  { session: "shape", name: "Team shape", description: "Walk-throughs of the team's formation.", load: HOURLY_LOAD_MAP.shape, units: [] },
+  { session: "attacking_shape", name: "Attacking shape", description: "Movement and patterns in possession.", load: HOURLY_LOAD_MAP.attacking_shape, units: [] },
+  { session: "defensive_shape", name: "Defensive shape", description: "Holding compact lines without the ball.", load: HOURLY_LOAD_MAP.defensive_shape, units: [] },
+  { session: "pressing_drills", name: "Pressing drills", description: "Pressing triggers and coordinated traps.", load: HOURLY_LOAD_MAP.pressing_drills, units: [] },
+  { session: "build_up_play", name: "Build-up play", description: "Playing cleanly out from the back.", load: HOURLY_LOAD_MAP.build_up_play, units: [] },
+  { session: "transitions", name: "Transitions", description: "Counter-pressing and quick breaks on turnovers.", load: HOURLY_LOAD_MAP.transitions, units: [] },
+  { session: "game_reading", name: "Game reading", description: "Video and scenario work.", load: HOURLY_LOAD_MAP.game_reading, units: [] },
+  { session: "set_pieces", name: "Set pieces", description: "Corners and free kicks.", load: HOURLY_LOAD_MAP.set_pieces, units: [] },
+  { session: "match_practice", name: "Practice match", description: "Eleven against eleven.", load: HOURLY_LOAD_MAP.match_practice, units: [] },
+  { session: "opponent_review", name: "Opponent review", description: "Study of the next opponent.", load: HOURLY_LOAD_MAP.opponent_review, units: [] },
+  { session: "team_bonding", name: "Team bonding", description: "Light social session.", load: HOURLY_LOAD_MAP.team_bonding, units: [] },
+  { session: "post_match_review", name: "Post-match review", description: "Video debrief of the previous match (+1MD).", load: HOURLY_LOAD_MAP.post_match_review, units: [] },
+  { session: "game_plan_meeting", name: "Game-plan meeting", description: "Opponent scouting and tactical game plan (-2/-1MD).", load: HOURLY_LOAD_MAP.game_plan_meeting, units: [] },
+  { session: "squad_meeting", name: "Squad meeting", description: "Dressing-room check-in to rally morale and standards.", load: HOURLY_LOAD_MAP.squad_meeting, units: [] },
+  { session: "staff_briefing", name: "Staff briefing", description: "Coaches, physios and analysts align workload and availability.", load: HOURLY_LOAD_MAP.staff_briefing, units: [] },
 ];
 
 const PREVIEW_SCHEDULE_PRESETS: Record<string, Session[][]> = {
@@ -509,6 +524,7 @@ export default function V4GamePreview({ onBackToThemeLab }: { onBackToThemeLab: 
   const [dailyBlocks, setDailyBlocks] = useState<DailyBlocks>(DEFAULT_DAILY_BLOCKS);
   const [trainingPlanKey, setTrainingPlanKey] = useState<string | null>("standard");
   const [trainingSchedule, setTrainingSchedule] = useState<Session[][]>(() => PREVIEW_SCHEDULE_PRESETS.standard.map((d) => [...d]));
+  const [trainingHourly, setTrainingHourly] = useState<Session[][]>(() => HOURLY_PRESETS.standard.map((d) => [...d]));
   const [trainingIntensity, setTrainingIntensity] = useState<TeamIntensity>("normal");
   const [trainingRules, setTrainingRules] = useState<TrainingRules>(DEFAULT_TRAINING_RULES);
   const [trainingDelegate, setTrainingDelegate] = useState(false);
@@ -529,27 +545,51 @@ export default function V4GamePreview({ onBackToThemeLab }: { onBackToThemeLab: 
   );
 
   const previewTrainingView = useMemo<TrainingView>(() => {
+    const conflictsByDate = {
+      "2026-03-20": [{ hour_idx: 5, reason: "Pre-match press", excused: true }],
+    };
     const days = computeMicrocycleDays({
       startDate: "2026-03-14",
       daysCount: 14,
       matches: PREVIEW_MATCHES,
       schedule: trainingSchedule,
+      hourly: trainingHourly,
+      conflictsByDate,
       intensity: trainingIntensity,
       rules: trainingRules,
       dailyBlocks,
       sessionLoads: SESSION_LOAD_MAP,
     });
+    const presence = computePresenceSummary({
+      scheduledHours: 18,
+      presentHours: 17,
+      excusedHours: 1,
+      unexcusedHours: 0,
+      assistantName: "Marco Silva",
+      assistantRating: 82,
+      delegateSchedule: trainingDelegate,
+    });
     return {
       editable: true,
       delegate: trainingDelegate,
       plan: trainingPlanKey,
-      plan_name: trainingPlanKey === "congested" ? "Busy fixture list" : trainingPlanKey === "tactical" ? "Tactical focus" : trainingPlanKey === "standard" ? "Standard week" : "Custom plan",
+      plan_name:
+        trainingPlanKey === "congested"
+          ? "Busy fixture list"
+          : trainingPlanKey === "tactical"
+            ? "Tactical focus"
+            : trainingPlanKey === "standard"
+              ? "Standard week"
+              : "Custom schedule",
       presets: [
-        ["standard", "Standard week", "A balanced week of fitness, ball work and tactics."],
-        ["congested", "Busy fixture list", "Light sessions for weeks with two or more matches."],
-        ["tactical", "Tactical focus", "Shape, game reading and set pieces."],
+        ["standard", "Standard week", "A balanced week of 1-hour fitness, ball work, tactics and meetings."],
+        ["congested", "Busy fixture list", "Light sessions and recovery for weeks with two or more matches."],
+        ["tactical", "Tactical focus", "Shape, pressing, game reading and set pieces."],
       ],
       schedule: trainingSchedule,
+      hourly: trainingHourly,
+      hour_starts: HOUR_STARTS,
+      presence,
       intensity: trainingIntensity,
       rules: trainingRules,
       daily_blocks: dailyBlocks,
@@ -576,7 +616,7 @@ export default function V4GamePreview({ onBackToThemeLab }: { onBackToThemeLab: 
       capacity: 80,
       learning: 1.08,
     };
-  }, [trainingSchedule, trainingIntensity, trainingRules, dailyBlocks, trainingDelegate, trainingPlanKey]);
+  }, [trainingSchedule, trainingHourly, trainingIntensity, trainingRules, dailyBlocks, trainingDelegate, trainingPlanKey]);
 
   const handlePreviewTrainingChange = (c: TrainingChange) => {
     if (c.kind === "daily_blocks") {
@@ -590,9 +630,22 @@ export default function V4GamePreview({ onBackToThemeLab }: { onBackToThemeLab: 
     } else if (c.kind === "preset" && PREVIEW_SCHEDULE_PRESETS[c.key]) {
       setTrainingPlanKey(c.key);
       setTrainingSchedule(PREVIEW_SCHEDULE_PRESETS[c.key].map((d) => [...d]));
+      if (HOURLY_PRESETS[c.key]) {
+        setTrainingHourly(HOURLY_PRESETS[c.key].map((d) => [...d]));
+      }
       setTrainingDelegate(false);
     } else if (c.kind === "session") {
       setTrainingSchedule((prev) => prev.map((row, di) => (di === c.day ? row.map((s, si) => (si === c.slot ? c.session : s)) : row)));
+      setTrainingPlanKey(null);
+      setTrainingDelegate(false);
+    } else if (c.kind === "hourly_session") {
+      setTrainingHourly((prev) => {
+        const next = prev.map((row, di) => (di === c.day ? row.map((s, hi) => (hi === c.hour_idx ? c.session : s)) : row));
+        setTrainingSchedule((oldSched) =>
+          oldSched.map((row, di) => (di === c.day ? syncSummaryDay(next[di]) : row)),
+        );
+        return next;
+      });
       setTrainingPlanKey(null);
       setTrainingDelegate(false);
     }
@@ -685,7 +738,7 @@ export default function V4GamePreview({ onBackToThemeLab }: { onBackToThemeLab: 
                         ["tactics", "Tactics"],
                         ["transfers", "Transfers"],
                         ["competitions", "Competitions"],
-                        ["training", "Training"],
+                        ["training", "Squad Schedule"],
                         ["squad", "Squad"],
                       ] as [Tab, string][]
                     ).map(([id, label]) => (

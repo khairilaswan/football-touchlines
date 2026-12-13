@@ -3,14 +3,19 @@ import assert from "node:assert/strict";
 import {
   DEFAULT_DAILY_BLOCKS,
   DEFAULT_TRAINING_RULES,
+  HOURLY_PRESETS,
   SESSION_LOAD_MAP,
   applyPresetToCards,
   buildManagerRoutineCards,
   cadenceSummaryText,
+  collapseHourlyRuns,
+  computeHourlyDayLoad,
   computeMicrocycleDays,
+  computePresenceSummary,
   formatBlockRange,
   groupRoutineCards,
   patchRoutineCard,
+  repeatWeight,
   validateDailyBlocks,
 } from "./routineHelpers";
 import type { Session } from "../types";
@@ -125,6 +130,7 @@ test("computeMicrocycleDays applies MD, +1MD recovery + non-starter top-up, +2MD
     daysCount: 10,
     matches: { "2026-03-15": "MRY", "2026-03-22": "AVL" },
     schedule: STANDARD_SCHEDULE,
+    hourly: HOURLY_PRESETS.standard,
     intensity: "normal",
     rules: DEFAULT_TRAINING_RULES,
     dailyBlocks: DEFAULT_DAILY_BLOCKS,
@@ -141,12 +147,13 @@ test("computeMicrocycleDays applies MD, +1MD recovery + non-starter top-up, +2MD
   assert.equal(md.md_tag, "MD");
   assert.equal(md.match_today, "MRY");
 
-  // Mon 2026-03-16 = +1MD (starters recover + non-starters sharpness top-up)
+  // Mon 2026-03-16 = +1MD (starters recover 2h + post-match review + non-starters sharpness top-up)
   const plus1 = byDate.get("2026-03-16")!;
   assert.equal(plus1.md_tag, "+1MD");
   assert.equal(plus1.after_match, true);
   assert.equal(plus1.non_starter_topup, true);
   assert.equal(plus1.sessions[0], "recovery");
+  assert.deepEqual(plus1.hourly?.slice(0, 5), ["recovery", "recovery", "post_match_review", "free_easy", "free_easy"]);
 
   // Tue 2026-03-17 = +2MD (auto squad rest day since next match is 5 days away)
   const plus2 = byDate.get("2026-03-17")!;
@@ -154,23 +161,24 @@ test("computeMicrocycleDays applies MD, +1MD recovery + non-starter top-up, +2MD
   assert.equal(plus2.rest_day, true);
   assert.deepEqual(plus2.sessions, ["rest", "rest", "rest"]);
 
-  // Wed 2026-03-18: optional extra slot (team_bonding) is suppressed when extra_enabled is false
+  // Wed 2026-03-18: optional extra hours (18:00, 19:00) are suppressed when extra_enabled is false
   const wed = byDate.get("2026-03-18")!;
   assert.equal(wed.sessions[2], "rest");
+  assert.equal(wed.hourly?.[8], "rest");
 
-  // Fri 2026-03-20 = -2MD (Opponent review injected)
+  // Fri 2026-03-20 = -2MD (Opponent review / game plan injected)
   const minus2 = byDate.get("2026-03-20")!;
   assert.equal(minus2.md_tag, "-2MD");
   assert.ok(minus2.sessions.includes("opponent_review"));
 });
 
 test("computeMicrocycleDays respects optional extra_enabled toggle and congested-week auto-trim", () => {
-  // Congested week: matches on 2026-03-21 (Sat) and 2026-03-24 (Tue) -> Wed 2026-03-18 is in 7d window if another match is 2026-03-15
   const daysExtraOn = computeMicrocycleDays({
     startDate: "2026-03-15",
     daysCount: 10,
     matches: { "2026-03-15": "MRY", "2026-03-19": "BAR", "2026-03-22": "AVL" },
     schedule: STANDARD_SCHEDULE,
+    hourly: HOURLY_PRESETS.standard,
     intensity: "normal",
     rules: DEFAULT_TRAINING_RULES,
     dailyBlocks: { ...DEFAULT_DAILY_BLOCKS, extra_enabled: true },
@@ -178,13 +186,91 @@ test("computeMicrocycleDays respects optional extra_enabled toggle and congested
   });
 
   const byDate = new Map(daysExtraOn.map((d) => [d.date, d]));
-  // Tue 2026-03-17 is +2MD after 15th, BUT match on 19th is only 2 days away -> NO rest day, becomes -2MD!
   const tue = byDate.get("2026-03-17")!;
   assert.equal(tue.rest_day, false);
   assert.equal(tue.md_tag, "-2MD");
   assert.equal(tue.congested, true);
 
-  // Wed 2026-03-18 has extra_enabled=true so slot 2 team_bonding stays intact
+  // Wed 2026-03-18 has extra_enabled=true so 18:00 team_bonding stays intact
   const wed = byDate.get("2026-03-18")!;
   assert.equal(wed.sessions[2], "team_bonding");
+  assert.equal(wed.hourly?.[8], "team_bonding");
+});
+
+test("1-hour stackable modules apply diminishing returns on repeats and flag back-to-back heavy physical strain", () => {
+  assert.equal(repeatWeight(0), 1.0);
+  assert.equal(repeatWeight(1), 0.75);
+  assert.equal(repeatWeight(2), 0.55);
+
+  // Monday stack: 09:00 Recovery, 10:00 Recovery, 11:00 Post-match review, 12:00 & 13:00 Free & easy
+  const mon: Session[] = ["recovery", "recovery", "post_match_review", "free_easy", "free_easy", "rest", "rest", "rest", "rest", "rest"];
+  const monRes = computeHourlyDayLoad(mon, false);
+  // 0.1 * 1.0 + 0.1 * 0.75 + 0.1 * 1.0 = 0.275 -> 0.28
+  assert.equal(monRes.load, 0.28);
+  assert.deepEqual(monRes.heavyStackIndices, []);
+
+  // Adjacent identical modules collapse cleanly for summary timelines
+  const runs = collapseHourlyRuns(mon);
+  assert.equal(runs.length, 2);
+  assert.equal(runs[0].session, "recovery");
+  assert.equal(runs[0].count, 2);
+  assert.equal(runs[0].startMin, 9 * 60);
+  assert.equal(runs[0].endMin, 11 * 60);
+  assert.equal(runs[1].session, "post_match_review");
+
+  // Back-to-back heavy physical drills (Endurance at 09:00 + Speed at 10:00) trigger surcharge & warning index
+  const heavyDay: Session[] = ["endurance", "speed", "rest", "free_easy", "free_easy", "rest", "rest", "rest", "rest", "rest"];
+  const heavyRes = computeHourlyDayLoad(heavyDay, false);
+  // 1.2 + 1.1 + 0.25 surcharge = 2.55
+  assert.equal(heavyRes.load, 2.55);
+  assert.deepEqual(heavyRes.heavyStackIndices, [1]);
+
+  // Separating Endurance and Speed with Defensive Shape removes the consecutive heavy surcharge
+  const smartWed: Session[] = ["endurance", "defensive_shape", "speed", "free_easy", "free_easy", "rest", "rest", "rest", "rest", "rest"];
+  const wedRes = computeHourlyDayLoad(smartWed, false);
+  assert.deepEqual(wedRes.heavyStackIndices, []);
+});
+
+test("manager presence vs delegation: full attendance = 100%, excused duties avoid trust penalty, chronic unexcused absence triggers trust risk", () => {
+  // Delegating schedule planning while attending pitch still gives 100% efficiency
+  const delegatedPresent = computePresenceSummary({
+    scheduledHours: 16,
+    presentHours: 16,
+    excusedHours: 0,
+    unexcusedHours: 0,
+    assistantName: "Marco Silva",
+    assistantRating: 75,
+    delegateSchedule: true,
+  });
+  assert.equal(delegatedPresent.efficiency, 1.0);
+  assert.equal(delegatedPresent.trust_risk, false);
+  assert.match(delegatedPresent.note, /plans the weekly schedule/i);
+
+  // Excused club duties (press conference / board meeting): ~87% coverage on missed hours, ZERO trust risk
+  const excusedOnly = computePresenceSummary({
+    scheduledHours: 16,
+    presentHours: 12,
+    excusedHours: 4,
+    unexcusedHours: 0,
+    assistantName: "Marco Silva",
+    assistantRating: 75,
+    delegateSchedule: false,
+  });
+  assert.ok(excusedOnly.efficiency > 0.94 && excusedOnly.efficiency < 1.0);
+  assert.equal(excusedOnly.trust_risk, false);
+  assert.match(excusedOnly.note, /no trust penalty/i);
+
+  // Chronic unexcused absence (5 of 16 hours = 31% >= 25% and >= 4h): lower efficiency + trust_risk true
+  const chronicAbsent = computePresenceSummary({
+    scheduledHours: 16,
+    presentHours: 11,
+    excusedHours: 0,
+    unexcusedHours: 5,
+    assistantName: "Marco Silva",
+    assistantRating: 75,
+    delegateSchedule: true,
+  });
+  assert.ok(chronicAbsent.efficiency < excusedOnly.efficiency);
+  assert.equal(chronicAbsent.trust_risk, true);
+  assert.match(chronicAbsent.note, /trust dip/i);
 });

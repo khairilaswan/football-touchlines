@@ -38,6 +38,21 @@ use super::Career;
 
 pub const DAYS: usize = 7;
 pub const SLOTS: usize = 3;
+/// Ten 1-hour stackable modules per day: 09:00–11:00 (Morning), 12:00–13:00 (Midday Free & Easy),
+/// 14:00–16:00 (Afternoon), and 18:00–19:00 (Optional Extra).
+pub const HOURLY_SLOTS: usize = 10;
+pub const HOUR_STARTS: [u16; HOURLY_SLOTS] = [
+    9 * 60,
+    10 * 60,
+    11 * 60,
+    12 * 60,
+    13 * 60,
+    14 * 60,
+    15 * 60,
+    16 * 60,
+    18 * 60,
+    19 * 60,
+];
 /// Weekly reports kept for the report tab.
 const REPORTS_KEPT: usize = 12;
 const PHYSICAL: [&str; 7] = ["pace", "acceleration", "stamina", "strength", "agility", "jumping", "balance"];
@@ -212,6 +227,16 @@ pub enum Session {
     BuildUpPlay,
     /// The seconds after winning or losing the ball.
     Transitions,
+    /// Midday free & easy block (lunch, recovery, physio checks & 1-on-1 talks).
+    FreeEasy,
+    /// Post-match video debrief meeting (+1MD).
+    PostMatchReview,
+    /// Opponent scouting & tactical game-plan meeting (-2/-1MD).
+    GamePlanMeeting,
+    /// Squad dressing-room check-in meeting.
+    SquadMeeting,
+    /// Coaching, medical & analyst staff briefing.
+    StaffBriefing,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -266,8 +291,9 @@ impl Unit {
 }
 
 impl Session {
-    pub const ALL: [Session; 20] = [
+    pub const ALL: [Session; 25] = [
         Session::Rest,
+        Session::FreeEasy,
         Session::Recovery,
         Session::Endurance,
         Session::Power,
@@ -287,11 +313,16 @@ impl Session {
         Session::PressingDrills,
         Session::BuildUpPlay,
         Session::Transitions,
+        Session::PostMatchReview,
+        Session::GamePlanMeeting,
+        Session::SquadMeeting,
+        Session::StaffBriefing,
     ];
 
     pub fn name(self) -> &'static str {
         match self {
             Session::Rest => "Rest",
+            Session::FreeEasy => "Free & easy",
             Session::Recovery => "Recovery",
             Session::Endurance => "Endurance",
             Session::Power => "Power",
@@ -311,12 +342,17 @@ impl Session {
             Session::PressingDrills => "Pressing drills",
             Session::BuildUpPlay => "Build-up play",
             Session::Transitions => "Transitions",
+            Session::PostMatchReview => "Post-match review",
+            Session::GamePlanMeeting => "Opponent & game plan",
+            Session::SquadMeeting => "Squad meeting",
+            Session::StaffBriefing => "Staff briefing",
         }
     }
 
     pub fn description(self) -> &'static str {
         match self {
             Session::Rest => "No training. Players recover at the normal rate.",
+            Session::FreeEasy => "Lunch, rest, physio checks and 1-on-1 conversations at the training ground.",
             Session::Recovery => "Pool, stretching and massage. Restores condition faster than rest.",
             Session::Endurance => "Long runs and intervals. Builds stamina and work rate, and tires players.",
             Session::Power => "Gym and contact work. Builds strength, jumping and balance.",
@@ -336,13 +372,17 @@ impl Session {
             Session::PressingDrills => "Who presses when, and who covers. Drills the press and its triggers. Demanding.",
             Session::BuildUpPlay => "Playing out from the keeper under pressure. Drills the build-up.",
             Session::Transitions => "Reacting the moment the ball changes hands: counter-press or counter. Demanding.",
+            Session::PostMatchReview => "Squad video debrief after a match. Reinforces tactical lessons, concentration and cohesion.",
+            Session::GamePlanMeeting => "Opponent scouting walkthrough and tactical game plan before matchday. Sharpens concentration and familiarity.",
+            Session::SquadMeeting => "Dressing-room squad meeting to rally focus, standards and team spirit.",
+            Session::StaffBriefing => "Coaches, analysts and medical briefing on selection, workload and red-zone flags. No player fatigue.",
         }
     }
 
-    /// Physical load of the session for one player, 0 to 3.
+    /// Physical load of the session on the legacy 3-slot scale, 0 to 3.
     pub fn load(self) -> f32 {
         match self {
-            Session::Rest => 0.0,
+            Session::Rest | Session::FreeEasy | Session::StaffBriefing => 0.0,
             Session::Recovery => 0.2,
             Session::Endurance => 3.0,
             Session::Power => 2.5,
@@ -362,12 +402,40 @@ impl Session {
             Session::PressingDrills => 2.4,
             Session::BuildUpPlay => 1.5,
             Session::Transitions => 2.2,
+            Session::PostMatchReview | Session::GamePlanMeeting => 0.4,
+            Session::SquadMeeting => 0.2,
         }
+    }
+
+    /// Physical load of one 1-hour stacked module.
+    pub fn hourly_load(self) -> f32 {
+        match self {
+            Session::Rest | Session::FreeEasy | Session::StaffBriefing => 0.0,
+            Session::Recovery => 0.1,
+            Session::PostMatchReview | Session::GamePlanMeeting => 0.18,
+            Session::SquadMeeting => 0.09,
+            other => other.load() * 0.45,
+        }
+    }
+
+    /// True when the 1-hour slot is a meeting module.
+    pub fn is_meeting(self) -> bool {
+        matches!(self, Session::PostMatchReview | Session::GamePlanMeeting | Session::SquadMeeting | Session::StaffBriefing)
+    }
+
+    /// True when the 1-hour slot is an active player session (pitch or squad meeting).
+    pub fn is_active_player(self) -> bool {
+        !matches!(self, Session::Rest | Session::FreeEasy | Session::StaffBriefing)
+    }
+
+    /// True when the 1-hour slot is a heavy physical/high-strain module.
+    pub fn is_heavy_hourly(self) -> bool {
+        self.hourly_load() >= 1.0
     }
 
     pub fn category(self, unit: Unit) -> Option<Category> {
         let c = match self {
-            Session::Rest | Session::TeamBonding => return None,
+            Session::Rest | Session::FreeEasy | Session::TeamBonding | Session::SquadMeeting | Session::StaffBriefing => return None,
             Session::Recovery | Session::Endurance | Session::Power | Session::Speed => Category::Fitness,
             Session::BallMastery | Session::Finishing | Session::AttackingPlay | Session::SetPieces => Category::Technical,
             Session::Defending
@@ -379,9 +447,14 @@ impl Session {
             | Session::DefensiveShape
             | Session::PressingDrills
             | Session::BuildUpPlay
-            | Session::Transitions => Category::Tactical,
+            | Session::Transitions
+            | Session::PostMatchReview
+            | Session::GamePlanMeeting => Category::Tactical,
         };
-        if unit == Unit::Keepers && matches!(c, Category::Technical | Category::Tactical) && self != Session::OpponentReview {
+        if unit == Unit::Keepers
+            && matches!(c, Category::Technical | Category::Tactical)
+            && !matches!(self, Session::OpponentReview | Session::PostMatchReview | Session::GamePlanMeeting)
+        {
             return Some(Category::Goalkeeping);
         }
         Some(c)
@@ -391,7 +464,7 @@ impl Session {
     pub fn attributes(self, unit: Unit) -> &'static [&'static str] {
         use Unit::*;
         match (self, unit) {
-            (Session::Rest | Session::Recovery | Session::TeamBonding, _) => &[],
+            (Session::Rest | Session::FreeEasy | Session::Recovery | Session::TeamBonding | Session::SquadMeeting | Session::StaffBriefing, _) => &[],
             (Session::Endurance, _) => &["stamina", "work_rate", "balance"],
             (Session::Power, _) => &["strength", "jumping", "balance"],
             (Session::Speed, Keepers) => &["agility", "acceleration", "reflexes"],
@@ -415,7 +488,8 @@ impl Session {
             (Session::SetPieces, _) => &["corners", "free_kick_taking", "penalty_taking", "long_throws", "heading", "jumping"],
             (Session::MatchPractice, Keepers) => &["reflexes", "one_on_ones", "decisions", "teamwork"],
             (Session::MatchPractice, _) => &["decisions", "teamwork", "composure", "first_touch"],
-            (Session::OpponentReview, _) => &["concentration", "decisions"],
+            (Session::OpponentReview | Session::GamePlanMeeting, _) => &["concentration", "decisions"],
+            (Session::PostMatchReview, _) => &["decisions", "concentration", "teamwork"],
             (Session::AttackingShape, Keepers) => &["kicking", "vision"],
             (Session::AttackingShape, _) => &["off_ball", "teamwork", "vision", "first_touch"],
             (Session::DefensiveShape, Keepers) => &["gk_positioning", "communication"],
@@ -433,6 +507,7 @@ impl Session {
 // ---------------------------------------------------------------- the plan
 
 pub type Schedule = [[Session; SLOTS]; DAYS];
+pub type HourlySchedule = [[Session; HOURLY_SLOTS]; DAYS];
 
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -704,11 +779,57 @@ pub struct WeekReport {
     pub names: BTreeMap<Id, String>,
 }
 
+/// Tracks the manager's physical presence at scheduled first-team sessions this week.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct PresenceTracker {
+    pub week_scheduled: u16,
+    pub week_present: u16,
+    pub week_excused: u16,
+    pub week_unexcused: u16,
+    pub last_efficiency: f32,
+    #[serde(default)]
+    pub last_unexcused_note: Option<String>,
+}
+
+/// An agenda commitment overlapping a specific 1-hour slot in the squad schedule.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct HourConflict {
+    pub hour_idx: u8,
+    pub reason: String,
+    /// True for club duties (press conference, board/staff meeting, travel); false for personal absence / day off / trip.
+    pub excused: bool,
+}
+
+/// Manager presence summary exposed to the Squad Schedule screen.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct PresenceSummary {
+    pub scheduled_hours: u16,
+    pub present_hours: u16,
+    pub excused_hours: u16,
+    pub unexcused_hours: u16,
+    pub efficiency: f32,
+    pub assistant_name: String,
+    pub assistant_rating: u8,
+    pub delegate_schedule: bool,
+    pub trust_risk: bool,
+    pub note: String,
+}
+
+pub fn default_hourly_schedule() -> HourlySchedule {
+    hourly_preset("standard").unwrap()
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct Training {
     /// The club this training belongs to; reset when the career's club changes.
     pub club_id: Option<Id>,
     pub schedule: Schedule,
+    /// Ten 1-hour stackable modules per day (09:00–16:00 plus optional 18:00–19:00).
+    #[serde(default = "default_hourly_schedule")]
+    pub hourly: HourlySchedule,
+    /// Tracks manager pitch attendance vs assistant coverage for the current week.
+    #[serde(default)]
+    pub presence: PresenceTracker,
     /// Name of the plan last loaded, `None` once edited.
     pub plan: Option<String>,
     pub intensity: Intensity,
@@ -716,7 +837,7 @@ pub struct Training {
     /// Daily training-ground time blocks (morning, midday free & easy, afternoon, optional extra).
     #[serde(default)]
     pub daily_blocks: DailyBlocks,
-    /// The assistant picks the weekly plan to suit the fixtures.
+    /// The assistant picks the weekly plan to suit the fixtures (manager presence still governs full pitch effect).
     pub delegate: bool,
     /// Coaches named for each category; a category missing here is filled
     /// automatically.
@@ -763,6 +884,8 @@ impl Default for Training {
         Training {
             club_id: None,
             schedule: preset("standard").unwrap(),
+            hourly: default_hourly_schedule(),
+            presence: PresenceTracker::default(),
             plan: Some("standard".into()),
             intensity: Intensity::Normal,
             rules: Rules::default(),
@@ -854,6 +977,123 @@ pub fn preset(key: &str) -> Option<Schedule> {
         _ => return None,
     };
     Some(s)
+}
+
+/// 10-hour stackable weekly presets (09:00, 10:00, 11:00, 12:00, 13:00, 14:00, 15:00, 16:00, 18:00, 19:00).
+pub fn hourly_preset(key: &str) -> Option<HourlySchedule> {
+    use Session::*;
+    let h: HourlySchedule = match key {
+        "standard" => [
+            // Mon (+1MD style recovery & review)
+            [Recovery, Recovery, PostMatchReview, FreeEasy, FreeEasy, BallMastery, Rest, Rest, Rest, Rest],
+            // Tue (shape + finishing)
+            [StaffBriefing, Shape, AttackingShape, FreeEasy, FreeEasy, Finishing, BallMastery, Rest, Rest, Rest],
+            // Wed (main load: endurance + defensive shape + speed)
+            [Endurance, DefensiveShape, Speed, FreeEasy, FreeEasy, Defending, Transitions, Rest, TeamBonding, Rest],
+            // Thu (tactical + practice + game plan)
+            [AttackingPlay, MatchPractice, MatchPractice, FreeEasy, FreeEasy, GamePlanMeeting, SetPieces, Rest, Rest, Rest],
+            // Fri (-1MD sharpness + set pieces)
+            [Shape, SetPieces, SquadMeeting, FreeEasy, FreeEasy, OpponentReview, Recovery, Rest, Rest, Rest],
+            // Sat (matchday light morning)
+            [Recovery, Rest, Rest, FreeEasy, FreeEasy, Rest, Rest, Rest, Rest, Rest],
+            // Sun (recovery / rest)
+            [Recovery, Rest, Rest, FreeEasy, FreeEasy, Rest, Rest, Rest, Rest, Rest],
+        ],
+        "preseason" => [
+            [Endurance, Endurance, Recovery, FreeEasy, FreeEasy, Power, BallMastery, Rest, Rest, Rest],
+            [Speed, BallMastery, PressingDrills, FreeEasy, FreeEasy, Shape, Recovery, Rest, Recovery, Rest],
+            [Endurance, DefensiveShape, Speed, FreeEasy, FreeEasy, MatchPractice, MatchPractice, Rest, Rest, Rest],
+            [Power, Shape, SquadMeeting, FreeEasy, FreeEasy, AttackingPlay, BuildUpPlay, Rest, TeamBonding, Rest],
+            [Speed, Transitions, SetPieces, FreeEasy, FreeEasy, MatchPractice, Recovery, Rest, Rest, Rest],
+            [Endurance, AttackingPlay, GamePlanMeeting, FreeEasy, FreeEasy, Recovery, Rest, Rest, Rest, Rest],
+            [Recovery, Rest, Rest, FreeEasy, FreeEasy, Rest, Rest, Rest, Rest, Rest],
+        ],
+        "congested" => [
+            [Recovery, Recovery, PostMatchReview, FreeEasy, FreeEasy, GameReading, Rest, Rest, Rest, Rest],
+            [StaffBriefing, Shape, SetPieces, FreeEasy, FreeEasy, GamePlanMeeting, Recovery, Rest, Rest, Rest],
+            [Recovery, Rest, Rest, FreeEasy, FreeEasy, Rest, Rest, Rest, Rest, Rest],
+            [Recovery, Recovery, PostMatchReview, FreeEasy, FreeEasy, BallMastery, Rest, Rest, Rest, Rest],
+            [Shape, SetPieces, GamePlanMeeting, FreeEasy, FreeEasy, Recovery, Rest, Rest, Rest, Rest],
+            [Recovery, Rest, Rest, FreeEasy, FreeEasy, Rest, Rest, Rest, Rest, Rest],
+            [Recovery, Rest, Rest, FreeEasy, FreeEasy, Rest, Rest, Rest, Rest, Rest],
+        ],
+        "technical" => [
+            [Recovery, BallMastery, PostMatchReview, FreeEasy, FreeEasy, BallMastery, Finishing, Rest, Rest, Rest],
+            [StaffBriefing, AttackingPlay, BuildUpPlay, FreeEasy, FreeEasy, Endurance, BallMastery, Rest, Rest, Rest],
+            [BallMastery, Defending, Transitions, FreeEasy, FreeEasy, Finishing, BallMastery, Rest, Rest, Rest],
+            [Finishing, MatchPractice, MatchPractice, FreeEasy, FreeEasy, GamePlanMeeting, SetPieces, Rest, Rest, Rest],
+            [AttackingPlay, SetPieces, SquadMeeting, FreeEasy, FreeEasy, OpponentReview, Recovery, Rest, Rest, Rest],
+            [Recovery, Rest, Rest, FreeEasy, FreeEasy, Rest, Rest, Rest, Rest, Rest],
+            [Recovery, Rest, Rest, FreeEasy, FreeEasy, Rest, Rest, Rest, Rest, Rest],
+        ],
+        "tactical" => [
+            [Recovery, GameReading, PostMatchReview, FreeEasy, FreeEasy, Shape, Rest, Rest, Rest, Rest],
+            [StaffBriefing, DefensiveShape, PressingDrills, FreeEasy, FreeEasy, BuildUpPlay, Shape, Rest, Rest, Rest],
+            [Endurance, DefensiveShape, Transitions, FreeEasy, FreeEasy, MatchPractice, MatchPractice, Rest, Rest, Rest],
+            [AttackingShape, SetPieces, GamePlanMeeting, FreeEasy, FreeEasy, GameReading, Shape, Rest, TeamBonding, Rest],
+            [Shape, SetPieces, SquadMeeting, FreeEasy, FreeEasy, OpponentReview, Recovery, Rest, Rest, Rest],
+            [Recovery, Rest, Rest, FreeEasy, FreeEasy, Rest, Rest, Rest, Rest, Rest],
+            [Recovery, Rest, Rest, FreeEasy, FreeEasy, Rest, Rest, Rest, Rest, Rest],
+        ],
+        "youth" => [
+            [Recovery, BallMastery, PostMatchReview, FreeEasy, FreeEasy, GameReading, Rest, Rest, Rest, Rest],
+            [StaffBriefing, Finishing, Speed, FreeEasy, FreeEasy, BallMastery, BuildUpPlay, Rest, Rest, Rest],
+            [BallMastery, Defending, Transitions, FreeEasy, FreeEasy, MatchPractice, BallMastery, Rest, TeamBonding, Rest],
+            [AttackingPlay, MatchPractice, SquadMeeting, FreeEasy, FreeEasy, GamePlanMeeting, SetPieces, Rest, Rest, Rest],
+            [GameReading, SetPieces, Shape, FreeEasy, FreeEasy, OpponentReview, Recovery, Rest, Rest, Rest],
+            [Recovery, Rest, Rest, FreeEasy, FreeEasy, Rest, Rest, Rest, Rest, Rest],
+            [Recovery, Rest, Rest, FreeEasy, FreeEasy, Rest, Rest, Rest, Rest, Rest],
+        ],
+        _ => return None,
+    };
+    Some(h)
+}
+
+/// Diminishing return factor for stacking the same 1-hour module multiple times in one day.
+pub fn repeat_weight(occurrence_zero_based: usize) -> f32 {
+    match occurrence_zero_based {
+        0 => 1.0,
+        1 => 0.75,
+        _ => 0.55,
+    }
+}
+
+/// Daily load for a 10-hour schedule row, applying repeat diminishing returns and
+/// a small surcharge when two heavy physical modules run back-to-back.
+pub fn hourly_day_load(hours: &[Session]) -> f32 {
+    let mut seen: BTreeMap<Session, usize> = BTreeMap::new();
+    let mut total = 0.0f32;
+    let mut prev_heavy = false;
+    for &s in hours {
+        let base = s.hourly_load();
+        if base > 0.0 {
+            let occ = seen.entry(s).or_insert(0);
+            let w = repeat_weight(*occ);
+            *occ += 1;
+            total += base * w;
+            let heavy = s.is_heavy_hourly();
+            if heavy && prev_heavy {
+                total += 0.25;
+            }
+            prev_heavy = heavy;
+        } else {
+            prev_heavy = false;
+        }
+    }
+    total
+}
+
+/// Keep the legacy 3-slot summary (`Training::schedule`) in sync with a 10-hour row.
+pub fn sync_summary_day(hours: &[Session; HOURLY_SLOTS]) -> [Session; SLOTS] {
+    let pick = |slice: &[Session]| -> Session {
+        slice
+            .iter()
+            .copied()
+            .filter(|s| !matches!(s, Session::Rest | Session::FreeEasy))
+            .max_by(|a, b| a.hourly_load().total_cmp(&b.hourly_load()))
+            .unwrap_or(Session::Rest)
+    };
+    [pick(&hours[0..3]), pick(&hours[5..8]), pick(&hours[8..10])]
 }
 
 /// Mean daily load of the standard week: the neutral reference that AI
@@ -1071,16 +1311,196 @@ pub struct DayPlan {
     /// True when this week has 2+ fixtures within 7 days.
     #[serde(default)]
     pub congested: bool,
+    /// Adapted 1-hour modules for this date (09:00–16:00 plus optional 18:00–19:00).
+    #[serde(default)]
+    pub hourly: Vec<Session>,
+    /// Hourly slots altered by microcycle / matchday rules.
+    #[serde(default)]
+    pub hourly_changed: Vec<(usize, String)>,
+    /// Manager diary conflicts overlapping active first-team training hours.
+    #[serde(default)]
+    pub conflicts: Vec<HourConflict>,
 }
 
 fn club_match_on(career: &Career, date: Date) -> Option<&super::Fixture> {
     career.season.fixtures.iter().find(|f| f.date == date && (f.home == career.club_id || f.away == career.club_id))
 }
 
+/// Finds agenda commitments overlapping active first-team training hours on `date`.
+pub fn day_conflicts(career: &Career, date: Date, hours: &[Session]) -> Vec<HourConflict> {
+    use super::agenda::{Kind, Status, DAY_END};
+    if !career.seat.manager {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    let away_today = date == career.date
+        && career.agenda.now.as_ref().and_then(|n| n.away.as_ref()).is_some()
+        && club_match_on(career, date).is_none();
+    for (idx, &session) in hours.iter().enumerate() {
+        if idx >= HOURLY_SLOTS || !session.is_active_player() {
+            continue;
+        }
+        let start = HOUR_STARTS[idx];
+        let end = start + 60;
+        let mut hit: Option<HourConflict> = None;
+        for e in &career.agenda.entries {
+            if e.date != date || e.status == Status::Cancelled {
+                continue;
+            }
+            if matches!(e.kind, Kind::Training | Kind::TeamMeeting) {
+                continue;
+            }
+            let e_start = e.start();
+            let e_end = if e.kind == Kind::DayOff { DAY_END } else { e_start + e.kind.minutes().max(30) };
+            if e_start < end && e_end > start {
+                let excused = matches!(
+                    e.kind,
+                    Kind::PressConference | Kind::MediaSpot | Kind::BoardMeeting | Kind::ClubMeeting | Kind::Travel | Kind::Office | Kind::Academy
+                );
+                // Prefer flagging an unexcused conflict if multiple overlap.
+                if hit.as_ref().map(|h| h.excused && !excused).unwrap_or(true) {
+                    hit = Some(HourConflict { hour_idx: idx as u8, reason: e.title(), excused });
+                }
+            }
+        }
+        if hit.is_none() && away_today {
+            hit = Some(HourConflict { hour_idx: idx as u8, reason: "Away from training ground".into(), excused: false });
+        }
+        if let Some(c) = hit {
+            out.push(c);
+        }
+    }
+    out
+}
+
+/// Assistant manager coverage name, composite rating (1–100), excused efficiency (0.78–0.90), and unexcused efficiency (0.55–0.78).
+pub fn assistant_coverage(world: &World, club_id: Id) -> (String, u8, f32, f32) {
+    let staff = world
+        .club_staff(club_id)
+        .find(|s| s.role.base() == StaffRole::AssistantManager)
+        .or_else(|| {
+            world
+                .club_staff(club_id)
+                .filter(|s| matches!(s.role.base(), StaffRole::Coach | StaffRole::FitnessCoach))
+                .max_by_key(|s| s.attributes.coaching)
+        });
+    let (name, rating) = match staff {
+        Some(s) => {
+            let r = ((u16::from(s.attributes.coaching) + u16::from(s.attributes.tactical) + u16::from(s.attributes.man_management)) / 3) as u8;
+            (s.person.full_name(), r.clamp(20, 99))
+        }
+        None => ("First-team staff".into(), 45),
+    };
+    let excused_eff = (0.78 + 0.12 * f32::from(rating) / 100.0).clamp(0.76, 0.90);
+    let unexcused_eff = (0.55 + 0.23 * f32::from(rating) / 100.0).clamp(0.55, 0.78);
+    (name, rating, excused_eff, unexcused_eff)
+}
+
+/// Evaluates manager pitch presence for `plan`: returns (efficiency, scheduled, present, excused, unexcused, unexcused_reason).
+fn evaluate_today_presence(world: &World, career: &Career, plan: &DayPlan) -> (f32, u16, u16, u16, u16, Option<String>) {
+    if !career.seat.manager {
+        return (1.0, 0, 0, 0, 0, None);
+    }
+    let (_, _, excused_eff, unexcused_eff) = assistant_coverage(world, career.club_id);
+    let mut scheduled = 0u16;
+    let mut present = 0u16;
+    let mut excused = 0u16;
+    let mut unexcused = 0u16;
+    let mut total_eff = 0.0f32;
+    let mut unexcused_reason: Option<String> = None;
+    for (idx, &s) in plan.hourly.iter().enumerate() {
+        if !s.is_active_player() {
+            continue;
+        }
+        scheduled += 1;
+        if let Some(c) = plan.conflicts.iter().find(|c| usize::from(c.hour_idx) == idx) {
+            if c.excused {
+                excused += 1;
+                total_eff += excused_eff;
+            } else {
+                unexcused += 1;
+                total_eff += unexcused_eff;
+                if unexcused_reason.is_none() {
+                    unexcused_reason = Some(c.reason.clone());
+                }
+            }
+        } else {
+            present += 1;
+            total_eff += 1.0;
+        }
+    }
+    if scheduled == 0 {
+        return (1.0, 0, 0, 0, 0, None);
+    }
+    (total_eff / f32::from(scheduled), scheduled, present, excused, unexcused, unexcused_reason)
+}
+
+pub fn presence_summary(world: &World, career: &Career, t: &Training) -> PresenceSummary {
+    let (assistant_name, assistant_rating, excused_eff, _) = assistant_coverage(world, career.club_id);
+    let p = &t.presence;
+    let eff = if p.week_scheduled > 0 {
+        let (_, _, exc_e, unexc_e) = assistant_coverage(world, career.club_id);
+        let sum = f32::from(p.week_present) + f32::from(p.week_excused) * exc_e + f32::from(p.week_unexcused) * unexc_e;
+        (sum / f32::from(p.week_scheduled)).clamp(0.55, 1.0)
+    } else if p.last_efficiency > 0.0 {
+        p.last_efficiency
+    } else {
+        1.0
+    };
+    let unexcused_share = if p.week_scheduled > 0 {
+        f32::from(p.week_unexcused) / f32::from(p.week_scheduled)
+    } else {
+        0.0
+    };
+    let trust_risk = p.week_unexcused >= 4 && unexcused_share >= 0.25;
+    let note = if trust_risk {
+        format!(
+            "Missed {}h unexcused this week — players expect you on the pitch (risk of trust dip).",
+            p.week_unexcused
+        )
+    } else if p.week_unexcused > 0 {
+        format!(
+            "{} covered {}h while you were away ({}% efficiency).",
+            assistant_name,
+            p.week_unexcused,
+            (eff * 100.0).round() as u32
+        )
+    } else if p.week_excused > 0 {
+        format!(
+            "{} covered {}h during club/media duties (~{}% efficiency, no trust penalty).",
+            assistant_name,
+            p.week_excused,
+            (excused_eff * 100.0).round() as u32
+        )
+    } else if t.delegate {
+        format!(
+            "{} plans the weekly schedule — your pitch attendance still unlocks full 100% session effect.",
+            assistant_name
+        )
+    } else {
+        "Your daily routine follows the First Team squad schedule at 100% pitch presence.".into()
+    };
+    PresenceSummary {
+        scheduled_hours: p.week_scheduled,
+        present_hours: p.week_present,
+        excused_hours: p.week_excused,
+        unexcused_hours: p.week_unexcused,
+        efficiency: eff,
+        assistant_name,
+        assistant_rating,
+        delegate_schedule: t.delegate,
+        trust_risk,
+        note,
+    }
+}
+
 pub fn day_plan(world: &World, career: &Career, date: Date) -> DayPlan {
     let t = &career.training;
-    let mut sessions = t.schedule[usize::from(date.weekday())];
+    let wd = usize::from(date.weekday());
+    let mut sessions = t.schedule[wd];
+    let mut hourly = t.hourly[wd].to_vec();
     let mut changed = Vec::new();
+    let mut hourly_changed = Vec::new();
     let today = club_match_on(career, date);
     let tomorrow = club_match_on(career, date.add_days(1)).is_some();
     let in_two = club_match_on(career, date.add_days(2)).is_some();
@@ -1103,10 +1523,18 @@ pub fn day_plan(world: &World, career: &Career, date: Date) -> DayPlan {
         None
     };
 
-    // Evening extra slot (18:00–20:00) is optional and off by default unless enabled.
-    if !t.daily_blocks.extra_enabled && sessions[2] != Session::Rest {
-        sessions[2] = Session::Rest;
-        changed.push((2, "Optional extra block off".into()));
+    // Evening extra slots (18:00, 19:00) are optional and off by default unless enabled.
+    if !t.daily_blocks.extra_enabled {
+        if sessions[2] != Session::Rest {
+            sessions[2] = Session::Rest;
+            changed.push((2, "Optional extra block off".into()));
+        }
+        for idx in 8..HOURLY_SLOTS {
+            if hourly[idx] != Session::Rest {
+                hourly[idx] = Session::Rest;
+                hourly_changed.push((idx, "Optional extra off".into()));
+            }
+        }
     }
 
     let mut rest_day = false;
@@ -1119,12 +1547,24 @@ pub fn day_plan(world: &World, career: &Career, date: Date) -> DayPlan {
                 changed.push((i, "Match day".into()));
             }
         }
+        for (i, s) in hourly.iter_mut().enumerate() {
+            if s.hourly_load() > 0.35 || (i >= 5 && !matches!(*s, Session::Rest | Session::FreeEasy)) {
+                *s = Session::Rest;
+                hourly_changed.push((i, "Match day".into()));
+            }
+        }
     } else if t.rules.microcycle_auto && two_after && !next_within_3 && !after && t.rules.auto_rest_day {
         rest_day = true;
         for (i, s) in sessions.iter_mut().enumerate() {
             if *s != Session::Rest {
                 *s = Session::Rest;
                 changed.push((i, "Squad rest day (+2MD)".into()));
+            }
+        }
+        for (i, s) in hourly.iter_mut().enumerate() {
+            if !matches!(*s, Session::Rest | Session::FreeEasy) {
+                *s = Session::Rest;
+                hourly_changed.push((i, "Squad rest day (+2MD)".into()));
             }
         }
     } else {
@@ -1139,6 +1579,22 @@ pub fn day_plan(world: &World, career: &Career, date: Date) -> DayPlan {
                     sessions[1] = Session::GameReading;
                     changed.push((1, "Post-match video & light work (+1MD)".into()));
                 }
+                for idx in 0..2 {
+                    if !matches!(hourly[idx], Session::Recovery | Session::Rest | Session::FreeEasy) {
+                        hourly[idx] = Session::Recovery;
+                        hourly_changed.push((idx, "Starters recover (+1MD)".into()));
+                    }
+                }
+                if hourly[2] != Session::PostMatchReview {
+                    hourly[2] = Session::PostMatchReview;
+                    hourly_changed.push((2, "Post-match review (+1MD)".into()));
+                }
+                for idx in 5..8 {
+                    if hourly[idx].hourly_load() > 0.65 {
+                        hourly[idx] = Session::GameReading;
+                        hourly_changed.push((idx, "Light afternoon (+1MD)".into()));
+                    }
+                }
             }
         }
         if tomorrow && t.rules.ease_before_match {
@@ -1152,15 +1608,37 @@ pub fn day_plan(world: &World, career: &Career, date: Date) -> DayPlan {
                 sessions[1] = Session::SetPieces;
                 changed.push((1, "Pre-match set pieces (-1MD)".into()));
             }
+            for (idx, s) in hourly.iter_mut().enumerate() {
+                if s.hourly_load() > 0.85 {
+                    *s = Session::Shape;
+                    hourly_changed.push((idx, "Matchday -1 sharpness".into()));
+                }
+            }
+            if t.rules.microcycle_auto && !hourly.contains(&Session::SetPieces) && hourly[1] != Session::Rest {
+                hourly[1] = Session::SetPieces;
+                hourly_changed.push((1, "Pre-match set pieces (-1MD)".into()));
+            }
         } else if t.rules.microcycle_auto && in_two && !after {
             if !sessions.contains(&Session::OpponentReview) && sessions[1] != Session::Rest {
                 sessions[1] = Session::OpponentReview;
                 changed.push((1, "Opponent scouting & prep (-2MD)".into()));
             }
+            if !hourly.contains(&Session::GamePlanMeeting) && !hourly.contains(&Session::OpponentReview) {
+                hourly[5] = Session::GamePlanMeeting;
+                hourly_changed.push((5, "Opponent scouting & game plan (-2MD)".into()));
+            }
         }
-        if t.rules.microcycle_auto && congested && t.rules.auto_trim_congested && !tomorrow && !after && sessions[1].load() >= 2.2 {
-            sessions[1] = Session::Recovery;
-            changed.push((1, "Auto-trimmed (congested week)".into()));
+        if t.rules.microcycle_auto && congested && t.rules.auto_trim_congested && !tomorrow && !after {
+            if sessions[1].load() >= 2.2 {
+                sessions[1] = Session::Recovery;
+                changed.push((1, "Auto-trimmed (congested week)".into()));
+            }
+            for (idx, s) in hourly.iter_mut().enumerate() {
+                if idx >= 5 && s.is_heavy_hourly() {
+                    *s = Session::Recovery;
+                    hourly_changed.push((idx, "Auto-trimmed (congested week)".into()));
+                }
+            }
         }
     }
 
@@ -1168,7 +1646,8 @@ pub fn day_plan(world: &World, career: &Career, date: Date) -> DayPlan {
         let opp = if f.home == career.club_id { f.away } else { f.home };
         world.club(opp).map(|c| c.short_name.clone()).unwrap_or_default()
     });
-    let load = sessions.iter().map(|s| s.load()).sum::<f32>() * t.intensity.load();
+    let conflicts = day_conflicts(career, date, &hourly);
+    let load = hourly_day_load(&hourly) * t.intensity.load();
     DayPlan {
         date,
         sessions,
@@ -1180,6 +1659,9 @@ pub fn day_plan(world: &World, career: &Career, date: Date) -> DayPlan {
         non_starter_topup,
         rest_day,
         congested,
+        hourly,
+        hourly_changed,
+        conflicts,
     }
 }
 
@@ -1198,14 +1680,24 @@ fn player_day(career: &Career, p: &Player, plan: &DayPlan, played_yesterday: boo
     if resting {
         return (vec![Session::Recovery], Session::Recovery.load(), false);
     }
-    let mut sessions: Vec<Session> = plan.sessions.iter().copied().filter(|s| *s != Session::Rest).collect();
+    let use_hourly = !plan.hourly.is_empty();
+    let mut sessions: Vec<Session> = if use_hourly {
+        plan.hourly.iter().copied().filter(|s| s.is_active_player()).collect()
+    } else {
+        plan.sessions.iter().copied().filter(|s| s.is_active_player()).collect()
+    };
     // On +1MD, fit non-starters (<45 mins) run a sharpness top-up while starters recover.
     if plan.after_match && !played_yesterday && plan.non_starter_topup && !sessions.contains(&Session::MatchPractice) {
         sessions.retain(|s| *s != Session::Recovery);
         sessions.push(Session::BallMastery);
         sessions.push(Session::MatchPractice);
     }
-    let mut load = sessions.iter().map(|s| s.load()).sum::<f32>() * t.intensity.load() * pt.load.load();
+    let base_load = if use_hourly {
+        hourly_day_load(&sessions)
+    } else {
+        sessions.iter().map(|s| s.load()).sum::<f32>()
+    };
+    let mut load = base_load * t.intensity.load() * pt.load.load();
     if pt.focus.is_some() && !sessions.is_empty() {
         load += 0.3;
     }
@@ -1221,14 +1713,30 @@ pub fn daily(world: &mut World, career: &mut Career) {
     let base = baseline();
     let medical = physio_factor(world, club);
     let yesterday = today.add_days(-1);
+    let (presence_eff, sched_h, pres_h, exc_h, unexc_h, unexc_reason) = evaluate_today_presence(world, career, &plan);
+    {
+        let p = &mut career.training.presence;
+        p.week_scheduled = p.week_scheduled.saturating_add(sched_h);
+        p.week_present = p.week_present.saturating_add(pres_h);
+        p.week_excused = p.week_excused.saturating_add(exc_h);
+        p.week_unexcused = p.week_unexcused.saturating_add(unexc_h);
+        p.last_efficiency = presence_eff;
+        if let Some(reason) = unexc_reason {
+            p.last_unexcused_note = Some(reason);
+        }
+    }
     let formation = career.clubs.get(&club).map(|c| c.tactic.formation.clone()).unwrap_or_default();
     let oop_formation = career.clubs.get(&club).and_then(|c| c.tactic.oop_formation.clone()).filter(|o| *o != formation);
     let roles_now = current_roles(career);
     let tactic_now = career.clubs.get(&club).map(|c| c.tactic.clone());
-    let learn_rate = tactical_learning(world, career).2;
+    let learn_rate = tactical_learning(world, career).2 * presence_eff;
     let mut rng = career.rng("training");
     let ids: Vec<Id> = world.squad(club).map(|p| p.id).collect();
-    let mut sessions_today: Vec<Session> = plan.sessions.iter().copied().filter(|s| *s != Session::Rest).collect();
+    let mut sessions_today: Vec<Session> = if !plan.hourly.is_empty() {
+        plan.hourly.iter().copied().filter(|s| !matches!(s, Session::Rest | Session::FreeEasy)).collect()
+    } else {
+        plan.sessions.iter().copied().filter(|s| !matches!(s, Session::Rest | Session::FreeEasy)).collect()
+    };
     let mut injuries = Vec::new();
     // Academy & Reserve team plans (fall back to academy/first-team schedule when unset).
     let wd = usize::from(today.weekday());
@@ -1245,6 +1753,9 @@ pub fn daily(world: &mut World, career: &mut Career) {
             non_starter_topup: false,
             rest_day: false,
             congested: false,
+            hourly: Vec::new(),
+            hourly_changed: Vec::new(),
+            conflicts: Vec::new(),
         }
     });
     let u18_plan = career.extra.develop.u18_training.as_ref().map(|tr| {
@@ -1260,6 +1771,9 @@ pub fn daily(world: &mut World, career: &mut Career) {
             non_starter_topup: false,
             rest_day: false,
             congested: false,
+            hourly: Vec::new(),
+            hourly_changed: Vec::new(),
+            conflicts: Vec::new(),
         }
     });
     let u21_intensity = career.extra.develop.u21_training.as_ref().map(|tr| tr.intensity);
@@ -1276,11 +1790,15 @@ pub fn daily(world: &mut World, career: &mut Career) {
         non_starter_topup: false,
         rest_day: false,
         congested: false,
+        hourly: Vec::new(),
+        hourly_changed: Vec::new(),
+        conflicts: Vec::new(),
     };
     for id in ids {
         let p = world.player(id).unwrap();
         let unit = unit_of(&career.training, p);
         let played = career.training.players[&id].played_on == Some(yesterday);
+        let is_senior = p.squad == crate::model::SquadRole::Senior;
         let day = match p.squad {
             crate::model::SquadRole::Reserve => u21_plan.as_ref().unwrap_or(&plan),
             crate::model::SquadRole::Youth => {
@@ -1295,6 +1813,8 @@ pub fn daily(world: &mut World, career: &mut Career) {
             crate::model::SquadRole::Senior => &plan,
         };
         let (sessions, load, trained) = player_day(career, p, day, played);
+        let eff_scale = if is_senior { presence_eff } else { 1.0 };
+        let use_hourly_scale = !day.hourly.is_empty();
         let proneness = f32::from(p.hidden.injury_proneness);
         let team_focus = match p.squad {
             crate::model::SquadRole::Reserve => career.extra.develop.u21_training.as_ref().and_then(|tr| tr.players.get(&id)).and_then(|pt| pt.focus.as_ref()),
@@ -1313,23 +1833,30 @@ pub fn daily(world: &mut World, career: &mut Career) {
         };
         let pt = career.training.players.get_mut(&id).unwrap();
         pt.work.resize(Attributes::NAMES.len(), 0.0);
-        // Work for this week's growth.
+        // Work for this week's growth (hourly modules apply diminishing returns on repeats and manager presence efficiency).
+        let mut seen: BTreeMap<Session, usize> = BTreeMap::new();
         for s in &sessions {
             let attrs = s.attributes(unit);
+            if attrs.is_empty() {
+                continue;
+            }
+            let occ = seen.entry(*s).or_insert(0);
+            let mult = if use_hourly_scale { repeat_weight(*occ) * 0.45 * eff_scale } else { eff_scale };
+            *occ += 1;
             for a in attrs {
                 if let Some(i) = Attributes::NAMES.iter().position(|n| n == a) {
-                    pt.work[i] += 1.0 / attrs.len() as f32;
+                    pt.work[i] += mult / attrs.len() as f32;
                 }
             }
         }
         if trained && !sessions.is_empty() {
             pt.days_trained += 1;
             if let Some(i) = focus_idx {
-                pt.work[i] += 0.5;
+                pt.work[i] += 0.5 * eff_scale;
             }
             for a in role_key.iter() {
                 if let Some(i) = Attributes::NAMES.iter().position(|n| n == a) {
-                    pt.work[i] += 0.25 / role_key.len() as f32;
+                    pt.work[i] += 0.25 * eff_scale / role_key.len() as f32;
                 }
             }
         }
@@ -1342,7 +1869,7 @@ pub fn daily(world: &mut World, career: &mut Career) {
         pt.sharpness =
             (pt.sharpness - day::SHARPNESS_LOSS() + if sessions.contains(&Session::MatchPractice) { day::SHARPNESS_PRACTICE() } else { 0.0 }).clamp(0.0, 1.0);
         // Jadedness clears faster on rest, recovery and light days, and builds on Hard/Extra sessions.
-        let rested = !trained || sessions.iter().all(|s| matches!(s, Session::Recovery | Session::Rest));
+        let rested = !trained || sessions.iter().all(|s| matches!(s, Session::Recovery | Session::Rest | Session::FreeEasy));
         let light = !rested && (intensity == Intensity::Light || pt.load == PlayerLoad::Light);
         let loss_mult = if rested {
             jaded::REST_FACTOR()
@@ -1402,11 +1929,16 @@ pub fn daily(world: &mut World, career: &mut Career) {
         super::roles::staff::note_injury(career, *id);
     }
     jaded_warnings(world, career);
-    // Team-wide effects.
+    // Team-wide effects (scaled by hourly module count & manager presence).
     let t = &mut career.training;
-    let shape = sessions_today.iter().filter(|s| **s == Session::Shape).count() as f32;
-    let practice = sessions_today.iter().filter(|s| **s == Session::MatchPractice).count() as f32;
-    let reading = sessions_today.iter().filter(|s| **s == Session::GameReading).count() as f32;
+    let hourly_norm = if !plan.hourly.is_empty() { 0.55 * presence_eff } else { presence_eff };
+    let shape = sessions_today.iter().filter(|s| matches!(**s, Session::Shape | Session::AttackingShape | Session::DefensiveShape)).count() as f32 * hourly_norm;
+    let practice = sessions_today.iter().filter(|s| **s == Session::MatchPractice).count() as f32 * hourly_norm;
+    let reading = sessions_today
+        .iter()
+        .filter(|s| matches!(**s, Session::GameReading | Session::GamePlanMeeting | Session::PostMatchReview))
+        .count() as f32
+        * hourly_norm;
     for (f, v) in t.familiarity.iter_mut() {
         if *f != formation && Some(f) != oop_formation.as_ref() {
             *v = (*v - 0.002).max(0.3);
@@ -1427,7 +1959,13 @@ pub fn daily(world: &mut World, career: &mut Career) {
         }
     }
     if sessions_today.contains(&Session::TeamBonding) {
-        t.cohesion = (t.cohesion + 0.015).min(1.0);
+        t.cohesion = (t.cohesion + 0.015 * presence_eff).min(1.0);
+    }
+    if sessions_today.contains(&Session::SquadMeeting) {
+        t.cohesion = (t.cohesion + 0.012 * presence_eff).min(1.0);
+    }
+    if sessions_today.contains(&Session::PostMatchReview) {
+        t.cohesion = (t.cohesion + 0.005 * presence_eff).min(1.0);
     }
     drill_day(t, &sessions_today, learn_rate);
     super::familiarity::daily(t, tactic_now.as_ref(), &sessions_today, learn_rate);
@@ -2315,6 +2853,7 @@ pub fn weekly(world: &mut World, career: &mut Career) {
             format!("{name} has finished learning to play {}. He can now be picked there without looking out of place.", pos_name(pos)),
         );
     }
+    settle_weekly_presence(world, career, &mut report);
     let gained_ids: Vec<Id> = report.changes.iter().filter(|c| c.2 > 0).map(|c| c.0).collect();
     let t = &mut career.training;
     t.reports.push(report);
@@ -2323,6 +2862,49 @@ pub fn weekly(world: &mut World, career: &mut Career) {
     }
     weekly_player_reactions(world, career, &gained_ids);
     delegate_week(world, career);
+}
+
+/// Settles the manager's weekly training-pitch presence: excused club duties incur no trust penalty,
+/// while chronic unexcused absences nudge squad trust & cohesion down and trigger an assistant note.
+fn settle_weekly_presence(world: &World, career: &mut Career, report: &mut WeekReport) {
+    let p = career.training.presence.clone();
+    if career.seat.manager && !career.sacked && p.week_scheduled > 0 {
+        let unexcused_share = f32::from(p.week_unexcused) / f32::from(p.week_scheduled);
+        let (asst_name, _, _, _) = assistant_coverage(world, career.club_id);
+        if p.week_unexcused >= 4 && unexcused_share >= 0.25 {
+            let senior_ids: Vec<Id> = world
+                .squad(career.club_id)
+                .filter(|pl| pl.squad == crate::model::SquadRole::Senior)
+                .map(|pl| pl.id)
+                .collect();
+            for id in senior_ids {
+                crate::talk::relations::adjust(career, crate::talk::Who::Player(id), crate::talk::Who::User, -2, -2, 0);
+            }
+            career.training.cohesion = (career.training.cohesion - 0.015).max(0.3);
+            report.notes.push(format!(
+                "You missed {} of {} scheduled training hours without club duties; {} stepped in, but a few senior players questioned your absence on the grass.",
+                p.week_unexcused, p.week_scheduled, asst_name
+            ));
+            career.message(
+                &asst_name,
+                "Players noticed your absence at training",
+                format!(
+                    "I covered {} hours of first-team training this week while you were away from the complex. Delegating the weekly plan is fine, boss, but the lads respond best when they see you leading sessions on the grass.",
+                    p.week_unexcused
+                ),
+            );
+        } else if p.week_excused > 0 && p.week_unexcused == 0 {
+            report.notes.push(format!(
+                "{} covered {} training hour(s) smoothly while you handled club and media duties.",
+                asst_name, p.week_excused
+            ));
+        }
+    }
+    career.training.presence.week_scheduled = 0;
+    career.training.presence.week_present = 0;
+    career.training.presence.week_excused = 0;
+    career.training.presence.week_unexcused = 0;
+    career.training.presence.last_unexcused_note = None;
 }
 
 /// Players react emotionally to training workload, jadedness, rest weeks,
@@ -2453,6 +3035,7 @@ fn delegate_week(world: &World, career: &mut Career) {
     t.intensity = intensity;
     if t.plan.as_deref() != Some(key) {
         t.schedule = preset(key).unwrap();
+        t.hourly = hourly_preset(key).unwrap();
         t.plan = Some(key.into());
         let name = plan_name(t);
         if career.seat.manager {
@@ -2463,8 +3046,8 @@ fn delegate_week(world: &World, career: &mut Career) {
                 .unwrap_or_else(|| "Your assistant".into());
             career.message(
                 &who,
-                "Training plan changed",
-                format!("I have put the squad on the {name} plan because {why}. You can take training back at any time on the Training screen."),
+                "Squad schedule updated",
+                format!("I have put the squad on the {name} schedule because {why}. You can edit the timetable at any time on the Squad Schedule screen."),
             );
         }
     }
@@ -2487,6 +3070,7 @@ pub fn new_season(career: &mut Career) {
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Change {
     Session { day: u8, slot: u8, session: Session },
+    HourlySession { day: u8, hour_idx: u8, session: Session },
     Preset { key: String },
     Intensity { intensity: Intensity },
     Rules { rules: Rules },
@@ -2535,8 +3119,19 @@ pub fn apply_for(world: &World, career: &mut Career, team: Option<&str>, change:
             t.plan = None;
             t.delegate = false;
         }
+        Change::HourlySession { day, hour_idx, session } => {
+            let (d, h) = (usize::from(day), usize::from(hour_idx));
+            if d >= DAYS || h >= HOURLY_SLOTS {
+                return Err("no such hour slot".into());
+            }
+            t.hourly[d][h] = session;
+            t.schedule[d] = sync_summary_day(&t.hourly[d]);
+            t.plan = None;
+            t.delegate = false;
+        }
         Change::Preset { key } => {
             t.schedule = preset(&key).ok_or("unknown plan")?;
+            t.hourly = hourly_preset(&key).ok_or("unknown plan")?;
             t.plan = Some(key);
             t.delegate = false;
         }
@@ -2712,6 +3307,12 @@ pub struct TrainingView {
     pub plan_name: String,
     pub presets: Vec<(String, String, String)>,
     pub schedule: Schedule,
+    /// Ten 1-hour stackable modules per day (Mon–Sun).
+    pub hourly: HourlySchedule,
+    /// Start minute after midnight for each of the 10 hourly slots.
+    pub hour_starts: [u16; HOURLY_SLOTS],
+    /// Manager presence vs assistant coverage summary for this week.
+    pub presence: PresenceSummary,
     pub intensity: Intensity,
     pub rules: Rules,
     pub daily_blocks: DailyBlocks,
@@ -2856,6 +3457,7 @@ pub fn view_for(world: &World, career: &Career, team: Option<&str>) -> TrainingV
     let (complexity, capacity, learning) = tactical_learning(world, career);
     let mut familiarity: Vec<(String, f32)> = t.familiarity.iter().map(|(k, v)| (k.clone(), *v)).collect();
     familiarity.sort_by(|a, b| b.1.total_cmp(&a.1));
+    let presence = presence_summary(world, career, t);
     TrainingView {
         editable: editable(career),
         delegate: t.delegate,
@@ -2863,6 +3465,9 @@ pub fn view_for(world: &World, career: &Career, team: Option<&str>) -> TrainingV
         plan_name: plan_name(t),
         presets: PRESETS.iter().map(|(k, n, d)| (k.to_string(), n.to_string(), d.to_string())).collect(),
         schedule: t.schedule,
+        hourly: t.hourly,
+        hour_starts: HOUR_STARTS,
+        presence,
         intensity: t.intensity,
         rules: t.rules.clone(),
         daily_blocks: t.daily_blocks,
@@ -2873,7 +3478,7 @@ pub fn view_for(world: &World, career: &Career, team: Option<&str>) -> TrainingV
                 session: s,
                 name: s.name().into(),
                 description: s.description().into(),
-                load: s.load(),
+                load: s.hourly_load(),
                 units: Unit::ALL.iter().map(|&u| (u, s.category(u), s.attributes(u).iter().map(|a| a.to_string()).collect())).collect(),
             })
             .collect(),
@@ -2895,19 +3500,22 @@ pub fn view_for(world: &World, career: &Career, team: Option<&str>) -> TrainingV
     }
 }
 
-/// Whether an opponent review is planned the day before or the morning of
+/// Whether an opponent review or game-plan meeting is planned the day before or the morning of
 /// the next match.
 fn next_match_prepared(world: &World, career: &Career) -> bool {
     let Some(f) = career.next_fixture() else { return false };
     let before = f.date.add_days(-1);
+    let two_before = f.date.add_days(-2);
+    let has_prep = |slice: &[Session]| slice.iter().any(|s| matches!(*s, Session::OpponentReview | Session::GamePlanMeeting));
     let planned = |d: Date| {
         if d < career.date {
-            career.training.recent.last().map(|r| r.contains(&Session::OpponentReview)).unwrap_or(false)
+            career.training.recent.last().map(|r| has_prep(r)).unwrap_or(false)
         } else {
-            day_plan(world, career, d).sessions.contains(&Session::OpponentReview)
+            let p = day_plan(world, career, d);
+            has_prep(&p.hourly) || has_prep(&p.sessions)
         }
     };
-    planned(before) || planned(f.date)
+    planned(two_before) || planned(before) || planned(f.date)
 }
 
 fn verdict(change: i16, age: u32, p: &Player) -> String {

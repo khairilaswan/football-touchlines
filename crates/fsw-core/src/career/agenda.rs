@@ -4982,7 +4982,7 @@ fn routine_blurb_for(r: &Routine) -> &'static str {
         "squad_post_review" => "Post-match video review on +1MD afternoon to reinforce lessons and cohesion; merges into next-match prep in congested weeks.",
         "squad_leadership" => "Low-risk pulse check with the captain and senior leaders without risking a full-squad reaction.",
         "board_monthly" => "Monthly progress, confidence, finances, facility plans and transfer-window / seasonal vision alignment.",
-        "training_daily" => "Scheduled training-ground attendance block in your diary (your squad follows the daily routine blocks on the Training screen).",
+        "training_daily" => "Your daily routine follows the First Team Squad Schedule by default. Excused club duties let your assistant cover cleanly; unexcused absences lower session efficiency.",
         _ => match r.kind {
             Kind::TeamMeeting => "The squad and the coaches: lift the mood, set targets, clear the air.",
             Kind::ClubMeeting => "The staff: training and fitness, the scouts' work, the injury list.",

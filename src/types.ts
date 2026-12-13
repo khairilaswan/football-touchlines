@@ -3152,7 +3152,12 @@ export type Session =
   | "defensive_shape"
   | "pressing_drills"
   | "build_up_play"
-  | "transitions";
+  | "transitions"
+  | "free_easy"
+  | "post_match_review"
+  | "game_plan_meeting"
+  | "squad_meeting"
+  | "staff_briefing";
 export type TrainingCategory =
   | "fitness"
   | "technical"
@@ -3192,6 +3197,25 @@ export interface SessionInfo {
   units: [TrainingUnit, TrainingCategory | null, string[]][];
 }
 
+export interface HourConflict {
+  hour_idx: number;
+  reason: string;
+  excused: boolean;
+}
+
+export interface PresenceSummary {
+  scheduled_hours: number;
+  present_hours: number;
+  excused_hours: number;
+  unexcused_hours: number;
+  efficiency: number;
+  assistant_name: string;
+  assistant_rating: number;
+  delegate_schedule: boolean;
+  trust_risk: boolean;
+  note: string;
+}
+
 export interface DayPlan {
   date: string;
   sessions: Session[];
@@ -3203,6 +3227,9 @@ export interface DayPlan {
   non_starter_topup?: boolean;
   rest_day?: boolean;
   congested?: boolean;
+  hourly?: Session[];
+  hourly_changed?: [number, string][];
+  conflicts?: HourConflict[];
 }
 
 export interface CoachRow {
@@ -3261,6 +3288,9 @@ export interface TrainingView {
   plan_name: string;
   presets: [string, string, string][];
   schedule: Session[][];
+  hourly?: Session[][];
+  hour_starts?: number[];
+  presence?: PresenceSummary;
   intensity: TeamIntensity;
   rules: TrainingRules;
   daily_blocks?: DailyBlocks;
@@ -3295,6 +3325,7 @@ export interface Drill {
 
 export type TrainingChange =
   | { kind: "session"; day: number; slot: number; session: Session }
+  | { kind: "hourly_session"; day: number; hour_idx: number; session: Session }
   | { kind: "preset"; key: string }
   | { kind: "intensity"; intensity: TeamIntensity }
   | { kind: "rules"; rules: TrainingRules }

@@ -149,11 +149,11 @@ const HUBS: HubSpec[] = [
   },
   {
     group: "team",
-    label: "Training",
+    label: "Squad Schedule",
     icon: "training",
-    tip: "Weekly training schedule, workload and individual player development",
+    tip: "Weekly 1-hour squad training & meeting timetable, manager presence, workload and player development",
     keys: [
-      { key: "training", tabLabel: "Weekly Plan" },
+      { key: "training", tabLabel: "Weekly Timetable" },
       { key: "page:develop", tabLabel: "Development" },
     ],
   },
@@ -381,7 +381,7 @@ export function rawScreens(header: CareerHeader): { group: string; item: NavItem
         !person && { key: "dynamics", label: "Dynamics", tip: "Dressing-room hierarchy, happiness, social groups, mentoring, promises and Free Will pulse" },
         !person && { key: "states", label: "Player states", tip: "Performance Dynamics: who is lifted or down right now and why" },
         (header.seat.manager || !person) && { key: "tactics", label: "Tactics", tip: "Formation, roles and team instructions" },
-        !person && { key: "training", label: "Training", tip: "Weekly plan, workload and each player's development" },
+        !person && { key: "training", label: "Squad Schedule", tip: "Weekly 1-hour squad training & meeting timetable, manager presence and player development" },
       ],
     },
     {

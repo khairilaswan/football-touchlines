@@ -55,7 +55,7 @@ export const BUILTIN_SCREENS: BuiltInScreenDef[] = [
   { key: "page:style", label: "Style & Identity", category: "team", icon: "tactics", tip: "Club playing style and tactical identity", kind: "core-page" },
   { key: "page:roles", label: "Role Library", category: "team", icon: "tactics", tip: "Tactical role definitions and player fits", kind: "core-page" },
   { key: "page:prep", label: "Match Prep", category: "team", icon: "fixtures", tip: "Pre-match preparation, drills and opponent focus", kind: "core-page" },
-  { key: "training", label: "Training", category: "team", icon: "training", tip: "Weekly training schedule, workload and development", kind: "screen", large: true },
+  { key: "training", label: "Squad Schedule", category: "team", icon: "training", tip: "Weekly 1-hour squad training & meeting timetable, workload and development", kind: "screen", large: true },
   { key: "page:develop", label: "Development", category: "team", icon: "training", tip: "Individual player development and preferred moves", kind: "core-page" },
   { key: "dynamics", label: "Dynamics", category: "team", icon: "dynamics", tip: "Dressing-room hierarchy, morale, social groups, mentoring and promises", kind: "screen", large: true },
 
@@ -237,7 +237,7 @@ export const WIDGET_MODULES: ModuleDef[] = [
       links: [
         { target: "squad", label: "Squad" },
         { target: "tactics", label: "Tactics" },
-        { target: "training", label: "Training" },
+        { target: "training", label: "Squad Schedule" },
         { target: "transfers", label: "Transfers" },
       ],
     },

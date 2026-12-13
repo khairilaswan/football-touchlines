@@ -128,11 +128,11 @@ export function createDefaultMenus(): MenuGroupConfig[] {
         item(
           "team-training",
           "training",
-          "Training",
+          "Squad Schedule",
           "training",
-          "Weekly training schedule, workload and individual player development",
+          "Weekly 1-hour squad training & meeting timetable, workload and individual player development",
           [
-            { target: "training", label: "Weekly Plan" },
+            { target: "training", label: "Weekly Timetable" },
             { target: "page:develop", label: "Development" },
           ],
         ),
@@ -624,8 +624,8 @@ export function getBuiltinLayoutPresets(): LayoutPreset[] {
             { target: "page:style", label: "Style" },
             { target: "page:prep", label: "Match Prep" },
           ]),
-          item("cm-training", "training", "Training", "training", "Weekly training", [
-            { target: "training", label: "Schedule" },
+          item("cm-training", "training", "Squad Schedule", "training", "Weekly squad training & meetings", [
+            { target: "training", label: "Timetable" },
             { target: "page:develop", label: "Development" },
           ]),
           item("cm-dynamics", "dynamics", "Dynamics", "dynamics", "Dressing room & morale"),
