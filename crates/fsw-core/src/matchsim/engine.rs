@@ -465,6 +465,14 @@ crate::knobs! {
     CONTEST: f32 = 0.5;
     /// Calibration: the direction error of the best passers, in radians.
     PASS_ERROR: f32 = 0.018;
+    /// How often a ground pass is scuffed, off line and badly weighted,
+    /// for each unit of (1.05 - passing) squared times (d / 60) ^ 1.6:
+    /// about 2 to 3 in 100 for a typical top-flight passer (passing 70) on
+    /// a 13 m ball, near none for the best, one in five for the worst.
+    SCUFF: f32 = 1.8;
+    /// A man on him adds to a scuff as this much of `(d / 60) ^ 1.6` per
+    /// unit of pressure.
+    SCUFF_PRESSURE: f32 = 0.09;
     /// Calibration: the direction error of the best finishers, in radians.
     SHOT_ERROR: f32 = 0.135;
     /// How much a shooter's angle of error shrinks with distance beyond
@@ -3076,20 +3084,29 @@ impl Engine {
         }
     }
 
+    /// The chance a pass of `d` metres goes astray off the passer's foot.
+    /// Along the ground it is a scuffed ball, which he weighs when he picks
+    /// the pass (`pass_success`) and which happens when he plays it
+    /// (`pass`): it rises with the square of (1.05 - passing), so the best
+    /// passers almost never scuff one and the worst often do, and with
+    /// length and a man on him. A ball in the air is his reading of its
+    /// error in length and line, which `pass` plays out as it flies.
+    fn pass_miss(&self, c: usize, d: f32, lofted: bool) -> f32 {
+        let passing = self.attr(c, |a| if self.agents[c].slot.position == GK { a.kicking } else { a.passing });
+        let pressure = self.pressure(c, 2.5);
+        if lofted {
+            (d / 60.0).powf(1.6) * (1.1 - 0.8 * passing) + 0.05 * pressure
+        } else {
+            SCUFF() * (1.05 - passing).max(0.0).powi(2) * ((d / 60.0).powf(1.6) + SCUFF_PRESSURE() * pressure)
+        }
+    }
+
     /// Chance a pass reaches the receiver, and the likeliest interceptor.
     fn pass_success(&self, c: usize, m: usize, target: (f32, f32)) -> (f32, Option<usize>) {
         let team = self.agents[c].team;
         let from = self.pos(c);
         let d = dist(from, target);
-        let passing = self.attr(c, |a| if self.agents[c].slot.position == GK { a.kicking } else { a.passing });
         let long = d > 30.0;
-        let mut miss = (d / 60.0).powf(1.6) * (1.1 - 0.8 * passing) + self.weather_pass_penalty(long);
-        miss += 0.05 * self.pressure(c, 2.5);
-        let mut keep = 1.0 - miss.clamp(0.01, 0.8);
-        // A ball into space has to be weighted for the runner to reach it.
-        if self.instr(team).reception == Reception::Space {
-            keep *= 0.95;
-        }
         let mut worst: (f32, Option<usize>) = (0.0, None);
         // A ground pass is cut out by anyone who can get to its line before
         // the ball does; a lofted one only where it comes down.
@@ -3099,6 +3116,12 @@ impl Engine {
                 lane < 1.1 && t > 0.1 && t < 0.8
             });
         let lofted = long || d > 28.0 || lane_blocked || self.throw;
+        let miss = self.pass_miss(c, d, lofted) + self.weather_pass_penalty(long);
+        let mut keep = 1.0 - miss.clamp(0.01, 0.8);
+        // A ball into space has to be weighted for the runner to reach it.
+        if self.instr(team).reception == Reception::Space {
+            keep *= 0.95;
+        }
         if lofted {
             // A ball in the air is anybody's: it has to be clipped over a
             // man, or it drops into a duel.

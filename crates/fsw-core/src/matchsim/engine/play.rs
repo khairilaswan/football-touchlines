@@ -56,6 +56,9 @@ crate::knobs! {
     KNOBS in "engine.play", group "match", section "Ball contact and reach";
     /// How close the ball must come for a player expecting it to play it.
     CONTROL_REACH: f32 = 1.0;
+    /// How far ahead of a carrier his own ball can be when his next touch
+    /// is due and he still plays it; further and it has run away from him.
+    TOUCH_REACH: f32 = 1.15;
     /// Easy jogging pace off the ball, in metres per second.
     JOG_SPEED: f32 = 3.0;
     /// Walking pace, for getting into place while the ball is dead.
@@ -3157,6 +3160,18 @@ impl Engine {
                 err *= keep_in;
             }
         }
+        // Now and then a ball along the ground comes off his foot wrong:
+        // off line and badly weighted. A poorer passer, a longer ball and a
+        // man on him make it likelier, as he weighed when he chose it. A
+        // ball in the air carries its own error in length and line below.
+        let scuff = !lofted && self.rng.chance(f64::from(self.pass_miss(c, d, false).clamp(0.0, 0.8)));
+        let weight = if scuff {
+            let off = self.rng.uniform(0.25, 0.6) as f32;
+            err += if self.rng.chance(0.5) { off } else { -off };
+            self.rng.uniform(0.5, 1.5) as f32
+        } else {
+            1.0
+        };
         let ang = base_ang + err;
         let vel = if lofted {
             let elev: f32 = if self.throw {
@@ -3184,7 +3199,7 @@ impl Engine {
             } else {
                 (0.03 + 0.06 * (1.0 - skill)).max(0.008)
             };
-            let v = physics::ground_speed(d, arrive, self.friction()) * (1.0 + self.rng.normal(0.0, f64::from(speed_sd)) as f32);
+            let v = physics::ground_speed(d, arrive, self.friction()) * weight * (1.0 + self.rng.normal(0.0, f64::from(speed_sd)) as f32);
             (v * ang.cos(), v * ang.sin(), 0.0)
         };
         self.launch(c, vel, KickKind::Pass, Some(m), target);
@@ -3747,6 +3762,12 @@ impl Engine {
         let keeper_hold = self.carry.hands;
         if keeper_hold {
             speed = speed.min(2.5);
+        }
+        // A touch that ran a stride too far: he goes after his own ball.
+        let mut target = target;
+        if let Some((bx, by, pace)) = self.chasing_touch(c) {
+            target = (bx, by);
+            speed = speed.max(pace + 0.6).min(self.max_speed(c));
         }
         let (l, w) = (self.length(), self.width());
         let sprint_thr = energy::SPRINT_SPEED();
@@ -6412,9 +6433,14 @@ mod contact_tests {
         e.by = 20.;
         e
     }
+    /// A heavy first touch towards an opponent: at the next touch he is as
+    /// close to it as the carrier, so it is a loose ball.
     #[test]
     fn heavy_touch_can_escape() {
         let mut e = setup();
+        let o = (11..22).find(|&o| e.agents[o].slot.position != GK).unwrap();
+        e.agents[o].x = 36.6;
+        e.agents[o].y = 20.;
         e.give_ball(9);
         e.touch_loose = 1.;
         for _ in 0..15 {
@@ -6425,6 +6451,36 @@ mod contact_tests {
         }
         assert!(e.moves.iter().any(|m| m.control == Some(Control::Heavy)));
         assert_eq!(e.ball, Ball::Free);
+    }
+
+    /// The same heavy touch with nobody near: he stretches for it, runs
+    /// onto it and plays it again.
+    #[test]
+    fn uncontested_long_touch_is_chased_not_lost() {
+        let mut e = setup();
+        for o in 11..22 {
+            e.agents[o].x = 90.;
+        }
+        e.give_ball(9);
+        e.touch_loose = 1.;
+        let mut chased = false;
+        for _ in 0..30 {
+            if let Some((x, y, _)) = e.chasing_touch(9) {
+                chased = true;
+                // Move him a step towards his ball, as `carrier_step` and
+                // `integrate_step` would.
+                let a = &mut e.agents[9];
+                let (dx, dy) = (x - a.x, y - a.y);
+                let d = dx.hypot(dy).max(0.01);
+                let step = (7. * DT / 3.).min(d);
+                a.x += dx / d * step;
+                a.y += dy / d * step;
+            }
+            e.roll_control(9, DT / 3., 0.);
+        }
+        assert!(chased);
+        assert_eq!(e.ball, Ball::Held(9));
+        assert!(e.moves.iter().filter(|m| m.kind == MoveKind::Carry).count() >= 2);
     }
     #[test]
     fn recovery_limits_second_save() {
