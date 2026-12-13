@@ -451,7 +451,7 @@ pub fn room(conv: &Conversation) -> &'static str {
         return "press_room";
     }
     match conv.method {
-        Method::Phone => return "phone",
+        Method::Phone | Method::KickChat => return "phone",
         Method::TeamMeeting => return "dressing_room",
         _ => {}
     }

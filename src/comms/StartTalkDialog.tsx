@@ -5,14 +5,15 @@ import MentionInput from "./MentionInput";
 import type { Contact, CommsView, Method, Opening, Preview, Sent, Subject, Tone } from "./types";
 import type { Who } from "../types";
 
+import { openPhone } from "../phone/api";
+
 /** All supported direct and one-way methods (KickFeed-synced for public posts). */
-const READY: Method[] = ["face_to_face", "phone", "intermediary", "social_media", "media"];
+const READY: Method[] = ["face_to_face", "phone", "kick_chat", "intermediary", "social_media", "media"];
 
 /**
  * Choose how to reach someone: method, subject and whether it is urgent.
  * Shows how well the choice fits before you commit. Conversations open the
- * chat; one-way methods (a go-between, social media, the press) send a
- * message straight away.
+ * chat; KickChat opens the Phone app; one-way methods send straight away.
  */
 export default function StartTalkDialog({
   contact,
@@ -66,9 +67,11 @@ export default function StartTalkDialog({
     if (!READY.includes(m.method)) return "Coming soon";
     switch (m.method) {
       case "face_to_face":
-        return "Conversation · 30 min";
+        return "In person · Highest impact";
       case "phone":
-        return "Conversation";
+        return "Phone call · Actions limited";
+      case "kick_chat":
+        return "Phone · Casual / may be seen";
       case "intermediary":
         return "One-way · Go-between";
       case "social_media":
@@ -208,8 +211,18 @@ export default function StartTalkDialog({
               <button className="secondary" onClick={() => onClose(false)}>
                 Cancel
               </button>
-              <button disabled={!!preview?.in_person} onClick={() => onTalk({ method, subject, urgent })}>
-                {method === "phone" ? "Call" : "Start talking"}
+              <button
+                disabled={!!preview?.in_person}
+                onClick={() => {
+                  if (method === "kick_chat") {
+                    openPhone({ dmWho: contact.who, findQuery: contact.name });
+                    onClose(false);
+                  } else {
+                    onTalk({ method, subject, urgent });
+                  }
+                }}
+              >
+                {method === "kick_chat" ? "Open in KickChat" : method === "phone" ? "Call" : "Start talking"}
               </button>
             </div>
           )}

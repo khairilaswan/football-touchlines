@@ -28,6 +28,7 @@ import type { PlayerPds } from "../../pds/types";
 import Visuals from "../../analytics/Visuals";
 import { anApi } from "../../analytics/api";
 import type { PlayerAnalysisView } from "../../analytics/types";
+import { openPhone, phoneApi } from "../../phone/api";
 import PlayerAnalysisPanel from "./analysis/PlayerAnalysisPanel";
 import PlayerMatchLog from "./analysis/PlayerMatchLog";
 import ReportDialog from "../../scouting/ReportDialog";
@@ -215,6 +216,7 @@ export default function PlayerProfile({
   const [analysis, setAnalysis] = useState<PlayerAnalysisView | null>(null);
   const [analysisError, setAnalysisError] = useState<string | null>(null);
   const [mapFixture, setMapFixture] = useState<number | null>(null);
+  const [hasPhoneContact, setHasPhoneContact] = useState<boolean>(false);
 
   const reload = () => {
     api
@@ -232,6 +234,7 @@ export default function PlayerProfile({
     setAnalysis(null);
     setAnalysisError(null);
     setMapFixture(null);
+    setHasPhoneContact(false);
     reload();
     setPds(null);
     pdsApi
@@ -242,6 +245,10 @@ export default function PlayerProfile({
       .portraitGet({ kind: "player", id: playerId })
       .then(setPortrait)
       .catch(() => setPortrait(null));
+    phoneApi
+      .checkContact({ kind: "player", id: playerId }, playerId)
+      .then((r) => setHasPhoneContact(r.has_contact))
+      .catch(() => setHasPhoneContact(false));
   }, [playerId]);
 
   useEffect(() => {
@@ -381,7 +388,38 @@ export default function PlayerProfile({
           </button>
         )
       )}
-      {!p.own && onContact && (
+      {p.own && (
+        <button
+          type="button"
+          className="secondary small"
+          onClick={() => openPhone({ dmWho: { kind: "player", id: playerId }, findQuery: `${pl.person.first_name} ${pl.person.last_name}` })}
+          data-tip="Send a quick KickChat message on your Phone"
+        >
+          💬 KickChat
+        </button>
+      )}
+      {!p.own && (
+        hasPhoneContact ? (
+          <button
+            type="button"
+            className="secondary small"
+            onClick={() => openPhone({ dmWho: { kind: "player", id: playerId }, findQuery: `${pl.person.first_name} ${pl.person.last_name}` })}
+            data-tip="Message on KickChat (you have their contact saved)"
+          >
+            💬 KickChat
+          </button>
+        ) : (
+          <button
+            type="button"
+            className="secondary small"
+            onClick={() => openPhone({ findTarget: { who: { kind: "player", id: playerId }, name: `${pl.person.first_name} ${pl.person.last_name}`, playerId } })}
+            data-tip="You don't have their contact yet — ask someone in your Phone network for their (or their agent/parent's) number"
+          >
+            🔍 Find contact
+          </button>
+        )
+      )}
+      {!p.own && onContact && hasPhoneContact && (
         <>
           <button
             type="button"
@@ -403,7 +441,7 @@ export default function PlayerProfile({
           )}
         </>
       )}
-      {d.age <= 19 && onContact && (
+      {d.age <= 19 && onContact && (p.own || hasPhoneContact) && (
         <button
           type="button"
           className="secondary small"
@@ -535,7 +573,38 @@ export default function PlayerProfile({
                 </button>
               )
             )}
-            {!p.own && onContact && (
+            {p.own && (
+              <button
+                type="button"
+                className="secondary small"
+                onClick={() => openPhone({ dmWho: { kind: "player", id: playerId }, findQuery: `${pl.person.first_name} ${pl.person.last_name}` })}
+                data-tip="Send a quick KickChat message on your Phone"
+              >
+                💬 KickChat
+              </button>
+            )}
+            {!p.own && (
+              hasPhoneContact ? (
+                <button
+                  type="button"
+                  className="secondary small"
+                  onClick={() => openPhone({ dmWho: { kind: "player", id: playerId }, findQuery: `${pl.person.first_name} ${pl.person.last_name}` })}
+                  data-tip="Message on KickChat (you have their contact saved)"
+                >
+                  💬 KickChat
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  className="secondary small"
+                  onClick={() => openPhone({ findTarget: { who: { kind: "player", id: playerId }, name: `${pl.person.first_name} ${pl.person.last_name}`, playerId } })}
+                  data-tip="Ask someone in your Phone network for their (or their agent/parent's) contact"
+                >
+                  🔍 Find contact
+                </button>
+              )
+            )}
+            {!p.own && onContact && hasPhoneContact && (
               <>
                 <button
                   type="button"
@@ -557,7 +626,7 @@ export default function PlayerProfile({
                 )}
               </>
             )}
-            {d.age <= 19 && onContact && (
+            {d.age <= 19 && onContact && (p.own || hasPhoneContact) && (
               <button
                 type="button"
                 className="secondary small"
@@ -738,7 +807,38 @@ export default function PlayerProfile({
                 </button>
               )
             )}
-            {!p.own && onContact && (
+            {p.own && (
+              <button
+                type="button"
+                className="secondary small"
+                onClick={() => openPhone({ dmWho: { kind: "player", id: playerId }, findQuery: `${pl.person.first_name} ${pl.person.last_name}` })}
+                data-tip="Send a quick KickChat message on your Phone"
+              >
+                💬 KickChat
+              </button>
+            )}
+            {!p.own && (
+              hasPhoneContact ? (
+                <button
+                  type="button"
+                  className="secondary small"
+                  onClick={() => openPhone({ dmWho: { kind: "player", id: playerId }, findQuery: `${pl.person.first_name} ${pl.person.last_name}` })}
+                  data-tip="Message on KickChat (you have their contact saved)"
+                >
+                  💬 KickChat
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  className="secondary small"
+                  onClick={() => openPhone({ findTarget: { who: { kind: "player", id: playerId }, name: `${pl.person.first_name} ${pl.person.last_name}`, playerId } })}
+                  data-tip="Ask someone in your Phone network for their (or their agent/parent's) contact"
+                >
+                  🔍 Find contact
+                </button>
+              )
+            )}
+            {!p.own && onContact && hasPhoneContact && (
               <>
                 <button
                   type="button"
@@ -760,7 +860,7 @@ export default function PlayerProfile({
                 )}
               </>
             )}
-            {d.age <= 19 && onContact && (
+            {d.age <= 19 && onContact && (p.own || hasPhoneContact) && (
               <button
                 type="button"
                 className="secondary small"

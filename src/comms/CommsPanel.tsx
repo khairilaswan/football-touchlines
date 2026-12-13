@@ -9,6 +9,7 @@ import NegotiationDialog from "./NegotiationDialog";
 import StartTalkDialog from "./StartTalkDialog";
 import { LIVE, type CommsView, type Contact, type Opening } from "./types";
 import type { Id, MicroEncounter, QuickWordPreset, QuickWordReply, TalkKind, TalkSummary, TalkView } from "../types";
+import { openPhone } from "../phone/api";
 import "./comms.css";
 
 type View = "people" | "requests" | "promises" | "contracts" | "public" | "history";
@@ -177,10 +178,20 @@ export default function CommsPanel({ refresh, onChange }: { refresh: number; onC
   return (
     <>
       <header className="page-head">
-        <h1>Contacts</h1>
-        <span className="place-pick muted small" data-tip="Where you are comes from your schedule. Change it on the Schedule screen. Football talk lands best at the training ground, and you can only talk face to face with people who are where you are.">
-          You are at the {PLACE_LABEL[view.place].toLowerCase()}
-        </span>
+        <h1>Contacts &amp; Meetings</h1>
+        <div className="row tight" style={{ alignItems: "center" }}>
+          <span className="place-pick muted small" data-tip="Where you are comes from your schedule. Change it on the Schedule screen. Football talk lands best at the training ground, and you can only talk face to face with people who are where you are.">
+            You are at the {PLACE_LABEL[view.place].toLowerCase()}
+          </span>
+          <button
+            type="button"
+            className="small"
+            onClick={() => openPhone({ app: "kickchat" })}
+            data-tip="Open your Phone (press P) for KickChat DMs & groups, Calls, external contact discovery, KickFeed and News"
+          >
+            📱 Open Phone
+          </button>
+        </div>
       </header>
       {error && <p className="error">{error}</p>}
       <Tabs<View> header

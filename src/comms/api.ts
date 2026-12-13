@@ -30,6 +30,7 @@ export const PLACE_LABEL: Record<Place, string> = {
 export const METHOD_LABEL: Record<Method, string> = {
   face_to_face: "Face to face",
   phone: "Telephone",
+  kick_chat: "KickChat",
   team_meeting: "Team meeting",
   intermediary: "Through someone else",
   social_media: "Social media",

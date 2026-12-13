@@ -54,7 +54,8 @@ import type { TalkKind, Who } from "../../types";
 import type { KnockInfo } from "../../agenda/types";
 import Tour from "../../intro/Tour";
 import LocationBar from "../../agenda/LocationBar";
-import OpenChatsPill from "../../talk/OpenChatsPill";
+import PhoneDock from "../../phone/PhoneDock";
+import type { Opening } from "../../comms/types";
 import NextMatch from "./NextMatch";
 import V3TopBar from "./V3TopBar";
 import { clearChats, syncOpenChats } from "../../talk/openChats";
@@ -204,6 +205,7 @@ export default function CareerScreen({
   const openStudioHub = () => window.dispatchEvent(new CustomEvent("fsw-studio-open"));
   const [optionsOpen, setOptionsOpen] = useState(false);
   const [talk, setTalk] = useState<TalkKind | null>(null);
+  const [phoneCall, setPhoneCall] = useState<{ kind: TalkKind; opening: Opening } | null>(null);
   // Open conversations belong to one career: reset and hydrate any open talks saved in this career.
   useEffect(() => {
     clearChats();
@@ -1139,12 +1141,6 @@ export default function CareerScreen({
         )}
         <HeaderSlotProvider value={tabSlot}>
         <main className="content" ref={contentRef}>
-          <OpenChatsPill
-            onResume={(c) => {
-              if (dockedChat?.id === c.id) setDockedChat(null);
-              setResume({ id: c.id, kind: c.kind });
-            }}
-          />
           {stepNote && (
             <div className="step-note" role="status">
               <div style={{ display: "grid", gap: 8, flex: 1 }}>
@@ -1258,6 +1254,18 @@ export default function CareerScreen({
         </main>
         </HeaderSlotProvider>
         {!person && !header.sacked && <SituationAlert refresh={refresh} today={header.date} onChange={reload} onOpen={() => setTab("facilities")} />}
+        <PhoneDock
+          refresh={refresh}
+          disabled={header.sacked}
+          onStartPhoneCall={(kind, opening) => setPhoneCall({ kind, opening })}
+          onResumeOpenChat={(c) => {
+            if (dockedChat?.id === c.id) setDockedChat(null);
+            setResume({ id: c.id, kind: c.kind });
+          }}
+          onExpandKickfeed={() => setTab("kickfeed")}
+          onExpandNews={() => setTab("news")}
+          onChanged={reload}
+        />
         <AssistantDock
           logKey={`${header.club_id}-${header.seat_title}`}
           date={header.date}
@@ -1297,6 +1305,19 @@ export default function CareerScreen({
           onLiveChange={reload}
           onClose={(changed) => {
             setTalk(null);
+            setChatReturnTo(null);
+            if (changed) reload();
+          }}
+        />
+      )}
+      {phoneCall && (
+        <ChatDialog
+          kind={phoneCall.kind}
+          opening={phoneCall.opening}
+          hostedByCareer
+          onLiveChange={reload}
+          onClose={(changed) => {
+            setPhoneCall(null);
             setChatReturnTo(null);
             if (changed) reload();
           }}

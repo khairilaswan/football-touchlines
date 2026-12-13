@@ -5,6 +5,7 @@ export type Place = "office" | "training_ground" | "stadium" | "town" | "away";
 export type Method =
   | "face_to_face"
   | "phone"
+  | "kick_chat"
   | "team_meeting"
   | "intermediary"
   | "social_media"

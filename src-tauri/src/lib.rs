@@ -22,6 +22,7 @@ mod main_db;
 mod office;
 mod pages;
 mod pds;
+mod phone;
 mod portraits;
 mod recruit;
 mod save_browser;
@@ -1453,7 +1454,23 @@ pub fn run() {
             deadline_day_view,
             deadline_day_step,
             dynamics_add_mentoring,
-            dynamics_remove_mentoring
+            dynamics_remove_mentoring,
+            phone::phone_view,
+            phone::phone_open_dm,
+            phone::phone_send_kickchat,
+            phone::phone_mark_read,
+            phone::phone_mark_calls_read,
+            phone::phone_set_silent,
+            phone::phone_place_call,
+            phone::phone_answer_incoming,
+            phone::phone_decline_incoming,
+            phone::phone_create_group,
+            phone::phone_respond_group_invite,
+            phone::phone_search_targets,
+            phone::phone_ask_contact,
+            phone::phone_save_contact_card,
+            phone::phone_book_meeting,
+            phone::phone_check_contact
         ])
         .register_uri_scheme_protocol("studio", |ctx, req| studio::handle_protocol(ctx.app_handle(), req.uri().path()))
         .setup(|app| {

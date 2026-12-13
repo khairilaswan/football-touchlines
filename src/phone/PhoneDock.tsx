@@ -1,0 +1,440 @@
+import { useCallback, useEffect, useState } from "react";
+import type { TalkKind, Who } from "../types";
+import type { Opening } from "../comms/types";
+import { useOpenChats, type OpenChat } from "../talk/openChats";
+import { phoneApi, subscribePhoneOpen } from "./api";
+import type { PhoneApp, PhoneView } from "./types";
+import KickChatApp from "./KickChatApp";
+import { CallsApp, ContactsApp } from "./ContactsAndCallsApps";
+import { KickFeedMiniApp, NewsMiniApp } from "./MiniApps";
+import "./phone.css";
+
+export default function PhoneDock({
+  refresh,
+  disabled,
+  onStartPhoneCall,
+  onResumeOpenChat,
+  onExpandKickfeed,
+  onExpandNews,
+  onChanged,
+}: {
+  refresh: number;
+  disabled?: boolean;
+  onStartPhoneCall: (kind: TalkKind, opening: Opening) => void;
+  onResumeOpenChat: (chat: OpenChat) => void;
+  onExpandKickfeed: () => void;
+  onExpandNews: () => void;
+  onChanged: () => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const [app, setApp] = useState<PhoneApp>("kickchat");
+  const [view, setView] = useState<PhoneView | null>(null);
+  const [activeThreadId, setActiveThreadId] = useState<string | null>(null);
+  const [dialWho, setDialWho] = useState<Who | null>(null);
+  const [findMode, setFindMode] = useState(false);
+  const [findQuery, setFindQuery] = useState("");
+  const [preselectedVia, setPreselectedVia] = useState<Who | null>(null);
+
+  const openChats = useOpenChats();
+
+  const load = useCallback(async () => {
+    try {
+      const v = await phoneApi.view();
+      setView(v);
+    } catch {
+      // No active career yet
+    }
+  }, []);
+
+  useEffect(() => {
+    load();
+  }, [load, refresh]);
+
+  // Listen for global openPhone(...) intents from PlayerProfile, Comms, etc.
+  useEffect(() => {
+    return subscribePhoneOpen(async (intent) => {
+      setOpen(true);
+      if (intent.dmWho) {
+        try {
+          const dm = await phoneApi.openDm(intent.dmWho);
+          await load();
+          setApp("kickchat");
+          setActiveThreadId(dm.id);
+          setFindMode(false);
+          return;
+        } catch {
+          // Don't have their contact -> jump straight to Find Contact!
+          setApp("contacts");
+          setFindMode(true);
+          if (intent.findQuery) setFindQuery(intent.findQuery);
+          return;
+        }
+      }
+      if (intent.callWho) {
+        setApp("calls");
+        setDialWho(intent.callWho);
+        setFindMode(false);
+        return;
+      }
+      if (intent.findTarget || intent.findQuery) {
+        setApp("contacts");
+        setFindMode(true);
+        setFindQuery(intent.findTarget?.name ?? intent.findQuery ?? "");
+        return;
+      }
+      if (intent.app) {
+        setApp(intent.app);
+        setFindMode(false);
+      }
+    });
+  }, [load]);
+
+  // Keyboard shortcut: press 'P' anywhere outside inputs to toggle the Phone.
+  useEffect(() => {
+    if (disabled) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      const el = document.activeElement;
+      if (el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.tagName === "SELECT" || (el as HTMLElement).isContentEditable)) {
+        return;
+      }
+      if (e.key === "p" || e.key === "P") {
+        e.preventDefault();
+        setOpen((prev) => !prev);
+      } else if (e.key === "Escape" && open) {
+        setOpen(false);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [disabled, open]);
+
+  if (disabled) return null;
+
+  const incoming = view?.incoming_call ?? null;
+  const totalUnread =
+    (view ? view.unread_kickchat + view.unread_calls + view.pending_invites : 0) + openChats.length;
+
+  const openDm = async (who: Who) => {
+    try {
+      const dm = await phoneApi.openDm(who);
+      await load();
+      setApp("kickchat");
+      setActiveThreadId(dm.id);
+      setFindMode(false);
+    } catch {
+      setApp("contacts");
+      setFindMode(true);
+    }
+  };
+
+  const callWho = (who: Who) => {
+    setApp("calls");
+    setDialWho(who);
+    setFindMode(false);
+  };
+
+  const openFindContact = (via?: Who) => {
+    setPreselectedVia(via ?? null);
+    setApp("contacts");
+    setFindMode(true);
+  };
+
+  const toggleSilent = async () => {
+    if (!view) return;
+    await phoneApi.setSilent(!view.silent).catch(() => {});
+    await load();
+  };
+
+  const answerIncoming = async () => {
+    if (!incoming) return;
+    try {
+      const res = await phoneApi.answerIncoming();
+      await load();
+      onChanged();
+      if (res.talk_kind) {
+        onStartPhoneCall(res.talk_kind, {
+          method: "phone",
+          subject: incoming.subject,
+          urgent: incoming.urgent,
+        });
+      }
+    } catch {
+      await load();
+    }
+  };
+
+  const declineIncoming = async (quickText: string | null) => {
+    try {
+      await phoneApi.declineIncoming(quickText);
+      await load();
+      onChanged();
+    } catch {
+      await load();
+    }
+  };
+
+  return (
+    <>
+      {/* Floating pocket Phone button + Incoming Call ringing banner */}
+      {!open && (
+        <div className="phone-fab-wrap">
+          {incoming && (
+            <div className="phone-incoming-toast" role="alert">
+              <div className="phone-incoming-top">
+                <span className="phone-incoming-label">
+                  📞 Incoming Call{incoming.urgent ? " · URGENT" : ""}
+                </span>
+                <span className="small" style={{ opacity: 0.75 }}>{view?.clock}</span>
+              </div>
+              <div>
+                <strong style={{ fontSize: 14 }}>{incoming.name}</strong>
+                <div className="small" style={{ opacity: 0.8 }}>{incoming.role}</div>
+                <div className="small" style={{ opacity: 0.9, marginTop: 2 }}>{incoming.reason}</div>
+              </div>
+              <div className="phone-incoming-actions">
+                <button type="button" className="small phone-btn-answer" onClick={answerIncoming}>
+                  Answer
+                </button>
+                <button
+                  type="button"
+                  className="small secondary"
+                  onClick={() => declineIncoming("Can't take a call right now — drop me a KickChat and I'll reply soon.")}
+                >
+                  Quick KickChat
+                </button>
+                <button type="button" className="small phone-btn-decline" onClick={() => declineIncoming(null)}>
+                  Decline
+                </button>
+              </div>
+            </div>
+          )}
+
+          <button
+            type="button"
+            className={`phone-fab ${incoming ? "ringing" : ""}`}
+            onClick={() => {
+              setOpen(true);
+              load();
+            }}
+            title="Open Phone (Press P) — KickChat, Calls, Contacts, KickFeed & News"
+          >
+            <span aria-hidden>📱</span>
+            <span>Phone</span>
+            {view?.silent && <span title="Silent / Do Not Disturb">🔕</span>}
+            {totalUnread > 0 && <span className={`phone-badge ${incoming ? "green" : ""}`}>{totalUnread}</span>}
+          </button>
+        </div>
+      )}
+
+      {/* Slide-up Smartphone Overlay */}
+      {open && (
+        <aside className="phone-drawer" role="dialog" aria-label="Manager Phone">
+          <div className="phone-statusbar">
+            <div className="phone-status-left">
+              <span className="phone-clock">{view?.clock ?? "09:00"}</span>
+              <span className="phone-place-chip" title={view?.place}>
+                📍 {view?.place ?? "Club"}
+              </span>
+            </div>
+            <div className="phone-status-right">
+              <button
+                type="button"
+                className={`phone-icon-btn ${view?.silent ? "active" : ""}`}
+                onClick={toggleSilent}
+                title={view?.silent ? "Silent mode ON (incoming calls silenced)" : "Silent mode OFF"}
+              >
+                {view?.silent ? "🔕" : "🔔"}
+              </button>
+              <button
+                type="button"
+                className="phone-icon-btn"
+                onClick={() => setOpen(false)}
+                title="Pocket Phone (Esc / P)"
+              >
+                ✕
+              </button>
+            </div>
+          </div>
+
+          {/* Incoming call banner inside open phone */}
+          {incoming && (
+            <div style={{ padding: "8px 10px", background: "#111827", color: "#fff", borderBottom: "1px solid #22c55e66" }}>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 6 }}>
+                <strong className="small" style={{ color: "#4ade80" }}>📞 {incoming.name} is calling…</strong>
+                <span className="small" style={{ opacity: 0.75 }}>{incoming.role}</span>
+              </div>
+              <div className="small" style={{ opacity: 0.9, margin: "2px 0 6px" }}>{incoming.reason}</div>
+              <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                <button type="button" className="small phone-btn-answer" onClick={answerIncoming}>
+                  Answer
+                </button>
+                <button
+                  type="button"
+                  className="small secondary"
+                  onClick={() => declineIncoming("In a meeting right now — send me a KickChat.")}
+                >
+                  Quick KickChat
+                </button>
+                <button type="button" className="small phone-btn-decline" onClick={() => declineIncoming(null)}>
+                  Decline
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* Ongoing parked conversations strip (replaces OpenChatsPill) */}
+          {openChats.length > 0 && (
+            <div className="phone-ongoing-strip">
+              <span style={{ fontWeight: 700, flexShrink: 0 }}>Ongoing:</span>
+              {openChats.map((c) => (
+                <button
+                  key={c.id}
+                  type="button"
+                  className="phone-chip active"
+                  onClick={() => {
+                    onResumeOpenChat(c);
+                  }}
+                >
+                  {c.name}
+                </button>
+              ))}
+            </div>
+          )}
+
+          <div className="phone-body">
+            {!view ? (
+              <div className="small muted" style={{ padding: 20, textAlign: "center" }}>
+                Loading phone…
+              </div>
+            ) : app === "kickchat" ? (
+              <KickChatApp
+                view={view}
+                activeThreadId={activeThreadId}
+                onSelectThread={setActiveThreadId}
+                onRefresh={async () => {
+                  await load();
+                  onChanged();
+                }}
+                onCallWho={callWho}
+                onOpenFindContact={openFindContact}
+              />
+            ) : app === "calls" ? (
+              <CallsApp
+                view={view}
+                dialWho={dialWho}
+                onClearDial={() => setDialWho(null)}
+                onRefresh={async () => {
+                  await load();
+                  onChanged();
+                }}
+                onStartPhoneCall={(kind, opening) => {
+                  onStartPhoneCall(kind, opening);
+                }}
+                onOpenThread={(tid) => {
+                  setApp("kickchat");
+                  setActiveThreadId(tid);
+                }}
+              />
+            ) : app === "contacts" ? (
+              <ContactsApp
+                view={view}
+                findMode={findMode}
+                initialFindQuery={findQuery}
+                preselectedVia={preselectedVia}
+                onToggleFindMode={(on) => {
+                  setFindMode(on);
+                  if (!on) {
+                    setFindQuery("");
+                    setPreselectedVia(null);
+                  }
+                }}
+                onRefresh={async () => {
+                  await load();
+                  onChanged();
+                }}
+                onOpenDm={openDm}
+                onCallWho={callWho}
+                onOpenThread={(tid) => {
+                  setApp("kickchat");
+                  setActiveThreadId(tid);
+                }}
+              />
+            ) : app === "kickfeed" ? (
+              <KickFeedMiniApp
+                refresh={refresh}
+                onExpandFullScreen={() => {
+                  setOpen(false);
+                  onExpandKickfeed();
+                }}
+              />
+            ) : (
+              <NewsMiniApp
+                refresh={refresh}
+                onExpandFullScreen={() => {
+                  setOpen(false);
+                  onExpandNews();
+                }}
+                onChanged={onChanged}
+              />
+            )}
+          </div>
+
+          <nav className="phone-dock" aria-label="Phone apps">
+            <button
+              type="button"
+              className={`phone-dock-btn ${app === "kickchat" ? "active" : ""}`}
+              onClick={() => { setApp("kickchat"); setFindMode(false); }}
+            >
+              <span className="phone-dock-icon">💬</span>
+              <span>KickChat</span>
+              {(view?.unread_kickchat ?? 0) + (view?.pending_invites ?? 0) > 0 && (
+                <span className="phone-dock-pip">
+                  {(view?.unread_kickchat ?? 0) + (view?.pending_invites ?? 0)}
+                </span>
+              )}
+            </button>
+            <button
+              type="button"
+              className={`phone-dock-btn ${app === "calls" ? "active" : ""}`}
+              onClick={() => { setApp("calls"); setFindMode(false); }}
+            >
+              <span className="phone-dock-icon">📞</span>
+              <span>Calls</span>
+              {(view?.unread_calls ?? 0) > 0 && (
+                <span className="phone-dock-pip">{view?.unread_calls}</span>
+              )}
+            </button>
+            <button
+              type="button"
+              className={`phone-dock-btn ${app === "contacts" ? "active" : ""}`}
+              onClick={() => { setApp("contacts"); }}
+            >
+              <span className="phone-dock-icon">📒</span>
+              <span>Contacts</span>
+            </button>
+            <button
+              type="button"
+              className={`phone-dock-btn ${app === "kickfeed" ? "active" : ""}`}
+              onClick={() => { setApp("kickfeed"); setFindMode(false); }}
+            >
+              <span className="phone-dock-icon">⚡</span>
+              <span>KickFeed</span>
+            </button>
+            <button
+              type="button"
+              className={`phone-dock-btn ${app === "news" ? "active" : ""}`}
+              onClick={() => { setApp("news"); setFindMode(false); }}
+            >
+              <span className="phone-dock-icon">📰</span>
+              <span>News</span>
+              {(view?.unread_news ?? 0) > 0 && (
+                <span className="phone-dock-pip">{view?.unread_news}</span>
+              )}
+            </button>
+          </nav>
+        </aside>
+      )}
+    </>
+  );
+}

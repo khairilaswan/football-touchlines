@@ -24,6 +24,7 @@ pub mod memory;
 pub mod mentions;
 pub mod model_text;
 pub mod negotiate;
+pub mod phone;
 pub mod press;
 pub mod prompt;
 pub mod quick;
@@ -152,6 +153,9 @@ pub struct Talk {
     /// Active short-term behavioral imprints from film-room coaching per player.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub coaching_imprints: BTreeMap<Id, Vec<crate::matchsim::CoachingImprint>>,
+    /// The manager's Phone: contacts book, KickChat threads, group invites, call history and multi-hop lookups.
+    #[serde(default)]
+    pub phone: phone::Phone,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]

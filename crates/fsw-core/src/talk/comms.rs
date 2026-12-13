@@ -55,6 +55,8 @@ pub enum Method {
     #[default]
     FaceToFace,
     Phone,
+    /// Instant message on KickChat (async text; may be seen or ignored, weaker than in-person).
+    KickChat,
     TeamMeeting,
     /// A teammate, staff member or agent passes the message on.
     Intermediary,
@@ -65,11 +67,20 @@ pub enum Method {
 }
 
 impl Method {
-    pub const ALL: [Method; 6] = [Method::FaceToFace, Method::Phone, Method::TeamMeeting, Method::Intermediary, Method::SocialMedia, Method::Media];
+    pub const ALL: [Method; 7] = [
+        Method::FaceToFace,
+        Method::Phone,
+        Method::KickChat,
+        Method::TeamMeeting,
+        Method::Intermediary,
+        Method::SocialMedia,
+        Method::Media,
+    ];
     pub fn label(self) -> &'static str {
         match self {
             Method::FaceToFace => "Face to face",
             Method::Phone => "Telephone",
+            Method::KickChat => "KickChat",
             Method::TeamMeeting => "Team meeting",
             Method::Intermediary => "Through someone else",
             Method::SocialMedia => "Social media",
@@ -85,8 +96,9 @@ impl Method {
     }
     pub fn pros(self) -> &'static str {
         match self {
-            Method::FaceToFace => "Strongest effect, longest patience. Best at the training ground for football matters.",
-            Method::Phone => "Reaches anyone from anywhere. Good for warm wishes and genuinely urgent news.",
+            Method::FaceToFace => "Significantly stronger effect and longest patience. Essential for serious matters.",
+            Method::Phone => "Reaches saved contacts from anywhere. Good for warm wishes and genuinely urgent news.",
+            Method::KickChat => "Fast, casual text from anywhere without interrupting. Great for quick check-ins and asking for contacts.",
             Method::TeamMeeting => "Talks to the whole squad at once. Best for tactics and performances.",
             Method::Intermediary => "Never refused and softens hard news. Useful when someone will not talk to you.",
             Method::SocialMedia => "Public goodwill: fans and players see it. Great for congratulations and get-well wishes.",
@@ -96,7 +108,8 @@ impl Method {
     pub fn cons(self) -> &'static str {
         match self {
             Method::FaceToFace => "You have to be in the same place. Visiting too often wears thin.",
-            Method::Phone => "Shorter patience and easier to refuse. Poor for tactics, criticism or performance talks.",
+            Method::Phone => "Shorter patience, weaker impact, and annoys people during training or personal time. Serious actions are locked.",
+            Method::KickChat => "Weakest impact, messages can be left on Seen or ignored, and serious matters will be pushed to face-to-face.",
             Method::TeamMeeting => "Personal matters in front of everyone embarrass people.",
             Method::Intermediary => "Weaker effect, and the message can get bent on the way.",
             Method::SocialMedia => "Everyone sees it. Criticism in public stings much more and makes headlines.",
@@ -410,13 +423,18 @@ pub fn fit(world: &World, career: &Career, who: Who, method: Method, subject: Su
     let mut why: Vec<String> = Vec::new();
     match method {
         Method::FaceToFace => {
+            // Face-to-face meetings carry significantly higher weight than remote calls or KickChat.
+            f *= 1.25;
             if subject.football() {
                 match here {
                     Place::TrainingGround => {
-                        f *= 1.25;
-                        why.push("Football matters land best at the training ground.".into());
+                        f *= 1.15;
+                        why.push("Football matters land far better face to face at the training ground.".into());
                     }
-                    Place::Office => f *= 1.05,
+                    Place::Office => {
+                        f *= 1.05;
+                        why.push("Meeting face to face gives this real weight.".into());
+                    }
                     Place::Town => {
                         f *= 0.9;
                         why.push("Tactics and drills are better kept to the training ground.".into());
@@ -426,6 +444,8 @@ pub fn fit(world: &World, career: &Career, who: Who, method: Method, subject: Su
                         why.push("This is better discussed at the training ground.".into());
                     }
                 }
+            } else {
+                why.push("Meeting face to face carries significantly higher impact.".into());
             }
             if subject == Subject::Contract && here == Place::Office {
                 f *= 1.1;
@@ -458,16 +478,32 @@ pub fn fit(world: &World, career: &Career, who: Who, method: Method, subject: Su
         }
         Method::Phone => {
             if subject.personal() {
-                f *= 1.2;
-                why.push("A personal call is a warm touch.".into());
+                f *= 0.95;
+                why.push("A personal phone call is nice, though meeting in person lands much stronger.".into());
             } else if subject.football() {
-                f *= 0.6;
-                why.push("Tactics and performances are poor topics for the telephone.".into());
+                f *= 0.52;
+                why.push("Tactics, performance and discipline are poor topics over the phone — meet face to face.".into());
             } else if subject == Subject::Contract && !matches!(who, Who::Agent(_)) {
-                f *= 0.8;
-                why.push("Players prefer contract talk in person or through their agent.".into());
+                f *= 0.65;
+                why.push("Players expect serious contract talk face to face or through their agent.".into());
             } else {
-                f *= 0.9;
+                f *= 0.78;
+                why.push("Phone calls carry less weight than a face-to-face meeting.".into());
+            }
+        }
+        Method::KickChat => {
+            if subject.personal() {
+                f *= 0.7;
+                why.push("A quick KickChat message is thoughtful, though much lighter than talking in person.".into());
+            } else if subject.football() || subject == Subject::Discipline {
+                f *= 0.35;
+                why.push("Serious football or discipline matters should be handled face to face, not on KickChat.".into());
+            } else if subject == Subject::Contract || subject == Subject::Transfer {
+                f *= 0.48;
+                why.push("KickChat is only for light feelers — serious contract or transfer matters need a call or face-to-face.".into());
+            } else {
+                f *= 0.58;
+                why.push("KickChat is convenient for casual check-ins, with noticeably lower impact than meeting in person.".into());
             }
         }
         Method::TeamMeeting => {
@@ -510,8 +546,9 @@ pub fn fit(world: &World, career: &Career, who: Who, method: Method, subject: Su
         let mood = career.talk.mood(p);
         if mood <= -30 {
             match method {
-                Method::FaceToFace => f *= 0.85,
-                Method::Phone => f *= 0.7,
+                Method::FaceToFace => f *= 0.88,
+                Method::Phone => f *= 0.68,
+                Method::KickChat => f *= 0.55,
                 Method::Intermediary => f *= 1.2,
                 _ => {}
             }
@@ -612,8 +649,14 @@ pub fn willing(world: &World, career: &Career, who: Who, method: Method, subject
     }
     let lately = talks_lately(career, who, 7) as i32;
     score -= 14 * lately.saturating_sub(1);
-    if method == Method::Phone && !subject.personal() {
-        score -= 8;
+    if method == Method::Phone {
+        let avail = super::phone::availability(world, career, who);
+        score -= avail.call_penalty;
+        if !subject.personal() {
+            score -= 8;
+        }
+    } else if method == Method::KickChat {
+        score -= 6;
     }
     let roll = Rng::new(career.seed ^ hash_str(&format!("willing-{}-{}", who.key(), career.date))).range_u32(0, 100) as i32;
     if roll < score {
@@ -625,7 +668,14 @@ pub fn willing(world: &World, career: &Career, who: Who, method: Method, subject
     } else if rel.trust <= -20 {
         format!("{n} does not want to talk to you at the moment.")
     } else if method == Method::Phone {
-        format!("{n} does not pick up. Perhaps try later, in person, or through someone else.")
+        let avail = super::phone::availability(world, career, who);
+        if let Some(warn) = avail.warning {
+            format!("{n} did not pick up — {warn}")
+        } else {
+            format!("{n} does not pick up. Perhaps try later, on KickChat, or in person.")
+        }
+    } else if method == Method::KickChat {
+        format!("{n} left your KickChat on Seen for now.")
     } else {
         format!("{n} is busy and asks to do this another time.")
     };
@@ -732,6 +782,8 @@ pub fn patience(world: &World, career: &Career, who: Who, method: Method, urgent
     }
     if method == Method::Phone {
         p -= 2;
+    } else if method == Method::KickChat {
+        p -= 3;
     }
     if urgent {
         p += 1;

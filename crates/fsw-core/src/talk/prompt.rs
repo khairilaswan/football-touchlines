@@ -467,6 +467,7 @@ fn setting(conv: &Conversation, face: &str) -> String {
     use super::comms::{Method, Place};
     match conv.method {
         Method::Phone => "a telephone call".into(),
+        Method::KickChat => "a KickChat instant message exchange".into(),
         _ => match conv.place {
             Place::TrainingGround => format!("{face} at the training ground"),
             Place::Stadium => format!("{face} at the stadium"),

@@ -84,6 +84,8 @@ pub fn available(world: &World, career: &Career, conv: &chat::Conversation) -> V
     let mut out = Vec::new();
     let trades = career.seat.trades();
     let seat_block = (!trades).then(|| "The manager or director of football decides this.".to_string());
+    let remote = matches!(conv.method, comms::Method::Phone | comms::Method::KickChat);
+    let remote_block = || Some("Too serious for a phone call or KickChat — meet face to face in the office or at the training ground.".to_string());
     if let Some(pid) = target_player(conv) {
         let Some(p) = world.player(pid) else { return out };
         let ours = p.club_id == Some(career.club_id) && p.loan.is_none();
@@ -95,7 +97,18 @@ pub fn available(world: &World, career: &Career, conv: &chat::Conversation) -> V
             .any(|d| d.player_id == pid && d.to == career.club_id && d.stage == market::Stage::PersonalTerms && d.kind != market::DealKind::Loan);
         if !is_club_rep && (ours || deal) {
             let open = career.talk.negotiations.iter().any(|n| n.player == pid && n.live());
-            let block = seat_block.clone().or_else(|| if ours && !open { market::renewal_blocker(world, career, pid) } else { None });
+            // Players expect serious contract talks face to face (agents during external deals can negotiate by phone).
+            let phone_contract_block = if remote && matches!(conv.kind, Kind::Player { .. }) {
+                Some("Formal contract talks with a player require a face-to-face meeting (or speak with his agent).".to_string())
+            } else if conv.method == comms::Method::KickChat {
+                Some("Contract negotiations cannot be conducted over KickChat — meet in person or call his agent.".to_string())
+            } else {
+                None
+            };
+            let block = seat_block
+                .clone()
+                .or(phone_contract_block)
+                .or_else(|| if ours && !open { market::renewal_blocker(world, career, pid) } else { None });
             let label = if open {
                 "Continue contract talks"
             } else if ours {
@@ -124,6 +137,8 @@ pub fn available(world: &World, career: &Career, conv: &chat::Conversation) -> V
                 ));
                 let train_block = if !career.seat.manager {
                     Some("The manager runs training.".to_string())
+                } else if remote {
+                    Some("Arrange extra training face to face at the training ground.".to_string())
                 } else if career.players.get(&pid).is_some_and(|s| s.injury_days > 0) {
                     Some("He is currently injured.".to_string())
                 } else if comms::on_leave(career, pid) {
@@ -146,7 +161,10 @@ pub fn available(world: &World, career: &Career, conv: &chat::Conversation) -> V
                     None,
                 ));
             }
-            let block = seat_block.clone().or_else(|| has_open(career, who, "A new contract").then(|| "You already promised that.".to_string()));
+            let block = seat_block
+                .clone()
+                .or_else(|| if remote && matches!(conv.kind, Kind::Player { .. }) { remote_block() } else { None })
+                .or_else(|| has_open(career, who, "A new contract").then(|| "You already promised that.".to_string()));
             out.push(def(
                 Action::PromiseContract,
                 "Promise a new contract",
@@ -154,17 +172,22 @@ pub fn available(world: &World, career: &Career, conv: &chat::Conversation) -> V
                 None,
                 block,
             ));
-            let block = seat_block.clone().or_else(|| has_open(career, who, "Not to sell").then(|| "You already promised that.".to_string()));
+            let block = seat_block
+                .clone()
+                .or_else(|| if remote && matches!(conv.kind, Kind::Player { .. }) { remote_block() } else { None })
+                .or_else(|| has_open(career, who, "Not to sell").then(|| "You already promised that.".to_string()));
             out.push(def(Action::PromiseNoSale, "Promise not to sell him", "Broken if he leaves before the date.", None, block));
             if career.market.listed.contains(&pid) {
-                out.push(def(Action::RemoveFromList, "Take him off the transfer list", "He stays part of your plans.", None, seat_block.clone()));
+                let block = seat_block.clone().or_else(|| if remote { remote_block() } else { None });
+                out.push(def(Action::RemoveFromList, "Take him off the transfer list", "He stays part of your plans.", None, block));
             } else {
+                let block = seat_block.clone().or_else(|| if remote { remote_block() } else { None });
                 out.push(def(
                     Action::TransferList,
                     "Put him on the transfer list",
                     "Other clubs are told he is available. He will not like it.",
                     None,
-                    seat_block.clone(),
+                    block,
                 ));
             }
         } else if !deal && matches!(conv.kind, Kind::Agent { .. }) {
@@ -197,7 +220,7 @@ pub fn available(world: &World, career: &Career, conv: &chat::Conversation) -> V
             ));
         }
     }
-    if conv.method == comms::Method::Phone && matches!(conv.kind, Kind::Staff { .. } | Kind::Player { .. } | Kind::Agent { .. } | Kind::Press { fixture: None }) {
+    if remote && matches!(conv.kind, Kind::Staff { .. } | Kind::Player { .. } | Kind::Agent { .. } | Kind::Press { fixture: None }) {
         let can_invite_kind = match conv.kind {
             Kind::Staff { staff } => world.staff.iter().any(|s| s.id == staff && s.club_id == Some(career.club_id)),
             Kind::Player { player } => world.player(player).is_some_and(|p| p.club_id == Some(career.club_id) && p.loan.is_none()),
@@ -226,6 +249,7 @@ pub fn available(world: &World, career: &Career, conv: &chat::Conversation) -> V
         let who = Who::Staff(staff);
         let raise_block = (!career.seat.owner && !career.seat.director)
             .then(|| "The owner or director decides staff pay rises.".to_string())
+            .or_else(|| if remote { remote_block() } else { None })
             .or_else(|| has_open(career, who, "An improved contract").then(|| "You already promised a pay rise.".to_string()));
         out.push(def(
             Action::PromiseStaffRaise,

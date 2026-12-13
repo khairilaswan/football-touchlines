@@ -2228,6 +2228,7 @@ fn end_day(world: &mut World, career: &mut Career, pack: &Pack) -> Option<i32> {
     span("agenda::end_of_day", || agenda::end_of_day(world, career));
     confront::settle_charges(world, career);
     span("board::daily", || board::daily(world, career));
+    span("phone::daily", || crate::talk::phone::daily(world, career));
     span("extra::daily", || extra::daily(world, career, pack));
     // These only read the world: one squad index for both (a squad
     // otherwise scans every player in the world).
