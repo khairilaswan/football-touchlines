@@ -104,6 +104,8 @@ export class ResolutionGovernor {
 // Hysteresis stops a player on the boundary flickering between two meshes.
 export function playerLevel(px: number, detail: number, previous: number) {
   const size = px * [0.63, 0.8, 1, 1.25][detail];
-  if (detail > 0 && size > (previous === 0 ? 82 : 96)) return 0;
+  if (detail >= 2 && size > (previous === -1 ? 222 : 265)) return -1;
+  if (detail > 0 && size > (previous <= 0 ? 82 : 96)) return 0;
+  if (detail < 2 && size < (previous === 3 ? 25 : 21)) return 3;
   return size > (previous === 2 ? 39 : 32) ? 1 : 2;
 }

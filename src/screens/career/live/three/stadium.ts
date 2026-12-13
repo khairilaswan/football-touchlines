@@ -212,7 +212,7 @@ export async function createStadium(
     const weatherFx = precipitation(scene, L, W, weather, budget.detail);
     const sun = lights(scene, L, W, night, weather, visuals?.kickoff ?? 900, budget, renderer);
     const crowd = buildStands(scene, { ...match, ...attendance }, L, W, night, art.crowd, budget);
-    const players = buildPlayers(scene, home, away, art.faces, visuals?.looks, budget);
+    const players = buildPlayers(scene, home, away, art.faces, visuals?.looks, budget, weather === "rain");
     shared = players.geometries;
     const pitchFx = buildPitch(
       scene,

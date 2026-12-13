@@ -1,3 +1,4 @@
+import { playerSurface } from "./playerSurface";
 import { stridePlan } from "./locomotion";
 import { isDive, moveFrame } from "../tracking";
 import * as T from "three";
@@ -21,6 +22,7 @@ export function buildPlayers(
   portraits: HTMLImageElement,
   looks?: MatchVisuals["looks"],
   budget: Budget = presets.high,
+  rain = false,
 ) {
   const people = new Map([...home.starters, ...away.starters, ...home.bench, ...away.bench].map((p) => [p.id, p]));
   const kit = resolveAwayKit(home.kit_primary, away.kit_primary, away.kit_secondary);
@@ -30,7 +32,7 @@ export function buildPlayers(
     return geometries.get(level)!;
   }
   const models: T.SkinnedMesh[] = [];
-  const levels = new Uint8Array(25).fill(1);
+  const levels = new Int8Array(25).fill(1);
   const soles = new T.Vector3(),
     targetFoot = new T.Vector3(),
     impact = new T.Vector3(),
@@ -46,7 +48,7 @@ export function buildPlayers(
     const shirt = official ? "#171b24" : keeper ? ["#dda119", "#744499"][team] : [home.kit_primary, kit.primary][team];
     const trim = official ? "#d8e552" : keeper ? "#232331" : [home.kit_secondary, kit.secondary][team];
     const { map, dress } = uniform(budget.atlas);
-    const material = new T.MeshPhongMaterial({ map, vertexColors: true, specular: 0x09090a, shininess: 17 });
+    const { material, animate } = playerSurface(map, budget, keeper, rain);
     const mesh = new T.SkinnedMesh(geometry(1), material);
     models.push(mesh);
     const rig = skeleton(),
@@ -113,9 +115,9 @@ export function buildPlayers(
       const damp = (a: number, b: number, rate: number) => (reset ? b : lerp(a, b, 1 - Math.exp(-dt * rate)));
       const x = pos?.xm ?? (i === 22 ? officials.refX : i === 23 ? officials.ar1X : officials.ar2X);
       const z = pos?.ym ?? (i === 22 ? officials.refY : i === 23 ? -1.55 : f.W + 1.55);
+      mesh.visible = true;
       if (id !== pid) {
         id = pid;
-        mesh.visible = true;
         const player = people.get(pid);
         profile = identity(pid, player, looks?.[pid]);
         dress(player, portraits, profile, shirt, trim, official || keeper ? shirt : trim, keeper);
@@ -190,6 +192,16 @@ export function buildPlayers(
       const down = Number(pose === "down" || pose === "dive");
       fall = damp(fall, down, 9);
       arms = damp(arms, Number(pose === "arms_up" || pose === "jump" || pose === "hands_head"), 10);
+      animate(
+        time,
+        profile.offset,
+        effort,
+        fatigue,
+        strain,
+        pose === "arms_up" || pose === "jump",
+        pose === "hands_head",
+        Math.max(dive, fall),
+      );
       const jump = actors.jumps.get(i) ?? (pose === "jump" ? 0.245 * Math.max(0, sin(time * 6.1 + i)) ** 2 : 0);
       const drive = stride * (1 - dive) * (1 - fall);
       const forward = pos && pos.speed > 0.15 ? (pos.vx * sin(yaw) + pos.vy * cos(yaw)) / pos.speed : 1;
@@ -446,5 +458,5 @@ export function buildPlayers(
     }
   }
   // Geometries from previous camera distances may no longer be in the scene.
-  return { step, boots, centres, detail, geometries };
+  return { step, boots, centres, detail, geometries, geometry, models };
 }

@@ -172,11 +172,38 @@ export function skeleton() {
 
 // Build once in the bind pose. Skinning blends contiguous rings across the
 // knees, elbows and waist. Local axes are +Y up and +Z towards the ball.
-export function athleteGeometry(level = 0) {
+// Shape-preserving cubic interpolation between the original cross sections.
+function refine(rings: Section[], steps: number) {
+  const out: Section[] = [];
+  const value = (i: number, k: number) => rings[i][k] ?? (k === 4 ? 1 : 0);
+  const tangent = (i: number, k: number) => {
+    if (!i || i === rings.length - 1) return 0;
+    const a = value(i, k) - value(i - 1, k),
+      b = value(i + 1, k) - value(i, k);
+    return a * b > 0 ? (2 * a * b) / (a + b) : 0;
+  };
+  for (let i = 0; i < rings.length - 1; i++) {
+    for (let j = 0; j < steps; j++) {
+      const t = j / steps;
+      out.push(
+        Array.from(
+          { length: 5 },
+          (_, k) =>
+            T.MathUtils.lerp(value(i, k), value(i + 1, k), t * t * (3 - 2 * t)) +
+            t * (1 - t) * ((1 - t) * tangent(i, k) - t * tangent(i + 1, k)),
+        ) as Section,
+      );
+    }
+  }
+  out.push(rings[rings.length - 1]);
+  return out;
+}
+export function athleteGeometry(level = 0, tracksuit = false) {
   const pos: number[] = [],
     uv: number[] = [],
     index: number[] = [],
     colours: number[] = [],
+    regions: number[] = [],
     joints: number[] = [],
     weights: number[] = [];
   const origin = config.map((_, i) => {
@@ -206,18 +233,55 @@ export function athleteGeometry(level = 0) {
     sweep: [],
     lips: [],
   };
-  function loft(bone: number, paint: number, rings: Section[], n = 12, dx = 0, dy = 0, dz = 0, blend?: [number, number, number], cloth = 0) {
+  function loft(
+    bone: number,
+    paint: number,
+    rings: Section[],
+    n = 12,
+    dx = 0,
+    dy = 0,
+    dz = 0,
+    blend?: [number, number, number],
+    cloth = 0,
+  ) {
     // Preserve the bind skeleton and morph order at every level. Remove
     // unseen studs and finger joints, then thin out rings along long limbs.
-    if (level) {
-      if ((bone === 5 || bone === 11) && (dx !== 0 || paint === 7)) return;
+    const foot = bone === 5 || bone === 11;
+    if (tracksuit && (bone === 3 || bone === 9 || bone === 4 || bone === 10)) {
+      // A single continuous trouser leg bends across the knee.
+      if (paint !== 0) return;
+      rings = [
+        [-0.875, 0.057, 0.067, 0, 0.69],
+        [-0.851, 0.063, 0.068],
+        [-0.826, 0.061, 0.067],
+        [-0.797, 0.065, 0.071],
+        [-0.67, 0.072, 0.08, -0.008],
+        [-0.53, 0.069, 0.084],
+        [-0.46, 0.072, 0.086, 0.004],
+        [-0.419, 0.074, 0.086, 0.009],
+        [-0.381, 0.076, 0.084],
+        [-0.31, 0.087, 0.098],
+        [-0.224, 0.096, 0.108],
+        [-0.103, 0.101, 0.119, -0.006],
+        [-0.024, 0.093, 0.104, -0.012],
+        [0.024, 0.073, 0.081, -0.012],
+      ];
+      paint = 4;
+      cloth = 0.64;
+    }
+    if (level >= 2) {
+      if (foot && (dx !== 0 || paint === 7)) return;
       if (paint === 9 && dy !== 0) return;
-      if (level === 2 && bone === 2 && paint === 0) return;
-      n = Math.max(5, Math.round(n * (level === 1 ? 0.65 : 0.39)));
+      if (level >= 3 && bone === 2 && paint === 0) return;
+      n = Math.max(5, Math.round(n * (level === 2 ? 0.77 : 0.39)));
       if (rings.length > 5) {
-        const step = level === 1 ? 2 : 3;
+        const step = level === 2 ? 2 : 3;
         rings = rings.filter((_, i) => i === 0 || i === rings.length - 1 || i % step === 1);
       }
+    } else {
+      const steps = level < 0 ? 4 : level === 0 ? 3 : 2;
+      n = Math.round(n * (level < 0 ? 3.18 : level === 0 ? 1.95 : 1.1));
+      if (rings.length > 3) rings = refine(rings, steps);
     }
     const split = paint === front || paint === back;
     const cols = split ? n + 1 : n;
@@ -227,7 +291,17 @@ export function athleteGeometry(level = 0) {
       const [y, w, d, z = 0, ao = 1] = rings[j];
       for (let i = 0; i < cols; i++) {
         const a = split ? PI * (i / n - 0.5) + (paint === back ? PI : 0) : (i * 2 * PI) / n;
-        const wave = cloth * (0.0035 * sin(a * 9 + y * 22) + 0.0028 * sin(7 * a - y * 31) + 0.0014 * cos(17 * a + y * 18));
+        const thigh = (bone === 3 || bone === 9) && paint === 0;
+        const shin = bone === 4 || bone === 10;
+        const arm = (bone === 6 || bone === 12) && paint === 8;
+        const shape = thigh
+          ? 0.0045 * cos(3 * a) * exp(-(((y + 0.31) / 0.1) ** 2))
+          : shin
+            ? -0.005 * cos(a) * exp(-(((y + 0.16) / 0.077) ** 2))
+            : arm
+              ? 0.003 * cos(2 * a) * exp(-(((y + 0.391) / 0.081) ** 2))
+              : 0;
+        const wave = shape + cloth * (0.0035 * sin(a * 9 + y * 22) + 0.0028 * sin(7 * a - y * 31) + 0.0014 * cos(17 * a + y * 18));
         let x = sin(a) * (w + wave),
           depth = cos(a) * (d + wave) + z,
           height = y;
@@ -248,6 +322,13 @@ export function athleteGeometry(level = 0) {
               0.007 * bump(0.031, 0.012, 0.018, 0.014) +
               0.005 * bump(0.035, -0.026, 0.03, 0.021) +
               0.003 * bump(0, -0.057, 0.031, 0.012));
+          depth +=
+            frontWeight *
+            (0.0034 * bump(0.034, 0.032, 0.026, 0.009) +
+              0.003 * bump(0.011, -0.027, 0.006, 0.006) +
+              0.0028 * bump(0.009, -0.062, 0.018, 0.004) -
+              0.002 * bump(0.026, -0.057, 0.006, 0.006) +
+              0.0037 * bump(0, -0.089, 0.025, 0.011));
           const faceX = 150 + (490 * x) / 0.445;
           u = T.MathUtils.lerp(150 + Math.sign(x || 1) * 129, faceX, frontWeight);
           v = 448 + T.MathUtils.lerp(151, 146 - y * 1120, frontWeight);
@@ -303,6 +384,10 @@ export function athleteGeometry(level = 0) {
         pos.push(x + dx + center.x, height + dy + center.y, depth + dz + center.z);
         uv.push(u / size, 1 - v / size);
         colours.push(shade, shade, shade);
+        const fabric = split || paint === 2 || paint === 3 || paint === 4;
+        const skin = paint === 0 || paint === face || paint === 8;
+        const loose = split ? smoothstep(y, -0.045, 0.06) * (1 - smoothstep(y, 0.11, 0.42)) : 0;
+        regions.push(fabric ? 255 : 0, skin ? 255 : 0, foot || paint === 9 ? 255 : 0, Math.round(255 * loose));
         let primary = bone,
           secondary = blend?.[0] ?? bone;
         let weight = blend ? 1 - smoothstep(y, blend[1], blend[2]) : 0;
@@ -662,6 +747,7 @@ export function athleteGeometry(level = 0) {
     ),
   );
   geo.setAttribute("color", half(colours, 3));
+  geo.setAttribute("region", new T.Uint8BufferAttribute(regions, 4, true));
   geo.setAttribute("skinIndex", new T.Uint8BufferAttribute(joints, 4));
   geo.setAttribute(
     "skinWeight",

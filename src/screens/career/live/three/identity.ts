@@ -22,7 +22,8 @@ export function identity(id: number, player?: MatchPlayer, look?: MatchLook) {
   const seed = ((a.face_seed ?? 0) % 2147483647) ^ Math.imul(id, 9187);
   const random = randomStream(seed);
   const tone = clamp((a.skin_tone || Math.ceil(random() * 6)) - 1, 0, 5);
-  const tint = a.undertone === "olive" ? "#887537" : a.undertone === "warm" ? "#d07235" : a.undertone === "cool" ? "#9a5872" : SKIN_TONES[tone];
+  const tint =
+    a.undertone === "olive" ? "#887537" : a.undertone === "warm" ? "#d07235" : a.undertone === "cool" ? "#9a5872" : SKIN_TONES[tone];
   const skin = new T.Color(SKIN_TONES[tone]).lerp(new T.Color(tint), 0.089).multiplyScalar(1.04 - 0.145 * ((a.skin_shade || 2) - 1));
   if (a.complexion === "ruddy") skin.r *= 1.09;
   if (a.complexion === "weathered") skin.multiplyScalar(0.9);
@@ -38,7 +39,10 @@ export function identity(id: number, player?: MatchPlayer, look?: MatchLook) {
   const buzz = /buzz/i.test(style) || a.hair_length === "buzz";
   const long = a.hair_length === "very_long" ? 1 : a.hair_length === "long" ? 0.76 : a.hair_length === "medium" ? 0.3 : 0;
   const volume =
-    (/afro/i.test(style) ? 0.39 : /quiff|spiky|pompadour/i.test(style) ? 0.2 : 0.025) + curl * 0.12 + 0.15 * long + 0.06 * axis(a.hair_density);
+    (/afro/i.test(style) ? 0.39 : /quiff|spiky|pompadour/i.test(style) ? 0.2 : 0.025) +
+    curl * 0.12 +
+    0.15 * long +
+    0.06 * axis(a.hair_density);
   const height = clamp((a.height_cm || player?.height_cm || 182) / 100, 1.5, 2.2);
   const bmi = a.weight_kg ? clamp((a.weight_kg / (height * height) - 23) / 6, -1, 1) : 0;
   const frame = a.build === "slim" ? -1 : a.build === "lean" ? -0.6 : a.build === "stocky" ? 1 : a.build === "powerful" ? 0.76 : 0;
@@ -105,7 +109,7 @@ export function identity(id: number, player?: MatchPlayer, look?: MatchLook) {
     torso,
     hips,
     scale,
-    hairSize: shaved ? 0.72 : buzz ? 0.95 : 1 + volume,
+    hairSize: shaved ? 0.72 : buzz ? 0.95 : 1 + volume * 0.68,
     hairPart: a.parting === "left" ? -0.09 : a.parting === "right" ? 0.09 : /part|comb/i.test(style) ? 0.07 : 0,
     stride,
     bob,
