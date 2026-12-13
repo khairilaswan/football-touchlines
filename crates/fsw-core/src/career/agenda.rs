@@ -2339,6 +2339,101 @@ fn routine_dates_for(world: &World, career: &Career, r: &Routine, from: Date, to
     out
 }
 
+fn overlaps_active_pitch(hours: &[super::training::Session], start: u16, end: u16) -> bool {
+    hours.iter().enumerate().any(|(idx, s)| {
+        idx < super::training::HOUR_STARTS.len() && s.is_active_player() && {
+            let h_start = super::training::HOUR_STARTS[idx];
+            let h_end = h_start + 60;
+            start < h_end && end > h_start
+        }
+    })
+}
+
+/// Finds a vacant time on `date` that does not overlap an active first-team
+/// pitch session or any other planned diary entry, preferring the routine's
+/// default slot before falling back to other parts of the day.
+fn pick_vacant_meeting_slot(
+    world: &World,
+    career: &Career,
+    date: Date,
+    preferred: Slot,
+    kind: Kind,
+    ignore_id: Option<u32>,
+) -> Option<(Slot, Option<u16>)> {
+    if !matches!(kind, Kind::PressConference | Kind::ClubMeeting | Kind::BoardMeeting) {
+        return None;
+    }
+    let hours = super::training::day_plan(world, career, date).hourly;
+    let dur = span(kind).max(30);
+    let matchday = plays(career, date);
+    let ko = if matchday { Some(ko_on(career, date)) } else { None };
+    let candidates: [u16; 10] = match preferred {
+        Slot::Morning => [9 * 60, 10 * 60, 11 * 60, 12 * 60, 8 * 60, 13 * 60, 16 * 60, 15 * 60, 14 * 60, 17 * 60],
+        Slot::Afternoon => [16 * 60, 15 * 60, 14 * 60, 13 * 60, 17 * 60, 12 * 60, 8 * 60, 9 * 60, 10 * 60, 11 * 60],
+        Slot::Evening => [18 * 60, 19 * 60, 20 * 60, 17 * 60, 16 * 60, 13 * 60, 12 * 60, 8 * 60, 15 * 60, 14 * 60],
+    };
+    for m in candidates {
+        if m < DAY_START || m + dur > DAY_END {
+            continue;
+        }
+        if overlaps_active_pitch(&hours, m, m + dur) {
+            continue;
+        }
+        if let Some(k) = ko {
+            if m + dur > k.saturating_sub(120) && m < k + 120 {
+                continue;
+            }
+        }
+        let slot = Slot::at(m);
+        let ok = if let Some(eid) = ignore_id {
+            !career
+                .agenda
+                .entries
+                .iter()
+                .any(|e| e.id != eid && clash_with_one(e, date, slot, Some(m), kind))
+        } else {
+            check_inner(career, date, slot, Some(m), kind, false, true).is_ok()
+        };
+        if ok {
+            return Some((slot, Some(m)));
+        }
+    }
+    None
+}
+
+/// Shifts future planned routine press/staff/recruitment/board meetings out of
+/// active training hours into a vacant hour on the same day when one exists.
+pub fn realign_routine_meetings(world: &World, career: &mut Career) {
+    if !active(career) || !career.seat.manager {
+        return;
+    }
+    let today = career.date;
+    let to_check: Vec<(u32, Date, Slot, Kind, u16, u16)> = career
+        .agenda
+        .entries
+        .iter()
+        .filter(|e| {
+            e.routine
+                && e.date > today
+                && e.status == Status::Planned
+                && matches!(e.kind, Kind::PressConference | Kind::ClubMeeting | Kind::BoardMeeting)
+        })
+        .map(|e| (e.id, e.date, e.slot, e.kind, e.start(), e.end()))
+        .collect();
+    for (id, date, slot, kind, start, end) in to_check {
+        let hours = super::training::day_plan(world, career, date).hourly;
+        if !overlaps_active_pitch(&hours, start, end) {
+            continue;
+        }
+        if let Some((new_slot, new_min)) = pick_vacant_meeting_slot(world, career, date, slot, kind, Some(id)) {
+            if let Some(e) = career.agenda.entries.iter_mut().find(|e| e.id == id) {
+                e.slot = new_slot;
+                e.minute = new_min;
+            }
+        }
+    }
+}
+
 /// Books the routine meetings for the next four weeks.
 fn fill_routines(world: &World, career: &mut Career) {
     if !career.agenda.ready {
@@ -2371,8 +2466,18 @@ fn fill_routines(world: &World, career: &mut Career) {
             if exists {
                 continue;
             }
-            let slots = std::iter::once(r.slot).chain(Slot::ALL.into_iter().filter(|s| *s != r.slot));
-            let Some(slot) = slots.into_iter().find(|&s| check_inner(career, date, s, None, r.kind, false, true).is_ok()) else { continue };
+            let picked = if career.seat.manager && matches!(r.kind, Kind::PressConference | Kind::ClubMeeting | Kind::BoardMeeting) {
+                pick_vacant_meeting_slot(world, career, date, r.slot, r.kind, None)
+            } else {
+                None
+            };
+            let (slot, vacant_minute) = if let Some((s, m)) = picked {
+                (s, m)
+            } else {
+                let slots = std::iter::once(r.slot).chain(Slot::ALL.into_iter().filter(|s| *s != r.slot));
+                let Some(s) = slots.into_iter().find(|&s| check_inner(career, date, s, None, r.kind, false, true).is_ok()) else { continue };
+                (s, None)
+            };
             let invitees = if r.kind.meeting() {
                 if r.key == "squad_leadership" {
                     // Leadership group: top 3 senior leaders by leadership attribute + assistant.
@@ -2422,7 +2527,7 @@ fn fill_routines(world: &World, career: &mut Career) {
             let tunnel_minute = if r.kind == Kind::MediaSpot && r.cadence == Cadence::MatchDay {
                 Some(ko_on(career, date).saturating_sub(75).clamp(DAY_START, DAY_END - 30))
             } else {
-                None
+                vacant_minute
             };
             if let Some(e) = career.agenda.entries.iter_mut().find(|e| e.id == id) {
                 e.routine_key = Some(r.key.clone());
@@ -2439,6 +2544,7 @@ fn fill_routines(world: &World, career: &mut Career) {
             }
         }
     }
+    realign_routine_meetings(world, career);
     arrange_travel(world, career);
 }
 

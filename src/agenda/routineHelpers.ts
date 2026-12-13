@@ -423,6 +423,251 @@ export function computePresenceSummary(params: {
   };
 }
 
+export type AssistantBias = "tactical" | "fitness" | "attacking" | "defending" | "technical";
+
+export interface AssistantWeekPlanResult {
+  plan: string;
+  planName: string;
+  intensity: TeamIntensity;
+  hourly: Session[][];
+  schedule: Session[][];
+  assistantNote: string;
+  assistantTweaks: [number, number][];
+}
+
+const PRESET_LABELS: Record<string, string> = {
+  standard: "Standard week",
+  preseason: "Pre-season block",
+  congested: "Busy fixture list",
+  technical: "Technical focus",
+  tactical: "Tactical focus",
+  youth: "Development",
+};
+
+/**
+ * Pure TypeScript mirror of Rust `delegate_week_inner`: builds an immediate,
+ * tailored weekly 1-hour timetable based on fixtures, squad state, weakest
+ * tactical area, next opponent, and assistant coaching bias.
+ */
+export function planAssistantWeek(params: {
+  assistantName: string;
+  bias: AssistantBias;
+  competence: number;
+  started?: boolean;
+  matchesInWeek: number;
+  matchWeekdays?: boolean[];
+  avgJaded: number;
+  avgSharpness: number;
+  familiarity: number;
+  cohesion: number;
+  setPiecesDrilled: number;
+  drilled: {
+    in_possession: number;
+    out_of_possession: number;
+    pressing: number;
+    build_up: number;
+    transition: number;
+    set_pieces: number;
+  };
+  ourRep: number;
+  nextOpponent?: { name: string; rep: number } | null;
+}): AssistantWeekPlanResult {
+  const {
+    assistantName,
+    bias,
+    competence,
+    started = true,
+    matchesInWeek,
+    matchWeekdays = [false, false, false, false, false, false, false],
+    avgJaded,
+    avgSharpness,
+    familiarity,
+    cohesion,
+    setPiecesDrilled,
+    drilled,
+    ourRep,
+    nextOpponent,
+  } = params;
+
+  let key = "standard";
+  let intensity: TeamIntensity = "normal";
+  let baseWhy = "a balanced league week";
+
+  if (!started) {
+    key = "preseason";
+    intensity = competence >= 60 ? "normal" : "hard";
+    baseWhy = "pre-season fitness build-up";
+  } else if (competence >= 60 && avgJaded >= 0.48) {
+    key = "congested";
+    intensity = "light";
+    baseWhy = "heavy squad legs needing a lighter load";
+  } else if (matchesInWeek >= 2) {
+    key = "congested";
+    intensity = "normal";
+    baseWhy = "two or more matches this week";
+  } else if (familiarity < 0.72 && competence >= 40) {
+    key = "tactical";
+    intensity = "normal";
+    baseWhy = "building familiarity with the formation";
+  } else if (bias === "technical" && competence >= 55 && avgSharpness < 0.85) {
+    key = "technical";
+    intensity = "normal";
+    baseWhy = "sharpening ball work and touch";
+  }
+
+  const hourly: Session[][] = (HOURLY_PRESETS[key] ?? HOURLY_PRESETS.standard).map((day) => [...day]);
+  const tweaks: [number, number][] = [];
+  const reasons: string[] = [];
+
+  const applySwap = (day: number, hour: number, next: Session): boolean => {
+    if (day < 0 || day >= 7 || hour < 0 || hour >= 8 || hour === 3 || hour === 4 || matchWeekdays[day]) {
+      return false;
+    }
+    if (hourly[day][hour] === next) return false;
+    hourly[day][hour] = next;
+    if (!tweaks.some(([d, h]) => d === day && h === hour)) {
+      tweaks.push([day, hour]);
+    }
+    return true;
+  };
+
+  // 1. Set-piece protection
+  const currentSp = hourly.flat().filter((s) => s === "set_pieces").length;
+  if ((setPiecesDrilled < 2 || drilled.set_pieces < 0.78) && currentSp < 2) {
+    if (applySwap(3, 6, "set_pieces") || applySwap(1, 6, "set_pieces")) {
+      reasons.push("boosted Set pieces");
+    }
+  }
+
+  // 2. Cohesion lift
+  if (cohesion < 0.65 && (applySwap(3, 6, "team_bonding") || applySwap(4, 6, "team_bonding"))) {
+    reasons.push("added Team bonding for cohesion");
+  }
+
+  // 3. Sharpness top-up
+  if (avgSharpness < 0.78 && avgJaded < 0.42 && matchesInWeek <= 1) {
+    if (applySwap(1, 5, "ball_mastery") || applySwap(2, 6, "match_practice")) {
+      reasons.push("added sharpness top-up");
+    }
+  }
+
+  // 4. Next opponent & weakest tactical area
+  if (nextOpponent) {
+    if (nextOpponent.rep > ourRep + 4) {
+      let changed = applySwap(2, 5, "defensive_shape");
+      changed = applySwap(2, 6, "transitions") || changed;
+      if (changed) reasons.push(`defensive & transition prep for ${nextOpponent.name}`);
+    } else if (ourRep > nextOpponent.rep + 4) {
+      let changed = applySwap(1, 5, "attacking_play");
+      changed = applySwap(2, 5, "finishing") || changed;
+      if (changed) reasons.push(`attacking prep for ${nextOpponent.name}`);
+    } else {
+      const areas: [string, number, Session][] = [
+        ["pressing", drilled.pressing, "pressing_drills"],
+        ["build-up", drilled.build_up, "build_up_play"],
+        ["transitions", drilled.transition, "transitions"],
+        ["defensive shape", drilled.out_of_possession, "defensive_shape"],
+        ["attacking shape", drilled.in_possession, "attacking_shape"],
+        ["set pieces", drilled.set_pieces, "set_pieces"],
+      ];
+      areas.sort((a, b) => a[1] - b[1]);
+      const [areaName, , sess] = areas[0];
+      if (applySwap(1, 6, sess) || applySwap(2, 5, sess)) {
+        reasons.push(`drilled ${areaName} ahead of ${nextOpponent.name}`);
+      }
+    }
+  }
+
+  // 5. Assistant personality fingerprint
+  if (bias === "tactical") {
+    if (applySwap(1, 6, "game_reading") || applySwap(3, 5, "game_plan_meeting")) {
+      reasons.push("tactical game-reading focus");
+    }
+  } else if (bias === "fitness") {
+    if (avgJaded < 0.45 && matchesInWeek <= 1) {
+      if (applySwap(1, 5, "power") || applySwap(2, 0, "speed")) {
+        reasons.push("physical conditioning focus");
+      }
+    } else if (applySwap(4, 6, "recovery")) {
+      reasons.push("extra recovery management");
+    }
+  } else if (bias === "attacking") {
+    if (applySwap(1, 6, "attacking_play") || applySwap(3, 0, "finishing")) {
+      reasons.push("attacking drills focus");
+    }
+  } else if (bias === "defending") {
+    if (applySwap(2, 5, "defensive_shape") || applySwap(1, 2, "defending")) {
+      reasons.push("defensive organisation focus");
+    }
+  } else if (bias === "technical") {
+    if (applySwap(3, 0, "ball_mastery") || applySwap(1, 2, "build_up_play")) {
+      reasons.push("technical ball-work focus");
+    }
+  }
+
+  // 6. Competence guardrail: smooth accidental back-to-back heavy stacks
+  if (competence >= 55) {
+    let smoothed = false;
+    for (let d = 0; d < 7; d++) {
+      if (matchWeekdays[d]) continue;
+      for (let h = 1; h < 8; h++) {
+        if (isHeavyHourlySession(hourly[d][h - 1]) && isHeavyHourlySession(hourly[d][h])) {
+          hourly[d][h] = avgJaded >= 0.35 ? "recovery" : bias === "technical" || bias === "attacking" ? "ball_mastery" : "shape";
+          if (!tweaks.some(([td, th]) => td === d && th === h)) {
+            tweaks.push([d, h]);
+          }
+          smoothed = true;
+        }
+      }
+    }
+    if (smoothed) reasons.push("smoothed heavy back-to-back load");
+  }
+
+  const schedule = hourly.map((day) => syncSummaryDay(day));
+  const planName = PRESET_LABELS[key] ?? "Standard week";
+  const reasonText = reasons.length > 0 ? reasons.join(", ") : baseWhy;
+  const assistantNote = nextOpponent
+    ? `Planned by ${assistantName} (${planName} · vs ${nextOpponent.name}): ${reasonText}.`
+    : `Planned by ${assistantName} (${planName}): ${reasonText}.`;
+
+  return { plan: key, planName, intensity, hourly, schedule, assistantNote, assistantTweaks: tweaks };
+}
+
+/**
+ * Pure TypeScript mirror of Rust `pick_vacant_meeting_slot`: finds a vacant minute
+ * that avoids active first-team pitch sessions and existing busy ranges.
+ */
+export function pickVacantMeetingMinute(params: {
+  hours: Session[];
+  preferredSlot: "morning" | "afternoon" | "evening";
+  duration?: number;
+  busyRanges?: [number, number][];
+}): number | null {
+  const { hours, preferredSlot, duration = 60, busyRanges = [] } = params;
+  const dur = Math.max(30, duration);
+  const candidates =
+    preferredSlot === "morning"
+      ? [9 * 60, 10 * 60, 11 * 60, 12 * 60, 8 * 60, 13 * 60, 16 * 60, 15 * 60, 14 * 60, 17 * 60]
+      : preferredSlot === "afternoon"
+        ? [16 * 60, 15 * 60, 14 * 60, 13 * 60, 17 * 60, 12 * 60, 8 * 60, 9 * 60, 10 * 60, 11 * 60]
+        : [18 * 60, 19 * 60, 20 * 60, 17 * 60, 16 * 60, 13 * 60, 12 * 60, 8 * 60, 15 * 60, 14 * 60];
+
+  const overlapsPitch = (m: number) =>
+    hours.some((s, idx) => {
+      if (idx >= HOUR_STARTS.length || !isActivePlayerSession(s)) return false;
+      const hs = HOUR_STARTS[idx];
+      return m < hs + 60 && m + dur > hs;
+    });
+
+  const overlapsBusy = (m: number) => busyRanges.some(([bs, be]) => m < be && m + dur > bs);
+
+  for (const m of candidates) {
+    if (m < 8 * 60 || m + dur > 23 * 60) continue;
+    if (!overlapsPitch(m) && !overlapsBusy(m)) return m;
+  }
+  return null;
+}
+
 /**
  * Pure TypeScript mirror of `fsw_core::career::training::day_plan` across a 14-day window.
  * Used for deterministic unit testing and interactive browser preview.

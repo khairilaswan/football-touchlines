@@ -3284,6 +3284,9 @@ export interface WeekReport {
 export interface TrainingView {
   editable: boolean;
   delegate: boolean;
+  assistant_note?: string | null;
+  assistant_tweaks?: [number, number][];
+  manager_overrides?: [number, number][];
   plan: string | null;
   plan_name: string;
   presets: [string, string, string][];
@@ -3331,6 +3334,7 @@ export type TrainingChange =
   | { kind: "rules"; rules: TrainingRules }
   | { kind: "daily_blocks"; blocks: DailyBlocks }
   | { kind: "delegate"; on: boolean }
+  | { kind: "replan_week" }
   | { kind: "coaches"; category: TrainingCategory; staff: Id[] | null }
   | { kind: "player_load"; player: Id; load: PlayerLoad }
   | { kind: "focus"; player: Id; attribute: string | null }

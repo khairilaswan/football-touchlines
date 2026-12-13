@@ -819,6 +819,14 @@ table.plan-grid.hourly-grid tbody tr td.hourly-cell.is-heavy-stack {
   border-color: color-mix(in srgb, var(--warn, #f59e0b) 65%, var(--border));
 }
 
+table.plan-grid.hourly-grid tbody tr td.hourly-cell.is-asst-tweak {
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 45%, transparent);
+}
+
+table.plan-grid.hourly-grid tbody tr td.hourly-cell.is-mgr-override {
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--good, #22c55e) 55%, transparent);
+}
+
 table.plan-grid.hourly-grid tbody tr td.hourly-cell.has-conflict-excused {
   border-color: color-mix(in srgb, var(--accent) 55%, var(--border));
 }
@@ -839,6 +847,42 @@ table.plan-grid.hourly-grid td.hourly-cell select {
   text-overflow: ellipsis;
 }
 
+.assistant-plan-bar {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  margin: 8px 0 4px;
+  padding: 8px 12px;
+  border-radius: 8px;
+  border: 1px solid color-mix(in srgb, var(--accent) 40%, var(--border));
+  background: color-mix(in srgb, var(--accent) 8%, var(--surface));
+  font-size: 12.5px;
+  line-height: 1.4;
+}
+
+.assistant-plan-copy {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+  color: var(--text);
+}
+
+.assistant-plan-copy strong {
+  color: var(--accent);
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+
+.assistant-plan-hint {
+  font-size: 11.5px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
 .hourly-meta-row {
   display: flex;
   align-items: center;
@@ -857,6 +901,16 @@ table.plan-grid.hourly-grid td.hourly-cell select {
 
 .hourly-heavy-note {
   color: var(--warn, #f59e0b);
+  font-weight: 700;
+}
+
+.hourly-asst-note {
+  color: var(--accent, #38bdf8);
+  font-weight: 700;
+}
+
+.hourly-override-note {
+  color: var(--good, #22c55e);
   font-weight: 700;
 }
 

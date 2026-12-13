@@ -450,6 +450,22 @@ function PlanTab({
     return map;
   }, [view.days]);
 
+  const assistantTweakSet = useMemo(() => {
+    const set = new Set<string>();
+    for (const [d, h] of view.assistant_tweaks ?? []) {
+      set.add(`${d}-${h}`);
+    }
+    return set;
+  }, [view.assistant_tweaks]);
+
+  const managerOverrideSet = useMemo(() => {
+    const set = new Set<string>();
+    for (const [d, h] of view.manager_overrides ?? []) {
+      set.add(`${d}-${h}`);
+    }
+    return set;
+  }, [view.manager_overrides]);
+
   // Precompute occurrence counts per day so stacked repeats show 75% / 55% badges cleanly.
   const occurrenceGrid = useMemo(
     () =>
@@ -519,13 +535,38 @@ function PlanTab({
         </span>
         <label
           className="check"
-          data-tip="Your assistant plans and adjusts the weekly timetable for you. You still need to attend on the pitch to unlock full 100% training effect."
+          data-tip="Your assistant immediately drafts and adapts the weekly timetable around fixtures, squad needs, and their coaching style. Editing an hour overrides only that slot while keeping delegation on."
         >
           <input type="checkbox" checked={view.delegate} disabled={locked} onChange={(e) => change({ kind: "delegate", on: e.target.checked })} />{" "}
           Delegate schedule planning to assistant
         </label>
+        {view.delegate && (
+          <button
+            type="button"
+            className="ghost small"
+            disabled={locked}
+            data-tip="Ask your assistant to freshly re-plan this week's timetable and clear any manual slot overrides."
+            onClick={() => change({ kind: "replan_week" })}
+          >
+            Re-plan week
+          </button>
+        )}
       </div>
-      {view.plan && <p className="muted small">{view.presets.find(([k]) => k === view.plan)?.[2]}</p>}
+      {view.delegate && view.assistant_note ? (
+        <div className="assistant-plan-bar" role="status" aria-label="Assistant weekly plan summary">
+          <div className="assistant-plan-copy">
+            <strong>Assistant Plan</strong>
+            <span>{view.assistant_note}</span>
+          </div>
+          <span className="assistant-plan-hint">
+            {managerOverrideSet.size > 0
+              ? `${managerOverrideSet.size} manual ${managerOverrideSet.size === 1 ? "override" : "overrides"} · assistant keeps future weeks`
+              : "Edit any hour to override without turning delegation off"}
+          </span>
+        </div>
+      ) : (
+        view.plan && <p className="muted small">{view.presets.find(([k]) => k === view.plan)?.[2]}</p>
+      )}
 
       <div className="squad-routine-bar" aria-label="Daily schedule structure">
         <div className="squad-routine-rhythm">
@@ -598,6 +639,8 @@ function PlanTab({
                     const contiguousStack = stacked && prev === cur;
                     const heavyStack = dayLoads[d]?.heavyStackIndices.includes(h) ?? false;
                     const conflict = weekConflicts.get(`${d}-${h}`);
+                    const isAsstTweak = view.delegate && assistantTweakSet.has(`${d}-${h}`);
+                    const isMgrOverride = view.delegate && managerOverrideSet.has(`${d}-${h}`);
                     const effPct = Math.round(repeatWeight(occ) * 100);
                     const cellClasses = [
                       "hourly-cell",
@@ -605,6 +648,8 @@ function PlanTab({
                       `f-${family(cur)}`,
                       contiguousStack ? "is-stacked" : "",
                       heavyStack ? "is-heavy-stack" : "",
+                      isAsstTweak ? "is-asst-tweak" : "",
+                      isMgrOverride ? "is-mgr-override" : "",
                       conflict ? (conflict.excused ? "has-conflict-excused" : "has-conflict-unexcused") : "",
                     ]
                       .filter(Boolean)
@@ -613,6 +658,8 @@ function PlanTab({
                     const tipParts: string[] = [];
                     const baseTip = sessionTip(sessions.get(cur));
                     if (baseTip) tipParts.push(baseTip);
+                    if (isAsstTweak) tipParts.push("Tailored by your assistant for this week's fixture and squad needs.");
+                    if (isMgrOverride) tipParts.push("Manual manager override for this week — assistant delegation remains active for future weeks.");
                     if (stacked) tipParts.push(`Stacked repeat #${occ + 1}: ${effPct}% efficiency.`);
                     if (heavyStack) tipParts.push("Back-to-back heavy physical drills: +0.25 fatigue strain surcharge.");
                     if (conflict) {
@@ -653,10 +700,18 @@ function PlanTab({
                             ))}
                           </optgroup>
                         </select>
-                        {(stacked || heavyStack) && (
+                        {(stacked || heavyStack || isAsstTweak || isMgrOverride) && (
                           <div className="hourly-meta-row">
-                            {stacked ? <span className="hourly-stack-note">×{occ + 1} · {effPct}%</span> : <span />}
-                            {heavyStack && <span className="hourly-heavy-note">Heavy stack</span>}
+                            <span>
+                              {stacked && <span className="hourly-stack-note">×{occ + 1} · {effPct}%</span>}
+                              {!stacked && isAsstTweak && <span className="hourly-asst-note">Asst.</span>}
+                              {!stacked && isMgrOverride && <span className="hourly-override-note">Override</span>}
+                            </span>
+                            <span>
+                              {heavyStack && <span className="hourly-heavy-note">Heavy stack</span>}
+                              {stacked && isAsstTweak && !heavyStack && <span className="hourly-asst-note">Asst.</span>}
+                              {stacked && isMgrOverride && !heavyStack && <span className="hourly-override-note">Override</span>}
+                            </span>
                           </div>
                         )}
                         {conflict && (

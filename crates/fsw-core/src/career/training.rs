@@ -839,6 +839,15 @@ pub struct Training {
     pub daily_blocks: DailyBlocks,
     /// The assistant picks the weekly plan to suit the fixtures (manager presence still governs full pitch effect).
     pub delegate: bool,
+    /// Short summary of what the assistant planned for this week and why.
+    #[serde(default)]
+    pub assistant_note: Option<String>,
+    /// Specific `(day, hour_idx)` slots tailored by the assistant this week.
+    #[serde(default)]
+    pub assistant_tweaks: Vec<(u8, u8)>,
+    /// Specific `(day, hour_idx)` slots manually overridden by the manager while delegated.
+    #[serde(default)]
+    pub manager_overrides: Vec<(u8, u8)>,
     /// Coaches named for each category; a category missing here is filled
     /// automatically.
     #[serde(default)]
@@ -891,6 +900,9 @@ impl Default for Training {
             rules: Rules::default(),
             daily_blocks: DailyBlocks::default(),
             delegate: false,
+            assistant_note: None,
+            assistant_tweaks: Vec::new(),
+            manager_overrides: Vec::new(),
             coaches: BTreeMap::new(),
             players: BTreeMap::new(),
             familiarity: BTreeMap::new(),
@@ -2994,10 +3006,49 @@ fn plan_name(t: &Training) -> String {
     t.plan.as_ref().and_then(|k| PRESETS.iter().find(|p| p.0 == k)).map(|p| p.1.to_string()).unwrap_or_else(|| "Custom plan".into())
 }
 
-/// With training handed over, the delegated coach picks next week's plan
-/// and intensity from fixtures, tactical familiarity, and squad jadedness —
-/// scaled by their training competence.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum AssistantBias {
+    Tactical,
+    Fitness,
+    Attacking,
+    Defending,
+    Technical,
+}
+
+fn assistant_bias_and_name(world: &World, club_id: Id) -> (String, AssistantBias) {
+    let staff = world
+        .club_staff(club_id)
+        .find(|s| s.role.base() == StaffRole::AssistantManager)
+        .or_else(|| {
+            world
+                .club_staff(club_id)
+                .filter(|s| matches!(s.role.base(), StaffRole::Coach | StaffRole::FitnessCoach))
+                .max_by_key(|s| s.attributes.coaching)
+        });
+    let Some(s) = staff else {
+        return ("Your assistant".into(), AssistantBias::Tactical);
+    };
+    let a = &s.attributes;
+    let scores = [
+        (AssistantBias::Tactical, a.tactical.max(a.coaching / 2)),
+        (AssistantBias::Fitness, a.fitness),
+        (AssistantBias::Attacking, a.attacking),
+        (AssistantBias::Defending, a.defending),
+        (AssistantBias::Technical, a.technical.max(a.possession)),
+    ];
+    let bias = scores.into_iter().max_by_key(|(_, v)| *v).map(|(b, _)| b).unwrap_or(AssistantBias::Tactical);
+    (s.person.full_name(), bias)
+}
+
+/// With training handed over, the delegated coach picks next week's base plan
+/// and dynamically customises 2–4 specific 1-hour slots based on fixtures,
+/// squad sharpness/cohesion/jadedness, tactical weaknesses, next opponent,
+/// and their own coaching bias — scaled by competence.
 fn delegate_week(world: &World, career: &mut Career) {
+    delegate_week_inner(world, career, true);
+}
+
+fn delegate_week_inner(world: &World, career: &mut Career, send_inbox: bool) {
     if !career.training.delegate {
         return;
     }
@@ -3006,50 +3057,233 @@ fn delegate_week(world: &World, career: &mut Career) {
     let started = season_start(career).map(|s| s <= today.add_days(6)).unwrap_or(false);
     let duty = super::duties::Duty::Training;
     let comp = super::duties::competence(world, career, duty, super::duties::holder(career, duty)).unwrap_or(50);
-    let senior_jaded: Vec<f32> = world
-        .squad(career.club_id)
-        .filter(|p| p.squad == crate::model::SquadRole::Senior)
-        .filter_map(|p| career.training.players.get(&p.id).map(|pt| pt.jaded))
-        .collect();
-    let avg_jaded = if senior_jaded.is_empty() { 0.0 } else { senior_jaded.iter().sum::<f32>() / senior_jaded.len() as f32 };
-    let fam = career.clubs.get(&career.club_id).and_then(|c| career.training.familiarity.get(&c.tactic.formation)).copied().unwrap_or(1.0);
-    let (key, intensity, why) = if !started {
-        ("preseason", if comp >= 60 { Intensity::Normal } else { Intensity::Hard }, "the season has not started, so the squad needs fitness work")
+
+    let (who, bias) = assistant_bias_and_name(world, career.club_id);
+
+    let mut jaded_sum = 0.0f32;
+    let mut sharp_sum = 0.0f32;
+    let mut senior_count = 0usize;
+    for p in world.squad(career.club_id).filter(|p| p.squad == crate::model::SquadRole::Senior) {
+        if let Some(pt) = career.training.players.get(&p.id) {
+            jaded_sum += pt.jaded;
+            sharp_sum += pt.sharpness;
+            senior_count += 1;
+        }
+    }
+    let avg_jaded = if senior_count == 0 { 0.0 } else { jaded_sum / senior_count as f32 };
+    let avg_sharpness = if senior_count == 0 { 0.85 } else { sharp_sum / senior_count as f32 };
+
+    let fam = career
+        .clubs
+        .get(&career.club_id)
+        .and_then(|c| career.training.familiarity.get(&c.tactic.formation))
+        .copied()
+        .unwrap_or(1.0);
+    let cohesion = career.training.cohesion;
+    let drilled = career.training.drilled;
+    let set_pieces_drilled = career.training.recent.iter().flatten().filter(|s| **s == Session::SetPieces).count();
+
+    let our_rep = world.club(career.club_id).map(|c| c.reputation).unwrap_or(60);
+    let next_opp: Option<(String, u8)> = (0..7)
+        .find_map(|d| club_match_on(career, today.add_days(d)))
+        .and_then(|f| {
+            let opp_id = if f.home == career.club_id { f.away } else { f.home };
+            world.club(opp_id).map(|c| (c.short_name.clone(), c.reputation))
+        });
+    let match_weekdays: [bool; DAYS] = std::array::from_fn(|wd| {
+        (0..7).any(|d| {
+            let dt = today.add_days(d);
+            usize::from(dt.weekday()) == wd && club_match_on(career, dt).is_some()
+        })
+    });
+
+    let (key, intensity, base_why) = if !started {
+        ("preseason", if comp >= 60 { Intensity::Normal } else { Intensity::Hard }, "pre-season fitness build-up")
     } else if comp >= 60 && avg_jaded >= 0.48 {
-        ("congested", Intensity::Light, "the squad's legs are getting heavy and need a lighter week")
+        ("congested", Intensity::Light, "heavy squad legs needing a lighter load")
     } else if matches >= 2 {
-        // Weak staff occasionally fail to lighten up in a busy week.
         let slip = comp < 45 && (crate::rng::hash_str(&format!("{}-trn-{}", career.seed, today.to_days())) % 100) < (45 - comp) as u64;
         if slip {
-            ("standard", Intensity::Hard, "we need to keep pushing through the busy spell")
+            ("standard", Intensity::Hard, "pushing hard through a busy fixture spell")
         } else {
-            ("congested", Intensity::Normal, "there are two or more matches in the coming week")
+            ("congested", Intensity::Normal, "two or more matches this week")
         }
-    } else if fam < 0.7 && comp >= 40 {
-        ("tactical", Intensity::Normal, "the squad does not know the formation well yet")
+    } else if fam < 0.72 && comp >= 40 {
+        ("tactical", Intensity::Normal, "building familiarity with the formation")
+    } else if bias == AssistantBias::Technical && comp >= 55 && avg_sharpness < 0.85 {
+        ("technical", Intensity::Normal, "sharpening ball work and touch")
     } else {
-        ("standard", Intensity::Normal, "it is a normal week")
+        ("standard", Intensity::Normal, "a balanced league week")
     };
+
+    let mut hourly = hourly_preset(key).unwrap();
+    let mut tweaks: Vec<(u8, u8)> = Vec::new();
+    let mut reasons: Vec<String> = Vec::new();
+
+    let mut apply_swap = |day: usize, hour: usize, next: Session| -> bool {
+        if day >= DAYS || hour >= 8 || hour == 3 || hour == 4 || match_weekdays[day] {
+            return false;
+        }
+        if hourly[day][hour] == next {
+            return false;
+        }
+        hourly[day][hour] = next;
+        let coord = (day as u8, hour as u8);
+        if !tweaks.contains(&coord) {
+            tweaks.push(coord);
+        }
+        true
+    };
+
+    // 1. Set-piece protection: ensure at least 2 set-piece hours if under-drilled.
+    let current_sp: usize = hourly.iter().flatten().filter(|s| **s == Session::SetPieces).count();
+    if (set_pieces_drilled < 2 || drilled.set_pieces < 0.78) && current_sp < 2 {
+        if apply_swap(3, 6, Session::SetPieces) || apply_swap(1, 6, Session::SetPieces) {
+            reasons.push("boosted Set pieces".into());
+        }
+    }
+
+    // 2. Squad cohesion / dressing-room morale boost.
+    if cohesion < 0.65 && (apply_swap(3, 6, Session::TeamBonding) || apply_swap(4, 6, Session::TeamBonding)) {
+        reasons.push("added Team bonding for cohesion".into());
+    }
+
+    // 3. Sharpness top-up if squad is rusty and fresh enough.
+    if avg_sharpness < 0.78 && avg_jaded < 0.42 && matches <= 1 {
+        if apply_swap(1, 5, Session::BallMastery) || apply_swap(2, 6, Session::MatchPractice) {
+            reasons.push("added sharpness top-up".into());
+        }
+    }
+
+    // 4. Next opponent scouting & weakest tactical area.
+    if let Some((ref opp_name, opp_rep)) = next_opp {
+        if opp_rep > our_rep.saturating_add(4) {
+            let mut changed = apply_swap(2, 5, Session::DefensiveShape);
+            changed |= apply_swap(2, 6, Session::Transitions);
+            if changed {
+                reasons.push(format!("defensive & transition prep for {opp_name}"));
+            }
+        } else if our_rep > opp_rep.saturating_add(4) {
+            let mut changed = apply_swap(1, 5, Session::AttackingPlay);
+            changed |= apply_swap(2, 5, Session::Finishing);
+            if changed {
+                reasons.push(format!("attacking prep for {opp_name}"));
+            }
+        } else {
+            let areas = [
+                ("pressing", drilled.pressing, Session::PressingDrills),
+                ("build-up", drilled.build_up, Session::BuildUpPlay),
+                ("transitions", drilled.transition, Session::Transitions),
+                ("defensive shape", drilled.out_of_possession, Session::DefensiveShape),
+                ("attacking shape", drilled.in_possession, Session::AttackingShape),
+                ("set pieces", drilled.set_pieces, Session::SetPieces),
+            ];
+            if let Some((area_name, _, sess)) = areas.into_iter().min_by(|a, b| a.1.total_cmp(&b.1)) {
+                if apply_swap(1, 6, sess) || apply_swap(2, 5, sess) {
+                    reasons.push(format!("drilled {area_name} ahead of {opp_name}"));
+                }
+            }
+        }
+    }
+
+    // 5. Assistant personality fingerprint (always gives their own coaching stamp).
+    match bias {
+        AssistantBias::Tactical => {
+            if apply_swap(1, 6, Session::GameReading) || apply_swap(3, 5, Session::GamePlanMeeting) {
+                reasons.push("tactical game-reading focus".into());
+            }
+        }
+        AssistantBias::Fitness => {
+            if avg_jaded < 0.45 && matches <= 1 {
+                if apply_swap(1, 5, Session::Power) || apply_swap(2, 0, Session::Speed) {
+                    reasons.push("physical conditioning focus".into());
+                }
+            } else if apply_swap(4, 6, Session::Recovery) {
+                reasons.push("extra recovery management".into());
+            }
+        }
+        AssistantBias::Attacking => {
+            if apply_swap(1, 6, Session::AttackingPlay) || apply_swap(3, 0, Session::Finishing) {
+                reasons.push("attacking drills focus".into());
+            }
+        }
+        AssistantBias::Defending => {
+            if apply_swap(2, 5, Session::DefensiveShape) || apply_swap(1, 2, Session::Defending) {
+                reasons.push("defensive organisation focus".into());
+            }
+        }
+        AssistantBias::Technical => {
+            if apply_swap(3, 0, Session::BallMastery) || apply_swap(1, 2, Session::BuildUpPlay) {
+                reasons.push("technical ball-work focus".into());
+            }
+        }
+    }
+
+    // 6. Competence guardrail: a capable assistant breaks up accidental back-to-back heavy physical stacks.
+    if comp >= 55 {
+        let mut smoothed = false;
+        for d in 0..DAYS {
+            if match_weekdays[d] {
+                continue;
+            }
+            for h in 1..8 {
+                if hourly[d][h - 1].is_heavy_hourly() && hourly[d][h].is_heavy_hourly() {
+                    let replacement = if avg_jaded >= 0.35 {
+                        Session::Recovery
+                    } else if matches!(bias, AssistantBias::Technical | AssistantBias::Attacking) {
+                        Session::BallMastery
+                    } else {
+                        Session::Shape
+                    };
+                    hourly[d][h] = replacement;
+                    let coord = (d as u8, h as u8);
+                    if !tweaks.contains(&coord) {
+                        tweaks.push(coord);
+                    }
+                    smoothed = true;
+                }
+            }
+        }
+        if smoothed {
+            reasons.push("smoothed heavy back-to-back load".into());
+        }
+    }
+
+    let mut summary_sched = preset(key).unwrap();
+    for d in 0..DAYS {
+        summary_sched[d] = sync_summary_day(&hourly[d]);
+    }
+
+    let prev_hourly = career.training.hourly;
+    let prev_plan = career.training.plan.clone();
     let t = &mut career.training;
     t.rules = Rules::default();
     t.intensity = intensity;
-    if t.plan.as_deref() != Some(key) {
-        t.schedule = preset(key).unwrap();
-        t.hourly = hourly_preset(key).unwrap();
-        t.plan = Some(key.into());
-        let name = plan_name(t);
-        if career.seat.manager {
-            let who = world
-                .club_staff(career.club_id)
-                .find(|s| s.role == StaffRole::AssistantManager)
-                .map(|s| s.person.full_name())
-                .unwrap_or_else(|| "Your assistant".into());
-            career.message(
-                &who,
-                "Squad schedule updated",
-                format!("I have put the squad on the {name} schedule because {why}. You can edit the timetable at any time on the Squad Schedule screen."),
-            );
-        }
+    t.schedule = summary_sched;
+    t.hourly = hourly;
+    t.plan = Some(key.into());
+    t.assistant_tweaks = tweaks;
+    t.manager_overrides.clear();
+
+    let name = plan_name(t);
+    let reason_text = if reasons.is_empty() {
+        base_why.to_string()
+    } else {
+        reasons.join(", ")
+    };
+    let headline = match &next_opp {
+        Some((opp, _)) => format!("Planned by {who} ({name} · vs {opp}): {reason_text}."),
+        None => format!("Planned by {who} ({name}): {reason_text}."),
+    };
+    t.assistant_note = Some(headline.clone());
+
+    let changed = prev_plan.as_deref() != Some(key) || prev_hourly != t.hourly;
+    if send_inbox && changed && career.seat.manager {
+        career.message(
+            &who,
+            "Squad schedule updated",
+            format!("{headline} You can override any individual hour without turning delegation off, or click Re-plan week anytime."),
+        );
     }
 }
 
@@ -3076,6 +3310,7 @@ pub enum Change {
     Rules { rules: Rules },
     DailyBlocks { blocks: DailyBlocks },
     Delegate { on: bool },
+    ReplanWeek,
     Coaches { category: Category, staff: Option<Vec<Id>> },
     PlayerLoad { player: Id, load: PlayerLoad },
     Focus { player: Id, attribute: Option<String> },
@@ -3104,60 +3339,94 @@ pub fn apply_for(world: &World, career: &mut Career, team: Option<&str>, change:
     let club = career.club_id;
     let player =
         |id: Id| -> Result<&Player, String> { world.player(id).filter(|p| p.club_id == Some(club)).ok_or_else(|| "not one of your players".to_string()) };
-    let t = match team {
-        Some("reserve") => career.extra.develop.u21_training.get_or_insert_with(|| default_team_training(club)),
-        Some("youth") => career.extra.develop.u18_training.get_or_insert_with(|| default_team_training(club)),
-        _ => &mut career.training,
-    };
-    match change {
-        Change::Session { day, slot, session } => {
-            let (d, s) = (usize::from(day), usize::from(slot));
-            if d >= DAYS || s >= SLOTS {
-                return Err("no such session".into());
+    let mut trigger_delegate = false;
+    let mut realign_meetings = false;
+    {
+        let t = match team {
+            Some("reserve") => career.extra.develop.u21_training.get_or_insert_with(|| default_team_training(club)),
+            Some("youth") => career.extra.develop.u18_training.get_or_insert_with(|| default_team_training(club)),
+            _ => &mut career.training,
+        };
+        match change {
+            Change::Session { day, slot, session } => {
+                let (d, s) = (usize::from(day), usize::from(slot));
+                if d >= DAYS || s >= SLOTS {
+                    return Err("no such session".into());
+                }
+                t.schedule[d][s] = session;
+                if !t.delegate {
+                    t.plan = None;
+                }
+                realign_meetings = true;
             }
-            t.schedule[d][s] = session;
-            t.plan = None;
-            t.delegate = false;
-        }
-        Change::HourlySession { day, hour_idx, session } => {
-            let (d, h) = (usize::from(day), usize::from(hour_idx));
-            if d >= DAYS || h >= HOURLY_SLOTS {
-                return Err("no such hour slot".into());
+            Change::HourlySession { day, hour_idx, session } => {
+                let (d, h) = (usize::from(day), usize::from(hour_idx));
+                if d >= DAYS || h >= HOURLY_SLOTS {
+                    return Err("no such hour slot".into());
+                }
+                t.hourly[d][h] = session;
+                t.schedule[d] = sync_summary_day(&t.hourly[d]);
+                if t.delegate {
+                    let coord = (day, hour_idx);
+                    if !t.manager_overrides.contains(&coord) {
+                        t.manager_overrides.push(coord);
+                    }
+                    t.assistant_tweaks.retain(|c| *c != coord);
+                } else {
+                    t.plan = None;
+                }
+                realign_meetings = true;
             }
-            t.hourly[d][h] = session;
-            t.schedule[d] = sync_summary_day(&t.hourly[d]);
-            t.plan = None;
-            t.delegate = false;
-        }
-        Change::Preset { key } => {
-            t.schedule = preset(&key).ok_or("unknown plan")?;
-            t.hourly = hourly_preset(&key).ok_or("unknown plan")?;
-            t.plan = Some(key);
-            t.delegate = false;
-        }
-        Change::Intensity { intensity } => t.intensity = intensity,
-        Change::Rules { rules } => {
-            if rules.rest_below > 95 {
-                return Err("rest threshold must be 95% or lower".into());
+            Change::Preset { key } => {
+                t.schedule = preset(&key).ok_or("unknown plan")?;
+                t.hourly = hourly_preset(&key).ok_or("unknown plan")?;
+                t.plan = Some(key);
+                t.delegate = false;
+                t.assistant_note = None;
+                t.assistant_tweaks.clear();
+                t.manager_overrides.clear();
+                realign_meetings = true;
             }
-            t.rules = rules;
-        }
-        Change::DailyBlocks { blocks } => {
-            let valid = blocks.morning_start >= 6 * 60
-                && blocks.morning_start < blocks.morning_end
-                && blocks.morning_end <= blocks.break_start
-                && blocks.break_start < blocks.break_end
-                && blocks.break_end <= blocks.afternoon_start
-                && blocks.afternoon_start < blocks.afternoon_end
-                && blocks.afternoon_end <= blocks.extra_start
-                && blocks.extra_start < blocks.extra_end
-                && blocks.extra_end <= 22 * 60;
-            if !valid {
-                return Err("training blocks must run in order between 06:00 and 22:00".into());
+            Change::Intensity { intensity } => t.intensity = intensity,
+            Change::Rules { rules } => {
+                if rules.rest_below > 95 {
+                    return Err("rest threshold must be 95% or lower".into());
+                }
+                t.rules = rules;
+                realign_meetings = true;
             }
-            t.daily_blocks = blocks;
-        }
-        Change::Delegate { on } => t.delegate = on,
+            Change::DailyBlocks { blocks } => {
+                let valid = blocks.morning_start >= 6 * 60
+                    && blocks.morning_start < blocks.morning_end
+                    && blocks.morning_end <= blocks.break_start
+                    && blocks.break_start < blocks.break_end
+                    && blocks.break_end <= blocks.afternoon_start
+                    && blocks.afternoon_start < blocks.afternoon_end
+                    && blocks.afternoon_end <= blocks.extra_start
+                    && blocks.extra_start < blocks.extra_end
+                    && blocks.extra_end <= 22 * 60;
+                if !valid {
+                    return Err("training blocks must run in order between 06:00 and 22:00".into());
+                }
+                t.daily_blocks = blocks;
+                realign_meetings = true;
+            }
+            Change::Delegate { on } => {
+                t.delegate = on;
+                if on {
+                    trigger_delegate = true;
+                    realign_meetings = true;
+                } else {
+                    t.assistant_note = None;
+                    t.assistant_tweaks.clear();
+                    t.manager_overrides.clear();
+                }
+            }
+            Change::ReplanWeek => {
+                t.delegate = true;
+                trigger_delegate = true;
+                realign_meetings = true;
+            }
         Change::Coaches { category, staff } => match staff {
             None => {
                 t.coaches.remove(&category);
@@ -3236,7 +3505,16 @@ pub fn apply_for(world: &World, career: &mut Career, team: Option<&str>, change:
                     return Err("he already mentors three players".into());
                 }
             }
-            t.players.get_mut(&id).ok_or("unknown player")?.mentor = mentor;
+                t.players.get_mut(&id).ok_or("unknown player")?.mentor = mentor;
+            }
+        }
+    }
+    if team.is_none() {
+        if trigger_delegate {
+            delegate_week_inner(world, career, false);
+        }
+        if realign_meetings {
+            super::agenda::realign_routine_meetings(world, career);
         }
     }
     Ok(())
@@ -3303,6 +3581,9 @@ pub struct TrainingPlayer {
 pub struct TrainingView {
     pub editable: bool,
     pub delegate: bool,
+    pub assistant_note: Option<String>,
+    pub assistant_tweaks: Vec<(u8, u8)>,
+    pub manager_overrides: Vec<(u8, u8)>,
     pub plan: Option<String>,
     pub plan_name: String,
     pub presets: Vec<(String, String, String)>,
@@ -3461,6 +3742,9 @@ pub fn view_for(world: &World, career: &Career, team: Option<&str>) -> TrainingV
     TrainingView {
         editable: editable(career),
         delegate: t.delegate,
+        assistant_note: t.assistant_note.clone(),
+        assistant_tweaks: t.assistant_tweaks.clone(),
+        manager_overrides: t.manager_overrides.clone(),
         plan: t.plan.clone(),
         plan_name: plan_name(t),
         presets: PRESETS.iter().map(|(k, n, d)| (k.to_string(), n.to_string(), d.to_string())).collect(),

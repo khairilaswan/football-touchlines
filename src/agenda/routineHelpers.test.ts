@@ -15,6 +15,8 @@ import {
   formatBlockRange,
   groupRoutineCards,
   patchRoutineCard,
+  pickVacantMeetingMinute,
+  planAssistantWeek,
   repeatWeight,
   validateDailyBlocks,
 } from "./routineHelpers";
@@ -274,3 +276,60 @@ test("manager presence vs delegation: full attendance = 100%, excused duties avo
   assert.equal(chronicAbsent.trust_risk, true);
   assert.match(chronicAbsent.note, /trust dip/i);
 });
+
+test("planAssistantWeek visibly customises 1-hour slots by opponent, weaknesses, personality, and smooths heavy stacks", () => {
+  const plan = planAssistantWeek({
+    assistantName: "Marco Silva",
+    bias: "tactical",
+    competence: 78,
+    matchesInWeek: 1,
+    matchWeekdays: [false, false, false, false, false, true, false],
+    avgJaded: 0.2,
+    avgSharpness: 0.88,
+    familiarity: 0.91,
+    cohesion: 0.84,
+    setPiecesDrilled: 1,
+    drilled: {
+      in_possession: 0.88,
+      out_of_possession: 0.85,
+      pressing: 0.91,
+      build_up: 0.87,
+      transition: 0.84,
+      set_pieces: 0.72,
+    },
+    ourRep: 76,
+    nextOpponent: { name: "Aston Villa", rep: 82 },
+  });
+
+  // Even in a normal 1-match league week, assistant visibly customises specific slots!
+  assert.ok(plan.assistantTweaks.length >= 2, `expected >= 2 tweaks, got ${plan.assistantTweaks.length}`);
+  assert.match(plan.assistantNote, /Marco Silva/);
+  assert.match(plan.assistantNote, /Aston Villa/);
+  // Stronger opponent triggers defensive_shape + transitions prep on Wednesday afternoon
+  assert.equal(plan.hourly[2][5], "defensive_shape");
+  assert.equal(plan.hourly[2][6], "transitions");
+  // Competent assistant (78 >= 55) breaks up Thursday's default back-to-back MatchPractice stack (10:00 + 11:00)
+  assert.equal(computeHourlyDayLoad(plan.hourly[3], false).heavyStackIndices.length, 0);
+});
+
+test("pickVacantMeetingMinute moves press, staff, and recruitment meetings out of active pitch hours into vacant slots", () => {
+  // Friday standard schedule: 09:00 Shape, 10:00 Set pieces, 11:00 Squad meeting, 12:00-14:00 Free & easy, 14:00 Opp review, 15:00 Recovery, 16:00 Rest
+  const friday = HOURLY_PRESETS.standard[4];
+
+  // Morning staff briefing should skip busy 09:00-11:00 pitch slots and land on vacant 12:00 (Free & easy)
+  const staffMin = pickVacantMeetingMinute({ hours: friday, preferredSlot: "morning" });
+  assert.equal(staffMin, 12 * 60);
+
+  // Afternoon press conference should skip busy 14:00 & 15:00 and land on vacant 16:00 (Rest)
+  const pressMin = pickVacantMeetingMinute({ hours: friday, preferredSlot: "afternoon" });
+  assert.equal(pressMin, 16 * 60);
+
+  // A second afternoon meeting (e.g. recruitment) when 16:00 is already taken moves to vacant 13:00 (midday Free & easy)
+  const recruitMin = pickVacantMeetingMinute({
+    hours: friday,
+    preferredSlot: "afternoon",
+    busyRanges: [[16 * 60, 17 * 60]],
+  });
+  assert.equal(recruitMin, 13 * 60);
+});
+

@@ -48,6 +48,8 @@ import {
   computeMicrocycleDays,
   computePresenceSummary,
   patchRoutineCard,
+  pickVacantMeetingMinute,
+  planAssistantWeek,
   syncSummaryDay,
 } from "../../agenda/routineHelpers";
 import type { Tab } from "./CareerScreen";
@@ -528,6 +530,9 @@ export default function V4GamePreview({ onBackToThemeLab }: { onBackToThemeLab: 
   const [trainingIntensity, setTrainingIntensity] = useState<TeamIntensity>("normal");
   const [trainingRules, setTrainingRules] = useState<TrainingRules>(DEFAULT_TRAINING_RULES);
   const [trainingDelegate, setTrainingDelegate] = useState(false);
+  const [assistantNote, setAssistantNote] = useState<string | null>(null);
+  const [assistantTweaks, setAssistantTweaks] = useState<[number, number][]>([]);
+  const [managerOverrides, setManagerOverrides] = useState<[number, number][]>([]);
 
   const previewAgendaView = useMemo<AgendaView>(
     () =>
@@ -545,9 +550,14 @@ export default function V4GamePreview({ onBackToThemeLab }: { onBackToThemeLab: 
   );
 
   const previewTrainingView = useMemo<TrainingView>(() => {
-    const conflictsByDate = {
-      "2026-03-20": [{ hour_idx: 5, reason: "Pre-match press", excused: true }],
-    };
+    // Press conference & staff briefing automatically move to vacant slots on Friday if available;
+    // only if every afternoon slot is occupied do they overlap an active pitch hour.
+    const friHours = trainingHourly[4] ?? HOURLY_PRESETS.standard[4];
+    const pressMin = pickVacantMeetingMinute({ hours: friHours, preferredSlot: "afternoon" });
+    const conflictsByDate: Record<string, { hour_idx: number; reason: string; excused: boolean }[]> = {};
+    if (pressMin === null) {
+      conflictsByDate["2026-03-20"] = [{ hour_idx: 5, reason: "Pre-match press", excused: true }];
+    }
     const days = computeMicrocycleDays({
       startDate: "2026-03-14",
       daysCount: 14,
@@ -560,10 +570,11 @@ export default function V4GamePreview({ onBackToThemeLab }: { onBackToThemeLab: 
       dailyBlocks,
       sessionLoads: SESSION_LOAD_MAP,
     });
+    const excusedHours = pressMin === null ? 1 : 0;
     const presence = computePresenceSummary({
       scheduledHours: 18,
-      presentHours: 17,
-      excusedHours: 1,
+      presentHours: 18 - excusedHours,
+      excusedHours,
       unexcusedHours: 0,
       assistantName: "Marco Silva",
       assistantRating: 82,
@@ -572,6 +583,9 @@ export default function V4GamePreview({ onBackToThemeLab }: { onBackToThemeLab: 
     return {
       editable: true,
       delegate: trainingDelegate,
+      assistant_note: assistantNote,
+      assistant_tweaks: assistantTweaks,
+      manager_overrides: managerOverrides,
       plan: trainingPlanKey,
       plan_name:
         trainingPlanKey === "congested"
@@ -611,12 +625,48 @@ export default function V4GamePreview({ onBackToThemeLab }: { onBackToThemeLab: 
       set_pieces_drilled: 2,
       prepared: true,
       reports: [],
-      drilled: { in_possession: 0.88, out_of_possession: 0.85, pressing: 0.91, build_up: 0.87, transition: 0.84, set_pieces: 0.82 },
+      drilled: { in_possession: 0.88, out_of_possession: 0.85, pressing: 0.91, build_up: 0.87, transition: 0.84, set_pieces: 0.76 },
       complexity: 68,
       capacity: 80,
       learning: 1.08,
     };
-  }, [trainingSchedule, trainingHourly, trainingIntensity, trainingRules, dailyBlocks, trainingDelegate, trainingPlanKey]);
+  }, [
+    trainingSchedule,
+    trainingHourly,
+    trainingIntensity,
+    trainingRules,
+    dailyBlocks,
+    trainingDelegate,
+    trainingPlanKey,
+    assistantNote,
+    assistantTweaks,
+    managerOverrides,
+  ]);
+
+  const runAssistantPreviewPlan = () => {
+    const res = planAssistantWeek({
+      assistantName: "Marco Silva",
+      bias: "tactical",
+      competence: 82,
+      matchesInWeek: 1,
+      matchWeekdays: [false, false, false, false, false, true, false],
+      avgJaded: 0.22,
+      avgSharpness: 0.88,
+      familiarity: 0.91,
+      cohesion: 0.84,
+      setPiecesDrilled: 1,
+      drilled: { in_possession: 0.88, out_of_possession: 0.85, pressing: 0.91, build_up: 0.87, transition: 0.84, set_pieces: 0.76 },
+      ourRep: 76,
+      nextOpponent: { name: "Aston Villa", rep: 82 },
+    });
+    setTrainingPlanKey(res.plan);
+    setTrainingIntensity(res.intensity);
+    setTrainingHourly(res.hourly);
+    setTrainingSchedule(res.schedule);
+    setAssistantNote(res.assistantNote);
+    setAssistantTweaks(res.assistantTweaks);
+    setManagerOverrides([]);
+  };
 
   const handlePreviewTrainingChange = (c: TrainingChange) => {
     if (c.kind === "daily_blocks") {
@@ -627,6 +677,16 @@ export default function V4GamePreview({ onBackToThemeLab }: { onBackToThemeLab: 
       setTrainingIntensity(c.intensity);
     } else if (c.kind === "delegate") {
       setTrainingDelegate(c.on);
+      if (c.on) {
+        runAssistantPreviewPlan();
+      } else {
+        setAssistantNote(null);
+        setAssistantTweaks([]);
+        setManagerOverrides([]);
+      }
+    } else if (c.kind === "replan_week") {
+      setTrainingDelegate(true);
+      runAssistantPreviewPlan();
     } else if (c.kind === "preset" && PREVIEW_SCHEDULE_PRESETS[c.key]) {
       setTrainingPlanKey(c.key);
       setTrainingSchedule(PREVIEW_SCHEDULE_PRESETS[c.key].map((d) => [...d]));
@@ -634,10 +694,14 @@ export default function V4GamePreview({ onBackToThemeLab }: { onBackToThemeLab: 
         setTrainingHourly(HOURLY_PRESETS[c.key].map((d) => [...d]));
       }
       setTrainingDelegate(false);
+      setAssistantNote(null);
+      setAssistantTweaks([]);
+      setManagerOverrides([]);
     } else if (c.kind === "session") {
       setTrainingSchedule((prev) => prev.map((row, di) => (di === c.day ? row.map((s, si) => (si === c.slot ? c.session : s)) : row)));
-      setTrainingPlanKey(null);
-      setTrainingDelegate(false);
+      if (!trainingDelegate) {
+        setTrainingPlanKey(null);
+      }
     } else if (c.kind === "hourly_session") {
       setTrainingHourly((prev) => {
         const next = prev.map((row, di) => (di === c.day ? row.map((s, hi) => (hi === c.hour_idx ? c.session : s)) : row));
@@ -646,8 +710,12 @@ export default function V4GamePreview({ onBackToThemeLab }: { onBackToThemeLab: 
         );
         return next;
       });
-      setTrainingPlanKey(null);
-      setTrainingDelegate(false);
+      if (trainingDelegate) {
+        setManagerOverrides((prev) => (prev.some(([d, h]) => d === c.day && h === c.hour_idx) ? prev : [...prev, [c.day, c.hour_idx]]));
+        setAssistantTweaks((prev) => prev.filter(([d, h]) => !(d === c.day && h === c.hour_idx)));
+      } else {
+        setTrainingPlanKey(null);
+      }
     }
   };
 
