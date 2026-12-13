@@ -20,6 +20,9 @@ use super::{with_career, AppState};
 
 use fsw_ai::resources::{self, Profile, Stage};
 mod match_resources;
+mod sideline;
+pub use sideline::*;
+use fsw_core::career::sideline::{note_private, Listener};
 pub use match_resources::*;
 
 pub struct AiState {
@@ -231,16 +234,30 @@ async fn ensure_local(ai: &AiState, cfg: &AiConfig) -> Result<Option<u16>, Strin
 }
 
 pub(crate) async fn ask(ai: &AiState, req: &Request) -> Result<fsw_ai::Completion, String> {
+    request_text(ai, req, None).await
+}
+
+async fn request_text(ai: &AiState, req: &Request, schema: Option<&serde_json::Value>) -> Result<fsw_ai::Completion, String> {
     if ai.resting() {
         return Err(RESTING.into());
     }
     let start = std::time::Instant::now();
     let _guard = ai.allocation.read().await;
     let result = async {
-        let cfg = ai.effective();
+        let mut cfg = ai.effective();
+        if schema.is_some() {
+            // Preserve the user's stage, budget, cache and lower token caps.
+            cfg.advanced.thinking = false;
+            cfg.advanced.max_reply_tokens = Some(cfg.advanced.max_reply_tokens.unwrap_or(110).min(110));
+            cfg.advanced.temperature = Some(cfg.advanced.temperature.unwrap_or(0.55).min(0.65));
+        }
         let port = ensure_local(ai, &cfg).await?;
         let route = Gateway::route(&cfg, &ai.catalogue, req.big, port, keys::get).map_err(|e| e.to_string())?;
-        ai.gateway.complete(&cfg, &ai.catalogue, route, req).await.map_err(|e| e.to_string())
+        if let Some(schema) = schema {
+            ai.gateway.complete_structured(&cfg, &ai.catalogue, route, req, schema).await.map_err(|e| e.to_string())
+        } else {
+            ai.gateway.complete(&cfg, &ai.catalogue, route, req).await.map_err(|e| e.to_string())
+        }
     }.await;
     ai.timings.lock().unwrap().observe(start.elapsed(), &result);
     result
@@ -1017,6 +1034,11 @@ pub async fn match_talk(
                     let (tone, line, singled) = match &verdict {
                         Some(v) => {
                             let landed = with_career(&state, |w, c, _| match_ai::apply_talk(w, c, session, phase, player, v))?;
+                            if apply && phase == Phase::InPlay {
+                                if let Some(id) = player {
+                                    with_career(&state, |w, c, _| Ok(note_private(w, c, session, Listener::Player(id), &plain)))?;
+                                }
+                            }
                             (v.tone.unwrap_or(rules_tone), landed.line, landed.singled)
                         }
                         None => {
@@ -1139,6 +1161,11 @@ pub async fn match_talk(
         }
         let landed = if line.is_empty() { "They listen; nothing has changed since the talk.".to_string() } else { line.clone() };
         let (req, names, classic) = with_career(&state, |w, c, _| {
+            if apply && phase == Phase::InPlay {
+                if let Some(id) = player {
+                    note_private(w, c, session, Listener::Player(id), &plain);
+                }
+            }
             let p = tt::build_prompt(w, c, session, phase, player, tone, &plain, &landed, &history, &extra);
             let classic = tt::classic_reply(w, c, session, phase, player, tone, !line.is_empty() || !apply, &plain, &extra);
             Ok((Request { system: p.system, history: p.history, user: p.user, big: false }, tt::speaker_names(w, c, session, player), classic))
@@ -1416,8 +1443,11 @@ pub async fn bench_talk(
                         let _ = with_career(&state, |w, c, _| Ok(fsw_core::career::analyst::ask_for_one(w, c, sid, &plain)));
                     }
                     if !said.text.is_empty() {
-                        let live = state.live.lock().map_err(|e| e.to_string())?;
-                        let session = live.as_ref().ok_or("no match is being played")?;
+                        let mut live = state.live.lock().map_err(|e| e.to_string())?;
+                        let session = live.as_mut().ok_or("no match is being played")?;
+                        if let Who::Staff(id) = who {
+                            with_career(&state, |w, c, _| Ok(note_private(w, c, session, Listener::Staff(id), &plain)))?;
+                        }
                         let bench_now = with_career(&state, |w, c, _| Ok(bench::bench(w, c, session)))?;
                         return Ok(BenchReply { said, line: String::new(), ask: Ask::Advice, bench: bench_now, snapshot: session.snapshot(), ai_note: None });
                     }
@@ -1448,6 +1478,7 @@ pub async fn bench_talk(
                         said.text = "[nods]".into();
                     }
                     let bench_now = with_career(&state, |w, c, _| Ok(bench::bench(w, c, session)))?;
+                    with_career(&state, |w, c, _| Ok(note_private(w, c, session, Listener::Sub(id), &plain)))?;
                     return Ok(BenchReply { said, line, ask: v.ask, bench: bench_now, snapshot: session.snapshot(), ai_note: None });
                 }
                 note = Some("The AI's answer could not be read, so the classic rules decided.".to_string());
@@ -1501,6 +1532,11 @@ pub async fn bench_talk(
             _ => return Err("only staff and substitutes sit on the bench".into()),
         };
         let (req, bench_now) = with_career(&state, |w, c, _| {
+            match who {
+                Who::Player(id) => note_private(w, c, session, Listener::Sub(id), &plain),
+                Who::Staff(id) => note_private(w, c, session, Listener::Staff(id), &plain),
+                _ => {}
+            }
             let p = bench::bench_prompt(w, c, session, who, asked, &facts, &line, &plain, &history);
             Ok((Request { system: p.system, history: p.history, user: p.user, big: false }, bench::bench(w, c, session)))
         })?;

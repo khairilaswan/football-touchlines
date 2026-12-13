@@ -5775,7 +5775,7 @@ impl Engine {
                             let shake = BOX_SHAKE() * (0.5 + 0.5 * self.attr(i, |a| a.off_ball));
                             let half = 20.0;
                             let mid = self.width() / 2.0;
-                            target = (target.0, (me.1 + away * shake).clamp(mid - half, mid + half));
+                            target = (target.0, (me.1 + self.double_move(i, o, away, shake)).clamp(mid - half, mid + half));
                         }
                     }
                 }
@@ -6170,6 +6170,7 @@ impl Engine {
 
     pub(super) fn tick(&mut self) {
         self.flight_samples = [None; 2];
+        self.scan_pitch();
         self.resolve_pending();
         if let (Some(t), Ball::Held(c)) = (self.taint, self.ball) {
             // The defending side has it: the attack is over, and an

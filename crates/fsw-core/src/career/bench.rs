@@ -664,6 +664,7 @@ pub fn bench_prompt(
         _ => system.push_str("You are a substitute on the bench. The manager talks to you. Answer as yourself in one or two short spoken sentences; you may start with a short action in square brackets. What you know: "),
     }
     system.push_str(&facts.join("; "));
+    system.push_str(&super::sideline::direct_recall(career, who));
     system.push('.');
     if !landed.is_empty() {
         system.push_str(&format!(" What happens has been decided: \"{landed}\" Match it."));

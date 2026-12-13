@@ -2492,8 +2492,8 @@ mod tests {
             subs: vec![],
             samples: vec![],
         };
-        // Two samples 2s apart at minute 16: opponent slot 12 has ball in home half,
-        // home player slot 7 (id 8) barely moves (jogging).
+        // Three samples 2s apart give the two speeds required before judging effort.
+        // Opponent slot 12 has the ball in our half. Our player in slot 7 barely moves.
         let make_pos = |p8_x: u8, p9_x: u8| {
             let mut pos = vec![100u8; 44];
             pos[7 * 2] = p8_x;
@@ -2509,7 +2509,14 @@ mod tests {
         };
         ring.samples.push(crate::matchsim::analysis::RingSample { minute: 16, second: 0, ball: [60, 100], holder: 12, pos: make_pos(90, 150) });
         ring.samples.push(crate::matchsim::analysis::RingSample { minute: 16, second: 2, ball: [58, 100], holder: 12, pos: make_pos(92, 150) });
+        let first = inspect_ring(&ring, true, 8, Some(9), 16, 2).expect("ring check");
+        assert!(!first.actor_jogged_defending, "one interval is insufficient evidence");
+        ring.samples.push(crate::matchsim::analysis::RingSample { minute: 16, second: 4, ball: [56, 100], holder: 12, pos: make_pos(94, 150) });
         let rc = inspect_ring(&ring, true, 8, Some(9), 16, 2).expect("ring check");
         assert!(rc.actor_jogged_defending, "slow recovery speed should flag off-ball jogging");
+        // On regaining possession the passing lane to player 9 is open.
+        ring.samples.push(crate::matchsim::analysis::RingSample { minute: 16, second: 6, ball: [96, 100], holder: 7, pos: make_pos(96, 150) });
+        let attack = inspect_ring(&ring, true, 8, Some(9), 16, 2).expect("ring check");
+        assert!(attack.actor_held_ball && attack.lane_clear && attack.target_nearest_opp.unwrap() > 5.0);
     }
 }

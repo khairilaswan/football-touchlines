@@ -188,3 +188,30 @@ async fn an_npc_chat_runs_offline_through_a_local_model() {
     // The model asked for +50; the rules allow at most +5 from free talk.
     assert!(i32::from(c.talk.mood(player)) - i32::from(before) <= 5);
 }
+
+#[tokio::test]
+async fn match_schema_is_scoped_and_part_of_the_cache_key() {
+    let (port, seen) = mock(|_| openai_reply(r#"{"reply":"Yes, boss.","reaction":"steady"}"#), Duration::ZERO);
+    let gw = Gateway::new();
+    let cat = Catalogue::built_in();
+    let mut cfg = local_cfg();
+    cfg.advanced.cache = true;
+    cfg.advanced.thinking = false;
+    cfg.advanced.max_reply_tokens = Some(110);
+    let route = || Gateway::route(&cfg, &cat, false, Some(port), |_| None).unwrap();
+    let question = req("How are your legs?");
+    let schema = |reaction: &str| serde_json::json!({"type":"object", "properties":{"reaction":{"enum":[reaction]}}});
+    let steady = schema("steady");
+    let open = schema("open");
+    assert!(!gw.complete_structured(&cfg, &cat, route(), &question, &steady).await.unwrap().cached);
+    assert!(gw.complete_structured(&cfg, &cat, route(), &question, &steady).await.unwrap().cached);
+    assert!(!gw.complete_structured(&cfg, &cat, route(), &question, &open).await.unwrap().cached);
+    assert!(!gw.complete(&cfg, &cat, route(), &question).await.unwrap().cached);
+    let seen = seen.lock().unwrap();
+    assert_eq!(seen.len(), 3);
+    assert_eq!(seen[0]["max_tokens"], 110);
+    assert_eq!(seen[0]["chat_template_kwargs"]["enable_thinking"], false);
+    assert_eq!(seen[0]["response_format"]["json_schema"]["schema"], steady);
+    assert_eq!(seen[1]["response_format"]["json_schema"]["schema"], open);
+    assert!(seen[2].get("response_format").is_none());
+}

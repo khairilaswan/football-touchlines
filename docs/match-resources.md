@@ -8,6 +8,9 @@ model to advance its physics. Changing graphics or model settings leaves the
 
 ## Setting up live conversations
 
+For the match controls, examples and offline tuning workflow, see
+[Match conversations and decisions](match-conversations.md).
+
 1. Open **Options → AI → Use a model on this PC**. If another server is found,
    select the game's built-in engine. Choose a career model and install it.
 2. Under **Match day**, leave **Resource profile** on **Automatic** for a

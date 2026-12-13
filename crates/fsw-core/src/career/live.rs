@@ -46,6 +46,7 @@ pub struct LiveSession {
     whistle: Vec<super::whistle::Done>,
     /// The manager's touchline record in this match: warnings, cards,
     /// confrontations (see `confront`).
+    pub(crate) conversations: super::sideline::Conversations,
     touch: super::confront::Touch,
     /// Whether the manager made it to the ground on time, arrived late, or missed kick-off.
     presence: super::agenda::MatchdayPresence,
@@ -256,6 +257,7 @@ pub fn start(world: &World, career: &Career) -> Result<(LiveSession, LiveStart),
             occasion: fixture.occasion(world),
             colour_said: Vec::new(),
             whistle: Vec::new(),
+            conversations: Default::default(),
             touch: super::confront::Touch { banned, ..Default::default() },
             presence,
             arrived,
@@ -290,7 +292,7 @@ impl LiveSession {
         super::tactics_lab::analysis_view(home, away, snap.score, &self.live.analysis(), club)
     }
 
-    fn presence_guard(&self) -> Result<(), String> {
+    pub(crate) fn presence_guard(&self) -> Result<(), String> {
         match &self.presence {
             super::agenda::MatchdayPresence::Absent { .. } => {
                 Err("You are not at the ground — your assistant is in charge of the match.".into())
@@ -313,6 +315,8 @@ impl LiveSession {
             }
         }
         let line = self.live.command(self.side, cmd)?;
+        // A delayed conversational order cannot supersede a newer change.
+        self.conversations.changed();
         Ok((line, self.live.snapshot()))
     }
 
@@ -571,7 +575,8 @@ impl LiveSession {
 
 /// Plays out whatever is left, applies every result and ends the day.
 pub fn finish(world: &mut World, career: &mut Career, pack: &Pack, session: LiveSession) -> PlayedMatch {
-    let LiveSession { prep, live, others, side, mut post_talks, post_moods, whistle, touch, presence, .. } = session;
+    let LiveSession { prep, live, others, side, mut post_talks, post_moods, whistle, touch, presence, conversations, .. } = session;
+    conversations.settle(career);
     let kind = career.season.fixtures[prep.idx].kind;
     let referee = prep.conditions.referee;
     post_talks.extend(post_moods);

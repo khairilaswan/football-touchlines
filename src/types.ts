@@ -3632,6 +3632,38 @@ export interface ConfrontView {
   bans_left: number;
 }
 
+export type MatchListener =
+  | { kind: "player" | "sub" | "staff"; id: Id }
+  | { kind: "referee" | "fourth_official" | "supporters" };
+
+export interface MatchContact {
+  listener: MatchListener;
+  name: string;
+  role: string;
+  blocked: string | null;
+}
+
+export interface MatchExchange {
+  listener: MatchListener;
+  minute: number;
+  words: string;
+  answer: string;
+  effect: string;
+  reaction: "open" | "steady" | "guarded" | "upset";
+  source: "model" | "game";
+}
+
+export interface MatchPeople {
+  contacts: MatchContact[];
+  exchanges: MatchExchange[];
+}
+
+export interface MatchWord {
+  exchange: MatchExchange;
+  snapshot: LiveSnapshot;
+  view: ConfrontView;
+}
+
 export interface ConfrontReply {
   clash: Clash;
   landed: string[];

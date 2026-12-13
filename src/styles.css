@@ -1064,6 +1064,18 @@ td.score small.agg { display: block; font-size: 11px; }
 .tt-action { color: var(--muted); font-style: italic; }
 
 /* Touchline dock under the pitch — compact, zero wasted void */
+.touchline-dock:has(.match-talk) { grid-template-rows: auto minmax(0, 1fr); min-width: 0; }
+.match-talk { display: grid; grid-template-rows: auto auto minmax(0, 1fr); gap: 3px; min-width: 0; }
+.match-talk form { display: grid; grid-template-columns: minmax(110px, 24%) minmax(90px, 1fr) auto; gap: 6px; }
+.match-talk.has-replies { grid-template-rows: auto minmax(0, 1fr); }
+.match-talk.has-replies form { grid-template-columns: minmax(100px, 24%) 78px minmax(80px, 1fr) auto; }
+.match-talk :is(select, input) { min-width: 0; padding: 4px 8px; font-size: 13px; }
+.match-prompts { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; }
+.match-prompts button { padding: 2px 7px; }
+.match-thread { line-height: 1.35; overflow-y: auto; overflow-wrap: anywhere; }
+.match-thread > div + div { margin-top: 5px; }
+.match-thread strong { color: var(--accent); }
+.match-effect { font-style: italic; }
 .touchline-dock { display: grid; align-content: start; gap: 5px; padding: 7px 10px; height: clamp(148px, 19vh, 188px); overflow-y: auto; scrollbar-gutter: stable; }
 .dock-head { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 10px; align-items: center; }
 .dock-head h3 { margin: 0; }

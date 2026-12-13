@@ -1220,6 +1220,8 @@ pub fn run() {
             ai::talk_start,
             ai::talk_say,
             ai::language_course_start,
+            ai::match_people,
+            ai::match_word,
             ai::match_talk,
             ai::match_talk_guest,
             whistle::match_whistle,

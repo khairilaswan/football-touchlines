@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { api } from "../../../api";
 import type { ConfrontView, Id, LiveSnapshot, Shout } from "../../../types";
+import MatchTalk from "./MatchTalk";
 import ShoutMeter from "./ShoutMeter";
 import { SHOUTS, type TouchTab } from "./TouchlineDialog";
 import { Spoken } from "./TeamTalk";
@@ -73,7 +74,7 @@ export default function TouchlineDock({
   const [busy, setBusy] = useState(false);
   const [log, setLog] = useState<Exchange[]>([]);
   const [note, setNote] = useState<string | null>(null);
-  const [view, setView] = useState<"touchline" | "bench" | "around">("touchline");
+  const [view, setView] = useState<"touchline" | "bench" | "around" | "talk">("touchline");
   // Sent off or banned: no voice on the touchline (subs and tactics are phoned down).
   const stands = !!touch && (touch.banned || touch.sent_off !== null);
   const voiceOff = disabled || stands;
@@ -148,6 +149,9 @@ export default function TouchlineDock({
           <button role="tab" aria-selected={view === "touchline"} className={`chip small ${view === "touchline" ? "active" : ""}`} onClick={() => setView("touchline")}>
             Touchline
           </button>
+          <button role="tab" aria-selected={view === "talk"} className={`chip small ${view === "talk" ? "active" : ""}`} onClick={() => setView("talk")} data-tip="Speak to players, staff, officials or supporters during play">
+            Talk
+          </button>
           <button role="tab" aria-selected={view === "bench"} className={`chip small ${view === "bench" ? "active" : ""}`} onClick={() => setView("bench")} data-tip="Talk to your staff and the substitutes on the bench">
             Bench
           </button>
@@ -181,6 +185,7 @@ export default function TouchlineDock({
           </button>
         </div>
       </div>
+      <MatchTalk active={view === "talk"} snapshot={snapshot} disabled={disabled} onSnapshot={onSnapshot} onTouch={onTouch} onSpeech={onSpeech} />
       {view === "bench" && <BenchChat snapshot={snapshot} disabled={!!benchDisabled} onSnapshot={onSnapshot} />}
       {view === "around" && touch && onTouch && (
         <Confront

@@ -366,6 +366,17 @@ impl Gateway {
 
     /// Sends a request in a lane (see the module notes).
     pub async fn complete_in(&self, cfg: &AiConfig, cat: &Catalogue, route: Route, req: &Request, lane: Lane) -> Result<Completion, AiError> {
+        self.complete_request(cfg, cat, route, req, lane, None).await
+    }
+
+    /// Constrain decoding on the bundled server. API routes (including
+    /// user-hosted servers) keep their usual request format.
+    pub async fn complete_structured(&self, cfg: &AiConfig, cat: &Catalogue, route: Route, req: &Request, schema: &Value) -> Result<Completion, AiError> {
+        let format = (cfg.mode == Mode::Local && route.provider == "local").then_some(schema);
+        self.complete_request(cfg, cat, route, req, Lane::Talk, format).await
+    }
+
+    async fn complete_request(&self, cfg: &AiConfig, cat: &Catalogue, route: Route, req: &Request, lane: Lane, schema: Option<&Value>) -> Result<Completion, AiError> {
         if self.over_budget(cfg, &route) {
             return Err(AiError::Budget);
         }
@@ -389,6 +400,9 @@ impl Gateway {
         let key = Self::cache_key(&route, req) ^ {
             let mut h = std::collections::hash_map::DefaultHasher::new();
             serde_json::to_string(adv).unwrap_or_default().hash(&mut h);
+            if let Some(schema) = schema {
+                schema.to_string().hash(&mut h);
+            }
             h.finish()
         };
         if let Some(c) = self.cache.lock().unwrap().0.get(&key).cloned().filter(|_| adv.cache) {
@@ -424,7 +438,7 @@ impl Gateway {
                 async move {
                     match route.kind {
                         ProviderKind::Anthropic => self.anthropic(route, &r, adv).await,
-                        ProviderKind::Openai => self.openai(route, &r, adv).await,
+                        ProviderKind::Openai => self.openai(route, &r, adv, schema).await,
                     }
                 }
             };
@@ -526,8 +540,11 @@ impl Gateway {
         body
     }
 
-    async fn openai(&self, route: &Route, req: &Request, adv: &Advanced) -> Result<Completion, AiError> {
-        let body = Self::openai_body(route, req, adv, false);
+    async fn openai(&self, route: &Route, req: &Request, adv: &Advanced, schema: Option<&Value>) -> Result<Completion, AiError> {
+        let mut body = Self::openai_body(route, req, adv, false);
+        if let Some(schema) = schema {
+            body["response_format"] = json!({"type": "json_schema", "json_schema": {"name": "match_reply", "strict": true, "schema": schema}});
+        }
         let mut headers = Vec::new();
         if let Some(k) = &route.key {
             headers.push(("Authorization", format!("Bearer {k}")));

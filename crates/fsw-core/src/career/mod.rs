@@ -8,6 +8,7 @@ pub mod analyst;
 pub mod archive;
 pub mod assistant;
 pub mod bench;
+pub mod sideline;
 pub mod board;
 pub mod brands;
 pub mod calendar;

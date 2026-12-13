@@ -1,3 +1,4 @@
+import type { MatchListener, MatchPeople, MatchWord } from "./types";
 import { decodePlayed, decodeTrack, type WireTrack, type WirePlayed, type WireSaved } from "./replayCodec";
 import { invoke } from "@tauri-apps/api/core";
 import { trackDownload } from "./ui/downloads";
@@ -139,6 +140,8 @@ export const api = {
   savedMatchOpen: (id: string) => invoke<WireSaved>("saved_match_open", { id }).then(m => ({ ...m, played: decodePlayed(m.played) })),
   savedMatchRename: (id: string, title: string) => invoke<SavedMatchInfo>("saved_match_rename", { id, title }),
   savedMatchDelete: (id: string) => invoke<void>("saved_match_delete", { id }),
+  matchPeople: () => invoke<MatchPeople>("match_people"),
+  matchWord: (listener: MatchListener, text: string) => invoke<MatchWord>("match_word", { listener, text }),
   /** A team talk line; `apply` makes it take effect (once per audience and talk). */
   matchTalk: (phase: TalkPhase, player: Id | null, text: string, shout: Shout | null, apply: boolean, history: [boolean, string][]) =>
     invoke<TeamTalkReply>("match_talk", { phase, player, text, shout, apply, history }),

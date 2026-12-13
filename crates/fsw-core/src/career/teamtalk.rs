@@ -508,6 +508,7 @@ pub(crate) fn talk_scene(world: &World, career: &Career, session: &LiveSession, 
         (_, Some(id)) => {
             let who = Who::Player(id);
             system.push_str(&prompt::persona(world, career, who));
+            system.push_str(&super::sideline::direct_recall(career, who));
             system.push(' ');
             system.push_str(&voice::line(&voice::of(world, career, who)));
             let f = form(id);

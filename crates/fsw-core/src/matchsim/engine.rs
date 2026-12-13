@@ -20,6 +20,7 @@ use crate::tactics::{
     RoutineKind, ShowFoot, Tackling, Task, ThrowStyle, Trap,
 };
 
+mod awareness;
 mod pds;
 pub(crate) mod play;
 #[cfg(test)]
@@ -785,6 +786,7 @@ fn count(i: usize) {
 
 #[derive(Clone)]
 struct Agent {
+    scan: awareness::Scan,
     team: usize,
     /// The formation slot index (0 to 10) within the team.
     k: usize,
@@ -1347,6 +1349,7 @@ impl Engine {
                 let behaviour = behaviour_for(player, slot.position, oop_slot.position, &plan);
                 let fit = player.condition.clamp(0.3, 1.0);
                 agents.push(Agent {
+                    scan: Default::default(),
                     plan,
                     behaviour,
                     team,
@@ -2627,6 +2630,9 @@ impl Engine {
             }
             if imprint_pass != 0.0 {
                 u *= 1.0 + imprint_pass.clamp(-0.25, 0.35);
+            }
+            if u > 0.0 {
+                u *= self.read_pass(c, m, target, vision, decisions);
             }
             pass_options.push((u, m));
         }
@@ -5411,6 +5417,7 @@ impl Engine {
         a.want_burst = false;
         a.overdrafting = false;
         a.player = new;
+        a.scan = Default::default();
         a.yellow = 0;
         a.stats = Line { rating: 6.0, ..Line::default() };
         a.minutes_from = self.clock;
