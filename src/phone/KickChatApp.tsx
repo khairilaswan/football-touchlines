@@ -43,6 +43,7 @@ export default function KickChatApp({
   onOpenFindContact: (via?: Who) => void;
 }) {
   const [text, setText] = useState("");
+  const [pendingText, setPendingText] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [creatingGroup, setCreatingGroup] = useState(false);
@@ -68,7 +69,7 @@ export default function KickChatApp({
     if (scrollRef.current) {
       scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
     }
-  }, [activeThread?.messages.length, activeThread?.id]);
+  }, [activeThread?.messages.length, activeThread?.id, pendingText]);
 
   const send = async () => {
     if (!activeThread || !text.trim() || sending) return;
@@ -76,6 +77,7 @@ export default function KickChatApp({
     setNotice(null);
     const body = text.trim();
     setText("");
+    setPendingText(body);
     try {
       const res = await phoneApi.sendKickchat(activeThread.id, body, null);
       if (res.note) setNotice(res.note);
@@ -84,6 +86,7 @@ export default function KickChatApp({
       setNotice(String(e));
       setText(body);
     } finally {
+      setPendingText(null);
       setSending(false);
     }
   };
@@ -398,6 +401,22 @@ export default function KickChatApp({
               </div>
             );
           })}
+          {pendingText && (
+            <>
+              <div className="kc-msg-row mine">
+                <div className="kc-bubble">{pendingText}</div>
+                <div className="kc-msg-foot">
+                  <span>Sending…</span>
+                  <span className="kc-ticks">✓</span>
+                </div>
+              </div>
+              <div className="kc-msg-row theirs">
+                <div className="kc-bubble muted" style={{ fontStyle: "italic" }}>
+                  {isDm ? `${activeThread.title} is typing…` : "typing…"}
+                </div>
+              </div>
+            </>
+          )}
         </div>
 
         <div className="kc-composer">
