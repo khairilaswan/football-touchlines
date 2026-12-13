@@ -32,12 +32,12 @@ const STANDARD_SCHEDULE: Session[][] = [
   ["recovery", "rest", "rest"],
 ];
 
-test("DEFAULT_DAILY_BLOCKS uses 09:00-12:00, 12:00-14:00 Free & easy, 14:00-17:00, and optional 18:00-20:00 off by default", () => {
+test("DEFAULT_DAILY_BLOCKS uses 09:00-12:00, 12:00-14:00 Free & easy, 14:00-18:00 Afternoon, and 18:00-22:00 Extra hours", () => {
   assert.equal(formatBlockRange(DEFAULT_DAILY_BLOCKS.morning_start, DEFAULT_DAILY_BLOCKS.morning_end), "09:00–12:00");
   assert.equal(formatBlockRange(DEFAULT_DAILY_BLOCKS.break_start, DEFAULT_DAILY_BLOCKS.break_end), "12:00–14:00");
-  assert.equal(formatBlockRange(DEFAULT_DAILY_BLOCKS.afternoon_start, DEFAULT_DAILY_BLOCKS.afternoon_end), "14:00–17:00");
-  assert.equal(formatBlockRange(DEFAULT_DAILY_BLOCKS.extra_start, DEFAULT_DAILY_BLOCKS.extra_end), "18:00–20:00");
-  assert.equal(DEFAULT_DAILY_BLOCKS.extra_enabled, false);
+  assert.equal(formatBlockRange(DEFAULT_DAILY_BLOCKS.afternoon_start, DEFAULT_DAILY_BLOCKS.afternoon_end), "14:00–18:00");
+  assert.equal(formatBlockRange(DEFAULT_DAILY_BLOCKS.extra_start, DEFAULT_DAILY_BLOCKS.extra_end), "18:00–22:00");
+  assert.equal(DEFAULT_DAILY_BLOCKS.extra_enabled, true);
   assert.equal(validateDailyBlocks(DEFAULT_DAILY_BLOCKS), null);
 });
 
@@ -163,10 +163,10 @@ test("computeMicrocycleDays applies MD, +1MD recovery + non-starter top-up, +2MD
   assert.equal(plus2.rest_day, true);
   assert.deepEqual(plus2.sessions, ["rest", "rest", "rest"]);
 
-  // Wed 2026-03-18: optional extra hours (18:00, 19:00) are suppressed when extra_enabled is false
+  // Wed 2026-03-18: Extra hours are always enabled (18:00 team_bonding stays at index 9)
   const wed = byDate.get("2026-03-18")!;
-  assert.equal(wed.sessions[2], "rest");
-  assert.equal(wed.hourly?.[8], "rest");
+  assert.equal(wed.sessions[2], "team_bonding");
+  assert.equal(wed.hourly?.[9], "team_bonding");
 
   // Fri 2026-03-20 = -2MD (Opponent review / game plan injected)
   const minus2 = byDate.get("2026-03-20")!;
@@ -174,8 +174,8 @@ test("computeMicrocycleDays applies MD, +1MD recovery + non-starter top-up, +2MD
   assert.ok(minus2.sessions.includes("opponent_review"));
 });
 
-test("computeMicrocycleDays respects optional extra_enabled toggle and congested-week auto-trim", () => {
-  const daysExtraOn = computeMicrocycleDays({
+test("computeMicrocycleDays handles congested-week auto-trim and 13-hour Extra hours", () => {
+  const daysCongested = computeMicrocycleDays({
     startDate: "2026-03-15",
     daysCount: 10,
     matches: { "2026-03-15": "MRY", "2026-03-19": "BAR", "2026-03-22": "AVL" },
@@ -183,33 +183,33 @@ test("computeMicrocycleDays respects optional extra_enabled toggle and congested
     hourly: HOURLY_PRESETS.standard,
     intensity: "normal",
     rules: DEFAULT_TRAINING_RULES,
-    dailyBlocks: { ...DEFAULT_DAILY_BLOCKS, extra_enabled: true },
+    dailyBlocks: DEFAULT_DAILY_BLOCKS,
     sessionLoads: SESSION_LOAD_MAP,
   });
 
-  const byDate = new Map(daysExtraOn.map((d) => [d.date, d]));
+  const byDate = new Map(daysCongested.map((d) => [d.date, d]));
   const tue = byDate.get("2026-03-17")!;
   assert.equal(tue.rest_day, false);
   assert.equal(tue.md_tag, "-2MD");
   assert.equal(tue.congested, true);
 
-  // Wed 2026-03-18 has extra_enabled=true so 18:00 team_bonding stays intact
+  // Wed 2026-03-18 keeps 18:00 team_bonding intact (index 9)
   const wed = byDate.get("2026-03-18")!;
   assert.equal(wed.sessions[2], "team_bonding");
-  assert.equal(wed.hourly?.[8], "team_bonding");
+  assert.equal(wed.hourly?.[9], "team_bonding");
 });
 
-test("1-hour stackable modules apply diminishing returns on repeats and flag back-to-back heavy physical strain", () => {
+test("1-hour stackable modules apply diminishing returns, back-to-back heavy strain, and late-night heavy drill warnings", () => {
   assert.equal(repeatWeight(0), 1.0);
   assert.equal(repeatWeight(1), 0.75);
   assert.equal(repeatWeight(2), 0.55);
 
   // Monday stack: 09:00 Recovery, 10:00 Recovery, 11:00 Post-match review, 12:00 & 13:00 Free & easy
-  const mon: Session[] = ["recovery", "recovery", "post_match_review", "free_easy", "free_easy", "rest", "rest", "rest", "rest", "rest"];
-  const monRes = computeHourlyDayLoad(mon, false);
-  // 0.1 * 1.0 + 0.1 * 0.75 + 0.1 * 1.0 = 0.275 -> 0.28
+  const mon: Session[] = ["recovery", "recovery", "post_match_review", "free_easy", "free_easy", "rest", "rest", "rest", "rest", "rest", "rest", "rest", "rest"];
+  const monRes = computeHourlyDayLoad(mon);
   assert.equal(monRes.load, 0.28);
   assert.deepEqual(monRes.heavyStackIndices, []);
+  assert.deepEqual(monRes.lateNightIndices, []);
 
   // Adjacent identical modules collapse cleanly for summary timelines
   const runs = collapseHourlyRuns(mon);
@@ -221,16 +221,22 @@ test("1-hour stackable modules apply diminishing returns on repeats and flag bac
   assert.equal(runs[1].session, "post_match_review");
 
   // Back-to-back heavy physical drills (Endurance at 09:00 + Speed at 10:00) trigger surcharge & warning index
-  const heavyDay: Session[] = ["endurance", "speed", "rest", "free_easy", "free_easy", "rest", "rest", "rest", "rest", "rest"];
-  const heavyRes = computeHourlyDayLoad(heavyDay, false);
-  // 1.2 + 1.1 + 0.25 surcharge = 2.55
+  const heavyDay: Session[] = ["endurance", "speed", "rest", "free_easy", "free_easy", "rest", "rest", "rest", "rest", "rest", "rest", "rest", "rest"];
+  const heavyRes = computeHourlyDayLoad(heavyDay);
   assert.equal(heavyRes.load, 2.55);
   assert.deepEqual(heavyRes.heavyStackIndices, [1]);
 
   // Separating Endurance and Speed with Defensive Shape removes the consecutive heavy surcharge
-  const smartWed: Session[] = ["endurance", "defensive_shape", "speed", "free_easy", "free_easy", "rest", "rest", "rest", "rest", "rest"];
-  const wedRes = computeHourlyDayLoad(smartWed, false);
+  const smartWed: Session[] = ["endurance", "defensive_shape", "speed", "free_easy", "free_easy", "rest", "rest", "rest", "rest", "rest", "rest", "rest", "rest"];
+  const wedRes = computeHourlyDayLoad(smartWed);
   assert.deepEqual(wedRes.heavyStackIndices, []);
+
+  // Heavy physical drill at 20:00 (idx 11) triggers late-night surcharge & warning; Team bonding at 21:00 (idx 12) does not
+  const lateDay: Session[] = ["rest", "rest", "rest", "free_easy", "free_easy", "rest", "rest", "rest", "rest", "rest", "rest", "endurance", "team_bonding"];
+  const lateRes = computeHourlyDayLoad(lateDay);
+  // 1.2 (endurance) + 0.25 (late-night surcharge) + 0.2 (team_bonding) = 1.65
+  assert.equal(lateRes.load, 1.65);
+  assert.deepEqual(lateRes.lateNightIndices, [11]);
 });
 
 test("manager presence vs delegation: full attendance = 100%, excused duties avoid trust penalty, chronic unexcused absence triggers trust risk", () => {
@@ -309,7 +315,33 @@ test("planAssistantWeek visibly customises 1-hour slots by opponent, weaknesses,
   assert.equal(plan.hourly[2][5], "defensive_shape");
   assert.equal(plan.hourly[2][6], "transitions");
   // Competent assistant (78 >= 55) breaks up Thursday's default back-to-back MatchPractice stack (10:00 + 11:00)
-  assert.equal(computeHourlyDayLoad(plan.hourly[3], false).heavyStackIndices.length, 0);
+  assert.equal(computeHourlyDayLoad(plan.hourly[3]).heavyStackIndices.length, 0);
+
+  // Equal-rep opponent + tactical bias must NEVER overwrite each other's slot
+  const equalPlan = planAssistantWeek({
+    assistantName: "Sebastián Parrilla",
+    bias: "tactical",
+    competence: 80,
+    matchesInWeek: 1,
+    matchWeekdays: [false, false, false, false, false, true, false],
+    avgJaded: 0.2,
+    avgSharpness: 0.72,
+    familiarity: 0.9,
+    cohesion: 0.85,
+    setPiecesDrilled: 2,
+    drilled: {
+      in_possession: 0.85,
+      out_of_possession: 0.85,
+      pressing: 0.85,
+      build_up: 0.70,
+      transition: 0.85,
+      set_pieces: 0.85,
+    },
+    ourRep: 78,
+    nextOpponent: { name: "Aston Villa", rep: 79 },
+  });
+  assert.equal(equalPlan.hourly[1][6], "build_up_play");
+  assert.equal(equalPlan.hourly[1][7], "game_reading");
 });
 
 test("pickVacantMeetingMinute moves press, staff, and recruitment meetings out of active pitch hours into vacant slots", () => {

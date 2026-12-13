@@ -1,5 +1,7 @@
-import type { DayCell, EntryView, Kind, Slot } from "./types";
+import type { DayCell, EntryView, Kind, Slot, SquadHourItem } from "./types";
 import { SLOT_START, clockOf } from "./types";
+import type { DayPlan, Session } from "../types";
+import { HOUR_STARTS } from "./routineHelpers";
 
 export interface ActivityMeta {
   icon: string;
@@ -39,6 +41,60 @@ export const DURATION_MINUTES: Record<Kind, number> = {
   club_event: 90,
   media_spot: 60,
 };
+
+export const SESSION_LABELS: Record<Session, string> = {
+  rest: "Rest",
+  free_easy: "Free & easy",
+  recovery: "Recovery",
+  endurance: "Endurance",
+  power: "Power",
+  speed: "Speed",
+  ball_mastery: "Ball mastery",
+  finishing: "Finishing",
+  defending: "Defending",
+  attacking_play: "Attacking play",
+  shape: "Team shape",
+  game_reading: "Game reading",
+  set_pieces: "Set pieces",
+  match_practice: "Practice match",
+  opponent_review: "Opponent review",
+  team_bonding: "Team bonding",
+  attacking_shape: "Attacking movement",
+  defensive_shape: "Defensive shape",
+  pressing_drills: "Pressing drills",
+  build_up_play: "Build-up play",
+  transitions: "Transitions",
+  post_match_review: "Post-match review",
+  game_plan_meeting: "Opponent & game plan",
+  squad_meeting: "Squad meeting",
+  staff_briefing: "Staff briefing",
+};
+
+/** Convert a training DayPlan's 13-hour schedule into SquadHourItem entries for the manager's personal planner. */
+export function squadHoursFromDayPlan(plan: DayPlan): SquadHourItem[] {
+  const hourly = plan.hourly ?? [];
+  const items: SquadHourItem[] = [];
+  for (let idx = 0; idx < hourly.length && idx < HOUR_STARTS.length; idx++) {
+    const s = hourly[idx];
+    if (!s || s === "rest" || s === "free_easy") continue;
+    const kind: SquadHourItem["kind"] =
+      s === "recovery"
+        ? "recovery"
+        : s === "post_match_review" || s === "game_plan_meeting" || s === "squad_meeting"
+          ? "team_meeting"
+          : s === "staff_briefing"
+            ? "club_meeting"
+            : "training";
+    const changed = plan.hourly_changed?.find(([ci]) => ci === idx)?.[1] ?? null;
+    items.push({
+      minute: HOUR_STARTS[idx],
+      title: SESSION_LABELS[s] ?? s,
+      kind,
+      detail: changed,
+    });
+  }
+  return items;
+}
 
 export function activityMeta(kind: Kind | "match" | "recovery"): ActivityMeta {
   return ACTIVITY_META[kind] ?? ACTIVITY_META.office;
@@ -112,13 +168,12 @@ function isoWeekday(iso: string): number {
 }
 
 /**
- * Derive realistic default club schedule suggestions (squad training, match prep,
- * post-match recovery) for days where the manager hasn't explicitly booked training yet.
- * Users can click any club session to attend it directly.
+ * Fallback club schedule suggestions when a DayCell does NOT carry live First Team `squad_hours`
+ * (e.g. non-manager seats). When `squad_hours` is provided, the manager follows First Team directly.
  */
 export function clubSuggestionsForDay(dayIndex: number, week: DayCell[], entries: EntryView[]): ClubSuggestion[] {
   const day = week[dayIndex];
-  if (!day || day.matchday) return [];
+  if (!day || day.matchday || day.squad_hours !== undefined || day.rest_day) return [];
 
   const dayEntries = entries.filter((e) => e.date === day.date && e.status !== "cancelled");
   const hasTrainingOrOff = dayEntries.some((e) => e.kind === "training" || e.kind === "day_off");
@@ -132,7 +187,6 @@ export function clubSuggestionsForDay(dayIndex: number, week: DayCell[], entries
   const wd = isoWeekday(day.date); // 0=Sun, 6=Sat
 
   if (prevWasMatch) {
-    // +1MD: Recovery for starters + sharpness top-up for non-starters (09:00–12:00)
     const freeMin = suggestNextFreeMinute(day.date, "morning", entries, 60);
     if (freeMin === null) return [];
     return [
@@ -149,12 +203,10 @@ export function clubSuggestionsForDay(dayIndex: number, week: DayCell[], entries
   }
 
   if (twoAfterMatch && !matchWithin3) {
-    // +2MD auto rest day when next fixture is 4+ days away
     return [];
   }
 
   if (nextIsMatch) {
-    // -1MD: Light sharpness & set-piece walkthrough before matchday
     const freeMin = suggestNextFreeMinute(day.date, "morning", entries, 60);
     if (freeMin === null) return [];
     return [
@@ -171,7 +223,6 @@ export function clubSuggestionsForDay(dayIndex: number, week: DayCell[], entries
   }
 
   if (twoBeforeMatch) {
-    // -2MD: Tactical opponent prep
     const freeMin = suggestNextFreeMinute(day.date, "morning", entries, 60);
     if (freeMin === null) return [];
     return [
@@ -187,7 +238,6 @@ export function clubSuggestionsForDay(dayIndex: number, week: DayCell[], entries
     ];
   }
 
-  // Standard weekday club training (Mon–Fri, 09:00–12:00 morning block)
   if (wd >= 1 && wd <= 5) {
     const freeMin = suggestNextFreeMinute(day.date, "morning", entries, 60);
     if (freeMin === null) return [];
@@ -208,13 +258,57 @@ export function clubSuggestionsForDay(dayIndex: number, week: DayCell[], entries
   return [];
 }
 
+/** True when a personal agenda entry duplicates a First Team squad meeting at the same hour. */
+function isDuplicateMeetingEntry(sq: SquadHourItem, matched: EntryView[]): boolean {
+  if (sq.kind !== "team_meeting" && sq.kind !== "club_meeting") return false;
+  return matched.some((e) => e.kind === sq.kind);
+}
+
+/** Return First Team squad schedule hours inside a broad slot that aren't overridden by a personal diary entry. */
+export function squadHoursInSlot(
+  day: DayCell,
+  slot: Slot,
+  entries: EntryView[],
+): { following: SquadHourItem[]; covered: SquadHourItem[] } {
+  if (!day.squad_hours || day.squad_hours.length === 0) {
+    return { following: [], covered: [] };
+  }
+  const dayEntries = entries.filter((e) => e.date === day.date && e.status !== "cancelled");
+  const hasDayOff = dayEntries.some((e) => e.kind === "day_off");
+  const following: SquadHourItem[] = [];
+  const covered: SquadHourItem[] = [];
+
+  for (const sq of day.squad_hours) {
+    if (slotForMinute(sq.minute) !== slot) continue;
+    const hEnd = sq.minute + 60;
+    const overlapping = dayEntries.filter((e) => {
+      const s = entryStartMinute(e);
+      const sEnd = entryEndMinute(e);
+      return sq.minute < sEnd && s < hEnd;
+    });
+    if (isDuplicateMeetingEntry(sq, overlapping)) continue;
+    if (hasDayOff || overlapping.length > 0) {
+      covered.push(sq);
+    } else {
+      following.push(sq);
+    }
+  }
+  return { following, covered };
+}
+
 export const HOURLY_ROWS = [8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21] as const;
 
 export interface HourlyCellState {
   hour: number;
   clock: string;
   entries: EntryView[];
+  /** Active First Team Squad Schedule module the manager follows at this hour. */
+  squadSession: SquadHourItem | null;
+  /** First Team Squad Schedule module covered by assistant while manager is at a personal/club exception. */
+  squadCoveredByAsst: SquadHourItem | null;
+  /** Fallback club suggestion when `squad_hours` is not attached (non-manager seats). */
   suggestion: ClubSuggestion | null;
+  isSquadRestDay: boolean;
   isMatchWindow: boolean;
   isMatchStart: boolean;
   isPast: boolean;
@@ -222,7 +316,8 @@ export interface HourlyCellState {
 
 /**
  * Build the hourly state for a single day across 08:00–21:00 so the Hybrid Hourly Week
- * view shows exact timed blocks (e.g. 14:00 Training, 15:00 Meeting) and clickable free hours.
+ * mirrors the First Team Squad Schedule hour-by-hour, with personal activities & board/press
+ * meetings taking priority and flagging concurrent training hours as assistant-covered.
  */
 export function buildDayHourlyCells(
   dayIndex: number,
@@ -234,7 +329,9 @@ export function buildDayHourlyCells(
 ): HourlyCellState[] {
   const day = week[dayIndex];
   const dayEntries = entries.filter((e) => e.date === day.date && e.status !== "cancelled");
-  const suggestions = clubSuggestionsForDay(dayIndex, week, entries);
+  const hasDayOff = dayEntries.some((e) => e.kind === "day_off");
+  const hasLiveSquad = day.squad_hours !== undefined || Boolean(day.rest_day);
+  const suggestions = hasLiveSquad ? [] : clubSuggestionsForDay(dayIndex, week, entries);
 
   return HOURLY_ROWS.map((hour) => {
     const mStart = hour * 60;
@@ -243,8 +340,25 @@ export function buildDayHourlyCells(
       const s = entryStartMinute(e);
       return s >= mStart && s < mEnd;
     });
+    const overlapping = dayEntries.filter((e) => {
+      const s = entryStartMinute(e);
+      const sEnd = entryEndMinute(e);
+      return mStart < sEnd && s < mEnd;
+    });
+    const sq = day.squad_hours?.find((item) => item.minute >= mStart && item.minute < mEnd) ?? null;
+
+    let squadSession: SquadHourItem | null = null;
+    let squadCoveredByAsst: SquadHourItem | null = null;
+    if (sq && !isDuplicateMeetingEntry(sq, overlapping)) {
+      if (hasDayOff || overlapping.length > 0) {
+        squadCoveredByAsst = sq;
+      } else {
+        squadSession = sq;
+      }
+    }
+
     const suggestion =
-      matched.length === 0
+      !hasLiveSquad && matched.length === 0
         ? (suggestions.find((sg) => sg.minute >= mStart && sg.minute < mEnd) ?? null)
         : null;
     const isMatchWindow = day.matchday && hour >= 13 && hour <= 17;
@@ -254,7 +368,10 @@ export function buildDayHourlyCells(
       hour,
       clock: clockOf(mStart),
       entries: matched.sort((a, b) => entryStartMinute(a) - entryStartMinute(b)),
+      squadSession,
+      squadCoveredByAsst,
       suggestion,
+      isSquadRestDay: Boolean(day.rest_day && hour === 9 && matched.length === 0),
       isMatchWindow,
       isMatchStart,
       isPast,

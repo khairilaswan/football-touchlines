@@ -1677,10 +1677,7 @@ fn check_inner(career: &Career, date: Date, slot: Slot, minute: Option<u16>, kin
         return Err("No training on a match day.".into());
     }
     if kind == Kind::Training && minute.is_some_and(|m| m > career.training.daily_blocks.extra_end) {
-        return Err(format!("Training finishes by {} (including optional extra sessions).", clock(career.training.daily_blocks.extra_end)));
-    }
-    if kind == Kind::Training && slot == Slot::Evening && !career.training.daily_blocks.extra_enabled {
-        return Err("Evening extra training is switched off in your daily routine.".into());
+        return Err(format!("Training finishes by {} (including extra hours).", clock(career.training.daily_blocks.extra_end)));
     }
     if kind == Kind::PressConference && !career.seat.manager && !career.seat.owner && !career.seat.director {
         return Err("You have nothing to tell the press.".into());
@@ -3567,11 +3564,7 @@ pub fn attend(world: &mut World, career: &mut Career) -> Result<String, String> 
     if plays(career, career.date) {
         return Err("No training on a match day.".into());
     }
-    let training_cutoff = if career.training.daily_blocks.extra_enabled {
-        career.training.daily_blocks.extra_end
-    } else {
-        career.training.daily_blocks.afternoon_end.max(18 * 60)
-    };
+    let training_cutoff = career.training.daily_blocks.extra_end.max(22 * 60);
     if n.minute >= training_cutoff && kind == Kind::Training {
         return Err("Training finished for the day.".into());
     }
@@ -4923,6 +4916,16 @@ pub struct KindInfo {
     pub notice: i64,
 }
 
+/// One active First Team squad schedule hour shown in the manager's personal planner.
+#[derive(Debug, Clone, Serialize)]
+pub struct SquadHourItem {
+    pub minute: u16,
+    pub title: &'static str,
+    pub kind: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct DayCell {
     pub date: Date,
@@ -4930,6 +4933,10 @@ pub struct DayCell {
     pub slots: Vec<Option<String>>,
     pub entry_ids: Vec<Option<u32>>,
     pub matchday: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub md_tag: Option<String>,
+    pub rest_day: bool,
+    pub squad_hours: Vec<SquadHourItem>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -5752,7 +5759,44 @@ pub fn view(world: &World, career: &mut Career) -> AgendaView {
                     ids.push(e.map(|e| e.id));
                 }
             }
-            DayCell { date, slots, entry_ids: ids, matchday }
+            let (md_tag, rest_day, squad_hours) = if career.seat.manager {
+                let plan = super::training::day_plan(world, career, date);
+                let items: Vec<SquadHourItem> = plan
+                    .hourly
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(idx, s)| {
+                        if idx >= super::training::HOUR_STARTS.len()
+                            || matches!(s, super::training::Session::Rest | super::training::Session::FreeEasy)
+                        {
+                            return None;
+                        }
+                        let kind = match s {
+                            super::training::Session::Recovery => "recovery",
+                            super::training::Session::PostMatchReview
+                            | super::training::Session::GamePlanMeeting
+                            | super::training::Session::SquadMeeting => "team_meeting",
+                            super::training::Session::StaffBriefing => "club_meeting",
+                            _ => "training",
+                        };
+                        let detail = plan
+                            .hourly_changed
+                            .iter()
+                            .find(|(ci, _)| *ci == idx)
+                            .map(|(_, why)| why.clone());
+                        Some(SquadHourItem {
+                            minute: super::training::HOUR_STARTS[idx],
+                            title: s.name(),
+                            kind,
+                            detail,
+                        })
+                    })
+                    .collect();
+                (plan.md_tag, plan.rest_day, items)
+            } else {
+                (None, false, Vec::new())
+            };
+            DayCell { date, slots, entry_ids: ids, matchday, md_tag, rest_day, squad_hours }
         })
         .collect();
     let visits_fortnight = visits_in(career, 14);

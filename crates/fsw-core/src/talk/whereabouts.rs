@@ -264,7 +264,14 @@ pub fn whereabouts(world: &World, career: &Career, who: Who, minute: u16) -> Opt
                 }
                 return w(Some(Place::TrainingGround), "Afternoon training session", Some(b.afternoon_end));
             }
-            if b.extra_enabled && !injured && !day_after_match(career, d) && (b.extra_start..b.extra_end).contains(&minute) {
+            if !injured
+                && !day_after_match(career, d)
+                && (b.extra_start..b.extra_end).contains(&minute)
+                && crate::career::training::HOUR_STARTS
+                    .iter()
+                    .enumerate()
+                    .any(|(idx, &st)| idx >= 9 && minute >= st && minute < st + 60 && career.training.hourly[usize::from(d.weekday())][idx].is_active_player())
+            {
                 return w(Some(Place::TrainingGround), "Extra training session", Some(b.extra_end));
             }
             evening(world, career, who, minute)
@@ -397,7 +404,13 @@ pub fn whereabouts(world: &World, career: &Career, who: Who, minute: u16) -> Opt
             }
             if place == Place::TrainingGround {
                 let b = career.training.daily_blocks;
-                if b.extra_enabled && !day_after_match(career, d) && (b.extra_start..b.extra_end).contains(&minute) {
+                if !day_after_match(career, d)
+                    && (b.extra_start..b.extra_end).contains(&minute)
+                    && crate::career::training::HOUR_STARTS
+                        .iter()
+                        .enumerate()
+                        .any(|(idx, &st)| idx >= 9 && minute >= st && minute < st + 60 && career.training.hourly[usize::from(d.weekday())][idx].is_active_player())
+                {
                     return w(Some(Place::TrainingGround), "Running extra training session", Some(b.extra_end));
                 }
             }

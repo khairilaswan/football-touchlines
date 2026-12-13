@@ -38,9 +38,9 @@ use super::Career;
 
 pub const DAYS: usize = 7;
 pub const SLOTS: usize = 3;
-/// Ten 1-hour stackable modules per day: 09:00–11:00 (Morning), 12:00–13:00 (Midday Free & Easy),
-/// 14:00–16:00 (Afternoon), and 18:00–19:00 (Optional Extra).
-pub const HOURLY_SLOTS: usize = 10;
+/// Thirteen 1-hour stackable modules per day: 09:00–11:00 (Morning), 12:00–13:00 (Midday Free & Easy),
+/// 14:00–17:00 (Afternoon), and 18:00–21:00 (Extra hours).
+pub const HOURLY_SLOTS: usize = 13;
 pub const HOUR_STARTS: [u16; HOURLY_SLOTS] = [
     9 * 60,
     10 * 60,
@@ -50,8 +50,11 @@ pub const HOUR_STARTS: [u16; HOURLY_SLOTS] = [
     14 * 60,
     15 * 60,
     16 * 60,
+    17 * 60,
     18 * 60,
     19 * 60,
+    20 * 60,
+    21 * 60,
 ];
 /// Weekly reports kept for the report tab.
 const REPORTS_KEPT: usize = 12;
@@ -586,13 +589,13 @@ fn default_afternoon_start() -> u16 {
     14 * 60
 }
 fn default_afternoon_end() -> u16 {
-    17 * 60
+    18 * 60
 }
 fn default_extra_start() -> u16 {
     18 * 60
 }
 fn default_extra_end() -> u16 {
-    20 * 60
+    22 * 60
 }
 
 /// Daily training-ground time blocks for a professional club (minutes from midnight).
@@ -614,8 +617,8 @@ pub struct DailyBlocks {
     pub extra_start: u16,
     #[serde(default = "default_extra_end")]
     pub extra_end: u16,
-    /// Optional evening extra session (18:00–20:00); off by default.
-    #[serde(default)]
+    /// Legacy toggle kept for save compatibility; extra hours (18:00–22:00) are always available and default to Rest.
+    #[serde(default = "default_true")]
     pub extra_enabled: bool,
 }
 
@@ -630,7 +633,7 @@ impl Default for DailyBlocks {
             afternoon_end: default_afternoon_end(),
             extra_start: default_extra_start(),
             extra_end: default_extra_end(),
-            extra_enabled: false,
+            extra_enabled: true,
         }
     }
 }
@@ -819,13 +822,40 @@ pub fn default_hourly_schedule() -> HourlySchedule {
     hourly_preset("standard").unwrap()
 }
 
+/// Deserializes `HourlySchedule` from either the current 13-slot layout or older 10-slot saves.
+fn deserialize_hourly_schedule<'de, D>(deserializer: D) -> Result<HourlySchedule, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let raw: Vec<Vec<Session>> = Vec::deserialize(deserializer)?;
+    let mut out = default_hourly_schedule();
+    for (d, row) in raw.into_iter().take(DAYS).enumerate() {
+        let mut day = [Session::Rest; HOURLY_SLOTS];
+        if row.len() == HOURLY_SLOTS {
+            day.copy_from_slice(&row);
+        } else if row.len() == 10 {
+            // Migrate legacy 10-slot layout (09..16, 18..19) -> 13-slot layout (09..17, 18..21).
+            day[0..8].copy_from_slice(&row[0..8]);
+            day[8] = Session::Rest; // 17:00
+            day[9] = row[8]; // 18:00
+            day[10] = row[9]; // 19:00
+        } else {
+            for (i, s) in row.into_iter().take(HOURLY_SLOTS).enumerate() {
+                day[i] = s;
+            }
+        }
+        out[d] = day;
+    }
+    Ok(out)
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct Training {
     /// The club this training belongs to; reset when the career's club changes.
     pub club_id: Option<Id>,
     pub schedule: Schedule,
-    /// Ten 1-hour stackable modules per day (09:00–16:00 plus optional 18:00–19:00).
-    #[serde(default = "default_hourly_schedule")]
+    /// Thirteen 1-hour stackable modules per day (09:00–17:00 plus Extra hours 18:00–21:00).
+    #[serde(default = "default_hourly_schedule", deserialize_with = "deserialize_hourly_schedule")]
     pub hourly: HourlySchedule,
     /// Tracks manager pitch attendance vs assistant coverage for the current week.
     #[serde(default)]
@@ -991,74 +1021,79 @@ pub fn preset(key: &str) -> Option<Schedule> {
     Some(s)
 }
 
-/// 10-hour stackable weekly presets (09:00, 10:00, 11:00, 12:00, 13:00, 14:00, 15:00, 16:00, 18:00, 19:00).
+/// 13-hour stackable weekly presets (09:00..17:00 plus Extra hours 18:00..21:00).
 pub fn hourly_preset(key: &str) -> Option<HourlySchedule> {
     use Session::*;
     let h: HourlySchedule = match key {
         "standard" => [
             // Mon (+1MD style recovery & review)
-            [Recovery, Recovery, PostMatchReview, FreeEasy, FreeEasy, BallMastery, Rest, Rest, Rest, Rest],
+            [Recovery, Recovery, PostMatchReview, FreeEasy, FreeEasy, BallMastery, Rest, Rest, Rest, Rest, Rest, Rest, Rest],
             // Tue (shape + finishing)
-            [StaffBriefing, Shape, AttackingShape, FreeEasy, FreeEasy, Finishing, BallMastery, Rest, Rest, Rest],
+            [StaffBriefing, Shape, AttackingShape, FreeEasy, FreeEasy, Finishing, BallMastery, Rest, Rest, Rest, Rest, Rest, Rest],
             // Wed (main load: endurance + defensive shape + speed)
-            [Endurance, DefensiveShape, Speed, FreeEasy, FreeEasy, Defending, Transitions, Rest, TeamBonding, Rest],
+            [Endurance, DefensiveShape, Speed, FreeEasy, FreeEasy, Defending, Transitions, Rest, Rest, TeamBonding, Rest, Rest, Rest],
             // Thu (tactical + practice + game plan)
-            [AttackingPlay, MatchPractice, MatchPractice, FreeEasy, FreeEasy, GamePlanMeeting, SetPieces, Rest, Rest, Rest],
+            [AttackingPlay, MatchPractice, MatchPractice, FreeEasy, FreeEasy, GamePlanMeeting, SetPieces, Rest, Rest, Rest, Rest, Rest, Rest],
             // Fri (-1MD sharpness + set pieces)
-            [Shape, SetPieces, SquadMeeting, FreeEasy, FreeEasy, OpponentReview, Recovery, Rest, Rest, Rest],
+            [Shape, SetPieces, SquadMeeting, FreeEasy, FreeEasy, OpponentReview, Recovery, Rest, Rest, Rest, Rest, Rest, Rest],
             // Sat (matchday light morning)
-            [Recovery, Rest, Rest, FreeEasy, FreeEasy, Rest, Rest, Rest, Rest, Rest],
+            [Recovery, Rest, Rest, FreeEasy, FreeEasy, Rest, Rest, Rest, Rest, Rest, Rest, Rest, Rest],
             // Sun (recovery / rest)
-            [Recovery, Rest, Rest, FreeEasy, FreeEasy, Rest, Rest, Rest, Rest, Rest],
+            [Recovery, Rest, Rest, FreeEasy, FreeEasy, Rest, Rest, Rest, Rest, Rest, Rest, Rest, Rest],
         ],
         "preseason" => [
-            [Endurance, Endurance, Recovery, FreeEasy, FreeEasy, Power, BallMastery, Rest, Rest, Rest],
-            [Speed, BallMastery, PressingDrills, FreeEasy, FreeEasy, Shape, Recovery, Rest, Recovery, Rest],
-            [Endurance, DefensiveShape, Speed, FreeEasy, FreeEasy, MatchPractice, MatchPractice, Rest, Rest, Rest],
-            [Power, Shape, SquadMeeting, FreeEasy, FreeEasy, AttackingPlay, BuildUpPlay, Rest, TeamBonding, Rest],
-            [Speed, Transitions, SetPieces, FreeEasy, FreeEasy, MatchPractice, Recovery, Rest, Rest, Rest],
-            [Endurance, AttackingPlay, GamePlanMeeting, FreeEasy, FreeEasy, Recovery, Rest, Rest, Rest, Rest],
-            [Recovery, Rest, Rest, FreeEasy, FreeEasy, Rest, Rest, Rest, Rest, Rest],
+            [Endurance, Endurance, Recovery, FreeEasy, FreeEasy, Power, BallMastery, Rest, Rest, Rest, Rest, Rest, Rest],
+            [Speed, BallMastery, PressingDrills, FreeEasy, FreeEasy, Shape, Recovery, Rest, Rest, Recovery, Rest, Rest, Rest],
+            [Endurance, DefensiveShape, Speed, FreeEasy, FreeEasy, MatchPractice, MatchPractice, Rest, Rest, Rest, Rest, Rest, Rest],
+            [Power, Shape, SquadMeeting, FreeEasy, FreeEasy, AttackingPlay, BuildUpPlay, Rest, Rest, TeamBonding, Rest, Rest, Rest],
+            [Speed, Transitions, SetPieces, FreeEasy, FreeEasy, MatchPractice, Recovery, Rest, Rest, Rest, Rest, Rest, Rest],
+            [Endurance, AttackingPlay, GamePlanMeeting, FreeEasy, FreeEasy, Recovery, Rest, Rest, Rest, Rest, Rest, Rest, Rest],
+            [Recovery, Rest, Rest, FreeEasy, FreeEasy, Rest, Rest, Rest, Rest, Rest, Rest, Rest, Rest],
         ],
         "congested" => [
-            [Recovery, Recovery, PostMatchReview, FreeEasy, FreeEasy, GameReading, Rest, Rest, Rest, Rest],
-            [StaffBriefing, Shape, SetPieces, FreeEasy, FreeEasy, GamePlanMeeting, Recovery, Rest, Rest, Rest],
-            [Recovery, Rest, Rest, FreeEasy, FreeEasy, Rest, Rest, Rest, Rest, Rest],
-            [Recovery, Recovery, PostMatchReview, FreeEasy, FreeEasy, BallMastery, Rest, Rest, Rest, Rest],
-            [Shape, SetPieces, GamePlanMeeting, FreeEasy, FreeEasy, Recovery, Rest, Rest, Rest, Rest],
-            [Recovery, Rest, Rest, FreeEasy, FreeEasy, Rest, Rest, Rest, Rest, Rest],
-            [Recovery, Rest, Rest, FreeEasy, FreeEasy, Rest, Rest, Rest, Rest, Rest],
+            [Recovery, Recovery, PostMatchReview, FreeEasy, FreeEasy, GameReading, Rest, Rest, Rest, Rest, Rest, Rest, Rest],
+            [StaffBriefing, Shape, SetPieces, FreeEasy, FreeEasy, GamePlanMeeting, Recovery, Rest, Rest, Rest, Rest, Rest, Rest],
+            [Recovery, Rest, Rest, FreeEasy, FreeEasy, Rest, Rest, Rest, Rest, Rest, Rest, Rest, Rest],
+            [Recovery, Recovery, PostMatchReview, FreeEasy, FreeEasy, BallMastery, Rest, Rest, Rest, Rest, Rest, Rest, Rest],
+            [Shape, SetPieces, GamePlanMeeting, FreeEasy, FreeEasy, Recovery, Rest, Rest, Rest, Rest, Rest, Rest, Rest],
+            [Recovery, Rest, Rest, FreeEasy, FreeEasy, Rest, Rest, Rest, Rest, Rest, Rest, Rest, Rest],
+            [Recovery, Rest, Rest, FreeEasy, FreeEasy, Rest, Rest, Rest, Rest, Rest, Rest, Rest, Rest],
         ],
         "technical" => [
-            [Recovery, BallMastery, PostMatchReview, FreeEasy, FreeEasy, BallMastery, Finishing, Rest, Rest, Rest],
-            [StaffBriefing, AttackingPlay, BuildUpPlay, FreeEasy, FreeEasy, Endurance, BallMastery, Rest, Rest, Rest],
-            [BallMastery, Defending, Transitions, FreeEasy, FreeEasy, Finishing, BallMastery, Rest, Rest, Rest],
-            [Finishing, MatchPractice, MatchPractice, FreeEasy, FreeEasy, GamePlanMeeting, SetPieces, Rest, Rest, Rest],
-            [AttackingPlay, SetPieces, SquadMeeting, FreeEasy, FreeEasy, OpponentReview, Recovery, Rest, Rest, Rest],
-            [Recovery, Rest, Rest, FreeEasy, FreeEasy, Rest, Rest, Rest, Rest, Rest],
-            [Recovery, Rest, Rest, FreeEasy, FreeEasy, Rest, Rest, Rest, Rest, Rest],
+            [Recovery, BallMastery, PostMatchReview, FreeEasy, FreeEasy, BallMastery, Finishing, Rest, Rest, Rest, Rest, Rest, Rest],
+            [StaffBriefing, AttackingPlay, BuildUpPlay, FreeEasy, FreeEasy, Endurance, BallMastery, Rest, Rest, Rest, Rest, Rest, Rest],
+            [BallMastery, Defending, Transitions, FreeEasy, FreeEasy, Finishing, BallMastery, Rest, Rest, Rest, Rest, Rest, Rest],
+            [Finishing, MatchPractice, MatchPractice, FreeEasy, FreeEasy, GamePlanMeeting, SetPieces, Rest, Rest, Rest, Rest, Rest, Rest],
+            [AttackingPlay, SetPieces, SquadMeeting, FreeEasy, FreeEasy, OpponentReview, Recovery, Rest, Rest, Rest, Rest, Rest, Rest],
+            [Recovery, Rest, Rest, FreeEasy, FreeEasy, Rest, Rest, Rest, Rest, Rest, Rest, Rest, Rest],
+            [Recovery, Rest, Rest, FreeEasy, FreeEasy, Rest, Rest, Rest, Rest, Rest, Rest, Rest, Rest],
         ],
         "tactical" => [
-            [Recovery, GameReading, PostMatchReview, FreeEasy, FreeEasy, Shape, Rest, Rest, Rest, Rest],
-            [StaffBriefing, DefensiveShape, PressingDrills, FreeEasy, FreeEasy, BuildUpPlay, Shape, Rest, Rest, Rest],
-            [Endurance, DefensiveShape, Transitions, FreeEasy, FreeEasy, MatchPractice, MatchPractice, Rest, Rest, Rest],
-            [AttackingShape, SetPieces, GamePlanMeeting, FreeEasy, FreeEasy, GameReading, Shape, Rest, TeamBonding, Rest],
-            [Shape, SetPieces, SquadMeeting, FreeEasy, FreeEasy, OpponentReview, Recovery, Rest, Rest, Rest],
-            [Recovery, Rest, Rest, FreeEasy, FreeEasy, Rest, Rest, Rest, Rest, Rest],
-            [Recovery, Rest, Rest, FreeEasy, FreeEasy, Rest, Rest, Rest, Rest, Rest],
+            [Recovery, GameReading, PostMatchReview, FreeEasy, FreeEasy, Shape, Rest, Rest, Rest, Rest, Rest, Rest, Rest],
+            [StaffBriefing, DefensiveShape, PressingDrills, FreeEasy, FreeEasy, BuildUpPlay, Shape, Rest, Rest, Rest, Rest, Rest, Rest],
+            [Endurance, DefensiveShape, Transitions, FreeEasy, FreeEasy, MatchPractice, MatchPractice, Rest, Rest, Rest, Rest, Rest, Rest],
+            [AttackingShape, SetPieces, GamePlanMeeting, FreeEasy, FreeEasy, GameReading, Shape, Rest, Rest, TeamBonding, Rest, Rest, Rest],
+            [Shape, SetPieces, SquadMeeting, FreeEasy, FreeEasy, OpponentReview, Recovery, Rest, Rest, Rest, Rest, Rest, Rest],
+            [Recovery, Rest, Rest, FreeEasy, FreeEasy, Rest, Rest, Rest, Rest, Rest, Rest, Rest, Rest],
+            [Recovery, Rest, Rest, FreeEasy, FreeEasy, Rest, Rest, Rest, Rest, Rest, Rest, Rest, Rest],
         ],
         "youth" => [
-            [Recovery, BallMastery, PostMatchReview, FreeEasy, FreeEasy, GameReading, Rest, Rest, Rest, Rest],
-            [StaffBriefing, Finishing, Speed, FreeEasy, FreeEasy, BallMastery, BuildUpPlay, Rest, Rest, Rest],
-            [BallMastery, Defending, Transitions, FreeEasy, FreeEasy, MatchPractice, BallMastery, Rest, TeamBonding, Rest],
-            [AttackingPlay, MatchPractice, SquadMeeting, FreeEasy, FreeEasy, GamePlanMeeting, SetPieces, Rest, Rest, Rest],
-            [GameReading, SetPieces, Shape, FreeEasy, FreeEasy, OpponentReview, Recovery, Rest, Rest, Rest],
-            [Recovery, Rest, Rest, FreeEasy, FreeEasy, Rest, Rest, Rest, Rest, Rest],
-            [Recovery, Rest, Rest, FreeEasy, FreeEasy, Rest, Rest, Rest, Rest, Rest],
+            [Recovery, BallMastery, PostMatchReview, FreeEasy, FreeEasy, GameReading, Rest, Rest, Rest, Rest, Rest, Rest, Rest],
+            [StaffBriefing, Finishing, Speed, FreeEasy, FreeEasy, BallMastery, BuildUpPlay, Rest, Rest, Rest, Rest, Rest, Rest],
+            [BallMastery, Defending, Transitions, FreeEasy, FreeEasy, MatchPractice, BallMastery, Rest, Rest, TeamBonding, Rest, Rest, Rest],
+            [AttackingPlay, MatchPractice, SquadMeeting, FreeEasy, FreeEasy, GamePlanMeeting, SetPieces, Rest, Rest, Rest, Rest, Rest, Rest],
+            [GameReading, SetPieces, Shape, FreeEasy, FreeEasy, OpponentReview, Recovery, Rest, Rest, Rest, Rest, Rest, Rest],
+            [Recovery, Rest, Rest, FreeEasy, FreeEasy, Rest, Rest, Rest, Rest, Rest, Rest, Rest, Rest],
+            [Recovery, Rest, Rest, FreeEasy, FreeEasy, Rest, Rest, Rest, Rest, Rest, Rest, Rest, Rest],
         ],
         _ => return None,
     };
     Some(h)
+}
+
+/// True when a heavy physical pitch drill is booked in late-night extra hours (20:00 or 21:00).
+pub fn is_late_night_heavy(hour_idx: usize, s: Session) -> bool {
+    hour_idx >= 11 && s.is_heavy_hourly()
 }
 
 /// Diminishing return factor for stacking the same 1-hour module multiple times in one day.
@@ -1070,13 +1105,13 @@ pub fn repeat_weight(occurrence_zero_based: usize) -> f32 {
     }
 }
 
-/// Daily load for a 10-hour schedule row, applying repeat diminishing returns and
-/// a small surcharge when two heavy physical modules run back-to-back.
+/// Daily load for a 13-hour schedule row, applying repeat diminishing returns, a
+/// back-to-back heavy physical surcharge, and a late-night (20:00–21:00) heavy-drill penalty.
 pub fn hourly_day_load(hours: &[Session]) -> f32 {
     let mut seen: BTreeMap<Session, usize> = BTreeMap::new();
     let mut total = 0.0f32;
     let mut prev_heavy = false;
-    for &s in hours {
+    for (idx, &s) in hours.iter().enumerate() {
         let base = s.hourly_load();
         if base > 0.0 {
             let occ = seen.entry(s).or_insert(0);
@@ -1087,6 +1122,9 @@ pub fn hourly_day_load(hours: &[Session]) -> f32 {
             if heavy && prev_heavy {
                 total += 0.25;
             }
+            if is_late_night_heavy(idx, s) {
+                total += 0.25;
+            }
             prev_heavy = heavy;
         } else {
             prev_heavy = false;
@@ -1095,7 +1133,7 @@ pub fn hourly_day_load(hours: &[Session]) -> f32 {
     total
 }
 
-/// Keep the legacy 3-slot summary (`Training::schedule`) in sync with a 10-hour row.
+/// Keep the legacy 3-slot summary (`Training::schedule`) in sync with a 13-hour row.
 pub fn sync_summary_day(hours: &[Session; HOURLY_SLOTS]) -> [Session; SLOTS] {
     let pick = |slice: &[Session]| -> Session {
         slice
@@ -1105,7 +1143,7 @@ pub fn sync_summary_day(hours: &[Session; HOURLY_SLOTS]) -> [Session; SLOTS] {
             .max_by(|a, b| a.hourly_load().total_cmp(&b.hourly_load()))
             .unwrap_or(Session::Rest)
     };
-    [pick(&hours[0..3]), pick(&hours[5..8]), pick(&hours[8..10])]
+    [pick(&hours[0..3]), pick(&hours[5..9]), pick(&hours[9..13])]
 }
 
 /// Mean daily load of the standard week: the neutral reference that AI
@@ -1535,20 +1573,6 @@ pub fn day_plan(world: &World, career: &Career, date: Date) -> DayPlan {
         None
     };
 
-    // Evening extra slots (18:00, 19:00) are optional and off by default unless enabled.
-    if !t.daily_blocks.extra_enabled {
-        if sessions[2] != Session::Rest {
-            sessions[2] = Session::Rest;
-            changed.push((2, "Optional extra block off".into()));
-        }
-        for idx in 8..HOURLY_SLOTS {
-            if hourly[idx] != Session::Rest {
-                hourly[idx] = Session::Rest;
-                hourly_changed.push((idx, "Optional extra off".into()));
-            }
-        }
-    }
-
     let mut rest_day = false;
     let mut non_starter_topup = false;
 
@@ -1601,7 +1625,7 @@ pub fn day_plan(world: &World, career: &Career, date: Date) -> DayPlan {
                     hourly[2] = Session::PostMatchReview;
                     hourly_changed.push((2, "Post-match review (+1MD)".into()));
                 }
-                for idx in 5..8 {
+                for idx in 5..9 {
                     if hourly[idx].hourly_load() > 0.65 {
                         hourly[idx] = Session::GameReading;
                         hourly_changed.push((idx, "Light afternoon (+1MD)".into()));
@@ -1704,8 +1728,18 @@ fn player_day(career: &Career, p: &Player, plan: &DayPlan, played_yesterday: boo
         sessions.push(Session::BallMastery);
         sessions.push(Session::MatchPractice);
     }
+    let late_surcharge = if use_hourly {
+        plan.hourly
+            .iter()
+            .enumerate()
+            .filter(|(idx, s)| is_late_night_heavy(*idx, **s))
+            .count() as f32
+            * 0.25
+    } else {
+        0.0
+    };
     let base_load = if use_hourly {
-        hourly_day_load(&sessions)
+        hourly_day_load(&sessions) + late_surcharge
     } else {
         sessions.iter().map(|s| s.load()).sum::<f32>()
     };
@@ -1806,6 +1840,13 @@ pub fn daily(world: &mut World, career: &mut Career) {
         hourly_changed: Vec::new(),
         conflicts: Vec::new(),
     };
+    let late_heavy_hours = plan
+        .hourly
+        .iter()
+        .enumerate()
+        .filter(|(idx, s)| is_late_night_heavy(*idx, **s))
+        .count();
+    let mut late_night_grumble: Vec<Id> = Vec::new();
     for id in ids {
         let p = world.player(id).unwrap();
         let unit = unit_of(&career.training, p);
@@ -1880,7 +1921,7 @@ pub fn daily(world: &mut World, career: &mut Career) {
         pt.last_load = load;
         pt.sharpness =
             (pt.sharpness - day::SHARPNESS_LOSS() + if sessions.contains(&Session::MatchPractice) { day::SHARPNESS_PRACTICE() } else { 0.0 }).clamp(0.0, 1.0);
-        // Jadedness clears faster on rest, recovery and light days, and builds on Hard/Extra sessions.
+        // Jadedness clears faster on rest, recovery and light days, and builds on Hard/Extra/late-night heavy sessions.
         let rested = !trained || sessions.iter().all(|s| matches!(s, Session::Recovery | Session::Rest | Session::FreeEasy));
         let light = !rested && (intensity == Intensity::Light || pt.load == PlayerLoad::Light);
         let loss_mult = if rested {
@@ -1892,7 +1933,9 @@ pub fn daily(world: &mut World, career: &mut Career) {
         };
         let hard_session = trained && load > 0.5 && intensity == Intensity::Hard;
         let extra_work = trained && load > 0.5 && pt.load == PlayerLoad::Extra;
-        let jaded_add = (if hard_session { jaded::HARD_DAY() } else { 0.0 } + if extra_work { jaded::EXTRA_LOAD_DAY() } else { 0.0 }) * nf_mult;
+        let late_heavy = is_senior && trained && late_heavy_hours > 0;
+        let late_jaded = if late_heavy { 0.014 * late_heavy_hours as f32 } else { 0.0 };
+        let jaded_add = (if hard_session { jaded::HARD_DAY() } else { 0.0 } + if extra_work { jaded::EXTRA_LOAD_DAY() } else { 0.0 } + late_jaded) * nf_mult;
         pt.jaded = (pt.jaded - jaded::DAILY_LOSS() * loss_mult + jaded_add).clamp(0.0, 1.0);
         pt.hard_days = ((pt.hard_days << 1) & 0b11) | u8::from(hard_session);
         let excess = jaded_excess(pt.jaded);
@@ -1901,7 +1944,7 @@ pub fn daily(world: &mut World, career: &mut Career) {
         if trained && load > 0.5 {
             let p_inj = injury_chance(ratio, condition, intensity, pt.load, proneness, medical) * (1.0 + excess * jaded::INJURY_WEIGHT());
             if rng.chance(f64::from(p_inj)) {
-                let overloaded = ratio > injury::SPIKE_FROM() || condition < injury::TIRED_BELOW() || hard_session || extra_work || excess > 0.0;
+                let overloaded = ratio > injury::SPIKE_FROM() || condition < injury::TIRED_BELOW() || hard_session || extra_work || late_heavy || excess > 0.0;
                 // Most training injuries are short knocks (days); overload and Hard sessions can run longer.
                 let days = if overloaded {
                     let (lo, hi) = day::INJURY_DAYS();
@@ -1912,9 +1955,11 @@ pub fn daily(world: &mut World, career: &mut Career) {
                 injuries.push((id, days, overloaded));
             }
         }
-        // Condition: the standard plan is free; more costs, less saves; Hard and Extra take an extra toll.
+        // Condition: the standard plan is free; more costs, less saves; Hard, Extra, and late-night heavy drills take an extra toll.
         let recovery_bonus = if sessions.contains(&Session::Recovery) { day::RECOVERY_BONUS() } else { 0.0 };
-        let hard_cost = if hard_session { HARD_CONDITION_COST() } else { 0.0 } + if extra_work { EXTRA_CONDITION_COST() } else { 0.0 };
+        let hard_cost = if hard_session { HARD_CONDITION_COST() } else { 0.0 }
+            + if extra_work { EXTRA_CONDITION_COST() } else { 0.0 }
+            + if late_heavy { 0.012 * late_heavy_hours as f32 } else { 0.0 };
         let mut delta = -(load - base).max(-base) * FATIGUE_PER_LOAD() + recovery_bonus - hard_cost;
         // A jaded body bounces back slower.
         if delta > 0.0 {
@@ -1925,6 +1970,15 @@ pub fn daily(world: &mut World, career: &mut Career) {
                 s.condition = (s.condition + delta).clamp(day::MIN_CONDITION(), 1.0);
             }
         }
+        if late_heavy {
+            late_night_grumble.push(id);
+        }
+    }
+    if late_heavy_hours > 0 && !late_night_grumble.is_empty() {
+        for id in late_night_grumble {
+            crate::talk::relations::adjust(career, crate::talk::Who::Player(id), crate::talk::Who::User, -1, 0, 0);
+        }
+        career.training.cohesion = (career.training.cohesion - 0.004 * late_heavy_hours as f32).max(0.3);
     }
     for (id, days, overloaded) in &injuries {
         if let Some(s) = career.players.get_mut(id) {
@@ -3122,35 +3176,33 @@ fn delegate_week_inner(world: &World, career: &mut Career, send_inbox: bool) {
     let mut reasons: Vec<String> = Vec::new();
 
     let mut apply_swap = |day: usize, hour: usize, next: Session| -> bool {
-        if day >= DAYS || hour >= 8 || hour == 3 || hour == 4 || match_weekdays[day] {
+        if day >= DAYS || hour >= 9 || hour == 3 || hour == 4 || match_weekdays[day] {
             return false;
         }
-        if hourly[day][hour] == next {
+        let coord = (day as u8, hour as u8);
+        if tweaks.contains(&coord) || hourly[day][hour] == next {
             return false;
         }
         hourly[day][hour] = next;
-        let coord = (day as u8, hour as u8);
-        if !tweaks.contains(&coord) {
-            tweaks.push(coord);
-        }
+        tweaks.push(coord);
         true
     };
 
     // 1. Set-piece protection: ensure at least 2 set-piece hours if under-drilled.
     if (set_pieces_drilled < 2 || drilled.set_pieces < 0.78) && current_sp < 2 {
-        if apply_swap(3, 6, Session::SetPieces) || apply_swap(1, 6, Session::SetPieces) {
+        if apply_swap(3, 6, Session::SetPieces) || apply_swap(1, 6, Session::SetPieces) || apply_swap(3, 7, Session::SetPieces) {
             reasons.push("boosted Set pieces".into());
         }
     }
 
     // 2. Squad cohesion / dressing-room morale boost.
-    if cohesion < 0.65 && (apply_swap(3, 6, Session::TeamBonding) || apply_swap(4, 6, Session::TeamBonding)) {
+    if cohesion < 0.65 && (apply_swap(3, 7, Session::TeamBonding) || apply_swap(4, 7, Session::TeamBonding)) {
         reasons.push("added Team bonding for cohesion".into());
     }
 
     // 3. Sharpness top-up if squad is rusty and fresh enough.
     if avg_sharpness < 0.78 && avg_jaded < 0.42 && matches <= 1 {
-        if apply_swap(1, 5, Session::BallMastery) || apply_swap(2, 6, Session::MatchPractice) {
+        if apply_swap(1, 5, Session::BallMastery) || apply_swap(2, 7, Session::MatchPractice) {
             reasons.push("added sharpness top-up".into());
         }
     }
@@ -3179,41 +3231,41 @@ fn delegate_week_inner(world: &World, career: &mut Career, send_inbox: bool) {
                 ("set pieces", drilled.set_pieces, Session::SetPieces),
             ];
             if let Some((area_name, _, sess)) = areas.into_iter().min_by(|a, b| a.1.total_cmp(&b.1)) {
-                if apply_swap(1, 6, sess) || apply_swap(2, 5, sess) {
+                if apply_swap(1, 6, sess) || apply_swap(2, 5, sess) || apply_swap(2, 7, sess) {
                     reasons.push(format!("drilled {area_name} ahead of {opp_name}"));
                 }
             }
         }
     }
 
-    // 5. Assistant personality fingerprint (always gives their own coaching stamp).
+    // 5. Assistant personality fingerprint (always picks an unclaimed slot so earlier tweaks stay intact).
     match bias {
         AssistantBias::Tactical => {
-            if apply_swap(1, 6, Session::GameReading) || apply_swap(3, 5, Session::GamePlanMeeting) {
+            if apply_swap(1, 6, Session::GameReading) || apply_swap(1, 7, Session::GameReading) || apply_swap(3, 7, Session::GameReading) {
                 reasons.push("tactical game-reading focus".into());
             }
         }
         AssistantBias::Fitness => {
             if avg_jaded < 0.45 && matches <= 1 {
-                if apply_swap(1, 5, Session::Power) || apply_swap(2, 0, Session::Speed) {
+                if apply_swap(1, 5, Session::Power) || apply_swap(2, 0, Session::Speed) || apply_swap(1, 7, Session::Power) {
                     reasons.push("physical conditioning focus".into());
                 }
-            } else if apply_swap(4, 6, Session::Recovery) {
+            } else if apply_swap(4, 6, Session::Recovery) || apply_swap(4, 7, Session::Recovery) {
                 reasons.push("extra recovery management".into());
             }
         }
         AssistantBias::Attacking => {
-            if apply_swap(1, 6, Session::AttackingPlay) || apply_swap(3, 0, Session::Finishing) {
+            if apply_swap(1, 6, Session::AttackingPlay) || apply_swap(3, 0, Session::Finishing) || apply_swap(1, 7, Session::Finishing) {
                 reasons.push("attacking drills focus".into());
             }
         }
         AssistantBias::Defending => {
-            if apply_swap(2, 5, Session::DefensiveShape) || apply_swap(1, 2, Session::Defending) {
+            if apply_swap(2, 5, Session::DefensiveShape) || apply_swap(1, 2, Session::Defending) || apply_swap(2, 7, Session::Defending) {
                 reasons.push("defensive organisation focus".into());
             }
         }
         AssistantBias::Technical => {
-            if apply_swap(3, 0, Session::BallMastery) || apply_swap(1, 2, Session::BuildUpPlay) {
+            if apply_swap(3, 0, Session::BallMastery) || apply_swap(1, 2, Session::BuildUpPlay) || apply_swap(1, 7, Session::BallMastery) {
                 reasons.push("technical ball-work focus".into());
             }
         }
@@ -3226,7 +3278,7 @@ fn delegate_week_inner(world: &World, career: &mut Career, send_inbox: bool) {
             if match_weekdays[d] {
                 continue;
             }
-            for h in 1..8 {
+            for h in 1..9 {
                 if hourly[d][h - 1].is_heavy_hourly() && hourly[d][h].is_heavy_hourly() {
                     let replacement = if avg_jaded >= 0.35 {
                         Session::Recovery

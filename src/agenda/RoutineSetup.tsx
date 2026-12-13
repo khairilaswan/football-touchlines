@@ -24,7 +24,7 @@ interface RoutineSetupProps {
  * Press Conferences & Media, Staff Meetings, Squad Meetings, Boardroom, and
  * Training Ground Visits (with professional-club daily time blocks).
  */
-export default function RoutineSetup({ view, onSet, onPreset, dailyBlocks, onDailyBlocks }: RoutineSetupProps) {
+export default function RoutineSetup({ view, onSet, onPreset, dailyBlocks }: RoutineSetupProps) {
   const groups = groupRoutineCards(view.routine_cards);
   const blocks = dailyBlocks ?? DEFAULT_DAILY_BLOCKS;
 
@@ -50,20 +50,9 @@ export default function RoutineSetup({ view, onSet, onPreset, dailyBlocks, onDai
       <div className="daily-blocks-summary" aria-label="Professional club daily training routine">
         <div className="daily-blocks-head">
           <div>
-            <strong>Professional club daily training routine</strong>
-            <span className="small muted">Default club day blocks (customisable in Training)</span>
+            <strong>Professional club daily schedule blocks</strong>
+            <span className="small muted">Default club day blocks (customisable in Squad Schedule)</span>
           </div>
-          {onDailyBlocks && (
-            <label className="check small">
-              <input
-                type="checkbox"
-                checked={blocks.extra_enabled}
-                onChange={(e) => onDailyBlocks({ ...blocks, extra_enabled: e.target.checked })}
-                aria-label="Enable optional evening extra training session"
-              />
-              Enable optional extra ({formatBlockRange(blocks.extra_start, blocks.extra_end)})
-            </label>
-          )}
         </div>
         <div className="daily-blocks-strip">
           <div className="daily-block-pill active">
@@ -78,11 +67,9 @@ export default function RoutineSetup({ view, onSet, onPreset, dailyBlocks, onDai
             <span className="daily-block-time">{formatBlockRange(blocks.afternoon_start, blocks.afternoon_end)}</span>
             <span className="daily-block-name">Afternoon session</span>
           </div>
-          <div className={`daily-block-pill ${blocks.extra_enabled ? "active extra" : "optional-off"}`}>
+          <div className="daily-block-pill active extra">
             <span className="daily-block-time">{formatBlockRange(blocks.extra_start, blocks.extra_end)}</span>
-            <span className="daily-block-name">
-              Extra session ({blocks.extra_enabled ? "On" : "Optional · Off"})
-            </span>
+            <span className="daily-block-name">Extra hours</span>
           </div>
         </div>
       </div>
@@ -203,7 +190,7 @@ function Card({ card, blocks, onSet }: { card: RoutineCard; blocks: DailyBlocks;
           <div className="routine-row">
             <span>Time</span>
             <div className="chips">
-              {SLOTS.filter((s) => s !== "evening" || blocks.extra_enabled || r.slot === "evening").map((s: Slot) => (
+              {SLOTS.map((s: Slot) => (
                 <button
                   key={s}
                   type="button"

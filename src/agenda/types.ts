@@ -294,11 +294,21 @@ export interface KindInfo {
   notice: number;
 }
 
+export interface SquadHourItem {
+  minute: number;
+  title: string;
+  kind: "training" | "recovery" | "team_meeting" | "club_meeting";
+  detail?: string | null;
+}
+
 export interface DayCell {
   date: string;
   slots: (string | null)[];
   entry_ids: (number | null)[];
   matchday: boolean;
+  md_tag?: string | null;
+  rest_day?: boolean;
+  squad_hours?: SquadHourItem[];
 }
 
 export interface AgendaView {

@@ -2,7 +2,6 @@ import { Fragment, useEffect, useMemo, useState } from "react";
 import { api, label, niceDate } from "../../api";
 import type {
   Catalogue,
-  DailyBlocks,
   HourConflict,
   Id,
   PlayerLoad,
@@ -25,7 +24,6 @@ import { FreshnessTag } from "./SquadPanel";
 import { usePrefs } from "../../ui/prefs";
 import { computeTrainingReadiness } from "./v4BroadcastHelpers";
 import {
-  DEFAULT_DAILY_BLOCKS,
   DEFAULT_TRAINING_RULES,
   HOURLY_PRESETS,
   HOUR_STARTS,
@@ -420,18 +418,17 @@ function PlanTab({
   locked: boolean;
   change: (c: TrainingChange) => void;
 }) {
-  const blocks: DailyBlocks = view.daily_blocks ?? DEFAULT_DAILY_BLOCKS;
   const rules = { ...DEFAULT_TRAINING_RULES, ...view.rules };
   const hourly: Session[][] = view.hourly ?? HOURLY_PRESETS.standard;
   const hourStarts: number[] = view.hour_starts ?? HOUR_STARTS;
 
   const dayLoads = useMemo(
-    () => hourly.map((day) => computeHourlyDayLoad(day, blocks.extra_enabled)),
-    [hourly, blocks.extra_enabled],
+    () => hourly.map((day) => computeHourlyDayLoad(day)),
+    [hourly],
   );
   const weekLoad = dayLoads.reduce((a, d) => a + d.load, 0) / 7;
   const standardHourlyBaseline = useMemo(
-    () => HOURLY_PRESETS.standard.reduce((a, d) => a + computeHourlyDayLoad(d, false).load, 0) / 7,
+    () => HOURLY_PRESETS.standard.reduce((a, d) => a + computeHourlyDayLoad(d).load, 0) / 7,
     [],
   );
   const maxDay = 7;
@@ -494,15 +491,13 @@ function PlanTab({
     return { drillOptions: drills, meetingOptions: meetings, breakOptions: breaks };
   }, [view.sessions]);
 
-  const visibleHours = blocks.extra_enabled
-    ? [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
-    : [0, 1, 2, 3, 4, 5, 6, 7];
+  const visibleHours = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12];
 
   const bandBefore: Record<number, string> = {
     0: "Morning · 09:00–12:00",
     3: "Midday Free & Easy · 12:00–14:00",
-    5: "Afternoon · 14:00–17:00",
-    8: "Optional Extra · 18:00–20:00",
+    5: "Afternoon · 14:00–18:00",
+    9: "Extra hours · 18:00–22:00",
   };
 
   return (
@@ -540,17 +535,24 @@ function PlanTab({
           <input type="checkbox" checked={view.delegate} disabled={locked} onChange={(e) => change({ kind: "delegate", on: e.target.checked })} />{" "}
           Delegate schedule planning to assistant
         </label>
-        {view.delegate && (
-          <button
-            type="button"
-            className="ghost small"
-            disabled={locked}
-            data-tip="Ask your assistant to freshly re-plan this week's timetable and clear any manual slot overrides."
-            onClick={() => change({ kind: "replan_week" })}
-          >
-            Re-plan week
-          </button>
-        )}
+        {view.delegate && (() => {
+          const hasOverrides = managerOverrideSet.size > 0;
+          return (
+            <button
+              type="button"
+              className="ghost small btn-reset-asst"
+              disabled={locked || !hasOverrides}
+              data-tip={
+                hasOverrides
+                  ? "Revert your manual slot overrides and restore your assistant's tailored weekly plan."
+                  : "Already matches your assistant's deterministic plan for this week's fixture and squad state. Edit any hour to create an override."
+              }
+              onClick={() => change({ kind: "replan_week" })}
+            >
+              {hasOverrides ? "Reset to assistant plan" : "Matches assistant plan"}
+            </button>
+          );
+        })()}
       </div>
       {view.delegate && view.assistant_note ? (
         <div className="assistant-plan-bar" role="status" aria-label="Assistant weekly plan summary">
@@ -568,31 +570,23 @@ function PlanTab({
         view.plan && <p className="muted small">{view.presets.find(([k]) => k === view.plan)?.[2]}</p>
       )}
 
-      <div className="squad-routine-bar" aria-label="Daily schedule structure">
+      <div className="squad-routine-bar" aria-label="Weekly training template structure">
         <div className="squad-routine-rhythm">
-          <strong>1-Hour Stackable Modules</strong>
+          <strong>Weekly Training Template</strong>
+          <span>·</span>
+          <span>1-Hour Stackable Modules</span>
           <span>·</span>
           <span>Morning 09:00–12:00</span>
           <span>·</span>
           <span>Free &amp; Easy 12:00–14:00</span>
           <span>·</span>
-          <span>Afternoon 14:00–17:00</span>
+          <span>Afternoon 14:00–18:00</span>
           <span>·</span>
-          <span>Manager follows First Team by default</span>
+          <span>Extra 18:00–22:00</span>
         </div>
-        <label
-          className="check small"
-          data-tip="Optional evening extra hours (18:00–20:00) are hidden by default. Enable to schedule evening work or team bonding."
-        >
-          <input
-            type="checkbox"
-            checked={blocks.extra_enabled}
-            disabled={locked}
-            onChange={(e) => change({ kind: "daily_blocks", blocks: { ...blocks, extra_enabled: e.target.checked } })}
-            aria-label="Enable optional extra hours (18:00–20:00)"
-          />{" "}
-          Optional extra hours (18:00–20:00)
-        </label>
+        <span className="squad-template-sub">
+          Repeating Mon–Sun blueprint · auto-adapts around matchdays in “The next two weeks”
+        </span>
       </div>
 
       <table className="plan-grid hourly-grid">
@@ -638,6 +632,8 @@ function PlanTab({
                     const stacked = occ > 0 && cur !== "rest" && cur !== "free_easy";
                     const contiguousStack = stacked && prev === cur;
                     const heavyStack = dayLoads[d]?.heavyStackIndices.includes(h) ?? false;
+                    const lateNight = dayLoads[d]?.lateNightIndices.includes(h) ?? false;
+                    const isExtraRest = h >= 9 && cur === "rest";
                     const conflict = weekConflicts.get(`${d}-${h}`);
                     const isAsstTweak = view.delegate && assistantTweakSet.has(`${d}-${h}`);
                     const isMgrOverride = view.delegate && managerOverrideSet.has(`${d}-${h}`);
@@ -646,8 +642,10 @@ function PlanTab({
                       "hourly-cell",
                       "session",
                       `f-${family(cur)}`,
+                      isExtraRest ? "is-extra-rest" : "",
                       contiguousStack ? "is-stacked" : "",
                       heavyStack ? "is-heavy-stack" : "",
+                      lateNight ? "is-late-night" : "",
                       isAsstTweak ? "is-asst-tweak" : "",
                       isMgrOverride ? "is-mgr-override" : "",
                       conflict ? (conflict.excused ? "has-conflict-excused" : "has-conflict-unexcused") : "",
@@ -662,6 +660,11 @@ function PlanTab({
                     if (isMgrOverride) tipParts.push("Manual manager override for this week — assistant delegation remains active for future weeks.");
                     if (stacked) tipParts.push(`Stacked repeat #${occ + 1}: ${effPct}% efficiency.`);
                     if (heavyStack) tipParts.push("Back-to-back heavy physical drills: +0.25 fatigue strain surcharge.");
+                    if (lateNight) {
+                      tipParts.push(
+                        "Late-night heavy physical drill (20:00–21:00): +0.25 load, extra jadedness, condition drain & slight morale dip. Meetings, video & team bonding have no penalty.",
+                      );
+                    }
                     if (conflict) {
                       tipParts.push(
                         conflict.excused
@@ -700,7 +703,7 @@ function PlanTab({
                             ))}
                           </optgroup>
                         </select>
-                        {(stacked || heavyStack || isAsstTweak || isMgrOverride) && (
+                        {(stacked || heavyStack || lateNight || isAsstTweak || isMgrOverride) && (
                           <div className="hourly-meta-row">
                             <span>
                               {stacked && <span className="hourly-stack-note">×{occ + 1} · {effPct}%</span>}
@@ -708,9 +711,10 @@ function PlanTab({
                               {!stacked && isMgrOverride && <span className="hourly-override-note">Override</span>}
                             </span>
                             <span>
-                              {heavyStack && <span className="hourly-heavy-note">Heavy stack</span>}
-                              {stacked && isAsstTweak && !heavyStack && <span className="hourly-asst-note">Asst.</span>}
-                              {stacked && isMgrOverride && !heavyStack && <span className="hourly-override-note">Override</span>}
+                              {lateNight && <span className="hourly-late-note">Late night</span>}
+                              {!lateNight && heavyStack && <span className="hourly-heavy-note">Heavy stack</span>}
+                              {stacked && isAsstTweak && !heavyStack && !lateNight && <span className="hourly-asst-note">Asst.</span>}
+                              {stacked && isMgrOverride && !heavyStack && !lateNight && <span className="hourly-override-note">Override</span>}
                             </span>
                           </div>
                         )}
@@ -730,7 +734,7 @@ function PlanTab({
       </table>
 
       <p className="muted small">
-        Average daily load {weekLoad.toFixed(1)} (standard week {standardHourlyBaseline.toFixed(1)}). Stacking the same 1-hour module in one day tapers returns (100% → 75% → 55%), and back-to-back heavy physical drills add a +0.25 fatigue strain surcharge.
+        Average daily load {weekLoad.toFixed(1)} (standard week {standardHourlyBaseline.toFixed(1)}). Stacking the same 1-hour module in one day tapers returns (100% → 75% → 55%). Back-to-back heavy drills and late-night heavy physical drills (20:00–21:00) add a +0.25 fatigue strain surcharge.
       </p>
       <div className="legend small">
         <span>

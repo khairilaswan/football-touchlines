@@ -15,7 +15,7 @@ import type {
   TrainingRules,
   TrainingView,
 } from "../../types";
-import type { AgendaView, Preset, Routine } from "../../agenda/types";
+import type { AgendaView, DayCell, EntryView, Kind, Place, Preset, Routine, Slot } from "../../agenda/types";
 import type { ClubPage } from "../../recruitment/types";
 import type { InboxView } from "../../inbox/types";
 import type { NewsFeed } from "../../officeTypes";
@@ -35,6 +35,8 @@ import PortalV4, { type PortalV4PreviewBundle } from "./PortalV4";
 import PreMatch from "./PreMatch";
 import HeadersPreview from "../../themelab/HeadersPreview";
 import RoutineSetup from "../../agenda/RoutineSetup";
+import HybridPlanner from "../../agenda/HybridPlanner";
+import { squadHoursFromDayPlan } from "../../agenda/plannerHelpers";
 import TrainingPanel from "./TrainingPanel";
 import {
   DEFAULT_DAILY_BLOCKS,
@@ -514,14 +516,14 @@ const SAMPLE_PREVIEW_BUNDLE: PortalV4PreviewBundle = {
 export default function V4GamePreview({ onBackToThemeLab }: { onBackToThemeLab: () => void }) {
   const [prefs, savePrefs] = usePrefs();
   const [tab, setTab] = useState<Tab>("home");
-  const [previewMode, setPreviewMode] = useState<"portal" | "routines" | "training" | "headers">("portal");
+  const [previewMode, setPreviewMode] = useState<"portal" | "diary" | "routines" | "training" | "headers">("portal");
   const [entityModal, setEntityModal] = useState<"club" | "league" | "player" | null>(null);
   const [modalTab, setModalTab] = useState<string>("overview");
   const [optionsOpen, setOptionsOpen] = useState(false);
   const [preMatchOpen, setPreMatchOpen] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
 
-  // Live stateful preview for Manager Routines & Training Microcycles
+  // Live stateful preview for Manager Routines, Personal Diary & Training Microcycles
   const [routineCards, setRoutineCards] = useState(() => buildManagerRoutineCards(true, true));
   const [dailyBlocks, setDailyBlocks] = useState<DailyBlocks>(DEFAULT_DAILY_BLOCKS);
   const [trainingPlanKey, setTrainingPlanKey] = useState<string | null>("standard");
@@ -533,21 +535,87 @@ export default function V4GamePreview({ onBackToThemeLab }: { onBackToThemeLab: 
   const [assistantNote, setAssistantNote] = useState<string | null>(null);
   const [assistantTweaks, setAssistantTweaks] = useState<[number, number][]>([]);
   const [managerOverrides, setManagerOverrides] = useState<[number, number][]>([]);
+  const makePreviewEntry = (e: {
+    id: number;
+    date: string;
+    slot: Slot;
+    minute: number;
+    kind: Kind;
+    title: string;
+    place: Place;
+    routine?: boolean;
+    invitee_names?: string[];
+  }): EntryView => ({
+    id: e.id,
+    date: e.date,
+    slot: e.slot,
+    kind: e.kind,
+    invitees: [],
+    urgent: false,
+    routine: e.routine ?? false,
+    auto: false,
+    status: "planned",
+    outcome: null,
+    alerted: false,
+    club: null,
+    fixture: null,
+    reached: false,
+    minute: e.minute,
+    at: e.place,
+    announced: false,
+    conv: null,
+    warned: false,
+    report: null,
+    title: e.title,
+    place: e.place,
+    invitee_names: e.invitee_names ?? [],
+    topics: [],
+  });
 
-  const previewAgendaView = useMemo<AgendaView>(
-    () =>
-      ({
-        active: true,
-        routine_cards: routineCards,
-        presets: [
-          ["recommended", "Recommended", "Balanced manager routine with auto-trim in busy weeks and window boost."],
-          ["hands_on", "Hands-on", "You personally attend every presser, staff, squad, and board session."],
-          ["light", "Light", "Essentials only; assistant covers routine press and regular check-ins."],
-          ["off", "All off", "Clear all recurring routines from your diary."],
-        ] as [Preset, string, string][],
-      }) as unknown as AgendaView,
-    [routineCards],
-  );
+  const [diaryEntries, setDiaryEntries] = useState<EntryView[]>(() => [
+    makePreviewEntry({
+      id: 1001,
+      date: "2026-03-18",
+      slot: "afternoon",
+      minute: 14 * 60,
+      kind: "board_meeting",
+      title: "Board review meeting",
+      place: "boardroom",
+      routine: true,
+      invitee_names: ["Chairman", "Sporting Director"],
+    }),
+    makePreviewEntry({
+      id: 1002,
+      date: "2026-03-18",
+      slot: "afternoon",
+      minute: 16 * 60,
+      kind: "club_meeting",
+      title: "Recruitment meeting (window active)",
+      place: "office",
+      routine: true,
+      invitee_names: ["Sporting Director", "Chief Scout"],
+    }),
+    makePreviewEntry({
+      id: 1003,
+      date: "2026-03-20",
+      slot: "afternoon",
+      minute: 16 * 60,
+      kind: "press_conference",
+      title: "Pre-match press conference",
+      place: "press_room",
+      routine: true,
+      invitee_names: ["Press Officer"],
+    }),
+    makePreviewEntry({
+      id: 1004,
+      date: "2026-03-20",
+      slot: "evening",
+      minute: 19 * 60,
+      kind: "travel",
+      title: "Team travel to Midlands",
+      place: "hotel",
+    }),
+  ]);
 
   const previewTrainingView = useMemo<TrainingView>(() => {
     // Press conference & staff briefing automatically move to vacant slots on Friday if available;
@@ -642,6 +710,42 @@ export default function V4GamePreview({ onBackToThemeLab }: { onBackToThemeLab: 
     assistantTweaks,
     managerOverrides,
   ]);
+
+  const previewAgendaView = useMemo<AgendaView>(() => {
+    const week: DayCell[] = previewTrainingView.days.map((d) => ({
+      date: d.date,
+      matchday: Boolean(d.match_today),
+      md_tag: d.md_tag ?? null,
+      rest_day: Boolean(d.rest_day),
+      squad_hours: squadHoursFromDayPlan(d),
+      slots: [null, d.match_today ? "Match" : null, null],
+      entry_ids: [null, null, null],
+    }));
+    const todayDate = previewTrainingView.days[0]?.date ?? "2026-03-14";
+    return {
+      active: true,
+      now: {
+        date: todayDate,
+        slot: "morning",
+        minute: 8 * 60,
+        day_over: false,
+        place: "training_ground",
+        place_name: "Training Ground",
+        town: "London",
+        away: false,
+      },
+      week,
+      today: diaryEntries.filter((e) => e.date === todayDate),
+      upcoming: diaryEntries.filter((e) => e.date !== todayDate),
+      routine_cards: routineCards,
+      presets: [
+        ["recommended", "Recommended", "Balanced manager routine with auto-trim in busy weeks and window boost."],
+        ["hands_on", "Hands-on", "You personally attend every presser, staff, squad, and board session."],
+        ["light", "Light", "Essentials only; assistant covers routine press and regular check-ins."],
+        ["off", "All off", "Clear all recurring routines from your diary."],
+      ] as [Preset, string, string][],
+    } as unknown as AgendaView;
+  }, [previewTrainingView.days, diaryEntries, routineCards]);
 
   const runAssistantPreviewPlan = () => {
     const res = planAssistantWeek({
@@ -824,6 +928,13 @@ export default function V4GamePreview({ onBackToThemeLab }: { onBackToThemeLab: 
                     ))}
                     <button
                       type="button"
+                      className={`v3-pillar-btn ${previewMode === "diary" ? "active" : ""}`}
+                      onClick={() => setPreviewMode("diary")}
+                    >
+                      Personal Diary
+                    </button>
+                    <button
+                      type="button"
                       className={`v3-pillar-btn ${previewMode === "routines" ? "active" : ""}`}
                       onClick={() => setPreviewMode("routines")}
                     >
@@ -907,6 +1018,27 @@ export default function V4GamePreview({ onBackToThemeLab }: { onBackToThemeLab: 
             <main className="content">
               {previewMode === "headers" ? (
                 <HeadersPreview ratingScale={prefs.attrScale === "20" ? "20" : "100"} />
+              ) : previewMode === "diary" ? (
+                <HybridPlanner
+                  view={previewAgendaView}
+                  onBook={({ date, slot, minute, kind }) => {
+                    const nextId = Math.max(2000, ...diaryEntries.map((x) => x.id)) + 1;
+                    const chosenKind = kind ?? "office";
+                    setDiaryEntries((prev) => [
+                      ...prev,
+                      makePreviewEntry({
+                        id: nextId,
+                        date,
+                        slot,
+                        minute: minute ?? (slot === "morning" ? 9 * 60 : slot === "afternoon" ? 14 * 60 : 19 * 60),
+                        kind: chosenKind,
+                        title: chosenKind === "office" ? "Personal office work" : "Booked meeting",
+                        place: "office",
+                      }),
+                    ]);
+                  }}
+                  onOpen={(entry) => setToast(`${entry.title} (${entry.date})`)}
+                />
               ) : previewMode === "routines" ? (
                 <RoutineSetup
                   view={previewAgendaView}

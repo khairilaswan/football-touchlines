@@ -11,8 +11,11 @@ export const HOUR_STARTS: number[] = [
   14 * 60,
   15 * 60,
   16 * 60,
+  17 * 60,
   18 * 60,
   19 * 60,
+  20 * 60,
+  21 * 60,
 ];
 
 export const DEFAULT_DAILY_BLOCKS: DailyBlocks = {
@@ -21,10 +24,10 @@ export const DEFAULT_DAILY_BLOCKS: DailyBlocks = {
   break_start: 12 * 60,
   break_end: 14 * 60,
   afternoon_start: 14 * 60,
-  afternoon_end: 17 * 60,
+  afternoon_end: 18 * 60,
   extra_start: 18 * 60,
-  extra_end: 20 * 60,
-  extra_enabled: false,
+  extra_end: 22 * 60,
+  extra_enabled: true,
 };
 
 export const DEFAULT_TRAINING_RULES: Required<TrainingRules> = {
@@ -90,7 +93,7 @@ export const ROUTINE_SECTIONS: RoutineSectionInfo[] = [
   {
     id: "training",
     title: "Training Ground Presence",
-    subtitle: "Your daily routine follows the First Team Squad Schedule by default (1-hour stackable modules across morning, midday free & easy, afternoon, and optional extra).",
+    subtitle: "Your daily routine follows the First Team Squad Schedule by default (1-hour stackable modules across morning, midday free & easy, afternoon, and extra hours).",
   },
 ];
 
@@ -212,6 +215,11 @@ export function isHeavyHourlySession(s: Session): boolean {
   );
 }
 
+/** True when a heavy physical drill is booked in late-night extra hours (20:00 or 21:00). */
+export function isLateNightHeavy(hourIdx: number, s: Session): boolean {
+  return hourIdx >= 11 && isHeavyHourlySession(s);
+}
+
 export function repeatWeight(occurrenceZeroBased: number): number {
   if (occurrenceZeroBased <= 0) return 1.0;
   if (occurrenceZeroBased === 1) return 0.75;
@@ -248,68 +256,69 @@ export const HOURLY_LOAD_MAP: Record<Session, number> = {
 
 export const HOURLY_PRESETS: Record<string, Session[][]> = {
   standard: [
-    ["recovery", "recovery", "post_match_review", "free_easy", "free_easy", "ball_mastery", "rest", "rest", "rest", "rest"],
-    ["staff_briefing", "shape", "attacking_shape", "free_easy", "free_easy", "finishing", "ball_mastery", "rest", "rest", "rest"],
-    ["endurance", "defensive_shape", "speed", "free_easy", "free_easy", "defending", "transitions", "rest", "team_bonding", "rest"],
-    ["attacking_play", "match_practice", "match_practice", "free_easy", "free_easy", "game_plan_meeting", "set_pieces", "rest", "rest", "rest"],
-    ["shape", "set_pieces", "squad_meeting", "free_easy", "free_easy", "opponent_review", "recovery", "rest", "rest", "rest"],
-    ["recovery", "rest", "rest", "free_easy", "free_easy", "rest", "rest", "rest", "rest", "rest"],
-    ["recovery", "rest", "rest", "free_easy", "free_easy", "rest", "rest", "rest", "rest", "rest"],
+    ["recovery", "recovery", "post_match_review", "free_easy", "free_easy", "ball_mastery", "rest", "rest", "rest", "rest", "rest", "rest", "rest"],
+    ["staff_briefing", "shape", "attacking_shape", "free_easy", "free_easy", "finishing", "ball_mastery", "rest", "rest", "rest", "rest", "rest", "rest"],
+    ["endurance", "defensive_shape", "speed", "free_easy", "free_easy", "defending", "transitions", "rest", "rest", "team_bonding", "rest", "rest", "rest"],
+    ["attacking_play", "match_practice", "match_practice", "free_easy", "free_easy", "game_plan_meeting", "set_pieces", "rest", "rest", "rest", "rest", "rest", "rest"],
+    ["shape", "set_pieces", "squad_meeting", "free_easy", "free_easy", "opponent_review", "recovery", "rest", "rest", "rest", "rest", "rest", "rest"],
+    ["recovery", "rest", "rest", "free_easy", "free_easy", "rest", "rest", "rest", "rest", "rest", "rest", "rest", "rest"],
+    ["recovery", "rest", "rest", "free_easy", "free_easy", "rest", "rest", "rest", "rest", "rest", "rest", "rest", "rest"],
   ],
   preseason: [
-    ["endurance", "endurance", "recovery", "free_easy", "free_easy", "power", "ball_mastery", "rest", "rest", "rest"],
-    ["speed", "ball_mastery", "pressing_drills", "free_easy", "free_easy", "shape", "recovery", "rest", "recovery", "rest"],
-    ["endurance", "defensive_shape", "speed", "free_easy", "free_easy", "match_practice", "match_practice", "rest", "rest", "rest"],
-    ["power", "shape", "squad_meeting", "free_easy", "free_easy", "attacking_play", "build_up_play", "rest", "team_bonding", "rest"],
-    ["speed", "transitions", "set_pieces", "free_easy", "free_easy", "match_practice", "recovery", "rest", "rest", "rest"],
-    ["endurance", "attacking_play", "game_plan_meeting", "free_easy", "free_easy", "recovery", "rest", "rest", "rest", "rest"],
-    ["recovery", "rest", "rest", "free_easy", "free_easy", "rest", "rest", "rest", "rest", "rest"],
+    ["endurance", "endurance", "recovery", "free_easy", "free_easy", "power", "ball_mastery", "rest", "rest", "rest", "rest", "rest", "rest"],
+    ["speed", "ball_mastery", "pressing_drills", "free_easy", "free_easy", "shape", "recovery", "rest", "rest", "recovery", "rest", "rest", "rest"],
+    ["endurance", "defensive_shape", "speed", "free_easy", "free_easy", "match_practice", "match_practice", "rest", "rest", "rest", "rest", "rest", "rest"],
+    ["power", "shape", "squad_meeting", "free_easy", "free_easy", "attacking_play", "build_up_play", "rest", "rest", "team_bonding", "rest", "rest", "rest"],
+    ["speed", "transitions", "set_pieces", "free_easy", "free_easy", "match_practice", "recovery", "rest", "rest", "rest", "rest", "rest", "rest"],
+    ["endurance", "attacking_play", "game_plan_meeting", "free_easy", "free_easy", "recovery", "rest", "rest", "rest", "rest", "rest", "rest", "rest"],
+    ["recovery", "rest", "rest", "free_easy", "free_easy", "rest", "rest", "rest", "rest", "rest", "rest", "rest", "rest"],
   ],
   congested: [
-    ["recovery", "recovery", "post_match_review", "free_easy", "free_easy", "game_reading", "rest", "rest", "rest", "rest"],
-    ["staff_briefing", "shape", "set_pieces", "free_easy", "free_easy", "game_plan_meeting", "recovery", "rest", "rest", "rest"],
-    ["recovery", "rest", "rest", "free_easy", "free_easy", "rest", "rest", "rest", "rest", "rest"],
-    ["recovery", "recovery", "post_match_review", "free_easy", "free_easy", "ball_mastery", "rest", "rest", "rest", "rest"],
-    ["shape", "set_pieces", "game_plan_meeting", "free_easy", "free_easy", "recovery", "rest", "rest", "rest", "rest"],
-    ["recovery", "rest", "rest", "free_easy", "free_easy", "rest", "rest", "rest", "rest", "rest"],
-    ["recovery", "rest", "rest", "free_easy", "free_easy", "rest", "rest", "rest", "rest", "rest"],
+    ["recovery", "recovery", "post_match_review", "free_easy", "free_easy", "game_reading", "rest", "rest", "rest", "rest", "rest", "rest", "rest"],
+    ["staff_briefing", "shape", "set_pieces", "free_easy", "free_easy", "game_plan_meeting", "recovery", "rest", "rest", "rest", "rest", "rest", "rest"],
+    ["recovery", "rest", "rest", "free_easy", "free_easy", "rest", "rest", "rest", "rest", "rest", "rest", "rest", "rest"],
+    ["recovery", "recovery", "post_match_review", "free_easy", "free_easy", "ball_mastery", "rest", "rest", "rest", "rest", "rest", "rest", "rest"],
+    ["shape", "set_pieces", "game_plan_meeting", "free_easy", "free_easy", "recovery", "rest", "rest", "rest", "rest", "rest", "rest", "rest"],
+    ["recovery", "rest", "rest", "free_easy", "free_easy", "rest", "rest", "rest", "rest", "rest", "rest", "rest", "rest"],
+    ["recovery", "rest", "rest", "free_easy", "free_easy", "rest", "rest", "rest", "rest", "rest", "rest", "rest", "rest"],
   ],
   technical: [
-    ["recovery", "ball_mastery", "post_match_review", "free_easy", "free_easy", "ball_mastery", "finishing", "rest", "rest", "rest"],
-    ["staff_briefing", "attacking_play", "build_up_play", "free_easy", "free_easy", "endurance", "ball_mastery", "rest", "rest", "rest"],
-    ["ball_mastery", "defending", "transitions", "free_easy", "free_easy", "finishing", "ball_mastery", "rest", "rest", "rest"],
-    ["finishing", "match_practice", "match_practice", "free_easy", "free_easy", "game_plan_meeting", "set_pieces", "rest", "rest", "rest"],
-    ["attacking_play", "set_pieces", "squad_meeting", "free_easy", "free_easy", "opponent_review", "recovery", "rest", "rest", "rest"],
-    ["recovery", "rest", "rest", "free_easy", "free_easy", "rest", "rest", "rest", "rest", "rest"],
-    ["recovery", "rest", "rest", "free_easy", "free_easy", "rest", "rest", "rest", "rest", "rest"],
+    ["recovery", "ball_mastery", "post_match_review", "free_easy", "free_easy", "ball_mastery", "finishing", "rest", "rest", "rest", "rest", "rest", "rest"],
+    ["staff_briefing", "attacking_play", "build_up_play", "free_easy", "free_easy", "endurance", "ball_mastery", "rest", "rest", "rest", "rest", "rest", "rest"],
+    ["ball_mastery", "defending", "transitions", "free_easy", "free_easy", "finishing", "ball_mastery", "rest", "rest", "rest", "rest", "rest", "rest"],
+    ["finishing", "match_practice", "match_practice", "free_easy", "free_easy", "game_plan_meeting", "set_pieces", "rest", "rest", "rest", "rest", "rest", "rest"],
+    ["attacking_play", "set_pieces", "squad_meeting", "free_easy", "free_easy", "opponent_review", "recovery", "rest", "rest", "rest", "rest", "rest", "rest"],
+    ["recovery", "rest", "rest", "free_easy", "free_easy", "rest", "rest", "rest", "rest", "rest", "rest", "rest", "rest"],
+    ["recovery", "rest", "rest", "free_easy", "free_easy", "rest", "rest", "rest", "rest", "rest", "rest", "rest", "rest"],
   ],
   tactical: [
-    ["recovery", "game_reading", "post_match_review", "free_easy", "free_easy", "shape", "rest", "rest", "rest", "rest"],
-    ["staff_briefing", "defensive_shape", "pressing_drills", "free_easy", "free_easy", "build_up_play", "shape", "rest", "rest", "rest"],
-    ["endurance", "defensive_shape", "transitions", "free_easy", "free_easy", "match_practice", "match_practice", "rest", "rest", "rest"],
-    ["attacking_shape", "set_pieces", "game_plan_meeting", "free_easy", "free_easy", "game_reading", "shape", "rest", "team_bonding", "rest"],
-    ["shape", "set_pieces", "squad_meeting", "free_easy", "free_easy", "opponent_review", "recovery", "rest", "rest", "rest"],
-    ["recovery", "rest", "rest", "free_easy", "free_easy", "rest", "rest", "rest", "rest", "rest"],
-    ["recovery", "rest", "rest", "free_easy", "free_easy", "rest", "rest", "rest", "rest", "rest"],
+    ["recovery", "game_reading", "post_match_review", "free_easy", "free_easy", "shape", "rest", "rest", "rest", "rest", "rest", "rest", "rest"],
+    ["staff_briefing", "defensive_shape", "pressing_drills", "free_easy", "free_easy", "build_up_play", "shape", "rest", "rest", "rest", "rest", "rest", "rest"],
+    ["endurance", "defensive_shape", "transitions", "free_easy", "free_easy", "match_practice", "match_practice", "rest", "rest", "rest", "rest", "rest", "rest"],
+    ["attacking_shape", "set_pieces", "game_plan_meeting", "free_easy", "free_easy", "game_reading", "shape", "rest", "rest", "team_bonding", "rest", "rest", "rest"],
+    ["shape", "set_pieces", "squad_meeting", "free_easy", "free_easy", "opponent_review", "recovery", "rest", "rest", "rest", "rest", "rest", "rest"],
+    ["recovery", "rest", "rest", "free_easy", "free_easy", "rest", "rest", "rest", "rest", "rest", "rest", "rest", "rest"],
+    ["recovery", "rest", "rest", "free_easy", "free_easy", "rest", "rest", "rest", "rest", "rest", "rest", "rest", "rest"],
   ],
   youth: [
-    ["recovery", "ball_mastery", "post_match_review", "free_easy", "free_easy", "game_reading", "rest", "rest", "rest", "rest"],
-    ["staff_briefing", "finishing", "speed", "free_easy", "free_easy", "ball_mastery", "build_up_play", "rest", "rest", "rest"],
-    ["ball_mastery", "defending", "transitions", "free_easy", "free_easy", "match_practice", "ball_mastery", "rest", "team_bonding", "rest"],
-    ["attacking_play", "match_practice", "squad_meeting", "free_easy", "free_easy", "game_plan_meeting", "set_pieces", "rest", "rest", "rest"],
-    ["game_reading", "set_pieces", "shape", "free_easy", "free_easy", "opponent_review", "recovery", "rest", "rest", "rest"],
-    ["recovery", "rest", "rest", "free_easy", "free_easy", "rest", "rest", "rest", "rest", "rest"],
-    ["recovery", "rest", "rest", "free_easy", "free_easy", "rest", "rest", "rest", "rest", "rest"],
+    ["recovery", "ball_mastery", "post_match_review", "free_easy", "free_easy", "game_reading", "rest", "rest", "rest", "rest", "rest", "rest", "rest"],
+    ["staff_briefing", "finishing", "speed", "free_easy", "free_easy", "ball_mastery", "build_up_play", "rest", "rest", "rest", "rest", "rest", "rest"],
+    ["ball_mastery", "defending", "transitions", "free_easy", "free_easy", "match_practice", "ball_mastery", "rest", "rest", "team_bonding", "rest", "rest", "rest"],
+    ["attacking_play", "match_practice", "squad_meeting", "free_easy", "free_easy", "game_plan_meeting", "set_pieces", "rest", "rest", "rest", "rest", "rest", "rest"],
+    ["game_reading", "set_pieces", "shape", "free_easy", "free_easy", "opponent_review", "recovery", "rest", "rest", "rest", "rest", "rest", "rest"],
+    ["recovery", "rest", "rest", "free_easy", "free_easy", "rest", "rest", "rest", "rest", "rest", "rest", "rest", "rest"],
+    ["recovery", "rest", "rest", "free_easy", "free_easy", "rest", "rest", "rest", "rest", "rest", "rest", "rest", "rest"],
   ],
 };
 
-export function computeHourlyDayLoad(hours: Session[], extraEnabled = true): { load: number; heavyStackIndices: number[] } {
+export function computeHourlyDayLoad(hours: Session[]): { load: number; heavyStackIndices: number[]; lateNightIndices: number[] } {
   const seen = new Map<Session, number>();
   let total = 0;
   let prevHeavy = false;
   const heavyStackIndices: number[] = [];
+  const lateNightIndices: number[] = [];
   for (let i = 0; i < hours.length; i++) {
-    const s = !extraEnabled && i >= 8 ? "rest" : hours[i];
+    const s = hours[i];
     const base = HOURLY_LOAD_MAP[s] ?? 0;
     if (base > 0) {
       const occ = seen.get(s) ?? 0;
@@ -320,12 +329,16 @@ export function computeHourlyDayLoad(hours: Session[], extraEnabled = true): { l
         total += 0.25;
         heavyStackIndices.push(i);
       }
+      if (isLateNightHeavy(i, s)) {
+        total += 0.25;
+        lateNightIndices.push(i);
+      }
       prevHeavy = heavy;
     } else {
       prevHeavy = false;
     }
   }
-  return { load: Number(total.toFixed(2)), heavyStackIndices };
+  return { load: Number(total.toFixed(2)), heavyStackIndices, lateNightIndices };
 }
 
 export function syncSummaryDay(hours: Session[]): Session[] {
@@ -342,7 +355,7 @@ export function syncSummaryDay(hours: Session[]): Session[] {
     }
     return best;
   };
-  return [pick(hours.slice(0, 3)), pick(hours.slice(5, 8)), pick(hours.slice(8, 10))];
+  return [pick(hours.slice(0, 3)), pick(hours.slice(5, 9)), pick(hours.slice(9, 13))];
 }
 
 export interface HourlyRun {
@@ -520,33 +533,31 @@ export function planAssistantWeek(params: {
   const reasons: string[] = [];
 
   const applySwap = (day: number, hour: number, next: Session): boolean => {
-    if (day < 0 || day >= 7 || hour < 0 || hour >= 8 || hour === 3 || hour === 4 || matchWeekdays[day]) {
+    if (day < 0 || day >= 7 || hour < 0 || hour >= 9 || hour === 3 || hour === 4 || matchWeekdays[day]) {
       return false;
     }
-    if (hourly[day][hour] === next) return false;
+    if (tweaks.some(([d, h]) => d === day && h === hour) || hourly[day][hour] === next) return false;
     hourly[day][hour] = next;
-    if (!tweaks.some(([d, h]) => d === day && h === hour)) {
-      tweaks.push([day, hour]);
-    }
+    tweaks.push([day, hour]);
     return true;
   };
 
   // 1. Set-piece protection
   const currentSp = hourly.flat().filter((s) => s === "set_pieces").length;
   if ((setPiecesDrilled < 2 || drilled.set_pieces < 0.78) && currentSp < 2) {
-    if (applySwap(3, 6, "set_pieces") || applySwap(1, 6, "set_pieces")) {
+    if (applySwap(3, 6, "set_pieces") || applySwap(1, 6, "set_pieces") || applySwap(3, 7, "set_pieces")) {
       reasons.push("boosted Set pieces");
     }
   }
 
   // 2. Cohesion lift
-  if (cohesion < 0.65 && (applySwap(3, 6, "team_bonding") || applySwap(4, 6, "team_bonding"))) {
+  if (cohesion < 0.65 && (applySwap(3, 7, "team_bonding") || applySwap(4, 7, "team_bonding"))) {
     reasons.push("added Team bonding for cohesion");
   }
 
   // 3. Sharpness top-up
   if (avgSharpness < 0.78 && avgJaded < 0.42 && matchesInWeek <= 1) {
-    if (applySwap(1, 5, "ball_mastery") || applySwap(2, 6, "match_practice")) {
+    if (applySwap(1, 5, "ball_mastery") || applySwap(2, 7, "match_practice")) {
       reasons.push("added sharpness top-up");
     }
   }
@@ -572,35 +583,35 @@ export function planAssistantWeek(params: {
       ];
       areas.sort((a, b) => a[1] - b[1]);
       const [areaName, , sess] = areas[0];
-      if (applySwap(1, 6, sess) || applySwap(2, 5, sess)) {
+      if (applySwap(1, 6, sess) || applySwap(2, 5, sess) || applySwap(2, 7, sess)) {
         reasons.push(`drilled ${areaName} ahead of ${nextOpponent.name}`);
       }
     }
   }
 
-  // 5. Assistant personality fingerprint
+  // 5. Assistant personality fingerprint (always picks an unclaimed slot so earlier tweaks stay intact)
   if (bias === "tactical") {
-    if (applySwap(1, 6, "game_reading") || applySwap(3, 5, "game_plan_meeting")) {
+    if (applySwap(1, 6, "game_reading") || applySwap(1, 7, "game_reading") || applySwap(3, 7, "game_reading")) {
       reasons.push("tactical game-reading focus");
     }
   } else if (bias === "fitness") {
     if (avgJaded < 0.45 && matchesInWeek <= 1) {
-      if (applySwap(1, 5, "power") || applySwap(2, 0, "speed")) {
+      if (applySwap(1, 5, "power") || applySwap(2, 0, "speed") || applySwap(1, 7, "power")) {
         reasons.push("physical conditioning focus");
       }
-    } else if (applySwap(4, 6, "recovery")) {
+    } else if (applySwap(4, 6, "recovery") || applySwap(4, 7, "recovery")) {
       reasons.push("extra recovery management");
     }
   } else if (bias === "attacking") {
-    if (applySwap(1, 6, "attacking_play") || applySwap(3, 0, "finishing")) {
+    if (applySwap(1, 6, "attacking_play") || applySwap(3, 0, "finishing") || applySwap(1, 7, "finishing")) {
       reasons.push("attacking drills focus");
     }
   } else if (bias === "defending") {
-    if (applySwap(2, 5, "defensive_shape") || applySwap(1, 2, "defending")) {
+    if (applySwap(2, 5, "defensive_shape") || applySwap(1, 2, "defending") || applySwap(2, 7, "defending")) {
       reasons.push("defensive organisation focus");
     }
   } else if (bias === "technical") {
-    if (applySwap(3, 0, "ball_mastery") || applySwap(1, 2, "build_up_play")) {
+    if (applySwap(3, 0, "ball_mastery") || applySwap(1, 2, "build_up_play") || applySwap(1, 7, "ball_mastery")) {
       reasons.push("technical ball-work focus");
     }
   }
@@ -610,7 +621,7 @@ export function planAssistantWeek(params: {
     let smoothed = false;
     for (let d = 0; d < 7; d++) {
       if (matchWeekdays[d]) continue;
-      for (let h = 1; h < 8; h++) {
+      for (let h = 1; h < 9; h++) {
         if (isHeavyHourlySession(hourly[d][h - 1]) && isHeavyHourlySession(hourly[d][h])) {
           hourly[d][h] = avgJaded >= 0.35 ? "recovery" : bias === "technical" || bias === "attacking" ? "ball_mastery" : "shape";
           if (!tweaks.some(([td, th]) => td === d && th === h)) {
@@ -684,7 +695,7 @@ export function computeMicrocycleDays(params: {
   dailyBlocks: DailyBlocks;
   sessionLoads: Record<Session, number>;
 }): DayPlan[] {
-  const { startDate, daysCount = 14, matches, schedule, hourly: hourlyTemplate, conflictsByDate, intensity, rules, dailyBlocks, sessionLoads } = params;
+  const { startDate, daysCount = 14, matches, schedule, hourly: hourlyTemplate, conflictsByDate, intensity, rules, sessionLoads } = params;
   const r: Required<TrainingRules> = { ...DEFAULT_TRAINING_RULES, ...rules };
   const mult = INTENSITY_MULT[intensity];
   const loadOf = (s: Session) => sessionLoads[s] ?? 0;
@@ -720,19 +731,6 @@ export function computeMicrocycleDays(params: {
             : twoAfter && !nextWithin3
               ? "+2MD"
               : null;
-
-    if (!dailyBlocks.extra_enabled) {
-      if (sessions[2] !== "rest") {
-        sessions[2] = "rest";
-        changed.push([2, "Optional extra block off"]);
-      }
-      for (let i = 8; i < hourly.length; i++) {
-        if (hourly[i] !== "rest") {
-          hourly[i] = "rest";
-          hourlyChanged.push([i, "Optional extra off"]);
-        }
-      }
-    }
 
     let restDay = false;
     let nonStarterTopup = false;
@@ -786,7 +784,7 @@ export function computeMicrocycleDays(params: {
             hourly[2] = "post_match_review";
             hourlyChanged.push([2, "Post-match review (+1MD)"]);
           }
-          for (let i = 5; i < 8; i++) {
+          for (let i = 5; i < 9; i++) {
             if ((HOURLY_LOAD_MAP[hourly[i]] ?? 0) > 0.65) {
               hourly[i] = "game_reading";
               hourlyChanged.push([i, "Light afternoon (+1MD)"]);
@@ -840,7 +838,7 @@ export function computeMicrocycleDays(params: {
     }
 
     const baseLoad = hourlyTemplate
-      ? computeHourlyDayLoad(hourly, dailyBlocks.extra_enabled).load
+      ? computeHourlyDayLoad(hourly).load
       : sessions.reduce((acc, s) => acc + loadOf(s), 0);
     const load = Number((baseLoad * mult).toFixed(2));
     const activeConflicts = (conflictsByDate?.[date] ?? []).filter((c) => isActivePlayerSession(hourly[c.hour_idx] ?? "rest"));

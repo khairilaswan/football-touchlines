@@ -10,6 +10,7 @@ import {
   entriesInCell,
   entryStartMinute,
   slotForMinute,
+  squadHoursInSlot,
   suggestNextFreeMinute,
 } from "./plannerHelpers";
 
@@ -66,8 +67,8 @@ export default function HybridPlanner({ view, onBook, onOpen }: HybridPlannerPro
         <div className="planner-toolbar-left">
           <p className="small muted planner-sub">
             {mode === "grid"
-              ? "Multiple timed events can share a slot (e.g. 14:00 training + 15:00 meeting). Click any date for the hourly view."
-              : "Click any open hour to schedule an activity or meeting at that exact time."}
+              ? "Your diary mirrors the First Team Squad Schedule by default; board, press, staff, and personal activities take priority. Click any date for the hourly view."
+              : "Mirrors the First Team Squad Schedule hour-by-hour, with your board, press, staff, and personal activities taking priority. Click any hour to add a personal exception."}
           </p>
           <div className="planner-legend" aria-label="Activity colour legend">
             {LEGEND_ITEMS.map((item) => {
@@ -148,13 +149,20 @@ export default function HybridPlanner({ view, onBook, onOpen }: HybridPlannerPro
                   title="Open hourly schedule for this day"
                 >
                   <span>{niceDate(day.date, false)}</span>
-                  {day.matchday && <span className="planner-day-badge">⚽</span>}
+                  <span className="row tight" style={{ gap: 4 }}>
+                    {!day.matchday && day.md_tag && (
+                      <span className={`planner-day-md ${day.rest_day ? "is-rest" : ""}`}>{day.md_tag}</span>
+                    )}
+                    {day.matchday && <span className="planner-day-badge">⚽</span>}
+                  </span>
                 </button>
 
                 {SLOTS.map((s, slotIdx) => {
                   const label = day.slots[slotIdx];
                   const cellEntries = entriesInCell(day.date, s, allEntries);
                   const cellSuggestions = suggestions.filter((sg) => sg.slot === s);
+                  const { following: squadFollowing, covered: squadCovered } = squadHoursInSlot(day, s, allEntries);
+                  const isRestMorning = Boolean(day.rest_day && s === "morning" && cellEntries.length === 0);
                   const isPastSlot = slotIdx < gone;
                   const isMatch = label === "Match";
                   const nextFree = !isPastSlot && !isMatch ? suggestNextFreeMinute(day.date, s, allEntries, 60) : null;
@@ -175,11 +183,16 @@ export default function HybridPlanner({ view, onBook, onOpen }: HybridPlannerPro
                     );
                   }
 
-                  if (isPastSlot && cellEntries.length === 0) {
+                  if (isPastSlot && cellEntries.length === 0 && squadFollowing.length === 0 && !isRestMorning) {
                     return <div key={s} className="planner-slot-cell is-past" />;
                   }
 
-                  const hasItems = cellEntries.length > 0 || cellSuggestions.length > 0 || isMatch;
+                  const hasItems =
+                    cellEntries.length > 0 ||
+                    squadFollowing.length > 0 ||
+                    cellSuggestions.length > 0 ||
+                    isRestMorning ||
+                    isMatch;
 
                   return (
                     <div key={s} className={`planner-slot-cell ${hasItems ? "has-items" : "is-empty"}`}>
@@ -192,6 +205,12 @@ export default function HybridPlanner({ view, onBook, onOpen }: HybridPlannerPro
                             ⚽
                           </span>
                           <span className="planner-chip-title">Match</span>
+                        </div>
+                      )}
+
+                      {isRestMorning && (
+                        <div className="ph-rest-day-chip" title="Auto squad rest day (+2MD) — First Team is off">
+                          💤 Squad rest day (+2MD)
                         </div>
                       )}
 
@@ -216,6 +235,43 @@ export default function HybridPlanner({ view, onBook, onOpen }: HybridPlannerPro
                           </button>
                         );
                       })}
+
+                      {squadFollowing.map((sq) => {
+                        const meta = activityMeta(sq.kind);
+                        return (
+                          <button
+                            key={`sq-${day.date}-${sq.minute}-${sq.title}`}
+                            type="button"
+                            className="planner-chip is-squad-follow"
+                            style={{ borderLeftColor: meta.color, background: meta.bg }}
+                            onClick={() =>
+                              onBook({
+                                date: day.date,
+                                slot: s,
+                                minute: sq.minute,
+                                kind: "office",
+                              })
+                            }
+                            title={`First Team Squad Schedule: ${sq.title} (${clockOf(sq.minute)})${sq.detail ? ` · ${sq.detail}` : ""}. Click to book a personal exception at this hour.`}
+                          >
+                            <span className="planner-chip-time">{clockOf(sq.minute)}</span>
+                            <span className="planner-chip-icon" aria-hidden="true">
+                              {meta.icon}
+                            </span>
+                            <span className="planner-chip-title">{sq.title}</span>
+                            <span className="planner-chip-tag is-squad">1st Team</span>
+                          </button>
+                        );
+                      })}
+
+                      {squadCovered.length > 0 && (
+                        <span
+                          className="ph-asst-cover"
+                          title={`Assistant covers ${squadCovered.map((x) => `${x.title} (${clockOf(x.minute)})`).join(", ")} while you have another commitment`}
+                        >
+                          Asst. covering: {squadCovered.map((x) => x.title).join(", ")}
+                        </span>
+                      )}
 
                       {cellSuggestions.map((sg) => {
                         const meta = activityMeta(sg.styleKind);
@@ -247,7 +303,7 @@ export default function HybridPlanner({ view, onBook, onOpen }: HybridPlannerPro
                               date: day.date,
                               slot: s,
                               minute: nextFree,
-                              kind: cellEntries.some((e) => e.kind === "training") ? "team_meeting" : "training",
+                              kind: cellEntries.some((e) => e.kind === "training") || squadFollowing.length > 0 ? "team_meeting" : "training",
                             })
                           }
                           aria-label={`Book ${niceDate(day.date, false)} ${SLOT_TITLE[s].toLowerCase()} at ${clockOf(nextFree)}`}
@@ -276,7 +332,11 @@ export default function HybridPlanner({ view, onBook, onOpen }: HybridPlannerPro
                   className={`ph-day-head ${isToday ? "today" : ""} ${isFocused ? "is-focused" : ""}`}
                 >
                   <span>{niceDate(day.date, false)}</span>
-                  {day.matchday && <span className="ph-match-tag">⚽ Matchday</span>}
+                  {day.matchday ? (
+                    <span className="ph-match-tag">⚽ Matchday</span>
+                  ) : day.md_tag ? (
+                    <span className={`ph-md-tag ${day.rest_day ? "is-rest" : ""}`}>{day.md_tag}</span>
+                  ) : null}
                 </div>
               );
             })}
@@ -304,6 +364,12 @@ export default function HybridPlanner({ view, onBook, onOpen }: HybridPlannerPro
                         </div>
                       )}
 
+                      {cell.isSquadRestDay && (
+                        <div className="ph-rest-day-chip" title="Auto squad rest day (+2MD) — First Team is off">
+                          💤 Squad rest day (+2MD)
+                        </div>
+                      )}
+
                       {cell.entries.map((e) => {
                         const meta = activityMeta(e.kind);
                         return (
@@ -322,6 +388,41 @@ export default function HybridPlanner({ view, onBook, onOpen }: HybridPlannerPro
                           </button>
                         );
                       })}
+
+                      {cell.squadSession && (
+                        <button
+                          type="button"
+                          className="planner-chip is-squad-follow"
+                          style={{
+                            borderLeftColor: activityMeta(cell.squadSession.kind).color,
+                            background: activityMeta(cell.squadSession.kind).bg,
+                          }}
+                          onClick={() =>
+                            onBook({
+                              date: day.date,
+                              slot: slotForMinute(hour * 60),
+                              minute: hour * 60,
+                              kind: "office",
+                            })
+                          }
+                          title={`First Team Squad Schedule: ${cell.squadSession.title} (${cell.clock})${cell.squadSession.detail ? ` · ${cell.squadSession.detail}` : ""} — click to add a personal exception at this hour`}
+                        >
+                          <span className="planner-chip-icon" aria-hidden="true">
+                            {activityMeta(cell.squadSession.kind).icon}
+                          </span>
+                          <span className="planner-chip-title">{cell.squadSession.title}</span>
+                          <span className="ph-squad-tag" aria-label="First Team">1st</span>
+                        </button>
+                      )}
+
+                      {cell.squadCoveredByAsst && (
+                        <span
+                          className="ph-asst-cover"
+                          title={`Assistant covers ${cell.squadCoveredByAsst.title} (${cell.clock}) while you are otherwise engaged`}
+                        >
+                          Asst. covering: {cell.squadCoveredByAsst.title}
+                        </span>
+                      )}
 
                       {cell.suggestion && (
                         <button
@@ -348,23 +449,28 @@ export default function HybridPlanner({ view, onBook, onOpen }: HybridPlannerPro
                         </button>
                       )}
 
-                      {!cell.isPast && !cell.isMatchWindow && cell.entries.length === 0 && !cell.suggestion && (
-                        <button
-                          type="button"
-                          className="ph-slot-add"
-                          onClick={() =>
-                            onBook({
-                              date: day.date,
-                              slot: slotForMinute(hour * 60),
-                              minute: hour * 60,
-                              kind: hour < 15 ? "training" : "team_meeting",
-                            })
-                          }
-                          aria-label={`Schedule on ${niceDate(day.date, false)} at ${cell.clock}`}
-                        >
-                          + {cell.clock}
-                        </button>
-                      )}
+                      {!cell.isPast &&
+                        !cell.isMatchWindow &&
+                        cell.entries.length === 0 &&
+                        !cell.squadSession &&
+                        !cell.isSquadRestDay &&
+                        !cell.suggestion && (
+                          <button
+                            type="button"
+                            className="ph-slot-add"
+                            onClick={() =>
+                              onBook({
+                                date: day.date,
+                                slot: slotForMinute(hour * 60),
+                                minute: hour * 60,
+                                kind: hour < 15 ? "training" : "team_meeting",
+                              })
+                            }
+                            aria-label={`Schedule on ${niceDate(day.date, false)} at ${cell.clock}`}
+                          >
+                            + {cell.clock}
+                          </button>
+                        )}
                     </div>
                   );
                 })}
