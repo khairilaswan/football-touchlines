@@ -85,17 +85,23 @@ function precipitation(scene: T.Scene, L: number, W: number, weather: string, de
     points[i + 1] = rng() * 22;
     points[i + 2] = rng() * (W + 10) - 5;
   }
-  const position = new T.BufferAttribute(points.slice(), 3);
+  const position = new T.BufferAttribute(snow ? points.slice() : new Float32Array(points.length * 2), 3);
   geo.setAttribute("position", position);
-  const drops = new T.Points(
-    geo,
-    new T.PointsMaterial({ color: 0xeaf6ff, transparent: true, opacity: snow ? 0.8 : 0.36, size: snow ? 0.095 : 0.05, depthWrite: false }),
+  scene.add(
+    snow
+      ? new T.Points(geo, new T.PointsMaterial({ color: 0xeaf6ff, transparent: true, opacity: 0.8, size: 0.095, depthWrite: false }))
+      : new T.LineSegments(geo, new T.LineBasicMaterial({ color: 0xdcedff, transparent: true, opacity: 0.28, depthWrite: false })),
   );
-  scene.add(drops);
   return (time: number) => {
     for (let i = 0; i < points.length; i += 3) {
       const y = T.MathUtils.euclideanModulo(points[i + 1] - time * (snow ? 1.5 : 13), 22);
-      position.setXYZ(i / 3, points[i] - y * 0.2, y, points[i + 2]);
+      const x = points[i] - y * 0.2,
+        z = points[i + 2];
+      if (snow) position.setXYZ(i / 3, x + 0.25 * Math.sin(time * 2 + z), y, z);
+      else {
+        position.setXYZ((2 * i) / 3, x, y, z);
+        position.setXYZ((2 * i) / 3 + 1, x - 0.051, y + 0.255, z);
+      }
     }
     position.needsUpdate = true;
   };
@@ -292,7 +298,7 @@ export async function createStadium(
           lastRatio = ratio;
         }
         ctx.setTransform(hudRatio, 0, 0, hudRatio, 0, 0);
-        sun(time);
+        sun(time, f.bm, f.bym);
         follow(mode, f, width / height, dt);
         players.step(f, actors, events, dt);
         players.detail(camera, canvas.height);
@@ -328,12 +334,12 @@ export async function createStadium(
         }
         const [minute, extra] = minuteParts(f.periods, f.fps, f.viewFrame);
         metrics.nearFans = crowd(time, cheer, age, camera, canvas.height, minute + extra, score.join(" – "));
-        pitchFx(f, mode === "touchline");
+        pitchFx(f, mode === "touchline", players.boots);
         shadow(f, actors);
         heat(opts.heat, f.flip);
         weatherFx(time);
         renderer.info.reset();
-        lens.render(scene, mode, camera.position.distanceTo(targetBall));
+        lens.render(scene, mode, camera.position.distanceTo(targetBall), dt);
         metrics.draws = renderer.info.render.calls;
         metrics.triangles = renderer.info.render.triangles;
         metrics.textureCount = renderer.info.memory.textures;

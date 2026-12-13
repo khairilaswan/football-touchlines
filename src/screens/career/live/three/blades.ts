@@ -1,3 +1,4 @@
+import type { MatchFrame } from "../matchFrame";
 import * as T from "three";
 import { randomStream } from "./surfaces";
 
@@ -31,13 +32,16 @@ export function grassBlades(scene: T.Scene, ground: T.MeshStandardMaterial, L: n
   const focus = new T.Vector2(),
     clock = { value: 0 };
   // Share colour, roughness and reflection response with the surface below.
+  const feet = Array.from({ length: 6 }, () => new T.Vector2());
+  const point = new T.Vector3();
   const mat = ground.clone();
   mat.side = T.DoubleSide;
   mat.onBeforeCompile = (s, renderer) => {
     ground.onBeforeCompile(s, renderer);
+    s.uniforms.boots = { value: feet };
     Object.assign(s.uniforms, { patchCentre: { value: focus }, elapsed: clock, pitchSpan: { value: new T.Vector2(L + 16, W + 16) } });
     s.vertexShader =
-      "attribute vec4 rootData; uniform vec2 patchCentre, pitchSpan; uniform float elapsed; varying float bladeShade;\n" +
+      "uniform vec2 boots[6]; attribute vec4 rootData; uniform vec2 patchCentre, pitchSpan; uniform float elapsed; varying float bladeShade;\n" +
       s.vertexShader.replace(
         "#include <begin_vertex>",
         `
@@ -48,6 +52,12 @@ export function grassBlades(scene: T.Scene, ground: T.MeshStandardMaterial, L: n
       float bend=sin(base.x*1.23+base.y*.85+elapsed)*position.y;
       vec2 offset=mat2(cos(t),sin(t),-sin(t),cos(t))*position.xz;
       offset.x+=bend*.012;
+      for(int i=0;i<6;i++){
+        vec2 diff=base-boots[i];
+        float tread=1.-smoothstep(.07,.205,length(diff));
+        offset+=diff*tread*.24*position.y;
+        weight*=1.-.89*tread;
+      }
       vec3 transformed=vec3(base.x+offset.x,position.y*(.021+rootData.w*.021)*weight,base.y+offset.y);
       vMapUv=(vec2(base.x,pitchSpan.y-base.y)+vec2(8.,-8.))/pitchSpan;
       bladeShade=.82+position.y*.31+rootData.w*.15;
@@ -66,8 +76,18 @@ export function grassBlades(scene: T.Scene, ground: T.MeshStandardMaterial, L: n
   mesh.receiveShadow = true;
   mesh.frustumCulled = false;
   scene.add(mesh);
-  return (x: number, z: number, time: number, close: boolean) => {
+  return (x: number, z: number, time: number, close: boolean, boots: T.Bone[], coords: MatchFrame["coords"]) => {
     mesh.visible = close;
+    if (!close) return;
+    let n = 0;
+    for (let k = 0; k < 44 && n < feet.length; k++) {
+      const p = coords[k >> 1];
+      if (!p || Math.hypot(p.xm - x, p.ym - z) > 8) continue;
+      point.set(0, -0.078, 0.055);
+      boots[k].localToWorld(point);
+      if (point.y < 0.06) feet[n++].set(point.x, point.z);
+    }
+    while (n < feet.length) feet[n++].set(-100, -100);
     focus.set(T.MathUtils.clamp(x, 0, L), T.MathUtils.clamp(z, 0, W));
     clock.value = time * (wind ? 5 : 2.3);
   };

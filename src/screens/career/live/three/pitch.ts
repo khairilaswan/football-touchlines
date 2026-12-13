@@ -1,3 +1,4 @@
+import { trafficMap, groundSpray } from "./wear";
 import { netStretch, type NetHit } from "../impacts";
 import { moveFrame } from "../tracking";
 import * as T from "three";
@@ -223,12 +224,17 @@ export function buildPitch(
   const turf = new T.Mesh(new T.PlaneGeometry(L + 16, W + 16), material);
   blades.wrapS = blades.wrapT = T.MirroredRepeatWrapping;
   blades.anisotropy = budget.detail >= 2 ? 8 : 2;
+  const traffic = trafficMap(L, W);
+  const spray = groundSpray(scene, wet, snow, budget.detail > 0 && (wet || snow || surface !== "artificial"));
+  material.addEventListener("dispose", () => traffic.map.dispose());
   material.onBeforeCompile = (s) => {
+    s.uniforms.trafficMap = { value: traffic.map };
+    s.uniforms.scuff = { value: surface === "artificial" ? 0.055 : snow ? 0.12 : wet ? 0.58 : 0.38 };
     s.uniforms.blades = { value: blades };
     s.uniforms.turfSize = { value: new T.Vector2(L + 16, W + 16) };
     s.uniforms.pitchWet = { value: wet ? 1 : 0 };
     s.fragmentShader =
-      "uniform sampler2D blades; uniform vec2 turfSize; uniform float pitchWet;\n" +
+      "uniform sampler2D blades,trafficMap; uniform float scuff; uniform vec2 turfSize; uniform float pitchWet;\n" +
       s.fragmentShader
         .replace(
           "#include <map_fragment>",
@@ -242,6 +248,8 @@ export function buildPitch(
       float fibre = 1.-smoothstep(.15,.46,diffuseColor.r);
       diffuseColor.rgb *= mix(.96,clamp(detail,.44,1.76),fibre);
       diffuseColor.rgb += (micro-vec3(.25,.49,.025))*.042*fibre;
+      float tracks = texture2D(trafficMap,vMapUv).r*scuff*clamp(1.+(micro.r-.25)*4.,.1,1.5);
+      diffuseColor.rgb = mix(diffuseColor.rgb,vec3(.118,.069,.032),tracks*fibre);
       diffuseColor.rgb = max(diffuseColor.rgb,vec3(.006));`,
         )
         .replace(
@@ -283,10 +291,12 @@ export function buildPitch(
       scene.add(cloth);
       flags.push(cloth);
     }
-  return (f: MatchFrame, close: boolean) => {
+  return (f: MatchFrame, close: boolean, boots: T.Bone[]) => {
     goals.forEach((animate, i) => animate(f, i));
     const time = f.viewFrame / f.fps;
-    tuft(f.bm, f.bym, time, close);
+    traffic.advance(f);
+    spray(f, boots);
+    tuft(f.bm, f.bym, time, close, boots, f.coords);
     flags.forEach((flag, i) => {
       const p = flag.geometry.attributes.position;
       flag.rotation.y = 0.45 + Math.sin(time * 2 + i) * 0.25;

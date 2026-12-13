@@ -12,6 +12,7 @@ export function skyMap(night: boolean, cloudy: boolean, sun: T.Vector3) {
   const zenith = new T.Color(night ? 0x070e22 : cloudy ? 0x8899ac : 0x4189d0);
   const bowl = new T.Color(night ? 0x121927 : 0x435165);
   const grass = new T.Color(night ? 0x1b3424 : 0x406137);
+  const mist = new T.Color(night ? 0x465577 : cloudy ? 0xe7edf6 : 0xfff8ed);
   const color = new T.Color(),
     ray = new T.Vector3();
   for (let row = 0; row < h; row++) {
@@ -21,6 +22,15 @@ export function skyMap(night: boolean, cloudy: boolean, sun: T.Vector3) {
       ray.set(Math.cos(phi) * Math.cos(theta), Math.sin(phi), Math.cos(phi) * Math.sin(theta));
       if (ray.y < 0) color.copy(bowl).lerp(grass, Math.min(1, -ray.y * 2.6));
       else color.copy(horizon).lerp(zenith, Math.sqrt(ray.y));
+      // Use ray direction to keep the cloud deck continuous at the seam.
+      if (ray.y > 0) {
+        const x = ray.x / (0.24 + ray.y),
+          z = ray.z / (0.24 + ray.y);
+        let field = 0;
+        for (let octave = 1; octave <= 8; octave *= 2)
+          field += (Math.sin(x * 4 * octave + Math.cos(z * 7 * octave)) * Math.cos((z * 8 - x * 2) * octave)) / octave;
+        color.lerp(mist, T.MathUtils.smoothstep(field, cloudy ? -0.85 : 0.16, 1.18) * (night ? 0.35 : 0.75));
+      }
       const light = night
         ? Math.exp(-Math.pow((phi - 0.38) * 28, 2)) * Math.pow(Math.abs(Math.sin(2 * theta)), 28) * 24
         : Math.pow(Math.max(0, ray.dot(sun)), cloudy ? 12 : 310) * (cloudy ? 0.42 : 8);
@@ -63,14 +73,37 @@ export function lights(
   key.shadow.normalBias = 0.008;
   key.shadow.bias = -0.00004;
   key.shadow.radius = cloudy ? 3 : 1.4;
+  // Split the key intensity between the whole-pitch shadow map and a
+  // higher-resolution field around play to preserve exposure.
+  const local = q.detail >= 2 ? new T.DirectionalLight(key.color, key.intensity * 0.32) : null;
+  if (local) {
+    key.intensity -= local.intensity;
+    local.castShadow = true;
+    const size = Math.min(limit, 1024);
+    local.shadow.mapSize.set(size, size);
+    Object.assign(local.shadow.camera, { left: -14, right: 14, bottom: -14, top: 14, near: 1, far: 240 });
+    local.shadow.camera.updateProjectionMatrix();
+    local.shadow.bias = -0.00003;
+    local.shadow.normalBias = 0.004;
+    scene.add(local, local.target);
+  }
+  const original = key.color.clone(),
+    amber = new T.Color(0xffbe8f);
   const sun = new T.Vector3();
-  function position(time: number) {
+  function position(time: number, x = L / 2, z = W / 2) {
     // Advance the bearing with match time, including seeks and half-time.
     const angle = ((kickoff + time / 60 - 720) / 720) * Math.PI;
     if (night) sun.set(-0.82, 0.85, -0.68);
     else sun.set(-Math.sin(angle), 0.53 + 0.75 * Math.max(0, Math.cos(angle)), -0.65);
     sun.normalize();
     key.position.copy(centre).addScaledVector(sun, 112);
+    if (!night && !cloudy) key.color.copy(original).lerp(amber, T.MathUtils.smoothstep(kickoff + time / 60, 970, 1110));
+    if (local) {
+      const grid = 28 / local.shadow.mapSize.x;
+      local.color.copy(key.color);
+      local.target.position.set(Math.round(x / grid) * grid, 0, Math.round(z / grid) * grid);
+      local.position.copy(local.target.position).addScaledVector(sun, 112);
+    }
   }
   position(0);
   const env = q.detail > 0 && (renderer.extensions.has("EXT_color_buffer_float") || renderer.extensions.has("EXT_color_buffer_half_float"));
@@ -98,6 +131,29 @@ export function lights(
         lamp.position.set(x, 32, z);
         lamp.target.position.copy(centre);
         scene.add(lamp, lamp.target);
+        const axis = centre.clone().sub(lamp.position);
+        const cone = new T.CylinderGeometry(1.4, 18, axis.length(), 28, 1, true);
+        const beam = new T.Mesh(
+          cone,
+          new T.ShaderMaterial({
+            transparent: true,
+            depthWrite: false,
+            side: T.BackSide,
+            blending: T.AdditiveBlending,
+            uniforms: { density: { value: cloudy ? 0.145 : 0.068 } },
+            vertexShader: `varying float fade;
+          void main(){
+            vec4 v=modelViewMatrix*vec4(position,1.);
+            fade=pow(uv.y,2.)*pow(abs(dot(normalize(normalMatrix*normal),normalize(v.xyz))),.65);
+            gl_Position=projectionMatrix*v;
+          }`,
+            fragmentShader: `varying float fade;uniform float density;
+          void main(){gl_FragColor=vec4(.68,.82,1.,fade*density);}`,
+          }),
+        );
+        beam.position.lerpVectors(lamp.position, centre, 0.5);
+        beam.quaternion.setFromUnitVectors(new T.Vector3(0, -1, 0), axis.normalize());
+        scene.add(beam);
       }
   return position;
 }
