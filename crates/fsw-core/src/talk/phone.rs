@@ -1889,13 +1889,24 @@ fn deterministic_dm_reply(world: &World, career: &Career, who: Who, subject: Sub
     if lower.contains("meet") || lower.contains("office") || lower.contains("coffee") || lower.contains("tomorrow") {
         return "Sounds good boss — stick it in the diary and I'll be there.".into();
     }
+    let asking_recs = lower.contains("recommend") || lower.contains("suggest") || lower.contains("target") || lower.contains("any idea");
     match who {
-        Who::Agent(_) => match subject {
-            Subject::Transfer | Subject::Contract => {
-                "Got your message. Let's jump on a quick call or meet properly when you're ready to talk concrete numbers.".into()
+        Who::Agent(_) => {
+            if asking_recs {
+                let brief = super::role_brief::build(world, career, who);
+                if let Some(client) = brief.facts.iter().find(|l| l.trim_start().starts_with("* ")) {
+                    let clean_client = client.trim_start().trim_start_matches("* ").trim();
+                    return format!("I've got someone on my books worth a look: {clean_client}. Want me to sound out terms?");
+                }
+                return "Tell me what position and budget you're working with and I'll check who on my books is available.".into();
             }
-            _ => "Received — appreciate you staying in touch. Let me know if anything comes up.".into(),
-        },
+            match subject {
+                Subject::Transfer | Subject::Contract => {
+                    "Got your message. Let's jump on a quick call or meet properly when you're ready to talk concrete numbers.".into()
+                }
+                _ => "Received — appreciate you staying in touch. Let me know if you're looking for a player or want to talk terms.".into(),
+            }
+        }
         Who::Guardian(_) => {
             "Thank you for reaching out. His development and wellbeing come first for our family — happy to speak further properly when the time is right.".into()
         }
@@ -1904,11 +1915,19 @@ fn deterministic_dm_reply(world: &World, career: &Career, who: Who, subject: Sub
             _ => "Thanks for the update. Keep me posted on how the squad is shaping up.".into(),
         },
         Who::Journalist(_) => "Interesting — off the record for now? Let me know if you want to give me a proper quote later.".into(),
-        Who::Staff(_) => match subject {
-            Subject::Training => "Copy that boss, I'll tweak the drills and we can review on the grass.".into(),
-            Subject::Scouting => "On it — I'll pull the latest notes together for your desk.".into(),
-            _ => "Got it boss, speak soon at the training ground.".into(),
-        },
+        Who::Staff(_) => {
+            if asking_recs {
+                let brief = super::role_brief::build(world, career, who);
+                if let Some(first_fact) = brief.facts.first() {
+                    return format!("From my side: {}", first_fact.trim_start_matches("- ").trim());
+                }
+            }
+            match subject {
+                Subject::Training => "Copy that boss, I'll tweak the drills and we can review on the grass.".into(),
+                Subject::Scouting => "On it — I'll pull the latest scouting shortlist together for your desk.".into(),
+                _ => "Got it boss, speak soon at the training ground.".into(),
+            }
+        }
         Who::Player(_) if !at_club => {
             let club = club_name_of(world, career, who);
             if club.is_empty() {
@@ -1925,6 +1944,83 @@ fn deterministic_dm_reply(world: &World, career: &Career, who: Who, subject: Sub
         },
         _ => "Message received, thanks.".into(),
     }
+}
+
+fn group_member_relevance(world: &World, career: &Career, who: Who, lower_msg: &str) -> i32 {
+    let mut score = 0;
+    // Direct name match (first or last name) jumps straight to the top!
+    let full = name(world, career, who).to_lowercase();
+    for part in full.split_whitespace().filter(|p| p.len() >= 3) {
+        if lower_msg.contains(part) {
+            score += 100;
+        }
+    }
+    // Role-topic match so recruitment questions wake Scouts/DoF, fitness/injury questions wake Physio/Fitness Coach, etc.
+    match who {
+        Who::Staff(sid) => {
+            if let Some(s) = world.staff.iter().find(|x| x.id == sid) {
+                match s.role {
+                    StaffRole::Scout | StaffRole::ChiefScout | StaffRole::RecruitmentAnalyst => {
+                        if ["scout", "shortlist", "recommend", "suggest", "sign", "transfer", "target", "winger", "striker", "midfield", "defender"]
+                            .iter()
+                            .any(|k| lower_msg.contains(k))
+                        {
+                            score += 45;
+                        }
+                    }
+                    StaffRole::DirectorOfFootball | StaffRole::TechnicalDirector | StaffRole::LoanManager => {
+                        if ["budget", "fee", "deal", "bid", "contract", "loan", "transfer", "sign", "recommend"].iter().any(|k| lower_msg.contains(k)) {
+                            score += 40;
+                        }
+                    }
+                    StaffRole::Physio | StaffRole::HeadPhysio => {
+                        if ["injur", "physio", "rehab", "fit", "knock", "hamstring", "rest", "medical"].iter().any(|k| lower_msg.contains(k)) {
+                            score += 45;
+                        }
+                    }
+                    StaffRole::FitnessCoach | StaffRole::SportsScientist | StaffRole::HeadOfSportsScience => {
+                        if ["stamina", "fitness", "tired", "fatigue", "load", "conditioning", "sharp"].iter().any(|k| lower_msg.contains(k)) {
+                            score += 45;
+                        }
+                    }
+                    StaffRole::Analyst | StaffRole::HeadPerformanceAnalyst => {
+                        if ["data", "stat", "opponent", "video", "clip", "tactic", "analysis", "xg"].iter().any(|k| lower_msg.contains(k)) {
+                            score += 45;
+                        }
+                    }
+                    StaffRole::GoalkeepingCoach => {
+                        if ["keeper", "gk", "goalkeeper", "save"].iter().any(|k| lower_msg.contains(k)) {
+                            score += 45;
+                        }
+                    }
+                    StaffRole::SetPieceCoach => {
+                        if ["corner", "free kick", "set piece", "penalty"].iter().any(|k| lower_msg.contains(k)) {
+                            score += 45;
+                        }
+                    }
+                    StaffRole::HeadOfYouthDevelopment | StaffRole::YouthCoach => {
+                        if ["youth", "academy", "u18", "u21", "kid", "prospect"].iter().any(|k| lower_msg.contains(k)) {
+                            score += 45;
+                        }
+                    }
+                    StaffRole::AssistantManager => score += 10,
+                    _ => {}
+                }
+            }
+        }
+        Who::Agent(_) => {
+            if ["client", "agent", "recommend", "available", "fee", "wage", "contract", "deal"].iter().any(|k| lower_msg.contains(k)) {
+                score += 40;
+            }
+        }
+        Who::Owner(_) => {
+            if ["budget", "board", "money", "finance", "owner", "chairman"].iter().any(|k| lower_msg.contains(k)) {
+                score += 35;
+            }
+        }
+        _ => {}
+    }
+    score
 }
 
 fn send_group(
@@ -1952,9 +2048,15 @@ fn send_group(
         system: false,
     };
 
-    // Pick 1-2 members to respond naturally; others leave it on Seen.
+    // Pick 1-2 most relevant members (name mention -> role relevance -> deterministic variety); others leave it on Seen.
+    let lower_msg = clean.to_lowercase();
     let mut respondents: Vec<Who> = members.to_vec();
-    respondents.sort_by_key(|m| hash_str(&format!("{}-grp-resp-{}-{}-{}", career.seed, thread_id, m.key(), clean.len())));
+    respondents.sort_by_key(|m| {
+        (
+            std::cmp::Reverse(group_member_relevance(world, career, *m, &lower_msg)),
+            hash_str(&format!("{}-grp-resp-{}-{}-{}", career.seed, thread_id, m.key(), clean.len())),
+        )
+    });
     let mut replies = Vec::new();
     let max_replies = if respondents.len() >= 3 { 2 } else { respondents.len() };
 

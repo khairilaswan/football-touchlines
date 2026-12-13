@@ -119,10 +119,22 @@ fn clean_chat_line(raw: &str, speaker_name: &str) -> Option<String> {
     }
     line = line.trim().trim_matches('"').trim_matches('\'').trim().to_string();
 
-    if line.is_empty() || line.len() > 360 {
+    if line.is_empty() {
         return None;
     }
+    if line.len() > 680 {
+        let clipped: String = line.chars().take(660).collect();
+        line = match clipped.rfind(|c| c == '.' || c == '!' || c == '?') {
+            Some(pos) if pos > 120 => clipped[..=pos].trim().to_string(),
+            _ => format!("{}…", clipped.trim_end()),
+        };
+    }
     Some(line)
+}
+
+fn request_context(req: &Request) -> String {
+    let hist = req.history.iter().map(|(_, t)| t.as_str()).collect::<Vec<_>>().join("\n");
+    format!("{}\n{hist}\n{}", req.system, req.user)
 }
 
 /// Strips any hallucinated person/club names not known to the save or prompt context.
@@ -207,8 +219,7 @@ pub async fn phone_send_kickchat(
             ThreadKind::Direct { .. } => {
                 let reply = &res.replies[0];
                 let who = reply.from;
-                let role = talk::role_text(w, c, who);
-                let club = talk::club_of(w, c, who).and_then(|cid| w.club(cid)).map(|cl| cl.name.clone()).unwrap_or_default();
+                let brief = talk::role_brief::build(w, c, who);
                 let rel = talk::relations::get(w, c, who, Who::User);
                 let avail = phone::availability(w, c, who);
                 let mood_bit = match who {
@@ -218,18 +229,25 @@ pub async fn phone_send_kickchat(
                 let escalation_rule = if reply.suggest_meeting.is_some() {
                     "IMPORTANT: This topic is too serious to settle on KickChat. Respond directly to what the manager wrote, but firmly ask to discuss it face to face at the club instead of over text."
                 } else {
-                    "Respond naturally and directly to whatever the manager actually said (banter, check-in, question, football talk, etc.). Do NOT invent real-world players, clubs, or events that are not in the context."
+                    "Respond naturally and directly to whatever the manager actually said (banter, recommendations, questions, check-ins). ONLY mention player names, clubs, or facts grounded in your Role-specific facts or chat history — never invent fictional people or clubs."
+                };
+
+                // Outsiders (agents, journalists, external players/staff, guardians) only see public date/time,
+                // NEVER private club match-prep context that tricks them into talking like a club insider!
+                let world_context = if brief.insider {
+                    snap.clone()
+                } else {
+                    format!("Date: {} ({}).", c.date, agenda::clock(whereabouts::current_minute(c)))
                 };
 
                 let system = format!(
-                    "You are {} ({}{}) texting the football manager in a private KickChat DM (WhatsApp-style messenger).\n\
-                     {snap}\n\
+                    "You are texting the football manager in a private KickChat DM (WhatsApp-style messenger).\n\
+                     {}\n\
+                     {world_context}\n\
                      Relationship with manager: trust {} (-100 to 100), respect {}.{mood_bit} Current status: {}.\n\
                      {escalation_rule}\n\
                      Write ONE brief, natural text message (1-2 short sentences, casual phone tone, plain text only, no quotes, no speaker label, no stage directions).",
-                    reply.from_name,
-                    role,
-                    if club.is_empty() { String::new() } else { format!(" at {club}") },
+                    brief.render_block(),
                     rel.trust,
                     rel.respect,
                     avail.label,
@@ -241,30 +259,54 @@ pub async fn phone_send_kickchat(
                 })
             }
             _ => {
-                // Group chat! Build a single structured JSON prompt so all responding members react naturally to the manager and to each other.
+                // Group chat! Give EACH responding speaker their own RoleBrief lens & top role-specific facts
+                // so a Scout talks scouting, a Board/DoF talks budgets/deals, an Agent talks their clients, etc.
                 let mut targets = Vec::new();
                 let mut speaker_profiles = Vec::new();
+                let mut any_insider = false;
                 for r in &res.replies {
                     let who = r.from;
-                    let role = talk::role_text(w, c, who);
+                    let brief = talk::role_brief::build(w, c, who);
+                    if brief.insider {
+                        any_insider = true;
+                    }
                     let rel = talk::relations::get(w, c, who, Who::User);
                     let mood_bit = match who {
                         Who::Player(pid) => format!(", mood {}", c.talk.mood(pid)),
                         _ => String::new(),
                     };
-                    speaker_profiles.push(format!("- {} ({role}; trust {}{mood_bit})", r.from_name, rel.trust));
+                    let top_facts: Vec<String> = brief.facts.iter().take(3).cloned().collect();
+                    let facts_block = if top_facts.is_empty() {
+                        String::new()
+                    } else {
+                        format!("\n    {}", top_facts.join("\n    "))
+                    };
+                    speaker_profiles.push(format!(
+                        "- {} [{}] (trust {}{mood_bit}): {}{facts_block}",
+                        r.from_name,
+                        if brief.insider { "Club insider" } else { "OUTSIDER — never say 'we' for the club" },
+                        rel.trust,
+                        brief.group_lens,
+                    ));
                     targets.push((r.id, r.from_name.clone()));
                 }
 
+                let world_context = if any_insider {
+                    snap.clone()
+                } else {
+                    format!("Date: {} ({}).", c.date, agenda::clock(whereabouts::current_minute(c)))
+                };
+
                 let system = format!(
                     "You are writing short, realistic WhatsApp-style replies in a football group chat called \"{}\" (topic: {}).\n\
-                     {snap}\n\
-                     Group members replying right now:\n{}\n\
+                     {world_context}\n\
+                     Group members replying right now (each MUST stay strictly inside their own role lens):\n{}\n\
                      Rules:\n\
-                     1. Each listed speaker MUST reply directly and naturally to what the manager actually just wrote (if it's banter/hype like 'woot woot', banter back; if it's 'how's everything?', give a grounded status update in character for their role; if it's a question, answer it).\n\
-                     2. Keep each reply to 1 short natural text message (under 25 words), matching each person's role and personality. The second speaker can naturally riff on the first.\n\
-                     3. Never invent player names, transfer targets, scores, or facts not mentioned in the context.\n\
-                     4. Return ONLY valid JSON in this exact shape: {{\"replies\": [{{\"speaker\": \"Exact Name\", \"text\": \"message\"}}]}}",
+                     1. Each listed speaker MUST reply directly and naturally to what the manager actually just wrote AND stay in their own job lane (e.g. a scout talks targets/shortlists/profiles, a DoF/board talks budgets/deals, a physio talks injuries, an agent pitches their own clients and never says 'we' for the club).\n\
+                     2. If asked outside their lane, politely deflect to the right department unless the manager insists or they have high trust and offer a brief personal caveat.\n\
+                     3. Keep each reply to 1 short natural text message (under 28 words). The second speaker can naturally riff on the first.\n\
+                     4. Never invent player names, transfer targets, scores, or facts not listed above.\n\
+                     5. Return ONLY valid JSON in this exact shape: {{\"replies\": [{{\"speaker\": \"Exact Name\", \"text\": \"message\"}}]}}",
                     t.title,
                     t.topic,
                     speaker_profiles.join("\n"),
@@ -285,7 +327,7 @@ pub async fn phone_send_kickchat(
         Some(KickChatAiPlan::Direct { reply_id, speaker, req }) => {
             if let Ok(comp) = ai::ask(&ai, &req).await {
                 if let Some(cleaned) = clean_chat_line(&comp.text, &speaker) {
-                    let ctx = format!("{}\n{}", req.system, req.user);
+                    let ctx = request_context(&req);
                     let grounded = ground_text(&state, &ctx, &cleaned).trim().to_string();
                     if !grounded.is_empty() {
                         let _ = with_career(&state, |_, c, _| {
@@ -306,7 +348,7 @@ pub async fn phone_send_kickchat(
         Some(KickChatAiPlan::Group { targets, req }) => {
             if let Ok(comp) = ai::ask(&ai, &req).await {
                 let stripped = model_text::strip_thinking(&comp.text);
-                let ctx = format!("{}\n{}", req.system, req.user);
+                let ctx = request_context(&req);
                 if let Some(parsed) = model_text::find_json::<GroupRepliesJson>(&stripped, |g| !g.replies.is_empty()) {
                     let mut updates: Vec<(u32, String)> = Vec::new();
                     for (idx, (msg_id, speaker_name)) in targets.iter().enumerate() {
@@ -404,14 +446,15 @@ pub async fn phone_create_group(
         let info = if ai_enabled {
             out.thread.as_ref().and_then(|tv| {
                 let msg = tv.messages.iter().rev().find(|m| !m.system)?;
-                let snap = club_snapshot(w, c);
-                let role = talk::role_text(w, c, msg.from);
+                let brief = talk::role_brief::build(w, c, msg.from);
+                let world_ctx = if brief.insider { club_snapshot(w, c) } else { format!("Date: {}.", c.date) };
                 let req = Request {
                     system: format!(
-                        "You are {} ({role}) who just accepted an invite to a new KickChat group named \"{}\" (topic: {}).\n\
-                         {snap}\n\
+                        "{}\n\
+                         You just accepted an invite to a new KickChat group named \"{}\" (topic: {}).\n\
+                         {world_ctx}\n\
                          Write ONE short, casual 1-sentence opening message welcoming the group in character. Plain text only, no quotes.",
-                        msg.from_name, tv.title, tv.topic
+                        brief.affiliation, tv.title, tv.topic
                     ),
                     history: Vec::new(),
                     user: format!("Group \"{}\" created.", tv.title),
@@ -478,8 +521,8 @@ pub async fn phone_ask_contact(
                 if reply_msg.from == Who::User {
                     return None;
                 }
-                let snap = club_snapshot(w, c);
-                let via_role = talk::role_text(w, c, via);
+                let brief = talk::role_brief::build(w, c, via);
+                let world_ctx = if brief.insider { club_snapshot(w, c) } else { format!("Date: {}.", c.date) };
                 let target_name = talk::name(w, c, target);
                 let outcome_guidance = match out.outcome {
                     "shared" => format!(
@@ -500,11 +543,12 @@ pub async fn phone_ask_contact(
                 };
                 let req = Request {
                     system: format!(
-                        "You are {} ({via_role}) replying to the manager on KickChat.\n\
-                         {snap}\n\
+                        "{}\n\
+                         You are replying to the manager on KickChat.\n\
+                         {world_ctx}\n\
                          {outcome_guidance}\n\
                          Write ONE short, natural text message (1-2 sentences, casual phone tone, plain text only, no quotes, do not invent extra names).",
-                        reply_msg.from_name
+                        brief.affiliation
                     ),
                     history: Vec::new(),
                     user: format!("Manager asked you for contact details for {target_name}."),

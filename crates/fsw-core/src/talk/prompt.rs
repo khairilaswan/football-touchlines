@@ -626,12 +626,11 @@ fn focus(world: &World, career: &Career, conv: &Conversation) -> (Vec<Who>, Vec<
         Kind::Staff { .. } | Kind::Team => {
             let mut people: Vec<Who> = conv.mentions.iter().filter_map(|m| m.who()).collect();
             people.push(Who::User);
-            let mut topics = vec![Topic::Result, Topic::Injury, Topic::Morale, Topic::Scouting, Topic::Transfer];
-            if let Who::Staff(id) = conv.with {
-                if world.staff.iter().find(|s| s.id == id).is_some_and(crate::career::academy::knows_academy) {
-                    topics.insert(0, Topic::Academy);
-                }
-            }
+            let topics = if matches!(conv.kind, Kind::Staff { .. }) {
+                super::role_brief::build(world, career, conv.with).topics
+            } else {
+                vec![Topic::Result, Topic::Injury, Topic::Morale, Topic::Scouting, Topic::Transfer]
+            };
             (people, vec![user_club], topics)
         }
         Kind::Owner { .. } => (vec![Who::User], vec![user_club], vec![Topic::Board, Topic::Finance, Topic::Result, Topic::Table]),
@@ -802,37 +801,58 @@ pub(crate) fn situation(world: &World, career: &Career, who: Who) -> String {
         }
         }
         Who::Staff(sid) => {
-            // Ground staff talks in actual squad fitness and tomorrow's training schedule (U7.1).
-            let mut tired: Vec<(f32, String)> = world
-                .squad(career.club_id)
-                .filter_map(|p| {
-                    let cond = career.players.get(&p.id).map(|s| s.condition).unwrap_or(1.0);
-                    let jaded = career.training.players.get(&p.id).map(|t| t.jaded).unwrap_or(0.0);
-                    if cond < 0.82 || jaded >= 0.55 {
-                        Some((cond, format!("{} ({}% fitness)", p.person.full_name(), (cond * 100.0).round() as u32)))
-                    } else {
-                        None
-                    }
-                })
-                .collect();
-            tired.sort_by(|a, b| a.0.total_cmp(&b.0));
-            if tired.is_empty() {
-                out.push("Squad fitness: all senior players are fresh (82%+ fitness) — do not invent tired players.".into());
-            } else {
-                let list: Vec<String> = tired.into_iter().take(5).map(|(_, s)| s).collect();
-                out.push(format!("Currently fatigued players: {}.", list.join(", ")));
-            }
-            let tomorrow_wd = usize::from(career.date.add_days(1).weekday()) % 7;
-            if let Some(day) = career.training.schedule.get(tomorrow_wd) {
-                let sessions: Vec<String> = day.iter().map(|s| format!("{s:?}")).collect();
-                if sessions.is_empty() {
-                    out.push("Tomorrow's training schedule: Rest day.".into());
+            let staff_opt = world.staff.iter().find(|s| s.id == sid);
+            let handles_pitch_or_fitness = staff_opt.is_some_and(|s| {
+                use crate::model::StaffRole::*;
+                matches!(
+                    s.role,
+                    Manager
+                        | AssistantManager
+                        | Coach
+                        | GoalkeepingCoach
+                        | FitnessCoach
+                        | Physio
+                        | HeadPhysio
+                        | SportsScientist
+                        | HeadOfSportsScience
+                        | SetPieceCoach
+                        | YouthCoach
+                )
+            });
+            // Ground pitch/medical/fitness staff talks in actual squad fitness and tomorrow's training schedule (U7.1).
+            // Scouts, DoF, Recruitment Analysts, and Board members do NOT get daily fitness/training dumps unless relevant.
+            if handles_pitch_or_fitness {
+                let mut tired: Vec<(f32, String)> = world
+                    .squad(career.club_id)
+                    .filter_map(|p| {
+                        let cond = career.players.get(&p.id).map(|s| s.condition).unwrap_or(1.0);
+                        let jaded = career.training.players.get(&p.id).map(|t| t.jaded).unwrap_or(0.0);
+                        if cond < 0.82 || jaded >= 0.55 {
+                            Some((cond, format!("{} ({}% fitness)", p.person.full_name(), (cond * 100.0).round() as u32)))
+                        } else {
+                            None
+                        }
+                    })
+                    .collect();
+                tired.sort_by(|a, b| a.0.total_cmp(&b.0));
+                if tired.is_empty() {
+                    out.push("Squad fitness: all senior players are fresh (82%+ fitness) — do not invent tired players.".into());
                 } else {
-                    out.push(format!("Tomorrow's scheduled training: {}.", sessions.join(", ")));
+                    let list: Vec<String> = tired.into_iter().take(5).map(|(_, s)| s).collect();
+                    out.push(format!("Currently fatigued players: {}.", list.join(", ")));
+                }
+                let tomorrow_wd = usize::from(career.date.add_days(1).weekday()) % 7;
+                if let Some(day) = career.training.schedule.get(tomorrow_wd) {
+                    let sessions: Vec<String> = day.iter().map(|s| format!("{s:?}")).collect();
+                    if sessions.is_empty() {
+                        out.push("Tomorrow's training schedule: Rest day.".into());
+                    } else {
+                        out.push(format!("Tomorrow's scheduled training: {}.", sessions.join(", ")));
+                    }
                 }
             }
             // Attribute-filtered tactical, formation, opposition, and set-piece knowledge.
-            if let Some(staff) = world.staff.iter().find(|s| s.id == sid) {
+            if let Some(staff) = staff_opt {
                 use crate::model::StaffRole;
                 let tactical_role = matches!(
                     staff.role,
@@ -969,7 +989,14 @@ pub fn build_with(world: &World, career: &Career, conv: &Conversation, user_text
     let (people, clubs, topics) = focus(world, career, conv);
     let facts = ranked_facts(world, career, who, &people, &clubs, &topics);
     let mut shareable = Vec::new();
-    let mut fact_lines: Vec<String> = club_lines(world, career, who);
+    let brief = super::role_brief::build(world, career, who);
+    // Role-specific facts go first so tight token budgets never trim them behind generic club lines.
+    let mut fact_lines: Vec<String> = brief.facts.clone();
+    for line in club_lines(world, career, who) {
+        if !fact_lines.iter().any(|existing| existing == &line) {
+            fact_lines.push(line);
+        }
+    }
     fact_lines.extend(facts.iter().map(|(f, k)| {
         let mark = if k.share_at.is_some() || f.scope == Scope::Private && f.known.len() <= 2 {
             if would_share(world, career, who, k) {
@@ -988,6 +1015,10 @@ pub fn build_with(world: &World, career: &Career, conv: &Conversation, user_text
         format!("- [{}] {}{truth}{mark}", f.id, cut(&f.text, 150))
     }));
     let mut persona = persona(world, career, who);
+    persona.push('\n');
+    persona.push_str(&brief.affiliation);
+    persona.push('\n');
+    persona.push_str(&brief.boundary_rule);
     if led {
         let sit = situation(world, career, who);
         if !sit.is_empty() {

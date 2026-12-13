@@ -29,6 +29,7 @@ pub mod press;
 pub mod prompt;
 pub mod quick;
 pub mod relations;
+pub mod role_brief;
 pub mod room;
 pub mod screen;
 pub mod speech;

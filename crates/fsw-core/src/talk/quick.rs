@@ -999,12 +999,19 @@ pub fn quick_word_presets(world: &World, career: &Career, who: Who) -> Vec<Quick
 
 /// Builds a lightweight single-turn prompt to voice a Quick Word reply via AI.
 pub fn quick_word_prompt(world: &World, career: &Career, who: Who, text: &str) -> Prompt {
-    let who_name = name(world, career, who);
-    let role = role_text(world, career, who);
     let rel = relations::get(world, career, who, Who::User);
+    let brief = super::role_brief::build(world, career, who);
+    let top_facts: Vec<String> = brief.facts.iter().take(3).cloned().collect();
+    let facts_block = if top_facts.is_empty() {
+        String::new()
+    } else {
+        format!("\nRole facts:\n{}", top_facts.join("\n"))
+    };
     let system = format!(
-        "You are {who_name}, {role}. You just received a brief passing message / text from the manager (trust: {}, respect: {}). \
-         Reply naturally in ONE short sentence (under 22 words), in character. No markdown, no quotes, no JSON — just your spoken 1-line reply.",
+        "{}\n{}\nYou just received a brief passing message / text from the manager (trust: {}, respect: {}).{facts_block}\n\
+         Reply naturally in ONE short sentence (under 24 words), strictly in character for your role. No markdown, no quotes, no JSON — just your spoken 1-line reply.",
+        brief.affiliation,
+        brief.boundary_rule,
         trust_word(rel.trust),
         respect_word(rel.respect)
     );
