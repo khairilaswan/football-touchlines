@@ -8,6 +8,10 @@ import { paintHeat } from "../Heatmap";
 
 export type ViewOptions = {
   warming?: Id[];
+  clip?: { from: number; to: number; label?: string };
+  recorded?: boolean;
+  intro?: number;
+  replaySpeed?: number;
   width: number;
   height: number;
   names: "auto" | "off" | "all";

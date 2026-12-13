@@ -22,6 +22,42 @@ one step, from 100% to 86% to 72% on each axis. Three consecutive windows below
 keep text and click targets aligned. Low draws directly to the display. High and
 Ultra request half-float colour and up to four hardware samples when supported.
 
+## Watching the match
+
+Choose **3D · TV director** beside the playback speed. In a live match the
+director opens with a ten-second walkout and team photos before kick-off.
+**Kick off** skips the remaining sequence. The intro only poses the render
+skeletons. It never advances the match clock. The operating system's reduced
+motion setting skips it automatically.
+
+The director leads the ball from recent movement and widens the view on faster
+passes. It cuts to the scorer, technical area and supporters during goal
+stoppages while the ball is still over the line. Manual angles stay selected.
+**3D · Player cam** follows the highlighted player in a tape clip, otherwise
+the carrier or nearest visible player. **3D · Goal line** covers the nearer
+end with a midfield buffer to prevent repeated switches.
+
+Instant replays use the existing replay triggers, speed and timeline. Longer
+clips open wide, change to the touchline, then use the goal line for action
+near goal. Offside review switches to an aerial view for the pass and line.
+The director also works in saved matches and Coach's Tape. The score, clock,
+shots, on-target totals, xG and reactions come from the viewed frame. Jumping
+back before a goal removes it from both the TV and stadium scoreboards.
+
+## Effects and memory
+
+High and Ultra add depth-based contact shading, motion blur on camera pans
+and temporal anti-aliasing. The two history buffers use eight bytes per
+rendered pixel together, up to about 20 MiB on High and 31.3 MiB on Ultra.
+A second 1,024² shadow map follows the ball. Medium skips those extra
+targets and Low skips post-processing altogether. Lighting uses a generated
+sky and approximates scattering around the floodlights. Wet reflections
+use the environment map.
+
+These figures cover the extra history buffers only. Check the full game,
+graphics driver, model and context cache together on target hardware before
+setting a minimum GPU or system memory requirement.
+
 ## What changes in the scene
 
 - Wetness changes turf roughness and reflected light. The ball, goal posts and
@@ -34,11 +70,20 @@ Ultra request half-float colour and up to four hardware samples when supported.
   sections switch to animated bodies as they fill more of the screen. The
   closest eligible sections get priority. Both representations use the same
   seat positions, team affiliation and reaction timing.
-- Players share three indexed meshes with the same rig and morph order. The
+- Fans chant in sections, respond to match events and begin leaving late in a
+  heavy defeat. Departures are visual only. Warm-ups use live bench orders.
+  Saved matches show substitutions from the recording without inferring
+  unrecorded warm-up decisions.
+- A small traffic map accumulates wear every three seconds of match time.
+  Seeking backwards rebuilds it from the recorded positions. Planted boots
+  flatten nearby tufts, and running kicks up spray, snow or soil.
+- Players share five indexed meshes with the same rig and morph order. The
   renderer packs positions, colours and morph deltas into half precision, UVs
   into normalized 16-bit integers, and normals, joint indices and weights into
   8-bit attributes. Screen height controls detail, with separate thresholds for
-  entering and leaving each level.
+  entering and leaving each level. The economical mesh is reserved for
+  small figures and secondary actors. High and Ultra unlock the closest
+  mesh. Face and kit shaders follow exertion, expressions, contact and rain.
 
 ## Offline textures
 

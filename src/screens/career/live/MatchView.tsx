@@ -8,7 +8,10 @@ import "./match-view.css";
 
 const modes = {
   flat: "2D · Tactical",
+  director: "3D · TV director",
   broadcast: "3D · Broadcast",
+  follow: "3D · Player cam",
+  goalLine: "3D · Goal line",
   touchline: "3D · Touchline",
   end: "3D · Behind goal",
   aerial: "3D · Aerial",
@@ -72,7 +75,7 @@ export function useMatchView(match: LiveStart | PlayedMatch, pitch: Pitch | null
   }, [match, pitch, enabled, redraw, expanded, quality, ready]);
   const stadium = useMemo(() => {
     if (!enabled || !engine) return null;
-    return { draw: engine.draw.bind(engine, mode) };
+    return { mode, draw: engine.draw.bind(engine, mode) };
   }, [enabled, engine, mode]);
   const selector = (
     <>

@@ -572,6 +572,24 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
   // times a second, and at once whenever something happens.
   const drawRef = useRef<() => void>(() => {});
   const { layer, selector, stadium } = useMatchView(start, frameCount > 0 ? start : null, drawRef);
+  const introTime = useRef<number | undefined>(undefined);
+  useEffect(() => {
+    if (!preMatch || stadium?.mode !== "director" || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    const startTime = performance.now();
+    let id = 0;
+    introTime.current = 0;
+    const tick = (now: number) => {
+      const elapsed = (now - startTime) / 1000;
+      introTime.current = elapsed < 10 ? elapsed : undefined;
+      drawRef.current();
+      if (introTime.current !== undefined) id = requestAnimationFrame(tick);
+    };
+    id = requestAnimationFrame(tick);
+    return () => {
+      cancelAnimationFrame(id);
+      introTime.current = undefined;
+    };
+  }, [stadium, preMatch]);
   const replayRef = useRef(0);
   const crossRef = useRef<(a: number, b: number) => boolean>(() => true);
   crossRef.current = (a, b) => {
@@ -990,6 +1008,7 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
       const hits = stadium.draw(ctx, sample, cast, events, {
         width: box.w, height: box.h, names: nameMode, side, offside: replay?.offside,
         offsideView, tactics, blockLabels, trails, heat: replay ? null : liveHeatGrid,
+        intro: preMatch ? introTime.current : undefined, clip: replay ?? undefined, replaySpeed,
         warming: replay ? undefined : shown.bench_prep?.filter((bp) => bp.warming !== null).map((bp) => bp.player),
         bubble, speech,
       });
@@ -1503,7 +1522,7 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
       blockEase.current = null;
     }
     }
-  }, [stadium, stream, viewFrame, replay, frameCount, events, notes, home, away, known, shown, start, fl, trails, marks, box, periods, speech, liveHeatGrid, cameraMode, nameMode, scaleView, tacOverlay, blockView, blockLabels, offsideView, side, playing, atBreak, speed, varBanner, triggerCrowd]);
+  }, [stadium, stream, viewFrame, replay, replaySpeed, preMatch, frameCount, events, notes, home, away, known, shown, start, fl, trails, marks, box, periods, speech, liveHeatGrid, cameraMode, nameMode, scaleView, tacOverlay, blockView, blockLabels, offsideView, side, playing, atBreak, speed, varBanner, triggerCrowd]);
 
   const shownEvents = events.filter((e) => e.frame <= frame);
   const score = [0, 0];

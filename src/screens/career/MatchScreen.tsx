@@ -355,6 +355,8 @@ export default function MatchScreen({
       const width = wrap.current.clientWidth;
       stadium.draw(ctx, sample, actors, outcome.events, {
         width, height: Math.min(maxH, Math.round(width * 0.59)), names: "auto",
+        recorded: true,
+        clip: activeTapeRef.current ? { from: activeTapeRef.current.startFrame, to: activeTapeRef.current.endFrame } : undefined,
         offside: om && frame <= om.until ? om : undefined, focus: focusHighlight,
       });
       return;

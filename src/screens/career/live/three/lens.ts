@@ -1,6 +1,6 @@
 import * as T from "three";
 import type { Budget } from "./quality";
-import type { CameraMode } from "./stadium";
+import type { Angle } from "./director";
 
 // Resolve the depth and colour buffers together. Use a small circle of
 // confusion behind the play and leave the separate tactical canvas sharp.
@@ -27,7 +27,7 @@ export function broadcastLens(renderer: T.WebGLRenderer, camera: T.PerspectiveCa
     vp = new T.Matrix4();
   let index = 0,
     phase = 0,
-    previous: CameraMode | undefined;
+    previous: Angle | undefined;
   const uniforms = {
     lastFrame: { value: history[0]?.texture },
     blend: { value: 0 },
@@ -143,7 +143,7 @@ export function broadcastLens(renderer: T.WebGLRenderer, camera: T.PerspectiveCa
     [-0.125, 0.375],
   ];
   return {
-    render(scene: T.Scene, mode: CameraMode, focus: number, dt: number) {
+    render(scene: T.Scene, mode: Angle, focus: number, dt: number) {
       const { width, height } = renderer.domElement;
       if (target.width !== width || target.height !== height) {
         target.setSize(width, height);
@@ -152,7 +152,10 @@ export function broadcastLens(renderer: T.WebGLRenderer, camera: T.PerspectiveCa
         pixel.set(1 / width, 1 / height);
       }
       uniforms.focus.value = focus;
-      uniforms.aperture.value = ((mode === "touchline" ? 6.7 : mode === "end" ? 3.5 : mode === "broadcast" ? 2.6 : 0) * height) / 720;
+      uniforms.aperture.value =
+        ((["touchline", "portrait", "dugout", "follow"].includes(mode) ? 6.7 : mode === "end" ? 3.5 : mode === "broadcast" ? 2.6 : 0) *
+          height) /
+        720;
       const temporal = history.length > 0;
       const valid = temporal && previous === mode && dt > 0 && dt <= 0.14;
       projection.copy(camera.projectionMatrix);

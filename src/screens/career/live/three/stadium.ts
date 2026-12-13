@@ -1,3 +1,6 @@
+import { selectAngle, followSlot, lead, specialShot, lineUp, type Angle, type CameraMode } from "./director";
+import { drawBroadcast } from "./television";
+export type { CameraMode } from "./director";
 import { matchPulse } from "./atmosphere";
 import { touchline } from "./touchline";
 import { ballResponse } from "../impacts";
@@ -16,19 +19,21 @@ import { minuteParts } from "../presentation";
 import { presets, ResolutionGovernor, pixelRatio, type Quality } from "./quality";
 import { randomStream, texture } from "./surfaces";
 
-export type CameraMode = "broadcast" | "end" | "aerial" | "touchline";
 const clamp = T.MathUtils.clamp;
 
 function cameraOperator(camera: T.PerspectiveCamera) {
   const target = new T.Vector3();
-  let previous: CameraMode | undefined;
-  return (mode: CameraMode, f: MatchFrame, aspect: number, dt: number) => {
+  let previous: Angle | undefined;
+  let end = 0,
+    spanNow = 44,
+    direction = 1;
+  return (mode: Angle, f: MatchFrame, aspect: number, dt: number, automatic: boolean, opts: ViewOptions) => {
     const { L, W, bm, bym, bz } = f;
     // Smooth a short window of the recorded track. Ignore resets (e.g. a
     // kick-off after a goal) so that the lens never pans across a cut.
     const focus = new T.Vector3(bm, 0.86 + bz * 0.34, bym);
     let sum = 1;
-    for (let k = f.f0 - 2; k <= f.f0 + 3; k++) {
+    for (let k = f.f0 - 2; k <= f.f0 + (automatic ? 0 : 3); k++) {
       if (k < 0 || k >= f.total) continue;
       const x = f.fx(f.at(k, 0) / 10),
         z = f.fy(f.at(k, 1) / 10);
@@ -41,6 +46,25 @@ function cameraOperator(camera: T.PerspectiveCamera) {
     focus.x /= sum;
     focus.z /= sum;
     const close = mode === "touchline";
+    let requested = 44;
+    if (automatic && mode === "broadcast") {
+      const ahead = lead(f);
+      focus.x = clamp(focus.x + ahead.x, -1, L + 1);
+      focus.z = clamp(focus.z + ahead.z, -1, W + 1);
+      requested = clamp(31 + Math.min(bm, L - bm) * 0.26 + ahead.speed * 0.56, 32, 53);
+    }
+    const reset = previous !== mode || dt < 0;
+    spanNow = reset ? requested : spanNow + (requested - spanNow) * (1 - Math.exp(-dt * 2.2));
+    if (mode === "follow") {
+      const i = followSlot(f, opts.focus?.actor_id);
+      const player = f.coords[i];
+      if (player) {
+        focus.set(player.xm, 1.13, player.ym);
+        const facing = player.team === Number(f.flip) ? 1 : -1;
+        direction = reset ? facing : direction + (facing - direction) * (1 - Math.exp(-dt * 3));
+      }
+    }
+    if (reset || bm < L * 0.38 || bm > L * 0.62) end = bm > L / 2 ? L : 0;
     const alpha = 1 - Math.exp(-dt * (close ? 10 : 5.6));
     if (previous !== mode || dt < 0 || target.distanceTo(focus) > 22) target.copy(focus);
     else target.lerp(focus, alpha);
@@ -54,7 +78,11 @@ function cameraOperator(camera: T.PerspectiveCamera) {
       const near = Math.hypot(105, 37) - W * 0.2;
       vertical = 2 * Math.atan(Math.max((L + 17) / aspect, W + 14) / (near * 2));
     } else {
-      if (mode === "end") {
+      if (mode === "follow") {
+        camera.position.set(x - direction * 5.4, 3.6, z + 4.4);
+      } else if (mode === "goalLine") {
+        camera.position.set(end + (end === 0 ? -1 : 1) * 1.15, 3.42, W + 4);
+      } else if (mode === "end") {
         camera.position.set(-5.1, 10 + x * 0.11, W / 2 + (z - W / 2) * 0.3);
       } else if (close) {
         // Move along the field side of the boards when play comes near.
@@ -65,7 +93,16 @@ function cameraOperator(camera: T.PerspectiveCamera) {
       }
       camera.lookAt(x, y, z);
       const distance = camera.position.distanceTo(target);
-      const span = mode === "end" ? clamp(17 + distance * 0.67, 23, 62) : close ? 14.6 : 44;
+      const span =
+        mode === "follow"
+          ? 8.6
+          : mode === "goalLine"
+            ? clamp(12 + distance * 0.31, 15, 36)
+            : mode === "end"
+              ? clamp(17 + distance * 0.67, 23, 62)
+              : close
+                ? 14.6
+                : spanNow;
       vertical = 2 * Math.atan(span / (2 * distance * clamp(aspect, 1.16, 2.12)));
       // Include high clearances as well as the patch of turf below them.
       vertical = Math.max(vertical, 2 * Math.atan((bz * 0.52 + 1.98) / distance));
@@ -73,6 +110,7 @@ function cameraOperator(camera: T.PerspectiveCamera) {
     camera.fov = clamp(T.MathUtils.radToDeg(vertical), 14, 100);
     camera.updateProjectionMatrix();
     camera.updateMatrixWorld();
+    return camera.position.distanceTo(target);
   };
 }
 
@@ -127,7 +165,7 @@ function contactShadows(scene: T.Scene, boots: T.Bone[], centres: T.Vector3[], s
   scene.add(shadows);
   const m = new T.Matrix4(),
     foot = new T.Vector3();
-  return (f: MatchFrame, actors: MatchActors) => {
+  return (f: MatchFrame, actors: MatchActors, intro: boolean) => {
     shadows.count = 0;
     const add = (x: number, z: number, r: number) =>
       shadows.setMatrixAt(shadows.count++, m.makeScale(r, 1, r * 0.76).setPosition(x, 0.018, z));
@@ -141,11 +179,15 @@ function contactShadows(scene: T.Scene, boots: T.Bone[], centres: T.Vector3[], s
     });
     // Tight, height-weighted occlusion follows each planted boot.
     boots.forEach((boot, j) => {
-      if (j < 44 && !f.coords[j >> 1]) return;
+      if (j < 44 ? !f.coords[j >> 1] : intro) return;
       foot.set(0, -0.078, 0.055);
       boot.localToWorld(foot);
       if (foot.y < 0.13) add(foot.x, foot.z, 0.42 * (1 - clamp(foot.y / 0.13, 0, 1)));
     });
+    if (intro) {
+      shadows.instanceMatrix.needsUpdate = true;
+      return;
+    }
     const o = actors.officials;
     add(o.refX, o.refY, 1.15);
     add(o.ar1X, -1.55, 1.15);
@@ -252,6 +294,8 @@ export async function createStadium(
     const spin = new T.Vector3(),
       targetBall = new T.Vector3();
     let lastRatio = 0;
+    let lastAngle: Angle | undefined;
+    let wasIntro = false;
     const intervals: number[] = [];
     let lastDraw = 0;
     const metrics = { fps: 0, p95: 0, nearFans: 0, draws: 0, triangles: 0, textureCount: 0, resolution: 1 };
@@ -268,7 +312,13 @@ export async function createStadium(
       if (disposed || width < 1 || height < 1) return [];
       try {
         const time = f.viewFrame / f.fps;
-        const dt = last < 0 || time < last || time - last > 0.7 || flip !== f.flip ? -1 : time - last;
+        const [minute, extra] = minuteParts(f.periods, f.fps, f.viewFrame);
+        const pulse = matchPulse(events, f.viewFrame, f.fps, minute + extra);
+        const angle = selectAngle(mode, f, pulse, opts, attendance?.attendance !== 0);
+        const intro = angle === "procession" || angle === "photo";
+        const cut = lastAngle !== angle;
+        lastAngle = angle;
+        const dt = (wasIntro && !intro) || last < 0 || time < last || time - last > 0.7 || flip !== f.flip ? -1 : time - last;
         last = time;
         flip = f.flip;
         const now = performance.now();
@@ -307,8 +357,12 @@ export async function createStadium(
         }
         ctx.setTransform(hudRatio, 0, 0, hudRatio, 0, 0);
         sun(time, f.bm, f.bym);
-        follow(mode, f, width / height, dt);
         players.step(f, actors, events, dt);
+        if (intro) lineUp(players.models, L, W, opts.intro!);
+        wasIntro = intro;
+        const special = specialShot(camera, angle, f, opts, pulse, players.models);
+        const focusDistance = special ?? follow(angle, f, width / height, cut ? -1 : dt, mode === "director", opts);
+        ball.visible = !intro;
         players.detail(camera, canvas.height);
         const { omega, age: spinAge, squash, axis } = ballResponse(f.moves, f.viewFrame, f.fps);
         if (omega && f.bz > 0.015) {
@@ -330,21 +384,22 @@ export async function createStadium(
         ball.scale.setScalar(radius / 0.119 / Math.sqrt(1 - squash));
         ball.scale[axis] *= (1 - squash) ** 1.5;
         ball.position.set(f.bm, radius + f.bz, f.bym);
-        const [minute, extra] = minuteParts(f.periods, f.fps, f.viewFrame);
-        const pulse = matchPulse(events, f.viewFrame, f.fps, minute + extra);
         staff.step(f, pulse, opts.warming);
         metrics.nearFans = crowd(time, pulse.reaction, pulse.age, camera, canvas.height, minute + extra, pulse.score.join(" – "), pulse);
-        pitchFx(f, mode === "touchline", players.boots);
-        shadow(f, actors);
-        heat(opts.heat, f.flip);
+        pitchFx(f, angle === "touchline" || angle === "follow" || angle === "portrait", players.boots);
+        shadow(f, actors, intro);
+        heat(special ? null : opts.heat, f.flip);
         weatherFx(time);
         renderer.info.reset();
-        lens.render(scene, mode, camera.position.distanceTo(targetBall), dt);
+        lens.render(scene, angle, focusDistance, cut ? -1 : dt);
         metrics.draws = renderer.info.render.calls;
         metrics.triangles = renderer.info.render.triangles;
         metrics.textureCount = renderer.info.memory.textures;
         metrics.resolution = governor.scale;
-        return drawOverlays(ctx, camera, f, actors, opts, people, colours);
+        if (special) ctx.clearRect(0, 0, width, height);
+        const hits = special ? [] : drawOverlays(ctx, camera, f, actors, opts, people, colours);
+        if (mode === "director") drawBroadcast(ctx, f, pulse, opts, [home, away], people, colours, match.stadium, angle);
+        return hits;
       } catch (error) {
         onError(error);
         return [];
