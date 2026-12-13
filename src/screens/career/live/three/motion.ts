@@ -16,8 +16,16 @@ export function footCycle(phase: number, length: number, run: number) {
   return stepPose(phase, length, strideShape(defaultStyle, run));
 }
 
+const legLength = 0.87;
+export const contactReach = 0.852;
+const fullExtension = legLength * 0.9995;
+const margin = fullExtension - contactReach;
 export function legAngles(z: number, y: number, pitch: number) {
-  const bend = 2 * Math.acos(Math.max(0.09, Math.min(0.9995, Math.hypot(z, y) / 0.87)));
+  // Ease into extension over the last 18 mm. A hard stop here gives
+  // the knee very high angular velocity just before it locks.
+  const length = Math.hypot(z, y);
+  const extension = length < contactReach ? length : fullExtension - margin * Math.exp((contactReach - length) / margin);
+  const bend = 2 * Math.acos(Math.max(0.09, extension / legLength));
   const hip = -Math.atan2(z, y) - bend / 2;
   return { hip, knee: bend, ankle: pitch - hip - bend };
 }

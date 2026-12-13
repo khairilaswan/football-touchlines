@@ -2,7 +2,7 @@ import { isBallImpact, moveFrame } from "../tracking";
 import * as T from "three";
 import type { MatchMove } from "../../../../types";
 import type { MatchFrame } from "../matchFrame";
-import { ease, legAngles } from "./motion";
+import { contactReach, ease, legAngles } from "./motion";
 
 const { clamp, lerp } = T.MathUtils;
 const down = new T.Vector3(0, -1, 0);
@@ -181,8 +181,10 @@ export function bootTarget(
     impact.z - Math.cos(yaw) * forward - Math.sin(yaw) * inside,
   );
   delta.setFromMatrixPosition(hip.matrixWorld).sub(out);
-  const length = delta.length(),
-    reach = 0.865 * hip.scale.y * scale;
+  // Shift the pelvis so the boot can hit its target before the knee
+  // starts easing into full extension.
+  const length = delta.length();
+  const reach = contactReach * hip.scale.y * scale;
   if (length <= reach || weight <= 0) return;
   delta.multiplyScalar((length - reach) / length).clampLength(0, 0.265);
   delta.y = clamp(delta.y, 0, 0.148);

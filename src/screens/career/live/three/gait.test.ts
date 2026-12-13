@@ -5,6 +5,7 @@ import type { MatchMove } from "../../../../types";
 import { armCycle, movementStyle, runs, stepPose, strideShape, supportLength, walks } from "./gait";
 import { strikePose, techniqueFor, techniques } from "./kicks";
 import { Plant } from "./ik";
+import { legAngles, contactReach } from "./motion";
 import { identity, fitRig } from "./identity";
 import { athleteGeometry, skeleton } from "./athlete";
 import { followPath } from "./procession";
@@ -123,4 +124,17 @@ test("walkout poses are deterministic on a seek and both legs remain connected a
   rig.dispose();
   mesh.geometry.dispose();
   mesh.material.dispose();
+});
+
+test("knee extension slows progressively without changing a reachable contact", () => {
+  const bend = (d: number) => legAngles(0, d, 0).knee;
+  assert.ok(Math.abs(0.87 * Math.cos(bend(contactReach) / 2) - contactReach) < 1e-7);
+  const step = 0.001;
+  let previous = bend(contactReach);
+  for (let n = 1; n <= 70; n++) {
+    const current = bend(contactReach + n * step);
+    assert.ok(current < previous && previous - current < 0.014 && current > 0);
+    previous = current;
+  }
+  assert.ok(bend(0.92) - bend(0.921) < 0.002);
 });

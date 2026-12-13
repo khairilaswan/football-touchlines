@@ -48,31 +48,28 @@ export function touchline(
     mesh.receiveShadow = budget.detail > 0;
     scene.add(mesh);
     models.push(mesh);
-    function pose(x: number, z: number, yaw: number, t: number, seat: number, stride: number, lift: number, look = 0, hold = 0) {
-      const phase = t * 9.3 + profile.offset;
-      const gait = stride * sin(phase);
-      const y = T.MathUtils.lerp(0.979 * profile.scale, 0.627, seat) + 0.045 * Math.abs(gait);
+    function pose(x: number, z: number, yaw: number, t: number, seat: number, lift: number, look = 0, hold = 0) {
+      const y = T.MathUtils.lerp(0.979 * profile.scale, 0.627, seat);
       root.position.set(x, y, z);
       mesh.boundingSphere!.center.copy(root.position);
       root.rotation.y = yaw;
-      spine.rotation.set(0.035 + 0.1 * seat + 0.13 * stride, 0.055 * sin(t + profile.offset), 0.05 * gait);
+      spine.rotation.set(0.035 + 0.1 * seat, 0.055 * sin(t + profile.offset), 0);
       head.rotation.set(-0.05 + 0.055 * sin(t * 1.2 + profile.offset), T.MathUtils.clamp(look, -0.89, 0.89), 0);
       for (const i of [3, 9]) {
         const side = i === 3 ? -1 : 1;
-        const step = gait * side;
-        b[i].rotation.set(-1.48 * seat - 0.52 * step - 0.23 * stride, 0, 0.047 * side);
+        b[i].rotation.set(-1.48 * seat, 0, 0.047 * side);
         b[i + 5].rotation.set(0, 0, 0);
         b[side === 1 ? 21 : 20].rotation.x = 0;
-        b[i + 1].rotation.x = 1.44 * seat + stride * (0.5 + 0.43 * cos(phase) * side);
-        b[i + 2].rotation.x = -0.18 * stride;
+        b[i + 1].rotation.x = 1.44 * seat;
+        b[i + 2].rotation.set(0, 0, 0);
         b[i + 3].rotation.set(
-          -0.28 * seat + 0.63 * step - 0.93 * hold - (player ? 1.86 * lift : 0),
+          -0.28 * seat - 0.93 * hold - (player ? 1.86 * lift : 0),
           0.17 * side,
           side * (0.14 + lift * (player ? 0.041 : 2.41 + 0.17 * sin(t * 6 + profile.offset))),
         );
-        b[i + 4].rotation.x = -0.25 - 0.65 * seat - 0.81 * stride - 0.89 * hold - (player ? 0.92 * lift : 0);
+        b[i + 4].rotation.x = -0.25 - 0.65 * seat - 0.89 * hold - (player ? 0.92 * lift : 0);
       }
-      animate(t, profile.offset, stride, 0, 0, lift > 0.5, false, 0);
+      animate(t, profile.offset, 0, 0, 0, lift > 0.5, false, 0);
     }
     return { mesh, pose, profile, animate };
   }
@@ -81,7 +78,7 @@ export function touchline(
     updates.push((f, p, t) => {
       const { x, z } = coachPosition(L, W, i, t);
       const reacts = p.reaction === i ? p.energy : 0.09 * p.energy;
-      coach.pose(x, z, PI, t, 0, 0, reacts, Math.atan2(x - f.bm, z - f.bym), 0.23 + 0.22 * sin(t * 0.64));
+      coach.pose(x, z, PI, t, 0, reacts, Math.atan2(x - f.bm, z - f.bym), 0.23 + 0.22 * sin(t * 0.64));
     });
     // Never infer a future substitution from a saved replay.
     team.bench.slice(0, 15).forEach((player, index) => {
@@ -118,7 +115,6 @@ export function touchline(
             PI,
             t,
             1 - stand,
-            0,
             stand * (0.45 + 0.53 * enthusiasm),
             Math.atan2(x - f.bm, W + 4 - f.bym),
           );
@@ -130,12 +126,12 @@ export function touchline(
     const gear = new Blocks();
     for (const x of [L * 0.16, L * 0.84]) {
       const marshal = person("#e6fa31", trim);
-      updates.push((_, __, t) => marshal.pose(x, -6.6, PI, t, 0, 0, 0, 0.42 * sin(0.65 * t + x)));
+      updates.push((_, __, t) => marshal.pose(x, -6.6, PI, t, 0, 0, 0.42 * sin(0.65 * t + x)));
       const attendant = person("#15949c", trim);
       const spare = new T.Mesh(new T.SphereGeometry(0.112, 12, 8), new T.MeshLambertMaterial({ color: 0xfafaf2 }));
       spare.position.set(x + 0.38, 0.112, -3.42);
       scene.add(spare);
-      updates.push((f, _, t) => attendant.pose(x, -3.6, 0, t, 0, 0, 0, Math.atan2(f.bm - x, f.bym + 3.6)));
+      updates.push((f, _, t) => attendant.pose(x, -3.6, 0, t, 0, 0, Math.atan2(f.bm - x, f.bym + 3.6)));
     }
     for (const x of [-3.65, L + 3.65]) {
       for (const z of [W * 0.24, W * 0.76]) {
@@ -157,7 +153,7 @@ export function touchline(
         scene.add(camera);
         updates.push((f, _, t) => {
           const yaw = Math.atan2(f.bm - x, f.bym - z);
-          press.pose(x, z, yaw, t, 1, 0, 0, 0, 1);
+          press.pose(x, z, yaw, t, 1, 0, 0, 1);
           camera.position.set(x + 0.33 * sin(yaw), 1.27, z + 0.33 * cos(yaw));
           camera.lookAt(f.bm, f.bz + 0.61, f.bym);
         });

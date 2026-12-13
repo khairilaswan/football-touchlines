@@ -322,7 +322,7 @@ export function buildPlayers(
           0.12 * effort +
           0.044 * drive +
           0.22 * ready -
-          0.16 * kick -
+          (0.045 + 0.095 * effort) * kick -
           0.055 * arms,
         0.4 * twist + 0.14 * swing - (contact?.twist ?? 0) * kick * kickingSide * 0.38,
         -reachSide + 0.46 * roll - 0.11 * bank * effort + 0.058 * swing + 0.16 * kick * kickingSide,
@@ -427,7 +427,11 @@ export function buildPlayers(
           booking.material.color.setHex(recentCardEv?.kind.type === "red" ? 0xef2a19 : 0xffda00);
         }
         const cycle = armCycle(angle + running * 0.48, shape, side, movement.asymmetry * preferred);
-        const arm = cycle.pitch * drive * profile.swing * (1 - 0.3 * strain) * (1 - 0.78 * kick);
+        // Keep shoulder extension relative to the ground. Torso lean and
+        // a strong backswing would otherwise put the elbow above the shoulder.
+        const pump = cycle.pitch * drive * profile.swing * (1 - 0.3 * strain) * (1 - 0.78 * kick);
+        const leanCompensation = clamp(spine.rotation.x + chest.rotation.x, -0.12, 0.58) * 0.8 * running;
+        const arm = (pump > 0.69 ? 0.69 + 0.23 * Math.tanh((pump - 0.69) / 0.23) : pump) - leanCompensation;
         const counter = (contact?.counter ?? 0) * kick;
         const braceArm = strikeFoot ? 0.28 : 1;
         const settle = sin(breath * 2 * PI + side * 0.7) * (1 - drive);
@@ -436,7 +440,7 @@ export function buildPlayers(
         shoulder.rotation.set(
           armPitch +
             lerp(
-              0.055 + arm + 0.035 * settle + 0.36 * running - 0.19 * ready + (strikeFoot ? 0.32 : -0.42) * counter,
+              0.055 + arm + 0.035 * settle + 0.3 * running - 0.19 * ready + (strikeFoot ? 0.32 : -0.42) * counter,
               -0.27 * dive,
               liftArm,
             ),
@@ -460,7 +464,7 @@ export function buildPlayers(
           shoulder.rotation.z = lerp(shoulder.rotation.z, side * 2.97, throwing);
           elbow.rotation.x = lerp(elbow.rotation.x, -0.9 + 0.72 * forward, throwing);
         }
-        wrist.rotation.set(-0.075 - 0.08 * effort + cycle.wrist * drive, 0, side * 0.05 * settle);
+        wrist.rotation.set(-0.075 + cycle.wrist * drive, side * 0.14 * running, side * (0.05 * settle - 0.1 * running));
         if (glove || holding) {
           const hold = holding
             ? 1
