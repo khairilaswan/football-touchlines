@@ -3117,6 +3117,7 @@ fn delegate_week_inner(world: &World, career: &mut Career, send_inbox: bool) {
     };
 
     let mut hourly = hourly_preset(key).unwrap();
+    let current_sp: usize = hourly.iter().flatten().filter(|s| **s == Session::SetPieces).count();
     let mut tweaks: Vec<(u8, u8)> = Vec::new();
     let mut reasons: Vec<String> = Vec::new();
 
@@ -3136,7 +3137,6 @@ fn delegate_week_inner(world: &World, career: &mut Career, send_inbox: bool) {
     };
 
     // 1. Set-piece protection: ensure at least 2 set-piece hours if under-drilled.
-    let current_sp: usize = hourly.iter().flatten().filter(|s| **s == Session::SetPieces).count();
     if (set_pieces_drilled < 2 || drilled.set_pieces < 0.78) && current_sp < 2 {
         if apply_swap(3, 6, Session::SetPieces) || apply_swap(1, 6, Session::SetPieces) {
             reasons.push("boosted Set pieces".into());
