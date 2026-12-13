@@ -291,7 +291,8 @@ export default function MatchScreen({
   useCrowd({
     track: replay ?? undefined, fps: replay?.fps, events: outcome.events, notes: outcome.notes, frame,
     minute: replay ? minuteParts(replay.periods, replay.fps, frame)[0] : 0,
-    playing: !!replay && playing, quiet: !replay, ended: false, fast: speed >= 16,
+    playing: !!replay && playing, quiet: !replay, ended: false, speed,
+    lastFrame: replay ? total - 1 : undefined,
     volume, muted: muted || !replay,
   });
 

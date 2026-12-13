@@ -1,39 +1,9 @@
-/**
- * Stadium crowd audio powered by royalty-free stadium recordings
- * (`public/audio/crowd/*.ogg`), dynamically mixed with Web Audio for:
- * - multi-layer phase-drifting stadium atmosphere (eliminating obvious loop repetition),
- * - distinct home-goal roar vs. away-goal (home stunned silence + travelling cheer),
- * - granular reactive triggers (home ball-steals, decisions against home side,
- *   set-piece anticipation, woodwork gasps, VAR drama, late close-game tension),
- * - subtle on-pitch micro-SFX (leather kick thud, woodwork clang, net swish, referee whistle).
- */
+import { getSlotConfig, loadCustomClip, loadMatchSoundConfig, type SoundOccasion } from "./matchSoundConfig";
+import { reactions, TakeRotation, type CrowdMoment, type PitchSfx, type StemKey } from "./matchTakes";
+import { effects, PitchSounds, type WhistleCall } from "./pitchSounds";
+export type { CrowdMoment, PitchSfx } from "./matchTakes";
 
-export type CrowdMoment =
-  | "goal_home"
-  | "goal_away"
-  | "chance_home"
-  | "chance_away"
-  | "save"
-  | "card"
-  | "red"
-  | "kickoff"
-  | "half_time"
-  | "full_time"
-  | "sub"
-  | "injury"
-  | "var_check"
-  | "var_roar"
-  | "var_boo"
-  | "steal_home"
-  | "decision_against_home"
-  | "set_piece_home"
-  | "woodwork"
-  | "penalty_home"
-  | "penalty_away";
-
-export type PitchSfx = "kick" | "post" | "net";
-
-type StemKey = "ambient" | "goal_home" | "goal_away" | "chance" | "boo" | "applause";
+export const matchSoundTakes = { ...reactions, ...effects };
 
 const STEM_BASE: Record<StemKey, string> = {
   ambient: "/audio/crowd/ambient",
@@ -87,14 +57,13 @@ function loadStem(c: AudioContext, key: StemKey): Promise<AudioBuffer | null> {
   const p = fetchDecode(c, base + first)
     .then((decoded) => decoded ?? fetchDecode(c, base + second))
     .then((decoded) => {
+      loadingCache.delete(key);
       if (decoded) decodedCache.set(key, decoded);
       return decoded;
     });
   loadingCache.set(key, p);
   return p;
 }
-
-import { getSlotConfig, loadCustomClip, loadMatchSoundConfig, type SoundOccasion } from "./matchSoundConfig";
 
 const customDecodedCache = new Map<SoundOccasion, AudioBuffer | null>();
 
@@ -132,444 +101,341 @@ export function stopAllCrowds() {
   for (const c of [...live]) c.stop();
 }
 
+// Limit repeat cues even when several events arrive on the same frame.
+const spacing: Partial<Record<SoundOccasion, number>> = {
+  chance_home: 1.4,
+  chance_away: 1.4,
+  steal_home: 3.5,
+  decision_against_home: 2.2,
+  set_piece_home: 3,
+  save: 1.2,
+  var_roar: 0.5,
+  var_boo: 0.5,
+  sfx_kick: 0.075,
+};
+const bigMoments: CrowdMoment[] = ["goal_home", "goal_away", "half_time", "full_time", "red", "penalty_home", "penalty_away"];
+// Keep rare cues (especially period boundaries) rotating across matches in
+// the same session. Studio previews should never change the next match.
+const matchRotation = new TakeRotation();
+const previewRotation = new TakeRotation();
+
 export class Crowd {
-  private c: AudioContext;
-  private out: GainNode;
-  private bed: GainNode;
-  private bedSrcs: AudioBufferSourceNode[] = [];
-  private lfos: OscillatorNode[] = [];
-  private volume: number;
-  private awayShare: number;
-  private atmosphere: number;
+  private c = audio();
+  private out = this.c.createGain();
+  private bed = this.c.createGain();
+  private limiter = this.c.createDynamicsCompressor();
+  private pitch = new PitchSounds(this.c, this.out);
+  private cfg = loadMatchSoundConfig();
+  private sources = new Set<AudioBufferSourceNode>();
+  private last = new Map<string, number>();
+  private loop?: AudioBufferSourceNode;
+  private bedBuffer?: AudioBuffer;
+  private nextBed = 0;
+  private nextSwell = this.c.currentTime + 8 + Math.random() * 7;
   private tension = 0;
   private cauldron = 0;
   private duckUntil = 0;
-  private nextSwellAt = 0;
-  private lastMomentAt = new Map<string, number>();
+  private duckLevel = 0;
   private hushed = false;
-  private timer: number;
   private stopped = false;
-  private noiseBuf: AudioBuffer;
+  private timer?: number;
 
-  /**
-   * @param volume Master crowd volume (0..1)
-   * @param awayShare Fraction of travelling away supporters (0..1)
-   * @param atmosphere Intensity multiplier (1.0 normal .. 1.35 derby/cup final cauldron)
-   */
-  constructor(volume: number, awayShare = 0.08, atmosphere = 1.0) {
-    this.c = audio();
+  constructor(
+    private volume: number,
+    private awayShare = 0.08,
+    private atmosphere = 1,
+    private preview?: { id: SoundOccasion; index: number },
+  ) {
     live.add(this);
-    this.volume = volume;
     this.awayShare = Math.min(0.65, Math.max(0.04, awayShare));
     this.atmosphere = Math.min(1.4, Math.max(0.85, atmosphere));
-    this.out = this.c.createGain();
-    this.out.gain.value = 0;
-    this.out.connect(this.c.destination);
-    this.bed = this.c.createGain();
-    const cfg = loadMatchSoundConfig();
-    const ambSlot = getSlotConfig(cfg, "ambient");
-    this.bed.gain.value = ambSlot.muted ? 0 : 0.46 * this.atmosphere * cfg.mix.ambientGain * ambSlot.volume;
-    this.bed.connect(this.out);
+    // Keep headroom for a shot, net ripple and two stands cheering together.
+    this.limiter.threshold.value = -6;
+    this.limiter.knee.value = 6;
+    this.limiter.ratio.value = 8;
+    this.limiter.attack.value = 0.004;
+    this.limiter.release.value = 0.19;
+    this.bed.connect(this.out).connect(this.limiter).connect(this.c.destination);
+    this.out.gain.value = volume * this.cfg.mix.masterGain;
+    if (preview) return;
 
-    // Pre-generate 0.5s white noise buffer for subtle pitch micro-SFX (kick/net).
-    const sr = this.c.sampleRate;
-    this.noiseBuf = this.c.createBuffer(1, Math.floor(sr * 0.5), sr);
-    const data = this.noiseBuf.getChannelData(0);
-    for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1;
-
-    this.nextSwellAt = this.c.currentTime + 8 + Math.random() * 7;
-
-    // Preload all royalty-free stems (or custom ambient clip if uploaded) and start a two-layer
-    // phase-drifting ambient bed so the stadium atmosphere breathes organically.
-    void loadCustomBuffer(this.c, "ambient").then((customAmb) => {
-      if (customAmb && !this.stopped && this.bedSrcs.length === 0) {
-        this.startAmbientLayers(customAmb);
-      }
-    });
-    (Object.keys(STEM_BASE) as StemKey[]).forEach((k) => {
-      void loadStem(this.c, k).then((buf) => {
-        if (k === "ambient" && buf && !this.stopped && this.bedSrcs.length === 0 && !ambSlot.customName) {
-          this.startAmbientLayers(buf);
-        }
-      });
-    });
-
-    this.out.gain.setTargetAtTime(volume * cfg.mix.masterGain, this.c.currentTime, 0.8);
-
-    // Tension settles smoothly while respecting active ducking windows (`duckUntil`),
-    // and triggers subtle organic stadium swells so the crowd feels genuinely alive.
+    this.bed.gain.value = 0;
+    window.addEventListener("fsw-match-sound-changed", this.sync);
+    for (const key of Object.keys(STEM_BASE) as StemKey[]) void loadStem(this.c, key);
+    void this.startBed();
     this.timer = window.setInterval(() => {
-      if (this.stopped) return;
-      this.tension *= 0.89;
-      const t = this.c.currentTime;
-      if (t >= this.duckUntil) {
-        const target = (0.42 + 0.34 * this.tension + this.cauldron) * this.atmosphere;
-        this.bed.gain.setTargetAtTime(target, t, 0.48);
-      }
-      if (!this.hushed && t >= this.duckUntil && t >= this.nextSwellAt && this.volume > 0.02) {
-        this.nextSwellAt = t + 10 + Math.random() * 11;
-        const pick = Math.random();
-        if (pick < 0.55) {
-          // Distant terrace chant/murmur variation
-          this.playStem("ambient", 0.16 * this.atmosphere, 0.91 + Math.random() * 0.16, Math.random() * 8, 4.5, 1.1);
-        } else {
-          // Sporadic stand ripple / scattered applause
-          this.playStem("applause", 0.14 * this.atmosphere, 0.92 + Math.random() * 0.14, Math.random() * 1.4, 2.4, 0.7);
-        }
-      }
-    }, 450);
+      this.tension *= 0.91;
+      this.updateBed();
+    }, 350);
   }
 
-  private startAmbientLayers(buf: AudioBuffer) {
-    const dur = Math.max(0.5, buf.duration);
-    const configs = [
-      { rate: 0.968, offset: Math.random() * dur, filterFreq: 2200, baseGain: 0.56, lfoHz: 0.043, lfoDepth: 0.09 },
-      { rate: 1.033, offset: (Math.random() * dur + dur * 0.47) % dur, filterFreq: 3400, baseGain: 0.48, lfoHz: 0.069, lfoDepth: 0.08 },
-    ];
-    for (const cfg of configs) {
-      const src = this.c.createBufferSource();
-      src.buffer = buf;
-      src.loop = true;
-      src.playbackRate.value = cfg.rate;
-
-      const filter = this.c.createBiquadFilter();
-      filter.type = "lowpass";
-      filter.frequency.value = cfg.filterFreq;
-      filter.Q.value = 0.6;
-
-      const g = this.c.createGain();
-      g.gain.value = cfg.baseGain;
-
-      const lfo = this.c.createOscillator();
-      lfo.type = "sine";
-      lfo.frequency.value = cfg.lfoHz;
-      const depth = this.c.createGain();
-      depth.gain.value = cfg.lfoDepth;
-      lfo.connect(depth).connect(g.gain);
-
-      src.connect(filter).connect(g).connect(this.bed);
-      src.start(0, cfg.offset % Math.max(0.2, dur - 0.5));
-      lfo.start();
-      this.bedSrcs.push(src);
-      this.lfos.push(lfo);
+  private sync = () => {
+    const prev = getSlotConfig(this.cfg, "ambient");
+    this.cfg = loadMatchSoundConfig();
+    this.setVolume(this.volume);
+    const slot = getSlotConfig(this.cfg, "ambient");
+    if (slot.customName !== prev.customName || slot.pitch !== prev.pitch) {
+      this.bedBuffer = undefined;
+      this.nextBed = 0;
+      this.bed.disconnect();
+      this.bed = this.c.createGain();
+      this.bed.connect(this.out);
+      if (this.loop) this.loop.stop();
+      this.loop = undefined;
+      void this.startBed();
     }
+    this.updateBed();
+  };
+
+  private async startBed() {
+    const dest = this.bed;
+    const slot = getSlotConfig(this.cfg, "ambient");
+    const clip = slot.customName && (await loadCustomBuffer(this.c, "ambient"));
+    const buffer = clip || (await loadStem(this.c, "ambient"));
+    if (!buffer || this.stopped || dest !== this.bed) return;
+    if (clip) {
+      this.loop = this.source(clip, slot.pitch);
+      this.loop.loop = true;
+      this.loop.connect(dest);
+      this.loop.start();
+    } else {
+      this.bedBuffer = buffer;
+    }
+    this.updateBed();
+  }
+
+  private updateBed() {
+    const now = this.c.currentTime;
+    const slot = getSlotConfig(this.cfg, "ambient");
+    const level = now < this.duckUntil ? this.duckLevel : 0.42 + this.tension * 0.34 + this.cauldron;
+    const gain = slot.muted ? 0 : this.cfg.mix.ambientGain * slot.volume * this.atmosphere;
+    this.bed.gain.setTargetAtTime(gain * level, now, now < this.duckUntil || !gain ? 0.11 : 0.43);
+    if (!this.bedBuffer || !gain || !this.volume) return;
+    // Overlap irregular slices of the quieter part of the terrace recording.
+    // Schedule ahead on the audio clock to avoid gaps between timer ticks.
+    if (now + 1 >= this.nextBed) {
+      const offsets = [0.1, 4.2, 8, 1.8, 6];
+      const offset = offsets[matchRotation.next("terrace", offsets.length)] + Math.random() * 0.36;
+      const rate = (0.96 + Math.random() * 0.08) * slot.pitch;
+      const length = Math.min(5.8 + Math.random() * 2.3, 15.3 - offset);
+      const start = Math.max(now, this.nextBed);
+      this.cut(this.bedBuffer, this.bed, start, offset, length, rate, 1, Math.random() * 0.36 - 0.18, 1.1, 1.1);
+      this.nextBed = start + length / rate - 1.1;
+    }
+    if (!this.hushed && now >= this.duckUntil && now >= this.nextSwell) {
+      this.nextSwell = now + 10 + Math.random() * 12;
+      this.arrange("ambient", this.pick("ambient"), 1, slot.pitch, this.bed);
+    }
+  }
+
+  private duck(seconds: number, deep = false) {
+    if (!this.cfg.mix.ducking) return;
+    this.duckUntil = this.c.currentTime + seconds;
+    const normal = 0.42 + this.tension * 0.34 + this.cauldron;
+    this.duckLevel = normal * (1 - this.cfg.mix.ducking) ** (deep ? 2 : 1.5);
+    if (!this.preview) this.updateBed();
   }
 
   setVolume(v: number) {
     if (this.stopped) return;
     this.volume = v;
-    if (this.c.state === "suspended" && v > 0) void this.c.resume();
-    this.out.gain.setTargetAtTime(this.hushed ? v * 0.3 : v, this.c.currentTime, 0.25);
+    if (v && this.c.state === "suspended") void this.c.resume();
+    this.out.gain.setTargetAtTime(v * this.cfg.mix.masterGain * (this.hushed ? 0.3 : 1), this.c.currentTime, v ? 0.15 : 0.02);
   }
 
-  /** Raises baseline atmosphere slightly in tense late-match situations. */
+  isFast(speed: number) {
+    return speed > this.cfg.mix.fastCutoff;
+  }
+
   setMatchContext(minute: number, scoreDiff: number) {
-    if (minute >= 75 && Math.abs(scoreDiff) <= 1) {
-      this.cauldron = 0.14;
-    } else if (minute >= 60 && Math.abs(scoreDiff) <= 1) {
-      this.cauldron = 0.06;
-    } else {
-      this.cauldron = 0;
-    }
+    this.cauldron = Math.abs(scoreDiff) > 1 ? 0 : minute >= 75 ? 0.14 : minute >= 60 ? 0.06 : 0;
   }
 
-  /** Quieter while paused or watching a replay; back up when play resumes. */
   hush(on: boolean) {
-    if (this.stopped) return;
     this.hushed = on;
-    this.out.gain.setTargetAtTime(on ? this.volume * 0.3 : this.volume, this.c.currentTime, 0.45);
+    this.setVolume(this.volume);
   }
 
-  private playStem(key: StemKey, gain: number, playbackRate = 1.0, offset = 0, duration?: number, fadeIn = 0.08) {
-    if (this.stopped) return;
-    const play = (buf: AudioBuffer | null) => {
-      if (!buf || this.stopped) return;
-      const t = this.c.currentTime;
-      const src = this.c.createBufferSource();
-      src.buffer = buf;
-      src.playbackRate.value = playbackRate;
-      const startOff = Math.min(offset, Math.max(0, buf.duration - 0.25));
-      const rawDur = duration !== undefined ? Math.min(duration, Math.max(0.15, buf.duration - startOff)) : Math.max(0.15, buf.duration - startOff);
-      const realDur = rawDur / Math.max(0.5, playbackRate);
-      const attack = Math.min(fadeIn, realDur * 0.32);
-      const release = Math.min(0.32, realDur * 0.32);
-
-      const g = this.c.createGain();
-      g.gain.setValueAtTime(0.0001, t);
-      g.gain.linearRampToValueAtTime(gain, t + attack);
-      // Smooth fade-out before clip end so stems never click or pop.
-      const fadeStart = Math.max(t + attack + 0.02, t + realDur - release);
-      g.gain.setValueAtTime(gain, fadeStart);
-      g.gain.linearRampToValueAtTime(0.0001, t + realDur);
-
-      src.connect(g).connect(this.out);
-      if (duration !== undefined) {
-        src.start(t, startOff, rawDur);
-      } else {
-        src.start(t, startOff);
-      }
-    };
-    const cached = decodedCache.get(key);
-    if (cached) play(cached);
-    else void loadStem(this.c, key).then(play);
-  }
-
-  /** Temporarily ducks the home stadium bed (e.g. stunned silence on an away goal). */
-  private duckBed(level: number, holdSeconds: number) {
-    const t = this.c.currentTime;
-    this.duckUntil = Math.max(this.duckUntil, t + holdSeconds);
-    this.bed.gain.cancelScheduledValues(t);
-    this.bed.gain.setTargetAtTime(level * this.atmosphere, t, 0.14);
-    this.bed.gain.setTargetAtTime(0.44 * this.atmosphere, t + holdSeconds, 0.85);
-  }
-
-  private playCustomBuffer(buf: AudioBuffer, gain: number, rate = 1) {
-    if (this.stopped) return;
-    const t = this.c.currentTime;
+  private source(buf: AudioBuffer, rate: number) {
     const src = this.c.createBufferSource();
     src.buffer = buf;
-    src.playbackRate.value = Math.max(0.5, Math.min(2, rate));
-    const g = this.c.createGain();
-    g.gain.setValueAtTime(Math.max(0.0001, gain), t);
-    src.connect(g).connect(this.out);
-    src.start(t);
+    src.playbackRate.value = rate;
+    this.sources.add(src);
+    src.onended = () => this.sources.delete(src);
+    return src;
   }
 
-  /** Subtle Web Audio micro-SFX for leather strikes, post clangs, and net swishes. */
-  sfx(kind: PitchSfx) {
-    if (this.stopped || this.hushed || this.volume <= 0.02) return;
-    const cfg = loadMatchSoundConfig();
-    const slotId: SoundOccasion = kind === "kick" ? "sfx_kick" : kind === "post" ? "sfx_post" : "sfx_net";
-    const slot = getSlotConfig(cfg, slotId);
-    if (slot.muted || cfg.mix.sfxGain <= 0.01) return;
-    if (slot.cooldownMs > 0 && !this.cooledDown(`slot:${slotId}`, slot.cooldownMs / 1000)) return;
-    const gainScale = cfg.mix.sfxGain * slot.volume;
-    if (slot.customName) {
-      void loadCustomBuffer(this.c, slotId).then((buf) => {
-        if (buf) this.playCustomBuffer(buf, 0.7 * gainScale, slot.pitch);
-      });
-      return;
-    }
-    const t = this.c.currentTime;
-    if (kind === "kick") {
-      // Leather thump: short pitch-dropped sine + soft low-passed transient.
-      const osc = this.c.createOscillator();
-      osc.type = "sine";
-      osc.frequency.setValueAtTime(125 * slot.pitch, t);
-      osc.frequency.exponentialRampToValueAtTime(44 * slot.pitch, t + 0.065);
-      const g = this.c.createGain();
-      g.gain.setValueAtTime(0.0001, t);
-      g.gain.linearRampToValueAtTime(0.22 * gainScale, t + 0.006);
-      g.gain.exponentialRampToValueAtTime(0.0001, t + 0.085);
-      osc.connect(g).connect(this.out);
-      osc.start(t);
-      osc.stop(t + 0.09);
-    } else if (kind === "post") {
-      // Metallic goalpost clang: inharmonic partials decaying crisply.
-      for (const [freq, amp] of [
-        [520, 0.16],
-        [815, 0.11],
-        [1290, 0.07],
-      ] as const) {
-        const osc = this.c.createOscillator();
-        osc.type = "triangle";
-        osc.frequency.setValueAtTime(freq * slot.pitch, t);
-        const g = this.c.createGain();
-        g.gain.setValueAtTime(amp * gainScale, t);
-        g.gain.exponentialRampToValueAtTime(0.0001, t + 0.42);
-        osc.connect(g).connect(this.out);
-        osc.start(t);
-        osc.stop(t + 0.45);
+  private cut(
+    buf: AudioBuffer,
+    dest: AudioNode,
+    t: number,
+    off: number,
+    length: number,
+    rate: number,
+    level: number,
+    pan: number,
+    attack: number,
+    release = 0.35,
+  ) {
+    const raw = Math.min(length, buf.duration - off);
+    if (raw <= 0 || !level) return;
+    const duration = raw / rate;
+    const src = this.source(buf, rate);
+    const env = this.c.createGain();
+    env.gain.setValueAtTime(0, t);
+    env.gain.linearRampToValueAtTime(level, t + Math.min(attack, duration * 0.33));
+    env.gain.setValueAtTime(level, t + duration - Math.min(release, duration * 0.33));
+    env.gain.linearRampToValueAtTime(0, t + duration);
+    const panner = this.c.createStereoPanner();
+    panner.pan.value = pan;
+    src.connect(env).connect(panner).connect(dest);
+    src.start(t, off, raw);
+  }
+
+  private pick(id: SoundOccasion) {
+    if (this.preview?.id === id) return this.preview.index;
+    return (this.preview ? previewRotation : matchRotation).next(id, matchSoundTakes[id].length);
+  }
+
+  private arrange(id: CrowdMoment | "ambient", index: number, gain: number, pitch: number, dest: AudioNode = this.out) {
+    const layers = reactions[id][index].layers;
+    const play = () => {
+      if (this.stopped) return;
+      const now = this.c.currentTime;
+      for (const l of layers) {
+        const buf = decodedCache.get(l.stem);
+        if (!buf) continue;
+        const rate = pitch * l.rate * (this.preview ? 1 : 0.98 + Math.random() * 0.04);
+        const off = l.offset + (this.preview ? 0 : Math.random() * 0.045);
+        this.cut(buf, dest, now + l.delay, off, l.length, rate, gain * l.gain, l.pan, l.attack);
       }
-    } else if (kind === "net") {
-      // Crisp net ripple swish.
-      const src = this.c.createBufferSource();
-      src.buffer = this.noiseBuf;
-      const bp = this.c.createBiquadFilter();
-      bp.type = "bandpass";
-      bp.frequency.setValueAtTime(1650 * slot.pitch, t);
-      bp.Q.value = 1.4;
-      const g = this.c.createGain();
-      g.gain.setValueAtTime(0.0001, t);
-      g.gain.linearRampToValueAtTime(0.18 * gainScale, t + 0.03);
-      g.gain.exponentialRampToValueAtTime(0.0001, t + 0.24);
-      src.connect(bp).connect(g).connect(this.out);
-      src.start(t, 0, 0.26);
-    }
+    };
+    if (layers.every((l) => decodedCache.has(l.stem))) play();
+    else void Promise.all(layers.map((l) => loadStem(this.c, l.stem))).then(play);
   }
 
-  /** The referee's whistle: `blasts` short peeps, or one long one. One call
-   * blows the whistle once: a second call within a second (a foul and the
-   * card that follows it, say) is the same blast and stays silent. */
-  whistle(blasts: number, long = false) {
-    if (this.stopped) return;
-    if (!this.cooledDown("whistle", 1.0)) return;
-    const cfg = loadMatchSoundConfig();
-    const slot = getSlotConfig(cfg, "sfx_whistle");
-    if (slot.muted || cfg.mix.sfxGain <= 0.01) return;
-    const gainScale = cfg.mix.sfxGain * slot.volume;
-    if (slot.customName) {
-      void loadCustomBuffer(this.c, "sfx_whistle").then((buf) => {
-        if (buf) this.playCustomBuffer(buf, 0.75 * gainScale, slot.pitch);
-      });
-      return;
-    }
-    const t0 = this.c.currentTime;
-    for (let b = 0; b < blasts; b++) {
-      const t = t0 + b * 0.42;
-      const len = long && b === blasts - 1 ? 0.85 : 0.25;
-      const o = this.c.createOscillator();
-      o.type = "triangle";
-      o.frequency.value = 2880 * slot.pitch;
-      const lfo = this.c.createOscillator();
-      lfo.frequency.value = 29;
-      const depth = this.c.createGain();
-      depth.gain.value = 135;
-      lfo.connect(depth).connect(o.frequency);
-      const g = this.c.createGain();
-      g.gain.setValueAtTime(0.0001, t);
-      g.gain.exponentialRampToValueAtTime(0.14 * gainScale, t + 0.02);
-      g.gain.setValueAtTime(0.14 * gainScale, t + len - 0.04);
-      g.gain.exponentialRampToValueAtTime(0.0001, t + len);
-      o.connect(g).connect(this.out);
-      o.start(t);
-      lfo.start(t);
-      o.stop(t + len + 0.05);
-      lfo.stop(t + len + 0.05);
-    }
-  }
-
-  private cooledDown(key: string, minSeconds: number): boolean {
+  /** Only audible, accepted events advance a shuffle. Uploads replace the whole cue. */
+  private cue(id: SoundOccasion, play: (index: number, gain: number, pitch: number) => void, minimum = 0) {
+    if (this.stopped || !this.volume || !this.cfg.mix.masterGain) return;
+    const slot = getSlotConfig(this.cfg, id);
+    const mix = this.cfg.mix;
+    const gain = slot.volume * (id === "ambient" ? mix.ambientGain : id.startsWith("sfx_") ? mix.sfxGain : 1);
+    if (slot.muted || !gain) return;
     const now = this.c.currentTime;
-    const prev = this.lastMomentAt.get(key) ?? -Infinity;
-    if (now - prev < minSeconds) return false;
-    this.lastMomentAt.set(key, now);
-    return true;
+    const key = id === "chance_away" ? "chance_home" : id;
+    const gap = Math.max(slot.cooldownMs / 1000, spacing[id] ?? 0, minimum);
+    if (now - (this.last.get(key) ?? -Infinity) < gap) return;
+    this.last.set(key, now);
+    const builtIn = () => play(this.pick(id), gain, slot.pitch);
+    if (!slot.customName) return builtIn();
+    void loadCustomBuffer(this.c, id).then((buf) => {
+      if (this.stopped) return;
+      if (!buf) return builtIn();
+      const scale = id in reactions && id !== "ambient" ? mix.reactivity : 1;
+      this.cut(buf, this.out, this.c.currentTime, 0, buf.duration, slot.pitch, gain * scale * 0.85, 0, 0.005, 0.05);
+    });
   }
 
-  /** Something happened on the pitch. `fast` = high speed (only big moments sound). */
+  sfx(kind: PitchSfx) {
+    this.cue(`sfx_${kind}`, (i, gain, pitch) => this.pitch.impact(kind, i, gain, pitch));
+  }
+
+  whistle(call: WhistleCall) {
+    // A foul and the resulting card often arrive in the same batch.
+    const gap = call === "full_time" || call === "half_time" ? 0 : 0.95;
+    this.cue("sfx_whistle", (i, gain, pitch) => this.pitch.whistle(call, i, gain, pitch), gap);
+  }
+
   moment(m: CrowdMoment, fast = false) {
-    if (this.stopped) return;
-    if (fast && !["goal_home", "goal_away", "half_time", "full_time", "red", "penalty_home", "penalty_away"].includes(m)) return;
-    const cfg = loadMatchSoundConfig();
-    const slot = getSlotConfig(cfg, m);
-    if (slot.muted) return;
-    if (slot.cooldownMs > 0 && !this.cooledDown(`slot:${m}`, slot.cooldownMs / 1000)) return;
-    if (slot.customName) {
-      void loadCustomBuffer(this.c, m).then((buf) => {
-        if (buf) this.playCustomBuffer(buf, 0.9 * slot.volume * cfg.mix.reactivity, slot.pitch);
-      });
-      return;
-    }
-    const awayBoost = 0.65 + this.awayShare * 1.1;
-    const jitter = () => (0.96 + Math.random() * 0.09) * slot.pitch;
-    switch (m) {
-      case "goal_home":
-        // Massive home stadium roar + net swish + prolonged applause.
-        this.tension = 1;
-        this.sfx("net");
-        this.playStem("goal_home", 1.25 * this.atmosphere, 0.98 + Math.random() * 0.05);
-        this.playStem("applause", 0.65, 1.0, 0.15);
+    if (fast && !bigMoments.includes(m)) return;
+    this.cue(m, (index, gain, pitch) => {
+      switch (m) {
+        case "goal_home":
+        case "goal_away":
+          this.sfx("net");
+          this.tension = m === "goal_home" ? 1 : 0.25;
+          if (m === "goal_away") this.duck(3, true);
+          break;
+        case "penalty_home":
+        case "penalty_away":
+          this.whistle("penalty");
+          this.tension = m === "penalty_home" ? 0.92 : 0.88;
+          if (m === "penalty_away") this.duck(2.4);
+          break;
+        case "woodwork":
+          this.sfx("post");
+          this.tension += 0.65;
+          break;
+        case "injury":
+          this.tension *= 0.45;
+          this.duck(2.2);
+          break;
+        case "var_check":
+          this.tension = 0.72;
+          this.duck(3.4);
+          break;
+        case "var_roar":
+        case "var_boo":
+          this.duckUntil = 0;
+          this.tension = m === "var_roar" ? 1 : 0.85;
+          break;
+        case "half_time":
+        case "full_time":
+          this.whistle(m);
+          break;
+        case "red":
+          this.whistle("booking");
+          this.tension += 0.55;
+          break;
+        case "card":
+          if (this.preview) this.whistle("booking");
+          break;
+        case "kickoff":
+          // In a match the restart note is timed to the ball being played.
+          if (this.preview) this.whistle("restart");
+          break;
+        case "chance_home":
+          this.tension += 0.55;
+          break;
+        case "chance_away":
+          this.tension += 0.35;
+          break;
+        case "set_piece_home":
+          this.tension += 0.34;
+          break;
+        case "steal_home":
+          this.tension += 0.25;
+          break;
+        case "decision_against_home":
+          this.tension += 0.38;
+          break;
+      }
+      this.tension = Math.min(1, this.tension);
+      const support = m === "goal_away" || m === "chance_away" ? 0.65 + this.awayShare * 1.1 : this.atmosphere;
+      // Reducing crowd reactivity should leave the pitch sounds audible.
+      if (this.cfg.mix.reactivity) this.arrange(m, index, gain * support * this.cfg.mix.reactivity, pitch);
+    });
+  }
+
+  audition(id: SoundOccasion, call: WhistleCall) {
+    switch (id) {
+      case "ambient":
+        this.cue(id, (i, gain, pitch) => this.arrange(id, i, gain, pitch));
         break;
-      case "goal_away":
-        // Home end drops into stunned hush/groans while the travelling section erupts.
-        this.tension = 0.25;
-        this.sfx("net");
-        this.duckBed(0.14, 3.0);
-        this.playStem("goal_away", Math.min(1.15, 0.78 * awayBoost), 1.0 + Math.random() * 0.04);
+      case "sfx_whistle":
+        this.whistle(call);
         break;
-      case "chance_home":
-        if (!this.cooledDown("chance", 1.4)) break;
-        this.tension = Math.min(1, this.tension + 0.55);
-        this.playStem("chance", 0.85 * this.atmosphere, 1.02 + Math.random() * 0.05);
+      case "sfx_kick":
+        this.sfx("kick");
         break;
-      case "chance_away":
-        if (!this.cooledDown("chance", 1.4)) break;
-        this.tension = Math.min(1, this.tension + 0.35);
-        this.playStem("chance", 0.52 * awayBoost, 0.9 + Math.random() * 0.05);
-        break;
-      case "woodwork":
+      case "sfx_post":
         this.sfx("post");
-        this.tension = Math.min(1, this.tension + 0.65);
-        this.playStem("chance", 0.95 * this.atmosphere, 1.06, 0, 2.5);
         break;
-      case "steal_home":
-        // Punchy home-crowd burst when the home side wins a tackle / steals possession!
-        if (!this.cooledDown("steal", 3.5)) break;
-        this.tension = Math.min(1, this.tension + 0.25);
-        this.playStem("applause", 0.44 * this.atmosphere, 1.04 + Math.random() * 0.06, Math.random() * 0.6, 1.65, 0.1);
-        this.playStem("goal_home", 0.28 * this.atmosphere, 1.08 + Math.random() * 0.05, 0.25, 1.35, 0.14);
+      case "sfx_net":
+        this.sfx("net");
         break;
-      case "decision_against_home":
-        // Sharp jeers & indignation whenever a foul, card, offside, or penalty shout goes against the home side.
-        if (!this.cooledDown("decision_home", 2.2)) break;
-        this.tension = Math.min(1, this.tension + 0.38);
-        this.playStem("boo", 0.84 * this.atmosphere, jitter(), Math.random() * 0.3, 2.2, 0.06);
-        break;
-      case "set_piece_home":
-        // Rising anticipation swell for a home corner or dangerous free kick.
-        if (!this.cooledDown("set_piece", 3.0)) break;
-        this.tension = Math.min(1, this.tension + 0.34);
-        this.playStem("applause", 0.48 * this.atmosphere, 0.98 + Math.random() * 0.05, 0.1, 2.2, 0.22);
-        this.playStem("chance", 0.34 * this.atmosphere, 0.94, 0, 1.9, 0.25);
-        break;
-      case "penalty_home":
-        this.whistle(1);
-        this.tension = 0.92;
-        this.playStem("goal_home", 0.65 * this.atmosphere, 1.04, 0.2, 2.4, 0.12);
-        this.playStem("applause", 0.6 * this.atmosphere, 1.0, 0, 2.6, 0.15);
-        break;
-      case "penalty_away":
-        this.whistle(1);
-        this.tension = 0.88;
-        this.duckBed(0.24, 2.4);
-        this.playStem("boo", 1.05 * this.atmosphere, 0.94, 0, 3.0, 0.06);
-        break;
-      case "save":
-        if (!this.cooledDown("save", 1.2)) break;
-        this.playStem("applause", 0.55 * this.atmosphere, 1.02 + Math.random() * 0.06, 0, 2.1);
-        break;
-      case "card":
-        this.playStem("boo", 0.58 * this.atmosphere, jitter(), 0, 1.9);
-        break;
-      case "red":
-        this.whistle(1);
-        this.tension = Math.min(1, this.tension + 0.55);
-        this.playStem("boo", 1.05 * this.atmosphere, 0.95);
-        break;
-      case "kickoff":
-        // The whistle itself comes with the kick-off note, as the ball is played.
-        this.playStem("applause", 0.75 * this.atmosphere, 1.0, 0, 2.8);
-        break;
-      case "half_time":
-        this.whistle(2, true);
-        this.playStem("applause", 0.6, 0.98, 0, 3.0);
-        break;
-      case "full_time":
-        this.whistle(3, true);
-        this.playStem("applause", 0.95 * this.atmosphere, 1.0);
-        this.playStem("goal_home", 0.55 * this.atmosphere, 0.96, 0.4, 3.5);
-        break;
-      case "sub":
-        this.playStem("applause", 0.45, 1.02, 0, 2.0);
-        break;
-      case "injury":
-        this.tension *= 0.45;
-        this.duckBed(0.24, 2.2);
-        break;
-      case "var_check":
-        this.tension = 0.72;
-        this.duckBed(0.22, 3.4);
-        this.playStem("chance", 0.42, 0.85, 0, 2.4);
-        break;
-      case "var_roar":
-        this.tension = 1;
-        this.playStem("goal_home", 1.1 * this.atmosphere, 1.0);
-        break;
-      case "var_boo":
-        this.tension = 0.85;
-        this.playStem("boo", 1.08 * this.atmosphere, 0.94);
-        break;
+      default:
+        this.moment(id);
     }
   }
 
@@ -578,68 +444,36 @@ export class Crowd {
     this.stopped = true;
     live.delete(this);
     window.clearInterval(this.timer);
-    const t = this.c.currentTime;
-    this.out.gain.setTargetAtTime(0, t, 0.5);
-    window.setTimeout(() => {
-      for (const s of this.bedSrcs) {
-        try {
-          s.stop();
-        } catch {
-          /* stopped */
-        }
-      }
-      for (const l of this.lfos) {
-        try {
-          l.stop();
-        } catch {
-          /* stopped */
-        }
-      }
-      this.bedSrcs = [];
-      this.lfos = [];
-      this.out.disconnect();
-      // Nothing left to hear: let the audio device rest until the next match.
-      if (live.size === 0 && this.c.state === "running") void this.c.suspend();
-    }, 2500);
+    window.removeEventListener("fsw-match-sound-changed", this.sync);
+    this.out.gain.setTargetAtTime(0, this.c.currentTime, this.preview ? 0.008 : 0.18);
+    window.setTimeout(
+      () => {
+        for (const src of this.sources) src.stop();
+        this.sources.clear();
+        this.out.disconnect();
+        this.limiter.disconnect();
+        if (!live.size && this.c.state === "running") void this.c.suspend();
+      },
+      this.preview ? 60 : 1000,
+    );
   }
 }
 
-/** Plays a short one-shot preview of any match engine sound occasion (used in Dev Studio). */
-export async function previewMatchSound(occasion: SoundOccasion): Promise<void> {
-  const c = audio();
-  const cfg = loadMatchSoundConfig();
-  const slot = getSlotConfig(cfg, occasion);
-  if (slot.muted) return;
-  const master = Math.max(0.05, cfg.mix.masterGain * slot.volume);
-  const custom = await loadCustomBuffer(c, occasion);
-  if (custom) {
-    const src = c.createBufferSource();
-    src.buffer = custom;
-    src.playbackRate.value = Math.max(0.5, Math.min(2, slot.pitch));
-    const g = c.createGain();
-    g.gain.value = Math.min(1.5, 0.8 * master);
-    src.connect(g).connect(c.destination);
-    src.start(c.currentTime, 0, Math.min(custom.duration, 4.5));
-    return;
-  }
-  const tmp = new Crowd(0.7, 0.12, 1.0);
-  if (occasion === "ambient") {
-    window.setTimeout(() => tmp.stop(), 2400);
-  } else if (occasion === "sfx_kick") {
-    tmp.sfx("kick");
-    window.setTimeout(() => tmp.stop(), 400);
-  } else if (occasion === "sfx_post") {
-    tmp.sfx("post");
-    window.setTimeout(() => tmp.stop(), 650);
-  } else if (occasion === "sfx_net") {
-    tmp.sfx("net");
-    window.setTimeout(() => tmp.stop(), 500);
-  } else if (occasion === "sfx_whistle") {
-    tmp.whistle(1, false);
-    window.setTimeout(() => tmp.stop(), 700);
-  } else {
-    tmp.moment(occasion as CrowdMoment, false);
-    window.setTimeout(() => tmp.stop(), 2600);
-  }
+let audition: Crowd | undefined;
+let stopTimer: number | undefined;
+export function stopMatchPreview() {
+  window.clearTimeout(stopTimer);
+  audition?.stop();
+  audition = undefined;
 }
 
+/** Previews run without the looping stadium and never overlap a previous test. */
+export function previewMatchSound(id: SoundOccasion, selected?: number, call: WhistleCall = "foul") {
+  stopMatchPreview();
+  const takes = matchSoundTakes[id];
+  const index = selected !== undefined && takes[selected] ? selected : previewRotation.next(id, takes.length);
+  audition = new Crowd(0.7, 0.12, 1, { id, index });
+  audition.audition(id, call);
+  stopTimer = window.setTimeout(stopMatchPreview, 6200 / getSlotConfig(loadMatchSoundConfig(), id).pitch);
+  return takes[index].name;
+}

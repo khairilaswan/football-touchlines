@@ -14,12 +14,13 @@ export function useCrowd({
   events,
   notes = [],
   frame,
+  lastFrame,
   minute = 0,
   scoreDiff = 0,
   playing,
   quiet,
   ended,
-  fast,
+  speed,
   awayShare = 0.08,
   atmosphere = 1.0,
   volume,
@@ -30,12 +31,13 @@ export function useCrowd({
   events: MatchEvent[];
   notes?: Note[];
   frame: number;
+  lastFrame?: number;
   minute?: number;
   scoreDiff?: number;
   playing: boolean;
   quiet: boolean;
   ended: boolean;
-  fast: boolean;
+  speed: number;
   awayShare?: number;
   atmosphere?: number;
   /** Optional live volume override (0..1); falls back to Voice settings. */
@@ -44,6 +46,7 @@ export function useCrowd({
 }) {
   const crowd = useRef<Crowd | null>(null);
   const seen = useRef(-1);
+  const wasPlaying = useRef(false);
   // The latest settings, for the voice settings answer that arrives later.
   const latest = useRef({ volume, muted, awayShare, atmosphere });
   latest.current = { volume, muted, awayShare, atmosphere };
@@ -97,10 +100,13 @@ export function useCrowd({
   useEffect(() => {
     const c = crowd.current;
     const from = seen.current;
+    const reachedEnd = wasPlaying.current && lastFrame !== undefined && frame >= lastFrame;
+    wasPlaying.current = playing;
     seen.current = frame;
     // Seeking is silent. A rewind resets the cursor so playing again will
     // fire a cue once, even if a number of frames pass between renders.
-    if (!c || from < 0 || frame <= from || !playing || quiet || frame - from > fps * 6) return;
+    if (!c || from < 0 || frame <= from || (!playing && !reachedEnd) || quiet || frame - from > fps * 6) return;
+    const fast = c.isFast(speed);
     const tracked = !!track?.motion?.length;
     if (tracked && !fast) {
       const moves = movesBetween(track?.moves, from, frame, fps);
@@ -110,7 +116,13 @@ export function useCrowd({
           (states[m.frame - 1] & 6) === 4 && states[m.frame] >> 3 === m.slot + 1)) c.moment("steal_home", false);
     }
     for (const e of events) {
-      if (e.frame <= from || e.frame > frame) continue;
+      // Period whistles are stamped after the last recorded tick. The live
+      // clock stops before the next frame, and a replay pauses on its last one.
+      const type = e.kind.type;
+      const at = type === "half_time" || (type === "full_time" && lastFrame !== undefined && e.frame === lastFrame + 1)
+        ? e.frame - 1 : e.frame;
+      const opening = type === "kickoff" && at === 0 && from === 0;
+      if ((!opening && at <= from) || at > frame) continue;
       const home = e.team === 0;
       const k = e.kind;
       switch (k.type) {
@@ -126,7 +138,7 @@ export function useCrowd({
           break;
         case "yellow":
           // One sharp, long blast for a booking.
-          if (!fast) c.whistle(1, true);
+          if (!fast) c.whistle("booking");
           c.moment(home ? "decision_against_home" : "card", fast);
           break;
         case "red":
@@ -168,20 +180,20 @@ export function useCrowd({
         case "tactical_foul":
           // The referee blows for the foul (advantage is a separate note and
           // stays silent: play goes on). Against the home team the home crowd jeers.
-          if (!fast) c.whistle(1);
+          if (!fast) c.whistle("foul");
           if (home) c.moment("decision_against_home", fast);
           break;
         case "simulation":
-          if (k.booked && !fast) c.whistle(1);
+          if (k.booked && !fast) c.whistle("booking");
           break;
         case "offside":
           // The flag goes up and the referee blows.
-          if (!fast) c.whistle(1);
+          if (!fast) c.whistle("offside");
           if (home && k.chance) c.moment("decision_against_home", fast);
           break;
         case "kick_off":
           // Each half, and play restarting after a goal.
-          if (!fast) c.whistle(1);
+          if (!fast) c.whistle("restart");
           break;
         case "corner":
         case "free_kick":
@@ -189,7 +201,7 @@ export function useCrowd({
           break;
       }
     }
-  }, [events, notes, frame, fast, quiet, playing, fps, track]);
+  }, [events, notes, frame, lastFrame, speed, quiet, playing, fps, track]);
 
   const trigger = useCallback(
     (m: CrowdMoment) => {

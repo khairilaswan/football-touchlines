@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { clearCustomAudioCache, previewMatchSound } from "../voice/crowd";
+import { clearCustomAudioCache, matchSoundTakes, previewMatchSound, stopMatchPreview } from "../voice/crowd";
+import type { WhistleCall } from "../voice/pitchSounds";
 import {
   DEFAULT_MIX,
   deleteCustomClip,
@@ -19,17 +20,31 @@ import {
 
 const GROUPS = ["Atmosphere", "Goals & Chances", "Referee & Discipline", "Set Pieces & VAR", "On-Pitch Micro-SFX"] as const;
 
+const CALLS: Record<WhistleCall, string> = {
+  foul: "Foul", restart: "Restart", offside: "Offside", booking: "Booking",
+  penalty: "Penalty", half_time: "Half-time", full_time: "Full-time",
+};
+
 export default function MatchSoundView() {
   const [cfg, setCfg] = useState<MatchSoundConfig>(loadMatchSoundConfig);
   const [status, setStatus] = useState<string | null>(null);
   const [filter, setFilter] = useState("");
-  const [playingId, setPlayingId] = useState<SoundOccasion | null>(null);
+  const [choices, setChoices] = useState<Partial<Record<SoundOccasion, number>>>({});
+  const [call, setCall] = useState<WhistleCall>("foul");
+  const [lastTest, setLastTest] = useState<{ id: SoundOccasion; name: string } | null>(null);
   const importRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
-    const sync = () => setCfg(loadMatchSoundConfig());
+    const sync = () => {
+      stopMatchPreview();
+      setLastTest(null);
+      setCfg(loadMatchSoundConfig());
+    };
     window.addEventListener("fsw-match-sound-changed", sync);
-    return () => window.removeEventListener("fsw-match-sound-changed", sync);
+    return () => {
+      stopMatchPreview();
+      window.removeEventListener("fsw-match-sound-changed", sync);
+    };
   }, []);
 
   const updateMix = useCallback((key: keyof MatchSoundMix, value: number) => {
@@ -72,16 +87,14 @@ export default function MatchSoundView() {
     setStatus(`Restored built-in sound for ${SOUND_SLOTS.find((s) => s.id === id)?.label ?? id}.`);
   }, []);
 
-  const onTest = useCallback(async (id: SoundOccasion) => {
-    setPlayingId(id);
+  function onTest(id: SoundOccasion) {
     try {
-      await previewMatchSound(id);
+      const name = previewMatchSound(id, choices[id], call);
+      setLastTest({ id, name: getSlotConfig(cfg, id).customName ?? name });
     } catch (e) {
       setStatus(`Preview error: ${String(e)}`);
-    } finally {
-      window.setTimeout(() => setPlayingId((cur) => (cur === id ? null : cur)), 900);
     }
-  }, []);
+  }
 
   const onExport = useCallback(async () => {
     try {
@@ -128,7 +141,8 @@ export default function MatchSoundView() {
           <div>
             <h2 style={{ margin: 0 }}>Match Engine Sound Studio</h2>
             <p className="muted small" style={{ margin: "4px 0 0" }}>
-              Upload custom audio (.ogg, .mp3, .wav) for any match occasion, tune volume, pitch, cooldowns, and crowd mix. Changes apply live in matches.
+              Matches shuffle every built-in set before repeating. Pick a version below to preview it, or press Test repeatedly to hear the rotation.
+              Upload a custom clip to replace the set.
             </p>
           </div>
           <div className="row tight">
@@ -229,7 +243,9 @@ export default function MatchSoundView() {
                 </h4>
                 <div style={{ display: "grid", gap: 8 }}>
                   {items.map((slotInfo) => {
-                    const sc = getSlotConfig(cfg, slotInfo.id);
+                    const id = slotInfo.id;
+                    const sc = getSlotConfig(cfg, id);
+                    const takes = matchSoundTakes[id];
                     return (
                       <div
                         key={slotInfo.id}
@@ -248,10 +264,39 @@ export default function MatchSoundView() {
                           <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
                             <strong>{slotInfo.label}</strong>
                             <span className={`tag ${sc.customName ? "good" : ""}`}>
-                              {sc.customName ? sc.customName : "Built-in"}
+                              {sc.customName ?? `${takes.length} versions`}
                             </span>
                           </div>
                           <div className="muted small">{slotInfo.description}</div>
+                          {!sc.customName && (
+                            <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginTop: 6 }}>
+                              <select
+                                className="small"
+                                aria-label={`${slotInfo.label} preview version`}
+                                value={choices[id] ?? ""}
+                                onChange={(e) => {
+                                  const value = e.target.value;
+                                  setChoices((prev) => ({ ...prev, [id]: value === "" ? undefined : Number(value) }));
+                                }}
+                              >
+                                <option value="">Shuffle</option>
+                                {takes.map((t, i) => <option key={t.name} value={i}>{t.name}</option>)}
+                              </select>
+                              {id === "sfx_whistle" && (
+                                <select
+                                  className="small"
+                                  aria-label="Referee call"
+                                  value={call}
+                                  onChange={(e) => setCall(e.target.value as WhistleCall)}
+                                >
+                                  {Object.entries(CALLS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+                                </select>
+                              )}
+                            </div>
+                          )}
+                          {lastTest?.id === id && (
+                            <div className="muted small" role="status">Last test · {lastTest.name}</div>
+                          )}
                         </div>
 
                         <div className="row tight">
@@ -259,10 +304,10 @@ export default function MatchSoundView() {
                             type="button"
                             className="secondary small"
                             disabled={sc.muted}
-                            onClick={() => void onTest(slotInfo.id)}
+                            onClick={() => onTest(id)}
                             data-tip="Preview this sound"
                           >
-                            {playingId === slotInfo.id ? "♪ Playing" : "▶ Test"}
+                            ▶ Test
                           </button>
                           <label className="secondary small" style={{ cursor: "pointer", padding: "4px 8px", border: "1px solid var(--border)", borderRadius: 6 }}>
                             Upload

@@ -40,7 +40,7 @@ export interface SoundSlotInfo {
 }
 
 export const SOUND_SLOTS: SoundSlotInfo[] = [
-  { id: "ambient", label: "Stadium ambient bed", group: "Atmosphere", description: "Continuous looping crowd murmur" },
+  { id: "ambient", label: "Stadium ambient bed", group: "Atmosphere", description: "Crossfaded crowd murmur with occasional swells and applause" },
   { id: "kickoff", label: "Kick-off", group: "Atmosphere", description: "Opening whistle & crowd buzz" },
   { id: "half_time", label: "Half-time", group: "Atmosphere", description: "Half-time whistle & applause" },
   { id: "full_time", label: "Full-time", group: "Atmosphere", description: "Final whistle & stadium reaction" },
@@ -69,7 +69,7 @@ export const SOUND_SLOTS: SoundSlotInfo[] = [
   { id: "sfx_kick", label: "Ball kick thud", group: "On-Pitch Micro-SFX", description: "Subtle leather strike on passes & shots" },
   { id: "sfx_post", label: "Goalpost clang", group: "On-Pitch Micro-SFX", description: "Metallic ring off the post or bar" },
   { id: "sfx_net", label: "Net swish", group: "On-Pitch Micro-SFX", description: "Crisp net ripple when a goal goes in" },
-  { id: "sfx_whistle", label: "Referee whistle", group: "On-Pitch Micro-SFX", description: "Ref whistle blast (kick-off, foul, cards)" },
+  { id: "sfx_whistle", label: "Referee whistle", group: "On-Pitch Micro-SFX", description: "Four whistle sounds with different rhythms for seven referee calls" },
 ];
 
 export interface SlotConfig {
