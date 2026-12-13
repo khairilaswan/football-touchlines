@@ -3216,6 +3216,14 @@ export interface PresenceSummary {
   note: string;
 }
 
+export interface DayEvent {
+  minute: number;
+  title: string;
+  kind: string;
+  place_key: string;
+  place_label: string;
+}
+
 export interface DayPlan {
   date: string;
   sessions: Session[];
@@ -3230,6 +3238,12 @@ export interface DayPlan {
   hourly?: Session[];
   hourly_changed?: [number, string][];
   conflicts?: HourConflict[];
+  planned?: boolean;
+  venue?: string;
+  venue_key?: string;
+  match_away?: boolean;
+  match_kickoff?: number | null;
+  events?: DayEvent[];
 }
 
 export interface CoachRow {
@@ -3314,6 +3328,9 @@ export interface TrainingView {
   complexity?: number;
   capacity?: number;
   learning?: number;
+  today?: string;
+  season_end?: string;
+  early_planned_weeks?: string[];
 }
 
 /** How well drilled the team is in each part of the tactic, 0.5 to 1. */
@@ -3329,6 +3346,8 @@ export interface Drill {
 export type TrainingChange =
   | { kind: "session"; day: number; slot: number; session: Session }
   | { kind: "hourly_session"; day: number; hour_idx: number; session: Session }
+  | { kind: "hourly_date_session"; date: string; hour_idx: number; session: Session }
+  | { kind: "plan_week_early"; week_start: string }
   | { kind: "preset"; key: string }
   | { kind: "intensity"; intensity: TeamIntensity }
   | { kind: "rules"; rules: TrainingRules }

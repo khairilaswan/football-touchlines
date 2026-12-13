@@ -1002,3 +1002,443 @@ table.plan-grid.hourly-grid td.hourly-cell select {
   }
 }
 
+/* ---- Delegated Control Grey-Out ---- */
+.training-controls .is-delegated-locked,
+.training-controls .seg.is-delegated-locked {
+  opacity: 0.42;
+  filter: grayscale(0.85);
+  cursor: not-allowed;
+}
+
+.training-controls .is-delegated-locked select,
+.training-controls .seg.is-delegated-locked button {
+  cursor: not-allowed;
+  pointer-events: none;
+}
+
+/* ---- Full-Season Calendar Navigation Bar (Squad Schedule & Personal Diary) ---- */
+.cal-nav-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  margin: 10px 0;
+  padding: 8px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: color-mix(in srgb, var(--surface-2, rgba(127, 127, 127, 0.08)) 85%, transparent);
+}
+
+.cal-nav-left {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 10px;
+}
+
+.cal-nav-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.cal-nav-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--surface, rgba(255, 255, 255, 0.04));
+  color: var(--text);
+  font-size: 16px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.cal-nav-btn:hover:not(:disabled) {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.cal-nav-btn:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+.cal-range-label {
+  font-size: 13px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  min-width: 152px;
+  text-align: center;
+  color: var(--text);
+}
+
+.cal-date-picker-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
+.cal-date-input {
+  height: 28px;
+  padding: 2px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--surface, rgba(18, 22, 32, 0.9));
+  color: var(--text);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color-scheme: dark;
+}
+
+.cal-date-input:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+
+.cal-nav-chip {
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--muted);
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.cal-nav-chip:hover {
+  color: var(--text);
+  border-color: color-mix(in srgb, var(--accent) 55%, var(--border));
+}
+
+.cal-nav-chip.is-active {
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+  border-color: color-mix(in srgb, var(--accent) 65%, var(--border));
+  color: var(--text);
+}
+
+.cal-nav-hint {
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
+/* ---- Week 3+ Unplanned Horizon Banner ---- */
+.unplanned-week-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  margin: 0 0 10px;
+  padding: 8px 12px;
+  border-radius: 8px;
+  border: 1px dashed color-mix(in srgb, var(--accent) 45%, var(--border));
+  background: color-mix(in srgb, var(--accent) 6%, var(--surface, transparent));
+  font-size: 12px;
+}
+
+.unplanned-week-banner.is-compact {
+  padding: 6px 12px;
+}
+
+.unplanned-week-copy {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+  color: var(--muted);
+}
+
+.unplanned-week-copy strong {
+  color: var(--accent);
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+
+.unplanned-week-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.btn-plan-early {
+  height: 28px;
+  padding: 0 11px;
+  border-radius: 6px;
+  border: 1px solid color-mix(in srgb, var(--accent) 65%, var(--border));
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  color: var(--text);
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.btn-plan-early:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--accent) 26%, transparent);
+}
+
+/* ---- Side-Scroll Calendar Wrapper & Sticky Time Column ---- */
+.cal-scroll-wrap {
+  overflow-x: auto;
+  overflow-y: visible;
+  width: 100%;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: color-mix(in srgb, var(--surface, #0e131e) 94%, transparent);
+  margin-bottom: 10px;
+  scrollbar-width: thin;
+}
+
+table.plan-grid.hourly-grid.season-hourly-grid {
+  table-layout: fixed;
+  width: max-content;
+  min-width: 100%;
+  margin-bottom: 0;
+}
+
+table.plan-grid.hourly-grid.season-hourly-grid thead th.season-day-th {
+  width: 178px;
+  min-width: 178px;
+  max-width: 196px;
+  text-align: left;
+  vertical-align: top;
+  padding: 7px 7px 6px;
+  background: color-mix(in srgb, var(--surface-2, #161d2c) 82%, transparent);
+  border-bottom: 1px solid var(--border);
+}
+
+table.plan-grid.hourly-grid.season-hourly-grid thead th.season-day-th.is-today {
+  box-shadow: inset 0 2px 0 var(--accent);
+}
+
+table.plan-grid.hourly-grid.season-hourly-grid thead th.season-day-th.is-matchday {
+  background: color-mix(in srgb, #f59e0b 10%, var(--surface-2, #161d2c));
+}
+
+table.plan-grid.hourly-grid.season-hourly-grid thead th.season-day-th.is-unplanned-head {
+  background: color-mix(in srgb, var(--surface, #0e131e) 88%, transparent);
+}
+
+.sticky-time-col {
+  position: sticky;
+  left: 0;
+  z-index: 4;
+  background: var(--surface, #101624);
+  box-shadow: 2px 0 6px rgba(0, 0, 0, 0.28);
+}
+
+table.plan-grid.hourly-grid.season-hourly-grid tr.band-divider td.band-sticky-label {
+  position: sticky;
+  left: 0;
+  z-index: 3;
+}
+
+.day-col-date {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-weight: 700;
+  font-size: 12px;
+  color: var(--text);
+  white-space: nowrap;
+}
+
+.today-dot {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+
+.day-col-badges {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.match-opp-tag {
+  font-size: 10px;
+  padding: 1px 5px;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.day-unplanned-sub {
+  margin-top: 4px;
+  font-size: 10px;
+  color: var(--muted);
+  opacity: 0.85;
+}
+
+/* ---- Idea 1: Primary Day Venue Sub-Header & Exception-Only @ Venue Micro-Tag ---- */
+.day-venue-line {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 3px;
+  font-size: 10.5px;
+  font-weight: 500;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.day-venue-line.v-stadium {
+  color: #fbbf24;
+}
+
+.day-venue-line.v-away_stadium,
+.day-venue-line.v-hotel {
+  color: #818cf8;
+}
+
+.day-venue-line.v-home {
+  color: #34d399;
+}
+
+.ph-venue-tag {
+  display: inline-flex;
+  align-items: center;
+  margin-left: auto;
+  padding: 0 4px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  font-size: 9.5px;
+  font-weight: 600;
+  color: var(--text);
+  opacity: 0.9;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+/* ---- Unplanned Cells, Confirmed Matches & Events inside Season Hourly Grid ---- */
+table.plan-grid.hourly-grid tbody tr td.hourly-cell.is-unplanned {
+  background: color-mix(in srgb, var(--surface, #0e131e) 70%, transparent);
+  border-style: dashed;
+  border-color: color-mix(in srgb, var(--border) 55%, transparent);
+  min-height: 28px;
+}
+
+table.plan-grid.hourly-grid tbody tr td.hourly-cell.is-match-cell {
+  background: rgba(245, 158, 11, 0.14);
+  border-color: rgba(245, 158, 11, 0.55);
+  border-style: solid;
+}
+
+.hourly-match-chip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  padding: 3px 6px;
+  border-radius: 5px;
+  background: rgba(245, 158, 11, 0.22);
+  border-left: 3px solid #f59e0b;
+  color: #fef3c7;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.hourly-match-ko {
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+  opacity: 0.85;
+}
+
+.hourly-event-chip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  margin-top: 2px;
+  padding: 2px 5px;
+  border-radius: 4px;
+  background: rgba(56, 189, 248, 0.14);
+  border-left: 2.5px solid #38bdf8;
+  font-size: 10.5px;
+  color: var(--text);
+}
+
+.hourly-event-chip.k-board_meeting {
+  background: rgba(168, 85, 247, 0.16);
+  border-left-color: #a855f7;
+}
+
+.hourly-event-chip.k-press_conference,
+.hourly-event-chip.k-media_spot {
+  background: rgba(6, 182, 212, 0.15);
+  border-left-color: #06b6d4;
+}
+
+.hourly-event-chip.k-travel {
+  background: rgba(99, 102, 241, 0.16);
+  border-left-color: #6366f1;
+}
+
+.hourly-event-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cell-plan-early-btn {
+  width: 100%;
+  padding: 3px 6px;
+  border-radius: 4px;
+  border: 1px dashed color-mix(in srgb, var(--accent) 50%, var(--border));
+  background: transparent;
+  color: var(--accent);
+  font-size: 10.5px;
+  font-weight: 600;
+  cursor: pointer;
+  text-align: center;
+}
+
+.cell-plan-early-btn:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+}
+
+/* ---- Personal Diary Season Hourly Grid Tweaks ---- */
+.planner-hourly-grid.season-diary-grid {
+  width: max-content;
+  min-width: 100%;
+}
+
+.planner-hourly-grid.season-diary-grid .ph-day-head {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 2px;
+  padding: 7px 8px;
+}
+
+.ph-day-head-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.planner-hourly-grid.season-diary-grid .ph-day-head.is-matchday {
+  background: color-mix(in srgb, #f59e0b 10%, var(--surface-2, #161d2c));
+}
+
+.planner-hourly-grid.season-diary-grid .ph-cell.is-unplanned {
+  background: color-mix(in srgb, var(--surface, #0e131e) 68%, transparent);
+}
+
+

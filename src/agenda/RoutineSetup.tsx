@@ -1,6 +1,6 @@
 import type { DailyBlocks } from "../types";
-import type { AgendaView, Attendance, Cadence, Preset, Routine, RoutineCard, Slot, Topic } from "./types";
-import { SLOTS, SLOT_TITLE, clockOf } from "./types";
+import type { AgendaView, Attendance, Cadence, Place, Preset, Routine, RoutineCard, Slot, Topic } from "./types";
+import { PLACE_TITLE, SLOTS, SLOT_TITLE, clockOf } from "./types";
 import {
   ATTENDANCE_OPTIONS,
   CADENCE_OPTIONS,
@@ -15,6 +15,7 @@ interface RoutineSetupProps {
   view: AgendaView;
   onSet: (r: Routine) => void;
   onPreset: (p: Preset) => void;
+  onStartPlace?: (place: Place | null) => void;
   dailyBlocks?: DailyBlocks;
   onDailyBlocks?: (blocks: DailyBlocks) => void;
 }
@@ -24,7 +25,7 @@ interface RoutineSetupProps {
  * Press Conferences & Media, Staff Meetings, Squad Meetings, Boardroom, and
  * Training Ground Visits (with professional-club daily time blocks).
  */
-export default function RoutineSetup({ view, onSet, onPreset, dailyBlocks }: RoutineSetupProps) {
+export default function RoutineSetup({ view, onSet, onPreset, onStartPlace, dailyBlocks }: RoutineSetupProps) {
   const groups = groupRoutineCards(view.routine_cards);
   const blocks = dailyBlocks ?? DEFAULT_DAILY_BLOCKS;
 
@@ -53,6 +54,28 @@ export default function RoutineSetup({ view, onSet, onPreset, dailyBlocks }: Rou
             <strong>Professional club daily schedule blocks</strong>
             <span className="small muted">Default club day blocks (customisable in Squad Schedule)</span>
           </div>
+          {view.start_places && onStartPlace && (
+            <label
+              className="small muted start-place"
+              data-tip="Where you are at eight each morning, unless you stayed overnight in another town. Takes effect from tomorrow."
+            >
+              Start my day at{" "}
+              <select
+                value={view.start_place ?? ""}
+                onChange={(e) => {
+                  const v = e.target.value as Place | "";
+                  onStartPlace(v === "" ? null : v);
+                }}
+              >
+                <option value="">Usual for my job ({PLACE_TITLE[view.start_default].toLowerCase()})</option>
+                {view.start_places.map((p) => (
+                  <option key={p} value={p}>
+                    {PLACE_TITLE[p]}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
         </div>
         <div className="daily-blocks-strip">
           <div className="daily-block-pill active">

@@ -878,6 +878,12 @@ pub struct Training {
     /// Specific `(day, hour_idx)` slots manually overridden by the manager while delegated.
     #[serde(default)]
     pub manager_overrides: Vec<(u8, u8)>,
+    /// Per-date 1-hour schedule overrides when editing a specific calendar date.
+    #[serde(default)]
+    pub date_overrides: BTreeMap<Date, Vec<Session>>,
+    /// Week start dates (Mondays) beyond the 2-week rolling horizon explicitly planned early.
+    #[serde(default)]
+    pub early_planned_weeks: Vec<Date>,
     /// Coaches named for each category; a category missing here is filled
     /// automatically.
     #[serde(default)]
@@ -933,6 +939,8 @@ impl Default for Training {
             assistant_note: None,
             assistant_tweaks: Vec::new(),
             manager_overrides: Vec::new(),
+            date_overrides: BTreeMap::new(),
+            early_planned_weeks: Vec::new(),
             coaches: BTreeMap::new(),
             players: BTreeMap::new(),
             familiarity: BTreeMap::new(),
@@ -1370,6 +1378,140 @@ pub struct DayPlan {
     /// Manager diary conflicts overlapping active first-team training hours.
     #[serde(default)]
     pub conflicts: Vec<HourConflict>,
+    /// True if training is planned for this date (rolling 2-week horizon or explicitly planned early).
+    #[serde(default = "default_true")]
+    pub planned: bool,
+    /// Primary venue label for the day header (Idea 1).
+    #[serde(default)]
+    pub venue: String,
+    /// Canonical primary venue key ("training_ground", "stadium", "away_stadium", "home", "hotel").
+    #[serde(default)]
+    pub venue_key: String,
+    /// True when `match_today` is an away fixture.
+    #[serde(default)]
+    pub match_away: bool,
+    /// Kick-off minute after midnight when `match_today` is Some.
+    #[serde(default)]
+    pub match_kickoff: Option<u16>,
+    /// Confirmed non-training meetings, travel, and club events scheduled on this date.
+    #[serde(default)]
+    pub events: Vec<DayEvent>,
+}
+
+/// Confirmed non-training club event/meeting/travel shown on a Squad Schedule date column.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct DayEvent {
+    pub minute: u16,
+    pub title: String,
+    pub kind: String,
+    pub place_key: String,
+    pub place_label: String,
+}
+
+/// Monday of the ISO week containing `date`.
+pub fn monday_of(date: Date) -> Date {
+    date.add_days(-i64::from(date.weekday()))
+}
+
+/// Final date of the current season exposed in the Squad Schedule & Personal Diary calendars.
+pub fn season_end_date(career: &Career) -> Date {
+    let mut end = career.season.rollover.add_days(-1);
+    let league_pad = career.season.league_end.add_days(14);
+    if league_pad > end {
+        end = league_pad;
+    }
+    if let Some(last_fx) = career
+        .season
+        .fixtures
+        .iter()
+        .filter(|f| f.home == career.club_id || f.away == career.club_id)
+        .map(|f| f.date)
+        .max()
+    {
+        let fx_pad = last_fx.add_days(7);
+        if fx_pad > end {
+            end = fx_pad;
+        }
+    }
+    let min_end = career.date.add_days(27);
+    let max_end = career.date.add_days(370);
+    if end < min_end {
+        min_end
+    } else if end > max_end {
+        max_end
+    } else {
+        end
+    }
+}
+
+/// Rolling 2-week training horizon: Weeks 1–2 (`0..14` days ahead) are planned automatically;
+/// Week 3+ stays unplanned until the manager explicitly clicks "Plan week early" or edits a date.
+pub fn is_training_planned(career: &Career, date: Date) -> bool {
+    let offset = career.date.days_until(date);
+    if offset < 14 {
+        return true;
+    }
+    let mon = monday_of(date);
+    career.training.early_planned_weeks.contains(&mon)
+        || career.training.date_overrides.contains_key(&date)
+}
+
+fn place_key_of(p: super::agenda::Place) -> &'static str {
+    use super::agenda::Place;
+    match p {
+        Place::Office => "office",
+        Place::TrainingGround => "training_ground",
+        Place::Academy => "academy",
+        Place::Boardroom => "boardroom",
+        Place::PressRoom => "press_room",
+        Place::Stadium => "stadium",
+        Place::Town => "town",
+        Place::Home => "home",
+        Place::Hotel => "hotel",
+    }
+}
+
+fn agenda_kind_key(k: super::agenda::Kind) -> &'static str {
+    use super::agenda::Kind;
+    match k {
+        Kind::Training => "training",
+        Kind::Academy => "academy",
+        Kind::Office => "office",
+        Kind::DayOff => "day_off",
+        Kind::ClubMeeting => "club_meeting",
+        Kind::BoardMeeting => "board_meeting",
+        Kind::TeamMeeting => "team_meeting",
+        Kind::PressConference => "press_conference",
+        Kind::Trip => "trip",
+        Kind::Travel => "travel",
+        Kind::ClubEvent => "club_event",
+        Kind::MediaSpot => "media_spot",
+    }
+}
+
+fn confirmed_day_events(career: &Career, date: Date) -> Vec<DayEvent> {
+    use super::agenda::{Kind, Status};
+    if !career.seat.manager {
+        return Vec::new();
+    }
+    let mut out: Vec<DayEvent> = career
+        .agenda
+        .entries
+        .iter()
+        .filter(|e| e.date == date && e.status != Status::Cancelled && e.kind != Kind::Training)
+        .map(|e| {
+            let p = e.kind.place();
+            DayEvent {
+                minute: e.start(),
+                title: e.title(),
+                kind: agenda_kind_key(e.kind).into(),
+                place_key: place_key_of(p).into(),
+                place_label: p.title().into(),
+            }
+        })
+        .collect();
+    out.sort_by_key(|e| e.minute);
+    out
 }
 
 fn club_match_on(career: &Career, date: Date) -> Option<&super::Fixture> {
@@ -1547,8 +1689,22 @@ pub fn presence_summary(world: &World, career: &Career, t: &Training) -> Presenc
 pub fn day_plan(world: &World, career: &Career, date: Date) -> DayPlan {
     let t = &career.training;
     let wd = usize::from(date.weekday());
-    let mut sessions = t.schedule[wd];
-    let mut hourly = t.hourly[wd].to_vec();
+    let planned = is_training_planned(career, date);
+    let mut sessions = if planned { t.schedule[wd] } else { [Session::Rest; SLOTS] };
+    let mut hourly = if planned {
+        if let Some(custom) = t.date_overrides.get(&date) {
+            if custom.len() == HOURLY_SLOTS {
+                custom.clone()
+            } else {
+                t.hourly[wd].to_vec()
+            }
+        } else {
+            t.hourly[wd].to_vec()
+        }
+    } else {
+        vec![Session::Rest; HOURLY_SLOTS]
+    };
+    let has_date_override = planned && t.date_overrides.get(&date).is_some_and(|v| v.len() == HOURLY_SLOTS);
     let mut changed = Vec::new();
     let mut hourly_changed = Vec::new();
     let today = club_match_on(career, date);
@@ -1576,114 +1732,156 @@ pub fn day_plan(world: &World, career: &Career, date: Date) -> DayPlan {
     let mut rest_day = false;
     let mut non_starter_topup = false;
 
-    if today.is_some() {
-        for (i, s) in sessions.iter_mut().enumerate() {
-            if s.load() > 1.0 {
-                *s = Session::Rest;
-                changed.push((i, "Match day".into()));
-            }
+    if planned && has_date_override {
+        let mut arr = [Session::Rest; HOURLY_SLOTS];
+        for (i, s) in hourly.iter().copied().enumerate().take(HOURLY_SLOTS) {
+            arr[i] = s;
         }
-        for (i, s) in hourly.iter_mut().enumerate() {
-            if s.hourly_load() > 0.35 || (i >= 5 && !matches!(*s, Session::Rest | Session::FreeEasy)) {
-                *s = Session::Rest;
-                hourly_changed.push((i, "Match day".into()));
-            }
+        sessions = sync_summary_day(&arr);
+        if hourly.iter().all(|s| !s.is_active_player()) && today.is_none() {
+            rest_day = true;
         }
-    } else if t.rules.microcycle_auto && two_after && !next_within_3 && !after && t.rules.auto_rest_day {
-        rest_day = true;
-        for (i, s) in sessions.iter_mut().enumerate() {
-            if *s != Session::Rest {
-                *s = Session::Rest;
-                changed.push((i, "Squad rest day (+2MD)".into()));
-            }
-        }
-        for (i, s) in hourly.iter_mut().enumerate() {
-            if !matches!(*s, Session::Rest | Session::FreeEasy) {
-                *s = Session::Rest;
-                hourly_changed.push((i, "Squad rest day (+2MD)".into()));
-            }
-        }
-    } else {
-        if after {
-            non_starter_topup = t.rules.microcycle_auto && t.rules.non_starter_topup;
-            if t.rules.microcycle_auto && t.rules.recover_after_match {
-                if !matches!(sessions[0], Session::Recovery | Session::Rest) {
-                    sessions[0] = Session::Recovery;
-                    changed.push((0, "Starters recover (+1MD)".into()));
-                }
-                if sessions[1].load() > 1.6 {
-                    sessions[1] = Session::GameReading;
-                    changed.push((1, "Post-match video & light work (+1MD)".into()));
-                }
-                for idx in 0..2 {
-                    if !matches!(hourly[idx], Session::Recovery | Session::Rest | Session::FreeEasy) {
-                        hourly[idx] = Session::Recovery;
-                        hourly_changed.push((idx, "Starters recover (+1MD)".into()));
-                    }
-                }
-                if hourly[2] != Session::PostMatchReview {
-                    hourly[2] = Session::PostMatchReview;
-                    hourly_changed.push((2, "Post-match review (+1MD)".into()));
-                }
-                for idx in 5..9 {
-                    if hourly[idx].hourly_load() > 0.65 {
-                        hourly[idx] = Session::GameReading;
-                        hourly_changed.push((idx, "Light afternoon (+1MD)".into()));
-                    }
-                }
-            }
-        }
-        if tomorrow && t.rules.ease_before_match {
+    } else if planned {
+        if today.is_some() {
             for (i, s) in sessions.iter_mut().enumerate() {
-                if s.load() > 2.0 {
-                    *s = Session::Shape;
-                    changed.push((i, "Matchday -1 sharpness".into()));
+                if s.load() > 1.0 {
+                    *s = Session::Rest;
+                    changed.push((i, "Match day".into()));
                 }
             }
-            if t.rules.microcycle_auto && sessions[1].load() > 1.5 {
-                sessions[1] = Session::SetPieces;
-                changed.push((1, "Pre-match set pieces (-1MD)".into()));
-            }
-            for (idx, s) in hourly.iter_mut().enumerate() {
-                if s.hourly_load() > 0.85 {
-                    *s = Session::Shape;
-                    hourly_changed.push((idx, "Matchday -1 sharpness".into()));
+            for (i, s) in hourly.iter_mut().enumerate() {
+                if s.hourly_load() > 0.35 || (i >= 5 && !matches!(*s, Session::Rest | Session::FreeEasy)) {
+                    *s = Session::Rest;
+                    hourly_changed.push((i, "Match day".into()));
                 }
             }
-            if t.rules.microcycle_auto && !hourly.contains(&Session::SetPieces) && hourly[1] != Session::Rest {
-                hourly[1] = Session::SetPieces;
-                hourly_changed.push((1, "Pre-match set pieces (-1MD)".into()));
+        } else if t.rules.microcycle_auto && two_after && !next_within_3 && !after && t.rules.auto_rest_day {
+            rest_day = true;
+            for (i, s) in sessions.iter_mut().enumerate() {
+                if *s != Session::Rest {
+                    *s = Session::Rest;
+                    changed.push((i, "Squad rest day (+2MD)".into()));
+                }
             }
-        } else if t.rules.microcycle_auto && in_two && !after {
-            if !sessions.contains(&Session::OpponentReview) && sessions[1] != Session::Rest {
-                sessions[1] = Session::OpponentReview;
-                changed.push((1, "Opponent scouting & prep (-2MD)".into()));
+            for (i, s) in hourly.iter_mut().enumerate() {
+                if !matches!(*s, Session::Rest | Session::FreeEasy) {
+                    *s = Session::Rest;
+                    hourly_changed.push((i, "Squad rest day (+2MD)".into()));
+                }
             }
-            if !hourly.contains(&Session::GamePlanMeeting) && !hourly.contains(&Session::OpponentReview) {
-                hourly[5] = Session::GamePlanMeeting;
-                hourly_changed.push((5, "Opponent scouting & game plan (-2MD)".into()));
+        } else {
+            if after {
+                non_starter_topup = t.rules.microcycle_auto && t.rules.non_starter_topup;
+                if t.rules.microcycle_auto && t.rules.recover_after_match {
+                    if !matches!(sessions[0], Session::Recovery | Session::Rest) {
+                        sessions[0] = Session::Recovery;
+                        changed.push((0, "Starters recover (+1MD)".into()));
+                    }
+                    if sessions[1].load() > 1.6 {
+                        sessions[1] = Session::GameReading;
+                        changed.push((1, "Post-match video & light work (+1MD)".into()));
+                    }
+                    for idx in 0..2 {
+                        if !matches!(hourly[idx], Session::Recovery | Session::Rest | Session::FreeEasy) {
+                            hourly[idx] = Session::Recovery;
+                            hourly_changed.push((idx, "Starters recover (+1MD)".into()));
+                        }
+                    }
+                    if hourly[2] != Session::PostMatchReview {
+                        hourly[2] = Session::PostMatchReview;
+                        hourly_changed.push((2, "Post-match review (+1MD)".into()));
+                    }
+                    for idx in 5..9 {
+                        if hourly[idx].hourly_load() > 0.65 {
+                            hourly[idx] = Session::GameReading;
+                            hourly_changed.push((idx, "Light afternoon (+1MD)".into()));
+                        }
+                    }
+                }
             }
-        }
-        if t.rules.microcycle_auto && congested && t.rules.auto_trim_congested && !tomorrow && !after {
-            if sessions[1].load() >= 2.2 {
-                sessions[1] = Session::Recovery;
-                changed.push((1, "Auto-trimmed (congested week)".into()));
+            if tomorrow && t.rules.ease_before_match {
+                for (i, s) in sessions.iter_mut().enumerate() {
+                    if s.load() > 2.0 {
+                        *s = Session::Shape;
+                        changed.push((i, "Matchday -1 sharpness".into()));
+                    }
+                }
+                if t.rules.microcycle_auto && sessions[1].load() > 1.5 {
+                    sessions[1] = Session::SetPieces;
+                    changed.push((1, "Pre-match set pieces (-1MD)".into()));
+                }
+                for (idx, s) in hourly.iter_mut().enumerate() {
+                    if s.hourly_load() > 0.85 {
+                        *s = Session::Shape;
+                        hourly_changed.push((idx, "Matchday -1 sharpness".into()));
+                    }
+                }
+                if t.rules.microcycle_auto && !hourly.contains(&Session::SetPieces) && hourly[1] != Session::Rest {
+                    hourly[1] = Session::SetPieces;
+                    hourly_changed.push((1, "Pre-match set pieces (-1MD)".into()));
+                }
+            } else if t.rules.microcycle_auto && in_two && !after {
+                if !sessions.contains(&Session::OpponentReview) && sessions[1] != Session::Rest {
+                    sessions[1] = Session::OpponentReview;
+                    changed.push((1, "Opponent scouting & prep (-2MD)".into()));
+                }
+                if !hourly.contains(&Session::GamePlanMeeting) && !hourly.contains(&Session::OpponentReview) {
+                    hourly[5] = Session::GamePlanMeeting;
+                    hourly_changed.push((5, "Opponent scouting & game plan (-2MD)".into()));
+                }
             }
-            for (idx, s) in hourly.iter_mut().enumerate() {
-                if idx >= 5 && s.is_heavy_hourly() {
-                    *s = Session::Recovery;
-                    hourly_changed.push((idx, "Auto-trimmed (congested week)".into()));
+            if t.rules.microcycle_auto && congested && t.rules.auto_trim_congested && !tomorrow && !after {
+                if sessions[1].load() >= 2.2 {
+                    sessions[1] = Session::Recovery;
+                    changed.push((1, "Auto-trimmed (congested week)".into()));
+                }
+                for (idx, s) in hourly.iter_mut().enumerate() {
+                    if idx >= 5 && s.is_heavy_hourly() {
+                        *s = Session::Recovery;
+                        hourly_changed.push((idx, "Auto-trimmed (congested week)".into()));
+                    }
                 }
             }
         }
     }
 
+    let match_away = today.is_some_and(|f| f.away == career.club_id && !f.neutral);
+    let match_kickoff = today.map(|f| if f.kickoff > 0 { f.kickoff } else { 15 * 60 });
     let match_today = today.map(|f| {
         let opp = if f.home == career.club_id { f.away } else { f.home };
         world.club(opp).map(|c| c.short_name.clone()).unwrap_or_default()
     });
-    let conflicts = day_conflicts(career, date, &hourly);
-    let load = hourly_day_load(&hourly) * t.intensity.load();
+    let events = confirmed_day_events(career, date);
+    let has_travel = events.iter().any(|e| e.kind == "travel");
+    let has_training = planned && hourly.iter().any(|s| s.is_active_player());
+    let (venue, venue_key) = if let Some(f) = today {
+        if f.neutral {
+            (f.venue.clone().unwrap_or_else(|| "Neutral Stadium".into()), "stadium".into())
+        } else if f.home == career.club_id {
+            ("Home Stadium".into(), "stadium".into())
+        } else {
+            let opp = match_today.as_deref().filter(|s| !s.is_empty()).unwrap_or("Away");
+            (format!("Away · {opp}"), "away_stadium".into())
+        }
+    } else if rest_day {
+        ("Rest Day".into(), "home".into())
+    } else if has_travel && has_training {
+        ("Training Ground → Away".into(), "training_ground".into())
+    } else if has_travel {
+        ("Away Travel".into(), "hotel".into())
+    } else if has_training {
+        ("Training Ground".into(), "training_ground".into())
+    } else if !planned {
+        if let Some(first_ev) = events.first() {
+            (first_ev.place_label.clone(), first_ev.place_key.clone())
+        } else {
+            ("Training Ground".into(), "training_ground".into())
+        }
+    } else {
+        ("Rest Day".into(), "home".into())
+    };
+    let conflicts = if planned { day_conflicts(career, date, &hourly) } else { Vec::new() };
+    let load = if planned { hourly_day_load(&hourly) * t.intensity.load() } else { 0.0 };
     DayPlan {
         date,
         sessions,
@@ -1698,6 +1896,12 @@ pub fn day_plan(world: &World, career: &Career, date: Date) -> DayPlan {
         hourly,
         hourly_changed,
         conflicts,
+        planned,
+        venue,
+        venue_key,
+        match_away,
+        match_kickoff,
+        events,
     }
 }
 
@@ -1802,6 +2006,12 @@ pub fn daily(world: &mut World, career: &mut Career) {
             hourly: Vec::new(),
             hourly_changed: Vec::new(),
             conflicts: Vec::new(),
+            planned: true,
+            venue: "Training Ground".into(),
+            venue_key: "training_ground".into(),
+            match_away: false,
+            match_kickoff: None,
+            events: Vec::new(),
         }
     });
     let u18_plan = career.extra.develop.u18_training.as_ref().map(|tr| {
@@ -1820,6 +2030,12 @@ pub fn daily(world: &mut World, career: &mut Career) {
             hourly: Vec::new(),
             hourly_changed: Vec::new(),
             conflicts: Vec::new(),
+            planned: true,
+            venue: "Youth Academy".into(),
+            venue_key: "academy".into(),
+            match_away: false,
+            match_kickoff: None,
+            events: Vec::new(),
         }
     });
     let u21_intensity = career.extra.develop.u21_training.as_ref().map(|tr| tr.intensity);
@@ -1839,6 +2055,12 @@ pub fn daily(world: &mut World, career: &mut Career) {
         hourly: Vec::new(),
         hourly_changed: Vec::new(),
         conflicts: Vec::new(),
+        planned: true,
+        venue: "Youth Academy".into(),
+        venue_key: "academy".into(),
+        match_away: false,
+        match_kickoff: None,
+        events: Vec::new(),
     };
     let late_heavy_hours = plan
         .hourly
@@ -3308,6 +3530,7 @@ fn delegate_week_inner(world: &World, career: &mut Career, send_inbox: bool) {
 
     let prev_hourly = career.training.hourly;
     let prev_plan = career.training.plan.clone();
+    let today_date = career.date;
     let t = &mut career.training;
     t.rules = Rules::default();
     t.intensity = intensity;
@@ -3316,6 +3539,8 @@ fn delegate_week_inner(world: &World, career: &mut Career, send_inbox: bool) {
     t.plan = Some(key.into());
     t.assistant_tweaks = tweaks;
     t.manager_overrides.clear();
+    // Assistant plans the rolling 2-week horizon by default (clears future overrides within the active window).
+    t.date_overrides.retain(|d, _| *d < today_date || today_date.days_until(*d) >= 14);
 
     let name = plan_name(t);
     let reason_text = if reasons.is_empty() {
@@ -3341,6 +3566,8 @@ fn delegate_week_inner(world: &World, career: &mut Career, send_inbox: bool) {
 
 /// Clears the season's counters at the rollover.
 pub fn new_season(career: &mut Career) {
+    career.training.date_overrides.clear();
+    career.training.early_planned_weeks.clear();
     for pt in career.training.players.values_mut() {
         pt.season_change = 0;
         pt.sharpness = pt.sharpness.min(0.7);
@@ -3357,6 +3584,8 @@ pub fn new_season(career: &mut Career) {
 pub enum Change {
     Session { day: u8, slot: u8, session: Session },
     HourlySession { day: u8, hour_idx: u8, session: Session },
+    HourlyDateSession { date: Date, hour_idx: u8, session: Session },
+    PlanWeekEarly { week_start: Date },
     Preset { key: String },
     Intensity { intensity: Intensity },
     Rules { rules: Rules },
@@ -3389,6 +3618,17 @@ pub fn apply_for(world: &World, career: &mut Career, team: Option<&str>, change:
     }
     ensure(world, career);
     let club = career.club_id;
+    let career_date = career.date;
+    let precomputed_date_hourly = match (&team, &change) {
+        (None, Change::HourlyDateSession { date, .. }) => {
+            if is_training_planned(career, *date) {
+                Some(day_plan(world, career, *date).hourly)
+            } else {
+                None
+            }
+        }
+        _ => None,
+    };
     let player =
         |id: Id| -> Result<&Player, String> { world.player(id).filter(|p| p.club_id == Some(club)).ok_or_else(|| "not one of your players".to_string()) };
     let mut trigger_delegate = false;
@@ -3429,6 +3669,53 @@ pub fn apply_for(world: &World, career: &mut Career, team: Option<&str>, change:
                 }
                 realign_meetings = true;
             }
+            Change::HourlyDateSession { date, hour_idx, session } => {
+                let h = usize::from(hour_idx);
+                if h >= HOURLY_SLOTS {
+                    return Err("no such hour slot".into());
+                }
+                let wd = usize::from(date.weekday());
+                let mut row = if let Some(existing) = t.date_overrides.get(&date) {
+                    if existing.len() == HOURLY_SLOTS {
+                        existing.clone()
+                    } else {
+                        t.hourly[wd].to_vec()
+                    }
+                } else if let Some(base) = precomputed_date_hourly {
+                    if base.len() == HOURLY_SLOTS {
+                        base
+                    } else {
+                        t.hourly[wd].to_vec()
+                    }
+                } else {
+                    t.hourly[wd].to_vec()
+                };
+                row[h] = session;
+                t.date_overrides.insert(date, row);
+                if career_date.days_until(date) >= 14 {
+                    let mon = monday_of(date);
+                    if !t.early_planned_weeks.contains(&mon) {
+                        t.early_planned_weeks.push(mon);
+                    }
+                }
+                if t.delegate {
+                    let coord = (date.weekday(), hour_idx);
+                    if !t.manager_overrides.contains(&coord) {
+                        t.manager_overrides.push(coord);
+                    }
+                    t.assistant_tweaks.retain(|c| *c != coord);
+                } else {
+                    t.plan = None;
+                }
+                realign_meetings = true;
+            }
+            Change::PlanWeekEarly { week_start } => {
+                let mon = monday_of(week_start);
+                if !t.early_planned_weeks.contains(&mon) {
+                    t.early_planned_weeks.push(mon);
+                }
+                realign_meetings = true;
+            }
             Change::Preset { key } => {
                 t.schedule = preset(&key).ok_or("unknown plan")?;
                 t.hourly = hourly_preset(&key).ok_or("unknown plan")?;
@@ -3437,6 +3724,7 @@ pub fn apply_for(world: &World, career: &mut Career, team: Option<&str>, change:
                 t.assistant_note = None;
                 t.assistant_tweaks.clear();
                 t.manager_overrides.clear();
+                t.date_overrides.retain(|d, _| *d < career_date);
                 realign_meetings = true;
             }
             Change::Intensity { intensity } => t.intensity = intensity,
@@ -3669,6 +3957,12 @@ pub struct TrainingView {
     pub capacity: f32,
     /// Speed of tactical learning (1 is normal).
     pub learning: f32,
+    /// Current career date (start of the season calendar).
+    pub today: Date,
+    /// End of the current season calendar.
+    pub season_end: Date,
+    /// Week start dates (Mondays) beyond 2 weeks explicitly planned early.
+    pub early_planned_weeks: Vec<Date>,
 }
 
 pub fn view(world: &World, career: &Career) -> TrainingView {
@@ -3818,7 +4112,11 @@ pub fn view_for(world: &World, career: &Career, team: Option<&str>) -> TrainingV
                 units: Unit::ALL.iter().map(|&u| (u, s.category(u), s.attributes(u).iter().map(|a| a.to_string()).collect())).collect(),
             })
             .collect(),
-        days: (0..14).map(|d| day_plan(world, career, career.date.add_days(d))).collect(),
+        days: {
+            let end = season_end_date(career);
+            let span = career.date.days_until(end).clamp(13, 370);
+            (0..=span).map(|d| day_plan(world, career, career.date.add_days(d))).collect()
+        },
         quality: quality(world, t, club).into_iter().collect(),
         assignments: Category::ALL.iter().map(|c| (*c, assigned.get(c).cloned().unwrap_or_default(), t.coaches.contains_key(c))).collect(),
         coaches: coach_rows,
@@ -3833,6 +4131,9 @@ pub fn view_for(world: &World, career: &Career, team: Option<&str>) -> TrainingV
         complexity,
         capacity,
         learning,
+        today: career.date,
+        season_end: season_end_date(career),
+        early_planned_weeks: t.early_planned_weeks.clone(),
     }
 }
 

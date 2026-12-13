@@ -4937,6 +4937,13 @@ pub struct DayCell {
     pub md_tag: Option<String>,
     pub rest_day: bool,
     pub squad_hours: Vec<SquadHourItem>,
+    pub planned: bool,
+    pub venue: String,
+    pub venue_key: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub match_label: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub match_kickoff: Option<u16>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -5741,9 +5748,11 @@ pub fn view(world: &World, career: &mut Career) -> AgendaView {
     let mut planned: Vec<&Entry> = career.agenda.entries.iter().collect();
     planned.sort_by_key(|e| (e.date, e.start()));
     let today_list = planned.iter().filter(|e| e.date == today && e.status != Status::Cancelled).map(|e| entry_view(world, career, e)).collect();
-    let upcoming = planned.iter().filter(|e| e.date > today && e.status == Status::Planned).take(40).map(|e| entry_view(world, career, e)).collect();
+    let upcoming = planned.iter().filter(|e| e.date > today && e.status == Status::Planned).take(300).map(|e| entry_view(world, career, e)).collect();
     let recent = planned.iter().rev().filter(|e| e.date < today && e.status != Status::Cancelled).take(15).map(|e| entry_view(world, career, e)).collect();
-    let week = (0..14)
+    let season_end = super::training::season_end_date(career);
+    let season_span = today.days_until(season_end).clamp(13, 370);
+    let week = (0..=season_span)
         .map(|d| {
             let date = today.add_days(d);
             let matchday = plays(career, date);
@@ -5759,44 +5768,71 @@ pub fn view(world: &World, career: &mut Career) -> AgendaView {
                     ids.push(e.map(|e| e.id));
                 }
             }
+            let plan = super::training::day_plan(world, career, date);
+            let match_label = plan.match_today.as_ref().map(|opp| {
+                if plan.match_away {
+                    format!("@ {opp}")
+                } else {
+                    format!("v {opp}")
+                }
+            });
+            let match_kickoff = plan.match_kickoff;
+            let planned = plan.planned;
+            let venue = plan.venue.clone();
+            let venue_key = plan.venue_key.clone();
             let (md_tag, rest_day, squad_hours) = if career.seat.manager {
-                let plan = super::training::day_plan(world, career, date);
-                let items: Vec<SquadHourItem> = plan
-                    .hourly
-                    .iter()
-                    .enumerate()
-                    .filter_map(|(idx, s)| {
-                        if idx >= super::training::HOUR_STARTS.len()
-                            || matches!(s, super::training::Session::Rest | super::training::Session::FreeEasy)
-                        {
-                            return None;
-                        }
-                        let kind = match s {
-                            super::training::Session::Recovery => "recovery",
-                            super::training::Session::PostMatchReview
-                            | super::training::Session::GamePlanMeeting
-                            | super::training::Session::SquadMeeting => "team_meeting",
-                            super::training::Session::StaffBriefing => "club_meeting",
-                            _ => "training",
-                        };
-                        let detail = plan
-                            .hourly_changed
-                            .iter()
-                            .find(|(ci, _)| *ci == idx)
-                            .map(|(_, why)| why.clone());
-                        Some(SquadHourItem {
-                            minute: super::training::HOUR_STARTS[idx],
-                            title: s.name(),
-                            kind,
-                            detail,
+                let items: Vec<SquadHourItem> = if plan.planned {
+                    plan.hourly
+                        .iter()
+                        .enumerate()
+                        .filter_map(|(idx, s)| {
+                            if idx >= super::training::HOUR_STARTS.len()
+                                || matches!(s, super::training::Session::Rest | super::training::Session::FreeEasy)
+                            {
+                                return None;
+                            }
+                            let kind = match s {
+                                super::training::Session::Recovery => "recovery",
+                                super::training::Session::PostMatchReview
+                                | super::training::Session::GamePlanMeeting
+                                | super::training::Session::SquadMeeting => "team_meeting",
+                                super::training::Session::StaffBriefing => "club_meeting",
+                                _ => "training",
+                            };
+                            let detail = plan
+                                .hourly_changed
+                                .iter()
+                                .find(|(ci, _)| *ci == idx)
+                                .map(|(_, why)| why.clone());
+                            Some(SquadHourItem {
+                                minute: super::training::HOUR_STARTS[idx],
+                                title: s.name(),
+                                kind,
+                                detail,
+                            })
                         })
-                    })
-                    .collect();
+                        .collect()
+                } else {
+                    Vec::new()
+                };
                 (plan.md_tag, plan.rest_day, items)
             } else {
-                (None, false, Vec::new())
+                (plan.md_tag, false, Vec::new())
             };
-            DayCell { date, slots, entry_ids: ids, matchday, md_tag, rest_day, squad_hours }
+            DayCell {
+                date,
+                slots,
+                entry_ids: ids,
+                matchday,
+                md_tag,
+                rest_day,
+                squad_hours,
+                planned,
+                venue,
+                venue_key,
+                match_label,
+                match_kickoff,
+            }
         })
         .collect();
     let visits_fortnight = visits_in(career, 14);

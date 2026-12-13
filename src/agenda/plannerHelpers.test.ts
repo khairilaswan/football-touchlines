@@ -166,3 +166,50 @@ test("buildDayHourlyCells mirrors First Team squad_hours while letting board/pre
   assert.equal(restCells.every((c) => c.suggestion === null), true);
 });
 
+test("buildDayHourlyCells on unplanned Week 3+ dates renders confirmed meetings & matches only (no fake training)", () => {
+  const week3: DayCell[] = [
+    {
+      date: "2026-09-02",
+      slots: [null, "Board meeting", null],
+      entry_ids: [null, 99, null],
+      matchday: false,
+      planned: false,
+      venue: "Boardroom",
+      venue_key: "boardroom",
+      squad_hours: [],
+    },
+    {
+      date: "2026-09-05",
+      slots: [null, "Match", null],
+      entry_ids: [null, null, null],
+      matchday: true,
+      planned: false,
+      match_label: "@ ARS",
+      match_kickoff: 17 * 60,
+      venue: "Away · ARS",
+      venue_key: "away_stadium",
+      squad_hours: [],
+    },
+  ];
+  const entries: EntryView[] = [
+    makeEntry({
+      id: 99,
+      date: "2026-09-02",
+      slot: "afternoon",
+      minute: 14 * 60,
+      kind: "board_meeting",
+      title: "Monthly board review",
+      place: "boardroom",
+    }),
+  ];
+
+  const wedCells = buildDayHourlyCells(0, week3, entries, "2026-08-16", 8 * 60, false);
+  assert.equal(wedCells.find((c) => c.hour === 14)?.entries[0].title, "Monthly board review");
+  assert.equal(wedCells.every((c) => c.squadSession === null && c.suggestion === null && !c.isSquadRestDay), true);
+
+  const satCells = buildDayHourlyCells(1, week3, entries, "2026-08-16", 8 * 60, false);
+  assert.equal(satCells.find((c) => c.hour === 17)?.isMatchStart, true);
+  assert.equal(satCells.every((c) => c.squadSession === null && c.suggestion === null), true);
+});
+
+

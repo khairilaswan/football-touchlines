@@ -309,6 +309,11 @@ export interface DayCell {
   md_tag?: string | null;
   rest_day?: boolean;
   squad_hours?: SquadHourItem[];
+  planned?: boolean;
+  venue?: string;
+  venue_key?: string;
+  match_label?: string | null;
+  match_kickoff?: number | null;
 }
 
 export interface AgendaView {

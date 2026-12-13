@@ -1,7 +1,9 @@
-import { Fragment, useEffect, useMemo, useState } from "react";
-import { api, label, niceDate } from "../../api";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
+import { api, label } from "../../api";
 import type {
   Catalogue,
+  DayEvent,
+  DayPlan,
   HourConflict,
   Id,
   PlayerLoad,
@@ -27,17 +29,20 @@ import {
   DEFAULT_TRAINING_RULES,
   HOURLY_PRESETS,
   HOUR_STARTS,
-  collapseHourlyRuns,
   computeHourlyDayLoad,
   computePresenceSummary,
+  exceptionVenueTag,
+  formatDateRangeLabel,
+  formatShortDayDate,
   isMeetingSession,
+  mondayOfIso,
   repeatWeight,
+  venueIconFor,
 } from "../../agenda/routineHelpers";
 import { clockOf } from "../../agenda/types";
 
 type View = "plan" | "squad" | "coaches" | "report";
 
-const DAY_NAMES = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
 const POSITIONS: Position[] = ["GK", "LB", "CB", "RB", "DM", "CM", "LW", "AM", "RW", "ST"];
 const UNIT_NAMES: Record<TrainingUnit, string> = { keepers: "Keepers", back_line: "Back line", front_line: "Front line" };
 const CATEGORY_NAMES: Record<TrainingCategory, string> = { fitness: "Fitness", technical: "Ball work", tactical: "Tactical", goalkeeping: "Goalkeeping" };
@@ -364,7 +369,7 @@ export default function TrainingPanel({
 
       <Tabs<View> header
         tabs={[
-          ["plan", "Weekly timetable", undefined, "1-hour stackable training & meeting slots for each day of the week"],
+          ["plan", "Season calendar", undefined, "Real-date 1-hour stackable training & meeting schedule across the season"],
           ["squad", "Players", atRisk > 0 ? atRisk : undefined, "Workload, injury risk and each player's own programme"],
           ["coaches", "Coaches", undefined, "Who takes which sessions, and how good the coaching is"],
           ["report", "Reports", undefined, "What changed each week"],
@@ -419,33 +424,48 @@ function PlanTab({
   change: (c: TrainingChange) => void;
 }) {
   const rules = { ...DEFAULT_TRAINING_RULES, ...view.rules };
-  const hourly: Session[][] = view.hourly ?? HOURLY_PRESETS.standard;
   const hourStarts: number[] = view.hour_starts ?? HOUR_STARTS;
+  const allDays: DayPlan[] = view.days;
+  const firstDate = view.today ?? allDays[0]?.date ?? "";
+  const lastDate = view.season_end ?? allDays[allDays.length - 1]?.date ?? firstDate;
 
-  const dayLoads = useMemo(
-    () => hourly.map((day) => computeHourlyDayLoad(day)),
-    [hourly],
+  const WINDOW_SIZE = 14;
+  const maxStart = Math.max(0, allDays.length - 7);
+  const [windowStartIdx, setWindowStartIdx] = useState(0);
+  const [pickedDate, setPickedDate] = useState<string>(firstDate);
+  const scrollRef = useRef<HTMLDivElement | null>(null);
+
+  const clampedStart = Math.min(windowStartIdx, maxStart);
+  const visibleDays = useMemo(
+    () => allDays.slice(clampedStart, clampedStart + WINDOW_SIZE),
+    [allDays, clampedStart],
   );
-  const weekLoad = dayLoads.reduce((a, d) => a + d.load, 0) / 7;
+
+  const jumpToIndex = (nextIdx: number, focusIso?: string) => {
+    const safe = Math.max(0, Math.min(maxStart, nextIdx));
+    setWindowStartIdx(safe);
+    if (focusIso) setPickedDate(focusIso);
+    else if (allDays[safe]) setPickedDate(allDays[safe].date);
+    if (scrollRef.current) {
+      scrollRef.current.scrollTo({ left: 0, behavior: "smooth" });
+    }
+  };
+
+  const jumpToDate = (iso: string) => {
+    if (!iso || allDays.length === 0) return;
+    let idx = allDays.findIndex((d) => d.date >= iso);
+    if (idx < 0) idx = Math.max(0, allDays.length - 7);
+    jumpToIndex(idx, allDays[idx]?.date ?? iso);
+  };
+
+  const planControlsDisabled = locked || view.delegate;
+  const delegateLockTip = view.delegate ? "Controlled by your assistant while delegated — untick delegation to pick a preset or intensity." : undefined;
+
   const standardHourlyBaseline = useMemo(
     () => HOURLY_PRESETS.standard.reduce((a, d) => a + computeHourlyDayLoad(d).load, 0) / 7,
     [],
   );
   const maxDay = 7;
-
-  // Map upcoming 7-day manager conflicts onto the weekly timetable cells.
-  const weekConflicts = useMemo(() => {
-    const map = new Map<string, HourConflict>();
-    for (const d of view.days.slice(0, 7)) {
-      if (!d.conflicts || d.conflicts.length === 0) continue;
-      const wd = weekdayOfIso(d.date);
-      for (const c of d.conflicts) {
-        const key = `${wd}-${c.hour_idx}`;
-        if (!map.has(key)) map.set(key, c);
-      }
-    }
-    return map;
-  }, [view.days]);
 
   const assistantTweakSet = useMemo(() => {
     const set = new Set<string>();
@@ -463,20 +483,74 @@ function PlanTab({
     return set;
   }, [view.manager_overrides]);
 
-  // Precompute occurrence counts per day so stacked repeats show 75% / 55% badges cleanly.
-  const occurrenceGrid = useMemo(
+  // Precompute daily loads and stacked repeat counts for each visible date column.
+  const visibleMeta = useMemo(
     () =>
-      hourly.map((day) => {
+      visibleDays.map((d) => {
+        const hours: Session[] = d.hourly && d.hourly.length >= hourStarts.length ? d.hourly : hourStarts.map(() => "rest" as Session);
+        const isPlanned = d.planned !== false;
+        const loadInfo = isPlanned ? computeHourlyDayLoad(hours) : { load: 0, heavyStackIndices: [] as number[], lateNightIndices: [] as number[] };
         const seen = new Map<Session, number>();
-        return day.map((s) => {
-          if (s === "rest" || s === "free_easy") return 0;
+        const occs = hours.map((s) => {
+          if (!isPlanned || s === "rest" || s === "free_easy") return 0;
           const occ = seen.get(s) ?? 0;
           seen.set(s, occ + 1);
           return occ;
         });
+        const conflictByHour = new Map<number, HourConflict>();
+        for (const c of d.conflicts ?? []) {
+          if (!conflictByHour.has(c.hour_idx)) conflictByHour.set(c.hour_idx, c);
+        }
+        const eventsByHour = new Map<number, DayEvent[]>();
+        for (const ev of d.events ?? []) {
+          const hIdx = hourStarts.findIndex((m) => ev.minute >= m && ev.minute < m + 60);
+          const targetIdx = hIdx >= 0 ? hIdx : ev.minute < hourStarts[0] ? 0 : hourStarts.length - 1;
+          const list = eventsByHour.get(targetIdx) ?? [];
+          list.push(ev);
+          eventsByHour.set(targetIdx, list);
+        }
+        const koMin = d.match_kickoff ?? 15 * 60;
+        const matchHourIdx = d.match_today
+          ? Math.max(
+              0,
+              hourStarts.findIndex((m) => koMin >= m && koMin < m + 60),
+            )
+          : -1;
+        return {
+          day: d,
+          hours,
+          isPlanned,
+          loadInfo,
+          occs,
+          conflictByHour,
+          eventsByHour,
+          matchHourIdx,
+          wd: weekdayOfIso(d.date),
+        };
       }),
-    [hourly],
+    [visibleDays, hourStarts],
   );
+
+  // Average daily load across currently visible planned days (or template fallback).
+  const avgVisibleLoad = useMemo(() => {
+    const planned = visibleMeta.filter((m) => m.isPlanned);
+    if (planned.length === 0) return 0;
+    return planned.reduce((acc, m) => acc + m.loadInfo.load, 0) / planned.length;
+  }, [visibleMeta]);
+
+  // Collect distinct unplanned Week 3+ Mondays currently visible in the window.
+  const unplannedVisibleWeeks = useMemo(() => {
+    const seen = new Set<string>();
+    const out: { weekStart: string; label: string }[] = [];
+    for (const m of visibleMeta) {
+      if (m.isPlanned) continue;
+      const mon = mondayOfIso(m.day.date);
+      if (seen.has(mon)) continue;
+      seen.add(mon);
+      out.push({ weekStart: mon, label: formatShortDayDate(mon).full });
+    }
+    return out;
+  }, [visibleMeta]);
 
   // Group session options into Training drills, Meetings, and Break & Rest.
   const { drillOptions, meetingOptions, breakOptions } = useMemo(() => {
@@ -492,7 +566,6 @@ function PlanTab({
   }, [view.sessions]);
 
   const visibleHours = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12];
-
   const bandBefore: Record<number, string> = {
     0: "Morning · 09:00–12:00",
     3: "Midday Free & Easy · 12:00–14:00",
@@ -500,12 +573,23 @@ function PlanTab({
     9: "Extra hours · 18:00–22:00",
   };
 
+  const rangeStart = visibleDays[0]?.date ?? firstDate;
+  const rangeEnd = visibleDays[visibleDays.length - 1]?.date ?? rangeStart;
+
   return (
     <div className="plan-tab">
       <div className="row training-controls">
-        <label data-tip="Load a ready-made weekly schedule. You can stack or change any 1-hour slot afterwards.">
+        <label
+          className={planControlsDisabled && view.delegate ? "is-delegated-locked" : ""}
+          data-tip={delegateLockTip ?? "Load a ready-made weekly schedule. You can stack or change any 1-hour slot afterwards."}
+        >
           Plan{" "}
-          <select value={view.plan ?? ""} disabled={locked} onChange={(e) => e.target.value && change({ kind: "preset", key: e.target.value })}>
+          <select
+            value={view.plan ?? ""}
+            disabled={planControlsDisabled}
+            aria-disabled={planControlsDisabled}
+            onChange={(e) => e.target.value && change({ kind: "preset", key: e.target.value })}
+          >
             {view.plan === null && <option value="">Custom plan</option>}
             {view.presets.map(([k, n]) => (
               <option key={k} value={k}>
@@ -514,14 +598,19 @@ function PlanTab({
             ))}
           </select>
         </label>
-        <span className="seg" role="group" aria-label="Intensity">
+        <span
+          className={`seg ${planControlsDisabled && view.delegate ? "is-delegated-locked" : ""}`}
+          role="group"
+          aria-label="Intensity"
+          data-tip={delegateLockTip}
+        >
           {INTENSITIES.map(([k, n, tip]) => (
             <button
               key={k}
               type="button"
               className={view.intensity === k ? "on" : ""}
-              disabled={locked}
-              data-tip={tip}
+              disabled={planControlsDisabled}
+              data-tip={delegateLockTip ?? tip}
               onClick={() => change({ kind: "intensity", intensity: k })}
             >
               {n}
@@ -530,211 +619,381 @@ function PlanTab({
         </span>
         <label
           className="check"
-          data-tip="Your assistant immediately drafts and adapts the weekly timetable around fixtures, squad needs, and their coaching style. Editing an hour overrides only that slot while keeping delegation on."
+          data-tip="Your assistant plans 2 weeks ahead by default and adapts around fixtures & squad needs. Editing an individual hour overrides only that slot while keeping delegation on."
         >
           <input type="checkbox" checked={view.delegate} disabled={locked} onChange={(e) => change({ kind: "delegate", on: e.target.checked })} />{" "}
           Delegate schedule planning to assistant
         </label>
-        {view.delegate && (() => {
-          const hasOverrides = managerOverrideSet.size > 0;
-          return (
-            <button
-              type="button"
-              className="ghost small btn-reset-asst"
-              disabled={locked || !hasOverrides}
-              data-tip={
-                hasOverrides
-                  ? "Revert your manual slot overrides and restore your assistant's tailored weekly plan."
-                  : "Already matches your assistant's deterministic plan for this week's fixture and squad state. Edit any hour to create an override."
-              }
-              onClick={() => change({ kind: "replan_week" })}
-            >
-              {hasOverrides ? "Reset to assistant plan" : "Matches assistant plan"}
-            </button>
-          );
-        })()}
+        {view.delegate &&
+          (() => {
+            const hasOverrides = managerOverrideSet.size > 0;
+            return (
+              <button
+                type="button"
+                className="ghost small btn-reset-asst"
+                disabled={locked || !hasOverrides}
+                data-tip={
+                  hasOverrides
+                    ? "Revert your manual slot overrides and restore your assistant's tailored 2-week plan."
+                    : "Already matches your assistant's deterministic 2-week plan. Edit any hour to create an override."
+                }
+                onClick={() => change({ kind: "replan_week" })}
+              >
+                {hasOverrides ? "Reset to assistant plan" : "Matches assistant plan"}
+              </button>
+            );
+          })()}
       </div>
+
       {view.delegate && view.assistant_note ? (
         <div className="assistant-plan-bar" role="status" aria-label="Assistant weekly plan summary">
           <div className="assistant-plan-copy">
-            <strong>Assistant Plan</strong>
+            <strong>Assistant Plan · 2-Week Horizon</strong>
             <span>{view.assistant_note}</span>
           </div>
           <span className="assistant-plan-hint">
             {managerOverrideSet.size > 0
-              ? `${managerOverrideSet.size} manual ${managerOverrideSet.size === 1 ? "override" : "overrides"} · assistant keeps future weeks`
-              : "Edit any hour to override without turning delegation off"}
+              ? `${managerOverrideSet.size} manual ${managerOverrideSet.size === 1 ? "override" : "overrides"} · assistant keeps 2-week rolling plan`
+              : "Plans 2 weeks ahead by default · edit any hour to override"}
           </span>
         </div>
       ) : (
         view.plan && <p className="muted small">{view.presets.find(([k]) => k === view.plan)?.[2]}</p>
       )}
 
-      <div className="squad-routine-bar" aria-label="Weekly training template structure">
-        <div className="squad-routine-rhythm">
-          <strong>Weekly Training Template</strong>
-          <span>·</span>
-          <span>1-Hour Stackable Modules</span>
-          <span>·</span>
-          <span>Morning 09:00–12:00</span>
-          <span>·</span>
-          <span>Free &amp; Easy 12:00–14:00</span>
-          <span>·</span>
-          <span>Afternoon 14:00–18:00</span>
-          <span>·</span>
-          <span>Extra 18:00–22:00</span>
+      <div className="cal-nav-bar" aria-label="Season calendar navigation">
+        <div className="cal-nav-left">
+          <div className="cal-nav-group">
+            <button
+              type="button"
+              className="cal-nav-btn"
+              disabled={clampedStart <= 0}
+              onClick={() => jumpToIndex(clampedStart - 7)}
+              aria-label="Previous week"
+              title="Back 7 days"
+            >
+              ‹
+            </button>
+            <strong className="cal-range-label">{formatDateRangeLabel(rangeStart, rangeEnd)}</strong>
+            <button
+              type="button"
+              className="cal-nav-btn"
+              disabled={clampedStart >= maxStart}
+              onClick={() => jumpToIndex(clampedStart + 7)}
+              aria-label="Next week"
+              title="Forward 7 days"
+            >
+              ›
+            </button>
+          </div>
+          <label className="cal-date-picker-label" title="Jump to any date in the current season">
+            <span>Jump to</span>
+            <input
+              type="date"
+              className="cal-date-input"
+              aria-label="Jump to date"
+              min={firstDate}
+              max={lastDate}
+              value={pickedDate}
+              onChange={(e) => jumpToDate(e.target.value)}
+            />
+          </label>
+          <button
+            type="button"
+            className={`cal-nav-chip ${clampedStart === 0 ? "is-active" : ""}`}
+            onClick={() => jumpToIndex(0, firstDate)}
+          >
+            Today
+          </button>
+          {allDays.length > 14 && (
+            <button
+              type="button"
+              className={`cal-nav-chip ${clampedStart >= 14 ? "is-active" : ""}`}
+              onClick={() => jumpToIndex(14)}
+              title="Jump to Week 3+ (confirmed fixtures, meetings & early planning)"
+            >
+              Week 3+
+            </button>
+          )}
         </div>
-        <span className="squad-template-sub">
-          Repeating Mon–Sun blueprint · auto-adapts around matchdays in “The next two weeks”
+        <span className="cal-nav-hint">
+          Training planned 2 weeks ahead · Side-scroll or pick any date through {formatShortDayDate(lastDate).full}
         </span>
       </div>
 
-      <table className="plan-grid hourly-grid">
-        <thead>
-          <tr>
-            <th>Time</th>
-            {DAY_NAMES.map((d, i) => {
-              const dl = dayLoads[i]?.load ?? 0;
-              return (
-                <th key={d}>
-                  <div className="day-col-head">
-                    <span>{d}</span>
-                    <span className="day-col-load" data-tip={`Daily load ${dl.toFixed(1)} before intensity`}>
-                      {dl.toFixed(1)}
-                    </span>
-                  </div>
-                  <div className="day-load" data-tip={`Load ${dl.toFixed(1)} before intensity`}>
-                    <Meter value={dl} max={maxDay} tone={dl > 5 ? "low" : dl > 3.2 ? "mid" : "high"} />
-                  </div>
-                </th>
-              );
-            })}
-          </tr>
-        </thead>
-        <tbody>
-          {visibleHours.map((h) => {
-            const startMin = hourStarts[h] ?? (9 + h) * 60;
-            const timeLabel = clockOf(startMin);
-            const bandTitle = bandBefore[h];
-            return (
-              <Fragment key={h}>
-                {bandTitle && (
-                  <tr className="band-divider">
-                    <td colSpan={8}>{bandTitle}</td>
-                  </tr>
-                )}
-                <tr>
-                  <th>{timeLabel}</th>
-                  {hourly.map((day, d) => {
-                    const cur = day[h] ?? "rest";
-                    const prev = h > 0 ? day[h - 1] : null;
-                    const occ = occurrenceGrid[d]?.[h] ?? 0;
-                    const stacked = occ > 0 && cur !== "rest" && cur !== "free_easy";
-                    const contiguousStack = stacked && prev === cur;
-                    const heavyStack = dayLoads[d]?.heavyStackIndices.includes(h) ?? false;
-                    const lateNight = dayLoads[d]?.lateNightIndices.includes(h) ?? false;
-                    const isExtraRest = h >= 9 && cur === "rest";
-                    const conflict = weekConflicts.get(`${d}-${h}`);
-                    const isAsstTweak = view.delegate && assistantTweakSet.has(`${d}-${h}`);
-                    const isMgrOverride = view.delegate && managerOverrideSet.has(`${d}-${h}`);
-                    const effPct = Math.round(repeatWeight(occ) * 100);
-                    const cellClasses = [
-                      "hourly-cell",
-                      "session",
-                      `f-${family(cur)}`,
-                      isExtraRest ? "is-extra-rest" : "",
-                      contiguousStack ? "is-stacked" : "",
-                      heavyStack ? "is-heavy-stack" : "",
-                      lateNight ? "is-late-night" : "",
-                      isAsstTweak ? "is-asst-tweak" : "",
-                      isMgrOverride ? "is-mgr-override" : "",
-                      conflict ? (conflict.excused ? "has-conflict-excused" : "has-conflict-unexcused") : "",
-                    ]
-                      .filter(Boolean)
-                      .join(" ");
+      {unplannedVisibleWeeks.length > 0 && (
+        <div className="unplanned-week-banner" role="region" aria-label="Early week planning">
+          <div className="unplanned-week-copy">
+            <strong>Week 3+ horizon</strong>
+            <span>
+              Training is planned 2 weeks ahead by default. Only confirmed matches, meetings &amp; club events are shown beyond 14 days unless you plan a week early.
+            </span>
+          </div>
+          <div className="unplanned-week-actions">
+            {unplannedVisibleWeeks.map((w) => (
+              <button
+                key={w.weekStart}
+                type="button"
+                className="btn-plan-early"
+                disabled={locked}
+                onClick={() => change({ kind: "plan_week_early", week_start: w.weekStart })}
+              >
+                Plan week early ({w.label})
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
 
-                    const tipParts: string[] = [];
-                    const baseTip = sessionTip(sessions.get(cur));
-                    if (baseTip) tipParts.push(baseTip);
-                    if (isAsstTweak) tipParts.push("Tailored by your assistant for this week's fixture and squad needs.");
-                    if (isMgrOverride) tipParts.push("Manual manager override for this week — assistant delegation remains active for future weeks.");
-                    if (stacked) tipParts.push(`Stacked repeat #${occ + 1}: ${effPct}% efficiency.`);
-                    if (heavyStack) tipParts.push("Back-to-back heavy physical drills: +0.25 fatigue strain surcharge.");
-                    if (lateNight) {
-                      tipParts.push(
-                        "Late-night heavy physical drill (20:00–21:00): +0.25 load, extra jadedness, condition drain & slight morale dip. Meetings, video & team bonding have no penalty.",
-                      );
-                    }
-                    if (conflict) {
-                      tipParts.push(
-                        conflict.excused
-                          ? `Excused duty (${conflict.reason}): assistant covers at reduced pitch efficiency with no trust penalty.`
-                          : `Unexcused absence (${conflict.reason}): lower session effect and squad trust risk if repeated.`,
-                      );
-                    }
-
-                    return (
-                      <td key={d} className={cellClasses} data-tip={tipParts.join(" ")}>
-                        <select
-                          value={cur}
-                          disabled={locked}
-                          aria-label={`${DAY_NAMES[d]} ${timeLabel}`}
-                          onChange={(e) => change({ kind: "hourly_session", day: d, hour_idx: h, session: e.target.value as Session })}
-                        >
-                          <optgroup label="Training drills">
-                            {drillOptions.map((x) => (
-                              <option key={x.session} value={x.session}>
-                                {x.name}
-                              </option>
-                            ))}
-                          </optgroup>
-                          <optgroup label="Meetings">
-                            {meetingOptions.map((x) => (
-                              <option key={x.session} value={x.session}>
-                                {x.name}
-                              </option>
-                            ))}
-                          </optgroup>
-                          <optgroup label="Break & Rest">
-                            {breakOptions.map((x) => (
-                              <option key={x.session} value={x.session}>
-                                {x.name}
-                              </option>
-                            ))}
-                          </optgroup>
-                        </select>
-                        {(stacked || heavyStack || lateNight || isAsstTweak || isMgrOverride) && (
-                          <div className="hourly-meta-row">
-                            <span>
-                              {stacked && <span className="hourly-stack-note">×{occ + 1} · {effPct}%</span>}
-                              {!stacked && isAsstTweak && <span className="hourly-asst-note">Asst.</span>}
-                              {!stacked && isMgrOverride && <span className="hourly-override-note">Override</span>}
-                            </span>
-                            <span>
-                              {lateNight && <span className="hourly-late-note">Late night</span>}
-                              {!lateNight && heavyStack && <span className="hourly-heavy-note">Heavy stack</span>}
-                              {stacked && isAsstTweak && !heavyStack && !lateNight && <span className="hourly-asst-note">Asst.</span>}
-                              {stacked && isMgrOverride && !heavyStack && !lateNight && <span className="hourly-override-note">Override</span>}
-                            </span>
-                          </div>
+      <div className="cal-scroll-wrap" ref={scrollRef} aria-label="Scrollable squad schedule calendar">
+        <table className="plan-grid hourly-grid season-hourly-grid">
+          <thead>
+            <tr>
+              <th className="sticky-time-col">Time</th>
+              {visibleMeta.map(({ day, isPlanned, loadInfo }) => {
+                const fDate = formatShortDayDate(day.date);
+                const isToday = day.date === firstDate;
+                const vKey = day.venue_key ?? (day.match_today ? (day.match_away ? "away_stadium" : "stadium") : day.rest_day ? "home" : "training_ground");
+                const vLabel = day.venue ?? (day.match_today ? (day.match_away ? `Away · ${day.match_today}` : "Home Stadium") : day.rest_day ? "Rest Day" : "Training Ground");
+                const oppBadge = day.match_today ? `${day.match_away ? "@" : "v"} ${day.match_today}` : null;
+                return (
+                  <th
+                    key={day.date}
+                    className={`season-day-th ${isToday ? "is-today" : ""} ${day.match_today ? "is-matchday" : ""} ${!isPlanned ? "is-unplanned-head" : ""}`}
+                  >
+                    <div className="day-col-head">
+                      <span className="day-col-date">
+                        {fDate.full}
+                        {isToday && <span className="today-dot" title="Today" />}
+                      </span>
+                      <span className="day-col-badges">
+                        {day.md_tag && (
+                          <span className={`md-tag ${day.md_tag === "MD" ? "is-md" : day.rest_day ? "is-rest" : ""}`}>{day.md_tag}</span>
                         )}
-                        {conflict && (
-                          <span className={`hourly-conflict-note ${conflict.excused ? "excused" : "unexcused"}`}>
-                            {conflict.excused ? "Asst. covering" : "Absent"} · {conflict.reason}
+                        {oppBadge && <span className="tag warn match-opp-tag">{oppBadge}</span>}
+                        {isPlanned && (
+                          <span className="day-col-load" data-tip={`Daily load ${loadInfo.load.toFixed(1)} before intensity`}>
+                            {loadInfo.load.toFixed(1)}
                           </span>
                         )}
+                      </span>
+                    </div>
+                    <div className={`day-venue-line v-${vKey}`} title={`Primary day location: ${vLabel}`}>
+                      <span aria-hidden="true">{venueIconFor(vKey)}</span>
+                      <span>{vLabel}</span>
+                    </div>
+                    {isPlanned ? (
+                      <div className="day-load" data-tip={`Load ${loadInfo.load.toFixed(1)} before intensity`}>
+                        <Meter value={loadInfo.load} max={maxDay} tone={loadInfo.load > 5 ? "low" : loadInfo.load > 3.2 ? "mid" : "high"} />
+                      </div>
+                    ) : (
+                      <div className="day-unplanned-sub">Confirmed events only</div>
+                    )}
+                  </th>
+                );
+              })}
+            </tr>
+          </thead>
+          <tbody>
+            {visibleHours.map((h) => {
+              const startMin = hourStarts[h] ?? (9 + h) * 60;
+              const timeLabel = clockOf(startMin);
+              const bandTitle = bandBefore[h];
+              return (
+                <Fragment key={h}>
+                  {bandTitle && (
+                    <tr className="band-divider">
+                      <td className="sticky-time-col band-sticky-label" colSpan={visibleMeta.length + 1}>
+                        {bandTitle}
                       </td>
-                    );
-                  })}
-                </tr>
-              </Fragment>
-            );
-          })}
-        </tbody>
-      </table>
+                    </tr>
+                  )}
+                  <tr>
+                    <th className="sticky-time-col">{timeLabel}</th>
+                    {visibleMeta.map(({ day, hours, isPlanned, loadInfo, occs, conflictByHour, eventsByHour, matchHourIdx, wd }) => {
+                      const primaryVenueKey =
+                        day.venue_key ?? (day.match_today ? (day.match_away ? "away_stadium" : "stadium") : day.rest_day ? "home" : "training_ground");
+                      const cellEvents = eventsByHour.get(h) ?? [];
+                      const isMatchSlot = day.match_today && h === matchHourIdx;
+
+                      if (!isPlanned) {
+                        return (
+                          <td
+                            key={`${day.date}-${h}`}
+                            className={`hourly-cell is-unplanned ${isMatchSlot ? "is-match-cell" : ""} ${cellEvents.length > 0 ? "has-confirmed-event" : ""}`}
+                          >
+                            {isMatchSlot && (
+                              <div className="hourly-match-chip" title={`Confirmed fixture: ${day.match_away ? "@" : "vs"} ${day.match_today} (${clockOf(day.match_kickoff ?? 15 * 60)})`}>
+                                <span>⚽ {day.match_away ? "@" : "v"} {day.match_today}</span>
+                                <span className="hourly-match-ko">{clockOf(day.match_kickoff ?? 15 * 60)}</span>
+                              </div>
+                            )}
+                            {cellEvents.map((ev, idx) => {
+                              const exVenue = exceptionVenueTag(ev.place_key, primaryVenueKey);
+                              return (
+                                <div
+                                  key={`${ev.minute}-${idx}`}
+                                  className={`hourly-event-chip k-${ev.kind}`}
+                                  title={`${clockOf(ev.minute)} · ${ev.title} (${ev.place_label})`}
+                                >
+                                  <span className="hourly-event-title">{ev.title}</span>
+                                  {exVenue && <span className="ph-venue-tag">@ {exVenue}</span>}
+                                </div>
+                              );
+                            })}
+                            {h === 0 && !isMatchSlot && cellEvents.length === 0 && (
+                              <button
+                                type="button"
+                                className="cell-plan-early-btn"
+                                disabled={locked}
+                                onClick={() => change({ kind: "plan_week_early", week_start: mondayOfIso(day.date) })}
+                                title="Populate and edit training early for this week"
+                              >
+                                + Plan week early
+                              </button>
+                            )}
+                          </td>
+                        );
+                      }
+
+                      const cur = hours[h] ?? "rest";
+                      const prev = h > 0 ? hours[h - 1] : null;
+                      const occ = occs[h] ?? 0;
+                      const stacked = occ > 0 && cur !== "rest" && cur !== "free_easy";
+                      const contiguousStack = stacked && prev === cur;
+                      const heavyStack = loadInfo.heavyStackIndices.includes(h);
+                      const lateNight = loadInfo.lateNightIndices.includes(h);
+                      const isExtraRest = h >= 9 && cur === "rest";
+                      const conflict = conflictByHour.get(h);
+                      const isAsstTweak = view.delegate && assistantTweakSet.has(`${wd}-${h}`);
+                      const isMgrOverride = view.delegate && managerOverrideSet.has(`${wd}-${h}`);
+                      const effPct = Math.round(repeatWeight(occ) * 100);
+                      const cellClasses = [
+                        "hourly-cell",
+                        "session",
+                        `f-${family(cur)}`,
+                        isExtraRest ? "is-extra-rest" : "",
+                        contiguousStack ? "is-stacked" : "",
+                        heavyStack ? "is-heavy-stack" : "",
+                        lateNight ? "is-late-night" : "",
+                        isAsstTweak ? "is-asst-tweak" : "",
+                        isMgrOverride ? "is-mgr-override" : "",
+                        isMatchSlot ? "is-match-cell" : "",
+                        conflict ? (conflict.excused ? "has-conflict-excused" : "has-conflict-unexcused") : "",
+                      ]
+                        .filter(Boolean)
+                        .join(" ");
+
+                      const tipParts: string[] = [];
+                      const baseTip = sessionTip(sessions.get(cur));
+                      if (baseTip) tipParts.push(baseTip);
+                      if (isAsstTweak) tipParts.push("Tailored by your assistant for this fixture and squad state.");
+                      if (isMgrOverride) tipParts.push("Manual manager override — assistant delegation stays active for the 2-week plan.");
+                      if (stacked) tipParts.push(`Stacked repeat #${occ + 1}: ${effPct}% efficiency.`);
+                      if (heavyStack) tipParts.push("Back-to-back heavy physical drills: +0.25 fatigue strain surcharge.");
+                      if (lateNight) {
+                        tipParts.push(
+                          "Late-night heavy physical drill (20:00–21:00): +0.25 load, extra jadedness, condition drain & slight morale dip.",
+                        );
+                      }
+                      if (conflict) {
+                        tipParts.push(
+                          conflict.excused
+                            ? `Excused duty (${conflict.reason}): assistant covers at reduced pitch efficiency with no trust penalty.`
+                            : `Unexcused absence (${conflict.reason}): lower session effect and squad trust risk if repeated.`,
+                        );
+                      }
+
+                      return (
+                        <td key={`${day.date}-${h}`} className={cellClasses} data-tip={tipParts.join(" ")}>
+                          {isMatchSlot ? (
+                            <div className="hourly-match-chip" title={`Matchday: ${day.match_away ? "@" : "vs"} ${day.match_today} (${clockOf(day.match_kickoff ?? 15 * 60)})`}>
+                              <span>⚽ {day.match_away ? "@" : "v"} {day.match_today}</span>
+                              <span className="hourly-match-ko">{clockOf(day.match_kickoff ?? 15 * 60)}</span>
+                            </div>
+                          ) : (
+                            <select
+                              value={cur}
+                              disabled={locked}
+                              aria-label={`${formatShortDayDate(day.date).full} ${timeLabel}`}
+                              onChange={(e) =>
+                                change({
+                                  kind: "hourly_date_session",
+                                  date: day.date,
+                                  hour_idx: h,
+                                  session: e.target.value as Session,
+                                })
+                              }
+                            >
+                              <optgroup label="Training drills">
+                                {drillOptions.map((x) => (
+                                  <option key={x.session} value={x.session}>
+                                    {x.name}
+                                  </option>
+                                ))}
+                              </optgroup>
+                              <optgroup label="Meetings">
+                                {meetingOptions.map((x) => (
+                                  <option key={x.session} value={x.session}>
+                                    {x.name}
+                                  </option>
+                                ))}
+                              </optgroup>
+                              <optgroup label="Break & Rest">
+                                {breakOptions.map((x) => (
+                                  <option key={x.session} value={x.session}>
+                                    {x.name}
+                                  </option>
+                                ))}
+                              </optgroup>
+                            </select>
+                          )}
+                          {(stacked || heavyStack || lateNight || isAsstTweak || isMgrOverride) && !isMatchSlot && (
+                            <div className="hourly-meta-row">
+                              <span>
+                                {stacked && <span className="hourly-stack-note">×{occ + 1} · {effPct}%</span>}
+                                {!stacked && isAsstTweak && <span className="hourly-asst-note">Asst.</span>}
+                                {!stacked && isMgrOverride && <span className="hourly-override-note">Override</span>}
+                              </span>
+                              <span>
+                                {lateNight && <span className="hourly-late-note">Late night</span>}
+                                {!lateNight && heavyStack && <span className="hourly-heavy-note">Heavy stack</span>}
+                                {stacked && isAsstTweak && !heavyStack && !lateNight && <span className="hourly-asst-note">Asst.</span>}
+                                {stacked && isMgrOverride && !heavyStack && !lateNight && <span className="hourly-override-note">Override</span>}
+                              </span>
+                            </div>
+                          )}
+                          {cellEvents.map((ev, idx) => {
+                            const exVenue = exceptionVenueTag(ev.place_key, primaryVenueKey);
+                            return (
+                              <div
+                                key={`${ev.minute}-${idx}`}
+                                className={`hourly-event-chip k-${ev.kind}`}
+                                title={`${clockOf(ev.minute)} · ${ev.title} (${ev.place_label})`}
+                              >
+                                <span className="hourly-event-title">{ev.title}</span>
+                                {exVenue && <span className="ph-venue-tag">@ {exVenue}</span>}
+                              </div>
+                            );
+                          })}
+                          {conflict && cellEvents.length === 0 && (
+                            <span className={`hourly-conflict-note ${conflict.excused ? "excused" : "unexcused"}`}>
+                              {conflict.excused ? "Asst. covering" : "Absent"} · {conflict.reason}
+                            </span>
+                          )}
+                        </td>
+                      );
+                    })}
+                  </tr>
+                </Fragment>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
 
       <p className="muted small">
-        Average daily load {weekLoad.toFixed(1)} (standard week {standardHourlyBaseline.toFixed(1)}). Stacking the same 1-hour module in one day tapers returns (100% → 75% → 55%). Back-to-back heavy drills and late-night heavy physical drills (20:00–21:00) add a +0.25 fatigue strain surcharge.
+        Average planned daily load {avgVisibleLoad.toFixed(1)} (standard week {standardHourlyBaseline.toFixed(1)}). Stacking the same 1-hour module in one day tapers returns (100% → 75% → 55%). Back-to-back heavy drills and late-night heavy physical drills (20:00–21:00) add a +0.25 fatigue strain surcharge.
       </p>
       <div className="legend small">
         <span>
@@ -832,103 +1091,8 @@ function PlanTab({
         </label>
       </div>
       <p className="muted small">
-        On match days only light morning activation or briefings go ahead. Your microcycle adapts automatically around fixture dates while keeping your weekly timetable intact.
+        On match days only light morning activation or briefings go ahead. Your microcycle adapts automatically around fixture dates across the 2-week rolling training window.
       </p>
-
-      <h3>The next two weeks</h3>
-      <div className="calendar-strip">
-        {view.days.map((d) => {
-          const runs = d.hourly ? collapseHourlyRuns(d.hourly, hourStarts) : null;
-          return (
-            <div key={d.date} className={`cal-day ${d.match_today ? "match" : ""} ${d.rest_day ? "rest-day" : ""}`}>
-              <div className="cal-date">
-                <strong>{niceDate(d.date, false)}</strong>
-                <span className="row tight" style={{ gap: 4 }}>
-                  {d.md_tag && (
-                    <span className={`md-tag ${d.md_tag === "MD" ? "is-md" : d.rest_day ? "is-rest" : ""}`}>{d.md_tag}</span>
-                  )}
-                  {d.match_today && <span className="tag warn">v {d.match_today}</span>}
-                </span>
-              </div>
-              {d.rest_day ? (
-                <div className="cal-session f-easy changed" data-tip="Full squad rest day on +2MD to clear jadedness">
-                  Squad rest day (+2MD)
-                </div>
-              ) : runs ? (
-                runs.length > 0 ? (
-                  runs.map((run) => {
-                    const why = run.indices
-                      .map((idx) => d.hourly_changed?.find(([k]) => k === idx)?.[1])
-                      .find(Boolean);
-                    const timeRange =
-                      run.count > 1 ? `${clockOf(run.startMin)}–${clockOf(run.endMin)}` : clockOf(run.startMin);
-                    return (
-                      <div
-                        key={`${run.startMin}-${run.session}`}
-                        className={`cal-session cal-run f-${family(run.session)} ${why ? "changed" : ""}`}
-                        data-tip={why ? `${why}: adapted from the weekly timetable` : sessionTip(sessions.get(run.session))}
-                      >
-                        <span>
-                          {sessions.get(run.session)?.name ?? label(run.session)}
-                          {run.count > 1 ? ` ×${run.count}` : ""}
-                        </span>
-                        <span className="cal-run-time">{timeRange}</span>
-                      </div>
-                    );
-                  })
-                ) : (
-                  <div className="cal-session f-rest">{d.match_today ? "Matchday focus" : "Rest / Free"}</div>
-                )
-              ) : (
-                d.sessions.map((s, i) => {
-                  const why = d.changed.find(([k]) => k === i)?.[1];
-                  if (s === "rest" && !why) return null;
-                  if (s === "rest" && why === "Optional extra block off") return null;
-                  return (
-                    <div
-                      key={i}
-                      className={`cal-session f-${family(s)} ${why ? "changed" : ""}`}
-                      data-tip={why ? `${why}: adapted from the weekly plan` : sessionTip(sessions.get(s))}
-                    >
-                      {why && s === "rest" ? (d.match_today ? "Match" : "Off") : sessions.get(s)?.name}
-                    </div>
-                  );
-                })
-              )}
-              {d.conflicts &&
-                d.conflicts.map((c) => (
-                  <div
-                    key={`${c.hour_idx}-${c.reason}`}
-                    className={`cal-conflict-note ${c.excused ? "" : "unexcused"}`}
-                    data-tip={
-                      c.excused
-                        ? `Excused duty at ${clockOf(hourStarts[c.hour_idx] ?? 9 * 60)} — assistant covers with no trust penalty.`
-                        : `Unexcused absence at ${clockOf(hourStarts[c.hour_idx] ?? 9 * 60)} — reduced effect & trust risk.`
-                    }
-                  >
-                    {c.excused ? "Asst. covering" : "Absent"} · {c.reason}
-                  </div>
-                ))}
-              {d.after_match && (
-                <div className="cal-session f-easy changed" data-tip="Players who played 45+ mins yesterday do recovery">
-                  Starters recover
-                </div>
-              )}
-              {d.non_starter_topup && (
-                <div className="cal-session f-technical changed" data-tip="Fit non-starters (<45 mins) run a ball mastery & match practice sharpness top-up">
-                  Non-starters top-up
-                </div>
-              )}
-              {d.congested && !d.match_today && (
-                <div className="small muted" style={{ fontSize: 10 }}>
-                  Congested week
-                </div>
-              )}
-              <Meter value={d.load} max={maxDay} tone={d.load > 5 ? "low" : d.load > 3.2 ? "mid" : "high"} tip={`Load ${d.load.toFixed(1)}`} />
-            </div>
-          );
-        })}
-      </div>
     </div>
   );
 }
@@ -1313,7 +1477,7 @@ function ReportTab({ view, onPlayer }: { view: TrainingView; onPlayer?: (id: Id)
           return (
             <div key={i} className="card report-card">
               <div className="row tight">
-                <strong>Week ending {r.week_ending ? niceDate(r.week_ending) : "?"}</strong>
+                <strong>Week ending {r.week_ending ? formatShortDayDate(r.week_ending).full : "?"}</strong>
                 <span className="spacer" />
                 <span className="muted small">
                   {r.plan} · average load {r.average_load.toFixed(1)}

@@ -19,14 +19,15 @@ import { ReportDialog } from "./MeetingReport";
 import HybridPlanner from "./HybridPlanner";
 import "./agenda.css";
 
-type View = "today" | "planner" | "meetings" | "routines";
+type View = "planner" | "meetings" | "routines";
 
 const SUMMON_PLACES: Place[] = ["office", "training_ground", "academy", "boardroom", "town"];
 
 /** Where you are, your day planner, meetings and routines. */
 export default function SchedulePanel({ refresh, onChange, onPlayer, embedded }: { refresh: number; onChange: () => void; onPlayer: (id: number) => void; embedded?: boolean }) {
   const [view, setView] = useState<AgendaView | null>(null);
-  const [tab, setTab] = useState<View>("today");
+  const [tab, setTab] = useState<View>("planner");
+  const [whereOpen, setWhereOpen] = useState(false);
   const [note, setNote] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [booking, setBooking] = useState<{ kind?: Kind; date?: string; slot?: Slot; minute?: number; urgent?: boolean; club?: number } | null>(null);
@@ -165,7 +166,6 @@ export default function SchedulePanel({ refresh, onChange, onPlayer, embedded }:
   const n = view.now;
   const planned = view.upcoming.filter((e) => e.status === "planned");
   const meetingsAhead = planned.filter((e) => view.kinds.find((k) => k.kind === e.kind)?.meeting);
-  const todayOpen = view.today.filter((e) => e.status === "planned");
   const canWatch = n.place === "training_ground" || n.place === "academy";
   const canScoutHere = !!view.scout_match_here;
   const canUnwindHome = n.place === "home" && !n.away;
@@ -210,8 +210,15 @@ export default function SchedulePanel({ refresh, onChange, onPlayer, embedded }:
   return (
     <>
       <header className={embedded ? "row spread section-head" : "page-head spread"}>
-        {embedded ? <h2>Your day</h2> : <h1>Schedule and meetings</h1>}
+        {embedded ? <h2>Personal Diary</h2> : <h1>Diary &amp; Schedule</h1>}
         <div className="row tight">
+          <button
+            className="secondary"
+            onClick={() => setWhereOpen(true)}
+            data-tip="Move between club venues, watch training, visit another club, or talk to people here face to face"
+          >
+            📍 {PLACE_TITLE[n.place]} · {view.here.length} here
+          </button>
           <button className="secondary" onClick={() => setBooking({ urgent: true })} data-tip="Call a meeting today or tomorrow, outside the normal rules">
             Urgent meeting
           </button>
@@ -220,10 +227,9 @@ export default function SchedulePanel({ refresh, onChange, onPlayer, embedded }:
       </header>
       <Tabs<View>
         tabs={[
-          ["today", "Today", todayOpen.length || undefined, "Where you are, who is here and what is on today"],
-          ["planner", "Planner", undefined, "Your next two weeks in morning, afternoon and evening slots"],
+          ["planner", "Planner", undefined, "Full-season hourly diary mirroring the First Team Squad Schedule"],
           ["meetings", "Meetings", meetingsAhead.length || undefined, "Booked meetings and what came of past ones"],
-          ["routines", "Routine", undefined, "Regular meetings and visits: set them up in a few clicks"],
+          ["routines", "Routine", undefined, "Regular meetings, daily blocks, and where your day starts"],
         ]}
         value={tab}
         onChange={setTab}
@@ -238,12 +244,13 @@ export default function SchedulePanel({ refresh, onChange, onPlayer, embedded }:
       )}
       {error && <p className="error small">{error}</p>}
 
-      {tab === "today" && (
-        <div className="agenda-today">
-          <section className="card where-card">
-            <h3>
-              {niceDate(n.date)}, <span className="where-clock">{view.clock}</span> {n.day_over && <span className="muted small">day over</span>}
-            </h3>
+      {whereOpen && (
+        <Modal title={`${PLACE_TITLE[n.place]} · ${view.clock}`} onClose={() => setWhereOpen(false)} size="wide">
+          <div className="agenda-today">
+            <section className="card where-card">
+              <h3>
+                {niceDate(n.date)}, <span className="where-clock">{view.clock}</span> {n.day_over && <span className="muted small">day over</span>}
+              </h3>
             <p>
               You are {n.place === "home" || n.place === "town" ? "" : "at the "}
               <strong>{PLACE_TITLE[n.place].toLowerCase()}</strong> in <strong>{view.town}</strong>.{" "}
@@ -255,25 +262,6 @@ export default function SchedulePanel({ refresh, onChange, onPlayer, embedded }:
               </p>
             )}
             {view.tonight && <p className="small muted">Tonight you stay in {view.tonight}.</p>}
-            {view.start_places && (
-              <label className="small muted start-place" data-tip="Where you are at eight each morning, unless you stayed overnight in another town. Takes effect from tomorrow.">
-                Start my day at{" "}
-                <select
-                  value={view.start_place ?? ""}
-                  onChange={(e) => {
-                    const v = e.target.value as Place | "";
-                    run(() => agendaApi.setStartPlace(v === "" ? null : v));
-                  }}
-                >
-                  <option value="">Usual for my job ({PLACE_TITLE[view.start_default].toLowerCase()})</option>
-                  {view.start_places.map((p) => (
-                    <option key={p} value={p}>
-                      {PLACE_TITLE[p]}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            )}
             {view.trip_home && (
               <div className="notice spread small">
                 <span>
@@ -438,9 +426,10 @@ export default function SchedulePanel({ refresh, onChange, onPlayer, embedded }:
                   </ul>
                 </div>
               ))}
-            </div>
-          </section>
-        </div>
+              </div>
+            </section>
+          </div>
+        </Modal>
       )}
 
       {tab === "planner" && (
@@ -479,6 +468,7 @@ export default function SchedulePanel({ refresh, onChange, onPlayer, embedded }:
           view={view}
           onSet={(r) => run(() => agendaApi.setRoutine(r))}
           onPreset={(p) => run(() => agendaApi.preset(p))}
+          onStartPlace={(p) => run(() => agendaApi.setStartPlace(p))}
           dailyBlocks={dailyBlocks}
           onDailyBlocks={(blocks) => {
             setDailyBlocks(blocks);

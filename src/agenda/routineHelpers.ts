@@ -1,4 +1,4 @@
-import type { DailyBlocks, DayPlan, HourConflict, PresenceSummary, Session, TeamIntensity, TrainingRules } from "../types";
+import type { DailyBlocks, DayEvent, DayPlan, HourConflict, PresenceSummary, Session, TeamIntensity, TrainingRules } from "../types";
 import type { Attendance, Cadence, Preset, Routine, RoutineCard, RoutineCategory } from "./types";
 import { clockOf } from "./types";
 
@@ -174,16 +174,147 @@ export function cadenceSummaryText(c: Cadence, autoTrim?: boolean, windowBoost?:
   return notes.length > 0 ? `${base} · ${notes.join(" · ")}` : base;
 }
 
-function addDaysIso(iso: string, delta: number): string {
+export function addDaysIso(iso: string, delta: number): string {
   const [y, m, d] = iso.split("-").map(Number);
   const dt = new Date(Date.UTC(y, m - 1, d + delta));
   return `${dt.getUTCFullYear()}-${String(dt.getUTCMonth() + 1).padStart(2, "0")}-${String(dt.getUTCDate()).padStart(2, "0")}`;
 }
 
-function mondayFirstWeekday(iso: string): number {
+export function mondayFirstWeekday(iso: string): number {
   const [y, m, d] = iso.split("-").map(Number);
   const utcDay = new Date(Date.UTC(y, m - 1, d)).getUTCDay(); // 0=Sun..6=Sat
   return (utcDay + 6) % 7; // 0=Mon..6=Sun
+}
+
+/** ISO date of the Monday of the week containing `iso`. */
+export function mondayOfIso(iso: string): string {
+  return addDaysIso(iso, -mondayFirstWeekday(iso));
+}
+
+/** Signed whole-day difference `b - a` between two YYYY-MM-DD dates. */
+export function daysBetweenIso(a: string, b: string): number {
+  const [ay, am, ad] = a.split("-").map(Number);
+  const [by, bm, bd] = b.split("-").map(Number);
+  const ta = Date.UTC(ay, am - 1, ad);
+  const tb = Date.UTC(by, bm - 1, bd);
+  return Math.round((tb - ta) / 86_400_000);
+}
+
+const SHORT_MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const SHORT_DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+
+export function formatShortDayDate(iso: string): { weekday: string; dayNum: number; month: string; full: string } {
+  const [, m, d] = iso.split("-").map(Number);
+  const wd = mondayFirstWeekday(iso);
+  const month = SHORT_MONTHS[(m ?? 1) - 1] ?? "";
+  const weekday = SHORT_DAYS[wd] ?? "";
+  return { weekday, dayNum: d ?? 1, month, full: `${weekday} ${d} ${month}` };
+}
+
+export function formatDateRangeLabel(startIso: string, endIso: string): string {
+  const [sy, sm, sd] = startIso.split("-").map(Number);
+  const [ey, em, ed] = endIso.split("-").map(Number);
+  const sMon = SHORT_MONTHS[(sm ?? 1) - 1] ?? "";
+  const eMon = SHORT_MONTHS[(em ?? 1) - 1] ?? "";
+  if (sy === ey && sm === em) {
+    return `${sd}–${ed} ${eMon} ${ey}`;
+  }
+  if (sy === ey) {
+    return `${sd} ${sMon} – ${ed} ${eMon} ${ey}`;
+  }
+  return `${sd} ${sMon} ${sy} – ${ed} ${eMon} ${ey}`;
+}
+
+export const PLACE_SHORT_LABEL: Record<string, string> = {
+  training_ground: "Training Ground",
+  office: "Office",
+  academy: "Academy",
+  boardroom: "Boardroom",
+  press_room: "Press Room",
+  stadium: "Stadium",
+  away_stadium: "Away Stadium",
+  town: "Town",
+  home: "Home",
+  hotel: "Away Hotel",
+};
+
+/** Small icon for primary day venue sub-header (Idea 1). */
+export function venueIconFor(venueKey: string): string {
+  switch (venueKey) {
+    case "stadium":
+      return "🏟️";
+    case "away_stadium":
+    case "hotel":
+      return "✈️";
+    case "home":
+      return "🏠";
+    case "boardroom":
+      return "🏛️";
+    case "press_room":
+      return "🎙️";
+    case "office":
+      return "💼";
+    case "academy":
+      return "🎓";
+    case "town":
+      return "🏙️";
+    default:
+      return "📍";
+  }
+}
+
+/**
+ * Idea 1 Primary Day Venue computation: determines the single venue label shown
+ * beneath a day's column date header so routine slots at that venue stay clean.
+ */
+export function computeDayPrimaryVenue(params: {
+  matchToday?: string | null;
+  matchAway?: boolean;
+  neutralVenue?: string | null;
+  restDay?: boolean;
+  planned?: boolean;
+  hasTraining?: boolean;
+  events?: DayEvent[];
+}): { venue: string; venueKey: string } {
+  const { matchToday, matchAway, neutralVenue, restDay, planned = true, hasTraining = false, events = [] } = params;
+  const hasTravel = events.some((e) => e.kind === "travel");
+  if (matchToday) {
+    if (neutralVenue) return { venue: neutralVenue, venueKey: "stadium" };
+    if (matchAway) return { venue: `Away · ${matchToday}`, venueKey: "away_stadium" };
+    return { venue: "Home Stadium", venueKey: "stadium" };
+  }
+  if (restDay) {
+    return { venue: "Rest Day", venueKey: "home" };
+  }
+  if (hasTravel && hasTraining) {
+    return { venue: "Training Ground → Away", venueKey: "training_ground" };
+  }
+  if (hasTravel) {
+    return { venue: "Away Travel", venueKey: "hotel" };
+  }
+  if (hasTraining) {
+    return { venue: "Training Ground", venueKey: "training_ground" };
+  }
+  if (!planned) {
+    if (events.length > 0) {
+      return { venue: events[0].place_label || PLACE_SHORT_LABEL[events[0].place_key] || "Club", venueKey: events[0].place_key };
+    }
+    return { venue: "Training Ground", venueKey: "training_ground" };
+  }
+  return { venue: "Rest Day", venueKey: "home" };
+}
+
+/**
+ * Idea 1 Exception-Only Micro Tag: returns null when the event's venue matches
+ * the day's primary venue (zero visual clutter), and returns a compact label
+ * (e.g. "Boardroom", "Press Room", "Office", "Away Hotel") only when different.
+ */
+export function exceptionVenueTag(eventPlaceKey: string | null | undefined, primaryVenueKey: string | null | undefined): string | null {
+  if (!eventPlaceKey) return null;
+  const primary = primaryVenueKey || "training_ground";
+  if (eventPlaceKey === primary) return null;
+  if (primary === "away_stadium" && eventPlaceKey === "stadium") return null;
+  return PLACE_SHORT_LABEL[eventPlaceKey] ?? eventPlaceKey;
 }
 
 const INTENSITY_MULT: Record<TeamIntensity, number> = {
@@ -679,45 +810,83 @@ export function pickVacantMeetingMinute(params: {
   return null;
 }
 
+export interface MatchMeta {
+  opponent: string;
+  away?: boolean;
+  kickoff?: number;
+  neutralVenue?: string | null;
+}
+
 /**
- * Pure TypeScript mirror of `fsw_core::career::training::day_plan` across a 14-day window.
- * Used for deterministic unit testing and interactive browser preview.
+ * Pure TypeScript mirror of `fsw_core::career::training::day_plan` across the current season.
+ * Enforces the rolling 2-week training horizon (`offset < 14` or explicitly early-planned weeks),
+ * per-date overrides, Idea 1 primary day venues, and confirmed Week 3+ matches & events.
  */
 export function computeMicrocycleDays(params: {
   startDate: string;
   daysCount?: number;
   matches: Record<string, string>; // iso date -> opponent short name
+  matchMeta?: Record<string, MatchMeta>;
   schedule: Session[][];
   hourly?: Session[][];
+  dateOverrides?: Record<string, Session[]>;
+  earlyPlannedWeeks?: string[];
+  eventsByDate?: Record<string, DayEvent[]>;
   conflictsByDate?: Record<string, HourConflict[]>;
   intensity: TeamIntensity;
   rules: TrainingRules;
   dailyBlocks: DailyBlocks;
   sessionLoads: Record<Session, number>;
 }): DayPlan[] {
-  const { startDate, daysCount = 14, matches, schedule, hourly: hourlyTemplate, conflictsByDate, intensity, rules, sessionLoads } = params;
+  const {
+    startDate,
+    daysCount = 14,
+    matches,
+    matchMeta,
+    schedule,
+    hourly: hourlyTemplate,
+    dateOverrides,
+    earlyPlannedWeeks = [],
+    eventsByDate,
+    conflictsByDate,
+    intensity,
+    rules,
+    sessionLoads,
+  } = params;
   const r: Required<TrainingRules> = { ...DEFAULT_TRAINING_RULES, ...rules };
   const mult = INTENSITY_MULT[intensity];
   const loadOf = (s: Session) => sessionLoads[s] ?? 0;
+  const earlySet = new Set(earlyPlannedWeeks.map((d) => mondayOfIso(d)));
 
   const out: DayPlan[] = [];
   for (let offset = 0; offset < daysCount; offset++) {
     const date = addDaysIso(startDate, offset);
     const wd = mondayFirstWeekday(date);
+    const customRow = dateOverrides?.[date];
+    const hasCustom = Boolean(customRow && customRow.length === HOUR_STARTS.length);
+    const planned = offset < 14 || earlySet.has(mondayOfIso(date)) || hasCustom;
+
     const base = schedule[wd] ?? ["rest", "rest", "rest"];
-    const sessions: Session[] = [base[0] ?? "rest", base[1] ?? "rest", base[2] ?? "rest"];
+    let sessions: Session[] = planned ? [base[0] ?? "rest", base[1] ?? "rest", base[2] ?? "rest"] : ["rest", "rest", "rest"];
     const hourlyBase = hourlyTemplate?.[wd] ?? HOURLY_PRESETS.standard[wd];
-    const hourly: Session[] = [...hourlyBase];
+    const hourly: Session[] = planned
+      ? hasCustom
+        ? [...(customRow as Session[])]
+        : [...hourlyBase]
+      : HOUR_STARTS.map(() => "rest" as Session);
     const changed: [number, string][] = [];
     const hourlyChanged: [number, string][] = [];
 
-    const oppToday = matches[date] ?? null;
-    const tomorrow = Boolean(matches[addDaysIso(date, 1)]);
-    const inTwo = Boolean(matches[addDaysIso(date, 2)]);
-    const after = Boolean(matches[addDaysIso(date, -1)]);
-    const twoAfter = Boolean(matches[addDaysIso(date, -2)]);
-    const nextWithin3 = [1, 2, 3].some((d) => Boolean(matches[addDaysIso(date, d)]));
-    const matches7d = [-3, -2, -1, 0, 1, 2, 3].filter((d) => Boolean(matches[addDaysIso(date, d)])).length;
+    const meta = matchMeta?.[date];
+    const oppToday = meta?.opponent ?? matches[date] ?? null;
+    const matchAway = Boolean(meta?.away);
+    const matchKickoff = oppToday ? (meta?.kickoff ?? 15 * 60) : null;
+    const tomorrow = Boolean(matches[addDaysIso(date, 1)] || matchMeta?.[addDaysIso(date, 1)]);
+    const inTwo = Boolean(matches[addDaysIso(date, 2)] || matchMeta?.[addDaysIso(date, 2)]);
+    const after = Boolean(matches[addDaysIso(date, -1)] || matchMeta?.[addDaysIso(date, -1)]);
+    const twoAfter = Boolean(matches[addDaysIso(date, -2)] || matchMeta?.[addDaysIso(date, -2)]);
+    const nextWithin3 = [1, 2, 3].some((d) => Boolean(matches[addDaysIso(date, d)] || matchMeta?.[addDaysIso(date, d)]));
+    const matches7d = [-3, -2, -1, 0, 1, 2, 3].filter((d) => Boolean(matches[addDaysIso(date, d)] || matchMeta?.[addDaysIso(date, d)])).length;
     const congested = matches7d >= 2;
 
     const mdTag = oppToday
@@ -735,113 +904,136 @@ export function computeMicrocycleDays(params: {
     let restDay = false;
     let nonStarterTopup = false;
 
-    if (oppToday) {
-      for (let i = 0; i < 3; i++) {
-        if (loadOf(sessions[i]) > 1.0) {
-          sessions[i] = "rest";
-          changed.push([i, "Match day"]);
-        }
+    if (planned && hasCustom) {
+      sessions = syncSummaryDay(hourly);
+      if (!oppToday && hourly.every((s) => !isActivePlayerSession(s))) {
+        restDay = true;
       }
-      for (let i = 0; i < hourly.length; i++) {
-        if ((HOURLY_LOAD_MAP[hourly[i]] ?? 0) > 0.35 || (i >= 5 && hourly[i] !== "rest" && hourly[i] !== "free_easy")) {
-          hourly[i] = "rest";
-          hourlyChanged.push([i, "Match day"]);
-        }
-      }
-    } else if (r.microcycle_auto && twoAfter && !nextWithin3 && !after && r.auto_rest_day) {
-      restDay = true;
-      for (let i = 0; i < 3; i++) {
-        if (sessions[i] !== "rest") {
-          sessions[i] = "rest";
-          changed.push([i, "Squad rest day (+2MD)"]);
-        }
-      }
-      for (let i = 0; i < hourly.length; i++) {
-        if (hourly[i] !== "rest" && hourly[i] !== "free_easy") {
-          hourly[i] = "rest";
-          hourlyChanged.push([i, "Squad rest day (+2MD)"]);
-        }
-      }
-    } else {
-      if (after) {
-        nonStarterTopup = r.microcycle_auto && r.non_starter_topup;
-        if (r.microcycle_auto && r.recover_after_match) {
-          if (sessions[0] !== "recovery" && sessions[0] !== "rest") {
-            sessions[0] = "recovery";
-            changed.push([0, "Starters recover (+1MD)"]);
-          }
-          if (loadOf(sessions[1]) > 1.6) {
-            sessions[1] = "game_reading";
-            changed.push([1, "Post-match video & light work (+1MD)"]);
-          }
-          for (let i = 0; i < 2; i++) {
-            if (hourly[i] !== "recovery" && hourly[i] !== "rest" && hourly[i] !== "free_easy") {
-              hourly[i] = "recovery";
-              hourlyChanged.push([i, "Starters recover (+1MD)"]);
-            }
-          }
-          if (hourly[2] !== "post_match_review") {
-            hourly[2] = "post_match_review";
-            hourlyChanged.push([2, "Post-match review (+1MD)"]);
-          }
-          for (let i = 5; i < 9; i++) {
-            if ((HOURLY_LOAD_MAP[hourly[i]] ?? 0) > 0.65) {
-              hourly[i] = "game_reading";
-              hourlyChanged.push([i, "Light afternoon (+1MD)"]);
-            }
-          }
-        }
-      }
-      if (tomorrow && r.ease_before_match) {
+    } else if (planned) {
+      if (oppToday) {
         for (let i = 0; i < 3; i++) {
-          if (loadOf(sessions[i]) > 2.0) {
-            sessions[i] = "shape";
-            changed.push([i, "Matchday -1 sharpness"]);
+          if (loadOf(sessions[i]) > 1.0) {
+            sessions[i] = "rest";
+            changed.push([i, "Match day"]);
           }
-        }
-        if (r.microcycle_auto && loadOf(sessions[1]) > 1.5) {
-          sessions[1] = "set_pieces";
-          changed.push([1, "Pre-match set pieces (-1MD)"]);
         }
         for (let i = 0; i < hourly.length; i++) {
-          if ((HOURLY_LOAD_MAP[hourly[i]] ?? 0) > 0.85) {
-            hourly[i] = "shape";
-            hourlyChanged.push([i, "Matchday -1 sharpness"]);
+          if ((HOURLY_LOAD_MAP[hourly[i]] ?? 0) > 0.35 || (i >= 5 && hourly[i] !== "rest" && hourly[i] !== "free_easy")) {
+            hourly[i] = "rest";
+            hourlyChanged.push([i, "Match day"]);
           }
         }
-        if (r.microcycle_auto && !hourly.includes("set_pieces") && hourly[1] !== "rest") {
-          hourly[1] = "set_pieces";
-          hourlyChanged.push([1, "Pre-match set pieces (-1MD)"]);
+      } else if (r.microcycle_auto && twoAfter && !nextWithin3 && !after && r.auto_rest_day) {
+        restDay = true;
+        for (let i = 0; i < 3; i++) {
+          if (sessions[i] !== "rest") {
+            sessions[i] = "rest";
+            changed.push([i, "Squad rest day (+2MD)"]);
+          }
         }
-      } else if (r.microcycle_auto && inTwo && !after) {
-        if (!sessions.includes("opponent_review") && sessions[1] !== "rest") {
-          sessions[1] = "opponent_review";
-          changed.push([1, "Opponent scouting & prep (-2MD)"]);
+        for (let i = 0; i < hourly.length; i++) {
+          if (hourly[i] !== "rest" && hourly[i] !== "free_easy") {
+            hourly[i] = "rest";
+            hourlyChanged.push([i, "Squad rest day (+2MD)"]);
+          }
         }
-        if (!hourly.includes("game_plan_meeting") && !hourly.includes("opponent_review")) {
-          hourly[5] = "game_plan_meeting";
-          hourlyChanged.push([5, "Opponent scouting & game plan (-2MD)"]);
+      } else {
+        if (after) {
+          nonStarterTopup = r.microcycle_auto && r.non_starter_topup;
+          if (r.microcycle_auto && r.recover_after_match) {
+            if (sessions[0] !== "recovery" && sessions[0] !== "rest") {
+              sessions[0] = "recovery";
+              changed.push([0, "Starters recover (+1MD)"]);
+            }
+            if (loadOf(sessions[1]) > 1.6) {
+              sessions[1] = "game_reading";
+              changed.push([1, "Post-match video & light work (+1MD)"]);
+            }
+            for (let i = 0; i < 2; i++) {
+              if (hourly[i] !== "recovery" && hourly[i] !== "rest" && hourly[i] !== "free_easy") {
+                hourly[i] = "recovery";
+                hourlyChanged.push([i, "Starters recover (+1MD)"]);
+              }
+            }
+            if (hourly[2] !== "post_match_review") {
+              hourly[2] = "post_match_review";
+              hourlyChanged.push([2, "Post-match review (+1MD)"]);
+            }
+            for (let i = 5; i < 9; i++) {
+              if ((HOURLY_LOAD_MAP[hourly[i]] ?? 0) > 0.65) {
+                hourly[i] = "game_reading";
+                hourlyChanged.push([i, "Light afternoon (+1MD)"]);
+              }
+            }
+          }
         }
-      }
-      if (r.microcycle_auto && congested && r.auto_trim_congested && !tomorrow && !after) {
-        if (loadOf(sessions[1]) >= 2.2) {
-          sessions[1] = "recovery";
-          changed.push([1, "Auto-trimmed (congested week)"]);
+        if (tomorrow && r.ease_before_match) {
+          for (let i = 0; i < 3; i++) {
+            if (loadOf(sessions[i]) > 2.0) {
+              sessions[i] = "shape";
+              changed.push([i, "Matchday -1 sharpness"]);
+            }
+          }
+          if (r.microcycle_auto && loadOf(sessions[1]) > 1.5) {
+            sessions[1] = "set_pieces";
+            changed.push([1, "Pre-match set pieces (-1MD)"]);
+          }
+          for (let i = 0; i < hourly.length; i++) {
+            if ((HOURLY_LOAD_MAP[hourly[i]] ?? 0) > 0.85) {
+              hourly[i] = "shape";
+              hourlyChanged.push([i, "Matchday -1 sharpness"]);
+            }
+          }
+          if (r.microcycle_auto && !hourly.includes("set_pieces") && hourly[1] !== "rest") {
+            hourly[1] = "set_pieces";
+            hourlyChanged.push([1, "Pre-match set pieces (-1MD)"]);
+          }
+        } else if (r.microcycle_auto && inTwo && !after) {
+          if (!sessions.includes("opponent_review") && sessions[1] !== "rest") {
+            sessions[1] = "opponent_review";
+            changed.push([1, "Opponent scouting & prep (-2MD)"]);
+          }
+          if (!hourly.includes("game_plan_meeting") && !hourly.includes("opponent_review")) {
+            hourly[5] = "game_plan_meeting";
+            hourlyChanged.push([5, "Opponent scouting & game plan (-2MD)"]);
+          }
         }
-        for (let i = 5; i < hourly.length; i++) {
-          if (isHeavyHourlySession(hourly[i])) {
-            hourly[i] = "recovery";
-            hourlyChanged.push([i, "Auto-trimmed (congested week)"]);
+        if (r.microcycle_auto && congested && r.auto_trim_congested && !tomorrow && !after) {
+          if (loadOf(sessions[1]) >= 2.2) {
+            sessions[1] = "recovery";
+            changed.push([1, "Auto-trimmed (congested week)"]);
+          }
+          for (let i = 5; i < hourly.length; i++) {
+            if (isHeavyHourlySession(hourly[i])) {
+              hourly[i] = "recovery";
+              hourlyChanged.push([i, "Auto-trimmed (congested week)"]);
+            }
           }
         }
       }
     }
 
-    const baseLoad = hourlyTemplate
-      ? computeHourlyDayLoad(hourly).load
-      : sessions.reduce((acc, s) => acc + loadOf(s), 0);
+    const events = eventsByDate?.[date] ?? [];
+    const hasTraining = planned && hourly.some((s) => isActivePlayerSession(s));
+    const { venue, venueKey } = computeDayPrimaryVenue({
+      matchToday: oppToday,
+      matchAway,
+      neutralVenue: meta?.neutralVenue,
+      restDay,
+      planned,
+      hasTraining,
+      events,
+    });
+
+    const baseLoad = !planned
+      ? 0
+      : hourlyTemplate || hasCustom
+        ? computeHourlyDayLoad(hourly).load
+        : sessions.reduce((acc, s) => acc + loadOf(s), 0);
     const load = Number((baseLoad * mult).toFixed(2));
-    const activeConflicts = (conflictsByDate?.[date] ?? []).filter((c) => isActivePlayerSession(hourly[c.hour_idx] ?? "rest"));
+    const activeConflicts = planned
+      ? (conflictsByDate?.[date] ?? []).filter((c) => isActivePlayerSession(hourly[c.hour_idx] ?? "rest"))
+      : [];
     out.push({
       date,
       sessions,
@@ -856,6 +1048,12 @@ export function computeMicrocycleDays(params: {
       hourly,
       hourly_changed: hourlyChanged,
       conflicts: activeConflicts,
+      planned,
+      venue,
+      venue_key: venueKey,
+      match_away: matchAway,
+      match_kickoff: matchKickoff,
+      events,
     });
   }
   return out;

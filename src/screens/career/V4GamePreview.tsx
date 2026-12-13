@@ -3,6 +3,7 @@ import type {
   CareerHeader,
   CompetitionDetail,
   DailyBlocks,
+  DayEvent,
   FinanceView,
   FixtureRow,
   LeagueStats,
@@ -44,11 +45,15 @@ import {
   HOURLY_LOAD_MAP,
   HOURLY_PRESETS,
   HOUR_STARTS,
+  PLACE_SHORT_LABEL,
   SESSION_LOAD_MAP,
   applyPresetToCards,
   buildManagerRoutineCards,
   computeMicrocycleDays,
   computePresenceSummary,
+  daysBetweenIso,
+  mondayFirstWeekday,
+  mondayOfIso,
   patchRoutineCard,
   pickVacantMeetingMinute,
   planAssistantWeek,
@@ -115,11 +120,28 @@ const PREVIEW_SCHEDULE_PRESETS: Record<string, Session[][]> = {
   ],
 };
 
-const PREVIEW_MATCHES: Record<string, string> = {
-  "2026-03-15": "MRY",
-  "2026-03-21": "AVL",
-  "2026-03-24": "BAR",
+const PREVIEW_START_DATE = "2026-03-14";
+const PREVIEW_SEASON_END = "2026-05-31";
+const PREVIEW_SEASON_DAYS = daysBetweenIso(PREVIEW_START_DATE, PREVIEW_SEASON_END) + 1;
+
+const PREVIEW_MATCH_META: Record<string, { opponent: string; away?: boolean; kickoff?: number; neutralVenue?: string | null }> = {
+  "2026-03-15": { opponent: "MRY", away: false, kickoff: 16 * 60 + 30 },
+  "2026-03-21": { opponent: "AVL", away: true, kickoff: 15 * 60 },
+  "2026-03-24": { opponent: "BAR", away: false, kickoff: 20 * 60 },
+  "2026-03-29": { opponent: "ARS", away: true, kickoff: 16 * 60 + 30 },
+  "2026-04-05": { opponent: "NEW", away: false, kickoff: 15 * 60 },
+  "2026-04-11": { opponent: "EMC", away: true, kickoff: 12 * 60 + 30 },
+  "2026-04-19": { opponent: "WLB", away: false, kickoff: 16 * 60, neutralVenue: "Wembley" },
+  "2026-04-26": { opponent: "TOT", away: false, kickoff: 16 * 60 + 30 },
+  "2026-05-03": { opponent: "BHA", away: true, kickoff: 14 * 60 },
+  "2026-05-10": { opponent: "WOL", away: false, kickoff: 15 * 60 },
+  "2026-05-17": { opponent: "EVE", away: true, kickoff: 15 * 60 },
+  "2026-05-24": { opponent: "CHE", away: false, kickoff: 16 * 60 },
 };
+
+const PREVIEW_MATCHES: Record<string, string> = Object.fromEntries(
+  Object.entries(PREVIEW_MATCH_META).map(([date, meta]) => [date, meta.opponent]),
+);
 
 const SAMPLE_FIXTURE: FixtureRow = {
   id: 901,
@@ -535,6 +557,9 @@ export default function V4GamePreview({ onBackToThemeLab }: { onBackToThemeLab: 
   const [assistantNote, setAssistantNote] = useState<string | null>(null);
   const [assistantTweaks, setAssistantTweaks] = useState<[number, number][]>([]);
   const [managerOverrides, setManagerOverrides] = useState<[number, number][]>([]);
+  const [dateOverrides, setDateOverrides] = useState<Record<string, Session[]>>({});
+  const [earlyPlannedWeeks, setEarlyPlannedWeeks] = useState<string[]>([]);
+  const [startPlace, setStartPlace] = useState<Place>("training_ground");
   const makePreviewEntry = (e: {
     id: number;
     date: string;
@@ -573,6 +598,17 @@ export default function V4GamePreview({ onBackToThemeLab }: { onBackToThemeLab: 
   });
 
   const [diaryEntries, setDiaryEntries] = useState<EntryView[]>(() => [
+    makePreviewEntry({
+      id: 1000,
+      date: "2026-03-14",
+      slot: "afternoon",
+      minute: 14 * 60,
+      kind: "press_conference",
+      title: "Pre-match press conference",
+      place: "press_room",
+      routine: true,
+      invitee_names: ["Press Officer"],
+    }),
     makePreviewEntry({
       id: 1001,
       date: "2026-03-18",
@@ -615,7 +651,99 @@ export default function V4GamePreview({ onBackToThemeLab }: { onBackToThemeLab: 
       title: "Team travel to Midlands",
       place: "hotel",
     }),
+    // Week 3+ confirmed events (shown even before training is planned)
+    makePreviewEntry({
+      id: 1005,
+      date: "2026-03-28",
+      slot: "afternoon",
+      minute: 14 * 60,
+      kind: "press_conference",
+      title: "Pre-match press conference (v ARS)",
+      place: "press_room",
+      routine: true,
+      invitee_names: ["Press Officer"],
+    }),
+    makePreviewEntry({
+      id: 1006,
+      date: "2026-03-28",
+      slot: "evening",
+      minute: 19 * 60,
+      kind: "travel",
+      title: "Away hotel check-in",
+      place: "hotel",
+    }),
+    makePreviewEntry({
+      id: 1007,
+      date: "2026-04-01",
+      slot: "afternoon",
+      minute: 14 * 60,
+      kind: "board_meeting",
+      title: "Monthly board review",
+      place: "boardroom",
+      routine: true,
+      invitee_names: ["Chairman", "CEO"],
+    }),
+    makePreviewEntry({
+      id: 1008,
+      date: "2026-04-01",
+      slot: "afternoon",
+      minute: 16 * 60,
+      kind: "club_meeting",
+      title: "Academy pathway review",
+      place: "academy",
+      routine: true,
+      invitee_names: ["Head of Youth Development"],
+    }),
+    makePreviewEntry({
+      id: 1009,
+      date: "2026-04-04",
+      slot: "afternoon",
+      minute: 14 * 60,
+      kind: "press_conference",
+      title: "Pre-match press conference (v NEW)",
+      place: "press_room",
+      routine: true,
+      invitee_names: ["Press Officer"],
+    }),
+    makePreviewEntry({
+      id: 1010,
+      date: "2026-04-15",
+      slot: "afternoon",
+      minute: 15 * 60,
+      kind: "club_meeting",
+      title: "Summer recruitment shortlist",
+      place: "office",
+      routine: true,
+      invitee_names: ["Sporting Director", "Chief Scout"],
+    }),
+    makePreviewEntry({
+      id: 1011,
+      date: "2026-05-01",
+      slot: "afternoon",
+      minute: 14 * 60,
+      kind: "board_meeting",
+      title: "End-of-season budget review",
+      place: "boardroom",
+      routine: true,
+      invitee_names: ["Chairman", "Finance Director"],
+    }),
   ]);
+
+  const eventsByDate = useMemo<Record<string, DayEvent[]>>(() => {
+    const out: Record<string, DayEvent[]> = {};
+    for (const e of diaryEntries) {
+      if (e.status === "cancelled") continue;
+      const ev: DayEvent = {
+        minute: e.minute ?? 14 * 60,
+        title: e.title,
+        kind: e.kind,
+        place_key: e.place,
+        place_label: PLACE_SHORT_LABEL[e.place] ?? e.place,
+      };
+      (out[e.date] ??= []).push(ev);
+    }
+    return out;
+  }, [diaryEntries]);
 
   const previewTrainingView = useMemo<TrainingView>(() => {
     // Press conference & staff briefing automatically move to vacant slots on Friday if available;
@@ -627,11 +755,15 @@ export default function V4GamePreview({ onBackToThemeLab }: { onBackToThemeLab: 
       conflictsByDate["2026-03-20"] = [{ hour_idx: 5, reason: "Pre-match press", excused: true }];
     }
     const days = computeMicrocycleDays({
-      startDate: "2026-03-14",
-      daysCount: 14,
+      startDate: PREVIEW_START_DATE,
+      daysCount: PREVIEW_SEASON_DAYS,
       matches: PREVIEW_MATCHES,
+      matchMeta: PREVIEW_MATCH_META,
       schedule: trainingSchedule,
       hourly: trainingHourly,
+      dateOverrides,
+      earlyPlannedWeeks,
+      eventsByDate,
       conflictsByDate,
       intensity: trainingIntensity,
       rules: trainingRules,
@@ -677,6 +809,9 @@ export default function V4GamePreview({ onBackToThemeLab }: { onBackToThemeLab: 
       daily_blocks: dailyBlocks,
       baseline: 3.1,
       sessions: PREVIEW_SESSIONS,
+      today: PREVIEW_START_DATE,
+      season_end: PREVIEW_SEASON_END,
+      early_planned_weeks: earlyPlannedWeeks,
       days,
       quality: [
         ["fitness", 84],
@@ -701,6 +836,9 @@ export default function V4GamePreview({ onBackToThemeLab }: { onBackToThemeLab: 
   }, [
     trainingSchedule,
     trainingHourly,
+    dateOverrides,
+    earlyPlannedWeeks,
+    eventsByDate,
     trainingIntensity,
     trainingRules,
     dailyBlocks,
@@ -717,11 +855,16 @@ export default function V4GamePreview({ onBackToThemeLab }: { onBackToThemeLab: 
       matchday: Boolean(d.match_today),
       md_tag: d.md_tag ?? null,
       rest_day: Boolean(d.rest_day),
+      planned: d.planned ?? true,
+      venue: d.venue ?? "Training Ground",
+      venue_key: d.venue_key ?? "training_ground",
+      match_label: d.match_today ? (d.match_away ? `@ ${d.match_today}` : `v ${d.match_today}`) : null,
+      match_kickoff: d.match_kickoff ?? null,
       squad_hours: squadHoursFromDayPlan(d),
       slots: [null, d.match_today ? "Match" : null, null],
       entry_ids: [null, null, null],
     }));
-    const todayDate = previewTrainingView.days[0]?.date ?? "2026-03-14";
+    const todayDate = previewTrainingView.days[0]?.date ?? PREVIEW_START_DATE;
     return {
       active: true,
       now: {
@@ -729,11 +872,12 @@ export default function V4GamePreview({ onBackToThemeLab }: { onBackToThemeLab: 
         slot: "morning",
         minute: 8 * 60,
         day_over: false,
-        place: "training_ground",
-        place_name: "Training Ground",
+        place: startPlace,
+        place_name: PLACE_SHORT_LABEL[startPlace] ?? "Training Ground",
         town: "London",
         away: false,
       },
+      start_place: startPlace,
       week,
       today: diaryEntries.filter((e) => e.date === todayDate),
       upcoming: diaryEntries.filter((e) => e.date !== todayDate),
@@ -745,7 +889,7 @@ export default function V4GamePreview({ onBackToThemeLab }: { onBackToThemeLab: 
         ["off", "All off", "Clear all recurring routines from your diary."],
       ] as [Preset, string, string][],
     } as unknown as AgendaView;
-  }, [previewTrainingView.days, diaryEntries, routineCards]);
+  }, [previewTrainingView.days, diaryEntries, routineCards, startPlace]);
 
   const runAssistantPreviewPlan = () => {
     const res = planAssistantWeek({
@@ -770,6 +914,14 @@ export default function V4GamePreview({ onBackToThemeLab }: { onBackToThemeLab: 
     setAssistantNote(res.assistantNote);
     setAssistantTweaks(res.assistantTweaks);
     setManagerOverrides([]);
+    // Clear date overrides inside the assistant's rolling 2-week window so fresh assistant plan applies cleanly.
+    setDateOverrides((prev) => {
+      const next: Record<string, Session[]> = {};
+      for (const [dt, row] of Object.entries(prev)) {
+        if (daysBetweenIso(PREVIEW_START_DATE, dt) >= 14) next[dt] = row;
+      }
+      return next;
+    });
   };
 
   const handlePreviewTrainingChange = (c: TrainingChange) => {
@@ -801,6 +953,7 @@ export default function V4GamePreview({ onBackToThemeLab }: { onBackToThemeLab: 
       setAssistantNote(null);
       setAssistantTweaks([]);
       setManagerOverrides([]);
+      setDateOverrides({});
     } else if (c.kind === "session") {
       setTrainingSchedule((prev) => prev.map((row, di) => (di === c.day ? row.map((s, si) => (si === c.slot ? c.session : s)) : row)));
       if (!trainingDelegate) {
@@ -820,6 +973,28 @@ export default function V4GamePreview({ onBackToThemeLab }: { onBackToThemeLab: 
       } else {
         setTrainingPlanKey(null);
       }
+    } else if (c.kind === "hourly_date_session") {
+      const targetDay = previewTrainingView.days.find((d) => d.date === c.date);
+      const wd = mondayFirstWeekday(c.date);
+      const baseRow =
+        dateOverrides[c.date] ??
+        (targetDay?.planned && targetDay.hourly && targetDay.hourly.length === HOUR_STARTS.length
+          ? targetDay.hourly
+          : trainingHourly[wd] ?? HOURLY_PRESETS.standard[wd]);
+      const nextRow = [...baseRow];
+      nextRow[c.hour_idx] = c.session;
+      setDateOverrides((prev) => ({ ...prev, [c.date]: nextRow }));
+      if (daysBetweenIso(PREVIEW_START_DATE, c.date) >= 14) {
+        const mon = mondayOfIso(c.date);
+        setEarlyPlannedWeeks((prev) => (prev.includes(mon) ? prev : [...prev, mon]));
+      }
+      if (trainingDelegate) {
+        setManagerOverrides((prev) => (prev.some(([d, h]) => d === wd && h === c.hour_idx) ? prev : [...prev, [wd, c.hour_idx]]));
+        setAssistantTweaks((prev) => prev.filter(([d, h]) => !(d === wd && h === c.hour_idx)));
+      }
+    } else if (c.kind === "plan_week_early") {
+      const mon = mondayOfIso(c.week_start);
+      setEarlyPlannedWeeks((prev) => (prev.includes(mon) ? prev : [...prev, mon]));
     }
   };
 
@@ -1046,6 +1221,7 @@ export default function V4GamePreview({ onBackToThemeLab }: { onBackToThemeLab: 
                   onPreset={(p: Preset) => setRoutineCards((prev) => applyPresetToCards(prev, p, true))}
                   dailyBlocks={dailyBlocks}
                   onDailyBlocks={setDailyBlocks}
+                  onStartPlace={(p) => setStartPlace(p ?? "training_ground")}
                 />
               ) : previewMode === "training" ? (
                 <TrainingPanel

@@ -9,11 +9,15 @@ import {
   buildManagerRoutineCards,
   cadenceSummaryText,
   collapseHourlyRuns,
+  computeDayPrimaryVenue,
   computeHourlyDayLoad,
   computeMicrocycleDays,
   computePresenceSummary,
+  exceptionVenueTag,
   formatBlockRange,
+  formatDateRangeLabel,
   groupRoutineCards,
+  mondayOfIso,
   patchRoutineCard,
   pickVacantMeetingMinute,
   planAssistantWeek,
@@ -364,4 +368,99 @@ test("pickVacantMeetingMinute moves press, staff, and recruitment meetings out o
   });
   assert.equal(recruitMin, 13 * 60);
 });
+
+test("rolling 2-week horizon keeps Week 3+ training unplanned while preserving confirmed matches, events, and early-plan unlocking", () => {
+  const days = computeMicrocycleDays({
+    startDate: "2026-03-14",
+    daysCount: 28,
+    matches: {
+      "2026-03-15": "MRY",
+      "2026-03-22": "AVL",
+      "2026-03-29": "ARS",
+      "2026-04-05": "NEW",
+    },
+    matchMeta: {
+      "2026-03-15": { opponent: "MRY", away: false, kickoff: 15 * 60 },
+      "2026-03-29": { opponent: "ARS", away: true, kickoff: 16 * 60 },
+    },
+    eventsByDate: {
+      "2026-04-01": [
+        { minute: 14 * 60, title: "Monthly board review", kind: "board_meeting", place_key: "boardroom", place_label: "Boardroom" },
+      ],
+    },
+    schedule: STANDARD_SCHEDULE,
+    hourly: HOURLY_PRESETS.standard,
+    intensity: "normal",
+    rules: DEFAULT_TRAINING_RULES,
+    dailyBlocks: DEFAULT_DAILY_BLOCKS,
+    sessionLoads: SESSION_LOAD_MAP,
+  });
+
+  // Day 13 (last day of Week 2) is planned; Day 14 (first day of Week 3) is unplanned
+  assert.equal(days[13].planned, true);
+  assert.equal(days[14].planned, false);
+  assert.equal(days[14].load, 0);
+  assert.ok(days[14].hourly?.every((s) => s === "rest"));
+
+  // Week 3 away match (2026-03-29) & Week 3 confirmed board meeting (2026-04-01) stay visible even though training is unplanned
+  const arsMatch = days.find((d) => d.date === "2026-03-29")!;
+  assert.equal(arsMatch.planned, false);
+  assert.equal(arsMatch.match_today, "ARS");
+  assert.equal(arsMatch.match_away, true);
+  assert.equal(arsMatch.venue, "Away · ARS");
+  assert.equal(arsMatch.venue_key, "away_stadium");
+
+  const boardDay = days.find((d) => d.date === "2026-04-01")!;
+  assert.equal(boardDay.planned, false);
+  assert.equal(boardDay.events?.length, 1);
+  assert.equal(boardDay.events?.[0].title, "Monthly board review");
+
+  // Clicking "Plan week early" for the week of 2026-03-30 unlocks Mon 30 Mar – Sun 5 Apr while leaving Week 4+ unplanned
+  const earlyUnlocked = computeMicrocycleDays({
+    startDate: "2026-03-14",
+    daysCount: 35,
+    matches: { "2026-03-15": "MRY", "2026-03-29": "ARS", "2026-04-05": "NEW" },
+    earlyPlannedWeeks: [mondayOfIso("2026-04-01")],
+    schedule: STANDARD_SCHEDULE,
+    hourly: HOURLY_PRESETS.standard,
+    intensity: "normal",
+    rules: DEFAULT_TRAINING_RULES,
+    dailyBlocks: DEFAULT_DAILY_BLOCKS,
+    sessionLoads: SESSION_LOAD_MAP,
+  });
+  const unlockedWed = earlyUnlocked.find((d) => d.date === "2026-04-01")!;
+  assert.equal(unlockedWed.planned, true);
+  assert.ok(unlockedWed.load > 0);
+  const stillUnplanned = earlyUnlocked.find((d) => d.date === "2026-04-08")!;
+  assert.equal(stillUnplanned.planned, false);
+});
+
+test("Idea 1 venue display computes primary day venues and shows exception micro-tags ONLY when off-site", () => {
+  assert.deepEqual(computeDayPrimaryVenue({ hasTraining: true }), { venue: "Training Ground", venueKey: "training_ground" });
+  assert.deepEqual(computeDayPrimaryVenue({ matchToday: "MRY", matchAway: false }), { venue: "Home Stadium", venueKey: "stadium" });
+  assert.deepEqual(computeDayPrimaryVenue({ matchToday: "AVL", matchAway: true }), { venue: "Away · AVL", venueKey: "away_stadium" });
+  assert.deepEqual(computeDayPrimaryVenue({ restDay: true }), { venue: "Rest Day", venueKey: "home" });
+  assert.deepEqual(
+    computeDayPrimaryVenue({
+      hasTraining: true,
+      events: [{ minute: 19 * 60, title: "Travel", kind: "travel", place_key: "hotel", place_label: "Hotel" }],
+    }),
+    { venue: "Training Ground → Away", venueKey: "training_ground" },
+  );
+
+  // Matching venue -> null (zero clutter on routine training slots)
+  assert.equal(exceptionVenueTag("training_ground", "training_ground"), null);
+  assert.equal(exceptionVenueTag("stadium", "stadium"), null);
+  assert.equal(exceptionVenueTag("stadium", "away_stadium"), null);
+
+  // Non-primary venue -> compact exception tag
+  assert.equal(exceptionVenueTag("boardroom", "training_ground"), "Boardroom");
+  assert.equal(exceptionVenueTag("press_room", "training_ground"), "Press Room");
+  assert.equal(exceptionVenueTag("office", "training_ground"), "Office");
+  assert.equal(exceptionVenueTag("hotel", "training_ground"), "Away Hotel");
+
+  assert.equal(formatDateRangeLabel("2026-03-14", "2026-03-20"), "14–20 Mar 2026");
+  assert.equal(formatDateRangeLabel("2026-03-28", "2026-04-03"), "28 Mar – 3 Apr 2026");
+});
+
 

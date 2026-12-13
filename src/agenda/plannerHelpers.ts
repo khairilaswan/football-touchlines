@@ -1,7 +1,8 @@
 import type { DayCell, EntryView, Kind, Slot, SquadHourItem } from "./types";
 import { SLOT_START, clockOf } from "./types";
 import type { DayPlan, Session } from "../types";
-import { HOUR_STARTS } from "./routineHelpers";
+import { HOUR_STARTS, exceptionVenueTag, venueIconFor } from "./routineHelpers";
+export { exceptionVenueTag, venueIconFor };
 
 export interface ActivityMeta {
   icon: string;
@@ -72,6 +73,7 @@ export const SESSION_LABELS: Record<Session, string> = {
 
 /** Convert a training DayPlan's 13-hour schedule into SquadHourItem entries for the manager's personal planner. */
 export function squadHoursFromDayPlan(plan: DayPlan): SquadHourItem[] {
+  if (plan.planned === false) return [];
   const hourly = plan.hourly ?? [];
   const items: SquadHourItem[] = [];
   for (let idx = 0; idx < hourly.length && idx < HOUR_STARTS.length; idx++) {
@@ -173,7 +175,7 @@ function isoWeekday(iso: string): number {
  */
 export function clubSuggestionsForDay(dayIndex: number, week: DayCell[], entries: EntryView[]): ClubSuggestion[] {
   const day = week[dayIndex];
-  if (!day || day.matchday || day.squad_hours !== undefined || day.rest_day) return [];
+  if (!day || day.matchday || day.planned === false || day.squad_hours !== undefined || day.rest_day) return [];
 
   const dayEntries = entries.filter((e) => e.date === day.date && e.status !== "cancelled");
   const hasTrainingOrOff = dayEntries.some((e) => e.kind === "training" || e.kind === "day_off");
@@ -330,8 +332,10 @@ export function buildDayHourlyCells(
   const day = week[dayIndex];
   const dayEntries = entries.filter((e) => e.date === day.date && e.status !== "cancelled");
   const hasDayOff = dayEntries.some((e) => e.kind === "day_off");
-  const hasLiveSquad = day.squad_hours !== undefined || Boolean(day.rest_day);
+  const isUnplanned = day.planned === false;
+  const hasLiveSquad = isUnplanned || day.squad_hours !== undefined || Boolean(day.rest_day);
   const suggestions = hasLiveSquad ? [] : clubSuggestionsForDay(dayIndex, week, entries);
+  const koHour = day.match_kickoff ? Math.floor(day.match_kickoff / 60) : 15;
 
   return HOURLY_ROWS.map((hour) => {
     const mStart = hour * 60;
@@ -345,7 +349,7 @@ export function buildDayHourlyCells(
       const sEnd = entryEndMinute(e);
       return mStart < sEnd && s < mEnd;
     });
-    const sq = day.squad_hours?.find((item) => item.minute >= mStart && item.minute < mEnd) ?? null;
+    const sq = isUnplanned ? null : (day.squad_hours?.find((item) => item.minute >= mStart && item.minute < mEnd) ?? null);
 
     let squadSession: SquadHourItem | null = null;
     let squadCoveredByAsst: SquadHourItem | null = null;
@@ -361,8 +365,8 @@ export function buildDayHourlyCells(
       !hasLiveSquad && matched.length === 0
         ? (suggestions.find((sg) => sg.minute >= mStart && sg.minute < mEnd) ?? null)
         : null;
-    const isMatchWindow = day.matchday && hour >= 13 && hour <= 17;
-    const isMatchStart = day.matchday && hour === 15;
+    const isMatchWindow = day.matchday && hour >= Math.max(8, koHour - 2) && hour <= Math.min(21, koHour + 2);
+    const isMatchStart = day.matchday && hour === koHour;
     const isPast = day.date === nowDate && (dayOver || mStart < nowMinute);
     return {
       hour,
@@ -371,7 +375,7 @@ export function buildDayHourlyCells(
       squadSession,
       squadCoveredByAsst,
       suggestion,
-      isSquadRestDay: Boolean(day.rest_day && hour === 9 && matched.length === 0),
+      isSquadRestDay: Boolean(!isUnplanned && day.rest_day && hour === 9 && matched.length === 0),
       isMatchWindow,
       isMatchStart,
       isPast,
