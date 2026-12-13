@@ -1,4 +1,4 @@
-import { moveFrame } from "../tracking";
+import { isBallImpact, moveFrame } from "../tracking";
 import * as T from "three";
 import type { MatchMove } from "../../../../types";
 import type { MatchFrame } from "../matchFrame";
@@ -51,7 +51,7 @@ export function closestTouch(f: MatchFrame, slot: number) {
   let best: MatchMove | undefined;
   let distance = Infinity;
   for (const m of f.moves) {
-    if (m.slot !== slot || !m.contact || m.kind === "throw") continue;
+    if (m.slot !== slot || !m.contact || isBallImpact(m) || m.kind === "throw") continue;
     const dt = Math.abs(f.viewFrame - moveFrame(m, f.fps)) / f.fps;
     if (dt > 0.35 || dt > distance) continue;
     if (dt === distance && best && (best.left !== undefined || best.kind === "keeper_touch" || best.kind === "header")) continue;
@@ -156,13 +156,16 @@ export function bootTarget(
   weight: number,
   drive: boolean,
   out: T.Vector3,
+  surface?: MatchMove["surface"],
 ) {
   const scale = root.scale.y;
-  const forward = drive ? 0.198 * scale + 0.112 : 0.123 * scale;
-  const inside = drive ? 0 : side * (0.119 + 0.046 * scale);
+  const sole = surface === "sole";
+  const front = drive || surface === "instep" || surface === "toe";
+  const forward = surface === "heel" ? -0.18 : front ? 0.198 * scale + 0.112 : 0.123 * scale;
+  const inside = front || sole || surface === "heel" ? 0 : side * (surface === "outside" ? -1 : 1) * (0.119 + 0.046 * scale);
   out.set(
     impact.x - Math.sin(yaw) * forward + Math.cos(yaw) * inside,
-    Math.max(0.109 * scale, impact.y - 0.02),
+    Math.max(0.109 * scale, impact.y + (sole ? 0.176 : -0.02)),
     impact.z - Math.cos(yaw) * forward - Math.sin(yaw) * inside,
   );
   delta.setFromMatrixPosition(hip.matrixWorld).sub(out);

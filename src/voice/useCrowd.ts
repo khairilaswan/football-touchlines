@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef } from "react";
-import { movesBetween } from "../screens/career/live/tracking";
+import { isStrike, movesBetween } from "../screens/career/live/tracking";
 import type { MatchEvent, MatchTrack, Note } from "../types";
 import { voiceApi, type VoiceConfig } from "./api";
 import { Crowd, stopAllCrowds, type CrowdMoment, type PitchSfx } from "./crowd";
@@ -104,7 +104,7 @@ export function useCrowd({
     const tracked = !!track?.motion?.length;
     if (tracked && !fast) {
       const moves = movesBetween(track?.moves, from, frame, fps);
-      if (moves.some(m => m.left !== undefined)) c.sfx("kick");
+      if (moves.some(isStrike)) c.sfx("kick");
       const states = track?.ball_state;
       if (states && moves.some(m => m.kind === "control" && m.slot > 0 && m.slot < 11 && m.frame > 0 &&
           (states[m.frame - 1] & 6) === 4 && states[m.frame] >> 3 === m.slot + 1)) c.moment("steal_home", false);

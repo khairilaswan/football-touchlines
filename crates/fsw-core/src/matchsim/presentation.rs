@@ -24,8 +24,64 @@ pub enum MoveKind {
     Jump,
     Dive,
     KeeperTouch,
+    KeeperSet,
+    Carry,
+    Woodwork,
+    Net,
+    Bounce,
     Tackle,
     Contact,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum Save {
+    Set,
+    Step,
+    Collapse,
+    Extension,
+    High,
+    Spread,
+    Smother,
+    Catch,
+    Tip,
+    Parry,
+    Punch,
+    Claim,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum Control {
+    Cushion,
+    Across,
+    Heavy,
+    Close,
+    Sprint,
+    Roll,
+    Drag,
+    Feint,
+    Shield,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum Surface {
+    Inside,
+    Outside,
+    Instep,
+    Sole,
+    Toe,
+    Heel,
+    Shin,
+    Thigh,
+    Chest,
+    Head,
+    Glove,
+    Post,
+    Bar,
+    Grass,
+    Net,
 }
 
 /// Absolute frame numbers even within live chunks. Extra fields only occur
@@ -52,11 +108,34 @@ pub struct Move {
     pub jump: Option<u8>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub opponent: Option<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spin: Option<[i8; 3]>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub save: Option<Save>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub control: Option<Control>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub surface: Option<Surface>,
 }
 
 impl Move {
     pub fn new(frame: u32, slot: usize, kind: MoveKind) -> Self {
-        Self { frame, early_ms: None, slot: slot as u8, kind, contact: None, left: None, direction: None, speed: None, jump: None, opponent: None }
+        Self {
+            frame,
+            early_ms: None,
+            slot: slot as u8,
+            kind,
+            contact: None,
+            left: None,
+            direction: None,
+            speed: None,
+            jump: None,
+            opponent: None,
+            spin: None,
+            save: None,
+            control: None,
+            surface: None,
+        }
     }
 }
 

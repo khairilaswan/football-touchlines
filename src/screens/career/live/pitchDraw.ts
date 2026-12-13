@@ -1,3 +1,4 @@
+import { netStretch, type NetHit } from "./impacts";
 /**
  * The 2D pitch, touchline apron, dugouts, smooth match officials, and rich
  * broadcast match animations (cards, goal celebrations, VAR checks, penalties,
@@ -148,11 +149,20 @@ function paintPitch(ctx: CanvasRenderingContext2D, cssW: number, cssH: number, L
   // Goals: white posts and bar, netted back that bulges on goals.
   for (const side of [0, 1] as const) {
     const amp = nets.filter((n) => n.side === side).reduce((m, n) => Math.max(m, n.amp), 0);
-    drawGoal(ctx, side === 0 ? ox : ox + pw, side === 0 ? -1 : 1, sx, sy, cy, amp);
+    drawGoal(
+      ctx,
+      side === 0 ? ox : ox + pw,
+      side === 0 ? -1 : 1,
+      sx,
+      sy,
+      cy,
+      amp,
+      nets.find((n): n is NetHit => n.side === side && "depth" in n),
+    );
   }
 }
 
-function drawGoal(ctx: CanvasRenderingContext2D, line: number, dir: number, sx: number, sy: number, cy: number, amp: number) {
+function drawGoal(ctx: CanvasRenderingContext2D, line: number, dir: number, sx: number, sy: number, cy: number, amp: number, hit?: NetHit) {
   const half = (GOAL_WIDTH / 2) * sy;
   const top = cy - half,
     bottom = cy + half;
@@ -163,7 +173,8 @@ function drawGoal(ctx: CanvasRenderingContext2D, line: number, dir: number, sx: 
   const at = (i: number, j: number) => {
     const u = (j / cols) * 2 - 1;
     const v = i / rows;
-    const x = line + dir * depth * v + dir * bulge * Math.sin(Math.PI * v) * (1 - u * u);
+    const wave = hit ? netStretch(hit, v * 2.25, hit.height, (u * GOAL_WIDTH) / 2) * sx : bulge * Math.sin(Math.PI * v) * (1 - u * u);
+    const x = line + dir * (depth * v + wave);
     const y = cy + u * half;
     return [x, y] as const;
   };

@@ -1226,7 +1226,12 @@ export interface MatchMove {
   contact?: [number, number, number];
   frame: number;
   slot: number;
-  kind: "control" | "touch" | "pass" | "cross" | "shot" | "clear" | "throw" | "header" | "jump" | "dive" | "keeper_touch" | "tackle" | "contact";
+  kind: "control" | "touch" | "pass" | "cross" | "shot" | "clear" | "throw" | "header" | "jump" | "dive" | "keeper_touch" | "tackle" | "contact" | "keeper_set" | "carry" | "woodwork" | "net" | "bounce";
+  control?: "cushion" | "across" | "heavy" | "close" | "sprint" | "roll" | "drag" | "feint" | "shield";
+  surface?: "inside" | "outside" | "instep" | "sole" | "toe" | "heel" | "shin" | "thigh" | "chest" | "head" | "glove" | "post" | "bar" | "grass" | "net";
+  save?: "set" | "step" | "collapse" | "extension" | "high" | "spread" | "smother" | "catch" | "tip" | "parry" | "punch" | "claim";
+  /** Pitch-space angular velocity in radians per second. */
+  spin?: [number, number, number];
   left?: boolean;
   direction?: number;
   speed?: number;

@@ -1,0 +1,183 @@
+use super::*;
+
+#[derive(Default)]
+pub(crate) struct Carry {
+    due: f32,
+    wait: f32,
+    first: bool,
+    left: bool,
+    incoming: f32,
+    control: Option<Control>,
+    pub(super) hands: bool,
+}
+
+impl Engine {
+    pub(super) fn receive(&mut self, i: usize) {
+        let a = &self.agents[i];
+        let incoming = a.hx * self.bvy - a.hy * self.bvx;
+        let left = if incoming.abs() > 1.8 { incoming > 0. } else { a.player.left_foot > a.player.right_foot };
+        self.carry = Carry { first: true, incoming, left, wait: self.flight_ms.map_or(0., |ms| DT - ms as f32 * 0.001), ..Default::default() };
+    }
+
+    pub(super) fn carry_exposure(&self, i: usize) -> f32 {
+        if self.carry.first {
+            return 0.;
+        }
+        let open = ((dist(self.pos(i), self.ball_pos()) - 0.6) * 0.32).clamp(-0.08, 0.38);
+        if matches!(self.carry.control, Some(Control::Shield | Control::Feint)) {
+            open - 0.08
+        } else {
+            open
+        }
+    }
+
+    // Between contacts the ball has its own momentum, even in possession.
+    pub(super) fn roll_control(&mut self, i: usize, dt: f32, elapsed: f32) {
+        if self.guard == Some(i) {
+            return;
+        }
+        let skip = dt.min(self.carry.wait);
+        self.carry.wait -= skip;
+        let dt = dt - skip;
+        if dt <= 1e-6 {
+            return;
+        }
+        if self.carry.hands {
+            let a = &self.agents[i];
+            self.bx = a.x + a.hx * 0.25;
+            self.by = a.y + a.hy * 0.25;
+            self.bz += (1.04 - self.bz) * (dt * 10.).min(1.);
+            return;
+        }
+        if self.carry.due <= 0. {
+            self.boot_touch(i, elapsed + skip);
+        }
+        let old = self.body();
+        let mut b = old;
+        b.step(dt, self.friction());
+        self.set_body(b);
+        self.carry.due -= dt;
+        if self.crossed_line(old) {
+            return;
+        }
+        let gap = dist(self.pos(i), self.ball_pos());
+        if gap > 2.1 || (gap > 1.15 && self.carry.due <= 0.) {
+            self.loose_ball(None, (b.vx, b.vy, b.vz));
+        }
+    }
+
+    fn boot_touch(&mut self, i: usize, elapsed: f32) {
+        let a = &self.agents[i];
+        let (x, y) = (a.tx - a.x, a.ty - a.y);
+        let d = x.hypot(y);
+        let (ux, uy) = if d > 0.1 { (x / d, y / d) } else { (a.hx, a.hy) };
+        let turn = a.hx * uy - a.hy * ux;
+        let speed = a.vx.hypot(a.vy);
+        let (mut nearest, mut side, mut blocks) = (3.6, 0., false);
+        for o in &self.agents {
+            if !o.on_pitch || o.team == a.team || o.beaten_timer > 0. {
+                continue;
+            }
+            let (dx, dy) = (o.x - a.x, o.y - a.y);
+            let r = dx.hypot(dy);
+            if r < nearest {
+                nearest = r;
+                side = ux * dy - uy * dx;
+                blocks = ux * dx + uy * dy > 0.55 * r;
+            }
+        }
+        let first = self.carry.first;
+        let skill = if first { self.attr(i, |x| x.first_touch) } else { self.attr(i, |x| x.dribbling) };
+        let prev = self.carry.control;
+        use Control::*;
+        let control = if first {
+            if self.touch_loose > 0. {
+                Heavy
+            } else if self.carry.incoming.abs() > 3. && skill > 0.42 {
+                Across
+            } else {
+                Cushion
+            }
+        } else if a.hx * ux + a.hy * uy < -0.22 && speed < 3.4 && nearest < 2.8 && prev != Some(Drag) {
+            Drag
+        } else if nearest < 1.8 && !blocks {
+            Shield
+        } else if nearest < 2.8 && blocks && self.attr(i, |x| x.flair) + skill > 1.14 && prev != Some(Feint) {
+            Feint
+        } else if turn.abs() > 0.62 && speed < 3.2 && nearest < 3. && prev != Some(Roll) {
+            Roll
+        } else if speed > 4.25 && nearest > 3.15 {
+            Sprint
+        } else {
+            Close
+        };
+        let left = if first {
+            self.carry.left
+        } else if matches!(control, Shield | Feint) {
+            side > 0.
+        } else if turn.abs() > 0.32 {
+            turn < 0.
+        } else {
+            !self.carry.left
+        };
+        let foot = if left { -1. } else { 1. };
+        let surface = match control {
+            Drag | Roll => Surface::Sole,
+            Sprint => Surface::Instep,
+            Shield | Feint => Surface::Outside,
+            _ if turn * foot > 0.24 => Surface::Outside,
+            _ => Surface::Inside,
+        };
+        let period = match control {
+            Sprint => 0.42,
+            Heavy => 0.36,
+            Shield => 0.29,
+            Roll | Drag | Feint => 0.21,
+            _ => 0.32 - skill * 0.085,
+        };
+        let lead = match control {
+            Heavy => 1.18 + 0.45 * (1. - skill),
+            Shield => 0.14,
+            Sprint => 0.88 + 0.16 * (1. - skill),
+            Drag => 0.23,
+            Feint => 0.32,
+            _ => 0.38 + 0.12 * (1. - skill),
+        };
+        let offset = foot
+            * match control {
+                Shield => 0.42,
+                Roll | Feint => 0.34,
+                Across => -0.27,
+                _ => 0.12,
+            };
+        let travel = (a.tspeed - speed).clamp(-1., 1.) * 0.5 * period;
+        let dx = a.x + a.vx * period + ux * (lead + travel) - uy * offset - self.bx;
+        let dy = a.y + a.vy * period + uy * (lead + travel) + ux * offset - self.by;
+        let distance = dx.hypot(dy);
+        let v = (distance / period + self.friction() * 0.5 * period).min(11.);
+        self.bvx = v * dx / distance.max(0.01);
+        self.bvy = v * dy / distance.max(0.01);
+        self.carry = Carry { due: period, left, control: Some(control), ..Default::default() };
+        if !self.record {
+            return;
+        }
+        let frame = self.step / FRAME_EVERY;
+        let mut m = Move::new(frame, i, MoveKind::Carry);
+        m.early_ms = Some(((DT - elapsed) * 1000.).round().clamp(0., 99.) as u8);
+        m.contact = Some(self.contact_position());
+        m.control = Some(control);
+        m.surface = Some(surface);
+        m.left = Some(left);
+        m.direction = Some(bearing(dx, dy));
+        m.speed = Some(v.round() as u8);
+        if first {
+            if let Some(receive) =
+                self.moves.iter_mut().rev().take_while(|old| old.frame == frame).find(|old| old.slot as usize == i && old.kind == MoveKind::Control)
+            {
+                *receive = Move { kind: MoveKind::Control, early_ms: receive.early_ms, contact: receive.contact, ..m };
+                return;
+            }
+        }
+        self.moves.push(m);
+    }
+}

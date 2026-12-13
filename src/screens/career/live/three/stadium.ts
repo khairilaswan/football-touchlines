@@ -1,3 +1,4 @@
+import { ballResponse } from "../impacts";
 import * as T from "three";
 import { broadcastLens } from "./lens";
 import type { LiveStart, MatchEvent, PlayedMatch } from "../../../../types";
@@ -120,7 +121,8 @@ function contactShadows(scene: T.Scene, boots: T.Bone[], centres: T.Vector3[]) {
     foot = new T.Vector3();
   return (f: MatchFrame, actors: MatchActors) => {
     shadows.count = 0;
-    const add = (x: number, z: number, r: number) => shadows.setMatrixAt(shadows.count++, m.makeScale(r, 1, r * 0.76).setPosition(x, 0.018, z));
+    const add = (x: number, z: number, r: number) =>
+      shadows.setMatrixAt(shadows.count++, m.makeScale(r, 1, r * 0.76).setPosition(x, 0.018, z));
     f.coords.forEach((p, i) => {
       if (p) add(centres[i].x, centres[i].z, 1.09);
     });
@@ -227,7 +229,9 @@ export async function createStadium(
     const heat = heatLayer(scene, L, W);
     const follow = cameraOperator(camera);
     const shadow = contactShadows(scene, players.boots, players.centres);
-    const ball = ballMesh(weather === "snow");
+    const ball = new T.Group();
+    const leather = ballMesh(weather === "snow");
+    ball.add(leather);
     scene.add(ball);
     let last = -1,
       flip = false;
@@ -238,7 +242,14 @@ export async function createStadium(
     let lastDraw = 0;
     const metrics = { fps: 0, p95: 0, nearFans: 0, draws: 0, triangles: 0, textureCount: 0, resolution: 1 };
     renderer.info.autoReset = false;
-    function draw(mode: CameraMode, ctx: CanvasRenderingContext2D, f: MatchFrame, actors: MatchActors, events: MatchEvent[], opts: ViewOptions) {
+    function draw(
+      mode: CameraMode,
+      ctx: CanvasRenderingContext2D,
+      f: MatchFrame,
+      actors: MatchActors,
+      events: MatchEvent[],
+      opts: ViewOptions,
+    ) {
       const { width, height } = opts;
       if (disposed || width < 1 || height < 1) return [];
       try {
@@ -285,17 +296,25 @@ export async function createStadium(
         follow(mode, f, width / height, dt);
         players.step(f, actors, events, dt);
         players.detail(camera, canvas.height);
-        if (dt < 0) ball.quaternion.identity();
+        const { omega, age: spinAge, squash, axis } = ballResponse(f.moves, f.viewFrame, f.fps);
+        if (omega && f.bz > 0.015) {
+          const sign = f.flip ? 1 : -1;
+          spin.set(sign * omega[0], -omega[2], sign * omega[1]);
+          const angle = (spin.length() * (1 - Math.exp(-0.22 * spinAge))) / 0.22;
+          if (angle > 0) leather.quaternion.setFromAxisAngle(spin.normalize(), angle);
+          else leather.quaternion.identity();
+        } else if (dt < 0) leather.quaternion.identity();
         else {
           spin.set(f.bym - ball.position.z, 0, ball.position.x - f.bm);
           const angle = spin.length() / 0.119;
-          if (angle > 0) ball.rotateOnWorldAxis(spin.normalize(), angle);
+          if (angle > 0) leather.rotateOnWorldAxis(spin.normalize(), angle);
         }
         // Keep the ball legible in compact windows and the high aerial view.
         const metresPerPixel =
           (2 * camera.position.distanceTo(targetBall.set(f.bm, f.bz, f.bym)) * Math.tan(T.MathUtils.degToRad(camera.fov / 2))) / height;
         const radius = clamp(2.6 * metresPerPixel, 0.119, 0.36);
-        ball.scale.setScalar(radius / 0.119);
+        ball.scale.setScalar(radius / 0.119 / Math.sqrt(1 - squash));
+        ball.scale[axis] *= (1 - squash) ** 1.5;
         ball.position.set(f.bm, radius + f.bz, f.bym);
         let cheer = -1,
           age = Infinity;

@@ -1,4 +1,4 @@
-import { moveFrame } from "../tracking";
+import { isDive, isStrike, moveFrame } from "../tracking";
 import type { MatchFrame } from "../matchFrame";
 import type { MatchEvent } from "../../../../types";
 const clamp = (x: number) => Math.max(0, Math.min(1, x));
@@ -47,7 +47,16 @@ export function release(f: MatchFrame, slot?: number) {
   if (f.tracked) {
     for (const m of f.moves) {
       const age = (f.viewFrame - moveFrame(m, fps)) / fps;
-      if ((slot !== undefined && m.slot !== slot) || m.left === undefined || age < -0.32 || age > 0.46 || Math.abs(age) >= best || !f.coords[m.slot]) continue;
+      if (
+        (slot !== undefined && m.slot !== slot) ||
+        !isStrike(m) ||
+        m.left === undefined ||
+        age < -0.32 ||
+        age > 0.46 ||
+        Math.abs(age) >= best ||
+        !f.coords[m.slot]
+      )
+        continue;
       best = Math.abs(age);
       const yaw = Math.PI / 2 - ((m.direction ?? 0) / 128 + Number(f.flip)) * Math.PI;
       strike = { index: m.slot, age, yaw, power: clamp((m.speed ?? 0) / 24), left: m.left };
@@ -91,11 +100,17 @@ export function strikePose(age: number, power: number) {
 export function interception(f: MatchFrame, events: MatchEvent[], i: number) {
   const { at, viewFrame, fps, slots } = f;
   if (f.tracked) {
-    const dive = f.moves.find((m) => m.kind === "dive" && m.slot === i && moveFrame(m, fps) <= viewFrame && viewFrame - moveFrame(m, fps) < 1.35 * fps);
+    let dive;
+    for (const m of f.moves) {
+      const age = (viewFrame - moveFrame(m, fps)) / fps;
+      if (m.slot !== i || age < 0 || age >= 1.35) continue;
+      if (m.kind === "keeper_set") dive = undefined;
+      if (isDive(m)) dive = m;
+    }
     if (!dive) return;
     const age = (viewFrame - moveFrame(dive, fps)) / fps;
     const across = Math.sin(((dive.direction ?? 0) * Math.PI) / 128) * (f.flip ? -1 : 1);
-    const weight = ease(age / 0.25) * (1 - ease((age - 0.62) / 0.73));
+    const weight = ease(age / (dive.save === "collapse" ? 0.16 : 0.25)) * (1 - ease((age - 0.62) / 0.73));
     const stretch = 0.48 + Math.abs(across) * 0.52;
     const landing = ease((age - 0.24) / 0.32);
     const low = 1 - clamp(at(dive.frame, 2) / 23);
@@ -103,7 +118,7 @@ export function interception(f: MatchFrame, events: MatchEvent[], i: number) {
       weight,
       side: across < 0 ? -1 : 1,
       lean: weight * stretch * mix(0.9 + low * 0.4, 1.53, landing),
-      drop: weight * stretch * mix(low * 0.3, 0.75, landing),
+      drop: weight * stretch * mix(dive.save === "high" ? -0.24 : dive.save === "collapse" ? 0.4 : low * 0.3, 0.75, landing),
     };
   }
   const e = events.find(

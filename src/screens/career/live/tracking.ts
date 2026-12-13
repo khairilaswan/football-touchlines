@@ -68,3 +68,13 @@ export function trackedMotion(data: Uint8Array, i: number, f: number, t: number,
   const ay = (v(a + 2) - v(prev + 2)) * fps;
   return { angle, vx, vy, ax, ay, speed: Math.hypot(vx, vy) };
 }
+
+export function isStrike(m: MatchMove) {
+  return m.kind === "pass" || m.kind === "cross" || m.kind === "shot" || m.kind === "clear";
+}
+export function isBallImpact(m: MatchMove) {
+  return m.kind === "net" || m.kind === "woodwork" || m.kind === "bounce";
+}
+export function isDive(m: MatchMove) {
+  return m.kind === "dive" && m.save !== "set" && m.save !== "step" && m.save !== "spread";
+}

@@ -17,6 +17,40 @@ crate::knobs! {
     SKID: f32 = 0.78;
 }
 
+/// Rotation about pitch x, y and height in radians per second. A low-spin
+/// strike has a wake phase shared by prediction and play, with no extra RNG.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Spin {
+    pub omega: [f32; 3],
+    wake: Option<f32>,
+}
+
+impl Spin {
+    pub fn kick(vx: f32, vy: f32, side: f32, top: f32, knuckle: bool) -> Self {
+        let v = vx.hypot(vy).max(0.1);
+        if knuckle {
+            return Self { omega: [0., 0., 1.2], wake: Some(vy.atan2(vx)) };
+        }
+        Self { omega: [-top * vy / v, top * vx / v, side], wake: None }
+    }
+
+    fn force(&mut self, [vx, vy, vz]: [f32; 3], dt: f32) -> [f32; 3] {
+        let [x, y, z] = self.omega;
+        let mut a = [y * vz - z * vy, z * vx - x * vz, x * vy - y * vx].map(|f| (f * 0.0031).clamp(-7., 7.));
+        if let Some(phase) = &mut self.wake {
+            let v = vx.hypot(vy).max(0.1);
+            *phase += dt * (12. + v * 0.41);
+            let load = ((v - 14.) / 10.).clamp(0., 1.);
+            let flutter = load * (3.6 * phase.sin() + 1.8 * (*phase * 1.73).cos());
+            a[0] -= flutter * vy / v;
+            a[1] += flutter * vx / v;
+            a[2] += 2.9 * load * (*phase * 0.79).cos();
+        }
+        self.omega = self.omega.map(|w| w * (1. - 0.22 * dt).max(0.));
+        a
+    }
+}
+
 /// Where the ball is and how it moves, in metres and metres per second.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct BallBody {
@@ -26,8 +60,7 @@ pub struct BallBody {
     pub vx: f32,
     pub vy: f32,
     pub vz: f32,
-    /// Lateral Magnus swerve acceleration (m/s² perpendicular to horizontal velocity).
-    pub spin: f32,
+    pub spin: Spin,
 }
 
 /// A point of a predicted path: seconds from the start, and the position.
@@ -55,7 +88,9 @@ impl BallBody {
     }
 
     pub fn airborne(&self) -> bool {
-        self.z > 0.02 || self.vz > 0.3
+        // Keep a descending ball in flight through the last centimetres.
+        // Otherwise a small substep can skip the impact and erase its bounce.
+        self.z > 0.02 || self.vz > 0.3 || (self.z > 0.0 && self.vz < 0.0)
     }
 
     pub fn stopped(&self) -> bool {
@@ -68,29 +103,26 @@ impl BallBody {
         if self.airborne() {
             let v = self.speed3();
             let drag = (1.0 - K_AIR() * v * dt).max(0.0);
-            if self.spin.abs() > 0.001 {
-                let vxy = self.speed();
-                if vxy > 1.0 {
-                    let nx = -self.vy / vxy;
-                    let ny = self.vx / vxy;
-                    self.vx += nx * self.spin * dt;
-                    self.vy += ny * self.spin * dt;
-                }
-                self.spin *= (1.0 - 0.55 * dt).max(0.0);
-            }
-            self.vx *= drag;
-            self.vy *= drag;
-            self.vz = self.vz * drag - G * dt;
+            let [ax, ay, az] = self.spin.force([self.vx, self.vy, self.vz], dt);
+            self.vx = self.vx * drag + ax * dt;
+            self.vy = self.vy * drag + ay * dt;
+            self.vz = self.vz * drag + (az - G) * dt;
             self.x += self.vx * dt;
             self.y += self.vy * dt;
             self.z += self.vz * dt;
             if self.z <= 0.0 {
                 self.z = 0.0;
-                self.spin *= 0.35;
+                // Wet turf absorbs less horizontal impulse and bounces lower.
+                let slick = ((2. - friction) / 0.5).clamp(0., 1.);
+                let [wx, wy, _] = self.spin.omega;
+                let grip = 0.032 * (1. - 0.6 * slick);
+                self.spin.wake = None;
+                self.spin.omega = self.spin.omega.map(|w| w * 0.42);
                 if self.vz < -1.6 {
-                    self.vz = -self.vz * BOUNCE();
-                    self.vx *= SKID();
-                    self.vy *= SKID();
+                    self.vz = -self.vz * BOUNCE() * (1. - 0.22 * slick);
+                    let skid = (SKID() + 0.13 * slick).min(0.98);
+                    self.vx = self.vx * skid + wy * grip;
+                    self.vy = self.vy * skid - wx * grip;
                 } else {
                     self.vz = 0.0;
                 }
@@ -99,7 +131,7 @@ impl BallBody {
         }
         self.z = 0.0;
         self.vz = 0.0;
-        self.spin = 0.0;
+        self.spin = Spin::default();
         let v = self.speed();
         if v < 0.05 {
             self.vx = 0.0;
@@ -114,6 +146,21 @@ impl BallBody {
         self.vy *= keep;
     }
 
+    /// Resolve closing speed separately from tangential slip.
+    pub fn rebound(&mut self, normal: [f32; 3], bounce: f32, grip: f32) {
+        let v = [self.vx, self.vy, self.vz];
+        let norm = normal[0].hypot(normal[1]).hypot(normal[2]).max(1e-6);
+        let n = normal.map(|x| x / norm);
+        let closing = (n[0] * v[0] + n[1] * v[1] + n[2] * v[2]).min(0.);
+        let tangent = grip.clamp(0., 1.);
+        let out: [f32; 3] = std::array::from_fn(|i| v[i] * tangent - n[i] * closing * (bounce.clamp(0., 1.) + tangent));
+        [self.vx, self.vy, self.vz] = out;
+        self.spin = Spin {
+            omega: [n[1] * v[2] - n[2] * v[1], n[2] * v[0] - n[0] * v[2], n[0] * v[1] - n[1] * v[0]].map(|w| (w * (1. - tangent) * 3.).clamp(-60., 60.)),
+            wake: None,
+        };
+    }
+
     /// The path over the next `horizon` seconds, one point every `every`.
     pub fn path(&self, friction: f32, horizon: f32, every: f32) -> Vec<PathPoint> {
         let mut b = *self;
@@ -124,7 +171,7 @@ impl BallBody {
         let steps = (horizon / every).ceil() as usize;
         for k in 1..=steps {
             for _ in 0..per {
-                b.step(fine, friction);
+                b.step(every / per as f32, friction);
             }
             out.push(PathPoint { t: k as f32 * every, x: b.x, y: b.y, z: b.z });
             if b.stopped() {
@@ -165,7 +212,7 @@ pub fn ground_speed(distance: f32, arrive: f32, friction: f32) -> f32 {
 /// How far a ball kicked from the ground at `speed` and `elevation`
 /// (radians) carries before it first lands.
 fn carry(speed: f32, elevation: f32) -> f32 {
-    let mut b = BallBody { x: 0.0, y: 0.0, z: 0.05, vx: speed * elevation.cos(), vy: 0.0, vz: speed * elevation.sin(), spin: 0.0 };
+    let mut b = BallBody { x: 0.0, y: 0.0, z: 0.05, vx: speed * elevation.cos(), vy: 0.0, vz: speed * elevation.sin(), spin: Spin::default() };
     let dt = 0.02;
     for _ in 0..500 {
         let v = b.speed3();
@@ -289,5 +336,33 @@ mod tests {
             b.step(0.02, 2.0);
         }
         assert!(b.stopped());
+    }
+}
+
+#[cfg(test)]
+mod spin_tests {
+    use super::*;
+    #[test]
+    fn curl_lift_and_flutter_are_repeatable() {
+        let fly = |side, top, wake| {
+            let mut b = BallBody { vx: 26., vz: 5., spin: Spin::kick(26., 0., side, top, wake), ..Default::default() };
+            for _ in 0..75 {
+                b.step(1. / 120., 2.);
+            }
+            b
+        };
+        let straight = fly(0., 0., false);
+        assert!(fly(20., 0., false).y > 0.1 && fly(-20., 0., false).y < -0.1);
+        assert!(fly(0., 16., false).z < straight.z && fly(0., -16., false).z > straight.z);
+        assert_eq!(fly(0., 0., true), fly(0., 0., true));
+        assert_ne!(fly(0., 0., true).y, straight.y);
+    }
+    #[test]
+    fn wet_grass_skids_lower_and_further() {
+        let mut wet = BallBody { z: 0.01, vx: 18., vz: -6., ..Default::default() };
+        let mut dry = wet;
+        wet.step(0.01, 1.5);
+        dry.step(0.01, 2.);
+        assert!(wet.vz > 0. && wet.vz < dry.vz && wet.vx > dry.vx);
     }
 }

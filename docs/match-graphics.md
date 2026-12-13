@@ -92,6 +92,44 @@ size varies with compression. Unrecorded matches skip this track. Replays
 without it keep their original 10 Hz interpolation. The decoder rejects
 misaligned tracks.
 
+## Ball control, movement and saves in phases 13–16
+
+Start a new match to see the new interactions. The same match drives 2D,
+each 3D camera, and saved replays. Changing cameras, graphics quality or
+the conversation model leaves the simulation running at the rates above.
+
+| Phase | What to look for | What the engine or viewer uses |
+| --- | --- | --- |
+| 13 | A sprint pushes the ball further ahead. A defender can reach a heavy touch. | First touch, dribbling, pressure, direction and pace determine the next contact. Between touches, the ball rolls at the movement rate. |
+| 14 | A defender can move sideways or backwards while watching the ball. A runner plants a foot before a cut. | The viewer matches current velocity and up to two future frames to 32 combinations of pace and direction. It adjusts the stride, layers authored poses and places the boots and gloves using inverse kinematics. |
+| 15 | A keeper can take a step, spread, dive, claim, catch, punch, tip or parry. | The keeper reads the predicted crossing point. Obstructed vision, momentum and time spent recovering affect when the keeper can reach the next shot. |
+| 16 | Shots dip or curl, rebounds vary by contact, and the net moves first at the strike point. | Rotation affects the simulated flight. Surface normals and grip determine rebounds. Playback adds brief compression, frame vibration and a wave through the net. |
+
+The animation search uses procedural strides and keyed poses. It needs no
+motion-capture download. The ball and net response use a simplified impact
+model. The net wave is visual and cannot change a goal decision.
+
+### Checking a replay
+
+Use the touchline camera at 1× to check a dribble under pressure, then
+pause near a pass. Change to 2D and back. The player touching the ball and
+the instant of release should agree. Use the end camera to check a shot,
+the keeper's first movement, and the direction of any rebound. Seek across
+half-time to check the net switches ends.
+
+New move records can include `control`, `surface`, `save` and `spin`. The last
+field gives angular velocity about pitch length, width and height in radians
+per second. The fields are optional for older recordings. A `carry` can
+specify a foot without counting as a pass or producing a kick sound.
+
+To export a deterministic full match for inspection, set `FSW_REPLAY_OUT`
+to an unused file path and run the following command. The file contains a
+serialized match outcome, including its replay. It is a test fixture.
+
+```sh
+cargo test -p fsw-core --lib export_contact_replay -- --ignored
+```
+
 ## Paired match comparison
 
 The paired test uses the same squads, weather and seed in each pair, and

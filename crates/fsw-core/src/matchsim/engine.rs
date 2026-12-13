@@ -10,7 +10,7 @@ use super::analysis::{
     ShotRecord, TouchRecord,
 };
 use super::physics::{self, BallBody, PathPoint};
-use super::presentation::{bearing, Move, MoveKind, MOTION_STRIDE};
+use super::presentation::{bearing, Control, Save, Surface, Move, MoveKind, MOTION_STRIDE};
 use super::*;
 use crate::model::Position::{self, *};
 use crate::rng::Rng;
@@ -837,6 +837,8 @@ struct Agent {
     dive: Option<(f32, f32)>,
     dive_at: f32,
     dive_until: f32,
+    save_style: Save,
+    recover_at: f32,
     /// The player's traits, one bit each.
     traits: u32,
     /// Metres covered.
@@ -1060,7 +1062,7 @@ struct Restart {
     option: Option<usize>,
 }
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 enum Ball {
     /// At a player's feet (or in a keeper's hands).
     Held(usize),
@@ -1090,8 +1092,9 @@ struct Engine {
     bvx: f32,
     bvy: f32,
     bvz: f32,
-    /// Lateral Magnus spin acceleration on the ball.
-    bspin: f32,
+    bspin: physics::Spin,
+    carry: play::Carry,
+    net: Option<play::NetFlight>,
     /// The last kick or touch.
     kick: Kick,
     /// Where the free ball will go, and the clock time that was worked out.
@@ -1378,6 +1381,8 @@ impl Engine {
                     dive: None,
                     dive_at: 0.0,
                     dive_until: 0.0,
+                    save_style: Save::Set,
+                    recover_at: 0.0,
                     traits: trait_bits(player),
                     run: 0.0,
                     eff: player.attributes.clone(),
@@ -1402,7 +1407,9 @@ impl Engine {
             bvx: 0.0,
             bvy: 0.0,
             bvz: 0.0,
-            bspin: 0.0,
+            bspin: Default::default(),
+            carry: Default::default(),
+            net: None,
             kick: Kick {
                 kind: KickKind::Touch,
                 kicker: 0,
@@ -2650,9 +2657,12 @@ impl Engine {
             let keep = CLEAR_KEEP();
             let mut u = keep * (self.threat(team, land) + KEEP_VALUE) - (1.0 - keep) * self.threat(1 - team, land);
             if in_own_box {
+                // Clear more decisively on a loose touch. A team playing out
+                // can still make an emergency clearance under pressure.
+                let risk = (0.55 * closing + 0.45 * self.exposure(c)).clamp(0., 1.);
                 u += match adv.own_box {
-                    OwnBox::Clear => 0.03,
-                    OwnBox::PlayOut => -0.03,
+                    OwnBox::Clear => KEEP_VALUE * (1.5 + 1.5 * risk),
+                    OwnBox::PlayOut => -KEEP_VALUE * (2.0 - risk),
                     OwnBox::Balanced => 0.0,
                 };
             }
@@ -3383,6 +3393,7 @@ impl Engine {
     /// The ball is left where it is, for anyone.
     fn drop_ball(&mut self) {
         self.ball = Ball::Free;
+        self.bspin = Default::default();
         self.bvx = 0.0;
         self.bvy = 0.0;
         self.bvz = 0.0;

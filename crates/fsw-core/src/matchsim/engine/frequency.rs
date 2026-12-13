@@ -143,3 +143,12 @@ fn paired_match_rates() {
     }
     println!("Changed scores {}/{}", pairs.iter().filter(|p| p[0][..2] != p[1][..2]).count(), count);
 }
+
+#[test]
+#[ignore = "write match viewer fixture"]
+fn export_contact_replay() {
+    let mut file = std::fs::File::create_new(std::env::var_os("FSW_REPLAY_OUT").unwrap()).unwrap();
+    let mut e = setup(11, MOVEMENT_STEPS);
+    e.run();
+    serde_json::to_writer(&mut file, &e.finish()).unwrap();
+}

@@ -73,6 +73,15 @@ export const clips = {
   land: action(0.18, 0.35, [-4, -3, 2, 0, -3, 9, -2, 2], [8, 12, 7, 2, -12, 3, -18, 8], [16, 15, 5, 1, -14, 1, -20, 6]),
   rise: action(0.22, 0.42, [12, 12, 6, 3, -12, 8, -13, 4], [21, 7, 2, 8, -18, 14, -9, 7], [9, 2, 0, 6, -9, 11, -6, -1]),
 
+  soleRoll: action(0.16, 0.24, [4, 6, 4, 3, 0, 7, 0, 3], [12, -12, 10, 6, -6, 15, -5, 9], [5, -14, -7, 3, 0, 8, 0, 3]),
+  dragBack: action(0.18, 0.29, [9, 6, -2, 2, 0, 7, 0, 5], [15, 16, 9, 8, 4, 20, -4, 12], [-6, -18, 6, 4, -6, 13, -8, 3]),
+  feint: action(0.15, 0.21, [4, 13, 12, 4, -6, 10, 0, 0], [11, 21, -15, 8, 0, 23, -8, -5], [10, -17, -10, 4, 8, 10, 0, -4]),
+  acrossBody: action(0.21, 0.28, [3, -16, 5, 4, -6, 9, 0, 4], [7, 6, 7, 5, 0, 16, 0, 8], [5, 21, -6, 3, 3, 12, 0, 3]),
+  protect: action(0.16, 0.27, [6, 9, 5, 2, 0, 8, 0, 0], [9, 19, 9, 6, -14, 29, -11, 2], [7, 14, 6, 4, -10, 22, -3, 0]),
+  splitStep: action(0.06, 0.21, [4, 0, 0, 3, -3, 4, 0, 0], [1, 0, 0, -2, -6, 9, -4, 1], [9, 0, 0, 7, -11, 15, -5, -5]),
+  spread: action(0.14, 0.46, [8, 3, 3, 5, -5, 15, 0, -3], [7, 4, 2, 18, -12, 48, 10, -6], [14, 6, 2, 12, -10, 35, 3, -8]),
+  punch: action(0.25, 0.38, [4, 13, 6, 5, -14, 16, -34, 1], [-5, -23, 5, 0, -81, 24, 18, -10], [10, -27, -5, 8, -52, 17, -11, -3]),
+  regain: action(0.16, 0.4, [5, 4, 2, 2, 4, 6, 1, 0], [13, 10, 7, 7, -7, 14, -8, 3], [5, -5, -3, 4, 0, 9, 0, 0]),
   salute: loop([-5, 8, 3, 0, 0, 8, 0, -8], [-8, 0, 1, 0, 0, 16, 0, -11], [-6, -8, -3, 0, 0, 6, 0, -7], [-3, 0, 0, 2, 0, -5, 0, -3]),
   celebrate: loop([3, 12, 6, 2, 0, 6, 0, 1], [-11, 1, 0, -1, 0, 19, 0, -15], [2, -11, -6, 2, 0, 3, 0, 1], [-5, -2, 0, 1, 0, -13, 0, -11]),
   cheer: loop([6, 6, 0, 3, 0, -9, 0, 1], [-7, 4, 2, 0, 0, 9, 0, -6], [5, 1, 0, 4, 0, -11, 0, 4], [-8, -5, -2, 0, 0, 8, 0, -7]),
@@ -102,12 +111,42 @@ export class Layers {
 }
 
 export function keeperCatch(f: MatchFrame, m: MatchMove) {
+  if (m.save) return m.save === "catch" || m.save === "claim" || m.save === "smother";
   return f.moves.some((other) => other.slot === m.slot && other.kind === "control" && other.frame === m.frame);
 }
 
 export function clipFor(f: MatchFrame, m: MatchMove, speed: number): ClipName | undefined {
   const h = m.contact ? m.contact[2] / 100 : f.at(m.frame, 2) / 10;
   const v = m.speed ?? 0;
+  if (m.kind === "keeper_set") return "splitStep";
+  if (m.save === "spread") return "spread";
+  if (m.save === "set" || m.save === "step") return;
+  if (m.save === "punch") return "punch";
+  if (m.save === "tip") return "tip";
+  if (m.save === "parry") return "parry";
+  if (m.control) {
+    if (m.kind === "control" && h > 1) return "chest";
+    switch (m.control) {
+      case "drag":
+        return "dragBack";
+      case "roll":
+        return "soleRoll";
+      case "feint":
+        return "feint";
+      case "across":
+        return "acrossBody";
+      case "shield":
+        return "protect";
+      case "heavy":
+        return "stumble";
+      case "sprint":
+        return "cut";
+      case "close":
+        return "tap";
+      case "cushion":
+        return "cushion";
+    }
+  }
   switch (m.kind) {
     case "pass":
       return h > 0.43 ? "volley" : v < 10 ? "layoff" : v < 16 ? "pass" : v < 22 ? "drive" : "switchPlay";

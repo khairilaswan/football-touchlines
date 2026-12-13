@@ -1,5 +1,6 @@
 import { conditionInterval } from "../../../replayCodec";
-import { moveFrame, movesBetween, possessionAt, trackedMotion } from "./tracking";
+import { netHit, type NetHit } from "./impacts";
+import { isDive, moveFrame, movesBetween, possessionAt, trackedMotion } from "./tracking";
 import type { MatchTrack } from "../../../types";
 import { teamShape, type Pt, type TeamShape } from "./teamShape";
 import type { Id, MatchEvent, Note, OrderMark, PeriodMark, Replay } from "../../../types";
@@ -90,13 +91,22 @@ export function sampleMatch(
     bym = fy(lerp(1)),
     bz = Math.max(0, lerp(2));
   const ballAt = (f: number) => data[Math.max(0, Math.min(total - 1, Math.floor(f))) * fl] / 10;
-  const nets = goalPulses(
-    events.filter((e) => e.kind.type === "goal"),
-    ballAt,
-    L,
-    fps,
-    viewFrame,
-  ).map((n) => (flip ? { ...n, side: (1 - n.side) as 0 | 1 } : n));
+  const hits: NetHit[] = [];
+  for (const m of movesBetween(track?.moves, viewFrame - 2 * fps, viewFrame, fps)) {
+    const hit = netHit(m, viewFrame, fps, L, W, flip);
+    if (hit) hits.push(hit);
+  }
+  const contactTrack = track?.moves?.slice(0, 24).some((m) => m.surface || m.kind === "keeper_set");
+  const nets =
+    hits.length || contactTrack
+      ? hits
+      : goalPulses(
+          events.filter((e) => e.kind.type === "goal"),
+          ballAt,
+          L,
+          fps,
+          viewFrame,
+        ).map((n) => (flip ? { ...n, side: (1 - n.side) as 0 | 1 } : n));
   const slots = [...pitch.slot_players];
   const sample = Math.floor(f0 / conditionInterval);
   const entered = new Map<number, number>();
@@ -255,7 +265,11 @@ export function stageMatch(frame: MatchFrame, events: MatchEvent[], notes: Note[
   const challenges = new Map<number, number>();
   for (const move of frame.moves) {
     const age = (viewFrame - moveFrame(move, fps)) / fps;
-    if (move.kind === "dive" && age >= 0 && age < 1.35) {
+    if (move.kind === "keeper_set" && age >= 0) {
+      dives.delete(move.slot);
+      diveAngles.delete(move.slot);
+    }
+    if (isDive(move) && age >= 0 && age < 1.35) {
       dives.add(move.slot);
       diveAngles.set(move.slot, Math.PI * ((move.direction ?? 0) / 128 + Number(flip)));
     }

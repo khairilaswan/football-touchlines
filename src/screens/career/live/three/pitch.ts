@@ -1,3 +1,5 @@
+import { netStretch, type NetHit } from "../impacts";
+import { moveFrame } from "../tracking";
 import * as T from "three";
 import { grassBlades } from "./blades";
 import type { Budget } from "./quality";
@@ -121,6 +123,7 @@ function grass(L: number, W: number, weather: string, condition: number, bakeSha
 
 function goal(scene: T.Scene, x: number, z: number, sign: number) {
   const frame = new Blocks();
+  const bars: T.Mesh[] = [];
   const enamel = new T.MeshStandardMaterial({ color: 0xf9faf4, metalness: 0.15, roughness: 0.26 });
   const post = (y: number, w: number, length: number, horizontal = false) => {
     const p = new T.Mesh(new T.CylinderGeometry(0.06, 0.06, length, 20), enamel);
@@ -128,6 +131,7 @@ function goal(scene: T.Scene, x: number, z: number, sign: number) {
     if (horizontal) p.rotation.x = Math.PI / 2;
     p.castShadow = p.receiveShadow = true;
     scene.add(p);
+    bars.push(p);
   };
   for (const d of [-3.66, 3.66]) {
     post(1.245, d, 2.49);
@@ -164,11 +168,33 @@ function goal(scene: T.Scene, x: number, z: number, sign: number) {
   const attr = new T.Float32BufferAttribute(points, 3);
   geo.setAttribute("position", attr);
   scene.add(new T.LineSegments(geo, new T.LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.25, depthWrite: false })));
-  let last = 0;
-  return (amp: number) => {
-    if (amp === last) return;
-    last = amp;
-    for (let i = 0; i < weights.length; i++) attr.setX(i, points[3 * i] + weights[i] * amp);
+  let wasMoving = false;
+  return (f: MatchFrame, side: number) => {
+    let ring = 0;
+    for (const m of f.moves) {
+      if (m.kind !== "woodwork" || !m.contact || Math.abs(f.fx(m.contact[0] / 100) - x) > 1) continue;
+      const dt = (f.viewFrame - moveFrame(m, f.fps)) / f.fps;
+      if (dt >= 0) ring += Math.min(1, (m.speed ?? 18) / 25) * Math.exp(-8 * dt) * 0.025 * Math.sin(86 * dt);
+    }
+    for (const p of bars) p.position.x = x + sign * ring;
+    const pulse = f.nets.find((n) => n.side === side);
+    if (!pulse && !wasMoving) return;
+    wasMoving = !!pulse;
+    const hit = pulse && "depth" in pulse ? (pulse as NetHit) : undefined;
+    const wall = hit && Math.abs(hit.across) > 3.54;
+    const roof = hit && hit.height > 2.45;
+    for (let i = 0; i < weights.length; i++) {
+      const px = points[i * 3],
+        py = points[i * 3 + 1],
+        pz = points[i * 3 + 2];
+      const v = hit ? netStretch(hit, (px - x) * sign, py, pz - z) : 0;
+      attr.setXYZ(
+        i,
+        px + (hit ? (wall || roof ? 0 : sign * v) : weights[i] * (pulse?.amp ?? 0)),
+        py + (roof ? v : 0),
+        pz + (wall ? Math.sign(hit.across) * v : 0),
+      );
+    }
     attr.needsUpdate = true;
   };
 }
@@ -258,7 +284,7 @@ export function buildPitch(
       flags.push(cloth);
     }
   return (f: MatchFrame, close: boolean) => {
-    goals.forEach((animate, i) => animate(f.nets.find((n) => n.side === i)?.amp ?? 0));
+    goals.forEach((animate, i) => animate(f, i));
     const time = f.viewFrame / f.fps;
     tuft(f.bm, f.bym, time, close);
     flags.forEach((flag, i) => {
