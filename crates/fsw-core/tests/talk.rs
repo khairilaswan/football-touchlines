@@ -202,6 +202,20 @@ fn replies_are_parsed_leniently() {
     assert!(prompt::estimate("one two three") >= 3);
 }
 
+/// What a reasoning model or a sloppy JSON writer sends never reaches the
+/// chat as speech: thinking cut off before its closing tag, a stray brace
+/// before the JSON, or prose in front of broken JSON.
+#[test]
+fn thinking_and_broken_json_never_become_speech() {
+    assert!(chat::parse_reply("<think>The manager is asking about tactics, I should stay respectful").is_none());
+    assert!(chat::parse_reply("<THINKING>hm {draft}</THINKING>Hello?").is_some_and(|r| r.reply == "Hello?"));
+    let r = chat::parse_reply("Sure {here}: ```json\n{\"reply\": \"I'll press higher on Saturday.\", \"tone\": \"calm\", \"changes\": {\"morale\": 2}}\n```").unwrap();
+    assert_eq!(r.reply, "I'll press higher on Saturday.");
+    assert_eq!(r.changes, Some(serde_json::json!({"morale": 2})));
+    assert!(chat::parse_reply("Here you go: {\"reply\": \"Bad json\", \"changes\": {\"morale\": +2,}}").is_none());
+    assert!(chat::parse_reply("Sure: ```json\n{\"reply\": \"Cut off mid").is_none());
+}
+
 /// Every NPC has a fixed voice of their own, and the prompt carries it.
 #[test]
 fn npcs_have_fixed_unique_voices() {

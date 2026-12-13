@@ -22,6 +22,7 @@ pub mod life;
 pub mod life_tune;
 pub mod memory;
 pub mod mentions;
+pub mod model_text;
 pub mod negotiate;
 pub mod press;
 pub mod prompt;

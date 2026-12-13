@@ -2579,27 +2579,18 @@ fn outcome_hint(o: &Outcome) -> String {
 }
 
 /// Pulls the JSON reply out of a model's raw text. Lenient: plain text is
-/// taken as the reply.
+/// taken as the reply, unless it looks like a broken JSON answer (then
+/// `None`, and the game's own reply is used). The model's thinking never
+/// counts, even when it was cut off before its closing tag.
 pub fn parse_reply(raw: &str) -> Option<NpcReply> {
-    let mut s = raw.to_string();
-    while let (Some(a), Some(b)) = (s.find("<think>"), s.find("</think>")) {
-        if b < a {
-            break;
-        }
-        s.replace_range(a..b + "</think>".len(), "");
-    }
+    use super::model_text::{find_json, looks_like_json_answer, strip_thinking};
+    let s = strip_thinking(raw);
     let s = s.trim();
-    if let (Some(a), Some(b)) = (s.find('{'), s.rfind('}')) {
-        if b > a {
-            if let Ok(r) = serde_json::from_str::<NpcReply>(&s[a..=b]) {
-                if !r.reply.trim().is_empty() {
-                    return Some(r);
-                }
-            }
-        }
+    if let Some(r) = find_json::<NpcReply>(s, |r| !r.reply.trim().is_empty()) {
+        return Some(r);
     }
     let plain = s.trim_matches('"').trim();
-    (!plain.is_empty() && !plain.starts_with('{')).then(|| NpcReply { reply: plain.to_string(), ..NpcReply::default() })
+    (!plain.is_empty() && !looks_like_json_answer(plain)).then(|| NpcReply { reply: plain.to_string(), ..NpcReply::default() })
 }
 
 /// Applies a turn: the rules' outcome, any valid model intent, and the reply.

@@ -28,6 +28,8 @@ crate::knobs! {
     pub CHECK_ON: u8 = 1 => [0, 1];
     /// How many times the game asks the model again when a reply names someone who is not in the save (0 = never, just drop the sentences).
     pub RETRIES: u8 = 1 => [0, 3];
+    /// 1 = a capitalised word that starts a sentence is a name (and checked) unless it is an English word; 0 = the first word of a sentence is never checked.
+    pub START_WORDS: u8 = 1 => [0, 1];
 }
 
 /// The prompt line that keeps the model inside the world (empty when off).
@@ -653,6 +655,31 @@ fn cached_world_words(world: &World) -> Arc<HashSet<String>> {
     arc
 }
 
+/// Lower-case English words (SCOWL, see the file's header), for telling an
+/// ordinary word that starts a sentence from a name.
+fn english() -> &'static HashSet<&'static str> {
+    static WORDS: std::sync::OnceLock<HashSet<&'static str>> = std::sync::OnceLock::new();
+    WORDS.get_or_init(|| include_str!("english_words.txt").lines().filter(|l| !l.is_empty() && !l.starts_with('#')).collect())
+}
+
+/// Whether `n` (lower case, as [`norm`] gives it) is an ordinary English
+/// word: in the list, a contraction of one ("don't", "shouldn't", "we're"),
+/// or hyphenated ones ("well-played").
+fn is_english(n: &str) -> bool {
+    let words = english();
+    let one = |w: &str| words.contains(w) || COMMON.contains(&w);
+    if one(n) {
+        return true;
+    }
+    if let Some((base, tail)) = n.split_once('\'') {
+        if ["t", "re", "ve", "ll", "d", "m", "s"].contains(&tail) {
+            return one(base) || base.strip_suffix('n').is_some_and(one) || ["ain", "shan"].contains(&base);
+        }
+        return false;
+    }
+    n.contains('-') && n.split('-').all(|p| !p.is_empty() && one(p))
+}
+
 /// Every word and full name the save knows, lower case.
 pub struct Known {
     world_words: Option<Arc<HashSet<String>>>,
@@ -690,9 +717,10 @@ impl Known {
     }
 }
 
-/// The names in `reply` that the save does not know: capitalised words in
-/// the middle of a sentence that are neither common words nor known names,
-/// and famous football names anywhere unless the save has them.
+/// The names in `reply` that the save does not know: capitalised words
+/// that are neither common words nor known names (at the start of a
+/// sentence, only words that are not English words either), and famous
+/// football names anywhere unless the save has them.
 pub fn unknown(known: &Known, reply: &str) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     let mut start = true;
@@ -733,10 +761,11 @@ pub fn unknown(known: &Known, reply: &str) -> Vec<String> {
             push(&w, out);
             return;
         }
-        if at_start || COMMON.contains(&n.as_str()) {
+        if COMMON.contains(&n.as_str()) || (at_start && (START_WORDS() == 0 || is_english(&n))) {
             return;
         }
-        push(&w, out);
+        // The name itself, not its possessive ("Halvorsen's" -> "Halvorsen").
+        push(w.strip_suffix("'s").unwrap_or(&w), out);
     };
     for c in reply.chars() {
         if c.is_alphanumeric() || c == '\'' || c == '’' || c == '-' {
@@ -772,9 +801,19 @@ fn contains_word(hay: &str, needle: &str) -> bool {
 pub fn strip(reply: &str, names: &[String]) -> String {
     let mut out = String::new();
     let mut sentence = String::new();
-    let lower_names: Vec<String> = names.iter().map(|n| n.to_lowercase()).collect();
+    // Curly apostrophes read as straight ones on both sides, and a name is
+    // matched without its possessive, so "O’Connor" and "Halvorsen’s pace"
+    // go whichever way the model or the check wrote them.
+    let lower_names: Vec<String> = names
+        .iter()
+        .map(|n| {
+            let l = n.to_lowercase().replace('’', "'");
+            l.strip_suffix("'s").map(str::to_string).unwrap_or(l)
+        })
+        .filter(|n| !n.is_empty())
+        .collect();
     let keep = |s: &str, out: &mut String| {
-        let l = s.to_lowercase();
+        let l = s.to_lowercase().replace('’', "'");
         if !s.trim().is_empty() && !lower_names.iter().any(|n| contains_word(&l, n)) {
             out.push_str(s);
         }
@@ -836,6 +875,27 @@ mod tests {
     fn invented_names_mid_sentence_are_caught() {
         let k = known(&["tom"]);
         assert_eq!(unknown(&k, "I spoke to Jürgen Halvorsen about it."), vec!["Jürgen".to_string(), "Halvorsen".to_string()]);
+    }
+
+    #[test]
+    fn invented_names_starting_a_sentence_are_caught() {
+        let k = known(&["tom"]);
+        assert_eq!(unknown(&k, "Kowalski was brilliant yesterday."), vec!["Kowalski".to_string()]);
+        assert_eq!(unknown(&k, "Great save. Halvorsen’s pace is scary."), vec!["Halvorsen".to_string()]);
+        // Ordinary words, contractions and hyphenated words that start a sentence are fine.
+        let fine = "Honestly, boss. Brilliant stuff! Reminds me of home. Shouldn't we rest him? Don't worry. \
+                    We're ready. Let's go. Well-played. Gutted, mate. Cheers. Tom is fit. \"Absolutely.\" Gaffer, listen.";
+        assert!(unknown(&k, fine).is_empty(), "{:?}", unknown(&k, fine));
+    }
+
+    #[test]
+    fn strip_handles_curly_apostrophes_and_possessives() {
+        let k = known(&["tom"]);
+        let text = "We should sign O’Connor this window. I am happy here.";
+        assert_eq!(strip(text, &unknown(&k, text)), "I am happy here.");
+        let text = "I loved Halvorsen’s pace. Halvorsen is quick. I am happy here.";
+        assert_eq!(strip(text, &unknown(&k, text)), "I am happy here.");
+        assert_eq!(strip("Halvorsen is quick. Fine.", &["Halvorsen's".into()]), "Fine.");
     }
 
     #[test]
