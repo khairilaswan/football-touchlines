@@ -15,25 +15,37 @@ export class Plant {
   private heading = 0;
   private fade = 0;
   private lastPhase = 0;
-  // Store stance in pitch space, independent of pelvis twist. Release
-  // through toe-off, and immediately invalidate on a cut or large pivot.
+  private stepping = false;
+
+  // Plant in pitch space. If the hips turn or shift too far during stance,
+  // unweight and step out of the old anchor. Snapping to a new anchor
+  // mid-stance can otherwise teleport a grounded boot by almost half a metre.
   apply(target: T.Vector3, phase: number, heading: number, stance: boolean, reset: boolean, dt: number) {
-    if (reset || this.anchor.distanceToSquared(target) > 0.19 || Math.cos(this.heading - heading) < 0.74 || phase < this.lastPhase) {
-      this.held = false;
+    const turn = Math.atan2(Math.sin(this.heading - heading), Math.cos(this.heading - heading));
+    const error = Math.hypot(this.anchor.x - target.x, this.anchor.z - target.z);
+    if (reset || Math.abs(turn) > 1.15 || error > 1.12 || dt > 0.18) {
+      this.held = this.stepping = false;
       this.fade = 0;
     }
+    const cycle = phase < this.lastPhase;
     this.lastPhase = phase;
-    if (stance) {
+    if (!stance || cycle) this.stepping = false;
+    if (this.held && stance && (Math.abs(turn) > 0.42 || error > 0.2)) this.stepping = true;
+    if (stance && !this.stepping && (this.held || this.fade === 0)) {
       if (!this.held) {
         this.anchor.copy(target);
         this.heading = heading;
       }
+      this.held = true;
       this.fade = 1;
-    } else this.fade = Math.max(0, this.fade - dt * 14);
-    this.held = stance;
+    } else {
+      this.held = false;
+      this.fade = Math.max(0, this.fade - dt / (this.stepping ? 0.115 : 0.083));
+    }
     const mix = ease(this.fade);
     target.x = lerp(target.x, this.anchor.x, mix);
     target.z = lerp(target.z, this.anchor.z, mix);
+    if (this.stepping) target.y += 0.043 * Math.sin(Math.PI * mix);
     return Math.atan2(Math.sin(this.heading - heading), Math.cos(this.heading - heading)) * mix;
   }
 }

@@ -67,6 +67,11 @@ export function stridePlan(f: MatchFrame, i: number, previous: number) {
   const brake = unit((p.speed - future) / 1.45);
   const start = unit((future - p.speed) / 1.4);
   const curve = (p.vy * vx - p.vx * vz) / Math.max(1, p.speed * future);
-  const length = sample.length * (1 - 0.24 * plant - 0.12 * brake) * (0.84 + 0.16 * unit(p.speed / sample.pace));
+  // Interpolate cadence continuously. The nearest directional sample can
+  // change instantly when a runner crosses a sector or a speed threshold.
+  const across = Math.abs(p.vx * cos - p.vy * sin) / Math.max(0.6, p.speed);
+  const reverse = Math.max(0, -p.vx * sin - p.vy * cos) / Math.max(0.6, p.speed);
+  const pace = Math.min(9, 0.8 * p.speed + 0.2 * future);
+  const length = (0.98 + pace * 0.37) * (1 - 0.23 * across - 0.18 * reverse) * (1 - 0.19 * plant - 0.1 * brake);
   return { sample, yaw, length, plant, brake, start, curve };
 }

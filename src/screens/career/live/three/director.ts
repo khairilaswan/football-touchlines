@@ -1,4 +1,6 @@
 import * as T from "three";
+import { followPath } from "./procession";
+import type { Identity } from "./identity";
 import type { MatchFrame } from "../matchFrame";
 import type { ViewOptions } from "./overlays";
 import type { Pulse } from "./atmosphere";
@@ -62,30 +64,32 @@ export function lead(f: Pick<MatchFrame, "fps" | "f0" | "viewFrame" | "bm" | "by
 }
 
 // The first subsequent match frame resets the pose solver and officials.
-export function lineUp(models: T.SkinnedMesh[], L: number, W: number, t: number) {
-  const walk = t < 4;
+export function lineUp(models: T.SkinnedMesh[], profiles: Identity[], L: number, W: number, t: number) {
   models.forEach((mesh, i) => {
-    mesh.visible = i < 22;
-    if (i >= 22) return;
+    mesh.visible = i < 22 && !!profiles[i];
+    if (!mesh.visible) return;
     const bones = mesh.skeleton.bones;
     const [root, spine, head] = bones;
     const n = i % 11,
       side = i < 11 ? -1 : 1;
-    const step = walk ? Math.sin(t * 6.9 + n * 0.82 + side) : 0;
-    const front = !walk && n > 5;
-    const x = walk ? side * 0.96 : side * 4.85 + (front ? n - 8 : n - 2.5) * 0.72;
-    const z = walk ? W + 1.86 - t * 1.52 + 0.66 * n : W - 6 + (front ? 0.9 : 0);
-    root.position.set(L / 2 + x, (0.98 - 0.24 * Number(front) + 0.023 * Math.abs(step)) * root.scale.y, z);
-    root.rotation.set(0, walk ? Math.PI : 0, 0);
-    spine.rotation.set(front ? 0.38 : 0.045, 0.05 * step, 0);
+    if (t < 4) {
+      const distance = t * 1.52;
+      followPath(mesh, profiles[i], L / 2 + side * 0.96, W + 1.86 - distance + 0.66 * n, Math.PI, distance, 1.52, false);
+      return;
+    }
+    const front = n > 5;
+    const x = side * 4.85 + (front ? n - 8 : n - 2.5) * 0.72;
+    for (const bone of bones) if (bone !== bones[15]) bone.rotation.set(0, 0, 0);
+    root.position.set(L / 2 + x, (profiles[i].hips - 0.24 * Number(front)) * root.scale.y, W - 6 + (front ? 0.9 : 0));
+    spine.rotation.set(front ? 0.38 : 0.045, 0, 0);
     head.rotation.set(front ? -0.39 : -0.04, 0.07 * Math.sin(t * 2 + i), 0);
     for (const j of [3, 9]) {
       const d = j === 3 ? -1 : 1;
-      bones[j].rotation.set(front ? -1.01 : -0.36 * step * d, 0, 0.09 * d);
-      bones[j + 1].rotation.set(front ? 1.4 : 0.32 * Math.max(0, step * d), 0, 0);
-      bones[j + 2].rotation.set(front ? -0.39 : 0, 0, 0);
-      bones[j + 3].rotation.set(0.37 * step * d - (front ? 0.49 : 0), 0, d * 0.116);
-      bones[j + 4].rotation.set(-0.22, 0, 0);
+      bones[j].rotation.set(front ? -1.01 : 0, 0, 0.09 * d);
+      bones[j + 1].rotation.x = front ? 1.4 : 0;
+      bones[j + 2].rotation.x = front ? -0.39 : 0;
+      bones[j + 3].rotation.set(front ? -0.49 : 0, 0, d * 0.116);
+      bones[j + 4].rotation.x = -0.22;
     }
     mesh.boundingSphere!.center.copy(root.position);
   });

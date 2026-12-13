@@ -1,0 +1,126 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import * as T from "three";
+import type { MatchMove } from "../../../../types";
+import { armCycle, movementStyle, runs, stepPose, strideShape, supportLength, walks } from "./gait";
+import { strikePose, techniqueFor, techniques } from "./kicks";
+import { Plant } from "./ik";
+import { identity, fitRig } from "./identity";
+import { athleteGeometry, skeleton } from "./athlete";
+import { followPath } from "./procession";
+
+test("the player's walk and run independently change the actual ankle and arm paths", () => {
+  for (const run of [0, 1]) {
+    const variants = Object.keys(run ? runs : walks);
+    const paths = variants.map((key) => {
+      const style = movementStyle(123, run ? { run_style: key } : { gait: key });
+      const shape = strideShape(style, run);
+      const foot = stepPose(0.72, run ? 3.4 : 1.48, shape);
+      const arm = armCycle(0.27, shape, -1, 0);
+      return [foot.lift, arm.pitch];
+    });
+    assert.equal(variants.length, 5);
+    for (const axis of [0, 1]) assert.equal(new Set(paths.map((p) => p[axis])).size, 5);
+  }
+  assert.deepEqual(movementStyle(789), movementStyle(789));
+  const oldSave = Array.from({ length: 22 }, (_, i) => identity(107 + i).movement);
+  assert.ok(new Set(oldSave.map((p) => p.run)).size >= 4);
+  assert.ok(new Set(oldSave.map((p) => p.walk)).size >= 4);
+});
+
+test("ground sweeps cancel forward motion and preserve ankle velocity through heel strike and toe-off", () => {
+  const eps = 1e-6;
+  for (const gait of Object.keys(walks))
+    for (const run_style of Object.keys(runs)) {
+      for (const [length, run] of [
+        [0.68, 0],
+        [1.6, 0],
+        [2.3, 0.5],
+        [3.8, 1],
+      ]) {
+        const shape = strideShape(movementStyle(17, { gait, run_style }), run);
+        const foot = (p: number) => stepPose(p, length, shape);
+        const support = supportLength(length, run);
+        for (const p of [0, support]) {
+          for (const key of ["forward", "lift", "pitch"] as const) {
+            const v = (foot(p + eps)[key] - foot(p - eps)[key]) / (2 * eps);
+            assert.ok(Math.abs(v - (key === "forward" ? -length : 0)) < 0.002, key);
+          }
+        }
+        for (let i = 0; i < 100; i++) {
+          const p = i / 100,
+            f = foot(p);
+          assert.ok(f.lift >= 0 && f.lift < 0.45 && Math.abs(f.forward) < 0.6);
+          if (f.stance) assert.ok(Math.abs(f.forward + p * length - foot(0).forward) < 1e-6);
+        }
+      }
+    }
+});
+
+test("a sharp cut unweights the planted boot instead of teleporting to the new target", () => {
+  for (const fps of [30, 60, 120]) {
+    const plant = new Plant(),
+      pos = new T.Vector3(0, 0.1, 0),
+      prev = pos.clone();
+    plant.apply(pos, 0, 0, true, true, 0);
+    let raised = false;
+    for (let i = 1; i <= fps * 0.42; i++) {
+      pos.set((i / fps) * 1.5, 0.1, 0);
+      plant.apply(pos, i / fps, (1.84 * i) / fps, true, false, 1 / fps);
+      assert.ok(pos.distanceTo(prev) * fps < 7);
+      if (pos.y > 0.125) raised = true;
+      prev.copy(pos);
+    }
+    assert.ok(raised);
+  }
+});
+
+test("passing follows the recorded surface and generates repeatable, distinct follow-throughs", () => {
+  const pass: MatchMove = { kind: "pass", left: false, slot: 4, frame: 9, speed: 13, contact: [5000, 3200, 0], surface: "inside" };
+  assert.equal(techniqueFor({ ...pass, speed: 6 }, 3), "redirect");
+  assert.equal(techniqueFor({ ...pass, surface: "outside" }, 3), "outside");
+  assert.equal(techniqueFor({ ...pass, surface: "heel" }, 3), "heel");
+  assert.equal(techniqueFor({ ...pass, surface: "instep" }, 3), "drive");
+  const variants = new Set(Array.from({ length: 22 }, (_, i) => techniqueFor(pass, i)));
+  assert.deepEqual(variants, new Set(["sweep", "sidefoot"]));
+  assert.equal(techniqueFor(pass, 14), techniqueFor({ ...pass, left: true }, 14));
+  const poses = new Set<string>();
+  for (const key of Object.keys(techniques) as (keyof typeof techniques)[]) {
+    const pose = (age: number) => strikePose(age, 0.6, key);
+    assert.equal(pose(-0.32).blend, 0);
+    assert.equal(pose(0).blend, 1);
+    assert.equal(pose(0.46).blend, 0);
+    assert.ok(Math.abs(pose(0.01).reach - pose(-0.01).reach) > 0.01);
+    const { reach, lift, turn } = pose(0.09);
+    poses.add(JSON.stringify([reach, lift, turn]));
+  }
+  assert.equal(poses.size, Object.keys(techniques).length);
+  assert.ok(strikePose(0.1, 0.5, "heel").reach < 0);
+});
+
+test("walkout poses are deterministic on a seek and both legs remain connected across the stride", () => {
+  const mesh = new T.SkinnedMesh(athleteGeometry(3), new T.MeshBasicMaterial());
+  const rig = skeleton(),
+    b = rig.bones;
+  mesh.add(b[0]);
+  mesh.bind(rig);
+  mesh.boundingSphere = new T.Sphere();
+  const p = identity(124);
+  fitRig(mesh, p, false);
+  function sample(d: number) {
+    followPath(mesh, p, 51, 68 - d, Math.PI, d, 1.52, false);
+    mesh.updateMatrixWorld(true);
+    for (const i of [3, 9]) {
+      const ankle = b[i + 2].getWorldPosition(new T.Vector3());
+      assert.ok(ankle.y > 0.07 && ankle.y < 0.34);
+      assert.ok(ankle.distanceTo(b[i].getWorldPosition(new T.Vector3())) <= 0.871 * p.leg * p.scale);
+    }
+    return b.map((bone) => bone.matrixWorld.toArray());
+  }
+  const first = sample(0.3);
+  for (let i = 0; i < 240; i++) sample((i / 60) * 1.52);
+  assert.deepEqual(sample(0.3), first);
+  rig.dispose();
+  mesh.geometry.dispose();
+  mesh.material.dispose();
+});

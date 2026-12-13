@@ -1,7 +1,7 @@
 import type { MatchMove } from "../../../../types";
 import type { MatchFrame } from "../matchFrame";
 import type { PlayerPose } from "../pitchDraw";
-import { ease } from "./motion";
+import { curve } from "./gait";
 
 // Additive skeletal keys. Angles are degrees, pelvis compression is cm.
 // Twist and bank are mirrored for the active side. Limb end points are
@@ -22,12 +22,22 @@ export const clips = {
   walk: loop([1, 5, 2, 1, 0, 0, 0, 0], [0, 0, 1, 0, 0, 1, -2, 0], [1, -5, -2, 1, 0, 0, 0, 0], [0, 0, -1, 0, 0, 1, -2, 0]),
   jog: loop([3, 7, 2, 2, 0, 2, -4, -2], [2, 2, 0, 0, 1, 1, -2, -1], [3, -7, -2, 2, 0, 2, -4, -2], [2, -2, 0, 0, 1, 1, -2, -1]),
   sprint: loop([6, 11, 4, 2, 2, 4, -6, -4], [3, 2, 1, -1, 1, 2, -4, -3], [6, -11, -4, 2, 2, 4, -6, -4], [3, -2, -1, -1, 1, 2, -4, -3]),
-  shuffle: loop([6, 3, 6, 6, -5, 13, -4, -3], [4, 0, 2, 3, -3, 10, -3, -1], [6, -3, -2, 5, -5, 12, -3, -3], [5, 0, 0, 4, -5, 10, -2, -2]),
+  shuffle: loop(
+    [6, 3, 6, 6, -5, 13, -4, -3],
+    [4, 0, 2, 3, -3, 10, -3, -1],
+    [6, -3, -2, 5, -5, 12, -3, -3],
+    [5, 0, 0, 4, -5, 10, -2, -2],
+  ),
   backpedal: loop([-5, -5, 2, 3, 3, 9, -6, 3], [-4, 1, 0, 2, 3, 8, -2, 2], [-5, 5, -2, 3, 3, 9, -6, 3], [-3, -1, 0, 2, 3, 8, -2, 2]),
   carry: loop([2, 5, 3, 2, -3, 6, 2, 10], [4, 1, 0, 1, -4, 7, 0, 5], [2, -5, -3, 2, -3, 6, 2, 10], [4, -1, 0, 1, -4, 7, 0, 4]),
   bank: loop([4, 8, 6, 3, -4, 12, -6, -2], [2, 10, 8, 2, -2, 16, -5, -1], [3, 7, 5, 3, -3, 12, -8, -2], [4, 8, 7, 3, -3, 13, -6, -2]),
   accelerate: loop([8, 4, 2, 3, 3, 2, -4, -5], [5, 0, 0, 2, 4, 1, -1, -4], [8, -4, -2, 3, 3, 2, -4, -5], [5, 0, 0, 2, 4, 1, -1, -4]),
-  brake: loop([-8, 6, 2, 8, -6, 15, -5, 5], [-6, 2, 1, 6, -3, 12, -7, 4], [-8, -6, -2, 8, -6, 15, -5, 5], [-6, -2, -1, 6, -3, 12, -7, 4]),
+  brake: loop(
+    [-8, 6, 2, 8, -6, 15, -5, 5],
+    [-6, 2, 1, 6, -3, 12, -7, 4],
+    [-8, -6, -2, 8, -6, 15, -5, 5],
+    [-6, -2, -1, 6, -3, 12, -7, 4],
+  ),
   shield: loop([6, 17, 9, 5, 3, 22, -6, -2], [7, 20, 7, 4, 5, 26, -8, -3], [8, 15, 5, 6, 3, 19, -9, -3], [6, 13, 6, 5, 2, 20, -6, -2]),
   tired: loop([6, 0, 1, 2, 1, 0, 4, 6], [3, 0, 0, 1, 0, 1, 5, 3], [6, 0, -1, 2, 1, 0, 4, 6], [9, 0, 0, 3, 0, 0, 6, 8]),
   gasping: loop([10, 0, 0, 4, 0, 2, 5, 8], [4, 1, 0, 2, -2, 3, 4, 6], [11, 0, 1, 4, 0, 2, 4, 9], [16, -1, 0, 6, -4, 0, 8, 11]),
@@ -83,7 +93,12 @@ export const clips = {
   punch: action(0.25, 0.38, [4, 13, 6, 5, -14, 16, -34, 1], [-5, -23, 5, 0, -81, 24, 18, -10], [10, -27, -5, 8, -52, 17, -11, -3]),
   regain: action(0.16, 0.4, [5, 4, 2, 2, 4, 6, 1, 0], [13, 10, 7, 7, -7, 14, -8, 3], [5, -5, -3, 4, 0, 9, 0, 0]),
   salute: loop([-5, 8, 3, 0, 0, 8, 0, -8], [-8, 0, 1, 0, 0, 16, 0, -11], [-6, -8, -3, 0, 0, 6, 0, -7], [-3, 0, 0, 2, 0, -5, 0, -3]),
-  celebrate: loop([3, 12, 6, 2, 0, 6, 0, 1], [-11, 1, 0, -1, 0, 19, 0, -15], [2, -11, -6, 2, 0, 3, 0, 1], [-5, -2, 0, 1, 0, -13, 0, -11]),
+  celebrate: loop(
+    [3, 12, 6, 2, 0, 6, 0, 1],
+    [-11, 1, 0, -1, 0, 19, 0, -15],
+    [2, -11, -6, 2, 0, 3, 0, 1],
+    [-5, -2, 0, 1, 0, -13, 0, -11],
+  ),
   cheer: loop([6, 6, 0, 3, 0, -9, 0, 1], [-7, 4, 2, 0, 0, 9, 0, -6], [5, 1, 0, 4, 0, -11, 0, 4], [-8, -5, -2, 0, 0, 8, 0, -7]),
   disbelief: loop([-5, 5, 1, 0, 0, 0, 0, -7], [0, 0, 0, 2, 0, 0, 0, 0], [7, -5, -1, 4, 0, 0, 0, 8], [10, 0, 0, 4, 0, 0, 0, 13]),
   dejected: loop([8, 0, 0, 3, 0, 0, 0, 11], [11, 2, 1, 4, 0, 0, 0, 15], [9, 0, 0, 3, 0, 0, 0, 10], [6, -2, -1, 2, 0, 0, 0, 7]),
@@ -91,6 +106,11 @@ export const clips = {
 };
 export type ClipName = keyof typeof clips;
 
+// Carry velocity through intermediate keys. Limit tangents at local
+// extrema to avoid overshoot and flatten only the ends of one-shot clips.
+function slope(a: number, b: number) {
+  return a * b <= 0 ? 0 : (2 * a * b) / (a + b);
+}
 export class Layers {
   values = new Float32Array(8);
   reset() {
@@ -102,10 +122,18 @@ export class Layers {
     if (!loop && (time <= -before || time >= after)) return;
     const frame = loop ? (time - Math.floor(time)) * 4 : 2 + (2 * time) / (time < 0 ? before : after);
     const k = Math.min(3, Math.floor(frame));
-    const t = ease(frame - k);
+    const t = frame - k;
+    const prev = keys[k - 1] ?? keys[loop ? 3 : 0];
+    const next = keys[k + 2] ?? keys[loop ? 1 : 4];
     for (let j = 0; j < 8; j++) {
-      this.values[j] +=
-        (keys[k][j] * (1 - t) + keys[k + 1][j] * t) * weight * (j === 1 || j === 2 ? mirror : 1) * (j === 3 ? 0.01 : Math.PI / 180);
+      const a = keys[k][j],
+        b = keys[k + 1][j];
+      const start = slope(a - prev[j], b - a);
+      const end = slope(b - a, next[j] - b);
+      // The two halves of an action can have different lengths.
+      const ratio = loop ? 1 : 2 / (before + after);
+      const v = curve(a, b, k === 2 && !loop ? start * after * ratio : start, k === 1 && !loop ? end * before * ratio : end, t);
+      this.values[j] += v * weight * (j === 1 || j === 2 ? mirror : 1) * (j === 3 ? 0.01 : Math.PI / 180);
     }
   }
 }
@@ -174,7 +202,8 @@ export function clipFor(f: MatchFrame, m: MatchMove, speed: number): ClipName | 
     case "control":
       if (
         f.moves.some(
-          (o) => o.slot === m.slot && o.frame === m.frame && (o.left !== undefined || o.kind === "keeper_touch" || o.kind === "header"),
+          (o) =>
+            o.slot === m.slot && o.frame === m.frame && (o.left !== undefined || o.kind === "keeper_touch" || o.kind === "header"),
         )
       )
         return;

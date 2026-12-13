@@ -6,6 +6,7 @@ import type { Pulse } from "./atmosphere";
 import { fitRig, identity } from "./identity";
 import { athleteGeometry, skeleton, uniform } from "./athlete";
 import { playerSurface } from "./playerSurface";
+import { followPath } from "./procession";
 import { Blocks } from "./surfaces";
 
 const { PI, sin, cos } = Math;
@@ -60,6 +61,8 @@ export function touchline(
         const side = i === 3 ? -1 : 1;
         const step = gait * side;
         b[i].rotation.set(-1.48 * seat - 0.52 * step - 0.23 * stride, 0, 0.047 * side);
+        b[i + 5].rotation.set(0, 0, 0);
+        b[side === 1 ? 21 : 20].rotation.x = 0;
         b[i + 1].rotation.x = 1.44 * seat + stride * (0.5 + 0.43 * cos(phase) * side);
         b[i + 2].rotation.x = -0.18 * stride;
         b[i + 3].rotation.set(
@@ -71,7 +74,7 @@ export function touchline(
       }
       animate(t, profile.offset, stride, 0, 0, lift > 0.5, false, 0);
     }
-    return { mesh, pose };
+    return { mesh, pose, profile, animate };
   }
   teams.forEach((team, i) => {
     const coach = person(dark, colours[i], undefined, true);
@@ -90,15 +93,21 @@ export function touchline(
         if (called >= 0) {
           const phase = t * 0.44 + called * 1.03;
           const dir = i ? 1 : -1;
-          sub.pose(
+          // Integral of the absolute speed along the shuttle. A warm-up
+          // changes direction at the ends without running the legs backwards.
+          const laps = Math.floor(phase / PI + 0.5);
+          const distance = 6 * (2 * laps + (laps % 2 ? -1 : 1) * sin(phase));
+          followPath(
+            sub.mesh,
+            sub.profile,
             L / 2 + dir * (L * 0.31 + 6 * sin(phase)),
             W + 2.68 + (called % 3) * 0.4,
             ((dir * PI) / 2) * Math.tanh(cos(phase) * 5),
-            t,
-            0,
-            Math.abs(cos(phase)),
-            0,
+            distance,
+            2.64 * Math.abs(cos(phase)),
+            true,
           );
+          sub.animate(t, sub.profile.offset, Math.abs(cos(phase)), 0, 0, false, false, 0);
         } else {
           const enthusiasm = 0.5 + 0.5 * sin(player.id * 3.81);
           const stand = p.reaction === i ? T.MathUtils.smoothstep(p.energy, 0.1 + 0.38 * enthusiasm, 0.82 + 0.19 * enthusiasm) : 0;

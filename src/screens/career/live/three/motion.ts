@@ -1,6 +1,9 @@
 import { isDive, isStrike, moveFrame } from "../tracking";
 import type { MatchFrame } from "../matchFrame";
-import type { MatchEvent } from "../../../../types";
+import type { MatchEvent, MatchMove } from "../../../../types";
+import { stepPose, strideShape, movementStyle } from "./gait";
+export { strikePose } from "./kicks";
+
 const clamp = (x: number) => Math.max(0, Math.min(1, x));
 export function ease(x: number) {
   x = clamp(x);
@@ -8,30 +11,11 @@ export function ease(x: number) {
 }
 const mix = (a: number, b: number, t: number) => a + (b - a) * t;
 
-// Phase is a whole left/right cycle measured in strides. In support the
-// ankle moves back exactly as far as the pelvis advances. During recovery
-// the heel folds up behind the thigh before travelling to the next plant.
+const defaultStyle = movementStyle(0, { gait: "steady", run_style: "upright" });
 export function footCycle(phase: number, length: number, run: number) {
-  const p = phase - Math.floor(phase);
-  const reach = Math.min(0.36, length * 0.274);
-  const support = (2 * reach) / length;
-  const swing = clamp((p - support) / (1 - support));
-  const peak = 0.095 + 0.39 * run;
-  const push = ease((p / support - 0.74) / 0.32) * (1 - ease(swing / 0.58));
-  const forward =
-    p <= support
-      ? reach - p * length
-      : -reach +
-        (2 * reach + 0.092 + 0.05 * run) * ease((swing - 0.21) / 0.67) -
-        (0.092 + 0.05 * run) * ease((swing - 0.88) / 0.12) -
-        (0.064 + 0.147 * run) * Math.sin(Math.PI * clamp(swing / 0.57)) ** 2;
-  const lift = peak * ease(swing / 0.31) * (1 - ease((swing - 0.31) / 0.68)) + 0.058 * push;
-  const pitch =
-    0.28 * push +
-    (0.49 + run * 0.76) * ease(swing / 0.28) * (1 - ease((swing - 0.28) / 0.56)) -
-    0.12 * ease((swing - 0.8) / 0.15) * (1 - ease((swing - 0.95) / 0.05));
-  return { forward, lift, pitch };
+  return stepPose(phase, length, strideShape(defaultStyle, run));
 }
+
 export function legAngles(z: number, y: number, pitch: number) {
   const bend = 2 * Math.acos(Math.max(0.09, Math.min(0.9995, Math.hypot(z, y) / 0.87)));
   const hip = -Math.atan2(z, y) - bend / 2;
@@ -43,7 +27,7 @@ export function release(f: MatchFrame, slot?: number) {
   const { fps, f0, total, at } = f;
   const speed = (k: number) => (Math.hypot(at(k + 1, 0) - at(k, 0), at(k + 1, 1) - at(k, 1)) * fps) / 10;
   let best = Infinity;
-  let strike: { index: number; age: number; yaw: number; power: number; left?: boolean } | undefined;
+  let strike: { index: number; age: number; yaw: number; power: number; left?: boolean; move?: MatchMove } | undefined;
   if (f.tracked) {
     for (const m of f.moves) {
       const age = (f.viewFrame - moveFrame(m, fps)) / fps;
@@ -59,7 +43,7 @@ export function release(f: MatchFrame, slot?: number) {
         continue;
       best = Math.abs(age);
       const yaw = Math.PI / 2 - ((m.direction ?? 0) / 128 + Number(f.flip)) * Math.PI;
-      strike = { index: m.slot, age, yaw, power: clamp((m.speed ?? 0) / 24), left: m.left };
+      strike = { index: m.slot, age, yaw, power: clamp((m.speed ?? 0) / 24), left: m.left, move: m };
     }
     return strike;
   }
@@ -83,18 +67,6 @@ export function release(f: MatchFrame, slot?: number) {
     strike = { index, age, yaw: Math.atan2((at(k + 1, 0) - at(k, 0)) * sign, (at(k + 1, 1) - at(k, 1)) * sign), power: clamp(v / 24) };
   }
   return strike;
-}
-
-export function strikePose(age: number, power: number) {
-  const wind = ease((age + 0.32) / 0.185),
-    contact = ease((age + 0.135) / 0.14),
-    through = ease(age / 0.132);
-  return {
-    blend: wind * (1 - ease((age - 0.15) / 0.31)),
-    reach: mix(-0.44 - 0.13 * power, -0.07, contact) + (0.51 + 0.2 * power) * through,
-    lift: mix(0.22 + 0.28 * power, 0.047, contact) + (0.13 + 0.27 * power) * through,
-    pitch: mix(1.1, 0.27, contact) - 0.72 * through,
-  };
 }
 
 export function interception(f: MatchFrame, events: MatchEvent[], i: number) {

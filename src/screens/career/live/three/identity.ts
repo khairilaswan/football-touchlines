@@ -1,6 +1,7 @@
 import * as T from "three";
 import { HAIR_COLOURS, SKIN_TONES } from "../../../../components/Face";
 import type { MatchLook, MatchPlayer } from "../../../../types";
+import { movementStyle } from "./gait";
 import { randomStream } from "./surfaces";
 
 const { clamp, lerp } = T.MathUtils;
@@ -98,6 +99,7 @@ export function identity(id: number, player?: MatchPlayer, look?: MatchLook) {
     control,
     tackle,
     seed,
+    movement: movementStyle(seed, a),
     face,
     skin: "#" + skin.getHexString(),
     hair,

@@ -358,7 +358,7 @@ export async function createStadium(
         ctx.setTransform(hudRatio, 0, 0, hudRatio, 0, 0);
         sun(time, f.bm, f.bym);
         players.step(f, actors, events, dt);
-        if (intro) lineUp(players.models, L, W, opts.intro!);
+        if (intro) lineUp(players.models, players.profiles, L, W, opts.intro!);
         wasIntro = intro;
         const special = specialShot(camera, angle, f, opts, pulse, players.models);
         const focusDistance = special ?? follow(angle, f, width / height, cut ? -1 : dt, mode === "director", opts);
