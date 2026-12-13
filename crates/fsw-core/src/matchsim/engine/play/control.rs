@@ -1,5 +1,11 @@
 use super::*;
 
+/// A knock ahead (`Control::Sprint`): seconds to his next touch, metres
+/// ahead of him then, and how far any opponent must be from that spot.
+const KNOCK_TIME: f32 = 0.42;
+const KNOCK_LEAD: f32 = 0.95;
+const KNOCK_ROOM: f32 = 2.5;
+
 #[derive(Default)]
 pub(crate) struct Carry {
     due: f32,
@@ -50,7 +56,19 @@ impl Engine {
             return;
         }
         if self.carry.due <= 0. {
-            self.boot_touch(i, elapsed + skip);
+            // His next touch, checked as he gets to the ball. Within his
+            // reach he plays it. A stride too long with nobody near, he
+            // stretches for it and plays it when he gets there
+            // (`chasing_touch`). If someone else is as close to it as he
+            // is, it is a loose ball.
+            let gap = dist(self.pos(i), self.ball_pos());
+            if self.carry.first || gap <= TOUCH_REACH() {
+                self.boot_touch(i, elapsed + skip);
+            } else if self.contested(i, gap) {
+                let b = self.body();
+                self.loose_ball(None, (b.vx, b.vy, b.vz));
+                return;
+            }
         }
         let old = self.body();
         let mut b = old;
@@ -60,10 +78,28 @@ impl Engine {
         if self.crossed_line(old) {
             return;
         }
+        // Knocked or deflected well clear of him between touches.
         let gap = dist(self.pos(i), self.ball_pos());
-        if gap > 2.1 || (gap > 1.15 && self.carry.due <= 0.) {
+        if gap > 2.1 {
             self.loose_ball(None, (b.vx, b.vy, b.vz));
         }
+    }
+
+    /// Whether a carrier's ball, `gap` metres from him at his next touch,
+    /// is closer to an opponent who can still play it than to him.
+    fn contested(&self, i: usize, gap: f32) -> bool {
+        let team = self.agents[i].team;
+        let ball = self.ball_pos();
+        self.agents.iter().any(|o| o.on_pitch && o.team != team && o.beaten_timer <= 0. && o.busy <= 0. && dist((o.x, o.y), ball) < gap)
+    }
+
+    /// Where a carrier runs between touches: his own ball, while his touch
+    /// is overdue and it is a stride ahead of him.
+    pub(super) fn chasing_touch(&self, i: usize) -> Option<(f32, f32, f32)> {
+        if self.carry.first || self.carry.hands || self.carry.due > 0. || dist(self.pos(i), self.ball_pos()) <= TOUCH_REACH() {
+            return None;
+        }
+        Some((self.bx + self.bvx * 0.1, self.by + self.bvy * 0.1, self.bvx.hypot(self.bvy)))
     }
 
     fn boot_touch(&mut self, i: usize, elapsed: f32) {
@@ -74,10 +110,15 @@ impl Engine {
         let turn = a.hx * uy - a.hy * ux;
         let speed = a.vx.hypot(a.vy);
         let (mut nearest, mut side, mut blocks) = (3.6, 0., false);
+        // Where a knock ahead would be waiting for him at his next touch,
+        // and how close any opponent is to that spot.
+        let knock = (a.x + a.vx * KNOCK_TIME + ux * KNOCK_LEAD, a.y + a.vy * KNOCK_TIME + uy * KNOCK_LEAD);
+        let mut room = f32::MAX;
         for o in &self.agents {
             if !o.on_pitch || o.team == a.team || o.beaten_timer > 0. {
                 continue;
             }
+            room = room.min(dist((o.x, o.y), knock));
             let (dx, dy) = (o.x - a.x, o.y - a.y);
             let r = dx.hypot(dy);
             if r < nearest {
@@ -106,7 +147,9 @@ impl Engine {
             Feint
         } else if turn.abs() > 0.62 && speed < 3.2 && nearest < 3. && prev != Some(Roll) {
             Roll
-        } else if speed > 4.25 && nearest > 3.15 {
+        } else if speed > 4.25 && nearest > 3.15 && room > KNOCK_ROOM && d > speed * KNOCK_TIME + KNOCK_LEAD {
+            // Knocking it on only when he is running on past that spot and
+            // nobody can get there first; otherwise he keeps it close.
             Sprint
         } else {
             Close
@@ -129,7 +172,7 @@ impl Engine {
             _ => Surface::Inside,
         };
         let period = match control {
-            Sprint => 0.42,
+            Sprint => KNOCK_TIME,
             Heavy => 0.36,
             Shield => 0.29,
             Roll | Drag | Feint => 0.21,
