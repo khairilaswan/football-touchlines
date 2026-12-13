@@ -7,6 +7,7 @@ import type { MatchActors, MatchFrame, tacticalFrame } from "../matchFrame";
 import { paintHeat } from "../Heatmap";
 
 export type ViewOptions = {
+  warming?: Id[];
   width: number;
   height: number;
   names: "auto" | "off" | "all";

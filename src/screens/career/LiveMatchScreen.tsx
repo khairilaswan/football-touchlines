@@ -990,6 +990,7 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
       const hits = stadium.draw(ctx, sample, cast, events, {
         width: box.w, height: box.h, names: nameMode, side, offside: replay?.offside,
         offsideView, tactics, blockLabels, trails, heat: replay ? null : liveHeatGrid,
+        warming: replay ? undefined : shown.bench_prep?.filter((bp) => bp.warming !== null).map((bp) => bp.player),
         bubble, speech,
       });
       pitchHitsRef.current = hits;

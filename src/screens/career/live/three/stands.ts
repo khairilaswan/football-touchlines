@@ -1,3 +1,4 @@
+import type { Pulse } from "./atmosphere";
 import * as T from "three";
 import { Blocks, Panels, randomStream, texture } from "./surfaces";
 import { hybridCrowd, seats, type Seats } from "./supporters";
@@ -120,19 +121,52 @@ export function buildStands(scene: T.Scene, venue: Venue, L: number, W: number, 
     for (let j = 0; j < 5; j++)
       bays.push({ x: x + (c * length) / 2, z: z - (s * length) / 2, yaw: yaw + ((j + 0.5) * Math.PI) / 10, width: 0, curve: true });
   }
+  const flags: { cloth: T.Mesh<T.PlaneGeometry>; team: number }[] = [];
   const awayStart = bays.findIndex((b) => b.yaw === Math.PI / 2);
   bays.forEach(({ x, z, yaw, width, curve }, i) => {
     const c = Math.cos(yaw),
       s = Math.sin(yaw);
-    const pos = (u: number, y: number, d: number): [number, number, number] => [x + c * u + s * (radius + d), y, z - s * u + c * (radius + d)];
+    const pos = (u: number, y: number, d: number): [number, number, number] => [
+      x + c * u + s * (radius + d),
+      y,
+      z - s * u + c * (radius + d),
+    ];
     const span = (d: number) => (curve ? 2 * (radius + d) * Math.tan(Math.PI / 20) : width);
-    function block(u: number, y: number, d: number, w: number, h: number, depth: number, colour: T.ColorRepresentation, roll = 0, pitch = 0) {
+    function block(
+      u: number,
+      y: number,
+      d: number,
+      w: number,
+      h: number,
+      depth: number,
+      colour: T.ColorRepresentation,
+      roll = 0,
+      pitch = 0,
+    ) {
       structure.add(...pos(u, y, d), w, h, depth, colour, yaw, roll, pitch);
     }
     const fans = seats(),
       fittings = new Blocks();
     sections.push(fans);
     const visitors = (i - awayStart + bays.length) % bays.length < Math.round(bays.length * awayShare);
+    if (!curve && occupancy > 0.08 && quality > 0 && (i % 3 === 0 || (i === awayStart && visitors))) {
+      const team = visitors ? away : home;
+      block(-1, 2.49, -1.14, 0.032, 2.24, 0.032, "#cdd5d8");
+      const fabric = new T.PlaneGeometry(1.86, 1.11, 12, 4).translate(0.93, 0, 0);
+      const stripes = new Float32Array(fabric.attributes.position.count * 3);
+      const edge = new T.Color(team.kit_secondary),
+        main = new T.Color(team.kit_primary);
+      for (let j = 0; j < fabric.attributes.position.count; j++) {
+        const y = fabric.attributes.position.getY(j);
+        (Math.abs(y) > 0.26 && Math.abs(y) < 0.42 ? edge : main).toArray(stripes, j * 3);
+      }
+      fabric.setAttribute("color", new T.BufferAttribute(stripes, 3));
+      const cloth = new T.Mesh(fabric, new T.MeshLambertMaterial({ vertexColors: true, side: T.DoubleSide }));
+      cloth.position.set(...pos(-1, 3.04, -1.15));
+      cloth.rotation.y = yaw;
+      scene.add(cloth);
+      flags.push({ cloth, team: Number(visitors) });
+    }
     block(0, 0.58, -0.45, span(0) + 0.05, 1.36, 1.1, "#202938");
     block(0, 1.29, -1, span(-1) + 0.06, 0.09, 0.11, "#b8bdc1");
     for (let k = -1; k <= 1; k++) block(k * span(0) * 0.4, 1.52, -0.89, 0.045, 0.54, 0.05, "#9ba1a5");
@@ -297,7 +331,16 @@ export function buildStands(scene: T.Scene, venue: Venue, L: number, W: number, 
   roof.castShadow = !night && quality >= 2;
   steel.build(scene, true);
   const animate = hybridCrowd(scene, distant, sections, image, home.kit_primary, away.kit_primary, budget);
-  return (time: number, team: number, age: number, camera: T.PerspectiveCamera, height: number, minute: number, score: string) => {
+  return (
+    time: number,
+    team: number,
+    age: number,
+    camera: T.PerspectiveCamera,
+    height: number,
+    minute: number,
+    score: string,
+    pulse: Pulse,
+  ) => {
     scoreboard(minute, score);
     const focal = 0.5 * height * camera.projectionMatrix.elements[5];
     for (const mesh of fine) {
@@ -305,6 +348,18 @@ export function buildStands(scene: T.Scene, venue: Venue, L: number, W: number, 
       const distance = camera.position.distanceTo(bounds.center) - bounds.radius;
       mesh.visible = distance < focal / [Infinity, 21, 14, 9][quality];
     }
-    return animate(time, team, age, camera, height);
+    for (const { cloth, team } of flags) {
+      const p = cloth.geometry.attributes.position;
+      const amp = pulse.reaction === team ? 0.14 + 0.16 * pulse.energy : 0.14;
+      const phase = time * 4.1 + cloth.position.x;
+      cloth.rotation.z = 0.065 * Math.sin(phase);
+      for (let j = 0; j < p.count; j++) {
+        const x = p.getX(j);
+        p.setZ(j, x * amp * Math.sin(phase - 4.55 * x + p.getY(j) * 1.1));
+      }
+      p.needsUpdate = true;
+      cloth.geometry.computeVertexNormals();
+    }
+    return animate(time, team, age, camera, height, pulse);
   };
 }

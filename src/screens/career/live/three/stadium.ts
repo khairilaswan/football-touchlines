@@ -1,3 +1,5 @@
+import { matchPulse } from "./atmosphere";
+import { touchline } from "./touchline";
 import { ballResponse } from "../impacts";
 import * as T from "three";
 import { broadcastLens } from "./lens";
@@ -107,7 +109,7 @@ function precipitation(scene: T.Scene, L: number, W: number, weather: string, de
   };
 }
 
-function contactShadows(scene: T.Scene, boots: T.Bone[], centres: T.Vector3[]) {
+function contactShadows(scene: T.Scene, boots: T.Bone[], centres: T.Vector3[], sideline: T.SkinnedMesh[]) {
   const map = texture(64, 64, (g) => {
     const grad = g.createRadialGradient(32, 32, 0, 32, 32, 32);
     grad.addColorStop(0, "#000e09cb");
@@ -119,7 +121,7 @@ function contactShadows(scene: T.Scene, boots: T.Bone[], centres: T.Vector3[]) {
   const shadows = new T.InstancedMesh(
     new T.PlaneGeometry(1, 1).rotateX(-Math.PI / 2),
     new T.MeshBasicMaterial({ map, transparent: true, depthWrite: false }),
-    26 + boots.length,
+    26 + boots.length + sideline.length,
   );
   shadows.frustumCulled = false;
   scene.add(shadows);
@@ -129,6 +131,11 @@ function contactShadows(scene: T.Scene, boots: T.Bone[], centres: T.Vector3[]) {
     shadows.count = 0;
     const add = (x: number, z: number, r: number) =>
       shadows.setMatrixAt(shadows.count++, m.makeScale(r, 1, r * 0.76).setPosition(x, 0.018, z));
+    for (const m of sideline)
+      if (m.visible) {
+        const c = m.boundingSphere!.center;
+        add(c.x, c.z, 0.93);
+      }
     f.coords.forEach((p, i) => {
       if (p) add(centres[i].x, centres[i].z, 1.09);
     });
@@ -220,6 +227,7 @@ export async function createStadium(
     const crowd = buildStands(scene, { ...match, ...attendance }, L, W, night, art.crowd, budget);
     const players = buildPlayers(scene, home, away, art.faces, visuals?.looks, budget, weather === "rain");
     shared = players.geometries;
+    const staff = touchline(scene, L, W, [home, away], colours, art.faces, visuals?.looks, players.geometry, budget, weather === "rain");
     const pitchFx = buildPitch(
       scene,
       L,
@@ -234,7 +242,7 @@ export async function createStadium(
     );
     const heat = heatLayer(scene, L, W);
     const follow = cameraOperator(camera);
-    const shadow = contactShadows(scene, players.boots, players.centres);
+    const shadow = contactShadows(scene, players.boots, players.centres, staff.models);
     const ball = new T.Group();
     const leather = ballMesh(weather === "snow");
     ball.add(leather);
@@ -322,18 +330,10 @@ export async function createStadium(
         ball.scale.setScalar(radius / 0.119 / Math.sqrt(1 - squash));
         ball.scale[axis] *= (1 - squash) ** 1.5;
         ball.position.set(f.bm, radius + f.bz, f.bym);
-        let cheer = -1,
-          age = Infinity;
-        const score = [0, 0];
-        for (const event of events) {
-          if (event.frame > f.viewFrame) break;
-          if (event.kind.type !== "goal" || event.team < 0 || event.team > 1) continue;
-          score[event.team]++;
-          age = time - event.frame / f.fps;
-          if (age < 6) cheer = event.team;
-        }
         const [minute, extra] = minuteParts(f.periods, f.fps, f.viewFrame);
-        metrics.nearFans = crowd(time, cheer, age, camera, canvas.height, minute + extra, score.join(" – "));
+        const pulse = matchPulse(events, f.viewFrame, f.fps, minute + extra);
+        staff.step(f, pulse, opts.warming);
+        metrics.nearFans = crowd(time, pulse.reaction, pulse.age, camera, canvas.height, minute + extra, pulse.score.join(" – "), pulse);
         pitchFx(f, mode === "touchline", players.boots);
         shadow(f, actors);
         heat(opts.heat, f.flip);

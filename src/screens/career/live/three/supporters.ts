@@ -1,3 +1,4 @@
+import type { Pulse } from "./atmosphere";
 import * as T from "three";
 import type { Budget } from "./quality";
 
@@ -32,13 +33,15 @@ export function spectatorGeometry() {
     [0.57, 0.26, 0.125, 0.04],
     [0.61, 0.14, 0.09, 0.045],
   ]);
-  body(1, 0, 0.05, 7, [
+  body(1, 0, 0.05, 10, [
     [0.57, 0.09, 0.08],
-    [0.67, 0.16, 0.119],
+    [0.614, 0.107, 0.097, 0.013],
+    [0.67, 0.15, 0.119],
+    [0.71, 0.163, 0.121],
     [0.8, 0.16, 0.116],
     [0.86, 0.09, 0.055],
   ]);
-  body(2, 0, 0.028, 7, [
+  body(2, 0, 0.028, 10, [
     [0.74, 0.168, 0.12],
     [0.835, 0.17, 0.117],
     [0.885, 0.084, 0.068],
@@ -68,7 +71,23 @@ export function spectatorGeometry() {
   return geo;
 }
 
+// Both geometry tiers share timing, reaction seeds and exit thresholds.
+const sectionMotion = `
+ uniform vec2 departures;
+ vec3 response(float team,float seed){
+   float section=dot(instanceMatrix[3].xz,vec2(.13,.07));
+   float chant=smoothstep(.66,1.,sin(clock*.37-section+team*3.14));
+   float wave=sin(clock*5.3-section*.2+seed*.65);
+   float support=1.-step(.5,abs(cheer-team));
+   float intensity=energy*smoothstep(seed*.24,seed*.24+.35,energy);
+   float lift=chant*(.16+.13*wave)+intensity*support;
+   float slump=intensity*(1.-support);
+   float gone=step(fract(seed*83.23)+.0001,mix(departures.x,departures.y,team));
+   return vec3(min(1.,lift),slump,gone);
+ }
+`;
 type Chants = {
+  departures: { value: T.Vector2 };
   clock: { value: number };
   cheer: { value: number };
   energy: { value: number };
@@ -82,7 +101,9 @@ function supporters(chant: Chants) {
     s.vertexShader =
       `attribute float part;
       uniform float clock,cheer,energy;
+      varying vec4 supporterFace;
       uniform vec3 home,away;
+      ${sectionMotion}
       ` +
       s.vertexShader
         .replace(
@@ -91,7 +112,8 @@ function supporters(chant: Chants) {
       #include <beginnormal_vertex>
       float seed=instanceColor.g,phase=seed*79.;
       float wave=sin(clock*1.74+phase);
-      float goal=(1.-step(.5,abs(cheer-instanceColor.r)))*energy;
+      vec3 mood=response(instanceColor.r,seed);
+      float goal=mood.x;
       float stand=smoothstep(.92,1.,seed+.10*wave+goal*.98);
       float lift=stand*(.21+.085*abs(sin(clock*5.+phase)));
       float side=sign(part);
@@ -114,23 +136,44 @@ function supporters(chant: Chants) {
         transformed.y+=lift+.014*wave;
         transformed.z+=.039*sin(phase+clock*.91)*position.y;
       }
+      transformed.y-=mood.y*.09*smoothstep(0.,.7,position.y)+mood.z*100.;
+      transformed.z+=mood.y*.075*position.y;
       vec3 skin=mix(vec3(.113,.045,.022),vec3(.79,.47,.31),fract(seed*47.));
       vec3 kit=mix(home,away,instanceColor.r);
       vec3 coat=mix(vec3(.012,.022,.035),kit,step(.55,fract(seed*29.)));
       if(fract(seed*31.)>.86)coat=vec3(.57,.59,.60);
+      supporterFace=vec4(position,part==1.?1.:0.);
       vec3 colour=coat;
+      if(part==0.&&position.y>.51&&fract(seed*7.5)>.6)colour=mix(kit,vec3(.79),.18);
       if(part==1.||abs(part)==5.)colour=skin;
       if(part==2.)colour=mix(vec3(.014,.009,.008),vec3(.31,.189,.06),pow(fract(seed*11.),4.));
       if(part==3.)colour=vec3(.026,.043,.077);
       vColor.xyz=colour*(.54+.53*instanceColor.b);
     `,
         );
+    s.fragmentShader =
+      "varying vec4 supporterFace;\n" +
+      s.fragmentShader.replace(
+        "#include <color_fragment>",
+        `
+      #include <color_fragment>
+      if(supporterFace.w>.5&&supporterFace.z>.115){
+        vec2 face=supporterFace.xy;
+        face.x=abs(face.x);
+        vec2 eyes=(face-vec2(.057,.705))/vec2(.032,.013);
+        vec2 lips=(face-vec2(.0,.652))/vec2(.046,.009);
+        float shade=smoothstep(.35,1.4,min(dot(eyes,eyes),dot(lips,lips)));
+        diffuseColor.rgb*=.29+.71*shade;
+        diffuseColor.rgb+=vec3(.033)*(1.-smoothstep(.01,.03,abs(face.x)));
+      }`,
+      );
   };
   return mat;
 }
 
 export function hybridCrowd(scene: T.Scene, far: Seats, sections: Seats[], map: T.Texture, home: string, away: string, budget: Budget) {
   const chant: Chants = {
+    departures: { value: new T.Vector2() },
     clock: { value: 0 },
     cheer: { value: -1 },
     energy: { value: 0 },
@@ -142,13 +185,15 @@ export function hybridCrowd(scene: T.Scene, far: Seats, sections: Seats[], map: 
     Object.assign(s.uniforms, chant);
     s.vertexShader =
       "attribute vec4 seat; uniform float clock, cheer, energy; varying vec3 fan;\n" +
+      sectionMotion +
       s.vertexShader
         .replace(
           "#include <uv_vertex>",
           `#include <uv_vertex>
       float phase=seat.z*79.;
       float wave=sin(clock*1.74+phase);
-      float goal=(1.-step(.5,abs(cheer-seat.y)))*energy;
+      vec3 mood=response(seat.y,seat.z);
+      float goal=mood.x;
       float stand = smoothstep(.92,1.,seat.z + .10*wave + goal*.98);
       vec2 cell=vec2(mod(seat.x,8.),2.-floor(seat.x/8.));
       vec2 localUV=vec2(mix(uv.x,1.-uv.x,step(.5,fract(seat.z*11.))),uv.y);
@@ -159,7 +204,7 @@ export function hybridCrowd(scene: T.Scene, far: Seats, sections: Seats[], map: 
           "#include <begin_vertex>",
           `#include <begin_vertex>
       transformed.x+=.032*wave;
-      transformed.y+=.017*wave+stand*(.12+.11*abs(sin(clock*5.+phase)));`,
+      transformed.y+=.017*wave-.08*mood.y-100.*mood.z+stand*(.12+.11*abs(sin(clock*5.+phase)));`,
         );
     s.fragmentShader =
       "varying vec3 fan; uniform vec3 home,away;\n" +
@@ -205,10 +250,11 @@ export function hybridCrowd(scene: T.Scene, far: Seats, sections: Seats[], map: 
   });
   const matrix = new T.Matrix4(),
     frustum = new T.Frustum();
-  return (time: number, team: number, age: number, camera: T.PerspectiveCamera, height: number) => {
+  return (time: number, team: number, age: number, camera: T.PerspectiveCamera, height: number, pulse?: Pulse) => {
     chant.clock.value = time;
-    chant.cheer.value = team;
-    chant.energy.value = T.MathUtils.smoothstep(age, 0, 0.45) * (1 - T.MathUtils.smoothstep(age, 3, 6));
+    chant.cheer.value = pulse?.reaction ?? team;
+    chant.departures.value.set(pulse?.departures[0] ?? 0, pulse?.departures[1] ?? 0);
+    chant.energy.value = pulse?.energy ?? T.MathUtils.smoothstep(age, 0, 0.45) * (1 - T.MathUtils.smoothstep(age, 3, 6));
     frustum.setFromProjectionMatrix(matrix.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
     const focal = 0.5 * height * camera.projectionMatrix.elements[5];
     for (const zone of zones) {
