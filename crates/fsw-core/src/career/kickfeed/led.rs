@@ -259,24 +259,11 @@ pub struct Answer {
 /// Reads an answer: the first JSON object in the text (thinking removed).
 /// None when there is none, or it has no words in it.
 pub fn parse(raw: &str) -> Option<Answer> {
-    let mut s = raw.to_string();
-    while let (Some(a), Some(b)) = (s.find("<think>"), s.find("</think>")) {
-        if b < a {
-            break;
-        }
-        s.replace_range(a..b + "</think>".len(), "");
-    }
-    let s = s.trim();
-    let (a, b) = (s.find('{')?, s.rfind('}')?);
-    if b <= a {
-        return None;
-    }
-    let v: Value = serde_json::from_str(&s[a..=b]).ok()?;
-    let v = v.as_object()?.clone();
-    let ans = Answer { v };
+    let s = crate::talk::model_text::strip_thinking(raw);
+    let useful = |a: &Answer| !a.text().trim().is_empty() || a.v.contains_key("read_as");
+    let v = crate::talk::model_text::find_json::<Value>(&s, |v| v.as_object().is_some_and(|o| useful(&Answer { v: o.clone() })))?;
     // Words, or at least a reading of what was written (a post may get no comments).
-    let useful = !ans.text().trim().is_empty() || ans.v.contains_key("read_as");
-    useful.then_some(ans)
+    Some(Answer { v: v.as_object()?.clone() })
 }
 
 fn str_of(v: Option<&Value>) -> Option<String> {

@@ -3638,25 +3638,22 @@ pub struct ChatAnswer {
 
 /// Reads the model's answer to [`chat_prompt`]. Plain text counts as a reply.
 pub fn parse_chat(raw: &str) -> Option<ChatAnswer> {
-    let mut s = raw.to_string();
-    while let (Some(a), Some(b)) = (s.find("<think>"), s.find("</think>")) {
-        if b < a {
-            break;
-        }
-        s.replace_range(a..b + "</think>".len(), "");
-    }
+    use crate::talk::model_text::{find_json, looks_like_json_answer, strip_thinking};
+    let s = strip_thinking(raw);
     let s = s.trim();
-    if let (Some(a), Some(b)) = (s.find('{'), s.rfind('}')) {
-        if let Ok(mut c) = serde_json::from_str::<ChatAnswer>(&s[a..=b]) {
-            c.reply = c.reply.trim().chars().take(900).collect();
-            c.command = c.command.map(|x| x.trim().to_string()).filter(|x| !x.is_empty() && x.len() < 200 && x != "null");
-            if !c.reply.is_empty() || c.command.is_some() {
-                return Some(c);
-            }
-        }
+    let tidy = |mut c: ChatAnswer| {
+        c.reply = c.reply.trim().chars().take(900).collect();
+        c.command = c.command.map(|x| x.trim().to_string()).filter(|x| !x.is_empty() && x.len() < 200 && x != "null");
+        c
+    };
+    if let Some(c) = find_json::<ChatAnswer>(s, |c| {
+        let t = tidy(c.clone());
+        !t.reply.is_empty() || t.command.is_some()
+    }) {
+        return Some(tidy(c));
     }
     let plain = s.trim_matches('"').trim();
-    (!plain.is_empty() && !plain.starts_with('{')).then(|| ChatAnswer { reply: plain.chars().take(900).collect(), command: None, remember: None, forget: None })
+    (!plain.is_empty() && !looks_like_json_answer(plain)).then(|| ChatAnswer { reply: plain.chars().take(900).collect(), command: None, remember: None, forget: None })
 }
 
 fn chat_reply(world: &World, career: &Career, text: &str, words: &str) -> Reply {

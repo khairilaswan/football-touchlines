@@ -86,15 +86,8 @@ fn num(v: &Value) -> Option<f32> {
 
 /// The JSON object in a model's answer (thinking stripped), if any.
 pub fn json_in(raw: &str) -> Option<Value> {
-    let mut s = raw.to_string();
-    while let (Some(a), Some(b)) = (s.find("<think>"), s.find("</think>")) {
-        if b < a {
-            break;
-        }
-        s.replace_range(a..b + "</think>".len(), "");
-    }
-    let (a, b) = (s.find('{')?, s.rfind('}')?);
-    (b > a).then(|| serde_json::from_str::<Value>(&s[a..=b]).ok()).flatten().filter(|v| v.is_object())
+    let s = crate::talk::model_text::strip_thinking(raw);
+    crate::talk::model_text::find_json::<Value>(&s, Value::is_object)
 }
 
 /// Finds a player in the roster by a name the model wrote (full name or

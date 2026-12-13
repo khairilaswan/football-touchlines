@@ -755,6 +755,7 @@ pub fn speaker_ids(world: &World, career: &Career, session: &LiveSession, phase:
 /// a known name are kept unattributed; the whole is capped in length.
 pub fn parse_reply(text: &str, names: &[String]) -> Vec<Said> {
     let mut out = Vec::new();
+    let text = crate::talk::model_text::strip_thinking(text);
     for raw in text.lines() {
         let l = raw.trim().trim_matches('"').trim();
         if l.is_empty() {

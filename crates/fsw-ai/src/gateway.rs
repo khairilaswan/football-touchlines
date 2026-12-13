@@ -702,8 +702,23 @@ pub async fn detect_local(http: &reqwest::Client, cat: &Catalogue) -> Vec<Found>
 
 /// Incrementally extracts the spoken `"reply"` field from a streaming JSON
 /// response so the UI can render live dialogue while hiding JSON keys and the
-/// trailing `"changes"` verdict object (C1.14).
+/// trailing `"changes"` verdict object (C1.14). The model's thinking is
+/// skipped: nothing shows while a `<think>` block is open, and the field is
+/// looked for only after the last one closes (a draft reply inside it never
+/// shows). `\uXXXX` escapes, surrogate pairs included, are decoded; an
+/// escape cut off at the end of the chunk waits for the next one.
 pub fn extract_reply_prefix(raw: &str) -> Option<String> {
+    let lower = raw.to_ascii_lowercase();
+    let last = |tags: &[&str]| tags.iter().filter_map(|t| lower.rfind(t).map(|i| (i, i + t.len()))).max();
+    let open = last(&["<think>", "<thinking>"]);
+    let close = last(&["</think>", "</thinking>"]);
+    let from = match (open, close) {
+        (Some((o, _)), Some((c, _))) if o > c => return None,
+        (Some(_), None) => return None,
+        (_, Some((_, end))) => end,
+        (None, None) => 0,
+    };
+    let raw = &raw[from..];
     let key_idx = raw.find("\"reply\"")?;
     let after_key = &raw[key_idx + "\"reply\"".len()..];
     let colon = after_key.find(':')?;
@@ -711,6 +726,11 @@ pub fn extract_reply_prefix(raw: &str) -> Option<String> {
     let body = after_colon.strip_prefix('"')?;
     let mut out = String::with_capacity(body.len());
     let mut chars = body.chars();
+    // Four hex digits after `\u`, or None when the chunk ends first.
+    fn hex4(chars: &mut std::str::Chars<'_>) -> Option<u32> {
+        let h: String = chars.by_ref().take(4).collect();
+        (h.len() == 4).then(|| u32::from_str_radix(&h, 16).ok()).flatten()
+    }
     while let Some(c) = chars.next() {
         match c {
             '"' => break,
@@ -718,9 +738,35 @@ pub fn extract_reply_prefix(raw: &str) -> Option<String> {
                 Some('n') => out.push('\n'),
                 Some('r') => {}
                 Some('t') => out.push('\t'),
+                Some('b') | Some('f') => {}
                 Some('"') => out.push('"'),
                 Some('\\') => out.push('\\'),
                 Some('/') => out.push('/'),
+                Some('u') => {
+                    let Some(hi) = hex4(&mut chars) else { break };
+                    let code = if (0xD800..0xDC00).contains(&hi) {
+                        // A high surrogate: its low half follows as `\uXXXX`.
+                        let rest = chars.as_str();
+                        if rest.len() < 6 {
+                            break;
+                        }
+                        if !rest.starts_with("\\u") {
+                            out.push(char::REPLACEMENT_CHARACTER);
+                            continue;
+                        }
+                        chars.next();
+                        chars.next();
+                        let Some(lo) = hex4(&mut chars) else { break };
+                        if !(0xDC00..0xE000).contains(&lo) {
+                            out.push(char::REPLACEMENT_CHARACTER);
+                            continue;
+                        }
+                        0x10000 + ((hi - 0xD800) << 10) + (lo - 0xDC00)
+                    } else {
+                        hi
+                    };
+                    out.push(char::from_u32(code).unwrap_or(char::REPLACEMENT_CHARACTER));
+                }
                 Some(other) => out.push(other),
                 None => break, // incomplete escape at end of chunk
             },
@@ -746,5 +792,29 @@ mod stream_tests {
             extract_reply_prefix("{\"reply\": \"Boss, \\\"honestly\\\" I want to start.\", \"changes\": {\"morale\": 2}}"),
             Some("Boss, \"honestly\" I want to start.".into())
         );
+    }
+
+    #[test]
+    fn decodes_unicode_escapes_and_waits_for_cut_ones() {
+        let bs = '\\';
+        let s = format!("{{\"reply\": \"I{bs}u2019m ready, Jos{bs}u00e9{bs}u2014let{bs}u2019s win {bs}ud83d{bs}ude00\"");
+        assert_eq!(extract_reply_prefix(&s), Some("I\u{2019}m ready, Jos\u{e9}\u{2014}let\u{2019}s win \u{1F600}".into()));
+        // Cut mid-escape: the text before it shows, the escape waits.
+        assert_eq!(extract_reply_prefix(&format!("{{\"reply\": \"Jos{bs}u00")), Some("Jos".into()));
+        assert_eq!(extract_reply_prefix(&format!("{{\"reply\": \"Hi {bs}ud83d")), Some("Hi ".into()));
+    }
+
+    #[test]
+    fn thinking_never_streams() {
+        // A draft reply inside an open think block shows nothing.
+        assert_eq!(extract_reply_prefix("<think>Draft: {\"reply\": \"thinking draft"), None);
+        // Once it closes, only the real reply after it shows.
+        assert_eq!(
+            extract_reply_prefix("<think>Draft: {\"reply\": \"thinking draft\"}</think>{\"reply\": \"Real answer"),
+            Some("Real answer".into())
+        );
+        assert_eq!(extract_reply_prefix("<THINK>x</THINK><think>more"), None);
+        // A block the prompt opened: everything up to the closing tag is thinking.
+        assert_eq!(extract_reply_prefix("draft {\"reply\": \"no\"}</think>{\"reply\": \"Yes"), Some("Yes".into()));
     }
 }
