@@ -38,13 +38,16 @@ fn memory_state(world: &World, career: &mut Career, p: &Player, m: &Pending) {
     let me = if m.with_user { Some("you".to_string()) } else { None };
     let text = m.text.as_str();
     let salt = format!("{}-{text}", career.date);
-    // Talking to him face to face shows what is on his mind.
+    // Talking to him face to face shows what is on his mind — if he trusts you enough to open up.
     if m.with_user && matches!(m.kind, Mem::Talk | Mem::Praise | Mem::Criticism | Mem::Promise) && club == career.club_id {
         let trust = i32::from(crate::talk::relations::get(world, career, Who::Player(p.id), Who::User).trust);
-        reveal(career, p.id, "he told you himself", trust >= t::reveal::CHAT_PRIVATE_TRUST());
-        if trust >= t::reveal::CLOSE_TRUST() {
-            for k in [Kind::Homesick, Kind::Unsettled, Kind::ContractYear] {
-                career.pds.told.insert(told_key(p.id, k));
+        if trust >= t::reveal::CHAT_OPEN_TRUST() {
+            reveal(career, p.id, "he told you himself", trust >= t::reveal::CHAT_PRIVATE_TRUST());
+            if trust >= t::reveal::CLOSE_TRUST() {
+                for k in [Kind::Homesick, Kind::Unsettled, Kind::ContractYear] {
+                    career.pds.told.insert(told_key(p.id, k));
+                    clear_clues_for(career, p.id, k);
+                }
             }
         }
     }
@@ -217,7 +220,26 @@ pub fn after_match(world: &World, career: &mut Career, fixture: &Fixture, home: 
             if l.goals >= 3 {
                 put(world, career, p, Kind::HatTrickHero, 1.0, &format!("hat-trick v {opp}"), None);
             } else if l.rating >= t::form::CONFIDENCE_RATING() && l.minutes >= 45 {
-                try_put(world, career, p, Kind::ConfidenceBoost, 1.0, &format!("rated {:.1} v {opp}", l.rating), None, &salt);
+                let already_confident = has(career, l.id, Kind::ConfidenceBoost);
+                if already_confident
+                    && p.hidden.personality.professionalism > 0
+                    && p.hidden.personality.professionalism <= 45
+                    && p.hidden.personality.ambition < 70
+                {
+                    try_put(world, career, p, Kind::Complacent, 0.9, &format!("feeling untouchable after {:.1} v {opp}", l.rating), None, &salt);
+                } else {
+                    try_put(world, career, p, Kind::ConfidenceBoost, 1.0, &format!("rated {:.1} v {opp}", l.rating), None, &salt);
+                }
+            }
+            // State chain: PointToProve resolves on the pitch (proves it -> FaithRestored; flops -> Frustrated/Scapegoat).
+            if has(career, l.id, Kind::PointToProve) && l.minutes >= 45 {
+                if l.rating >= 7.8 {
+                    clear(career, l.id, Kind::PointToProve, &format!("proved his point v {opp}"));
+                    put(world, career, p, Kind::FaithRestored, 1.0, &format!("proved his point with {:.1} v {opp}", l.rating), None);
+                } else if l.rating <= t::peak::FLOP() {
+                    clear(career, l.id, Kind::PointToProve, &format!("came up short v {opp}"));
+                    try_put(world, career, p, Kind::Frustrated, 0.9, &format!("tried too hard and struggled v {opp}"), None, &salt);
+                }
             }
             if l.goals > 0 {
                 let s = career.players.get(&l.id);
@@ -318,70 +340,118 @@ fn headline(rating: f32) -> &'static str {
     }
 }
 
+fn flop_headline(rating: f32) -> &'static str {
+    if rating <= 5.0 {
+        "Had a nightmare"
+    } else {
+        "Looked miles off the pace"
+    }
+}
+
 fn report(world: &World, career: &mut Career, fixture: &Fixture, sheets: [&TeamSheet; 2], outcome: &MatchOutcome, side: usize) {
     let mut lines = Vec::new();
+    let mut flops = Vec::new();
     let opp = &sheets[1 - side].short_name;
     for l in &outcome.players {
         let t_side = usize::from(l.team);
         let ours = t_side == side;
-        if l.minutes < 20 || l.rating < if ours { t::peak::STANDOUT() } else { t::peak::RATING() } {
-            continue;
-        }
         let sheet = sheets[t_side];
         let Some(mp) = sheet.starters.iter().chain(sheet.bench.iter()).find(|m| m.id == l.id) else { continue };
-        let mut causes: Vec<String> = Vec::new();
-        let mut hidden = 0;
-        for s in &mp.pds.states {
-            let d = pds::def(s.kind);
-            if !d.good && l.rating >= t::peak::STANDOUT() {
-                continue;
-            }
-            // A peak shows on the pitch: form and Legend Nights are revealed.
-            let shows = matches!(s.kind, Kind::LegendNight | Kind::OnSong | Kind::BigGameBuzz);
-            if s.known || (ours && shows) || (shows && l.rating >= t::peak::RATING()) {
-                causes.push(if s.cause.is_empty() { d.name.to_string() } else { format!("{} ({})", d.name, s.cause) });
-            } else {
-                hidden += 1;
-            }
-        }
-        for m in outcome.pds.iter().filter(|m| m.player == l.id && m.on) {
-            let d = pds::def(m.kind);
-            if d.good {
-                let line = format!("{} ({}')", d.name, m.minute);
-                if !causes.contains(&line) {
-                    causes.push(line);
+
+        if l.minutes >= 20 && l.rating >= if ours { t::peak::STANDOUT() } else { t::peak::RATING() } {
+            let mut causes: Vec<String> = Vec::new();
+            let mut hidden = 0;
+            for s in &mp.pds.states {
+                let d = pds::def(s.kind);
+                if !d.good {
+                    continue;
+                }
+                // A peak shows on the pitch: form and Legend Nights are revealed.
+                let shows = matches!(s.kind, Kind::LegendNight | Kind::OnSong | Kind::BigGameBuzz);
+                if s.known || (ours && shows) || (shows && l.rating >= t::peak::RATING()) {
+                    causes.push(if s.cause.is_empty() { d.name.to_string() } else { format!("{} ({})", d.name, s.cause) });
+                } else {
+                    hidden += 1;
                 }
             }
-        }
-        if hidden > 0 && ours {
-            causes.push("and something you did not know about".into());
-        }
-        let name = mp.name.clone();
-        let peak = l.rating >= t::peak::RATING();
-        lines.push(PeakLine {
-            player: l.id,
-            name,
-            team: l.team,
-            rating: l.rating,
-            goals: l.goals,
-            assists: l.assists,
-            headline: headline(l.rating).into(),
-            causes,
-            peak,
-        });
-        if ours && peak {
-            let legend = mp.pds.states.iter().any(|s| s.kind == Kind::LegendNight);
-            if legend {
-                career.pds.log.push(LogEntry {
-                    d: career.date,
-                    who: Holder::Player(l.id),
-                    kind: Kind::LegendNight,
-                    on: true,
-                    cause: format!("{:.1} v {opp}", l.rating),
-                    known: true,
-                    how: Some("it showed on the pitch".into()),
-                });
+            for m in outcome.pds.iter().filter(|m| m.player == l.id && m.on) {
+                let d = pds::def(m.kind);
+                if d.good {
+                    let line = format!("{} ({}')", d.name, m.minute);
+                    if !causes.contains(&line) {
+                        causes.push(line);
+                    }
+                }
             }
+            if hidden > 0 && ours {
+                causes.push("and something you did not know about".into());
+            }
+            let name = mp.name.clone();
+            let peak = l.rating >= t::peak::RATING();
+            lines.push(PeakLine {
+                player: l.id,
+                name,
+                team: l.team,
+                rating: l.rating,
+                goals: l.goals,
+                assists: l.assists,
+                headline: headline(l.rating).into(),
+                causes,
+                peak,
+                flop: false,
+            });
+            if ours && peak {
+                let legend = mp.pds.states.iter().any(|s| s.kind == Kind::LegendNight);
+                if legend {
+                    career.pds.log.push(LogEntry {
+                        d: career.date,
+                        who: Holder::Player(l.id),
+                        kind: Kind::LegendNight,
+                        on: true,
+                        cause: format!("{:.1} v {opp}", l.rating),
+                        known: true,
+                        how: Some("it showed on the pitch".into()),
+                    });
+                }
+            }
+        } else if ours && l.minutes >= 25 && l.rating <= t::peak::FLOP() {
+            let mut causes: Vec<String> = Vec::new();
+            let mut hidden = 0;
+            for s in &mp.pds.states {
+                let d = pds::def(s.kind);
+                if d.good {
+                    continue;
+                }
+                if s.known {
+                    causes.push(if s.cause.is_empty() { d.name.to_string() } else { format!("{} ({})", d.name, s.cause) });
+                } else {
+                    hidden += 1;
+                }
+            }
+            for m in outcome.pds.iter().filter(|m| m.player == l.id && m.on) {
+                let d = pds::def(m.kind);
+                if !d.good {
+                    let line = format!("{} ({}')", d.name, m.minute);
+                    if !causes.contains(&line) {
+                        causes.push(line);
+                    }
+                }
+            }
+            if hidden > 0 {
+                causes.push("something you don't know about may be affecting him — worth checking in".into());
+            }
+            flops.push(PeakLine {
+                player: l.id,
+                name: mp.name.clone(),
+                team: l.team,
+                rating: l.rating,
+                goals: l.goals,
+                assists: l.assists,
+                headline: flop_headline(l.rating).into(),
+                causes,
+                peak: false,
+                flop: true,
+            });
         }
     }
     lines.sort_by(|a, b| b.rating.total_cmp(&a.rating));
@@ -394,7 +464,10 @@ fn report(world: &World, career: &mut Career, fixture: &Fixture, sheets: [&TeamS
         theirs += 1;
         theirs <= 2
     });
-    lines.truncate(6);
+    lines.truncate(4);
+    flops.sort_by(|a, b| a.rating.total_cmp(&b.rating));
+    flops.truncate(2);
+    lines.extend(flops);
     // Swings during the match, for our side.
     let mut swings = Vec::new();
     let names: HashMap<Id, String> = sheets[side].starters.iter().chain(sheets[side].bench.iter()).map(|m| (m.id, m.name.clone())).collect();
@@ -453,8 +526,17 @@ pub fn daily(world: &World, career: &mut Career) {
     life(world, career, &squad);
     returns(world, career, &squad);
     bad_influence(world, career, &squad);
+    escalations(world, career, &squad);
     finding_out(world, career, &squad);
     standing_changes(world, career, &squad);
+    // Pre-match opposition scouting: uncover hidden opponent states within 3 days of kick-off.
+    if let Some(f) = career.next_fixture().cloned() {
+        let days = career.date.days_until(f.date);
+        if (0..=3).contains(&days) {
+            let opp = if f.home == club { f.away } else { f.home };
+            scout_opponent(world, career, opp);
+        }
+    }
 }
 
 /// Today's life at the club: a night out before a match, an agent's talk of a move.
@@ -567,6 +649,42 @@ fn bad_influence(world: &World, career: &mut Career, squad: &[&Player]) {
     }
 }
 
+/// State chains & escalation: unaddressed Frustrated drags mood toward
+/// Unsettled/WantsOut; deeply unsettled unprofessional players can infect friends.
+fn escalations(world: &World, career: &mut Career, squad: &[&Player]) {
+    let today = career.date;
+    for p in squad {
+        let frust_days = career
+            .pds
+            .players
+            .get(&p.id)
+            .and_then(|v| v.iter().find(|s| s.kind == Kind::Frustrated))
+            .map(|s| s.from.days_until(today));
+        if let Some(days) = frust_days {
+            if days >= 14 && days % 7 == 0 {
+                career.talk.shift_mood(p.id, -8);
+            }
+        }
+        let mood = i32::from(career.talk.mood(p.id));
+        let c = &p.hidden.personality;
+        if mood <= t::form::UNSETTLED_MOOD() && c.professionalism > 0 && c.professionalism <= 45 {
+            for q in squad.iter().filter(|q| q.id != p.id) {
+                if has(career, q.id, Kind::ToxicInfluence) {
+                    continue;
+                }
+                let r = crate::talk::relations::get(world, career, Who::Player(q.id), Who::Player(p.id));
+                if r.trust < 35 {
+                    continue;
+                }
+                let mut rng = career.rng(&format!("pds-escalate-{}-{}", p.id, q.id));
+                if rng.chance(f64::from(0.02 * super::sens_of(world, q))) {
+                    put(world, career, q, Kind::ToxicInfluence, 0.9, &format!("dragged down by {}'s unhappiness", p.person.last_name), None);
+                }
+            }
+        }
+    }
+}
+
 fn phrase(kind: Kind) -> &'static str {
     match kind {
         Kind::Hungover => "was out late before the match",
@@ -583,14 +701,76 @@ fn phrase(kind: Kind) -> &'static str {
         Kind::ProudFather => "is walking on air since the baby came",
         Kind::Scapegoat => "has taken the criticism hard",
         Kind::FearOfInjury => "is still holding back in challenges",
+        Kind::Complacent => "is coasting through training",
         _ => "is not himself",
     }
 }
 
-/// Team-mates, staff and reporters let the human player in on hidden states.
+/// Soft observation text (gives a diegetic training/biometric hint without
+/// naming the exact hidden state).
+fn soft_clue_text(kind: Kind) -> (&'static str, bool) {
+    // Returns (clue text, true if medical/fitness staff spot it vs coaching staff).
+    match kind {
+        Kind::Hungover => ("Looked groggy and off the pace at morning weigh-in", true),
+        Kind::Burnout => ("Biometrics look heavy — legs seem drained in training", true),
+        Kind::FearOfInjury => ("Still pulling out of 50/50 contact drills in recovery", true),
+        Kind::Distracted => ("Mind seemed miles away during today's tactical session", false),
+        Kind::Homesick => ("Keeping to himself around the canteen and quiet after sessions", false),
+        Kind::FamilyWorries => ("Constantly checking his phone between drills — looks worried", false),
+        Kind::Feud => ("Cold body language around the dressing room; barely passing to one mate", false),
+        Kind::Unsettled | Kind::WantsOut => ("Body language has dropped noticeably in training this week", false),
+        Kind::ToxicInfluence => ("Been lingering with the wrong crowd and arriving late to drills", false),
+        Kind::ContractYear => ("Putting in extra individual shifts after training lately", false),
+        Kind::ProudFather => ("Hasn't stopped smiling around the training ground all week", false),
+        Kind::Complacent => ("Looked half-switched-off in the rondo and pressing drills", false),
+        Kind::Frustrated => ("Snapping into training tackles and muttering under his breath", false),
+        _ => ("Seemed a little different from his usual self in training", false),
+    }
+}
+
+fn medical_staff(world: &World, club: Id) -> Option<(String, &'static str, u8)> {
+    use crate::model::StaffRole::*;
+    world
+        .club_staff(club)
+        .filter(|s| matches!(s.role, HeadPhysio | Physio | FitnessCoach | SportsScientist | HeadOfSportsScience))
+        .map(|s| {
+            let score = s.attributes.medical.max(s.attributes.fitness);
+            let role = match s.role {
+                HeadPhysio | Physio => "Physio",
+                FitnessCoach => "Fitness coach",
+                _ => "Sports scientist",
+            };
+            (s.person.display_name(), role, score)
+        })
+        .max_by_key(|x| x.2)
+}
+
+fn people_staff(world: &World, club: Id) -> Option<(String, &'static str, u8)> {
+    use crate::model::StaffRole::*;
+    world
+        .club_staff(club)
+        .filter(|s| matches!(s.role, AssistantManager | Coach))
+        .map(|s| {
+            let score = ((u16::from(s.attributes.man_management) + u16::from(s.attributes.judging_ability) + u16::from(s.attributes.motivation)) / 3) as u8;
+            let role = if s.role == AssistantManager { "Assistant manager" } else { "First-team coach" };
+            (s.person.display_name(), role, score)
+        })
+        .max_by_key(|x| x.2)
+}
+
+/// 5-channel hidden state discovery:
+/// 1) Trust/1-on-1 talks (handled in `visible` & `memory_state`),
+/// 2) Captain & teammates (with best-mate cover-ups),
+/// 3) Skill-gated Club Staff (Physio/Fitness & Assistant soft clues -> confirmation),
+/// 4) Media / Back Page leaks (the 'too late' channel),
+/// 5) Opposition scouting (`scout_opponent`).
 fn finding_out(world: &World, career: &mut Career, squad: &[&Player]) {
     let today = career.date;
-    let cc = super::context::club_ctx(world, career, career.club_id);
+    let club = career.club_id;
+    let cc = super::context::club_ctx(world, career, club);
+    let med = medical_staff(world, club);
+    let coach = people_staff(world, club);
+
     for p in squad {
         let mut hidden: Vec<Kind> = career.pds.players.get(&p.id).into_iter().flatten().filter(|s| !s.known).map(|s| s.kind).collect();
         let cc_hidden: Vec<Kind> = {
@@ -603,34 +783,136 @@ fn finding_out(world: &World, career: &mut Career, squad: &[&Player]) {
         hidden.extend(cc_hidden);
         let Some(&kind) = hidden.first() else { continue };
         let mut rng = career.rng(&format!("pds-tell-{}", p.id));
-        // A friend in the squad, or the assistant, tells you.
-        let friend = squad
-            .iter()
-            .filter(|q| q.id != p.id)
-            .map(|q| (q, crate::talk::relations::get(world, career, Who::Player(q.id), Who::Player(p.id)).trust))
-            .filter(|(_, tr)| *tr >= 30)
-            .max_by_key(|x| x.1)
-            .map(|x| *x.0);
-        let teller_trust = friend.map(|q| crate::talk::relations::get(world, career, Who::Player(q.id), Who::User).trust).unwrap_or(0);
-        let w = (f32::from(teller_trust.max(0)) / 100.0).max(0.2);
-        if rng.chance(f64::from(t::reveal::TOLD() * w)) {
-            let (from, who) = match friend {
-                Some(q) => (q.person.display_name(), q.person.first_name.clone()),
-                None => (assistant_name(world, career), "Your assistant".into()),
-            };
-            let text = format!("{who} came to see you: \"{} {}. Thought you should know.\"", p.person.first_name, phrase(kind));
-            career.message(&from, &format!("A word about {}", p.person.last_name), text);
-            reveal_any(career, p.id, kind, &format!("{who} told you"));
-            continue;
+
+        // Channel 2: Captain & teammates (respecting cover-ups when a best mate is more loyal to the player).
+        let cap_id = cc.captain.filter(|&cid| cid != p.id);
+        let mut teller: Option<(&Player, i8, bool)> = None; // (player, trust_in_user, is_captain)
+        let mut best_score = i32::MIN;
+        for q in squad.iter().filter(|q| q.id != p.id) {
+            let mate_trust = crate::talk::relations::get(world, career, Who::Player(q.id), Who::Player(p.id)).trust;
+            let is_cap = cap_id == Some(q.id);
+            if mate_trust < 30 && !is_cap {
+                continue;
+            }
+            let user_trust = crate::talk::relations::get(world, career, Who::Player(q.id), Who::User).trust;
+            // Cover-up check: a close mate who trusts the player much more than the manager stays quiet.
+            let covers = !is_cap && i32::from(mate_trust) >= t::reveal::COVERUP_TRUST() && i32::from(user_trust) < i32::from(mate_trust) - 10;
+            if covers {
+                continue;
+            }
+            let score = i32::from(user_trust) + if is_cap { 25 } else { 0 };
+            if score > best_score {
+                best_score = score;
+                teller = Some((q, user_trust, is_cap));
+            }
         }
-        let newsworthy = matches!(kind, Kind::Hungover | Kind::WantsOut | Kind::Feud | Kind::Homesick | Kind::Distracted);
+        if let Some((q, user_trust, is_cap)) = teller {
+            let w = (f32::from(user_trust.max(0)) / 100.0).max(if is_cap { 0.35 } else { 0.15 });
+            if rng.chance(f64::from(t::reveal::TOLD() * w)) {
+                let from = q.person.display_name();
+                let who = if is_cap { format!("Captain {}", q.person.first_name) } else { q.person.first_name.clone() };
+                let text = format!("{who} came to see you: \"{} {}. Thought you should know.\"", p.person.first_name, phrase(kind));
+                career.message(&from, &format!("A word about {}", p.person.last_name), text);
+                reveal_any(career, p.id, kind, &format!("{who} told you"));
+                continue;
+            }
+        }
+
+        // Channel 3: Club Staff — soft clues first, then confirmation if skilled enough.
+        let (clue_str, is_phys) = soft_clue_text(kind);
+        let staff_opt = if is_phys { med.as_ref().or(coach.as_ref()) } else { coach.as_ref() };
+        if let Some((sname, srole, skill)) = staff_opt {
+            let skill_f = (f32::from(*skill) / 100.0).clamp(0.25, 1.0);
+            let already_clued = career.pds.clues.get(&p.id).is_some_and(|v| v.iter().any(|c| c.kind == kind));
+            if !already_clued {
+                if *skill >= 45 && rng.chance(f64::from(t::reveal::STAFF_CLUE() * skill_f)) {
+                    career.pds.clues.entry(p.id).or_default().push(SoftClue {
+                        d: today,
+                        by: sname.clone(),
+                        role: (*srole).to_string(),
+                        text: clue_str.to_string(),
+                        kind,
+                    });
+                    continue;
+                }
+            } else if *skill >= 60 && rng.chance(f64::from(t::reveal::STAFF_CONFIRM() * skill_f)) {
+                let text = format!("{sname} ({srole}) followed up: \"I kept an eye on {} — he {}.\"", p.person.first_name, phrase(kind));
+                career.message(sname, &format!("Follow-up on {}", p.person.last_name), text);
+                reveal_any(career, p.id, kind, &format!("{sname} spotted it"));
+                continue;
+            }
+        }
+
+        // Channel 4: Media / Back Page leaks when internal channels miss it.
+        let newsworthy = matches!(kind, Kind::Hungover | Kind::WantsOut | Kind::Feud | Kind::Homesick | Kind::Distracted | Kind::ToxicInfluence);
         if newsworthy && rng.chance(f64::from(t::reveal::REPORTER())) {
             let text = format!("{} {}, sources close to the club say.", p.person.display_name(), phrase(kind));
-            crate::career::news::press(world, career, "The Back Page", &text, vec![career.club_id], vec![p.id]);
+            crate::career::news::press(world, career, "The Back Page", &text, vec![club], vec![p.id]);
             reveal_any(career, p.id, kind, "a reporter broke the story");
         }
     }
-    let _ = today;
+}
+
+/// Channel 5: Opposition scouting uncovers hidden opponent PDS states before
+/// a match, gated by the club's scouts/analysts. Returns newly uncovered lines.
+pub fn scout_opponent(world: &World, career: &mut Career, opp_club: Id) -> Vec<(Id, String, Kind)> {
+    use crate::model::StaffRole::*;
+    if career.pds.off || !career.seat.at_club() || opp_club == career.club_id {
+        return Vec::new();
+    }
+    let scout = world
+        .club_staff(career.club_id)
+        .filter(|s| matches!(s.role, ChiefScout | Scout | HeadPerformanceAnalyst | Analyst))
+        .map(|s| {
+            let q = (f32::from(s.attributes.judging_ability) * 0.6 + f32::from(s.attributes.tactical) * 0.4).round();
+            (s.person.display_name(), q)
+        })
+        .max_by(|a, b| a.1.total_cmp(&b.1));
+    let Some((scout_name, quality)) = scout else { return Vec::new() };
+    if quality < t::reveal::SCOUT_MIN_QUALITY() {
+        return Vec::new();
+    }
+    let chance = ((quality - 40.0) / 100.0).clamp(0.15, 0.72);
+    let cc = super::context::club_ctx(world, career, opp_club);
+    let mut found = Vec::new();
+    for p in world.squad(opp_club).filter(|p| p.squad == SquadRole::Senior) {
+        let mut hidden: Vec<Kind> = career
+            .pds
+            .players
+            .get(&p.id)
+            .into_iter()
+            .flatten()
+            .filter(|s| !s.known && pds::def(s.kind).vis != Vis::Public)
+            .map(|s| s.kind)
+            .collect();
+        hidden.extend(
+            super::context::standing_player(world, career, p, &cc)
+                .into_iter()
+                .filter(|s| !s.known && pds::def(s.kind).vis != Vis::Public)
+                .map(|s| s.kind),
+        );
+        for k in hidden {
+            let key = told_key(p.id, k);
+            if career.pds.scouted.contains(&key) {
+                continue;
+            }
+            let mut rng = career.rng(&format!("pds-scout-{opp_club}-{}-{k:?}", p.id));
+            if rng.chance(f64::from(chance)) {
+                career.pds.scouted.insert(key);
+                found.push((p.id, p.person.display_name(), k));
+            }
+        }
+    }
+    if !found.is_empty() {
+        let opp_name = world.club(opp_club).map(|c| c.short_name.clone()).unwrap_or_else(|| "the opponent".into());
+        let bullets: Vec<String> = found.iter().map(|(_, n, k)| format!("{n} ({})", pds::def(*k).name.to_lowercase())).collect();
+        career.message(
+            &scout_name,
+            &format!("Opposition intel: {opp_name}"),
+            format!("Pre-match scouting on {opp_name} picked up dressing-room intel: {}.", bullets.join(", ")),
+        );
+    }
+    found
 }
 
 fn reveal_any(career: &mut Career, player: Id, kind: Kind, how: &str) {
@@ -640,6 +922,7 @@ fn reveal_any(career: &mut Career, player: Id, kind: Kind, how: &str) {
         }
     }
     career.pds.told.insert(told_key(player, kind));
+    clear_clues_for(career, player, kind);
     let today = career.date;
     match career.pds.log.iter_mut().rev().find(|e| e.who == Holder::Player(player) && e.kind == kind && e.on) {
         Some(e) => {
@@ -650,14 +933,6 @@ fn reveal_any(career: &mut Career, player: Id, kind: Kind, how: &str) {
             career.pds.log.push(LogEntry { d: today, who: Holder::Player(player), kind, on: true, cause: String::new(), known: true, how: Some(how.into()) })
         }
     }
-}
-
-fn assistant_name(world: &World, career: &Career) -> String {
-    world
-        .club_staff(career.club_id)
-        .find(|s| s.role == crate::model::StaffRole::AssistantManager)
-        .map(|s| s.person.display_name())
-        .unwrap_or_else(|| "Assistant manager".into())
 }
 
 /// Standing states come and go with the situation: log the changes at the

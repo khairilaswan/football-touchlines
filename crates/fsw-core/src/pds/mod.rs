@@ -246,8 +246,14 @@ impl Area {
     }
 }
 
+/// Passive background/identity states (separate from active mood/form states
+/// so lists don't turn into icon soup).
+pub fn is_passive(kind: Kind) -> bool {
+    matches!(kind, Kind::CaptainsArmband | Kind::HometownHero | Kind::LastDance | Kind::ContractYear)
+}
+
 impl Def {
-    /// "+6% composure, +4% decisions" for a tooltip.
+    /// "+6% composure, +4% decisions" for Dev Studio / detailed tooltips.
     pub fn effect_text(&self) -> String {
         let mut parts: Vec<String> = self
             .effects
@@ -277,6 +283,63 @@ impl Def {
             When::Cup => " (in cup ties)",
         };
         format!("{}{when}", parts.join(", "))
+    }
+
+    /// Qualitative football feel without raw percentages, e.g.
+    /// "Moderate lift · composure, decisions, finishing".
+    pub fn qualitative_effect(&self) -> String {
+        let mut max_abs = 0.0f32;
+        let mut pos_areas: Vec<String> = Vec::new();
+        let mut neg_areas: Vec<String> = Vec::new();
+        for (a, v) in self.effects {
+            max_abs = max_abs.max(v.abs());
+            let label = match a {
+                Area::All => "all-round play".to_string(),
+                Area::Technical => "technical play".to_string(),
+                Area::Mental => "mental sharpness".to_string(),
+                Area::Physical => "physicality".to_string(),
+                Area::Keeping => "goalkeeping".to_string(),
+                Area::A(n) => n.replace('_', " "),
+            };
+            if *v >= 0.0 {
+                if !pos_areas.contains(&label) {
+                    pos_areas.push(label);
+                }
+            } else if !neg_areas.contains(&label) {
+                neg_areas.push(label);
+            }
+        }
+        if self.flat > 0.0 {
+            max_abs = max_abs.max(0.20);
+        }
+        let tier = if max_abs >= 0.14 {
+            "Electric"
+        } else if max_abs >= 0.08 {
+            "Strong"
+        } else if max_abs >= 0.05 {
+            "Moderate"
+        } else {
+            "Slight"
+        };
+        let mut parts: Vec<String> = Vec::new();
+        if !pos_areas.is_empty() && !neg_areas.is_empty() {
+            parts.push(format!("Mixed impact · lifts {}, dips {}", pos_areas.join(", "), neg_areas.join(", ")));
+        } else if !pos_areas.is_empty() {
+            let word = if self.flat > 0.0 { "peak" } else { "lift" };
+            parts.push(format!("{tier} {word} · {}", pos_areas.join(", ")));
+        } else if !neg_areas.is_empty() {
+            parts.push(format!("{tier} drop · {}", neg_areas.join(", ")));
+        }
+        if self.talk != 1.0 && self.talk != 0.0 {
+            parts.push(if self.talk > 1.0 { "your words carry extra weight".into() } else { "your words land softer".into() });
+        }
+        let when = match self.when {
+            When::Always => "",
+            When::Home => " (at home)",
+            When::Away => " (away)",
+            When::Cup => " (in cup ties)",
+        };
+        format!("{}{when}", parts.join("; "))
     }
 
     pub fn length_text(&self) -> String {

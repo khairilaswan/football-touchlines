@@ -2420,6 +2420,7 @@ impl Engine {
                 if imprint_shot_bias != 0.0 && (d_goal > 15.0 || xg < 0.14) {
                     u *= 1.0 + imprint_shot_bias;
                 }
+                u *= self.pds_behavior(c).shot_greed;
             }
             let mut rng = std::mem::replace(&mut self.rng, Rng::new(0));
             consider(&mut rng, u, 1, c, &mut best);
@@ -2640,7 +2641,7 @@ impl Engine {
                 u *= 1.0 + imprint_pass.clamp(-0.25, 0.35);
             }
             if u > 0.0 {
-                u *= self.read_pass(c, m, target, vision, decisions);
+                u *= self.read_pass(c, m, target, vision, decisions) * self.pds_behavior(c).pass_mult;
             }
             pass_options.push((u, m));
         }
@@ -2794,6 +2795,7 @@ impl Engine {
                     // Take the full-back on to win a corner or a free kick.
                     u *= 1.2;
                 }
+                u *= self.pds_behavior(c).dribble_greed;
             }
             let mut rng = std::mem::replace(&mut self.rng, Rng::new(0));
             consider(&mut rng, u, 4, c, &mut best);

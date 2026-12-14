@@ -3910,6 +3910,9 @@ impl Engine {
                 t_mult *= t;
                 f_mult *= f;
             }
+            let pds_o = self.pds_behavior(o);
+            t_mult *= pds_o.duel_commit;
+            f_mult *= pds_o.foul_risk;
             attempt *= t_mult;
             if self.instr(team).advanced.play_for_set_pieces && self.to_frac(team, p.0) > 0.6 {
                 // Attackers going down easily win more free kicks.
@@ -4795,6 +4798,7 @@ impl Engine {
         // little harder.
         let in_time = (SHAPE_TIME() + dist(p, bp) / SHAPE_BALL_PACE().max(1.0)) / graft.max(0.5);
         if defending {
+            let def_track = self.pds_behavior(i).def_track;
             // His place is between the ball and goal but the ball has got
             // past him: a recovery run. A forward whose place is up the
             // pitch has no need to race back.
@@ -4814,10 +4818,10 @@ impl Engine {
                 let flat = ((need - RECOVER_FLAT()) / (1.0 - RECOVER_FLAT()).max(0.01)).clamp(0.0, 1.0);
                 let sprint = (max * ((0.9 * graft).min(0.97) + (1.0 + RECOVER_BURST() - (0.9 * graft).min(0.97)) * flat)).max(jog);
                 let top = jog + (sprint - jog) * need;
-                return (urgency * 1.4).clamp(jog, top);
+                return ((urgency * 1.4).clamp(jog, top) * def_track).min(max * (1.0 + RECOVER_BURST()));
             }
             // Sliding with the play near the ball is quick, but it is not a sprint.
-            return (urgency / in_time).max(jog.min(urgency * 0.9)).min(hurry);
+            return ((urgency / in_time).max(jog.min(urgency * 0.9)).min(hurry) * def_track).min(max);
         }
         // In possession, the break after winning it is the time to go, if
         // there is a break on and he is one of those whose job is to go.

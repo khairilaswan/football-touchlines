@@ -239,7 +239,8 @@ pub fn standing_player(world: &World, career: &Career, p: &Player, cc: &ClubCtx)
         }
     }
     for x in out.iter_mut().filter(|x| !x.known) {
-        x.known = career.pds.told.contains(&super::events::told_key(p.id, x.kind));
+        let key = super::events::told_key(p.id, x.kind);
+        x.known = career.pds.told.contains(&key) || career.pds.scouted.contains(&key);
     }
     out
 }
@@ -370,11 +371,16 @@ fn match_player(world: &World, career: &Career, f: &Fixture, p: &Player, club: I
             out.push(Tagged { power: 0.7 + f32::from(35 - im) / 60.0, ..Tagged::new(Kind::BigGameNerves, what, vis(Vis::Close)) });
         }
     }
-    // Rested and fresh.
+    // Rested and fresh (either naturally rested or actively rested by the manager).
     let last = career.pds.minutes.get(&p.id).and_then(|v| v.last().map(|x| x.0));
     let rested = last.is_none_or(|d| d.days_until(f.date) >= t::form::REST_DAYS());
-    if rested && career.players.get(&p.id).is_none_or(|s| s.condition >= 0.97 && s.injury_days == 0) && career.players.get(&p.id).is_some_and(|s| s.apps > 0) {
-        out.push(Tagged::new(Kind::FreshLegs, "rested for a week", vis(Vis::Staff)));
+    let manager_rested = career.pds.rested_until.get(&p.id).is_some_and(|u| *u >= f.date);
+    if (rested || manager_rested)
+        && career.players.get(&p.id).is_none_or(|s| s.condition >= 0.94 && s.injury_days == 0)
+        && (manager_rested || career.players.get(&p.id).is_some_and(|s| s.apps > 0))
+    {
+        let why = if manager_rested { "rested from training this week" } else { "rested for a week" };
+        out.push(Tagged::new(Kind::FreshLegs, why, vis(Vis::Staff)));
     }
     // An old club.
     if career.player_history.get(&p.id).is_some_and(|h| h.iter().any(|x| x.club_id == opp)) {
@@ -429,7 +435,9 @@ pub fn apply_to_sheet(world: &World, career: &Career, fixture: &Fixture, sheet: 
             if pds::def(s.kind).scope == pds::Scope::Pair && !s.with.is_some_and(|w| picked.contains(&w)) {
                 continue;
             }
-            tags.push(Tagged { kind: s.kind, power: s.power, stacks: s.stacks, known: s.known, cause: s.cause.clone() });
+            let key = super::events::told_key(p.id, s.kind);
+            let known = s.known || career.pds.scouted.contains(&key);
+            tags.push(Tagged { kind: s.kind, power: s.power, stacks: s.stacks, known, cause: s.cause.clone() });
         }
         for st in standing_player(world, career, p, &cc) {
             if st.kind == Kind::Feud {
@@ -485,6 +493,63 @@ fn to_active(tags: &[Tagged]) -> Vec<Active> {
     tags.iter().map(|x| Active { kind: x.kind, power: x.power, stacks: x.stacks }).collect()
 }
 
+/// Fixture-aware known states for a player on Matchday (excludes Private
+/// match surprises like OnSong/OffDay/LegendNight so kick-off still surprises).
+pub fn matchday_player(world: &World, career: &Career, f: &Fixture, p: &Player, club: Id, cc: &ClubCtx, team_tags: &[Tagged]) -> (Vec<Tagged>, Ctx) {
+    let home = f.home == club && !f.neutral;
+    let ctx = Ctx { home, away: f.away == club && !f.neutral, cup: f.knockout || f.kind == crate::career::FixtureKind::Cup };
+    let mut tags: Vec<Tagged> = career
+        .pds
+        .players
+        .get(&p.id)
+        .into_iter()
+        .flatten()
+        .map(|s| {
+            let key = super::events::told_key(p.id, s.kind);
+            Tagged { kind: s.kind, power: s.power, stacks: s.stacks, known: s.known || career.pds.scouted.contains(&key), cause: s.cause.clone() }
+        })
+        .collect();
+    tags.extend(standing_player(world, career, p, cc));
+    let big = big_occasion(world, career, f);
+    let mut rng = Rng::new(career.seed).fork(&format!("pds-preview-{}-{club}-{}", f.id, p.id));
+    let (mine, _) = match_player(world, career, f, p, club, big, &mut rng);
+    tags.extend(mine.into_iter().filter(|t| pds::def(t.kind).vis != Vis::Private));
+    tags.extend(team_tags.iter().cloned());
+    // Filter out states whose Home/Away/Cup condition doesn't apply to this fixture.
+    tags.retain(|t| {
+        t.known
+            && match pds::def(t.kind).when {
+                pds::When::Always => true,
+                pds::When::Home => ctx.home,
+                pds::When::Away => ctx.away,
+                pds::When::Cup => ctx.cup,
+            }
+    });
+    (tags, ctx)
+}
+
+/// Known team states for a specific fixture on Matchday.
+pub fn matchday_team(world: &World, career: &Career, f: &Fixture, club: Id) -> Vec<Tagged> {
+    let home = f.home == club && !f.neutral;
+    let ctx = Ctx { home, away: f.away == club && !f.neutral, cup: f.knockout || f.kind == crate::career::FixtureKind::Cup };
+    let dummy = TeamSheet::default();
+    let mut out = standing_team(world, career, club);
+    out.extend(match_team(world, career, f, club, &dummy));
+    for s in career.pds.teams.get(&club).into_iter().flatten() {
+        out.push(Tagged { kind: s.kind, power: s.power, stacks: s.stacks, known: true, cause: s.cause.clone() });
+    }
+    out.retain(|t| {
+        t.known
+            && match pds::def(t.kind).when {
+                pds::When::Always => true,
+                pds::When::Home => ctx.home,
+                pds::When::Away => ctx.away,
+                pds::When::Cup => ctx.cup,
+            }
+    });
+    out
+}
+
 /// Every state a player has now that a view should show, with whether the
 /// human player knows it: event states, standing states and his team's.
 pub fn current(world: &World, career: &Career, p: &Player) -> Vec<Tagged> {
@@ -494,7 +559,10 @@ pub fn current(world: &World, career: &Career, p: &Player) -> Vec<Tagged> {
         .get(&p.id)
         .into_iter()
         .flatten()
-        .map(|s| Tagged { kind: s.kind, power: s.power, stacks: s.stacks, known: s.known, cause: s.cause.clone() })
+        .map(|s| {
+            let key = super::events::told_key(p.id, s.kind);
+            Tagged { kind: s.kind, power: s.power, stacks: s.stacks, known: s.known || career.pds.scouted.contains(&key), cause: s.cause.clone() }
+        })
         .collect();
     if let Some(club) = p.club_id {
         let cc = club_ctx(world, career, club);

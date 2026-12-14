@@ -1,10 +1,10 @@
 //! Commands for the Performance Dynamics System: player states, the club's
-//! states page and post-match peak lines.
+//! states page, matchday readiness, active counterplay actions, and post-match peak/flop lines.
 
 use fsw_core::career::pds::{
     self as pds,
-    view::{Overview, PlayerPds},
-    MatchReport,
+    view::{MatchdayOverview, Overview, PlayerPds},
+    ActionOutcome, CounterplayAction, MatchReport,
 };
 use fsw_core::model::Id;
 use tauri::State;
@@ -20,7 +20,7 @@ pub(crate) fn pds_overview(state: State<AppState>) -> Result<Overview, String> {
     })
 }
 
-/// One player's known states, boosted values and log.
+/// One player's known states, clues, counterplay actions, boosted values and log.
 #[tauri::command(async)]
 pub(crate) fn pds_player(state: State<AppState>, id: Id) -> Result<Option<PlayerPds>, String> {
     with_career(&state, |w, c, _| {
@@ -29,7 +29,25 @@ pub(crate) fn pds_player(state: State<AppState>, id: Id) -> Result<Option<Player
     })
 }
 
-/// Known states for every player of a club (squad list icons); the human
+/// Fixture-aware Matchday PDS readiness and scout-uncovered opponent intel.
+#[tauri::command(async)]
+pub(crate) fn pds_matchday(state: State<AppState>, fixture: Option<u32>) -> Result<Option<MatchdayOverview>, String> {
+    with_career(&state, |w, c, _| {
+        pds::settle(w, c);
+        Ok(pds::view::matchday(w, c, fixture))
+    })
+}
+
+/// Performs an active counterplay action for one of the manager's players.
+#[tauri::command(async)]
+pub(crate) fn pds_action(state: State<AppState>, player: Id, action: CounterplayAction) -> Result<ActionOutcome, String> {
+    with_career(&state, |w, c, _| {
+        pds::settle(w, c);
+        Ok(pds::perform_action(w, c, player, action))
+    })
+}
+
+/// Known active states for every player of a club (squad list icons); the human
 /// player's club when none is named.
 #[tauri::command(async)]
 pub(crate) fn pds_club_states(state: State<AppState>, club: Option<Id>) -> Result<std::collections::BTreeMap<Id, Vec<pds::view::StateView>>, String> {
@@ -39,7 +57,7 @@ pub(crate) fn pds_club_states(state: State<AppState>, club: Option<Id>) -> Resul
     })
 }
 
-/// The peak-performance lines of one match.
+/// The peak- and flop-performance lines of one match.
 #[tauri::command(async)]
 pub(crate) fn pds_report(state: State<AppState>, fixture_id: u32) -> Result<Option<MatchReport>, String> {
     with_career(&state, |_, c, _| Ok(pds::view::report(c, fixture_id)))

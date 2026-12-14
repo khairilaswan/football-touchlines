@@ -8,6 +8,7 @@ import { formatAttr } from "../../ui/prefs";
 import type { AttrScale } from "../../ui/prefs";
 import { boostClass } from "../../pds/StateChips";
 import type { PlayerPds } from "../../pds/types";
+import { loadPrefs } from "../../ui/prefs";
 import type { PlayerAnalysisView } from "../../analytics/types";
 import type {
   Catalogue,
@@ -408,8 +409,8 @@ export default function PlayerProfileV3Overview({
           ? "Normal"
           : "Low";
 
-  const goodStates = pds?.states.filter((s) => s.good).length ?? 0;
-  const badStates = pds?.states.filter((s) => !s.good).length ?? 0;
+  const goodStates = pds?.states.filter((s) => !s.passive && s.good).length ?? 0;
+  const badStates = pds?.states.filter((s) => !s.passive && !s.good).length ?? 0;
   const dynHeadline =
     goodStates >= 2 && badStates === 0
       ? "Perfect"
@@ -475,7 +476,9 @@ export default function PlayerProfileV3Overview({
       );
     }
 
-    const e = pds?.effective?.[n];
+    const pdsNumbers = loadPrefs().pdsNumbers;
+    const showPdsAttr = Boolean(pds && (pds.is_matchday || pdsNumbers));
+    const e = showPdsAttr ? pds?.effective?.[n] : undefined;
     const pdsDelta = e !== undefined ? e - a[n] : 0;
     const trainDelta = p.training_deltas?.[n] ?? 0;
     const boosted = pdsDelta !== 0;
@@ -491,7 +494,7 @@ export default function PlayerProfileV3Overview({
               ? { sym: "↘", cls: "down" }
               : null;
 
-    const effVal = boosted ? e! : a[n];
+    const effVal = boosted && pdsNumbers ? e! : a[n];
     const shownVal = formatAttr(effVal, attrScale);
     const baseVal = formatAttr(a[n], attrScale);
     const tipParts: string[] = [];
@@ -509,8 +512,12 @@ export default function PlayerProfileV3Overview({
       );
     }
     if (boosted) {
-      const sign = pdsDelta > 0 ? "+" : "";
-      tipParts.push(`Active state: ${shownVal} (base ${baseVal}, ${sign}${pdsDelta})`);
+      if (pdsNumbers) {
+        const sign = pdsDelta > 0 ? "+" : "";
+        tipParts.push(`Active state: ${shownVal} (base ${baseVal}, ${sign}${pdsDelta})`);
+      } else {
+        tipParts.push(`Matchday ${pdsDelta > 0 ? "lift" : "dip"}`);
+      }
     }
 
     return (
@@ -1032,11 +1039,16 @@ export default function PlayerProfileV3Overview({
           </div>
           <div className="v3p-dyn-body">
             <span className="v3p-dyn-sub">
-              {pds?.states[0]
-                ? `${pds.states[0].name} — ${pds.states[0].cause}`
-                : pds?.sensitivity
-                  ? `Temperament: ${pds.sensitivity}`
-                  : "No active morale modifiers"}
+              {pds?.states.find((s) => !s.passive)
+                ? (() => {
+                    const st = pds.states.find((s) => !s.passive)!;
+                    return `${st.name} — ${st.cause}`;
+                  })()
+                : pds?.clues?.[0]
+                  ? `${pds.clues[0].role}: "${pds.clues[0].text}"`
+                  : pds?.sensitivity
+                    ? `Temperament: ${pds.sensitivity}`
+                    : "No active morale modifiers"}
             </span>
             <span className="v3p-dyn-counts">
               <span className="pos">

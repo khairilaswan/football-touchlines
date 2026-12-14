@@ -1,21 +1,22 @@
 import { useEffect, useMemo, useState } from "react";
 import { niceDate } from "../api";
 import { PlayerLink } from "../ui/GameNav";
+import { usePrefs } from "../ui/prefs";
 import Tabs from "../ui/Tabs";
 import { pdsApi } from "./api";
 import { iconOf } from "./icons";
-import StateChips from "./StateChips";
-import type { CatalogueEntry, MatchReport, PdsOverview } from "./types";
+import StateChips, { ImpactArrows } from "./StateChips";
+import type { CatalogueEntry, MatchReport, MatchdayOverview, PdsOverview } from "./types";
 import "./pds.css";
 
-type Section = "now" | "log" | "matches" | "guide";
+type Section = "now" | "matchday" | "log" | "matches" | "guide";
 
-/** The post-match lines of one report: standouts and why they played that way. */
+/** The post-match lines of one report: standouts, flops and why they played that way. */
 export function PeakLines({ report, ours }: { report: MatchReport; ours?: number }) {
   return (
     <div>
       {report.lines.map((l) => (
-        <div key={l.player} className={`pds-peak ${l.peak ? "peak" : ""}`}>
+        <div key={l.player} className={`pds-peak ${l.peak ? "peak" : ""} ${l.flop ? "flop" : ""}`}>
           <strong className="num">{l.rating.toFixed(1)}</strong> <PlayerLink id={l.player} name={l.name} />
           {ours !== undefined && l.team !== ours && <span className="muted small"> (opponent)</span>}
           <span> · {l.headline}</span>
@@ -28,7 +29,9 @@ export function PeakLines({ report, ours }: { report: MatchReport; ours?: number
           {l.causes.length > 0 ? (
             <div className="causes">Behind it: {l.causes.join(", ")}</div>
           ) : (
-            <div className="causes">Nothing you know of behind it: just a good day.</div>
+            <div className="causes">
+              {l.flop ? "Nothing you know of behind it — worth checking in with him." : "Nothing you know of behind it: just a good day."}
+            </div>
           )}
         </div>
       ))}
@@ -46,9 +49,11 @@ export function PeakLines({ report, ours }: { report: MatchReport; ours?: number
   );
 }
 
-/** Squad > Player states: who is flying, who is down, and why. */
+/** Squad > Player states: who is flying, who is down, staff observations, matchday readiness and reports. */
 export default function PdsPanel({ refresh }: { refresh?: number }) {
+  const [prefs] = usePrefs();
   const [v, setV] = useState<PdsOverview | null>(null);
+  const [md, setMd] = useState<MatchdayOverview | null>(null);
   const [cat, setCat] = useState<CatalogueEntry[]>([]);
   const [section, setSection] = useState<Section>("now");
   const [error, setError] = useState<string | null>(null);
@@ -60,19 +65,27 @@ export default function PdsPanel({ refresh }: { refresh?: number }) {
   }, [refresh]);
   useEffect(() => {
     if (section === "guide" && !cat.length) pdsApi.catalogue().then(setCat).catch(() => {});
-  }, [section]);
+    if (section === "matchday") pdsApi.matchday().then(setMd).catch(() => setMd(null));
+  }, [section, refresh]);
 
   const shownCat = useMemo(() => {
     const f = filter.trim().toLowerCase();
-    return cat.filter((c) => !f || c.name.toLowerCase().includes(f) || c.blurb.toLowerCase().includes(f) || c.effect.toLowerCase().includes(f));
+    return cat.filter(
+      (c) =>
+        !f ||
+        c.name.toLowerCase().includes(f) ||
+        c.blurb.toLowerCase().includes(f) ||
+        c.effect_qualitative.toLowerCase().includes(f) ||
+        c.effect.toLowerCase().includes(f),
+    );
   }, [cat, filter]);
 
   if (error) return <p className="error">{error}</p>;
   if (!v) return <p className="muted">Loading…</p>;
 
-  const up = v.players.filter((p) => p.states.some((s) => s.good));
-  const down = v.players.filter((p) => p.states.some((s) => !s.good));
-  const unknown = v.players.filter((p) => p.hidden_hint && !p.states.length);
+  const up = v.players.filter((p) => p.states.some((s) => !s.passive && s.good));
+  const down = v.players.filter((p) => p.states.some((s) => !s.passive && !s.good));
+  const activeCount = v.players.filter((p) => p.states.some((s) => !s.passive)).length;
 
   return (
     <div className="pds-page">
@@ -80,10 +93,11 @@ export default function PdsPanel({ refresh }: { refresh?: number }) {
         value={section}
         onChange={setSection}
         tabs={[
-          ["now", "Right now", v.players.length || undefined, "Who is lifted, who is down, and the team's own mood"],
+          ["now", "Right now", activeCount + v.clues.length || undefined, "Who is lifted, who is down, staff observations, and the team's mood"],
+          ["matchday", v.is_matchday ? "Matchday ready" : "Next match", undefined, "Fixture-aware readiness (Home, Cup, Derby, Fresh legs) and scouted opponent intel"],
           ["log", "Log", v.log.length || undefined, "Every state you know about, when it started and ended, and how you found out"],
-          ["matches", "Match reports", v.reports.length || undefined, "Standout performances and what was behind them"],
-          ["guide", "All states", undefined, "Every state there is, what it does and how long it lasts"],
+          ["matches", "Match reports", v.reports.length || undefined, "Standout and nightmare performances and what was behind them"],
+          ["guide", "All states", undefined, "Every state there is, how it feels and how long it lasts"],
         ]}
       />
       {v.off && (
@@ -99,11 +113,11 @@ export default function PdsPanel({ refresh }: { refresh?: number }) {
         <div className="pds-grid">
           <div className="pds-card">
             <h3>The team</h3>
-            {v.team.length ? <StateChips states={v.team} named /> : <p className="muted small">Nothing affecting the whole side right now.</p>}
+            {v.team.length ? <StateChips states={v.team} named showNumbers={prefs.pdsNumbers} /> : <p className="muted small">Nothing affecting the whole side right now.</p>}
             {v.manager.length > 0 && (
               <>
                 <h3 style={{ marginTop: 12 }}>You</h3>
-                <StateChips states={v.manager} named />
+                <StateChips states={v.manager} named showNumbers={prefs.pdsNumbers} />
               </>
             )}
             <p className="muted small" style={{ marginTop: 10 }} data-tip="How much your team talks and touchline shouts lift or rattle players. It comes from your man management, how much the squad trusts you, and your own states.">
@@ -122,7 +136,7 @@ export default function PdsPanel({ refresh }: { refresh?: number }) {
                   <span className="pds-who">
                     <span className="muted small">{p.position}</span> <PlayerLink id={p.id} name={p.name} />
                   </span>
-                  <StateChips states={p.states.filter((s) => s.good)} hidden={p.hidden_hint} named />
+                  <StateChips states={p.states.filter((s) => !s.passive && s.good)} named max={3} showNumbers={prefs.pdsNumbers} />
                 </div>
               ))
             ) : (
@@ -137,18 +151,86 @@ export default function PdsPanel({ refresh }: { refresh?: number }) {
                   <span className="pds-who">
                     <span className="muted small">{p.position}</span> <PlayerLink id={p.id} name={p.name} />
                   </span>
-                  <StateChips states={p.states.filter((s) => !s.good)} hidden={p.hidden_hint} named />
+                  <StateChips states={p.states.filter((s) => !s.passive && !s.good)} named max={3} showNumbers={prefs.pdsNumbers} />
                 </div>
               ))
             ) : (
               <p className="muted small">Nobody you know of is struggling.</p>
             )}
-            {unknown.length > 0 && (
-              <p className="muted small" style={{ marginTop: 8 }} data-tip="Get closer to them, ask a teammate or your assistant, or watch the papers.">
-                Something you can't see is going on with {unknown.length} player{unknown.length > 1 ? "s" : ""}: {unknown.map((p) => p.name).join(", ")}.
+          </div>
+          <div className="pds-card">
+            <h3>Staff observations ({v.clues.length})</h3>
+            {v.clues.length ? (
+              v.clues.map((c, i) => (
+                <div className="pds-clue" key={`${c.player}-${i}`}>
+                  <div>
+                    <span className="muted small">{c.position}</span> <PlayerLink id={c.player} name={c.name} />
+                    <span className="muted small"> · {c.role} ({c.by})</span>
+                  </div>
+                  <div className="small">&ldquo;{c.text}&rdquo;</div>
+                </div>
+              ))
+            ) : (
+              <p className="muted small">
+                Nothing unusual flagged by your coaches or medical staff. Build trust with players, keep your captain close, and hire sharp backroom staff to spot hidden issues early.
               </p>
             )}
           </div>
+        </div>
+      )}
+
+      {section === "matchday" && (
+        <div className="pds-grid">
+          {!md ? (
+            <div className="pds-card">
+              <p className="muted small">No upcoming fixture to preview right now.</p>
+            </div>
+          ) : (
+            <>
+              <div className="pds-card">
+                <h3>
+                  {md.title} <span className="muted small">{niceDate(md.date, false)}</span>
+                </h3>
+                <p className="muted small" style={{ marginTop: 0 }}>
+                  Fixture-aware states (Home, Cup, Derby, Fresh legs) combine here. On-the-day surprises still unfold after kick-off.
+                </p>
+                {md.team.length ? <StateChips states={md.team} named showNumbers={prefs.pdsNumbers} /> : <p className="muted small">No special team mood for this fixture.</p>}
+                {md.players.length > 0 && (
+                  <div style={{ marginTop: 10 }}>
+                    {md.players.slice(0, 12).map((p) => (
+                      <div className="pds-row" key={p.id}>
+                        <span className="pds-who">
+                          <span className="muted small">{p.position}</span> <PlayerLink id={p.id} name={p.name} />
+                        </span>
+                        <ImpactArrows impact={p.impact} />
+                        <StateChips states={p.states} named max={2} showNumbers={prefs.pdsNumbers} />
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+              <div className="pds-card">
+                <h3>{md.opponent_name} — scouting &amp; public intel</h3>
+                {md.opponent_team.length > 0 && (
+                  <div style={{ marginBottom: 8 }}>
+                    <StateChips states={md.opponent_team} named showNumbers={prefs.pdsNumbers} />
+                  </div>
+                )}
+                {md.opponent_intel.length ? (
+                  md.opponent_intel.map((p) => (
+                    <div className="pds-row" key={p.id}>
+                      <span className="pds-who">
+                        <span className="muted small">{p.position}</span> <PlayerLink id={p.id} name={p.name} />
+                      </span>
+                      <StateChips states={p.states} named max={2} showNumbers={prefs.pdsNumbers} />
+                    </div>
+                  ))
+                ) : (
+                  <p className="muted small">No dressing-room intel uncovered on {md.opponent_name} yet. Stronger scouts and analysts uncover hidden issues in the days before kick-off.</p>
+                )}
+              </div>
+            </>
+          )}
         </div>
       )}
 
@@ -193,11 +275,9 @@ export default function PdsPanel({ refresh }: { refresh?: number }) {
       {section === "guide" && (
         <div className="pds-card">
           <p className="small">
-            Players are not machines. Praise, a recall, a derby, a home crowd, a leader's shout or a hat-trick can lift a player for a match or a few weeks; a broken promise, a night out or a
-            bad run can drag him down. Some players are swept up easily and others barely notice. Lifts can push an attribute past 100 for a while (physical up to 120, technical and
-            goalkeeping 125, mental 130). Within one kind of state only the strongest lift and the strongest drop count, and some states stack. Values in <span className="pds-gold">gold</span>{" "}
-            are above 100, <span className="pds-up">green</span> are lifted and <span className="pds-down">red</span> are down. Some states are hidden until you get close to the player, a
-            teammate tells you, or a reporter writes about it.
+            Players are not machines. Praise, a recall, a derby, a home crowd, a leader&apos;s shout or a hat-trick can lift a player for a match or a few weeks; a broken promise, a night out or a
+            bad run can drag him down. Midweek you see the human mood and staff observations; on Matchday everything combines into fixture readiness, and live swings unfold on the pitch.
+            Hidden states are uncovered through trust, teammates (unless they cover for a close mate), backroom staff, press leaks, or opposition scouting.
           </p>
           <input placeholder="Search states…" value={filter} onChange={(e) => setFilter(e.target.value)} style={{ margin: "8px 0" }} />
           {shownCat.map((c) => (
@@ -205,9 +285,10 @@ export default function PdsPanel({ refresh }: { refresh?: number }) {
               <span className="pds-who">
                 {iconOf(c.icon)} <strong className={c.good ? "pds-up" : "pds-down"}>{c.name}</strong>
                 {c.team && <span className="muted small"> (team)</span>}
+                {c.passive && <span className="muted small"> (context)</span>}
               </span>
               <span className="small">
-                {c.blurb} <span className="muted">· {c.effect} · {c.length}</span>
+                {c.blurb} <span className="muted">· {prefs.pdsNumbers ? c.effect : c.effect_qualitative} · {c.length}</span>
               </span>
             </div>
           ))}

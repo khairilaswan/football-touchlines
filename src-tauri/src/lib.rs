@@ -1157,6 +1157,8 @@ pub fn run() {
             dynamics::dynamics_view,
             pds::pds_overview,
             pds::pds_player,
+            pds::pds_matchday,
+            pds::pds_action,
             pds::pds_club_states,
             pds::pds_report,
             pds::pds_set_off,

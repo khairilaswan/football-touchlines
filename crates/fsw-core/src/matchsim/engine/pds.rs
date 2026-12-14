@@ -155,9 +155,12 @@ impl Engine {
             if rating >= t::ZONE_RATING() && self.pds_roll(scorer, t::ZONE()) {
                 self.pds_add(scorer, Kind::InTheZone, self.sens(scorer));
             }
-            // Scoring cures a striker's nerves.
-            self.pds_remove(scorer, Kind::NervousDebut);
+            // Scoring cures a striker's nerves — and a debutant who scores rides the wave.
+            let was_nervous = self.pds_remove(scorer, Kind::NervousDebut);
             self.pds_remove(scorer, Kind::Rattled);
+            if was_nervous {
+                self.pds_add(scorer, Kind::AdrenalineRush, self.sens(scorer));
+            }
         }
         // A late goal that levels or wins it: tired legs find more.
         let diff = i32::from(self.goals[team]) - i32::from(self.goals[1 - team]);
@@ -223,7 +226,8 @@ impl Engine {
 
     /// A penalty missed or saved.
     pub(super) fn pds_penalty_missed(&mut self, shooter: usize, keeper: Option<usize>) {
-        if self.pds_roll(shooter, t::RATTLE()) {
+        let nervous = self.pds_remove(shooter, Kind::NervousDebut);
+        if nervous || self.pds_roll(shooter, t::RATTLE()) {
             self.pds_add(shooter, Kind::Rattled, self.sens(shooter));
             let team = self.agents[shooter].team;
             self.pds_fear(team, shooter);
@@ -237,7 +241,8 @@ impl Engine {
 
     /// A penalty given away.
     pub(super) fn pds_penalty_conceded(&mut self, fouler: usize) {
-        if self.pds_roll(fouler, 0.5 * t::RATTLE()) {
+        let nervous = self.pds_remove(fouler, Kind::NervousDebut);
+        if nervous || self.pds_roll(fouler, 0.5 * t::RATTLE()) {
             self.pds_add(fouler, Kind::Rattled, self.sens(fouler) * 0.8);
         }
     }
@@ -324,4 +329,63 @@ impl Engine {
     pub(super) fn live_tags(&self, i: usize) -> Vec<Kind> {
         self.agents[i].live.iter().map(|s| s.kind).collect()
     }
+
+    /// Whether agent `i` currently carries state `kind` (pre-match or live).
+    pub(super) fn has_pds(&self, i: usize, kind: Kind) -> bool {
+        let a = &self.agents[i];
+        a.live.iter().any(|s| s.kind == kind) || a.player.pds.states.iter().any(|s| s.kind == kind)
+    }
+
+    /// On-pitch behavioral modifiers derived from a player's active PDS states:
+    /// shot greed, dribble selfishness, duel caution/recklessness, foul risk,
+    /// and defensive tracking effort.
+    pub(super) fn pds_behavior(&self, i: usize) -> PdsBehavior {
+        use crate::pds::tuning::behavior as b;
+        let has = |k: Kind| self.has_pds(i, k);
+        let selfish = has(Kind::PointToProve) || has(Kind::ContractYear) || has(Kind::MediaDarling);
+        let shot_greed = if selfish || has(Kind::HatTrickHero) || has(Kind::LegendNight) {
+            b::SHOT_GREED()
+        } else {
+            1.0
+        };
+        let dribble_greed = if has(Kind::PointToProve) || has(Kind::MediaDarling) || has(Kind::InTheZone) || has(Kind::LegendNight) || has(Kind::AdrenalineRush) {
+            b::DRIBBLE_GREED()
+        } else {
+            1.0
+        };
+        let pass_mult = if selfish { b::SELFISH_PASS() } else { 1.0 };
+        let duel_commit = if has(Kind::SeeingRed) || has(Kind::RevengeMatch) || has(Kind::DerbyFever) {
+            b::RECKLESS_TACKLE()
+        } else if has(Kind::FearOfInjury) || has(Kind::BookedAndCareful) {
+            b::DUEL_CAUTION()
+        } else {
+            1.0
+        };
+        let foul_risk = if has(Kind::SeeingRed) || has(Kind::RevengeMatch) || has(Kind::DerbyFever) || has(Kind::Frustrated) {
+            b::RECKLESS_FOUL()
+        } else if has(Kind::BookedAndCareful) {
+            0.82
+        } else {
+            1.0
+        };
+        let def_track = if has(Kind::Complacent) || has(Kind::ComplacentLead) || has(Kind::HolidayMode) || has(Kind::WantsOut) || has(Kind::Exiled) {
+            b::LAZY_TRACK()
+        } else if has(Kind::ComebackMentality) || has(Kind::SecondWind) || has(Kind::SiegeMentality) {
+            1.08
+        } else {
+            1.0
+        };
+        PdsBehavior { shot_greed, dribble_greed, pass_mult, duel_commit, foul_risk, def_track }
+    }
+}
+
+/// On-pitch decision and movement multipliers from PDS states.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct PdsBehavior {
+    pub shot_greed: f32,
+    pub dribble_greed: f32,
+    pub pass_mult: f32,
+    pub duel_commit: f32,
+    pub foul_risk: f32,
+    pub def_track: f32,
 }

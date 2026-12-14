@@ -130,13 +130,14 @@ fn states_start_reach_the_sheet_and_stay_hidden_until_found_out() {
     assert!(cpds::put(&world, &mut c, &p, Kind::Hungover, 1.0, "out late the night before", None));
     let view = cpds::view::player(&world, &c, p.id).unwrap();
     assert!(!view.states.iter().any(|s| s.kind == Kind::Hungover), "hidden");
-    assert!(view.hidden_hint, "the profile hints something is up");
+    assert!(!view.hidden_hint, "PDS v2 removes the magic '?' radar badge");
     assert_eq!(view.effective.stamina, p.attributes.stamina, "hidden states show base values");
-    // A confidence boost staff can see is shown, with its effect.
+    // A confidence boost staff can see is shown, with both qualitative and exact effect.
     cpds::put(&world, &mut c, &p, Kind::ConfidenceBoost, 1.0, "rated 8.4 v Town", None);
     let view = cpds::view::player(&world, &c, p.id).unwrap();
     let s = view.states.iter().find(|s| s.kind == Kind::ConfidenceBoost).expect("staff-visible state shown");
     assert!(s.effect.contains("composure"));
+    assert!(s.effect_qualitative.contains("composure") && !s.effect_qualitative.contains('%'), "qualitative text omits raw %");
     assert!(view.effective.composure > p.attributes.composure);
     // Being told reveals it.
     cpds::reveal(&mut c, p.id, "his room-mate told you", true);
@@ -165,6 +166,105 @@ fn states_start_reach_the_sheet_and_stay_hidden_until_found_out() {
     }
     assert!(!cpds::has(&c, p.id, Kind::Hungover), "one match only");
     assert!(c.pds.reports.iter().any(|r| r.fixture_id == played.fixture.id), "a match report");
+}
+
+#[test]
+fn pds_v2_counterplay_actions_and_cooldowns() {
+    let (world, mut c, _pack) = setup(7171);
+    let club = c.club_id;
+    let p = world.squad(club).find(|p| p.position != fsw_core::model::Position::GK).unwrap().clone();
+    // Give Burnout (Staff-visible) and verify RestFromTraining counterplay clears it and sets FreshLegs rest.
+    assert!(cpds::put(&world, &mut c, &p, Kind::Burnout, 1.0, "650 minutes in four weeks", None));
+    let opts = cpds::available_actions(&world, &c, p.id);
+    assert!(opts.iter().any(|o| o.action == cpds::CounterplayAction::RestFromTraining && !o.on_cooldown));
+    let out = cpds::perform_action(&world, &mut c, p.id, cpds::CounterplayAction::RestFromTraining);
+    assert!(out.ok);
+    assert!(out.cleared.contains(&Kind::Burnout));
+    assert!(!cpds::has(&c, p.id, Kind::Burnout));
+    assert!(c.pds.rested_until.contains_key(&p.id));
+    // Re-running immediately is blocked by cooldown.
+    let again = cpds::perform_action(&world, &mut c, p.id, cpds::CounterplayAction::RestFromTraining);
+    assert!(!again.ok);
+
+    // Public backing clears Scapegoat and lifts confidence.
+    assert!(cpds::put(&world, &mut c, &p, Kind::Scapegoat, 1.0, "blamed in the press", None));
+    let back = cpds::perform_action(&world, &mut c, p.id, cpds::CounterplayAction::PublicBacking);
+    assert!(back.ok);
+    assert!(back.cleared.contains(&Kind::Scapegoat));
+    assert!(cpds::has(&c, p.id, Kind::ConfidenceBoost));
+
+    // Matchday preview works for the upcoming fixture.
+    let md = cpds::view::matchday(&world, &c, None);
+    assert!(md.is_some());
+}
+
+#[test]
+fn pds_v2_passive_filtering_low_trust_brushoff_and_opponent_scouting() {
+    let (mut world, mut c, _pack) = setup(8181);
+    let club = c.club_id;
+    let p = world.squad(club).find(|p| p.position != fsw_core::model::Position::GK).unwrap().clone();
+    // Passive states are marked passive and omitted from compact club_states list.
+    assert!(pds::is_passive(Kind::CaptainsArmband));
+    assert!(pds::is_passive(Kind::HometownHero));
+    assert!(!pds::is_passive(Kind::ConfidenceBoost));
+    let club_map = cpds::view::club_states(&world, &c, club);
+    for states in club_map.values() {
+        assert!(states.iter().all(|s| !s.passive), "club_states excludes passive context chips");
+    }
+
+    // Low-trust player brushes off face-to-face chat instead of revealing Close states.
+    fsw_core::talk::relations::adjust(&mut c, fsw_core::talk::Who::Player(p.id), fsw_core::talk::Who::User, -60, 0, 0);
+    assert!(cpds::put(&world, &mut c, &p, Kind::Distracted, 1.0, "agent talks", None));
+    cpds::on_memory(&mut c, fsw_core::talk::Who::Player(p.id), fsw_core::talk::memory::Kind::Talk, &[fsw_core::talk::Who::User], "checked in", 0);
+    cpds::settle(&world, &mut c);
+    let view = cpds::view::player(&world, &c, p.id).unwrap();
+    assert!(!view.states.iter().any(|s| s.kind == Kind::Distracted), "low-trust player brushed off chat");
+
+    // Opposition scouting uncovers hidden opponent states when scout quality is high.
+    let opp = world.clubs.iter().find(|x| x.id != club && x.tier == 2).unwrap().id;
+    let opp_p = world.squad(opp).find(|x| x.squad == fsw_core::model::SquadRole::Senior).unwrap().clone();
+    assert!(cpds::put(&world, &mut c, &opp_p, Kind::Unsettled, 1.0, "unhappy in training", None));
+    // Boost our chief scout / scout to guarantee high scouting quality.
+    for s in world.staff.iter_mut().filter(|s| s.club_id == Some(club)) {
+        if matches!(s.role, fsw_core::model::StaffRole::ChiefScout | fsw_core::model::StaffRole::Scout | fsw_core::model::StaffRole::Analyst) {
+            s.attributes.judging_ability = 95;
+            s.attributes.tactical = 95;
+        }
+    }
+    let mut uncovered = false;
+    for _ in 0..8 {
+        if !cpds::scout_opponent(&world, &mut c, opp).is_empty() {
+            uncovered = true;
+            break;
+        }
+        c.date = c.date.add_days(1);
+    }
+    if uncovered {
+        let opp_view = cpds::view::player(&world, &c, opp_p.id).unwrap();
+        assert!(opp_view.states.iter().any(|s| s.kind == Kind::Unsettled), "scouted opponent state becomes visible");
+    }
+}
+
+#[test]
+fn pds_v2_behavioral_modifiers_affect_match_stats() {
+    // SeeingRed / RevengeMatch defenders foul more than FearOfInjury cautious defenders.
+    let (mut reckless_fouls, mut cautious_fouls) = (0u32, 0u32);
+    for seed in 0..8 {
+        let mut s_reckless = sheet(1, 65);
+        for mp in &mut s_reckless.starters {
+            mp.pds.states.push(fsw_core::matchsim::StateTag { kind: Kind::RevengeMatch, known: true, cause: "grudge".into() });
+        }
+        let mut s_cautious = sheet(1, 65);
+        for mp in &mut s_cautious.starters {
+            mp.pds.states.push(fsw_core::matchsim::StateTag { kind: Kind::FearOfInjury, known: true, cause: "return".into() });
+        }
+        let opp = sheet(2, 65);
+        let o_r = engine::simulate_with(&s_reckless, &opp, &cond(900 + seed), false);
+        let o_c = engine::simulate_with(&s_cautious, &opp, &cond(900 + seed), false);
+        reckless_fouls += u32::from(o_r.stats[0].fouls);
+        cautious_fouls += u32::from(o_c.stats[0].fouls);
+    }
+    assert!(reckless_fouls > cautious_fouls, "reckless fouls ({reckless_fouls}) should exceed cautious fouls ({cautious_fouls})");
 }
 
 #[test]

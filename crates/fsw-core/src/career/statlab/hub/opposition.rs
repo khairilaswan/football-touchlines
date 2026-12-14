@@ -106,7 +106,30 @@ fn report(ctx: &Ctx, opp: Id) -> Vec<Panel> {
     if changes.is_empty() {
         changes.push(line("Nothing new: same manager and no signings in the last two months.", "muted"));
     }
-    vec![
+    // Known & scout-uncovered opponent PDS states (Channel 5 intel).
+    let mut opp_pds: Vec<Line> = Vec::new();
+    if !ctx.career.pds.off {
+        for s in crate::career::pds::context::standing_team(ctx.world, ctx.career, opp) {
+            if s.known {
+                let d = crate::pds::def(s.kind);
+                opp_pds.push(line(
+                    format!("Team — {}: {} ({})", d.name, s.cause, d.qualitative_effect()),
+                    if d.good { "bad" } else { "good" },
+                ));
+            }
+        }
+        let known_players = crate::career::pds::view::club_states(ctx.world, ctx.career, opp);
+        for (pid, states) in known_players {
+            let pname = ctx.world.player(pid).map(|p| p.person.display_name()).unwrap_or_default();
+            for s in states {
+                opp_pds.push(line(
+                    format!("{pname} — {}: {} ({})", s.name, s.cause, s.effect_qualitative),
+                    if s.good { "bad" } else { "good" },
+                ));
+            }
+        }
+    }
+    let mut panels = vec![
         panel("rep_tiles", format!("{} — analyst report", r.name), "xl", Chart::Tiles { tiles }).help("29. Auto analyst report"),
         panel("rep_approach", "How they play", "l", Chart::Text { lines: lines(&r.approach, "") }).help("29. Auto analyst report"),
         panel("rep_strengths", "Strengths", "l", Chart::Text { lines: lines(&r.strengths, "bad") }),
@@ -115,7 +138,11 @@ fn report(ctx: &Ctx, opp: Id) -> Vec<Panel> {
         panel("rep_danger", "Key players", "l", Chart::Table { columns: vec!["Player".into(), "Pos".into(), "Why".into()], rows: danger }),
         panel("rep_changes", "Recent changes", "l", Chart::Text { lines: changes }).help("29. Recent changes"),
         panel("rep_setpieces", "Set pieces", "l", Chart::Text { lines: vec![line(r.set_pieces.clone(), "")] }),
-    ]
+    ];
+    if !opp_pds.is_empty() {
+        panels.push(panel("rep_pds", "Dressing-room & form intel", "l", Chart::Text { lines: opp_pds }));
+    }
+    panels
 }
 
 fn tendencies(ctx: &Ctx, opp: Id) -> Vec<Panel> {

@@ -125,10 +125,22 @@ pub mod reveal {
         /// Talking with a player face to face shows his close states; private
         /// ones at this trust or more.
         pub CHAT_PRIVATE_TRUST: i32 = 45;
+        /// Minimum trust in the manager for a player to open up when spoken to;
+        /// below this he brushes you off.
+        pub CHAT_OPEN_TRUST: i32 = 10;
+        /// Teammate trust in the player above which he may cover for his mate
+        /// unless he trusts the manager even more.
+        pub COVERUP_TRUST: i32 = 55;
+        /// Daily base chance a skilled staff member notices a soft clue.
+        pub STAFF_CLUE: f32 = 0.14;
+        /// Daily base chance a skilled staff member confirms a state from a clue.
+        pub STAFF_CONFIRM: f32 = 0.08;
+        /// Minimum scout/analyst quality (0-100) to uncover hidden opponent states.
+        pub SCOUT_MIN_QUALITY: f32 = 55.0;
     }
 }
 
-/// Peak nights and form.
+/// Peak nights, flops and form.
 pub mod peak {
     crate::knobs! {
         KNOBS in "pds.peak", group "pds", section "Peak nights and form";
@@ -136,6 +148,8 @@ pub mod peak {
         pub RATING: f32 = 8.6;
         /// A rating at least this is worth a line after the match.
         pub STANDOUT: f32 = 7.9;
+        /// A match rating at or below this is worth a post-match flop/nightmare line.
+        pub FLOP: f32 = 5.6;
         /// Lifts (separate states, the team's counting as one) a player needs
         /// before a Legend Night can start; one fewer on a big occasion, one
         /// more for every drop he carries.
@@ -244,6 +258,27 @@ pub mod live {
         pub ROLE_FREE: f32 = 1.15 => [1.0, 1.6];
         /// Freedom a rattled or nervous player takes from his role: below 1 sticks to his spot and plays safe.
         pub ROLE_TIGHT: f32 = 0.8 => [0.4, 1.0];
+    }
+}
+
+/// On-pitch behavioral modifiers beyond raw attribute shifts.
+pub mod behavior {
+    crate::knobs! {
+        KNOBS in "pds.behavior", group "pds", section "On-pitch behavior";
+        /// Extra shooting appetite for selfish/headline-hunting states (PointToProve, ContractYear, MediaDarling).
+        pub SHOT_GREED: f32 = 1.26 => [1.0, 1.8];
+        /// Extra dribble appetite when hunting headlines or flying (PointToProve, InTheZone, LegendNight).
+        pub DRIBBLE_GREED: f32 = 1.22 => [1.0, 1.7];
+        /// Passing appetite multiplier when playing selfishly (slightly below 1).
+        pub SELFISH_PASS: f32 = 0.90 => [0.6, 1.0];
+        /// Duel/tackle commitment multiplier when carrying FearOfInjury or BookedAndCareful.
+        pub DUEL_CAUTION: f32 = 0.68 => [0.3, 1.0];
+        /// Extra tackle attempt multiplier when SeeingRed or RevengeMatch.
+        pub RECKLESS_TACKLE: f32 = 1.32 => [1.0, 2.0];
+        /// Extra foul risk multiplier when SeeingRed, RevengeMatch, or DerbyFever.
+        pub RECKLESS_FOUL: f32 = 1.45 => [1.0, 2.5];
+        /// Defensive recovery speed multiplier when Complacent, ComplacentLead, or HolidayMode.
+        pub LAZY_TRACK: f32 = 0.82 => [0.5, 1.0];
     }
 }
 

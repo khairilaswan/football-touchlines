@@ -67,6 +67,7 @@ pub(super) static BLOCKS: &[Block] = &[
     crate::pds::tuning::peak::KNOBS::ALL,
     crate::pds::tuning::form::KNOBS::ALL,
     crate::pds::tuning::live::KNOBS::ALL,
+    crate::pds::tuning::behavior::KNOBS::ALL,
     crate::career::scouting::tune::area::KNOBS::ALL,
     crate::career::scouting::tune::money::KNOBS::ALL,
     crate::career::scouting::tune::judge::KNOBS::ALL,

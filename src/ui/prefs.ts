@@ -300,6 +300,8 @@ export interface Prefs {
   uiZoom: UiZoomMode;
   /** Desktop window mode ("maximized" default, "fullscreen" via F11, or "windowed"). */
   displayMode: DisplayMode;
+  /** Show exact PDS percentage effects & midweek boosted attribute numbers (off by default: qualitative midweek, readiness on matchday). */
+  pdsNumbers: boolean;
 }
 
 export type MotionPref = "system" | "full" | "reduce";
@@ -396,6 +398,7 @@ export function sanitizePrefs(raw: Partial<Prefs>, fallback: Prefs): Prefs {
   if (p.chatQuickReplies !== "collapsed" && p.chatQuickReplies !== "expanded") p.chatQuickReplies = "collapsed";
   if (!isUiZoomMode(p.uiZoom)) p.uiZoom = fallback.uiZoom;
   if (!isDisplayMode(p.displayMode)) p.displayMode = fallback.displayMode;
+  p.pdsNumbers = Boolean(p.pdsNumbers);
   return p;
 }
 
@@ -427,6 +430,7 @@ export function loadPrefs(): Prefs {
     chatQuickReplies: "collapsed",
     uiZoom: "auto",
     displayMode: "maximized",
+    pdsNumbers: false,
   };
   try {
     const raw = typeof localStorage !== "undefined" ? localStorage.getItem(KEY) : null;

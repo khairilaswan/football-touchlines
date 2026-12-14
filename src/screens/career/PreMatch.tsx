@@ -5,8 +5,62 @@ import type { CareerHeader, FixtureRow, MatchForecast } from "../../types";
 import ConditionsStrip from "../../components/ConditionsStrip";
 import Crest from "../../components/Crest";
 import Kit from "../../components/Kit";
+import { pdsApi } from "../../pds/api";
+import StateChips, { ImpactArrows } from "../../pds/StateChips";
+import type { MatchdayOverview } from "../../pds/types";
 import { CompetitionLink } from "../../ui/GameNav";
 import { usePrefs } from "../../ui/prefs";
+
+function MatchdayPdsStrip({ md, showNumbers }: { md: MatchdayOverview; showNumbers: boolean }) {
+  const hasAny = md.team.length > 0 || md.players.length > 0 || md.opponent_intel.length > 0 || md.opponent_team.length > 0;
+  if (!hasAny) return null;
+  const lifted = md.players.filter((p) => p.net > 0).slice(0, 3);
+  const dipped = md.players.filter((p) => p.net < 0).slice(0, 3);
+  return (
+    <div className="pds-prematch-box">
+      {md.team.length > 0 && (
+        <div className="pds-prematch-row">
+          <strong>Matchday mood:</strong>
+          <StateChips states={md.team} named showNumbers={showNumbers} />
+        </div>
+      )}
+      {lifted.length > 0 && (
+        <div className="pds-prematch-row">
+          <strong className="pds-up">Flying:</strong>
+          {lifted.map((p) => (
+            <span key={p.id} className="pds-prematch-row">
+              <span>{p.name}</span>
+              <ImpactArrows impact={p.impact} compact />
+            </span>
+          ))}
+        </div>
+      )}
+      {dipped.length > 0 && (
+        <div className="pds-prematch-row">
+          <strong className="pds-down">Struggling:</strong>
+          {dipped.map((p) => (
+            <span key={p.id} className="pds-prematch-row">
+              <span>{p.name}</span>
+              <ImpactArrows impact={p.impact} compact />
+            </span>
+          ))}
+        </div>
+      )}
+      {(md.opponent_team.length > 0 || md.opponent_intel.length > 0) && (
+        <div className="pds-prematch-row">
+          <strong>{md.opponent_name} intel:</strong>
+          {md.opponent_team.length > 0 && <StateChips states={md.opponent_team} named max={2} showNumbers={showNumbers} />}
+          {md.opponent_intel.slice(0, 2).map((p) => (
+            <span key={p.id} className="pds-prematch-row">
+              <span className="muted">{p.name}</span>
+              <StateChips states={p.states} named max={1} showNumbers={showNumbers} />
+            </span>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
 
 export default function PreMatch({
   fixture,
@@ -26,11 +80,16 @@ export default function PreMatch({
   const [prefs] = usePrefs();
   const isV4 = prefs.uiVersion === "v4";
   const [forecast, setForecast] = useState<MatchForecast | null>(null);
+  const [md, setMd] = useState<MatchdayOverview | null>(null);
   useEffect(() => {
     let live = true;
     invoke<MatchForecast>("match_forecast", { fixture: fixture.id })
       .then((f) => live && setForecast(f))
       .catch(() => live && setForecast(null));
+    pdsApi
+      .matchday(fixture.id)
+      .then((m) => live && setMd(m))
+      .catch(() => live && setMd(null));
     return () => {
       live = false;
     };
@@ -88,6 +147,7 @@ export default function PreMatch({
               <ConditionsStrip c={forecast.conditions} confidence={forecast.confidence} />
             </div>
           )}
+          {md && <MatchdayPdsStrip md={md} showNumbers={prefs.pdsNumbers} />}
 
           <div className="v4-prematch-actions">
             {header.seat.manager && (
@@ -131,6 +191,7 @@ export default function PreMatch({
         </div>
         <p className="muted small center-text">{fixture.venue}</p>
         {forecast && <ConditionsStrip c={forecast.conditions} confidence={forecast.confidence} />}
+        {md && <MatchdayPdsStrip md={md} showNumbers={prefs.pdsNumbers} />}
         <div className="row end">
           {header.seat.manager && (
             <button className="secondary" onClick={onTactics} disabled={busy !== null}>

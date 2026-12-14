@@ -22,7 +22,8 @@ import Tabs from "../../ui/Tabs";
 import Background from "../../components/Background";
 import { FitDots, fitWord } from "./tactics/controls";
 import { pdsApi } from "../../pds/api";
-import StateChips, { boostClass } from "../../pds/StateChips";
+import PdsPlayerBar from "../../pds/PdsPlayerBar";
+import { boostClass } from "../../pds/StateChips";
 import { iconOf } from "../../pds/icons";
 import type { PlayerPds } from "../../pds/types";
 import Visuals from "../../analytics/Visuals";
@@ -875,9 +876,19 @@ export default function PlayerProfile({
             {p.listed && <span className="tag warn">Transfer listed</span>}
             {p.loan_listed && <span className="tag">Loan listed</span>}
           </div>
-          {pds && (pds.states.length > 0 || pds.hidden_hint) && (
+          {pds && (
             <div className="sub">
-              <StateChips states={pds.states} hidden={pds.hidden_hint} named max={6} />
+              <PdsPlayerBar
+                playerId={playerId}
+                pds={pds}
+                onReload={() => {
+                  reload();
+                  pdsApi
+                    .player(playerId)
+                    .then(setPds)
+                    .catch(() => setPds(null));
+                }}
+              />
             </div>
           )}
         </div>
@@ -988,7 +999,8 @@ export default function PlayerProfile({
                         </span>
                       ) : (
                         (() => {
-                          const e = pds?.effective?.[n];
+                          const showPdsAttr = Boolean(pds && (pds.is_matchday || prefs.pdsNumbers));
+                          const e = showPdsAttr ? pds?.effective?.[n] : undefined;
                           const pdsDelta = e !== undefined ? e - a[n] : 0;
                           const trainDelta = p.training_deltas?.[n] ?? 0;
                           const boosted = pdsDelta !== 0;
@@ -1003,7 +1015,8 @@ export default function PlayerProfile({
                                   : combinedScore < 0
                                     ? { sym: "↘", cls: "down" }
                                     : null;
-                          const shownVal = formatAttr(boosted ? e! : a[n], prefs.attrScale);
+                          const useEffNumber = boosted && prefs.pdsNumbers;
+                          const shownVal = formatAttr(useEffNumber ? e! : a[n], prefs.attrScale);
                           const baseVal = formatAttr(a[n], prefs.attrScale);
                           const parts: string[] = [];
                           if (trainDelta !== 0) {
@@ -1018,8 +1031,12 @@ export default function PlayerProfile({
                             parts.push(`Training: ${tLabel}`);
                           }
                           if (boosted) {
-                            const sign = pdsDelta > 0 ? "+" : "";
-                            parts.push(`PDS: ${shownVal} now (base ${baseVal}, ${sign}${pdsDelta} raw) from ${pds!.states.map((s) => s.name).join(", ")}`);
+                            if (prefs.pdsNumbers) {
+                              const sign = pdsDelta > 0 ? "+" : "";
+                              parts.push(`PDS: ${shownVal} now (base ${baseVal}, ${sign}${pdsDelta} raw) from ${pds!.states.map((s) => s.name).join(", ")}`);
+                            } else {
+                              parts.push(`Matchday ${pdsDelta > 0 ? "lift" : "dip"} from ${pds!.states.filter((s) => !s.passive).map((s) => s.name).join(", ") || "active state"}`);
+                            }
                           }
                           return (
                             <span
@@ -1225,19 +1242,30 @@ export default function PlayerProfile({
                   <span className="pds-who">
                     {iconOf(st.icon)} <strong className={st.good ? "pds-up" : "pds-down"}>{st.name}</strong>
                     {st.stacks > 1 && <sup> ×{st.stacks}</sup>}
+                    {st.passive && <span className="muted small"> (context)</span>}
                   </span>
                   <span className="small">
-                    {st.cause} <span className="muted">· {st.effect} · {st.length}</span>
+                    {st.cause} <span className="muted">· {prefs.pdsNumbers ? st.effect : st.effect_qualitative} · {st.length}</span>
                   </span>
                 </div>
               ))
             ) : (
               <p className="muted small">Nothing you know of is lifting or dragging him down.</p>
             )}
-            {pds?.hidden_hint && (
-              <p className="muted small" style={{ marginTop: 8 }}>
-                Something you don't know about is affecting him. Get closer to him, ask a teammate or your assistant, or watch the papers.
-              </p>
+            {pds && (pds.clues.length > 0 || pds.actions.length > 0) && (
+              <div style={{ marginTop: 10 }}>
+                <PdsPlayerBar
+                  playerId={playerId}
+                  pds={{ ...pds, states: [] }}
+                  onReload={() => {
+                    reload();
+                    pdsApi
+                      .player(playerId)
+                      .then(setPds)
+                      .catch(() => setPds(null));
+                  }}
+                />
+              </div>
             )}
             {pds?.sensitivity && (
               <p className="small" style={{ marginTop: 8 }} data-tip="How easily his mood and form are swept up by what happens around him. You know this because you are close to him.">
@@ -1245,7 +1273,7 @@ export default function PlayerProfile({
               </p>
             )}
             <p className="muted small" style={{ marginTop: 8 }}>
-              Attributes on the Profile tab show today's values: <span className="pds-gold">gold</span> above 100, <span className="pds-up">green</span> lifted, <span className="pds-down">red</span> down.
+              Midweek attributes show his base ability. On Matchday (or when &ldquo;Show exact PDS numbers&rdquo; is enabled in Options), fixture readiness shifts appear directly on his attributes.
             </p>
           </div>
           <div>

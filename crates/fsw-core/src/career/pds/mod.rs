@@ -14,6 +14,7 @@
 //!
 //! Catalogue and numbers: [`crate::pds::tuning`].
 
+pub mod actions;
 pub mod context;
 pub mod events;
 pub mod view;
@@ -28,8 +29,9 @@ use crate::model::{Id, Player, World};
 use crate::pds::{self, tuning as t, Kind, Length, Scope, Vis};
 use crate::talk::Who;
 
+pub use actions::{available_actions, perform_action, ActionOutcome, CounterplayAction, CounterplayOption};
 pub use context::apply_to_sheet;
-pub use events::{after_match, daily, match_centre_talk, on_memory, press_answer, settle};
+pub use events::{after_match, daily, match_centre_talk, on_memory, press_answer, scout_opponent, settle};
 
 /// A state someone carries.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -87,7 +89,7 @@ pub struct LogEntry {
     pub how: Option<String>,
 }
 
-/// A standout performance and why it happened.
+/// A standout or nightmare performance and why it happened.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct PeakLine {
     pub player: Id,
@@ -96,12 +98,27 @@ pub struct PeakLine {
     pub rating: f32,
     pub goals: u8,
     pub assists: u8,
-    /// "Played the game of his life", "Had a night to remember".
+    /// "Played the game of his life", "Had a night to remember", "Had a nightmare".
     pub headline: String,
     /// The states behind it (known ones only for the other side).
     pub causes: Vec<String>,
     /// The game of his life (rating at least `peak::RATING`).
     pub peak: bool,
+    /// A poor/nightmare display (rating at most `peak::FLOP`).
+    #[serde(default)]
+    pub flop: bool,
+}
+
+/// A soft staff/training observation hinting something is off before the
+/// underlying hidden state is confirmed.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct SoftClue {
+    pub d: Date,
+    pub by: String,
+    pub role: String,
+    pub text: String,
+    /// Underlying hidden state kind (internal; not exposed directly to UI).
+    pub kind: Kind,
 }
 
 /// What the states did in one of the human club's matches.
@@ -177,6 +194,18 @@ pub struct Pds {
     /// Hidden standing states the human player has been told about ("id:Kind").
     #[serde(default)]
     pub told: BTreeSet<String>,
+    /// Soft staff/training clues noticed for players with hidden states.
+    #[serde(default)]
+    pub clues: BTreeMap<Id, Vec<SoftClue>>,
+    /// Hidden opponent states uncovered by opposition scouting ("id:Kind").
+    #[serde(default)]
+    pub scouted: BTreeSet<String>,
+    /// Players given light duties / rest from training until this date.
+    #[serde(default)]
+    pub rested_until: BTreeMap<Id, Date>,
+    /// Cooldowns for active counterplay actions ("player_id:action" -> until).
+    #[serde(default)]
+    pub action_cooldown: BTreeMap<String, Date>,
     /// Turned off in the options: no states start (existing ones fade).
     #[serde(default)]
     pub off: bool,
@@ -276,6 +305,25 @@ pub fn visible(world: &World, career: &Career, player: Id, club: Option<Id>, vis
     }
 }
 
+/// Visibility including opposition scout reveals and told standing states.
+pub fn visible_kind(world: &World, career: &Career, player: Id, club: Option<Id>, kind: Kind, vis: Vis) -> bool {
+    if visible(world, career, player, club, vis) {
+        return true;
+    }
+    let key = events::told_key(player, kind);
+    career.pds.told.contains(&key) || career.pds.scouted.contains(&key)
+}
+
+/// Drops any soft clues tied to `(player, kind)` once revealed or ended.
+pub fn clear_clues_for(career: &mut Career, player: Id, kind: Kind) {
+    if let Some(list) = career.pds.clues.get_mut(&player) {
+        list.retain(|c| c.kind != kind);
+        if list.is_empty() {
+            career.pds.clues.remove(&player);
+        }
+    }
+}
+
 // ------------------------------------------------------------- event states
 
 fn length_into(def: &pds::Def, today: Date) -> (Option<Date>, Option<u8>) {
@@ -302,7 +350,7 @@ pub fn put_with(world: &World, career: &mut Career, p: &Player, kind: Kind, powe
     let def = pds::def(kind);
     let today = career.date;
     let power = (power * (0.6 + 0.4 * sens_of(world, p))).clamp(t::POWER_MIN(), t::POWER_MAX);
-    let known = visible(world, career, p.id, p.club_id, def.vis);
+    let known = visible_kind(world, career, p.id, p.club_id, kind, def.vis);
     let (until, matches) = length_into(def, today);
     let list = career.pds.players.entry(p.id).or_default();
     if let Some(s) = list.iter_mut().find(|s| s.kind == kind && s.with == with) {
@@ -355,6 +403,8 @@ pub fn clear(career: &mut Career, player: Id, kind: Kind, why: &str) -> bool {
     if list.is_empty() {
         career.pds.players.remove(&player);
     }
+    clear_clues_for(career, player, kind);
+    career.pds.scouted.remove(&events::told_key(player, kind));
     if career.pds.log.iter().any(|e| e.who == Holder::Player(player) && e.kind == kind) {
         log(career, Holder::Player(player), kind, false, why, known);
     }
@@ -460,6 +510,7 @@ pub fn reveal(career: &mut Career, player: Id, how: &str, private_too: bool) -> 
         }
     }
     for k in &found {
+        clear_clues_for(career, player, *k);
         if let Some(e) = career.pds.log.iter_mut().rev().find(|e| e.who == Holder::Player(player) && e.kind == *k && e.on && !e.known) {
             e.known = true;
             e.how = Some(how.to_string());
@@ -489,6 +540,8 @@ pub(crate) fn match_played(career: &mut Career, club: Id, players: &[Id]) {
         if career.pds.players.get(&id).is_some_and(|l| l.is_empty()) {
             career.pds.players.remove(&id);
         }
+        clear_clues_for(career, id, k);
+        career.pds.scouted.remove(&events::told_key(id, k));
         if known && career.pds.log.iter().any(|e| e.who == Holder::Player(id) && e.kind == k) {
             log(career, Holder::Player(id), k, false, "wore off after the match", true);
         }
@@ -526,6 +579,8 @@ pub(crate) fn expire(career: &mut Career) {
     }
     career.pds.players.retain(|_, l| !l.is_empty());
     for (id, k, known) in ended {
+        clear_clues_for(career, id, k);
+        career.pds.scouted.remove(&events::told_key(id, k));
         if known && career.pds.log.iter().any(|e| e.who == Holder::Player(id) && e.kind == k) {
             log(career, Holder::Player(id), k, false, "wore off", true);
         }
@@ -549,6 +604,12 @@ pub(crate) fn expire(career: &mut Career) {
         clear_manager(career, k, "wore off");
     }
     career.pds.grudges.retain(|g| g.2 >= today);
+    career.pds.rested_until.retain(|_, until| *until >= today);
+    career.pds.action_cooldown.retain(|_, until| *until >= today);
+    for list in career.pds.clues.values_mut() {
+        list.retain(|c| c.d.days_until(today) <= 14);
+    }
+    career.pds.clues.retain(|_, l| !l.is_empty());
 }
 
 /// Scope check used by views.

@@ -547,7 +547,11 @@ export default function OptionsDialog({ onClose, onShortcuts, name }: { onClose:
         </label>
       </section>
       <section>
-        <h3>Developer</h3>
+        <h3>Performance Dynamics &amp; Developer</h3>
+        <label className="check">
+          <input type="checkbox" checked={prefs.pdsNumbers} onChange={(e) => save({ ...prefs, pdsNumbers: e.target.checked })} />
+          Show exact PDS percentage effects and midweek boosted attribute numbers (off by default: qualitative mood midweek, fixture readiness on matchday)
+        </label>
         <label className="check">
           <input type="checkbox" checked={prefs.devStudio} onChange={(e) => save({ ...prefs, devStudio: e.target.checked })} />
           Show the Developer Studio in the menu, under World (every gameplay number, presets and mods, test bench)
