@@ -10,6 +10,7 @@ pub mod assistant;
 pub mod bench;
 pub mod sideline;
 pub mod board;
+pub mod bteams;
 pub mod brands;
 pub mod calendar;
 pub mod chronicle;
@@ -57,6 +58,7 @@ pub mod tv;
 pub mod view;
 pub mod whistle;
 pub mod will;
+pub mod youth;
 
 use std::collections::BTreeMap;
 
@@ -497,6 +499,10 @@ pub struct Career {
     /// National teams: fixtures, competitions, squads and rankings.
     #[serde(default)]
     pub intl: intl::Intl,
+    /// Youth and reserve competitions for every club, and national youth
+    /// teams.
+    #[serde(default)]
+    pub youth: youth::Youth,
     /// European prize money due from today's draws, paid at the end of the day.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub pending_prizes: Vec<(Id, i64)>,
@@ -797,6 +803,7 @@ pub fn new_career(world: &mut World, club_id: Id, seat: Seat) -> Result<Career, 
         sacked: false,
         euro_record: Default::default(),
         intl: Default::default(),
+        youth: Default::default(),
         pending_prizes: Vec::new(),
         market: market::Market::default(),
         recruit: recruit::Recruitment::default(),
@@ -2195,6 +2202,7 @@ fn end_day(world: &mut World, career: &mut Career, pack: &Pack) -> Option<i32> {
     run_draws(world, career, pack);
     euro::settle(world, career);
     span("intl::daily", || intl::daily(world, career, pack));
+    span("youth::daily", || youth::daily(world, career, pack));
 
     // Daily recovery. Only players with something to recover from wake up.
     for p in &world.players {
@@ -2607,6 +2615,11 @@ fn draw_cup_round(world: &World, career: &mut Career, ci: usize, ri: usize, pack
         if !field.contains(e) && world.club(*e).is_some() {
             field.push(*e);
         }
+    }
+    // B teams do not play in their nation's cup (as in Spain, Germany,
+    // Portugal and the Netherlands).
+    if field.iter().filter(|c| !world.is_reserve_club(**c)).count() >= 2 {
+        field.retain(|c| !world.is_reserve_club(*c));
     }
     // The final pairing for a cup that ran out of rounds with more clubs left
     // still plays one round; any extra clubs get byes.

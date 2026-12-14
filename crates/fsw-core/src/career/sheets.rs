@@ -609,6 +609,28 @@ pub(crate) fn national_sheet(
         Some(m) => ai_tactic_for(m, career.season.year),
         None => Tactic::new("4-4-2", Instructions::balanced()),
     };
+    let ai = match coach {
+        Some(m) => {
+            let (risk, flexibility) = ai_temperament(m);
+            crate::matchsim::AiCoach { tactical: m.attributes.tactical.max(1), risk, flexibility, stakes: 0 }
+        }
+        None => crate::matchsim::AiCoach::default(),
+    };
+    squad_sheet(world, career, (name, code, 0), squad_ids, tactic, ai, kit)
+}
+
+/// A side picked from a list of players (a national team, a youth side):
+/// the best eleven for the tactic, the rest on the bench, shirts numbered
+/// in squad order. `who` is the name, short name and club (0 for none).
+pub(crate) fn squad_sheet(
+    world: &World,
+    career: &Career,
+    who: (&str, &str, Id),
+    squad_ids: &[Id],
+    tactic: Tactic,
+    ai: crate::matchsim::AiCoach,
+    kit: (&str, &str),
+) -> TeamSheet {
     let slots = tactic.slots();
     let oop = tactic.oop_slots();
     let squad: Vec<&Player> = squad_ids.iter().filter_map(|id| world.player(*id)).collect();
@@ -631,11 +653,10 @@ pub(crate) fn national_sheet(
         }
     }
     let bench = auto.bench.iter().filter_map(|&id| by_id(id)).enumerate().map(|(i, p)| match_player(p, condition(career, p.id), 12 + i as u8)).collect();
-    // Shirt numbers are the national team's own: 1 to 26 in squad order.
     let mut sheet = TeamSheet {
-        club_id: 0,
-        name: name.to_string(),
-        short_name: code.to_string(),
+        club_id: who.2,
+        name: who.0.to_string(),
+        short_name: who.1.to_string(),
         kit_primary: kit.0.to_string(),
         kit_secondary: kit.1.to_string(),
         formation: tactic.formation.clone(),
@@ -653,15 +674,10 @@ pub(crate) fn national_sheet(
         match_plan: tactic.match_plan.in_use(),
         drill: Default::default(),
         pds: Default::default(),
-        ai: match coach {
-            Some(m) => {
-                let (risk, flexibility) = ai_temperament(m);
-                crate::matchsim::AiCoach { tactical: m.attributes.tactical.max(1), risk, flexibility, stakes: 0 }
-            }
-            None => crate::matchsim::AiCoach::default(),
-        },
+        ai,
         refused_orders: Vec::new(),
     };
+    // Shirt numbers are the side's own: 1 upwards in squad order.
     for p in sheet.starters.iter_mut().chain(sheet.bench.iter_mut()) {
         p.number = squad_ids.iter().position(|id| *id == p.id).map(|k| k as u8 + 1).unwrap_or(p.number);
     }
