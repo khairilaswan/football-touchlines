@@ -32,7 +32,9 @@ const MOVES: usize = 5;
 pub fn pairs(world: &World) -> BTreeMap<Id, Id> {
     let mut out = BTreeMap::new();
     for c in &world.clubs {
-        if !world.is_reserve_club(c.id) {
+        // Only real second teams (Jong Ajax, Benfica B), not feeder clubs
+        // with a parent affiliation.
+        if !c.is_reserve_team() {
             continue;
         }
         if let Some(parent) = world.parent_club(c.id).filter(|p| world.club(*p).is_some_and(|pc| pc.tier < c.tier || pc.tier == 1)) {

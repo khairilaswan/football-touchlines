@@ -2618,8 +2618,9 @@ fn draw_cup_round(world: &World, career: &mut Career, ci: usize, ri: usize, pack
     }
     // B teams do not play in their nation's cup (as in Spain, Germany,
     // Portugal and the Netherlands).
-    if field.iter().filter(|c| !world.is_reserve_club(**c)).count() >= 2 {
-        field.retain(|c| !world.is_reserve_club(*c));
+    let second_team = |id: Id| world.club(id).is_some_and(|c| c.is_reserve_team());
+    if field.iter().filter(|c| !second_team(**c)).count() >= 2 {
+        field.retain(|c| !second_team(*c));
     }
     // The final pairing for a cup that ran out of rounds with more clubs left
     // still plays one round; any extra clubs get byes.
