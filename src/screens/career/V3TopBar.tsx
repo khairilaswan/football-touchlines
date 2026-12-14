@@ -55,6 +55,7 @@ interface V3TopBarProps {
   onDeadlineDay: () => void;
   onReload: () => void;
   onOngoing: (o: Ongoing) => void;
+  onNotify?: (message: string) => void;
 }
 
 /**
@@ -91,6 +92,7 @@ export default function V3TopBar({
   onDeadlineDay,
   onReload,
   onOngoing,
+  onNotify,
 }: V3TopBarProps) {
   const [prefs] = usePrefs();
   const [openMenu, setOpenMenu] = useState<string | null>(null);
@@ -717,7 +719,14 @@ export default function V3TopBar({
           </div>
           {showLocationBar && (
             <div className="v3-loc-slot">
-              <LocationBar refresh={refresh} onChange={onReload} onOpen={() => navigate("schedule")} onOngoing={onOngoing} />
+              <LocationBar
+                refresh={refresh}
+                onChange={onReload}
+                onOpen={() => navigate("schedule")}
+                onOngoing={onOngoing}
+                onGoToMatch={onProceed}
+                onNotify={onNotify}
+              />
             </div>
           )}
         </div>

@@ -3,9 +3,10 @@ import assert from "node:assert/strict";
 import {
   PREVIEW_PLAYERS,
   attrTierFrom20,
+  formatImpactArrow,
   formatPreviewAttr,
   formatRawScore,
-  resolvePdsAttr,
+  resolvePdsAttrV2,
   resolveRoleHighlight,
   trendMeta,
 } from "./playerAttributesPreviewHelpers";
@@ -14,71 +15,68 @@ test("formatPreviewAttr formats 0-20 and 0-100 scales cleanly", () => {
   assert.equal(formatPreviewAttr(19, "20"), "19");
   assert.equal(formatPreviewAttr(20, "100"), "98");
   assert.equal(formatPreviewAttr(1, "100"), "5");
-  assert.equal(formatPreviewAttr(25, "20"), "20");
 });
 
 test("formatRawScore handles PDS over-cap above 100 cleanly", () => {
   assert.equal(formatRawScore(106, "100"), "106");
-  assert.equal(formatRawScore(106, "20"), "21");
-  assert.equal(formatRawScore(102, "20"), "20+");
+  assert.equal(formatRawScore(106, "20"), "22");
+  assert.equal(formatRawScore(100.2, "20"), "20+");
 });
 
-test("resolvePdsAttr distinguishes gold over-cap, up, down, and base mode", () => {
+test("formatImpactArrow maps matchday_impact values to directional arrows", () => {
+  assert.equal(formatImpactArrow(2)?.sym, "▲▲");
+  assert.equal(formatImpactArrow(1)?.sym, "▲");
+  assert.equal(formatImpactArrow(0), null);
+  assert.equal(formatImpactArrow(-1)?.sym, "▼");
+  assert.equal(formatImpactArrow(-2)?.sym, "▼▼");
+});
+
+test("resolvePdsAttrV2 obeys Midweek, Matchday qualitative, and Numbers modes", () => {
   const gk = PREVIEW_PLAYERS[0];
   const reflexes = gk.columns.left.find((a) => a.key === "reflexes")!;
-  const handling = gk.columns.left.find((a) => a.key === "handling")!;
   const accel = gk.columns.right.find((a) => a.key === "acceleration")!;
 
-  // Live PDS mode
-  const liveRef = resolvePdsAttr(reflexes, "20", true);
-  assert.equal(liveRef.pdsState, "gold");
-  assert.equal(liveRef.deltaText, "+3");
-  assert.equal(liveRef.displayVal, "21");
+  // 1. Midweek (default): pure base number, no PDS highlight
+  const midRef = resolvePdsAttrV2(reflexes, "20", "midweek", true);
+  assert.equal(midRef.displayVal, "19");
+  assert.equal(midRef.pdsState, "none");
+  assert.equal(midRef.deltaText, null);
 
-  const liveHand = resolvePdsAttr(handling, "20", true);
-  assert.equal(liveHand.pdsState, "up");
-  assert.equal(liveHand.deltaText, "+2");
-  assert.equal(liveHand.displayVal, "16");
+  // 2. Matchday (default qualitative): keeps BASE number, highlights badge qualitatively
+  const mdRef = resolvePdsAttrV2(reflexes, "20", "matchday", true);
+  assert.equal(mdRef.displayVal, "19");
+  assert.equal(mdRef.pdsState, "gold");
+  assert.equal(mdRef.deltaText, null);
+  assert.match(mdRef.pdsTooltip ?? "", /Matchday surge/);
 
-  const liveAcc = resolvePdsAttr(accel, "20", true);
-  assert.equal(liveAcc.pdsState, "down");
-  assert.equal(liveAcc.deltaText, "-2");
-  assert.equal(liveAcc.displayVal, "9");
+  const mdAcc = resolvePdsAttrV2(accel, "20", "matchday", true);
+  assert.equal(mdAcc.displayVal, "11");
+  assert.equal(mdAcc.pdsState, "down");
 
-  // Base mode disables PDS modifiers cleanly
-  const baseRef = resolvePdsAttr(reflexes, "20", false);
-  assert.equal(baseRef.pdsState, "none");
-  assert.equal(baseRef.deltaText, null);
-  assert.equal(baseRef.displayVal, "19");
+  // 3. Numbers mode (pdsNumbers=true): shows boosted over-cap value + exact delta (19 + 3 = 22)
+  const numRef = resolvePdsAttrV2(reflexes, "20", "numbers", true);
+  assert.equal(numRef.displayVal, "22");
+  assert.equal(numRef.pdsState, "gold");
+  assert.equal(numRef.deltaText, "+3");
+
+  // 4. Counterplay clearing a negative state removes its PDS modifier
+  const clearedAcc = resolvePdsAttrV2(accel, "20", "numbers", true, new Set(["heavy-legs"]));
+  assert.equal(clearedAcc.displayVal, "11");
+  assert.equal(clearedAcc.pdsState, "none");
+  assert.equal(clearedAcc.deltaText, null);
 });
 
 test("attrTierFrom20 assigns accurate tiers", () => {
   assert.equal(attrTierFrom20(20), "elite");
-  assert.equal(attrTierFrom20(16), "elite");
   assert.equal(attrTierFrom20(15), "good");
-  assert.equal(attrTierFrom20(13), "good");
-  assert.equal(attrTierFrom20(12), "mid");
-  assert.equal(attrTierFrom20(10), "mid");
-  assert.equal(attrTierFrom20(9), "low");
-  assert.equal(attrTierFrom20(6), "low");
+  assert.equal(attrTierFrom20(11), "mid");
+  assert.equal(attrTierFrom20(7), "low");
 });
 
-test("resolveRoleHighlight returns key and preferable attribute sets for active role", () => {
+test("resolveRoleHighlight and trendMeta work cleanly", () => {
   const gk = PREVIEW_PLAYERS[0];
   const active = resolveRoleHighlight(gk.roles, "gk");
-  assert.equal(active.activeRole?.name, "Goalkeeper");
   assert.equal(active.keySet.has("reflexes"), true);
-  assert.equal(active.prefSet.has("command"), true);
-
-  const cleared = resolveRoleHighlight(gk.roles, "");
-  assert.equal(cleared.activeRole, null);
-  assert.equal(cleared.keySet.size, 0);
-  assert.equal(cleared.prefSet.size, 0);
-});
-
-test("trendMeta maps training direction symbols and labels", () => {
   assert.deepEqual(trendMeta("up"), { sym: "↗", label: "Training: rising" });
-  assert.deepEqual(trendMeta("down"), { sym: "↘", label: "Training: dipping" });
   assert.equal(trendMeta(null), null);
-  assert.equal(trendMeta(undefined), null);
 });

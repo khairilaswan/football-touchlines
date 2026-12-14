@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from "react";
 import { agendaApi } from "./api";
-import type { AgendaView, Ongoing, Place } from "./types";
+import type { AgendaView, Ongoing, Place, PlaceInfo } from "./types";
 import { COMING_SOON_PLACES, PLACE_TITLE, duration } from "./types";
 import { useMoveGuard } from "./MoveGuard";
+import { evaluateMoveRisk, evaluateWaitRisk, getMatchPillState, getWaitUntilButton } from "./matchdayGuard";
 import "./agenda.css";
 
 const PLACE_GUIDE: Record<Place, { icon: string; who: string; why: string }> = {
@@ -62,12 +63,18 @@ export default function LocationBar({
   onChange,
   onOpen,
   onOngoing,
+  onGoToMatch,
+  onNotify,
 }: {
   refresh: number;
   onChange: () => void;
   onOpen: () => void;
   /** The meeting under way was clicked. */
   onOngoing?: (o: Ongoing) => void;
+  /** Jump straight to today's match (same flow as Continue on matchday). */
+  onGoToMatch?: () => void;
+  /** Surface travel/wait messages and matchday warnings to the career toast. */
+  onNotify?: (message: string) => void;
 }) {
   const [view, setView] = useState<AgendaView | null>(null);
   const [open, setOpen] = useState(false);
@@ -93,32 +100,76 @@ export default function LocationBar({
   const corePlaces = visiblePlaces.filter((p) => !p.situational || p.place === n.place || p.people > 0 || !!p.active_event);
   const quietSituational = visiblePlaces.filter((p) => p.situational && p.place !== n.place && p.people === 0 && !p.active_event);
 
+  const matchPill = getMatchPillState(n.minute, view.match_today, view.coming_up?.[1] === "Match");
+  const waitUntil = getWaitUntilButton(n.minute, view.coming_up, view.match_today);
+
+  const handleGoToMatch = onGoToMatch
+    ? () => {
+        setOpen(false);
+        onGoToMatch();
+      }
+    : undefined;
+
   async function move(place: Place) {
     setError(null);
     try {
       const r = await agendaApi.go(place);
       setView(r.view);
       setOpen(false);
+      if (r.message) onNotify?.(r.message);
       onChange();
     } catch (e) {
       setError(String(e));
     }
   }
 
-  /** Asks first if set in Options, and before walking out of a talk in person. */
-  const go = (place: Place, minutes: number) => {
-    if (!view || place === n.place) return;
+  /** Asks first if set in Options, before walking out of a talk, or if moving risks kick-off. */
+  const go = (p: PlaceInfo) => {
+    if (!view || p.place === n.place) return;
     setOpen(false);
+    const matchRisk = evaluateMoveRisk(view, p);
     moveGuard.guard({
-      question: `Visit ${PLACE_TITLE[place]}?`,
-      detail: `Travelling there takes ${duration(minutes)}.`,
+      question: `Visit ${PLACE_TITLE[p.place]}?`,
+      detail: `Travelling there takes ${duration(p.minutes)}.`,
       move: true,
       inPerson: view.in_person,
-      run: () => move(place),
+      matchRisk,
+      onGoToMatch: handleGoToMatch,
+      run: () => move(p.place),
     });
   };
 
-  const hasEvent = !!(view.ongoing || view.coming_up);
+  async function execWait(minutes: number | null, closePopover: boolean) {
+    setError(null);
+    try {
+      const r = await agendaApi.wait(minutes);
+      setView(r.view);
+      if (closePopover) setOpen(false);
+      if (r.message) onNotify?.(r.message);
+      onChange();
+    } catch (e) {
+      setError(String(e));
+    }
+  }
+
+  const requestWait = (minutes: number | null, closePopover: boolean) => {
+    const matchRisk = evaluateWaitRisk(view, minutes);
+    if (matchRisk) {
+      setOpen(false);
+      moveGuard.guard({
+        question: matchRisk.title,
+        move: false,
+        inPerson: [],
+        matchRisk,
+        onGoToMatch: handleGoToMatch,
+        run: () => execWait(minutes, true),
+      });
+      return;
+    }
+    void execWait(minutes, closePopover);
+  };
+
+  const hasEvent = !!(view.ongoing || matchPill || view.coming_up);
 
   const renderPlaceCard = (p: AgendaView["places"][number], muted?: boolean) => {
     const g = PLACE_GUIDE[p.place];
@@ -128,7 +179,7 @@ export default function LocationBar({
         key={`${p.place}-${p.here_town}`}
         role="menuitem"
         className={`campus-card ${isHere ? "here" : ""} ${muted ? "situational-quiet" : ""}`}
-        onClick={() => go(p.place, p.minutes)}
+        onClick={() => go(p)}
       >
         <span className="campus-icon" aria-hidden>
           {g?.icon ?? "📍"}
@@ -190,6 +241,17 @@ export default function LocationBar({
             <strong>{view.ongoing.title}</strong>
             <span className="event-time">until {view.ongoing.ends}</span>
           </button>
+        ) : matchPill ? (
+          <button
+            className={`event-pill match-pill is-${matchPill.severity}`}
+            onClick={() => (matchPill.actionDirectToMatch && handleGoToMatch ? handleGoToMatch() : onOpen())}
+            data-tip={matchPill.tooltip}
+          >
+            {matchPill.severity !== "normal" && <i className={`event-dot is-${matchPill.severity}`} aria-hidden />}
+            <span className="event-kicker">{matchPill.kicker}</span>
+            <strong>{matchPill.label}</strong>
+            <span className="event-time">{matchPill.timeLabel}</span>
+          </button>
         ) : (
           view.coming_up && (
             <button
@@ -214,6 +276,17 @@ export default function LocationBar({
             </p>
           </div>
 
+          {matchPill && matchPill.severity !== "normal" && (
+            <div className={`where-match-alert is-${matchPill.severity}`} role="status">
+              <span className="small">{matchPill.summary}</span>
+              {handleGoToMatch && (
+                <button type="button" className="small" onClick={handleGoToMatch}>
+                  Go to match
+                </button>
+              )}
+            </div>
+          )}
+
           <div className="campus-list">
             {corePlaces.map((p) => renderPlaceCard(p, false))}
             {quietSituational.length > 0 && (
@@ -233,48 +306,39 @@ export default function LocationBar({
                     key={m}
                     type="button"
                     className="secondary small"
-                    onClick={() => {
-                      setError(null);
-                      void agendaApi
-                        .wait(m)
-                        .then((r) => {
-                          setView(r.view);
-                          onChange();
-                        })
-                        .catch((e) => setError(String(e)));
-                    }}
+                    onClick={() => requestWait(m, false)}
                   >
                     {m < 60 ? `${m}m` : "1h"}
                   </button>
                 ))}
-                {view.coming_up && (
+                {waitUntil && (
                   <button
                     type="button"
-                    className="secondary small"
+                    className={waitUntil.isGoToMatch ? "small" : "secondary small"}
                     onClick={() => {
-                      setError(null);
-                      void agendaApi
-                        .wait(null)
-                        .then((r) => {
-                          setView(r.view);
-                          setOpen(false);
-                          onChange();
-                        })
-                        .catch((e) => setError(String(e)));
+                      if (waitUntil.isGoToMatch && handleGoToMatch) {
+                        handleGoToMatch();
+                      } else {
+                        requestWait(null, true);
+                      }
                     }}
-                    title={`Wait until ${view.coming_up[1]} (${view.coming_up[0]})`}
+                    title={waitUntil.title}
                   >
-                    Until {view.coming_up[0]}
+                    {waitUntil.label}
                   </button>
                 )}
               </div>
             </div>
           )}
 
-          {view.coming_up && (
-            <div className="small where-next">
-              Next scheduled: <strong>{view.coming_up[1]}</strong> at {view.coming_up[0]}
-            </div>
+          {matchPill ? (
+            <div className="small where-next">{matchPill.summary}</div>
+          ) : (
+            view.coming_up && (
+              <div className="small where-next">
+                Next scheduled: <strong>{view.coming_up[1]}</strong> at {view.coming_up[0]}
+              </div>
+            )
           )}
           {view.tonight && <div className="small muted where-next">Tonight: {view.tonight}</div>}
           {view.trip_home && (

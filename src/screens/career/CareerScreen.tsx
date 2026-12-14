@@ -1042,6 +1042,7 @@ export default function CareerScreen({
             onDeadlineDay={() => setDeadlineOpen(true)}
             onReload={reload}
             onOngoing={setOngoing}
+            onNotify={setStepNote}
           />
         ) : (
         <header className="topbar game-header">
@@ -1134,7 +1135,14 @@ export default function CareerScreen({
               <div className="gh-tabs" ref={setTabSlot} />
             )}
             {shell.showLocationBar && (
-              <LocationBar refresh={refresh} onChange={reload} onOpen={() => setTab("schedule")} onOngoing={setOngoing} />
+              <LocationBar
+                refresh={refresh}
+                onChange={reload}
+                onOpen={() => setTab("schedule")}
+                onOngoing={setOngoing}
+                onGoToMatch={proceed}
+                onNotify={setStepNote}
+              />
             )}
           </div>
         </header>
@@ -1142,7 +1150,7 @@ export default function CareerScreen({
         <HeaderSlotProvider value={tabSlot}>
         <main className="content" ref={contentRef}>
           {stepNote && (
-            <div className="step-note" role="status">
+            <div className={`step-note${/warning:/i.test(stepNote) ? " is-warn" : ""}`} role="status">
               <div style={{ display: "grid", gap: 8, flex: 1 }}>
                 <span>{stepNote}</span>
                 {stepKnock && (

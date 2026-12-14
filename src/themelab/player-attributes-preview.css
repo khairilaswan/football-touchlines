@@ -930,6 +930,215 @@
 .pap-pds-key i.up { background: #34d399; }
 .pap-pds-key i.down { background: #f87171; }
 
+/* ---------- Column-Header Matchday Impact Arrow (maps 1:1 to AreaImpact) ---------- */
+.pap-col-head-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.pap-col-impact {
+  font-family: "JetBrains Mono", monospace;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: -0.06em;
+  padding: 1px 5px;
+  border-radius: 4px;
+  line-height: 1.25;
+}
+
+.pap-col-impact.up {
+  color: #6ee7b7;
+  background: rgba(52, 211, 153, 0.16);
+  border: 1px solid rgba(52, 211, 153, 0.36);
+}
+
+.pap-col-impact.down {
+  color: #fca5a5;
+  background: rgba(248, 113, 113, 0.16);
+  border: 1px solid rgba(248, 113, 113, 0.36);
+}
+
+/* ---------- Choice 1: Contextual V4 Briefing Ribbon (Clues + Counterplay) ---------- */
+.pap-ribbon {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
+  padding: 10px 15px;
+  border-radius: 12px;
+  background:
+    linear-gradient(95deg, color-mix(in srgb, var(--pap-a2) 12%, rgba(10, 16, 32, 0.86)) 0%, rgba(9, 14, 28, 0.84) 100%);
+  backdrop-filter: blur(16px) saturate(140%);
+  -webkit-backdrop-filter: blur(16px) saturate(140%);
+  border: 1px solid color-mix(in srgb, var(--pap-a2) 32%, rgba(255, 255, 255, 0.12));
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14);
+}
+
+.pap-ribbon-clue {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: 1 1 360px;
+  min-width: 0;
+}
+
+.pap-ribbon-role {
+  font-size: 10.5px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--pap-a2);
+}
+
+.pap-ribbon-quote {
+  margin: 0;
+  font-size: 13px;
+  color: #e4eaf7;
+  line-height: 1.38;
+  font-style: italic;
+}
+
+.pap-ribbon-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.pap-action-btn {
+  padding: 6px 11px;
+  border-radius: 7px;
+  background: rgba(255, 255, 255, 0.065);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  color: #f3f6fd;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.13s, border-color 0.13s, color 0.13s;
+}
+
+.pap-action-btn:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--pap-a1) 18%, rgba(255, 255, 255, 0.08));
+  border-color: color-mix(in srgb, var(--pap-a1) 60%, rgba(255, 255, 255, 0.25));
+  color: #ffffff;
+}
+
+.pap-action-btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.pap-outcome-note {
+  width: 100%;
+  margin: 2px 0 0;
+  padding-top: 7px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  font-size: 12px;
+  font-weight: 600;
+  color: #6ee7b7;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+/* ---------- Passive Identity States (Card 3 vs Mood Strip) ---------- */
+.pap-passive-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: #b7c3db;
+  padding: 2px 8px;
+  border-radius: 6px;
+  border: 1px dashed rgba(255, 255, 255, 0.2);
+  background: rgba(255, 255, 255, 0.03);
+}
+
+.pap-passive-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 4px;
+}
+
+.pap-passive-card {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: 6px 9px;
+  border-radius: 7px;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px dashed rgba(255, 255, 255, 0.18);
+}
+
+.pap-passive-card strong {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: #e2e8f7;
+}
+
+.pap-passive-card small {
+  font-size: 11px;
+  color: var(--pap-muted);
+  line-height: 1.3;
+}
+
+/* ---------- Choice 2: Bottom V4 Status Row (Fitness | Dynamics w/ Clues & Actions | Plans) ---------- */
+.pap-status-row {
+  display: grid;
+  grid-template-columns: minmax(0, 0.85fr) minmax(0, 1.55fr) minmax(0, 0.85fr);
+  gap: 12px;
+}
+
+.pap-status-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 13px 15px;
+  border-radius: 13px;
+  background:
+    linear-gradient(168deg, rgba(255, 255, 255, 0.055) 0%, transparent 32%),
+    var(--pap-glass);
+  backdrop-filter: blur(18px) saturate(145%);
+  -webkit-backdrop-filter: blur(18px) saturate(145%);
+  border: 1px solid var(--pap-border);
+  box-shadow: inset 0 1px 0 var(--pap-spec);
+}
+
+.pap-status-card.is-highlighted {
+  border-color: color-mix(in srgb, var(--pap-a2) 45%, rgba(255, 255, 255, 0.16));
+}
+
+.pap-status-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.pap-status-headline {
+  font-size: 14px;
+  font-weight: 800;
+  color: #6ee7b7;
+}
+
+.pap-status-body {
+  font-size: 12.5px;
+  color: #cbd5e8;
+  line-height: 1.4;
+}
+
+@media (max-width: 1080px) {
+  .pap-status-row {
+    grid-template-columns: 1fr;
+  }
+}
+
 /* Physical Facts 2-up tiles + Summary */
 .pap-phys-tiles {
   display: grid;

@@ -1,16 +1,48 @@
-export type AttrLayoutVariant = "cards" | "unified";
-export type AttrNumberStyle = "badges" | "clean";
 export type AttrScaleMode = "20" | "100";
 export type AttrTier = "elite" | "good" | "mid" | "low";
 export type TrendKind = "strong-up" | "up" | "down" | "strong-down" | null;
 export type PdsDisplayOption = "clean-badge" | "micro-delta";
 export type PdsBoostState = "none" | "gold" | "up" | "down";
 
-export interface PreviewPdsChip {
+/** The 3 real PDS v2 display regimes driven by `is_matchday` and `prefs.pdsNumbers`. */
+export type PdsPreviewMode = "midweek" | "matchday" | "numbers";
+/** Question 2: Where staff clues & counterplay actions appear. */
+export type CluesPlacement = "ribbon" | "dynamics";
+/** Question 3: Where passive identity states (Armband, Hometown, etc.) appear. */
+export type PassivePlacement = "profile" | "mood-strip";
+
+export interface PreviewPdsState {
   id: string;
   name: string;
   good: boolean;
-  summary: string;
+  team?: boolean;
+  passive: boolean;
+  stacks?: number;
+  cause: string;
+  effect: string;
+  effectQualitative: string;
+  length: string;
+}
+
+export interface PreviewClue {
+  by: string;
+  role: string;
+  text: string;
+}
+
+export interface PreviewCounterplayAction {
+  id: string;
+  label: string;
+  detail: string;
+  targetStateId: string;
+  outcomeText: string;
+}
+
+export interface PreviewAreaImpact {
+  keeping: number;
+  technical: number;
+  mental: number;
+  physical: number;
 }
 
 export interface PreviewAttrEntry {
@@ -18,15 +50,12 @@ export interface PreviewAttrEntry {
   label: string;
   /** Base value on a 1–20 FM scale. */
   val20: number;
-  /**
-   * Optional active PDS modifier on the 1–100 scale (e.g. +10 lifts an attribute
-   * by ~+2 on 1–20; pushing effective > 100 triggers `pds-gold`).
-   */
+  /** Active PDS modifier on the 1–100 scale. */
   pdsDelta100?: number;
-  /** Optional PDS state name explaining the modifier in tooltips. */
+  /** Which state drives this modifier (cleared if counterplay resolves that state). */
+  pdsStateId?: string;
   pdsSource?: string;
   trend?: TrendKind;
-  tip?: string;
 }
 
 export interface PreviewRoleOption {
@@ -77,53 +106,58 @@ export interface PreviewPlayerData {
   traits: string[];
   strengths?: string[];
   weaknesses?: string[];
-  pdsStates: PreviewPdsChip[];
+  pdsStates: PreviewPdsState[];
+  matchdayImpact: PreviewAreaImpact;
+  clues: PreviewClue[];
+  actions: PreviewCounterplayAction[];
   pitchNodes: PreviewPitchNode[];
   roles: PreviewRoleOption[];
   columns: {
     leftTitle: string;
+    leftArea: keyof PreviewAreaImpact;
     left: PreviewAttrEntry[];
     middleTitle: string;
+    middleArea: keyof PreviewAreaImpact;
     middle: PreviewAttrEntry[];
     rightTitle: string;
+    rightArea: keyof PreviewAreaImpact;
     right: PreviewAttrEntry[];
     rightSubTitle?: string;
+    rightSubArea?: keyof PreviewAreaImpact;
     rightSub?: PreviewAttrEntry[];
   };
 }
 
-/**
- * Convert a 1–20 FM base attribute into a 1–100 raw score.
- */
 export function val20To100(val20: number): number {
   const clamped = Math.max(1, Math.min(20, Math.round(val20)));
   return Math.min(99, Math.max(5, Math.round(clamped * 5 - 2)));
 }
 
-/**
- * Convert a 1–20 FM attribute into display text for either 0–20 or 0–100 scale.
- */
 export function formatPreviewAttr(val20: number, scale: AttrScaleMode): string {
   const clamped = Math.max(1, Math.min(20, Math.round(val20)));
   if (scale === "20") return String(clamped);
   return String(val20To100(clamped));
 }
 
-/**
- * Format a raw 1–130 effective score (which may exceed 100 under PDS gold over-cap)
- * for either 0–20 FM or 0–100 scale.
- */
 export function formatRawScore(raw100: number, scale: AttrScaleMode): string {
   if (scale === "100") return String(Math.round(raw100));
   if (raw100 > 100) {
-    const over = Math.max(20, Math.round(raw100 / 5));
+    const over = Math.max(20, Math.round((raw100 + 2) / 5));
     return over > 20 ? `${over}` : "20+";
   }
   const v20 = Math.max(1, Math.min(20, Math.round((raw100 + 2) / 5)));
   return String(v20);
 }
 
-export interface ResolvedPdsAttr {
+export function formatImpactArrow(val: number): { sym: string; tone: "up" | "down"; tip: string } | null {
+  if (val === 0) return null;
+  if (val >= 2) return { sym: "▲▲", tone: "up", tip: "Strong matchday lift" };
+  if (val === 1) return { sym: "▲", tone: "up", tip: "Matchday lift" };
+  if (val <= -2) return { sym: "▼▼", tone: "down", tip: "Heavy matchday drop" };
+  return { sym: "▼", tone: "down", tip: "Matchday dip" };
+}
+
+export interface ResolvedPdsAttrV2 {
   displayVal: string;
   baseVal: string;
   tier: AttrTier;
@@ -133,50 +167,75 @@ export interface ResolvedPdsAttr {
 }
 
 /**
- * Resolve displayed attribute value, tier, PDS badge state (gold/up/down),
- * and micro-delta string cleanly separated from training trend arrows.
+ * Resolves an attribute under PDS v2 rules:
+ * - "midweek": base number, no PDS badge highlight, no delta
+ * - "matchday": base number (no raw inflation!), PDS badge glow (gold/up/down), qualitative tooltip
+ * - "numbers": effective boosted/over-capped number (when showLiveNumbers=true), PDS badge glow, exact delta
  */
-export function resolvePdsAttr(
+export function resolvePdsAttrV2(
   attr: PreviewAttrEntry,
   scale: AttrScaleMode,
-  showPdsLive: boolean,
-): ResolvedPdsAttr {
+  mode: PdsPreviewMode,
+  showLiveNumbers: boolean,
+  clearedStateIds: ReadonlySet<string> = new Set(),
+): ResolvedPdsAttrV2 {
   const base100 = val20To100(attr.val20);
-  const delta100 = showPdsLive ? (attr.pdsDelta100 ?? 0) : 0;
-  const eff100 = Math.max(5, base100 + delta100);
-
   const baseVal = formatRawScore(base100, scale);
-  const displayVal = formatRawScore(eff100, scale);
+  const baseTier = attrTierFrom20(attr.val20);
 
-  const eff20ForTier = eff100 > 100 ? 20 : Math.max(1, Math.min(20, Math.round((eff100 + 2) / 5)));
-  const tier = attrTierFrom20(eff20ForTier);
+  const isCleared = Boolean(attr.pdsStateId && clearedStateIds.has(attr.pdsStateId));
+  const rawDelta100 = isCleared ? 0 : (attr.pdsDelta100 ?? 0);
 
-  if (delta100 === 0) {
+  if (mode === "midweek" || rawDelta100 === 0 || (mode === "numbers" && !showLiveNumbers)) {
     return {
-      displayVal,
+      displayVal: baseVal,
       baseVal,
-      tier,
+      tier: baseTier,
       pdsState: "none",
       deltaText: null,
       pdsTooltip: null,
     };
   }
 
+  const eff100 = Math.max(5, base100 + rawDelta100);
   const pdsState: PdsBoostState =
-    eff100 > 100 ? "gold" : delta100 > 0 ? "up" : "down";
+    eff100 > 100 ? "gold" : rawDelta100 > 0 ? "up" : "down";
+
+  // Matchday (default qualitative PDS v2): keep base number intact, highlight badge qualitatively
+  if (mode === "matchday") {
+    const feel =
+      pdsState === "gold"
+        ? "Matchday surge (peak form)"
+        : pdsState === "up"
+          ? "Matchday lift"
+          : "Matchday dip";
+    const src = attr.pdsSource ? ` · ${attr.pdsSource}` : "";
+    return {
+      displayVal: baseVal,
+      baseVal,
+      tier: baseTier,
+      pdsState,
+      deltaText: null,
+      pdsTooltip: `${feel}${src}`,
+    };
+  }
+
+  // Exact Numbers mode (prefs.pdsNumbers = true): show effective value + exact delta
+  const displayVal = formatRawScore(eff100, scale);
+  const eff20 = Math.max(1, Math.round((eff100 + 2) / 5));
+  const tier = attrTierFrom20(Math.min(20, eff20));
 
   let deltaNum: number;
   if (scale === "100") {
-    deltaNum = Math.round(delta100);
+    deltaNum = Math.round(rawDelta100);
   } else {
-    const rawDiff20 = Math.round(delta100 / 5);
-    deltaNum = rawDiff20 === 0 ? (delta100 > 0 ? 1 : -1) : rawDiff20;
+    const diff20 = eff20 - attr.val20;
+    deltaNum = diff20 === 0 ? (rawDelta100 > 0 ? 1 : -1) : diff20;
   }
   const sign = deltaNum > 0 ? "+" : "";
   const deltaText = `${sign}${deltaNum}`;
-  const stateTag = attr.pdsSource ? ` · ${attr.pdsSource}` : "";
+  const src = attr.pdsSource ? ` · ${attr.pdsSource}` : "";
   const capHint = pdsState === "gold" ? " (Over-cap)" : "";
-  const pdsTooltip = `PDS Live: ${displayVal} (Base ${baseVal}, ${deltaText}${stateTag})${capHint}`;
 
   return {
     displayVal,
@@ -184,14 +243,10 @@ export function resolvePdsAttr(
     tier,
     pdsState,
     deltaText,
-    pdsTooltip,
+    pdsTooltip: `PDS Live: ${displayVal} (Base ${baseVal}, ${deltaText}${src})${capHint}`,
   };
 }
 
-/**
- * Tier thresholds aligned with FM24-style visual hierarchy:
- * 16–20 elite, 13–15 good, 10–12 mid, <=9 low.
- */
 export function attrTierFrom20(val20: number): AttrTier {
   if (val20 >= 16) return "elite";
   if (val20 >= 13) return "good";
@@ -261,13 +316,71 @@ export const PREVIEW_PLAYERS: PreviewPlayerData[] = [
         id: "in-the-zone",
         name: "In the Zone",
         good: true,
-        summary: "3 straight clean sheets lifting shot-stopping & mental sharpness",
+        passive: false,
+        stacks: 2,
+        cause: "3 straight clean sheets",
+        effect: "+12% keeping, +8% mental",
+        effectQualitative: "Sharp reactions & commanding presence",
+        length: "5 days",
       },
       {
         id: "heavy-legs",
         name: "Heavy Legs",
         good: false,
-        summary: "Congested fixture schedule slightly dipping acceleration & strength",
+        passive: false,
+        cause: "3 matches in 8 days",
+        effect: "-8% physical, -6% concentration",
+        effectQualitative: "Slightly sluggish off the mark",
+        length: "3 days",
+      },
+      {
+        id: "armband",
+        name: "Captain's Armband",
+        good: true,
+        passive: true,
+        cause: "Club vice-captain",
+        effect: "+4% leadership & composure",
+        effectQualitative: "Steadies the back line in big moments",
+        length: "Ongoing",
+      },
+      {
+        id: "hometown",
+        name: "Hometown Hero",
+        good: true,
+        passive: true,
+        cause: "Academy graduate",
+        effect: "+5% home match bravery",
+        effectQualitative: "Lifts under home floodlights",
+        length: "Ongoing",
+      },
+    ],
+    matchdayImpact: {
+      keeping: 2,
+      technical: 0,
+      mental: 1,
+      physical: -1,
+    },
+    clues: [
+      {
+        by: "R. Mendes",
+        role: "Goalkeeping Coach",
+        text: "He's seeing the ball like a beachball this week, though his legs looked a touch heavy in yesterday's sharp-turn drills.",
+      },
+    ],
+    actions: [
+      {
+        id: "rest_from_training",
+        label: "Rest from training",
+        detail: "Give him a light recovery session to clear Heavy Legs before kick-off.",
+        targetStateId: "heavy-legs",
+        outcomeText: "Alcaraz appreciated the recovery day — Heavy Legs cleared ahead of matchday.",
+      },
+      {
+        id: "public_backing",
+        label: "Public backing",
+        detail: "Praise his recent clean-sheet streak in the pre-match presser.",
+        targetStateId: "",
+        outcomeText: "Public backing landed well — morale reinforced with zero downside.",
       },
     ],
     pitchNodes: [
@@ -322,29 +435,31 @@ export const PREVIEW_PLAYERS: PreviewPlayerData[] = [
     ],
     columns: {
       leftTitle: "GOALKEEPING",
+      leftArea: "keeping",
       left: [
         { key: "aerial_reach", label: "Aerial reach", val20: 15 },
-        { key: "command", label: "Command of area", val20: 15, pdsDelta100: 10, pdsSource: "In the Zone" },
+        { key: "command", label: "Command of area", val20: 15, pdsDelta100: 10, pdsStateId: "in-the-zone", pdsSource: "In the Zone" },
         { key: "communication", label: "Communication", val20: 13 },
         { key: "eccentricity", label: "Eccentricity", val20: 6 },
         { key: "first_touch", label: "First touch", val20: 11, trend: "up" },
-        { key: "handling", label: "Handling", val20: 14, trend: "up", pdsDelta100: 10, pdsSource: "In the Zone" },
+        { key: "handling", label: "Handling", val20: 14, trend: "up", pdsDelta100: 10, pdsStateId: "in-the-zone", pdsSource: "In the Zone" },
         { key: "kicking", label: "Kicking", val20: 13 },
-        { key: "one_on_ones", label: "One on ones", val20: 18, pdsDelta100: 14, pdsSource: "In the Zone" },
+        { key: "one_on_ones", label: "One on ones", val20: 18, pdsDelta100: 14, pdsStateId: "in-the-zone", pdsSource: "In the Zone" },
         { key: "passing", label: "Passing", val20: 12, trend: "up" },
         { key: "punching", label: "Punching (Tendency)", val20: 7 },
-        { key: "reflexes", label: "Reflexes", val20: 19, pdsDelta100: 13, pdsSource: "In the Zone" },
+        { key: "reflexes", label: "Reflexes", val20: 19, pdsDelta100: 13, pdsStateId: "in-the-zone", pdsSource: "In the Zone" },
         { key: "rushing_out", label: "Rushing Out (Tendency)", val20: 20 },
         { key: "throwing", label: "Throwing", val20: 14 },
         { key: "positioning_gk", label: "Positioning (GK)", val20: 12 },
       ],
       middleTitle: "MENTAL",
+      middleArea: "mental",
       middle: [
         { key: "aggression", label: "Aggression", val20: 7, trend: "up" },
-        { key: "anticipation", label: "Anticipation", val20: 13, pdsDelta100: 10, pdsSource: "In the Zone" },
+        { key: "anticipation", label: "Anticipation", val20: 13, pdsDelta100: 10, pdsStateId: "in-the-zone", pdsSource: "In the Zone" },
         { key: "bravery", label: "Bravery", val20: 16, trend: "down" },
-        { key: "composure", label: "Composure", val20: 14, trend: "up", pdsDelta100: 10, pdsSource: "In the Zone" },
-        { key: "concentration", label: "Concentration", val20: 12, trend: "up", pdsDelta100: -10, pdsSource: "Heavy Legs" },
+        { key: "composure", label: "Composure", val20: 14, trend: "up", pdsDelta100: 10, pdsStateId: "in-the-zone", pdsSource: "In the Zone" },
+        { key: "concentration", label: "Concentration", val20: 12, trend: "up", pdsDelta100: -10, pdsStateId: "heavy-legs", pdsSource: "Heavy Legs" },
         { key: "decisions", label: "Decisions", val20: 13, trend: "down" },
         { key: "determination", label: "Determination", val20: 9, trend: "up" },
         { key: "flair", label: "Flair", val20: 6 },
@@ -356,17 +471,19 @@ export const PREVIEW_PLAYERS: PreviewPlayerData[] = [
         { key: "work_rate", label: "Work rate", val20: 13, trend: "up" },
       ],
       rightTitle: "PHYSICAL",
+      rightArea: "physical",
       right: [
-        { key: "acceleration", label: "Acceleration", val20: 11, trend: "up", pdsDelta100: -10, pdsSource: "Heavy Legs" },
+        { key: "acceleration", label: "Acceleration", val20: 11, trend: "up", pdsDelta100: -10, pdsStateId: "heavy-legs", pdsSource: "Heavy Legs" },
         { key: "agility", label: "Agility", val20: 16, trend: "up" },
         { key: "balance", label: "Balance", val20: 13 },
         { key: "jumping", label: "Jumping", val20: 12, trend: "up" },
         { key: "natural_fitness", label: "Natural fitness", val20: 13, trend: "up" },
         { key: "pace", label: "Pace", val20: 12 },
-        { key: "stamina", label: "Stamina", val20: 12, trend: "up", pdsDelta100: -10, pdsSource: "Heavy Legs" },
-        { key: "strength", label: "Strength", val20: 12, trend: "down", pdsDelta100: -5, pdsSource: "Heavy Legs" },
+        { key: "stamina", label: "Stamina", val20: 12, trend: "up", pdsDelta100: -10, pdsStateId: "heavy-legs", pdsSource: "Heavy Legs" },
+        { key: "strength", label: "Strength", val20: 12, trend: "down", pdsDelta100: -5, pdsStateId: "heavy-legs", pdsSource: "Heavy Legs" },
       ],
       rightSubTitle: "TECHNICAL",
+      rightSubArea: "technical",
       rightSub: [
         { key: "free_kicks", label: "Free kick taking", val20: 11, trend: "up" },
         { key: "penalties", label: "Penalty taking", val20: 10 },
@@ -408,13 +525,60 @@ export const PREVIEW_PLAYERS: PreviewPlayerData[] = [
         id: "hot-streak",
         name: "Hot Streak",
         good: true,
-        summary: "5 goals in 4 games supercharging dribbling, finishing & flair",
+        passive: false,
+        cause: "5 goals in 4 matches",
+        effect: "+14% technical, +10% flair & acceleration",
+        effectQualitative: "Electric confidence in 1v1 duels",
+        length: "6 days",
       },
       {
-        id: "transfer-noise",
+        id: "media-scrutiny",
         name: "Media Scrutiny",
         good: false,
-        summary: "Rival transfer rumours slightly affecting concentration",
+        passive: false,
+        cause: "Rival transfer rumours",
+        effect: "-9% concentration, -5% teamwork",
+        effectQualitative: "Slightly distracted in build-up",
+        length: "4 days",
+      },
+      {
+        id: "contract-year",
+        name: "Contract Year",
+        good: true,
+        passive: true,
+        cause: "Final 12 months on deal",
+        effect: "+6% determination & work rate",
+        effectQualitative: "Playing with an extra edge to prove his worth",
+        length: "Season",
+      },
+    ],
+    matchdayImpact: {
+      keeping: 0,
+      technical: 2,
+      mental: -1,
+      physical: 1,
+    },
+    clues: [
+      {
+        by: "J. Silva",
+        role: "Assistant Manager",
+        text: "Unplayable in 1v1 finishing drills right now, though the newspaper transfer talk has clearly been sitting in the back of his mind.",
+      },
+    ],
+    actions: [
+      {
+        id: "captain_mediation",
+        label: "Captain mediation",
+        detail: "Ask the squad captain to steady him and shut out the transfer noise.",
+        targetStateId: "media-scrutiny",
+        outcomeText: "The captain had a quiet word after training — Media Scrutiny eased.",
+      },
+      {
+        id: "quiet_warning",
+        label: "Quiet word",
+        detail: "Remind him to keep focus strictly on the pitch this weekend.",
+        targetStateId: "media-scrutiny",
+        outcomeText: "Message received — he nodded and doubled down in tactical walkthroughs.",
       },
     ],
     pitchNodes: [
@@ -462,11 +626,12 @@ export const PREVIEW_PLAYERS: PreviewPlayerData[] = [
     ],
     columns: {
       leftTitle: "TECHNICAL",
+      leftArea: "technical",
       left: [
         { key: "corners", label: "Corners", val20: 15 },
         { key: "crossing", label: "Crossing", val20: 16, trend: "up" },
-        { key: "dribbling", label: "Dribbling", val20: 18, trend: "strong-up", pdsDelta100: 16, pdsSource: "Hot Streak" },
-        { key: "finishing", label: "Finishing", val20: 15, trend: "up", pdsDelta100: 10, pdsSource: "Hot Streak" },
+        { key: "dribbling", label: "Dribbling", val20: 18, trend: "strong-up", pdsDelta100: 16, pdsStateId: "hot-streak", pdsSource: "Hot Streak" },
+        { key: "finishing", label: "Finishing", val20: 15, trend: "up", pdsDelta100: 10, pdsStateId: "hot-streak", pdsSource: "Hot Streak" },
         { key: "first_touch", label: "First touch", val20: 17 },
         { key: "free_kicks", label: "Free kick taking", val20: 14 },
         { key: "heading", label: "Heading", val20: 8 },
@@ -475,28 +640,30 @@ export const PREVIEW_PLAYERS: PreviewPlayerData[] = [
         { key: "passing", label: "Passing", val20: 16, trend: "up" },
         { key: "penalties", label: "Penalty taking", val20: 15 },
         { key: "tackling", label: "Tackling", val20: 10 },
-        { key: "technique", label: "Technique", val20: 17, pdsDelta100: 10, pdsSource: "Hot Streak" },
+        { key: "technique", label: "Technique", val20: 17, pdsDelta100: 10, pdsStateId: "hot-streak", pdsSource: "Hot Streak" },
       ],
       middleTitle: "MENTAL",
+      middleArea: "mental",
       middle: [
         { key: "aggression", label: "Aggression", val20: 11 },
         { key: "anticipation", label: "Anticipation", val20: 15, trend: "up" },
         { key: "bravery", label: "Bravery", val20: 13 },
-        { key: "composure", label: "Composure", val20: 16, pdsDelta100: 10, pdsSource: "Hot Streak" },
-        { key: "concentration", label: "Concentration", val20: 14, pdsDelta100: -10, pdsSource: "Media Scrutiny" },
+        { key: "composure", label: "Composure", val20: 16, pdsDelta100: 10, pdsStateId: "hot-streak", pdsSource: "Hot Streak" },
+        { key: "concentration", label: "Concentration", val20: 14, pdsDelta100: -10, pdsStateId: "media-scrutiny", pdsSource: "Media Scrutiny" },
         { key: "decisions", label: "Decisions", val20: 16, trend: "up" },
         { key: "determination", label: "Determination", val20: 17 },
-        { key: "flair", label: "Flair", val20: 17, pdsDelta100: 10, pdsSource: "Hot Streak" },
+        { key: "flair", label: "Flair", val20: 17, pdsDelta100: 10, pdsStateId: "hot-streak", pdsSource: "Hot Streak" },
         { key: "leadership", label: "Leadership", val20: 12 },
         { key: "off_ball", label: "Off ball", val20: 16, trend: "up" },
         { key: "positioning", label: "Positioning", val20: 11 },
-        { key: "teamwork", label: "Teamwork", val20: 16, pdsDelta100: -5, pdsSource: "Media Scrutiny" },
+        { key: "teamwork", label: "Teamwork", val20: 16, pdsDelta100: -5, pdsStateId: "media-scrutiny", pdsSource: "Media Scrutiny" },
         { key: "vision", label: "Vision", val20: 15, trend: "up" },
         { key: "work_rate", label: "Work rate", val20: 16 },
       ],
       rightTitle: "PHYSICAL",
+      rightArea: "physical",
       right: [
-        { key: "acceleration", label: "Acceleration", val20: 18, trend: "up", pdsDelta100: 14, pdsSource: "Hot Streak" },
+        { key: "acceleration", label: "Acceleration", val20: 18, trend: "up", pdsDelta100: 14, pdsStateId: "hot-streak", pdsSource: "Hot Streak" },
         { key: "agility", label: "Agility", val20: 17 },
         { key: "balance", label: "Balance", val20: 16 },
         { key: "jumping", label: "Jumping", val20: 8, trend: "down" },

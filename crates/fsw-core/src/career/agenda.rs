@@ -892,8 +892,8 @@ pub fn go(world: &World, career: &mut Career, to: Place) -> Result<String, Strin
 
 /// Passes time at the player's current location without travelling.
 /// `minutes = Some(m)` waits `m` minutes (stopping early if a scheduled event
-/// starts sooner, and never passing end-of-day); `minutes = None` waits right
-/// up to the next scheduled event today.
+/// or today's match arrival/kick-off starts sooner, and never passing end-of-day);
+/// `minutes = None` waits right up to the next scheduled event or kick-off today.
 pub fn wait(world: &World, career: &mut Career, minutes: Option<u16>) -> Result<String, String> {
     if !active(career) {
         return Err("Only club seats keep a diary.".into());
@@ -904,6 +904,9 @@ pub fn wait(world: &World, career: &mut Career, minutes: Option<u16>) -> Result<
         return Err("The day is already over. Click Continue to move to tomorrow.".into());
     }
     let upcoming = next_today(world, career);
+    let match_ko = match_today(career, career.date)
+        .filter(|f| f.result.is_none() && career.agenda.at_match != Some(f.id))
+        .map(|f| f.ko());
     let target = match minutes {
         Some(m) => {
             let m = m.clamp(5, 240);
@@ -913,10 +916,24 @@ pub fn wait(world: &World, career: &mut Career, minutes: Option<u16>) -> Result<
                     dst = *ev_t;
                 }
             }
+            if let Some(ko) = match_ko {
+                if ko > n.minute && ko < dst {
+                    dst = ko;
+                }
+            }
             dst
         }
         None => match &upcoming {
             Some((ev_t, _)) if *ev_t > n.minute => (*ev_t).min(DAY_END),
+            Some((_, Next::Match(_))) => {
+                if let Some(ko) = match_ko.filter(|&ko| ko > n.minute) {
+                    ko.min(DAY_END)
+                } else if let Some(ko) = match_ko {
+                    return Ok(format!("Kick-off was at {}. Click Continue to go to the match.", clock(ko)));
+                } else {
+                    return Ok(format!("It is already {}.", clock(n.minute)));
+                }
+            }
             Some((ev_t, _)) => return Ok(format!("Your next event is already at {}.", clock(*ev_t))),
             None => return Err("Nothing else is scheduled today.".into()),
         },
@@ -926,15 +943,19 @@ pub fn wait(world: &World, career: &mut Career, minutes: Option<u16>) -> Result<
     }
     let waited = target - n.minute;
     set_minute(career, target);
+    let warn = matchday_travel_warning(world, career);
+    let arrived_at_ko = match_ko.is_some_and(|ko| ko == target);
     let arrived_at_event = upcoming.as_ref().is_some_and(|(ev_t, _)| *ev_t == target);
-    if arrived_at_event {
+    if arrived_at_ko {
+        Ok(format!("You wait {} until kick-off at {}.{warn}", travel::duration(waited), clock(target)))
+    } else if arrived_at_event {
         let ev_title = match &upcoming.unwrap().1 {
             Next::Entry(e) => e.title().to_lowercase(),
-            Next::Match(_) => "match".to_string(),
+            Next::Match(_) => "matchday arrival".to_string(),
         };
-        Ok(format!("You wait {} until your {ev_title} at {}.", travel::duration(waited), clock(target)))
+        Ok(format!("You wait {} until your {ev_title} at {}.{warn}", travel::duration(waited), clock(target)))
     } else {
-        Ok(format!("You wait {} {}. It is {}.", travel::duration(waited), n.place.at_phrase(), clock(target)))
+        Ok(format!("You wait {} {}. It is {}.{warn}", travel::duration(waited), n.place.at_phrase(), clock(target)))
     }
 }
 
@@ -3500,17 +3521,22 @@ pub fn next(world: &mut World, career: &mut Career, pack: &crate::pack::Pack) ->
 /// The next thing today, for the top bar: its time and title.
 pub fn coming_up(world: &World, career: &Career) -> Option<(String, String)> {
     let (t, item) = next_today(world, career)?;
-    let title = match item {
-        Next::Entry(e) => match e.kind {
-            Kind::Trip | Kind::Travel => match entry_town(world, career, &e) {
-                Some(d) => format!("{} ({})", e.kind.title(), d.town),
-                None => e.kind.title().to_string(),
-            },
-            _ => e.kind.title().to_string(),
-        },
-        Next::Match(_) => "Match".to_string(),
-    };
-    Some((clock(t), title))
+    match item {
+        Next::Entry(e) => {
+            let title = match e.kind {
+                Kind::Trip | Kind::Travel => match entry_town(world, career, &e) {
+                    Some(d) => format!("{} ({})", e.kind.title(), d.town),
+                    None => e.kind.title().to_string(),
+                },
+                _ => e.kind.title().to_string(),
+            };
+            Some((clock(t), title))
+        }
+        Next::Match(fid) => {
+            let ko = career.season.fixtures.iter().find(|f| f.id == fid).map(|f| f.ko()).unwrap_or(t);
+            Some((clock(ko), "Match".to_string()))
+        }
+    }
 }
 
 // ------------------------------------------------------------ visits
@@ -4864,6 +4890,33 @@ pub struct PlaceInfo {
     pub active_event: Option<String>,
     /// Helpful status when empty (e.g. "Opens at 08:30", "Only active for pressers & matchdays").
     pub status_hint: Option<String>,
+    /// If there is an unplayed match today, minutes to reach the match stadium from this place.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub minutes_to_match_stadium: Option<u16>,
+}
+
+/// Summary of today's unplayed match for the top bar and proactive matchday guardrails.
+#[derive(Debug, Clone, Serialize)]
+pub struct TodayMatchInfo {
+    pub fixture_id: u32,
+    pub opponent: String,
+    /// Actual kick-off time in minutes after midnight (e.g. 750 = 12:30).
+    pub kickoff_minute: u16,
+    /// Formatted kick-off time ("12:30").
+    pub kickoff: String,
+    /// Matchday arrival time (kick-off minus 60m, e.g. 690 = 11:30).
+    pub arrival_minute: u16,
+    /// Formatted arrival time ("11:30").
+    pub arrival: String,
+    /// Town where today's match is played.
+    pub venue_town: String,
+    pub away: bool,
+    /// Travel minutes to reach today's match stadium from the player's current location.
+    pub travel_to_stadium: u16,
+    /// True if currently at today's match stadium in the match venue town.
+    pub at_stadium: bool,
+    /// True if the player manages the club (presence penalties apply).
+    pub manages: bool,
 }
 
 /// A club the player could visit, with the journey from here.
@@ -4991,6 +5044,8 @@ pub struct AgendaView {
     pub scout_match_here: Option<ScoutMatch>,
     /// True if the player already watched `scout_match_here` today.
     pub scouted_today: bool,
+    /// Today's unplayed club match, if any, for live status and matchday guardrails.
+    pub match_today: Option<TodayMatchInfo>,
 }
 
 /// One routine, explained.
@@ -5701,6 +5756,24 @@ pub fn view(world: &World, career: &mut Career) -> AgendaView {
     } else {
         vec![]
     };
+    let today_fixture = if on {
+        match_today(career, today)
+            .filter(|f| f.result.is_none() && career.agenda.at_match != Some(f.id))
+            .cloned()
+    } else {
+        None
+    };
+    let home_spot = home(world, career);
+    let match_venue_spot = today_fixture.as_ref().map(|f| venue(world, career, f));
+    let travel_from_to_match = |from_spot: &Spot, from_place: Place| -> Option<u16> {
+        let mv = match_venue_spot.as_ref()?;
+        let j = travel::journey(from_spot, mv);
+        if j.mode == Mode::Local && from_spot.town == mv.town {
+            Some(local_minutes(from_place, Place::Stadium))
+        } else {
+            Some(j.minutes)
+        }
+    };
     let mut places: Vec<PlaceInfo> = Vec::new();
     if let Some(a) = n.away.clone() {
         for p in Place::AWAY {
@@ -5717,6 +5790,7 @@ pub fn view(world: &World, career: &mut Career) -> AgendaView {
                 situational: p.situational(),
                 active_event,
                 status_hint,
+                minutes_to_match_stadium: travel_from_to_match(&a, p),
             });
         }
     }
@@ -5743,6 +5817,7 @@ pub fn view(world: &World, career: &mut Career) -> AgendaView {
             situational: p.situational(),
             active_event,
             status_hint,
+            minutes_to_match_stadium: travel_from_to_match(&home_spot, p),
         });
     }
     let mut planned: Vec<&Entry> = career.agenda.entries.iter().collect();
@@ -5861,6 +5936,33 @@ pub fn view(world: &World, career: &mut Career) -> AgendaView {
         None
     };
     let scouted_today = scout_match_here.as_ref().is_some_and(|m| career.agenda.at_match == Some(m.fixture_id));
+    let match_today_info = today_fixture.as_ref().map(|f| {
+        let opp_id = if f.home == career.club_id { f.away } else { f.home };
+        let opponent = world.club(opp_id).map(|c| c.name.clone()).unwrap_or_else(|| "today's opponents".into());
+        let ko = f.ko();
+        let arrival_minute = ko.saturating_sub(60);
+        let v = match_venue_spot.clone().unwrap_or_else(|| venue(world, career, f));
+        let here_spot = n.away.as_ref().unwrap_or(&home_spot);
+        let at_stadium = n.place == Place::Stadium && here_spot.town == v.town;
+        let travel_to_stadium = if at_stadium {
+            0
+        } else {
+            travel_from_to_match(here_spot, n.place).unwrap_or(0)
+        };
+        TodayMatchInfo {
+            fixture_id: f.id,
+            opponent,
+            kickoff_minute: ko,
+            kickoff: clock(ko),
+            arrival_minute,
+            arrival: clock(arrival_minute),
+            venue_town: v.town,
+            away: f.home != career.club_id,
+            travel_to_stadium,
+            at_stadium,
+            manages: career.manages(career.club_id),
+        }
+    });
     AgendaView {
         active: on,
         now: n,
@@ -5896,6 +5998,7 @@ pub fn view(world: &World, career: &mut Career) -> AgendaView {
         start_places: START_PLACES.to_vec(),
         scout_match_here,
         scouted_today,
+        match_today: match_today_info,
     }
 }
 

@@ -184,6 +184,31 @@ export interface PlaceInfo {
   active_event: string | null;
   /** Helpful status when empty (e.g. "Opens at 08:30"). */
   status_hint: string | null;
+  /** If there is an unplayed match today, minutes to reach the match stadium from this place. */
+  minutes_to_match_stadium?: number | null;
+}
+
+/** Summary of today's unplayed match for live top-bar status and matchday guardrails. */
+export interface TodayMatchInfo {
+  fixture_id: number;
+  opponent: string;
+  /** Actual kick-off time in minutes after midnight (e.g. 750 = 12:30). */
+  kickoff_minute: number;
+  /** Formatted kick-off clock ("12:30"). */
+  kickoff: string;
+  /** Matchday arrival time (kick-off minus 60m, e.g. 690 = 11:30). */
+  arrival_minute: number;
+  /** Formatted arrival clock ("11:30"). */
+  arrival: string;
+  /** Town where today's match is played. */
+  venue_town: string;
+  away: boolean;
+  /** Travel minutes to reach today's match stadium from the player's current location. */
+  travel_to_stadium: number;
+  /** True if currently at today's match stadium in the match venue town. */
+  at_stadium: boolean;
+  /** True if the player manages the club (late/absent penalties apply). */
+  manages: boolean;
 }
 
 export interface PersonHere {
@@ -355,6 +380,8 @@ export interface AgendaView {
   /** Live match at the away stadium the player is currently visiting. */
   scout_match_here: ScoutMatch | null;
   scouted_today: boolean;
+  /** Today's unplayed club match, if any, for live status and proactive guardrails. */
+  match_today?: TodayMatchInfo | null;
 }
 
 export interface TimeOption {

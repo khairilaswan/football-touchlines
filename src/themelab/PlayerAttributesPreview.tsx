@@ -1,14 +1,17 @@
 import { useMemo, useState, type CSSProperties } from "react";
 import {
   PREVIEW_PLAYERS,
-  attrTierFrom20,
-  formatPreviewAttr,
-  resolvePdsAttr,
+  formatImpactArrow,
+  resolvePdsAttrV2,
   resolveRoleHighlight,
   trendMeta,
   type AttrScaleMode,
+  type CluesPlacement,
+  type PassivePlacement,
   type PdsDisplayOption,
+  type PdsPreviewMode,
   type PreviewAttrEntry,
+  type PreviewCounterplayAction,
 } from "./playerAttributesPreviewHelpers";
 import "./player-attributes-preview.css";
 
@@ -59,13 +62,21 @@ function MiniStars({ value }: { value: number }) {
 export default function PlayerAttributesPreview({
   ratingScale = "20",
 }: PlayerAttributesPreviewProps) {
-  // Locked default: 3 Glass Cards + Recessed Badges
+  // Interactive toggles for all 3 PDS v2 brainstorm questions
+  const [pdsMode, setPdsMode] = useState<PdsPreviewMode>("matchday");
   const [pdsOption, setPdsOption] = useState<PdsDisplayOption>("clean-badge");
-  const [showPdsLive, setShowPdsLive] = useState<boolean>(true);
-  const [viewMode, setViewMode] = useState<"v4" | "before">("v4");
+  const [showLiveNumbers, setShowLiveNumbers] = useState<boolean>(true);
+  const [cluesPlacement, setCluesPlacement] = useState<CluesPlacement>("ribbon");
+  const [passivePlacement, setPassivePlacement] = useState<PassivePlacement>("profile");
+
   const [playerId, setPlayerId] = useState<string>(PREVIEW_PLAYERS[0].id);
   const [activeRoleId, setActiveRoleId] = useState<string>(PREVIEW_PLAYERS[0].roles[0].id);
   const [localScale, setLocalScale] = useState<AttrScaleMode>("20");
+
+  // Interactive counterplay state (cooldown + cleared negative state + feedback)
+  const [usedActions, setUsedActions] = useState<Set<string>>(new Set());
+  const [clearedStates, setClearedStates] = useState<Set<string>>(new Set());
+  const [outcomeText, setOutcomeText] = useState<string | null>(null);
 
   const [lastPropScale, setLastPropScale] = useState<AttrScaleMode>(ratingScale);
   if (ratingScale !== lastPropScale) {
@@ -83,17 +94,80 @@ export default function PlayerAttributesPreview({
     [player.roles, activeRoleId],
   );
 
+  const activeMoodStates = useMemo(
+    () => player.pdsStates.filter((s) => !s.passive && !clearedStates.has(s.id)),
+    [player.pdsStates, clearedStates],
+  );
+
+  const passiveStates = useMemo(
+    () => player.pdsStates.filter((s) => s.passive),
+    [player.pdsStates],
+  );
+
   function handleSelectPlayer(nextId: string) {
     setPlayerId(nextId);
     const nextPlayer = PREVIEW_PLAYERS.find((p) => p.id === nextId);
     setActiveRoleId(nextPlayer?.roles[0]?.id ?? "");
+    setUsedActions(new Set());
+    setClearedStates(new Set());
+    setOutcomeText(null);
+  }
+
+  function handleRunCounterplay(act: PreviewCounterplayAction) {
+    setUsedActions((prev) => new Set(prev).add(act.id));
+    if (act.targetStateId) {
+      setClearedStates((prev) => new Set(prev).add(act.targetStateId));
+    }
+    setOutcomeText(act.outcomeText);
+  }
+
+  function handleResetCounterplay() {
+    setUsedActions(new Set());
+    setClearedStates(new Set());
+    setOutcomeText(null);
+  }
+
+  const showMatchdayArrows = pdsMode === "matchday" || (pdsMode === "numbers" && showLiveNumbers);
+
+  function renderColHeader(
+    title: string,
+    area: keyof typeof player.matchdayImpact,
+    isSub = false,
+  ) {
+    const rawImpact = player.matchdayImpact[area];
+    // If counterplay cleared the negative state driving a physical/mental dip, reflect that live!
+    const effectiveImpact =
+      rawImpact < 0 && activeMoodStates.every((s) => s.good) ? 0 : rawImpact;
+    const arrow = showMatchdayArrows ? formatImpactArrow(effectiveImpact) : null;
+
+    return (
+      <h4 className={isSub ? "sub" : undefined}>
+        <span className="pap-col-head-left">
+          <span>{title}</span>
+          {arrow && (
+            <span
+              className={`pap-col-impact ${arrow.tone}`}
+              data-tip={`${title}: ${arrow.tip}`}
+            >
+              {arrow.sym}
+            </span>
+          )}
+        </span>
+      </h4>
+    );
   }
 
   function renderV4Row(attr: PreviewAttrEntry) {
     const isKey = keySet.has(attr.key);
     const isPref = !isKey && prefSet.has(attr.key);
     const trend = trendMeta(attr.trend);
-    const resolved = resolvePdsAttr(attr, localScale, showPdsLive);
+    const resolved = resolvePdsAttrV2(
+      attr,
+      localScale,
+      pdsMode,
+      showLiveNumbers,
+      clearedStates,
+    );
 
     const tipParts = [attr.label];
     if (isKey) tipParts.push("Key attribute");
@@ -104,6 +178,9 @@ export default function PlayerAttributesPreview({
     const pdsBadgeCls =
       resolved.pdsState !== "none" ? `pds-${resolved.pdsState}` : "";
 
+    const showMicroDelta =
+      pdsMode === "numbers" && showLiveNumbers && pdsOption === "micro-delta";
+
     return (
       <div
         key={attr.key}
@@ -112,7 +189,7 @@ export default function PlayerAttributesPreview({
       >
         <span className="pap-attr-name">{attr.label}</span>
         <span className="pap-attr-right">
-          {/* Training arrow lane — cleanly decoupled from live PDS state */}
+          {/* Pure training arrow lane — never conflated with PDS */}
           <span
             className={`pap-trend-slot ${attr.trend ?? ""}`}
             aria-label={trend?.label}
@@ -120,8 +197,8 @@ export default function PlayerAttributesPreview({
             {trend?.sym ?? ""}
           </span>
 
-          {/* Option B: inline micro-delta next to PDS-affected badges */}
-          {pdsOption === "micro-delta" && showPdsLive && (
+          {/* Option B micro-delta (only in Exact Numbers mode) */}
+          {showMicroDelta && (
             <span
               className={`pap-pds-delta pds-${resolved.pdsState}`}
               aria-hidden={resolved.deltaText === null}
@@ -130,7 +207,7 @@ export default function PlayerAttributesPreview({
             </span>
           )}
 
-          {/* Recessed numeric badge (shows tier normally, or gold/up/down under PDS) */}
+          {/* Recessed numeric badge */}
           <span className={`pap-attr-num tier-${resolved.tier} ${pdsBadgeCls}`}>
             {resolved.displayVal}
           </span>
@@ -159,55 +236,66 @@ export default function PlayerAttributesPreview({
     ];
   }, [player, localScale]);
 
+  const goodCount = activeMoodStates.filter((s) => s.good).length;
+  const badCount = activeMoodStates.filter((s) => !s.good).length;
+
   return (
     <div
       className="pap-shell"
       data-testid="player-attributes-preview"
       style={{ "--pap-club": player.clubPrimary } as CSSProperties}
     >
-      {/* Top Interactive Comparison Bar */}
+      {/* Top Interactive Comparison Bar covering all 3 PDS v2 Brainstorm Questions */}
       <div className="pap-bar">
         <div className="pap-bar-title">
-          <h1>Player Attributes — V4 + PDS Preview</h1>
+          <h1>Player Profile — PDS v2 + V4 Options Preview</h1>
           <p>
-            Default locked to 3 Glass Cards &amp; Recessed Badges · Compare PDS Option A vs Option B and flip Live/Base inside the card.
+            3 Glass Cards &amp; Recessed Badges · Test all 3 PDS v2 regimes, Clues &amp; Counterplay placement, and Passive states placement.
           </p>
         </div>
 
         <div className="pap-controls">
           <div className="pap-ctrl-group">
-            <span className="pap-ctrl-label">View</span>
-            <div className="pap-seg" role="group" aria-label="Redesign versus current view">
+            <span className="pap-ctrl-label">1. PDS Mode</span>
+            <div className="pap-seg" role="group" aria-label="PDS v2 display mode">
               <button
                 type="button"
-                className={viewMode === "v4" ? "is-active" : ""}
-                aria-pressed={viewMode === "v4"}
-                onClick={() => setViewMode("v4")}
+                className={pdsMode === "midweek" ? "is-active" : ""}
+                aria-pressed={pdsMode === "midweek"}
+                onClick={() => setPdsMode("midweek")}
               >
-                V4 Redesign
+                Midweek
               </button>
               <button
                 type="button"
-                className={viewMode === "before" ? "is-active" : ""}
-                aria-pressed={viewMode === "before"}
-                onClick={() => setViewMode("before")}
+                className={pdsMode === "matchday" ? "is-active" : ""}
+                aria-pressed={pdsMode === "matchday"}
+                onClick={() => setPdsMode("matchday")}
               >
-                Current (Before)
+                Matchday
+              </button>
+              <button
+                type="button"
+                className={pdsMode === "numbers" ? "is-active" : ""}
+                aria-pressed={pdsMode === "numbers"}
+                onClick={() => setPdsMode("numbers")}
+              >
+                PDS Numbers On
               </button>
             </div>
           </div>
 
-          {viewMode === "v4" && (
+          {pdsMode === "numbers" && (
             <div className="pap-ctrl-group">
-              <span className="pap-ctrl-label">1. PDS Style</span>
-              <div className="pap-seg" role="group" aria-label="PDS badge display option">
+              <span className="pap-ctrl-label">Delta</span>
+              <div className="pap-seg" role="group" aria-label="Numeric PDS badge style">
                 <button
                   type="button"
                   className={pdsOption === "clean-badge" ? "is-active" : ""}
                   aria-pressed={pdsOption === "clean-badge"}
                   onClick={() => setPdsOption("clean-badge")}
                 >
-                  Option A · Clean Badges
+                  Clean Badges
                 </button>
                 <button
                   type="button"
@@ -215,11 +303,55 @@ export default function PlayerAttributesPreview({
                   aria-pressed={pdsOption === "micro-delta"}
                   onClick={() => setPdsOption("micro-delta")}
                 >
-                  Option B · Micro Delta
+                  Micro Delta
                 </button>
               </div>
             </div>
           )}
+
+          <div className="pap-ctrl-group">
+            <span className="pap-ctrl-label">2. Clues &amp; Actions</span>
+            <div className="pap-seg" role="group" aria-label="Clues and counterplay placement">
+              <button
+                type="button"
+                className={cluesPlacement === "ribbon" ? "is-active" : ""}
+                aria-pressed={cluesPlacement === "ribbon"}
+                onClick={() => setCluesPlacement("ribbon")}
+              >
+                Choice 1 · Top Ribbon
+              </button>
+              <button
+                type="button"
+                className={cluesPlacement === "dynamics" ? "is-active" : ""}
+                aria-pressed={cluesPlacement === "dynamics"}
+                onClick={() => setCluesPlacement("dynamics")}
+              >
+                Choice 2 · Dynamics Card
+              </button>
+            </div>
+          </div>
+
+          <div className="pap-ctrl-group">
+            <span className="pap-ctrl-label">3. Passive States</span>
+            <div className="pap-seg" role="group" aria-label="Passive states placement">
+              <button
+                type="button"
+                className={passivePlacement === "profile" ? "is-active" : ""}
+                aria-pressed={passivePlacement === "profile"}
+                onClick={() => setPassivePlacement("profile")}
+              >
+                In Profile Card
+              </button>
+              <button
+                type="button"
+                className={passivePlacement === "mood-strip" ? "is-active" : ""}
+                aria-pressed={passivePlacement === "mood-strip"}
+                onClick={() => setPassivePlacement("mood-strip")}
+              >
+                In Mood Strip
+              </button>
+            </div>
+          </div>
 
           <div className="pap-ctrl-group">
             <span className="pap-ctrl-label">Player</span>
@@ -265,455 +397,535 @@ export default function PlayerAttributesPreview({
 
         <div className="pap-hero-right">
           <div className="pap-hero-stat">
-            <small>Contract</small>
-            <strong>Jun 2029</strong>
+            <small>PDS Mode</small>
+            <strong className="is-accent">
+              {pdsMode === "midweek"
+                ? "Midweek"
+                : pdsMode === "matchday"
+                  ? "Matchday"
+                  : "Numbers On"}
+            </strong>
           </div>
           <div className="pap-hero-stat">
             <small>Est. Value</small>
-            <strong className="is-accent">{player.isGk ? "£48.5m" : "£92.0m"}</strong>
+            <strong>{player.isGk ? "£48.5m" : "£92.0m"}</strong>
           </div>
           <div className="pap-hero-stat">
-            <small>Status</small>
-            <strong>First-Team</strong>
+            <small>Contract</small>
+            <strong>Jun 2029</strong>
           </div>
         </div>
       </div>
 
-      {/* Main Preview Stage (Default: 3 Glass Cards + Recessed Badges) */}
-      {viewMode === "v4" ? (
-        <section
-          className="pap-stage layout-cards num-badges"
-          data-testid="pap-v4-stage"
-          aria-label="V4 Player Attributes Layout"
-        >
-          {/* Card 1: Positions & Role Suitability */}
-          <div className="pap-card">
-            <div className="pap-card-head">
-              <span className="pap-kicker">Positions</span>
-              <span className="pap-kicker-muted">{player.posCode} Natural</span>
-            </div>
+      {/* Choice 1: Slim Contextual V4 Briefing Ribbon (Staff Clues + Counterplay Actions) */}
+      {cluesPlacement === "ribbon" && (
+        <section className="pap-ribbon" aria-label="Staff briefing and counterplay actions">
+          <div className="pap-ribbon-clue">
+            <span className="pap-ribbon-role">
+              Staff Observation · {player.clues[0].role} ({player.clues[0].by})
+            </span>
+            <p className="pap-ribbon-quote">&ldquo;{player.clues[0].text}&rdquo;</p>
+          </div>
 
-            <div className="pap-pitch" aria-label="Positional familiarity pitch">
-              <svg
-                className="pap-pitch-svg"
-                viewBox="0 0 200 118"
-                preserveAspectRatio="none"
-                aria-hidden="true"
-              >
-                <rect
-                  x="6"
-                  y="6"
-                  width="188"
-                  height="106"
-                  fill="none"
-                  stroke="rgba(255,255,255,0.24)"
-                  strokeWidth="1.2"
-                />
-                <line
-                  x1="100"
-                  y1="6"
-                  x2="100"
-                  y2="112"
-                  stroke="rgba(255,255,255,0.22)"
-                  strokeWidth="1.1"
-                />
-                <circle
-                  cx="100"
-                  cy="59"
-                  r="16"
-                  fill="none"
-                  stroke="rgba(255,255,255,0.22)"
-                  strokeWidth="1.1"
-                />
-                <circle cx="100" cy="59" r="1.8" fill="rgba(255,255,255,0.35)" />
-                <rect
-                  x="6"
-                  y="26"
-                  width="28"
-                  height="66"
-                  fill="none"
-                  stroke="rgba(255,255,255,0.22)"
-                  strokeWidth="1.1"
-                />
-                <rect
-                  x="6"
-                  y="43"
-                  width="10"
-                  height="32"
-                  fill="none"
-                  stroke="rgba(255,255,255,0.22)"
-                  strokeWidth="1.1"
-                />
-                <rect
-                  x="166"
-                  y="26"
-                  width="28"
-                  height="66"
-                  fill="none"
-                  stroke="rgba(255,255,255,0.22)"
-                  strokeWidth="1.1"
-                />
-                <rect
-                  x="184"
-                  y="43"
-                  width="10"
-                  height="32"
-                  fill="none"
-                  stroke="rgba(255,255,255,0.22)"
-                  strokeWidth="1.1"
-                />
-              </svg>
-
-              {player.pitchNodes.map((node) => (
-                <span
-                  key={node.pos}
-                  className={`pap-pitch-node ${node.level}`}
-                  style={{ left: `${node.x}%`, top: `${node.y}%` }}
-                  data-tip={`${node.label} (${node.pos}) · Suitability ${node.suitability}%`}
+          <div className="pap-ribbon-actions">
+            {player.actions.map((act) => {
+              const onCooldown = usedActions.has(act.id);
+              return (
+                <button
+                  key={act.id}
+                  type="button"
+                  className="pap-action-btn"
+                  disabled={onCooldown}
+                  data-tip={onCooldown ? "Recently taken — on cooldown" : act.detail}
+                  onClick={() => handleRunCounterplay(act)}
                 >
-                  {node.pos}
-                </span>
-              ))}
-            </div>
+                  {onCooldown ? `${act.label} ✓` : act.label}
+                </button>
+              );
+            })}
+          </div>
 
-            <div className="pap-pitch-caption">
-              <span>{player.posFull}</span>
-              {player.alsoPositions && (
-                <small>Also: {player.alsoPositions.join(", ")}</small>
+          {outcomeText && (
+            <div className="pap-outcome-note" role="status">
+              <span>{outcomeText}</span>
+              <button
+                type="button"
+                className="pap-clear-btn"
+                onClick={handleResetCounterplay}
+              >
+                Reset demo
+              </button>
+            </div>
+          )}
+        </section>
+      )}
+
+      {/* Main 3 Glass Cards Stage (Default locked: 3 Glass Cards + Recessed Badges) */}
+      <section
+        className="pap-stage layout-cards num-badges"
+        data-testid="pap-v4-stage"
+        aria-label="V4 Player Attributes Layout"
+      >
+        {/* Card 1: Positions & Role Suitability */}
+        <div className="pap-card">
+          <div className="pap-card-head">
+            <span className="pap-kicker">Positions</span>
+            <span className="pap-kicker-muted">{player.posCode} Natural</span>
+          </div>
+
+          <div className="pap-pitch" aria-label="Positional familiarity pitch">
+            <svg
+              className="pap-pitch-svg"
+              viewBox="0 0 200 118"
+              preserveAspectRatio="none"
+              aria-hidden="true"
+            >
+              <rect
+                x="6"
+                y="6"
+                width="188"
+                height="106"
+                fill="none"
+                stroke="rgba(255,255,255,0.24)"
+                strokeWidth="1.2"
+              />
+              <line
+                x1="100"
+                y1="6"
+                x2="100"
+                y2="112"
+                stroke="rgba(255,255,255,0.22)"
+                strokeWidth="1.1"
+              />
+              <circle
+                cx="100"
+                cy="59"
+                r="16"
+                fill="none"
+                stroke="rgba(255,255,255,0.22)"
+                strokeWidth="1.1"
+              />
+              <circle cx="100" cy="59" r="1.8" fill="rgba(255,255,255,0.35)" />
+              <rect
+                x="6"
+                y="26"
+                width="28"
+                height="66"
+                fill="none"
+                stroke="rgba(255,255,255,0.22)"
+                strokeWidth="1.1"
+              />
+              <rect
+                x="6"
+                y="43"
+                width="10"
+                height="32"
+                fill="none"
+                stroke="rgba(255,255,255,0.22)"
+                strokeWidth="1.1"
+              />
+              <rect
+                x="166"
+                y="26"
+                width="28"
+                height="66"
+                fill="none"
+                stroke="rgba(255,255,255,0.22)"
+                strokeWidth="1.1"
+              />
+              <rect
+                x="184"
+                y="43"
+                width="10"
+                height="32"
+                fill="none"
+                stroke="rgba(255,255,255,0.22)"
+                strokeWidth="1.1"
+              />
+            </svg>
+
+            {player.pitchNodes.map((node) => (
+              <span
+                key={node.pos}
+                className={`pap-pitch-node ${node.level}`}
+                style={{ left: `${node.x}%`, top: `${node.y}%` }}
+                data-tip={`${node.label} (${node.pos}) · Suitability ${node.suitability}%`}
+              >
+                {node.pos}
+              </span>
+            ))}
+          </div>
+
+          <div className="pap-pitch-caption">
+            <span>{player.posFull}</span>
+            {player.alsoPositions && (
+              <small>Also: {player.alsoPositions.join(", ")}</small>
+            )}
+          </div>
+
+          <div className="pap-roles">
+            <div className="pap-subhead-row">
+              <h3 className="pap-subhead">Role &amp; Suitability</h3>
+              {activeRole && (
+                <button
+                  type="button"
+                  className="pap-clear-btn"
+                  onClick={() => setActiveRoleId("")}
+                >
+                  Clear
+                </button>
               )}
             </div>
 
-            <div className="pap-roles">
-              <div className="pap-subhead-row">
-                <h3 className="pap-subhead">Role &amp; Suitability</h3>
-                {activeRole && (
-                  <button
-                    type="button"
-                    className="pap-clear-btn"
-                    onClick={() => setActiveRoleId("")}
-                  >
-                    Clear
-                  </button>
-                )}
-              </div>
+            {player.roles.map((r) => {
+              const isActive = activeRoleId === r.id;
+              return (
+                <button
+                  key={r.id}
+                  type="button"
+                  className={`pap-role-btn ${isActive ? "is-active" : ""}`}
+                  aria-pressed={isActive}
+                  onClick={() => setActiveRoleId(isActive ? "" : r.id)}
+                >
+                  <MiniStars value={r.stars} />
+                  <span className="pap-role-name">{r.name}</span>
+                  <span className="pap-role-pct">{r.suitability}%</span>
+                </button>
+              );
+            })}
 
-              {player.roles.map((r) => {
-                const isActive = activeRoleId === r.id;
-                return (
-                  <button
-                    key={r.id}
-                    type="button"
-                    className={`pap-role-btn ${isActive ? "is-active" : ""}`}
-                    aria-pressed={isActive}
-                    onClick={() => setActiveRoleId(isActive ? "" : r.id)}
-                  >
-                    <MiniStars value={r.stars} />
-                    <span className="pap-role-name">{r.name}</span>
-                    <span className="pap-role-pct">{r.suitability}%</span>
-                  </button>
-                );
-              })}
+            {activeRole && (
+              <p className="pap-role-desc">{activeRole.description}</p>
+            )}
+          </div>
+        </div>
 
+        {/* Card 2: Three-Column Attribute Sheet */}
+        <div className="pap-card">
+          <div className="pap-card-head">
+            <span className="pap-kicker">
+              Attributes{activeRole ? ` · ${activeRole.name}` : ""}
+            </span>
+
+            <div className="pap-attr-head-right">
               {activeRole && (
-                <p className="pap-role-desc">{activeRole.description}</p>
+                <div className="pap-legend" aria-label="Role highlight legend">
+                  <span className="pap-legend-item">
+                    <i className="pap-legend-swatch key" />
+                    Key
+                  </span>
+                  <span className="pap-legend-item">
+                    <i className="pap-legend-swatch pref" />
+                    Preferable
+                  </span>
+                </div>
+              )}
+
+              {/* Live / Base toggle only appears when Exact PDS Numbers pref is enabled */}
+              {pdsMode === "numbers" && activeMoodStates.length > 0 && (
+                <div
+                  className="pap-pds-toggle"
+                  role="group"
+                  aria-label="Toggle live PDS numbers versus base attributes"
+                >
+                  <button
+                    type="button"
+                    className={showLiveNumbers ? "is-active" : ""}
+                    aria-pressed={showLiveNumbers}
+                    onClick={() => setShowLiveNumbers(true)}
+                  >
+                    Live (PDS · {activeMoodStates.length})
+                  </button>
+                  <button
+                    type="button"
+                    className={!showLiveNumbers ? "is-active" : ""}
+                    aria-pressed={!showLiveNumbers}
+                    onClick={() => setShowLiveNumbers(false)}
+                  >
+                    Base
+                  </button>
+                </div>
               )}
             </div>
           </div>
 
-          {/* Card 2: Three-Column Attribute Sheet with Live PDS Toggle */}
-          <div className="pap-card">
-            <div className="pap-card-head">
-              <span className="pap-kicker">
-                Attributes{activeRole ? ` · ${activeRole.name}` : ""}
-              </span>
-
-              <div className="pap-attr-head-right">
-                {activeRole && (
-                  <div className="pap-legend" aria-label="Role highlight legend">
-                    <span className="pap-legend-item">
-                      <i className="pap-legend-swatch key" />
-                      Key
-                    </span>
-                    <span className="pap-legend-item">
-                      <i className="pap-legend-swatch pref" />
-                      Preferable
-                    </span>
-                  </div>
-                )}
-
-                {player.pdsStates.length > 0 && (
-                  <div
-                    className="pap-pds-toggle"
-                    role="group"
-                    aria-label="Toggle live PDS modifiers versus base attributes"
+          {/* Active Mood Strip (adapts across Midweek / Matchday / Numbers + Passive placement) */}
+          {(activeMoodStates.length > 0 ||
+            (passivePlacement === "mood-strip" && passiveStates.length > 0)) && (
+            <div className="pap-pds-strip" aria-label="Active PDS mood strip">
+              <div className="pap-pds-strip-states">
+                {activeMoodStates.map((st, idx) => (
+                  <span
+                    key={st.id}
+                    className={`pap-pds-state-item ${st.good ? "is-good" : "is-bad"}`}
+                    data-tip={`${st.name}${st.stacks && st.stacks > 1 ? ` ×${st.stacks}` : ""}\nWhy: ${st.cause}\nFeel: ${pdsMode === "numbers" ? st.effect : st.effectQualitative}\nLasts: ${st.length}`}
                   >
-                    <button
-                      type="button"
-                      className={showPdsLive ? "is-active" : ""}
-                      aria-pressed={showPdsLive}
-                      onClick={() => setShowPdsLive(true)}
-                    >
-                      Live (PDS · {player.pdsStates.length})
-                    </button>
-                    <button
-                      type="button"
-                      className={!showPdsLive ? "is-active" : ""}
-                      aria-pressed={!showPdsLive}
-                      onClick={() => setShowPdsLive(false)}
-                    >
-                      Base
-                    </button>
-                  </div>
-                )}
-              </div>
-            </div>
+                    {idx > 0 && <span aria-hidden="true" style={{ opacity: 0.38 }}>·</span>}
+                    <strong>
+                      {st.good ? "▲" : "▼"} {st.name}
+                      {st.stacks && st.stacks > 1 ? ` ×${st.stacks}` : ""}
+                    </strong>
+                  </span>
+                ))}
 
-            {/* Active PDS Summary Strip (only visible when Live PDS is active) */}
-            {showPdsLive && player.pdsStates.length > 0 && (
-              <div className="pap-pds-strip" aria-label="Active PDS states">
-                <div className="pap-pds-strip-states">
-                  {player.pdsStates.map((st, idx) => (
+                {passivePlacement === "mood-strip" &&
+                  passiveStates.map((st) => (
                     <span
                       key={st.id}
-                      className={`pap-pds-state-item ${st.good ? "is-good" : "is-bad"}`}
-                      data-tip={st.summary}
+                      className="pap-passive-tag"
+                      data-tip={`${st.name} (Passive)\nWhy: ${st.cause}\nFeel: ${pdsMode === "numbers" ? st.effect : st.effectQualitative}`}
                     >
-                      {idx > 0 && <span aria-hidden="true" style={{ opacity: 0.4 }}>·</span>}
-                      <strong>{st.good ? "▲" : "▼"} {st.name}</strong>
+                      {st.name}
                     </span>
                   ))}
-                </div>
+              </div>
+
+              {pdsMode === "midweek" ? (
+                <span className="pap-kicker-muted">Midweek · Base ratings shown</span>
+              ) : (
                 <div className="pap-pds-strip-legend" aria-label="PDS badge legend">
-                  <span className="pap-pds-key"><i className="gold" /> Over-cap</span>
-                  <span className="pap-pds-key"><i className="up" /> Lifted</span>
-                  <span className="pap-pds-key"><i className="down" /> Dropped</span>
+                  <span className="pap-pds-key"><i className="gold" /> Peak</span>
+                  <span className="pap-pds-key"><i className="up" /> Lift</span>
+                  <span className="pap-pds-key"><i className="down" /> Dip</span>
                 </div>
-              </div>
-            )}
+              )}
+            </div>
+          )}
 
-            <div className="pap-attr-grid">
-              <div className="pap-attr-col">
-                <h4>{player.columns.leftTitle}</h4>
-                {player.columns.left.map(renderV4Row)}
-              </div>
+          <div className="pap-attr-grid">
+            <div className="pap-attr-col">
+              {renderColHeader(player.columns.leftTitle, player.columns.leftArea)}
+              {player.columns.left.map(renderV4Row)}
+            </div>
 
-              <div className="pap-attr-col">
-                <h4>{player.columns.middleTitle}</h4>
-                {player.columns.middle.map(renderV4Row)}
-              </div>
+            <div className="pap-attr-col">
+              {renderColHeader(player.columns.middleTitle, player.columns.middleArea)}
+              {player.columns.middle.map(renderV4Row)}
+            </div>
 
-              <div className="pap-attr-col">
-                <h4>{player.columns.rightTitle}</h4>
-                {player.columns.right.map(renderV4Row)}
+            <div className="pap-attr-col">
+              {renderColHeader(player.columns.rightTitle, player.columns.rightArea)}
+              {player.columns.right.map(renderV4Row)}
 
-                {player.columns.rightSubTitle && player.columns.rightSub && (
+              {player.columns.rightSubTitle &&
+                player.columns.rightSubArea &&
+                player.columns.rightSub && (
                   <>
-                    <h4 className="sub">{player.columns.rightSubTitle}</h4>
+                    {renderColHeader(
+                      player.columns.rightSubTitle,
+                      player.columns.rightSubArea,
+                      true,
+                    )}
                     {player.columns.rightSub.map(renderV4Row)}
                   </>
                 )}
 
-                <div className="pap-phys-tiles">
-                  <div className="pap-phys-tile">
-                    <span>Height</span>
-                    <strong>{player.heightCm} cm</strong>
-                  </div>
-                  <div className="pap-phys-tile">
-                    <span>Weight</span>
-                    <strong>{player.weightKg} kg</strong>
-                  </div>
+              <div className="pap-phys-tiles">
+                <div className="pap-phys-tile">
+                  <span>Height</span>
+                  <strong>{player.heightCm} cm</strong>
                 </div>
-
-                {gkAverages && (
-                  <div className="pap-sw-block">
-                    <span className="pap-sw-label">Goalkeeper Profile</span>
-                    <div className="pap-gk-summary">
-                      {gkAverages.map((item) => (
-                        <div key={item.label} className="pap-phys-tile">
-                          <span>{item.label}</span>
-                          <strong>{item.val}</strong>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                )}
-
-                {!player.isGk && (player.strengths || player.weaknesses) && (
-                  <div className="pap-sw-block">
-                    {player.strengths && (
-                      <div className="pap-sw-row">
-                        <span className="pap-sw-label">Strengths</span>
-                        <span className="pap-sw-line good">
-                          {player.strengths.join(" · ")}
-                        </span>
-                      </div>
-                    )}
-                    {player.weaknesses && (
-                      <div className="pap-sw-row">
-                        <span className="pap-sw-label">Weaknesses</span>
-                        <span className="pap-sw-line bad">
-                          {player.weaknesses.join(" · ")}
-                        </span>
-                      </div>
-                    )}
-                  </div>
-                )}
-              </div>
-            </div>
-          </div>
-
-          {/* Card 3: Player Profile & Traits */}
-          <div className="pap-card">
-            <div className="pap-card-head">
-              <span className="pap-kicker">Profile &amp; Traits</span>
-            </div>
-
-            <div className="pap-bio-list">
-              <div className="pap-bio-item">
-                <span className="pap-bio-lbl">Reputation</span>
-                <span className="pap-bio-val">{player.reputation}</span>
-              </div>
-
-              <div className="pap-bio-item">
-                <span className="pap-bio-lbl">Preferred Foot</span>
-                <span className="pap-bio-val">{player.preferredFoot}</span>
-                <div className="pap-foot-bars" aria-label={`Left ${player.leftFoot}%, Right ${player.rightFoot}%`}>
-                  <div className="pap-foot-col">
-                    <div className="pap-foot-head">
-                      <span>L</span>
-                      <span>{player.leftFoot}</span>
-                    </div>
-                    <div className="pap-foot-track">
-                      <div
-                        className={`pap-foot-fill ${player.leftFoot >= player.rightFoot ? "is-strong" : ""}`}
-                        style={{ width: `${player.leftFoot}%` }}
-                      />
-                    </div>
-                  </div>
-                  <div className="pap-foot-col">
-                    <div className="pap-foot-head">
-                      <span>R</span>
-                      <span>{player.rightFoot}</span>
-                    </div>
-                    <div className="pap-foot-track">
-                      <div
-                        className={`pap-foot-fill ${player.rightFoot >= player.leftFoot ? "is-strong" : ""}`}
-                        style={{ width: `${player.rightFoot}%` }}
-                      />
-                    </div>
-                  </div>
+                <div className="pap-phys-tile">
+                  <span>Weight</span>
+                  <strong>{player.weightKg} kg</strong>
                 </div>
               </div>
 
-              <div className="pap-bio-item">
-                <span className="pap-bio-lbl">Personality</span>
-                <span className="pap-bio-val">{player.personality}</span>
-                <span className="pap-bio-sub">{player.personalitySub}</span>
-              </div>
+              {gkAverages && (
+                <div className="pap-sw-block">
+                  <span className="pap-sw-label">Goalkeeper Profile</span>
+                  <div className="pap-gk-summary">
+                    {gkAverages.map((item) => (
+                      <div key={item.label} className="pap-phys-tile">
+                        <span>{item.label}</span>
+                        <strong>{item.val}</strong>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
 
-              <div className="pap-bio-item">
-                <span className="pap-bio-lbl">Media Description</span>
-                <span className="pap-bio-val">{player.mediaDescription}</span>
-              </div>
-
-              <div className="pap-bio-item">
-                <span className="pap-bio-lbl">Languages</span>
-                <span className="pap-bio-val">{player.languages.join(", ")}</span>
-              </div>
-
-              <div className="pap-bio-item">
-                <span className="pap-bio-lbl">Player Traits</span>
-                <ul className="pap-traits-list">
-                  {player.traits.map((trait) => (
-                    <li key={trait}>{trait}</li>
-                  ))}
-                </ul>
-              </div>
-            </div>
-          </div>
-        </section>
-      ) : (
-        /* Before Snapshot */
-        <section
-          className="pap-before-wrap"
-          data-testid="pap-before-stage"
-          aria-label="Current V3 Obsidian Attributes Layout"
-        >
-          <div className="pap-before-pos">
-            <span className="pap-before-kicker">POSITIONS ›</span>
-            <div className="pap-before-pitch">
-              {player.pitchNodes.map((n) => (
-                <span
-                  key={n.pos}
-                  className="pap-before-dot"
-                  style={{ left: `${n.x}%`, top: `${n.y}%` }}
-                />
-              ))}
-            </div>
-            {player.roles.map((r) => (
-              <div
-                key={r.id}
-                className={`pap-before-role ${activeRoleId === r.id ? "is-active" : ""}`}
-              >
-                <MiniStars value={r.stars} />
-                <span>{r.name}</span>
-              </div>
-            ))}
-          </div>
-
-          <div className="pap-before-grid">
-            {[
-              { title: player.columns.leftTitle, list: player.columns.left },
-              { title: player.columns.middleTitle, list: player.columns.middle },
-              { title: player.columns.rightTitle, list: player.columns.right },
-            ].map((col) => (
-              <div key={col.title} className="pap-before-col">
-                <h4>{col.title}</h4>
-                {col.list.map((attr) => {
-                  const isKey = keySet.has(attr.key);
-                  const isPref = !isKey && prefSet.has(attr.key);
-                  return (
-                    <div
-                      key={attr.key}
-                      className={`pap-before-row ${isKey ? "is-key" : isPref ? "is-pref" : ""}`}
-                    >
-                      <span>{attr.label}</span>
-                      <span className={`pap-before-val tier-${attrTierFrom20(attr.val20)}`}>
-                        {formatPreviewAttr(attr.val20, localScale)}
+              {!player.isGk && (player.strengths || player.weaknesses) && (
+                <div className="pap-sw-block">
+                  {player.strengths && (
+                    <div className="pap-sw-row">
+                      <span className="pap-sw-label">Strengths</span>
+                      <span className="pap-sw-line good">
+                        {player.strengths.join(" · ")}
                       </span>
                     </div>
-                  );
-                })}
-              </div>
-            ))}
+                  )}
+                  {player.weaknesses && (
+                    <div className="pap-sw-row">
+                      <span className="pap-sw-label">Weaknesses</span>
+                      <span className="pap-sw-line bad">
+                        {player.weaknesses.join(" · ")}
+                      </span>
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+
+        {/* Card 3: Player Profile, Traits & (optionally) Passive Identity States */}
+        <div className="pap-card">
+          <div className="pap-card-head">
+            <span className="pap-kicker">Profile &amp; Traits</span>
           </div>
 
-          <div className="pap-before-aside">
-            <div>
-              <span>REPUTATION</span>
-              <div><small>{player.reputation}</small></div>
+          <div className="pap-bio-list">
+            <div className="pap-bio-item">
+              <span className="pap-bio-lbl">Reputation</span>
+              <span className="pap-bio-val">{player.reputation}</span>
             </div>
-            <div>
-              <span>PREFERRED FOOT</span>
-              <div><small>{player.preferredFoot}</small></div>
+
+            <div className="pap-bio-item">
+              <span className="pap-bio-lbl">Preferred Foot</span>
+              <span className="pap-bio-val">{player.preferredFoot}</span>
+              <div className="pap-foot-bars" aria-label={`Left ${player.leftFoot}%, Right ${player.rightFoot}%`}>
+                <div className="pap-foot-col">
+                  <div className="pap-foot-head">
+                    <span>L</span>
+                    <span>{player.leftFoot}</span>
+                  </div>
+                  <div className="pap-foot-track">
+                    <div
+                      className={`pap-foot-fill ${player.leftFoot >= player.rightFoot ? "is-strong" : ""}`}
+                      style={{ width: `${player.leftFoot}%` }}
+                    />
+                  </div>
+                </div>
+                <div className="pap-foot-col">
+                  <div className="pap-foot-head">
+                    <span>R</span>
+                    <span>{player.rightFoot}</span>
+                  </div>
+                  <div className="pap-foot-track">
+                    <div
+                      className={`pap-foot-fill ${player.rightFoot >= player.leftFoot ? "is-strong" : ""}`}
+                      style={{ width: `${player.rightFoot}%` }}
+                    />
+                  </div>
+                </div>
+              </div>
             </div>
-            <div>
-              <span>PERSONALITY</span>
-              <div><small>{player.personality}</small></div>
+
+            <div className="pap-bio-item">
+              <span className="pap-bio-lbl">Personality</span>
+              <span className="pap-bio-val">{player.personality}</span>
+              <span className="pap-bio-sub">{player.personalitySub}</span>
             </div>
-            <div>
-              <span>MEDIA DESCRIPTION</span>
-              <div><small>{player.mediaDescription}</small></div>
+
+            <div className="pap-bio-item">
+              <span className="pap-bio-lbl">Media Description</span>
+              <span className="pap-bio-val">{player.mediaDescription}</span>
             </div>
-            <div>
-              <span>LANGUAGES</span>
-              <div><small>{player.languages.join(", ")}</small></div>
+
+            <div className="pap-bio-item">
+              <span className="pap-bio-lbl">Languages</span>
+              <span className="pap-bio-val">{player.languages.join(", ")}</span>
             </div>
-            <div>
-              <span>PLAYER TRAITS ›</span>
-              {player.traits.map((t) => (
-                <div key={t}><small>{t}</small></div>
-              ))}
+
+            {/* Question 3: Passive identity states placed cleanly in Profile & Traits */}
+            {passivePlacement === "profile" && passiveStates.length > 0 && (
+              <div className="pap-bio-item" data-testid="pap-passive-profile">
+                <span className="pap-bio-lbl">Squad Identity (Passive)</span>
+                <div className="pap-passive-list">
+                  {passiveStates.map((st) => (
+                    <div
+                      key={st.id}
+                      className="pap-passive-card"
+                      data-tip={`Why: ${st.cause}\nFeel: ${pdsMode === "numbers" ? st.effect : st.effectQualitative}`}
+                    >
+                      <strong>{st.name}</strong>
+                      <small>{st.effectQualitative}</small>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            <div className="pap-bio-item">
+              <span className="pap-bio-lbl">Player Traits</span>
+              <ul className="pap-traits-list">
+                {player.traits.map((trait) => (
+                  <li key={trait}>{trait}</li>
+                ))}
+              </ul>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* Choice 2: Bottom Status Row where DYNAMICS card hosts Staff Clues & Counterplay Actions */}
+      {cluesPlacement === "dynamics" && (
+        <section className="pap-status-row" aria-label="Player status cards">
+          <div className="pap-status-card">
+            <div className="pap-status-head">
+              <span className="pap-kicker">Fitness</span>
+              <span className="pap-status-headline">Match Fit · 94%</span>
+            </div>
+            <div className="pap-status-body">
+              Sharpness: Sharp · Injury Risk: Low
+            </div>
+          </div>
+
+          <div
+            className="pap-status-card is-highlighted"
+            data-testid="pap-dynamics-card"
+          >
+            <div className="pap-status-head">
+              <span className="pap-kicker">Dynamics &amp; Counterplay</span>
+              <span className="pap-kicker-muted">
+                {goodCount} Positive / {badCount} Negative
+              </span>
+            </div>
+            <p className="pap-ribbon-quote">
+              <strong style={{ fontStyle: "normal", color: "var(--pap-a2)" }}>
+                {player.clues[0].role} ({player.clues[0].by}):
+              </strong>{" "}
+              &ldquo;{player.clues[0].text}&rdquo;
+            </p>
+            <div className="pap-ribbon-actions">
+              {player.actions.map((act) => {
+                const onCooldown = usedActions.has(act.id);
+                return (
+                  <button
+                    key={act.id}
+                    type="button"
+                    className="pap-action-btn"
+                    disabled={onCooldown}
+                    data-tip={onCooldown ? "Recently taken — on cooldown" : act.detail}
+                    onClick={() => handleRunCounterplay(act)}
+                  >
+                    {onCooldown ? `${act.label} ✓` : act.label}
+                  </button>
+                );
+              })}
+            </div>
+            {outcomeText && (
+              <div className="pap-outcome-note" role="status">
+                <span>{outcomeText}</span>
+                <button
+                  type="button"
+                  className="pap-clear-btn"
+                  onClick={handleResetCounterplay}
+                >
+                  Reset demo
+                </button>
+              </div>
+            )}
+          </div>
+
+          <div className="pap-status-card">
+            <div className="pap-status-head">
+              <span className="pap-kicker">Plans</span>
+              <span className="pap-kicker-muted">Settled</span>
+            </div>
+            <div className="pap-status-body">
+              No short-term transfer plans · Happy with first-team role
             </div>
           </div>
         </section>

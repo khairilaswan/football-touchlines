@@ -103,7 +103,7 @@ export default function ScreenRenderer({ screenKey }: { screenKey: Tab }) {
       {screenKey === "club_overview" && <ClubOverview header={header} refresh={refresh} onTab={onTab} />}
       {screenKey === "social_overview" && <SocialOverview header={header} refresh={refresh} onTab={onTab} onChange={onChange} />}
       {screenKey === "world_overview" && <WorldOverview header={header} refresh={refresh} onTab={onTab} />}
-      {screenKey === "schedule" && <SchedulePanel refresh={refresh} onChange={onChange} onPlayer={onPlayer} />}
+      {screenKey === "schedule" && <SchedulePanel refresh={refresh} onChange={onChange} onPlayer={onPlayer} onGoToMatch={onContinue} />}
       {screenKey === "profile" && <MyProfilePanel refresh={refresh} header={header} onTab={onTab} />}
       {screenKey === "inbox" && <InboxPanel refresh={refresh} onChange={onChange} screens={screens} onOpen={(s) => onTab(s as Tab)} />}
       {screenKey === "news" && <NewsPanel refresh={refresh} onChange={onChange} onPlayer={onPlayer} />}

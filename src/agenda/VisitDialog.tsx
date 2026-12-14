@@ -52,7 +52,7 @@ export default function VisitDialog({
   onBook,
 }: {
   onClose: () => void;
-  onGo: (club: number) => void;
+  onGo: (club: number, meta?: { name: string; minutes: number; town: string }) => void;
   onBook: (club: number, date?: string) => void;
 }) {
   const list = useDestinations();
@@ -114,8 +114,11 @@ export default function VisitDialog({
           <button
             disabled={!canGoNow}
             onClick={() => {
-              if (mode === "scout" && pickedMatch) onGo(pickedMatch.home_id);
-              else if (mode === "club" && pickedClub) onGo(pickedClub.club_id);
+              if (mode === "scout" && pickedMatch) {
+                onGo(pickedMatch.home_id, { name: pickedMatch.home_name, minutes: pickedMatch.minutes, town: pickedMatch.town });
+              } else if (mode === "club" && pickedClub) {
+                onGo(pickedClub.club_id, { name: pickedClub.name, minutes: pickedClub.minutes, town: pickedClub.town });
+              }
             }}
             data-tip={mode === "scout" && pickedMatch && !pickedMatch.today ? "This match is on a later day — book it into your diary instead." : undefined}
           >

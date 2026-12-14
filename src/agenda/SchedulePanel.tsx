@@ -13,6 +13,7 @@ import type { DailyBlocks, TalkKind } from "../types";
 import type { AgendaView, Candidate, EntryView, Kind, PersonHere, Place, PlaceInfo, Report, Slot, Who } from "./types";
 import { COMING_SOON_PLACES, PLACE_TITLE, SLOT_TITLE, clockOf, duration, whoKey } from "./types";
 import { useMoveGuard } from "./MoveGuard";
+import { DAY_END_MINUTE, evaluateActivityRisk, evaluateMoveRisk, evaluateVisitClubRisk, getMatchPillState } from "./matchdayGuard";
 import VisitDialog from "./VisitDialog";
 import RoutineSetup from "./RoutineSetup";
 import { ReportDialog } from "./MeetingReport";
@@ -24,7 +25,19 @@ type View = "planner" | "meetings" | "routines";
 const SUMMON_PLACES: Place[] = ["office", "training_ground", "academy", "boardroom", "town"];
 
 /** Where you are, your day planner, meetings and routines. */
-export default function SchedulePanel({ refresh, onChange, onPlayer, embedded }: { refresh: number; onChange: () => void; onPlayer: (id: number) => void; embedded?: boolean }) {
+export default function SchedulePanel({
+  refresh,
+  onChange,
+  onPlayer,
+  onGoToMatch,
+  embedded,
+}: {
+  refresh: number;
+  onChange: () => void;
+  onPlayer: (id: number) => void;
+  onGoToMatch?: () => void;
+  embedded?: boolean;
+}) {
   const [view, setView] = useState<AgendaView | null>(null);
   const [tab, setTab] = useState<View>("planner");
   const [whereOpen, setWhereOpen] = useState(false);
@@ -119,15 +132,44 @@ export default function SchedulePanel({ refresh, onChange, onPlayer, embedded }:
     }
   }
 
-  /** Goes somewhere, asking first if set in Options (and before walking out of a talk). */
-  const goTo = (p: Place, minutes: number) =>
+  const handleGoToMatch = onGoToMatch
+    ? () => {
+        setWhereOpen(false);
+        onGoToMatch();
+      }
+    : undefined;
+
+  /** Goes somewhere, asking first if set in Options, before walking out of a talk, or if moving risks kick-off. */
+  const goTo = (info: PlaceInfo) => {
+    const p = info.place;
+    const matchRisk = evaluateMoveRisk(view, info);
     moveGuard.guard({
       question: `Go to ${p === "town" || p === "home" ? PLACE_TITLE[p].toLowerCase() : `the ${PLACE_TITLE[p].toLowerCase()}`}?`,
-      detail: `Getting there takes ${duration(minutes)}.`,
+      detail: `Getting there takes ${duration(info.minutes)}.`,
       move: true,
       inPerson: view.in_person,
+      matchRisk,
+      onGoToMatch: handleGoToMatch,
       run: () => run(() => agendaApi.go(p)),
     });
+  };
+
+  /** Guarded wrapper for timed matchday activities (training, scouting, unwinding, talks, summoning). */
+  const guardActivity = (actionLabel: string, durationMinutes: number, confirmLabel: string, task: () => void | Promise<void>) => {
+    const matchRisk = evaluateActivityRisk(view, actionLabel, durationMinutes, confirmLabel);
+    if (matchRisk) {
+      moveGuard.guard({
+        question: matchRisk.title,
+        move: false,
+        inPerson: [],
+        matchRisk,
+        onGoToMatch: handleGoToMatch,
+        run: task,
+      });
+      return;
+    }
+    void task();
+  };
 
   /** Opens a meeting that is due as a conversation with everyone there. */
   const hold = (e: EntryView) =>
@@ -191,7 +233,7 @@ export default function SchedulePanel({ refresh, onChange, onPlayer, embedded }:
       <button
         key={`${p}-${info.here_town}`}
         className={`place ${isHere ? "here" : ""} ${soon ? "soon" : ""} ${compact ? "situational-quiet" : ""} ${info.active_event ? "has-event" : ""}`}
-        onClick={() => goTo(p, info.minutes)}
+        onClick={() => goTo(info)}
         data-tip={soon ? "Coming soon." : `${info.blurb} Getting there takes ${duration(info.minutes)}.`}
         disabled={isHere || soon}
       >
@@ -256,11 +298,28 @@ export default function SchedulePanel({ refresh, onChange, onPlayer, embedded }:
               <strong>{PLACE_TITLE[n.place].toLowerCase()}</strong> in <strong>{view.town}</strong>.{" "}
               <span className="muted">{view.places.find((p) => p.place === n.place)?.blurb}</span>
             </p>
-            {view.coming_up && (
-              <p className="small">
-                Next today: <strong>{view.coming_up[1]}</strong> at {view.coming_up[0]}. Continue takes you there.
-              </p>
-            )}
+            {(() => {
+              const matchPill = getMatchPillState(n.minute, view.match_today, view.coming_up?.[1] === "Match");
+              if (matchPill) {
+                return (
+                  <div className={matchPill.severity === "normal" ? "small" : `where-match-alert is-${matchPill.severity}`} role="status">
+                    <span>{matchPill.summary}</span>
+                    {matchPill.actionDirectToMatch && handleGoToMatch && (
+                      <button type="button" className="small" onClick={handleGoToMatch}>
+                        Go to match
+                      </button>
+                    )}
+                  </div>
+                );
+              }
+              return (
+                view.coming_up && (
+                  <p className="small">
+                    Next today: <strong>{view.coming_up[1]}</strong> at {view.coming_up[0]}. Continue takes you there.
+                  </p>
+                )
+              );
+            })()}
             {view.tonight && <p className="small muted">Tonight you stay in {view.tonight}.</p>}
             {view.trip_home && (
               <div className="notice spread small">
@@ -276,7 +335,17 @@ export default function SchedulePanel({ refresh, onChange, onPlayer, embedded }:
                   </button>
                   <button
                     className="link small"
-                    onClick={() => moveGuard.guard({ question: "Travel home now?", move: true, inPerson: view.in_person, run: () => run(() => agendaApi.tripHome("now")) })}
+                    onClick={() => {
+                      const matchRisk = evaluateActivityRisk(view, "Travelling home now", view.trip_home!.minutes, "Leave anyway");
+                      moveGuard.guard({
+                        question: "Travel home now?",
+                        move: true,
+                        inPerson: view.in_person,
+                        matchRisk,
+                        onGoToMatch: handleGoToMatch,
+                        run: () => run(() => agendaApi.tripHome("now")),
+                      });
+                    }}
                   >
                     Go now
                   </button>
@@ -297,7 +366,17 @@ export default function SchedulePanel({ refresh, onChange, onPlayer, embedded }:
             </div>
             {canWatch && (
               <div className="watch">
-                <button onClick={() => run(() => agendaApi.attend())} disabled={n.day_over}>
+                <button
+                  onClick={() =>
+                    guardActivity(
+                      n.place === "academy" ? "Watching the youth teams" : "Watching training",
+                      120,
+                      "Watch anyway",
+                      () => run(() => agendaApi.attend()),
+                    )
+                  }
+                  disabled={n.day_over}
+                >
                   {n.place === "academy" ? "Watch the youth teams" : "Watch training"}
                 </button>{" "}
                 {view.visit_factor < 0.999 && <span className="small muted">Impact of a visit now: {Math.round(view.visit_factor * 100)}%</span>}
@@ -324,7 +403,10 @@ export default function SchedulePanel({ refresh, onChange, onPlayer, embedded }:
                     </span>
                   )}
                 </div>
-                <button onClick={() => run(() => agendaApi.attend())} disabled={n.day_over || view.scouted_today}>
+                <button
+                  onClick={() => guardActivity("Watching this match from the stands (2 hours)", 120, "Watch anyway", () => run(() => agendaApi.attend()))}
+                  disabled={n.day_over || view.scouted_today}
+                >
                   {view.scouted_today ? "Already watched this match" : "Watch match from the stands"}
                 </button>
                 <p className="small muted">Takes 2 hours. Boosts scouting knowledge on players playing today and adds tactical notes if your next opponent is involved.</p>
@@ -332,7 +414,15 @@ export default function SchedulePanel({ refresh, onChange, onPlayer, embedded }:
             )}
             {canUnwindHome && (
               <div className="watch">
-                <button className="secondary" onClick={() => run(() => agendaApi.attend())} disabled={n.day_over}>
+                <button
+                  className="secondary"
+                  onClick={() =>
+                    guardActivity("Unwinding and ending the day", Math.max(60, DAY_END_MINUTE - n.minute), "Unwind anyway", () =>
+                      run(() => agendaApi.attend()),
+                    )
+                  }
+                  disabled={n.day_over}
+                >
                   Unwind &amp; end day
                 </button>
                 <p className="small muted">Step away from football for the evening and wrap up the day at home.</p>
@@ -420,7 +510,7 @@ export default function SchedulePanel({ refresh, onChange, onPlayer, embedded }:
                         person={p}
                         onPlayer={onPlayer}
                         onProfile={() => setNpcCard(p.who)}
-                        onContact={(k) => setChat(k)}
+                        onContact={(k) => guardActivity(`Talking face to face with ${p.name} (30 min)`, 30, "Talk anyway", () => setChat(k))}
                       />
                     ))}
                   </ul>
@@ -486,9 +576,21 @@ export default function SchedulePanel({ refresh, onChange, onPlayer, embedded }:
       {visiting && (
         <VisitDialog
           onClose={() => setVisiting(false)}
-          onGo={(club) => {
+          onGo={(club, meta) => {
             setVisiting(false);
-            run(() => agendaApi.visit(club));
+            const matchRisk = meta ? evaluateVisitClubRisk(view, meta.name, meta.minutes, meta.town) : null;
+            if (matchRisk) {
+              moveGuard.guard({
+                question: matchRisk.title,
+                move: true,
+                inPerson: view.in_person,
+                matchRisk,
+                onGoToMatch: handleGoToMatch,
+                run: () => run(() => agendaApi.visit(club)),
+              });
+              return;
+            }
+            void run(() => agendaApi.visit(club));
           }}
           onBook={(club, date) => {
             setVisiting(false);
@@ -502,7 +604,7 @@ export default function SchedulePanel({ refresh, onChange, onPlayer, embedded }:
           onClose={() => setInviting(false)}
           onInvite={(who) => {
             setInviting(false);
-            run(() => agendaApi.summon(who, n.place));
+            guardActivity("Inviting someone over (10 min)", 10, "Invite anyway", () => run(() => agendaApi.summon(who, n.place)));
           }}
         />
       )}
