@@ -22,6 +22,7 @@ test("backdropForTab maps every career screen family to its matching club photo"
   assert.equal(backdropForTab("team_overview"), "/v2/training.jpg");
   assert.equal(backdropForTab("academy_overview"), "/v2/training.jpg");
   assert.equal(backdropForTab("competitions_overview"), "/v2/stadium.jpg");
+  assert.equal(backdropForTab("data_overview"), "/v2/press.jpg");
   assert.equal(backdropForTab("transfers_overview"), "/v2/boardroom.jpg");
   assert.equal(backdropForTab("club_overview"), "/v2/boardroom.jpg");
   assert.equal(backdropForTab("social_overview"), "/v2/press.jpg");

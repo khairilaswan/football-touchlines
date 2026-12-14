@@ -197,8 +197,8 @@ export default function CompetitionsOverview({
             <button type="button" className="secondary v4-sec-gloss small" onClick={() => onTab("cups")}>
               Cups &amp; Europe
             </button>
-            <button type="button" className="secondary v4-sec-gloss small" onClick={() => onTab("an:dash")}>
-              Data Hub
+            <button type="button" className="secondary v4-sec-gloss small" onClick={() => onTab("data_overview")}>
+              Data Overview
             </button>
           </>
         }

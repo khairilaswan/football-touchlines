@@ -91,6 +91,9 @@ export function backdropForTab(tab: string): string {
     return "/v2/boardroom.jpg";
   }
   if (
+    key === "data_overview" ||
+    key.startsWith("an:") ||
+    key === "stats" ||
     key === "social_overview" ||
     key === "world_overview" ||
     key === "news" ||

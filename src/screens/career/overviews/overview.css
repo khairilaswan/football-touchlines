@@ -603,6 +603,31 @@ button.v4-ov-row:hover {
   margin-top: 0;
 }
 
+/* Embedded AskBox and Analytics Charts inside Data Overview */
+.v4-ov-ask-wrap {
+  margin-top: 12px;
+}
+
+.v4-ov-ask-wrap .an-ask {
+  margin: 0;
+  background: rgba(5, 9, 18, 0.50);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 10px;
+}
+
+.v4-ov-charts {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.v4-ov-charts .an-panel {
+  margin: 0;
+  background: rgba(7, 11, 22, 0.48);
+  border: 1px solid rgba(255, 255, 255, 0.10);
+  border-radius: 10px;
+}
+
 /* Responsive tweaks matching PortalV4 */
 @media (max-width: 1180px) {
   .v4-overview-page .v4-kpi-grid {

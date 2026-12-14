@@ -147,9 +147,9 @@ export function createDefaultMenus(): MenuGroupConfig[] {
       id: "matches",
       label: "Competitions",
       icon: "competitions",
-      tip: "Club competitions overview, fixtures & calendar, tables, cups and the analytics Data Hub",
+      tip: "Club competitions overview, fixtures & calendar, tables, cups and analysis",
       items: [
-        item("matches-overview", "competitions_overview", "Overview", "competitions_overview", "Club competitions overview: active league & cup campaigns, fixture run, leaders and Data Hub snapshot"),
+        item("matches-overview", "competitions_overview", "Overview", "competitions_overview", "Club competitions overview: active league & cup campaigns, fixture run, leaders and Data snapshot"),
         item(
           "matches-fixtures",
           "fixtures",
@@ -178,24 +178,51 @@ export function createDefaultMenus(): MenuGroupConfig[] {
             { target: "page:referees", label: "Referees" },
           ],
         ),
+      ],
+    },
+    {
+      id: "analytics",
+      label: "Data",
+      icon: "an:dash",
+      tip: "Data overview, match/player/team/opposition analytics, FSW Insights, Stat Finder and alerts",
+      items: [
+        item("data-overview", "data_overview", "Overview", "data_overview", "Data & analytics broadcast overview: xG pulse, live charts, next opposition brief, insights and alerts"),
         item(
-          "matches-datahub",
-          "an:dash",
-          "Data Hub",
-          "an:dash",
-          "Analytics dashboard, match/player/team/opposition reports, FSW Insights and Stat Finder",
+          "data-match-team",
+          "an:match",
+          "Match & Team",
+          "an:team",
+          "Match xG timelines, shot maps, pass networks, tactical style fingerprint and opposition reports",
           [
-            { target: "an:dash", label: "Dashboard" },
             { target: "an:match", label: "Match" },
-            { target: "an:player", label: "Player" },
             { target: "an:team", label: "Team" },
             { target: "an:opposition", label: "Opposition" },
+          ],
+        ),
+        item(
+          "data-player-squad",
+          "an:player",
+          "Player & Squad",
+          "an:player",
+          "Player radars & percentiles, club/squad efficiency, transfer ROI and FSW Insights",
+          [
+            { target: "an:player", label: "Player" },
             { target: "an:club", label: "Club & Squad" },
             { target: "an:fsw", label: "FSW Insights" },
+          ],
+        ),
+        item(
+          "data-statfinder",
+          "stats",
+          "Stat Finder",
+          "stats",
+          "Notable records, custom question builder, match log and season analytics review",
+          [
             { target: "stats", label: "Stat Finder" },
             { target: "page:analytics", label: "Season Review" },
           ],
         ),
+        item("data-dashboard", "an:dash", "Dashboard", "an:dash", "Ask the analyst in plain words, manage automated alerts and arrange pinned panels"),
       ],
     },
     {
@@ -631,6 +658,26 @@ export function normalizeLayout(raw: unknown): LayoutConfig {
         const insertAt = worldIdx >= 0 ? worldIdx : menus.length;
         menus.splice(insertAt, 0, defSocial);
       }
+    }
+  }
+
+  // v3 -> v4: extract Data Hub out of Competitions into dedicated Data pillar right after Competitions.
+  if (rawVersion < 4 && menus.length > 0 && !menus.some((g) => g.id === "analytics")) {
+    const defData = def.menus.find((g) => g.id === "analytics");
+    if (defData) {
+      menus = menus.map((g) =>
+        g.id === "matches"
+          ? {
+              ...g,
+              items: g.items.filter(
+                (e) => !(e.kind === "item" && (e.id === "matches-datahub" || e.target === "an:dash")),
+              ),
+            }
+          : g,
+      );
+      const matchesIdx = menus.findIndex((g) => g.id === "matches");
+      const insertAt = matchesIdx >= 0 ? matchesIdx + 1 : Math.min(4, menus.length);
+      menus.splice(insertAt, 0, defData);
     }
   }
 

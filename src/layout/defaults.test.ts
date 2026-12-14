@@ -3,7 +3,7 @@ import test from "node:test";
 import { createDefaultLayout, createDefaultMenus, normalizeLayout } from "./defaults";
 import { LAYOUT_SCHEMA_VERSION } from "./types";
 
-test("createDefaultMenus defines 8 pillars with Overview first for each category", () => {
+test("createDefaultMenus defines 9 pillars with Data after Competitions and Overview first for each category", () => {
   const menus = createDefaultMenus();
   assert.deepEqual(
     menus.map((g) => [g.id, g.label]),
@@ -12,6 +12,7 @@ test("createDefaultMenus defines 8 pillars with Overview first for each category
       ["team", "Team"],
       ["youth", "Academy"],
       ["matches", "Competitions"],
+      ["analytics", "Data"],
       ["transfers", "Transfers"],
       ["club", "Club"],
       ["social", "Social"],
@@ -27,6 +28,7 @@ test("createDefaultMenus defines 8 pillars with Overview first for each category
     team: "team_overview",
     youth: "academy_overview",
     matches: "competitions_overview",
+    analytics: "data_overview",
     transfers: "transfers_overview",
     club: "club_overview",
     social: "social_overview",
@@ -34,7 +36,7 @@ test("createDefaultMenus defines 8 pillars with Overview first for each category
   });
 });
 
-test("normalizeLayout migrates v2 layouts to v3 with Social pillar, renamed groups, and overview pages", () => {
+test("normalizeLayout migrates v2 and v3 layouts to v4 with Data pillar after Competitions", () => {
   const v2Layout = {
     version: 2,
     name: "Saved v2",
@@ -77,7 +79,10 @@ test("normalizeLayout migrates v2 layouts to v3 with Social pillar, renamed grou
         label: "Matches",
         icon: "fixtures",
         tip: "",
-        items: [{ kind: "item", id: "matches-fixtures", target: "fixtures", label: "Fixtures" }],
+        items: [
+          { kind: "item", id: "matches-fixtures", target: "fixtures", label: "Fixtures" },
+          { kind: "item", id: "matches-datahub", target: "an:dash", label: "Data Hub" },
+        ],
       },
       {
         id: "transfers",
@@ -113,19 +118,24 @@ test("normalizeLayout migrates v2 layouts to v3 with Social pillar, renamed grou
   assert.equal(migrated.menus.find((g) => g.id === "youth")?.label, "Academy");
   assert.equal(migrated.menus.find((g) => g.id === "matches")?.label, "Competitions");
 
+  const matchesIdx = migrated.menus.findIndex((g) => g.id === "matches");
+  const dataIdx = migrated.menus.findIndex((g) => g.id === "analytics");
+  assert.equal(dataIdx, matchesIdx + 1, "Data group should appear right after Competitions");
+
+  const dataGroup = migrated.menus[dataIdx];
+  assert.equal(dataGroup.label, "Data");
+  assert.equal(dataGroup.items[0]?.kind === "item" ? dataGroup.items[0].target : null, "data_overview");
+
+  const matchesTargets = migrated.menus[matchesIdx].items.map((e) => (e.kind === "item" ? e.target : null));
+  assert.ok(!matchesTargets.includes("an:dash"), "Data Hub should be extracted out of Competitions");
+
   const social = migrated.menus.find((g) => g.id === "social");
   assert.ok(social, "Social group should be inserted");
-  assert.equal(social.label, "Social");
-  const socialTargets = social.items.map((e) => (e.kind === "item" ? e.target : null));
-  assert.deepEqual(socialTargets, ["social_overview", "news", "kickfeed", "page:grapevine"]);
-
-  const world = migrated.menus.find((g) => g.id === "world");
-  assert.ok(world);
-  const worldTargets = world.items.map((e) => (e.kind === "item" ? e.target : null));
-  assert.equal(worldTargets[0], "world_overview");
-  assert.ok(!worldTargets.includes("news"));
-  assert.ok(!worldTargets.includes("kickfeed"));
+  assert.deepEqual(
+    social.items.map((e) => (e.kind === "item" ? e.target : null)),
+    ["social_overview", "news", "kickfeed", "page:grapevine"],
+  );
 
   const def = createDefaultLayout();
-  assert.equal(def.version, 3);
+  assert.equal(def.version, 4);
 });

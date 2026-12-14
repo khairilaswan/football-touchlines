@@ -45,6 +45,7 @@ const CompetitionAnalysisScreen = lazy(() => import("../screens/career/analysis/
 const TeamOverview = lazy(() => import("../screens/career/overviews/TeamOverview"));
 const AcademyOverview = lazy(() => import("../screens/career/overviews/AcademyOverview"));
 const CompetitionsOverview = lazy(() => import("../screens/career/overviews/CompetitionsOverview"));
+const DataOverview = lazy(() => import("../screens/career/overviews/DataOverview"));
 const TransfersOverview = lazy(() => import("../screens/career/overviews/TransfersOverview"));
 const ClubOverview = lazy(() => import("../screens/career/overviews/ClubOverview"));
 const SocialOverview = lazy(() => import("../screens/career/overviews/SocialOverview"));
@@ -93,6 +94,9 @@ export default function ScreenRenderer({ screenKey }: { screenKey: Tab }) {
       {screenKey === "team_overview" && <TeamOverview header={header} refresh={refresh} onTab={onTab} onPlayer={onPlayer} />}
       {screenKey === "academy_overview" && <AcademyOverview header={header} refresh={refresh} onTab={onTab} onPlayer={onPlayer} />}
       {screenKey === "competitions_overview" && <CompetitionsOverview header={header} refresh={refresh} onTab={onTab} onPlayer={onPlayer} />}
+      {screenKey === "data_overview" && (
+        <DataOverview header={header} refresh={refresh} onTab={onTab} onPlayer={onPlayer} onOpenAnalytics={onOpenAnalytics} />
+      )}
       {screenKey === "transfers_overview" && (
         <TransfersOverview header={header} refresh={refresh} onTab={onTab} onPlayer={onPlayer} onDeadlineDay={onDeadlineDay} />
       )}

@@ -80,6 +80,7 @@ export const BUILTIN_SCREENS: BuiltInScreenDef[] = [
   { key: "page:referees", label: "Referees", category: "matches", icon: "staff", tip: "Match officials, tendencies and records", kind: "core-page" },
 
   // Analytics / Data Hub
+  { key: "data_overview", label: "Data Overview", category: "analytics", icon: "data_overview", tip: "Data & analytics broadcast overview: xG pulse, live charts, opposition brief, insights and alerts", kind: "screen", large: true },
   { key: "an:dash", label: "Analytics Dashboard", category: "analytics", icon: "an:dash", tip: "Ask the analyst, latest match, pinned panels and alerts", kind: "analytics", large: true },
   { key: "an:match", label: "Match Analysis", category: "analytics", icon: "an:match", tip: "xG timeline, momentum, shot map, pass network and heat maps", kind: "analytics", large: true },
   { key: "an:player", label: "Player Analysis", category: "analytics", icon: "an:player", tip: "Radar, percentiles, form, role fit and workload risk", kind: "analytics", large: true },

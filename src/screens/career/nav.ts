@@ -55,12 +55,13 @@ export interface FlatScreen {
   badge?: string;
 }
 
-/** The 8 clean main groups, in menu order. */
+/** The 9 clean main groups, in menu order. */
 export const GROUPS: { key: string; label: string; icon: string; tip: string }[] = [
   { key: "office", label: "Portal", icon: "home", tip: "Current location desk, daily schedule & meetings, inbox, contacts and your career" },
   { key: "team", label: "Team", icon: "squad", tip: "First-team overview, squad, tactics, training schedule and dressing room dynamics" },
   { key: "youth", label: "Academy", icon: "academy", tip: "Academy overview, youth squad, U21/Reserves, U18 squad, owned abroad academies and youth competitions" },
-  { key: "matches", label: "Competitions", icon: "competitions", tip: "Club competitions overview, fixtures & calendar, tables, cups and the analytics Data Hub" },
+  { key: "matches", label: "Competitions", icon: "competitions", tip: "Club competitions overview, fixtures & calendar, tables, cups and analysis" },
+  { key: "analytics", label: "Data", icon: "an:dash", tip: "Data overview, match/player/team/opposition analytics, FSW Insights, Stat Finder and alerts" },
   { key: "transfers", label: "Transfers", icon: "transfers", tip: "Transfer & scouting overview, market & bids, deal room, contracts and loans" },
   { key: "club", label: "Club", icon: "club", tip: "Club overview, board & club info, finances & FFP, staff and facilities" },
   { key: "social", label: "Social", icon: "group:social", tip: "Social overview, News, Kickfeed, Grapevine and Press Room" },
@@ -241,25 +242,55 @@ const HUBS: HubSpec[] = [
       { key: "page:referees", tabLabel: "Referees" },
     ],
   },
+  // ---- 5. Data
   {
-    group: "matches",
-    label: "Data Hub",
-    icon: "an:dash",
-    tip: "Analytics dashboard, match/player/team/opposition reports, FSW Insights and Stat Finder",
+    group: "analytics",
+    label: "Overview",
+    icon: "data_overview",
+    tip: "Data & analytics broadcast overview: xG pulse, live charts, next opposition brief, insights and alerts",
+    keys: [{ key: "data_overview" }],
+  },
+  {
+    group: "analytics",
+    label: "Match & Team",
+    icon: "an:team",
+    tip: "Match xG timelines, shot maps, pass networks, tactical style fingerprint and opposition reports",
     keys: [
-      { key: "an:dash", tabLabel: "Dashboard" },
       { key: "an:match", tabLabel: "Match" },
-      { key: "an:player", tabLabel: "Player" },
       { key: "an:team", tabLabel: "Team" },
       { key: "an:opposition", tabLabel: "Opposition" },
+    ],
+  },
+  {
+    group: "analytics",
+    label: "Player & Squad",
+    icon: "an:player",
+    tip: "Player radars & percentiles, club/squad efficiency, transfer ROI and FSW Insights",
+    keys: [
+      { key: "an:player", tabLabel: "Player" },
       { key: "an:club", tabLabel: "Club & Squad" },
       { key: "an:fsw", tabLabel: "FSW Insights" },
+    ],
+  },
+  {
+    group: "analytics",
+    label: "Stat Finder",
+    icon: "stats",
+    tip: "Notable records, custom question builder, match log and season analytics review",
+    keys: [
       { key: "stats", tabLabel: "Stat Finder" },
       { key: "page:analytics", tabLabel: "Season Review" },
     ],
   },
+  {
+    group: "analytics",
+    label: "Dashboard",
+    icon: "an:dash",
+    tip: "Ask the analyst in plain words, manage automated alerts and arrange pinned panels",
+    keys: [{ key: "an:dash" }],
+  },
 
-  // ---- 5. Transfers
+  // ---- 6. Transfers
   {
     group: "transfers",
     label: "Overview",
@@ -413,7 +444,7 @@ const OLD_GROUP: Record<string, string> = {
   team: "team",
   youth: "youth",
   matches: "matches",
-  analytics: "matches",
+  analytics: "analytics",
   transfers: "transfers",
   club: "club",
   social: "social",
@@ -473,6 +504,7 @@ export function rawScreens(header: CareerHeader): { group: string; item: NavItem
     {
       key: "analytics",
       items: [
+        { key: "data_overview", label: "Overview", tip: "Data & analytics broadcast overview: xG pulse, live charts, opposition brief, insights and alerts" },
         { key: "an:dash", label: "Dashboard", tip: "Analytics home: ask the analyst in plain words, latest match, pinned panels and alerts" },
         { key: "an:match", label: "Match analysis", tip: "xG timeline, momentum, shot map, pass network, heat maps, pressing and 2D replays" },
         { key: "an:player", label: "Player analysis", tip: "Radar and percentiles, form & states, role fit, compare players and workload risk" },
