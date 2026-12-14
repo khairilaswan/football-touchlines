@@ -63,6 +63,8 @@ export interface TransfersPulseSummary {
 export function backdropForTab(tab: string): string {
   const key = tab.toLowerCase();
   if (
+    key === "team_overview" ||
+    key === "academy_overview" ||
     key === "tactics" ||
     key === "training" ||
     key === "squad" ||
@@ -74,6 +76,8 @@ export function backdropForTab(tab: string): string {
     return "/v2/training.jpg";
   }
   if (
+    key === "transfers_overview" ||
+    key === "club_overview" ||
     key === "transfers" ||
     key === "recruitment" ||
     key === "club" ||
@@ -87,13 +91,16 @@ export function backdropForTab(tab: string): string {
     return "/v2/boardroom.jpg";
   }
   if (
+    key === "social_overview" ||
+    key === "world_overview" ||
     key === "news" ||
     key === "competitions" ||
     key === "cups" ||
     key === "tables" ||
     key === "comp_analysis" ||
     key === "kickfeed" ||
-    key === "history"
+    key === "history" ||
+    key === "page:grapevine"
   ) {
     return "/v2/press.jpg";
   }

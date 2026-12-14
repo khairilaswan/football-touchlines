@@ -1,6 +1,6 @@
 import type { ColSpan, CustomPageConfig, PageModuleConfig } from "./types";
 
-export type ScreenCategory = "office" | "team" | "youth" | "matches" | "analytics" | "transfers" | "club" | "world" | "developer";
+export type ScreenCategory = "office" | "team" | "youth" | "matches" | "analytics" | "transfers" | "club" | "social" | "world" | "developer";
 
 export interface BuiltInScreenDef {
   key: string;
@@ -39,12 +39,12 @@ export const BUILTIN_SCREENS: BuiltInScreenDef[] = [
   { key: "schedule", label: "Diary & Schedule", category: "office", icon: "schedule", tip: "Your location, who is here, today's meetings, two-week planner and routines", kind: "screen", large: true },
   { key: "inbox", label: "Inbox", category: "office", icon: "inbox", tip: "Every message, decision and deadline in one place", kind: "screen", large: true },
   { key: "contacts", label: "Contacts", category: "office", icon: "contacts", tip: "Talk to players, staff, agents, board or press", kind: "screen", large: true },
-  { key: "page:grapevine", label: "Grapevine", category: "office", icon: "people", tip: "Dressing-room gossip, nights out and around the club", kind: "core-page" },
   { key: "profile", label: "My Profile", category: "office", icon: "profile", tip: "Bio, reputation, career history, trophies, relationships and contract", kind: "screen", large: true },
   { key: "job", label: "My Job", category: "office", icon: "job", tip: "Decisions waiting for you in your role", kind: "screen" },
   { key: "page:jobs", label: "Job Centre", category: "office", icon: "page:jobs", tip: "Vacancies, job applications and career moves", kind: "core-page" },
 
   // Team
+  { key: "team_overview", label: "Team Overview", category: "team", icon: "team_overview", tip: "Team broadcast overview: readiness, tactical familiarity, cohesion, sharpness, injuries and dressing-room pulse", kind: "screen", large: true },
   { key: "squad", label: "First Team Squad", category: "team", icon: "squad", tip: "Players, fitness, stats and contracts", kind: "screen", large: true },
   { key: "page:medical", label: "Medical Centre", category: "team", icon: "page:medical", tip: "Injuries, physio workload, treatment and return dates", kind: "core-page" },
   { key: "states", label: "Player States", category: "team", icon: "states", tip: "Performance Dynamics: who is lifted or down right now and why", kind: "screen", large: true },
@@ -59,13 +59,15 @@ export const BUILTIN_SCREENS: BuiltInScreenDef[] = [
   { key: "page:develop", label: "Development", category: "team", icon: "training", tip: "Individual player development and preferred moves", kind: "core-page" },
   { key: "dynamics", label: "Dynamics", category: "team", icon: "dynamics", tip: "Dressing-room hierarchy, morale, social groups, mentoring and promises", kind: "screen", large: true },
 
-  // Academy & Reserves
+  // Academy
+  { key: "academy_overview", label: "Academy Overview", category: "youth", icon: "academy_overview", tip: "Academy summary: youth squad, U21/Reserves, U18s, owned abroad academies and next intake", kind: "screen", large: true },
   { key: "academy", label: "Youth Academy", category: "youth", icon: "academy", tip: "Youth squad, academy coaches, facilities and yearly intake", kind: "screen", large: true },
   { key: "page:u21", label: "U21 / Reserves", category: "youth", icon: "squad", tip: "U21 / Reserves league table, results and senior player availability", kind: "core-page" },
   { key: "page:u18", label: "U18 Squad", category: "youth", icon: "academy", tip: "U18 League table, results, player stats, scholarships and pro contracts", kind: "core-page" },
   { key: "page:youth_comps", label: "Youth Competitions", category: "youth", icon: "cups", tip: "National Youth Cup, Continental Youth League, youth caps and honours", kind: "core-page" },
 
-  // Matches
+  // Competitions
+  { key: "competitions_overview", label: "Competitions Overview", category: "matches", icon: "competitions_overview", tip: "Summary of competitions your club is involved in, recent/upcoming fixtures and leaders", kind: "screen", large: true },
   { key: "fixtures", label: "Fixtures", category: "matches", icon: "fixtures", tip: "Your matches this season and league rounds", kind: "screen", large: true },
   { key: "calendar", label: "Calendar", category: "matches", icon: "calendar", tip: "Monthly calendar, key dates and reminders", kind: "screen", large: true },
   { key: "page:matchday", label: "Matchday Hub", category: "matches", icon: "fixtures", tip: "Next match preview, mind games and matchday notes", kind: "core-page" },
@@ -75,7 +77,6 @@ export const BUILTIN_SCREENS: BuiltInScreenDef[] = [
   { key: "tables", label: "League Tables", category: "matches", icon: "tables", tip: "League tables, top scorers and competition stats", kind: "screen", large: true },
   { key: "cups", label: "Cups & Europe", category: "matches", icon: "cups", tip: "Domestic cup draws and European league/knockout brackets", kind: "screen", large: true },
   { key: "comp_analysis", label: "Competition Analysis", category: "matches", icon: "comp_analysis", tip: "Opta-style Player, Club and Nation stats across competitions", kind: "screen", large: true },
-  { key: "page:international", label: "International", category: "matches", icon: "group:world", tip: "National teams, world rankings and tournaments", kind: "core-page" },
   { key: "page:referees", label: "Referees", category: "matches", icon: "staff", tip: "Match officials, tendencies and records", kind: "core-page" },
 
   // Analytics / Data Hub
@@ -90,6 +91,7 @@ export const BUILTIN_SCREENS: BuiltInScreenDef[] = [
   { key: "page:analytics", label: "Season Review", category: "analytics", icon: "page:analytics", tip: "Season analytics review and monthly awards", kind: "core-page" },
 
   // Transfers
+  { key: "transfers_overview", label: "Transfers Overview", category: "transfers", icon: "transfers_overview", tip: "Transfers & Scouting overview: budgets, shortlist, active scout assignments and live deals", kind: "screen", large: true },
   { key: "transfers", label: "Transfer Market", category: "transfers", icon: "transfers", tip: "Buy, sell and loan players", kind: "screen", large: true },
   { key: "page:deals", label: "Deal Room", category: "transfers", icon: "transfers", tip: "Active negotiations, wanted list, trials and clauses", kind: "core-page" },
   { key: "page:contracts", label: "Contracts", category: "transfers", icon: "note", tip: "Squad wages, renewals, expiry dates and agents", kind: "core-page" },
@@ -97,6 +99,7 @@ export const BUILTIN_SCREENS: BuiltInScreenDef[] = [
   { key: "recruitment", label: "Scouting", category: "transfers", icon: "recruitment", tip: "Scouting network, assignments, reports and shortlist", kind: "screen", large: true },
 
   // Club
+  { key: "club_overview", label: "Club Overview", category: "club", icon: "club_overview", tip: "Club summary: club info, finances, staff headcount, facilities and board vision", kind: "screen", large: true },
   { key: "board", label: "Board", category: "club", icon: "board", tip: "Board confidence, objectives, budget requests and job security", kind: "screen", large: true },
   { key: "info", label: "Club Info", category: "club", icon: "info", tip: "Club facts, stadium, colours, crest and key people", kind: "screen" },
   { key: "page:vision", label: "Club Vision", category: "club", icon: "star", tip: "Long-term plan, board philosophy and multi-year aims", kind: "core-page" },
@@ -110,9 +113,15 @@ export const BUILTIN_SCREENS: BuiltInScreenDef[] = [
   { key: "page:staffroom", label: "Staffroom", category: "club", icon: "staff", tip: "Coaching courses, licences and backroom briefings", kind: "core-page" },
   { key: "facilities", label: "Facilities", category: "club", icon: "facilities", tip: "Stadium, pitch, training ground, statues and academies", kind: "screen", large: true },
 
+  // Social
+  { key: "social_overview", label: "Social Overview", category: "social", icon: "social_overview", tip: "Social & Media overview: breaking news, Kickfeed highlights, Grapevine and Press Room", kind: "screen", large: true },
+  { key: "news", label: "News", category: "social", icon: "news", tip: "Match reports, transfer stories, rumours and headlines", kind: "screen", large: true },
+  { key: "kickfeed", label: "Kickfeed", category: "social", icon: "kickfeed", tip: "Football social network: players, fans, insiders and polls", kind: "screen", large: true },
+  { key: "page:grapevine", label: "Grapevine", category: "social", icon: "page:grapevine", tip: "Dressing-room gossip, nights out and around the club", kind: "core-page" },
+
   // World
-  { key: "news", label: "News", category: "world", icon: "news", tip: "Match reports, transfer stories, rumours and headlines", kind: "screen", large: true },
-  { key: "kickfeed", label: "Kickfeed", category: "world", icon: "kickfeed", tip: "Football social network: players, fans, insiders and polls", kind: "screen", large: true },
+  { key: "world_overview", label: "World Overview", category: "world", icon: "world_overview", tip: "World football overview: other nations' leagues, continental & World Cup tournaments and other competitions", kind: "screen", large: true },
+  { key: "page:international", label: "International", category: "world", icon: "group:world", tip: "National teams, world rankings and tournaments", kind: "core-page" },
   { key: "page:world", label: "World Hub", category: "world", icon: "group:world", tip: "Go on holiday, competition rules, nations and glossary", kind: "core-page" },
   { key: "page:awards", label: "Awards", category: "world", icon: "cups", tip: "Player of the season, Team of the season and honours", kind: "core-page" },
   { key: "companies", label: "Companies", category: "world", icon: "companies", tip: "Sponsor companies, kit makers and commercial partners", kind: "screen" },

@@ -9,7 +9,7 @@
  *     density, card radius, optional color overrides)
  */
 
-export const LAYOUT_SCHEMA_VERSION = 2;
+export const LAYOUT_SCHEMA_VERSION = 3;
 
 export type LayoutScope = "global" | "career";
 

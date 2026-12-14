@@ -54,7 +54,7 @@ function item(
   };
 }
 
-/** Exact replica of the stock 6-pillar career menu from nav.ts. */
+/** Exact replica of the stock 8-pillar career menu from nav.ts. */
 export function createDefaultMenus(): MenuGroupConfig[] {
   return [
     {
@@ -66,17 +66,7 @@ export function createDefaultMenus(): MenuGroupConfig[] {
         item("office-home", "home", "Home", "home", "Today's desk: next match, priority actions, inbox highlights, compact agenda and club pulse"),
         item("office-schedule", "schedule", "Diary & Schedule", "schedule", "Your location, who is here with you, today's meetings, two-week planner and routines"),
         item("office-inbox", "inbox", "Inbox", "inbox", "Every message, decision and deadline in one place"),
-        item(
-          "office-people",
-          "contacts",
-          "People & Talk",
-          "contacts",
-          "Talk to players, staff, agents, board or press — plus dressing-room grapevine",
-          [
-            { target: "contacts", label: "Contacts" },
-            { target: "page:grapevine", label: "Grapevine" },
-          ],
-        ),
+        item("office-people", "contacts", "People & Talk", "contacts", "Talk to players, staff, agents, board or press"),
         item(
           "office-career",
           "job",
@@ -95,8 +85,9 @@ export function createDefaultMenus(): MenuGroupConfig[] {
       id: "team",
       label: "Team",
       icon: "squad",
-      tip: "First-team squad, tactics, training and dressing room dynamics",
+      tip: "First-team overview, squad, tactics, training and dressing room dynamics",
       items: [
+        item("team-overview", "team_overview", "Overview", "team_overview", "Team broadcast overview: readiness, tactical familiarity, cohesion, sharpness, injuries and dressing-room pulse"),
         item(
           "team-squad",
           "squad",
@@ -141,10 +132,11 @@ export function createDefaultMenus(): MenuGroupConfig[] {
     },
     {
       id: "youth",
-      label: "Academy & Reserves",
+      label: "Academy",
       icon: "academy",
-      tip: "Youth academy, U21/Reserves, U18 squad and youth competitions",
+      tip: "Academy overview, youth squad, U21/Reserves, U18 squad, owned abroad academies and youth competitions",
       items: [
+        item("youth-overview", "academy_overview", "Overview", "academy_overview", "Academy broadcast overview: youth pipeline, U21/Reserves, U18s, owned abroad academies and next intake"),
         item("youth-academy", "academy", "Youth Academy", "academy", "Youth squad, academy coaches, facilities and yearly intake"),
         item("youth-u21", "page:u21", "U21 / Reserves", "squad", "U21 / Reserves league table, results and senior player availability"),
         item("youth-u18", "page:u18", "U18 Squad", "academy", "U18 League table, results, player stats, scholarships and pro contracts"),
@@ -153,10 +145,11 @@ export function createDefaultMenus(): MenuGroupConfig[] {
     },
     {
       id: "matches",
-      label: "Matches",
-      icon: "fixtures",
-      tip: "Fixtures & calendar, all competitions and the analytics Data Hub",
+      label: "Competitions",
+      icon: "competitions",
+      tip: "Club competitions overview, fixtures & calendar, tables, cups and the analytics Data Hub",
       items: [
+        item("matches-overview", "competitions_overview", "Overview", "competitions_overview", "Club competitions overview: active league & cup campaigns, fixture run, leaders and Data Hub snapshot"),
         item(
           "matches-fixtures",
           "fixtures",
@@ -176,13 +169,12 @@ export function createDefaultMenus(): MenuGroupConfig[] {
           "competitions",
           "Competitions",
           "competitions",
-          "All Club & National competitions, league tables, cups, analysis, international tournaments and referees",
+          "All Club & National competitions, league tables, cups, analysis and referees",
           [
             { target: "competitions", label: "All Competitions" },
             { target: "tables", label: "League Tables" },
             { target: "cups", label: "Cups & Europe" },
             { target: "comp_analysis", label: "Analysis" },
-            { target: "page:international", label: "International" },
             { target: "page:referees", label: "Referees" },
           ],
         ),
@@ -210,8 +202,9 @@ export function createDefaultMenus(): MenuGroupConfig[] {
       id: "transfers",
       label: "Transfers",
       icon: "transfers",
-      tip: "Transfer market, scouting & recruitment, contracts and loans",
+      tip: "Transfer & scouting overview, market & bids, deal room, contracts and loans",
       items: [
+        item("transfers-overview", "transfers_overview", "Overview", "transfers_overview", "Transfers & Scouting overview: budgets, shortlist, active scout assignments, live deals and recruitment KPIs"),
         item(
           "transfers-main",
           "transfers",
@@ -232,8 +225,9 @@ export function createDefaultMenus(): MenuGroupConfig[] {
       id: "club",
       label: "Club",
       icon: "club",
-      tip: "Board & club info, finances & FFP, staff responsibilities and facilities",
+      tip: "Club overview, board & club info, finances & FFP, staff responsibilities and facilities",
       items: [
+        item("club-overview", "club_overview", "Overview", "club_overview", "Club overview: club profile, finances, staff headcount, facilities health and board vision"),
         item(
           "club-board",
           "board",
@@ -276,13 +270,25 @@ export function createDefaultMenus(): MenuGroupConfig[] {
       ],
     },
     {
+      id: "social",
+      label: "Social",
+      icon: "group:social",
+      tip: "Social overview, News, Kickfeed, Grapevine and Press Room",
+      items: [
+        item("social-overview", "social_overview", "Overview", "social_overview", "Social & Media overview: breaking news, Kickfeed highlights, fan sentiment, Grapevine and Press Room"),
+        item("social-news", "news", "News", "news", "Match reports, transfer stories, rumours and headlines"),
+        item("social-kickfeed", "kickfeed", "Kickfeed", "kickfeed", "Football social network: players, fans, insiders, polls and your posts"),
+        item("social-grapevine", "page:grapevine", "Grapevine", "page:grapevine", "Dressing-room chatter, whispers and behind-the-scenes rumours around the club"),
+      ],
+    },
+    {
       id: "world",
       label: "World",
       icon: "group:world",
-      tip: "News, Kickfeed, world hub, awards and tools",
+      tip: "World overview, other nations' competitions, continental & World Cup tournaments, awards and tools",
       items: [
-        item("world-news", "news", "News", "news", "Match reports, transfer stories, rumours and headlines"),
-        item("world-kickfeed", "kickfeed", "Kickfeed", "kickfeed", "Football social network: players, fans, insiders, polls and your posts"),
+        item("world-overview", "world_overview", "Overview", "world_overview", "World football overview: other nations' competitions, continental & World Cup tournaments and other competitions"),
+        item("world-international", "page:international", "International", "cups", "International competitions, World Cup, continental championships and national teams"),
         item(
           "world-hub",
           "page:world",
@@ -569,6 +575,61 @@ export function normalizeLayout(raw: unknown): LayoutConfig {
         const teamIdx = menus.findIndex((g) => g.id === "team");
         const insertAt = teamIdx >= 0 ? teamIdx + 1 : Math.min(2, menus.length);
         menus.splice(insertAt, 0, defYouth);
+      }
+    }
+  }
+
+  // v2 -> v3: rename Academy & Matches, introduce Social pillar, and prepend category Overview pages.
+  if (rawVersion < 3 && menus.length > 0) {
+    const overviewByGroup: Record<string, string> = {
+      team: "team_overview",
+      youth: "academy_overview",
+      matches: "competitions_overview",
+      transfers: "transfers_overview",
+      club: "club_overview",
+      social: "social_overview",
+      world: "world_overview",
+    };
+
+    menus = menus.map((g) => {
+      let label = g.label;
+      if (g.id === "youth" && label === "Academy & Reserves") label = "Academy";
+      if (g.id === "matches" && label === "Matches") label = "Competitions";
+
+      let items = g.items;
+      // Remove News & Kickfeed from World when introducing dedicated Social pillar.
+      if (g.id === "world" && !menus.some((x) => x.id === "social")) {
+        items = items.filter((e) => !(e.kind === "item" && (e.target === "news" || e.target === "kickfeed")));
+      }
+      // Move Grapevine subtab out of office-people if Social pillar is being introduced.
+      if (g.id === "office" && !menus.some((x) => x.id === "social")) {
+        items = items.map((e) =>
+          e.kind === "item" && e.id === "office-people" && e.subtabs
+            ? {
+                ...e,
+                subtabs: e.subtabs.filter((st) => st.target !== "page:grapevine"),
+              }
+            : e,
+        );
+      }
+
+      const ovTarget = overviewByGroup[g.id];
+      if (ovTarget && !menuHasAnyTarget(menus, new Set([ovTarget]))) {
+        const defGroup = def.menus.find((dg) => dg.id === g.id);
+        const defOv = defGroup?.items.find((e) => e.kind === "item" && e.target === ovTarget);
+        if (defOv) {
+          items = [defOv, ...items];
+        }
+      }
+      return { ...g, label, items };
+    });
+
+    if (!menus.some((g) => g.id === "social")) {
+      const defSocial = def.menus.find((g) => g.id === "social");
+      if (defSocial) {
+        const worldIdx = menus.findIndex((g) => g.id === "world");
+        const insertAt = worldIdx >= 0 ? worldIdx : menus.length;
+        menus.splice(insertAt, 0, defSocial);
       }
     }
   }

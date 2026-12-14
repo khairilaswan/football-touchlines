@@ -55,15 +55,16 @@ export interface FlatScreen {
   badge?: string;
 }
 
-/** The 7 clean main groups, in menu order. */
+/** The 8 clean main groups, in menu order. */
 export const GROUPS: { key: string; label: string; icon: string; tip: string }[] = [
   { key: "office", label: "Portal", icon: "home", tip: "Current location desk, daily schedule & meetings, inbox, contacts and your career" },
-  { key: "team", label: "Team", icon: "squad", tip: "First-team squad, tactics, training and dressing room dynamics" },
-  { key: "youth", label: "Academy & Reserves", icon: "academy", tip: "Youth academy, U21/Reserves, U18 squad and youth competitions" },
-  { key: "matches", label: "Matches", icon: "fixtures", tip: "Fixtures & calendar, all competitions and the analytics Data Hub" },
-  { key: "transfers", label: "Transfers", icon: "transfers", tip: "Transfer market, scouting & recruitment, contracts and loans" },
-  { key: "club", label: "Club", icon: "club", tip: "Board & club info, finances & FFP, staff responsibilities and facilities" },
-  { key: "world", label: "World", icon: "group:world", tip: "News, Kickfeed, world hub, awards and tools" },
+  { key: "team", label: "Team", icon: "squad", tip: "First-team overview, squad, tactics, training schedule and dressing room dynamics" },
+  { key: "youth", label: "Academy", icon: "academy", tip: "Academy overview, youth squad, U21/Reserves, U18 squad, owned abroad academies and youth competitions" },
+  { key: "matches", label: "Competitions", icon: "competitions", tip: "Club competitions overview, fixtures & calendar, tables, cups and the analytics Data Hub" },
+  { key: "transfers", label: "Transfers", icon: "transfers", tip: "Transfer & scouting overview, market & bids, deal room, contracts and loans" },
+  { key: "club", label: "Club", icon: "club", tip: "Club overview, board & club info, finances & FFP, staff and facilities" },
+  { key: "social", label: "Social", icon: "group:social", tip: "Social overview, News, Kickfeed, Grapevine and Press Room" },
+  { key: "world", label: "World", icon: "group:world", tip: "World overview, other nations' competitions, continental & World Cup tournaments, awards and tools" },
 ];
 
 interface HubSpec {
@@ -76,7 +77,7 @@ interface HubSpec {
 }
 
 const HUBS: HubSpec[] = [
-  // ---- 1. Office
+  // ---- 1. Portal (Office)
   {
     group: "office",
     label: "Home",
@@ -102,11 +103,8 @@ const HUBS: HubSpec[] = [
     group: "office",
     label: "People & Talk",
     icon: "contacts",
-    tip: "Talk to players, staff, agents, board or press — plus dressing-room grapevine",
-    keys: [
-      { key: "contacts", tabLabel: "Contacts" },
-      { key: "page:grapevine", tabLabel: "Grapevine" },
-    ],
+    tip: "Talk to players, staff, agents, board or press",
+    keys: [{ key: "contacts", tabLabel: "Contacts" }],
   },
   {
     group: "office",
@@ -121,6 +119,13 @@ const HUBS: HubSpec[] = [
   },
 
   // ---- 2. Team
+  {
+    group: "team",
+    label: "Overview",
+    icon: "team_overview",
+    tip: "Team broadcast overview: readiness, tactical familiarity, cohesion, sharpness, injuries and dressing-room pulse",
+    keys: [{ key: "team_overview" }],
+  },
   {
     group: "team",
     label: "Squad",
@@ -164,7 +169,15 @@ const HUBS: HubSpec[] = [
     tip: "Dressing-room hierarchy, morale, social groups, mentoring, promises and Free Will pulse",
     keys: [{ key: "dynamics" }],
   },
-  // ---- 3. Academy & Reserves
+
+  // ---- 3. Academy
+  {
+    group: "youth",
+    label: "Overview",
+    icon: "academy_overview",
+    tip: "Academy broadcast overview: youth pipeline, U21/Reserves, U18s, owned abroad academies and next intake",
+    keys: [{ key: "academy_overview" }],
+  },
   {
     group: "youth",
     label: "Youth Academy",
@@ -194,7 +207,14 @@ const HUBS: HubSpec[] = [
     keys: [{ key: "page:youth_comps" }],
   },
 
-  // ---- 4. Matches
+  // ---- 4. Competitions
+  {
+    group: "matches",
+    label: "Overview",
+    icon: "competitions_overview",
+    tip: "Club competitions overview: active league & cup campaigns, fixture run, leaders and Data Hub snapshot",
+    keys: [{ key: "competitions_overview" }],
+  },
   {
     group: "matches",
     label: "Fixtures & Calendar",
@@ -212,13 +232,12 @@ const HUBS: HubSpec[] = [
     group: "matches",
     label: "Competitions",
     icon: "competitions",
-    tip: "All Club & National competitions, league tables, cups, analysis, international tournaments and referees",
+    tip: "All Club & National competitions, league tables, cups, analysis and referees",
     keys: [
       { key: "competitions", tabLabel: "All Competitions" },
       { key: "tables", tabLabel: "League Tables" },
       { key: "cups", tabLabel: "Cups & Europe" },
       { key: "comp_analysis", tabLabel: "Analysis" },
-      { key: "page:international", tabLabel: "International" },
       { key: "page:referees", tabLabel: "Referees" },
     ],
   },
@@ -240,7 +259,14 @@ const HUBS: HubSpec[] = [
     ],
   },
 
-  // ---- 4. Transfers
+  // ---- 5. Transfers
+  {
+    group: "transfers",
+    label: "Overview",
+    icon: "transfers_overview",
+    tip: "Transfers & Scouting overview: budgets, shortlist, active scout assignments, live deals and recruitment KPIs",
+    keys: [{ key: "transfers_overview" }],
+  },
   {
     group: "transfers",
     label: "Transfers",
@@ -261,7 +287,14 @@ const HUBS: HubSpec[] = [
     keys: [{ key: "recruitment" }],
   },
 
-  // ---- 5. Club
+  // ---- 6. Club
+  {
+    group: "club",
+    label: "Overview",
+    icon: "club_overview",
+    tip: "Club overview: club profile, finances, staff headcount, facilities health and board vision",
+    keys: [{ key: "club_overview" }],
+  },
   {
     group: "club",
     label: "Club & Board",
@@ -305,20 +338,50 @@ const HUBS: HubSpec[] = [
     keys: [{ key: "facilities" }],
   },
 
-  // ---- 6. World
+  // ---- 7. Social
   {
-    group: "world",
+    group: "social",
+    label: "Overview",
+    icon: "social_overview",
+    tip: "Social & Media overview: breaking news, Kickfeed highlights, fan sentiment, Grapevine and Press Room",
+    keys: [{ key: "social_overview" }],
+  },
+  {
+    group: "social",
     label: "News",
     icon: "news",
     tip: "Match reports, transfer stories, rumours and headlines",
     keys: [{ key: "news" }],
   },
   {
-    group: "world",
+    group: "social",
     label: "Kickfeed",
     icon: "kickfeed",
     tip: "Football social network: players, fans, insiders, polls and your posts",
     keys: [{ key: "kickfeed" }],
+  },
+  {
+    group: "social",
+    label: "Grapevine",
+    icon: "page:grapevine",
+    tip: "Dressing-room chatter, whispers and behind-the-scenes rumours around the club",
+    keys: [{ key: "page:grapevine" }],
+  },
+
+  // ---- 8. World
+  {
+    group: "world",
+    label: "Overview",
+    icon: "world_overview",
+    tip: "World football overview: other nations' competitions, continental & World Cup tournaments and other competitions",
+    keys: [{ key: "world_overview" }],
+  },
+  {
+    group: "world",
+    label: "International",
+    icon: "cups",
+    tip: "International competitions, World Cup, continental championships and national teams",
+    keys: [{ key: "page:international" }],
   },
   {
     group: "world",
@@ -351,7 +414,9 @@ const OLD_GROUP: Record<string, string> = {
   youth: "youth",
   matches: "matches",
   analytics: "matches",
+  transfers: "transfers",
   club: "club",
+  social: "social",
   world: "world",
   developer: "world",
 };
@@ -377,6 +442,7 @@ export function rawScreens(header: CareerHeader): { group: string; item: NavItem
     {
       key: "team",
       items: [
+        { key: "team_overview", label: "Overview", tip: "First-team readiness, tactical familiarity, cohesion, sharpness, injuries and dressing-room pulse" },
         { key: "squad", label: "Squad", tip: "Players, fitness, stats and contracts" },
         !person && { key: "dynamics", label: "Dynamics", tip: "Dressing-room hierarchy, happiness, social groups, mentoring, promises and Free Will pulse" },
         !person && { key: "states", label: "Player states", tip: "Performance Dynamics: who is lifted or down right now and why" },
@@ -387,12 +453,14 @@ export function rawScreens(header: CareerHeader): { group: string; item: NavItem
     {
       key: "youth",
       items: [
+        !person && { key: "academy_overview", label: "Overview", tip: "Academy summary: youth squad, U21/Reserves, U18s, owned abroad academies and next intake" },
         !person && { key: "academy", label: "Youth academy", tip: "Youngsters, youth coaches, facilities and the yearly intake" },
       ],
     },
     {
       key: "matches",
       items: [
+        { key: "competitions_overview", label: "Overview", tip: "Summary of competitions your club is involved in, recent/upcoming fixtures and leaders" },
         { key: "competitions", label: "Competitions", tip: "All Club (Domestic, Continental, World, Friendlies) and National Team competitions with full pages" },
         { key: "calendar", label: "Calendar", tip: "Fixtures, key dates, your schedule and reminders" },
         { key: "fixtures", label: "Fixtures", tip: "Your matches this season, or every match in any league round by round" },
@@ -416,11 +484,18 @@ export function rawScreens(header: CareerHeader): { group: string; item: NavItem
       ],
     },
     {
-      key: "club",
+      key: "transfers",
       items: [
-        { key: "info", label: "Info", tip: "Club facts: founded, stadium, capacity, colours, crest and key people" },
+        !(person && !trades) && { key: "transfers_overview", label: "Overview", tip: "Transfers & Scouting summary: budgets, shortlist, scout assignments and live deals" },
         !(person && !trades) && { key: "transfers", label: "Transfers", tip: "Buy, sell and loan players", badge: count(header.bids_waiting) },
         trades && { key: "recruitment", label: "Recruitment", tip: "Scouting network, scouts, assignments, reports, shortlist and player search" },
+      ],
+    },
+    {
+      key: "club",
+      items: [
+        { key: "club_overview", label: "Overview", tip: "Club summary: club info, finances, staff headcount, facilities and board vision" },
+        { key: "info", label: "Info", tip: "Club facts: founded, stadium, capacity, colours, crest and key people" },
         !person && (header.seat.owner || header.seat.manager || !!header.seat.director) && {
           key: "staff",
           label: "Staff",
@@ -454,10 +529,17 @@ export function rawScreens(header: CareerHeader): { group: string; item: NavItem
       ],
     },
     {
-      key: "world",
+      key: "social",
       items: [
+        { key: "social_overview", label: "Overview", tip: "Social & Media overview: breaking news, Kickfeed pulse, Grapevine and Press Room" },
         { key: "news", label: "News", tip: "Match reports, transfers, rumours and awards", badge: count(header.news_unread) },
         { key: "kickfeed", label: "Kickfeed", tip: "Football social network: posts, polls, quotes and your account", badge: count(header.kickfeed_unread ?? 0) },
+      ],
+    },
+    {
+      key: "world",
+      items: [
+        { key: "world_overview", label: "Overview", tip: "World football overview: other nations' leagues, continental & World Cup tournaments and other competitions" },
         { key: "companies", label: "Companies", tip: "Sponsor companies, kit makers and commercial partners" },
         { key: "people", label: "Who knows what", tip: "What people around the game know and think" },
         { key: "editor", label: "Editor", tip: "Edit clubs, players, kits, crests, cities and the world database" },
@@ -479,7 +561,7 @@ export function rawScreens(header: CareerHeader): { group: string; item: NavItem
     g.items.push({ key: `page:${p.key}`, label: p.label, tip: p.tip, badge: count(p.badge) });
   }
   if (header.out_of_work) {
-    const keep = new Set<string>(["inbox", "profile", "news", "tables", "comp_analysis", "history", "page:jobs", "people"]);
+    const keep = new Set<string>(["inbox", "profile", "social_overview", "news", "kickfeed", "world_overview", "competitions_overview", "tables", "comp_analysis", "history", "page:jobs", "people"]);
     for (const g of groups) g.items = g.items.filter((i) => !!i && keep.has(i.key));
   }
   return groups.flatMap((g) => g.items.filter((i): i is NavItem => !!i).map((item) => ({ group: g.key, item })));

@@ -19,6 +19,13 @@ test("backdropForTab maps every career screen family to its matching club photo"
   assert.equal(backdropForTab("competitions"), "/v2/press.jpg");
   assert.equal(backdropForTab("news"), "/v2/press.jpg");
   assert.equal(backdropForTab("inbox"), "/v2/office.jpg");
+  assert.equal(backdropForTab("team_overview"), "/v2/training.jpg");
+  assert.equal(backdropForTab("academy_overview"), "/v2/training.jpg");
+  assert.equal(backdropForTab("competitions_overview"), "/v2/stadium.jpg");
+  assert.equal(backdropForTab("transfers_overview"), "/v2/boardroom.jpg");
+  assert.equal(backdropForTab("club_overview"), "/v2/boardroom.jpg");
+  assert.equal(backdropForTab("social_overview"), "/v2/press.jpg");
+  assert.equal(backdropForTab("world_overview"), "/v2/press.jpg");
 });
 
 test("computePortalV4Kpis derives 4 broadcast KPIs from live career data", () => {

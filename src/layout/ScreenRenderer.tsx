@@ -42,6 +42,13 @@ const KickfeedPanel = lazy(() => import("../kickfeed/KickfeedPanel"));
 const CompetitionsHub = lazy(() => import("../screens/career/CompetitionsHub"));
 const CompetitionPage = lazy(() => import("../screens/career/CompetitionPage"));
 const CompetitionAnalysisScreen = lazy(() => import("../screens/career/analysis/CompetitionAnalysisScreen"));
+const TeamOverview = lazy(() => import("../screens/career/overviews/TeamOverview"));
+const AcademyOverview = lazy(() => import("../screens/career/overviews/AcademyOverview"));
+const CompetitionsOverview = lazy(() => import("../screens/career/overviews/CompetitionsOverview"));
+const TransfersOverview = lazy(() => import("../screens/career/overviews/TransfersOverview"));
+const ClubOverview = lazy(() => import("../screens/career/overviews/ClubOverview"));
+const SocialOverview = lazy(() => import("../screens/career/overviews/SocialOverview"));
+const WorldOverview = lazy(() => import("../screens/career/overviews/WorldOverview"));
 
 /**
  * Single source of truth for rendering any built-in career screen or Rust `page:*` screen.
@@ -83,6 +90,15 @@ export default function ScreenRenderer({ screenKey }: { screenKey: Tab }) {
   return (
     <Suspense fallback={<p className="muted">Loading…</p>}>
       {screenKey === "home" && <HomePanel header={header} refresh={refresh} onTab={onTab} onChange={onChange} onResume={onResume} />}
+      {screenKey === "team_overview" && <TeamOverview header={header} refresh={refresh} onTab={onTab} onPlayer={onPlayer} />}
+      {screenKey === "academy_overview" && <AcademyOverview header={header} refresh={refresh} onTab={onTab} onPlayer={onPlayer} />}
+      {screenKey === "competitions_overview" && <CompetitionsOverview header={header} refresh={refresh} onTab={onTab} onPlayer={onPlayer} />}
+      {screenKey === "transfers_overview" && (
+        <TransfersOverview header={header} refresh={refresh} onTab={onTab} onPlayer={onPlayer} onDeadlineDay={onDeadlineDay} />
+      )}
+      {screenKey === "club_overview" && <ClubOverview header={header} refresh={refresh} onTab={onTab} />}
+      {screenKey === "social_overview" && <SocialOverview header={header} refresh={refresh} onTab={onTab} onChange={onChange} />}
+      {screenKey === "world_overview" && <WorldOverview header={header} refresh={refresh} onTab={onTab} />}
       {screenKey === "schedule" && <SchedulePanel refresh={refresh} onChange={onChange} onPlayer={onPlayer} />}
       {screenKey === "profile" && <MyProfilePanel refresh={refresh} header={header} onTab={onTab} />}
       {screenKey === "inbox" && <InboxPanel refresh={refresh} onChange={onChange} screens={screens} onOpen={(s) => onTab(s as Tab)} />}

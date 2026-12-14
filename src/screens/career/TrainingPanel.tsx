@@ -212,40 +212,30 @@ export default function TrainingPanel({
   return (
     <div className={`training ${isV4 ? "v4-training-screen" : ""}`}>
       {isV4 && (
-        <section className="v4-screen-hero v4-training-hero" aria-label="Squad Schedule overview">
-          <div className="v4-hero-top">
+        <section className="v4-screen-hero v4-training-hero" style={{ padding: "14px 20px" }} aria-label="Squad Schedule header">
+          <div className="v4-hero-top" style={{ marginBottom: 0 }}>
             <div>
-              <span className="v4-hero-kicker">SQUAD SCHEDULE · {view.formation}</span>
-              <h1 className="v4-hero-title">{isSubTeam ? `${label(team!)} Schedule` : "Squad Schedule"}</h1>
+              <span className="v4-hero-kicker">WEEKLY TIMETABLE · {view.formation}</span>
+              <h1 className="v4-hero-title" style={{ fontSize: "clamp(22px, 2vw, 28px)" }}>
+                {isSubTeam ? `${label(team!)} Schedule` : "Squad Schedule"}
+              </h1>
               <p className="muted small" style={{ margin: "2px 0 0" }}>
                 {view.delegate ? "Assistant-planned timetable" : "Manager-planned timetable"} · {view.plan_name} · {label(view.intensity)} intensity
               </p>
             </div>
-            <span className={`v4-hero-ribbon ${readiness.statusTone === "crimson" ? "is-live" : ""}`}>
-              <span>{readiness.statusLabel}</span>
-            </span>
-          </div>
-
-          <div className="v4-kpi-grid">
-            <div className="v4-kpi-card tone-volt">
-              <span className="v4-kpi-label">Tactical Familiarity</span>
-              <strong className="v4-kpi-val">{readiness.familiarityPct}%</strong>
-              <span className="v4-kpi-sub">{view.formation} shape drill</span>
-            </div>
-            <div className="v4-kpi-card tone-cyan">
-              <span className="v4-kpi-label">Squad Cohesion</span>
-              <strong className="v4-kpi-val">{readiness.cohesionPct}%</strong>
-              <span className="v4-kpi-sub">Dressing room chemistry</span>
-            </div>
-            <div className="v4-kpi-card tone-gold">
-              <span className="v4-kpi-label">Match Sharpness</span>
-              <strong className="v4-kpi-val">{readiness.avgSharpnessPct}%</strong>
-              <span className="v4-kpi-sub">Condition {readiness.avgConditionPct}% avg</span>
-            </div>
-            <div className="v4-kpi-card tone-crimson">
-              <span className="v4-kpi-label">Load &amp; Injuries</span>
-              <strong className="v4-kpi-val">{readiness.atRiskCount} risk</strong>
-              <span className="v4-kpi-sub">{readiness.injuredCount} currently injured</span>
+            <div className="row tight">
+              {!isSubTeam && (
+                <button
+                  type="button"
+                  className="secondary v4-sec-gloss small"
+                  onClick={() => window.dispatchEvent(new CustomEvent("fsw-go", { detail: "team_overview" }))}
+                >
+                  Team Overview →
+                </button>
+              )}
+              <span className={`v4-hero-ribbon ${readiness.statusTone === "crimson" ? "is-live" : ""}`}>
+                <span>{readiness.statusLabel}</span>
+              </span>
             </div>
           </div>
         </section>
