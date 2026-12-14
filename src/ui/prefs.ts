@@ -1,4 +1,15 @@
 import { useEffect, useState } from "react";
+import {
+  DISPLAY_MODE_OPTIONS,
+  UI_ZOOM_OPTIONS,
+  type DisplayMode,
+  type UiZoomMode,
+  isDisplayMode,
+  isUiZoomMode,
+} from "./displayScale";
+import { setDisplayPrefs } from "./displayController";
+
+export { DISPLAY_MODE_OPTIONS, UI_ZOOM_OPTIONS, type DisplayMode, type UiZoomMode };
 
 /** Colour themes. Each sets the CSS variables in styles.css ([data-theme]). */
 export const THEMES: { id: string; name: string; dark: boolean; swatch: [string, string, string] }[] = [
@@ -285,6 +296,10 @@ export interface Prefs {
   motion: MotionPref;
   /** Default state of the "Quick replies & suggestions" drawer inside conversations. */
   chatQuickReplies: "collapsed" | "expanded";
+  /** Game-style proportional interface zoom ("auto" scales smoothly below 1580x880, or fixed 75%–125%). */
+  uiZoom: UiZoomMode;
+  /** Desktop window mode ("maximized" default, "fullscreen" via F11, or "windowed"). */
+  displayMode: DisplayMode;
 }
 
 export type MotionPref = "system" | "full" | "reduce";
@@ -379,6 +394,8 @@ export function sanitizePrefs(raw: Partial<Prefs>, fallback: Prefs): Prefs {
   p.pins = p.pins.filter((k) => typeof k === "string").slice(0, 12);
   if (!["system", "full", "reduce"].includes(p.motion)) p.motion = "system";
   if (p.chatQuickReplies !== "collapsed" && p.chatQuickReplies !== "expanded") p.chatQuickReplies = "collapsed";
+  if (!isUiZoomMode(p.uiZoom)) p.uiZoom = fallback.uiZoom;
+  if (!isDisplayMode(p.displayMode)) p.displayMode = fallback.displayMode;
   return p;
 }
 
@@ -408,6 +425,8 @@ export function loadPrefs(): Prefs {
     pins: [],
     motion: "system",
     chatQuickReplies: "collapsed",
+    uiZoom: "auto",
+    displayMode: "maximized",
   };
   try {
     const raw = typeof localStorage !== "undefined" ? localStorage.getItem(KEY) : null;
@@ -442,6 +461,7 @@ export function applyPrefs(p: Prefs) {
         : "light";
   current = p;
   root.dataset.motion = motionOff(p) ? "reduce" : "full";
+  setDisplayPrefs(p.uiZoom, p.displayMode, { applyWindowMode: true });
 }
 
 let current: Prefs | null = null;

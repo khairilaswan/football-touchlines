@@ -2,8 +2,10 @@ import { useState } from "react";
 import Modal from "./Modal";
 import Tabs from "./Tabs";
 import {
+  DISPLAY_MODE_OPTIONS,
   LAYOUTS,
   THEMES,
+  UI_ZOOM_OPTIONS,
   V2_COLORS,
   V2_LAYOUTS,
   V3_ACCENTS,
@@ -18,11 +20,13 @@ import {
   resetThemeToDevDefaults,
   usePrefs,
 } from "./prefs";
+import { applyDisplayMode, useDisplayZoomState } from "./displayController";
 import AiSetup from "../intro/AiSetup";
 import VoiceSettings from "../voice/VoiceSettings";
 
 export default function OptionsDialog({ onClose, onShortcuts, name }: { onClose: () => void; onShortcuts?: () => void; name?: string }) {
   const [prefs, save] = usePrefs();
+  const zoomState = useDisplayZoomState();
   const [tab, setTab] = useState<"look" | "ai" | "voice">("look");
   const [saved, setSaved] = useState(0);
   const motionNote =
@@ -53,6 +57,55 @@ export default function OptionsDialog({ onClose, onShortcuts, name }: { onClose:
       {tab === "voice" && <VoiceSettings />}
       {tab === "look" && (
       <>
+      <section className="v3-display-section">
+        <div className="spread" style={{ marginBottom: 8 }}>
+          <h3 style={{ margin: 0 }}>Display &amp; Interface Zoom</h3>
+          <span className="v3-zoom-readout" data-testid="zoom-readout">
+            {prefs.uiZoom === "auto"
+              ? `Auto · ${Math.round(zoomState.effectiveZoom * 100)}% (${zoomState.logicalWidth}×${zoomState.logicalHeight})`
+              : `${Math.round(zoomState.effectiveZoom * 100)}% (${zoomState.logicalWidth}×${zoomState.logicalHeight})`}
+          </span>
+        </div>
+        <div className="v3-scale-seg" role="radiogroup" aria-label="Display Mode">
+          {DISPLAY_MODE_OPTIONS.map((m) => (
+            <button
+              key={m.id}
+              type="button"
+              className={prefs.displayMode === m.id ? "active" : ""}
+              aria-pressed={prefs.displayMode === m.id}
+              onClick={() => {
+                save({ ...prefs, displayMode: m.id });
+                void applyDisplayMode(m.id);
+              }}
+              title={m.description}
+            >
+              {m.label}
+            </button>
+          ))}
+        </div>
+        <p className="small muted" style={{ marginTop: 6, marginBottom: 10 }}>
+          {DISPLAY_MODE_OPTIONS.find((m) => m.id === prefs.displayMode)?.description}
+        </p>
+
+        <div className="v3-scale-seg v3-zoom-seg" role="radiogroup" aria-label="Interface Zoom">
+          {UI_ZOOM_OPTIONS.map((z) => (
+            <button
+              key={z.id}
+              type="button"
+              className={prefs.uiZoom === z.id ? "active" : ""}
+              aria-pressed={prefs.uiZoom === z.id}
+              onClick={() => save({ ...prefs, uiZoom: z.id })}
+              title={z.description}
+            >
+              {z.label}
+            </button>
+          ))}
+        </div>
+        <p className="small muted" style={{ marginTop: 6 }}>
+          {UI_ZOOM_OPTIONS.find((z) => z.id === prefs.uiZoom)?.description} Shortcuts: <code>F11</code> fullscreen, <code>Ctrl + / −</code> zoom, <code>Ctrl + 0</code> auto.
+        </p>
+      </section>
+
       <section>
         <div className="spread" style={{ marginBottom: 8 }}>
           <h3 style={{ margin: 0 }}>Theme Version</h3>

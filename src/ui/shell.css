@@ -26,7 +26,7 @@
 /* ----- Side menu ----- */
 .shell.career > aside.sidebar {
   background: var(--side-bg); color: var(--side-text); border-right: 1px solid var(--side-line);
-  padding: 0 0 8px; position: sticky; top: 0; height: 100vh; overflow: hidden;
+  padding: 0 0 8px; position: sticky; top: 0; height: var(--app-vh, 100vh); overflow: hidden;
 }
 .shell.career .sidebar .club-brand {
   display: flex; gap: 10px; align-items: center; padding: 12px 12px 12px; margin-bottom: 6px;
@@ -234,7 +234,7 @@
 .shell.career .content .tabs:not(.header-tabs) button.active { border-bottom-color: var(--accent); }
 
 /* ----- Player profile: a full sheet with a band in the club's colours ----- */
-.modal.profile { padding: 0 22px 22px; border-radius: 8px; width: min(1240px, 100%); height: min(940px, calc(100vh - 24px)); }
+.modal.profile { padding: 0 22px 22px; border-radius: 8px; width: min(1240px, 100%); height: min(940px, calc(var(--app-vh, 100vh) - 24px)); }
 .modal.profile > .close { color: var(--club-text, #fff); z-index: 2; top: 12px; right: 14px; }
 .modal.profile .profile-head {
   display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 16px; align-items: center;
@@ -259,7 +259,7 @@
 /* ===== Layout options on the new shell ===== */
 
 /* Top bar: the menu runs across the top above the header. */
-[data-layout="topbar"] .shell.career { display: flex; flex-direction: column; height: 100vh; }
+[data-layout="topbar"] .shell.career { display: flex; flex-direction: column; height: var(--app-vh, 100vh); }
 [data-layout="topbar"] .shell.career > aside.sidebar { flex-direction: row; align-items: center; height: auto; padding: 4px 10px; border-right: none; border-bottom: 1px solid var(--side-line); position: static; overflow: visible; }
 [data-layout="topbar"] .shell.career .sidebar .club-brand { background: none; border: none; margin: 0; padding: 4px 8px 4px 0; }
 [data-layout="topbar"] .shell.career .sidebar .club-brand small, [data-layout="topbar"] .shell.career .sidebar .stats { display: none; }

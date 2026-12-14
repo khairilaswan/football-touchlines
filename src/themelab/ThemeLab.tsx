@@ -30,6 +30,7 @@ import {
   TransfersView,
 } from "./GamePages";
 import HeadersPreview from "./HeadersPreview";
+import PlayerAttributesPreview from "./PlayerAttributesPreview";
 import OptionsDialog from "../ui/OptionsDialog";
 import { V4_LAYOUTS, usePrefs } from "../ui/prefs";
 import "./themeLab.css";
@@ -53,8 +54,9 @@ export default function ThemeLab({ onOpenSceneLab, onOpenV4Preview, onBack }: Th
 
   // Start directly on High-Impact Broadcast & Club Culture -> Super Sunday Broadcast
   const [activeTheme, setActiveTheme] = useState<ShowcaseThemeId>("super-sunday");
-  const [activeTab, setActiveTab] = useState<LabScreenTab>("headers");
-  const ratingScale: "100" | "20" = prefs.attrScale === "20" ? "20" : "100";
+  const [activeTab, setActiveTab] = useState<LabScreenTab>("attributes");
+  const [labScale, setLabScale] = useState<"100" | "20">("20");
+  const ratingScale: "100" | "20" = labScale;
 
   // Theme-specific interactive sub-modes (Super Sunday colour pack stays synced with V4 Options)
   const broadcastPalette: BroadcastPaletteMode = prefs.v4Color;
@@ -190,6 +192,7 @@ export default function ThemeLab({ onOpenSceneLab, onOpenV4Preview, onBack }: Th
         <nav className="tl-topbar-nav" aria-label="Game screen examples">
           {(
             [
+              ["attributes", "Attributes"],
               ["headers", "Headers"],
               ["portal", "Portal"],
               ["live-match", "Live Match"],
@@ -244,7 +247,7 @@ export default function ThemeLab({ onOpenSceneLab, onOpenV4Preview, onBack }: Th
 
       {/* Theme Selector Bar — Compact studio-pack bar on Headers tab; full 7-theme dock on other tabs */}
       <section className="tl-theme-dock" aria-label="Theme showcase selector">
-        {activeTab !== "headers" && (
+        {activeTab !== "headers" && activeTab !== "attributes" && (
           <div className="tl-dock-inner">
             {THEME_GROUPS.map((group) => {
               const groupThemes = SHOWCASE_THEMES.filter((t) => t.group === group.id);
@@ -427,7 +430,10 @@ export default function ThemeLab({ onOpenSceneLab, onOpenV4Preview, onBack }: Th
                 type="button"
                 className={ratingScale === "100" ? "is-active" : ""}
                 aria-pressed={ratingScale === "100"}
-                onClick={() => savePrefs({ ...prefs, attrScale: "100" })}
+                onClick={() => {
+                  setLabScale("100");
+                  savePrefs({ ...prefs, attrScale: "100" });
+                }}
               >
                 0–100
               </button>
@@ -435,7 +441,10 @@ export default function ThemeLab({ onOpenSceneLab, onOpenV4Preview, onBack }: Th
                 type="button"
                 className={ratingScale === "20" ? "is-active" : ""}
                 aria-pressed={ratingScale === "20"}
-                onClick={() => savePrefs({ ...prefs, attrScale: "20" })}
+                onClick={() => {
+                  setLabScale("20");
+                  savePrefs({ ...prefs, attrScale: "20" });
+                }}
               >
                 0–20 FM
               </button>
@@ -446,6 +455,7 @@ export default function ThemeLab({ onOpenSceneLab, onOpenV4Preview, onBack }: Th
 
       {/* Main Interactive Preview Viewport */}
       <main className="tl-stage" data-screen="theme-lab-stage">
+        {activeTab === "attributes" && <PlayerAttributesPreview ratingScale={ratingScale} />}
         {activeTab === "headers" && <HeadersPreview ratingScale={ratingScale} />}
 
         {activeTab === "portal" && (

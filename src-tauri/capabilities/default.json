@@ -7,6 +7,10 @@
   ],
   "permissions": [
     "core:default",
-    "core:window:allow-set-progress-bar"
+    "core:window:allow-set-progress-bar",
+    "core:window:allow-set-fullscreen",
+    "core:window:allow-maximize",
+    "core:window:allow-unmaximize",
+    "core:webview:allow-set-webview-zoom"
   ]
 }

@@ -58,6 +58,39 @@
   grid-template-columns: repeat(2, minmax(0, 1fr));
 }
 
+.v3-scale-seg.v3-zoom-seg {
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+}
+
+.v3-scale-seg.v3-zoom-seg button {
+  padding: 6px 6px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.v3-display-section {
+  padding-bottom: 12px;
+  margin-bottom: 14px;
+  border-bottom: 1px solid var(--border);
+}
+
+.v3-zoom-readout {
+  font-size: 11.5px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  padding: 2px 8px;
+  border-radius: 6px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  color: var(--text);
+}
+
+@media (max-width: 680px) {
+  .v3-scale-seg.v3-zoom-seg {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
 .v3-scale-seg button {
   background: transparent;
   border: 1px solid transparent;
@@ -323,7 +356,7 @@
 [data-ui-version="v3"] .shell.career.v3-shell {
   display: flex;
   flex-direction: column;
-  height: 100vh;
+  height: var(--app-vh, 100vh);
   background: transparent;
 }
 
@@ -2804,6 +2837,22 @@
 /* =====================================================================
    RESPONSIVE REFINEMENTS & REDUCED MOTION
    ===================================================================== */
+@media (max-width: 1480px) {
+  .v3-topbar-primary {
+    gap: 6px;
+    padding: 5px 10px;
+  }
+  .v3-pillar-btn {
+    padding: 6px 7px;
+    font-size: 11.5px;
+    letter-spacing: 0.04em;
+    gap: 4px;
+  }
+  .v3-tb-search span {
+    display: none;
+  }
+}
+
 @media (max-width: 1220px) {
   .v3-bookmarks {
     display: none;

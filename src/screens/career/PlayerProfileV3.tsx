@@ -267,16 +267,6 @@ export default function PlayerProfileV3Overview({
     };
   }, [catalogue, focusRole]);
 
-  const roleOptions = useMemo(
-    () =>
-      catalogue?.roles.filter(
-        (r) =>
-          r.positions.includes(pl.position) ||
-          pl.other_positions.some((o) => r.positions.includes(o)),
-      ) ?? [],
-    [catalogue, pl.position, pl.other_positions],
-  );
-
   // Ability & star ratings
   const effAbility = p.ability_range
     ? (p.ability_range[0] + p.ability_range[1]) / 2
@@ -673,19 +663,6 @@ export default function PlayerProfileV3Overview({
         <div className="v3p-col-pos">
           <div className="v3p-pos-head">
             <span className="v3p-sec-kicker static">POSITIONS ›</span>
-            <select
-              className="v3p-highlight-sel"
-              value={focusRole}
-              onChange={(e) => setFocusRole(e.target.value)}
-              aria-label="Highlight attributes for role"
-            >
-              <option value="">Highlight</option>
-              {roleOptions.map((r) => (
-                <option key={r.role} value={r.role}>
-                  {r.name}
-                </option>
-              ))}
-            </select>
           </div>
 
           <div className="v3p-pitch" aria-label="Positional familiarity pitch">

@@ -99,7 +99,7 @@ input {
   min-width: 220px;
 }
 
-.center { display: grid; place-content: center; min-height: 100vh; text-align: center; gap: 8px; }
+.center { display: grid; place-content: center; min-height: var(--app-vh, 100vh); text-align: center; gap: 8px; }
 
 /* Start screen */
 .start { max-width: 640px; margin: 64px auto; padding: 0 16px; display: grid; gap: 20px; }
@@ -112,7 +112,7 @@ input {
 .saves li { display: flex; justify-content: space-between; align-items: center; }
 
 /* World shell */
-.shell { display: grid; grid-template-columns: 220px 1fr; min-height: 100vh; }
+.shell { display: grid; grid-template-columns: 220px 1fr; min-height: var(--app-vh, 100vh); }
 aside { background: var(--surface); border-right: 1px solid var(--border); padding: 16px 12px; display: flex; flex-direction: column; }
 aside ul { list-style: none; padding: 0; margin: 0; display: grid; gap: 2px; }
 .brand { display: grid; gap: 2px; padding: 0 6px 8px; }
@@ -244,7 +244,7 @@ input[type="checkbox"], input[type="radio"], input[type="range"] { min-width: 0;
 
 .career .club-brand { display: flex; gap: 10px; align-items: center; padding-bottom: 14px; }
 .career .club-brand div { display: grid; }
-.career-main { display: flex; flex-direction: column; min-width: 0; height: 100vh; }
+.career-main { display: flex; flex-direction: column; min-width: 0; height: var(--app-vh, 100vh); }
 .career-main .content { flex: 1; }
 .topbar { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 10px 24px; border-bottom: 1px solid var(--border); background: var(--surface); flex-wrap: wrap; }
 .topbar .next { margin-left: 12px; }
@@ -357,7 +357,7 @@ tr.highlight td { background: var(--surface-2); }
 .filters { margin: 0 0 10px; align-items: center; }
 .filters input:not([type]) { width: 160px; }
 
-.modal.wide { width: min(760px, 100%); max-height: calc(100vh - 32px); overflow: auto; }
+.modal.wide { width: min(760px, 100%); max-height: calc(var(--app-vh, 100vh) - 32px); overflow: auto; }
 .modal section { display: grid; gap: 6px; align-content: start; }
 .modal h3 { margin: 6px 0 0; }
 .offer-form { display: grid; gap: 10px; padding: 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface-2); margin-top: 6px; }
@@ -515,7 +515,7 @@ button.nav { align-items: center; }
 .aside-tools { display: grid; gap: 6px; }
 
 /* Top bar layout */
-[data-layout="topbar"] .shell.career { display: flex; flex-direction: column; height: 100vh; }
+[data-layout="topbar"] .shell.career { display: flex; flex-direction: column; height: var(--app-vh, 100vh); }
 [data-layout="topbar"] .career > aside { flex-direction: row; align-items: center; gap: 12px; padding: 6px 14px; border-right: none; border-bottom: 1px solid var(--border); flex-wrap: wrap; }
 [data-layout="topbar"] .career > aside .club-brand { padding: 0; }
 [data-layout="topbar"] .career > aside ul { display: flex; flex-wrap: wrap; gap: 2px; flex: 1; }
@@ -616,7 +616,7 @@ button.nav { align-items: center; }
 @media (max-width: 1000px) { .routine-editor { grid-template-columns: 1fr; } }
 
 /* ===== Live match ===== */
-.live { display: grid; grid-template-rows: auto 1fr; height: 100vh; overflow: hidden; }
+.live { display: grid; grid-template-rows: auto 1fr; height: var(--app-vh, 100vh); overflow: hidden; }
 .live-top { position: relative; display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 14px; padding: 8px 170px; background: var(--surface); border-bottom: 1px solid var(--border); }
 .live-top .team { display: flex; align-items: center; gap: 10px; font-size: 17px; font-weight: 600; }
 .live-top .team.home { justify-content: flex-end; }
@@ -1044,7 +1044,7 @@ td.score small.agg { display: block; font-size: 11px; }
 .ft-star { color: #e8c14a; }
 
 /* ===== Live match: responsive layout (pitch hero ~60%, zero dead voids) ===== */
-.live { height: 100vh; overflow: hidden; }
+.live { height: var(--app-vh, 100vh); overflow: hidden; }
 .live-body { grid-template-columns: minmax(220px, 260px) minmax(0, 1fr) minmax(280px, 320px); gap: 8px; padding: 8px; min-height: 0; overflow: hidden; }
 .live-col { min-height: 0; overflow: auto; }
 .live-body > .live-col:first-child { display: flex; flex-direction: column; overflow: hidden; }
@@ -1295,8 +1295,8 @@ tr.grow-more td { text-align: center; }
 
 /* Tabbed dialogs keep one size whatever the tab: the content scrolls
    inside, and the scrollbar's room is kept so the width does not shift. */
-.modal.wide:has(.tabs) { height: min(820px, calc(100vh - 32px)); max-height: none; overflow: auto; align-content: start; scrollbar-gutter: stable; }
-.modal.huge:has(.tabs) { height: min(880px, calc(100vh - 32px)); min-height: 0; max-height: none; scrollbar-gutter: stable; }
+.modal.wide:has(.tabs) { height: min(820px, calc(var(--app-vh, 100vh) - 32px)); max-height: none; overflow: auto; align-content: start; scrollbar-gutter: stable; }
+.modal.huge:has(.tabs) { height: min(880px, calc(var(--app-vh, 100vh) - 32px)); min-height: 0; max-height: none; scrollbar-gutter: stable; }
 .modal.profile, .modal.huge, .modal.wide { scrollbar-gutter: stable; }
 /* Room for the close button: nothing in a dialog's header sits under the ×. */
 .modal > header, .modal > .page-head { padding-right: 40px; }

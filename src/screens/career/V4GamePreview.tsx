@@ -1050,7 +1050,7 @@ export default function V4GamePreview({ onBackToThemeLab }: { onBackToThemeLab: 
       <CareerModuleProvider value={moduleCtx}>
         <div
           className={`shell career ${isSidebar ? "v3-sidebar-shell" : "v3-shell"} v4-broadcast-shell`}
-          style={{ minHeight: "100vh", position: "relative" }}
+          style={{ minHeight: "var(--app-vh, 100vh)", position: "relative" }}
         >
           {/* Full-screen live V4 Broadcast Backdrop (same DOM as CareerScreen) */}
           <div className="v4-studio-backdrop" aria-hidden="true">

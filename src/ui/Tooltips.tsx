@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { getActiveCssZoom } from "./displayController";
 
 /**
  * One floating tooltip for the whole app: any element with a `data-tip`
@@ -21,9 +22,14 @@ export default function Tooltips() {
       const text = el.dataset.tip ?? "";
       if (!text) return;
       timer.current = window.setTimeout(() => {
+        const z = getActiveCssZoom() || 1;
         const r = el.getBoundingClientRect();
-        const below = r.top < 90;
-        setTip({ text, x: Math.min(window.innerWidth - 150, Math.max(150, r.left + r.width / 2)), y: below ? r.bottom + 8 : r.top - 8, below });
+        const top = r.top / z;
+        const bottom = r.bottom / z;
+        const centerX = (r.left + r.width / 2) / z;
+        const maxX = window.innerWidth / z - 150;
+        const below = top < 90;
+        setTip({ text, x: Math.min(maxX, Math.max(150, centerX)), y: below ? bottom + 8 : top - 8, below });
       }, 250);
     };
     const hide = () => {
