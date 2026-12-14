@@ -521,7 +521,7 @@
   top: calc(100% + 6px);
   left: 0;
   min-width: 230px;
-  max-height: 70vh;
+  max-height: calc(var(--app-vh, 100vh) * 0.72);
   overflow: auto;
   padding: 6px;
   border-radius: 10px;
@@ -531,6 +531,61 @@
   display: grid;
   gap: 3px;
   z-index: 90;
+}
+
+.v3-more-dropdown {
+  left: auto;
+  right: 0;
+  min-width: 256px;
+  gap: 8px;
+}
+
+.v3-more-section + .v3-more-section {
+  border-top: 1px solid var(--border);
+  padding-top: 8px;
+}
+
+.v3-more-pillar-head {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 5px 9px;
+  margin-bottom: 2px;
+  border: none;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.06);
+  color: #ffffff;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  text-align: left;
+  cursor: pointer;
+}
+
+.v3-more-pillar-head:hover {
+  background: rgba(255, 255, 255, 0.13);
+}
+
+.v3-more-pillar-head.active {
+  background: var(--v3-violet-soft);
+  color: #ffffff;
+}
+
+.v3-tools-dropdown {
+  left: auto;
+  right: 0;
+  min-width: 192px;
+}
+
+.v3-topbar-primary.is-compact-tools .v3-tb-search {
+  padding: 6px 8px;
+}
+
+.v3-topbar-primary.is-compact-tools .v3-tb-search span {
+  display: none;
 }
 
 .v3-dd-heading {
@@ -671,7 +726,8 @@
   transition: background 0.12s ease, color 0.12s ease;
 }
 
-.v3-icon-btn:hover:not(:disabled) {
+.v3-icon-btn:hover:not(:disabled),
+.v3-icon-btn.active {
   background: rgba(255, 255, 255, 0.15);
   color: #ffffff;
 }

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type {
   CareerHeader,
   CompetitionDetail,
@@ -61,6 +61,7 @@ import {
 } from "../../agenda/routineHelpers";
 import type { Tab } from "./CareerScreen";
 import { backdropForTab } from "./v4BroadcastHelpers";
+import { TOPBAR_SAFETY_GAP, computeVisiblePillarCount, estimatePillarWidth } from "./v3TopBarLayout";
 
 const PREVIEW_SESSIONS: SessionInfo[] = [
   { session: "rest", name: "Rest", description: "No training. Players recover at the normal rate.", load: HOURLY_LOAD_MAP.rest, units: [] },
@@ -544,6 +545,78 @@ export default function V4GamePreview({ onBackToThemeLab }: { onBackToThemeLab: 
   const [optionsOpen, setOptionsOpen] = useState(false);
   const [preMatchOpen, setPreMatchOpen] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
+  const [moreOpen, setMoreOpen] = useState(false);
+  const [visibleNavCount, setVisibleNavCount] = useState(9);
+  const topbarRef = useRef<HTMLDivElement>(null);
+  const crestRef = useRef<HTMLButtonElement>(null);
+  const rightBarRef = useRef<HTMLDivElement>(null);
+  const navBtnRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
+  const navWidthCacheRef = useRef<Map<string, number>>(new Map());
+
+  const previewNavItems = useMemo(
+    () => [
+      { key: "home", label: "Portal", active: previewMode === "portal" && tab === "home", run: () => { setTab("home"); setPreviewMode("portal"); } },
+      { key: "tactics", label: "Tactics", active: previewMode === "portal" && tab === "tactics", run: () => { setTab("tactics"); setPreviewMode("portal"); } },
+      { key: "transfers", label: "Transfers", active: previewMode === "portal" && tab === "transfers", run: () => { setTab("transfers"); setPreviewMode("portal"); } },
+      { key: "competitions", label: "Competitions", active: previewMode === "portal" && tab === "competitions", run: () => { setTab("competitions"); setPreviewMode("portal"); } },
+      { key: "training", label: "Squad Schedule", active: previewMode === "training", run: () => { setTab("training"); setPreviewMode("training"); } },
+      { key: "squad", label: "Squad", active: previewMode === "portal" && tab === "squad", run: () => { setTab("squad"); setPreviewMode("portal"); } },
+      { key: "diary", label: "Personal Diary", active: previewMode === "diary", run: () => setPreviewMode("diary") },
+      { key: "routines", label: "Routines", active: previewMode === "routines", run: () => setPreviewMode("routines") },
+      { key: "headers", label: "Entity Headers", active: previewMode === "headers", run: () => setPreviewMode("headers") },
+    ],
+    [previewMode, tab],
+  );
+
+  const recomputePreviewNav = useCallback(() => {
+    const bar = topbarRef.current;
+    const right = rightBarRef.current;
+    if (!bar || !right) return;
+    const barW = bar.clientWidth;
+    if (barW <= 0) return;
+    const compact = barW <= 1480;
+    const bucket = compact ? "c" : "f";
+    const widths = previewNavItems.map((it) => {
+      const ck = `${it.key}:${bucket}`;
+      const el = navBtnRefs.current.get(it.key);
+      if (el && el.offsetWidth > 0) {
+        navWidthCacheRef.current.set(ck, el.offsetWidth);
+        return el.offsetWidth;
+      }
+      return navWidthCacheRef.current.get(ck) ?? estimatePillarWidth(it.label, 0, compact);
+    });
+    const cs = window.getComputedStyle(bar);
+    const padX = (parseFloat(cs.paddingLeft) || 0) + (parseFloat(cs.paddingRight) || 0);
+    const barGap = parseFloat(cs.columnGap || cs.gap) || 10;
+    const crestW = crestRef.current?.offsetWidth ?? 36;
+    const available = Math.max(0, barW - padX - barGap - crestW - 8 - right.offsetWidth - TOPBAR_SAFETY_GAP);
+    const next = computeVisiblePillarCount(available, widths, { itemGap: 2, moreButtonWidth: 78, minVisible: 1 });
+    setVisibleNavCount((prev) => (prev === next ? prev : next));
+  }, [previewNavItems]);
+
+  useLayoutEffect(() => {
+    recomputePreviewNav();
+  }, [recomputePreviewNav, prefs.uiZoom, prefs.v4Layout, prefs.v4Scaling]);
+
+  useEffect(() => {
+    const bar = topbarRef.current;
+    const right = rightBarRef.current;
+    if (!bar) return;
+    let raf = 0;
+    const schedule = () => {
+      window.cancelAnimationFrame(raf);
+      raf = window.requestAnimationFrame(() => recomputePreviewNav());
+    };
+    const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(schedule) : null;
+    ro?.observe(bar);
+    if (right) ro?.observe(right);
+    window.addEventListener("resize", schedule);
+    return () => {
+      window.cancelAnimationFrame(raf);
+      ro?.disconnect();
+      window.removeEventListener("resize", schedule);
+    };
+  }, [recomputePreviewNav]);
 
   // Live stateful preview for Manager Routines, Personal Diary & Training Microcycles
   const [routineCards, setRoutineCards] = useState(() => buildManagerRoutineCards(true, true));
@@ -1061,11 +1134,12 @@ export default function V4GamePreview({ onBackToThemeLab }: { onBackToThemeLab: 
 
           <div className="career-main">
             <header className="v3-chrome">
-              <div className="v3-topbar-primary">
+              <div className="v3-topbar-primary" ref={topbarRef}>
                 <div className="v3-tb-left">
                   <button
                     type="button"
                     className="v3-club-crest-btn"
+                    ref={crestRef}
                     onClick={() => openEntityModal("club")}
                     title="Open Club Broadcast Header"
                   >
@@ -1079,53 +1153,59 @@ export default function V4GamePreview({ onBackToThemeLab }: { onBackToThemeLab: 
                     />
                   </button>
                   <nav className="v3-primary-nav" aria-label="V4 Career Navigation">
-                    {(
-                      [
-                        ["home", "Portal"],
-                        ["tactics", "Tactics"],
-                        ["transfers", "Transfers"],
-                        ["competitions", "Competitions"],
-                        ["training", "Squad Schedule"],
-                        ["squad", "Squad"],
-                      ] as [Tab, string][]
-                    ).map(([id, label]) => (
+                    {previewNavItems.slice(0, Math.max(1, Math.min(previewNavItems.length, visibleNavCount))).map((item) => (
                       <button
-                        key={id}
+                        key={item.key}
                         type="button"
-                        className={`v3-pillar-btn ${(id === "training" ? previewMode === "training" : previewMode === "portal" && tab === id) ? "active" : ""}`}
+                        ref={(el) => {
+                          if (el) navBtnRefs.current.set(item.key, el);
+                          else navBtnRefs.current.delete(item.key);
+                        }}
+                        className={`v3-pillar-btn ${item.active ? "active" : ""}`}
                         onClick={() => {
-                          setTab(id);
-                          setPreviewMode(id === "training" ? "training" : "portal");
+                          setMoreOpen(false);
+                          item.run();
                         }}
                       >
-                        {label}
+                        {item.label}
                       </button>
                     ))}
-                    <button
-                      type="button"
-                      className={`v3-pillar-btn ${previewMode === "diary" ? "active" : ""}`}
-                      onClick={() => setPreviewMode("diary")}
-                    >
-                      Personal Diary
-                    </button>
-                    <button
-                      type="button"
-                      className={`v3-pillar-btn ${previewMode === "routines" ? "active" : ""}`}
-                      onClick={() => setPreviewMode("routines")}
-                    >
-                      Routines
-                    </button>
-                    <button
-                      type="button"
-                      className={`v3-pillar-btn ${previewMode === "headers" ? "active" : ""}`}
-                      onClick={() => setPreviewMode("headers")}
-                    >
-                      Entity Headers
-                    </button>
+                    {visibleNavCount < previewNavItems.length && (
+                      <div className={`v3-pillar-wrap v3-more-wrap ${moreOpen ? "open" : ""}`}>
+                        <button
+                          type="button"
+                          className={`v3-pillar-btn ${previewNavItems.slice(visibleNavCount).some((i) => i.active) ? "active" : ""}`}
+                          aria-expanded={moreOpen}
+                          aria-haspopup="menu"
+                          onClick={() => setMoreOpen((v) => !v)}
+                        >
+                          <span>More</span>
+                          <span className="v3-pillar-caret" aria-hidden="true">▾</span>
+                        </button>
+                        {moreOpen && (
+                          <div className="v3-pillar-dropdown v3-more-dropdown" role="menu" aria-label="More navigation sections">
+                            {previewNavItems.slice(visibleNavCount).map((item) => (
+                              <button
+                                key={item.key}
+                                type="button"
+                                role="menuitem"
+                                className={`v3-dd-item ${item.active ? "active" : ""}`}
+                                onClick={() => {
+                                  setMoreOpen(false);
+                                  item.run();
+                                }}
+                              >
+                                <span>{item.label}</span>
+                              </button>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    )}
                   </nav>
                 </div>
 
-                <div className="row tight">
+                <div className="row tight" ref={rightBarRef} style={{ flex: "none", marginTop: 0 }}>
                   <button type="button" className="secondary small" onClick={() => setOptionsOpen(true)}>
                     Options ({activeLayout.name})
                   </button>

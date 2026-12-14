@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { niceDate } from "../../api";
 import Crest from "../../components/Crest";
 import type { CareerHeader } from "../../types";
@@ -11,6 +11,12 @@ import { daysBetween, whenWord } from "./NextMatch";
 import { MatchLink } from "../../ui/MatchLink";
 import LocationBar from "../../agenda/LocationBar";
 import type { Ongoing } from "../../agenda/types";
+import {
+  TOPBAR_SAFETY_GAP,
+  computeVisiblePillarCount,
+  estimatePillarWidth,
+  shouldCompactUtilityTools,
+} from "./v3TopBarLayout";
 
 function groupBadgeCount(items: NavItem[]): number {
   let total = 0;
@@ -88,16 +94,106 @@ export default function V3TopBar({
 }: V3TopBarProps) {
   const [prefs] = usePrefs();
   const [openMenu, setOpenMenu] = useState<string | null>(null);
+  const [toolsOpen, setToolsOpen] = useState(false);
+  const [compactTools, setCompactTools] = useState(false);
+  const [visibleCount, setVisibleCount] = useState(groups.length);
   const navRef = useRef<HTMLDivElement>(null);
+  const topbarRef = useRef<HTMLDivElement>(null);
+  const histRef = useRef<HTMLDivElement>(null);
+  const crestRef = useRef<HTMLButtonElement>(null);
+  const rightRef = useRef<HTMLDivElement>(null);
+  const pillarElsRef = useRef<Map<string, HTMLDivElement>>(new Map());
+  const widthCacheRef = useRef<Map<string, number>>(new Map());
+
+  const groupBadgeSignature = useMemo(
+    () => groups.map((g) => `${g.key}:${g.label}:${groupBadgeCount(g.items)}`).join("|"),
+    [groups],
+  );
+
+  const recomputeOverflow = useCallback(() => {
+    const bar = topbarRef.current;
+    const right = rightRef.current;
+    if (!bar || !right) return;
+
+    const barWidth = bar.clientWidth;
+    if (barWidth <= 0) return;
+
+    const nextCompact = shouldCompactUtilityTools(barWidth);
+    setCompactTools((prev) => (prev === nextCompact ? prev : nextCompact));
+
+    const compactPillars = barWidth <= 1480;
+    const styleBucket = compactPillars ? "c" : "f";
+
+    // Measure every currently rendered pillar and cache by key + badge + style bucket.
+    const widths: number[] = groups.map((g) => {
+      const badge = groupBadgeCount(g.items);
+      const cacheKey = `${g.key}:${badge}:${styleBucket}`;
+      const el = pillarElsRef.current.get(g.key);
+      if (el && el.offsetWidth > 0) {
+        widthCacheRef.current.set(cacheKey, el.offsetWidth);
+        return el.offsetWidth;
+      }
+      const cached = widthCacheRef.current.get(cacheKey);
+      if (cached !== undefined) return cached;
+      return estimatePillarWidth(g.label, badge, compactPillars);
+    });
+
+    const cs = window.getComputedStyle(bar);
+    const padX = (parseFloat(cs.paddingLeft) || 0) + (parseFloat(cs.paddingRight) || 0);
+    const barGap = parseFloat(cs.columnGap || cs.gap) || 10;
+    const histW = histRef.current?.offsetWidth ?? 56;
+    const crestW = crestRef.current?.offsetWidth ?? 32;
+    const leftChrome = histW + crestW + 16; // two 8px gaps inside .v3-tb-left
+    const rightW = right.offsetWidth;
+    const available = Math.max(0, barWidth - padX - barGap - leftChrome - rightW - TOPBAR_SAFETY_GAP);
+
+    const nextVisible = computeVisiblePillarCount(available, widths, {
+      itemGap: 2,
+      moreButtonWidth: compactPillars ? 78 : 88,
+      minVisible: 1,
+    });
+    setVisibleCount((prev) => (prev === nextVisible ? prev : nextVisible));
+  }, [groups]);
+
+  useLayoutEffect(() => {
+    recomputeOverflow();
+  }, [recomputeOverflow, groupBadgeSignature, compactTools, error, isDeadlineDay, header.date, busy, prefs.uiZoom, prefs.v3Scaling, prefs.v4Scaling]);
+
+  useEffect(() => {
+    const bar = topbarRef.current;
+    const right = rightRef.current;
+    if (!bar) return;
+
+    let rafId = 0;
+    const schedule = () => {
+      window.cancelAnimationFrame(rafId);
+      rafId = window.requestAnimationFrame(() => recomputeOverflow());
+    };
+
+    const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(schedule) : null;
+    ro?.observe(bar);
+    if (right) ro?.observe(right);
+    window.addEventListener("resize", schedule);
+
+    return () => {
+      window.cancelAnimationFrame(rafId);
+      ro?.disconnect();
+      window.removeEventListener("resize", schedule);
+    };
+  }, [recomputeOverflow]);
 
   useEffect(() => {
     const close = (e: MouseEvent) => {
       if (navRef.current && !navRef.current.contains(e.target as Node)) {
         setOpenMenu(null);
+        setToolsOpen(false);
       }
     };
     const esc = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setOpenMenu(null);
+      if (e.key === "Escape") {
+        setOpenMenu(null);
+        setToolsOpen(false);
+      }
     };
     document.addEventListener("mousedown", close);
     document.addEventListener("keydown", esc);
@@ -155,15 +251,22 @@ export default function V3TopBar({
   const navigate = (t: Tab) => {
     if (t === "competitions") onResetCompPage();
     setOpenMenu(null);
+    setToolsOpen(false);
     onGo(t);
   };
+
+  const clampedVisible = Math.max(1, Math.min(groups.length, visibleCount));
+  const visibleGroups = groups.slice(0, clampedVisible);
+  const overflowGroups = groups.slice(clampedVisible);
+  const overflowHasActive = overflowGroups.some((g) => activeGroup?.key === g.key);
+  const overflowBadge = overflowGroups.reduce((sum, g) => sum + groupBadgeCount(g.items), 0);
 
   return (
     <div className="v3-chrome" ref={navRef}>
       {/* ==================== TIER 1: PRIMARY CLUB BAR ==================== */}
-      <div className="v3-topbar-primary">
+      <div className={`v3-topbar-primary ${compactTools ? "is-compact-tools" : ""}`} ref={topbarRef}>
         <div className="v3-tb-left">
-          <div className="v3-hist-group">
+          <div className="v3-hist-group" ref={histRef}>
             <button
               type="button"
               className="v3-hist-btn"
@@ -189,6 +292,7 @@ export default function V3TopBar({
           <button
             type="button"
             className="v3-club-crest-btn"
+            ref={crestRef}
             onClick={() => navigate("home")}
             data-tip={`${header.club} — Open Portal Overview`}
             aria-label={`${header.club} Portal`}
@@ -204,17 +308,25 @@ export default function V3TopBar({
           </button>
 
           <nav className="v3-primary-nav" aria-label="Primary navigation">
-            {groups.map((g) => {
+            {visibleGroups.map((g) => {
               const isCurrent = activeGroup?.key === g.key;
               const isOpen = openMenu === g.key;
               const badge = groupBadgeCount(g.items);
               return (
-                <div key={g.key} className={`v3-pillar-wrap ${isOpen ? "open" : ""}`}>
+                <div
+                  key={g.key}
+                  className={`v3-pillar-wrap ${isOpen ? "open" : ""}`}
+                  ref={(el) => {
+                    if (el) pillarElsRef.current.set(g.key, el);
+                    else pillarElsRef.current.delete(g.key);
+                  }}
+                >
                   <button
                     type="button"
                     className={`v3-pillar-btn ${isCurrent ? "active" : ""}`}
                     aria-expanded={isOpen}
                     onClick={() => {
+                      setToolsOpen(false);
                       if (isCurrent) {
                         setOpenMenu(isOpen ? null : g.key);
                       } else if (g.items[0]) {
@@ -223,6 +335,7 @@ export default function V3TopBar({
                     }}
                     onContextMenu={(e) => {
                       e.preventDefault();
+                      setToolsOpen(false);
                       setOpenMenu(isOpen ? null : g.key);
                     }}
                     data-tip={g.tip}
@@ -234,6 +347,7 @@ export default function V3TopBar({
                       aria-hidden="true"
                       onClick={(e) => {
                         e.stopPropagation();
+                        setToolsOpen(false);
                         setOpenMenu(isOpen ? null : g.key);
                       }}
                     >
@@ -299,10 +413,93 @@ export default function V3TopBar({
                 </div>
               );
             })}
+
+            {overflowGroups.length > 0 && (
+              <div className={`v3-pillar-wrap v3-more-wrap ${openMenu === "__more__" ? "open" : ""}`}>
+                <button
+                  type="button"
+                  className={`v3-pillar-btn ${overflowHasActive ? "active" : ""}`}
+                  aria-expanded={openMenu === "__more__"}
+                  aria-haspopup="menu"
+                  aria-label={`More sections (${overflowGroups.length})`}
+                  onClick={() => {
+                    setToolsOpen(false);
+                    setOpenMenu(openMenu === "__more__" ? null : "__more__");
+                  }}
+                  data-tip={`More sections: ${overflowGroups.map((g) => g.label).join(", ")}`}
+                >
+                  <span>More</span>
+                  {overflowBadge > 0 && <span className="v3-pillar-badge">{Math.min(overflowBadge, 99)}</span>}
+                  <span className="v3-pillar-caret" aria-hidden="true">
+                    ▾
+                  </span>
+                </button>
+
+                {openMenu === "__more__" && (
+                  <div className="v3-pillar-dropdown v3-more-dropdown" role="menu" aria-label="More navigation sections">
+                    {overflowGroups.map((g) => {
+                      const isCurrent = activeGroup?.key === g.key;
+                      const gBadge = groupBadgeCount(g.items);
+                      return (
+                        <div key={g.key} className="v3-dd-section v3-more-section">
+                          <button
+                            type="button"
+                            role="menuitem"
+                            className={`v3-more-pillar-head ${isCurrent ? "active" : ""}`}
+                            onClick={() => {
+                              if (g.items[0]) navigate(firstLeafKey(g.items[0]));
+                            }}
+                          >
+                            <span>{g.label}</span>
+                            {gBadge > 0 && <span className="v3-dd-badge">{Math.min(gBadge, 99)}</span>}
+                          </button>
+                          {g.items.map((it) => {
+                            const owned = itemOwnsTab(it, tab);
+                            if (it.children && it.children.length > 0) {
+                              return (
+                                <div key={it.id ?? it.key} className="v3-more-sub-group">
+                                  <div className="v3-dd-heading">{it.label}</div>
+                                  {it.children.map((child) => (
+                                    <button
+                                      key={child.key}
+                                      type="button"
+                                      role="menuitem"
+                                      className={`v3-dd-item ${tab === child.key ? "active" : ""}`}
+                                      onClick={() => navigate(child.key)}
+                                    >
+                                      <Icon name={child.icon ?? child.key} size={14} />
+                                      <span>{child.label}</span>
+                                      {child.badge && <span className="v3-dd-badge">{child.badge}</span>}
+                                    </button>
+                                  ))}
+                                </div>
+                              );
+                            }
+                            return (
+                              <button
+                                key={it.id ?? it.key}
+                                type="button"
+                                role="menuitem"
+                                className={`v3-dd-item ${owned ? "active" : ""}`}
+                                onClick={() => navigate(it.key)}
+                              >
+                                <Icon name={it.icon ?? it.key} size={14} />
+                                <span>{it.key === "home" ? "Overview" : it.label}</span>
+                                {it.badge && <span className="v3-dd-badge">{it.badge}</span>}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            )}
           </nav>
         </div>
 
-        <div className="v3-tb-right">
+        <div className="v3-tb-right" ref={rightRef}>
           {error && <span className="v3-tb-error">{error}</span>}
           {isDeadlineDay && !over && (
             <button
@@ -346,15 +543,80 @@ export default function V3TopBar({
                 )}
               </svg>
             </button>
-            <button type="button" className="v3-icon-btn" onClick={onSaves} data-tip="Saved games (Ctrl+Shift+S)" aria-label="Saved games">
-              <Icon name="tool:saves" size={15} />
-            </button>
-            <button type="button" className="v3-icon-btn" onClick={onStudio} data-tip="Image studio" aria-label="Image studio">
-              <Icon name="tool:portraits" size={15} />
-            </button>
-            <button type="button" className="v3-icon-btn" onClick={onAi} data-tip="AI settings" aria-label="AI settings">
-              <Icon name="tool:ai" size={15} />
-            </button>
+            {compactTools ? (
+              <div className={`v3-pillar-wrap v3-tools-menu-wrap ${toolsOpen ? "open" : ""}`}>
+                <button
+                  type="button"
+                  className={`v3-icon-btn ${toolsOpen ? "active" : ""}`}
+                  aria-expanded={toolsOpen}
+                  aria-haspopup="menu"
+                  aria-label="More tools"
+                  data-tip="Saved games, Image studio & AI settings"
+                  onClick={() => {
+                    setOpenMenu(null);
+                    setToolsOpen((v) => !v);
+                  }}
+                >
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                    <circle cx="5" cy="12" r="2" />
+                    <circle cx="12" cy="12" r="2" />
+                    <circle cx="19" cy="12" r="2" />
+                  </svg>
+                </button>
+                {toolsOpen && (
+                  <div className="v3-pillar-dropdown v3-tools-dropdown" role="menu" aria-label="More tools">
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="v3-dd-item"
+                      onClick={() => {
+                        setToolsOpen(false);
+                        onSaves();
+                      }}
+                    >
+                      <Icon name="tool:saves" size={14} />
+                      <span>Saved games</span>
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="v3-dd-item"
+                      onClick={() => {
+                        setToolsOpen(false);
+                        onStudio();
+                      }}
+                    >
+                      <Icon name="tool:portraits" size={14} />
+                      <span>Image studio</span>
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="v3-dd-item"
+                      onClick={() => {
+                        setToolsOpen(false);
+                        onAi();
+                      }}
+                    >
+                      <Icon name="tool:ai" size={14} />
+                      <span>AI settings</span>
+                    </button>
+                  </div>
+                )}
+              </div>
+            ) : (
+              <>
+                <button type="button" className="v3-icon-btn" onClick={onSaves} data-tip="Saved games (Ctrl+Shift+S)" aria-label="Saved games">
+                  <Icon name="tool:saves" size={15} />
+                </button>
+                <button type="button" className="v3-icon-btn" onClick={onStudio} data-tip="Image studio" aria-label="Image studio">
+                  <Icon name="tool:portraits" size={15} />
+                </button>
+                <button type="button" className="v3-icon-btn" onClick={onAi} data-tip="AI settings" aria-label="AI settings">
+                  <Icon name="tool:ai" size={15} />
+                </button>
+              </>
+            )}
             <button type="button" className="v3-icon-btn" onClick={onOptions} data-tip="Options & Theme settings (Ctrl+,)" aria-label="Options">
               <Icon name="tool:options" size={15} />
             </button>
