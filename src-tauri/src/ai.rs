@@ -281,23 +281,32 @@ pub(crate) async fn grounded<T>(
     let check = |answer: &T| -> Vec<String> {
         with_career(state, |w, c, _| Ok(grounding::verify(w, c, &context, &text_of(answer)).err().unwrap_or_default())).unwrap_or_default()
     };
+    let check_matchday = |answer: &T| -> Option<String> {
+        with_career(state, |w, c, _| Ok(grounding::matchday_issue(w, c, &context, &text_of(answer)))).ok().flatten()
+    };
     // Also asked again (up to its own limit) when the answer only repeats
     // what was said earlier in the chat.
     let repeats = |answer: &T| fresh::stale(&text_of(answer), earlier);
     let mut answer = first;
     let mut bad = check(&answer);
+    let mut matchday_err = check_matchday(&answer);
     let mut stale = repeats(&answer);
-    let (mut name_tries, mut fresh_tries) = (0, 0);
+    let (mut name_tries, mut matchday_tries, mut fresh_tries) = (0, 0, 0);
     loop {
         let fix_names = !bad.is_empty() && name_tries < grounding::RETRIES();
+        let fix_matchday = matchday_err.is_some() && matchday_tries < grounding::RETRIES().max(1);
         let fix_repeat = stale && fresh_tries < fresh::RETRIES();
-        if !fix_names && !fix_repeat {
+        if !fix_names && !fix_matchday && !fix_repeat {
             break;
         }
         let mut extra = Vec::new();
         if fix_names {
             name_tries += 1;
             extra.push(grounding::correction(&bad));
+        }
+        if let Some(err) = matchday_err.take().filter(|_| fix_matchday) {
+            matchday_tries += 1;
+            extra.push(err);
         }
         if fix_repeat {
             fresh_tries += 1;
@@ -308,6 +317,7 @@ pub(crate) async fn grounded<T>(
         let Some(a) = parse(&c.text) else { break };
         answer = a;
         bad = check(&answer);
+        matchday_err = check_matchday(&answer);
         stale = repeats(&answer);
     }
     (answer, bad)

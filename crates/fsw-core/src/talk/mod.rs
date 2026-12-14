@@ -266,6 +266,107 @@ pub fn day_text(d: crate::date::Date) -> String {
     format!("{} {}", d.day, MONTHS[usize::from(d.month.clamp(1, 12)) - 1])
 }
 
+/// "Saturday 15 Aug 2026" — unambiguous human-readable date for LLM prompts.
+pub fn date_with_weekday(d: crate::date::Date) -> String {
+    const DAYS: [&str; 7] = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
+    let wd = DAYS[usize::from(d.weekday() % 7)];
+    format!("{wd} {} {}", day_text(d), d.year)
+}
+
+/// The career club's fixture scheduled for today (played or unplayed), if any.
+pub fn today_fixture(career: &Career) -> Option<&crate::career::Fixture> {
+    let club = career.club_id;
+    career.season.fixtures.iter().find(|f| f.date == career.date && (f.home == club || f.away == club))
+}
+
+/// Canonical, pre-computed relative match status line so local LLMs never have to
+/// do calendar arithmetic or guess whether a fixture is today/tomorrow or home/away.
+pub fn relative_match_line(world: &World, career: &Career) -> Option<String> {
+    let club = career.club_id;
+    let club_name = world.club(club).map(|c| c.name.as_str()).unwrap_or("the club");
+    let venue_of = |f: &crate::career::Fixture| -> String {
+        world
+            .club(f.home)
+            .and_then(|c| world.stadium(c.stadium_id))
+            .map(|s| s.name.clone())
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| "the stadium".into())
+    };
+
+    if let Some(f) = today_fixture(career) {
+        let opp_id = if f.home == club { f.away } else { f.home };
+        let opp = world.club(opp_id).map(|c| c.name.as_str()).unwrap_or("the opposition");
+        let venue = venue_of(f);
+        let occasion = f.occasion(world);
+        if let Some(res) = &f.result {
+            let (us, them) = if f.home == club { (res.home_goals, res.away_goals) } else { (res.away_goals, res.home_goals) };
+            let loc = if f.neutral {
+                format!("neutral venue at {venue}")
+            } else if f.home == club {
+                format!("HOME at {venue}")
+            } else {
+                format!("AWAY at {venue}")
+            };
+            return Some(format!(
+                "MATCH ALREADY PLAYED TODAY ({}): {club_name} {us}-{them} {opp} ({loc}, {occasion}).",
+                date_with_weekday(f.date)
+            ));
+        }
+        let ko = f.ko();
+        let ko_str = crate::career::tv::clock(ko);
+        let now_min = whereabouts::current_minute(career);
+        let countdown = if now_min < ko {
+            let diff = ko - now_min;
+            if diff <= 15 {
+                "kick-off imminent".to_string()
+            } else if diff < 60 {
+                format!("in {diff}m")
+            } else if diff % 60 == 0 {
+                format!("in {}h", diff / 60)
+            } else {
+                format!("in {}h {}m", diff / 60, diff % 60)
+            }
+        } else {
+            "kick-off time reached".to_string()
+        };
+        let loc = if f.neutral {
+            format!("NEUTRAL venue at {venue}")
+        } else if f.home == club {
+            format!("HOME at {venue} — NOT an away trip")
+        } else {
+            format!("AWAY at {venue} ({opp}'s ground)")
+        };
+        return Some(format!(
+            "MATCHDAY TODAY ({}): {club_name} vs {opp} ({loc}), kick-off {ko_str} ({countdown}), {occasion}. Today's match is TODAY, NOT tomorrow.",
+            date_with_weekday(f.date)
+        ));
+    }
+
+    let f = career.next_fixture()?;
+    let opp_id = if f.home == club { f.away } else { f.home };
+    let opp = world.club(opp_id).map(|c| c.name.as_str()).unwrap_or("the opposition");
+    let venue = venue_of(f);
+    let occasion = f.occasion(world);
+    let ko_str = crate::career::tv::clock(f.ko());
+    let days = career.date.days_until(f.date);
+    let when = match days {
+        ..=0 => "TODAY".to_string(),
+        1 => "TOMORROW".to_string(),
+        d => format!("in {d} days"),
+    };
+    let loc = if f.neutral {
+        format!("NEUTRAL venue at {venue}")
+    } else if f.home == club {
+        format!("HOME at {venue}")
+    } else {
+        format!("AWAY at {venue}")
+    };
+    Some(format!(
+        "NEXT MATCH ({when}, {}): {club_name} vs {opp} ({loc}), kick-off {ko_str}, {occasion}.",
+        date_with_weekday(f.date)
+    ))
+}
+
 /// A person's display name.
 pub fn name(world: &World, career: &Career, who: Who) -> String {
     match who {

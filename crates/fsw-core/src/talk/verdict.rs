@@ -502,7 +502,131 @@ pub fn capped(v: &Verdict, c: Change, moved: &BTreeMap<String, f64>) -> f64 {
 /// The part of the prompt that tells the model what it decides and what it
 /// may change, with the ranges for this chat.
 pub fn instructions(conv: &Conversation, shareable: &[u32]) -> String {
-    let ok = allowed(conv.kind);
+    format_instructions(conv.kind, &allowed(conv.kind), shareable)
+}
+
+/// Context-aware version of [`instructions`] that omits action keys that cannot
+/// legitimately fire for the current channel, staff role, or matchday state
+/// (saving prompt tokens and preventing small local LLMs from triggering
+/// unprompted actions like `training_adjust` during casual chats).
+pub fn instructions_for(
+    world: &crate::model::World,
+    career: &crate::career::Career,
+    conv: &Conversation,
+    shareable: &[u32],
+    user_text: &str,
+) -> String {
+    use crate::model::StaffRole;
+
+    let phone = conv.method == super::comms::Method::Phone;
+    let staff_role = match conv.with {
+        super::Who::Staff(id) => world.staff.iter().find(|s| s.id == id).map(|s| s.role),
+        _ => None,
+    };
+    let is_unplayed_matchday = super::today_fixture(career).is_some_and(|f| f.result.is_none());
+    let low_user = user_text.to_lowercase();
+    let mentions_training = [
+        "train",
+        "session",
+        "recovery",
+        "rest",
+        "light load",
+        "schedule",
+        "set piece",
+        "drill",
+        "fatigue",
+        "tired",
+        "ease off",
+    ]
+    .iter()
+    .any(|k| low_user.contains(k));
+    let recent_training_talk = conv.turns.iter().rev().take(2).any(|t| {
+        let l = t.text.to_lowercase();
+        l.contains("training") || l.contains("recovery") || l.contains("rest day") || l.contains("light load") || l.contains("session")
+    });
+
+    let mentions_contract = ["pay", "wage", "salary", "rise", "raise", "contract", "deal", "renew", "extend", "terms", "money"]
+        .iter()
+        .any(|k| low_user.contains(k))
+        || conv.turns.iter().rev().take(2).any(|t| {
+            let l = t.text.to_lowercase();
+            l.contains("pay rise") || l.contains("contract") || l.contains("wage") || l.contains("terms")
+        });
+    let mentions_transfer = ["bid", "offer", "sign", "buy", "loan", "fee", "transfer", "target", "deal", "shortlist", "scout", "£", "million"]
+        .iter()
+        .any(|k| low_user.contains(k))
+        || conv.turns.iter().rev().take(2).any(|t| {
+            let l = t.text.to_lowercase();
+            l.contains("transfer") || l.contains("offer") || l.contains("bid") || l.contains("shortlist")
+        });
+
+    let ok: Vec<Change> = allowed(conv.kind)
+        .into_iter()
+        .filter(|c| match c {
+            Change::Summon => phone,
+            Change::ContractInterest => match conv.kind {
+                Kind::Agent { .. } => true,
+                _ => mentions_contract,
+            },
+            Change::TrainingAdjust => {
+                let handles_training = staff_role.is_some_and(|r| {
+                    matches!(
+                        r,
+                        StaffRole::Manager
+                            | StaffRole::AssistantManager
+                            | StaffRole::Coach
+                            | StaffRole::GoalkeepingCoach
+                            | StaffRole::FitnessCoach
+                            | StaffRole::Physio
+                            | StaffRole::HeadPhysio
+                            | StaffRole::SportsScientist
+                            | StaffRole::HeadOfSportsScience
+                            | StaffRole::SetPieceCoach
+                            | StaffRole::YouthCoach
+                    )
+                });
+                handles_training && (!is_unplayed_matchday || mentions_training) && (mentions_training || recent_training_talk)
+            }
+            Change::Action => {
+                mentions_transfer
+                    && staff_role.is_some_and(|r| {
+                        matches!(
+                            r,
+                            StaffRole::Scout
+                                | StaffRole::ChiefScout
+                                | StaffRole::RecruitmentAnalyst
+                                | StaffRole::DirectorOfFootball
+                                | StaffRole::TechnicalDirector
+                                | StaffRole::AssistantManager
+                                | StaffRole::Manager
+                        )
+                    })
+            }
+            Change::SuggestOffer => match conv.kind {
+                Kind::Agent { .. } | Kind::ClubRep { .. } => true,
+                Kind::Staff { .. } => {
+                    mentions_transfer
+                        && staff_role.is_some_and(|r| {
+                            matches!(
+                                r,
+                                StaffRole::DirectorOfFootball
+                                    | StaffRole::TechnicalDirector
+                                    | StaffRole::ChiefScout
+                                    | StaffRole::Scout
+                                    | StaffRole::AssistantManager
+                                    | StaffRole::Manager
+                            )
+                        })
+                }
+                _ => false,
+            },
+            _ => true,
+        })
+        .collect();
+    format_instructions(conv.kind, &ok, shareable)
+}
+
+fn format_instructions(kind: Kind, ok: &[Change], shareable: &[u32]) -> String {
     let range = |c: Change| {
         let t = cap_turn(c);
         if c == Change::BoardConfidence {
@@ -512,34 +636,37 @@ pub fn instructions(conv: &Conversation, shareable: &[u32]) -> String {
         }
     };
     let mut lines: Vec<String> = Vec::new();
-    for c in &ok {
+    for c in ok {
         let line = match c {
-            Change::Morale => format!("\"morale\": {} (how this changes your mood right now)", range(*c)),
-            Change::Happiness => format!("\"happiness\": {} (a lasting change in how happy you are at the club; only for things that really matter)", range(*c)),
-            Change::Relationship => format!("\"relationship\": {} (how much you trust and like them)", range(*c)),
-            Change::Respect => format!("\"respect\": {} (how much you respect them as a professional)", range(*c)),
-            Change::Patience => format!("\"patience\": {} (+ if you are enjoying the talk, - if it is wearing thin)", range(*c)),
-            Change::WageDemand => format!("\"wage_demand\": {} (percent; negative = you soften your client's wage demand, positive = you push it up)", range(*c)),
-            Change::AskingPrice => format!("\"asking_price\": {} (percent; negative = you soften your club's asking price after a strong pitch, positive = you harden your stance after insulting lowballs or bad faith)", range(*c)),
-            Change::TransferInterest => format!("\"transfer_interest\": {} (for an external target: + if their tactical role/project pitch makes you keener to join, - if their pitch puts you off)", range(*c)),
-            Change::SquadMorale => format!("\"squad_morale\": {} (the whole squad's mood)", range(*c)),
-            Change::BoardConfidence => format!("\"board_confidence\": {} (the board's confidence in them)", range(*c)),
-            Change::Promise => "\"promise\": if they made a clear promise, use \"playing_time\", \"drop:<Player Name>\", \"sell:<Player Name>\", \"sign:<Position>\", \"new_contract\", \"make_bid\" (if promising to submit a transfer bid for an external player), \"no_sale\", or for a conditional target like '3 goals in 10 games for a new contract' use \"target:goals:3:10:new_contract\" (metrics: goals|assists|clean_sheets; rewards: new_contract|starting_spot), or a few words for another clear promise; else null".into(),
-            Change::ContractInterest => "\"contract_interest\": true if they offered you a pay rise or new contract and you welcome it (also set \"promise\": \"new_contract\" if they committed to offering a deal soon); else false".into(),
-            Change::ViewOfYou => "\"view_of_you\": \"favoured\" / \"disliked\" only when this talk truly changes whether they are one of your favoured or disliked people; else null".into(),
-            Change::Action => "\"action\": \"scout\" if asked to scout a player or club mentioned and you are a scout, \"second_look\" if asked to look again at a player you rated, \"shortlist\" if you agree to add a mentioned target to the shortlist; else null".into(),
-            Change::ExtraTraining => "\"extra_training\": \"finishing\"|\"passing\"|\"defending\"|\"fitness\"|\"set_pieces\"|\"general\" ONLY if asked to stay back for extra training today AND you agree (refuse in character and use null if tired, unhappy or unwilling); else null".into(),
-            Change::CoachingImprint => "\"coaching_imprint\": \"pass_to:<Teammate Name>\"|\"shoot_less\"|\"track_back\" ONLY when reviewing a genuine match-film mistake AND you genuinely accept the manager's coaching point to adjust your play over the next few matches (use null if you disagree, if the boss misread the tape, or if you scored); else null".into(),
-            Change::GrantLeave => "\"grant_leave\": number of days off (1 to 14) ONLY if the manager explicitly granted you days off / a holiday and you accept; else null".into(),
-            Change::TrainingAdjust => "\"training_adjust\": \"recovery\"|\"light_technical\"|\"set_pieces\"|\"tactical\"|\"rest_tired\" ONLY when the manager explicitly approves a training/recovery adjustment you suggested (e.g. 'ok, do it'); else null".into(),
-            Change::KickfeedPost => "\"kickfeed_post\": {\"caption\": \"your KickFeed post text\", \"photo_scene\": \"optional candid photo scene description, e.g. practising free kicks on the training pitch, or smiling with his partner at a cafe\"} ONLY if asked to post or share a photo on KickFeed AND you agree based on your personality and trust (private/annoyed players can politely decline and use null); else null".into(),
-            Change::ShowScreen => "\"show_screen\": screen key or {\"target\": \"...\", \"reason\": \"short label\"} ONLY when you want to pull up a board/screen/profile/comparison/prospect from your allowed list to illustrate your point; else null".into(),
-            Change::SuggestOffer => "\"suggest_offer\": {\"fee\": 135000000, \"installments\": 2, \"sell_on_pct\": 15, \"loan\": false, \"loan_wage_pct\": 80, \"option_to_buy\": null, \"label\": \"short label\"} ONLY when you are proposing a concrete transfer or loan structure for the manager to load into the Offer Form; else null".into(),
-            Change::Summon => "\"summon\": \"office\"|\"training_ground\"|\"here\" ONLY when on the phone and the manager asks you to come meet them right now AND you are able to come; else null".into(),
-            Change::Share if !shareable.is_empty() => "\"share\": the id of a fact marked [may share] if you decide to tell it; else null".into(),
+            Change::Morale => format!("\"morale\": {} (mood change now)", range(*c)),
+            Change::Happiness => format!("\"happiness\": {} (lasting happiness change; only for big moments)", range(*c)),
+            Change::Relationship => format!("\"relationship\": {} (trust/warmth)", range(*c)),
+            Change::Respect => format!("\"respect\": {} (professional respect)", range(*c)),
+            Change::Patience => format!("\"patience\": {} (+ enjoying talk, - wearing thin)", range(*c)),
+            Change::WageDemand => format!("\"wage_demand\": {} (percent; negative = soften demand, positive = push up)", range(*c)),
+            Change::AskingPrice => format!("\"asking_price\": {} (percent; negative = soften price, positive = harden)", range(*c)),
+            Change::TransferInterest => format!("\"transfer_interest\": {} (+ keener to join, - put off)", range(*c)),
+            Change::SquadMorale => format!("\"squad_morale\": {} (whole squad's mood)", range(*c)),
+            Change::BoardConfidence => format!("\"board_confidence\": {} (board confidence)", range(*c)),
+            Change::Promise => match kind {
+                Kind::Staff { .. } | Kind::Owner { .. } => "\"promise\": short promise text if the manager made a clear commitment; else null".into(),
+                _ => "\"promise\": if they made a clear promise, use \"playing_time\", \"drop:<Player Name>\", \"sell:<Player Name>\", \"sign:<Position>\", \"new_contract\", \"make_bid\" (if promising to submit a transfer bid for an external player), \"no_sale\", or \"target:goals|assists|clean_sheets:<n>:<games>:new_contract|starting_spot\", or a few words for another clear promise; else null".into(),
+            },
+            Change::ContractInterest => "\"contract_interest\": true if offered a pay rise/new contract and you welcome it (also set \"promise\": \"new_contract\" if they committed to offering soon); else false".into(),
+            Change::ViewOfYou => "\"view_of_you\": \"favoured\"|\"disliked\" only for a major turning point; else null".into(),
+            Change::Action => "\"action\": \"scout\"|\"second_look\"|\"shortlist\" if asked to scout/re-check/shortlist someone mentioned; else null".into(),
+            Change::ExtraTraining => "\"extra_training\": \"finishing\"|\"passing\"|\"defending\"|\"fitness\"|\"set_pieces\"|\"general\" ONLY if asked to stay back for extra training today AND you agree; else null".into(),
+            Change::CoachingImprint => "\"coaching_imprint\": \"pass_to:<Teammate Name>\"|\"shoot_less\"|\"track_back\" ONLY when reviewing a match-film mistake AND you genuinely accept the coaching point; else null".into(),
+            Change::GrantLeave => "\"grant_leave\": days off (1 to 14) ONLY if explicitly granted leave and you accept; else null".into(),
+            Change::TrainingAdjust => "\"training_adjust\": \"recovery\"|\"light_technical\"|\"set_pieces\"|\"tactical\"|\"rest_tired\" ONLY when the manager explicitly asks for or approves a training/recovery adjustment (e.g. 'ok, do it'); else null".into(),
+            Change::KickfeedPost => "\"kickfeed_post\": {\"caption\": \"...\", \"photo_scene\": \"optional scene\"} ONLY if asked to post on KickFeed AND you agree; else null".into(),
+            Change::ShowScreen => "\"show_screen\": screen key or {\"target\": \"...\", \"reason\": \"short label\"} ONLY when pulling up a screen from your allowed list; else null".into(),
+            Change::SuggestOffer => "\"suggest_offer\": {\"fee\": 135000000, \"installments\": 2, \"sell_on_pct\": 15, \"loan\": false, \"loan_wage_pct\": 80, \"option_to_buy\": null, \"label\": \"short label\"} ONLY when proposing concrete transfer/loan numbers; else null".into(),
+            Change::Summon => "\"summon\": \"office\"|\"training_ground\"|\"here\" ONLY when on the phone and asked to come meet now; else null".into(),
+            Change::Share if !shareable.is_empty() => "\"share\": id of a [may share] fact you decide to reveal; else null".into(),
             Change::Share => continue,
-            Change::Resolved => "\"resolved\": \"settled\" if the main issue or request you came about is now clearly resolved, \"deferred\" if you agreed to revisit it later, else null".into(),
-            Change::Close => "\"close\": \"goodbye\" when the talk has naturally ended, \"walk_out\" if you have had enough and leave; else null".into(),
+            Change::Resolved => "\"resolved\": \"settled\"|\"deferred\" if the main issue is settled/deferred; else null".into(),
+            Change::Close => "\"close\": \"goodbye\" (natural end) or \"walk_out\" (had enough); else null".into(),
         };
         lines.push(format!("  {line}"));
     }

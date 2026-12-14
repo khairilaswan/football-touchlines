@@ -846,6 +846,143 @@ pub fn verify(world: &World, career: &Career, context: &str, reply: &str) -> Res
     }
 }
 
+/// Checks whether a reply on an unplayed matchday contradicts today's match date
+/// (calling today's match "tomorrow") or venue (calling a home match an away trip,
+/// or vice versa). Returns a crisp retry correction instruction when a mismatch is found.
+pub fn matchday_issue(world: &World, career: &Career, context: &str, reply: &str) -> Option<String> {
+    if !checking() || reply.trim().is_empty() {
+        return None;
+    }
+    let f = super::today_fixture(career).filter(|f| f.result.is_none())?;
+    let club = career.club_id;
+    let opp_id = if f.home == club { f.away } else { f.home };
+    let opp_club = world.club(opp_id);
+    let opp_name = opp_club.map(|c| c.name.as_str()).unwrap_or("the opposition");
+    let opp_short = opp_club.map(|c| c.short_name.as_str()).unwrap_or(opp_name);
+    let opp_low = opp_name.to_lowercase();
+    let opp_short_low = opp_short.to_lowercase();
+
+    // Only apply when the prompt actually concerns today's matchday or opponent.
+    let ctx_low = context.to_lowercase();
+    if !ctx_low.contains("matchday today") && !ctx_low.contains(&opp_low) && !ctx_low.contains(&opp_short_low) {
+        return None;
+    }
+
+    let low = reply.to_lowercase().replace('’', "'");
+    let venue = world
+        .club(f.home)
+        .and_then(|c| world.stadium(c.stadium_id))
+        .map(|s| s.name.clone())
+        .unwrap_or_else(|| "the stadium".into());
+    let ko = crate::career::tv::clock(f.ko());
+
+    let mut problems: Vec<String> = Vec::new();
+
+    // 1. Calling today's match "tomorrow".
+    if contains_word(&low, "tomorrow") || contains_word(&low, "tomorrow's") {
+        let match_tomorrow_phrases = [
+            "tomorrow's match",
+            "tomorrow's game",
+            "tomorrow's fixture",
+            "tomorrow's clash",
+            "tomorrow's trip",
+            "tomorrow's kick-off",
+            "tomorrow's kickoff",
+            "match tomorrow",
+            "game tomorrow",
+            "fixture tomorrow",
+            "clash tomorrow",
+            "play tomorrow",
+            "playing tomorrow",
+            "kick-off tomorrow",
+            "kickoff tomorrow",
+            "trip tomorrow",
+            "ready for tomorrow",
+            "ahead of tomorrow",
+            "for tomorrow",
+        ];
+        let mentions_match_word = [
+            "match", "game", "fixture", "clash", "kick-off", "kickoff", "trip", "marking", "lineup", "line-up", "tactic", "pressing",
+        ]
+        .iter()
+        .any(|w| contains_word(&low, w))
+            || contains_word(&low, &opp_low)
+            || contains_word(&low, &opp_short_low);
+        let explicitly_post_match_recovery = (contains_word(&low, "today") || contains_word(&low, "tonight"))
+            && (contains_word(&low, "recovery") || contains_word(&low, "rest") || contains_word(&low, "training"))
+            && !match_tomorrow_phrases.iter().any(|p| low.contains(p));
+        let explicit_match_tomorrow = match_tomorrow_phrases.iter().any(|p| low.contains(p))
+            || low.contains(&format!("{opp_low} tomorrow"))
+            || low.contains(&format!("{opp_short_low} tomorrow"))
+            || low.contains(&format!("tomorrow against {opp_low}"))
+            || low.contains(&format!("tomorrow against {opp_short_low}"))
+            || low.contains(&format!("tomorrow's trip to {opp_low}"))
+            || low.contains(&format!("tomorrow's trip to {opp_short_low}"));
+
+        if explicit_match_tomorrow || (mentions_match_word && !explicitly_post_match_recovery) {
+            problems.push(format!(
+                "You referred to today's match as 'tomorrow', which is WRONG. Today IS matchday — kick-off against {opp_name} is TODAY at {ko}."
+            ));
+        }
+    }
+
+    // 2. Calling a HOME match an away trip (or vice versa).
+    if !f.neutral {
+        if f.home == club {
+            let away_phrases = [
+                format!("trip to {opp_low}"),
+                format!("trip to {opp_short_low}"),
+                format!("away at {opp_low}"),
+                format!("away at {opp_short_low}"),
+                format!("away to {opp_low}"),
+                format!("away to {opp_short_low}"),
+                format!("travelling to {opp_low}"),
+                format!("traveling to {opp_low}"),
+                format!("travelling up to {opp_low}"),
+                format!("traveling up to {opp_low}"),
+                "away trip".into(),
+                "away game".into(),
+                "away match".into(),
+            ];
+            let opp_stadium = opp_club
+                .and_then(|c| world.stadium(c.stadium_id))
+                .map(|s| s.name.to_lowercase())
+                .filter(|s| !s.is_empty());
+            let wrong_venue = away_phrases.iter().any(|p| low.contains(p))
+                || opp_stadium.as_deref().is_some_and(|st| low.contains(&format!("at {st}")));
+            if wrong_venue {
+                problems.push(format!(
+                    "You called today's game an away trip, which is WRONG. Today's match against {opp_name} is at HOME at {venue} — we are NOT travelling away."
+                ));
+            }
+        } else if f.away == club {
+            let own_stadium = world
+                .club(club)
+                .and_then(|c| world.stadium(c.stadium_id))
+                .map(|s| s.name.to_lowercase())
+                .filter(|s| !s.is_empty());
+            let wrong_venue = low.contains("home game")
+                || low.contains("home match")
+                || low.contains("playing at home")
+                || own_stadium.as_deref().is_some_and(|st| low.contains(&format!("at {st}")));
+            if wrong_venue {
+                problems.push(format!(
+                    "You called today's game a home match, which is WRONG. Today's match against {opp_name} is AWAY at {venue}."
+                ));
+            }
+        }
+    }
+
+    if problems.is_empty() {
+        None
+    } else {
+        Some(format!(
+            "{} Answer again in the exact same JSON form, fixing the mistake naturally without inventing any training changes.",
+            problems.join(" ")
+        ))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

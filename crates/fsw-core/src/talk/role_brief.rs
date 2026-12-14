@@ -99,16 +99,7 @@ fn is_willing_out_of_lane(world: &World, career: &Career, who: Who) -> bool {
 }
 
 fn next_fixture_line(world: &World, career: &Career) -> Option<String> {
-    let f = career
-        .season
-        .fixtures
-        .iter()
-        .filter(|f| f.date >= career.date && f.result.is_none() && (f.home == career.club_id || f.away == career.club_id))
-        .min_by_key(|f| f.date)?;
-    let opp_id = if f.home == career.club_id { f.away } else { f.home };
-    let venue = if f.home == career.club_id { "home" } else { "away" };
-    let opp = world.club(opp_id)?;
-    Some(format!("- Next match: vs {} ({venue}) on {}.", opp.name, f.date))
+    super::relative_match_line(world, career).map(|line| format!("- {line}"))
 }
 
 fn last_fixture_line(world: &World, career: &Career) -> Option<String> {

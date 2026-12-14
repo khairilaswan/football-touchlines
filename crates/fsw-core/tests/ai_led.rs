@@ -132,3 +132,150 @@ fn grounding_rule_is_in_prompts_and_can_be_switched_off() {
     let bad = grounding::verify(&world, &c, &plan.prompt.system, "Honestly I watched Drogba clips all night.").unwrap_err();
     assert!(bad.iter().any(|b| b == "Drogba"), "{bad:?}");
 }
+
+#[test]
+fn matchday_assistant_prompt_grounds_time_venue_and_today_not_tomorrow() {
+    let (world, mut c) = start(46);
+    // Find the first unplayed home fixture and set career date to that matchday.
+    let fx = c
+        .season
+        .fixtures
+        .iter()
+        .find(|f| f.home == c.club_id && !f.neutral && f.result.is_none())
+        .expect("home fixture")
+        .clone();
+    let opp_name = world.club(fx.away).unwrap().name.clone();
+    let stadium_name = world.club(c.club_id).and_then(|cl| world.stadium(cl.stadium_id)).unwrap().name.clone();
+    c.date = fx.date;
+    c.agenda.now = Some(fsw_core::career::agenda::Now {
+        date: fx.date,
+        slot: fsw_core::career::agenda::Slot::Morning,
+        place: fsw_core::career::agenda::Place::Stadium,
+        day_over: false,
+        minute: 10 * 60 + 30,
+        away: None,
+    });
+
+    let staff = world
+        .club_staff(c.club_id)
+        .find(|s| s.role == fsw_core::model::StaffRole::AssistantManager)
+        .or_else(|| world.club_staff(c.club_id).next())
+        .expect("club staff")
+        .id;
+
+    // 1. Whereabouts grounding must NOT vanish on matchday.
+    let now_note = fsw_core::talk::whereabouts::describe_now(&world, &c, Who::Staff(staff)).expect("matchday whereabouts note");
+    assert!(now_note.contains("10:30"), "should contain exact clock: {now_note}");
+    assert!(now_note.contains(&stadium_name), "should contain stadium name: {now_note}");
+    assert!(now_note.contains("HOME"), "should specify HOME on home matchday: {now_note}");
+
+    // 2. Prompt must clearly state MATCHDAY TODAY, HOME stadium, and omit Tomorrow's training & unprompted training_adjust.
+    let conv_id = chat::start(&world, &mut c, Kind::Staff { staff }).unwrap();
+    let plan = chat::prepare_led(&world, &c, conv_id, "hows everything?", None, 1, true).unwrap();
+    let sys = &plan.prompt.system;
+    assert!(plan.prompt.tokens <= MAX_TOKENS(), "prompt exceeded budget: {}", plan.prompt.tokens);
+    assert!(sys.contains("MATCHDAY TODAY"), "missing MATCHDAY TODAY:\n{sys}");
+    assert!(sys.contains("Today's match is TODAY, NOT tomorrow"), "missing anti-tomorrow guard:\n{sys}");
+    assert!(sys.contains("NOT an away trip"), "missing home-venue guard:\n{sys}");
+    assert!(sys.contains(&opp_name), "missing opponent name:\n{sys}");
+    assert!(sys.contains("Today's schedule: MATCHDAY"), "missing matchday schedule note:\n{sys}");
+    assert!(!sys.contains("Tomorrow's scheduled training"), "should not prime tomorrow training on matchday:\n{sys}");
+    assert!(!sys.contains("\"training_adjust\""), "should omit training_adjust schema on casual matchday check-in:\n{sys}");
+
+    // 3. Matchday grounding check catches both 'tomorrow' and 'trip to <opp>' hallucinations on a home matchday.
+    let err1 = grounding::matchday_issue(&world, &c, sys, "We need to tighten up aerial marking for tomorrow.");
+    assert!(err1.is_some(), "should catch 'for tomorrow' on matchday");
+    let err2 = grounding::matchday_issue(&world, &c, sys, &format!("We'll get fresh for tomorrow's trip to {opp_name}."));
+    let err2_msg = err2.expect("should catch tomorrow + away trip on home matchday");
+    assert!(err2_msg.contains("TODAY"), "{err2_msg}");
+    assert!(err2_msg.contains("HOME"), "{err2_msg}");
+    let clean = grounding::matchday_issue(
+        &world,
+        &c,
+        sys,
+        &format!("The lads are sharp for today's home game at {stadium_name} against {opp_name}, and we'll do recovery tomorrow."),
+    );
+    assert!(clean.is_none(), "valid matchday reply should pass cleanly: {clean:?}");
+}
+
+#[test]
+fn training_adjust_requires_manager_request_or_approval() {
+    let (world, mut c) = start(47);
+    let staff = world
+        .club_staff(c.club_id)
+        .find(|s| s.role == fsw_core::model::StaffRole::AssistantManager)
+        .or_else(|| world.club_staff(c.club_id).next())
+        .expect("club staff")
+        .id;
+    let conv_id = chat::start(&world, &mut c, Kind::Staff { staff }).unwrap();
+    let tom_idx = usize::from(c.date.add_days(1).weekday());
+    let before_sched = c.training.schedule[tom_idx];
+
+    // Hallucinated training_adjust when user is merely correcting a date mistake must be ignored.
+    let v = chat::apply_led(
+        &world,
+        &mut c,
+        conv_id,
+        "tomorrow? the match is today",
+        None,
+        Some(reply("My bad, boss.", json!({"training_adjust": "recovery"}))),
+        true,
+    )
+    .unwrap();
+    assert_eq!(c.training.schedule[tom_idx], before_sched, "unprompted training_adjust must not mutate schedule");
+    assert!(
+        !v.conv.log.iter().any(|l| l.text.contains("Training updated")),
+        "unprompted training_adjust must not log an action"
+    );
+
+    // Explicit manager request to switch training to recovery IS honoured.
+    let v2 = chat::apply_led(
+        &world,
+        &mut c,
+        conv_id,
+        "Switch tomorrow's training to recovery please",
+        None,
+        Some(reply("Sorted, boss — recovery and rest tomorrow.", json!({"training_adjust": "recovery"}))),
+        true,
+    )
+    .unwrap();
+    assert_eq!(c.training.schedule[tom_idx][0], fsw_core::career::training::Session::Recovery);
+    assert_eq!(c.training.schedule[tom_idx][1], fsw_core::career::training::Session::Rest);
+    assert!(
+        v2.conv.log.iter().any(|l| l.text.contains("Training updated")),
+        "explicit request should log training update"
+    );
+}
+
+#[test]
+fn memory_truncation_strips_dangling_connectors() {
+    let (_world, mut c) = start(48);
+    let who = Who::Staff(1);
+    fsw_core::talk::memory::remember(
+        &mut c,
+        who,
+        fsw_core::talk::memory::Kind::Talk,
+        &[Who::User],
+        "The group discussed focusing on the Liverpool home game and also reviewing the defensive shape with Cole Palmer, Jordan Henderson, and several senior players",
+        1,
+        5,
+    );
+    let mem = c.talk.memory.of(who).last().expect("saved memory");
+    let rendered = mem.line();
+    assert!(!rendered.ends_with(" and"), "should not end with dangling 'and': {rendered}");
+    assert!(!rendered.ends_with(','), "should not end with dangling comma: {rendered}");
+
+    // Legacy saved memory already ending in a dangling connector also renders cleanly.
+    let legacy = fsw_core::talk::memory::Mem {
+        d: c.date,
+        k: fsw_core::talk::memory::Kind::Talk,
+        w: vec![Who::User],
+        t: "The manager was accused by Cole Palmer, Jordan Henderson, and".into(),
+        e: 0,
+        i: 5,
+        n: 0,
+    };
+    let legacy_line = legacy.line();
+    assert!(legacy_line.ends_with("Jordan Henderson"), "legacy dangling tail should be cleaned: {legacy_line}");
+}
+

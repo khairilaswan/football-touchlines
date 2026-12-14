@@ -624,19 +624,111 @@ fn at_place_words(p: Place) -> &'static str {
     }
 }
 
-/// Grounded 1-line whereabouts note for the NPC's prompt so they never hallucinate their location.
+/// Natural phrase for where the manager is right now, including actual stadium name
+/// and away-trip town when travelling.
+pub fn manager_location_phrase(world: &World, career: &Career) -> String {
+    let place = manager_place(career);
+    let away_town = career.agenda.now.as_ref().and_then(|n| n.away.as_ref()).map(|s| s.town.as_str());
+    match (place, away_town) {
+        (Place::Stadium, Some(town)) => {
+            if let Some(f) = super::today_fixture(career) {
+                if let Some(st) = world.club(f.home).and_then(|c| world.stadium(c.stadium_id)) {
+                    return format!("at {} (away in {town})", st.name);
+                }
+            }
+            format!("at the stadium in {town}")
+        }
+        (Place::Stadium, None) => {
+            if let Some(st) = world.club(career.club_id).and_then(|c| world.stadium(c.stadium_id)) {
+                return format!("at {} (home stadium)", st.name);
+            }
+            "at the Stadium".into()
+        }
+        (Place::Hotel, Some(town)) => format!("at the team hotel in {town}"),
+        (p, Some(town)) => format!("{} (in {town})", at_place_words(p)),
+        (p, None) => at_place_words(p).to_string(),
+    }
+}
+
+fn part_of_day(minute: u16) -> &'static str {
+    match crate::career::agenda::Slot::at(minute) {
+        crate::career::agenda::Slot::Morning => "morning",
+        crate::career::agenda::Slot::Afternoon => "afternoon",
+        crate::career::agenda::Slot::Evening => "evening",
+    }
+}
+
+/// Grounded 1-line date/clock/manager-location header for scenes without NPC whereabouts.
+pub fn now_clock_line(world: &World, career: &Career) -> String {
+    let min = current_minute(career);
+    let clock_str = crate::career::agenda::clock(min);
+    let part = part_of_day(min);
+    let date_str = super::date_with_weekday(career.date);
+    let mgr_at = manager_location_phrase(world, career);
+    format!("Right now it is {date_str}, {clock_str} ({part}). The manager is currently {mgr_at}.")
+}
+
+/// Grounded 1-line whereabouts note for the NPC's prompt so they never hallucinate their time or location
+/// (including on matchdays, where `whereabouts()` defers to the matchday agenda).
 pub fn describe_now(world: &World, career: &Career, who: Who) -> Option<String> {
     let min = current_minute(career);
     let clock_str = crate::career::agenda::clock(min);
-    let wb = whereabouts(world, career, who, min)?;
-    let where_str = match wb.at {
-        Some(p) => format!("{} ({})", at_place_words(p), wb.doing.to_lowercase()),
-        None => wb.doing.to_lowercase(),
-    };
-    let mgr_at = at_place_words(manager_place(career));
-    Some(format!(
-        "Right now it is {clock_str}. You are currently {where_str} (never invent a different location). The manager is currently {mgr_at}."
-    ))
+    let part = part_of_day(min);
+    let date_str = super::date_with_weekday(career.date);
+    let mgr_at = manager_location_phrase(world, career);
+
+    if let Some(wb) = whereabouts(world, career, who, min) {
+        let where_str = match wb.at {
+            Some(Place::Stadium) => {
+                if let Some(st) = world.club(career.club_id).and_then(|c| world.stadium(c.stadium_id)) {
+                    format!("at {} ({})", st.name, wb.doing.to_lowercase())
+                } else {
+                    format!("{} ({})", at_place_words(Place::Stadium), wb.doing.to_lowercase())
+                }
+            }
+            Some(p) => format!("{} ({})", at_place_words(p), wb.doing.to_lowercase()),
+            None => wb.doing.to_lowercase(),
+        };
+        return Some(format!(
+            "Right now it is {date_str}, {clock_str} ({part}). You are currently {where_str} (never invent a different location). The manager is currently {mgr_at}."
+        ));
+    }
+
+    // Matchday fallback: players & first-team staff are handled by the matchday agenda,
+    // so ground them explicitly in today's fixture venue, kick-off phase, and clock.
+    if let Some(f) = super::today_fixture(career) {
+        let club = career.club_id;
+        let insider = match who {
+            Who::Player(id) => world.player(id).is_some_and(|p| p.club_id == Some(club) && p.loan.is_none()),
+            Who::Staff(id) => world.staff.iter().any(|s| s.id == id && s.club_id == Some(club)),
+            _ => false,
+        };
+        if insider {
+            let opp_id = if f.home == club { f.away } else { f.home };
+            let opp = world.club(opp_id).map(|c| c.name.as_str()).unwrap_or("the opposition");
+            let venue = world
+                .club(f.home)
+                .and_then(|c| world.stadium(c.stadium_id))
+                .map(|s| s.name.clone())
+                .unwrap_or_else(|| "the stadium".into());
+            let ko = f.ko();
+            let ko_str = crate::career::tv::clock(ko);
+            let where_str = if f.result.is_some() {
+                format!("at {venue} (post-match after today's game against {opp})")
+            } else if min + 90 >= ko {
+                format!("at {venue} (in the dressing room / matchday warm-up for today's game against {opp}, kick-off {ko_str})")
+            } else if f.home == club && !f.neutral {
+                format!("at {venue} with the matchday group (pre-match build-up for today's HOME game against {opp}, kick-off {ko_str})")
+            } else {
+                format!("with the travelling matchday squad for today's AWAY game at {venue} against {opp} (kick-off {ko_str})")
+            };
+            return Some(format!(
+                "Right now it is {date_str}, {clock_str} ({part}). You are currently {where_str} (never invent a different location). The manager is currently {mgr_at}."
+            ));
+        }
+    }
+
+    None
 }
 
 /// Checks whether `who` can realistically be called in to meet right now.

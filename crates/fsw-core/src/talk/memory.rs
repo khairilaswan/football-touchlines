@@ -28,7 +28,7 @@ crate::knobs! {
     pub RECALL: usize = 4;
 }
 /// Text kept per line.
-const MAX_TEXT: usize = 64;
+const MAX_TEXT: usize = 110;
 crate::knobs! {
     KNOBS_2 in "memory", group "people", section "Memories";
     /// Memories at least this important never fade.
@@ -144,13 +144,14 @@ impl Mem {
     pub fn line(&self) -> String {
         let feel = feeling(self.e);
         let again = if self.n > 0 { format!(" x{}", self.n + 1) } else { String::new() };
+        let body = clean_dangling_tail(&self.t);
         if self.k == Kind::Summary {
-            return self.t.clone();
+            return body;
         }
         if feel.is_empty() {
-            format!("{} {}{again}", day_text(self.d), self.t)
+            format!("{} {body}{again}", day_text(self.d))
         } else {
-            format!("{} {}{again} ({feel})", day_text(self.d), self.t)
+            format!("{} {body}{again} ({feel})", day_text(self.d))
         }
     }
 }
@@ -214,16 +215,41 @@ pub fn full(world: &World, career: &Career, who: Who) -> bool {
     who != Who::User && club_of(world, career, who) == Some(career.club_id)
 }
 
+fn clean_dangling_tail(s: &str) -> String {
+    const DANGLING: &[&str] = &[
+        "and", "or", "but", "with", "for", "to", "of", "in", "on", "at", "about", "by", "from", "the", "a", "an",
+    ];
+    let mut cur = s.trim().trim_end_matches(|c: char| matches!(c, ',' | ';' | ':' | '-' | '—' | '–')).trim_end().to_string();
+    loop {
+        let Some(last) = cur.split_whitespace().last() else { break };
+        let clean_last = last.trim_matches(|c: char| !c.is_alphanumeric()).to_lowercase();
+        if DANGLING.contains(&clean_last.as_str()) {
+            if let Some(i) = cur.rfind(char::is_whitespace) {
+                cur.truncate(i);
+                cur = cur.trim_end().trim_end_matches(|c: char| matches!(c, ',' | ';' | ':' | '-' | '—' | '–')).trim_end().to_string();
+                continue;
+            }
+        }
+        break;
+    }
+    cur
+}
+
 fn tidy(text: &str) -> String {
     let t = text.trim().trim_end_matches('.');
     if t.chars().count() <= MAX_TEXT {
-        return t.to_string();
+        return clean_dangling_tail(t);
     }
     let mut s: String = t.chars().take(MAX_TEXT).collect();
     if let Some(i) = s.rfind(' ') {
         s.truncate(i);
     }
-    s
+    let cleaned = clean_dangling_tail(&s);
+    if cleaned.is_empty() {
+        s
+    } else {
+        format!("{cleaned}…")
+    }
 }
 
 /// Adds a memory. The same kind of thing with the same people within a week

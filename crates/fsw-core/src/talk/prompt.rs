@@ -296,15 +296,33 @@ pub fn persona(world: &World, career: &Career, who: Who) -> String {
 
 /// About 50 tokens: who, where and why.
 fn scene(world: &World, career: &Career, conv: &Conversation) -> String {
-    let date = career.date;
+    let date = super::date_with_weekday(career.date);
+    let clock = crate::career::agenda::clock(super::whereabouts::current_minute(career));
     let user_club = world.club(career.club_id).map(|c| c.name.as_str()).unwrap_or("the club");
+    let append_now = |s: &mut String, who: Who, include_match: bool| {
+        let now_note = super::whereabouts::describe_now(world, career, who)
+            .unwrap_or_else(|| super::whereabouts::now_clock_line(world, career));
+        s.push(' ');
+        s.push_str(&now_note);
+        if include_match {
+            if let Some(m) = super::relative_match_line(world, career) {
+                s.push(' ');
+                s.push_str(&m);
+            }
+        }
+    };
     match conv.kind {
         Kind::Press { fixture } => {
             let about = fixture.and_then(|f| career.fixture(f)).map(|f| {
                 let opp = if f.home == career.club_id { f.away } else { f.home };
                 format!(" after the game against {}", world.club(opp).map(|c| c.name.as_str()).unwrap_or("them"))
             });
-            format!("Scene: a press conference on {date}{}. You ask the manager questions for your story.", about.unwrap_or_default())
+            let mut s = format!("Scene: a press conference on {date} at {clock}{}. You ask the manager questions for your story.", about.unwrap_or_default());
+            if let Some(m) = super::relative_match_line(world, career) {
+                s.push(' ');
+                s.push_str(&m);
+            }
+            s
         }
         Kind::Agent { player } => {
             let p_obj = world.player(player);
@@ -328,12 +346,12 @@ fn scene(world: &World, career: &Career, conv: &Conversation) -> String {
                 String::new()
             };
             if deal.is_some() {
-                format!("Scene: a phone call on {date} about personal terms for a move for your client {p}. Welcome formal contract terms on the table.{fit_note}")
+                format!("Scene: a phone call on {date} ({clock}) about personal terms for a move for your client {p}. Welcome formal contract terms on the table.{fit_note}")
             } else if ours {
-                format!("Scene: a phone call on {date} about a new contract or future plans for your client {p}. Welcome genuine pay-rise or contract interest and ask for formal terms on the table.")
+                format!("Scene: a phone call on {date} ({clock}) about a new contract or future plans for your client {p}. Welcome genuine pay-rise or contract interest and ask for formal terms on the table.")
             } else {
                 let their_club = p_obj.and_then(|x| x.club_id).and_then(|c| world.club(c)).map(|c| c.name.as_str()).unwrap_or("his current club");
-                format!("Scene: a phone call on {date} — an exploratory recruitment enquiry from {user_club} about your client {p} (currently under contract at {their_club}).{fit_note} Discuss his interest and what role would tempt him; remind them {user_club} must submit a transfer bid to {their_club} before personal terms can open. If the manager promises to submit a bid, set changes.promise to \"make_bid\".")
+                format!("Scene: a phone call on {date} ({clock}) — an exploratory recruitment enquiry from {user_club} about your client {p} (currently under contract at {their_club}).{fit_note} Discuss his interest and what role would tempt him; remind them {user_club} must submit a transfer bid to {their_club} before personal terms can open. If the manager promises to submit a bid, set changes.promise to \"make_bid\".")
             }
         }
         Kind::ClubRep { player, club } => {
@@ -351,7 +369,7 @@ fn scene(world: &World, career: &Career, conv: &Conversation) -> String {
                     .map(|d| format!(" Your club has an active bid of £{} on the table ({:?}).", d.offer.fee, d.stage))
                     .unwrap_or_default();
                 format!(
-                    "Scene: a club-to-club transfer call on {date}. You represent {rep_club}, who want to sign {pname} from {user_club}.{bid_info} Negotiate firmly but professionally; if you propose concrete revised terms, include changes.suggest_offer."
+                    "Scene: a club-to-club transfer call on {date} ({clock}). You represent {rep_club}, who want to sign {pname} from {user_club}.{bid_info} Negotiate firmly but professionally; if you propose concrete revised terms, include changes.suggest_offer."
                 )
             } else {
                 let asking = p_obj.map(|po| crate::career::market::asking_price(world, career, po)).unwrap_or(0);
@@ -374,7 +392,7 @@ fn scene(world: &World, career: &Career, conv: &Conversation) -> String {
                     String::new()
                 };
                 format!(
-                    "Scene: a club-to-club transfer phone call on {date}. You represent {rep_club} regarding {user_club}'s interest in {pname}. Current valuation is around £{asking}.{clause}{deal_info}{adj_txt} Protect {rep_club}'s interests: discuss structure (upfront cash, 2-3 yearly instalments, sell-on %, or loans). If persuaded by fair structure, soften changes.asking_price (-1 to -4) and optionally propose concrete numbers in changes.suggest_offer so they can load them into the Offer Form. If insulted by an unrealistic lowball, harden changes.asking_price (+1 to +4)."
+                    "Scene: a club-to-club transfer phone call on {date} ({clock}). You represent {rep_club} regarding {user_club}'s interest in {pname}. Current valuation is around £{asking}.{clause}{deal_info}{adj_txt} Protect {rep_club}'s interests: discuss structure (upfront cash, 2-3 yearly instalments, sell-on %, or loans). If persuaded by fair structure, soften changes.asking_price (-1 to -4) and optionally propose concrete numbers in changes.suggest_offer so they can load them into the Offer Form. If insulted by an unrealistic lowball, harden changes.asking_price (+1 to +4)."
                 )
             }
         }
@@ -383,10 +401,7 @@ fn scene(world: &World, career: &Career, conv: &Conversation) -> String {
             let ours = p_obj.is_some_and(|x| x.club_id == Some(career.club_id));
             if ours {
                 let mut s = format!("Scene: {} on {date}{}.", setting(conv, "a one-to-one chat"), about(conv));
-                if let Some(wb) = super::whereabouts::describe_now(world, career, conv.with) {
-                    s.push(' ');
-                    s.push_str(&wb);
-                }
+                append_now(&mut s, conv.with, true);
                 if conv.method == super::comms::Method::Phone {
                     s.push_str(" If the manager asks you to come to their office or training ground and you are available, agree and set changes.summon to \"office\" or \"training_ground\".");
                 }
@@ -406,10 +421,10 @@ fn scene(world: &World, career: &Career, conv: &Conversation) -> String {
                     })
                     .unwrap_or_default();
                 if legal {
-                    format!("Scene: an official, club-permitted recruitment conversation on {date} with {user_club} about joining them{}.{fit_note} Weigh their tactical role pitch and project — adjust changes.transfer_interest accordingly.", about(conv))
+                    format!("Scene: an official, club-permitted recruitment conversation on {date} ({clock}) with {user_club} about joining them{}.{fit_note} Weigh their tactical role pitch and project — adjust changes.transfer_interest accordingly.", about(conv))
                 } else {
                     let their_club = p_obj.and_then(|x| x.club_id).and_then(|c| world.club(c)).map(|c| c.name.as_str()).unwrap_or("your club");
-                    format!("Scene: a quiet, off-the-record approach on {date} from {user_club} while you are under contract at {their_club} without formal club permission.{fit_note} Weigh their tactical pitch against your loyalty and the risk of this leaking.")
+                    format!("Scene: a quiet, off-the-record approach on {date} ({clock}) from {user_club} while you are under contract at {their_club} without formal club permission.{fit_note} Weigh their tactical pitch against your loyalty and the risk of this leaking.")
                 }
             }
         }
@@ -418,22 +433,19 @@ fn scene(world: &World, career: &Career, conv: &Conversation) -> String {
             let pname = p_obj.map(|p| p.person.full_name()).unwrap_or_else(|| "your son".into());
             let ours = p_obj.is_some_and(|x| x.club_id == Some(career.club_id));
             if ours {
-                format!("Scene: {} on {date} about your son {pname}'s development, welfare, and pathway at {user_club}.", setting(conv, "a family chat"))
+                format!("Scene: {} on {date} ({clock}) about your son {pname}'s development, welfare, and pathway at {user_club}.", setting(conv, "a family chat"))
             } else {
                 let their_club = p_obj.and_then(|x| x.club_id).and_then(|c| world.club(c)).map(|c| c.name.as_str()).unwrap_or("his current club");
                 let fit_note = p_obj
                     .and_then(|po| crate::career::market::tac1_role_fit_for_club(world, career, po))
                     .map(|f| format!(" {user_club} envision him developing as a {} ({}% fit in {}).", f.best_role, f.fit_score, f.formation))
                     .unwrap_or_default();
-                format!("Scene: {} on {date} where {user_club} are sounding you out about your son {pname} (currently at {their_club}).{fit_note} You care deeply about his first-team pathway, academy coaching, education, and staying settled.", setting(conv, "an informal family call"))
+                format!("Scene: {} on {date} ({clock}) where {user_club} are sounding you out about your son {pname} (currently at {their_club}).{fit_note} You care deeply about his first-team pathway, academy coaching, education, and staying settled.", setting(conv, "an informal family call"))
             }
         }
         Kind::Staff { .. } => {
             let mut s = format!("Scene: {} with a colleague on {date}{}.", setting(conv, "a work chat"), about(conv));
-            if let Some(wb) = super::whereabouts::describe_now(world, career, conv.with) {
-                s.push(' ');
-                s.push_str(&wb);
-            }
+            append_now(&mut s, conv.with, true);
             if conv.method == super::comms::Method::Phone {
                 s.push_str(" If the manager asks you to come to their office or training ground and you are not away scouting, agree and set changes.summon to \"office\" or \"training_ground\".");
             }
@@ -441,10 +453,7 @@ fn scene(world: &World, career: &Career, conv: &Conversation) -> String {
         }
         Kind::Owner { .. } => {
             let mut s = format!("Scene: {} with the club owner on {date}{}.", setting(conv, "a meeting in the owner's office"), about(conv));
-            if let Some(wb) = super::whereabouts::describe_now(world, career, conv.with) {
-                s.push(' ');
-                s.push_str(&wb);
-            }
+            append_now(&mut s, conv.with, true);
             s
         }
         Kind::Team => {
@@ -457,7 +466,9 @@ fn scene(world: &World, career: &Career, conv: &Conversation) -> String {
             } else {
                 "You are a member of the squad speaking for yourself in the team meeting."
             };
-            format!("Scene: a team meeting with the whole squad on {date}{}. {role_note}", about(conv))
+            let mut s = format!("Scene: a team meeting with the whole squad on {date}{}. {role_note}", about(conv));
+            append_now(&mut s, conv.with, true);
+            s
         }
     }
 }
@@ -538,9 +549,6 @@ fn club_lines(world: &World, career: &Career, who: Who) -> Vec<String> {
     let mut out = Vec::new();
     let ground = world.stadium(club.stadium_id).map(|s| format!(" They play at {} (capacity {}).", s.name, s.capacity)).unwrap_or_default();
     out.push(format!("- Club: {}, founded {} in {}.{ground}", club.name, club.founded, club.town));
-    if let Some(next) = career.next_fixture() {
-        out.push(format!("- {}", super::events::fixture_line(world, next)));
-    }
     let mut squad: Vec<(u8, String)> =
         world.squad(club_id).filter(|p| p.loan.is_none()).filter(|p| who != Who::Player(p.id)).map(|p| (p.ability, p.person.full_name())).collect();
     squad.sort_by(|a, b| b.0.cmp(&a.0));
@@ -841,13 +849,23 @@ pub(crate) fn situation(world: &World, career: &Career, who: Who) -> String {
                     let list: Vec<String> = tired.into_iter().take(5).map(|(_, s)| s).collect();
                     out.push(format!("Currently fatigued players: {}.", list.join(", ")));
                 }
-                let tomorrow_wd = usize::from(career.date.add_days(1).weekday()) % 7;
-                if let Some(day) = career.training.schedule.get(tomorrow_wd) {
-                    let sessions: Vec<String> = day.iter().map(|s| format!("{s:?}")).collect();
-                    if sessions.is_empty() {
-                        out.push("Tomorrow's training schedule: Rest day.".into());
+                let today_match = super::today_fixture(career);
+                if today_match.is_some_and(|f| f.result.is_none()) {
+                    out.push("Today's schedule: MATCHDAY — there is NO regular training or recovery session today (do not claim the squad just finished training or recovery today).".into());
+                } else {
+                    let tomorrow_wd = usize::from(career.date.add_days(1).weekday()) % 7;
+                    let prefix = if today_match.is_some() {
+                        "Today's match is finished. Tomorrow's post-match schedule"
                     } else {
-                        out.push(format!("Tomorrow's scheduled training: {}.", sessions.join(", ")));
+                        "Tomorrow's scheduled training"
+                    };
+                    if let Some(day) = career.training.schedule.get(tomorrow_wd) {
+                        let sessions: Vec<String> = day.iter().map(|s| format!("{s:?}")).collect();
+                        if sessions.is_empty() {
+                            out.push(format!("{prefix}: Rest day."));
+                        } else {
+                            out.push(format!("{prefix}: {}.", sessions.join(", ")));
+                        }
                     }
                 }
             }
@@ -879,9 +897,30 @@ pub(crate) fn situation(world: &World, career: &Career, who: Who) -> String {
                             fam,
                         ));
                         out.push(format!(
-                            "Coaching discipline: real coaches rarely tear up their formation from match to match. Work within {} by default — recommend specific player selections, role/duty tweaks, team instructions (tempo, pressing, defensive line, width, passing directness), or opposition instructions. Only suggest changing formation if the manager explicitly asks about formations, if the squad has an obvious positional shortage/injury hole, or if the team is stuck in a poor run.",
+                            "Coaching discipline: work within {} by default (player picks, roles, team/opposition instructions); only suggest changing formation if asked, hit by injuries, or stuck in a poor run.",
                             t.formation
                         ));
+                        let opp_heading = |f: &crate::career::Fixture| -> (&'static str, String) {
+                            let days = career.date.days_until(f.date);
+                            let when = match days {
+                                ..=0 => "Today's opponent",
+                                1 => "Tomorrow's opponent",
+                                _ => "Next opponent",
+                            };
+                            let venue = world
+                                .club(f.home)
+                                .and_then(|c| world.stadium(c.stadium_id))
+                                .map(|s| s.name.as_str())
+                                .unwrap_or("the stadium");
+                            let loc = if f.neutral {
+                                format!("neutral at {venue}")
+                            } else if f.home == career.club_id {
+                                format!("HOME at {venue}")
+                            } else {
+                                format!("AWAY at {venue}")
+                            };
+                            (when, loc)
+                        };
                         if tac < 42 {
                             out.push(format!(
                                 "Your tactical grasp is basic (tactical {tac}/100): keep advice simple, lean on gut feel (your own taste leans {:?} / {}), and avoid pretending to have deep analytical insight.",
@@ -891,6 +930,7 @@ pub(crate) fn situation(world: &World, career: &Career, who: Who) -> String {
                         } else if tac >= 65 || ana >= 65 {
                             if let Some(f) = career.next_fixture() {
                                 let opp = if f.home == career.club_id { f.away } else { f.home };
+                                let (when, loc) = opp_heading(f);
                                 if let Some(rep) = crate::career::tactics_lab::opposition_report(world, career, opp) {
                                     let weak = rep.weaknesses.first().cloned().unwrap_or_default();
                                     let strg = rep.strengths.first().cloned().unwrap_or_default();
@@ -917,15 +957,16 @@ pub(crate) fn situation(world: &World, career: &Career, who: Who) -> String {
                                         })
                                         .unwrap_or_default();
                                     out.push(format!(
-                                        "Next opponent ({}, {}, form {}): strength — {} weakness — {} pressing — {}.{}",
+                                        "{when} ({}, {loc}, {}, form {}): strength — {} weakness — {} pressing — {}.{}",
                                         rep.name, rep.formation, rep.form, strg, weak, rep.pressing, opp_tip
                                     ));
                                 }
                             }
                         } else if let Some(f) = career.next_fixture() {
                             let opp = if f.home == career.club_id { f.away } else { f.home };
+                            let (when, loc) = opp_heading(f);
                             if let Some(rep) = crate::career::tactics_lab::opposition_report(world, career, opp) {
-                                out.push(format!("Next opponent: {} play {}.", rep.name, rep.formation));
+                                out.push(format!("{when}: {} ({loc}) play {}.", rep.name, rep.formation));
                             }
                         }
                         if staff.role == StaffRole::SetPieceCoach || sp_skill >= 60 {
@@ -990,30 +1031,43 @@ pub fn build_with(world: &World, career: &Career, conv: &Conversation, user_text
     let facts = ranked_facts(world, career, who, &people, &clubs, &topics);
     let mut shareable = Vec::new();
     let brief = super::role_brief::build(world, career, who);
+    let scene = scene(world, career, conv);
+    let scene_has_match = scene.contains("MATCHDAY TODAY") || scene.contains("MATCH ALREADY PLAYED TODAY") || scene.contains("NEXT MATCH (");
+    let fixture_slot = format!("next-fixture-{}", career.club_id);
     // Role-specific facts go first so tight token budgets never trim them behind generic club lines.
-    let mut fact_lines: Vec<String> = brief.facts.clone();
+    let mut fact_lines: Vec<String> = brief
+        .facts
+        .iter()
+        .filter(|l| !(scene_has_match && (l.starts_with("- MATCHDAY TODAY") || l.starts_with("- MATCH ALREADY PLAYED TODAY") || l.starts_with("- NEXT MATCH ("))))
+        .cloned()
+        .collect();
     for line in club_lines(world, career, who) {
         if !fact_lines.iter().any(|existing| existing == &line) {
             fact_lines.push(line);
         }
     }
-    fact_lines.extend(facts.iter().map(|(f, k)| {
-        let mark = if k.share_at.is_some() || f.scope == Scope::Private && f.known.len() <= 2 {
-            if would_share(world, career, who, k) {
-                shareable.push(f.id);
-                " [may share]"
-            } else {
-                " [keep]"
-            }
-        } else {
-            ""
-        };
-        let truth = match f.truth {
-            super::Truth::True => "",
-            _ => " (rumour)",
-        };
-        format!("- [{}] {}{truth}{mark}", f.id, cut(&f.text, 150))
-    }));
+    fact_lines.extend(
+        facts
+            .iter()
+            .filter(|(f, _)| !(scene_has_match && f.slot.as_deref() == Some(fixture_slot.as_str())))
+            .map(|(f, k)| {
+                let mark = if k.share_at.is_some() || f.scope == Scope::Private && f.known.len() <= 2 {
+                    if would_share(world, career, who, k) {
+                        shareable.push(f.id);
+                        " [may share]"
+                    } else {
+                        " [keep]"
+                    }
+                } else {
+                    ""
+                };
+                let truth = match f.truth {
+                    super::Truth::True => "",
+                    _ => " (rumour)",
+                };
+                format!("- [{}] {}{truth}{mark}", f.id, cut(&f.text, 150))
+            }),
+    );
     let mut persona = persona(world, career, who);
     persona.push('\n');
     persona.push_str(&brief.affiliation);
@@ -1026,12 +1080,14 @@ pub fn build_with(world: &World, career: &Career, conv: &Conversation, user_text
             persona.push_str(&sit);
         }
     }
-    let scene = scene(world, career, conv);
     let mut summary = summary(career, who);
     let mut memories = memories(career, conv, &people);
     let mut said = said_before(conv);
-    let rules =
-        if led { format!("{}{}", base_rules(&first), super::verdict::instructions(conv, &shareable)) } else { rules(&first, &intents_text(conv, &shareable)) };
+    let rules = if led {
+        format!("{}{}", base_rules(&first), super::verdict::instructions_for(world, career, conv, &shareable, user_text))
+    } else {
+        rules(&first, &intents_text(conv, &shareable))
+    };
     let user = cut(user_text, MAX_USER_CHARS());
     let keep = if led { HISTORY_TURNS() } else { 4 };
     let mut history: Vec<(bool, String)> = conv.turns.iter().rev().take(keep).map(|t| (t.user, cut(&t.text, MAX_TURN_CHARS()))).collect();

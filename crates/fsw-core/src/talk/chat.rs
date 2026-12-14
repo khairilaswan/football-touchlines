@@ -1317,10 +1317,14 @@ fn begin(world: &World, career: &mut Career, kind: Kind, opening: Opening, check
         match kind {
             Kind::Player { player } => {
                 let mood = career.talk.mood(player);
-                let key = if mood >= 15 {
-                    "player_open_happy"
-                } else if mood <= -15 {
+                let matchday_pre = super::today_fixture(career).is_some_and(|f| f.result.is_none())
+                    && world.player(player).is_some_and(|p| p.club_id == Some(career.club_id));
+                let key = if mood <= -15 {
                     "player_open_unhappy"
+                } else if matchday_pre {
+                    "player_open_matchday"
+                } else if mood >= 15 {
+                    "player_open_happy"
                 } else {
                     "player_open"
                 };
@@ -1337,7 +1341,12 @@ fn begin(world: &World, career: &mut Career, kind: Kind, opening: Opening, check
                     format!("Speaking on behalf of {cname}. I gather you're calling about {pname} — what did you have in mind?")
                 }
             }
-            Kind::Staff { .. } => fill(pick("staff_open", &mut rng), world, career, &conv, "", ""),
+            Kind::Staff { staff } => {
+                let matchday_pre = super::today_fixture(career).is_some_and(|f| f.result.is_none())
+                    && world.staff.iter().any(|s| s.id == staff && s.club_id == Some(career.club_id));
+                let key = if matchday_pre { "staff_open_matchday" } else { "staff_open" };
+                fill(pick(key, &mut rng), world, career, &conv, "", "")
+            }
             Kind::Owner { .. } => fill(pick("owner_open", &mut rng), world, career, &conv, "", ""),
             Kind::Team => fill(pick("team_open", &mut rng), world, career, &conv, "", ""),
             Kind::Guardian { player } => {
@@ -2718,7 +2727,8 @@ pub fn apply_led_with_context(
         if let Some(v) = verdict {
             v_resolved = v.resolved.clone();
             explicit_imprint = v.coaching_imprint.clone();
-            if v.promise.is_some() || v.grant_leave.is_some() || v.training_adjust.is_some() || v.extra_training.is_some() || v.coaching_imprint.is_some() || v.action.is_some() || v.contract_interest {
+            let training_ok = v.training_adjust.is_some() && matches!(conv.kind, Kind::Staff { .. }) && training_adjust_authorised(&conv, &said);
+            if v.promise.is_some() || v.grant_leave.is_some() || training_ok || v.extra_training.is_some() || v.coaching_imprint.is_some() || v.action.is_some() || v.contract_interest {
                 made_promise_or_action = true;
             }
             if let Some(draft) = v.show_screen.as_ref() {
@@ -3826,6 +3836,97 @@ pub(crate) fn summon_in_conv(
     }
 }
 
+/// Returns true only when the manager explicitly requested a training/recovery
+/// adjustment or approved one that the staff member just proposed.
+fn training_adjust_authorised(conv: &Conversation, said: &str) -> bool {
+    let low = said.to_lowercase();
+    let explicit_request = [
+        "training",
+        "recovery",
+        "rest day",
+        "light load",
+        "lighter",
+        "ease off",
+        "give them a rest",
+        "rest the tired",
+        "rest tired",
+        "session",
+        "sessions",
+        "schedule",
+        "set piece",
+        "set-piece",
+        "tactical shape",
+        "ball mastery",
+        "light technical",
+        "switch tomorrow",
+        "change tomorrow",
+    ]
+    .iter()
+    .any(|k| low.contains(k));
+    if explicit_request {
+        return true;
+    }
+
+    // Check whether the last NPC turn proposed a training/recovery adjustment and the manager approved it.
+    let last_npc = conv.turns.iter().rev().find(|t| !t.user).map(|t| t.text.to_lowercase()).unwrap_or_default();
+    let npc_proposed_training = [
+        "switch",
+        "change",
+        "adjust",
+        "suggest",
+        "recommend",
+        "should we",
+        "want me to",
+        "shall i",
+        "could move",
+        "move them to light",
+    ]
+    .iter()
+    .any(|k| last_npc.contains(k))
+        && ["training", "recovery", "rest", "session", "light load", "set piece", "tactical", "schedule"]
+            .iter()
+            .any(|k| last_npc.contains(k));
+    if !npc_proposed_training {
+        return false;
+    }
+
+    let approved = [
+        "yes",
+        "yeah",
+        "yep",
+        "ok",
+        "okay",
+        "sure",
+        "do it",
+        "go ahead",
+        "sounds good",
+        "agreed",
+        "good idea",
+        "fine",
+        "alright",
+        "all right",
+        "make it",
+        "sort it",
+        "please do",
+    ]
+    .iter()
+    .any(|w| {
+        let mut from = 0;
+        while let Some(i) = low[from..].find(w) {
+            let a = from + i;
+            let b = a + w.len();
+            let before = low[..a].chars().next_back().is_none_or(|c| !c.is_alphanumeric());
+            let after = low[b..].chars().next().is_none_or(|c| !c.is_alphanumeric());
+            if before && after {
+                return true;
+            }
+            from = b;
+        }
+        false
+    });
+    approved
+}
+
 /// Turns the model's verdict into this turn's outcome, inside the caps.
 /// Changes the outcome type cannot carry (happiness, how they see the
 /// manager, a raised wage demand, other promises) are applied here.
@@ -3958,8 +4059,10 @@ fn apply_verdict(
         }
     }
     // Staff training adjustment agreed to in chat (U7.2).
+    // Guard against small-model hallucinations: only mutate training when the
+    // manager actually requested a training change or approved one the staff proposed.
     if let Some(adj) = v.training_adjust.as_deref() {
-        if matches!(conv.kind, Kind::Staff { .. }) {
+        if matches!(conv.kind, Kind::Staff { .. }) && training_adjust_authorised(conv, said) {
             let mut summary_msg = String::new();
             match adj {
                 "recovery" | "light_technical" => {
@@ -4604,8 +4707,9 @@ pub fn capitalise(s: &str) -> String {
 
 fn pick(key: &str, rng: &mut Rng) -> &'static str {
     let lines: &[&str] = match key {
-        "player_open" => &["You wanted to see me, boss?", "Boss. What's this about?", "Morning, gaffer. Everything all right?"],
-        "player_open_happy" => &["Boss! Good to see you. What's up?", "Morning, gaffer. Loving it at the moment, to be honest."],
+        "player_open" => &["You wanted to see me, boss?", "Boss. What's this about?", "{greeting}, gaffer. Everything all right?"],
+        "player_open_happy" => &["Boss! Good to see you. What's up?", "{greeting}, gaffer. Loving it at the moment, to be honest."],
+        "player_open_matchday" => &["Big game today, boss. Ready when you are.", "{greeting}, gaffer — buzzing for kick-off today. What's up?", "Boss. Everything set for today's match?"],
         "player_open_unhappy" => &["You wanted to see me.", "Gaffer. I was hoping we'd have a word, actually."],
         "agent_open" => &[
             "{name} speaking. I assume this is about {player}?",
@@ -4613,7 +4717,8 @@ fn pick(key: &str, rng: &mut Rng) -> &'static str {
             "{name} here. My client {player} is keen to hear what you have in mind.",
         ],
         "player_open_request" => &["Thanks for seeing me, boss. There's something I need to get off my chest.", "Gaffer. Thanks for making the time."],
-        "staff_open" => &["Boss. What do you need?", "Morning. What can I do for you?", "You wanted a word?"],
+        "staff_open" => &["Boss. What do you need?", "{greeting}. What can I do for you?", "You wanted a word?"],
+        "staff_open_matchday" => &["Big match today, boss. What do you need?", "{greeting}, boss. Everything's set for kick-off — what can I do for you?", "Ready for today's game, boss. You wanted a word?"],
         "staff_open_request" => &["Thanks for coming over. I wanted to go through a few things.", "Good, you're here. Let's talk."],
         "owner_open" => &["Come in. What's on your mind?", "You asked to see me. Go on."],
         "owner_open_request" => &["Sit down. We need to talk about where this is heading.", "Thanks for coming. Let's be frank with each other."],
@@ -4708,7 +4813,13 @@ fn fill(line: &str, world: &World, career: &Career, conv: &Conversation, fact: &
         Kind::Agent { player } | Kind::Player { player } => world.player(player).map(|p| p.person.full_name()).unwrap_or_default(),
         _ => String::new(),
     };
-    line.replace("{name}", &conv.with_name)
+    let greeting = match crate::career::agenda::Slot::at(super::whereabouts::current_minute(career)) {
+        crate::career::agenda::Slot::Morning => "Morning",
+        crate::career::agenda::Slot::Afternoon => "Afternoon",
+        crate::career::agenda::Slot::Evening => "Evening",
+    };
+    line.replace("{greeting}", greeting)
+        .replace("{name}", &conv.with_name)
         .replace("{player}", &player)
         .replace("{fact}", fact)
         .replace("{subject}", subject)

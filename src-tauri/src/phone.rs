@@ -28,22 +28,16 @@ use super::{with_career, AppState};
 fn club_snapshot(w: &World, c: &Career) -> String {
     let club_name = w.club(c.club_id).map(|cl| cl.name.as_str()).unwrap_or("the club");
     let now = whereabouts::current_minute(c);
-    let place = agenda::place(c).title();
-    let mut parts = vec![format!("Club: {club_name}. Date: {} ({}). Manager is at: {place}.", c.date, agenda::clock(now))];
+    let place = whereabouts::manager_location_phrase(w, c);
+    let mut parts = vec![format!(
+        "Club: {club_name}. Right now it is {}, {}. The manager is currently {place}.",
+        talk::date_with_weekday(c.date),
+        agenda::clock(now)
+    )];
 
-    // Next upcoming fixture for the club.
-    if let Some(f) = c
-        .season
-        .fixtures
-        .iter()
-        .filter(|f| f.date >= c.date && f.result.is_none() && (f.home == c.club_id || f.away == c.club_id))
-        .min_by_key(|f| f.date)
-    {
-        let opp_id = if f.home == c.club_id { f.away } else { f.home };
-        let venue = if f.home == c.club_id { "home" } else { "away" };
-        if let Some(opp) = w.club(opp_id) {
-            parts.push(format!("Next match: vs {} ({venue}) on {}.", opp.name, f.date));
-        }
+    // Next / today's fixture for the club with explicit relative timing and venue.
+    if let Some(line) = talk::relative_match_line(w, c) {
+        parts.push(line);
     }
 
     // Most recent played match for the club.
@@ -237,7 +231,7 @@ pub async fn phone_send_kickchat(
                 let world_context = if brief.insider {
                     snap.clone()
                 } else {
-                    format!("Date: {} ({}).", c.date, agenda::clock(whereabouts::current_minute(c)))
+                    format!("Right now it is {}, {}.", talk::date_with_weekday(c.date), agenda::clock(whereabouts::current_minute(c)))
                 };
 
                 let system = format!(
@@ -294,7 +288,7 @@ pub async fn phone_send_kickchat(
                 let world_context = if any_insider {
                     snap.clone()
                 } else {
-                    format!("Date: {} ({}).", c.date, agenda::clock(whereabouts::current_minute(c)))
+                    format!("Right now it is {}, {}.", talk::date_with_weekday(c.date), agenda::clock(whereabouts::current_minute(c)))
                 };
 
                 let system = format!(
