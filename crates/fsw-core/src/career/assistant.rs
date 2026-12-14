@@ -3350,7 +3350,14 @@ fn lately(career: &Career, who: Who) -> String {
 pub fn club_knowledge(world: &World, career: &Career, text: &str) -> Vec<String> {
     let h = view::header(world, career);
     let mut out = vec![];
-    out.push(format!("- Today is {} ({}). The player is {}.", short_date(career.date), career.date, talk::user_title(world, career)));
+    out.push(format!(
+        "- {} The player is {}.",
+        talk::whereabouts::now_clock_line(world, career),
+        talk::user_title(world, career)
+    ));
+    if let Some(sched) = talk::whereabouts::today_schedule_summary(world, career) {
+        out.push(format!("- {sched}"));
+    }
     out.push(match h.position {
         Some(p) if h.played > 0 => format!("- {} are {} in the {} with {} points from {} games.", h.club, ordinal(p as u32), h.competition, h.points, h.played),
         _ => format!("- The {} season hasn't started for {}.", h.competition, h.club),
@@ -3365,9 +3372,8 @@ pub fn club_knowledge(world: &World, career: &Career, text: &str) -> Vec<String>
     if let Some(l) = crate::career::confront::record_line(career) {
         out.push(format!("- Touchline record: the manager is {l}."));
     }
-    if let Some(f) = career.next_fixture() {
-        let line = crate::talk::events::fixture_line(world, f);
-        out.push(format!("- Next match: {} ({} days away).", line.trim_start_matches("Next: ").trim_end_matches('.'), career.date.days_until(f.date)));
+    if let Some(line) = talk::relative_match_line(world, career) {
+        out.push(format!("- {line}"));
     }
     let staff: Vec<String> = [StaffRole::Manager, StaffRole::AssistantManager, StaffRole::Coach, StaffRole::Scout, StaffRole::Physio]
         .iter()

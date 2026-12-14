@@ -229,7 +229,8 @@ pub async fn phone_send_kickchat(
                 // Outsiders (agents, journalists, external players/staff, guardians) only see public date/time,
                 // NEVER private club match-prep context that tricks them into talking like a club insider!
                 let world_context = if brief.insider {
-                    snap.clone()
+                    let npc_where = whereabouts::describe_now(w, c, who).map(|s| format!("\n{s}")).unwrap_or_default();
+                    format!("{snap}{npc_where}")
                 } else {
                     format!("Right now it is {}, {}.", talk::date_with_weekday(c.date), agenda::clock(whereabouts::current_minute(c)))
                 };

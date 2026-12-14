@@ -299,9 +299,9 @@ fn scene(world: &World, career: &Career, conv: &Conversation) -> String {
     let date = super::date_with_weekday(career.date);
     let clock = crate::career::agenda::clock(super::whereabouts::current_minute(career));
     let user_club = world.club(career.club_id).map(|c| c.name.as_str()).unwrap_or("the club");
+    let face_to_face = conv.method == super::comms::Method::FaceToFace;
     let append_now = |s: &mut String, who: Who, include_match: bool| {
-        let now_note = super::whereabouts::describe_now(world, career, who)
-            .unwrap_or_else(|| super::whereabouts::now_clock_line(world, career));
+        let now_note = super::whereabouts::describe_for_conv(world, career, who, conv.place, face_to_face);
         s.push(' ');
         s.push_str(&now_note);
         if include_match {
@@ -853,6 +853,9 @@ pub(crate) fn situation(world: &World, career: &Career, who: Who) -> String {
                 if today_match.is_some_and(|f| f.result.is_none()) {
                     out.push("Today's schedule: MATCHDAY — there is NO regular training or recovery session today (do not claim the squad just finished training or recovery today).".into());
                 } else {
+                    if let Some(sched) = super::whereabouts::today_schedule_summary(world, career) {
+                        out.push(sched);
+                    }
                     let tomorrow_wd = usize::from(career.date.add_days(1).weekday()) % 7;
                     let prefix = if today_match.is_some() {
                         "Today's match is finished. Tomorrow's post-match schedule"

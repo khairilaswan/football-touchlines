@@ -257,22 +257,40 @@ pub fn whereabouts(world: &World, career: &Career, who: Who, minute: u16) -> Opt
                     };
                 }
                 if minute < b.morning_end {
-                    return w(Some(Place::TrainingGround), "Morning training on the pitch", Some(b.morning_end));
+                    let doing = match active_hourly_session(career, minute) {
+                        Some(crate::career::training::Session::Rest) => "Rest period at the training ground".to_string(),
+                        Some(crate::career::training::Session::FreeEasy) => "Free & easy (lunch & recovery)".to_string(),
+                        Some(crate::career::training::Session::StaffBriefing) => "Free between sessions".to_string(),
+                        Some(s) => format!("{} session", s.name()),
+                        None => "Morning training on the pitch".to_string(),
+                    };
+                    return w(Some(Place::TrainingGround), &doing, Some(b.morning_end));
                 }
                 if minute < b.afternoon_start {
-                    return w(Some(Place::TrainingGround), "Free & easy (lunch & recovery)", Some(b.afternoon_start));
+                    let doing = match active_hourly_session(career, minute) {
+                        Some(s) if s.is_active_player() => format!("{} session", s.name()),
+                        _ => "Free & easy (lunch & recovery)".to_string(),
+                    };
+                    return w(Some(Place::TrainingGround), &doing, Some(b.afternoon_start));
                 }
-                return w(Some(Place::TrainingGround), "Afternoon training session", Some(b.afternoon_end));
+                let doing = match active_hourly_session(career, minute) {
+                    Some(crate::career::training::Session::Rest) => "Rest period at the training ground".to_string(),
+                    Some(crate::career::training::Session::FreeEasy) => "Free & easy (recovery)".to_string(),
+                    Some(crate::career::training::Session::StaffBriefing) => "Free between sessions".to_string(),
+                    Some(s) => format!("{} session", s.name()),
+                    None => "Afternoon training session".to_string(),
+                };
+                return w(Some(Place::TrainingGround), &doing, Some(b.afternoon_end));
             }
             if !injured
                 && !day_after_match(career, d)
                 && (b.extra_start..b.extra_end).contains(&minute)
-                && crate::career::training::HOUR_STARTS
-                    .iter()
-                    .enumerate()
-                    .any(|(idx, &st)| idx >= 9 && minute >= st && minute < st + 60 && career.training.hourly[usize::from(d.weekday())][idx].is_active_player())
+                && active_hourly_session(career, minute).is_some_and(|s| s.is_active_player())
             {
-                return w(Some(Place::TrainingGround), "Extra training session", Some(b.extra_end));
+                let doing = active_hourly_session(career, minute)
+                    .map(|s| format!("Extra {} session", s.name().to_lowercase()))
+                    .unwrap_or_else(|| "Extra training session".to_string());
+                return w(Some(Place::TrainingGround), &doing, Some(b.extra_end));
             }
             evening(world, career, who, minute)
         }
@@ -357,7 +375,7 @@ pub fn whereabouts(world: &World, career: &Career, who: Who, minute: u16) -> Opt
                         StaffRole::RecruitmentAnalyst => "Shortlist & recruitment data",
                         _ => "Writing scouting reports",
                     };
-                    (Place::Office, doing, clock::OFFICE_IN(), clock::OFFICE_OUT())
+                    (Place::Office, doing.to_string(), clock::OFFICE_IN(), clock::OFFICE_OUT())
                 }
                 StaffRole::YouthCoach => {
                     let doing = if role == StaffRole::HeadOfYouthDevelopment {
@@ -365,11 +383,11 @@ pub fn whereabouts(world: &World, career: &Career, who: Who, minute: u16) -> Opt
                     } else {
                         "Coaching the youngsters"
                     };
-                    (Place::Academy, doing, clock::TRAINING_IN(), clock::EVENING())
+                    (Place::Academy, doing.to_string(), clock::TRAINING_IN(), clock::EVENING())
                 }
                 StaffRole::Physio => {
                     let b = career.training.daily_blocks;
-                    (Place::TrainingGround, "In the treatment room", b.morning_start, b.afternoon_end)
+                    (Place::TrainingGround, "In the treatment room".to_string(), b.morning_start, b.afternoon_end)
                 }
                 StaffRole::FitnessCoach => {
                     let b = career.training.daily_blocks;
@@ -378,18 +396,31 @@ pub fn whereabouts(world: &World, career: &Career, who: Who, minute: u16) -> Opt
                     } else {
                         "Gym & conditioning"
                     };
-                    (Place::TrainingGround, doing, b.morning_start, b.afternoon_end)
+                    (Place::TrainingGround, doing.to_string(), b.morning_start, b.afternoon_end)
                 }
                 StaffRole::Manager | StaffRole::AssistantManager | StaffRole::Coach | StaffRole::GoalkeepingCoach => {
                     let b = career.training.daily_blocks;
                     let doing = if day_after_match(career, d) && minute >= b.morning_end {
-                        "Reviewing the match"
+                        "Reviewing the match".to_string()
+                    } else if let Some(sess) = active_hourly_session(career, minute) {
+                        match sess {
+                            crate::career::training::Session::Rest => "Planning & reviewing notes (rest period)".to_string(),
+                            crate::career::training::Session::FreeEasy => "Between sessions (lunch & prep)".to_string(),
+                            crate::career::training::Session::StaffBriefing => "In a staff briefing".to_string(),
+                            s if role == StaffRole::GoalkeepingCoach && s.is_active_player() => {
+                                format!("Working with goalkeepers ({})", s.name().to_lowercase())
+                            }
+                            s if role == StaffRole::SetPieceCoach && s == crate::career::training::Session::SetPieces => {
+                                "Leading the set pieces session".to_string()
+                            }
+                            s => format!("Running {} session", s.name().to_lowercase()),
+                        }
                     } else if role == StaffRole::SetPieceCoach {
-                        "Working on set pieces"
+                        "Working on set pieces".to_string()
                     } else if role == StaffRole::GoalkeepingCoach {
-                        "Drilling the goalkeepers"
+                        "Drilling the goalkeepers".to_string()
                     } else {
-                        "On the training pitch"
+                        "On the training pitch".to_string()
                     };
                     (Place::TrainingGround, doing, b.morning_start, b.afternoon_end)
                 }
@@ -400,18 +431,18 @@ pub fn whereabouts(world: &World, career: &Career, who: Who, minute: u16) -> Opt
                 return w(None, "Not in yet", Some(from));
             }
             if minute < to {
-                return w(Some(place), label, Some(to));
+                return w(Some(place), &label, Some(to));
             }
             if place == Place::TrainingGround {
                 let b = career.training.daily_blocks;
                 if !day_after_match(career, d)
                     && (b.extra_start..b.extra_end).contains(&minute)
-                    && crate::career::training::HOUR_STARTS
-                        .iter()
-                        .enumerate()
-                        .any(|(idx, &st)| idx >= 9 && minute >= st && minute < st + 60 && career.training.hourly[usize::from(d.weekday())][idx].is_active_player())
+                    && active_hourly_session(career, minute).is_some_and(|s| s.is_active_player())
                 {
-                    return w(Some(Place::TrainingGround), "Running extra training session", Some(b.extra_end));
+                    let doing = active_hourly_session(career, minute)
+                        .map(|s| format!("Running extra {} session", s.name().to_lowercase()))
+                        .unwrap_or_else(|| "Running extra training session".to_string());
+                    return w(Some(Place::TrainingGround), &doing, Some(b.extra_end));
                 }
             }
             staff_evening(career, who, place, minute)
@@ -666,6 +697,166 @@ pub fn now_clock_line(world: &World, career: &Career) -> String {
     let date_str = super::date_with_weekday(career.date);
     let mgr_at = manager_location_phrase(world, career);
     format!("Right now it is {date_str}, {clock_str} ({part}). The manager is currently {mgr_at}.")
+}
+
+/// Returns the scheduled hourly training session at `minute` today (respecting per-date overrides).
+pub fn active_hourly_session(career: &Career, minute: u16) -> Option<crate::career::training::Session> {
+    let idx = crate::career::training::HOUR_STARTS
+        .iter()
+        .position(|&st| minute >= st && minute < st + 60)?;
+    if let Some(custom) = career.training.date_overrides.get(&career.date) {
+        if let Some(&sess) = custom.get(idx) {
+            return Some(sess);
+        }
+    }
+    let wd = usize::from(career.date.weekday()) % 7;
+    career.training.hourly.get(wd).and_then(|row| row.get(idx)).copied()
+}
+
+/// Concise 1-line summary of today's remaining scheduled training sessions and booked diary events.
+pub fn today_schedule_summary(world: &World, career: &Career) -> Option<String> {
+    let min = current_minute(career);
+    let mut items: Vec<(u16, String)> = Vec::new();
+
+    // Remaining active training sessions today (skipped on matchday).
+    if !match_day(career, career.date) {
+        let wd = usize::from(career.date.weekday()) % 7;
+        let row: Vec<crate::career::training::Session> = career
+            .training
+            .date_overrides
+            .get(&career.date)
+            .filter(|v| v.len() == crate::career::training::HOURLY_SLOTS)
+            .cloned()
+            .unwrap_or_else(|| career.training.hourly.get(wd).map(|r| r.to_vec()).unwrap_or_default());
+        for (idx, &st) in crate::career::training::HOUR_STARTS.iter().enumerate() {
+            if st + 60 <= min {
+                continue;
+            }
+            if let Some(&sess) = row.get(idx) {
+                if !matches!(sess, crate::career::training::Session::Rest | crate::career::training::Session::FreeEasy) {
+                    let tag = if min >= st && min < st + 60 { "now" } else { "" };
+                    let label = if tag.is_empty() {
+                        format!("{} {}", agenda::clock(st), sess.name())
+                    } else {
+                        format!("{} {} (now)", agenda::clock(st), sess.name())
+                    };
+                    items.push((st, label));
+                }
+            }
+        }
+    }
+
+    // Remaining booked club diary entries today (press conferences, board/team/staff meetings, trips).
+    for e in &career.agenda.entries {
+        if e.date == career.date && e.status == Status::Planned {
+            let st = e.start();
+            if st + e.kind.minutes().max(30) > min && !matches!(e.kind, Kind::Training | Kind::Office | Kind::DayOff) {
+                let title = if e.invitees.len() == 1 {
+                    format!("{} {} ({})", agenda::clock(st), e.title(), super::name(world, career, e.invitees[0]))
+                } else {
+                    format!("{} {}", agenda::clock(st), e.title())
+                };
+                items.push((st, title));
+            }
+        }
+    }
+
+    if items.is_empty() {
+        return None;
+    }
+    items.sort_by_key(|(t, _)| *t);
+    items.dedup_by(|a, b| a.1 == b.1);
+    let shown: Vec<String> = items.into_iter().take(4).map(|(_, s)| s).collect();
+    Some(format!("Today's schedule from now: {}.", shown.join(", ")))
+}
+
+fn comms_place_phrase(world: &World, career: &Career, place: super::comms::Place) -> String {
+    use super::comms::Place as CP;
+    let away_town = career.agenda.now.as_ref().and_then(|n| n.away.as_ref()).map(|s| s.town.as_str());
+    match place {
+        CP::Office => "at the Club Office".into(),
+        CP::TrainingGround => "at the Training Ground".into(),
+        CP::Stadium => {
+            if let Some(f) = super::today_fixture(career) {
+                if let Some(st) = world.club(f.home).and_then(|c| world.stadium(c.stadium_id)) {
+                    if let Some(town) = away_town {
+                        return format!("at {} (away in {town})", st.name);
+                    }
+                    return format!("at {} (home stadium)", st.name);
+                }
+            }
+            if let Some(st) = world.club(career.club_id).and_then(|c| world.stadium(c.stadium_id)) {
+                return format!("at {} (home stadium)", st.name);
+            }
+            "at the Stadium".into()
+        }
+        CP::Town => match away_town {
+            Some(town) => format!("in town ({town})"),
+            None => "in town".into(),
+        },
+        CP::Away => match away_town {
+            Some(town) => format!("away from the club (in {town})"),
+            None => "away from the club".into(),
+        },
+    }
+}
+
+/// Conversation-aware NOW header:
+/// - For face-to-face talks, `conv_place` is the ground truth so the NPC and manager are
+///   always placed in the same room (eliminating `conv.place` vs routine `whereabouts` conflicts).
+/// - For remote talks (Phone / KickChat), delegates to `describe_now` so both the NPC's
+///   and the manager's separate locations are grounded accurately.
+pub fn describe_for_conv(world: &World, career: &Career, who: Who, conv_place: super::comms::Place, face_to_face: bool) -> String {
+    if !face_to_face {
+        return describe_now(world, career, who).unwrap_or_else(|| now_clock_line(world, career));
+    }
+    let min = current_minute(career);
+    let clock_str = crate::career::agenda::clock(min);
+    let part = part_of_day(min);
+    let date_str = super::date_with_weekday(career.date);
+    let room_phrase = comms_place_phrase(world, career, conv_place);
+
+    // Preserve relevant current activity context (matchday build-up or active session) without contradicting the room.
+    let activity = if let Some(f) = super::today_fixture(career) {
+        let club = career.club_id;
+        let opp_id = if f.home == club { f.away } else { f.home };
+        let opp = world.club(opp_id).map(|c| c.name.as_str()).unwrap_or("the opposition");
+        let ko = f.ko();
+        let ko_str = crate::career::tv::clock(ko);
+        if f.result.is_some() {
+            Some(format!("post-match after today's game against {opp}"))
+        } else if min + 90 >= ko {
+            Some(format!("in matchday build-up for today's game against {opp}, kick-off {ko_str}"))
+        } else if f.home == club && !f.neutral {
+            Some(format!("preparing for today's HOME game against {opp}, kick-off {ko_str}"))
+        } else {
+            Some(format!("preparing for today's AWAY game against {opp}, kick-off {ko_str}"))
+        }
+    } else if let Some(wb) = whereabouts(world, career, who, min) {
+        let same_place = matches!(
+            (conv_place, wb.at),
+            (super::comms::Place::Office, Some(Place::Office | Place::Boardroom))
+                | (super::comms::Place::TrainingGround, Some(Place::TrainingGround | Place::Academy))
+                | (super::comms::Place::Stadium, Some(Place::Stadium | Place::PressRoom))
+                | (super::comms::Place::Town, Some(Place::Town))
+        );
+        if same_place {
+            Some(wb.doing.to_lowercase())
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+
+    match activity {
+        Some(act) => format!(
+            "Right now it is {date_str}, {clock_str} ({part}). You are right here face to face with the manager {room_phrase} ({act}; never invent a different location)."
+        ),
+        None => format!(
+            "Right now it is {date_str}, {clock_str} ({part}). You are right here face to face with the manager {room_phrase} (never invent a different location)."
+        ),
+    }
 }
 
 /// Grounded 1-line whereabouts note for the NPC's prompt so they never hallucinate their time or location

@@ -1001,14 +1001,27 @@ pub fn quick_word_presets(world: &World, career: &Career, who: Who) -> Vec<Quick
 pub fn quick_word_prompt(world: &World, career: &Career, who: Who, text: &str) -> Prompt {
     let rel = relations::get(world, career, who, Who::User);
     let brief = super::role_brief::build(world, career, who);
-    let top_facts: Vec<String> = brief.facts.iter().take(3).cloned().collect();
+    let now_line = super::whereabouts::describe_now(world, career, who)
+        .unwrap_or_else(|| super::whereabouts::now_clock_line(world, career));
+    let match_line = if brief.insider {
+        super::relative_match_line(world, career).map(|m| format!("\n{m}")).unwrap_or_default()
+    } else {
+        String::new()
+    };
+    let top_facts: Vec<String> = brief
+        .facts
+        .iter()
+        .filter(|l| !(brief.insider && (l.starts_with("- MATCHDAY TODAY") || l.starts_with("- MATCH ALREADY PLAYED TODAY") || l.starts_with("- NEXT MATCH ("))))
+        .take(3)
+        .cloned()
+        .collect();
     let facts_block = if top_facts.is_empty() {
         String::new()
     } else {
         format!("\nRole facts:\n{}", top_facts.join("\n"))
     };
     let system = format!(
-        "{}\n{}\nYou just received a brief passing message / text from the manager (trust: {}, respect: {}).{facts_block}\n\
+        "{}\n{}\n{now_line}{match_line}\nYou just received a brief passing message / text from the manager (trust: {}, respect: {}).{facts_block}\n\
          Reply naturally in ONE short sentence (under 24 words), strictly in character for your role. No markdown, no quotes, no JSON — just your spoken 1-line reply.",
         brief.affiliation,
         brief.boundary_rule,

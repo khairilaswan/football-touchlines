@@ -279,3 +279,145 @@ fn memory_truncation_strips_dangling_connectors() {
     assert!(legacy_line.ends_with("Jordan Henderson"), "legacy dangling tail should be cleaned: {legacy_line}");
 }
 
+#[test]
+fn non_matchday_hourly_training_and_face_to_face_location_grounding() {
+    let (world, mut c) = start(49);
+    // Pick a weekday at least 3 days before the next fixture so it's a normal training day.
+    let fx = c
+        .season
+        .fixtures
+        .iter()
+        .find(|f| f.home == c.club_id && !f.neutral && f.result.is_none())
+        .expect("home fixture")
+        .clone();
+    let training_day = fx.date.add_days(-4);
+    c.date = training_day;
+    let wd = usize::from(training_day.weekday()) % 7;
+    // Schedule 10:00 (slot index 1) to SetPieces explicitly.
+    c.training.hourly[wd][1] = fsw_core::career::training::Session::SetPieces;
+    c.agenda.now = Some(fsw_core::career::agenda::Now {
+        date: training_day,
+        slot: fsw_core::career::agenda::Slot::Morning,
+        place: fsw_core::career::agenda::Place::Office,
+        day_over: false,
+        minute: 10 * 60 + 15,
+        away: None,
+    });
+
+    let coach = world
+        .club_staff(c.club_id)
+        .find(|s| matches!(s.role, fsw_core::model::StaffRole::AssistantManager | fsw_core::model::StaffRole::Coach))
+        .expect("coach")
+        .id;
+
+    // 1. Remote whereabouts reflects the ACTUAL hourly session (Set pieces), not generic pitch text.
+    let remote_note = fsw_core::talk::whereabouts::describe_now(&world, &c, Who::Staff(coach)).expect("coach whereabouts");
+    assert!(remote_note.contains("10:15"), "should include exact clock: {remote_note}");
+    assert!(remote_note.to_lowercase().contains("set pieces"), "should reflect hourly SetPieces session: {remote_note}");
+    assert!(remote_note.contains("at the Training Ground"), "remote coach should be at Training Ground: {remote_note}");
+    assert!(remote_note.contains("at the Office"), "manager should be at Office: {remote_note}");
+
+    // 2. Today's schedule summary lists the active hourly session.
+    let sched = fsw_core::talk::whereabouts::today_schedule_summary(&world, &c).expect("today schedule");
+    assert!(sched.contains("10:00 Set pieces (now)"), "should show live hourly slot: {sched}");
+
+    // 3. Face-to-face in the Office must NOT contradict conv.place with routine Training Ground whereabouts!
+    let f2f = fsw_core::talk::whereabouts::describe_for_conv(&world, &c, Who::Staff(coach), fsw_core::talk::comms::Place::Office, true);
+    assert!(f2f.contains("face to face with the manager at the Club Office"), "face-to-face should use conv.place: {f2f}");
+    assert!(!f2f.contains("at the Training Ground"), "face-to-face in office must not say at Training Ground: {f2f}");
+
+    // 4. Quick Word and Assistant club_knowledge both include exact clock, location, and relative match line.
+    let qw = fsw_core::talk::quick::quick_word_prompt(&world, &c, Who::Staff(coach), "How did the session go?");
+    assert!(qw.system.contains("10:15"), "Quick Word missing clock:\n{}", qw.system);
+    assert!(qw.system.contains("NEXT MATCH (in 4 days"), "Quick Word missing relative match:\n{}", qw.system);
+
+    let kb = fsw_core::career::assistant::club_knowledge(&world, &c, "when is our next match?").join("\n");
+    assert!(kb.contains("10:15"), "Assistant club_knowledge missing clock:\n{kb}");
+    assert!(kb.contains("at the Office"), "Assistant club_knowledge missing manager location:\n{kb}");
+    assert!(kb.contains("NEXT MATCH (in 4 days"), "Assistant club_knowledge missing relative match:\n{kb}");
+    assert!(kb.contains("10:00 Set pieces (now)"), "Assistant club_knowledge missing today's schedule:\n{kb}");
+
+    // 5. Generalised temporal grounding catches 'today' and 'tomorrow' when next match is 4 days away.
+    let opp_name = world.club(fx.away).unwrap().name.clone();
+    assert!(
+        grounding::temporal_match_issue(&world, &c, &qw.system, &format!("We're ready for tomorrow's match against {opp_name}.")).is_some(),
+        "should catch 'tomorrow's match' when match is 4 days away"
+    );
+    assert!(
+        grounding::temporal_match_issue(&world, &c, &qw.system, &format!("Big game today against {opp_name}.")).is_some(),
+        "should catch 'game today' when match is 4 days away"
+    );
+    assert!(
+        grounding::temporal_match_issue(&world, &c, &qw.system, &format!("Looking forward to the home match against {opp_name} this weekend.")).is_none(),
+        "accurate multi-day build-up reply should pass cleanly"
+    );
+}
+
+#[test]
+fn all_npc_roles_stay_under_token_budget_with_facts_and_now_context() {
+    let pack = Pack::england();
+    let mut world = generate(&pack, 50);
+    let club = world.clubs.iter().filter(|c| c.tier == 2).max_by_key(|c| c.reputation).unwrap().id;
+    let mut c = career::new_career(&mut world, club, Seat::club(false, true)).unwrap();
+    let fx = c
+        .season
+        .fixtures
+        .iter()
+        .find(|f| (f.home == c.club_id || f.away == c.club_id) && f.result.is_none())
+        .expect("club fixture")
+        .clone();
+
+    // Test both a normal weekday at the Training Ground and Matchday at the Stadium.
+    for (day, place, minute) in [
+        (fx.date.add_days(-3), fsw_core::career::agenda::Place::TrainingGround, 11 * 60 + 15),
+        (fx.date, fsw_core::career::agenda::Place::Stadium, 11 * 60 + 15),
+    ] {
+        c.date = day;
+        c.agenda.now = Some(fsw_core::career::agenda::Now {
+            date: day,
+            slot: fsw_core::career::agenda::Slot::Morning,
+            place,
+            day_over: false,
+            minute,
+            away: None,
+        });
+
+        let mut kinds: Vec<Kind> = Vec::new();
+        // Every club staff member (Assistant, Coach, Scout, Physio, Analyst, etc.).
+        for s in world.club_staff(c.club_id).take(8) {
+            kinds.push(Kind::Staff { staff: s.id });
+        }
+        kinds.push(Kind::Player { player: a_player(&world, &c) });
+        if let Some(cl) = world.club(c.club_id) {
+            kinds.push(Kind::Owner { owner: cl.owner_id });
+        }
+        kinds.push(Kind::Team);
+
+        for kind in kinds {
+            let conv_id = chat::start(&world, &mut c, kind).unwrap();
+            let plan = chat::prepare_led(&world, &c, conv_id, "How are things looking right now?", None, 1, true).unwrap();
+            assert!(
+                plan.prompt.tokens <= MAX_TOKENS(),
+                "Role {kind:?} on {day} exceeded MAX_TOKENS ({} > {})",
+                plan.prompt.tokens,
+                MAX_TOKENS()
+            );
+            assert!(
+                plan.prompt.system.contains("11:15"),
+                "Role {kind:?} on {day} missing clock time:\n{}",
+                plan.prompt.system
+            );
+            assert!(
+                plan.prompt.system.contains("What you know:"),
+                "Role {kind:?} on {day} had all facts trimmed out (token bloat regression!)"
+            );
+            assert!(
+                plan.prompt.system.contains("MATCHDAY TODAY") || plan.prompt.system.contains("NEXT MATCH ("),
+                "Role {kind:?} on {day} missing relative match status:\n{}",
+                plan.prompt.system
+            );
+        }
+    }
+}
+
+
