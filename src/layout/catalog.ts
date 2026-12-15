@@ -36,7 +36,8 @@ export interface ModuleDef {
 export const BUILTIN_SCREENS: BuiltInScreenDef[] = [
   // Office
   { key: "home", label: "Home", category: "office", icon: "home", tip: "Today's desk: next match, priority inbox, compact agenda and club pulse", kind: "screen", large: true },
-  { key: "schedule", label: "Diary & Schedule", category: "office", icon: "schedule", tip: "Your location, who is here, today's meetings, two-week planner and routines", kind: "screen", large: true },
+  { key: "location", label: "Location", category: "office", icon: "location", tip: "Where you are right now, club venues, today's meetings and who is here with you", kind: "screen", large: true },
+  { key: "schedule", label: "Diary & Schedule", category: "office", icon: "schedule", tip: "Two-week planner, booked meetings and daily routines", kind: "screen", large: true },
   { key: "inbox", label: "Inbox", category: "office", icon: "inbox", tip: "Every message, decision and deadline in one place", kind: "screen", large: true },
   { key: "contacts", label: "Contacts", category: "office", icon: "contacts", tip: "Talk to players, staff, agents, board or press", kind: "screen", large: true },
   { key: "profile", label: "My Profile", category: "office", icon: "profile", tip: "Bio, reputation, career history, trophies, relationships and contract", kind: "screen", large: true },

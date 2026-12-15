@@ -1,0 +1,966 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import { niceDate } from "../api";
+import Modal from "../ui/Modal";
+import ChatDialog from "../screens/career/ChatDialog";
+import { NpcCardDialog } from "../npc/NpcCard";
+import { talkKindFor } from "../npc/talkKind";
+import HoverCard from "../ui/HoverCard";
+import { EntityCardView } from "../ui/EntityCard";
+import { motionReduced } from "../ui/prefs";
+import type { TalkKind } from "../types";
+import { agendaApi } from "./api";
+import BookDialog from "./BookDialog";
+import { AgendaEntryRow } from "./AgendaEntryRow";
+import VisitDialog from "./VisitDialog";
+import { ReportDialog } from "./MeetingReport";
+import { useMoveGuard } from "./MoveGuard";
+import {
+  DAY_END_MINUTE,
+  KIND_DURATION_MINUTES,
+  evaluateActivityRisk,
+  evaluateMoveRisk,
+  evaluateVisitClubRisk,
+  getEventPillState,
+} from "./matchdayGuard";
+import {
+  computeLocationParallax,
+  filterHereGroups,
+  getPlaceSceneMeta,
+  groupHerePeople,
+  partitionPlaces,
+} from "./locationHelpers";
+import type {
+  AgendaView,
+  Candidate,
+  EntryView,
+  Kind,
+  PersonHere,
+  Place,
+  PlaceInfo,
+  Report,
+  Slot,
+  Who,
+} from "./types";
+import { COMING_SOON_PLACES, PLACE_TITLE, duration, whoKey } from "./types";
+import "./agenda.css";
+import "./location-panel.css";
+
+const SUMMON_PLACES: Place[] = ["office", "training_ground", "academy", "boardroom", "town"];
+
+export type LocationPreviewAction =
+  | { kind: "go"; place: Place }
+  | { kind: "attend" }
+  | { kind: "hold"; entryId: number }
+  | { kind: "handOver"; entryId: number }
+  | { kind: "cancel"; entryId: number }
+  | { kind: "summon"; who: Who; place: Place }
+  | { kind: "talk"; person: PersonHere }
+  | { kind: "visitClub"; label: string };
+
+function PinIcon() {
+  return (
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M12 21s7-6.2 7-12a7 7 0 0 0-14 0c0 5.8 7 12 7 12z" />
+      <circle cx="12" cy="9" r="2.5" />
+    </svg>
+  );
+}
+
+function ClockIcon() {
+  return (
+    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <circle cx="12" cy="12" r="9" />
+      <path d="M12 7v5l3 2" />
+    </svg>
+  );
+}
+
+/**
+ * Portal -> Location screen (Option 01: Parallax Hero + Command Deck, Real Travel, Clean HUD).
+ *
+ * Promotes the manager's current whereabouts, club campus travel, contextual actions
+ * (Watch training / Watch youth teams / Scout match / Unwind), Today's meetings, and
+ * grouped "Here with you" face-to-face roster into a dedicated Portal destination.
+ */
+export default function LocationPanel({
+  refresh,
+  onChange,
+  onPlayer,
+  onGoToMatch,
+  previewView,
+  previewCandidates,
+  previewNotice,
+  onPreviewAction,
+  onDismissPreviewNotice,
+}: {
+  refresh: number;
+  onChange: () => void;
+  onPlayer: (id: number) => void;
+  onGoToMatch?: () => void;
+  /** Optional browser-preview AgendaView so ThemeLab / V4GamePreview renders the real component. */
+  previewView?: AgendaView;
+  previewCandidates?: Candidate[];
+  previewNotice?: string | null;
+  onPreviewAction?: (action: LocationPreviewAction) => void;
+  onDismissPreviewNotice?: () => void;
+}) {
+  const isPreview = !!previewView;
+  const [liveView, setLiveView] = useState<AgendaView | null>(null);
+  const [note, setNote] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [booking, setBooking] = useState<{ kind?: Kind; date?: string; slot?: Slot; minute?: number; urgent?: boolean; club?: number } | null>(null);
+  const [meeting, setMeeting] = useState<number | null>(null);
+  const [meetingPress, setMeetingPress] = useState(false);
+  const [visiting, setVisiting] = useState(false);
+  const [inviting, setInviting] = useState(false);
+  const [hereGroup, setHereGroup] = useState<string>("all");
+  const [hereQuery, setHereQuery] = useState("");
+  const [chat, setChat] = useState<TalkKind | null>(null);
+  const [npcCard, setNpcCard] = useState<Who | null>(null);
+  const [report, setReport] = useState<{ title: string; report: Report } | null>(null);
+  const [imgFailed, setImgFailed] = useState<Record<string, boolean>>({});
+  const [parallax, setParallax] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
+  const stageRef = useRef<HTMLDivElement>(null);
+  const moveGuard = useMoveGuard();
+
+  const view = previewView ?? liveView;
+
+  useEffect(() => {
+    if (isPreview) return;
+    agendaApi.view().then(setLiveView).catch((e) => setError(String(e)));
+  }, [refresh, isPreview]);
+
+  const currentPlace = view?.now.place;
+  useEffect(() => {
+    setHereGroup("all");
+    setHereQuery("");
+  }, [currentPlace]);
+
+  useEffect(() => {
+    if (!currentPlace) return;
+    window.dispatchEvent(
+      new CustomEvent("fsw-place-changed", {
+        detail: { place: currentPlace, title: PLACE_TITLE[currentPlace] },
+      }),
+    );
+  }, [currentPlace]);
+
+  const hereGroups = useMemo(() => (view ? groupHerePeople(view.here) : []), [view]);
+  const visibleGroups = useMemo(
+    () => filterHereGroups(hereGroups, hereGroup, hereQuery),
+    [hereGroups, hereGroup, hereQuery],
+  );
+
+  if (error && !view) return <p className="error">{error}</p>;
+  if (!view) return <p className="muted">Loading…</p>;
+  if (!view.active) return <p className="muted">Only the owner, director and manager keep a club location diary.</p>;
+
+  const n = view.now;
+  const scene = getPlaceSceneMeta(n.place);
+  const currentPlaceInfo = view.places.find((p) => p.place === n.place);
+  const { corePlaces, quietVenues } = partitionPlaces(view.places, n.place);
+  const away = view.town !== view.home_town;
+  const canWatch = n.place === "training_ground" || n.place === "academy";
+  const canScoutHere = !!view.scout_match_here;
+  const canUnwindHome = n.place === "home" && !n.away;
+  const canSummonHere = !n.away && !n.day_over && SUMMON_PLACES.includes(n.place);
+  const eventPill = getEventPillState(view);
+  const activeNotice = isPreview ? previewNotice : note;
+
+  async function run(task: () => Promise<{ message: string; view: AgendaView } | AgendaView>) {
+    setError(null);
+    try {
+      const r = await task();
+      if ("active" in r) {
+        setLiveView(r);
+      } else {
+        setLiveView(r.view);
+        setNote(r.message);
+      }
+      onChange();
+    } catch (e) {
+      setError(String(e));
+    }
+  }
+
+  const handleStageMouseMove = (e: React.MouseEvent<HTMLDivElement>) => {
+    const el = stageRef.current;
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    const normX = (e.clientX - rect.left) / rect.width - 0.5;
+    const normY = (e.clientY - rect.top) / rect.height - 0.5;
+    setParallax(computeLocationParallax(normX, normY, motionReduced()));
+  };
+
+  /** Real travel only: advances the simulation clock and runs matchday / conversation guards. */
+  const goTo = (info: PlaceInfo) => {
+    const p = info.place;
+    if (p === n.place || COMING_SOON_PLACES.includes(p)) return;
+    if (isPreview) {
+      onPreviewAction?.({ kind: "go", place: p });
+      return;
+    }
+    const matchRisk = evaluateMoveRisk(view, info);
+    moveGuard.guard({
+      question: `Go to ${p === "town" || p === "home" ? PLACE_TITLE[p].toLowerCase() : `the ${PLACE_TITLE[p].toLowerCase()}`}?`,
+      detail: `Getting there takes ${duration(info.minutes)}.`,
+      move: true,
+      inPerson: view.in_person,
+      matchRisk,
+      onGoToMatch,
+      run: () => run(() => agendaApi.go(p)),
+    });
+  };
+
+  const guardActivity = (actionLabel: string, durationMinutes: number, confirmLabel: string, task: () => void | Promise<void>) => {
+    if (isPreview) {
+      void task();
+      return;
+    }
+    const matchRisk = evaluateActivityRisk(view, actionLabel, durationMinutes, confirmLabel);
+    if (matchRisk) {
+      moveGuard.guard({
+        question: matchRisk.title,
+        move: false,
+        inPerson: [],
+        matchRisk,
+        onGoToMatch,
+        run: task,
+      });
+      return;
+    }
+    void task();
+  };
+
+  const hold = (e: EntryView) => {
+    if (isPreview) {
+      onPreviewAction?.({ kind: "hold", entryId: e.id });
+      return;
+    }
+    const dur = KIND_DURATION_MINUTES[e.kind] ?? 60;
+    const matchRisk = evaluateActivityRisk(view, `Holding ${e.title} (${dur} min)`, dur, "Hold anyway", { excludeEntryId: e.id });
+    moveGuard.guard({
+      question: `Go to the ${e.title.toLowerCase()}?`,
+      move: false,
+      inPerson: view.in_person,
+      matchRisk,
+      onGoToMatch,
+      run: async () => {
+        setError(null);
+        try {
+          const r = await agendaApi.openMeeting(e.id);
+          setLiveView(r.view);
+          setMeetingPress(r.press);
+          setMeeting(r.conv);
+          onChange();
+        } catch (x) {
+          setError(String(x));
+        }
+      },
+    });
+  };
+
+  const handOver = async (e: EntryView) => {
+    if (isPreview) {
+      onPreviewAction?.({ kind: "handOver", entryId: e.id });
+      return;
+    }
+    setError(null);
+    try {
+      const r = await agendaApi.handOver(e.id);
+      setLiveView(r.view);
+      setReport({ title: `Report: ${e.title.toLowerCase()}`, report: r.report });
+      onChange();
+    } catch (x) {
+      setError(String(x));
+    }
+  };
+
+  const cancelEntry = (e: EntryView) => {
+    if (isPreview) {
+      onPreviewAction?.({ kind: "cancel", entryId: e.id });
+      return;
+    }
+    void run(() => agendaApi.cancel(e.id));
+  };
+
+  const readReport = (e: EntryView) =>
+    e.report && setReport({ title: `${e.status === "missed" ? "Missed" : "Report"}: ${e.title.toLowerCase()}`, report: e.report });
+
+  const renderPlaceCard = (info: PlaceInfo, quiet?: boolean) => {
+    const p = info.place;
+    const soon = COMING_SOON_PLACES.includes(p);
+    const isHere = p === n.place;
+    const detailText = soon
+      ? "Coming soon"
+      : info.people > 0 && !isHere
+        ? `${info.people} ${info.people === 1 ? "person" : "people"}`
+        : info.status_hint
+          ? info.status_hint
+          : isHere
+            ? null
+            : "Quiet";
+
+    return (
+      <button
+        key={`${p}-${info.here_town}`}
+        type="button"
+        className={`loc-venue-card ${isHere ? "is-here" : ""} ${soon ? "is-soon" : ""} ${quiet ? "is-quiet" : ""}`}
+        onClick={() => goTo(info)}
+        data-tip={soon ? "Coming soon." : isHere ? info.blurb : `${info.blurb} Getting there takes ${duration(info.minutes)}.`}
+        disabled={isHere || soon}
+      >
+        <span className="loc-venue-top">
+          <strong className="loc-venue-name">
+            {info.title}
+            {!info.here_town && <span className="loc-muted-inline"> · {view.home_town}</span>}
+          </strong>
+          {isHere ? (
+            <span className="loc-venue-here">You are here</span>
+          ) : (
+            <span className="loc-venue-mins loc-mono">{duration(info.minutes)}</span>
+          )}
+        </span>
+        {info.active_event && <span className="loc-venue-event">{info.active_event}</span>}
+        {detailText && <span className="loc-venue-sub">{detailText}</span>}
+      </button>
+    );
+  };
+
+  return (
+    <div className="loc-page">
+      {/* 1. CLEAN HUD PARALLAX HERO STAGE */}
+      <section
+        ref={stageRef}
+        className="loc-hero-stage"
+        onMouseMove={handleStageMouseMove}
+        onMouseLeave={() => setParallax({ x: 0, y: 0 })}
+        aria-label={`${PLACE_TITLE[n.place]} location view`}
+      >
+        <div
+          className="loc-backdrop-wrap"
+          style={{ transform: `translate3d(${parallax.x}px, ${parallax.y}px, 0) scale(1.05)` }}
+        >
+          {!imgFailed[scene.img] ? (
+            <img
+              src={scene.img}
+              alt={PLACE_TITLE[n.place]}
+              className="loc-backdrop-img"
+              referrerPolicy="no-referrer"
+              onError={() => setImgFailed((prev) => ({ ...prev, [scene.img]: true }))}
+            />
+          ) : (
+            <div className="loc-backdrop-fallback" />
+          )}
+        </div>
+        <div className="loc-scrim-top" aria-hidden="true" />
+        <div className="loc-scrim-bottom" aria-hidden="true" />
+        {scene.outdoor && <div className="loc-rain-fx" aria-hidden="true" />}
+
+        <div className="loc-hero-top">
+          <div className="loc-hero-title-group">
+            <div className="loc-hero-kicker">
+              <PinIcon />
+              <span>{scene.areaLabel}</span>
+              <span aria-hidden="true">·</span>
+              <span className={away ? "loc-away-city" : undefined}>{view.town}</span>
+              {n.day_over && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <span>End of day</span>
+                </>
+              )}
+            </div>
+            <h1 className="loc-hero-heading">{PLACE_TITLE[n.place]}</h1>
+          </div>
+
+          <div className="loc-hero-clock">
+            <ClockIcon />
+            <span className="loc-mono">{view.clock}</span>
+            <span className="loc-hero-sep" aria-hidden="true">·</span>
+            <span>{niceDate(n.date)}</span>
+          </div>
+        </div>
+
+        <div className="loc-hero-bottom">
+          <div className="loc-hero-blurb">
+            <span>{currentPlaceInfo?.blurb}</span>
+            <span aria-hidden="true">·</span>
+            <span className="loc-mono">{view.here.length} here with you</span>
+          </div>
+
+          <nav className="loc-quick-rail" aria-label="Travel to club venues">
+            {corePlaces.map((info) => {
+              const isHere = info.place === n.place;
+              return (
+                <button
+                  key={`rail-${info.place}-${info.here_town}`}
+                  type="button"
+                  className={`loc-rail-btn ${isHere ? "is-here" : ""}`}
+                  disabled={isHere || COMING_SOON_PLACES.includes(info.place)}
+                  onClick={() => goTo(info)}
+                >
+                  <span>{info.title}</span>
+                  {!isHere && <span className="loc-rail-min loc-mono">{duration(info.minutes)}</span>}
+                </button>
+              );
+            })}
+          </nav>
+        </div>
+      </section>
+
+      {activeNotice && (
+        <div className="notice spread" role="status">
+          <span>{activeNotice}</span>
+          <button
+            type="button"
+            className="link small"
+            onClick={() => (isPreview ? onDismissPreviewNotice?.() : setNote(null))}
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
+      {error && <p className="error small">{error}</p>}
+
+      {/* 2. TWO-COLUMN COMMAND DECK: WHERE TO GO + TODAY */}
+      <div className="loc-deck-grid">
+        <section className="card loc-card" aria-label="Where to go">
+          <div className="loc-where-head">
+            <div className="loc-meta-line">
+              <span>{niceDate(n.date)}</span>
+              <span aria-hidden="true">·</span>
+              <span className="loc-mono">{view.clock}</span>
+              {n.day_over && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <span>Day over</span>
+                </>
+              )}
+            </div>
+            <p className="loc-where-copy">
+              You are {n.place === "home" || n.place === "town" ? "" : "at the "}
+              <strong>{PLACE_TITLE[n.place].toLowerCase()}</strong> in <strong>{view.town}</strong>.{" "}
+              <span className="muted">{currentPlaceInfo?.blurb}</span>
+            </p>
+
+            {eventPill ? (
+              <div className={eventPill.severity === "normal" ? "small" : `where-match-alert is-${eventPill.severity}`} role="status">
+                <span>{eventPill.summary}</span>
+                {eventPill.actionDirectToMatch && onGoToMatch && (
+                  <button type="button" className="small" onClick={onGoToMatch}>
+                    {eventPill.actionLabel ?? "Go now"}
+                  </button>
+                )}
+              </div>
+            ) : (
+              view.coming_up && (
+                <p className="small loc-next-copy">
+                  Next today: <strong>{view.coming_up[1]}</strong> at <span className="loc-mono">{view.coming_up[0]}</span>. Continue takes you there.
+                </p>
+              )
+            )}
+
+            {view.tonight && <p className="small muted loc-next-copy">Tonight you stay in {view.tonight}.</p>}
+            {view.trip_home && (
+              <div className="notice spread small">
+                <span>
+                  Heading home from {view.trip_home.from} at <strong>{view.trip_home.leave}</strong> ({duration(view.trip_home.minutes)}).
+                </span>
+                <span className="row tight">
+                  <button type="button" className="link small" onClick={() => run(() => agendaApi.tripHome("later"))} data-tip="Set off an hour later">
+                    Later
+                  </button>
+                  <button type="button" className="link small" onClick={() => run(() => agendaApi.tripHome("stay"))} data-tip="Spend the night here">
+                    Stay the night
+                  </button>
+                  <button
+                    type="button"
+                    className="link small"
+                    onClick={() => {
+                      const matchRisk = evaluateActivityRisk(view, "Travelling home now", view.trip_home!.minutes, "Leave anyway");
+                      moveGuard.guard({
+                        question: "Travel home now?",
+                        move: true,
+                        inPerson: view.in_person,
+                        matchRisk,
+                        onGoToMatch,
+                        run: () => run(() => agendaApi.tripHome("now")),
+                      });
+                    }}
+                  >
+                    Go now
+                  </button>
+                </span>
+              </div>
+            )}
+          </div>
+
+          <div className="loc-venue-grid" role="group" aria-label="Club venues">
+            {corePlaces.map((info) => renderPlaceCard(info, false))}
+          </div>
+
+          {quietVenues.length > 0 && (
+            <div className="loc-quiet-section">
+              <span className="loc-quiet-label">Event venues (quiet right now)</span>
+              <div className="loc-quiet-grid" role="group" aria-label="Quiet event venues">
+                {quietVenues.map((info) => renderPlaceCard(info, true))}
+              </div>
+            </div>
+          )}
+
+          <div className="loc-venue-footer">
+            <button
+              type="button"
+              className="link small loc-scout-link"
+              onClick={() => {
+                if (isPreview) {
+                  onPreviewAction?.({ kind: "visitClub", label: "Visit another club / scout a match" });
+                } else {
+                  setVisiting(true);
+                }
+              }}
+              data-tip="Travel to another club's ground, or scout a live match in the stands"
+            >
+              Visit another club / scout a match…
+            </button>
+
+            {canWatch && (
+              <div className="loc-action-block">
+                <div className="row tight" style={{ alignItems: "center", marginTop: 0 }}>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      guardActivity(
+                        n.place === "academy" ? "Watching the youth teams (90 min)" : "Watching training (60 min)",
+                        n.place === "academy" ? 90 : 60,
+                        "Watch anyway",
+                        () => (isPreview ? onPreviewAction?.({ kind: "attend" }) : run(() => agendaApi.attend())),
+                      )
+                    }
+                    disabled={n.day_over}
+                  >
+                    {n.place === "academy" ? "Watch the youth teams" : "Watch training"}
+                  </button>
+                  {view.visit_factor < 0.999 && (
+                    <span className="small muted loc-mono">Impact now: {Math.round(view.visit_factor * 100)}%</span>
+                  )}
+                </div>
+                {view.visit_warning && <p className="small warn-text loc-next-copy">{view.visit_warning}</p>}
+                <p className="small muted loc-next-copy">
+                  Takes the rest of this part of the day. You can talk to anyone here face to face, which counts for more than a phone call.
+                </p>
+              </div>
+            )}
+
+            {canScoutHere && view.scout_match_here && (
+              <div className="loc-action-block">
+                <div className="scout-banner">
+                  <strong>
+                    Live match: {view.scout_match_here.home_name} vs {view.scout_match_here.away_name}
+                  </strong>
+                  <span className="small muted">
+                    {view.scout_match_here.competition} · KO {view.scout_match_here.kickoff}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() =>
+                    guardActivity("Watching this match from the stands (2 hours)", 120, "Watch anyway", () =>
+                      isPreview ? onPreviewAction?.({ kind: "attend" }) : run(() => agendaApi.attend()),
+                    )
+                  }
+                  disabled={n.day_over || view.scouted_today}
+                >
+                  {view.scouted_today ? "Already watched this match" : "Watch match from the stands"}
+                </button>
+                <p className="small muted loc-next-copy">
+                  Takes 2 hours. Boosts scouting knowledge on players playing today and adds tactical notes if your next opponent is involved.
+                </p>
+              </div>
+            )}
+
+            {canUnwindHome && (
+              <div className="loc-action-block">
+                <button
+                  type="button"
+                  className="secondary"
+                  onClick={() =>
+                    guardActivity("Unwinding and ending the day", Math.max(60, DAY_END_MINUTE - n.minute), "Unwind anyway", () =>
+                      isPreview ? onPreviewAction?.({ kind: "attend" }) : run(() => agendaApi.attend()),
+                    )
+                  }
+                  disabled={n.day_over}
+                >
+                  Unwind &amp; end day
+                </button>
+                <p className="small muted loc-next-copy">Step away from football for the evening and wrap up the day at home.</p>
+              </div>
+            )}
+          </div>
+        </section>
+
+        <section className="card loc-card" aria-label="Today's schedule">
+          <div className="loc-section-head">
+            <h2>Today</h2>
+            <span className="small muted loc-mono">{view.today.length} scheduled</span>
+          </div>
+          {view.today.length === 0 && <p className="muted small">Nothing booked for today.</p>}
+          <ul className="plain entries">
+            {view.today.map((e) => (
+              <AgendaEntryRow
+                key={e.id}
+                e={e}
+                onHold={() => hold(e)}
+                onCancel={() => cancelEntry(e)}
+                onHandOver={() => handOver(e)}
+                onReport={() => readReport(e)}
+              />
+            ))}
+          </ul>
+          {view.crisis && <p className="small warn-text loc-crisis-note">Pressing: {view.crisis}.</p>}
+        </section>
+      </div>
+
+      {/* 3. FULL-WIDTH GROUPED "HERE WITH YOU" ROSTER */}
+      <section className="card loc-card loc-here-card" aria-label="Here with you">
+        <div className="loc-here-head">
+          <div className="loc-section-head-left">
+            <h2>Here with you</h2>
+            <span className="small muted loc-mono">{view.here.length}</span>
+          </div>
+          <div className="row tight" style={{ marginTop: 0 }}>
+            {view.here.length >= 10 && (
+              <input
+                className="here-search"
+                placeholder="Filter by name, role or activity…"
+                value={hereQuery}
+                onChange={(e) => setHereQuery(e.target.value)}
+              />
+            )}
+            {canSummonHere && (
+              <button
+                type="button"
+                className="secondary small"
+                onClick={() => setInviting(true)}
+                data-tip={
+                  n.place === "town"
+                    ? "Invite someone to meet you for coffee or dinner in town"
+                    : `Ask a player, staff member, agent or reporter to come to the ${PLACE_TITLE[n.place].toLowerCase()}`
+                }
+              >
+                {n.place === "town" ? "Meet someone in town…" : "Invite here…"}
+              </button>
+            )}
+          </div>
+        </div>
+
+        {hereGroups.length > 1 && (
+          <div className="loc-zone-tabs" role="tablist" aria-label="Filter people here by department">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={hereGroup === "all"}
+              className={`loc-zone-btn ${hereGroup === "all" ? "is-active" : ""}`}
+              onClick={() => setHereGroup("all")}
+            >
+              All ({view.here.length})
+            </button>
+            {hereGroups.map((g) => (
+              <button
+                key={g.group}
+                type="button"
+                role="tab"
+                aria-selected={hereGroup === g.group}
+                className={`loc-zone-btn ${hereGroup === g.group ? "is-active" : ""}`}
+                onClick={() => setHereGroup(g.group)}
+              >
+                {g.group} ({g.people.length})
+              </button>
+            ))}
+          </div>
+        )}
+
+        {view.here.length === 0 && (
+          <p className="muted small">
+            {n.place === "town"
+              ? "Nobody you know is spotted in town right now. Try around lunch or in the evening, or invite someone to meet you here."
+              : n.place === "boardroom"
+                ? "The boardroom is empty outside board meetings and home matchdays. Executives work from the club office."
+                : n.place === "press_room"
+                  ? "The press room is empty outside press conferences, interviews and matchdays."
+                  : "Nobody to talk to in person here. Go somewhere else, invite someone here, or use the phone."}
+          </p>
+        )}
+
+        {view.here.length > 0 && visibleGroups.length === 0 && (
+          <p className="muted small">No one here matches &ldquo;{hereQuery}&rdquo;.</p>
+        )}
+
+        <div className="loc-dept-list">
+          {visibleGroups.map((g) => (
+            <div key={g.group} className="loc-dept-group">
+              <div className="loc-dept-head">
+                <span>{g.group}</span>
+                <span className="loc-mono">{g.people.length}</span>
+              </div>
+              <ul className="plain loc-person-list">
+                {g.people.map((person) => (
+                  <LocationPersonRow
+                    key={whoKey(person.who)}
+                    person={person}
+                    isPreview={isPreview}
+                    onPlayer={onPlayer}
+                    onProfile={() => setNpcCard(person.who)}
+                    onContact={(kind) => {
+                      if (isPreview) onPreviewAction?.({ kind: "talk", person });
+                      else setChat(kind);
+                    }}
+                  />
+                ))}
+              </ul>
+            </div>
+          ))}
+        </div>
+      </section>
+
+      {/* Dialogs */}
+      {!isPreview && visiting && (
+        <VisitDialog
+          onClose={() => setVisiting(false)}
+          onGo={(club, meta) => {
+            setVisiting(false);
+            const matchRisk = meta ? evaluateVisitClubRisk(view, meta.name, meta.minutes, meta.town) : null;
+            if (matchRisk) {
+              moveGuard.guard({
+                question: matchRisk.title,
+                move: true,
+                inPerson: view.in_person,
+                matchRisk,
+                onGoToMatch,
+                run: () => run(() => agendaApi.visit(club)),
+              });
+              return;
+            }
+            void run(() => agendaApi.visit(club));
+          }}
+          onBook={(club, date) => {
+            setVisiting(false);
+            setBooking({ kind: "trip", club, date });
+          }}
+        />
+      )}
+
+      {inviting && (
+        <InviteHereDialog
+          place={n.place}
+          previewCandidates={previewCandidates}
+          onClose={() => setInviting(false)}
+          onInvite={(who) => {
+            setInviting(false);
+            if (isPreview) {
+              onPreviewAction?.({ kind: "summon", who, place: n.place });
+              return;
+            }
+            guardActivity("Inviting someone over (10 min)", 10, "Invite anyway", () =>
+              run(() => agendaApi.summon(who, n.place)),
+            );
+          }}
+        />
+      )}
+
+      {!isPreview && booking && (
+        <BookDialog
+          view={view}
+          initial={booking}
+          onClose={() => setBooking(null)}
+          onBooked={(v, m, start) => {
+            setLiveView(v);
+            setNote(m);
+            setBooking(null);
+            onChange();
+            const e = start !== undefined ? v.today.find((x) => x.id === start) : undefined;
+            if (e) hold(e);
+          }}
+        />
+      )}
+
+      {!isPreview && meeting !== null && (
+        <ChatDialog
+          kind={meetingPress ? { kind: "press", fixture: null } : { kind: "team" }}
+          resumeId={meeting}
+          onClose={() => {
+            setMeeting(null);
+            agendaApi.view().then(setLiveView).catch(() => {});
+            onChange();
+          }}
+        />
+      )}
+
+      {moveGuard.dialog}
+
+      {!isPreview && chat && (
+        <ChatDialog
+          kind={chat}
+          onClose={() => {
+            setChat(null);
+            onChange();
+          }}
+        />
+      )}
+
+      {report && <ReportDialog title={report.title} report={report.report} onClose={() => setReport(null)} />}
+      {!isPreview && npcCard && <NpcCardDialog who={npcCard} onClose={() => setNpcCard(null)} onContact={(k) => setChat(k)} />}
+    </div>
+  );
+}
+
+function LocationPersonRow({
+  person,
+  isPreview,
+  onPlayer,
+  onProfile,
+  onContact,
+}: {
+  person: PersonHere;
+  isPreview: boolean;
+  onPlayer: (id: number) => void;
+  onProfile: () => void;
+  onContact: (kind: TalkKind) => void;
+}) {
+  const { name, role, short_role, doing, injured, walk_in, spoken, who } = person;
+  const talk = talkKindFor(who);
+
+  const nameButton = (
+    <button
+      type="button"
+      className="link loc-person-name"
+      onClick={() => (who.kind === "player" ? onPlayer(who.id) : onProfile())}
+      data-tip={who.kind === "player" ? "Open player profile" : "Open profile"}
+    >
+      {name}
+    </button>
+  );
+
+  return (
+    <li className={`loc-person-row ${walk_in ? "is-walk-in" : ""} ${spoken ? "is-spoken" : ""}`}>
+      <div className="loc-person-main">
+        <div className="loc-person-title-line">
+          {isPreview ? (
+            nameButton
+          ) : (
+            <HoverCard
+              card={() => (
+                <EntityCardView
+                  kind={who.kind === "user" ? "player" : who.kind}
+                  id={who.kind === "user" ? 0 : who.id}
+                  fallback={{ title: name, detail: role }}
+                />
+              )}
+            >
+              {nameButton}
+            </HoverCard>
+          )}
+          {walk_in && <span className="loc-person-flag is-accent">Waiting</span>}
+          {injured && <span className="loc-person-flag is-warn">Injured</span>}
+          {spoken && <span className="loc-person-flag is-muted">Spoken</span>}
+        </div>
+        <div className="loc-person-sub">
+          <span>{short_role || role}</span>
+          {doing && (
+            <>
+              <span aria-hidden="true">·</span>
+              <span>{doing}</span>
+            </>
+          )}
+        </div>
+      </div>
+
+      <button
+        type="button"
+        className="secondary small"
+        disabled={!talk}
+        aria-label={`Talk to ${name}`}
+        onClick={() => talk && onContact(talk)}
+        data-tip={
+          talk
+            ? `Talk to ${name.split(" ")[0]} face to face: 30 minutes, half when it starts and half when you end it`
+            : "Not reachable in person"
+        }
+      >
+        Talk
+      </button>
+    </li>
+  );
+}
+
+function InviteHereDialog({
+  place,
+  previewCandidates,
+  onClose,
+  onInvite,
+}: {
+  place: Place;
+  previewCandidates?: Candidate[];
+  onClose: () => void;
+  onInvite: (who: Who) => void;
+}) {
+  const [list, setList] = useState<Candidate[]>(previewCandidates ?? []);
+  const [filter, setFilter] = useState("");
+  const [loading, setLoading] = useState(!previewCandidates);
+
+  useEffect(() => {
+    if (previewCandidates) {
+      setList(previewCandidates);
+      setLoading(false);
+      return;
+    }
+    agendaApi
+      .summonCandidates()
+      .then((c) => {
+        setList(c);
+        setLoading(false);
+      })
+      .catch(() => {
+        setList([]);
+        setLoading(false);
+      });
+  }, [previewCandidates]);
+
+  const shown = useMemo(() => {
+    const f = filter.trim().toLowerCase();
+    return f ? list.filter((c) => c.name.toLowerCase().includes(f) || c.role.toLowerCase().includes(f)) : list;
+  }, [list, filter]);
+
+  return (
+    <Modal
+      title={place === "town" ? "Meet someone in town" : `Invite to the ${PLACE_TITLE[place].toLowerCase()}`}
+      onClose={onClose}
+      footer={
+        <button type="button" className="secondary" onClick={onClose}>
+          Close
+        </button>
+      }
+    >
+      <p className="small muted">
+        {place === "town"
+          ? "Invite a player, staff member, agent or reporter to join you for coffee or dinner in town (takes 10 min; they stay for ~2.5 hours)."
+          : `Call a club staff member, player, agent or reporter over to the ${PLACE_TITLE[place].toLowerCase()} for a face-to-face chat (takes 10 min).`}
+      </p>
+      <input placeholder="Search by name or role…" value={filter} onChange={(e) => setFilter(e.target.value)} />
+      <div className="travel-list">
+        {loading && <p className="small muted">Loading…</p>}
+        {!loading &&
+          shown.map((c) => (
+            <button key={whoKey(c.who)} type="button" className="travel-row" onClick={() => onInvite(c.who)}>
+              <span>
+                <strong>{c.name}</strong> <span className="small muted">{c.role}</span>
+              </span>
+              <span className="small">Invite</span>
+            </button>
+          ))}
+        {!loading && shown.length === 0 && <p className="small muted">Nobody available to invite right now.</p>}
+      </div>
+    </Modal>
+  );
+}

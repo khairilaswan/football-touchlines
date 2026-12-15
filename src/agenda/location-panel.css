@@ -1,0 +1,585 @@
+/* =========================================================================
+   Portal -> Location Screen (Option 01: Parallax Hero + Command Deck)
+   Theme-aware using global tokens (--bg, --surface, --surface-2, --border,
+   --text, --muted, --accent, --accent-text) so it renders natively across
+   V1/V2/V3/V4 and ThemeLab.
+   ========================================================================= */
+
+.loc-page {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.loc-mono {
+  font-family: var(--tl-font-mono, "JetBrains Mono", ui-monospace, SFMono-Regular, monospace);
+  font-variant-numeric: tabular-nums;
+}
+
+.loc-muted-inline {
+  color: var(--muted);
+  font-weight: 500;
+}
+
+.loc-meta-line {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+/* -------------------------------------------------------------------------
+   1. Clean HUD Parallax Hero Stage
+   ------------------------------------------------------------------------- */
+.loc-hero-stage {
+  position: relative;
+  min-height: 310px;
+  overflow: hidden;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: #0b0e14;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+}
+
+.loc-backdrop-wrap {
+  position: absolute;
+  inset: -16px;
+  transition: transform 180ms cubic-bezier(0.16, 1, 0.3, 1);
+  will-change: transform;
+}
+
+.loc-backdrop-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.loc-backdrop-fallback {
+  width: 100%;
+  height: 100%;
+  background: radial-gradient(circle at 30% 25%, #233044 0%, #0d1118 75%);
+}
+
+.loc-scrim-top {
+  position: absolute;
+  inset: 0 0 auto 0;
+  height: 145px;
+  background: linear-gradient(180deg, rgba(7, 9, 14, 0.84) 0%, rgba(7, 9, 14, 0.42) 55%, transparent 100%);
+  pointer-events: none;
+}
+
+.loc-scrim-bottom {
+  position: absolute;
+  inset: auto 0 0 0;
+  height: 195px;
+  background: linear-gradient(0deg, rgba(7, 9, 14, 0.92) 0%, rgba(7, 9, 14, 0.54) 55%, transparent 100%);
+  pointer-events: none;
+}
+
+.loc-rain-fx {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0.14;
+  background-image: repeating-linear-gradient(
+    -75deg,
+    transparent 0px,
+    transparent 18px,
+    rgba(255, 255, 255, 0.22) 18px,
+    rgba(255, 255, 255, 0.22) 19px
+  );
+}
+
+.loc-hero-top {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 18px 20px;
+}
+
+.loc-hero-title-group {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.loc-hero-kicker {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 12px;
+  color: rgba(244, 246, 250, 0.84);
+}
+
+.loc-away-city {
+  color: var(--accent);
+  font-weight: 700;
+}
+
+.loc-hero-heading {
+  margin: 0;
+  font-family: var(--tl-font-display, "Barlow Condensed", "Plus Jakarta Sans", sans-serif);
+  font-size: clamp(28px, 3vw, 40px);
+  font-weight: 800;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  line-height: 1;
+  color: #ffffff;
+  text-wrap: balance;
+}
+
+.loc-hero-clock {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 7px 12px;
+  background: rgba(11, 14, 20, 0.72);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 4px;
+  font-size: 12px;
+  color: #f4f6fa;
+}
+
+.loc-hero-sep {
+  opacity: 0.5;
+}
+
+.loc-hero-bottom {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 16px 20px 18px;
+}
+
+.loc-hero-blurb {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: 13px;
+  color: rgba(244, 246, 250, 0.88);
+}
+
+.loc-quick-rail {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.loc-rail-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 7px 12px;
+  border-radius: 4px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(11, 14, 20, 0.74);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  color: #f4f6fa;
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.loc-rail-btn:hover:not(:disabled) {
+  border-color: rgba(255, 255, 255, 0.42);
+}
+
+.loc-rail-btn.is-here,
+.loc-rail-btn.is-here:disabled {
+  background: var(--accent);
+  color: var(--accent-text);
+  border-color: var(--accent);
+  opacity: 1;
+  cursor: default;
+}
+
+.loc-rail-min {
+  font-size: 11px;
+  opacity: 0.78;
+}
+
+/* -------------------------------------------------------------------------
+   2. Two-Column Command Deck
+   ------------------------------------------------------------------------- */
+.loc-deck-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.85fr);
+  gap: 14px;
+  align-items: stretch;
+}
+
+.loc-card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
+.loc-where-head {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.loc-where-copy {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+.loc-next-copy {
+  margin: 0;
+}
+
+.loc-venue-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.loc-venue-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  padding: 11px 13px;
+  text-align: left;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  color: var(--text);
+  cursor: pointer;
+}
+
+.loc-venue-card:hover:not(:disabled) {
+  border-color: var(--accent);
+}
+
+.loc-venue-card.is-here,
+.loc-venue-card.is-here:disabled {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 8%, var(--surface-2));
+  opacity: 1;
+  cursor: default;
+}
+
+.loc-venue-card.is-quiet {
+  background: transparent;
+  border-style: dashed;
+}
+
+.loc-venue-card.is-soon {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.loc-venue-top {
+  width: 100%;
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.loc-venue-name {
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.loc-venue-mins {
+  font-size: 11px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.loc-venue-here {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--accent);
+  white-space: nowrap;
+}
+
+.loc-venue-event {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--accent);
+}
+
+.loc-venue-sub {
+  font-size: 12px;
+  color: var(--muted);
+  line-height: 1.35;
+}
+
+.loc-quiet-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 10px;
+  border-top: 1px dashed var(--border);
+}
+
+.loc-quiet-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.loc-quiet-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.loc-venue-footer {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+}
+
+.loc-scout-link {
+  align-self: flex-start;
+  font-weight: 600;
+}
+
+.loc-action-block {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+}
+
+.loc-section-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.loc-section-head h2,
+.loc-section-head-left h2 {
+  margin: 0;
+  font-family: var(--tl-font-display, "Barlow Condensed", "Plus Jakarta Sans", sans-serif);
+  font-size: 19px;
+  font-weight: 800;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+}
+
+.loc-section-head-left {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.loc-crisis-note {
+  margin: 4px 0 0;
+}
+
+/* Shared EntryRow polish (zero-pill metadata) */
+.entry-head {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.entry-meta-line {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.entry-time {
+  font-variant-numeric: tabular-nums;
+}
+
+.entry-status.is-done {
+  color: var(--positive, #34d399);
+  font-weight: 600;
+}
+
+.entry-status.is-missed,
+.entry-status.is-cancelled {
+  color: var(--negative);
+  font-weight: 600;
+}
+
+.entry-title {
+  font-size: 14px;
+  line-height: 1.3;
+}
+
+.entry-loc {
+  margin-top: 2px;
+}
+
+.entry-actions {
+  margin-top: 8px;
+  align-items: center;
+}
+
+/* -------------------------------------------------------------------------
+   3. Full-Width "Here With You" Roster
+   ------------------------------------------------------------------------- */
+.loc-here-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.loc-zone-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.loc-zone-btn {
+  padding: 5px 11px;
+  border-radius: 4px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.loc-zone-btn:hover {
+  color: var(--text);
+}
+
+.loc-zone-btn.is-active {
+  background: var(--accent);
+  color: var(--accent-text);
+  border-color: var(--accent);
+}
+
+.loc-dept-list {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.loc-dept-group {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.loc-dept-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--border);
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--muted);
+}
+
+.loc-person-list {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0 28px;
+}
+
+.loc-person-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 9px 2px;
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 60%, transparent);
+}
+
+.loc-person-main {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.loc-person-title-line {
+  display: inline-flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.loc-person-name {
+  font-size: 13px;
+  font-weight: 700;
+  text-align: left;
+}
+
+.loc-person-flag {
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.loc-person-flag.is-accent {
+  color: var(--accent);
+}
+
+.loc-person-flag.is-warn {
+  color: var(--warn, #f59e0b);
+}
+
+.loc-person-flag.is-muted {
+  color: var(--muted);
+}
+
+.loc-person-sub {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+/* Responsive */
+@media (max-width: 980px) {
+  .loc-deck-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 820px) {
+  .loc-person-list {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 640px) {
+  .loc-venue-grid,
+  .loc-quiet-grid {
+    grid-template-columns: 1fr;
+  }
+}

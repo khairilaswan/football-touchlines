@@ -136,6 +136,13 @@ test("normalizeLayout migrates v2 and v3 layouts to v4 with Data pillar after Co
     ["social_overview", "news", "kickfeed", "page:grapevine"],
   );
 
+  const office = migrated.menus.find((g) => g.id === "office");
+  assert.ok(office, "Portal group should exist");
+  assert.equal(office.items[0]?.kind === "item" ? office.items[0].target : null, "home");
+  assert.equal(office.items[1]?.kind === "item" ? office.items[1].target : null, "location");
+
   const def = createDefaultLayout();
-  assert.equal(def.version, 4);
+  assert.equal(def.version, 5);
+  const defOffice = def.menus.find((g) => g.id === "office");
+  assert.equal(defOffice?.items[1]?.kind === "item" ? defOffice.items[1].target : null, "location");
 });

@@ -63,6 +63,7 @@ export interface TransfersPulseSummary {
 export function backdropForTab(tab: string): string {
   const key = tab.toLowerCase();
   if (
+    key === "location" ||
     key === "team_overview" ||
     key === "academy_overview" ||
     key === "tactics" ||

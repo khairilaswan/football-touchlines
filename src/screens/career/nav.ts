@@ -88,9 +88,16 @@ const HUBS: HubSpec[] = [
   },
   {
     group: "office",
+    label: "Location",
+    icon: "location",
+    tip: "Where you are right now, club venues, today's meetings and who is here with you",
+    keys: [{ key: "location" }],
+  },
+  {
+    group: "office",
     label: "Diary & Schedule",
     icon: "schedule",
-    tip: "Your location, who is here with you, today's meetings, two-week planner and routines",
+    tip: "Two-week planner, booked meetings and daily routines",
     keys: [{ key: "schedule" }],
   },
   {
@@ -463,7 +470,8 @@ export function rawScreens(header: CareerHeader): { group: string; item: NavItem
       key: "office",
       items: [
         { key: "home", label: "Home", tip: "Today's desk: next match, priority inbox, compact agenda and club pulse" },
-        !person && { key: "schedule", label: "Diary & Schedule", tip: "Where you are, who is here, today's meetings, two-week planner and routines" },
+        !person && { key: "location", label: "Location", tip: "Where you are right now, club venues, today's meetings and who is here with you" },
+        !person && { key: "schedule", label: "Diary & Schedule", tip: "Two-week planner, booked meetings and daily routines" },
         { key: "inbox", label: "Inbox", tip: "Every message, decision and deadline in one place", badge: count(header.unread + header.inbox_decisions) },
         { key: "contacts", label: "Contacts", tip: "Talk to anyone: in person, by phone, on social media or to the press" },
         !person && { key: "profile", label: "My Profile", tip: "Bio, reputation, career history, trophies, relationships and contract" },

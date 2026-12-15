@@ -722,7 +722,7 @@ export default function V3TopBar({
               <LocationBar
                 refresh={refresh}
                 onChange={onReload}
-                onOpen={() => navigate("schedule")}
+                onOpen={() => navigate("location")}
                 onOngoing={onOngoing}
                 onGoToMatch={onProceed}
                 onNotify={onNotify}

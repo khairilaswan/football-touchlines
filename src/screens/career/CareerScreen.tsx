@@ -78,7 +78,7 @@ import { ReportDialog } from "../../agenda/MeetingReport";
 import { useMoveGuard } from "../../agenda/MoveGuard";
 import type { Ongoing, Report, Upcoming } from "../../agenda/types";
 
-export type Tab = "home" | "team_overview" | "academy_overview" | "competitions_overview" | "data_overview" | "transfers_overview" | "club_overview" | "social_overview" | "world_overview" | "inbox" | "schedule" | "profile" | "news" | "calendar" | "squad" | "transfers" | "recruitment" | "tactics" | "training" | "competitions" | "comp_analysis" | "fixtures" | "tables" | "cups" | "club" | "history" | "people" | "editor" | "job" | "staff" | "duties" | "stats" | "contacts" | "dynamics" | "states" | "academy" | "board" | "info" | "facilities" | "kickfeed" | "devstudio" | "saved" | "companies" | `page:${string}` | `an:${string}` | `custom:${string}`;
+export type Tab = "home" | "location" | "team_overview" | "academy_overview" | "competitions_overview" | "data_overview" | "transfers_overview" | "club_overview" | "social_overview" | "world_overview" | "inbox" | "schedule" | "profile" | "news" | "calendar" | "squad" | "transfers" | "recruitment" | "tactics" | "training" | "competitions" | "comp_analysis" | "fixtures" | "tables" | "cups" | "club" | "history" | "people" | "editor" | "job" | "staff" | "duties" | "stats" | "contacts" | "dynamics" | "states" | "academy" | "board" | "info" | "facilities" | "kickfeed" | "devstudio" | "saved" | "companies" | `page:${string}` | `an:${string}` | `custom:${string}`;
 
 type Overlay =
   | { kind: "prematch" }
@@ -1153,7 +1153,7 @@ export default function CareerScreen({
               <LocationBar
                 refresh={refresh}
                 onChange={reload}
-                onOpen={() => setTab("schedule")}
+                onOpen={() => setTab("location")}
                 onOngoing={setOngoing}
                 onGoToMatch={proceed}
                 onNotify={setStepNote}

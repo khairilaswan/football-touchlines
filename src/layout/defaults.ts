@@ -64,7 +64,8 @@ export function createDefaultMenus(): MenuGroupConfig[] {
       tip: "Current location desk, daily schedule & meetings, inbox, contacts and your career",
       items: [
         item("office-home", "home", "Home", "home", "Today's desk: next match, priority actions, inbox highlights, compact agenda and club pulse"),
-        item("office-schedule", "schedule", "Diary & Schedule", "schedule", "Your location, who is here with you, today's meetings, two-week planner and routines"),
+        item("office-location", "location", "Location", "location", "Where you are right now, club venues, today's meetings and who is here with you"),
+        item("office-schedule", "schedule", "Diary & Schedule", "schedule", "Two-week planner, booked meetings and daily routines"),
         item("office-inbox", "inbox", "Inbox", "inbox", "Every message, decision and deadline in one place"),
         item("office-people", "contacts", "People & Talk", "contacts", "Talk to players, staff, agents, board or press"),
         item(
@@ -678,6 +679,21 @@ export function normalizeLayout(raw: unknown): LayoutConfig {
       const matchesIdx = menus.findIndex((g) => g.id === "matches");
       const insertAt = matchesIdx >= 0 ? matchesIdx + 1 : Math.min(4, menus.length);
       menus.splice(insertAt, 0, defData);
+    }
+  }
+
+  // v4 -> v5: add dedicated Location page next to Home inside Portal (office).
+  if (rawVersion < 5 && menus.length > 0 && !menuHasAnyTarget(menus, new Set(["location"]))) {
+    const defOffice = def.menus.find((g) => g.id === "office");
+    const defLoc = defOffice?.items.find((e) => e.kind === "item" && e.target === "location");
+    if (defLoc) {
+      menus = menus.map((g) => {
+        if (g.id !== "office") return g;
+        const homeIdx = g.items.findIndex((e) => e.kind === "item" && e.target === "home");
+        const nextItems = [...g.items];
+        nextItems.splice(homeIdx >= 0 ? homeIdx + 1 : 0, 0, defLoc);
+        return { ...g, items: nextItems };
+      });
     }
   }
 

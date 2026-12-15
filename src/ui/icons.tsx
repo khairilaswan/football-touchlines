@@ -1,6 +1,7 @@
 /** Small line icons for the menu (original drawings). */
 const PATHS: Record<string, string> = {
   home: "M3 11 12 4l9 7v9h-6v-6H9v6H3z",
+  location: "M12 21s7-6.2 7-12a7 7 0 0 0-14 0c0 5.8 7 12 7 12zM12 11a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5z",
   inbox: "M3 5h18v14H3zM3 13h5l2 3h4l2-3h5",
   kickfeed: "M4 5h16v11H9l-5 4zM8 9h8M8 12h5",
   news: "M4 5h13v14H6a2 2 0 0 1-2-2zM17 9h3v8a2 2 0 0 1-2 2M7 9h7M7 12h7M7 15h4",

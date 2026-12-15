@@ -1,0 +1,164 @@
+/* =========================================================================
+   ThemeLab Wrapper for Production Portal -> Location Preview
+   ========================================================================= */
+
+.lp-shell {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.lp-portal-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px 16px;
+  padding: 10px 14px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+
+.lp-subnav-links {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 16px;
+}
+
+.lp-subnav-item {
+  position: relative;
+  padding: 5px 0;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.lp-subnav-item.is-muted {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.lp-subnav-item:not(.is-muted):hover {
+  color: var(--text);
+}
+
+.lp-subnav-item.is-current {
+  color: var(--text);
+}
+
+.lp-subnav-item.is-current::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -2px;
+  height: 2px;
+  background: var(--accent);
+}
+
+.lp-topbar-right {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.lp-where-strip {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.lp-where-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 11px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.lp-where-chip:hover,
+.lp-where-chip.is-on-location {
+  border-color: var(--accent);
+}
+
+.lp-where-town {
+  color: var(--muted);
+  font-weight: 500;
+}
+
+.lp-where-clock {
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--bg) 70%, transparent);
+  font-size: 11.5px;
+  font-weight: 700;
+}
+
+.lp-event-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--text);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.lp-event-chip:hover {
+  border-color: var(--accent);
+}
+
+.lp-event-kicker {
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  color: var(--accent);
+}
+
+.lp-event-time {
+  color: var(--muted);
+  font-size: 11.5px;
+}
+
+.lp-schedule-card {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.lp-schedule-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.lp-schedule-head h2 {
+  margin: 0;
+  font-family: var(--tl-font-display, "Barlow Condensed", "Plus Jakarta Sans", sans-serif);
+  font-size: 22px;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+}
+
+.lp-schedule-sub {
+  margin: 4px 0 0;
+}

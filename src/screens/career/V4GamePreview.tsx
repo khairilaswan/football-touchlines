@@ -42,6 +42,8 @@ import "./overviews/overview.css";
 import HeadersPreview from "../../themelab/HeadersPreview";
 import RoutineSetup from "../../agenda/RoutineSetup";
 import HybridPlanner from "../../agenda/HybridPlanner";
+import LocationPanel from "../../agenda/LocationPanel";
+import { applyLocationPreviewAction, createInitialLocationPreviewState } from "../../themelab/locationPreviewData";
 import { squadHoursFromDayPlan } from "../../agenda/plannerHelpers";
 import TrainingPanel from "./TrainingPanel";
 import {
@@ -552,7 +554,8 @@ const SAMPLE_PREVIEW_BUNDLE: PortalV4PreviewBundle = {
 export default function V4GamePreview({ onBackToThemeLab }: { onBackToThemeLab: () => void }) {
   const [prefs, savePrefs] = usePrefs();
   const [tab, setTab] = useState<Tab>("home");
-  const [previewMode, setPreviewMode] = useState<"portal" | "diary" | "routines" | "training" | "headers">("portal");
+  const [previewMode, setPreviewMode] = useState<"portal" | "location" | "diary" | "routines" | "training" | "headers">("portal");
+  const [locationPreview, setLocationPreview] = useState(() => createInitialLocationPreviewState());
   const [entityModal, setEntityModal] = useState<"club" | "league" | "player" | "matchPreview" | "matchPlayed" | "pitch" | null>(null);
   const [modalTab, setModalTab] = useState<string>("overview");
   const [mdView, setMdView] = useState<"summary" | "stats" | "lineups" | "charts">("summary");
@@ -560,7 +563,7 @@ export default function V4GamePreview({ onBackToThemeLab }: { onBackToThemeLab: 
   const [preMatchOpen, setPreMatchOpen] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
   const [moreOpen, setMoreOpen] = useState(false);
-  const [visibleNavCount, setVisibleNavCount] = useState(9);
+  const [visibleNavCount, setVisibleNavCount] = useState(10);
   const topbarRef = useRef<HTMLDivElement>(null);
   const crestRef = useRef<HTMLButtonElement>(null);
   const rightBarRef = useRef<HTMLDivElement>(null);
@@ -570,6 +573,7 @@ export default function V4GamePreview({ onBackToThemeLab }: { onBackToThemeLab: 
   const previewNavItems = useMemo(
     () => [
       { key: "home", label: "Portal", active: previewMode === "portal" && tab === "home", run: () => { setTab("home"); setPreviewMode("portal"); } },
+      { key: "location", label: "Location", active: previewMode === "location", run: () => { setTab("location"); setPreviewMode("location"); } },
       { key: "tactics", label: "Tactics", active: previewMode === "portal" && tab === "tactics", run: () => { setTab("tactics"); setPreviewMode("portal"); } },
       { key: "transfers", label: "Transfers", active: previewMode === "portal" && tab === "transfers", run: () => { setTab("transfers"); setPreviewMode("portal"); } },
       { key: "competitions", label: "Competitions", active: previewMode === "portal" && tab === "competitions", run: () => { setTab("competitions"); setPreviewMode("portal"); } },
@@ -1377,7 +1381,18 @@ export default function V4GamePreview({ onBackToThemeLab }: { onBackToThemeLab: 
             </header>
 
             <main className="content">
-              {previewMode === "headers" ? (
+              {previewMode === "location" ? (
+                <LocationPanel
+                  refresh={0}
+                  onChange={() => {}}
+                  onPlayer={() => setEntityModal("player")}
+                  previewView={locationPreview.view}
+                  previewCandidates={locationPreview.candidates}
+                  previewNotice={locationPreview.notice}
+                  onPreviewAction={(act) => setLocationPreview((prev) => applyLocationPreviewAction(prev, act))}
+                  onDismissPreviewNotice={() => setLocationPreview((prev) => ({ ...prev, notice: null }))}
+                />
+              ) : previewMode === "headers" ? (
                 <HeadersPreview ratingScale={prefs.attrScale === "20" ? "20" : "100"} />
               ) : previewMode === "diary" ? (
                 <HybridPlanner

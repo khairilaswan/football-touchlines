@@ -1,6 +1,7 @@
 import { lazy, Suspense, useEffect, useRef } from "react";
 const AcademyPanel = lazy(() => import("../academy/AcademyPanel"));
 const YouthTeamHub = lazy(() => import("../screens/career/YouthTeamHub"));
+import LocationPanel from "../agenda/LocationPanel";
 import SchedulePanel from "../agenda/SchedulePanel";
 import AnalyticsScreen from "../analytics/AnalyticsScreen";
 import BoardPanel from "../board/BoardPanel";
@@ -110,6 +111,7 @@ export default function ScreenRenderer({ screenKey }: { screenKey: Tab }) {
   return (
     <Suspense fallback={<p className="muted">Loading…</p>}>
       {screenKey === "home" && <HomePanel header={header} refresh={refresh} onTab={onTab} onChange={onChange} onResume={onResume} />}
+      {screenKey === "location" && <LocationPanel refresh={refresh} onChange={onChange} onPlayer={onPlayer} onGoToMatch={onContinue} />}
       {screenKey === "team_overview" && <TeamOverview header={header} refresh={refresh} onTab={onTab} onPlayer={onPlayer} />}
       {screenKey === "academy_overview" && <AcademyOverview header={header} refresh={refresh} onTab={onTab} onPlayer={onPlayer} />}
       {screenKey === "competitions_overview" && <CompetitionsOverview header={header} refresh={refresh} onTab={onTab} onPlayer={onPlayer} />}
