@@ -135,7 +135,7 @@ impl Duty {
     pub fn title(self) -> &'static str {
         match self {
             Duty::TeamSelection => "Pick the matchday squad",
-            Duty::Training => "Plan first-team training",
+            Duty::Training => "Plan first-team training and schedule",
             Duty::Scouting => "Set scouting assignments",
             Duty::IncomingBids => "Answer bids for our players",
             Duty::Renewals => "Renew players' contracts",
@@ -178,7 +178,7 @@ impl Duty {
     pub fn detail(self) -> &'static str {
         match self {
             Duty::TeamSelection => "Chooses the starting eleven and bench for each match from fitness and form, using your formation and roles.",
-            Duty::Training => "Picks the weekly training plan to suit the fixtures: fitness in preseason, recovery in busy weeks, shape work after a change of formation.",
+            Duty::Training => "Plans the weekly first-team training schedule, session intensity, and matchday microcycle and recovery rules around fixtures: fitness in preseason, recovery in busy weeks, shape work after a change of formation.",
             Duty::Scouting => "Gives every idle scout an assignment aimed at the squad's weakest position, within the transfer budget.",
             Duty::IncomingBids => {
                 "Accepts, rejects or counters bids from other clubs by your guardrails. Key players can be kept off the table."

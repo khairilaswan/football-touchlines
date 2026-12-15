@@ -551,12 +551,88 @@ button.event-pill { cursor: pointer; }
   opacity: 0.45;
 }
 
+.training-rules-box {
+  margin: 10px 0 6px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: color-mix(in srgb, var(--surface-2, rgba(127, 127, 127, 0.08)) 78%, transparent);
+  overflow: hidden;
+}
+
+.training-rules-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  padding: 8px 12px;
+}
+
+.training-rules-toggle {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  background: transparent;
+  border: 0;
+  padding: 0;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  text-align: left;
+}
+
+.training-rules-toggle strong {
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+}
+
+.training-rules-chev {
+  display: inline-grid;
+  place-items: center;
+  width: 16px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.training-rules-summary {
+  font-size: 12px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.training-rules-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 12px;
+}
+
+.training-rules-status {
+  color: var(--muted);
+  font-weight: 600;
+}
+
+.training-rules-duties {
+  font-weight: 600;
+}
+
+.training-rules-body {
+  padding: 10px 12px 10px;
+  border-top: 1px solid var(--border);
+}
+
 .training-rules-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
   gap: 8px 14px;
   align-items: center;
-  margin-bottom: 8px;
+  margin-bottom: 6px;
+}
+
+.training-rules-note {
+  margin: 4px 0 0;
 }
 
 .md-tag {
@@ -1021,14 +1097,18 @@ table.plan-grid.hourly-grid td.hourly-cell select {
 
 /* ---- Delegated Control Grey-Out ---- */
 .training-controls .is-delegated-locked,
-.training-controls .seg.is-delegated-locked {
+.training-controls .seg.is-delegated-locked,
+.training-rules-grid.is-delegated-locked {
   opacity: 0.42;
   filter: grayscale(0.85);
   cursor: not-allowed;
 }
 
 .training-controls .is-delegated-locked select,
-.training-controls .seg.is-delegated-locked button {
+.training-controls .seg.is-delegated-locked button,
+.training-rules-grid.is-delegated-locked label,
+.training-rules-grid.is-delegated-locked input,
+.training-rules-grid.is-delegated-locked select {
   cursor: not-allowed;
   pointer-events: none;
 }

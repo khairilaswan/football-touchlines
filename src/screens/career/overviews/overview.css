@@ -373,46 +373,42 @@ button.v4-ov-row:hover {
   color: var(--muted);
 }
 
-/* Mini Tactical Pitch (Team Overview) */
+/* Broadcast Horizontal Tactical Pitch (Team Overview) */
 .v4-ov-pitch {
+  display: block;
   position: relative;
   width: 100%;
+  min-width: 280px;
   aspect-ratio: 16 / 10;
   border-radius: 10px;
   overflow: hidden;
-  background:
-    repeating-linear-gradient(
-      90deg,
-      rgba(16, 185, 129, 0.16) 0,
-      rgba(16, 185, 129, 0.16) 10%,
-      rgba(5, 150, 105, 0.12) 10%,
-      rgba(5, 150, 105, 0.12) 20%
-    ),
-    rgba(6, 26, 22, 0.78);
-  border: 1px solid rgba(52, 211, 153, 0.30);
+  background: linear-gradient(180deg, #0b3328 0%, #07221b 100%);
+  border: 1px solid rgba(52, 211, 153, 0.28);
+  box-shadow: inset 0 0 28px rgba(0, 0, 0, 0.45);
 }
 
-.v4-ov-pitch::before {
-  content: "";
+.v4-ov-pitch-svg {
   position: absolute;
-  inset: 8px;
-  border: 1px solid rgba(255, 255, 255, 0.22);
-  border-radius: 4px;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
   pointer-events: none;
 }
 
-.v4-ov-pitch::after {
-  content: "";
+.v4-ov-pitch-dir {
   position: absolute;
-  left: 8px;
-  right: 8px;
-  top: 50%;
-  height: 1px;
-  background: rgba(255, 255, 255, 0.22);
+  top: 7px;
+  right: 12px;
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  color: rgba(255, 255, 255, 0.36);
   pointer-events: none;
+  user-select: none;
 }
 
-.v4-ov-pitch-dot {
+.v4-ov-pitch-node {
   position: absolute;
   transform: translate(-50%, -50%);
   display: flex;
@@ -421,32 +417,100 @@ button.v4-ov-row:hover {
   gap: 2px;
   cursor: pointer;
   background: transparent;
-  border: none;
+  border: 0;
   padding: 0;
+  transition: transform 0.14s ease, filter 0.14s ease;
 }
 
-.v4-ov-pitch-dot i {
-  font-style: normal;
-  min-width: 24px;
-  height: 24px;
-  padding: 0 5px;
-  border-radius: 999px;
+.v4-ov-pitch-node:hover,
+.v4-ov-pitch-node:focus-visible {
+  transform: translate(-50%, -56%) scale(1.06);
+  z-index: 4;
+  outline: none;
+}
+
+.v4-ov-pitch-node:focus-visible .v4-ov-pitch-tag {
+  border-color: var(--ov-accent-1, #22d3ee);
+  box-shadow: 0 0 0 2px rgba(34, 211, 238, 0.32);
+}
+
+.v4-ov-pitch-node.is-empty {
+  opacity: 0.65;
+}
+
+.v4-ov-pitch-kit {
+  position: relative;
   display: inline-grid;
   place-items: center;
-  font-family: "JetBrains Mono", monospace;
-  font-size: 10px;
-  font-weight: 800;
-  background: var(--ov-accent-1);
-  color: #060912;
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.55);
+  width: 30px;
+  height: 30px;
+  filter: drop-shadow(0 3px 6px rgba(0, 0, 0, 0.65));
 }
 
-.v4-ov-pitch-dot span {
+.v4-ov-pitch-kit .kit {
+  display: block;
+}
+
+.v4-ov-pitch-num {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  padding-top: 2px;
+  font-style: normal;
+  font-family: "JetBrains Mono", monospace;
+  font-size: 9.5px;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.45);
+  pointer-events: none;
+}
+
+.v4-ov-pitch-flag {
+  position: absolute;
+  top: -1px;
+  right: -2px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  border: 1.5px solid #061411;
+}
+
+.v4-ov-pitch-flag.tone-bad {
+  background: #ef4444;
+}
+
+.v4-ov-pitch-flag.tone-warn {
+  background: #f59e0b;
+}
+
+.v4-ov-pitch-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 6px;
+  border-radius: 5px;
+  background: rgba(7, 13, 24, 0.84);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.55);
+  max-width: 92px;
+  line-height: 1.15;
+}
+
+.v4-ov-pitch-pos {
+  font-family: "JetBrains Mono", monospace;
+  font-size: 8.5px;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+  color: var(--ov-accent-1, #38bdf8);
+  flex-shrink: 0;
+}
+
+.v4-ov-pitch-name {
   font-size: 10px;
   font-weight: 700;
-  color: #ffffff;
-  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.9);
-  max-width: 74px;
+  color: #f8fafc;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;

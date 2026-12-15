@@ -9,15 +9,11 @@ import { mentalityName } from "../tactics/controls";
 import { computeTrainingReadiness } from "../v4BroadcastHelpers";
 import type { Tab } from "../CareerScreen";
 import { OverviewBar, OverviewHero, OverviewKpiStrip, OverviewShortcuts, type OverviewKpiItem } from "./OverviewKit";
+import OverviewPitch from "./OverviewPitch";
 
 type PulseTab = "medical" | "states" | "dynamics";
 
 const DAY_SHORT = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
-
-function surname(name: string): string {
-  const parts = name.trim().split(/\s+/);
-  return parts.length > 1 ? parts[parts.length - 1] : name;
-}
 
 export default function TeamOverview({
   header,
@@ -205,27 +201,15 @@ export default function TeamOverview({
           </header>
 
           {tacticView && tacticView.slots.length > 0 ? (
-            <div className="v4-ov-pitch" aria-label={`Formation ${formation}`}>
-              {tacticView.slots.map((slot, idx) => {
-                const pid = tacticView.lineup[idx] ?? null;
-                const p = pid !== null ? squadById.get(pid) : null;
-                const leftPct = Math.max(8, Math.min(92, slot.x * 100));
-                const topPct = Math.max(10, Math.min(90, slot.y * 100));
-                return (
-                  <button
-                    key={`${slot.position}-${idx}`}
-                    type="button"
-                    className="v4-ov-pitch-dot"
-                    style={{ left: `${leftPct}%`, top: `${topPct}%` }}
-                    onClick={() => (p ? onPlayer(p.id) : onTab("tactics"))}
-                    title={p ? `${p.name} (${slot.position})` : slot.position}
-                  >
-                    <i>{slot.position}</i>
-                    <span>{p ? surname(p.name) : "Open"}</span>
-                  </button>
-                );
-              })}
-            </div>
+            <OverviewPitch
+              formation={formation}
+              kit={header.kit}
+              slots={tacticView.slots}
+              lineup={tacticView.lineup}
+              squadById={squadById}
+              onPlayer={onPlayer}
+              onEmptySlot={() => onTab("tactics")}
+            />
           ) : (
             <p className="muted small">Tactical shape will load with your first-team lineup.</p>
           )}

@@ -4,6 +4,7 @@ import type { Person } from "../types";
 import { assistantApi } from "./api";
 import MentionText from "../comms/MentionText";
 import type { AssistantAction, AssistantLine, AssistantPrefs, AssistantReply, MenuScreen } from "./types";
+import { cleanAssistantReply } from "./cleanReply";
 import "./assistant.css";
 import { sayLines } from "../voice/say";
 import { bargeInNow } from "../voice/player";
@@ -329,8 +330,9 @@ export default function AssistantDock({
       // The conversation so far, for the AI (briefings are left out).
       const history: [boolean, string][] = log.filter((l) => !l.briefing).slice(-8).map((l) => [l.mine, l.text]);
       reply = await assistantApi.say(say, screens, history);
-      add({ mine: false, text: reply.text, buttons: reply.buttons, redirect: reply.redirect, ai_note: reply.ai_note });
-      speakReply(reply.text);
+      const cleanText = cleanAssistantReply(reply.text);
+      add({ mine: false, text: cleanText, buttons: reply.buttons, redirect: reply.redirect, ai_note: reply.ai_note });
+      speakReply(cleanText);
     } catch (e) {
       add({ mine: false, text: `Something went wrong: ${String(e)}` });
     } finally {
@@ -429,7 +431,7 @@ export default function AssistantDock({
                       {l.redirect.who ? `Ask ${l.redirect.name}` : "Your call"} · {l.redirect.topic}
                     </div>
                   )}
-                  <div className="assistant-text"><MentionText text={l.text} /></div>
+                  <div className="assistant-text"><MentionText text={l.mine ? l.text : cleanAssistantReply(l.text)} /></div>
                   {l.ai_note && <div className="muted small assistant-readas">{l.ai_note}</div>}
                   {l.buttons && l.buttons.length > 0 && (
                     <div className="assistant-buttons">

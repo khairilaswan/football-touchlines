@@ -7,9 +7,11 @@ import type {
   FinanceView,
   FixtureRow,
   LeagueStats,
+  MatchDetails,
   PlayerProfile,
   Session,
   SessionInfo,
+  SquadRow,
   TableView,
   TeamIntensity,
   TrainingChange,
@@ -34,6 +36,9 @@ import {
 import Crest from "../../components/Crest";
 import PortalV4, { type PortalV4PreviewBundle } from "./PortalV4";
 import PreMatch from "./PreMatch";
+import { MatchDetailsContent } from "./MatchDetails";
+import OverviewPitch from "./overviews/OverviewPitch";
+import "./overviews/overview.css";
 import HeadersPreview from "../../themelab/HeadersPreview";
 import RoutineSetup from "../../agenda/RoutineSetup";
 import HybridPlanner from "../../agenda/HybridPlanner";
@@ -548,8 +553,9 @@ export default function V4GamePreview({ onBackToThemeLab }: { onBackToThemeLab: 
   const [prefs, savePrefs] = usePrefs();
   const [tab, setTab] = useState<Tab>("home");
   const [previewMode, setPreviewMode] = useState<"portal" | "diary" | "routines" | "training" | "headers">("portal");
-  const [entityModal, setEntityModal] = useState<"club" | "league" | "player" | null>(null);
+  const [entityModal, setEntityModal] = useState<"club" | "league" | "player" | "matchPreview" | "matchPlayed" | "pitch" | null>(null);
   const [modalTab, setModalTab] = useState<string>("overview");
+  const [mdView, setMdView] = useState<"summary" | "stats" | "lineups" | "charts">("summary");
   const [optionsOpen, setOptionsOpen] = useState(false);
   const [preMatchOpen, setPreMatchOpen] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
@@ -1330,6 +1336,30 @@ export default function V4GamePreview({ onBackToThemeLab }: { onBackToThemeLab: 
                   >
                     Player Header Modal
                   </button>
+                  <button
+                    type="button"
+                    className={entityModal === "matchPreview" ? "small" : "secondary small"}
+                    onClick={() => setEntityModal("matchPreview")}
+                  >
+                    Match Preview
+                  </button>
+                  <button
+                    type="button"
+                    className={entityModal === "matchPlayed" ? "small" : "secondary small"}
+                    onClick={() => {
+                      setMdView("summary");
+                      setEntityModal("matchPlayed");
+                    }}
+                  >
+                    Played Match
+                  </button>
+                  <button
+                    type="button"
+                    className={entityModal === "pitch" ? "small" : "secondary small"}
+                    onClick={() => setEntityModal("pitch")}
+                  >
+                    Team Pitch
+                  </button>
                 </div>
                 <div className="v4-filter-pills" role="group" aria-label="Quick V4 Colour Pack">
                   {V4_COLORS.map((c) => (
@@ -1714,6 +1744,211 @@ export default function V4GamePreview({ onBackToThemeLab }: { onBackToThemeLab: 
             )}
           </Modal>
         )}
+
+        {(entityModal === "matchPreview" || entityModal === "matchPlayed") && (() => {
+          const isPlayed = entityModal === "matchPlayed";
+          const sampleMd: MatchDetails = {
+            fixture: {
+              ...SAMPLE_FIXTURE,
+              home: "Chelsea",
+              home_kit: { primary: "#034694", secondary: "#ffffff", pattern: "plain", crest: 101, code: "CHE" },
+              away: "Liverpool",
+              away_kit: { primary: "#c8102e", secondary: "#f6eb61", pattern: "plain", crest: 202, code: "LIV" },
+              venue: "Stamford Bridge",
+              round_name: "Matchweek 2",
+              kickoff: "12:30",
+              home_goals: isPlayed ? 2 : null,
+              away_goals: isPlayed ? 1 : null,
+              attendance: isPlayed ? 40182 : null,
+              away_attendance: isPlayed ? 3000 : null,
+            },
+            played: isPlayed,
+            competition: "Premier League",
+            day: "Sat 29 Aug 2026",
+            kickoff: "12:30",
+            kickoff_note: "Moved to 12:30 for television",
+            venue: "Stamford Bridge",
+            capacity: 40343,
+            days_away: 0,
+            conditions: {
+              weather: "clear",
+              weather_label: "Clear",
+              temperature: 14,
+              pitch: 84,
+              pitch_label: "Good (84%)",
+              referee: 1,
+              referee_name: "Michael Oliver",
+              referee_strictness: 58,
+              referee_type: "Fair",
+              referee_style: { whistle: 55, advantage: 68, consistency: 82, accuracy: 86, home_bias: 50 },
+              advice: [
+                "A good surface rewards short passing and quick combinations through midfield.",
+                "Moderate refereeing — firm challenges are fair game, though late tackles will draw cards.",
+              ],
+            },
+            forecast_confidence: 100,
+            referee_known: true,
+            half_time: isPlayed ? [1, 0] : null,
+            goals: isPlayed
+              ? [
+                  { minute: 23, stoppage: 0, team: 0, player_id: 102, player: "Cole Palmer", assist_id: 103, assist: "Enzo Fernández", penalty: false, own_goal: false, score: [1, 0] },
+                  { minute: 61, stoppage: 0, team: 1, player_id: 201, player: "Mohamed Salah", assist_id: 202, assist: "Dominik Szoboszlai", penalty: false, own_goal: false, score: [1, 1] },
+                  { minute: 84, stoppage: 0, team: 0, player_id: 104, player: "João Pedro", assist_id: 102, assist: "Cole Palmer", penalty: false, own_goal: false, score: [2, 1] },
+                ]
+              : [],
+            events: isPlayed
+              ? [
+                  { minute: 41, team: 1, kind: "yellow", player_id: 203, player: "Alexis Mac Allister", other_id: null, other: null },
+                  { minute: 72, team: 0, kind: "sub", player_id: 105, player: "Pedro Neto", other_id: 106, other: "Estêvão" },
+                ]
+              : [],
+            stats: isPlayed
+              ? [
+                  { possession: 54, shots: 15, on_target: 6, xg: 1.94, passes: 512, pass_pct: 87, tackles: 18, fouls: 10, corners: 7 },
+                  { possession: 46, shots: 11, on_target: 4, xg: 1.18, passes: 438, pass_pct: 83, tackles: 15, fouls: 13, corners: 4 },
+                ]
+              : null,
+            cards: [[1, 0], [2, 0]],
+            formations: ["4-3-3", "4-2-3-1"],
+            lineups: isPlayed
+              ? [
+                  [
+                    { id: 101, name: "Robert Sánchez", number: 1, position: "GK", started: true, minutes: 90, rating: 7.1, goals: 0, assists: 0, yellow: false, red: false, on: null, off: null, team: 0 },
+                    { id: 102, name: "Cole Palmer", number: 10, position: "RW", started: true, minutes: 90, rating: 8.6, goals: 1, assists: 1, yellow: false, red: false, on: null, off: null, team: 0 },
+                    { id: 103, name: "Enzo Fernández", number: 8, position: "CM", started: true, minutes: 90, rating: 7.8, goals: 0, assists: 1, yellow: false, red: false, on: null, off: null, team: 0 },
+                    { id: 104, name: "João Pedro", number: 9, position: "ST", started: true, minutes: 90, rating: 7.9, goals: 1, assists: 0, yellow: false, red: false, on: null, off: null, team: 0 },
+                    { id: 106, name: "Estêvão", number: 41, position: "RW", started: false, minutes: 18, rating: 6.9, goals: 0, assists: 0, yellow: false, red: false, on: 72, off: null, team: 0 },
+                  ],
+                  [
+                    { id: 200, name: "Alisson Becker", number: 1, position: "GK", started: true, minutes: 90, rating: 6.8, goals: 0, assists: 0, yellow: false, red: false, on: null, off: null, team: 1 },
+                    { id: 201, name: "Mohamed Salah", number: 11, position: "RW", started: true, minutes: 90, rating: 7.6, goals: 1, assists: 0, yellow: false, red: false, on: null, off: null, team: 1 },
+                    { id: 202, name: "Dominik Szoboszlai", number: 8, position: "AM", started: true, minutes: 90, rating: 7.2, goals: 0, assists: 1, yellow: false, red: false, on: null, off: null, team: 1 },
+                    { id: 203, name: "Alexis Mac Allister", number: 10, position: "CM", started: true, minutes: 90, rating: 6.3, goals: 0, assists: 0, yellow: true, red: false, on: null, off: null, team: 1 },
+                  ],
+                ]
+              : [[], []],
+            player_of_match: isPlayed
+              ? { id: 102, name: "Cole Palmer", number: 10, position: "RW", started: true, minutes: 90, rating: 8.6, goals: 1, assists: 1, yellow: false, red: false, on: null, off: null, team: 0 }
+              : null,
+            standing: [
+              { position: 8, played: 1, points: 3, goals_for: 1, goals_against: 0, form: "W" },
+              { position: 2, played: 1, points: 3, goals_for: 3, goals_against: 0, form: "W" },
+            ],
+            meetings: [
+              { fixture_id: 901, date: "2026-05-03", competition_id: 1, intl_key: null, competition: "Premier League", home_id: 1, home: "Chelsea", away_id: 2, away: "Liverpool", home_goals: 2, away_goals: 1 },
+              { fixture_id: 902, date: "2025-10-19", competition_id: 1, intl_key: null, competition: "Premier League", home_id: 2, home: "Liverpool", away_id: 1, away: "Chelsea", home_goals: 1, away_goals: 1 },
+            ],
+            scorers: [
+              [{ id: 104, name: "João Pedro", goals: 1, assists: 0 }],
+              [
+                { id: 204, name: "Alexander Isak", goals: 1, assists: 0 },
+                { id: 205, name: "Florian Wirtz", goals: 1, assists: 1 },
+                { id: 201, name: "Mohamed Salah", goals: 1, assists: 0 },
+              ],
+            ],
+            absent: [
+              [
+                { id: 107, name: "Levi Colwill", reason: "Injured (~2 wk)" },
+                { id: 108, name: "Pedro Neto", reason: "Injured (~1 wk)" },
+              ],
+              [],
+            ],
+            notes: [],
+          };
+          return (
+            <Modal
+              onClose={() => setEntityModal(null)}
+              size="wide"
+              className="md-dialog"
+              title={isPlayed ? "Chelsea 2–1 Liverpool" : "Chelsea v Liverpool"}
+            >
+              <MatchDetailsContent
+                d={sampleMd}
+                view={mdView}
+                onView={setMdView}
+                onSelectFixture={() => {}}
+              />
+            </Modal>
+          );
+        })()}
+
+        {entityModal === "pitch" && (() => {
+          const previewSlots = [
+            { position: "GK" as const, role: "sk" as const, x: 0.06, y: 0.5 },
+            { position: "LB" as const, role: "fb" as const, x: 0.24, y: 0.14 },
+            { position: "CB" as const, role: "cb" as const, x: 0.22, y: 0.38 },
+            { position: "CB" as const, role: "cb" as const, x: 0.22, y: 0.62 },
+            { position: "RB" as const, role: "fb" as const, x: 0.24, y: 0.86 },
+            { position: "DM" as const, role: "dm" as const, x: 0.42, y: 0.5 },
+            { position: "CM" as const, role: "cm" as const, x: 0.52, y: 0.3 },
+            { position: "CM" as const, role: "cm" as const, x: 0.52, y: 0.7 },
+            { position: "LW" as const, role: "w" as const, x: 0.74, y: 0.18 },
+            { position: "ST" as const, role: "cf" as const, x: 0.78, y: 0.5 },
+            { position: "RW" as const, role: "w" as const, x: 0.74, y: 0.82 },
+          ];
+          const names: [number, string, number, number, number][] = [
+            [1, "Robert Sánchez", 1, 0.96, 0],
+            [2, "Marc Cucurella", 3, 0.88, 0],
+            [3, "Wesley Fofana", 29, 0.91, 0],
+            [4, "Trevoh Chalobah", 23, 0.94, 0],
+            [5, "Reece James", 24, 0.68, 0],
+            [6, "Moisés Caicedo", 25, 0.92, 0],
+            [7, "Enzo Fernández", 8, 0.90, 0],
+            [8, "Cole Palmer", 10, 0.95, 0],
+            [9, "Alejandro Garnacho", 17, 0.89, 0],
+            [10, "João Pedro", 9, 0.93, 0],
+            [11, "Estêvão", 41, 0.87, 5],
+          ];
+          const sqMap = new Map<number, SquadRow>(
+            names.map(([id, name, number, condition, injury_days]) => [
+              id,
+              {
+                id,
+                name,
+                number,
+                position: "CM",
+                other_positions: [],
+                age: 24,
+                ability: 84,
+                potential_hint: "",
+                freshness: "fresh",
+                condition,
+                injury_days,
+                suspended: 0,
+                yellows: 0,
+                apps: 12,
+                goals: 2,
+                assists: 2,
+                average_rating: 7.3,
+                wage: 120000,
+                contract_expires: "2030-06-30",
+                youth: false,
+                value: 45000000,
+                listed: false,
+                loan_listed: false,
+                loan_from: null,
+                loaned_to: null,
+                release_clause: null,
+                leaving: false,
+              },
+            ]),
+          );
+          return (
+            <Modal onClose={() => setEntityModal(null)} size="wide" title="Team Overview · Starting XI Pitch">
+              <div style={{ width: "100%", maxWidth: 660, margin: "0 auto" }}>
+                <OverviewPitch
+                  formation="4-3-3"
+                  kit={{ primary: "#034694", secondary: "#ffffff", pattern: "plain", crest: 101, code: "CHE" }}
+                  slots={previewSlots}
+                  lineup={names.map((n) => n[0])}
+                  squadById={sqMap}
+                  onPlayer={() => {}}
+                  onEmptySlot={() => {}}
+                />
+              </div>
+            </Modal>
+          );
+        })()}
 
         {preMatchOpen && (
           <PreMatch

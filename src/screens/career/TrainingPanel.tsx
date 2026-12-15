@@ -450,6 +450,22 @@ function PlanTab({
 
   const planControlsDisabled = locked || view.delegate;
   const delegateLockTip = view.delegate ? "Controlled by your assistant while delegated — untick delegation to pick a preset or intensity." : undefined;
+  const [rulesOpen, setRulesOpen] = useState(!view.delegate);
+  useEffect(() => {
+    setRulesOpen(!view.delegate);
+  }, [view.delegate]);
+  const activeRulesCount = [
+    rules.microcycle_auto,
+    rules.recover_after_match,
+    rules.microcycle_auto && rules.non_starter_topup,
+    rules.microcycle_auto && rules.auto_rest_day,
+    rules.ease_before_match,
+    rules.microcycle_auto && rules.auto_trim_congested,
+  ].filter(Boolean).length;
+  const rulesSummary = `${activeRulesCount} of 6 rules active · Rest ${rules.rest_below > 0 ? `< ${rules.rest_below}%` : "Off"}`;
+  const rulesLockTip = view.delegate
+    ? "Controlled by your assistant while schedule planning is delegated. Untick delegation above or open Responsibilities to take over."
+    : undefined;
 
   const standardHourlyBaseline = useMemo(
     () => HOURLY_PRESETS.standard.reduce((a, d) => a + computeHourlyDayLoad(d).load, 0) / 7,
@@ -650,6 +666,149 @@ function PlanTab({
       ) : (
         view.plan && <p className="muted small">{view.presets.find(([k]) => k === view.plan)?.[2]}</p>
       )}
+
+      <section
+        className={`training-rules-box ${view.delegate ? "is-delegated" : ""} ${rulesOpen ? "is-open" : ""}`}
+        aria-label="Matchday microcycle and load rules"
+      >
+        <div className="training-rules-head">
+          <button
+            type="button"
+            className="training-rules-toggle"
+            aria-expanded={rulesOpen}
+            onClick={() => setRulesOpen((open) => !open)}
+          >
+            <span className="training-rules-chev" aria-hidden="true">
+              {rulesOpen ? "▾" : "▸"}
+            </span>
+            <strong>Matchday microcycle &amp; load rules</strong>
+            <span className="training-rules-summary">{rulesSummary}</span>
+          </button>
+          {view.delegate && (
+            <div className="training-rules-meta">
+              <span className="training-rules-status">Delegated to assistant</span>
+              <button
+                type="button"
+                className="link small training-rules-duties"
+                onClick={() => window.dispatchEvent(new CustomEvent("fsw-go", { detail: "duties" }))}
+              >
+                Responsibilities →
+              </button>
+            </div>
+          )}
+        </div>
+        {rulesOpen && (
+          <div className="training-rules-body">
+            <div
+              className={`training-rules-grid ${view.delegate ? "is-delegated-locked" : ""}`}
+              aria-disabled={planControlsDisabled}
+              data-tip={rulesLockTip}
+            >
+              <label
+                className="check"
+                data-tip={
+                  rulesLockTip ??
+                  "Automatically adapts each week around matchdays (-2MD opponent prep, -1MD sharpness, +1MD recovery/top-up, +2MD rest day)."
+                }
+              >
+                <input
+                  type="checkbox"
+                  checked={rules.microcycle_auto}
+                  disabled={planControlsDisabled}
+                  onChange={(e) => change({ kind: "rules", rules: { ...rules, microcycle_auto: e.target.checked } })}
+                />{" "}
+                Auto-adapt microcycle to matchdays
+              </label>
+              <label
+                className="check"
+                data-tip={rulesLockTip ?? "Players who played 45 minutes or more do recovery on +1MD."}
+              >
+                <input
+                  type="checkbox"
+                  checked={rules.recover_after_match}
+                  disabled={planControlsDisabled}
+                  onChange={(e) => change({ kind: "rules", rules: { ...rules, recover_after_match: e.target.checked } })}
+                />{" "}
+                Starters recover (+1MD)
+              </label>
+              <label
+                className="check"
+                data-tip={
+                  rulesLockTip ??
+                  "On +1MD, fit non-starters (<45 min) run a ball mastery & match practice sharpness top-up while starters recover."
+                }
+              >
+                <input
+                  type="checkbox"
+                  checked={rules.non_starter_topup}
+                  disabled={planControlsDisabled || !rules.microcycle_auto}
+                  onChange={(e) => change({ kind: "rules", rules: { ...rules, non_starter_topup: e.target.checked } })}
+                />{" "}
+                Non-starters sharpness top-up (+1MD)
+              </label>
+              <label
+                className="check"
+                data-tip={
+                  rulesLockTip ??
+                  "On +2MD (when next match is 4+ days away), give the squad a full rest day to clear jadedness."
+                }
+              >
+                <input
+                  type="checkbox"
+                  checked={rules.auto_rest_day}
+                  disabled={planControlsDisabled || !rules.microcycle_auto}
+                  onChange={(e) => change({ kind: "rules", rules: { ...rules, auto_rest_day: e.target.checked } })}
+                />{" "}
+                Auto squad rest day (+2MD)
+              </label>
+              <label
+                className="check"
+                data-tip={rulesLockTip ?? "Heavy hourly sessions become team shape / set pieces on -1MD."}
+              >
+                <input
+                  type="checkbox"
+                  checked={rules.ease_before_match}
+                  disabled={planControlsDisabled}
+                  onChange={(e) => change({ kind: "rules", rules: { ...rules, ease_before_match: e.target.checked } })}
+                />{" "}
+                Ease off before match (-1MD)
+              </label>
+              <label
+                className="check"
+                data-tip={
+                  rulesLockTip ??
+                  "In 2+ match weeks, automatically lighten heavy afternoon fitness work to recovery."
+                }
+              >
+                <input
+                  type="checkbox"
+                  checked={rules.auto_trim_congested}
+                  disabled={planControlsDisabled || !rules.microcycle_auto}
+                  onChange={(e) => change({ kind: "rules", rules: { ...rules, auto_trim_congested: e.target.checked } })}
+                />{" "}
+                Auto-trim heavy work in congested weeks
+              </label>
+              <label data-tip={rulesLockTip ?? "Players below this condition only do recovery. Set to Off to train everyone."}>
+                Rest players below{" "}
+                <select
+                  value={rules.rest_below}
+                  disabled={planControlsDisabled}
+                  onChange={(e) => change({ kind: "rules", rules: { ...rules, rest_below: Number(e.target.value) } })}
+                >
+                  {[0, 60, 65, 70, 75, 80, 85, 90].map((v) => (
+                    <option key={v} value={v}>
+                      {v === 0 ? "Off" : `${v}%`}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            </div>
+            <p className="muted small training-rules-note">
+              On match days only light morning activation or briefings go ahead. Your microcycle adapts automatically around fixture dates across the 2-week rolling training window.
+            </p>
+          </div>
+        )}
+      </section>
 
       <div className="cal-nav-bar" aria-label="Season calendar navigation">
         <div className="cal-nav-left">
@@ -1008,81 +1167,6 @@ function PlanTab({
           <i className="swatch f-rest" /> Rest
         </span>
       </div>
-
-      <h3>Matchday microcycle &amp; load rules</h3>
-      <div className="training-rules-grid">
-        <label className="check" data-tip="Automatically adapts each week around matchdays (-2MD opponent prep, -1MD sharpness, +1MD recovery/top-up, +2MD rest day).">
-          <input
-            type="checkbox"
-            checked={rules.microcycle_auto}
-            disabled={locked}
-            onChange={(e) => change({ kind: "rules", rules: { ...rules, microcycle_auto: e.target.checked } })}
-          />{" "}
-          Auto-adapt microcycle to matchdays
-        </label>
-        <label className="check" data-tip="Players who played 45 minutes or more do recovery on +1MD.">
-          <input
-            type="checkbox"
-            checked={rules.recover_after_match}
-            disabled={locked}
-            onChange={(e) => change({ kind: "rules", rules: { ...rules, recover_after_match: e.target.checked } })}
-          />{" "}
-          Starters recover (+1MD)
-        </label>
-        <label className="check" data-tip="On +1MD, fit non-starters (<45 min) run a ball mastery & match practice sharpness top-up while starters recover.">
-          <input
-            type="checkbox"
-            checked={rules.non_starter_topup}
-            disabled={locked || !rules.microcycle_auto}
-            onChange={(e) => change({ kind: "rules", rules: { ...rules, non_starter_topup: e.target.checked } })}
-          />{" "}
-          Non-starters sharpness top-up (+1MD)
-        </label>
-        <label className="check" data-tip="On +2MD (when next match is 4+ days away), give the squad a full rest day to clear jadedness.">
-          <input
-            type="checkbox"
-            checked={rules.auto_rest_day}
-            disabled={locked || !rules.microcycle_auto}
-            onChange={(e) => change({ kind: "rules", rules: { ...rules, auto_rest_day: e.target.checked } })}
-          />{" "}
-          Auto squad rest day (+2MD)
-        </label>
-        <label className="check" data-tip="Heavy hourly sessions become team shape / set pieces on -1MD.">
-          <input
-            type="checkbox"
-            checked={rules.ease_before_match}
-            disabled={locked}
-            onChange={(e) => change({ kind: "rules", rules: { ...rules, ease_before_match: e.target.checked } })}
-          />{" "}
-          Ease off before match (-1MD)
-        </label>
-        <label className="check" data-tip="In 2+ match weeks, automatically lighten heavy afternoon fitness work to recovery.">
-          <input
-            type="checkbox"
-            checked={rules.auto_trim_congested}
-            disabled={locked || !rules.microcycle_auto}
-            onChange={(e) => change({ kind: "rules", rules: { ...rules, auto_trim_congested: e.target.checked } })}
-          />{" "}
-          Auto-trim heavy work in congested weeks
-        </label>
-        <label data-tip="Players below this condition only do recovery. Set to Off to train everyone.">
-          Rest players below{" "}
-          <select
-            value={rules.rest_below}
-            disabled={locked}
-            onChange={(e) => change({ kind: "rules", rules: { ...rules, rest_below: Number(e.target.value) } })}
-          >
-            {[0, 60, 65, 70, 75, 80, 85, 90].map((v) => (
-              <option key={v} value={v}>
-                {v === 0 ? "Off" : `${v}%`}
-              </option>
-            ))}
-          </select>
-        </label>
-      </div>
-      <p className="muted small">
-        On match days only light morning activation or briefings go ahead. Your microcycle adapts automatically around fixture dates across the 2-week rolling training window.
-      </p>
     </div>
   );
 }

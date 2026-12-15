@@ -2877,6 +2877,13 @@ pub fn handle(world: &World, career: &mut Career, text: &str, screens: &[Screen]
     if t.trim().is_empty() {
         return help(world, career);
     }
+    if has(&t, &[" who is our manager", " who is the manager", " whos our manager", " whos the manager", " who manages us", " who am i"]) {
+        let club = world.club(career.club_id).map(|c| c.name.as_str()).unwrap_or("the club");
+        if career.seat.manager {
+            return Reply::new(Intent::Chat, format!("You are the manager of {club}, boss."));
+        }
+        return Reply::new(Intent::Chat, format!("You are {}.", talk::user_title(world, career)));
+    }
     if has(&t, MATCH_HELP) && has(&t, &[" how", " where", " what", " can i", " explain", " why", " do i"]) {
         return Reply::new(Intent::Help, MATCH_DAY_HELP);
     }
@@ -3350,11 +3357,19 @@ fn lately(career: &Career, who: Who) -> String {
 pub fn club_knowledge(world: &World, career: &Career, text: &str) -> Vec<String> {
     let h = view::header(world, career);
     let mut out = vec![];
-    out.push(format!(
-        "- {} The player is {}.",
-        talk::whereabouts::now_clock_line(world, career),
-        talk::user_title(world, career)
-    ));
+    let title = talk::user_title(world, career);
+    if career.seat.manager {
+        out.push(format!(
+            "- {} You are speaking directly to {title}. They ARE the manager of {} — always address them as \"you\" (never third person, never \"he/she is the manager\").",
+            talk::whereabouts::now_clock_line(world, career),
+            h.club
+        ));
+    } else {
+        out.push(format!(
+            "- {} You are speaking directly to {title}. Always address them as \"you\".",
+            talk::whereabouts::now_clock_line(world, career),
+        ));
+    }
     if let Some(sched) = talk::whereabouts::today_schedule_summary(world, career) {
         out.push(format!("- {sched}"));
     }
@@ -3377,6 +3392,7 @@ pub fn club_knowledge(world: &World, career: &Career, text: &str) -> Vec<String>
     }
     let staff: Vec<String> = [StaffRole::Manager, StaffRole::AssistantManager, StaffRole::Coach, StaffRole::Scout, StaffRole::Physio]
         .iter()
+        .filter(|&&r| !(career.seat.manager && r == StaffRole::Manager))
         .filter_map(|r| staff_in(world, career, &[*r]))
         .map(|w| format!("{} ({})", talk::name(world, career, w), role_word(&talk::role_text(world, career, w))))
         .collect();
@@ -3524,7 +3540,7 @@ pub fn chat_prompt_with(world: &World, career: &Career, text: &str, screens: &[S
 
 fn chat_system(me: &str, persona: &str, facts: &str, ground: &str, guide: &str, menu: &str) -> String {
     format!(
-        "You are the assistant to {me}, in a football management game. You speak in one to four short sentences (British English unless told otherwise). You can chat about anything casually.\n\
+        "You are the assistant speaking directly to {me}, in a football management game. Always address them in the second person (\"you\", \"your\", \"boss\") — never refer to them in the third person (if they ask who the manager is and they are the manager, tell them \"You are the manager\"). You speak in one to four short sentences (British English unless told otherwise). You can chat about anything casually.\n\
          {persona}\
          WHAT THE CLUB KNOWS (your only source of facts):\n{facts}\n\
          Numbers, scores, ratings and stats: quote only ones that appear in the facts above, exactly; if the player asks for a number that is not there, say so and point to the screen that has it. \
@@ -3642,13 +3658,50 @@ pub struct ChatAnswer {
     pub forget: Option<String>,
 }
 
+fn sanitize_reply_text(raw: &str) -> String {
+    use crate::talk::model_text::find_json;
+    let mut s = raw.trim().to_string();
+    // Unwrap if the model nested a whole JSON reply object inside `reply`.
+    for _ in 0..2 {
+        if let Some(idx) = s.find("{\"reply\"") {
+            let head = s[..idx].trim();
+            if !head.is_empty() {
+                s = head.to_string();
+                break;
+            }
+            if let Some(inner) = find_json::<ChatAnswer>(&s[idx..], |c| !c.reply.trim().is_empty()) {
+                s = inner.reply.trim().to_string();
+                continue;
+            }
+        }
+        break;
+    }
+    // Strip stray escaped quotes or unbalanced wrapping quotes from the edges.
+    loop {
+        let trimmed = s.trim();
+        let next = if let Some(inner) = trimmed.strip_prefix("\\\"").and_then(|x| x.strip_suffix("\\\"")) {
+            inner
+        } else if let Some(inner) = trimmed.strip_prefix('"').and_then(|x| x.strip_suffix('"')) {
+            inner
+        } else if trimmed.ends_with('"') && trimmed.matches('"').count() == 1 {
+            &trimmed[..trimmed.len() - 1]
+        } else if trimmed.starts_with('"') && trimmed.matches('"').count() == 1 {
+            &trimmed[1..]
+        } else {
+            break;
+        };
+        s = next.trim().to_string();
+    }
+    s.chars().take(900).collect()
+}
+
 /// Reads the model's answer to [`chat_prompt`]. Plain text counts as a reply.
 pub fn parse_chat(raw: &str) -> Option<ChatAnswer> {
     use crate::talk::model_text::{find_json, looks_like_json_answer, strip_thinking};
     let s = strip_thinking(raw);
     let s = s.trim();
     let tidy = |mut c: ChatAnswer| {
-        c.reply = c.reply.trim().chars().take(900).collect();
+        c.reply = sanitize_reply_text(&c.reply);
         c.command = c.command.map(|x| x.trim().to_string()).filter(|x| !x.is_empty() && x.len() < 200 && x != "null");
         c
     };
@@ -3658,8 +3711,8 @@ pub fn parse_chat(raw: &str) -> Option<ChatAnswer> {
     }) {
         return Some(tidy(c));
     }
-    let plain = s.trim_matches('"').trim();
-    (!plain.is_empty() && !looks_like_json_answer(plain)).then(|| ChatAnswer { reply: plain.chars().take(900).collect(), command: None, remember: None, forget: None })
+    let plain = sanitize_reply_text(s);
+    (!plain.is_empty() && !looks_like_json_answer(&plain)).then(|| ChatAnswer { reply: plain, command: None, remember: None, forget: None })
 }
 
 fn chat_reply(world: &World, career: &Career, text: &str, words: &str) -> Reply {
