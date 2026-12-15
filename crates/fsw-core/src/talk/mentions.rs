@@ -500,7 +500,7 @@ pub fn names(world: &World, career: &Career) -> Vec<NameRef> {
             mark_who(cv.with);
         }
         for ng in &career.talk.negotiations {
-            relevant_players.insert(ng.player);
+            mark_who(Who::Player(ng.player));
             mark_who(ng.rep);
         }
     }

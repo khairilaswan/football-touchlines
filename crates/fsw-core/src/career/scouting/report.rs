@@ -9,7 +9,7 @@ use crate::model::{Attributes, Id, Player, Position, World};
 use crate::rng::hash_str;
 
 use super::tune::{deep, intel as ti};
-use super::{level, network, opinion, people, recruit, tier, Career, Opinion, Rec, Tag, Watcher};
+use super::{network, opinion, people, recruit, tier, Career, Opinion, Rec, Tag, Watcher};
 
 #[derive(Debug, Clone, Serialize)]
 pub struct OpinionView {
