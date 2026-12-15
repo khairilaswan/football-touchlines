@@ -1,5 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, money, niceDate, ordinal } from "../../api";
+import { perf } from "../../speed/perf";
 import type { CareerHeader, LiveStart, Loaded, OfferDraft, PlayedMatch, SavedMatchInfo, ScreenContext, Stop, SuggestedOffer, TalkView } from "../../types";
 import Crest from "../../components/Crest";
 import PlayerProfile from "./PlayerProfile";
@@ -150,6 +151,12 @@ export default function CareerScreen({
   useEffect(() => {
     setFullPageEntity(null);
   }, [tab]);
+  useEffect(() => {
+    if (player !== null) perf.beginPageLoad("modal:player_profile", "nav");
+  }, [player]);
+  useEffect(() => {
+    if (clubPage !== null) perf.beginPageLoad("modal:club_page", "nav");
+  }, [clubPage]);
   const [kickfeedAuthor, setKickfeedAuthor] = useState<{ kind: "player" | "club"; id: number } | null>(null);
   const [ownPlayerIds, setOwnPlayerIds] = useState<Set<number>>(() => new Set());
   const [scoutClub, setScoutClub] = useState<number | null>(null);

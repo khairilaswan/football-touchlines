@@ -206,7 +206,12 @@ pub fn entity_card(state: State<AppState>, kind: MentionKind, id: Id, code: Opti
 /// The people and clubs the chat links in plain text.
 #[tauri::command(async)]
 pub fn talk_names(state: State<AppState>) -> Result<Vec<mentions::NameRef>, String> {
-    with_career(&state, |w, c, _| Ok(mentions::names(w, c)))
+    with_career(&state, |w, c, _| {
+        let t0 = std::time::Instant::now();
+        let out = mentions::names(w, c);
+        crate::perf::record("talk_names.build", t0.elapsed(), None, Some(format!("{} entries", out.len())));
+        Ok(out)
+    })
 }
 
 #[tauri::command(async)]

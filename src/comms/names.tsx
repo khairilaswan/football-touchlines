@@ -3,6 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { EntityLink, clearEntityCards } from "../ui/EntityCard";
 import type { Id, Who } from "../types";
 import { COMMON_WORDS } from "./commonWords";
+import { perf } from "../speed/perf";
 
 type NameKind = Exclude<Who["kind"], "user"> | "club" | "nation";
 
@@ -77,7 +78,10 @@ export function NameIndexProvider({ refresh, children }: { refresh: number; chil
     }).catch(() => {});
     return () => { live = false; };
   }, [refresh]);
-  const index = useMemo(() => makeIndex(names), [names]);
+  const index = useMemo(
+    () => (names.length ? perf.measureSync("names.makeIndex", () => makeIndex(names), `${names.length} entries`) : makeIndex(names)),
+    [names],
+  );
   return <NameIndex.Provider value={index}>{children}</NameIndex.Provider>;
 }
 

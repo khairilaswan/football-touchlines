@@ -22,6 +22,7 @@ mod main_db;
 mod office;
 mod pages;
 mod pds;
+mod perf;
 mod phone;
 mod portraits;
 mod recruit;
@@ -113,12 +114,20 @@ fn saves_dir(app: &tauri::AppHandle) -> Result<PathBuf, String> {
 pub(crate) fn with_career<T>(state: &State<AppState>, f: impl FnOnce(&mut World, &mut Career, &Pack) -> Result<T, String>) -> Result<T, String> {
     // The player is waiting on this: background idle work holds back.
     let _fg = jobs::foreground();
+    let t_lock = std::time::Instant::now();
     let mut w = state.world.lock().map_err(|e| e.to_string())?;
     let mut c = state.career.lock().map_err(|e| e.to_string())?;
-    match (w.as_mut(), c.as_mut()) {
+    let wait = t_lock.elapsed();
+    let t_exec = std::time::Instant::now();
+    let res = match (w.as_mut(), c.as_mut()) {
         (Some(world), Some(career)) => f(world, career, &state.pack),
         _ => Err("No career is running".into()),
-    }
+    };
+    let hold = t_exec.elapsed();
+    drop((w, c));
+    perf::record("lock.with_career.wait", wait, None, None);
+    perf::record("lock.with_career.hold", hold, Some(wait), None);
+    res
 }
 
 /// Writes the slot being played (the Save button and Save and exit).
@@ -127,8 +136,16 @@ fn autosave(state: &State<AppState>) -> Result<(), String> {
 }
 
 pub(crate) fn with_world<T>(state: &State<AppState>, f: impl FnOnce(&World) -> T) -> Result<T, String> {
+    let t_lock = std::time::Instant::now();
     let guard = state.world.lock().map_err(|e| e.to_string())?;
-    guard.as_ref().map(f).ok_or_else(|| "No world is loaded".to_string())
+    let wait = t_lock.elapsed();
+    let t_exec = std::time::Instant::now();
+    let res = guard.as_ref().map(f).ok_or_else(|| "No world is loaded".to_string());
+    let hold = t_exec.elapsed();
+    drop(guard);
+    perf::record("lock.with_world.wait", wait, None, None);
+    perf::record("lock.with_world.hold", hold, Some(wait), None);
+    res
 }
 
 /// Generate a new world from a seed (random when none is given) and save it.
@@ -1472,7 +1489,9 @@ pub fn run() {
             phone::phone_ask_contact,
             phone::phone_save_contact_card,
             phone::phone_book_meeting,
-            phone::phone_check_contact
+            phone::phone_check_contact,
+            perf::perf_snapshot,
+            perf::perf_reset
         ])
         .register_uri_scheme_protocol("studio", |ctx, req| studio::handle_protocol(ctx.app_handle(), req.uri().path()))
         .setup(|app| {

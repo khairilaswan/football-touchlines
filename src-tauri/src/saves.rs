@@ -260,10 +260,15 @@ pub(crate) fn tick(app: &tauri::AppHandle, force: bool) -> Result<(), String> {
     *last = Some(career.date);
     // A copy of the game as it is now is written on the background worker,
     // so the next screen does not wait for the disk.
+    let t_clone = std::time::Instant::now();
     let (world, career) = (world.clone(), career.clone());
+    let clone_dur = t_clone.elapsed();
     drop((w, c));
+    crate::perf::record("autosave.clone", clone_dur, None, Some(label.to_string()));
     let job = move || {
+        let t_write = std::time::Instant::now();
         let out = write(&target, &world, &career, label, true);
+        crate::perf::record("autosave.write", t_write.elapsed(), None, Some(label.to_string()));
         if let Ok(mut p) = PENDING.lock() {
             p.retain(|x| x != &target);
         }

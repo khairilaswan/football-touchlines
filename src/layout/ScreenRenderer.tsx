@@ -1,4 +1,4 @@
-import { lazy, Suspense } from "react";
+import { lazy, Suspense, useEffect, useRef } from "react";
 const AcademyPanel = lazy(() => import("../academy/AcademyPanel"));
 const YouthTeamHub = lazy(() => import("../screens/career/YouthTeamHub"));
 import SchedulePanel from "../agenda/SchedulePanel";
@@ -33,6 +33,7 @@ import TransfersPanel from "../screens/career/TransfersPanel";
 import StaffPanel from "../staffing/StaffPanel";
 import type { Tab } from "../screens/career/CareerScreen";
 import { useCareerModule } from "./context";
+import { perf } from "../speed/perf";
 
 const EditorScreen = lazy(() => import("../screens/editor/EditorScreen"));
 const StatFinderScreen = lazy(() => import("../statlab/StatFinderScreen"));
@@ -57,6 +58,24 @@ const WorldOverview = lazy(() => import("../screens/career/overviews/WorldOvervi
  */
 export default function ScreenRenderer({ screenKey }: { screenKey: Tab }) {
   const ctx = useCareerModule();
+  const prevScreen = useRef<string | null>(null);
+  const prevRefresh = useRef<number | null>(null);
+  const currentRefresh = ctx?.refresh ?? null;
+
+  useEffect(() => {
+    if (currentRefresh === null) return;
+    const isNav = prevScreen.current !== screenKey;
+    const isRefresh = !isNav && prevRefresh.current !== null && prevRefresh.current !== currentRefresh;
+    prevScreen.current = screenKey;
+    prevRefresh.current = currentRefresh;
+    if (isNav) {
+      perf.beginPageLoad(screenKey, "nav");
+    } else if (isRefresh) {
+      perf.recordSpan("career.refresh", 0, screenKey);
+      perf.beginPageLoad(screenKey, "refresh");
+    }
+  }, [screenKey, currentRefresh]);
+
   if (!ctx) {
     return (
       <section className="card">

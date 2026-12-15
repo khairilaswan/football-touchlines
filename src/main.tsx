@@ -11,6 +11,10 @@ import { applyPrefs, loadPrefs, savePrefs } from "./ui/prefs";
 import { initDisplayController } from "./ui/displayController";
 import Tooltips from "./ui/Tooltips";
 import DownloadsCard from "./ui/DownloadsCard";
+import { initPerfInstrumentation } from "./speed/perf";
+import PerfOverlay from "./speed/PerfOverlay";
+
+initPerfInstrumentation();
 
 const initialPrefs = loadPrefs();
 applyPrefs(initialPrefs);
@@ -24,5 +28,6 @@ ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
     <App />
     <Tooltips />
     <DownloadsCard />
+    <PerfOverlay />
   </React.StrictMode>,
 );

@@ -727,16 +727,24 @@ pub struct Art {
 /// game), or the full picture for big places such as banners.
 #[tauri::command(async)]
 pub fn studio_art(p: State<PortraitState>, app: State<AppState>, target: Target, slot: String, full: Option<bool>) -> Result<Option<Art>, String> {
-    let Ok(ctx) = context(&app, target) else { return Ok(None) };
+    let t_total = std::time::Instant::now();
+    let Ok(ctx) = context(&app, target) else {
+        crate::perf::record("studio_art", t_total.elapsed(), None, None);
+        return Ok(None);
+    };
+    let ctx_dur = t_total.elapsed();
     let dir = dir_for(&p, ctx.seed, target);
     let lib = load(&dir);
-    let Some(pic) = lib.chosen(&slot) else { return Ok(None) };
-    let url = if full.unwrap_or(false) {
-        dir.join(format!("{}.png", pic.id)).exists().then(|| media_url(ctx.seed, target, &pic.id, false))
-    } else {
-        thumb_url(&dir, ctx.seed, target, &pic.id)
-    };
-    Ok(url.map(|url| Art { url, focus: pic.focus }))
+    let out = lib.chosen(&slot).and_then(|pic| {
+        let url = if full.unwrap_or(false) {
+            dir.join(format!("{}.png", pic.id)).exists().then(|| media_url(ctx.seed, target, &pic.id, false))
+        } else {
+            thumb_url(&dir, ctx.seed, target, &pic.id)
+        };
+        url.map(|url| Art { url, focus: pic.focus })
+    });
+    crate::perf::record("studio_art", t_total.elapsed(), Some(ctx_dur), None);
+    Ok(out)
 }
 
 /// Holds the studio's one-at-a-time lock and lets it go when dropped.

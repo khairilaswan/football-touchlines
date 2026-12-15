@@ -12,17 +12,18 @@ import MatchSoundView from "./MatchSoundView";
 import NumbersView from "./NumbersView";
 import PresetsView from "./PresetsView";
 import VoiceLab from "../voice/VoiceLab";
+import PerfPanel from "../speed/PerfPanel";
 import type { Studio } from "./types";
 import "./devstudio.css";
 
-type Section = "numbers" | "presets" | "bench" | "lab" | "compare" | "explain" | "voice" | "sound" | "layout";
+type Section = "numbers" | "presets" | "bench" | "lab" | "compare" | "explain" | "voice" | "sound" | "layout" | "perf";
 
 function consumeInitialSection(): Section {
   try {
     const raw = sessionStorage.getItem("fsw.devstudio.section");
     if (raw) {
       sessionStorage.removeItem("fsw.devstudio.section");
-      if (["numbers", "presets", "bench", "lab", "compare", "explain", "voice", "sound", "layout"].includes(raw)) {
+      if (["numbers", "presets", "bench", "lab", "compare", "explain", "voice", "sound", "layout", "perf"].includes(raw)) {
         return raw as Section;
       }
     }
@@ -52,7 +53,7 @@ export default function DevStudio({ inCareer, onBack, today }: { inCareer: boole
   useEffect(() => {
     const onSection = (e: Event) => {
       const next = (e as CustomEvent).detail as Section | undefined;
-      if (next && ["numbers", "presets", "bench", "lab", "compare", "explain", "voice", "sound", "layout"].includes(next)) {
+      if (next && ["numbers", "presets", "bench", "lab", "compare", "explain", "voice", "sound", "layout", "perf"].includes(next)) {
         setSection(next);
       }
     };
@@ -101,6 +102,7 @@ export default function DevStudio({ inCareer, onBack, today }: { inCareer: boole
         ["voice", "Voice", undefined, "Hear anyone at the club in any tone and room, and see how the game clamps it"],
         ["sound", "Match sound", undefined, "Upload or choose sounds for every match occasion and tune crowd & SFX mix"],
         ["layout", "Layout Studio", undefined, "Customize menus, sub-menus, custom pages, modules, shell chrome and save/load layouts"],
+        ["perf", "Timing", undefined, "Measure page load times, IPC command timings, JS stalls and Rust lock/save overhead"],
       ]}
     />
   );
@@ -125,7 +127,7 @@ export default function DevStudio({ inCareer, onBack, today }: { inCareer: boole
       )}
       {!inCareer && tabs}
       {inCareer && tabs}
-      {section !== "layout" && section !== "sound" && (
+      {section !== "layout" && section !== "sound" && section !== "perf" && (
         <div className="ds-status" role="status">
           <span>
             <strong>{studio.total}</strong> numbers in {studio.groups.length} categories
@@ -163,6 +165,7 @@ export default function DevStudio({ inCareer, onBack, today }: { inCareer: boole
       {section === "voice" && <VoiceLab />}
       {section === "sound" && <MatchSoundView />}
       {section === "layout" && <LayoutStudio inCareer={inCareer} today={today} />}
+      {section === "perf" && <PerfPanel />}
     </div>
   );
 }
