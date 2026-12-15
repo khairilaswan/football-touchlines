@@ -45,7 +45,7 @@ pub struct Filters {
 /// The lists the browser's filters pick from.
 #[tauri::command(async)]
 pub fn studio_filters(app: State<AppState>) -> Result<Filters, String> {
-    let w = app.world.lock().map_err(|e| e.to_string())?;
+    let w = app.world.read().map_err(|e| e.to_string())?;
     let world = w.as_ref().ok_or("No world is loaded")?;
     let mut leagues: Vec<_> = world.competitions.iter().filter(|c| c.kind == CompetitionKind::League).collect();
     leagues.sort_by_key(|c| (c.nation.clone(), c.tier.unwrap_or(9), c.name.clone()));
@@ -117,7 +117,7 @@ fn folded(s: &str) -> String {
 /// Finds players, staff or clubs. Every word typed must appear in the name.
 #[tauri::command(async)]
 pub fn studio_search(p: State<PortraitState>, app: State<AppState>, search: Search) -> Result<Found, String> {
-    let w = app.world.lock().map_err(|e| e.to_string())?;
+    let w = app.world.read().map_err(|e| e.to_string())?;
     let world = w.as_ref().ok_or("No world is loaded")?;
     let words: Vec<String> = folded(&search.text).split_whitespace().map(str::to_string).collect();
     let named = |name: &str| {
@@ -217,7 +217,7 @@ pub struct KindOpt {
 /// The kinds of picture the browser can draw for players, staff or clubs.
 #[tauri::command(async)]
 pub fn studio_kinds(app: State<AppState>, who: Who) -> Result<Vec<KindOpt>, String> {
-    let w = app.world.lock().map_err(|e| e.to_string())?;
+    let w = app.world.read().map_err(|e| e.to_string())?;
     let world = w.as_ref().ok_or("No world is loaded")?;
     let sample = match who {
         Who::Players => Target::Player(world.players.first().map(|x| x.id).unwrap_or_default()),
@@ -267,7 +267,7 @@ pub struct BulkPlan {
 /// What a bulk run would draw, without drawing it.
 fn plan(p: &PortraitState, app: &AppState, b: &Bulk) -> Result<(Vec<(Target, String)>, BulkPlan), String> {
     let seed = {
-        let w = app.world.lock().map_err(|e| e.to_string())?;
+        let w = app.world.read().map_err(|e| e.to_string())?;
         w.as_ref().ok_or("No world is loaded")?.meta.seed
     };
     let mut todo = Vec::new();
@@ -306,7 +306,7 @@ pub fn studio_bulk(handle: tauri::AppHandle, p: State<PortraitState>, app: State
     // Acquire the render permit synchronously BEFORE spawning to eliminate the TOCTOU race.
     let busy = s.claim_owned().map_err(|_| "The studio is already drawing a picture. Start the run when it is done.".to_string())?;
     let orig_seed = {
-        let w = app.world.lock().map_err(|e| e.to_string())?;
+        let w = app.world.read().map_err(|e| e.to_string())?;
         w.as_ref().ok_or("No world is loaded")?.meta.seed
     };
     let (todo, summary) = plan(&p, &app, &bulk)?;
@@ -335,7 +335,7 @@ pub fn studio_bulk(handle: tauri::AppHandle, p: State<PortraitState>, app: State
                 break;
             }
             let pr = {
-                let (Ok(w), Ok(c)) = (app.world.lock(), app.career.lock()) else { break };
+                let (Ok(w), Ok(c)) = (app.world.read(), app.career.read()) else { break };
                 let Some(world) = w.as_ref() else { break };
                 let have = load(&dir_for(&p, ctx.seed, target)).pictures.iter().filter(|x| x.kind == kind).count() as u32;
                 studio::prompt(world, c.as_ref(), target, &kind, &style, "", have)
@@ -433,8 +433,8 @@ pub fn studio_quick_batch(
     style: Option<String>,
 ) -> Result<BulkPlan, String> {
     let (targets, kinds) = {
-        let w = app.world.lock().map_err(|e| e.to_string())?;
-        let c = app.career.lock().map_err(|e| e.to_string())?;
+        let w = app.world.read().map_err(|e| e.to_string())?;
+        let c = app.career.read().map_err(|e| e.to_string())?;
         let world = w.as_ref().ok_or("No world is loaded")?;
         let career = c.as_ref().ok_or("No career is active")?;
         let club_id = career.club_id;
@@ -521,7 +521,7 @@ fn file_len(path: &std::path::Path) -> u64 {
 #[tauri::command(async)]
 pub fn studio_storage_info(p: State<PortraitState>, app: State<AppState>) -> Result<StorageInfo, String> {
     let seed = {
-        let w = app.world.lock().map_err(|e| e.to_string())?;
+        let w = app.world.read().map_err(|e| e.to_string())?;
         w.as_ref().ok_or("No world is loaded")?.meta.seed
     };
     let root = p.dir.join("studio").join(seed.to_string());
@@ -567,7 +567,7 @@ pub fn studio_storage_info(p: State<PortraitState>, app: State<AppState>) -> Res
 #[tauri::command(async)]
 pub fn studio_prune_drafts(handle: tauri::AppHandle, p: State<PortraitState>, app: State<AppState>) -> Result<PruneResult, String> {
     let seed = {
-        let w = app.world.lock().map_err(|e| e.to_string())?;
+        let w = app.world.read().map_err(|e| e.to_string())?;
         w.as_ref().ok_or("No world is loaded")?.meta.seed
     };
     let root = p.dir.join("studio").join(seed.to_string());
@@ -648,7 +648,7 @@ pub fn studio_bulk_import(
     mode: String,
 ) -> Result<BulkImportResult, String> {
     let (seed, lookup) = {
-        let w = app.world.lock().map_err(|e| e.to_string())?;
+        let w = app.world.read().map_err(|e| e.to_string())?;
         let world = w.as_ref().ok_or("No world is loaded")?;
         let mut map: BTreeMap<String, (Target, &'static str, String)> = BTreeMap::new();
         if mode == "crests" || mode == "auto" {

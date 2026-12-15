@@ -186,22 +186,24 @@ pub struct LeagueChoice {
 
 pub fn league_choices(world: &World) -> Vec<LeagueChoice> {
     let home = world.league_nations().into_iter().next().unwrap_or_default();
-    world
-        .competitions
-        .iter()
-        .filter(|c| c.kind == CompetitionKind::League)
-        .map(|c| LeagueChoice {
-            id: c.id,
-            name: c.name.clone(),
-            nation: c.nation.clone(),
-            nation_name: world.nation_name(&c.nation),
-            tier: c.tier,
-            clubs: c.club_ids.len(),
-            players: c.club_ids.iter().map(|&id| world.squad(id).count()).sum(),
-            playable: c.playable,
-            default_on: c.nation == home,
-        })
-        .collect()
+    crate::model::squad_index::with(world, || {
+        world
+            .competitions
+            .iter()
+            .filter(|c| c.kind == CompetitionKind::League)
+            .map(|c| LeagueChoice {
+                id: c.id,
+                name: c.name.clone(),
+                nation: c.nation.clone(),
+                nation_name: world.nation_name(&c.nation),
+                tier: c.tier,
+                clubs: c.club_ids.len(),
+                players: c.club_ids.iter().map(|&id| world.squad(id).count()).sum(),
+                playable: c.playable,
+                default_on: c.nation == home,
+            })
+            .collect()
+    })
 }
 
 // ------------------------------------------------------------ club select
@@ -235,10 +237,20 @@ pub struct ClubChoice {
     pub price: i64,
 }
 
-fn strength(world: &World, id: Id) -> u32 {
-    let mut a: Vec<u32> = world.squad(id).filter(|p| p.squad == SquadRole::Senior).map(|p| u32::from(p.ability)).collect();
-    a.sort_unstable_by(|x, y| y.cmp(x));
-    a.iter().take(14).sum::<u32>() * 10 + world.club(id).map(|c| u32::from(c.reputation)).unwrap_or(0) / 10
+fn club_senior_stats(world: &World, id: Id) -> (u32, u8, i64) {
+    let mut abilities: Vec<u32> = Vec::with_capacity(32);
+    let mut squad_value: i64 = 0;
+    for p in world.squad(id) {
+        if p.squad == SquadRole::Senior {
+            abilities.push(u32::from(p.ability));
+            squad_value += p.value;
+        }
+    }
+    abilities.sort_unstable_by(|x, y| y.cmp(x));
+    let rank_strength = abilities.iter().take(14).sum::<u32>() * 10 + world.club(id).map(|c| u32::from(c.reputation)).unwrap_or(0) / 10;
+    let top_n = abilities.len().min(16);
+    let squad_strength = if top_n == 0 { 0 } else { (abilities.iter().take(top_n).sum::<u32>() / top_n as u32) as u8 };
+    (rank_strength, squad_strength, squad_value)
 }
 
 fn expectation(pos: u8, size: usize) -> String {
@@ -258,44 +270,53 @@ fn expectation(pos: u8, size: usize) -> String {
 
 /// Clubs that can be taken over, in the given (playable) leagues.
 pub fn club_choices(world: &World, leagues: &[Id]) -> Vec<ClubChoice> {
-    let mut out = Vec::new();
-    for comp in world.competitions.iter().filter(|c| c.kind == CompetitionKind::League && c.playable && leagues.contains(&c.id)) {
-        let mut ranked: Vec<(Id, u32)> = comp.club_ids.iter().map(|&id| (id, strength(world, id))).collect();
-        ranked.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
-        for (i, (id, _)) in ranked.iter().enumerate() {
-            let Some(c) = world.club(*id) else { continue };
-            let mut abilities: Vec<u32> = world.squad(c.id).filter(|p| p.squad == SquadRole::Senior).map(|p| u32::from(p.ability)).collect();
-            abilities.sort_unstable_by(|a, b| b.cmp(a));
-            let top: Vec<u32> = abilities.into_iter().take(16).collect();
-            let squad_value: i64 = world.squad(c.id).filter(|p| p.squad == SquadRole::Senior).map(|p| p.value).sum();
-            let stadium = world.stadium(c.stadium_id);
-            let pos = i as u8 + 1;
-            out.push(ClubChoice {
-                id: c.id,
-                name: c.name.clone(),
-                town: c.town.clone(),
-                kit: super::view::kit(world, c.id, false),
-                competition_id: comp.id,
-                competition: comp.name.clone(),
-                nation_name: world.nation_name(&comp.nation),
-                tier: c.tier,
-                reputation: c.reputation,
-                stadium: stadium.map(|s| s.name.clone()).unwrap_or_default(),
-                capacity: stadium.map(|s| s.capacity).unwrap_or(0),
-                squad_strength: if top.is_empty() { 0 } else { (top.iter().sum::<u32>() / top.len() as u32) as u8 },
-                squad_value,
-                balance: c.finances.balance,
-                transfer_budget: c.finances.transfer_budget,
-                wage_budget: c.finances.wage_budget_weekly,
-                expected_position: pos,
-                league_size: comp.club_ids.len(),
-                expectation: expectation(pos, comp.club_ids.len()),
-                owner_wealth: world.owner(c.owner_id).map(|o| o.wealth).unwrap_or(0),
-                price: (squad_value + i64::from(c.fan_base) * 400 + c.finances.balance.max(0)) / 100_000 * 100_000,
-            });
+    use std::collections::HashMap;
+    crate::model::squad_index::with(world, || {
+        let stadiums: HashMap<Id, (&str, u32)> = world.stadiums.iter().map(|s| (s.id, (s.name.as_str(), s.capacity))).collect();
+        let owners: HashMap<Id, i64> = world.owners.iter().map(|o| (o.id, o.wealth)).collect();
+        let mut out = Vec::new();
+        for comp in world.competitions.iter().filter(|c| c.kind == CompetitionKind::League && c.playable && leagues.contains(&c.id)) {
+            let nation_name = world.nation_name(&comp.nation);
+            let mut ranked: Vec<(Id, u32, u8, i64)> = comp
+                .club_ids
+                .iter()
+                .map(|&id| {
+                    let (rank_strength, squad_strength, squad_value) = club_senior_stats(world, id);
+                    (id, rank_strength, squad_strength, squad_value)
+                })
+                .collect();
+            ranked.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
+            for (i, (id, _, squad_strength, squad_value)) in ranked.iter().enumerate() {
+                let Some(c) = world.club(*id) else { continue };
+                let (stadium, capacity) = stadiums.get(&c.stadium_id).copied().unwrap_or(("", 0));
+                let pos = i as u8 + 1;
+                out.push(ClubChoice {
+                    id: c.id,
+                    name: c.name.clone(),
+                    town: c.town.clone(),
+                    kit: super::view::kit(world, c.id, false),
+                    competition_id: comp.id,
+                    competition: comp.name.clone(),
+                    nation_name: nation_name.clone(),
+                    tier: c.tier,
+                    reputation: c.reputation,
+                    stadium: stadium.to_string(),
+                    capacity,
+                    squad_strength: *squad_strength,
+                    squad_value: *squad_value,
+                    balance: c.finances.balance,
+                    transfer_budget: c.finances.transfer_budget,
+                    wage_budget: c.finances.wage_budget_weekly,
+                    expected_position: pos,
+                    league_size: comp.club_ids.len(),
+                    expectation: expectation(pos, comp.club_ids.len()),
+                    owner_wealth: owners.get(&c.owner_id).copied().unwrap_or(0),
+                    price: (*squad_value + i64::from(c.fan_base) * 400 + c.finances.balance.max(0)) / 100_000 * 100_000,
+                });
+            }
         }
-    }
-    out
+        out
+    })
 }
 
 // ------------------------------------------------------------ My Profile

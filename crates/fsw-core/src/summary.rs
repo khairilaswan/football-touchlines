@@ -69,35 +69,50 @@ pub fn club_rows(world: &World, competition_id: Id) -> Vec<ClubRow> {
     let Some(comp) = world.competition(competition_id) else {
         return Vec::new();
     };
-    let mut rows: Vec<ClubRow> = comp
-        .club_ids
-        .iter()
-        .filter_map(|id| world.club(*id))
-        .map(|c| {
-            let seniors: Vec<&Player> = world.squad(c.id).filter(|p| p.squad == SquadRole::Senior).collect();
-            let mut abilities: Vec<u8> = seniors.iter().map(|p| p.ability).collect();
-            abilities.sort_unstable_by(|a, b| b.cmp(a));
-            let top: Vec<u32> = abilities.iter().take(16).map(|a| u32::from(*a)).collect();
-            let stadium = world.stadium(c.stadium_id);
-            ClubRow {
-                id: c.id,
-                name: c.name.clone(),
-                code: c.code.clone(),
-                town: c.town.clone(),
-                region: c.region.clone(),
-                reputation: c.reputation,
-                stadium: stadium.map(|s| s.name.clone()).unwrap_or_default(),
-                capacity: stadium.map(|s| s.capacity).unwrap_or(0),
-                average_ability: if top.is_empty() { 0 } else { (top.iter().sum::<u32>() / top.len() as u32) as u8 },
-                squad_value: seniors.iter().map(|p| p.value).sum(),
-                colours: [c.home_kit.primary.clone(), c.home_kit.secondary.clone()],
-                crest: crate::model::crest_seed32(c.crest_seed),
-                pattern: c.home_kit.pattern,
-            }
-        })
-        .collect();
-    rows.sort_by(|a, b| b.reputation.cmp(&a.reputation).then(a.name.cmp(&b.name)));
-    rows
+    crate::model::squad_index::with(world, || {
+        let stadiums: std::collections::HashMap<Id, (&str, u32)> =
+            world.stadiums.iter().map(|s| (s.id, (s.name.as_str(), s.capacity))).collect();
+        let mut rows: Vec<ClubRow> = comp
+            .club_ids
+            .iter()
+            .filter_map(|id| world.club(*id))
+            .map(|c| {
+                let mut abilities: Vec<u8> = Vec::with_capacity(32);
+                let mut squad_value: i64 = 0;
+                for p in world.squad(c.id) {
+                    if p.squad == SquadRole::Senior {
+                        abilities.push(p.ability);
+                        squad_value += p.value;
+                    }
+                }
+                abilities.sort_unstable_by(|a, b| b.cmp(a));
+                let top_n = abilities.len().min(16);
+                let avg = if top_n == 0 {
+                    0
+                } else {
+                    (abilities.iter().take(top_n).map(|a| u32::from(*a)).sum::<u32>() / top_n as u32) as u8
+                };
+                let (stadium, capacity) = stadiums.get(&c.stadium_id).copied().unwrap_or(("", 0));
+                ClubRow {
+                    id: c.id,
+                    name: c.name.clone(),
+                    code: c.code.clone(),
+                    town: c.town.clone(),
+                    region: c.region.clone(),
+                    reputation: c.reputation,
+                    stadium: stadium.to_string(),
+                    capacity,
+                    average_ability: avg,
+                    squad_value,
+                    colours: [c.home_kit.primary.clone(), c.home_kit.secondary.clone()],
+                    crest: crate::model::crest_seed32(c.crest_seed),
+                    pattern: c.home_kit.pattern,
+                }
+            })
+            .collect();
+        rows.sort_by(|a, b| b.reputation.cmp(&a.reputation).then(a.name.cmp(&b.name)));
+        rows
+    })
 }
 
 #[derive(Debug, Clone, Serialize)]

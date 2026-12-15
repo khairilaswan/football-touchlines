@@ -121,9 +121,9 @@ fn scope(s: PortraitScope) -> Scope {
 
 /// The specs to draw for the loaded world, own club first, and the world seed.
 fn specs(state: &AppState, s: Scope) -> Result<(u64, Vec<PortraitSpec>), String> {
-    let w = state.world.lock().map_err(|e| e.to_string())?;
+    let w = state.world.read().map_err(|e| e.to_string())?;
     let world = w.as_ref().ok_or("No world is loaded")?;
-    let club = state.career.lock().map_err(|e| e.to_string())?.as_ref().map(|c| c.club_id);
+    let club = state.career.read().map_err(|e| e.to_string())?.as_ref().map(|c| c.club_id);
     let list = portrait::queue(world, club, s).into_iter().filter_map(|who| portrait::spec(world, who)).collect();
     Ok((world.meta.seed, list))
 }
@@ -318,7 +318,7 @@ pub async fn image_delete(p: State<'_, PortraitState>, app: State<'_, AppState>,
 #[tauri::command(async)]
 pub fn portrait_get(p: State<PortraitState>, app: State<AppState>, subject: Subject) -> Result<Option<String>, String> {
     let (seed, spec) = {
-        let w = app.world.lock().map_err(|e| e.to_string())?;
+        let w = app.world.read().map_err(|e| e.to_string())?;
         let world = w.as_ref().ok_or("No world is loaded")?;
         (world.meta.seed, portrait::spec(world, subject))
     };
@@ -434,7 +434,7 @@ pub fn portraits_start(
             if !running.load(Ordering::SeqCst) {
                 break;
             }
-            let current_seed = app.world.lock().ok().and_then(|w| w.as_ref().map(|x| x.meta.seed));
+            let current_seed = app.world.read().ok().and_then(|w| w.as_ref().map(|x| x.meta.seed));
             if current_seed != Some(seed) {
                 break;
             }

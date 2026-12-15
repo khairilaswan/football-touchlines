@@ -782,26 +782,32 @@ pub fn similar(world: &World, career: &Career, player_id: Id, mode: SimilarMode)
     let nm = norm(&me);
     let names = Attributes::NAMES;
     let mask: Vec<bool> = names.iter().map(|n| Attributes::is_goalkeeping(n) == keeper).collect();
-    let mut scored: Vec<(f64, &Player)> = world
-        .players
-        .iter()
-        .filter(|q| q.id != player_id && q.club_id != Some(career.club_id))
-        .filter(|q| q.position == p.position || q.other_positions.contains(&p.position))
-        .filter(|q| match mode {
-            SimilarMode::Any => true,
-            SimilarMode::Cheaper => q.value < value,
-            SimilarMode::Younger => world.age(&q.person) < age,
-        })
-        .filter(|q| recruit::knowledge(world, career, q) >= 10)
-        .map(|q| {
-            let v = recruit::seen_attributes(world, career, q).values();
-            let dot: f64 = me.iter().zip(v.iter()).zip(mask.iter()).filter(|(_, m)| **m).map(|((a, b), _)| f64::from(*a) * f64::from(*b)).sum();
-            let level_gap = (f64::from(q.ability) - f64::from(p.ability)).abs() / 100.0;
-            (dot / (nm * norm(&v)) - level_gap * 0.5, q)
-        })
-        .collect();
-    scored.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal).then(a.1.id.cmp(&b.1.id)));
-    Ok(scored.into_iter().take(15).map(|(_, q)| recruit::report_row(world, career, q)).collect())
+    crate::model::squad_index::with(world, || {
+        let ctx = recruit::EstimateCtx::new(world, career);
+        let mut scored: Vec<(f64, &Player)> = world
+            .players
+            .iter()
+            .filter(|q| q.id != player_id && q.club_id != Some(career.club_id))
+            .filter(|q| q.position == p.position || q.other_positions.contains(&p.position))
+            .filter(|q| match mode {
+                SimilarMode::Any => true,
+                SimilarMode::Cheaper => q.value < value,
+                SimilarMode::Younger => world.age(&q.person) < age,
+            })
+            .filter_map(|q| {
+                let k = ctx.knowledge(career, q);
+                if k < 10 {
+                    return None;
+                }
+                let v = ctx.seen_attributes_with(q, k).values();
+                let dot: f64 = me.iter().zip(v.iter()).zip(mask.iter()).filter(|(_, m)| **m).map(|((a, b), _)| f64::from(*a) * f64::from(*b)).sum();
+                let level_gap = (f64::from(q.ability) - f64::from(p.ability)).abs() / 100.0;
+                Some((dot / (nm * norm(&v)) - level_gap * 0.5, q))
+            })
+            .collect();
+        scored.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal).then(a.1.id.cmp(&b.1.id)));
+        Ok(scored.into_iter().take(15).map(|(_, q)| ctx.report_row(world, career, q)).collect())
+    })
 }
 
 // ---------------------------------------------------------------- compare
@@ -822,62 +828,72 @@ pub struct CompareRow {
 
 /// Players side by side, with your best player in the first one's position.
 pub fn compare(world: &World, career: &Career, ids: &[Id]) -> Result<Vec<CompareRow>, String> {
-    let mut list: Vec<Id> = ids.iter().copied().take(4).collect();
-    let first = list.first().and_then(|id| world.player(*id)).ok_or("pick a player")?;
-    if first.club_id != Some(career.club_id) {
-        if let Some(mine) = world.squad(career.club_id).filter(|q| q.position == first.position).max_by_key(|q| (q.ability, q.id)) {
-            if !list.contains(&mine.id) {
-                list.push(mine.id);
+    crate::model::squad_index::with(world, || {
+        let ctx = recruit::EstimateCtx::new(world, career);
+        let mut list: Vec<Id> = ids.iter().copied().take(4).collect();
+        let first = list.first().and_then(|id| world.player(*id)).ok_or("pick a player")?;
+        if first.club_id != Some(career.club_id) {
+            if let Some(mine) = world.squad(career.club_id).filter(|q| q.position == first.position).max_by_key(|q| (q.ability, q.id)) {
+                if !list.contains(&mine.id) {
+                    list.push(mine.id);
+                }
             }
         }
-    }
-    let names = Attributes::NAMES;
-    let mut out = Vec::new();
-    for id in list {
-        let Some(p) = world.player(id) else { continue };
-        let keeper = p.position == Position::GK;
-        let seen = recruit::seen_attributes(world, career, p).values();
-        let exact = recruit::attribute_ranges(world, career, p).is_none();
-        let attributes = names
-            .iter()
-            .zip(seen.iter())
-            .filter(|(n, _)| Attributes::is_goalkeeping(n) == keeper && **n != "eccentricity" && **n != "tendency_to_punch")
-            .map(|(n, v)| (n.to_string(), *v, exact))
-            .take(if keeper { 12 } else { 34 })
-            .collect();
-        let lines: Vec<&super::super::StatLine> = career.season.stats.values().filter_map(|m| m.get(&id)).collect();
-        out.push(CompareRow {
-            row: recruit::report_row(world, career, p),
-            own: p.club_id == Some(career.club_id),
-            attributes,
-            rec: opinion::headline(career, id).map(|o| o.rec.label()),
-            wage: p.contract.as_ref().map(|c| c.wage_weekly).unwrap_or(0),
-            minutes: lines.iter().map(|l| l.minutes).sum(),
-            apps: lines.iter().map(|l| l.apps).sum(),
-            goals: lines.iter().map(|l| l.goals).sum(),
-            assists: lines.iter().map(|l| l.assists).sum(),
-        });
-    }
-    let _ = level(world, career);
-    Ok(out)
+        let names = Attributes::NAMES;
+        let mut out = Vec::new();
+        for id in list {
+            let Some(p) = world.player(id) else { continue };
+            let keeper = p.position == Position::GK;
+            let k = ctx.knowledge(career, p);
+            let seen = ctx.seen_attributes_with(p, k).values();
+            let exact = k >= recruit::KNOWN();
+            let attributes = names
+                .iter()
+                .zip(seen.iter())
+                .filter(|(n, _)| Attributes::is_goalkeeping(n) == keeper && **n != "eccentricity" && **n != "tendency_to_punch")
+                .map(|(n, v)| (n.to_string(), *v, exact))
+                .take(if keeper { 12 } else { 34 })
+                .collect();
+            let lines: Vec<&super::super::StatLine> = career.season.stats.values().filter_map(|m| m.get(&id)).collect();
+            out.push(CompareRow {
+                row: ctx.report_row(world, career, p),
+                own: p.club_id == Some(career.club_id),
+                attributes,
+                rec: opinion::headline(career, id).map(|o| o.rec.label()),
+                wage: p.contract.as_ref().map(|c| c.wage_weekly).unwrap_or(0),
+                minutes: lines.iter().map(|l| l.minutes).sum(),
+                apps: lines.iter().map(|l| l.apps).sum(),
+                goals: lines.iter().map(|l| l.goals).sum(),
+                assists: lines.iter().map(|l| l.assists).sum(),
+            });
+        }
+        Ok(out)
+    })
 }
 
 /// Players whose contracts end within six months (and free agents), best
 /// fits first.
 pub fn radar(world: &World, career: &Career) -> Vec<recruit::ReportRow> {
-    let today = career.date;
-    let lvl = level(world, career);
-    let mut v: Vec<&Player> = world
-        .players
-        .iter()
-        .filter(|p| p.club_id != Some(career.club_id) && !career.scouting.ignored.contains(&p.id))
-        .filter(|p| p.contract.as_ref().is_none_or(|c| today.days_until(c.expires) <= 183) && p.loan.is_none())
-        .filter(|p| f64::from(p.ability) >= lvl - 10.0 || (world.age(&p.person) <= 21 && f64::from(p.hidden.potential) >= lvl - 2.0))
-        .filter(|p| recruit::knowledge(world, career, p) >= 10)
-        .collect();
-    v.sort_by_key(|p| std::cmp::Reverse((u16::from(recruit::knowledge(world, career, p)) / 20, p.ability, p.id)));
-    let mut rows: Vec<recruit::ReportRow> = v.into_iter().take(120).map(|p| recruit::report_row(world, career, p)).collect();
-    rows.sort_by(|a, b| (b.current_stars + b.potential_stars).cmp(&(a.current_stars + a.potential_stars)).then(a.player.id.cmp(&b.player.id)));
-    rows.truncate(60);
-    rows
+    crate::model::squad_index::with(world, || {
+        let ctx = recruit::EstimateCtx::new(world, career);
+        let today = career.date;
+        let lvl = ctx.squad_level;
+        let ignored: std::collections::HashSet<Id> = career.scouting.ignored.iter().copied().collect();
+        let mut v: Vec<(u8, &Player)> = world
+            .players
+            .iter()
+            .filter(|p| p.club_id != Some(career.club_id) && !ignored.contains(&p.id))
+            .filter(|p| p.contract.as_ref().is_none_or(|c| today.days_until(c.expires) <= 183) && p.loan.is_none())
+            .filter(|p| f64::from(p.ability) >= lvl - 10.0 || (world.age(&p.person) <= 21 && f64::from(p.hidden.potential) >= lvl - 2.0))
+            .filter_map(|p| {
+                let k = ctx.knowledge(career, p);
+                (k >= 10).then_some((k, p))
+            })
+            .collect();
+        v.sort_unstable_by_key(|(k, p)| std::cmp::Reverse((u16::from(*k) / 20, p.ability, p.id)));
+        let mut rows: Vec<recruit::ReportRow> = v.into_iter().take(120).map(|(_, p)| ctx.report_row(world, career, p)).collect();
+        rows.sort_by(|a, b| (b.current_stars + b.potential_stars).cmp(&(a.current_stars + a.potential_stars)).then(a.player.id.cmp(&b.player.id)));
+        rows.truncate(60);
+        rows
+    })
 }

@@ -239,8 +239,8 @@ pub fn lab_open(
     stop_everything(&state);
     let (world, career, info) = match source.as_str() {
         "game" => {
-            let w = game.world.lock().map_err(|e| e.to_string())?;
-            let c = game.career.lock().map_err(|e| e.to_string())?;
+            let w = game.world.read().map_err(|e| e.to_string())?;
+            let c = game.career.read().map_err(|e| e.to_string())?;
             let world = w.as_ref().ok_or("No game is open. Open a save or start a lab world instead.")?.clone();
             match c.as_ref() {
                 Some(career) => {
@@ -1378,7 +1378,7 @@ pub struct ApplyPreview {
 }
 
 fn game_target(game: &State<AppState>) -> Result<(Option<String>, bool), String> {
-    let career = game.career.lock().map_err(|e| e.to_string())?.is_some();
+    let career = game.career.read().map_err(|e| e.to_string())?.is_some();
     let p = if career { game.career_path.lock().map_err(|e| e.to_string())?.clone() } else { game.world_path.lock().map_err(|e| e.to_string())?.clone() };
     Ok((p.map(|p| p.display().to_string()), career))
 }
@@ -1407,8 +1407,8 @@ fn preview_for(state: &State<LabState>, game: &State<AppState>, req: &ApplyReque
                     p.allowed = false;
                     p.problem = Some("Open the lab on your running career to add tactics to it.".into());
                 } else {
-                    let w = game.world.lock().map_err(|e| e.to_string())?;
-                    let c = game.career.lock().map_err(|e| e.to_string())?;
+                    let w = game.world.read().map_err(|e| e.to_string())?;
+                    let c = game.career.read().map_err(|e| e.to_string())?;
                     let (Some(world), Some(career)) = (w.as_ref(), c.as_ref()) else { return Err("No career is running.".into()) };
                     let tp = apply::preview_tactic(world, career, lab.setup.side(t), req.name.as_deref().unwrap_or("Lab tactic"));
                     p.allowed = tp.allowed;
@@ -1422,7 +1422,7 @@ fn preview_for(state: &State<LabState>, game: &State<AppState>, req: &ApplyReque
                     p.allowed = false;
                     p.problem = Some("Open the lab on the game's own world to change its players.".into());
                 } else {
-                    let w = game.world.lock().map_err(|e| e.to_string())?;
+                    let w = game.world.read().map_err(|e| e.to_string())?;
                     let world = w.as_ref().ok_or("No world is open.")?;
                     let pool = Pool { world, extras: &lab.extras.players };
                     let pp = apply::preview_players(pool, &[&lab.setup.home, &lab.setup.away]);
@@ -1540,10 +1540,10 @@ pub fn lab_apply(
                 copy.display().to_string()
             };
             let (undo, warnings) = {
-                let mut w = game.world.lock().map_err(|e| e.to_string())?;
+                let mut w = game.world.write().map_err(|e| e.to_string())?;
                 let world = w.as_mut().ok_or("No world is open.")?;
                 let out = apply::apply_players(world, &game.pack, &changes)?;
-                if let Some(c) = game.career.lock().map_err(|e| e.to_string())?.as_mut() {
+                if let Some(c) = game.career.write().map_err(|e| e.to_string())?.as_mut() {
                     c.editor_used = true;
                 }
                 out
@@ -1575,8 +1575,8 @@ fn save_game(game: &State<AppState>, in_career: bool) -> Result<(), String> {
 /// After the game's players change, the lab takes a fresh copy and drops
 /// edits that are now the players' own values.
 fn refresh_world(state: &State<LabState>, game: &State<AppState>) -> Result<LabView, String> {
-    let world = game.world.lock().map_err(|e| e.to_string())?.clone().ok_or("No world is open.")?;
-    let career = game.career.lock().map_err(|e| e.to_string())?.clone();
+    let world = game.world.read().map_err(|e| e.to_string())?.clone().ok_or("No world is open.")?;
+    let career = game.career.read().map_err(|e| e.to_string())?.clone();
     state.with(|lab| {
         for t in 0..2 {
             let s = lab.setup.side_mut(t);
@@ -1634,7 +1634,7 @@ pub fn lab_undo(app: AppHandle, state: State<LabState>, game: State<AppState>, t
                 return Err("Open the career or database this was done in to undo it.".into());
             }
             let (done, skipped) = {
-                let mut w = game.world.lock().map_err(|e| e.to_string())?;
+                let mut w = game.world.write().map_err(|e| e.to_string())?;
                 let world = w.as_mut().ok_or("No world is open.")?;
                 apply::undo_players(world, undo)
             };

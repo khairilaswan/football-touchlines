@@ -3,6 +3,7 @@
 //! Tracks lock contention (`with_career`, `with_world`), autosave clone/write
 //! overhead, and hot commands without touching disk or slowing down normal play.
 
+use std::borrow::Cow;
 use std::collections::{HashMap, VecDeque};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
@@ -52,7 +53,7 @@ impl StatBucket {
 }
 
 struct SlowEntry {
-    name: &'static str,
+    name: Cow<'static, str>,
     duration_us: u64,
     wait_us: Option<u64>,
     detail: Option<String>,
@@ -61,7 +62,7 @@ struct SlowEntry {
 
 struct PerfStore {
     started: Instant,
-    stats: HashMap<&'static str, StatBucket>,
+    stats: HashMap<Cow<'static, str>, StatBucket>,
     recent_slow: VecDeque<SlowEntry>,
 }
 
@@ -76,24 +77,37 @@ fn store() -> &'static Mutex<PerfStore> {
     STORE.get_or_init(|| Mutex::new(PerfStore::new()))
 }
 
-/// Records a completed backend span. Fast O(1) push into a fixed-size ring.
+/// Records a completed backend span with a static name.
 pub(crate) fn record(name: &'static str, dur: Duration, wait: Option<Duration>, detail: Option<String>) {
+    record_named(Cow::Borrowed(name), dur, wait, detail);
+}
+
+/// Records a completed backend span with a static or owned label (e.g. `cmd.<name>`).
+pub(crate) fn record_named(name: impl Into<Cow<'static, str>>, dur: Duration, wait: Option<Duration>, detail: Option<String>) {
+    let key: Cow<'static, str> = name.into();
     let us = dur.as_micros().min(u64::MAX as u128) as u64;
     let wait_us = wait.map(|w| w.as_micros().min(u64::MAX as u128) as u64);
     if let Ok(mut s) = store().lock() {
-        s.stats.entry(name).or_insert_with(StatBucket::new).push(us);
-        if us >= SLOW_DUR_US || wait_us.is_some_and(|w| w >= SLOW_WAIT_US) {
+        let is_slow = us >= SLOW_DUR_US || wait_us.is_some_and(|w| w >= SLOW_WAIT_US);
+        if let Some(bucket) = s.stats.get_mut(key.as_ref()) {
+            bucket.push(us);
+        } else {
+            let mut bucket = StatBucket::new();
+            bucket.push(us);
+            s.stats.insert(key.clone(), bucket);
+        }
+        if is_slow {
             if s.recent_slow.len() >= SLOW_CAP {
                 s.recent_slow.pop_front();
             }
-            s.recent_slow.push_back(SlowEntry { name, duration_us: us, wait_us, detail, at: Instant::now() });
+            s.recent_slow.push_back(SlowEntry { name: key, duration_us: us, wait_us, detail, at: Instant::now() });
         }
     }
 }
 
 #[derive(Serialize)]
 pub struct RustStat {
-    name: &'static str,
+    name: String,
     count: u64,
     total_ms: f64,
     avg_ms: f64,
@@ -104,7 +118,7 @@ pub struct RustStat {
 
 #[derive(Serialize)]
 pub struct RustSlowEvent {
-    name: &'static str,
+    name: String,
     duration_ms: f64,
     wait_ms: Option<f64>,
     detail: Option<String>,
@@ -129,8 +143,8 @@ pub fn perf_snapshot() -> Result<PerfSnapshot, String> {
     let mut stats: Vec<RustStat> = s
         .stats
         .iter()
-        .map(|(&name, b)| RustStat {
-            name,
+        .map(|(name, b)| RustStat {
+            name: name.as_ref().to_string(),
             count: b.count,
             total_ms: us_to_ms(b.total_us),
             avg_ms: if b.count > 0 { us_to_ms(b.total_us) / (b.count as f64) } else { 0.0 },
@@ -146,7 +160,7 @@ pub fn perf_snapshot() -> Result<PerfSnapshot, String> {
         .iter()
         .rev()
         .map(|e| RustSlowEvent {
-            name: e.name,
+            name: e.name.as_ref().to_string(),
             duration_ms: us_to_ms(e.duration_us),
             wait_ms: e.wait_us.map(us_to_ms),
             detail: e.detail.clone(),

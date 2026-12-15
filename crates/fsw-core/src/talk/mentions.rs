@@ -5,7 +5,7 @@
 //! is what the player sees; the target after it is what the rules use.
 
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use super::{name, position_word, role_text, staff_word, Who};
 use crate::career::Career;
@@ -410,68 +410,123 @@ pub struct NameRef {
     pub local: bool,
 }
 
+fn push_unique_alias(aliases: &mut Vec<String>, candidate: &str) {
+    let trimmed = candidate.trim();
+    if trimmed.is_empty() {
+        return;
+    }
+    if !aliases.iter().any(|existing| existing == trimmed) {
+        aliases.push(trimmed.to_owned());
+    }
+}
+
 fn person_names(person: &Person, kind: MentionKind, id: Id, detail: String, local: bool) -> NameRef {
-    let mut aliases = person.aliases.clone();
-    aliases.extend([person.first_name.clone(), person.last_name.clone()]);
+    let mut aliases = Vec::with_capacity(person.aliases.len() + 3);
+    for a in &person.aliases {
+        push_unique_alias(&mut aliases, a);
+    }
+    push_unique_alias(&mut aliases, &person.first_name);
+    push_unique_alias(&mut aliases, &person.last_name);
     if let Some(first) = person.first_name.split_whitespace().next() {
-        aliases.push(first.to_owned());
+        push_unique_alias(&mut aliases, first);
         if let Some(initial) = first.chars().next().filter(|_| !person.last_name.is_empty()) {
-            aliases.push(format!("{initial} {}", person.last_name));
+            let init = format!("{initial} {}", person.last_name);
+            push_unique_alias(&mut aliases, &init);
         }
     }
     NameRef { name: person.full_name(), kind, id, detail, aliases, code: None, local }
 }
 
 /// The current world's name directory, including duplicate names for disambiguation.
+/// On large worlds (>8,000 players), scopes remote low-tier players/staff to
+/// active leagues, the user's nation, top-tier clubs, global stars, and
+/// everyone referenced in scouting, market or talk state so IPC payloads and
+/// client indexing stay fast without missing any relevant mention.
 pub fn names(world: &World, career: &Career) -> Vec<NameRef> {
-    let clubs: HashMap<_, _> = world.clubs.iter().map(|c| (c.id, c.name.as_str())).collect();
+    let clubs: HashMap<Id, &crate::model::Club> = world.clubs.iter().map(|c| (c.id, c)).collect();
+    let competitions: HashMap<Id, &str> = world.competitions.iter().map(|c| (c.id, c.name.as_str())).collect();
+    let owner_club: HashMap<Id, (Id, &str)> = world.clubs.iter().map(|c| (c.owner_id, (c.id, c.name.as_str()))).collect();
+    let agencies: HashMap<Id, &str> = world.agencies.iter().map(|g| (g.id, g.name.as_str())).collect();
+    let outlets: HashMap<Id, &str> = world.media_outlets.iter().map(|o| (o.id, o.name.as_str())).collect();
+
     let home = Some(career.club_id);
-    let mut out = Vec::new();
-    for p in &world.players {
-        let position = position_word(p.position);
-        let detail = match p.club_id.and_then(|id| clubs.get(&id)) {
-            Some(club) => format!("{position} at {club}"),
-            None => format!("{position} without a club"),
+    let home_nation = clubs.get(&career.club_id).map(|c| c.nation.as_str());
+
+    let scoped = world.players.len() > 8_000;
+    let mut relevant_clubs: HashSet<Id> = HashSet::new();
+    let mut relevant_players: HashSet<Id> = HashSet::new();
+    let mut relevant_staff: HashSet<Id> = HashSet::new();
+    let mut relevant_owners: HashSet<Id> = HashSet::new();
+
+    if scoped {
+        let active_leagues: HashSet<Id> = career.active_leagues.iter().copied().collect();
+        relevant_clubs.insert(career.club_id);
+        for c in &world.clubs {
+            if c.tier <= 1
+                || (!active_leagues.is_empty() && active_leagues.contains(&c.competition_id))
+                || home_nation.is_some_and(|n| c.nation == n)
+            {
+                relevant_clubs.insert(c.id);
+            }
+        }
+        for &id in &career.market.shortlist {
+            relevant_players.insert(id);
+        }
+        for d in &career.market.deals {
+            relevant_players.insert(d.player_id);
+        }
+        for n in &career.market.news {
+            relevant_players.insert(n.player_id);
+        }
+        for r in &career.recruit.reports {
+            relevant_players.insert(r.player_id);
+        }
+        for o in &career.scouting.opinions {
+            relevant_players.insert(o.player);
+        }
+        let mut mark_who = |w: Who| match w {
+            Who::Player(id) => {
+                relevant_players.insert(id);
+            }
+            Who::Staff(id) => {
+                relevant_staff.insert(id);
+            }
+            Who::Owner(id) => {
+                relevant_owners.insert(id);
+            }
+            _ => {}
         };
-        out.push(person_names(&p.person, MentionKind::Player, p.id, detail, p.club_id == home));
+        for cv in &career.talk.conversations {
+            mark_who(cv.with);
+        }
+        for ng in &career.talk.negotiations {
+            relevant_players.insert(ng.player);
+            mark_who(ng.rep);
+        }
     }
-    for s in &world.staff {
-        let club = s.club_id.and_then(|id| clubs.get(&id)).copied().unwrap_or("no club");
-        let detail = format!("{} at {club}", staff_word(s.role));
-        out.push(person_names(&s.person, MentionKind::Staff, s.id, detail, s.club_id == home));
-    }
+
+    let mut out = Vec::with_capacity(if scoped { 16_000 } else { world.players.len() + world.clubs.len() + world.staff.len() + 256 });
+
+    // Emit clubs and nations early so they are available in the very first client indexing slice.
     for c in &world.clubs {
-        let competition = world.competition(c.competition_id).map(|comp| comp.name.as_str()).unwrap_or("");
+        let competition = competitions.get(&c.competition_id).copied().unwrap_or("");
         let detail = if competition.is_empty() { c.town.clone() } else { format!("{competition} · {}", c.town) };
+        let mut aliases = Vec::with_capacity(3);
+        push_unique_alias(&mut aliases, &c.short_name);
+        push_unique_alias(&mut aliases, &c.nickname);
+        if let Some(stripped) = c.nickname.strip_prefix("The ") {
+            push_unique_alias(&mut aliases, stripped);
+        }
         out.push(NameRef {
             name: c.name.clone(),
             kind: MentionKind::Club,
             id: c.id,
             detail,
-            aliases: vec![c.short_name.clone(), c.nickname.clone(), c.nickname.strip_prefix("The ").unwrap_or(&c.nickname).to_owned()],
+            aliases,
             code: Some(c.code.clone()),
             local: Some(c.id) == home,
         });
     }
-    let mine = world.club(career.club_id).map(|c| c.owner_id).filter(|_| career.seat.owner);
-    for o in &world.owners {
-        // When the player owns the club, its owner is the player, not someone to link.
-        if Some(o.id) == mine {
-            continue;
-        }
-        let who = Who::Owner(o.id);
-        out.push(person_names(&o.person, MentionKind::Owner, o.id, role_text(world, career, who), super::club_of(world, career, who) == home));
-    }
-    for a in &world.agents {
-        out.push(person_names(&a.person, MentionKind::Agent, a.id, role_text(world, career, Who::Agent(a.id)), false));
-    }
-    for j in &world.journalists {
-        out.push(person_names(&j.person, MentionKind::Journalist, j.id, role_text(world, career, Who::Journalist(j.id)), false));
-    }
-    for r in &world.referees {
-        out.push(person_names(&r.person, MentionKind::Referee, r.id, "Referee".into(), false));
-    }
-    let home_nation = world.club(career.club_id).map(|c| c.nation.clone());
     for n in &world.nations {
         out.push(NameRef {
             name: n.name.clone(),
@@ -480,8 +535,62 @@ pub fn names(world: &World, career: &Career) -> Vec<NameRef> {
             detail: "Nation".into(),
             aliases: Vec::new(),
             code: Some(n.code.clone()),
-            local: home_nation.as_deref() == Some(n.code.as_str()),
+            local: home_nation == Some(n.code.as_str()),
         });
+    }
+
+    for p in &world.players {
+        let local = p.club_id == home;
+        if scoped
+            && !local
+            && p.ability < 72
+            && !relevant_players.contains(&p.id)
+            && !p.club_id.is_some_and(|cid| relevant_clubs.contains(&cid))
+        {
+            continue;
+        }
+        let position = position_word(p.position);
+        let detail = match p.club_id.and_then(|id| clubs.get(&id)) {
+            Some(club) => format!("{position} at {}", club.name),
+            None => format!("{position} without a club"),
+        };
+        out.push(person_names(&p.person, MentionKind::Player, p.id, detail, local));
+    }
+    for s in &world.staff {
+        let local = s.club_id == home;
+        if scoped && !local && !relevant_staff.contains(&s.id) && !s.club_id.is_some_and(|cid| relevant_clubs.contains(&cid)) {
+            continue;
+        }
+        let club = s.club_id.and_then(|id| clubs.get(&id)).map(|c| c.name.as_str()).unwrap_or("no club");
+        let detail = format!("{} at {club}", staff_word(s.role));
+        out.push(person_names(&s.person, MentionKind::Staff, s.id, detail, local));
+    }
+    let mine = clubs.get(&career.club_id).map(|c| c.owner_id).filter(|_| career.seat.owner);
+    for o in &world.owners {
+        // When the player owns the club, its owner is the player, not someone to link.
+        if Some(o.id) == mine {
+            continue;
+        }
+        let club = owner_club.get(&o.id).copied();
+        let local = club.map(|(cid, _)| cid) == home;
+        if scoped && !local && !relevant_owners.contains(&o.id) && !club.is_some_and(|(cid, _)| relevant_clubs.contains(&cid)) {
+            continue;
+        }
+        let detail = format!("owner of {}", club.map(|(_, name)| name).unwrap_or("a club"));
+        out.push(person_names(&o.person, MentionKind::Owner, o.id, detail, local));
+    }
+    for a in &world.agents {
+        let agency = agencies.get(&a.agency_id).copied().unwrap_or("a small agency");
+        let detail = format!("players' agent at {agency}");
+        out.push(person_names(&a.person, MentionKind::Agent, a.id, detail, false));
+    }
+    for j in &world.journalists {
+        let outlet = outlets.get(&j.outlet_id).copied().unwrap_or("a local paper");
+        let detail = format!("football reporter for {outlet}");
+        out.push(person_names(&j.person, MentionKind::Journalist, j.id, detail, false));
+    }
+    for r in &world.referees {
+        out.push(person_names(&r.person, MentionKind::Referee, r.id, "Referee".into(), false));
     }
     out
 }

@@ -445,7 +445,14 @@ pub struct Row {
 }
 
 pub fn row(world: &World, career: &Career, p: &Player) -> Row {
-    let r = recruit::report_row(world, career, p);
+    row_from(world, career, p, recruit::report_row(world, career, p))
+}
+
+fn row_with(world: &World, career: &Career, p: &Player, ctx: &recruit::EstimateCtx) -> Row {
+    row_from(world, career, p, ctx.report_row(world, career, p))
+}
+
+fn row_from(world: &World, career: &Career, p: &Player, r: recruit::ReportRow) -> Row {
     let head = opinion::headline(career, p.id);
     let mut tags: Vec<&'static str> = Vec::new();
     for o in career.scouting.opinions.iter().filter(|o| o.player == p.id) {
@@ -472,21 +479,27 @@ pub fn row(world: &World, career: &Career, p: &Player) -> Row {
 
 /// Every report, newest and best first.
 pub fn reports(world: &World, career: &Career) -> Vec<Row> {
-    let club = career.club_id;
-    let mut ids: Vec<Id> = career.recruit.reports.iter().rev().map(|r| r.player_id).collect();
-    for o in career.scouting.opinions.iter().rev() {
-        if !ids.contains(&o.player) {
-            ids.push(o.player);
+    crate::model::squad_index::with(world, || {
+        let ctx = recruit::EstimateCtx::new(world, career);
+        let club = career.club_id;
+        let mut ids: Vec<Id> = career.recruit.reports.iter().rev().map(|r| r.player_id).collect();
+        for o in career.scouting.opinions.iter().rev() {
+            if !ids.contains(&o.player) {
+                ids.push(o.player);
+            }
         }
-    }
-    let mut v: Vec<Row> =
-        ids.into_iter().filter_map(|id| world.player(id)).filter(|p| p.club_id != Some(club)).take(400).map(|p| row(world, career, p)).collect();
-    v.sort_by(|a, b| b.row.new.cmp(&a.row.new).then(a.rec.unwrap_or(Rec::Avoid).cmp(&b.rec.unwrap_or(Rec::Avoid))).then(b.row.date.cmp(&a.row.date)));
-    v
+        let mut v: Vec<Row> =
+            ids.into_iter().filter_map(|id| world.player(id)).filter(|p| p.club_id != Some(club)).take(400).map(|p| row_with(world, career, p, &ctx)).collect();
+        v.sort_by(|a, b| b.row.new.cmp(&a.row.new).then(a.rec.unwrap_or(Rec::Avoid).cmp(&b.rec.unwrap_or(Rec::Avoid))).then(b.row.date.cmp(&a.row.date)));
+        v
+    })
 }
 
 pub fn shortlist(world: &World, career: &Career) -> Vec<Row> {
-    career.market.shortlist.iter().filter_map(|&id| world.player(id)).map(|p| row(world, career, p)).collect()
+    crate::model::squad_index::with(world, || {
+        let ctx = recruit::EstimateCtx::new(world, career);
+        career.market.shortlist.iter().filter_map(|&id| world.player(id)).map(|p| row_with(world, career, p, &ctx)).collect()
+    })
 }
 
 // ---------------------------------------------------------------- focuses
@@ -500,43 +513,46 @@ pub struct FocusView {
 }
 
 pub fn focuses(world: &World, career: &Career) -> Vec<FocusView> {
-    career
-        .scouting
-        .focuses
-        .iter()
-        .map(|f| {
-            let mut parts = Vec::new();
-            if let Some(p) = f.position {
-                parts.push(report::pos_name(p).to_string());
-            }
-            match (f.min_age, f.max_age) {
-                (Some(a), Some(b)) => parts.push(format!("aged {a} to {b}")),
-                (None, Some(b)) => parts.push(format!("{b} or under")),
-                (Some(a), None) => parts.push(format!("{a} or over")),
-                _ => {}
-            }
-            if let Some(v) = f.max_fee {
-                parts.push(format!("worth up to {}", super::market::money(v)));
-            }
-            if let Some(w) = f.max_wage {
-                parts.push(format!("earning up to {} a week", super::market::money(w)));
-            }
-            if let Some(n) = &f.nation {
-                parts.push(format!("in {}", world.nation_name(n)));
-            }
-            if let Some(n) = f.min_now {
-                parts.push(format!("{} now", super::work::stars_text(n)));
-            }
-            if let Some(n) = f.min_later {
-                parts.push(format!("{} later", super::work::stars_text(n)));
-            }
-            FocusView {
-                summary: if parts.is_empty() { "Anyone".into() } else { parts.join(", ") },
-                rows: f.found.iter().filter_map(|id| world.player(*id)).map(|p| row(world, career, p)).collect(),
-                focus: f.clone(),
-            }
-        })
-        .collect()
+    crate::model::squad_index::with(world, || {
+        let ctx = recruit::EstimateCtx::new(world, career);
+        career
+            .scouting
+            .focuses
+            .iter()
+            .map(|f| {
+                let mut parts = Vec::new();
+                if let Some(p) = f.position {
+                    parts.push(report::pos_name(p).to_string());
+                }
+                match (f.min_age, f.max_age) {
+                    (Some(a), Some(b)) => parts.push(format!("aged {a} to {b}")),
+                    (None, Some(b)) => parts.push(format!("{b} or under")),
+                    (Some(a), None) => parts.push(format!("{a} or over")),
+                    _ => {}
+                }
+                if let Some(v) = f.max_fee {
+                    parts.push(format!("worth up to {}", super::market::money(v)));
+                }
+                if let Some(w) = f.max_wage {
+                    parts.push(format!("earning up to {} a week", super::market::money(w)));
+                }
+                if let Some(n) = &f.nation {
+                    parts.push(format!("in {}", world.nation_name(n)));
+                }
+                if let Some(n) = f.min_now {
+                    parts.push(format!("{} now", super::work::stars_text(n)));
+                }
+                if let Some(n) = f.min_later {
+                    parts.push(format!("{} later", super::work::stars_text(n)));
+                }
+                FocusView {
+                    summary: if parts.is_empty() { "Anyone".into() } else { parts.join(", ") },
+                    rows: f.found.iter().filter_map(|id| world.player(*id)).map(|p| row_with(world, career, p, &ctx)).collect(),
+                    focus: f.clone(),
+                }
+            })
+            .collect()
+    })
 }
 
 // ---------------------------------------------------------------- meeting
@@ -564,37 +580,40 @@ pub struct MeetingView {
 }
 
 pub fn meeting(world: &World, career: &Career) -> MeetingView {
-    let m = career.scouting.meeting.as_ref();
-    let items = m
-        .map(|m| {
-            m.items
-                .iter()
-                .filter_map(|i| {
-                    let p = world.player(i.player)?;
-                    let trial = career.scouting.trials.iter().any(|t| t.player == p.id);
-                    Some(MeetingItemView {
-                        row: row(world, career, p),
-                        pitch: i.pitch.clone(),
-                        decision: i.decision,
-                        decision_label: i.decision.map(|d| d.label()),
-                        opinion: opinion::headline(career, p.id).map(|o| report::opinion_view(career, o)),
-                        trial_ok: !trial && report::trial_block(world, career, p).is_none(),
+    crate::model::squad_index::with(world, || {
+        let ctx = recruit::EstimateCtx::new(world, career);
+        let m = career.scouting.meeting.as_ref();
+        let items = m
+            .map(|m| {
+                m.items
+                    .iter()
+                    .filter_map(|i| {
+                        let p = world.player(i.player)?;
+                        let trial = career.scouting.trials.iter().any(|t| t.player == p.id);
+                        Some(MeetingItemView {
+                            row: row_with(world, career, p, &ctx),
+                            pitch: i.pitch.clone(),
+                            decision: i.decision,
+                            decision_label: i.decision.map(|d| d.label()),
+                            opinion: opinion::headline(career, p.id).map(|o| report::opinion_view(career, o)),
+                            trial_ok: !trial && report::trial_block(world, career, p).is_none(),
+                        })
                     })
-                })
-                .collect()
-        })
-        .unwrap_or_default();
-    let day = super::tune::meet::DAY() as u8;
-    MeetingView {
-        date: m.map(|m| m.date),
-        chair: m.map(|m| m.chair.clone()).unwrap_or_else(|| super::head_name(world, career)),
-        delegated: m.is_some_and(|m| m.delegated),
-        summary: m.map(|m| m.summary.clone()).unwrap_or_default(),
-        items,
-        minutes: career.scouting.minutes.iter().rev().cloned().collect(),
-        next: career.date.add_days(1).next_weekday(day.min(6)),
-        ignored: career.scouting.ignored.iter().rev().take(30).filter_map(|id| world.player(*id).map(|p| (p.id, p.person.full_name()))).collect(),
-    }
+                    .collect()
+            })
+            .unwrap_or_default();
+        let day = super::tune::meet::DAY() as u8;
+        MeetingView {
+            date: m.map(|m| m.date),
+            chair: m.map(|m| m.chair.clone()).unwrap_or_else(|| super::head_name(world, career)),
+            delegated: m.is_some_and(|m| m.delegated),
+            summary: m.map(|m| m.summary.clone()).unwrap_or_default(),
+            items,
+            minutes: career.scouting.minutes.iter().rev().cloned().collect(),
+            next: career.date.add_days(1).next_weekday(day.min(6)),
+            ignored: career.scouting.ignored.iter().rev().take(30).filter_map(|id| world.player(*id).map(|p| (p.id, p.person.full_name()))).collect(),
+        }
+    })
 }
 
 // ------------------------------------------------------------------ intel

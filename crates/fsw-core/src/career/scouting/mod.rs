@@ -601,15 +601,29 @@ pub(crate) fn on_watch(world: &World, career: &mut Career, scout: Id, player: &P
 
 /// Base knowledge of a player from what the club knows of where he plays.
 pub fn area_base(world: &World, career: &Career, p: &Player) -> u8 {
-    let nation = nation_of(world, p);
-    let region = p.club_id.and_then(|c| world.club(c)).map(|c| format!("{}/{}", c.nation, c.region));
-    let n = career.scouting.areas.get(&nation).copied().unwrap_or(0.0);
-    let r = region.and_then(|k| career.scouting.areas.get(&k).copied()).unwrap_or(0.0);
-    let pack = p.club_id.and_then(|c| world.club(c)).is_some_and(|c| network::has_pack(world, career, c.competition_id));
+    match p.club_id.and_then(|c| world.club(c)) {
+        Some(c) => area_base_for_club(world, career, c),
+        None => area_base_for_nation(career, &p.person.nationality),
+    }
+}
+
+/// Club-level area knowledge (independent of which player at the club is inspected).
+pub(crate) fn area_base_for_club(world: &World, career: &Career, c: &crate::model::Club) -> u8 {
+    let n = career.scouting.areas.get(&c.nation).copied().unwrap_or(0.0);
+    let region_key = format!("{}/{}", c.nation, c.region);
+    let r = career.scouting.areas.get(&region_key).copied().unwrap_or(0.0);
+    let pack = network::has_pack(world, career, c.competition_id);
     let mut base = n.max(r * 0.9) * tune::area::PLAYER_BASE();
     if pack {
         base += 5.0;
     }
+    base.clamp(0.0, 45.0) as u8
+}
+
+/// Free-agent area knowledge from the player's nationality (zero allocations).
+pub(crate) fn area_base_for_nation(career: &Career, nation: &str) -> u8 {
+    let n = career.scouting.areas.get(nation).copied().unwrap_or(0.0);
+    let base = n * tune::area::PLAYER_BASE();
     base.clamp(0.0, 45.0) as u8
 }
 

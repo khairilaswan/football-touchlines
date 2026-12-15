@@ -8,7 +8,8 @@
 //! in searches and on the player screen, reveals potential and personality,
 //! and the report grades the player against the club's own squad.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::io::Write;
 
 use serde::{Deserialize, Serialize};
 
@@ -153,6 +154,206 @@ pub fn judges(world: &World, club: Id) -> (u8, u8) {
     staff.fold((40, 40), |(a, p), s| (a.max(s.attributes.judging_ability), p.max(s.attributes.judging_potential)))
 }
 
+/// Stack-buffered FNV-1a hash matching `hash_str(&format!("{prefix}-{a}-{b}-{c}"))`
+/// with zero heap allocations.
+fn hash_label3(prefix: &str, a: Id, b: Id, c: i32) -> u64 {
+    let mut buf = [0u8; 80];
+    let mut cur = std::io::Cursor::new(&mut buf[..]);
+    let _ = write!(cur, "{prefix}-{a}-{b}-{c}");
+    let len = cur.position() as usize;
+    hash_str(std::str::from_utf8(&buf[..len]).unwrap_or(""))
+}
+
+/// Precomputed club-level lookups shared across every player in a search or
+/// scouting list, avoiding repeated O(staff) / O(players) scans per row.
+pub(crate) struct EstimateCtx<'a> {
+    pub(crate) club: Id,
+    pub(crate) judge_a: u8,
+    pub(crate) judge_p: u8,
+    pub(crate) squad_level: f64,
+    known_at: u8,
+    pot_shows: u8,
+    graded_at: u8,
+    ready_scouting: HashSet<Id>,
+    shortlist: HashSet<Id>,
+    reports_by_player: HashMap<Id, &'a Report>,
+    club_base_knowledge: HashMap<Id, u8>,
+}
+
+impl<'a> EstimateCtx<'a> {
+    pub(crate) fn new(world: &World, career: &'a Career) -> Self {
+        let club = career.club_id;
+        let (judge_a, judge_p) = judges(world, club);
+        let squad_level = market::first_eleven_level(world, club);
+        let mine = world.club(club);
+        let mine_comp = mine.map(|c| c.competition_id);
+        let mine_region = mine.map(|c| c.region.as_str());
+        let mut club_base_knowledge = HashMap::with_capacity(world.clubs.len());
+        for c in &world.clubs {
+            let rel_base: u8 = if mine_comp == Some(c.competition_id) {
+                25
+            } else if mine_region == Some(c.region.as_str()) {
+                15
+            } else {
+                5
+            };
+            let area = super::scouting::area_base_for_club(world, career, c);
+            club_base_knowledge.insert(c.id, rel_base.max(area));
+        }
+        let ready_scouting: HashSet<Id> = career
+            .market
+            .scouting
+            .iter()
+            .filter(|r| r.ready <= career.date)
+            .map(|r| r.player_id)
+            .collect();
+        let shortlist: HashSet<Id> = career.market.shortlist.iter().copied().collect();
+        let mut reports_by_player: HashMap<Id, &'a Report> = HashMap::with_capacity(career.recruit.reports.len());
+        for r in &career.recruit.reports {
+            reports_by_player.entry(r.player_id).or_insert(r);
+        }
+        Self {
+            club,
+            judge_a,
+            judge_p,
+            squad_level,
+            known_at: KNOWN(),
+            pot_shows: POTENTIAL_SHOWS(),
+            graded_at: GRADED(),
+            ready_scouting,
+            shortlist,
+            reports_by_player,
+            club_base_knowledge,
+        }
+    }
+
+    pub(crate) fn is_shortlisted(&self, player_id: Id) -> bool {
+        self.shortlist.contains(&player_id)
+    }
+
+    pub(crate) fn knowledge(&self, career: &Career, p: &Player) -> u8 {
+        if p.club_id == Some(self.club) || p.loan.as_ref().is_some_and(|l| l.parent_id == self.club) {
+            return 100;
+        }
+        if self.ready_scouting.contains(&p.id) {
+            return 100;
+        }
+        let base = match p.club_id {
+            Some(cid) => self.club_base_knowledge.get(&cid).copied().unwrap_or(5),
+            None => 5u8.max(super::scouting::area_base_for_nation(career, &p.person.nationality)),
+        };
+        career.recruit.knowledge.get(&p.id).copied().unwrap_or(0).max(base)
+    }
+
+    pub(crate) fn estimate_with(&self, world: &World, p: &Player, k: u8) -> (u8, u8, Option<(u8, u8)>) {
+        let club = self.club;
+        let own = p.club_id == Some(club) || p.loan.as_ref().is_some_and(|l| l.parent_id == club);
+        let peaked = world.age(&p.person) >= 29;
+        let pot = if peaked { p.ability } else { p.hidden.potential.max(p.ability) };
+        let pot_range = |width: i32| {
+            let width = if peaked { width.min(2) } else { width };
+            let off = (hash_label3("pot", p.id, club, width) % (width as u64 + 1)) as i32;
+            let lo = (i32::from(pot) - off).clamp(i32::from(p.ability), 99);
+            (lo as u8, (lo + width).clamp(lo, 100) as u8)
+        };
+        if own {
+            return (p.ability, p.ability, Some(pot_range(6)));
+        }
+        if k >= self.known_at {
+            let width = (4 + i32::from(100 - self.judge_p.min(100)) / 10 - i32::from(k - self.known_at) / 8).max(2);
+            return (p.ability, p.ability, Some(pot_range(width)));
+        }
+        let full = 4 + i32::from(100u8.saturating_sub(self.judge_a)) / 12;
+        let width = ((full * i32::from(100 - k)) / 90).max(2);
+        let off = (hash_label3("fog", p.id, club, width) % (width as u64 + 1)) as i32;
+        let lo = (i32::from(p.ability) - off).clamp(1, 99);
+        let hi = (lo + width).min(100);
+        let potential = (k >= self.pot_shows).then(|| {
+            if peaked {
+                return (lo as u8, hi as u8);
+            }
+            let w = 8 + i32::from(100u8.saturating_sub(self.judge_p)) / 8;
+            let (a, b) = pot_range(w);
+            (a.max(lo as u8), b.max(lo as u8))
+        });
+        (lo as u8, hi as u8, potential)
+    }
+
+    pub(crate) fn estimate(&self, world: &World, career: &Career, p: &Player) -> (u8, u8, Option<(u8, u8)>) {
+        let k = self.knowledge(career, p);
+        self.estimate_with(world, p, k)
+    }
+
+    pub(crate) fn seen_attributes_with(&self, p: &Player, k: u8) -> crate::model::Attributes {
+        if k >= self.known_at {
+            return p.attributes.clone();
+        }
+        let club = self.club;
+        let full = 12 + i32::from(100u8.saturating_sub(self.judge_a)) / 6;
+        let width = ((full * i32::from(self.known_at - k)) / i32::from(self.known_at)).max(2);
+        let vals: Vec<u8> = crate::model::Attributes::NAMES
+            .iter()
+            .zip(p.attributes.values())
+            .map(|(n, v)| {
+                let off = (hash_str(&format!("attr-{}-{}-{}-{}", p.id, club, n, width)) % (width as u64 + 1)) as i32;
+                let lo = (i32::from(v) - off).max(1);
+                let hi = (lo + width).min(100).max(i32::from(v));
+                ((lo + hi) / 2) as u8
+            })
+            .collect();
+        crate::model::Attributes::from_values(&vals)
+    }
+
+    fn grade_with(&self, age: u32, lo: u8, hi: u8, pot: Option<(u8, u8)>) -> (Grade, u8, u8) {
+        let level = self.squad_level;
+        let now = (f64::from(lo) + f64::from(hi)) / 2.0;
+        let future = pot.map(|(a, b)| (f64::from(a) + f64::from(b)) / 2.0).unwrap_or(now);
+        let g = if now >= level + 5.0 {
+            Grade::A
+        } else if now >= level - 1.0 {
+            Grade::B
+        } else if now >= level - 7.0 || (age <= 21 && future >= level + 3.0) {
+            Grade::C
+        } else {
+            Grade::D
+        };
+        (g, stars(now, level), stars(future, level))
+    }
+
+    pub(crate) fn report_row_from(
+        &self,
+        world: &World,
+        career: &Career,
+        p: &Player,
+        k: u8,
+        est: (u8, u8, Option<(u8, u8)>),
+        shown_value: i64,
+    ) -> ReportRow {
+        let player = market::market_player_with(world, career, p, est, shown_value, self.shortlist.contains(&p.id));
+        let (g, now, future) = self.grade_with(player.age, player.ability_lo, player.ability_hi, player.potential);
+        let rep = self.reports_by_player.get(&p.id).copied();
+        ReportRow {
+            knowledge: k,
+            graded: k >= self.graded_at || rep.is_some(),
+            grade: g,
+            grade_text: g.text(),
+            current_stars: now,
+            potential_stars: future,
+            scout: rep.map(|r| r.scout.clone()).unwrap_or_default(),
+            date: rep.map(|r| r.date).unwrap_or(career.date),
+            new: rep.is_some_and(|r| r.new),
+            player,
+        }
+    }
+
+    pub(crate) fn report_row(&self, world: &World, career: &Career, p: &Player) -> ReportRow {
+        let k = self.knowledge(career, p);
+        let est = self.estimate_with(world, p, k);
+        let shown = market::seen_value(world, career, p, est);
+        self.report_row_from(world, career, p, k, est, shown)
+    }
+}
+
 /// Ability range, and potential range once known well enough, as the club
 /// sees a player. Exact for its own players.
 pub fn estimate(world: &World, career: &Career, p: &Player) -> (u8, u8, Option<(u8, u8)>) {
@@ -165,7 +366,7 @@ pub fn estimate(world: &World, career: &Career, p: &Player) -> (u8, u8, Option<(
     let pot = if peaked { p.ability } else { p.hidden.potential.max(p.ability) };
     let pot_range = |width: i32| {
         let width = if peaked { width.min(2) } else { width };
-        let off = (hash_str(&format!("pot-{}-{}-{}", p.id, club, width)) % (width as u64 + 1)) as i32;
+        let off = (hash_label3("pot", p.id, club, width) % (width as u64 + 1)) as i32;
         let lo = (i32::from(pot) - off).clamp(i32::from(p.ability), 99);
         (lo as u8, (lo + width).clamp(lo, 100) as u8)
     };
@@ -178,7 +379,7 @@ pub fn estimate(world: &World, career: &Career, p: &Player) -> (u8, u8, Option<(
     }
     let full = 4 + i32::from(100u8.saturating_sub(judge_a)) / 12;
     let width = ((full * i32::from(100 - k)) / 90).max(2);
-    let off = (hash_str(&format!("fog-{}-{}-{}", p.id, club, width)) % (width as u64 + 1)) as i32;
+    let off = (hash_label3("fog", p.id, club, width) % (width as u64 + 1)) as i32;
     let lo = (i32::from(p.ability) - off).clamp(1, 99);
     let hi = (lo + width).min(100);
     let potential = (k >= POTENTIAL_SHOWS()).then(|| {
@@ -645,57 +846,60 @@ pub fn report_row(world: &World, career: &Career, p: &Player) -> ReportRow {
 }
 
 pub fn view(world: &World, career: &Career) -> RecruitView {
-    let club = career.club_id;
-    let assignments: Vec<AssignmentView> = career.recruit.assignments.iter().map(|a| assignment_view(world, a)).collect();
-    let scouts = world
-        .club_staff(club)
-        .filter(|s| s.role.base() == StaffRole::Scout)
-        .map(|s| ScoutView {
-            id: s.id,
-            name: s.person.full_name(),
-            age: world.age(&s.person),
-            judging_ability: s.attributes.judging_ability,
-            judging_potential: s.attributes.judging_potential,
-            adaptability: s.personality.adaptability,
-            assignment: assignments.iter().find(|a| a.assignment.scout_id == s.id).cloned(),
-        })
-        .collect();
-    let mut reports: Vec<ReportRow> = career
-        .recruit
-        .reports
-        .iter()
-        .rev()
-        .filter_map(|r| world.player(r.player_id))
-        .filter(|p| p.club_id != Some(club))
-        .map(|p| report_row(world, career, p))
-        .collect();
-    reports.sort_by(|a, b| b.new.cmp(&a.new).then(a.grade.cmp(&b.grade)).then(b.date.cmp(&a.date)));
-    let shortlist = career.market.shortlist.iter().filter_map(|&id| world.player(id)).map(|p| report_row(world, career, p)).collect();
-    let mut regions: Vec<String> = world.clubs.iter().map(|c| c.region.clone()).collect();
-    regions.sort();
-    regions.dedup();
-    let mut competitions: Vec<(Id, u8, String)> =
-        world.competitions.iter().filter(|c| c.kind == crate::model::CompetitionKind::League).map(|c| (c.id, c.tier.unwrap_or(9), c.name.clone())).collect();
-    competitions.sort_by_key(|c| (c.1, c.0));
-    RecruitView {
-        can_act: career.seat.trades() && !career.sacked,
-        scouts,
-        new_reports: reports.iter().filter(|r| r.new).count(),
-        assignments,
-        reports,
-        shortlist,
-        pending: career
-            .market
-            .scouting
+    crate::model::squad_index::with(world, || {
+        let club = career.club_id;
+        let ctx = EstimateCtx::new(world, career);
+        let assignments: Vec<AssignmentView> = career.recruit.assignments.iter().map(|a| assignment_view(world, a)).collect();
+        let scouts = world
+            .club_staff(club)
+            .filter(|s| s.role.base() == StaffRole::Scout)
+            .map(|s| ScoutView {
+                id: s.id,
+                name: s.person.full_name(),
+                age: world.age(&s.person),
+                judging_ability: s.attributes.judging_ability,
+                judging_potential: s.attributes.judging_potential,
+                adaptability: s.personality.adaptability,
+                assignment: assignments.iter().find(|a| a.assignment.scout_id == s.id).cloned(),
+            })
+            .collect();
+        let mut reports: Vec<ReportRow> = career
+            .recruit
+            .reports
             .iter()
-            .filter(|r| r.ready > career.date)
-            .filter_map(|r| world.player(r.player_id).map(|p| (p.id, p.person.full_name(), r.ready)))
-            .collect(),
-        competitions: competitions.into_iter().map(|(id, _, n)| (id, n)).collect(),
-        regions,
-        squad_level: market::first_eleven_level(world, club).round() as u8,
-        judging: judges(world, club),
-    }
+            .rev()
+            .filter_map(|r| world.player(r.player_id))
+            .filter(|p| p.club_id != Some(club))
+            .map(|p| ctx.report_row(world, career, p))
+            .collect();
+        reports.sort_by(|a, b| b.new.cmp(&a.new).then(a.grade.cmp(&b.grade)).then(b.date.cmp(&a.date)));
+        let shortlist = career.market.shortlist.iter().filter_map(|&id| world.player(id)).map(|p| ctx.report_row(world, career, p)).collect();
+        let mut regions: Vec<String> = world.clubs.iter().map(|c| c.region.clone()).collect();
+        regions.sort();
+        regions.dedup();
+        let mut competitions: Vec<(Id, u8, String)> =
+            world.competitions.iter().filter(|c| c.kind == crate::model::CompetitionKind::League).map(|c| (c.id, c.tier.unwrap_or(9), c.name.clone())).collect();
+        competitions.sort_by_key(|c| (c.1, c.0));
+        RecruitView {
+            can_act: career.seat.trades() && !career.sacked,
+            scouts,
+            new_reports: reports.iter().filter(|r| r.new).count(),
+            assignments,
+            reports,
+            shortlist,
+            pending: career
+                .market
+                .scouting
+                .iter()
+                .filter(|r| r.ready > career.date)
+                .filter_map(|r| world.player(r.player_id).map(|p| (p.id, p.person.full_name(), r.ready)))
+                .collect(),
+            competitions: competitions.into_iter().map(|(id, _, n)| (id, n)).collect(),
+            regions,
+            squad_level: ctx.squad_level.round() as u8,
+            judging: (ctx.judge_a, ctx.judge_p),
+        }
+    })
 }
 
 /// A full scouting report on one player.
@@ -1214,66 +1418,121 @@ pub struct SearchRow {
     pub squad: SquadRole,
 }
 
-pub fn player_search(world: &World, career: &Career, q: &PlayerSearch) -> Vec<SearchRow> {
-    let mut out = search_rows(world, career, q);
-    out.truncate(250);
-    out
+/// Lightweight candidate produced during player search so we only construct
+/// full `SearchRow` structs (with string/vec clones) for the visible page.
+struct SearchCand {
+    idx: usize,
+    id: Id,
+    lo: u8,
+    hi: u8,
+    pot: Option<(u8, u8)>,
+    age: u32,
+    value: i64,
+    wage: i64,
+    contract_expires: Option<Date>,
+    knowledge: u8,
 }
 
-/// Every match of the recruitment search, best first (not cut short).
-fn search_rows(world: &World, career: &Career, q: &PlayerSearch) -> Vec<SearchRow> {
+fn search_candidates(world: &World, career: &Career, q: &PlayerSearch, ctx: &EstimateCtx) -> Vec<SearchCand> {
     let s = &q.base;
+    let name_lower = s.name.as_ref().map(|n| n.to_lowercase()).filter(|n| !n.is_empty());
     let attrs: Vec<(usize, u8)> = q
         .attribute
         .iter()
         .chain(q.attributes.iter())
         .filter_map(|(n, v)| crate::model::Attributes::NAMES.iter().position(|x| x == n).map(|i| (i, *v)))
         .collect();
-    let money = market::Spending::of(world, career);
-    let mut ranks = std::collections::BTreeMap::new();
-    let mut out: Vec<SearchRow> = world
-        .players
-        .iter()
-        .filter(|p| player_matches(world, career, q, p))
-        // Attribute minimums work on what the club can see.
-        .filter(|p| {
-            attrs.is_empty() || {
-                let seen = seen_attributes(world, career, p).values();
-                attrs.iter().all(|&(i, v)| seen[i] >= v)
+    let money = if q.realistic { Some(market::Spending::of(world, career)) } else { None };
+    let mut ranks = BTreeMap::new();
+    let mut out = Vec::new();
+    for (idx, p) in world.players.iter().enumerate() {
+        if !player_matches_with(world, career, q, p, name_lower.as_deref(), ctx) {
+            continue;
+        }
+        let age = world.age(&p.person);
+        if s.min_age.is_some_and(|a| age < a) || s.max_age.is_some_and(|a| age > a) {
+            continue;
+        }
+        let k = ctx.knowledge(career, p);
+        if q.min_knowledge.is_some_and(|mk| k < mk) {
+            continue;
+        }
+        if !attrs.is_empty() {
+            let seen = ctx.seen_attributes_with(p, k).values();
+            if !attrs.iter().all(|&(i, v)| seen[i] >= v) {
+                continue;
             }
-        })
-        .filter(|p| !q.realistic || market::realistic(world, career, p, &money, &mut ranks))
-        .map(|p| SearchRow {
-            row: report_row(world, career, p),
-            nationality: p.person.nationality.clone(),
-            other_positions: p.other_positions.clone(),
-            squad: p.squad,
-        })
-        .filter(|r| {
-            let m = &r.row.player;
-            s.min_age.is_none_or(|a| m.age >= a)
-                && s.max_age.is_none_or(|a| m.age <= a)
-                && s.max_value.is_none_or(|v| m.value <= v)
-                && s.min_ability.is_none_or(|a| m.ability_hi >= a)
-                && q.min_potential.is_none_or(|a| m.potential.is_some_and(|(_, hi)| hi >= a))
-                && q.min_knowledge.is_none_or(|k| r.row.knowledge >= k)
-        })
-        .collect();
-    out.sort_by(|a, b| {
-        let key = |r: &SearchRow| u16::from(r.row.player.ability_lo) + u16::from(r.row.player.ability_hi);
-        key(b).cmp(&key(a)).then(a.row.player.id.cmp(&b.row.player.id))
-    });
+        }
+        let est = ctx.estimate_with(world, p, k);
+        if s.min_ability.is_some_and(|a| est.1 < a) {
+            continue;
+        }
+        if q.min_potential.is_some_and(|a| !est.2.is_some_and(|(_, hi)| hi >= a)) {
+            continue;
+        }
+        let value = market::seen_value(world, career, p, est);
+        if s.max_value.is_some_and(|v| value > v) {
+            continue;
+        }
+        if let Some(ref m) = money {
+            if !market::realistic(world, career, p, m, &mut ranks) {
+                continue;
+            }
+        }
+        out.push(SearchCand {
+            idx,
+            id: p.id,
+            lo: est.0,
+            hi: est.1,
+            pot: est.2,
+            age,
+            value,
+            wage: p.contract.as_ref().map(|c| c.wage_weekly).unwrap_or(0),
+            contract_expires: p.contract.as_ref().map(|c| c.expires),
+            knowledge: k,
+        });
+    }
     out
+}
+
+fn materialize_search_row(world: &World, career: &Career, ctx: &EstimateCtx, c: &SearchCand) -> SearchRow {
+    let p = &world.players[c.idx];
+    SearchRow {
+        row: ctx.report_row_from(world, career, p, c.knowledge, (c.lo, c.hi, c.pot), c.value),
+        nationality: p.person.nationality.clone(),
+        other_positions: p.other_positions.clone(),
+        squad: p.squad,
+    }
+}
+
+pub fn player_search(world: &World, career: &Career, q: &PlayerSearch) -> Vec<SearchRow> {
+    crate::model::squad_index::with(world, || {
+        let ctx = EstimateCtx::new(world, career);
+        let mut cands = search_candidates(world, career, q, &ctx);
+        cands.sort_unstable_by(|a, b| {
+            (u16::from(b.lo) + u16::from(b.hi)).cmp(&(u16::from(a.lo) + u16::from(a.hi))).then(a.id.cmp(&b.id))
+        });
+        cands.truncate(250);
+        cands.iter().map(|c| materialize_search_row(world, career, &ctx, c)).collect()
+    })
 }
 
 /// The filters both searches share that need only the player's record
 /// (not what the scouts know): club, league, nation, foot, contract, wage...
 pub fn player_matches(world: &World, career: &Career, q: &PlayerSearch, p: &crate::model::Player) -> bool {
+    let name = q.base.name.as_ref().map(|n| n.to_lowercase()).filter(|n| !n.is_empty());
+    let shortlisted = !q.base.shortlist || career.market.shortlist.contains(&p.id);
+    shortlisted && player_matches_core(world, career, q, p, name.as_deref())
+}
+
+fn player_matches_with(world: &World, career: &Career, q: &PlayerSearch, p: &crate::model::Player, name_lower: Option<&str>, ctx: &EstimateCtx) -> bool {
+    (!q.base.shortlist || ctx.is_shortlisted(p.id)) && player_matches_core(world, career, q, p, name_lower)
+}
+
+fn player_matches_core(world: &World, career: &Career, q: &PlayerSearch, p: &crate::model::Player, name: Option<&str>) -> bool {
     let s = &q.base;
     let today = career.date;
-    let name = s.name.as_ref().map(|n| n.to_lowercase()).filter(|n| !n.is_empty());
     (q.include_own || p.club_id != Some(career.club_id))
-        && (!s.shortlist || career.market.shortlist.contains(&p.id))
         && (!s.free_agents || p.club_id.is_none())
         && (!s.listed_only || career.market.listed.contains(&p.id) || career.market.loan_listed.contains(&p.id))
         && s.position.is_none_or(|pos| p.position == pos || (q.any_position && p.other_positions.contains(&pos)))
@@ -1287,7 +1546,7 @@ pub fn player_matches(world: &World, career: &Career, q: &PlayerSearch, p: &crat
         && (!q.bosman_only || market::pre_contract_allowed_for(world, p, career.club_id, today))
         && q.max_wage.is_none_or(|w| p.contract.as_ref().is_none_or(|c| c.wage_weekly <= w))
         && q.contract_months.is_none_or(|m| p.contract.as_ref().is_none_or(|c| today.days_until(c.expires) <= m * 31))
-        && name.as_ref().is_none_or(|n| p.person.full_name().to_lowercase().contains(n.as_str()))
+        && name.is_none_or(|n| p.person.full_name().to_lowercase().contains(n))
 }
 
 /// How a paged search is sorted.
@@ -1338,24 +1597,50 @@ pub struct PagedSearch {
 }
 
 pub fn player_search_page(world: &World, career: &Career, q: &PagedSearch) -> Page<SearchRow> {
-    let mut all = search_rows(world, career, &q.q);
-    let key = q.paging.sort.as_deref().unwrap_or("ability");
-    all.sort_by(|a, b| {
-        let (x, y) = (&a.row.player, &b.row.player);
-        let o = match key {
-            "potential" => x.potential.map(|p| p.1).cmp(&y.potential.map(|p| p.1)),
-            "age" => x.age.cmp(&y.age),
-            "value" => x.value.cmp(&y.value),
-            "wage" => x.wage.cmp(&y.wage),
-            "name" => x.name.cmp(&y.name),
-            "contract" => x.contract_expires.cmp(&y.contract_expires),
-            "knowledge" => a.row.knowledge.cmp(&b.row.knowledge),
-            _ => (u16::from(x.ability_lo) + u16::from(x.ability_hi)).cmp(&(u16::from(y.ability_lo) + u16::from(y.ability_hi))),
-        };
-        let o = if q.paging.asc { o } else { o.reverse() };
-        o.then(x.id.cmp(&y.id))
-    });
-    page_of(all, &q.paging)
+    crate::model::squad_index::with(world, || {
+        let ctx = EstimateCtx::new(world, career);
+        let mut cands = search_candidates(world, career, &q.q, &ctx);
+        let key = q.paging.sort.as_deref().unwrap_or("ability");
+        let asc = q.paging.asc;
+        if key == "name" {
+            let mut named: Vec<(String, SearchCand)> =
+                cands.into_iter().map(|c| (world.players[c.idx].person.full_name(), c)).collect();
+            named.sort_unstable_by(|(na, a), (nb, b)| {
+                let o = na.cmp(nb);
+                let o = if asc { o } else { o.reverse() };
+                o.then(a.id.cmp(&b.id))
+            });
+            let total = named.len();
+            let per = q.paging.size();
+            let pages = total.div_ceil(per).max(1);
+            let page = (q.paging.page as usize).min(pages - 1);
+            let start = (page * per).min(total);
+            let end = ((page + 1) * per).min(total);
+            let rows = named[start..end].iter().map(|(_, c)| materialize_search_row(world, career, &ctx, c)).collect();
+            return Page { rows, total, page: page as u32, per_page: per };
+        }
+        cands.sort_unstable_by(|a, b| {
+            let o = match key {
+                "potential" => a.pot.map(|p| p.1).cmp(&b.pot.map(|p| p.1)),
+                "age" => a.age.cmp(&b.age),
+                "value" => a.value.cmp(&b.value),
+                "wage" => a.wage.cmp(&b.wage),
+                "contract" => a.contract_expires.cmp(&b.contract_expires),
+                "knowledge" => a.knowledge.cmp(&b.knowledge),
+                _ => (u16::from(a.lo) + u16::from(a.hi)).cmp(&(u16::from(b.lo) + u16::from(b.hi))),
+            };
+            let o = if asc { o } else { o.reverse() };
+            o.then(a.id.cmp(&b.id))
+        });
+        let total = cands.len();
+        let per = q.paging.size();
+        let pages = total.div_ceil(per).max(1);
+        let page = (q.paging.page as usize).min(pages - 1);
+        let start = (page * per).min(total);
+        let end = ((page + 1) * per).min(total);
+        let rows = cands[start..end].iter().map(|c| materialize_search_row(world, career, &ctx, c)).collect();
+        Page { rows, total, page: page as u32, per_page: per }
+    })
 }
 
 /// Nationalities present in the world, for the search filter.

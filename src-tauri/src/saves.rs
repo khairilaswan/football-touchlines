@@ -185,8 +185,8 @@ fn current_path(state: &State<AppState>) -> Result<PathBuf, String> {
 pub(crate) fn backup_slot(state: &State<AppState>, label: &str) -> Result<String, String> {
     let current = current_path(state)?;
     let target = slots_dir(&current).join(format!("slot-{}-{}.fsw", slug(label), now()));
-    let w = state.world.lock().map_err(|e| e.to_string())?;
-    let c = state.career.lock().map_err(|e| e.to_string())?;
+    let w = state.world.read().map_err(|e| e.to_string())?;
+    let c = state.career.read().map_err(|e| e.to_string())?;
     let (Some(world), Some(career)) = (w.as_ref(), c.as_ref()) else { return Err("No career is running".into()) };
     write(&target, world, career, label, false)?;
     Ok(target.display().to_string())
@@ -196,8 +196,8 @@ pub(crate) fn backup_slot(state: &State<AppState>, label: &str) -> Result<String
 pub(crate) fn save_current(state: &State<AppState>) -> Result<(), String> {
     let Ok(path) = current_path(state) else { return Ok(()) };
     let meta = read_meta(&path);
-    let w = state.world.lock().map_err(|e| e.to_string())?;
-    let c = state.career.lock().map_err(|e| e.to_string())?;
+    let w = state.world.read().map_err(|e| e.to_string())?;
+    let c = state.career.read().map_err(|e| e.to_string())?;
     let (Some(world), Some(career)) = (w.as_ref(), c.as_ref()) else { return Ok(()) };
     if meta.as_ref().is_some_and(|m| m.auto) {
         // Carrying on from an autosave: a save by hand goes into a new named
@@ -223,8 +223,8 @@ pub(crate) fn tick(app: &tauri::AppHandle, force: bool) -> Result<(), String> {
         return Ok(());
     }
     let Ok(path) = current_path(&state) else { return Ok(()) };
-    let w = state.world.lock().map_err(|e| e.to_string())?;
-    let c = state.career.lock().map_err(|e| e.to_string())?;
+    let w = state.world.read().map_err(|e| e.to_string())?;
+    let c = state.career.read().map_err(|e| e.to_string())?;
     let (Some(world), Some(career)) = (w.as_ref(), c.as_ref()) else { return Ok(()) };
     if career.sacked && !fsw_core::career::extra::jobs::out_of_work(career) && !force {
         return Ok(());
@@ -327,8 +327,8 @@ pub(crate) fn save_to_slot(state: State<AppState>, saves: State<SaveState>, labe
         None => slots_dir(&current).join(format!("slot-{}-{}.fsw", slug(label), now())),
     };
     {
-        let w = state.world.lock().map_err(|e| e.to_string())?;
-        let c = state.career.lock().map_err(|e| e.to_string())?;
+        let w = state.world.read().map_err(|e| e.to_string())?;
+        let c = state.career.read().map_err(|e| e.to_string())?;
         let (Some(world), Some(career)) = (w.as_ref(), c.as_ref()) else { return Err("No career is running".into()) };
         write(&target, world, career, label, false)?;
     }

@@ -230,7 +230,7 @@ pub(crate) async fn load_main_database(
     studio_state: State<'_, studio::StudioState>,
     portrait_state: State<'_, portraits::PortraitState>,
 ) -> Result<WorldSummary, String> {
-    if state.career.lock().map_err(|e| e.to_string())?.is_some() {
+    if state.career.read().map_err(|e| e.to_string())?.is_some() {
         return Err("Close the career before loading a new world".into());
     }
     studio_state.cancel_now();
@@ -280,7 +280,7 @@ pub(crate) async fn load_main_database(
     .await
     .map_err(|e| e.to_string())??;
 
-    *state.world.lock().map_err(|e| e.to_string())? = Some(world);
+    *state.world.write().map_err(|e| e.to_string())? = Some(world);
     *state.world_path.lock().map_err(|e| e.to_string())? = Some(path);
     Ok(summary)
 }

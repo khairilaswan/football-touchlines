@@ -39,7 +39,7 @@ mod whistle;
 mod workshop;
 
 use std::path::PathBuf;
-use std::sync::Mutex;
+use std::sync::{Mutex, RwLock};
 
 use fsw_core::career::market::{self, Answer, Offer, Search};
 use fsw_core::career::{self, tactics_lab, view, Career, PlayedMatch, Seat, Stop};
@@ -53,8 +53,8 @@ use tauri::{Manager, State};
 use tauri_plugin_dialog::DialogExt;
 
 pub(crate) struct AppState {
-    world: Mutex<Option<World>>,
-    career: Mutex<Option<Career>>,
+    world: RwLock<Option<World>>,
+    career: RwLock<Option<Career>>,
     /// Where the running career is saved.
     career_path: Mutex<Option<PathBuf>>,
     /// Where a world without a career is saved (the editor writes back here).
@@ -67,8 +67,8 @@ pub(crate) struct AppState {
 impl Default for AppState {
     fn default() -> Self {
         AppState {
-            world: Mutex::new(None),
-            career: Mutex::new(None),
+            world: RwLock::new(None),
+            career: RwLock::new(None),
             career_path: Mutex::new(None),
             world_path: Mutex::new(None),
             live: Mutex::new(None),
@@ -110,13 +110,45 @@ fn saves_dir(app: &tauri::AppHandle) -> Result<PathBuf, String> {
     data_dir(app, "worlds")
 }
 
-/// Runs `f` with the world and career locked together.
-pub(crate) fn with_career<T>(state: &State<AppState>, f: impl FnOnce(&mut World, &mut Career, &Pack) -> Result<T, String>) -> Result<T, String> {
-    // The player is waiting on this: background idle work holds back.
+fn caller_tag(loc: &std::panic::Location<'_>) -> String {
+    let file = loc.file().rsplit(['/', '\\']).next().unwrap_or(loc.file());
+    format!("{file}:{}", loc.line())
+}
+
+/// Runs a read-only command with shared `RwLock` read locks on world and career,
+/// allowing concurrent UI queries without blocking each other.
+pub(crate) fn with_career_read<T>(
+    state: &State<AppState>,
+    cmd: &'static str,
+    f: impl FnOnce(&World, &Career, &Pack) -> Result<T, String>,
+) -> Result<T, String> {
+    let t_lock = std::time::Instant::now();
+    let w = state.world.read().map_err(|e| e.to_string())?;
+    let c = state.career.read().map_err(|e| e.to_string())?;
+    let wait = t_lock.elapsed();
+    let t_exec = std::time::Instant::now();
+    let res = match (w.as_ref(), c.as_ref()) {
+        (Some(world), Some(career)) => f(world, career, &state.pack),
+        _ => Err("No career is running".into()),
+    };
+    let hold = t_exec.elapsed();
+    drop((w, c));
+    perf::record("lock.career_read.wait", wait, None, Some(cmd.to_string()));
+    perf::record("lock.career_read.hold", hold, Some(wait), Some(cmd.to_string()));
+    perf::record_named(format!("cmd.{cmd}"), hold, Some(wait), None);
+    res
+}
+
+/// Runs a mutating command with exclusive `RwLock` write locks on world and career.
+pub(crate) fn with_career_mut<T>(
+    state: &State<AppState>,
+    cmd: &'static str,
+    f: impl FnOnce(&mut World, &mut Career, &Pack) -> Result<T, String>,
+) -> Result<T, String> {
     let _fg = jobs::foreground();
     let t_lock = std::time::Instant::now();
-    let mut w = state.world.lock().map_err(|e| e.to_string())?;
-    let mut c = state.career.lock().map_err(|e| e.to_string())?;
+    let mut w = state.world.write().map_err(|e| e.to_string())?;
+    let mut c = state.career.write().map_err(|e| e.to_string())?;
     let wait = t_lock.elapsed();
     let t_exec = std::time::Instant::now();
     let res = match (w.as_mut(), c.as_mut()) {
@@ -125,8 +157,33 @@ pub(crate) fn with_career<T>(state: &State<AppState>, f: impl FnOnce(&mut World,
     };
     let hold = t_exec.elapsed();
     drop((w, c));
-    perf::record("lock.with_career.wait", wait, None, None);
-    perf::record("lock.with_career.hold", hold, Some(wait), None);
+    perf::record("lock.career_write.wait", wait, None, Some(cmd.to_string()));
+    perf::record("lock.career_write.hold", hold, Some(wait), Some(cmd.to_string()));
+    perf::record_named(format!("cmd.{cmd}"), hold, Some(wait), None);
+    res
+}
+
+/// Runs `f` with the world and career locked together (exclusive write lock).
+/// Automatically tags timings with caller `file:line` when a named helper is not used.
+#[track_caller]
+pub(crate) fn with_career<T>(state: &State<AppState>, f: impl FnOnce(&mut World, &mut Career, &Pack) -> Result<T, String>) -> Result<T, String> {
+    let tag = caller_tag(std::panic::Location::caller());
+    // The player is waiting on this: background idle work holds back.
+    let _fg = jobs::foreground();
+    let t_lock = std::time::Instant::now();
+    let mut w = state.world.write().map_err(|e| e.to_string())?;
+    let mut c = state.career.write().map_err(|e| e.to_string())?;
+    let wait = t_lock.elapsed();
+    let t_exec = std::time::Instant::now();
+    let res = match (w.as_mut(), c.as_mut()) {
+        (Some(world), Some(career)) => f(world, career, &state.pack),
+        _ => Err("No career is running".into()),
+    };
+    let hold = t_exec.elapsed();
+    drop((w, c));
+    perf::record("lock.career_write.wait", wait, None, Some(tag.clone()));
+    perf::record("lock.career_write.hold", hold, Some(wait), Some(tag.clone()));
+    perf::record_named(format!("cmd.{tag}"), hold, Some(wait), None);
     res
 }
 
@@ -135,16 +192,34 @@ fn autosave(state: &State<AppState>) -> Result<(), String> {
     saves::save_current(state)
 }
 
-pub(crate) fn with_world<T>(state: &State<AppState>, f: impl FnOnce(&World) -> T) -> Result<T, String> {
+/// Runs a read-only world query with a shared `RwLock` read lock and explicit command name.
+pub(crate) fn with_world_read<T>(state: &State<AppState>, cmd: &'static str, f: impl FnOnce(&World) -> T) -> Result<T, String> {
     let t_lock = std::time::Instant::now();
-    let guard = state.world.lock().map_err(|e| e.to_string())?;
+    let guard = state.world.read().map_err(|e| e.to_string())?;
     let wait = t_lock.elapsed();
     let t_exec = std::time::Instant::now();
     let res = guard.as_ref().map(f).ok_or_else(|| "No world is loaded".to_string());
     let hold = t_exec.elapsed();
     drop(guard);
-    perf::record("lock.with_world.wait", wait, None, None);
-    perf::record("lock.with_world.hold", hold, Some(wait), None);
+    perf::record("lock.world_read.wait", wait, None, Some(cmd.to_string()));
+    perf::record("lock.world_read.hold", hold, Some(wait), Some(cmd.to_string()));
+    perf::record_named(format!("cmd.{cmd}"), hold, Some(wait), None);
+    res
+}
+
+#[track_caller]
+pub(crate) fn with_world<T>(state: &State<AppState>, f: impl FnOnce(&World) -> T) -> Result<T, String> {
+    let tag = caller_tag(std::panic::Location::caller());
+    let t_lock = std::time::Instant::now();
+    let guard = state.world.read().map_err(|e| e.to_string())?;
+    let wait = t_lock.elapsed();
+    let t_exec = std::time::Instant::now();
+    let res = guard.as_ref().map(f).ok_or_else(|| "No world is loaded".to_string());
+    let hold = t_exec.elapsed();
+    drop(guard);
+    perf::record("lock.world_read.wait", wait, None, Some(tag.clone()));
+    perf::record("lock.world_read.hold", hold, Some(wait), Some(tag.clone()));
+    perf::record_named(format!("cmd.{tag}"), hold, Some(wait), None);
     res
 }
 
@@ -164,7 +239,7 @@ fn generate_world(
     let path = saves_dir(&app)?.join(format!("world-{seed}.fsw"));
     db::save_world(&path, &world).map_err(|e| e.to_string())?;
     let out = summary::summarize(&world);
-    *state.world.lock().map_err(|e| e.to_string())? = Some(world);
+    *state.world.write().map_err(|e| e.to_string())? = Some(world);
     *state.world_path.lock().map_err(|e| e.to_string())? = Some(path);
     Ok(out)
 }
@@ -232,8 +307,8 @@ fn load_save(
     *state.career_path.lock().map_err(|e| e.to_string())? = career.as_ref().map(|_| path.clone());
     *state.world_path.lock().map_err(|e| e.to_string())? = if career.is_none() { Some(path.clone()) } else { None };
     *state.live.lock().map_err(|e| e.to_string())? = None;
-    *state.world.lock().map_err(|e| e.to_string())? = Some(world);
-    *state.career.lock().map_err(|e| e.to_string())? = career;
+    *state.world.write().map_err(|e| e.to_string())? = Some(world);
+    *state.career.write().map_err(|e| e.to_string())? = career;
     Ok(Loaded { summary, career: header })
 }
 
@@ -249,7 +324,7 @@ fn new_career(
     active: Option<Vec<Id>>,
 ) -> Result<view::CareerHeader, String> {
     *save_state.last_auto.lock().map_err(|e| e.to_string())? = None;
-    let mut w = state.world.lock().map_err(|e| e.to_string())?;
+    let mut w = state.world.write().map_err(|e| e.to_string())?;
     let world = w.as_mut().ok_or("No world is loaded")?;
     let mut fresh = world.clone();
     let mut career = career::new_career(&mut fresh, club_id, seat)?;
@@ -284,7 +359,7 @@ fn new_career(
     saves::write(&path, &fresh, &career, "Main save", false)?;
     let header = view::header(&fresh, &career);
     *world = fresh;
-    *state.career.lock().map_err(|e| e.to_string())? = Some(career);
+    *state.career.write().map_err(|e| e.to_string())? = Some(career);
     *state.career_path.lock().map_err(|e| e.to_string())? = Some(path);
     Ok(header)
 }
@@ -292,14 +367,12 @@ fn new_career(
 /// Who can be played at a club (staff, players, agents, reporters).
 #[tauri::command(async)]
 fn seat_options(state: State<AppState>, club_id: Id) -> Result<career::roles::view::SeatOptions, String> {
-    let w = state.world.lock().map_err(|e| e.to_string())?;
-    let world = w.as_ref().ok_or("No world is loaded")?;
-    Ok(career::roles::view::seat_options(world, club_id))
+    with_world_read(&state, "seat_options", |world| career::roles::view::seat_options(world, club_id))
 }
 
 #[tauri::command(async)]
 fn role_view(state: State<AppState>) -> Result<career::roles::view::RoleView, String> {
-    with_career(&state, |w, c, _| Ok(career::roles::view::role_view(w, c)))
+    with_career_read(&state, "role_view", |w, c, _| Ok(career::roles::view::role_view(w, c)))
 }
 
 #[derive(serde::Serialize)]
@@ -310,7 +383,7 @@ struct RoleResult {
 
 #[tauri::command(async)]
 fn role_action(state: State<AppState>, action: career::roles::view::RoleAction) -> Result<RoleResult, String> {
-    with_career(&state, |w, c, _| {
+    with_career_mut(&state, "role_action", |w, c, _| {
         let message = career::roles::view::act(w, c, action)?;
         Ok(RoleResult { message, view: career::roles::view::role_view(w, c) })
     })
@@ -318,13 +391,13 @@ fn role_action(state: State<AppState>, action: career::roles::view::RoleAction) 
 
 #[tauri::command(async)]
 fn career_header(state: State<AppState>) -> Result<view::CareerHeader, String> {
-    with_career(&state, |w, c, _| Ok(view::header(w, c)))
+    with_career_read(&state, "career_header", |w, c, _| Ok(view::header(w, c)))
 }
 
 /// Moves on to the next match day (or the end of the season).
 #[tauri::command(async)]
 fn advance(app: tauri::AppHandle, state: State<AppState>) -> Result<Advanced, String> {
-    let out = with_career(&state, |w, c, pack| {
+    let out = with_career_mut(&state, "advance", |w, c, pack| {
         let stop = career::advance(w, c, pack);
         Ok(Advanced { stop, header: view::header(w, c) })
     })?;
@@ -337,7 +410,7 @@ fn advance(app: tauri::AppHandle, state: State<AppState>) -> Result<Advanced, St
 /// Plays today's match: `watch` keeps a replay for the 2D viewer.
 #[tauri::command(async)]
 fn play_match(app: tauri::AppHandle, state: State<AppState>, watch: bool) -> Result<PlayedMatch, String> {
-    let played = with_career(&state, |w, c, pack| career::play_match(w, c, pack, watch))?;
+    let played = with_career_mut(&state, "play_match", |w, c, pack| career::play_match(w, c, pack, watch))?;
     saves::tick(&app, false)?;
     Ok(played)
 }
@@ -345,7 +418,7 @@ fn play_match(app: tauri::AppHandle, state: State<AppState>, watch: bool) -> Res
 /// Kicks off today's match live; the UI then steps it with `match_step`.
 #[tauri::command(async)]
 fn match_start(state: State<AppState>) -> Result<career::live::LiveStart, String> {
-    let (session, start) = with_career(&state, |w, c, _| {
+    let (session, start) = with_career_mut(&state, "match_start", |w, c, _| {
         career::pds::settle(w, c);
         career::duties::matchday::before_kickoff(w, c);
         career::live::start(w, c)
@@ -404,27 +477,27 @@ fn tactics_catalogue() -> fsw_core::tactics::Catalogue {
 
 #[tauri::command(async)]
 fn league_stats(state: State<AppState>, competition_id: Id) -> Result<Option<view::LeagueStats>, String> {
-    with_career(&state, |w, c, _| Ok(view::league_stats(w, c, competition_id)))
+    with_career_read(&state, "league_stats", |w, c, _| Ok(view::league_stats(w, c, competition_id)))
 }
 
 #[tauri::command(async)]
 fn player_profile(state: State<AppState>, player_id: Id) -> Result<Option<view::PlayerProfile>, String> {
-    with_career(&state, |w, c, _| Ok(view::player_profile(w, c, player_id)))
+    with_career_read(&state, "player_profile", |w, c, _| Ok(view::player_profile(w, c, player_id)))
 }
 
 #[tauri::command(async)]
 fn last_match(state: State<AppState>) -> Result<Option<PlayedMatch>, String> {
-    with_career(&state, |_, c, _| Ok(view::last_match(c).cloned()))
+    with_career_read(&state, "last_match", |_, c, _| Ok(view::last_match(c).cloned()))
 }
 
 #[tauri::command(async)]
 fn squad(state: State<AppState>, club_id: Option<Id>, team: Option<String>) -> Result<Vec<view::SquadRow>, String> {
-    with_career(&state, |w, c, _| Ok(view::squad_for(w, c, club_id.unwrap_or(c.club_id), team.as_deref())))
+    with_career_read(&state, "squad", |w, c, _| Ok(view::squad_for(w, c, club_id.unwrap_or(c.club_id), team.as_deref())))
 }
 
 #[tauri::command(async)]
 fn tactic_view(state: State<AppState>, team: Option<String>) -> Result<view::TacticView, String> {
-    with_career(&state, |w, c, _| Ok(view::tactic_for(w, c, team.as_deref())))
+    with_career_read(&state, "tactic_view", |w, c, _| Ok(view::tactic_for(w, c, team.as_deref())))
 }
 
 #[tauri::command(async)]
@@ -463,12 +536,12 @@ fn saved_tactic_get(state: State<AppState>, name: String) -> Result<Tactic, Stri
 
 #[tauri::command(async)]
 fn tactics_lab_view(state: State<AppState>) -> Result<tactics_lab::LabView, String> {
-    with_career(&state, |w, c, _| Ok(tactics_lab::view(w, c)))
+    with_career_read(&state, "tactics_lab_view", |w, c, _| Ok(tactics_lab::view(w, c)))
 }
 
 #[tauri::command(async)]
 fn opposition_report(state: State<AppState>, club_id: Id) -> Result<Option<tactics_lab::OppositionReport>, String> {
-    with_career(&state, |w, c, _| Ok(tactics_lab::opposition_report(w, c, club_id)))
+    with_career_read(&state, "opposition_report", |w, c, _| Ok(tactics_lab::opposition_report(w, c, club_id)))
 }
 
 /// The assistant sets the opposition instructions before each match.
@@ -534,12 +607,12 @@ fn match_analysis(state: State<AppState>) -> Result<tactics_lab::AnalysisView, S
 
 #[tauri::command(async)]
 fn training_view(state: State<AppState>, team: Option<String>) -> Result<fsw_core::career::training::TrainingView, String> {
-    with_career(&state, |w, c, _| Ok(fsw_core::career::training::view_for(w, c, team.as_deref())))
+    with_career_read(&state, "training_view", |w, c, _| Ok(fsw_core::career::training::view_for(w, c, team.as_deref())))
 }
 
 #[tauri::command(async)]
 fn training_change(state: State<AppState>, change: fsw_core::career::training::Change, team: Option<String>) -> Result<fsw_core::career::training::TrainingView, String> {
-    with_career(&state, |w, c, _| {
+    with_career_mut(&state, "training_change", |w, c, _| {
         fsw_core::career::training::apply_for(w, c, team.as_deref(), change)?;
         Ok(fsw_core::career::training::view_for(w, c, team.as_deref()))
     })
@@ -547,28 +620,28 @@ fn training_change(state: State<AppState>, change: fsw_core::career::training::C
 
 #[tauri::command(async)]
 fn league_table(state: State<AppState>, competition_id: Id) -> Result<Option<view::TableView>, String> {
-    with_career(&state, |w, c, _| Ok(view::table(w, c, competition_id)))
+    with_career_read(&state, "league_table", |w, c, _| Ok(view::table(w, c, competition_id)))
 }
 
 #[tauri::command(async)]
 fn competition_fixtures(state: State<AppState>, competition_id: Id) -> Result<Vec<view::FixtureRow>, String> {
-    with_career(&state, |w, c, _| Ok(view::competition_fixtures(w, c, competition_id)))
+    with_career_read(&state, "competition_fixtures", |w, c, _| Ok(view::competition_fixtures(w, c, competition_id)))
 }
 
 #[tauri::command(async)]
 fn club_fixtures(state: State<AppState>, club_id: Option<Id>) -> Result<Vec<view::FixtureRow>, String> {
-    with_career(&state, |w, c, _| Ok(view::club_fixtures(w, c, club_id.unwrap_or(c.club_id))))
+    with_career_read(&state, "club_fixtures", |w, c, _| Ok(view::club_fixtures(w, c, club_id.unwrap_or(c.club_id))))
 }
 
 #[tauri::command(async)]
 fn cups(state: State<AppState>, nation: Option<String>) -> Result<Vec<view::CupView>, String> {
     // Only the nation on screen gets its rounds and fixtures.
-    with_career(&state, |w, c, _| Ok(view::cups_for(w, c, nation.as_deref())))
+    with_career_read(&state, "cups", |w, c, _| Ok(view::cups_for(w, c, nation.as_deref())))
 }
 
 #[tauri::command(async)]
 fn finances(state: State<AppState>) -> Result<view::FinanceView, String> {
-    with_career(&state, |w, c, _| Ok(view::finances(w, c)))
+    with_career_read(&state, "finances", |w, c, _| Ok(view::finances(w, c)))
 }
 
 #[tauri::command(async)]
@@ -605,12 +678,12 @@ fn hire_manager(state: State<AppState>, staff_id: Id) -> Result<view::FinanceVie
 
 #[tauri::command(async)]
 fn inbox(state: State<AppState>) -> Result<Vec<career::Message>, String> {
-    with_career(&state, |_, c, _| Ok(view::inbox(c)))
+    with_career_read(&state, "inbox", |_, c, _| Ok(view::inbox(c)))
 }
 
 #[tauri::command(async)]
 fn mark_read(state: State<AppState>, id: Option<u32>) -> Result<(), String> {
-    with_career(&state, |_, c, _| {
+    with_career_mut(&state, "mark_read", |_, c, _| {
         career::mark_read(c, id);
         Ok(())
     })
@@ -618,7 +691,7 @@ fn mark_read(state: State<AppState>, id: Option<u32>) -> Result<(), String> {
 
 #[tauri::command(async)]
 fn history(state: State<AppState>) -> Result<Vec<view::HistoryView>, String> {
-    with_career(&state, |w, c, _| Ok(view::history(w, c)))
+    with_career_read(&state, "history", |w, c, _| Ok(view::history(w, c)))
 }
 
 #[tauri::command(async)]
@@ -636,52 +709,52 @@ fn close_career(
     portrait_state.stop_now();
     autosave(&state)?;
     *state.live.lock().map_err(|e| e.to_string())? = None;
-    *state.career.lock().map_err(|e| e.to_string())? = None;
+    *state.world.write().map_err(|e| e.to_string())? = None;
+    *state.career.write().map_err(|e| e.to_string())? = None;
     *state.career_path.lock().map_err(|e| e.to_string())? = None;
-    *state.world.lock().map_err(|e| e.to_string())? = None;
     Ok(())
 }
 
 #[tauri::command(async)]
 fn world_summary(state: State<AppState>) -> Result<WorldSummary, String> {
-    with_world(&state, summary::summarize)
+    with_world_read(&state, "world_summary", summary::summarize)
 }
 
 #[tauri::command(async)]
 fn competitions(state: State<AppState>) -> Result<Vec<CompetitionRow>, String> {
-    with_world(&state, summary::competition_rows)
+    with_world_read(&state, "competitions", summary::competition_rows)
 }
 
 #[tauri::command(async)]
 fn league_clubs(state: State<AppState>, competition_id: Id) -> Result<Vec<ClubRow>, String> {
-    with_world(&state, |w| summary::club_rows(w, competition_id))
+    with_world_read(&state, "league_clubs", |w| summary::club_rows(w, competition_id))
 }
 
 #[tauri::command(async)]
 fn club_detail(state: State<AppState>, club_id: Id) -> Result<ClubDetail, String> {
-    with_world(&state, |w| summary::club_detail(w, club_id))?.ok_or_else(|| "Club not found".into())
+    with_world_read(&state, "club_detail", |w| summary::club_detail(w, club_id))?.ok_or_else(|| "Club not found".into())
 }
 
 #[tauri::command(async)]
 fn player_detail(state: State<AppState>, player_id: Id) -> Result<PlayerDetail, String> {
-    with_world(&state, |w| summary::player_detail(w, player_id))?.ok_or_else(|| "Player not found".into())
+    with_world_read(&state, "player_detail", |w| summary::player_detail(w, player_id))?.ok_or_else(|| "Player not found".into())
 }
 
 // ------------------------------------------------------------ transfers
 
 #[tauri::command(async)]
 fn market_view(state: State<AppState>) -> Result<market::MarketView, String> {
-    with_career(&state, |w, c, _| Ok(market::view(w, c)))
+    with_career_read(&state, "market_view", |w, c, _| Ok(market::view(w, c)))
 }
 
 #[tauri::command(async)]
 fn market_search(state: State<AppState>, search: Search) -> Result<Vec<market::MarketPlayer>, String> {
-    with_career(&state, |w, c, _| Ok(market::search(w, c, &search)))
+    with_career_read(&state, "market_search", |w, c, _| Ok(market::search(w, c, &search)))
 }
 
 #[tauri::command(async)]
 fn prospect(state: State<AppState>, player_id: Id) -> Result<market::Prospect, String> {
-    with_career(&state, |w, c, _| market::prospect(w, c, player_id))
+    with_career_read(&state, "prospect", |w, c, _| market::prospect(w, c, player_id))
 }
 
 #[tauri::command(async)]
@@ -773,17 +846,17 @@ fn set_player_squad(state: State<AppState>, player_id: Id, team: String) -> Resu
 
 #[tauri::command(async)]
 fn player_interest_markers(state: State<AppState>) -> Result<view::PlayerInterestMarkers, String> {
-    with_career(&state, |w, c, _| Ok(view::player_interest_markers(w, c)))
+    with_career_read(&state, "player_interest_markers", |w, c, _| Ok(view::player_interest_markers(w, c)))
 }
 
 #[tauri::command(async)]
 fn processing_calendar_view(state: State<AppState>) -> Result<view::ProcessingCalendarView, String> {
-    with_career(&state, |w, c, _| Ok(view::processing_calendar(w, c)))
+    with_career_read(&state, "processing_calendar_view", |w, c, _| Ok(view::processing_calendar(w, c)))
 }
 
 #[tauri::command(async)]
 fn set_transfer_budget(state: State<AppState>, amount: i64) -> Result<view::FinanceView, String> {
-    with_career(&state, |w, c, _| {
+    with_career_mut(&state, "set_transfer_budget", |w, c, _| {
         market::set_transfer_budget(w, c, amount)?;
         Ok(view::finances(w, c))
     })
@@ -793,8 +866,8 @@ fn set_transfer_budget(state: State<AppState>, amount: i64) -> Result<view::Fina
 
 /// Runs an editor change on the loaded world; in a career it marks the save.
 fn edit<T>(state: &State<AppState>, f: impl FnOnce(&mut World, &Pack, bool) -> Result<T, String>) -> Result<T, String> {
-    let mut w = state.world.lock().map_err(|e| e.to_string())?;
-    let mut c = state.career.lock().map_err(|e| e.to_string())?;
+    let mut w = state.world.write().map_err(|e| e.to_string())?;
+    let mut c = state.career.write().map_err(|e| e.to_string())?;
     let world = w.as_mut().ok_or("No world is loaded")?;
     let in_career = c.is_some();
     let out = f(world, &state.pack, in_career)?;
@@ -819,10 +892,10 @@ struct EditorInfo {
 fn editor_info(state: State<AppState>) -> Result<EditorInfo, String> {
     // In a manager seat the player is the club's manager, so that club has no staff manager on purpose.
     let (in_career, managed) = {
-        let career = state.career.lock().map_err(|e| e.to_string())?;
+        let career = state.career.read().map_err(|e| e.to_string())?;
         (career.is_some(), career.as_ref().filter(|c| c.seat.manager).map(|c| c.club_id))
     };
-    with_world(&state, |w| {
+    with_world_read(&state, "editor_info", |w| {
         let skip = managed.and_then(|id| w.club(id)).map(|c| format!("{} has no manager", c.name));
         let problems = editor::check(w, &state.pack).into_iter().filter(|p| Some(p) != skip.as_ref()).collect();
         EditorInfo { tables: editor::table_counts(w), edited: w.meta.edited, in_career, problems }
@@ -902,18 +975,18 @@ fn editor_generate(state: State<AppState>, action: String, id: Id) -> Result<Str
 /// Writes the edited world (and career) back to its save file.
 #[tauri::command(async)]
 fn editor_save(state: State<AppState>) -> Result<(), String> {
-    if state.career.lock().map_err(|e| e.to_string())?.is_some() {
+    if state.career.read().map_err(|e| e.to_string())?.is_some() {
         return autosave(&state);
     }
     let path = state.world_path.lock().map_err(|e| e.to_string())?.clone().ok_or("This world has no save file")?;
-    with_world(&state, |w| db::save_world(&path, w).map_err(|e| e.to_string()))?
+    with_world_read(&state, "editor_save", |w| db::save_world(&path, w).map_err(|e| e.to_string()))?
 }
 
 /// Exports the world as a JSON pack, or one table as CSV. Returns the path,
 /// or None when the person cancels the dialog.
 #[tauri::command(async)]
 fn export_pack(app: tauri::AppHandle, state: State<AppState>, table: Option<Table>) -> Result<Option<String>, String> {
-    let (text, name) = with_world(&state, |w| match table {
+    let (text, name) = with_world_read(&state, "export_pack", |w| match table {
         None => editor::export_json(w, &format!("{} world {}", w.meta.country, w.meta.seed)).map(|t| (t, format!("fsw-world-{}.json", w.meta.seed))),
         Some(t) => Ok((editor::export_csv(w, t), format!("fsw-{}-{}.csv", t.key(), w.meta.seed))),
     })??;
@@ -933,7 +1006,7 @@ struct PackImport {
 /// Imports a JSON world pack as a new world save and loads it.
 #[tauri::command(async)]
 fn import_pack(app: tauri::AppHandle, state: State<AppState>) -> Result<Option<PackImport>, String> {
-    if state.career.lock().map_err(|e| e.to_string())?.is_some() {
+    if state.career.read().map_err(|e| e.to_string())?.is_some() {
         return Err("Close the career before importing a world".into());
     }
     let Some(file) = app.dialog().file().add_filter("World pack", &["json", "rar"]).blocking_pick_file() else { return Ok(None) };
@@ -952,7 +1025,7 @@ fn import_pack(app: tauri::AppHandle, state: State<AppState>) -> Result<Option<P
     let path = saves_dir(&app)?.join(format!("pack-{slug}.fsw"));
     db::save_world(&path, &world).map_err(|e| e.to_string())?;
     let summary = summary::summarize(&world);
-    *state.world.lock().map_err(|e| e.to_string())? = Some(world);
+    *state.world.write().map_err(|e| e.to_string())? = Some(world);
     *state.world_path.lock().map_err(|e| e.to_string())? = Some(path);
     Ok(Some(PackImport { summary, warnings }))
 }
@@ -960,7 +1033,7 @@ fn import_pack(app: tauri::AppHandle, state: State<AppState>) -> Result<Option<P
 /// Merges a JSON world pack into the loaded world (outside a career).
 #[tauri::command(async)]
 fn merge_pack(app: tauri::AppHandle, state: State<AppState>, mode: fsw_core::model::MergeMode) -> Result<Option<editor::MergeReport>, String> {
-    if state.career.lock().map_err(|e| e.to_string())?.is_some() {
+    if state.career.read().map_err(|e| e.to_string())?.is_some() {
         return Err("Close the career before merging a world pack".into());
     }
     let Some(file) = app.dialog().file().add_filter("World pack", &["json"]).blocking_pick_file() else { return Ok(None) };

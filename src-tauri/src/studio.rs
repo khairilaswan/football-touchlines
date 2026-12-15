@@ -413,8 +413,8 @@ fn resolve_image_bytes(p: &PortraitState, app: &AppState, world_seed: u64, club_
     if let Some(kind) = input.strip_prefix("flat:") {
         let club = club_id.ok_or("No club available for flat kit reference.")?;
         let (kit, parts) = {
-            let w = app.world.lock().map_err(|e| e.to_string())?;
-            let c = app.career.lock().map_err(|e| e.to_string())?;
+            let w = app.world.read().map_err(|e| e.to_string())?;
+            let c = app.career.read().map_err(|e| e.to_string())?;
             let world = w.as_ref().ok_or("No world is loaded")?;
             studio::kit_plan(world, c.as_ref(), club, kind).ok_or("Unknown kit kind for flat reference.")?
         };
@@ -602,9 +602,9 @@ struct Ctx {
 }
 
 fn context(app: &AppState, target: Target) -> Result<Ctx, String> {
-    let w = app.world.lock().map_err(|e| e.to_string())?;
+    let w = app.world.read().map_err(|e| e.to_string())?;
     let world = w.as_ref().ok_or("No world is loaded")?;
-    let c = app.career.lock().map_err(|e| e.to_string())?;
+    let c = app.career.read().map_err(|e| e.to_string())?;
     let career = c.as_ref();
     let look_of = |a: &fsw_core::model::Appearance| FaceLook {
         skin_tone: a.skin_tone,
@@ -657,8 +657,8 @@ fn view(p: &PortraitState, app: &AppState, target: Target) -> Result<StudioView,
     let lib = load(&dir);
     let brand = match target {
         Target::Club(club) => {
-            let w = app.world.lock().map_err(|e| e.to_string())?;
-            let c = app.career.lock().map_err(|e| e.to_string())?;
+            let w = app.world.read().map_err(|e| e.to_string())?;
+            let c = app.career.read().map_err(|e| e.to_string())?;
             let world = w.as_ref().ok_or("No world is loaded")?;
             studio::brand_steps(world, c.as_ref(), club)
                 .into_iter()
@@ -903,8 +903,8 @@ pub async fn studio_generate(
     let world_seed = ctx.seed;
     let custom_neg = negative.as_deref().map(str::trim).filter(|n| !n.is_empty()).map(str::to_string);
     let base = {
-        let w = app.world.lock().map_err(|e| e.to_string())?;
-        let c = app.career.lock().map_err(|e| e.to_string())?;
+        let w = app.world.read().map_err(|e| e.to_string())?;
+        let c = app.career.read().map_err(|e| e.to_string())?;
         let world = w.as_ref().ok_or("No world is loaded")?;
         // A fresh variation each time: use existing count + monotonic salt so deletions don't collide on seed.
         let lib = load(&dir_for(&p, world_seed, target));
@@ -1029,8 +1029,8 @@ pub(super) enum Brand {
 pub(super) fn brand_for(p: &PortraitState, app: &AppState, config: &ImageConfig, seed: u64, target: Target, kind: &str) -> Result<Option<Brand>, String> {
     let Target::Club(club) = target else { return Ok(None) };
     let (plan, scene) = {
-        let w = app.world.lock().map_err(|e| e.to_string())?;
-        let c = app.career.lock().map_err(|e| e.to_string())?;
+        let w = app.world.read().map_err(|e| e.to_string())?;
+        let c = app.career.read().map_err(|e| e.to_string())?;
         let world = w.as_ref().ok_or("No world is loaded")?;
         (studio::kit_plan(world, c.as_ref(), club, kind), studio::scene_logos(world, c.as_ref(), club, kind))
     };
@@ -1201,7 +1201,7 @@ fn keep_drawn(p: &PortraitState, seed: u64, one: &One<'_>, png: &[u8], pr: &stud
 /// The loaded world's seed (where its pictures live).
 fn p_seed(handle: &tauri::AppHandle) -> Result<u64, String> {
     let app = handle.state::<AppState>();
-    let w = app.world.lock().map_err(|e| e.to_string())?;
+    let w = app.world.read().map_err(|e| e.to_string())?;
     Ok(w.as_ref().ok_or("No world is loaded")?.meta.seed)
 }
 
@@ -1240,8 +1240,8 @@ pub(crate) async fn feed_picture(
         }
     }
     let pr = {
-        let w = app.world.lock().map_err(|e| e.to_string())?;
-        let c = app.career.lock().map_err(|e| e.to_string())?;
+        let w = app.world.read().map_err(|e| e.to_string())?;
+        let c = app.career.read().map_err(|e| e.to_string())?;
         let world = w.as_ref().ok_or("No world is loaded")?;
         let kind = if studio::presets(target).iter().any(|x| x.key == preset) {
             preset.to_string()
@@ -1524,8 +1524,8 @@ pub async fn studio_edit(
         _ => return Err("Pick a picture to edit first.".into()),
     };
     let instruction = {
-        let w = app.world.lock().map_err(|e| e.to_string())?;
-        let c = app.career.lock().map_err(|e| e.to_string())?;
+        let w = app.world.read().map_err(|e| e.to_string())?;
+        let c = app.career.read().map_err(|e| e.to_string())?;
         studio::edit_prompt(w.as_ref().ok_or("No world is loaded")?, c.as_ref(), target, &recipe, &extra).ok_or("Say what to change first.")?
     };
     let mut pics = vec![src_png];

@@ -4621,9 +4621,14 @@ pub fn seen_value(world: &World, career: &Career, p: &Player, (lo, hi, pot): (u8
     round_fee(real * seen / truth)
 }
 
-pub fn market_player(world: &World, career: &Career, p: &Player) -> MarketPlayer {
-    let (lo, hi, pot) = known_ability(world, career, p);
-    let shown = seen_value(world, career, p, (lo, hi, pot));
+pub(crate) fn market_player_with(
+    world: &World,
+    career: &Career,
+    p: &Player,
+    (lo, hi, pot): (u8, u8, Option<(u8, u8)>),
+    shown: i64,
+    shortlisted: bool,
+) -> MarketPlayer {
     MarketPlayer {
         id: p.id,
         name: p.person.full_name(),
@@ -4641,8 +4646,14 @@ pub fn market_player(world: &World, career: &Career, p: &Player) -> MarketPlayer
         listed: career.market.listed.contains(&p.id),
         loan_listed: career.market.loan_listed.contains(&p.id),
         on_loan: p.loan.is_some(),
-        shortlisted: career.market.shortlist.contains(&p.id),
+        shortlisted,
     }
+}
+
+pub fn market_player(world: &World, career: &Career, p: &Player) -> MarketPlayer {
+    let est = known_ability(world, career, p);
+    let shown = seen_value(world, career, p, est);
+    market_player_with(world, career, p, est, shown, career.market.shortlist.contains(&p.id))
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -4661,25 +4672,56 @@ pub struct Search {
 }
 
 pub fn search(world: &World, career: &Career, s: &Search) -> Vec<MarketPlayer> {
-    let name = s.name.as_ref().map(|n| n.to_lowercase()).filter(|n| !n.is_empty());
-    let mut out: Vec<MarketPlayer> = world
-        .players
-        .iter()
-        .filter(|p| p.club_id != Some(career.club_id))
-        .filter(|p| !s.shortlist || career.market.shortlist.contains(&p.id))
-        .filter(|p| !s.free_agents || p.club_id.is_none())
-        .filter(|p| !s.listed_only || career.market.listed.contains(&p.id) || career.market.loan_listed.contains(&p.id))
-        .filter(|p| s.position.map(|pos| p.position == pos).unwrap_or(true))
-        .filter(|p| s.tier.map(|t| p.club_id.and_then(|c| world.club(c)).map(|c| c.tier == t).unwrap_or(false)).unwrap_or(true))
-        .filter(|p| name.as_ref().map(|n| p.person.full_name().to_lowercase().contains(n.as_str())).unwrap_or(true))
-        .map(|p| market_player(world, career, p))
-        .filter(|m| s.min_age.map(|a| m.age >= a).unwrap_or(true) && s.max_age.map(|a| m.age <= a).unwrap_or(true))
-        .filter(|m| s.max_value.map(|v| m.value <= v).unwrap_or(true))
-        .filter(|m| s.min_ability.map(|a| m.ability_hi >= a).unwrap_or(true))
-        .collect();
-    out.sort_by(|a, b| (b.ability_lo as u16 + b.ability_hi as u16).cmp(&(a.ability_lo as u16 + a.ability_hi as u16)).then(a.id.cmp(&b.id)));
-    out.truncate(200);
-    out
+    crate::model::squad_index::with(world, || {
+        let ctx = super::recruit::EstimateCtx::new(world, career);
+        let name = s.name.as_ref().map(|n| n.to_lowercase()).filter(|n| !n.is_empty());
+        let mut cands: Vec<(u16, Id, usize, (u8, u8, Option<(u8, u8)>), i64)> = Vec::new();
+        for (idx, p) in world.players.iter().enumerate() {
+            if p.club_id == Some(career.club_id) {
+                continue;
+            }
+            if s.shortlist && !ctx.is_shortlisted(p.id) {
+                continue;
+            }
+            if s.free_agents && p.club_id.is_some() {
+                continue;
+            }
+            if s.listed_only && !career.market.listed.contains(&p.id) && !career.market.loan_listed.contains(&p.id) {
+                continue;
+            }
+            if s.position.is_some_and(|pos| p.position != pos) {
+                continue;
+            }
+            if s.tier.is_some_and(|t| !p.club_id.and_then(|c| world.club(c)).is_some_and(|c| c.tier == t)) {
+                continue;
+            }
+            let age = world.age(&p.person);
+            if s.min_age.is_some_and(|a| age < a) || s.max_age.is_some_and(|a| age > a) {
+                continue;
+            }
+            if name.as_deref().is_some_and(|n| !p.person.full_name().to_lowercase().contains(n)) {
+                continue;
+            }
+            let est = ctx.estimate(world, career, p);
+            if s.min_ability.is_some_and(|a| est.1 < a) {
+                continue;
+            }
+            let shown = seen_value(world, career, p, est);
+            if s.max_value.is_some_and(|v| shown > v) {
+                continue;
+            }
+            cands.push((u16::from(est.0) + u16::from(est.1), p.id, idx, est, shown));
+        }
+        cands.sort_unstable_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
+        cands.truncate(200);
+        cands
+            .into_iter()
+            .map(|(_, _, idx, est, shown)| {
+                let p = &world.players[idx];
+                market_player_with(world, career, p, est, shown, ctx.is_shortlisted(p.id))
+            })
+            .collect()
+    })
 }
 
 #[derive(Debug, Clone, Serialize)]

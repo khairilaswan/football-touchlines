@@ -55,8 +55,8 @@ pub(crate) fn delete_save(
 ) -> Result<Vec<crate::SaveInfo>, String> {
     let path = listed_path(&app, &path)?;
     let root = app.path().app_data_dir().map_err(|e| e.to_string())?;
-    let mut world = state.world.lock().map_err(|e| e.to_string())?;
-    let mut career = state.career.lock().map_err(|e| e.to_string())?;
+    let mut world = state.world.write().map_err(|e| e.to_string())?;
+    let mut career = state.career.write().map_err(|e| e.to_string())?;
     let mut career_path = state.career_path.lock().map_err(|e| e.to_string())?;
     let mut world_path = state.world_path.lock().map_err(|e| e.to_string())?;
     let current = career_path.as_deref().or(world_path.as_deref());

@@ -11,7 +11,7 @@ use fsw_core::talk::{self, relations, Who};
 use serde::Serialize;
 use tauri::State;
 
-use super::{with_career, AppState};
+use super::{with_career, with_career_read, AppState};
 
 #[derive(Serialize)]
 pub struct MethodInfo {
@@ -77,7 +77,7 @@ fn contact(w: &fsw_core::model::World, c: &fsw_core::career::Career, who: Who, g
 
 #[tauri::command(async)]
 pub fn comms_view(state: State<AppState>) -> Result<CommsView, String> {
-    with_career(&state, |w, c, _| {
+    with_career_read(&state, "comms_view", |w, c, _| {
         let club = c.club_id;
         let mut contacts = Vec::new();
         if !c.seat.owner {
@@ -150,7 +150,7 @@ pub struct Preview {
 /// How a talk would go before starting it.
 #[tauri::command(async)]
 pub fn comms_preview(state: State<AppState>, who: Who, method: Method, subject: Subject, urgent: bool) -> Result<Preview, String> {
-    with_career(&state, |w, c, _| {
+    with_career_read(&state, "comms_preview", |w, c, _| {
         let fit = comms::fit(w, c, who, method, subject);
         let in_person = if method == Method::FaceToFace { comms::can_meet(w, c, who).err() } else { None };
         let patience = comms::patience(w, c, who, method, urgent, fit.factor);
@@ -185,7 +185,7 @@ pub struct NpcCard {
 
 #[tauri::command(async)]
 pub fn person_card(state: State<AppState>, who: Who) -> Result<NpcCard, String> {
-    with_career(&state, |w, c, _| {
+    with_career_read(&state, "person_card", |w, c, _| {
         let rel = relations::get(w, c, who, Who::User);
         let club = talk::club_of(w, c, who).and_then(|id| w.club(id)).map(|x| x.name.clone()).unwrap_or_default();
         let (mood, injured) = match who {
@@ -200,13 +200,13 @@ pub fn person_card(state: State<AppState>, who: Who) -> Result<NpcCard, String> 
 /// The hover card for any name: a person, a club, a nation or a competition.
 #[tauri::command(async)]
 pub fn entity_card(state: State<AppState>, kind: MentionKind, id: Id, code: Option<String>) -> Result<Option<fsw_core::talk::cards::EntityCard>, String> {
-    with_career(&state, |w, c, _| Ok(fsw_core::talk::cards::card(w, c, kind, id, code.as_deref())))
+    with_career_read(&state, "entity_card", |w, c, _| Ok(fsw_core::talk::cards::card(w, c, kind, id, code.as_deref())))
 }
 
 /// The people and clubs the chat links in plain text.
 #[tauri::command(async)]
 pub fn talk_names(state: State<AppState>) -> Result<Vec<mentions::NameRef>, String> {
-    with_career(&state, |w, c, _| {
+    with_career_read(&state, "talk_names", |w, c, _| {
         let t0 = std::time::Instant::now();
         let out = mentions::names(w, c);
         crate::perf::record("talk_names.build", t0.elapsed(), None, Some(format!("{} entries", out.len())));
@@ -216,7 +216,7 @@ pub fn talk_names(state: State<AppState>) -> Result<Vec<mentions::NameRef>, Stri
 
 #[tauri::command(async)]
 pub fn mention_search(state: State<AppState>, query: String, kinds: Option<Vec<MentionKind>>) -> Result<Vec<Mention>, String> {
-    with_career(&state, |w, c, _| Ok(mentions::search(w, c, &query, &kinds.unwrap_or_default(), 12)))
+    with_career_read(&state, "mention_search", |w, c, _| Ok(mentions::search(w, c, &query, &kinds.unwrap_or_default(), 12)))
 }
 
 // ------------------------------------------------------------ negotiation
