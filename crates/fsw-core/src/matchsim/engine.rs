@@ -522,8 +522,20 @@ crate::knobs! {
     /// Calibration: how much a player trusts a shorter ball he has to clip
     /// over a man, before the defenders around the target are counted.
     LOFT_READ: f32 = 0.65;
-    /// Calibration: how strongly players prefer the pass that is sure to arrive.
-    SAFETY: f32 = 0.5;
+    /// How much more a side set up to defend prefers the pass that is sure
+    /// to arrive (beyond what losing the ball costs, which every pass
+    /// already counts), and how much more an attacking side gambles: the
+    /// preference is this times (0.5 - mentality), so a balanced side
+    /// plays every pass at its worth.
+    SAFE_MENTALITY: f32 = 1.0;
+    /// The same preference for each goal a side is ahead (a gamble for
+    /// each goal behind), growing over the second half: a lead late on is
+    /// protected, a deficit late on is chased.
+    SAFE_SCORE: f32 = 0.15;
+    /// The same preference for a player under pressure, for each unit of
+    /// pressure times how far his composure falls short: a nervy player
+    /// with a man on him takes the sure ball, a cool one plays what is on.
+    SAFE_NERVES: f32 = 0.6;
     /// The share of passes a team keeps when it clears its lines upfield (a
     /// long, contested ball: about the engine's long-ball completion).
     CLEAR_KEEP: f32 = 0.4;
@@ -543,9 +555,11 @@ crate::knobs! {
     /// Seconds a carrier protecting the ball waits before he looks again
     /// for the lay-off or the turn.
     SHIELD_LOOK: f32 = 0.4;
-    /// Calibration: how willing a carrier is to take on a defender who stands
-    /// in his way rather than pass.
-    TAKE_ON: f32 = 0.5;
+    /// How much a carrier's flair changes his appetite for taking on a man
+    /// in his way, around an average player (flair 0.5): his chance of
+    /// getting past is already read from his dribbling against the man's
+    /// tackling, and his habits and role come on top.
+    TAKE_ON_FLAIR: f32 = 0.5;
     /// Calibration: how often a tackle that does not win the ball leaves the
     /// tackler beaten, for evenly matched players.
     BEATEN: f32 = 0.4;
@@ -2458,6 +2472,16 @@ impl Engine {
 
         // Passes.
         let vision = self.attr(c, |a| a.vision);
+        // A pass is valued at its worth, risk included. Beyond that a side
+        // set up to defend, or protecting a lead late on, prefers the sure
+        // ball; one chasing the game gambles; and a player under pressure
+        // without the composure for it takes the safe option.
+        let caution = {
+            let second_half = ((self.clock / 60.0 - 45.0) / 45.0).clamp(0.0, 1.0);
+            let lead = f32::from(self.effective_diff(team).clamp(-2, 2));
+            let nerves = closing * (0.75 - self.attr(c, |a| a.composure)).max(0.0);
+            (SAFE_MENTALITY() * (0.5 - mentality) + SAFE_SCORE() * lead * second_half + SAFE_NERVES() * nerves).clamp(-0.3, 0.8)
+        };
         let short_gk = is_gk && instr.distribution == Distribution::Short;
         let max_range = if throw { 13.0 + 15.0 * self.attr(c, |a| a.long_throws) } else { 22.0 + 45.0 * vision + if is_gk && !short_gk { 25.0 } else { 0.0 } };
         let switcher = self.has(c, crate::model::PlayerTrait::LikesToSwitchPlay);
@@ -2502,13 +2526,12 @@ impl Engine {
             let kept = if own_third { ps * (1.0 - NEXT_PASS_LOSS() * rec_press) } else { ps };
             let mut u = (kept * gain - (1.0 - kept) * loss) * style * backward;
             if u > 0.0 {
-                // Football IQ: check whether the receiver is heavily marked,
-                // avoid hospital passes across your own box, and reward clean
-                // progressive outlets when building from the back. In his own
-                // third the risk to the receiver is already in `kept`.
-                if !own_third {
-                    u *= (1.0 - 0.26 * rec_press).max(0.28);
-                }
+                // Football IQ: avoid hospital passes across your own box, and
+                // reward clean progressive outlets when building from the
+                // back. A marked receiver is already counted: in the chance
+                // the pass arrives, in what he can do with it once he has
+                // controlled it with men closing in, and, in his own third,
+                // in `kept`.
 
                 let target_frac = self.to_frac(team, target.0);
                 // Penalize dangerous square balls across your own penalty area when opponents lurk nearby.
@@ -2526,8 +2549,9 @@ impl Engine {
                     u *= 0.84;
                 }
 
-                // Players would rather keep the ball than gamble with it.
-                u *= ps.powf(SAFETY());
+                // How much he favours the sure ball beyond its worth comes
+                // from the side's mentality, the score and his nerve.
+                u *= ps.powf(caution);
                 u *= self.beh(m).target;
                 match self.partners(c, m) {
                     Some(crate::tactics::PartnerKind::OneTwo) => u *= 1.25,
@@ -2776,7 +2800,7 @@ impl Engine {
             if u > 0.0 {
                 u *= b.dribble;
                 if in_front > 0 {
-                    u *= TAKE_ON();
+                    u *= (1.0 + TAKE_ON_FLAIR() * (self.attr(c, |a| a.flair) - 0.5)).max(0.0);
                 } else if clear_ahead >= 9.5 && frac > 0.3 {
                     // Acres of open space ahead: encourage attacking carriers to drive into it.
                     let space_boost = 1.0 + 0.28 * ((clear_ahead - 8.5) / 7.5).clamp(0.0, 1.0);
