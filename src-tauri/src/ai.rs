@@ -786,6 +786,8 @@ pub struct TalkSummary {
     date: fsw_core::date::Date,
     open: bool,
     summary: Option<String>,
+    method: fsw_core::talk::comms::Method,
+    place: fsw_core::talk::comms::Place,
 }
 
 #[tauri::command(async)]
@@ -795,7 +797,16 @@ pub fn talk_list(state: State<AppState>) -> Result<Vec<TalkSummary>, String> {
             .conversations
             .iter()
             .rev()
-            .map(|x| TalkSummary { id: x.id, kind: x.kind, with_name: x.with_name.clone(), date: x.date, open: x.open, summary: x.summary.clone() })
+            .map(|x| TalkSummary {
+                id: x.id,
+                kind: x.kind,
+                with_name: x.with_name.clone(),
+                date: x.date,
+                open: x.open,
+                summary: x.summary.clone(),
+                method: x.method,
+                place: x.place,
+            })
             .collect())
     })
 }

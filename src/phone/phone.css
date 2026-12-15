@@ -16,6 +16,35 @@
   pointer-events: auto;
 }
 
+.phone-fab-row {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.phone-active-call-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 13px;
+  border-radius: 999px;
+  border: 1px solid #22c55e;
+  background: #14532d;
+  color: #f0fdf4;
+  font-weight: 600;
+  font-size: 12.5px;
+  box-shadow: 0 8px 22px #00000044, 0 0 0 3px #22c55e28;
+  cursor: pointer;
+  transition: transform 0.14s ease, background 0.14s ease;
+}
+
+.phone-active-call-pill:hover {
+  transform: translateY(-2px);
+  background: #166534;
+}
+
 .phone-fab {
   display: inline-flex;
   align-items: center;

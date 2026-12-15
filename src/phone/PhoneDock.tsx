@@ -35,7 +35,7 @@ export default function PhoneDock({
   const [findQuery, setFindQuery] = useState("");
   const [preselectedVia, setPreselectedVia] = useState<Who | null>(null);
 
-  const openChats = useOpenChats();
+  const activeCalls = useOpenChats().filter((c) => c.method === "phone");
 
   const load = useCallback(async () => {
     try {
@@ -113,7 +113,7 @@ export default function PhoneDock({
 
   const incoming = view?.incoming_call ?? null;
   const totalUnread =
-    (view ? view.unread_kickchat + view.unread_calls + view.pending_invites : 0) + openChats.length;
+    (view ? view.unread_kickchat + view.unread_calls + view.pending_invites : 0) + activeCalls.length;
 
   const openDm = async (who: Who) => {
     try {
@@ -176,7 +176,7 @@ export default function PhoneDock({
 
   return (
     <>
-      {/* Floating pocket Phone button + Incoming Call ringing banner */}
+      {/* Floating pocket Phone button + active call pill + Incoming Call ringing banner */}
       {!open && (
         <div className="phone-fab-wrap">
           {incoming && (
@@ -210,20 +210,35 @@ export default function PhoneDock({
             </div>
           )}
 
-          <button
-            type="button"
-            className={`phone-fab ${incoming ? "ringing" : ""}`}
-            onClick={() => {
-              setOpen(true);
-              load();
-            }}
-            title="Open Phone (Press P) — KickChat, Calls, Contacts, KickFeed & News"
-          >
-            <span aria-hidden>📱</span>
-            <span>Phone</span>
-            {view?.silent && <span title="Silent / Do Not Disturb">🔕</span>}
-            {totalUnread > 0 && <span className={`phone-badge ${incoming ? "green" : ""}`}>{totalUnread}</span>}
-          </button>
+          <div className="phone-fab-row">
+            {activeCalls.map((c) => (
+              <button
+                key={c.id}
+                type="button"
+                className="phone-active-call-pill"
+                onClick={() => onResumeOpenChat(c)}
+                title={`Return to active phone call with ${c.name}`}
+              >
+                <span aria-hidden>📞</span>
+                <span>Return to call: {c.name}</span>
+              </button>
+            ))}
+
+            <button
+              type="button"
+              className={`phone-fab ${incoming || activeCalls.length > 0 ? "ringing" : ""}`}
+              onClick={() => {
+                setOpen(true);
+                load();
+              }}
+              title="Open Phone (Press P) — KickChat, Calls, Contacts, KickFeed & News"
+            >
+              <span aria-hidden>📱</span>
+              <span>Phone</span>
+              {view?.silent && <span title="Silent / Do Not Disturb">🔕</span>}
+              {totalUnread > 0 && <span className={`phone-badge ${incoming || activeCalls.length > 0 ? "green" : ""}`}>{totalUnread}</span>}
+            </button>
+          </div>
         </div>
       )}
 
@@ -283,11 +298,11 @@ export default function PhoneDock({
             </div>
           )}
 
-          {/* Ongoing parked conversations strip (replaces OpenChatsPill) */}
-          {openChats.length > 0 && (
+          {/* Active phone call bar (ONLY phone calls — in-person talks stay on the main screen top-right) */}
+          {activeCalls.length > 0 && (
             <div className="phone-ongoing-strip">
-              <span style={{ fontWeight: 700, flexShrink: 0 }}>Ongoing:</span>
-              {openChats.map((c) => (
+              <span style={{ fontWeight: 700, flexShrink: 0, color: "#16a34a" }}>📞 On call:</span>
+              {activeCalls.map((c) => (
                 <button
                   key={c.id}
                   type="button"
@@ -296,7 +311,7 @@ export default function PhoneDock({
                     onResumeOpenChat(c);
                   }}
                 >
-                  {c.name}
+                  {c.name} · Return
                 </button>
               ))}
             </div>

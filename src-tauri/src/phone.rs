@@ -131,6 +131,52 @@ fn request_context(req: &Request) -> String {
     format!("{}\n{hist}\n{}", req.system, req.user)
 }
 
+/// Accent-folding lowercase name normalization so "Sebastián" matches "Sebastian".
+fn normalize_name(s: &str) -> String {
+    s.trim()
+        .to_lowercase()
+        .chars()
+        .map(|c| match c {
+            'á' | 'à' | 'â' | 'ä' | 'ã' | 'å' | 'ā' => 'a',
+            'é' | 'è' | 'ê' | 'ë' | 'ē' => 'e',
+            'í' | 'ì' | 'î' | 'ï' | 'ī' => 'i',
+            'ó' | 'ò' | 'ô' | 'ö' | 'õ' | 'ø' | 'ō' => 'o',
+            'ú' | 'ù' | 'û' | 'ü' | 'ū' => 'u',
+            'ñ' => 'n',
+            'ç' | 'ć' | 'č' => 'c',
+            'š' | 'ś' => 's',
+            'ž' | 'ź' | 'ż' => 'z',
+            'ł' => 'l',
+            'ý' | 'ÿ' => 'y',
+            other => other,
+        })
+        .filter(|c| c.is_alphanumeric() || c.is_whitespace())
+        .collect::<String>()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// True when two group chat replies are identical or near-identical paraphrases.
+fn is_near_duplicate(a: &str, b: &str) -> bool {
+    let na = normalize_name(a);
+    let nb = normalize_name(b);
+    if na.is_empty() || nb.is_empty() {
+        return false;
+    }
+    if na == nb || na.contains(&nb) || nb.contains(&na) {
+        return true;
+    }
+    let wa: std::collections::HashSet<&str> = na.split_whitespace().collect();
+    let wb: std::collections::HashSet<&str> = nb.split_whitespace().collect();
+    let min_len = wa.len().min(wb.len());
+    if min_len == 0 {
+        return false;
+    }
+    let overlap = wa.intersection(&wb).count();
+    (overlap as f32 / min_len as f32) >= 0.72
+}
+
 /// Strips any hallucinated person/club names not known to the save or prompt context.
 fn ground_text(state: &State<'_, AppState>, context: &str, text: &str) -> String {
     with_career(state, |w, c, _| {
@@ -254,63 +300,69 @@ pub async fn phone_send_kickchat(
                 })
             }
             _ => {
-                // Group chat! Give EACH responding speaker their own RoleBrief lens & top role-specific facts
-                // so a Scout talks scouting, a Board/DoF talks budgets/deals, an Agent talks their clients, etc.
-                let mut targets = Vec::new();
-                let mut speaker_profiles = Vec::new();
-                let mut any_insider = false;
-                for r in &res.replies {
-                    let who = r.from;
-                    let brief = talk::role_brief::build(w, c, who);
-                    if brief.insider {
-                        any_insider = true;
-                    }
-                    let rel = talk::relations::get(w, c, who, Who::User);
-                    let mood_bit = match who {
-                        Who::Player(pid) => format!(", mood {}", c.talk.mood(pid)),
-                        _ => String::new(),
-                    };
-                    let top_facts: Vec<String> = brief.facts.iter().take(3).cloned().collect();
-                    let facts_block = if top_facts.is_empty() {
-                        String::new()
-                    } else {
-                        format!("\n    {}", top_facts.join("\n    "))
-                    };
-                    speaker_profiles.push(format!(
-                        "- {} [{}] (trust {}{mood_bit}): {}{facts_block}",
-                        r.from_name,
-                        if brief.insider { "Club insider" } else { "OUTSIDER — never say 'we' for the club" },
-                        rel.trust,
-                        brief.group_lens,
-                    ));
-                    targets.push((r.id, r.from_name.clone()));
-                }
-
-                let world_context = if any_insider {
-                    snap.clone()
+                // Short acks ("ok", "thanks", "👍") stay as crisp instant emoji/short acks without spawning a full tactical LLM briefing!
+                if phone::is_short_ack(&text) {
+                    None
                 } else {
-                    format!("Right now it is {}, {}.", talk::date_with_weekday(c.date), agenda::clock(whereabouts::current_minute(c)))
-                };
+                    // Group chat! Give EACH responding speaker their own RoleBrief lens & top role-specific facts
+                    // so a Scout talks scouting, a Board/DoF talks budgets/deals, an Agent talks their clients, etc.
+                    let mut targets = Vec::new();
+                    let mut speaker_profiles = Vec::new();
+                    let mut any_insider = false;
+                    for r in &res.replies {
+                        let who = r.from;
+                        let brief = talk::role_brief::build(w, c, who);
+                        if brief.insider {
+                            any_insider = true;
+                        }
+                        let rel = talk::relations::get(w, c, who, Who::User);
+                        let mood_bit = match who {
+                            Who::Player(pid) => format!(", mood {}", c.talk.mood(pid)),
+                            _ => String::new(),
+                        };
+                        let top_facts: Vec<String> = brief.facts.iter().take(3).cloned().collect();
+                        let facts_block = if top_facts.is_empty() {
+                            String::new()
+                        } else {
+                            format!("\n    {}", top_facts.join("\n    "))
+                        };
+                        speaker_profiles.push(format!(
+                            "- {} [{}] (trust {}{mood_bit}): {}{facts_block}",
+                            r.from_name,
+                            if brief.insider { "Club insider" } else { "OUTSIDER — never say 'we' for the club" },
+                            rel.trust,
+                            brief.group_lens,
+                        ));
+                        targets.push((r.id, r.from_name.clone()));
+                    }
 
-                let system = format!(
-                    "You are writing short, realistic WhatsApp-style replies in a football group chat called \"{}\" (topic: {}).\n\
-                     {world_context}\n\
-                     Group members replying right now (each MUST stay strictly inside their own role lens):\n{}\n\
-                     Rules:\n\
-                     1. Each listed speaker MUST reply directly and naturally to what the manager actually just wrote AND stay in their own job lane (e.g. a scout talks targets/shortlists/profiles, a DoF/board talks budgets/deals, a physio talks injuries, an agent pitches their own clients and never says 'we' for the club).\n\
-                     2. If asked outside their lane, politely deflect to the right department unless the manager insists or they have high trust and offer a brief personal caveat.\n\
-                     3. Keep each reply to 1 short natural text message (under 28 words). The second speaker can naturally riff on the first.\n\
-                     4. Never invent player names, transfer targets, scores, or facts not listed above.\n\
-                     5. Return ONLY valid JSON in this exact shape: {{\"replies\": [{{\"speaker\": \"Exact Name\", \"text\": \"message\"}}]}}",
-                    t.title,
-                    t.topic,
-                    speaker_profiles.join("\n"),
-                );
+                    let world_context = if any_insider {
+                        snap.clone()
+                    } else {
+                        format!("Right now it is {}, {}.", talk::date_with_weekday(c.date), agenda::clock(whereabouts::current_minute(c)))
+                    };
 
-                Some(KickChatAiPlan::Group {
-                    targets,
-                    req: Request { system, history, user: text.clone(), big: false },
-                })
+                    let system = format!(
+                        "You are writing short, realistic WhatsApp-style replies in a football group chat called \"{}\" (topic: {}).\n\
+                         {world_context}\n\
+                         Group members replying right now (each MUST stay strictly inside their own role lens):\n{}\n\
+                         Rules:\n\
+                         1. Each listed speaker MUST write a UNIQUE message from their own distinct role/perspective — NEVER repeat, copy, or closely paraphrase another speaker's reply.\n\
+                         2. Reply directly and naturally to what the manager actually just wrote AND stay in each person's job lane (e.g. a scout talks targets/shortlists/profiles, a DoF/board talks budgets/deals, a physio talks injuries, an agent pitches their own clients and never says 'we' for the club).\n\
+                         3. If asked outside their lane, politely deflect to the right department unless the manager insists or they have high trust and offer a brief personal caveat.\n\
+                         4. Keep each reply to 1 short natural text message (under 28 words). The second speaker should add a different angle or riff briefly on the first.\n\
+                         5. Never invent player names, transfer targets, scores, or facts not listed above.\n\
+                         6. Return ONLY valid JSON in this exact shape: {{\"replies\": [{{\"speaker\": \"Exact Name\", \"text\": \"message\"}}]}}",
+                        t.title,
+                        t.topic,
+                        speaker_profiles.join("\n"),
+                    );
+
+                    Some(KickChatAiPlan::Group {
+                        targets,
+                        req: Request { system, history, user: text.clone(), big: false },
+                    })
+                }
             }
         };
 
@@ -345,23 +397,75 @@ pub async fn phone_send_kickchat(
                 let stripped = model_text::strip_thinking(&comp.text);
                 let ctx = request_context(&req);
                 if let Some(parsed) = model_text::find_json::<GroupRepliesJson>(&stripped, |g| !g.replies.is_empty()) {
+                    let mut used_indices = std::collections::HashSet::<usize>::new();
+                    let mut accepted_texts: Vec<String> = Vec::new();
                     let mut updates: Vec<(u32, String)> = Vec::new();
-                    for (idx, (msg_id, speaker_name)) in targets.iter().enumerate() {
-                        // Match by speaker name (case-insensitive) or positional fallback.
-                        let found = parsed
-                            .replies
-                            .iter()
-                            .find(|item| item.speaker.trim().eq_ignore_ascii_case(speaker_name))
-                            .or_else(|| parsed.replies.get(idx));
-                        if let Some(item) = found {
-                            if let Some(cleaned) = clean_chat_line(&item.text, speaker_name) {
-                                let grounded = ground_text(&state, &ctx, &cleaned).trim().to_string();
-                                if !grounded.is_empty() {
-                                    updates.push((*msg_id, grounded));
-                                }
-                            }
+                    let mut drop_ids: Vec<u32> = Vec::new();
+
+                    // First pass: exact accent-insensitive speaker match (strictly 1-to-1, never reusing an index!).
+                    let mut matched: Vec<Option<usize>> = vec![None; targets.len()];
+                    for (t_idx, (_, speaker_name)) in targets.iter().enumerate() {
+                        let target_norm = normalize_name(speaker_name);
+                        if let Some(p_idx) = parsed.replies.iter().enumerate().find_map(|(i, item)| {
+                            (!used_indices.contains(&i) && normalize_name(&item.speaker) == target_norm).then_some(i)
+                        }) {
+                            used_indices.insert(p_idx);
+                            matched[t_idx] = Some(p_idx);
                         }
                     }
+                    // Second pass: partial (surname/first name) match for any remaining speakers.
+                    for (t_idx, (_, speaker_name)) in targets.iter().enumerate() {
+                        if matched[t_idx].is_some() {
+                            continue;
+                        }
+                        let target_norm = normalize_name(speaker_name);
+                        if let Some(p_idx) = parsed.replies.iter().enumerate().find_map(|(i, item)| {
+                            if used_indices.contains(&i) {
+                                return None;
+                            }
+                            let sp_norm = normalize_name(&item.speaker);
+                            let overlaps = !sp_norm.is_empty()
+                                && (target_norm.contains(&sp_norm)
+                                    || sp_norm.contains(&target_norm)
+                                    || target_norm.split_whitespace().any(|tok| tok.len() >= 3 && sp_norm.split_whitespace().any(|st| st == tok)));
+                            overlaps.then_some(i)
+                        }) {
+                            used_indices.insert(p_idx);
+                            matched[t_idx] = Some(p_idx);
+                        }
+                    }
+                    // Third pass: assign any remaining UNUSED reply (never duplicating an already-used entry).
+                    for (t_idx, _) in targets.iter().enumerate() {
+                        if matched[t_idx].is_some() {
+                            continue;
+                        }
+                        if let Some(p_idx) = (0..parsed.replies.len()).find(|i| !used_indices.contains(i)) {
+                            used_indices.insert(p_idx);
+                            matched[t_idx] = Some(p_idx);
+                        }
+                    }
+
+                    for (t_idx, (msg_id, speaker_name)) in targets.iter().enumerate() {
+                        let Some(p_idx) = matched[t_idx] else {
+                            // LLM chose fewer speakers — prune the extra placeholder so we don't show a canned/duplicate line.
+                            drop_ids.push(*msg_id);
+                            continue;
+                        };
+                        let item = &parsed.replies[p_idx];
+                        let Some(cleaned) = clean_chat_line(&item.text, speaker_name) else {
+                            drop_ids.push(*msg_id);
+                            continue;
+                        };
+                        let grounded = ground_text(&state, &ctx, &cleaned).trim().to_string();
+                        if grounded.is_empty() || accepted_texts.iter().any(|prev| is_near_duplicate(prev, &grounded)) {
+                            // Never allow two speakers in a group chat to post duplicate or near-identical replies!
+                            drop_ids.push(*msg_id);
+                            continue;
+                        }
+                        accepted_texts.push(grounded.clone());
+                        updates.push((*msg_id, grounded));
+                    }
+
                     if !updates.is_empty() {
                         let _ = with_career(&state, |_, c, _| {
                             if let Some(t) = c.talk.phone.threads.iter_mut().find(|t| t.id == thread_id) {
@@ -370,6 +474,9 @@ pub async fn phone_send_kickchat(
                                         m.text = new_text.clone();
                                     }
                                 }
+                                if !drop_ids.is_empty() {
+                                    t.messages.retain(|m| !drop_ids.contains(&m.id));
+                                }
                             }
                             Ok(())
                         });
@@ -377,6 +484,9 @@ pub async fn phone_send_kickchat(
                             if let Some(r) = result.replies.iter_mut().find(|r| r.id == mid) {
                                 r.text = new_text;
                             }
+                        }
+                        if !drop_ids.is_empty() {
+                            result.replies.retain(|r| !drop_ids.contains(&r.id));
                         }
                     }
                 }

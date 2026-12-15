@@ -355,7 +355,9 @@ export default function ChatDialog({
 
   /** Leaves the conversation where it is, so it can be picked up later. */
   const leaveNow = () => {
-    if (view?.open && !press && !view.micro) parkChat({ id: view.id, name: view.room?.title ?? view.with_name, kind });
+    if (view?.open && !press && !view.micro) {
+      parkChat({ id: view.id, name: view.room?.title ?? view.with_name, kind, method: view.method, place: view.place });
+    }
     // Press conferences and passing micro-encounters are not picked up later: closing ends them cleanly.
     if (view?.open && (press || view.micro)) {
       api.talkFinish(view.id).then(

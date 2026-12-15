@@ -2023,6 +2023,60 @@ fn group_member_relevance(world: &World, career: &Career, who: Who, lower_msg: &
     score
 }
 
+/// True for brief acknowledgements ("ok", "thanks", "👍", etc.) that in a real
+/// group chat usually get left on Seen or earn at most one quick reaction.
+pub fn is_short_ack(text: &str) -> bool {
+    let trimmed = text.trim();
+    if trimmed.is_empty() || trimmed.chars().count() > 18 {
+        return false;
+    }
+    let clean: String = trimmed
+        .to_lowercase()
+        .chars()
+        .filter(|c| c.is_alphanumeric() || c.is_whitespace() || matches!(*c, '👍' | '👌' | '🙏' | '💪' | '✅' | '🔥' | '👏'))
+        .collect();
+    let norm = clean.split_whitespace().collect::<Vec<_>>().join(" ");
+    const ACKS: &[&str] = &[
+        "ok",
+        "okay",
+        "k",
+        "kk",
+        "cool",
+        "nice",
+        "great",
+        "good",
+        "thanks",
+        "thank you",
+        "thx",
+        "ty",
+        "cheers",
+        "got it",
+        "noted",
+        "roger",
+        "alright",
+        "aight",
+        "sure",
+        "yup",
+        "yep",
+        "yes",
+        "yeah",
+        "no",
+        "nah",
+        "np",
+        "sorted",
+        "fine",
+        "copy",
+        "👍",
+        "👌",
+        "🙏",
+        "💪",
+        "✅",
+        "🔥",
+        "👏",
+    ];
+    ACKS.contains(&norm.as_str())
+}
+
 fn send_group(
     world: &World,
     career: &mut Career,
@@ -2048,17 +2102,26 @@ fn send_group(
         system: false,
     };
 
-    // Pick 1-2 most relevant members (name mention -> role relevance -> deterministic variety); others leave it on Seen.
+    // Short acknowledgements ("ok", "thanks", "👍") are mostly ✓✓ Seen only, with an occasional 1-person brief ack!
     let lower_msg = clean.to_lowercase();
+    let short_ack = is_short_ack(clean);
     let mut respondents: Vec<Who> = members.to_vec();
     respondents.sort_by_key(|m| {
         (
             std::cmp::Reverse(group_member_relevance(world, career, *m, &lower_msg)),
-            hash_str(&format!("{}-grp-resp-{}-{}-{}", career.seed, thread_id, m.key(), clean.len())),
+            hash_str(&format!("{}-grp-resp-{}-{}-{}-{}", career.seed, thread_id, m.key(), clean.len(), user_msg_id)),
         )
     });
+
     let mut replies = Vec::new();
-    let max_replies = if respondents.len() >= 3 { 2 } else { respondents.len() };
+    let max_replies = if short_ack {
+        let ack_roll = Rng::new(career.seed ^ hash_str(&format!("grp-ack-{thread_id}-{today}-{now}-{user_msg_id}"))).range_u32(0, 100);
+        if ack_roll < 70 { 0 } else { 1.min(respondents.len()) }
+    } else if respondents.len() >= 3 {
+        2
+    } else {
+        respondents.len()
+    };
 
     for (idx, who) in respondents.into_iter().take(max_replies).enumerate() {
         let rel = relations::get(world, career, who, Who::User);
@@ -2066,14 +2129,20 @@ fn send_group(
             continue;
         }
         let rname = name(world, career, who);
-        let rtext = match (idx, who) {
-            (0, Who::Staff(_)) => "Noted boss — we'll get straight on that.".into(),
-            (0, Who::Owner(_)) => "Good to see everyone aligned. Keep me updated.".into(),
-            (0, Who::Agent(_)) => "Read and noted — message me privately if you want to go into specifics.".into(),
-            (0, Who::Player(_)) => "Heard you loud and clear gaffer 💪".into(),
-            (_, Who::Staff(_)) => "Agreed, I'll prep my side before tomorrow's session.".into(),
-            (_, Who::Player(_)) => "👍 All good boss, see you tomorrow.".into(),
-            _ => "Sounds good, thanks for the heads-up.".into(),
+        let rtext = if short_ack {
+            const SHORT_REPLIES: &[&str] = &["👍", "👌", "👍 Got it boss.", "Cheers boss 👍", "See you on the pitch 👍"];
+            let pick = (hash_str(&format!("{}-ack-txt-{}-{}", career.seed, who.key(), user_msg_id)) as usize) % SHORT_REPLIES.len();
+            SHORT_REPLIES[pick].to_string()
+        } else {
+            match (idx, who) {
+                (0, Who::Staff(_)) => "Noted boss — we'll get straight on that.".into(),
+                (0, Who::Owner(_)) => "Good to see everyone aligned. Keep me updated.".into(),
+                (0, Who::Agent(_)) => "Read and noted — message me privately if you want to go into specifics.".into(),
+                (0, Who::Player(_)) => "Heard you loud and clear gaffer 💪".into(),
+                (_, Who::Staff(_)) => "Agreed, I'll prep my side before tomorrow's session.".into(),
+                (_, Who::Player(_)) => "👍 All good boss, see you tomorrow.".into(),
+                _ => "Sounds good, thanks for the heads-up.".into(),
+            }
         };
         let rid = next_msg_id(&mut career.talk.phone);
         replies.push(KickMessage {
@@ -2103,7 +2172,7 @@ fn send_group(
     }
 
     let note = if replies.is_empty() {
-        Some("Seen by the group — no one replied yet.".into())
+        Some("✓✓ Seen by the group.".into())
     } else {
         None
     };
@@ -3377,5 +3446,19 @@ mod tests {
         let kc = comms::fit(&world, &career, who, Method::KickChat, Subject::Performance);
         assert!(f2f.factor > ph.factor);
         assert!(ph.factor > kc.factor);
+    }
+
+    #[test]
+    fn short_ack_in_group_returns_zero_or_one_reply() {
+        assert!(is_short_ack("ok"));
+        assert!(is_short_ack("Thanks!"));
+        assert!(is_short_ack("👍"));
+        assert!(!is_short_ack("What do you think about Liverpool's high press?"));
+        let (world, mut career) = fixture();
+        let group_id = core_group_id(CoreGroupCode::CoachingStaff);
+        for _ in 0..5 {
+            let res = send_kickchat(&world, &mut career, &group_id, "ok", None).unwrap();
+            assert!(res.replies.len() <= 1, "short ack in group should produce 0 or 1 reply, got {}", res.replies.len());
+        }
     }
 }

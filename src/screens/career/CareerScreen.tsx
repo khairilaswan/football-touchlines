@@ -55,6 +55,7 @@ import type { TalkKind, Who } from "../../types";
 import type { KnockInfo } from "../../agenda/types";
 import Tour from "../../intro/Tour";
 import LocationBar from "../../agenda/LocationBar";
+import OpenChatsPill from "../../talk/OpenChatsPill";
 import PhoneDock from "../../phone/PhoneDock";
 import type { Opening } from "../../comms/types";
 import NextMatch from "./NextMatch";
@@ -1276,6 +1277,12 @@ export default function CareerScreen({
         </main>
         </HeaderSlotProvider>
         {!person && !header.sacked && <SituationAlert refresh={refresh} today={header.date} onChange={reload} onOpen={() => setTab("facilities")} />}
+        <OpenChatsPill
+          onResume={(c) => {
+            if (dockedChat?.id === c.id) setDockedChat(null);
+            setResume({ id: c.id, kind: c.kind });
+          }}
+        />
         <PhoneDock
           refresh={refresh}
           disabled={header.sacked}

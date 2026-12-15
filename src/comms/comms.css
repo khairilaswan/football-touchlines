@@ -105,21 +105,23 @@ button.link.name-link.chat-name-link:hover {
   min-width: 12rem;
 }
 
-/* Conversations still going, shown on every career screen (sticky). */
+/* Ongoing in-person conversations: floating sticky notification at top-right. */
 .open-chats {
-  position: sticky;
-  top: 6px;
-  z-index: 25;
+  position: fixed;
+  top: 56px;
+  right: 18px;
+  z-index: 635;
+  max-width: min(460px, calc(100vw - 36px));
   display: inline-flex;
   flex-wrap: wrap;
   align-items: center;
+  justify-content: flex-end;
   gap: 0.4rem;
-  padding: 0.28rem 0.65rem;
-  margin-bottom: 8px;
+  padding: 0.34rem 0.72rem;
   background: var(--surface);
-  border: 1px solid var(--accent, currentColor);
+  border: 1px solid color-mix(in srgb, var(--accent, currentColor) 65%, var(--border));
   border-radius: 999px;
-  box-shadow: 0 4px 14px #00000033;
+  box-shadow: 0 8px 24px #00000044;
 }
 .open-chats .open-chat {
   border-radius: 999px;

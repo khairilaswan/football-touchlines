@@ -2201,6 +2201,8 @@ export interface TalkSummary {
   date: string;
   open: boolean;
   summary: string | null;
+  method?: "face_to_face" | "phone" | "kick_chat" | "team_meeting" | "intermediary" | "social_media" | "media";
+  place?: "office" | "training_ground" | "stadium" | "town" | "away";
 }
 
 export interface Person {

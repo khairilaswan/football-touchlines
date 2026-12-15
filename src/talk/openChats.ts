@@ -6,6 +6,8 @@ export interface OpenChat {
   id: number;
   name: string;
   kind: TalkKind;
+  method?: TalkSummary["method"];
+  place?: TalkSummary["place"];
 }
 
 // Chats live in the career's talk state; this mirrors which non-press talks are
@@ -21,7 +23,7 @@ function emit() {
 export function syncOpenChats(list: TalkSummary[]) {
   chats = list
     .filter((t) => t.open && t.kind.kind !== "press")
-    .map((t) => ({ id: t.id, name: t.with_name, kind: t.kind }));
+    .map((t) => ({ id: t.id, name: t.with_name, kind: t.kind, method: t.method, place: t.place }));
   emit();
 }
 
