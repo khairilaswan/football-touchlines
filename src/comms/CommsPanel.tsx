@@ -10,6 +10,10 @@ import StartTalkDialog from "./StartTalkDialog";
 import { LIVE, type CommsView, type Contact, type Opening } from "./types";
 import type { Id, MicroEncounter, QuickWordPreset, QuickWordReply, TalkKind, TalkSummary, TalkView } from "../types";
 import { openPhone } from "../phone/api";
+import { agendaApi } from "../agenda/api";
+import { useMoveGuard } from "../agenda/MoveGuard";
+import { MEDIATION_TOTAL_MINUTES, evaluateActivityRisk, evaluatePostActionAlert } from "../agenda/matchdayGuard";
+import { useGameNav } from "../ui/GameNav";
 import "./comms.css";
 
 type View = "people" | "requests" | "promises" | "contracts" | "public" | "history";
@@ -42,6 +46,8 @@ function moodWord(m: number | null) {
  * someone else, on social media or through the press.
  */
 export default function CommsPanel({ refresh, onChange }: { refresh: number; onChange: () => void }) {
+  const nav = useGameNav();
+  const moveGuard = useMoveGuard();
   const [view, setView] = useState<CommsView | null>(null);
   const [tab, setTab] = useState<View>("people");
   const [filter, setFilter] = useState("");
@@ -160,7 +166,7 @@ export default function CommsPanel({ refresh, onChange }: { refresh: number; onC
     setMediateOpen(true);
   };
 
-  const launchMediation = async () => {
+  const runMediation = async () => {
     if (medA === "" || medB === "" || medA === medB || medBusy) return;
     setMedBusy(true);
     setError(null);
@@ -168,6 +174,13 @@ export default function CommsPanel({ refresh, onChange }: { refresh: number; onC
       const started = await api.talkStartMediation(medA, medB, medReason.trim() || null);
       setMediateOpen(false);
       setChat({ kind: started.kind, resumeId: started.id });
+      agendaApi
+        .view()
+        .then((av) => {
+          const alert = evaluatePostActionAlert(av);
+          if (alert) nav?.notify?.(alert);
+        })
+        .catch(() => {});
     } catch (e) {
       setError(String(e));
     } finally {
@@ -175,8 +188,41 @@ export default function CommsPanel({ refresh, onChange }: { refresh: number; onC
     }
   };
 
+  const launchMediation = async () => {
+    if (medA === "" || medB === "" || medA === medB || medBusy) return;
+    try {
+      const av = await agendaApi.view();
+      const risk = evaluateActivityRisk(
+        av,
+        "Holding a mediation session (15–45 min)",
+        MEDIATION_TOTAL_MINUTES,
+        "Start mediation anyway",
+      );
+      if (risk) {
+        moveGuard.guard({
+          question: risk.title,
+          move: false,
+          inPerson: av.in_person,
+          matchRisk: risk,
+          onGoToMatch: nav?.proceedSchedule
+            ? () => {
+                setMediateOpen(false);
+                nav.proceedSchedule?.();
+              }
+            : undefined,
+          run: () => runMediation(),
+        });
+        return;
+      }
+    } catch {
+      /* proceed if agenda inactive */
+    }
+    await runMediation();
+  };
+
   return (
     <>
+      {moveGuard.dialog}
       <header className="page-head">
         <h1>Contacts &amp; Meetings</h1>
         <div className="row tight" style={{ alignItems: "center" }}>

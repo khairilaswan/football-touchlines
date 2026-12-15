@@ -900,7 +900,7 @@ pub fn go(world: &World, career: &mut Career, to: Place) -> Result<String, Strin
         }
         None => format!("You head {} ({}). It is {}.", to.to_phrase(), travel::duration(minutes), clock(arrive.min(24 * 60 - 1))),
     };
-    let warn = matchday_travel_warning(world, career);
+    let warn = schedule_warning(world, career);
     Ok(format!("{}{text}{warn}", left_behind(&left)))
 }
 
@@ -957,7 +957,7 @@ pub fn wait(world: &World, career: &mut Career, minutes: Option<u16>) -> Result<
     }
     let waited = target - n.minute;
     set_minute(career, target);
-    let warn = matchday_travel_warning(world, career);
+    let warn = schedule_warning(world, career);
     let arrived_at_ko = match_ko.is_some_and(|ko| ko == target);
     let arrived_at_event = upcoming.as_ref().is_some_and(|(ev_t, _)| *ev_t == target);
     if arrived_at_ko {
@@ -1018,7 +1018,7 @@ pub fn visit_club(world: &World, career: &mut Career, club: Id) -> Result<String
     }
     let left = move_to(world, career, Some(dest.clone()), Place::Stadium, arrive);
     let how = journey.map(|j| format!(" {} ({})", j.mode.word(), travel::duration(j.minutes))).unwrap_or_default();
-    let warn = matchday_travel_warning(world, career);
+    let warn = schedule_warning(world, career);
     Ok(format!("{}You travel to {name}'s ground in {}{how}. It is {}.{warn}", left_behind(&left), dest.town, clock(arrive)))
 }
 
@@ -1083,6 +1083,51 @@ fn matchday_travel_warning(world: &World, career: &Career) -> String {
             " Warning: kick-off against {opp} is at {} — you will not make it back in time and your assistant will have to take charge.",
             clock(f.ko())
         ),
+    }
+}
+
+/// Warning appended after any time-spending or travel action if today's match
+/// or any planned diary commitment today is now late, overdue, or missed.
+pub(crate) fn schedule_warning(world: &World, career: &Career) -> String {
+    if !active(career) {
+        return String::new();
+    }
+    let mut parts: Vec<String> = Vec::new();
+    let match_w = matchday_travel_warning(world, career);
+    if !match_w.is_empty() {
+        parts.push(match_w.trim_start().to_string());
+    }
+    let n = now(career);
+    let mut due_today: Vec<&Entry> = career
+        .agenda
+        .entries
+        .iter()
+        .filter(|e| e.date == career.date && e.status == Status::Planned && !e.reached && e.kind != Kind::DayOff)
+        .collect();
+    due_today.sort_by_key(|e| e.start());
+    for e in due_today {
+        if parts.len() >= 2 {
+            break;
+        }
+        let dest = entry_town(world, career, e);
+        let (mins, _) = route(world, career, dest.as_ref(), e.place());
+        let arrive = n.minute.saturating_add(mins);
+        let title = e.title();
+        if n.day_over || arrive >= DAY_END || arrive > e.end() {
+            if e.auto {
+                parts.push(format!("Warning: {title} ({}) has passed — it will be handled without you.", clock(e.start())));
+            } else {
+                parts.push(format!("Warning: you are overdue for {title} ({}).", clock(e.start())));
+            }
+        } else if arrive > e.start().saturating_add(5) {
+            let late = arrive.saturating_sub(e.start()).max(1);
+            parts.push(format!("Warning: {title} starts at {} — from here you will arrive about {late} minutes late.", clock(e.start())));
+        }
+    }
+    if parts.is_empty() {
+        String::new()
+    } else {
+        format!(" {}", parts.join(" "))
     }
 }
 
@@ -3147,8 +3192,9 @@ pub fn trip_home_choice(world: &World, career: &mut Career, choice: &str) -> Res
             let n = now(career);
             let from = town(world, career).town;
             let left = move_to(world, career, None, Place::Home, n.minute + minutes);
+            let warn = schedule_warning(world, career);
             Ok(format!(
-                "{}You leave {from} and travel home ({}), back at {}.",
+                "{}You leave {from} and travel home ({}), back at {}.{warn}",
                 left_behind(&left),
                 travel::duration(minutes),
                 clock((n.minute + minutes).min(24 * 60 - 1))
@@ -3619,7 +3665,8 @@ pub fn attend(world: &mut World, career: &mut Career) -> Result<String, String> 
         e.outcome = Some(text.clone());
     }
     spend(career, kind.minutes());
-    Ok(text)
+    let warn = schedule_warning(world, career);
+    Ok(format!("{text}{warn}"))
 }
 
 /// Watches another club's live fixture from the stands: gains scouting knowledge,
@@ -3693,7 +3740,8 @@ fn watch_live_match(world: &World, career: &mut Career, fx: &super::Fixture) -> 
 
     career.agenda.at_match = Some(fx.id);
     spend(career, 120);
-    Ok(summary)
+    let warn = schedule_warning(world, career);
+    Ok(format!("{summary}{warn}"))
 }
 
 fn do_club_event(world: &World, career: &mut Career) -> String {

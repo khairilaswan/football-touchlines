@@ -2,10 +2,11 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { api, koText, money, niceDate, ordinal } from "../../api";
 import { agendaApi } from "../../agenda/api";
 import { useMoveGuard } from "../../agenda/MoveGuard";
-import { PLACE_TITLE, duration, type AgendaView, type Place } from "../../agenda/types";
+import { evaluateMoveRisk } from "../../agenda/matchdayGuard";
+import { PLACE_TITLE, duration, type AgendaView, type Place, type PlaceInfo } from "../../agenda/types";
 import Crest from "../../components/Crest";
 import Modal from "../../ui/Modal";
-import { ClubLink, CompetitionLink } from "../../ui/GameNav";
+import { ClubLink, CompetitionLink, useGameNav } from "../../ui/GameNav";
 import { MatchLink } from "../../ui/MatchLink";
 import { motionReduced, usePrefs } from "../../ui/prefs";
 import type { CareerHeader, Message, TableView, TalkKind } from "../../types";
@@ -141,6 +142,7 @@ export default function PortalV2({
 }) {
   const [prefs] = usePrefs();
   const person = !!header.seat.person;
+  const nav = useGameNav();
   const moveGuard = useMoveGuard();
   const stageRef = useRef<HTMLDivElement>(null);
 
@@ -178,9 +180,9 @@ export default function PortalV2({
   }, [agenda, virtualScene]);
 
   const placeInfoByPlace = useMemo(() => {
-    const map = new Map<Place, { people: number; minutes: number }>();
+    const map = new Map<Place, PlaceInfo>();
     for (const p of agenda?.places ?? []) {
-      map.set(p.place, { people: p.people, minutes: p.minutes });
+      map.set(p.place, p);
     }
     return map;
   }, [agenda]);
@@ -200,15 +202,19 @@ export default function PortalV2({
     }
     const info = placeInfoByPlace.get(targetMeta.realPlace);
     const mins = info?.minutes ?? 10;
+    const matchRisk = info ? evaluateMoveRisk(agenda, info) : null;
     moveGuard.guard({
       question: `Travel to ${PLACE_TITLE[targetMeta.realPlace]}?`,
       detail: `Travelling there takes ${duration(mins)}.`,
       move: true,
       inPerson: agenda.in_person,
+      matchRisk,
+      onGoToMatch: nav?.proceedSchedule,
       run: async () => {
         const res = await agendaApi.go(targetMeta.realPlace!);
         setAgenda(res.view);
         setVirtualScene(null);
+        if (res.message) nav?.notify?.(res.message);
         onChange();
       },
     });

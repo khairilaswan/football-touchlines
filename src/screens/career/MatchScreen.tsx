@@ -32,6 +32,10 @@ import {
 import TapeThumbnail from "../../talk/TapeThumbnail";
 import { kitsClash, resolveAwayKit } from "./live/kitColors";
 import { api } from "../../api";
+import { agendaApi } from "../../agenda/api";
+import { useMoveGuard } from "../../agenda/MoveGuard";
+import { MEDIATION_TOTAL_MINUTES, evaluateActivityRisk, evaluatePostActionAlert } from "../../agenda/matchdayGuard";
+import { useGameNav } from "../../ui/GameNav";
 
 const SPEEDS = [0.5, 1, 4, 8, 16, 32];
 
@@ -166,6 +170,8 @@ export default function MatchScreen({
     filmMoment?: FilmMomentRef | null;
     draft?: string | null;
   } | null>(null);
+  const nav = useGameNav();
+  const moveGuard = useMoveGuard();
   const [filmBusy, setFilmBusy] = useState(false);
 
   useEffect(() => {
@@ -201,28 +207,56 @@ export default function MatchScreen({
     return out;
   }, [filmView?.slot_players, home.starters, away.starters, home.club_id, userClub]);
 
+  const runFilmMediation = async (actorId: Id, targetId: Id, reason: string, filmMoment: FilmMomentRef, draft: string) => {
+    setFilmBusy(true);
+    try {
+      const view = await api.talkStartMediation(actorId, targetId, reason);
+      setFilmChat({ kind: view.kind, initialView: view, filmMoment, draft });
+      agendaApi
+        .view()
+        .then((av) => {
+          const alert = evaluatePostActionAlert(av);
+          if (alert) nav?.notify?.(alert);
+        })
+        .catch(() => {});
+    } catch {
+      setFilmChat({ kind: { kind: "player", player: actorId }, filmMoment, draft });
+    } finally {
+      setFilmBusy(false);
+    }
+  };
+
+  const guardFilmMediation = async (actorId: Id, targetId: Id, reason: string, filmMoment: FilmMomentRef, draft: string) => {
+    try {
+      const av = await agendaApi.view();
+      const risk = evaluateActivityRisk(
+        av,
+        "Holding a mediation session (15–45 min)",
+        MEDIATION_TOTAL_MINUTES,
+        "Start mediation anyway",
+      );
+      if (risk) {
+        moveGuard.guard({
+          question: risk.title,
+          move: false,
+          inPerson: av.in_person,
+          matchRisk: risk,
+          onGoToMatch: nav?.proceedSchedule,
+          run: () => runFilmMediation(actorId, targetId, reason, filmMoment, draft),
+        });
+        return;
+      }
+    } catch {
+      /* proceed if agenda inactive */
+    }
+    await runFilmMediation(actorId, targetId, reason, filmMoment, draft);
+  };
+
   const openFilmChatForHighlight = async (h: TapeHighlight, mediate = false) => {
     if (filmBusy) return;
     if (mediate && h.target_id && h.target_name) {
-      setFilmBusy(true);
-      try {
-        const reason = buildMediationReason(h.actor_name, h.target_name, h.minute, h.detail);
-        const view = await api.talkStartMediation(h.actor_id, h.target_id, reason);
-        setFilmChat({
-          kind: view.kind,
-          initialView: view,
-          filmMoment: highlightToFilmRef(h),
-          draft: h.starter_question,
-        });
-      } catch {
-        setFilmChat({
-          kind: { kind: "player", player: h.actor_id },
-          filmMoment: highlightToFilmRef(h),
-          draft: h.starter_question,
-        });
-      } finally {
-        setFilmBusy(false);
-      }
+      const reason = buildMediationReason(h.actor_name, h.target_name, h.minute, h.detail);
+      await guardFilmMediation(h.actor_id, h.target_id, reason, highlightToFilmRef(h), h.starter_question);
       return;
     }
     setFilmChat({
@@ -237,16 +271,8 @@ export default function MatchScreen({
     const filmMoment = buildTelestratorFilmRef(sel);
     const draft = buildTelestratorStarter(sel);
     if (mediate && sel.targetId && sel.targetName) {
-      setFilmBusy(true);
-      try {
-        const reason = buildMediationReason(sel.actorName, sel.targetName, sel.minute, sel.label);
-        const view = await api.talkStartMediation(sel.actorId, sel.targetId, reason);
-        setFilmChat({ kind: view.kind, initialView: view, filmMoment, draft });
-      } catch {
-        setFilmChat({ kind: { kind: "player", player: sel.actorId }, filmMoment, draft });
-      } finally {
-        setFilmBusy(false);
-      }
+      const reason = buildMediationReason(sel.actorName, sel.targetName, sel.minute, sel.label);
+      await guardFilmMediation(sel.actorId, sel.targetId, reason, filmMoment, draft);
       return;
     }
     setFilmChat({ kind: { kind: "player", player: sel.actorId }, filmMoment, draft });
@@ -1394,6 +1420,7 @@ export default function MatchScreen({
         </div>
       )}
 
+      {moveGuard.dialog}
       {filmChat && (
         <ChatDialog
           kind={filmChat.kind}

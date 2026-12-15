@@ -13,7 +13,7 @@ import type { DailyBlocks, TalkKind } from "../types";
 import type { AgendaView, Candidate, EntryView, Kind, PersonHere, Place, PlaceInfo, Report, Slot, Who } from "./types";
 import { COMING_SOON_PLACES, PLACE_TITLE, SLOT_TITLE, clockOf, duration, whoKey } from "./types";
 import { useMoveGuard } from "./MoveGuard";
-import { DAY_END_MINUTE, evaluateActivityRisk, evaluateMoveRisk, evaluateVisitClubRisk, getMatchPillState } from "./matchdayGuard";
+import { DAY_END_MINUTE, KIND_DURATION_MINUTES, evaluateActivityRisk, evaluateMoveRisk, evaluateVisitClubRisk, getEventPillState } from "./matchdayGuard";
 import VisitDialog from "./VisitDialog";
 import RoutineSetup from "./RoutineSetup";
 import { ReportDialog } from "./MeetingReport";
@@ -172,11 +172,15 @@ export default function SchedulePanel({
   };
 
   /** Opens a meeting that is due as a conversation with everyone there. */
-  const hold = (e: EntryView) =>
+  const hold = (e: EntryView) => {
+    const dur = KIND_DURATION_MINUTES[e.kind] ?? 60;
+    const matchRisk = evaluateActivityRisk(view, `Holding ${e.title} (${dur} min)`, dur, "Hold anyway", { excludeEntryId: e.id });
     moveGuard.guard({
       question: `Go to the ${e.title.toLowerCase()}?`,
       move: false,
       inPerson: view.in_person,
+      matchRisk,
+      onGoToMatch: handleGoToMatch,
       run: async () => {
         setError(null);
         try {
@@ -190,6 +194,7 @@ export default function SchedulePanel({
         }
       },
     });
+  };
 
   /** Someone else holds a meeting due today; show their report. */
   const handOver = async (e: EntryView) => {
@@ -299,14 +304,14 @@ export default function SchedulePanel({
               <span className="muted">{view.places.find((p) => p.place === n.place)?.blurb}</span>
             </p>
             {(() => {
-              const matchPill = getMatchPillState(n.minute, view.match_today, view.coming_up?.[1] === "Match");
-              if (matchPill) {
+              const eventPill = getEventPillState(view);
+              if (eventPill) {
                 return (
-                  <div className={matchPill.severity === "normal" ? "small" : `where-match-alert is-${matchPill.severity}`} role="status">
-                    <span>{matchPill.summary}</span>
-                    {matchPill.actionDirectToMatch && handleGoToMatch && (
+                  <div className={eventPill.severity === "normal" ? "small" : `where-match-alert is-${eventPill.severity}`} role="status">
+                    <span>{eventPill.summary}</span>
+                    {eventPill.actionDirectToMatch && handleGoToMatch && (
                       <button type="button" className="small" onClick={handleGoToMatch}>
-                        Go to match
+                        {eventPill.actionLabel ?? "Go now"}
                       </button>
                     )}
                   </div>
@@ -369,8 +374,8 @@ export default function SchedulePanel({
                 <button
                   onClick={() =>
                     guardActivity(
-                      n.place === "academy" ? "Watching the youth teams" : "Watching training",
-                      120,
+                      n.place === "academy" ? "Watching the youth teams (90 min)" : "Watching training (60 min)",
+                      n.place === "academy" ? 90 : 60,
                       "Watch anyway",
                       () => run(() => agendaApi.attend()),
                     )
@@ -510,7 +515,7 @@ export default function SchedulePanel({
                         person={p}
                         onPlayer={onPlayer}
                         onProfile={() => setNpcCard(p.who)}
-                        onContact={(k) => guardActivity(`Talking face to face with ${p.name} (30 min)`, 30, "Talk anyway", () => setChat(k))}
+                        onContact={(k) => setChat(k)}
                       />
                     ))}
                   </ul>

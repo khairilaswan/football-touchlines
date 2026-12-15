@@ -70,6 +70,7 @@ import { clubVars } from "../../ui/clubColours";
 import "../../shortcuts/shortcuts.css";
 import "../../ui/shell.css";
 import { agendaApi } from "../../agenda/api";
+import { evaluateActivityRisk } from "../../agenda/matchdayGuard";
 import UpcomingDialog from "../../agenda/UpcomingDialog";
 import InProgressDialog from "../../agenda/InProgressDialog";
 import { ReportDialog } from "../../agenda/MeetingReport";
@@ -815,6 +816,12 @@ export default function CareerScreen({
       }
       window.dispatchEvent(new CustomEvent("fsw-apply-offer", { detail: offer }));
     },
+    proceedSchedule: () => {
+      void proceed();
+    },
+    notify: (message: string) => {
+      setStepNote(message);
+    },
   };
 
   const defaultStudioTarget: Target = header.out_of_work ? { kind: "user" } : { kind: "club", id: header.club_id };
@@ -1346,7 +1353,18 @@ export default function CareerScreen({
             const up = upcoming;
             setUpcoming(null);
             if (up.home) {
-              void agendaApi.view().then((v) => moveGuard.guard({ question: "Travel home now?", move: false, inPerson: v.in_person, run: () => tripHome("now") }));
+              void agendaApi.view().then((v) => {
+                const mins = v.trip_home?.minutes ?? 30;
+                const matchRisk = evaluateActivityRisk(v, `Travelling home now (${mins} min)`, mins, "Travel home anyway");
+                moveGuard.guard({
+                  question: "Travel home now?",
+                  move: true,
+                  inPerson: v.in_person,
+                  matchRisk,
+                  onGoToMatch: () => void proceed(),
+                  run: () => tripHome("now"),
+                });
+              });
             } else proceed();
           }}
           onCancel={

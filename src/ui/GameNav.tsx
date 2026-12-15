@@ -48,6 +48,10 @@ export interface GameNav {
   setTransferContext?: (ctx: { prospect_id: Id | null; prospect_name?: string | null; offer_draft?: OfferDraft | null }) => void;
   /** Loads a chat-suggested transfer or loan offer straight into the Transfer Room OfferForm. */
   applySuggestedOffer?: (offer: SuggestedOffer) => void;
+  /** Jumps straight to today's match or next due scheduled event (same flow as Continue). */
+  proceedSchedule?: () => void;
+  /** Surfaces a toast notification in the career shell (e.g. schedule conflict/late alerts). */
+  notify?: (message: string) => void;
 }
 
 const Ctx = createContext<GameNav | null>(null);

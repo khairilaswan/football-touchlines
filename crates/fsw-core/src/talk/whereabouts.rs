@@ -1101,10 +1101,11 @@ pub fn summon(world: &World, career: &mut Career, who: Who, target: Place) -> Re
         }
     }
     let person = super::name(world, career, who);
+    let warn = crate::career::agenda::schedule_warning(world, career);
     if dest == Place::Town {
-        Ok(format!("{person} met you in town — you are now speaking face to face."))
+        Ok(format!("{person} met you in town — you are now speaking face to face.{warn}"))
     } else {
-        Ok(format!("{person} came to {} — you are now speaking face to face.", place_words(dest)))
+        Ok(format!("{person} came to {} — you are now speaking face to face.{warn}", place_words(dest)))
     }
 }
 

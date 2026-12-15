@@ -6,6 +6,9 @@ import type { Contact, CommsView, Method, Opening, Preview, Sent, Subject, Tone 
 import type { Who } from "../types";
 
 import { openPhone } from "../phone/api";
+import { agendaApi } from "../agenda/api";
+import type { AgendaView } from "../agenda/types";
+import { CHAT_HALF_MINUTES, evaluateActivityRisk } from "../agenda/matchdayGuard";
 
 /** All supported direct and one-way methods (KickFeed-synced for public posts). */
 const READY: Method[] = ["face_to_face", "phone", "kick_chat", "intermediary", "social_media", "media"];
@@ -36,9 +39,18 @@ export default function StartTalkDialog({
   const [preview, setPreview] = useState<Preview | null>(null);
   const [sent, setSent] = useState<Sent | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [agendaView, setAgendaView] = useState<AgendaView | null>(null);
+
+  useEffect(() => {
+    agendaApi.view().then(setAgendaView).catch(() => setAgendaView(null));
+  }, []);
 
   const methods = view.methods.filter((m) => m.method !== "team_meeting" && (!m.public || contact.group === "squad" || contact.group === "staff"));
   const info = view.methods.find((m) => m.method === method);
+  const scheduleRisk =
+    agendaView && (method === "face_to_face" || method === "team_meeting")
+      ? evaluateActivityRisk(agendaView, "Talking face to face (15–30 min)", CHAT_HALF_MINUTES * 2, "Talk face to face anyway")
+      : null;
 
   useEffect(() => {
     commsApi
@@ -200,6 +212,25 @@ export default function StartTalkDialog({
                 </p>
               ))}
               {preview.in_person && <p className="small warn-text">{preview.in_person}</p>}
+              {scheduleRisk && (
+                <div className={`matchday-risk-box is-${scheduleRisk.severity}`} role="alert" style={{ marginTop: 8 }}>
+                  <p className="small">
+                    <strong>{scheduleRisk.title}:</strong> {scheduleRisk.body}
+                  </p>
+                  {scheduleRisk.secondaryConflicts.length > 0 && (
+                    <ul className="schedule-risk-more small">
+                      {scheduleRisk.secondaryConflicts.map((item, idx) => (
+                        <li key={idx}>Also affected: {item}</li>
+                      ))}
+                    </ul>
+                  )}
+                  <div className="row tight" style={{ marginTop: 6 }}>
+                    <button type="button" className="secondary small" onClick={() => setMethod("phone")}>
+                      Switch to Phone (0 min)
+                    </button>
+                  </div>
+                </div>
+              )}
               {contact.mood !== null && contact.mood <= -30 && <p className="small muted">They are unhappy. A softer route may land better.</p>}
             </div>
           )}

@@ -2,9 +2,9 @@ import { useState } from "react";
 import Modal from "../ui/Modal";
 import { usePrefs } from "../ui/prefs";
 import { endChat } from "../talk/openChats";
-import type { MatchdayRisk } from "./matchdayGuard";
+import type { ScheduleRisk } from "./matchdayGuard";
 
-/** Something that moves the player, may walk out of talks in person, or risks missing kick-off. */
+/** Something that moves the player, may walk out of talks in person, or risks missing a commitment. */
 export interface Move {
   /** "Go to the training ground?" */
   question: string;
@@ -14,9 +14,9 @@ export interface Move {
   move: boolean;
   /** Talks face to face and meetings under way: [conversation id, who]. */
   inPerson: [number, string][];
-  /** Proactive matchday guardrail: when set, always prompts before proceeding. */
-  matchRisk?: MatchdayRisk | null;
-  /** Optional primary shortcut to jump straight to today's match instead. */
+  /** Proactive schedule guardrail: when set, always prompts before proceeding. */
+  matchRisk?: ScheduleRisk | null;
+  /** Optional primary shortcut to jump straight to today's match or due event instead. */
   onGoToMatch?: () => void;
   run: () => void | Promise<void>;
 }
@@ -24,7 +24,7 @@ export interface Move {
 /**
  * Asks before the player goes somewhere (if set in Options), warns before
  * walking out of a talk face to face or a meeting, and always guards actions
- * that would make the manager late for kick-off or miss today's match.
+ * that would make the manager late for or miss today's match or scheduled events.
  */
 export function useMoveGuard() {
   const [prefs, save] = usePrefs();
@@ -52,7 +52,7 @@ export function useMoveGuard() {
 
   const confirm = () => {
     if (!pending) return;
-    // "Don't ask again" only applies to move / walk-out preferences, never to matchday guardrails.
+    // "Don't ask again" only applies to move / walk-out preferences, never to schedule guardrails.
     if (dontAsk && !hasMatchRisk(pending)) {
       save(walk(pending) ? { ...prefs, confirmWalkOut: false } : { ...prefs, confirmMove: false });
     }
@@ -85,7 +85,7 @@ export function useMoveGuard() {
                 {risk.confirmLabel}
               </button>
               {pending.onGoToMatch && (
-                <button onClick={goToMatch}>Go to match now</button>
+                <button onClick={goToMatch}>{risk.goNowLabel}</button>
               )}
             </>
           ) : (
@@ -97,6 +97,13 @@ export function useMoveGuard() {
       {risk && (
         <div className={`matchday-risk-box is-${risk.severity}`} role="alert">
           <p>{risk.body}</p>
+          {risk.secondaryConflicts.length > 0 && (
+            <ul className="schedule-risk-more small">
+              {risk.secondaryConflicts.map((item, idx) => (
+                <li key={idx}>Also affected: {item}</li>
+              ))}
+            </ul>
+          )}
         </div>
       )}
       {isWalkOut && (

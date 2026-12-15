@@ -4,6 +4,17 @@ import { listen } from "@tauri-apps/api/event";
 import { api, money } from "../../api";
 import type { Approach, FilmMomentRef, MatchFilmView, ScreenContext, ScreenCue, SuggestedOffer, TalkKind, TalkView } from "../../types";
 import type { Topic } from "../../agenda/types";
+import { agendaApi } from "../../agenda/api";
+import {
+  SUMMON_MINUTES,
+  canSwitchTalkToPhone,
+  evaluateActivityRisk,
+  evaluatePostActionAlert,
+  evaluateTalkFinishRisk,
+  evaluateTalkStartRisk,
+  isTimedTalkStart,
+  type ScheduleRisk,
+} from "../../agenda/matchdayGuard";
 import Modal from "../../ui/Modal";
 import { isTopBackdrop, nextModalZ } from "../../ui/modalStack";
 import { useGameNav } from "../../ui/GameNav";
@@ -107,6 +118,9 @@ export default function ChatDialog({
   const [changed, setChanged] = useState(false);
   const [neg, setNeg] = useState<number | null>(null);
   const [leave, setLeave] = useState<ActionDef | null>(null);
+  const [startRisk, setStartRisk] = useState<ScheduleRisk | null>(null);
+  const [finishRisk, setFinishRisk] = useState<ScheduleRisk | null>(null);
+  const [summonRisk, setSummonRisk] = useState<{ risk: ScheduleRisk; action: Action } | null>(null);
   const [days, setDays] = useState(3);
   const [docked, setDocked] = useState(!!initialDocked && kind.kind !== "press");
   const [dockSideOpen, setDockSideOpen] = useState(false);
@@ -193,6 +207,17 @@ export default function ChatDialog({
     speakTurns(view.id, i, i + 1);
   };
 
+  const notifyScheduleIfOverdue = () => {
+    if (!nav?.notify) return;
+    agendaApi
+      .view()
+      .then((av) => {
+        const alert = evaluatePostActionAlert(av);
+        if (alert) nav.notify?.(alert);
+      })
+      .catch(() => {});
+  };
+
   const startTalk = (o: Opening | null) => {
     setError(null);
     commsApi
@@ -201,6 +226,7 @@ export default function ChatDialog({
         handledShowTurn.current = v.turns.length - 1;
         setView(v);
         setChanged(true);
+        if (v.timed) notifyScheduleIfOverdue();
       })
       .catch((e) => setError(String(e)));
   };
@@ -216,9 +242,29 @@ export default function ChatDialog({
           setView(v);
         })
         .catch((e) => setError(String(e)));
-    } else {
-      startTalk(opening ?? null);
+      return;
     }
+    if (isTimedTalkStart(kind, opening ?? null)) {
+      let alive = true;
+      agendaApi
+        .view()
+        .then((av) => {
+          if (!alive) return;
+          const risk = evaluateTalkStartRisk(av, kind, opening ?? null);
+          if (risk) {
+            setStartRisk(risk);
+          } else {
+            startTalk(opening ?? null);
+          }
+        })
+        .catch(() => {
+          if (alive) startTalk(opening ?? null);
+        });
+      return () => {
+        alive = false;
+      };
+    }
+    startTalk(opening ?? null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -539,6 +585,7 @@ export default function ChatDialog({
       setChanged(true);
       if (docked) onLiveChange?.();
       if (done.negotiation !== null) setNeg(done.negotiation);
+      if (action.kind === "summon") notifyScheduleIfOverdue();
     } catch (e) {
       setError(String(e));
     } finally {
@@ -555,27 +602,64 @@ export default function ChatDialog({
       setNeg(view.negotiation);
       return;
     }
-    act(d.action);
+    if (d.action.kind === "summon") {
+      void agendaApi
+        .view()
+        .then((av) => {
+          const risk = evaluateActivityRisk(av, "Calling them over to meet in person (10 min)", SUMMON_MINUTES, "Summon anyway");
+          if (risk) setSummonRisk({ risk, action: d.action });
+          else void act(d.action);
+        })
+        .catch(() => void act(d.action));
+      return;
+    }
+    void act(d.action);
   };
 
   /** Ending early asks first: a press conference with questions still to
-   *  come looks like storming out, and people who came with something to
-   *  say feel unheard. */
+   *  come looks like storming out, people who came with something to say
+   *  feel unheard, and finishing a timed talk spends another 15–30 minutes. */
   const [confirmEnd, setConfirmEnd] = useState(false);
   const stormsOut = !!view?.open && !!view?.presser && view.presser.asked < view.presser.planned;
   const unheard = view?.open ? (view.unheard ?? []) : [];
-  const askFinish = () => {
-    if (stormsOut || unheard.length > 0) {
+  const askFinish = async () => {
+    let risk: ScheduleRisk | null = null;
+    if (view?.open && view.timed) {
+      try {
+        const av = await agendaApi.view();
+        risk = evaluateTalkFinishRisk(av, true, meeting);
+      } catch {
+        /* ignore */
+      }
+    }
+    setFinishRisk(risk);
+    if (stormsOut || unheard.length > 0 || risk) {
       setConfirmEnd(true);
       return;
     }
-    finish();
+    void finish();
   };
 
   const finish = async () => {
+    const wasTimed = !!view?.timed;
     if (view?.open) {
       try {
         setView(await api.talkFinish(view.id));
+        setChanged(true);
+        if (wasTimed) notifyScheduleIfOverdue();
+      } catch (e) {
+        setError(String(e));
+        return;
+      }
+    }
+    if (view) endChat(view.id);
+    onClose(true);
+  };
+
+  const cutShortFinish = async () => {
+    if (view?.open) {
+      try {
+        setView(await api.talkWalkOut(view.id));
         setChanged(true);
       } catch (e) {
         setError(String(e));
@@ -669,6 +753,72 @@ export default function ChatDialog({
     return t.mood ?? undefined;
   };
   const moodOf = (w: Who): number | undefined => (w.kind === "user" ? undefined : lastMood.get(`${w.kind}:${w.id}`));
+
+  if (startRisk && !view) {
+    const canPhone = canSwitchTalkToPhone(kind);
+    return (
+      <Modal
+        title={startRisk.title}
+        onClose={() => onClose(false)}
+        footer={
+          <>
+            <button className="secondary" onClick={() => onClose(false)}>
+              Cancel
+            </button>
+            <button
+              className="secondary"
+              onClick={() => {
+                setStartRisk(null);
+                startTalk(opening ?? null);
+              }}
+            >
+              {startRisk.confirmLabel}
+            </button>
+            {canPhone && (
+              <button
+                className="secondary"
+                onClick={() => {
+                  setStartRisk(null);
+                  startTalk({
+                    method: "phone",
+                    subject: opening?.subject ?? "general",
+                    urgent: opening?.urgent ?? false,
+                  });
+                }}
+              >
+                Call by phone instead (0 min)
+              </button>
+            )}
+            {nav?.proceedSchedule && (
+              <button
+                onClick={() => {
+                  setStartRisk(null);
+                  onClose(false);
+                  nav.proceedSchedule?.();
+                }}
+              >
+                {startRisk.goNowLabel}
+              </button>
+            )}
+          </>
+        }
+      >
+        <div className={`matchday-risk-box is-${startRisk.severity}`} role="alert">
+          <p>{startRisk.body}</p>
+          {startRisk.secondaryConflicts.length > 0 && (
+            <ul className="schedule-risk-more small">
+              {startRisk.secondaryConflicts.map((item, idx) => (
+                <li key={idx}>Also affected: {item}</li>
+              ))}
+            </ul>
+          )}
+        </div>
+        {canPhone && (
+          <p className="small muted">A quick phone call takes 0 minutes and will not delay your schedule.</p>
+        )}
+      </Modal>
+    );
+  }
 
   return createPortal(
     <div
@@ -1591,30 +1741,88 @@ export default function ChatDialog({
       )}
       {confirmEnd && view && (
         <Modal
-          title={stormsOut ? "Leave now?" : meeting ? "End the meeting now?" : "End the conversation now?"}
-          onClose={() => setConfirmEnd(false)}
+          title={finishRisk ? finishRisk.title : stormsOut ? "Leave now?" : meeting ? "End the meeting now?" : "End the conversation now?"}
+          onClose={() => {
+            setConfirmEnd(false);
+            setFinishRisk(null);
+          }}
           footer={
             <>
-              <button className="secondary" onClick={() => setConfirmEnd(false)}>
-                Stay
-              </button>
               <button
+                className="secondary"
                 onClick={() => {
                   setConfirmEnd(false);
-                  finish();
+                  setFinishRisk(null);
                 }}
               >
-                {stormsOut ? "Leave anyway" : "End it anyway"}
+                Stay
               </button>
+              {finishRisk ? (
+                <>
+                  <button
+                    className="secondary"
+                    onClick={() => {
+                      setConfirmEnd(false);
+                      setFinishRisk(null);
+                      void cutShortFinish();
+                    }}
+                  >
+                    Cut short (0 min)
+                  </button>
+                  <button
+                    className="secondary"
+                    onClick={() => {
+                      setConfirmEnd(false);
+                      setFinishRisk(null);
+                      void finish();
+                    }}
+                  >
+                    {finishRisk.confirmLabel}
+                  </button>
+                  {nav?.proceedSchedule && (
+                    <button
+                      onClick={() => {
+                        setConfirmEnd(false);
+                        setFinishRisk(null);
+                        leaveNow();
+                        nav.proceedSchedule?.();
+                      }}
+                    >
+                      {finishRisk.goNowLabel}
+                    </button>
+                  )}
+                </>
+              ) : (
+                <button
+                  onClick={() => {
+                    setConfirmEnd(false);
+                    void finish();
+                  }}
+                >
+                  {stormsOut ? "Leave anyway" : "End it anyway"}
+                </button>
+              )}
             </>
           }
         >
+          {finishRisk && (
+            <div className={`matchday-risk-box is-${finishRisk.severity}`} role="alert">
+              <p>{finishRisk.body}</p>
+              {finishRisk.secondaryConflicts.length > 0 && (
+                <ul className="schedule-risk-more small">
+                  {finishRisk.secondaryConflicts.map((item, idx) => (
+                    <li key={idx}>Also affected: {item}</li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          )}
           {stormsOut ? (
             <p>
               It'll look like storming out. There {view.presser && view.presser.planned - view.presser.asked === 1 ? "is 1 question" : `are ${(view.presser?.planned ?? 0) - (view.presser?.asked ?? 0)} questions`} still to come. The reporters will trust you less, the board will notice and it
               will make the papers.
             </p>
-          ) : (
+          ) : unheard.length > 0 ? (
             <p>
               {unheard.map((u, i) => (
                 <span key={i}>
@@ -1630,7 +1838,58 @@ export default function ChatDialog({
               ))}{" "}
               {unheard.length === 1 ? "still has" : "still have"} something to say. End it now and they will feel unheard, and may ask to see you again.
             </p>
+          ) : (
+            finishRisk && (
+              <p className="small muted">
+                Cutting the talk short avoids spending the extra time, though they may feel brushed off.
+              </p>
+            )
           )}
+        </Modal>
+      )}
+      {summonRisk && (
+        <Modal
+          title={summonRisk.risk.title}
+          onClose={() => setSummonRisk(null)}
+          footer={
+            <>
+              <button className="secondary" onClick={() => setSummonRisk(null)}>
+                Cancel
+              </button>
+              <button
+                className="secondary"
+                onClick={() => {
+                  const pending = summonRisk;
+                  setSummonRisk(null);
+                  void act(pending.action);
+                }}
+              >
+                {summonRisk.risk.confirmLabel}
+              </button>
+              {nav?.proceedSchedule && (
+                <button
+                  onClick={() => {
+                    setSummonRisk(null);
+                    leaveNow();
+                    nav.proceedSchedule?.();
+                  }}
+                >
+                  {summonRisk.risk.goNowLabel}
+                </button>
+              )}
+            </>
+          }
+        >
+          <div className={`matchday-risk-box is-${summonRisk.risk.severity}`} role="alert">
+            <p>{summonRisk.risk.body}</p>
+            {summonRisk.risk.secondaryConflicts.length > 0 && (
+              <ul className="schedule-risk-more small">
+                {summonRisk.risk.secondaryConflicts.map((item, idx) => (
+                  <li key={idx}>Also affected: {item}</li>
+                ))}
+              </ul>
+            )}
+          </div>
         </Modal>
       )}
       {leave && (

@@ -163,6 +163,7 @@ button.event-pill { cursor: pointer; }
 .matchday-risk-box { padding: 10px 12px; border-radius: 8px; border: 1px solid color-mix(in srgb, #f59e0b 60%, var(--border)); border-left: 3px solid #f59e0b; background: color-mix(in srgb, #f59e0b 12%, var(--surface-2)); margin-bottom: 10px; }
 .matchday-risk-box.is-absent { border-color: color-mix(in srgb, #ef4444 65%, var(--border)); border-left-color: #ef4444; background: color-mix(in srgb, #ef4444 14%, var(--surface-2)); }
 .matchday-risk-box p { margin: 0; line-height: 1.45; }
+.schedule-risk-more { margin: 6px 0 0; padding-left: 16px; display: grid; gap: 2px; opacity: 0.92; }
 
 /* Meeting reports. */
 .meeting-report h4 { margin: 12px 0 4px; font-size: 13px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); }

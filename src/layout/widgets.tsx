@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react";
 import { api, koText, money, niceDate, ordinal, scoreText } from "../api";
 import { agendaApi } from "../agenda/api";
+import { useMoveGuard } from "../agenda/MoveGuard";
+import { KIND_DURATION_MINUTES, evaluateActivityRisk } from "../agenda/matchdayGuard";
 import { PLACE_TITLE, SLOT_TITLE, clockOf, type AgendaView } from "../agenda/types";
 import { anApi } from "../analytics/api";
 import { AnalystBadge, AskBox, PanelCard } from "../analytics/AnalyticsScreen";
@@ -11,7 +13,7 @@ import LeagueTable from "../screens/career/LeagueTable";
 import type { Tab } from "../screens/career/CareerScreen";
 import { useOpenChats } from "../talk/openChats";
 import type { FixtureRow, Message, TableView } from "../types";
-import { ClubLink, CompetitionLink } from "../ui/GameNav";
+import { ClubLink, CompetitionLink, useGameNav } from "../ui/GameNav";
 import Icon from "../ui/icons";
 import { MatchLink } from "../ui/MatchLink";
 import { CountUp } from "../ui/motion";
@@ -142,6 +144,8 @@ function ActionsWidget({ mod }: { mod: PageModuleConfig }) {
   const ctx = useCareerModule();
   const [press, setPress] = useState(false);
   const [pressConvId, setPressConvId] = useState<number | null>(null);
+  const nav = useGameNav();
+  const moveGuard = useMoveGuard();
   const [pressBusy, setPressBusy] = useState(false);
   const [agenda, setAgenda] = useState<AgendaView | null>(null);
   const person = !!ctx?.header.seat.person;
@@ -159,7 +163,7 @@ function ActionsWidget({ mod }: { mod: PageModuleConfig }) {
   const plannedPress = (agenda?.today ?? []).find((e) => e.status === "planned" && e.kind === "press_conference") ?? null;
   const actionCount = (header.press_due || plannedPress ? 1 : 0) + header.inbox_decisions + (agenda?.ongoing ? 1 : 0);
 
-  const startPress = async () => {
+  const openPressNow = async () => {
     if (plannedPress) {
       setPressBusy(true);
       try {
@@ -178,8 +182,30 @@ function ActionsWidget({ mod }: { mod: PageModuleConfig }) {
     setPress(true);
   };
 
+  const startPress = () => {
+    if (plannedPress && agenda?.active) {
+      const dur = KIND_DURATION_MINUTES[plannedPress.kind] ?? 45;
+      const risk = evaluateActivityRisk(agenda, `Attending ${plannedPress.title} (${dur} min)`, dur, "Attend anyway", {
+        excludeEntryId: plannedPress.id,
+      });
+      if (risk) {
+        moveGuard.guard({
+          question: risk.title,
+          move: false,
+          inPerson: agenda.in_person,
+          matchRisk: risk,
+          onGoToMatch: nav?.proceedSchedule,
+          run: openPressNow,
+        });
+        return;
+      }
+    }
+    void openPressNow();
+  };
+
   return (
     <section className={`card home-action-card ${actionCount > 0 ? "has-action" : "all-clear"}`}>
+      {moveGuard.dialog}
       {press && (
         <ChatDialog
           kind={{ kind: "press", fixture: null }}

@@ -1,11 +1,13 @@
 import { useEffect, useState } from "react";
 import { api, koText, money, niceDate, ordinal, scoreText } from "../../api";
 import { agendaApi } from "../../agenda/api";
+import { useMoveGuard } from "../../agenda/MoveGuard";
+import { KIND_DURATION_MINUTES, evaluateActivityRisk } from "../../agenda/matchdayGuard";
 import { PLACE_TITLE, SLOT_TITLE, clockOf, type AgendaView } from "../../agenda/types";
 import Crest from "../../components/Crest";
 import { useOpenChats } from "../../talk/openChats";
 import type { CareerHeader, FixtureRow, Message, TableView, TalkKind } from "../../types";
-import { ClubLink, CompetitionLink } from "../../ui/GameNav";
+import { ClubLink, CompetitionLink, useGameNav } from "../../ui/GameNav";
 import { MatchLink } from "../../ui/MatchLink";
 import { CountUp } from "../../ui/motion";
 import { usePrefs } from "../../ui/prefs";
@@ -98,11 +100,13 @@ function HomePanelV1({
   const unread = inbox.filter((m) => !m.read);
   const todayPlanned = (agenda?.today ?? []).filter((e) => e.status === "planned");
   const plannedPress = todayPlanned.find((e) => e.kind === "press_conference") ?? null;
+  const nav = useGameNav();
+  const moveGuard = useMoveGuard();
   const [pressConvId, setPressConvId] = useState<number | null>(null);
   const [pressBusy, setPressBusy] = useState(false);
   const actionCount = (header.press_due || plannedPress ? 1 : 0) + header.inbox_decisions + (agenda?.ongoing ? 1 : 0);
 
-  const startPress = async () => {
+  const openPressNow = async () => {
     if (plannedPress) {
       setPressBusy(true);
       try {
@@ -121,8 +125,30 @@ function HomePanelV1({
     setPress(true);
   };
 
+  const startPress = () => {
+    if (plannedPress && agenda?.active) {
+      const dur = KIND_DURATION_MINUTES[plannedPress.kind] ?? 45;
+      const risk = evaluateActivityRisk(agenda, `Attending ${plannedPress.title} (${dur} min)`, dur, "Attend anyway", {
+        excludeEntryId: plannedPress.id,
+      });
+      if (risk) {
+        moveGuard.guard({
+          question: risk.title,
+          move: false,
+          inPerson: agenda.in_person,
+          matchRisk: risk,
+          onGoToMatch: nav?.proceedSchedule,
+          run: openPressNow,
+        });
+        return;
+      }
+    }
+    void openPressNow();
+  };
+
   return (
     <div className="home-desk">
+      {moveGuard.dialog}
       <header className="page-head spread">
         <div>
           <h1>{first && !person ? `Good morning, ${first}` : header.club}</h1>

@@ -3,7 +3,7 @@ import { agendaApi } from "./api";
 import type { AgendaView, Ongoing, Place, PlaceInfo } from "./types";
 import { COMING_SOON_PLACES, PLACE_TITLE, duration } from "./types";
 import { useMoveGuard } from "./MoveGuard";
-import { evaluateMoveRisk, evaluateWaitRisk, getMatchPillState, getWaitUntilButton } from "./matchdayGuard";
+import { evaluateMoveRisk, evaluateWaitRisk, getEventPillState, getWaitUntilButton } from "./matchdayGuard";
 import "./agenda.css";
 
 const PLACE_GUIDE: Record<Place, { icon: string; who: string; why: string }> = {
@@ -100,7 +100,7 @@ export default function LocationBar({
   const corePlaces = visiblePlaces.filter((p) => !p.situational || p.place === n.place || p.people > 0 || !!p.active_event);
   const quietSituational = visiblePlaces.filter((p) => p.situational && p.place !== n.place && p.people === 0 && !p.active_event);
 
-  const matchPill = getMatchPillState(n.minute, view.match_today, view.coming_up?.[1] === "Match");
+  const matchPill = getEventPillState(view);
   const waitUntil = getWaitUntilButton(n.minute, view.coming_up, view.match_today);
 
   const handleGoToMatch = onGoToMatch
@@ -281,7 +281,7 @@ export default function LocationBar({
               <span className="small">{matchPill.summary}</span>
               {handleGoToMatch && (
                 <button type="button" className="small" onClick={handleGoToMatch}>
-                  Go to match
+                  {matchPill.actionLabel ?? "Go now"}
                 </button>
               )}
             </div>
