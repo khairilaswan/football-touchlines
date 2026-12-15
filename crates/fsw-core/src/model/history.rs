@@ -335,6 +335,54 @@ pub struct YouthCompetition {
     pub eligibility: YouthEligibility,
     #[serde(default)]
     pub entrants: Vec<YouthEntrant>,
+    /// The entrants are the parent league's clubs each season (a reserve
+    /// league that follows promotion and relegation), not a fixed list.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub follows_parent: bool,
+    /// How the season is played; the default is `round_robins` round robins
+    /// in one table.
+    #[serde(default, skip_serializing_if = "YouthFormat::is_plain")]
+    pub format: YouthFormat,
+}
+
+/// A youth competition's format beyond plain round robins.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct YouthFormat {
+    /// Matches each club plays in the league phase, against opponents drawn
+    /// from pots (Premier League 2: 20). 0 plays full round robins.
+    #[serde(default)]
+    pub games: u16,
+    /// Regional groups, each its own table (U18 Premier League North and
+    /// South). Empty plays one table.
+    #[serde(default)]
+    pub groups: Vec<YouthGroup>,
+    /// Clubs that go on to single-match knockouts: the top N of the table,
+    /// or of each group (1 per group: the group winners meet in a final).
+    #[serde(default)]
+    pub playoff: u8,
+    /// A named special format ("uefa_youth_league"), or empty.
+    #[serde(default)]
+    pub style: String,
+    /// The last four play at one venue.
+    #[serde(default)]
+    pub final_four: bool,
+    /// Set once the real format has been written by the game (so a later
+    /// tidy pass leaves a hand-edited format alone).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub upgraded: bool,
+}
+
+impl YouthFormat {
+    pub fn is_plain(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
+/// A regional group of a youth league.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct YouthGroup {
+    pub name: String,
+    pub clubs: Vec<Id>,
 }
 
 /// Every history and opening-day section of a world, borrowed (for saving

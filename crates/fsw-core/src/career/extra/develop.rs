@@ -655,50 +655,10 @@ fn u21_league_round(world: &World, career: &mut Career) {
     }
 
     let Some((opponent, home, gf, ga)) = user_match else { return };
-    // Pick U21 XI: seniors toggled available for U21s -> Reserve squad -> rested U21 seniors -> top youth call-ups.
-    let mut pool: Vec<&Player> = world
-        .squad(club)
-        .filter(|p| {
-            let st = career.players.get(&p.id);
-            let injured = st.is_some_and(|s| s.injury_days > 0);
-            if injured {
-                return false;
-            }
-            let cond = st.map(|s| s.condition).unwrap_or(1.0);
-            let played_recently = career
-                .training
-                .players
-                .get(&p.id)
-                .and_then(|pt| pt.last_match)
-                .is_some_and(|d| d.days_until(today) <= 2);
-            if career.extra.develop.u21_available.contains(&p.id) {
-                cond >= 0.65 && !played_recently
-            } else if p.squad == SquadRole::Reserve {
-                cond >= 0.60
-            } else if p.squad == SquadRole::Senior && world.age(&p.person) <= 21 {
-                cond >= 0.72 && !played_recently
-            } else {
-                p.squad == SquadRole::Youth
-            }
-        })
-        .collect();
+    let pool = u21_pool(world, career);
     if pool.is_empty() {
         return;
     }
-    pool.sort_by(|a, b| {
-        let prio = |p: &Player| -> u8 {
-            if career.extra.develop.u21_available.contains(&p.id) {
-                3
-            } else if p.squad == SquadRole::Reserve {
-                2
-            } else if p.squad == SquadRole::Senior {
-                1
-            } else {
-                0
-            }
-        };
-        prio(b).cmp(&prio(a)).then(b.ability.cmp(&a.ability)).then(a.id.cmp(&b.id))
-    });
     let pool = apply_manual_lineup(pool, team_tactic.as_ref());
     let scorers = pick_scorers(&mut rng, &pool, gf);
     let result = (gf as i32 - ga as i32).signum();
@@ -765,6 +725,54 @@ fn u21_league_round(world: &World, career: &mut Career) {
         );
     }
     career.extra.develop.u21_matches.push(YouthMatch { date: today, opponent, home, goals_for: gf, goals_against: ga, scorers });
+}
+
+/// The U21 pool, best first: seniors made available for the U21s, the
+/// reserve squad, rested U21 seniors, then the best youth call-ups.
+fn u21_pool<'a>(world: &'a World, career: &Career) -> Vec<&'a Player> {
+    let club = career.club_id;
+    let today = career.date;
+    let mut pool: Vec<&Player> = world
+        .squad(club)
+        .filter(|p| {
+            let st = career.players.get(&p.id);
+            let injured = st.is_some_and(|s| s.injury_days > 0);
+            if injured {
+                return false;
+            }
+            let cond = st.map(|s| s.condition).unwrap_or(1.0);
+            let played_recently = career
+                .training
+                .players
+                .get(&p.id)
+                .and_then(|pt| pt.last_match)
+                .is_some_and(|d| d.days_until(today) <= 2);
+            if career.extra.develop.u21_available.contains(&p.id) {
+                cond >= 0.65 && !played_recently
+            } else if p.squad == SquadRole::Reserve {
+                cond >= 0.60
+            } else if p.squad == SquadRole::Senior && world.age(&p.person) <= 21 {
+                cond >= 0.72 && !played_recently
+            } else {
+                p.squad == SquadRole::Youth
+            }
+        })
+        .collect();
+    pool.sort_by(|a, b| {
+        let prio = |p: &Player| -> u8 {
+            if career.extra.develop.u21_available.contains(&p.id) {
+                3
+            } else if p.squad == SquadRole::Reserve {
+                2
+            } else if p.squad == SquadRole::Senior {
+                1
+            } else {
+                0
+            }
+        };
+        prio(b).cmp(&prio(a)).then(b.ability.cmp(&a.ability)).then(a.id.cmp(&b.id))
+    });
+    pool
 }
 
 fn in_continental(career: &Career, club: Id) -> bool {
@@ -1201,30 +1209,36 @@ pub fn daily(world: &mut World, career: &mut Career) {
         career.extra.develop.log.drain(0..n);
     }
     // U18 League on Saturdays (Sept–Apr).
-    if today.weekday() == 5 && (today.month >= 9 || today.month <= 4) {
+    // Clubs in a real youth league play it instead (see `career::youth`).
+    if today.weekday() == 5 && (today.month >= 9 || today.month <= 4) && !crate::career::youth::runs_for(world, career, "youth") {
         u18_league_round(world, career);
     }
     // U21 / Reserves League on Mondays (Sept–Apr).
-    if today.weekday() == 0 && (today.month >= 9 || today.month <= 4) {
+    if today.weekday() == 0 && (today.month >= 9 || today.month <= 4) && !crate::career::youth::runs_for(world, career, "reserve") {
         u21_league_round(world, career);
     }
     // National Youth Cup & Continental Youth League on the 2nd Wednesday of Oct/Nov/Dec/Feb/Mar/Apr.
     if today.weekday() == 2 && (8..=14).contains(&today.day) && matches!(today.month, 10 | 11 | 12 | 2 | 3 | 4) {
         youth_cup_round(world, career);
-        continental_youth_round(world, career);
+        // The real UEFA Youth League replaces the academy's own rounds.
+        if !crate::career::youth::formats::continental_running(career) {
+            continental_youth_round(world, career);
+        }
     }
     // Crown U18 & U21 league champions at end of April.
     if today.month == 4 && today.day >= 27 {
         crown_youth_leagues(world, career);
     }
-    // Live Youth International tournaments (U17 World Series, Spring Youth Cup, Continental U19).
-    if today.month == 11 && today.day >= 25 {
+    // Live Youth International tournaments (U17 World Series, Spring Youth Cup, Continental U19),
+    // unless national youth teams play real tournaments (see `career::youth::national`).
+    let real_internationals = crate::career::youth::national::running(career);
+    if !real_internationals && today.month == 11 && today.day >= 25 {
         run_youth_international(world, career, "u17", "Under-17 World Series", 17);
     }
-    if today.month == 4 && today.day >= 25 {
+    if !real_internationals && today.month == 4 && today.day >= 25 {
         run_youth_international(world, career, "spring", "Spring Youth Cup", 18);
     }
-    if today.month == 7 && today.day >= 25 {
+    if !real_internationals && today.month == 7 && today.day >= 25 {
         run_youth_international(world, career, "u19", "Continental Under-19 Championship", 19);
     }
     // Scholarship poaching checks in Jan & Jun.
@@ -1301,6 +1315,180 @@ fn standings_rows_full(
         })
         .collect();
     (rows, mine)
+}
+
+/// The table on the U18 or U21 page: the club's real youth league when it
+/// plays in one, else the academy's divisional table.
+fn youth_table_rows(
+    world: &World,
+    career: &Career,
+    tier: &str,
+    table_map: &BTreeMap<Id, YouthStanding>,
+    suffix: &str,
+) -> (Vec<crate::career::pages::Row>, Option<(usize, YouthStanding)>) {
+    let club = career.club_id;
+    let Some(comp) = crate::career::youth::runs_for(world, career, tier).then(|| career.youth.league_of(world, club, tier)).flatten() else {
+        return standings_rows_full(world, career, table_map, suffix);
+    };
+    let group = comp.groups.iter().position(|(_, g)| g.contains(&club)).unwrap_or(0);
+    let label = comp.age.to_ascii_uppercase();
+    let mut mine = None;
+    let rows = career
+        .youth
+        .table(comp.id, group as u8)
+        .into_iter()
+        .enumerate()
+        .map(|(i, r)| {
+            let s = YouthStanding { played: r.played, won: r.won, drawn: r.drawn, lost: r.lost, gf: r.goals_for, ga: r.goals_against };
+            if r.club_id == club {
+                mine = Some((i + 1, s.clone()));
+            }
+            let short = world.club(r.club_id).map(|c| c.short_name.clone()).unwrap_or_default();
+            let mut row_ = row(vec![
+                cell((i + 1).to_string()),
+                club_cell(format!("{short} {label}"), r.club_id),
+                cell(s.played.to_string()),
+                cell(s.won.to_string()),
+                cell(s.drawn.to_string()),
+                cell(s.lost.to_string()),
+                cell(format!("{:+}", s.gd())),
+                cell(s.pts().to_string()).tone(if i == 0 && s.played > 0 { "good" } else { "" }),
+            ]);
+            if r.club_id == club {
+                row_.tone = "good".into();
+            }
+            row_
+        })
+        .collect();
+    (rows, mine)
+}
+
+/// The next matches on the U18 or U21 page: the club's real fixtures in
+/// every youth competition of that tier when it plays in one.
+fn youth_upcoming(
+    world: &World,
+    career: &Career,
+    tier: &str,
+    old: (u8, usize, usize),
+    suffix: &str,
+    comp_label: &str,
+) -> (Vec<crate::career::pages::Row>, Option<String>) {
+    let club = career.club_id;
+    if !crate::career::youth::runs_for(world, career, tier) {
+        return upcoming_fixtures(world, career, old.0, old.1, old.2, suffix, comp_label);
+    }
+    let comps: Vec<Id> = career.youth.comps_of(club, tier).iter().map(|c| c.id).collect();
+    let mut next: Vec<&crate::career::youth::YFixture> =
+        career.youth.fixtures.iter().filter(|f| f.result.is_none() && comps.contains(&f.comp) && (f.home == club || f.away == club)).collect();
+    next.sort_by_key(|f| (f.date, f.id));
+    let mut summary = None;
+    let rows = next
+        .into_iter()
+        .take(6)
+        .map(|f| {
+            let home = f.home == club;
+            let opp = if home { f.away } else { f.home };
+            let comp = career.youth.comp(f.comp);
+            let age = comp.map(|c| c.age.to_ascii_uppercase()).unwrap_or_else(|| suffix.to_string());
+            let opp_name = world.club(opp).map(|c| format!("{} {age}", c.short_name)).unwrap_or_default();
+            if summary.is_none() {
+                summary = Some(format!("{} {} ({})", if home { "vs" } else { "@" }, opp_name, f.date));
+            }
+            row(vec![cell(f.date.to_string()), cell(if home { "H" } else { "A" }), club_cell(opp_name, opp), cell(comp.map(|c| c.name.clone()).unwrap_or_default())])
+        })
+        .collect();
+    (rows, summary)
+}
+
+/// The career club's picks for a youth side, best first: the U18s, or the
+/// U21s with the seniors made available to them (and the manual line-up).
+pub(crate) fn user_order(world: &World, career: &Career, u21: bool) -> Vec<Id> {
+    let club = career.club_id;
+    if !u21 {
+        let mut kids = youth(world, club);
+        kids.sort_by(|a, b| b.ability.cmp(&a.ability).then(a.id.cmp(&b.id)));
+        return apply_manual_lineup(kids, career.extra.develop.u18_tactic.as_ref()).into_iter().map(|p| p.id).collect();
+    }
+    apply_manual_lineup(u21_pool(world, career), career.extra.develop.u21_tactic.as_ref()).into_iter().map(|p| p.id).collect()
+}
+
+/// After the career club's U18 or U21 side plays a real youth match: the
+/// academy's records, sharpness, and the report when the manager watched.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn real_match(world: &World, career: &mut Career, u21: bool, opponent: Id, home: bool, gf: u8, ga: u8, played: &[(Id, f32)], scorers: &[Id]) {
+    let today = career.date;
+    let cfg = if u21 { career.extra.develop.u21_config.clone() } else { career.extra.develop.u18_config.clone() };
+    let sharp_gain = match (u21, cfg.training_focus == "Match Sharpness") {
+        (true, true) => 0.16,
+        (true, false) => 0.12,
+        (false, true) => 0.10,
+        (false, false) => 0.06,
+    };
+    let mut best: Option<(Id, f32)> = None;
+    for &(id, rating) in played {
+        let lines = if u21 { &mut career.extra.develop.u21_lines } else { &mut career.extra.develop.youth_lines };
+        let line = lines.entry(id).or_default();
+        line.apps += 1;
+        line.goals += scorers.iter().filter(|s| **s == id).count() as u16;
+        line.rating_sum += rating;
+        if best.is_none_or(|(_, r)| rating > r) {
+            best = Some((id, rating));
+        }
+        let pt = career.training.players.entry(id).or_default();
+        pt.sharpness = (pt.sharpness + sharp_gain).min(1.0);
+    }
+    if cfg.mirror_tactic {
+        for v in career.training.familiarity.values_mut() {
+            *v = (*v + 0.004).min(1.0);
+        }
+    }
+    let attended = cfg.attend_next || (!u21 && career.extra.develop.attend_next);
+    if attended {
+        if u21 {
+            career.extra.develop.u21_config.attend_next = false;
+        } else {
+            career.extra.develop.attend_next = false;
+            career.extra.develop.u18_config.attend_next = false;
+        }
+        let side = if u21 { "U21" } else { "U18" };
+        let opp_name = world.club(opponent).map(|c| c.short_name.clone()).unwrap_or_else(|| "them".into());
+        let star_note = match best {
+            Some((sid, r)) => {
+                let sname = world.player(sid).map(|p| p.person.full_name()).unwrap_or_default();
+                if !career.pds.off {
+                    let list = career.pds.players.entry(sid).or_default();
+                    let kind = if r >= 7.5 { crate::pds::Kind::Inspired } else { crate::pds::Kind::PointToProve };
+                    if !list.iter().any(|s| s.kind == kind) {
+                        list.push(crate::career::pds::State {
+                            kind,
+                            stacks: 1,
+                            power: 1.0,
+                            from: today,
+                            until: Some(today.add_days(14)),
+                            matches: None,
+                            cause: format!("impressed the boss watching the {side}s from the touchline"),
+                            known: true,
+                            with: None,
+                            by: None,
+                        });
+                    }
+                }
+                format!(" Standout: {sname} ({r:.1}).")
+            }
+            None => String::new(),
+        };
+        career.message(
+            if u21 { "U21 Coach" } else { "Head of youth" },
+            &format!("{side} report: {gf}-{ga} vs {opp_name} {side}"),
+            format!("You watched our {side}s {} {opp_name} {side} {gf}-{ga}.{star_note}", if home { "at home to" } else { "away at" }),
+        );
+    }
+    let m = YouthMatch { date: today, opponent, home, goals_for: gf, goals_against: ga, scorers: scorers.to_vec() };
+    if u21 {
+        career.extra.develop.u21_matches.push(m);
+    } else {
+        career.extra.develop.youth_matches.push(m);
+    }
 }
 
 fn upcoming_fixtures(
@@ -1412,7 +1600,7 @@ pub fn page_for(world: &World, career: &Career, key: &str, args: &Value) -> Page
     match key {
         "u21" => page_u21(world, career),
         "u18" => page_u18(world, career),
-        "youth_comps" => page_youth_comps(world, career),
+        "youth_comps" => page_youth_comps(world, career, args),
         _ => page(world, career, args),
     }
 }
@@ -1533,7 +1721,7 @@ fn page_u18(world: &World, career: &Career) -> Page {
     } else {
         kids.iter().map(|p| f64::from(p.ability)).sum::<f64>() / kids.len() as f64
     };
-    let (table_rows, my_standing) = standings_rows_full(world, career, &d.u18_table, "U18");
+    let (table_rows, my_standing) = youth_table_rows(world, career, "youth", &d.u18_table, "U18");
     let pos_text = my_standing
         .as_ref()
         .map(|(rank, s)| format!("#{rank} ({} pts)", s.pts()))
@@ -1603,7 +1791,7 @@ fn page_u18(world: &World, career: &Career) -> Page {
     ];
 
     // Fixtures & Table
-    let (upcoming_rows, next_match) = upcoming_fixtures(world, career, 5, 0, d.youth_matches.len(), "U18", "U18 League");
+    let (upcoming_rows, next_match) = youth_upcoming(world, career, "youth", (5, 0, d.youth_matches.len()), "U18", "U18 League");
     let results: Vec<crate::career::pages::Row> = d
         .youth_matches
         .iter()
@@ -1683,7 +1871,7 @@ fn page_u21(world: &World, career: &Career) -> Page {
     } else {
         res.iter().map(|p| f64::from(p.ability)).sum::<f64>() / res.len() as f64
     };
-    let (table_rows, my_standing) = standings_rows_full(world, career, &d.u21_table, "U21");
+    let (table_rows, my_standing) = youth_table_rows(world, career, "reserve", &d.u21_table, "U21");
     let pos_text = my_standing
         .as_ref()
         .map(|(rank, s)| format!("#{rank} ({} pts)", s.pts()))
@@ -1769,7 +1957,7 @@ fn page_u21(world: &World, career: &Career) -> Page {
     ];
 
     // Fixtures & Table
-    let (upcoming_rows, next_match) = upcoming_fixtures(world, career, 0, 3, d.u21_matches.len(), "U21", "U21 / Reserves League");
+    let (upcoming_rows, next_match) = youth_upcoming(world, career, "reserve", (0, 3, d.u21_matches.len()), "U21", "U21 / Reserves League");
     let u21_results: Vec<crate::career::pages::Row> = d
         .u21_matches
         .iter()
@@ -1827,7 +2015,7 @@ fn page_u21(world: &World, career: &Career) -> Page {
     }
 }
 
-fn page_youth_comps(world: &World, career: &Career) -> Page {
+fn page_youth_comps(world: &World, career: &Career, args: &Value) -> Page {
     let d = &career.extra.develop;
     let club = career.club_id;
     let cup_rows: Vec<crate::career::pages::Row> = d
@@ -1890,10 +2078,14 @@ fn page_youth_comps(world: &World, career: &Career) -> Page {
         table("Youth Honours & Tournament Winners", &["Year", "Competition", "Winner", "Notes"], honours_rows, "No youth honours recorded yet."),
     ];
 
+    // The real competitions first: every club's youth leagues, the UEFA
+    // Youth League and national youth tournaments.
+    let mut tabs = crate::career::youth::page::tabs(world, career, args);
+    tabs.push(tab("cups", "Youth Cups & Intl", cups_tab));
     Page {
         title: "Youth Competitions".into(),
-        intro: "National Youth Cup, Continental Youth League, youth international caps and youth honours.".into(),
-        tabs: vec![tab("cups", "Youth Cups & Intl", cups_tab)],
+        intro: "Every youth league and cup your sides play, the rest of the world's youth competitions, national youth tournaments, the National Youth Cup and youth honours.".into(),
+        tabs,
         ..Default::default()
     }
 }
@@ -1960,6 +2152,7 @@ pub fn run(world: &mut World, career: &mut Career, command: &str, args: &Value) 
             start(world, career, pages::arg_id(args, "player")?, mv, args.get("unlearn").and_then(|v| v.as_bool()).unwrap_or(false))
         }
         "stop" => stop(career, pages::arg_id(args, "player")?),
+        "bteam_send" | "bteam_recall" | "bteam_auto" => crate::career::bteams::run(world, career, command, args),
         "move_squad" => move_squad(world, career, pages::arg_id(args, "player")?, pages::arg_str(args, "to")?),
         "toggle_delegate" => {
             if !can_coach(career) {
