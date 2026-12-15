@@ -1921,8 +1921,26 @@ fn player_day(career: &Career, p: &Player, plan: &DayPlan, played_yesterday: boo
         return (vec![Session::Recovery], Session::Recovery.load(), false);
     }
     let use_hourly = !plan.hourly.is_empty();
+    let life_plan = crate::talk::life::plan_for_on(career, crate::talk::Who::Player(p.id), plan.date);
     let mut sessions: Vec<Session> = if use_hourly {
-        plan.hourly.iter().copied().filter(|s| s.is_active_player()).collect()
+        plan.hourly
+            .iter()
+            .enumerate()
+            .filter_map(|(idx, &s)| {
+                if !s.is_active_player() {
+                    return None;
+                }
+                if let Some(lp) = life_plan {
+                    if lp.clash_status == crate::talk::life::ClashStatus::Excused {
+                        let st = HOUR_STARTS[idx];
+                        if st < lp.end_min() && lp.start_min < st + 60 {
+                            return None;
+                        }
+                    }
+                }
+                Some(s)
+            })
+            .collect()
     } else {
         plan.sessions.iter().copied().filter(|s| s.is_active_player()).collect()
     };
@@ -1947,7 +1965,12 @@ fn player_day(career: &Career, p: &Player, plan: &DayPlan, played_yesterday: boo
     } else {
         sessions.iter().map(|s| s.load()).sum::<f32>()
     };
-    let mut load = base_load * t.intensity.load() * pt.load.load();
+    let late_club_factor = if life_plan.is_some_and(|lp| lp.club_late_minutes > 0 && lp.clash_status != crate::talk::life::ClashStatus::Cancelled) {
+        0.92
+    } else {
+        1.0
+    };
+    let mut load = base_load * t.intensity.load() * pt.load.load() * late_club_factor;
     if pt.focus.is_some() && !sessions.is_empty() {
         load += 0.3;
     }
@@ -3602,6 +3625,8 @@ pub enum Change {
     Unit { player: Id, unit: Option<Unit> },
     Learn { player: Id, position: Option<Position> },
     Mentor { player: Id, mentor: Option<Id> },
+    /// Manager decision on a player's training-vs-personal-event clash request.
+    ResolveClash { player: Id, date: Date, excuse: bool },
 }
 
 fn default_team_training(club: Id) -> Training {
@@ -3636,6 +3661,8 @@ pub fn apply_for(world: &World, career: &mut Career, team: Option<&str>, change:
         |id: Id| -> Result<&Player, String> { world.player(id).filter(|p| p.club_id == Some(club)).ok_or_else(|| "not one of your players".to_string()) };
     let mut trigger_delegate = false;
     let mut realign_meetings = false;
+    let mut clash_dates: Vec<Date> = Vec::new();
+    let mut clash_resolution: Option<(Id, Date, bool)> = None;
     {
         let t = match team {
             Some("reserve") => career.extra.develop.u21_training.get_or_insert_with(|| default_team_training(club)),
@@ -3671,6 +3698,13 @@ pub fn apply_for(world: &World, career: &mut Career, team: Option<&str>, change:
                     t.plan = None;
                 }
                 realign_meetings = true;
+                let tomorrow = career_date.add_days(1);
+                if career_date.weekday() == day {
+                    clash_dates.push(career_date);
+                }
+                if tomorrow.weekday() == day {
+                    clash_dates.push(tomorrow);
+                }
             }
             Change::HourlyDateSession { date, hour_idx, session } => {
                 let h = usize::from(hour_idx);
@@ -3711,6 +3745,7 @@ pub fn apply_for(world: &World, career: &mut Career, team: Option<&str>, change:
                     t.plan = None;
                 }
                 realign_meetings = true;
+                clash_dates.push(date);
             }
             Change::PlanWeekEarly { week_start } => {
                 let mon = monday_of(week_start);
@@ -3850,7 +3885,14 @@ pub fn apply_for(world: &World, career: &mut Career, team: Option<&str>, change:
             }
                 t.players.get_mut(&id).ok_or("unknown player")?.mentor = mentor;
             }
+            Change::ResolveClash { player: id, date, excuse } => {
+                player(id)?;
+                clash_resolution = Some((id, date, excuse));
+            }
         }
+    }
+    if let Some((pid, date, excuse)) = clash_resolution {
+        crate::talk::life::resolve_training_clash(world, career, pid, date, excuse);
     }
     if team.is_none() {
         if trigger_delegate {
@@ -3858,6 +3900,9 @@ pub fn apply_for(world: &World, career: &mut Career, team: Option<&str>, change:
         }
         if realign_meetings {
             super::agenda::realign_routine_meetings(world, career);
+        }
+        for d in clash_dates {
+            crate::talk::life::detect_training_clashes(world, career, d);
         }
     }
     Ok(())

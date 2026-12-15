@@ -1553,6 +1553,10 @@ pub struct PlayerProfile {
     pub youth_caps: u16,
     /// Career monthly + seasonal individual awards won.
     pub awards_won: u16,
+    /// Today's chronological club + personal schedule (only surfaced in UI when the player enables the profile schedule option).
+    pub day_schedule: Vec<crate::talk::life::NpcScheduleBlock>,
+    /// Date that `day_schedule` applies to.
+    pub schedule_date: Date,
 }
 
 /// Everything the player profile shows, from the career's point of view.
@@ -1767,6 +1771,12 @@ pub fn player_profile(world: &World, career: &Career, player_id: Id) -> Option<P
         strengths,
         weaknesses,
         personality,
+        day_schedule: if own && real.squad == crate::model::SquadRole::Senior && real.loan.is_none() {
+            crate::talk::life::player_day_schedule(world, career, player_id, career.date)
+        } else {
+            Vec::new()
+        },
+        schedule_date: career.date,
         detail,
     })
 }

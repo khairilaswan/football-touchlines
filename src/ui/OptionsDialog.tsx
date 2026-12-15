@@ -547,7 +547,16 @@ export default function OptionsDialog({ onClose, onShortcuts, name }: { onClose:
         </label>
       </section>
       <section>
-        <h3>Performance Dynamics &amp; Developer</h3>
+        <h3>Performance Dynamics, Schedule &amp; Developer</h3>
+        <label className="check">
+          <input
+            type="checkbox"
+            data-testid="toggle-npc-schedule"
+            checked={prefs.showNpcSchedule}
+            onChange={(e) => save({ ...prefs, showNpcSchedule: e.target.checked })}
+          />
+          Show player daily schedule on player profiles (behind the scenes by default; reveals club training, personal hours, and travel timing)
+        </label>
         <label className="check">
           <input type="checkbox" checked={prefs.pdsNumbers} onChange={(e) => save({ ...prefs, pdsNumbers: e.target.checked })} />
           Show exact PDS percentage effects and midweek boosted attribute numbers (off by default: qualitative mood midweek, fixture readiness on matchday)

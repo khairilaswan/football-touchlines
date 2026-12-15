@@ -24,6 +24,8 @@ use super::initiative::{self, Ask};
 use super::life_tune as tune;
 use super::memory::{self, Kind as MemKind};
 use super::{name, relations, Who};
+use crate::career::agenda::{self, Place};
+use crate::career::training;
 use crate::career::{Career, FixtureKind};
 use crate::date::Date;
 use crate::model::{Id, Personality, SquadRole, StaffRole, World};
@@ -186,7 +188,90 @@ pub struct Life {
     pub arcs: Vec<PersonalArc>,
 }
 
-/// What someone means to do in the evening of a day.
+/// Resolution status when a last-minute training edit clashes with a player's booked personal plan.
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ClashStatus {
+    #[default]
+    None,
+    /// Player messaged the manager asking to be excused from the clashing session.
+    Requested,
+    /// Manager excused the player from that training hour to attend his personal event.
+    Excused,
+    /// Manager required training; the player cancelled his personal event.
+    Cancelled,
+}
+
+/// One chronological block on a player's daily schedule (used when the optional profile schedule view is enabled).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct NpcScheduleBlock {
+    /// Start time in minutes after midnight (supports :00 and :30 starts, plus exact transit times).
+    pub start_min: u16,
+    /// End time in minutes after midnight.
+    pub end_min: u16,
+    pub label: String,
+    /// "training" | "match" | "travel" | "personal"
+    pub kind: String,
+    pub place_key: String,
+    pub place_label: String,
+    /// Minutes late arriving to this block due to insufficient travel buffer from the previous block.
+    #[serde(default)]
+    pub late_minutes: u16,
+    /// Travel time in minutes from the previous venue to this block.
+    #[serde(default)]
+    pub travel_minutes: u16,
+    #[serde(default)]
+    pub clash_status: ClashStatus,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub activity: Option<Activity>,
+    #[serde(default)]
+    pub duration_hours: u8,
+}
+
+fn default_plan_start() -> u16 {
+    18 * 60 + 30
+}
+
+fn default_plan_duration() -> u8 {
+    2
+}
+
+fn default_plan_place() -> Place {
+    Place::Home
+}
+
+/// Canonical 1-hour increment duration for an NPC personal activity (1h, 2h, or 3h).
+pub fn activity_duration_hours(a: Activity, rng: &mut Rng) -> u8 {
+    match a {
+        Activity::Charity | Activity::Media => {
+            if rng.chance(0.42) {
+                3
+            } else {
+                2
+            }
+        }
+        Activity::NightOut => 3,
+        Activity::Social | Activity::Family | Activity::Leisure | Activity::Personal | Activity::Rest => 2,
+        Activity::Gym | Activity::Recovery | Activity::ExtraTraining | Activity::Agent | Activity::Study | Activity::ExtraWork | Activity::Hobby => 1,
+    }
+}
+
+/// Where an NPC personal activity takes place.
+pub fn activity_place(a: Activity) -> Place {
+    match a {
+        Activity::ExtraTraining | Activity::Gym | Activity::Recovery => Place::TrainingGround,
+        Activity::NightOut | Activity::Social | Activity::Charity | Activity::Media | Activity::Agent | Activity::Leisure => Place::Town,
+        Activity::ExtraWork => Place::Office,
+        Activity::Rest | Activity::Family | Activity::Hobby | Activity::Study | Activity::Personal => Place::Home,
+    }
+}
+
+/// Important pre-booked commitments where a last-minute training clash triggers a permission request.
+pub fn activity_is_important(a: Activity) -> bool {
+    matches!(a, Activity::Charity | Activity::Media | Activity::Family | Activity::Personal | Activity::Social)
+}
+
+/// What someone means to do in their free time on a day (1-hour increments, :00 or :30 starts).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct Plan {
     pub d: Date,
@@ -198,11 +283,39 @@ pub struct Plan {
     /// Going along with someone else's plan.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub host: Option<Who>,
+    /// Scheduled start time in minutes after midnight (on :00 or :30).
+    #[serde(default = "default_plan_start")]
+    pub start_min: u16,
+    /// Duration in whole hours (1, 2, or 3).
+    #[serde(default = "default_plan_duration")]
+    pub duration_hours: u8,
+    /// Venue where this activity takes place.
+    #[serde(default = "default_plan_place")]
+    pub place: Place,
+    /// Minutes late arriving to this activity after leaving the preceding club session.
+    #[serde(default)]
+    pub late_minutes: u16,
+    /// Minutes late arriving to a subsequent club training session after this activity.
+    #[serde(default)]
+    pub club_late_minutes: u16,
+    /// Permission status if a last-minute training change overlapped this plan.
+    #[serde(default)]
+    pub clash_status: ClashStatus,
+}
+
+impl Plan {
+    pub fn end_min(&self) -> u16 {
+        self.start_min.saturating_add(u16::from(self.duration_hours.max(1)) * 60)
+    }
 }
 
 /// Tonight's plan for someone at the career's club.
 pub fn plan_for(career: &Career, who: Who) -> Option<&Plan> {
-    let d = career.date;
+    plan_for_on(career, who, career.date)
+}
+
+/// Plan for someone at the career's club on a specific date.
+pub fn plan_for_on(career: &Career, who: Who, d: Date) -> Option<&Plan> {
     career.talk.life.plans.iter().find(|p| p.d == d && p.who == who)
 }
 
@@ -372,12 +485,133 @@ pub fn ensure_plans(world: &World, career: &mut Career) {
     career.talk.life.plans.extend(plans);
 }
 
-/// Every senior player's plan for the evening of `d`. Teammates taken along
-/// on a night out or a meal get a plan that follows the host's.
+/// Active player training intervals `[(start_min, end_min)]` on date `d`, respecting date overrides and rest days.
+fn active_training_intervals(world: &World, career: &Career, d: Date) -> Vec<(u16, u16)> {
+    let dp = training::day_plan(world, career, d);
+    if dp.rest_day || dp.match_today.is_some() {
+        return Vec::new();
+    }
+    let mut blocks = Vec::new();
+    for (idx, &st) in training::HOUR_STARTS.iter().enumerate() {
+        if let Some(&sess) = dp.hourly.get(idx) {
+            if sess.is_active_player() {
+                blocks.push((st, st + 60));
+            }
+        }
+    }
+    blocks
+}
+
+/// Computes travel-aware lateness `(late_to_personal, late_to_club)` for a planned activity against club training intervals.
+fn compute_plan_lateness(blocks: &[(u16, u16)], start_min: u16, end_min: u16, place: Place) -> (u16, u16) {
+    let mut late_personal: u16 = 0;
+    let mut late_club: u16 = 0;
+    let travel_from_tg = agenda::local_minutes(Place::TrainingGround, place);
+    let travel_to_tg = agenda::local_minutes(place, Place::TrainingGround);
+    for &(ts, te) in blocks {
+        if te <= start_min && travel_from_tg > 0 {
+            let arrive = te.saturating_add(travel_from_tg);
+            if arrive > start_min {
+                late_personal = late_personal.max(arrive - start_min);
+            }
+        }
+        if end_min <= ts && travel_to_tg > 0 {
+            let arrive = end_min.saturating_add(travel_to_tg);
+            if arrive > ts {
+                late_club = late_club.max(arrive - ts);
+            }
+        }
+    }
+    (late_personal, late_club)
+}
+
+/// Schedules an NPC player's 1h/2h/3h personal activity onto a real `:00` or `:30` start time around club training.
+fn schedule_player_slot(
+    world: &World,
+    career: &Career,
+    d: Date,
+    id: Id,
+    a: Activity,
+    blocks: &[(u16, u16)],
+    rng: &mut Rng,
+) -> (u16, u8, Place, u16, u16) {
+    let dur = activity_duration_hours(a, rng);
+    let dur_min = u16::from(dur) * 60;
+    let place = activity_place(a);
+    let prof = world.player(id).map(|p| p.hidden.personality.professionalism).unwrap_or(55);
+    let imp = world.player(id).map(|p| p.hidden.personality.impulsiveness).unwrap_or(50);
+
+    // Match day or full rest day: daytime commitments can sit cleanly in the afternoon.
+    if blocks.is_empty() {
+        let start = match a {
+            Activity::NightOut => 20 * 60,
+            Activity::Charity | Activity::Media | Activity::Family | Activity::Leisure => {
+                if rng.chance(0.55) {
+                    14 * 60
+                } else {
+                    18 * 60
+                }
+            }
+            Activity::Agent | Activity::Hobby | Activity::Personal => 13 * 60,
+            Activity::Gym | Activity::Recovery | Activity::ExtraTraining => 11 * 60,
+            _ => 18 * 60,
+        };
+        return (start, dur, place, 0, 0);
+    }
+
+    // Low-professionalism players doing a 1h errand can occasionally squeeze it into the 13:00 midday break
+    // right before 14:00 afternoon training -> arrives 15m late back to the training ground (both-ways lateness).
+    let has_1400_training = blocks.iter().any(|&(s, _)| s == 14 * 60);
+    let midday_clear = !blocks.iter().any(|&(s, e)| s < 14 * 60 && e > 13 * 60);
+    if dur == 1
+        && place == Place::Town
+        && has_1400_training
+        && midday_clear
+        && matches!(a, Activity::Agent | Activity::Media | Activity::Personal)
+        && prof < 52
+        && rng.chance(0.28)
+    {
+        let start = 13 * 60;
+        let (late_p, late_c) = compute_plan_lateness(blocks, start, start + dur_min, place);
+        return (start, dur, place, late_p, late_c);
+    }
+
+    let last_end = blocks.iter().map(|&(_, e)| e).max().unwrap_or(17 * 60);
+    let travel = agenda::local_minutes(Place::TrainingGround, place);
+
+    let start = if a == Activity::NightOut {
+        (last_end + 60).max(20 * 60).min(21 * 60)
+    } else if travel == 0 {
+        // Staying at the training ground (ExtraTraining / Gym / Recovery): starts immediately on the hour.
+        last_end.min(21 * 60)
+    } else {
+        // High professionalism leaves a 30m travel buffer (:30 start); reckless/low-prof players sometimes book back-to-back (:00) and arrive late.
+        let squeeze_chance = if prof >= 68 {
+            0.05
+        } else if prof >= 50 {
+            0.20
+        } else {
+            0.45 + if imp >= 65 { 0.15 } else { 0.0 }
+        };
+        if rng.chance(squeeze_chance) {
+            last_end.min(21 * 60)
+        } else {
+            last_end.saturating_add(30).min(21 * 60 + 30)
+        }
+    };
+
+    let (late_p, late_c) = compute_plan_lateness(blocks, start, start + dur_min, place);
+    let _ = (world, career, d);
+    (start, dur, place, late_p, late_c)
+}
+
+/// Every senior player's plan for day `d`. Teammates taken along
+/// on a night out or a meal get a plan that follows the host's exact slot and venue.
 fn plan_players(world: &World, career: &Career, d: Date) -> Vec<Plan> {
     let club = career.club_id;
     let (next, played) = fixtures_on(career, d);
     let played = if d == career.date { played } else { None };
+    let blocks = active_training_intervals(world, career, d);
     let ids: Vec<Id> = world.squad(club).filter(|p| p.squad == SquadRole::Senior && p.loan.is_none()).map(|p| p.id).collect();
     let mut out: Vec<Plan> = Vec::new();
     let mut taken: Vec<Id> = Vec::new();
@@ -388,6 +622,8 @@ fn plan_players(world: &World, career: &Career, d: Date) -> Vec<Plan> {
         }
         let mut rng = Rng::new(career.seed ^ hash_str(&format!("plan-{d}-{id}")));
         let a = choose(world, career, id, next, played, &mut rng);
+        let (start_min, duration_hours, place, late_minutes, club_late_minutes) =
+            schedule_player_slot(world, career, d, id, a, &blocks, &mut rng);
         let mut with = Vec::new();
         if matches!(a, Activity::NightOut | Activity::Social) {
             let n = 1 + rng.range_u32(0, 2) as usize;
@@ -403,9 +639,33 @@ fn plan_players(world: &World, career: &Career, d: Date) -> Vec<Plan> {
         }
         for m in &with {
             taken.push(*m);
-            out.push(Plan { d, who: Who::Player(*m), a, with: vec![], host: Some(Who::Player(id)) });
+            out.push(Plan {
+                d,
+                who: Who::Player(*m),
+                a,
+                with: vec![],
+                host: Some(Who::Player(id)),
+                start_min,
+                duration_hours,
+                place,
+                late_minutes,
+                club_late_minutes,
+                clash_status: ClashStatus::None,
+            });
         }
-        out.push(Plan { d, who: Who::Player(id), a, with: with.into_iter().map(Who::Player).collect(), host: None });
+        out.push(Plan {
+            d,
+            who: Who::Player(id),
+            a,
+            with: with.into_iter().map(Who::Player).collect(),
+            host: None,
+            start_min,
+            duration_hours,
+            place,
+            late_minutes,
+            club_late_minutes,
+            clash_status: ClashStatus::None,
+        });
     }
     out
 }
@@ -419,9 +679,227 @@ fn plan_staff(world: &World, career: &Career, d: Date) -> Vec<Plan> {
         }
         let mut rng = Rng::new(career.seed ^ hash_str(&format!("plan-{d}-staff-{}", s.id)));
         let a = choose_staff(&s.personality, s.role, &mut rng);
-        out.push(Plan { d, who: Who::Staff(s.id), a, with: vec![], host: None });
+        let duration_hours = activity_duration_hours(a, &mut rng);
+        let place = activity_place(a);
+        let start_min = if a == Activity::ExtraWork { 18 * 60 } else { 18 * 60 + 30 };
+        out.push(Plan {
+            d,
+            who: Who::Staff(s.id),
+            a,
+            with: vec![],
+            host: None,
+            start_min,
+            duration_hours,
+            place,
+            late_minutes: 0,
+            club_late_minutes: 0,
+            clash_status: ClashStatus::None,
+        });
     }
     out
+}
+
+/// Called when the manager edits an hourly training slot on `date` (today or tomorrow).
+/// Detects clashes against players' already-planned personal commitments and sends permission asks.
+pub fn detect_training_clashes(world: &World, career: &mut Career, date: Date) {
+    if !career.seat.at_club() || career.talk.life.off {
+        return;
+    }
+    let today = career.date;
+    if date != today && date != today.add_days(1) {
+        return;
+    }
+    ensure_plans(world, career);
+    let blocks = active_training_intervals(world, career, date);
+    let last_end = blocks.iter().map(|&(_, e)| e).max().unwrap_or(17 * 60);
+
+    let mut asks_to_send: Vec<(Id, Activity, u16, u8, bool)> = Vec::new();
+
+    for plan in career.talk.life.plans.iter_mut() {
+        if plan.d != date {
+            continue;
+        }
+        let Who::Player(pid) = plan.who else { continue };
+        if matches!(plan.clash_status, ClashStatus::Excused | ClashStatus::Cancelled) {
+            continue;
+        }
+        let p_end = plan.end_min();
+        let overlaps = blocks.iter().any(|&(ts, te)| ts < p_end && plan.start_min < te);
+        let (late_p, late_c) = compute_plan_lateness(&blocks, plan.start_min, p_end, plan.place);
+        plan.late_minutes = late_p;
+        plan.club_late_minutes = late_c;
+
+        if overlaps || (late_p >= 15 && activity_is_important(plan.a)) {
+            if activity_is_important(plan.a) {
+                if plan.clash_status == ClashStatus::None {
+                    plan.clash_status = ClashStatus::Requested;
+                    asks_to_send.push((pid, plan.a, plan.start_min, plan.duration_hours, overlaps));
+                }
+            } else if overlaps {
+                // Casual activity: quietly push back after training with a 30m travel buffer.
+                let travel = agenda::local_minutes(Place::TrainingGround, plan.place);
+                plan.start_min = last_end.saturating_add(if travel > 0 { 30 } else { 0 }).min(21 * 60 + 30);
+                let (lp, lc) = compute_plan_lateness(&blocks, plan.start_min, plan.end_min(), plan.place);
+                plan.late_minutes = lp;
+                plan.club_late_minutes = lc;
+            }
+        }
+    }
+
+    for (pid, act, start_min, dur_h, overlaps) in asks_to_send {
+        let when_day = if date == today { "today" } else { "tomorrow" };
+        let clock_str = agenda::clock(start_min);
+        let what = act.label().to_lowercase();
+        let reason = if overlaps {
+            format!(
+                "Boss, I already had {what} ({dur_h}h) booked at {clock_str} {when_day} before the new training slot went in. Can I be excused from that session, or should I cancel it?"
+            )
+        } else {
+            format!(
+                "Boss, the extra training slot {when_day} leaves me late getting across town for my {what} at {clock_str}. Can I leave a touch early or be excused?"
+            )
+        };
+        initiative::ask(
+            world,
+            career,
+            Ask::new(Who::Player(pid), Subject::Leave, &reason, format!("clash-{pid}-{date}"))
+                .method(Method::KickChat)
+                .urgent()
+                .days(1),
+        );
+    }
+}
+
+/// Manager's ruling on a player's training-vs-personal-event clash request.
+pub fn resolve_training_clash(world: &World, career: &mut Career, player_id: Id, date: Date, excuse: bool) {
+    let who = Who::Player(player_id);
+    let mut act_label = String::new();
+    for plan in career.talk.life.plans.iter_mut() {
+        if plan.d == date && plan.who == who {
+            plan.clash_status = if excuse { ClashStatus::Excused } else { ClashStatus::Cancelled };
+            if excuse {
+                plan.late_minutes = 0;
+            }
+            act_label = plan.a.label().to_lowercase();
+        }
+    }
+    if act_label.is_empty() {
+        return;
+    }
+    if excuse {
+        career.talk.shift_mood(player_id, 2);
+        memory::remember(career, who, MemKind::Activity, &[], &format!("excused from training to attend {act_label}"), 2, 4);
+    } else {
+        career.talk.shift_mood(player_id, -1);
+        memory::remember(career, who, MemKind::Activity, &[], &format!("had to cancel {act_label} for last-minute training"), -1, 3);
+    }
+    let _ = world;
+}
+
+/// Builds a player's full daily schedule (club training/match blocks, transit windows, and personal plan)
+/// for the optional player-profile schedule card.
+pub fn player_day_schedule(world: &World, career: &Career, player_id: Id, date: Date) -> Vec<NpcScheduleBlock> {
+    let mut blocks: Vec<NpcScheduleBlock> = Vec::new();
+    let dp = training::day_plan(world, career, date);
+    let plan = plan_for_on(career, Who::Player(player_id), date).cloned();
+
+    if let Some(ref opp) = dp.match_today {
+        let ko = dp.match_kickoff.unwrap_or(15 * 60);
+        let place = if dp.match_away { Place::Stadium } else { Place::Stadium };
+        blocks.push(NpcScheduleBlock {
+            start_min: ko.saturating_sub(90),
+            end_min: ko.saturating_add(120),
+            label: format!("Matchday: {opp}"),
+            kind: "match".into(),
+            place_key: place.key().into(),
+            place_label: place.title().into(),
+            late_minutes: 0,
+            travel_minutes: 0,
+            clash_status: ClashStatus::None,
+            activity: None,
+            duration_hours: 3,
+        });
+    } else if !dp.rest_day {
+        for (idx, &st) in training::HOUR_STARTS.iter().enumerate() {
+            let Some(&sess) = dp.hourly.get(idx) else { continue };
+            if !sess.is_active_player() {
+                continue;
+            }
+            let end = st + 60;
+            let excused = plan.as_ref().is_some_and(|p| {
+                p.clash_status == ClashStatus::Excused && st < p.end_min() && p.start_min < end
+            });
+            let club_late = plan.as_ref().map_or(0, |p| {
+                if p.club_late_minutes > 0 && p.end_min() <= st && st - p.end_min() <= 30 {
+                    p.club_late_minutes
+                } else {
+                    0
+                }
+            });
+            blocks.push(NpcScheduleBlock {
+                start_min: st,
+                end_min: end,
+                label: if excused { format!("{} (Excused)", sess.name()) } else { sess.name().to_string() },
+                kind: "training".into(),
+                place_key: Place::TrainingGround.key().into(),
+                place_label: Place::TrainingGround.title().into(),
+                late_minutes: club_late,
+                travel_minutes: 0,
+                clash_status: if excused { ClashStatus::Excused } else { ClashStatus::None },
+                activity: None,
+                duration_hours: 1,
+            });
+        }
+    }
+
+    if let Some(p) = plan {
+        if p.a != Activity::Rest || p.clash_status != ClashStatus::None {
+            let p_end = p.end_min();
+            // Compute travel time from preceding training session if any.
+            let prev_training_end = blocks
+                .iter()
+                .filter(|b| b.kind == "training" && b.clash_status != ClashStatus::Excused && b.end_min <= p.start_min)
+                .map(|b| b.end_min)
+                .max();
+            let travel_min = if let Some(prev_end) = prev_training_end {
+                let tm = agenda::local_minutes(Place::TrainingGround, p.place);
+                if tm > 0 && p.start_min.saturating_sub(prev_end) <= 60 {
+                    blocks.push(NpcScheduleBlock {
+                        start_min: prev_end,
+                        end_min: prev_end.saturating_add(tm),
+                        label: format!("Transit to {}", p.place.title()),
+                        kind: "travel".into(),
+                        place_key: p.place.key().into(),
+                        place_label: p.place.title().into(),
+                        late_minutes: p.late_minutes,
+                        travel_minutes: tm,
+                        clash_status: ClashStatus::None,
+                        activity: None,
+                        duration_hours: 0,
+                    });
+                }
+                tm
+            } else {
+                0
+            };
+            blocks.push(NpcScheduleBlock {
+                start_min: p.start_min,
+                end_min: p_end,
+                label: p.a.label().to_string(),
+                kind: "personal".into(),
+                place_key: p.place.key().into(),
+                place_label: p.place.title().into(),
+                late_minutes: p.late_minutes,
+                travel_minutes: travel_min,
+                clash_status: p.clash_status,
+                activity: Some(p.a),
+                duration_hours: p.duration_hours,
+            });
+        }
+    }
+
+    blocks.sort_by_key(|b| (b.start_min, if b.kind == "travel" { 0u8 } else { 1u8 }));
+    blocks
 }
 
 /// What a player chooses to do with an evening.
@@ -646,6 +1124,44 @@ fn player_evening(world: &World, career: &mut Career, id: Id, next: Option<i64>,
     let soon = next.is_some_and(|d| d <= 1);
     let short_contract = p.contract.as_ref().is_some_and(|c| career.date.days_until(c.expires) < 365);
     use Activity::*;
+    let plan_late_personal = plan.as_ref().map_or(0, |pl| pl.late_minutes);
+    let plan_late_club = plan.as_ref().map_or(0, |pl| pl.club_late_minutes);
+    let plan_cancelled = plan.as_ref().is_some_and(|pl| pl.clash_status == ClashStatus::Cancelled);
+    let plan_place = plan.as_ref().map(|pl| pl.place).unwrap_or(Place::Home);
+    let today = career.date;
+
+    // Both-ways lateness: arrived late to club training after a personal midday errand.
+    if plan_late_club > 0 {
+        memory::remember(
+            career,
+            who,
+            MemKind::Activity,
+            &[],
+            &format!("arrived {plan_late_club}m late to training from a personal errand"),
+            -1,
+            3,
+        );
+        log(
+            career,
+            Act {
+                d: today,
+                who,
+                a: Personal,
+                with: vec![],
+                note: format!("Arrived {plan_late_club}m late to afternoon training after a trip into town"),
+                heard: Some(Heard::Staff),
+                reported: false,
+            },
+        );
+        if plan_late_club >= 15 && rng.chance(0.45) {
+            crate::career::extra::discipline::queue(career, id, crate::career::extra::discipline::Kind::Late);
+        }
+    }
+
+    if plan_cancelled {
+        return;
+    }
+
     let (pick, planned_with) = match plan {
         Some(pl) => (pl.a, Some(pl.with)),
         None => (choose(world, career, id, next, played, rng), None),
@@ -656,7 +1172,21 @@ fn player_evening(world: &World, career: &mut Career, id: Id, next: Option<i64>,
     } else {
         (pick, planned_with)
     };
-    let today = career.date;
+    // Both-ways lateness: rushed across town from training and arrived late to a personal/public commitment.
+    if plan_late_personal > 0 && plan_place != Place::TrainingGround {
+        career.talk.shift_mood(id, -1);
+        if plan_late_personal >= 15 && matches!(pick, Charity | Media) {
+            memory::remember(
+                career,
+                who,
+                MemKind::Activity,
+                &[],
+                &format!("arrived {plan_late_personal}m late to {} after training", pick.label().to_lowercase()),
+                -1,
+                2,
+            );
+        }
+    }
     let day = weekday(today);
     let me = first(world, career, who);
     match pick {

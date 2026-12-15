@@ -103,6 +103,20 @@ impl Place {
         }
     }
 
+    pub fn key(self) -> &'static str {
+        match self {
+            Place::Office => "office",
+            Place::TrainingGround => "training_ground",
+            Place::Academy => "academy",
+            Place::Boardroom => "boardroom",
+            Place::PressRoom => "press_room",
+            Place::Stadium => "stadium",
+            Place::Town => "town",
+            Place::Home => "home",
+            Place::Hotel => "hotel",
+        }
+    }
+
     pub fn blurb(self) -> &'static str {
         match self {
             Place::Office => "Front office: executives, scouts, analysts, and recruitment.",
@@ -800,7 +814,7 @@ pub fn town(world: &World, career: &Career) -> Spot {
 }
 
 /// Minutes between two places in the same town.
-fn local_minutes(from: Place, to: Place) -> u16 {
+pub fn local_minutes(from: Place, to: Place) -> u16 {
     if from == to {
         0
     } else if from.site() == to.site() {

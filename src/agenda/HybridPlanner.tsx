@@ -11,6 +11,7 @@ import {
   venueIconFor,
 } from "./plannerHelpers";
 import { formatDateRangeLabel, formatShortDayDate } from "./routineHelpers";
+import { computeManagerTravelConflicts, formatClockMin } from "./npcScheduleHelpers";
 
 const LEGEND_ITEMS: { kind: Kind | "match" | "recovery"; label: string }[] = [
   { kind: "training", label: "Training" },
@@ -27,6 +28,8 @@ export interface HybridPlannerProps {
   view: AgendaView;
   onBook: (opts: { date: string; slot: Slot; minute?: number; kind?: Kind }) => void;
   onOpen: (e: EntryView) => void;
+  /** Optional quick-shift handler (e.g., move a 16:00 entry to 16:30 to clear a travel warning). */
+  onShiftEntry?: (entry: EntryView, nextMinute: number) => void;
 }
 
 /**
@@ -36,7 +39,7 @@ export interface HybridPlannerProps {
  * - Idea 1 venue display: primary day venue under each column header, exception-only `@ Venue` micro-tags on off-site slots
  * - Mirrors First Team Squad Schedule across the rolling 2-week horizon; Week 3+ shows confirmed matches, meetings & events only
  */
-export default function HybridPlanner({ view, onBook, onOpen }: HybridPlannerProps) {
+export default function HybridPlanner({ view, onBook, onOpen, onShiftEntry }: HybridPlannerProps) {
   const n = view.now;
   const allDays = view.week;
   const firstDate = allDays[0]?.date ?? n.date;
@@ -57,6 +60,7 @@ export default function HybridPlanner({ view, onBook, onOpen }: HybridPlannerPro
       day,
       index: clampedStart + offset,
       cells: buildDayHourlyCells(clampedStart + offset, allDays, allEntries, n.date, n.minute, n.day_over),
+      travelWarnings: computeManagerTravelConflicts(day, allEntries),
     }));
   }, [allDays, clampedStart, allEntries, n.date, n.minute, n.day_over]);
 
@@ -163,7 +167,7 @@ export default function HybridPlanner({ view, onBook, onOpen }: HybridPlannerPro
           )}
         </div>
         <span className="cal-nav-hint">
-          Day venue shown under each date · Only off-site exceptions show @ Venue
+          1-hour grid with :00 &amp; :30 starts · Travel warnings flag tight cross-venue hops
         </span>
       </div>
 
@@ -214,11 +218,12 @@ export default function HybridPlanner({ view, onBook, onOpen }: HybridPlannerPro
           {HOURLY_ROWS.map((hour, rowIdx) => (
             <div key={hour} className="ph-row-group">
               <div className="ph-time-cell sticky-time-col">{clockOf(hour * 60)}</div>
-              {hourlyDays.map(({ day, cells }) => {
+              {hourlyDays.map(({ day, cells, travelWarnings }) => {
                 const cell = cells[rowIdx];
                 const isUnplanned = day.planned === false;
                 const primaryVenueKey = day.venue_key ?? (day.matchday ? "stadium" : day.rest_day ? "home" : "training_ground");
                 const koClock = clockOf(day.match_kickoff ?? 15 * 60);
+                const squadWarn = cell.squadSession ? travelWarnings.get(`squad:${cell.squadSession.minute}`) : undefined;
                 return (
                   <div
                     key={`${day.date}-${hour}`}
@@ -246,52 +251,98 @@ export default function HybridPlanner({ view, onBook, onOpen }: HybridPlannerPro
 
                     {cell.entries.map((e) => {
                       const meta = activityMeta(e.kind);
+                      const startMin = entryStartMinute(e);
+                      const isHalfHour = startMin % 60 !== 0;
                       const exVenue = exceptionVenueTag(e.place, primaryVenueKey);
                       const fullPlace = PLACE_TITLE[e.place] ?? e.place;
+                      const warn = travelWarnings.get(`entry:${e.id}`);
                       return (
-                        <button
-                          key={e.id}
-                          type="button"
-                          className={`planner-chip k-${e.kind}`}
-                          style={{ borderLeftColor: meta.color, background: meta.bg }}
-                          onClick={() => onOpen(e)}
-                          title={`${clockOf(entryStartMinute(e))} · ${e.title} · ${fullPlace}`}
-                        >
-                          <span className="planner-chip-icon" aria-hidden="true">
-                            {meta.icon}
-                          </span>
-                          <span className="planner-chip-title">{e.title}</span>
-                          {exVenue && <span className="ph-venue-tag">@ {exVenue}</span>}
-                        </button>
+                        <div key={e.id} className="ph-entry-wrap">
+                          <button
+                            type="button"
+                            className={`planner-chip k-${e.kind} ${warn ? "has-travel-warn" : ""}`}
+                            style={{ borderLeftColor: meta.color, background: meta.bg }}
+                            onClick={() => onOpen(e)}
+                            title={`${clockOf(startMin)} · ${e.title} · ${fullPlace}${warn ? ` · ⚠️ ${warn.travelMinutes}m travel from ${warn.fromLabel} (arrives ${formatClockMin(warn.arriveMin)})` : ""}`}
+                          >
+                            <span className="planner-chip-icon" aria-hidden="true">
+                              {meta.icon}
+                            </span>
+                            {isHalfHour && (
+                              <span className="ph-time-subtag" data-testid={`half-hour-tag-${e.id}`}>
+                                {formatClockMin(startMin)}
+                              </span>
+                            )}
+                            <span className="planner-chip-title">{e.title}</span>
+                            {exVenue && <span className="ph-venue-tag">@ {exVenue}</span>}
+                          </button>
+                          {warn && (
+                            <div
+                              className="ph-travel-warn"
+                              data-testid={`travel-warn-entry-${e.id}`}
+                              title={`${warn.travelMinutes}m transit from ${warn.fromLabel} to ${warn.toLabel} — you arrive at ${formatClockMin(warn.arriveMin)} (${warn.lateMinutes}m late).`}
+                            >
+                              <span>
+                                ⚠️ {warn.travelMinutes}m travel · arrives {formatClockMin(warn.arriveMin)}
+                              </span>
+                              {onShiftEntry && (
+                                <button
+                                  type="button"
+                                  className="ph-shift-btn"
+                                  data-testid={`shift-entry-${e.id}`}
+                                  onClick={(ev) => {
+                                    ev.stopPropagation();
+                                    onShiftEntry(e, warn.suggestedStartMin);
+                                  }}
+                                  title={`Move to ${formatClockMin(warn.suggestedStartMin)} to clear travel warning`}
+                                >
+                                  → {formatClockMin(warn.suggestedStartMin)}
+                                </button>
+                              )}
+                            </div>
+                          )}
+                        </div>
                       );
                     })}
 
                     {cell.squadSession && (
-                      <button
-                        type="button"
-                        className="planner-chip is-squad-follow"
-                        style={{
-                          borderLeftColor: activityMeta(cell.squadSession.kind).color,
-                          background: activityMeta(cell.squadSession.kind).bg,
-                        }}
-                        onClick={() =>
-                          onBook({
-                            date: day.date,
-                            slot: slotForMinute(hour * 60),
-                            minute: hour * 60,
-                            kind: "office",
-                          })
-                        }
-                        title={`First Team Squad Schedule: ${cell.squadSession.title} (${cell.clock}) · Training ground${cell.squadSession.detail ? ` · ${cell.squadSession.detail}` : ""} — click to add a personal exception`}
-                      >
-                        <span className="planner-chip-icon" aria-hidden="true">
-                          {activityMeta(cell.squadSession.kind).icon}
-                        </span>
-                        <span className="planner-chip-title">{cell.squadSession.title}</span>
-                        <span className="ph-squad-tag" aria-label="First Team">
-                          1st
-                        </span>
-                      </button>
+                      <div className="ph-entry-wrap">
+                        <button
+                          type="button"
+                          className={`planner-chip is-squad-follow ${squadWarn ? "has-travel-warn" : ""}`}
+                          style={{
+                            borderLeftColor: activityMeta(cell.squadSession.kind).color,
+                            background: activityMeta(cell.squadSession.kind).bg,
+                          }}
+                          onClick={() =>
+                            onBook({
+                              date: day.date,
+                              slot: slotForMinute(hour * 60),
+                              minute: hour * 60,
+                              kind: "office",
+                            })
+                          }
+                          title={`First Team Squad Schedule: ${cell.squadSession.title} (${cell.clock}) · Training ground${cell.squadSession.detail ? ` · ${cell.squadSession.detail}` : ""} — click to add a personal exception`}
+                        >
+                          <span className="planner-chip-icon" aria-hidden="true">
+                            {activityMeta(cell.squadSession.kind).icon}
+                          </span>
+                          <span className="planner-chip-title">{cell.squadSession.title}</span>
+                          <span className="ph-squad-tag" aria-label="First Team">
+                            1st
+                          </span>
+                        </button>
+                        {squadWarn && (
+                          <div
+                            className="ph-travel-warn"
+                            title={`${squadWarn.travelMinutes}m transit from ${squadWarn.fromLabel} to ${squadWarn.toLabel} — arrives ${formatClockMin(squadWarn.arriveMin)}.`}
+                          >
+                            <span>
+                              ⚠️ {squadWarn.travelMinutes}m travel · arrives {formatClockMin(squadWarn.arriveMin)}
+                            </span>
+                          </div>
+                        )}
+                      </div>
                     )}
 
                     {cell.squadCoveredByAsst && (
@@ -334,21 +385,39 @@ export default function HybridPlanner({ view, onBook, onOpen }: HybridPlannerPro
                       !cell.squadSession &&
                       !cell.isSquadRestDay &&
                       !cell.suggestion && (
-                        <button
-                          type="button"
-                          className="ph-slot-add"
-                          onClick={() =>
-                            onBook({
-                              date: day.date,
-                              slot: slotForMinute(hour * 60),
-                              minute: hour * 60,
-                              kind: hour < 15 ? "club_meeting" : "team_meeting",
-                            })
-                          }
-                          aria-label={`Schedule on ${formatShortDayDate(day.date).full} at ${cell.clock}`}
-                        >
-                          + {cell.clock}
-                        </button>
+                        <div className="ph-slot-add-group">
+                          <button
+                            type="button"
+                            className="ph-slot-add"
+                            onClick={() =>
+                              onBook({
+                                date: day.date,
+                                slot: slotForMinute(hour * 60),
+                                minute: hour * 60,
+                                kind: hour < 15 ? "club_meeting" : "team_meeting",
+                              })
+                            }
+                            aria-label={`Schedule on ${formatShortDayDate(day.date).full} at ${cell.clock}`}
+                          >
+                            + {cell.clock}
+                          </button>
+                          <button
+                            type="button"
+                            className="ph-slot-add ph-slot-add-half"
+                            onClick={() =>
+                              onBook({
+                                date: day.date,
+                                slot: slotForMinute(hour * 60 + 30),
+                                minute: hour * 60 + 30,
+                                kind: hour < 15 ? "club_meeting" : "team_meeting",
+                              })
+                            }
+                            aria-label={`Schedule on ${formatShortDayDate(day.date).full} at ${formatClockMin(hour * 60 + 30)}`}
+                            title={`Book with :30 travel buffer (${formatClockMin(hour * 60 + 30)})`}
+                          >
+                            :30
+                          </button>
+                        </div>
                       )}
                   </div>
                 );

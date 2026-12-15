@@ -34,6 +34,7 @@ import PlayerAnalysisPanel from "./analysis/PlayerAnalysisPanel";
 import PlayerMatchLog from "./analysis/PlayerMatchLog";
 import ReportDialog from "../../scouting/ReportDialog";
 import PlayerProfileV3Overview from "./PlayerProfileV3";
+import PlayerDayScheduleCard from "../../agenda/PlayerDayScheduleCard";
 import { V4PlayerBroadcastHeader } from "../../ui/V4EntityHeaders";
 
 export const COLUMNS: [string, string[]][] = [
@@ -928,23 +929,70 @@ export default function PlayerProfile({
       />
 
       {tab === "overview" && isV3 && (
-        <PlayerProfileV3Overview
-          playerId={playerId}
-          p={p}
-          portrait={portrait}
-          pds={pds}
-          analysis={analysis}
-          catalogue={catalogue}
-          focusRole={focusRole}
-          setFocusRole={setFocusRole}
-          attrScale={prefs.attrScale}
-          onSelectTab={setTab}
-          hideIdentityBar={showV4BroadcastHeader}
-        />
+        <>
+          <PlayerProfileV3Overview
+            playerId={playerId}
+            p={p}
+            portrait={portrait}
+            pds={pds}
+            analysis={analysis}
+            catalogue={catalogue}
+            focusRole={focusRole}
+            setFocusRole={setFocusRole}
+            attrScale={prefs.attrScale}
+            onSelectTab={setTab}
+            hideIdentityBar={showV4BroadcastHeader}
+          />
+          {prefs.showNpcSchedule && p.own && p.day_schedule && p.day_schedule.length > 0 && (
+            <PlayerDayScheduleCard
+              playerName={`${pl.person.first_name} ${pl.person.last_name}`}
+              dateLabel={p.schedule_date}
+              blocks={p.day_schedule}
+              onResolveClash={
+                p.schedule_date
+                  ? (excuse) => {
+                      void api
+                        .trainingChange({
+                          kind: "resolve_clash",
+                          player: playerId,
+                          date: p.schedule_date!,
+                          excuse,
+                        })
+                        .then(() => reload())
+                        .catch((e) => setError(String(e)));
+                    }
+                  : undefined
+              }
+            />
+          )}
+        </>
       )}
 
       {tab === "overview" && !isV3 && (
-        <div className="profile-grid">
+        <>
+          {prefs.showNpcSchedule && p.own && p.day_schedule && p.day_schedule.length > 0 && (
+            <PlayerDayScheduleCard
+              playerName={`${pl.person.first_name} ${pl.person.last_name}`}
+              dateLabel={p.schedule_date}
+              blocks={p.day_schedule}
+              onResolveClash={
+                p.schedule_date
+                  ? (excuse) => {
+                      void api
+                        .trainingChange({
+                          kind: "resolve_clash",
+                          player: playerId,
+                          date: p.schedule_date!,
+                          excuse,
+                        })
+                        .then(() => reload())
+                        .catch((e) => setError(String(e)));
+                    }
+                  : undefined
+              }
+            />
+          )}
+          <div className="profile-grid">
           <div>
             <div className="row tight" style={{ marginBottom: 8 }}>
               <span className="muted small">
@@ -1198,6 +1246,7 @@ export default function PlayerProfile({
             </div>
           </div>
         </div>
+        </>
       )}
 
       {tab === "analysis" && (

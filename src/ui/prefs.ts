@@ -302,6 +302,8 @@ export interface Prefs {
   displayMode: DisplayMode;
   /** Show exact PDS percentage effects & midweek boosted attribute numbers (off by default: qualitative midweek, readiness on matchday). */
   pdsNumbers: boolean;
+  /** Show each club player's daily schedule (training, personal activities, and travel timing) on their profile (off by default). */
+  showNpcSchedule: boolean;
 }
 
 export type MotionPref = "system" | "full" | "reduce";
@@ -399,6 +401,7 @@ export function sanitizePrefs(raw: Partial<Prefs>, fallback: Prefs): Prefs {
   if (!isUiZoomMode(p.uiZoom)) p.uiZoom = fallback.uiZoom;
   if (!isDisplayMode(p.displayMode)) p.displayMode = fallback.displayMode;
   p.pdsNumbers = Boolean(p.pdsNumbers);
+  p.showNpcSchedule = Boolean(p.showNpcSchedule);
   return p;
 }
 
@@ -431,6 +434,7 @@ export function loadPrefs(): Prefs {
     uiZoom: "auto",
     displayMode: "maximized",
     pdsNumbers: false,
+    showNpcSchedule: false,
   };
   try {
     const raw = typeof localStorage !== "undefined" ? localStorage.getItem(KEY) : null;

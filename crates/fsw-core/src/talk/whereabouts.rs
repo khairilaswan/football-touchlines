@@ -240,8 +240,30 @@ pub fn whereabouts(world: &World, career: &Career, who: Who, minute: u16) -> Opt
             }
             let injured = career.players.get(&id).is_some_and(|s| s.injury_days > 0);
             let b = career.training.daily_blocks;
+            let dp = crate::career::training::day_plan(world, career, d);
+            let plan = life::plan_for_on(career, who, d);
+
+            // If the player has an active personal plan covering this minute (e.g. rest day, midday errand, or excused clash), show it with transit/lateness.
+            if let Some(pl) = plan {
+                if pl.clash_status != life::ClashStatus::Cancelled
+                    && (dp.rest_day
+                        || pl.clash_status == life::ClashStatus::Excused
+                        || pl.start_min < b.afternoon_end)
+                {
+                    if let Some(pw) = player_plan_whereabouts(world, career, who, pl, minute, None) {
+                        return Some(pw);
+                    }
+                }
+            }
+
             if minute < b.morning_start {
                 return w(None, "At home", Some(b.morning_start));
+            }
+            if dp.rest_day && !injured {
+                if minute < b.afternoon_end {
+                    return w(None, "Squad rest day (+2MD)", Some(b.afternoon_end));
+                }
+                return evening(world, career, who, minute);
             }
             if minute < b.afternoon_end {
                 if injured {
@@ -255,6 +277,23 @@ pub fn whereabouts(world: &World, career: &Career, who: Who, minute: u16) -> Opt
                     } else {
                         w(None, "Afternoon off after the match", Some(b.afternoon_end))
                     };
+                }
+                // Check if arriving late to club training from a midday personal errand.
+                if let Some(pl) = plan {
+                    if pl.club_late_minutes > 0 && pl.clash_status != life::ClashStatus::Cancelled {
+                        let arrive = pl.end_min().saturating_add(pl.club_late_minutes);
+                        if minute >= pl.end_min() && minute < arrive {
+                            return w(
+                                None,
+                                &format!(
+                                    "Travelling back to Training Ground — arriving {} ({}m late)",
+                                    agenda::clock(arrive),
+                                    pl.club_late_minutes
+                                ),
+                                Some(arrive),
+                            );
+                        }
+                    }
                 }
                 if minute < b.morning_end {
                     let doing = match active_hourly_session(career, minute) {
@@ -558,9 +597,81 @@ fn evening_label(a: Activity) -> &'static str {
     }
 }
 
-/// A player's evening, from his plan for tonight.
+/// Resolves exact transit and activity whereabouts for a player's scheduled `Plan`.
+fn player_plan_whereabouts(
+    world: &World,
+    career: &Career,
+    who: Who,
+    plan: &life::Plan,
+    minute: u16,
+    prev_end: Option<u16>,
+) -> Option<Whereabouts> {
+    if plan.clash_status == life::ClashStatus::Cancelled {
+        return None;
+    }
+    let end = plan.end_min();
+    let travel = agenda::local_minutes(Place::TrainingGround, plan.place);
+    let arrive = plan.start_min.saturating_add(plan.late_minutes);
+    let depart = prev_end.unwrap_or_else(|| plan.start_min.saturating_sub(travel));
+    if travel > 0 && minute >= depart && minute < arrive && arrive <= end {
+        let doing = if plan.late_minutes > 0 {
+            format!(
+                "Travelling to {} — arriving {} ({}m late)",
+                plan.place.title(),
+                agenda::clock(arrive),
+                plan.late_minutes
+            )
+        } else {
+            format!("Travelling to {}", plan.place.title())
+        };
+        return w(None, &doing, Some(arrive));
+    }
+    if minute >= arrive && minute < end {
+        let base_doing = if let Some(host) = plan.host {
+            format!("{} with {}", evening_label(plan.a), super::name(world, career, host))
+        } else {
+            evening_label(plan.a).to_string()
+        };
+        let doing = if plan.late_minutes > 0 {
+            format!("{base_doing} ({}m late)", plan.late_minutes)
+        } else {
+            base_doing
+        };
+        let at = match plan.place {
+            Place::Home => None,
+            p => Some(p),
+        };
+        return Some(Whereabouts { at, doing, until: Some(end) });
+    }
+    None
+}
+
+/// A player's evening, from his plan for tonight (respecting 1h/2h/3h timing and travel buffers).
 fn evening(world: &World, career: &Career, who: Who, minute: u16) -> Option<Whereabouts> {
-    // Taken along by a teammate.
+    if let Some(plan) = life::plan_for(career, who) {
+        if plan.clash_status == life::ClashStatus::Cancelled {
+            return w(None, "Resting at home", None);
+        }
+        let dp = crate::career::training::day_plan(world, career, career.date);
+        let prev_end = if dp.rest_day || dp.match_today.is_some() {
+            None
+        } else {
+            crate::career::training::HOUR_STARTS
+                .iter()
+                .enumerate()
+                .filter_map(|(i, &st)| dp.hourly.get(i).filter(|s| s.is_active_player()).map(|_| st + 60))
+                .filter(|&e| e <= plan.start_min)
+                .max()
+        };
+        if let Some(pw) = player_plan_whereabouts(world, career, who, plan, minute, prev_end) {
+            return Some(pw);
+        }
+        if minute < plan.start_min {
+            return w(None, "Getting ready", Some(plan.start_min));
+        }
+        return w(None, "Gone home", None);
+    }
+    // Fallback if no plan exists yet.
     if let Some((a, host)) = life::joined(career, who) {
         let doing = format!("{} with {}", evening_label(a), super::name(world, career, host));
         let at = if is_town_activity(a) && minute < 22 * 60 + 30 && (a != Activity::NightOut || minute >= clock::NIGHT_OUT_FROM()) {
@@ -570,19 +681,7 @@ fn evening(world: &World, career: &Career, who: Who, minute: u16) -> Option<Wher
         };
         return Some(Whereabouts { at, doing, until: at.map(|_| 22 * 60 + 30) });
     }
-    let a = life::plan_for(career, who).map(|p| p.a).unwrap_or(Activity::Rest);
-    match a {
-        Activity::ExtraTraining if minute < clock::EXTRA_TRAINING_END() => {
-            w(Some(Place::TrainingGround), "Extra work on the pitch", Some(clock::EXTRA_TRAINING_END()))
-        }
-        Activity::Gym if minute < clock::GYM_END() => w(Some(Place::TrainingGround), "In the gym", Some(clock::GYM_END())),
-        Activity::Recovery if minute < clock::TREATMENT_END() => w(Some(Place::TrainingGround), "Recovery work", Some(clock::TREATMENT_END())),
-        Activity::NightOut if minute < clock::NIGHT_OUT_FROM() => w(None, "Getting ready to go out", Some(clock::NIGHT_OUT_FROM())),
-        Activity::NightOut if minute < 22 * 60 + 30 => w(Some(Place::Town), "Out in town", Some(22 * 60 + 30)),
-        a if is_town_activity(a) && minute < 22 * 60 => w(Some(Place::Town), evening_label(a), Some(22 * 60)),
-        Activity::ExtraTraining | Activity::Gym | Activity::Recovery | Activity::NightOut => w(None, "Gone home", None),
-        other => w(None, evening_label(other), None),
-    }
+    w(None, "Resting at home", None)
 }
 
 /// True if `who` is at `at` at `minute` (true when the usual rules apply).

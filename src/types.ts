@@ -3128,6 +3128,26 @@ export interface PlayerProfile {
   traits: [string, string][];
   /** Hidden attributes and character are known. */
   hidden_known: boolean;
+  /** Today's chronological club + personal schedule (only shown when enabled in Options). */
+  day_schedule?: NpcScheduleBlock[];
+  /** Date that `day_schedule` applies to. */
+  schedule_date?: string;
+}
+
+export type ClashStatus = "none" | "requested" | "excused" | "cancelled";
+
+export interface NpcScheduleBlock {
+  start_min: number;
+  end_min: number;
+  label: string;
+  kind: "training" | "match" | "travel" | "personal";
+  place_key: string;
+  place_label: string;
+  late_minutes: number;
+  travel_minutes: number;
+  clash_status: ClashStatus;
+  activity?: string | null;
+  duration_hours: number;
 }
 
 // ---- Training
@@ -3360,7 +3380,8 @@ export type TrainingChange =
   | { kind: "role"; player: Id; role: string | null }
   | { kind: "unit"; player: Id; unit: TrainingUnit | null }
   | { kind: "learn"; player: Id; position: Position | null }
-  | { kind: "mentor"; player: Id; mentor: Id | null };
+  | { kind: "mentor"; player: Id; mentor: Id | null }
+  | { kind: "resolve_clash"; player: Id; date: string; excuse: boolean };
 
 // ---------------------------------------------------------------- tactical analysis
 

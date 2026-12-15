@@ -59,6 +59,14 @@ import {
   planAssistantWeek,
   syncSummaryDay,
 } from "../../agenda/routineHelpers";
+import PlayerDayScheduleCard from "../../agenda/PlayerDayScheduleCard";
+import {
+  buildNpcDaySchedule,
+  detectNpcTrainingClashes,
+  formatClockMin,
+  resolveNpcClash,
+  type NpcPersonalCommitment,
+} from "../../agenda/npcScheduleHelpers";
 import type { Tab } from "./CareerScreen";
 import { backdropForTab } from "./v4BroadcastHelpers";
 import { TOPBAR_SAFETY_GAP, computeVisiblePillarCount, estimatePillarWidth } from "./v3TopBarLayout";
@@ -633,6 +641,32 @@ export default function V4GamePreview({ onBackToThemeLab }: { onBackToThemeLab: 
   const [dateOverrides, setDateOverrides] = useState<Record<string, Session[]>>({});
   const [earlyPlannedWeeks, setEarlyPlannedWeeks] = useState<string[]>([]);
   const [startPlace, setStartPlace] = useState<Place>("training_ground");
+  const [npcCommitments, setNpcCommitments] = useState<NpcPersonalCommitment[]>(() => [
+    {
+      playerId: 102,
+      playerName: "Bukayo Vance",
+      date: PREVIEW_START_DATE,
+      activity: "charity",
+      label: "Charity hospital visit",
+      startMin: 18 * 60,
+      durationHours: 2,
+      placeKey: "town",
+      important: true,
+      clashStatus: "none",
+    },
+    {
+      playerId: 105,
+      playerName: "Declan Rice",
+      date: "2026-03-18",
+      activity: "media",
+      label: "Podcast recording",
+      startMin: 18 * 60 + 30,
+      durationHours: 3,
+      placeKey: "town",
+      important: true,
+      clashStatus: "none",
+    },
+  ]);
   const makePreviewEntry = (e: {
     id: number;
     date: string;
@@ -703,6 +737,16 @@ export default function V4GamePreview({ onBackToThemeLab }: { onBackToThemeLab: 
       place: "office",
       routine: true,
       invitee_names: ["Sporting Director", "Chief Scout"],
+    }),
+    makePreviewEntry({
+      id: 1012,
+      date: "2026-03-19",
+      slot: "evening",
+      minute: 18 * 60 + 30,
+      kind: "club_event",
+      title: "Sponsor dinner",
+      place: "town",
+      invitee_names: ["Commercial Director"],
     }),
     makePreviewEntry({
       id: 1003,
@@ -1065,11 +1109,43 @@ export default function V4GamePreview({ onBackToThemeLab }: { onBackToThemeLab: 
         setManagerOverrides((prev) => (prev.some(([d, h]) => d === wd && h === c.hour_idx) ? prev : [...prev, [wd, c.hour_idx]]));
         setAssistantTweaks((prev) => prev.filter(([d, h]) => !(d === wd && h === c.hour_idx)));
       }
+      // Detect clashes against pre-booked NPC commitments on this date (today/tomorrow/visible week).
+      setNpcCommitments((prev) => {
+        const matching = prev.filter((item) => item.date === c.date);
+        if (matching.length === 0) return prev;
+        const { updated, newlyRequested } = detectNpcTrainingClashes(nextRow, matching);
+        if (newlyRequested.length > 0) {
+          const who = newlyRequested[0];
+          setToast(
+            `${who.playerName} messaged you: clashes with ${who.label} (${formatClockMin(who.startMin)})`,
+          );
+        }
+        const byPlayer = new Map(updated.map((u) => [`${u.playerId}-${u.date}`, u]));
+        return prev.map((item) => byPlayer.get(`${item.playerId}-${item.date}`) ?? item);
+      });
     } else if (c.kind === "plan_week_early") {
       const mon = mondayOfIso(c.week_start);
       setEarlyPlannedWeeks((prev) => (prev.includes(mon) ? prev : [...prev, mon]));
+    } else if (c.kind === "resolve_clash") {
+      setNpcCommitments((prev) => resolveNpcClash(prev, c.player, c.excuse));
+      setToast(c.excuse ? "Player excused from that session" : "Player required at training");
     }
   };
+
+  const todayPreviewHourly = useMemo(() => {
+    const todayPlan = previewTrainingView.days.find((d) => d.date === PREVIEW_START_DATE);
+    return todayPlan?.hourly ?? HOURLY_PRESETS.standard[mondayFirstWeekday(PREVIEW_START_DATE)];
+  }, [previewTrainingView.days]);
+
+  const vanceScheduleBlocks = useMemo(() => {
+    const comm = npcCommitments.find((c) => c.playerId === 102 && c.date === PREVIEW_START_DATE) ?? null;
+    return buildNpcDaySchedule(todayPreviewHourly, comm);
+  }, [todayPreviewHourly, npcCommitments]);
+
+  const pendingClashAsks = useMemo(
+    () => npcCommitments.filter((c) => c.clashStatus === "requested"),
+    [npcCommitments],
+  );
 
   useEffect(() => {
     if (prefs.uiVersion !== "v4") {
@@ -1279,20 +1355,32 @@ export default function V4GamePreview({ onBackToThemeLab }: { onBackToThemeLab: 
                   onBook={({ date, slot, minute, kind }) => {
                     const nextId = Math.max(2000, ...diaryEntries.map((x) => x.id)) + 1;
                     const chosenKind = kind ?? "office";
+                    const startMin = minute ?? (slot === "morning" ? 9 * 60 : slot === "afternoon" ? 14 * 60 : 19 * 60);
                     setDiaryEntries((prev) => [
                       ...prev,
                       makePreviewEntry({
                         id: nextId,
                         date,
                         slot,
-                        minute: minute ?? (slot === "morning" ? 9 * 60 : slot === "afternoon" ? 14 * 60 : 19 * 60),
+                        minute: startMin,
                         kind: chosenKind,
                         title: chosenKind === "office" ? "Personal office work" : "Booked meeting",
                         place: "office",
                       }),
                     ]);
+                    setToast(`Scheduled at ${formatClockMin(startMin)} on ${date}`);
                   }}
-                  onOpen={(entry) => setToast(`${entry.title} (${entry.date})`)}
+                  onShiftEntry={(entry, nextMinute) => {
+                    setDiaryEntries((prev) =>
+                      prev.map((item) =>
+                        item.id === entry.id
+                          ? { ...item, minute: nextMinute }
+                          : item,
+                      ),
+                    );
+                    setToast(`Moved "${entry.title}" to ${formatClockMin(nextMinute)}`);
+                  }}
+                  onOpen={(entry) => setToast(`${entry.title} (${entry.date} ${formatClockMin(entry.minute ?? 14 * 60)})`)}
                 />
               ) : previewMode === "routines" ? (
                 <RoutineSetup
@@ -1304,11 +1392,64 @@ export default function V4GamePreview({ onBackToThemeLab }: { onBackToThemeLab: 
                   onStartPlace={(p) => setStartPlace(p ?? "training_ground")}
                 />
               ) : previewMode === "training" ? (
-                <TrainingPanel
-                  refresh={0}
-                  previewView={previewTrainingView}
-                  onPreviewChange={handlePreviewTrainingChange}
-                />
+                <>
+                  {pendingClashAsks.length > 0 && (
+                    <div className="clash-ask-banner" role="status" data-testid="squad-clash-ask-banner">
+                      {pendingClashAsks.map((ask) => (
+                        <div key={`${ask.playerId}-${ask.date}`} style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, width: "100%", flexWrap: "wrap" }}>
+                          <div className="clash-ask-copy">
+                            <strong>Player message · Schedule clash</strong>
+                            <span>
+                              <strong>{ask.playerName}</strong>: &ldquo;Boss, I already had{" "}
+                              <em>
+                                {ask.label} ({ask.durationHours}h, {formatClockMin(ask.startMin)}–
+                                {formatClockMin(ask.startMin + ask.durationHours * 60)})
+                              </em>{" "}
+                              booked on {ask.date}. Can I be excused from that session, or should I cancel it?&rdquo;
+                            </span>
+                          </div>
+                          <div className="clash-ask-actions">
+                            <button
+                              type="button"
+                              className="small"
+                              data-testid={`excuse-clash-${ask.playerId}`}
+                              onClick={() =>
+                                handlePreviewTrainingChange({
+                                  kind: "resolve_clash",
+                                  player: ask.playerId,
+                                  date: ask.date,
+                                  excuse: true,
+                                })
+                              }
+                            >
+                              Excuse from session
+                            </button>
+                            <button
+                              type="button"
+                              className="secondary small"
+                              data-testid={`require-clash-${ask.playerId}`}
+                              onClick={() =>
+                                handlePreviewTrainingChange({
+                                  kind: "resolve_clash",
+                                  player: ask.playerId,
+                                  date: ask.date,
+                                  excuse: false,
+                                })
+                              }
+                            >
+                              Require training
+                            </button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                  <TrainingPanel
+                    refresh={0}
+                    previewView={previewTrainingView}
+                    onPreviewChange={handlePreviewTrainingChange}
+                  />
+                </>
               ) : (
                 <>
                   {toast && (
@@ -1523,32 +1664,49 @@ export default function V4GamePreview({ onBackToThemeLab }: { onBackToThemeLab: 
               ]}
             />
             {modalTab === "overview" ? (
-              <div className="table-scroll">
-                <table className="league compact">
-                  <thead>
-                    <tr>
-                      <th>Competition</th>
-                      <th className="num">Apps</th>
-                      <th className="num">Mins</th>
-                      <th className="num">Goals</th>
-                      <th className="num">Assists</th>
-                      <th className="num">Avg</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {SAMPLE_PLAYER_PROFILE.season.map((s) => (
-                      <tr key={s.competition_id}>
-                        <td>{s.competition}</td>
-                        <td className="num">{s.apps} ({s.starts})</td>
-                        <td className="num">{s.minutes}</td>
-                        <td className="num">{s.goals}</td>
-                        <td className="num">{s.assists}</td>
-                        <td className="num strong">{s.average_rating?.toFixed(2)}</td>
+              <>
+                <div className="table-scroll">
+                  <table className="league compact">
+                    <thead>
+                      <tr>
+                        <th>Competition</th>
+                        <th className="num">Apps</th>
+                        <th className="num">Mins</th>
+                        <th className="num">Goals</th>
+                        <th className="num">Assists</th>
+                        <th className="num">Avg</th>
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
+                    </thead>
+                    <tbody>
+                      {SAMPLE_PLAYER_PROFILE.season.map((s) => (
+                        <tr key={s.competition_id}>
+                          <td>{s.competition}</td>
+                          <td className="num">{s.apps} ({s.starts})</td>
+                          <td className="num">{s.minutes}</td>
+                          <td className="num">{s.goals}</td>
+                          <td className="num">{s.assists}</td>
+                          <td className="num strong">{s.average_rating?.toFixed(2)}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+                {prefs.showNpcSchedule && (
+                  <PlayerDayScheduleCard
+                    playerName="Bukayo Vance"
+                    dateLabel="Sat 14 Mar"
+                    blocks={vanceScheduleBlocks}
+                    onResolveClash={(excuse) =>
+                      handlePreviewTrainingChange({
+                        kind: "resolve_clash",
+                        player: 102,
+                        date: PREVIEW_START_DATE,
+                        excuse,
+                      })
+                    }
+                  />
+                )}
+              </>
             ) : (
               <div className="card">
                 <p className="muted small">Full Time · £295,000 / wk · Expires 30 Jun 2029 · Est. Cost £128M.</p>
