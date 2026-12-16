@@ -495,8 +495,52 @@ crate::knobs! {
     /// How much looser the ball sits on a player after a heavy touch he
     /// keeps, until he has it under control.
     HEAVY_LOOSE: f32 = 0.35;
-    /// Calibration: how long players take on the ball before the next decision.
-    HOLD_TIME: f32 = 1.4;
+    /// Seconds a typical top-flight player (decisions and anticipation
+    /// about 70) takes to read his options once the ball is his, facing
+    /// up the pitch with a team-mate free: the look he still needs after
+    /// whatever he saw while the ball was on its way. Facing his own goal,
+    /// with nobody free, or for a poorer reader of the game it is longer;
+    /// a man arriving on him cuts it short (`HURRY_USE`).
+    HOLD_TIME: f32 = 1.6;
+    /// How much longer the look takes with his back to the way he is
+    /// playing: 1 + this at worst, as he has to turn to see the pitch.
+    LOOK_TURN: f32 = 0.5;
+    /// How much longer it takes with no team-mate free (none with an
+    /// opponent within 3.5 m): 1 + this, less a third of it for each one
+    /// free, down to nothing with three.
+    LOOK_SEARCH: f32 = 0.4;
+    /// How much a reader of the game (decisions and anticipation) speeds
+    /// up the look, per point above a typical 0.7; a poor one is slower.
+    LOOK_READ: f32 = 1.2;
+    /// Share of a pass's time in the air a player spends looking round
+    /// before it gets to him (times his anticipation), taken off the look
+    /// he needs once he has it.
+    LOOK_SCAN: f32 = 0.5;
+    /// Fewest seconds before a player who has just got the ball makes his
+    /// first choice.
+    LOOK_MIN: f32 = 0.2;
+    /// A man is on the carrier when he is this close: within reach of the ball.
+    HURRY_REACH: f32 = 1.8;
+    /// Metres a second a man not yet running at the carrier is reckoned to
+    /// close at, as he can set off at once.
+    HURRY_SETOFF: f32 = 2.0;
+    /// Share of the time before a man gets to him that a carrier of
+    /// typical composure (0.7) lets pass before he chooses; more for a cool
+    /// head, less for a nervy one (`HURRY_COOL` per point).
+    HURRY_USE: f32 = 0.6;
+    /// See `HURRY_USE`.
+    HURRY_COOL: f32 = 0.5;
+    /// How much later a carrier who does not look round (anticipation 0)
+    /// feels a man coming from behind his back: his arrival time grows by
+    /// up to this share.
+    HURRY_BLIND: f32 = 0.6;
+    /// Fewest seconds between one choice and the next when a man is on
+    /// him: a look round takes that long.
+    HURRY_MIN: f32 = 0.4;
+    /// Metres of the first touch a carrier takes while he still makes his
+    /// first choice: into the space away from the men near him, carried on
+    /// the way he was going. He does not run on with it until he chooses to.
+    SETTLE_STEP: f32 = 1.5;
     /// Calibration: how far a poor cross lands from where it was aimed, in metres.
     CROSS_SPREAD: f32 = 7.5;
     /// Share of kicks a player makes with his weaker foot with nobody near.
@@ -570,9 +614,6 @@ crate::knobs! {
     /// Calibration: how often a tackle that does not win the ball leaves the
     /// tackler beaten, for evenly matched players.
     BEATEN: f32 = 0.4;
-    /// Calibration: chance each tick that a defender within a yard of the
-    /// carrier goes for the ball.
-    CLOSE_TACKLE: f32 = 0.3;
     /// Seconds a player takes to bring a ball he has just received fully
     /// under control. Until then a heavier first touch leaves it looser for
     /// a tight marker to nick.
@@ -841,6 +882,11 @@ struct Agent {
     beaten_timer: f32,
     /// Seconds until this player may attempt another tackle.
     tackle_cd: f32,
+    /// The carrier this defender is in a duel with (within reach of him),
+    /// how much he misreads this duel, and since when.
+    engage: Option<usize>,
+    engage_err: f32,
+    engage_at: f32,
     stats: Line,
     minutes_from: f32,
     minutes_to: Option<f32>,
@@ -1184,6 +1230,9 @@ struct Engine {
     possession_team: usize,
     decision_timer: f32,
     dribble_target: Option<(f32, f32)>,
+    /// Where the carrier's first touch takes the ball while he still makes
+    /// his first choice.
+    settle_to: Option<(f32, f32)>,
     possession_time: [f32; 2],
     clock: f32,
     period: u8,
@@ -1403,6 +1452,9 @@ impl Engine {
                     yellow: 0,
                     beaten_timer: 0.0,
                     tackle_cd: 0.0,
+                    engage: None,
+                    engage_err: 0.0,
+                    engage_at: 0.0,
                     stats: Line { rating: 6.0, ..Line::default() },
                     minutes_from: 0.0,
                     minutes_to: None,
@@ -1495,6 +1547,7 @@ impl Engine {
             possession_team: 0,
             decision_timer: 0.0,
             dribble_target: None,
+            settle_to: None,
             possession_time: [0.0; 2],
             clock: 0.0,
             period: 1,
@@ -7889,7 +7942,9 @@ mod tests {
     }
 
     /// Roles visibly change where players go: the average spot with the
-    /// ball moves the way the role says.
+    /// ball moves the way the role says. Eight matches each: over four, a
+    /// libero's step into midfield (worth about 0.015 of the pitch) is
+    /// within the noise.
     #[test]
     fn roles_move_where_they_say() {
         use crate::tactics::*;
@@ -7913,8 +7968,8 @@ mod tests {
             let mut a = base.clone();
             a.plans[k] = SlotPlan::new(role, None).valid_for(a.slots[k].position);
             let id = a.starters[k].id;
-            let (mut i, mut o, n) = ((0.0, 0.0), (0.0, 0.0), 4.0);
-            for seed in 0..4 {
+            let (mut i, mut o, n) = ((0.0, 0.0), (0.0, 0.0), 8.0);
+            for seed in 0..8 {
                 let out = simulate_with(&a, &opp, &conditions(seed), true);
                 let an = out.analysis.unwrap();
                 let p = an.players.iter().find(|p| p.id == id).unwrap();
