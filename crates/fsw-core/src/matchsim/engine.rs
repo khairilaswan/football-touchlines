@@ -499,6 +499,13 @@ crate::knobs! {
     HOLD_TIME: f32 = 1.4;
     /// Calibration: how far a poor cross lands from where it was aimed, in metres.
     CROSS_SPREAD: f32 = 7.5;
+    /// Share of kicks a player makes with his weaker foot with nobody near.
+    WEAK_BASE: f32 = 0.12;
+    /// Extra share of weaker-foot kicks with a man right on him.
+    WEAK_PRESSED: f32 = 0.3;
+    /// How much a weak foot spreads a kick: the error grows by this times
+    /// how far the foot is below 85.
+    WEAK_FOOT: f32 = 1.0;
     /// Calibration: how surely a keeper stops a shot he gets his hands to.
     SAVE_BASE: f32 = 1.08;
     /// How much harder a shot is to keep out the further the keeper has to
@@ -1171,6 +1178,8 @@ struct Engine {
     shot_free_kick: bool,
     first_time: bool,
     first_time_pass: bool,
+    /// The foot the next kick is struck with, once drawn (for the replay).
+    strike_left: Option<bool>,
     last_touch: usize,
     possession_team: usize,
     decision_timer: f32,
@@ -1334,6 +1343,10 @@ pub fn simulate_managed(home: &TeamSheet, away: &TeamSheet, cond: &MatchConditio
     e.finish()
 }
 
+/// How well a typical top-flight defender reads a pass, as a passer
+/// assumes when he weighs whether it will be cut out.
+const TYPICAL_READ: f32 = 0.71;
+
 fn clamp01(v: f32) -> f32 {
     v.clamp(0.0, 1.0)
 }
@@ -1477,6 +1490,7 @@ impl Engine {
             shot_free_kick: false,
             first_time: false,
             first_time_pass: false,
+            strike_left: None,
             last_touch: 0,
             possession_team: 0,
             decision_timer: 0.0,
@@ -3022,21 +3036,69 @@ impl Engine {
         opp_instruction(list, self.agents[i].player.id, self.agents[i].slot.position)
     }
 
-    /// How well a ball carrier can shoot and dribble when the opposition
-    /// shows them onto one foot and someone is close enough to do it: the
-    /// quality of that foot, 1 when nobody does.
-    fn foot_factor(&self, c: usize) -> f32 {
-        let Some(o) = self.opp_order(c) else { return 1.0 };
-        if o.show == ShowFoot::Default || self.pressure(c, 5.0) < 0.2 {
+    /// The share of his kicks a player has to make with his weaker foot
+    /// just now: a few always (the ball is where it is), more with a man on
+    /// him and no time to shift it onto his good foot, most when the
+    /// opposition shows him onto it and someone is close enough to do it.
+    /// A dead ball he sets for his good foot.
+    pub(super) fn weak_share(&self, c: usize) -> f32 {
+        if self.dead_ball {
+            return 0.0;
+        }
+        let mut w = WEAK_BASE() + WEAK_PRESSED() * self.pressure(c, 3.0).min(1.0);
+        if let Some(o) = self.opp_order(c) {
+            if o.show != ShowFoot::Default && self.pressure(c, 5.0) >= 0.2 {
+                let pl = &self.agents[c].player;
+                let left_weak = pl.foot(true) < pl.foot(false);
+                let onto_weak = match o.show {
+                    ShowFoot::Left => left_weak,
+                    ShowFoot::Right => !left_weak,
+                    _ => true,
+                };
+                w = if onto_weak { w.max(0.7) } else { w * 0.3 };
+            }
+        }
+        w.clamp(0.0, 0.9)
+    }
+
+    /// How much a foot of quality `q` (0 to 1) spreads a kick, against a
+    /// typical player's usual mix of feet (a weak foot near 38 for about
+    /// one kick in five, so 1 + WEAK_FOOT x 0.085 on average).
+    pub(super) fn foot_error(q: f32) -> f32 {
+        (1.0 + WEAK_FOOT() * (0.85 - q).max(0.0)) / (1.0 + 0.085 * WEAK_FOOT())
+    }
+
+    /// The spread a player expects on his next kick from his feet: what he
+    /// weighs when he decides.
+    pub(super) fn foot_cost(&self, c: usize) -> f32 {
+        let pl = &self.agents[c].player;
+        if pl.left_foot == 0 && pl.right_foot == 0 {
+            // Feet unknown (an old save): a typical player.
             return 1.0;
         }
+        let (l, r) = (pl.foot(true), pl.foot(false));
+        let w = self.weak_share(c);
+        (1.0 - w) * Self::foot_error(l.max(r)) + w * Self::foot_error(l.min(r))
+    }
+
+    /// Picks the foot for a kick about to be struck and gives its spread.
+    pub(super) fn strike_foot(&mut self, c: usize) -> f32 {
         let pl = &self.agents[c].player;
-        let q = match o.show {
-            ShowFoot::Left => pl.foot(true),
-            ShowFoot::Right => pl.foot(false),
-            _ => pl.foot(true).min(pl.foot(false)),
-        };
-        (0.7 + 0.35 * q).min(1.0)
+        if pl.left_foot == 0 && pl.right_foot == 0 {
+            return 1.0;
+        }
+        let (l, r) = (pl.foot(true), pl.foot(false));
+        let w = self.weak_share(c);
+        let weak = w > 0.0 && self.rng.chance(f64::from(w));
+        let left = (l >= r) != weak;
+        self.strike_left = Some(left);
+        Self::foot_error(if left { l } else { r })
+    }
+
+    /// How well a carrier reads his chance with his feet (1 for a typical
+    /// player, less for one stuck on his weaker foot).
+    fn foot_factor(&self, c: usize) -> f32 {
+        1.0 / self.foot_cost(c)
     }
 
     /// The side's target man for the keeper's long balls: a target forward
@@ -3062,9 +3124,11 @@ impl Engine {
     fn quick_throw_target(&self, keeper: usize) -> Option<usize> {
         let team = self.agents[keeper].team;
         let p = self.pos(keeper);
+        // A strong, accurate thrower reaches further.
+        let throw_reach = 0.72 + 0.35 * self.attr_or(keeper, |a| a.throwing, |a| a.kicking);
         self.on_pitch(team)
             .into_iter()
-            .filter(|&m| m != keeper && (10.0..=QUICK_THROW_REACH()).contains(&dist(p, self.pos(m))) && self.pressure(m, 6.0) < 0.35)
+            .filter(|&m| m != keeper && (10.0..=QUICK_THROW_REACH() * throw_reach).contains(&dist(p, self.pos(m))) && self.pressure(m, 6.0) < 0.35)
             .max_by(|&a, &b| {
                 let v = |m: usize| self.to_frac(team, self.agents[m].x) + 0.15 * (self.y_frac(team, self.agents[m].y) - 0.5).abs();
                 v(a).total_cmp(&v(b))
@@ -3120,10 +3184,11 @@ impl Engine {
     fn pass_miss(&self, c: usize, d: f32, lofted: bool) -> f32 {
         let passing = self.attr(c, |a| if self.agents[c].slot.position == GK { a.kicking } else { a.passing });
         let pressure = self.pressure(c, 2.5);
+        let foot = self.foot_cost(c);
         if lofted {
-            (d / 60.0).powf(1.6) * (1.1 - 0.8 * passing) + 0.05 * pressure
+            (d / 60.0).powf(1.6) * (1.1 - 0.8 * passing) * foot + 0.05 * pressure
         } else {
-            SCUFF() * (1.05 - passing).max(0.0).powi(2) * ((d / 60.0).powf(1.6) + SCUFF_PRESSURE() * pressure)
+            SCUFF() * (1.05 - passing).max(0.0).powi(2) * ((d / 60.0).powf(1.6) + SCUFF_PRESSURE() * pressure) * foot
         }
     }
 
@@ -3160,16 +3225,21 @@ impl Engine {
                 let (lane, t) = segment_distance(op, from, target);
                 let reach = 1.4 + 1.8 * (d * t / 20.0);
                 if lane < reach && t > 0.7 {
-                    let anticipation = 0.6 + 0.5 * self.attr(o, |a| a.positioning);
+                    let anticipation = 0.6 + 0.5 * TYPICAL_READ;
                     (1.0 - lane / reach) * INTERCEPT() * anticipation * 0.75
                 } else {
                     0.0
                 }
             } else {
                 let sp = self.max_speed(o) * 0.9;
-                let read = self.attr(o, |a| a.positioning);
+                // He sees where the man stands and which way he is moving,
+                // not how sharp he is: he gives every defender a typical
+                // reaction (`react_delay` of a typical reader), and the
+                // man's own reading of the game shows only in what he
+                // really does.
+                let read = TYPICAL_READ;
                 let lapse = 0.15 * (0.6 - self.attr(o, |a| a.concentration)).max(0.0) * (self.clock / (90.0 * 60.0)).min(1.2);
-                let react = (0.3 + 0.3 * (1.0 - read) + lapse).max(0.15);
+                let react = (0.39 + lapse).max(0.15);
                 let mut margin = f32::MAX;
                 for s in [0.15f32, 0.3, 0.45, 0.6, 0.75, 0.9] {
                     let at = (from.0 + (target.0 - from.0) * s, from.1 + (target.1 - from.1) * s);
@@ -3974,7 +4044,10 @@ impl Engine {
                     let cp = self.pos(c);
                     let d = dist(cp, own);
                     let central = (cp.1 - mid_y).abs() < 14.5;
-                    let reach = (14.5 + 5.5 * b.sweep.max(-0.4)).clamp(11.0, 19.0);
+                    // A keeper who rushes out well comes for a man through
+                    // on goal from further.
+                    let ro = self.attr_or(i, |a| a.rushing_out, |a| a.one_on_ones) - 0.8;
+                    let reach = (14.5 + 5.5 * b.sweep.max(-0.4) + 8.0 * ro).clamp(11.0, 21.0);
                     if d < reach && central {
                         let defenders_goal_side = self
                             .on_pitch(team)
