@@ -189,24 +189,46 @@ export function evaluateSlotSuitability(
 
   const isNatural = player.position === slot.position;
   const isSecondary = !isNatural && player.other_positions.includes(slot.position);
-  const roleRating = roleId ? roleRatings?.[player.id]?.[roleId] : undefined;
+  const isGkMismatch = (player.position === "GK") !== (slot.position === "GK");
 
-  // Prefer backend SlotFit.current.fit if it matches this player and is populated.
-  let rawFit: number;
-  if (fitEntry?.current && fitEntry.current.id === player.id && fitEntry.current.fit > 0) {
-    rawFit = fitEntry.current.fit <= 1 ? fitEntry.current.fit * 100 : fitEntry.current.fit;
-  } else {
-    // Derive suitability score relative to player's own baseline ability + positional familiarity.
-    const ratio = roleRating !== undefined && player.ability > 0 ? roleRating / player.ability : 1;
-    if (isNatural) {
-      rawFit = 88 + Math.max(-10, Math.min(10, (ratio - 0.94) * 90));
-    } else if (isSecondary) {
-      rawFit = 75 + Math.max(-12, Math.min(10, (ratio - 0.9) * 80));
-    } else {
-      // Out of natural AND secondary positions — explicit penalty!
-      const isGkMismatch = (player.position === "GK") !== (slot.position === "GK");
-      rawFit = isGkMismatch ? 18 : 54 + Math.max(-18, Math.min(12, (ratio - 0.85) * 70));
+  const playerRoleMap = roleRatings?.[player.id];
+  const roleRating = roleId ? playerRoleMap?.[roleId] : undefined;
+  let peakRoleRating = player.ability;
+  if (playerRoleMap) {
+    const vals = Object.values(playerRoleMap);
+    if (vals.length > 0) {
+      peakRoleRating = Math.max(peakRoleRating, ...vals);
     }
+  }
+
+  const matchesFitCurrent =
+    fitEntry?.current && fitEntry.current.id === player.id && fitEntry.current.fit > 0;
+  const fitInfo = matchesFitCurrent ? fitEntry.current : undefined;
+  const likesBonus = fitInfo?.likes ? 5 : fitInfo?.dislikes ? -8 : 0;
+
+  // Calibrate suitability relative to the player's own peak ability + positional familiarity,
+  // avoiding raw 0..100 role_rating scale distortions where a 68-rated natural FB looks "Makeshift".
+  const effectiveRating =
+    roleRating !== undefined
+      ? roleRating
+      : fitInfo
+        ? fitInfo.fit <= 1
+          ? fitInfo.fit * 100
+          : fitInfo.fit
+        : player.ability;
+  const baseline = Math.max(45, peakRoleRating > 0 ? peakRoleRating : player.ability);
+  const ratio = effectiveRating / baseline;
+
+  let rawFit: number;
+  if (isGkMismatch) {
+    rawFit = 18;
+  } else if (isNatural) {
+    rawFit = 89 + Math.max(-9, Math.min(9, (ratio - 0.92) * 85)) + likesBonus;
+  } else if (isSecondary) {
+    rawFit = 77 + Math.max(-10, Math.min(9, (ratio - 0.9) * 75)) + likesBonus;
+  } else {
+    // Out of natural AND secondary positions — explicit penalty!
+    rawFit = 48 + Math.max(-18, Math.min(12, (ratio - 0.85) * 65)) + likesBonus;
   }
 
   const score = Math.max(12, Math.min(99, Math.round(rawFit)));
@@ -214,7 +236,7 @@ export function evaluateSlotSuitability(
   // Out-of-position players should never be labelled "Natural" even if raw ability is high.
   if (!isNatural && !isSecondary) {
     return {
-      score: Math.min(score, 66),
+      score: Math.min(score, isGkMismatch ? 22 : 62),
       tier: "mismatch",
       label: "Out of role",
       reason: `${player.name} is a natural ${player.position}, playing out of position at ${slot.position}`,
@@ -229,15 +251,17 @@ export function evaluateSlotSuitability(
       reason: `Natural ${slot.position} fit (${score}%)`,
     };
   }
-  if (score >= 72) {
+  if (score >= 70) {
     return {
       score,
       tier: "accomplished",
       label: "Accomplished",
-      reason: isNatural ? `Strong fit at ${slot.position} (${score}%)` : `Accomplished secondary ${slot.position} (${score}%)`,
+      reason: isNatural
+        ? `Strong fit at ${slot.position} (${score}%)`
+        : `Accomplished secondary ${slot.position} (${score}%)`,
     };
   }
-  if (score >= 58) {
+  if (score >= 56) {
     return {
       score,
       tier: "makeshift",
@@ -735,6 +759,157 @@ export function resetPhaseInstructions(i: Instructions, phase: V4Phase): Instruc
 }
 
 /**
+ * Normalized condition multiplier: healthy players (>=72%) are lightly scaled so
+ * a 100%-fit out-of-position CB never overrides an 86%-fit natural DM; exhausted
+ * players (<72%) drop off more steeply.
+ */
+function conditionMultiplier(condition: number): number {
+  const c = Math.max(0, Math.min(1, condition > 1 ? condition / 100 : condition));
+  return c >= 0.72 ? 0.92 + 0.08 * c : 0.64 + 0.47 * c;
+}
+
+/**
+ * Computes a continuous tactical selection score for assigning `player` to `slot`
+ * (combining IP & OOP role ratings, sharp positional familiarity penalties, role
+ * likes/dislikes, and calibrated match condition).
+ */
+export function computeSelectionScore(
+  player: SquadRow,
+  slot: Slot,
+  ipRoleId: TacticalRole | null | undefined,
+  oopRoleId: TacticalRole | null | undefined,
+  roleRatings: Record<number, Record<TacticalRole, number>> | undefined,
+  fitEntry?: SlotFit,
+): number {
+  const isGkSlot = slot.position === "GK";
+  const isGkPlayer = player.position === "GK";
+  if (isGkSlot !== isGkPlayer) {
+    return -250;
+  }
+
+  const isNatural = player.position === slot.position;
+  const isSecondary = !isNatural && player.other_positions.includes(slot.position);
+
+  const ipRating = (ipRoleId ? roleRatings?.[player.id]?.[ipRoleId] : undefined) ?? player.ability;
+  const oopRating = (oopRoleId ? roleRatings?.[player.id]?.[oopRoleId] : undefined) ?? ipRating;
+  const blendedRoleRating = oopRoleId && oopRoleId !== ipRoleId ? ipRating * 0.72 + oopRating * 0.28 : ipRating;
+
+  const positionalPenalty = isNatural ? 0 : isSecondary ? 5.5 : 24;
+
+  // Check backend likes/dislikes if available in fitEntry
+  let preferenceBonus = 0;
+  if (fitEntry) {
+    const match =
+      fitEntry.current?.id === player.id
+        ? fitEntry.current
+        : fitEntry.best.find((b) => b.id === player.id);
+    if (match?.likes) preferenceBonus = 3.5;
+    else if (match?.dislikes) preferenceBonus = -5;
+  }
+
+  const availPenalty = player.injury_days > 0 || player.suspended > 0 || player.loaned_to ? -120 : 0;
+  const effectiveBase = (blendedRoleRating + preferenceBonus - positionalPenalty) * conditionMultiplier(player.condition);
+
+  // Small natural tie-breaker so equally rated natural specialists beat versatile cover
+  const naturalBonus = isNatural ? 4 : isSecondary ? 0 : -6;
+  return effectiveBase + naturalBonus + availPenalty;
+}
+
+/**
+ * Exact rectangular Hungarian (Kuhn-Munkres) algorithm for maximum-weight matching.
+ * Given an `nRows x nCols` weight matrix (with `nRows <= nCols`), returns an array
+ * of length `nRows` where `assignment[r]` is the chosen column index for row `r`.
+ */
+export function solveMaxWeightAssignment(weights: number[][]): number[] {
+  const n = weights.length;
+  if (n === 0) return [];
+  const m = weights[0].length;
+  if (m === 0) return Array(n).fill(-1);
+
+  const transposed = n > m;
+  const rows = transposed ? m : n;
+  const cols = transposed ? n : m;
+
+  let maxW = -Infinity;
+  for (let r = 0; r < n; r++) {
+    for (let c = 0; c < m; c++) {
+      if (weights[r][c] > maxW) maxW = weights[r][c];
+    }
+  }
+  if (!Number.isFinite(maxW)) maxW = 0;
+
+  // Convert max-weight to non-negative min-cost matrix (1-indexed for Kuhn-Munkres)
+  const cost: number[][] = Array.from({ length: rows + 1 }, () => Array(cols + 1).fill(0));
+  for (let r = 1; r <= rows; r++) {
+    for (let c = 1; c <= cols; c++) {
+      const w = transposed ? weights[c - 1][r - 1] : weights[r - 1][c - 1];
+      cost[r][c] = maxW - w;
+    }
+  }
+
+  const u = Array(rows + 1).fill(0);
+  const v = Array(cols + 1).fill(0);
+  const p = Array(cols + 1).fill(0);
+  const way = Array(cols + 1).fill(0);
+
+  for (let i = 1; i <= rows; i++) {
+    p[0] = i;
+    let j0 = 0;
+    const minv = Array(cols + 1).fill(Infinity);
+    const used = Array(cols + 1).fill(false);
+
+    do {
+      used[j0] = true;
+      const i0 = p[j0];
+      let delta = Infinity;
+      let j1 = 0;
+
+      for (let j = 1; j <= cols; j++) {
+        if (!used[j]) {
+          const cur = cost[i0][j] - u[i0] - v[j];
+          if (cur < minv[j]) {
+            minv[j] = cur;
+            way[j] = j0;
+          }
+          if (minv[j] < delta) {
+            delta = minv[j];
+            j1 = j;
+          }
+        }
+      }
+
+      for (let j = 0; j <= cols; j++) {
+        if (used[j]) {
+          u[p[j]] += delta;
+          v[j] -= delta;
+        } else {
+          minv[j] -= delta;
+        }
+      }
+      j0 = j1;
+    } while (p[j0] !== 0);
+
+    do {
+      const j1 = way[j0];
+      p[j0] = p[j1];
+      j0 = j1;
+    } while (j0 !== 0);
+  }
+
+  const result = Array(n).fill(-1);
+  for (let j = 1; j <= cols; j++) {
+    if (p[j] > 0) {
+      if (transposed) {
+        result[j - 1] = p[j] - 1;
+      } else {
+        result[p[j] - 1] = j - 1;
+      }
+    }
+  }
+  return result;
+}
+
+/**
  * Ranks candidate players by suitability & role rating for a specific pitch slot.
  */
 export function scorePlayerForSlot(
@@ -742,63 +917,87 @@ export function scorePlayerForSlot(
   slot: Slot,
   roleId: TacticalRole | null | undefined,
   roleRatings: Record<number, Record<TacticalRole, number>> | undefined,
+  oopRoleId?: TacticalRole | null,
+  fitEntry?: SlotFit,
 ): number {
-  const suit = evaluateSlotSuitability(player, slot, roleId, roleRatings);
-  const roleRating = (roleId ? roleRatings?.[player.id]?.[roleId] : undefined) ?? player.ability;
-  const availBonus = player.injury_days === 0 && player.suspended === 0 ? 10 : -40;
-  return Math.round(suit.score * 0.65 + roleRating * 0.35 + availBonus);
+  return Math.round(computeSelectionScore(player, slot, roleId, oopRoleId, roleRatings, fitEntry));
 }
 
 /**
- * Computes a deterministic optimal XI + 7-man bench for preview / fallback quick pick.
+ * Computes the globally optimal XI via exact Hungarian assignment plus a balanced
+ * 7-man bench (1 GK + DEF/MID/ATT cover, then best remaining players).
  */
 export function computeBestLineupAndBench(
   slots: Slot[],
-  plans: { role: TacticalRole }[],
+  plans: { role: TacticalRole; oop_role?: TacticalRole | null }[],
   squad: SquadRow[],
   roleRatings: Record<number, Record<TacticalRole, number>> | undefined,
   benchSize = 7,
+  fitList?: SlotFit[],
 ): { lineup: (number | null)[]; bench: number[] } {
   const available = squad.filter((p) => !p.loaned_to && p.injury_days === 0 && p.suspended === 0);
-  const used = new Set<number>();
   const lineup: (number | null)[] = slots.map(() => null);
 
-  // Assign GK first, then remaining slots in order of fewest natural candidates
-  const slotIndices = slots.map((_, idx) => idx).sort((a, b) => {
-    if (slots[a].position === "GK") return -1;
-    if (slots[b].position === "GK") return 1;
-    const natA = available.filter((p) => p.position === slots[a].position).length;
-    const natB = available.filter((p) => p.position === slots[b].position).length;
-    return natA - natB;
+  if (available.length === 0 || slots.length === 0) {
+    return { lineup, bench: [] };
+  }
+
+  const fitBySlot = new Map<number, SlotFit>();
+  if (fitList) {
+    for (const f of fitList) fitBySlot.set(f.slot, f);
+  }
+
+  // Build exact slots x available weight matrix and solve globally
+  const weights: number[][] = slots.map((slot, sIdx) => {
+    const plan = plans[sIdx];
+    const fitEntry = fitBySlot.get(sIdx);
+    return available.map((player) =>
+      computeSelectionScore(player, slot, plan?.role, plan?.oop_role, roleRatings, fitEntry),
+    );
   });
 
-  for (const idx of slotIndices) {
-    const slot = slots[idx];
-    const roleId = plans[idx]?.role;
-    let bestPlayer: SquadRow | null = null;
-    let bestScore = -999;
-    for (const p of available) {
-      if (used.has(p.id)) continue;
-      const sc = scorePlayerForSlot(p, slot, roleId, roleRatings);
-      if (sc > bestScore) {
-        bestScore = sc;
-        bestPlayer = p;
+  const assignment = solveMaxWeightAssignment(weights);
+  const used = new Set<number>();
+
+  assignment.forEach((pIdx, sIdx) => {
+    if (pIdx >= 0 && pIdx < available.length) {
+      const player = available[pIdx];
+      // Guardrail: never force an outfield player into GK or GK into outfield if better not assigned
+      if (weights[sIdx][pIdx] > -150) {
+        lineup[sIdx] = player.id;
+        used.add(player.id);
       }
     }
-    if (bestPlayer) {
-      lineup[idx] = bestPlayer.id;
-      used.add(bestPlayer.id);
+  });
+
+  // Balanced bench: 1 GK, plus at least 1 DEF, 1 MID, 1 ATT where available, then highest effective ability
+  const remaining = available
+    .filter((p) => !used.has(p.id))
+    .sort((a, b) => b.ability * conditionMultiplier(b.condition) - a.ability * conditionMultiplier(a.condition));
+
+  const bench: number[] = [];
+  const takeBenchMatch = (pred: (p: SquadRow) => boolean) => {
+    if (bench.length >= benchSize) return;
+    const hit = remaining.find((p) => !used.has(p.id) && pred(p));
+    if (hit) {
+      bench.push(hit.id);
+      used.add(hit.id);
+    }
+  };
+
+  takeBenchMatch((p) => p.position === "GK");
+  takeBenchMatch((p) => positionGroupForFilter(p.position) === "DEF");
+  takeBenchMatch((p) => positionGroupForFilter(p.position) === "MID");
+  takeBenchMatch((p) => positionGroupForFilter(p.position) === "ATT");
+
+  for (const p of remaining) {
+    if (bench.length >= benchSize) break;
+    if (!used.has(p.id) && p.position !== "GK") {
+      bench.push(p.id);
+      used.add(p.id);
     }
   }
-
-  // Pick 1 GK for bench if available, then top remaining outfield players by ability
-  const remaining = available.filter((p) => !used.has(p.id)).sort((a, b) => b.ability - a.ability);
-  const bench: number[] = [];
-  const subGk = remaining.find((p) => p.position === "GK");
-  if (subGk) {
-    bench.push(subGk.id);
-    used.add(subGk.id);
-  }
+  // If bench still has space and only extra GKs remain, top up
   for (const p of remaining) {
     if (bench.length >= benchSize) break;
     if (!used.has(p.id)) {
@@ -808,4 +1007,95 @@ export function computeBestLineupAndBench(
   }
 
   return { lineup, bench };
+}
+
+export interface RightClickMatchResult {
+  slotIndex: number;
+  suitability: V4SlotSuitability;
+  score: number;
+}
+
+/**
+ * Right-click workflow helper (Sub or Reserve -> Best Empty XI Slot):
+ * Evaluates all currently empty Starting XI slots and returns the most suitable
+ * open slot for `player`, respecting GK <-> outfield guardrails and availability.
+ */
+export function findBestEmptySlotForPlayer(
+  player: SquadRow,
+  slots: Slot[],
+  lineup: (number | null)[],
+  plans: { role: TacticalRole; oop_role?: TacticalRole | null }[],
+  roleRatings: Record<number, Record<TacticalRole, number>> | undefined,
+  fitList?: SlotFit[],
+): RightClickMatchResult | null {
+  if (player.loaned_to || player.injury_days > 0 || player.suspended > 0) return null;
+
+  const fitBySlot = new Map<number, SlotFit>();
+  if (fitList) {
+    for (const f of fitList) fitBySlot.set(f.slot, f);
+  }
+
+  let best: RightClickMatchResult | null = null;
+  for (let idx = 0; idx < slots.length; idx++) {
+    if (lineup[idx] !== null && lineup[idx] !== undefined) continue;
+    const slot = slots[idx];
+    // Strict GK <-> outfield guardrail
+    if ((player.position === "GK") !== (slot.position === "GK")) continue;
+
+    const plan = plans[idx];
+    const fitEntry = fitBySlot.get(idx);
+    const score = computeSelectionScore(player, slot, plan?.role, plan?.oop_role, roleRatings, fitEntry);
+    const suitability = evaluateSlotSuitability(player, slot, plan?.role, roleRatings, fitEntry);
+
+    if (!best || score > best.score || (score === best.score && suitability.score > best.suitability.score)) {
+      best = { slotIndex: idx, suitability, score };
+    }
+  }
+  return best;
+}
+
+export interface RightClickPlayerResult {
+  player: SquadRow;
+  suitability: V4SlotSuitability;
+  score: number;
+}
+
+/**
+ * Right-click workflow helper (Empty Pitch Slot -> Best Available Sub/Reserve):
+ * Finds the best available player not currently in `lineup` (searching substitutes
+ * and reserves) for `slotIndex`, respecting GK <-> outfield guardrails.
+ */
+export function findBestAvailablePlayerForSlot(
+  slotIndex: number,
+  slots: Slot[],
+  lineup: (number | null)[],
+  plans: { role: TacticalRole; oop_role?: TacticalRole | null }[],
+  squad: SquadRow[],
+  roleRatings: Record<number, Record<TacticalRole, number>> | undefined,
+  fitList?: SlotFit[],
+): RightClickPlayerResult | null {
+  const slot = slots[slotIndex];
+  if (!slot) return null;
+
+  const inLineup = new Set<number>();
+  for (const id of lineup) if (id !== null && id !== undefined) inLineup.add(id);
+
+  const plan = plans[slotIndex];
+  const fitEntry = fitList?.find((f) => f.slot === slotIndex);
+
+  let best: RightClickPlayerResult | null = null;
+  for (const player of squad) {
+    if (inLineup.has(player.id)) continue;
+    if (player.loaned_to || player.injury_days > 0 || player.suspended > 0) continue;
+    // Strict GK <-> outfield guardrail
+    if ((player.position === "GK") !== (slot.position === "GK")) continue;
+
+    const score = computeSelectionScore(player, slot, plan?.role, plan?.oop_role, roleRatings, fitEntry);
+    const suitability = evaluateSlotSuitability(player, slot, plan?.role, roleRatings, fitEntry);
+
+    if (!best || score > best.score || (score === best.score && suitability.score > best.suitability.score)) {
+      best = { player, suitability, score };
+    }
+  }
+  return best;
 }

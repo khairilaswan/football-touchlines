@@ -8,6 +8,8 @@ import {
   computeV4ZoneCoverage,
   estimateV4Intensity,
   evaluateSlotSuitability,
+  findBestAvailablePlayerForSlot,
+  findBestEmptySlotForPlayer,
   resetPhaseInstructions,
 } from "./tacticsV4Helpers";
 
@@ -225,4 +227,126 @@ test("computeBestLineupAndBench places players into natural positions and popula
   );
   assert.deepEqual(res.lineup, [1, 3, 4, 5]);
   assert.deepEqual(res.bench, [2, 6]);
+});
+
+test("evaluateSlotSuitability keeps 68-rated natural full-back as Natural instead of Makeshift", () => {
+  const gusto = makePlayer({ id: 27, name: "Malo Gusto", position: "RB", other_positions: ["LB"], ability: 70 });
+  const rbSlot: Slot = { position: "RB", x: 0.35, y: 0.9 };
+  const fitEntry = {
+    slot: 6,
+    position: "RB" as const,
+    role: "full_back" as const,
+    current: { id: 27, name: "Malo Gusto", fit: 68, likes: true, dislikes: false },
+    best: [],
+  };
+
+  const res = evaluateSlotSuitability(gusto, rbSlot, "full_back", { 27: { full_back: 68 } }, fitEntry);
+  assert.equal(res.tier, "natural");
+  assert.ok(res.score >= 85, `Expected natural RB score >= 85, got ${res.score}`);
+});
+
+test("computeBestLineupAndBench uses global Hungarian assignment so natural DM beats 100%-fit CB", () => {
+  const slots: Slot[] = [
+    { position: "GK", x: 0.04, y: 0.5 },
+    { position: "CB", x: 0.2, y: 0.5 },
+    { position: "DM", x: 0.33, y: 0.5 },
+    { position: "CM", x: 0.43, y: 0.5 },
+  ];
+  const squad: SquadRow[] = [
+    makePlayer({ id: 1, name: "Keeper", position: "GK", ability: 82, condition: 0.92 }),
+    makePlayer({ id: 2, name: "Natural CB", position: "CB", ability: 84, condition: 1.0 }),
+    makePlayer({ id: 3, name: "Natural DM", position: "DM", other_positions: ["CM"], ability: 81, condition: 0.85 }),
+    makePlayer({ id: 4, name: "Natural CM", position: "CM", ability: 82, condition: 0.88 }),
+    makePlayer({ id: 5, name: "Spare CB", position: "CB", ability: 83, condition: 1.0 }),
+  ];
+  const ratings = {
+    2: { central_defender: 84, defensive_midfielder: 74, box_to_box: 72 },
+    3: { defensive_midfielder: 82, box_to_box: 78, central_defender: 68 },
+    4: { box_to_box: 83, defensive_midfielder: 72, central_defender: 60 },
+    5: { central_defender: 83, defensive_midfielder: 75, box_to_box: 70 },
+  };
+  const res = computeBestLineupAndBench(
+    slots,
+    [
+      { role: "goalkeeper" },
+      { role: "central_defender" },
+      { role: "defensive_midfielder" },
+      { role: "box_to_box" },
+    ],
+    squad,
+    ratings,
+    2,
+  );
+  // Natural DM (#3) must win the DM slot over 100%-fit spare CB (#5)
+  assert.equal(res.lineup[0], 1);
+  assert.equal(res.lineup[1], 2);
+  assert.equal(res.lineup[2], 3);
+  assert.equal(res.lineup[3], 4);
+});
+
+test("findBestEmptySlotForPlayer picks best empty slot and enforces GK, injury, and full-XI guardrails", () => {
+  const slots: Slot[] = [
+    { position: "GK", x: 0.04, y: 0.5 },
+    { position: "LB", x: 0.35, y: 0.1 },
+    { position: "CM", x: 0.43, y: 0.5 },
+    { position: "ST", x: 0.69, y: 0.5 },
+  ];
+  const plans = [
+    { role: "goalkeeper" as const },
+    { role: "full_back" as const },
+    { role: "box_to_box" as const },
+    { role: "advanced_forward" as const },
+  ];
+  const barco = makePlayer({ id: 4, name: "Valentín Barco", position: "LB", other_positions: ["CM"], ability: 79 });
+  const keeper = makePlayer({ id: 39, name: "Mike Penders", position: "GK", ability: 76 });
+  const injured = makePlayer({ id: 99, name: "Injured LB", position: "LB", ability: 85, injury_days: 10 });
+
+  // Both LB (slot 1) and CM (slot 2) empty -> Barco picks natural LB (slot 1)
+  const hit = findBestEmptySlotForPlayer(barco, slots, [1, null, null, 18], plans, {});
+  assert.equal(hit?.slotIndex, 1);
+
+  // Only GK slot empty -> outfield player rejected
+  assert.equal(findBestEmptySlotForPlayer(barco, slots, [null, 2, 3, 18], plans, {}), null);
+
+  // Only outfield slots empty -> GK rejected
+  assert.equal(findBestEmptySlotForPlayer(keeper, slots, [1, null, 3, 18], plans, {}), null);
+
+  // Injured player rejected
+  assert.equal(findBestEmptySlotForPlayer(injured, slots, [1, null, 3, 18], plans, {}), null);
+
+  // Full XI -> returns null
+  assert.equal(findBestEmptySlotForPlayer(barco, slots, [1, 2, 3, 18], plans, {}), null);
+});
+
+test("findBestAvailablePlayerForSlot fills empty pitch slot with best available sub/reserve and enforces GK guardrail", () => {
+  const slots: Slot[] = [
+    { position: "GK", x: 0.04, y: 0.5 },
+    { position: "LB", x: 0.35, y: 0.1 },
+    { position: "CM", x: 0.43, y: 0.5 },
+  ];
+  const plans = [
+    { role: "goalkeeper" as const },
+    { role: "full_back" as const },
+    { role: "box_to_box" as const },
+  ];
+  const squad: SquadRow[] = [
+    makePlayer({ id: 1, name: "Keeper 1", position: "GK", ability: 86 }),
+    makePlayer({ id: 2, name: "Keeper 2", position: "GK", ability: 76 }),
+    makePlayer({ id: 3, name: "Midfielder", position: "CM", ability: 85 }),
+    makePlayer({ id: 4, name: "Left Back", position: "LB", ability: 80 }),
+    makePlayer({ id: 5, name: "Reserve CB", position: "CB", ability: 84 }),
+  ];
+
+  // Empty LB slot -> picks natural LB (#4) over higher-ability CB (#5) and GK (#2)
+  const lbPick = findBestAvailablePlayerForSlot(1, slots, [1, null, 3], plans, squad, {});
+  assert.equal(lbPick?.player.id, 4);
+
+  // Empty GK slot -> picks healthy Keeper 1 (#1)
+  const gkPick = findBestAvailablePlayerForSlot(0, slots, [null, 4, 3], plans, squad, {});
+  assert.equal(gkPick?.player.id, 1);
+
+  // If Keeper 1 is injured, falls back to Keeper 2 (#2)
+  const injuredSquad = squad.map((p) => (p.id === 1 ? { ...p, injury_days: 7 } : p));
+  const gkFallback = findBestAvailablePlayerForSlot(0, slots, [null, 4, 3], plans, injuredSquad, {});
+  assert.equal(gkFallback?.player.id, 2);
 });

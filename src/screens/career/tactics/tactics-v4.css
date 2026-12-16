@@ -104,10 +104,15 @@
   border-color: var(--v4-accent-1, #d4ff00);
 }
 
+.v4t-slot-chip.is-static {
+  gap: 7px;
+  padding: 0 9px;
+}
+
 .v4t-slot-btn {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 7px;
   height: 100%;
   padding: 0 9px;
   border: 0;
@@ -313,21 +318,29 @@
 /* ==================== 2. THREE-COLUMN WORKSTATION GRID ==================== */
 .v4t-grid {
   display: grid;
-  grid-template-columns: 266px minmax(495px, 1fr) 454px;
+  grid-template-columns: 260px minmax(485px, 1fr) 468px;
   gap: 10px;
   align-items: stretch;
-  min-height: 672px;
+  height: clamp(660px, calc(100vh - 208px), 920px);
+  min-height: 660px;
+}
+
+@media (min-width: 1621px) {
+  .v4t-grid {
+    grid-template-columns: 272px minmax(520px, 1fr) 510px;
+  }
 }
 
 @media (max-width: 1380px) {
   .v4t-grid {
-    grid-template-columns: 244px minmax(430px, 1fr) 412px;
+    grid-template-columns: 242px minmax(430px, 1fr) 426px;
   }
 }
 
 @media (max-width: 1120px) {
   .v4t-grid {
     grid-template-columns: 1fr;
+    height: auto;
   }
 }
 
@@ -340,7 +353,8 @@
   border: 1px solid var(--border, rgba(255, 255, 255, 0.14));
   backdrop-filter: blur(14px);
   overflow: hidden;
-  max-height: 716px;
+  height: 100%;
+  min-height: 0;
 }
 
 .v4t-profile-box {
@@ -735,7 +749,10 @@
 .v4t-pitch {
   position: relative;
   flex: 1;
-  min-height: 590px;
+  width: 100%;
+  max-width: 780px;
+  margin: 0 auto;
+  min-height: 560px;
   border-radius: 8px;
   overflow: hidden;
   border: 1.5px solid rgba(255, 255, 255, 0.2);
@@ -1039,6 +1056,11 @@
   box-shadow: 0 0 0 2px rgba(212, 255, 0, 0.36), 0 6px 16px rgba(0, 0, 0, 0.55);
 }
 
+.v4t-token.is-flashed .v4t-card-plate {
+  border-color: var(--v4-accent-2, #00e5ff);
+  box-shadow: 0 0 0 2px rgba(0, 229, 255, 0.5), 0 6px 18px rgba(0, 0, 0, 0.6);
+}
+
 .v4t-role-btn,
 .v4t-name-btn {
   display: flex;
@@ -1116,6 +1138,9 @@
   align-items: center;
   justify-content: space-between;
   gap: 10px;
+  width: 100%;
+  max-width: 780px;
+  margin: 0 auto;
   padding: 0 2px;
   font-size: 11px;
   color: var(--muted, #9aa7c0);
@@ -1151,7 +1176,8 @@
   border: 1px solid var(--border, rgba(255, 255, 255, 0.14));
   backdrop-filter: blur(14px);
   overflow: hidden;
-  max-height: 716px;
+  height: 100%;
+  min-height: 0;
   min-width: 0;
 }
 
@@ -1221,6 +1247,11 @@
   font-weight: 800;
 }
 
+.v4t-sq-act.is-primary:hover:not(:disabled) {
+  background: var(--v4-accent-1, #d4ff00);
+  filter: brightness(1.08);
+}
+
 .v4t-sq-act.is-on {
   border-color: var(--v4-accent-2, #00e5ff);
   background: rgba(0, 229, 255, 0.16);
@@ -1274,10 +1305,24 @@
   gap: 4px;
 }
 
+.v4t-action-cue {
+  display: flex;
+  align-items: center;
+  padding: 5px 8px;
+  border-radius: 6px;
+  background: rgba(16, 185, 129, 0.14);
+  border: 1px solid rgba(52, 211, 153, 0.38);
+  color: #a7f3d0;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.25;
+}
+
 .v4t-squad-scroll {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
+  padding-bottom: 58px;
 }
 
 .v4t-bench-dock {
@@ -1321,7 +1366,7 @@
 .v4t-table thead th {
   position: sticky;
   top: 0;
-  z-index: 4;
+  z-index: 6;
   padding: 6px 4px;
   text-align: left;
   font-size: 9.5px;
@@ -1329,7 +1374,7 @@
   letter-spacing: 0.05em;
   text-transform: uppercase;
   color: var(--muted, #9aa7c0);
-  background: rgba(11, 17, 30, 0.96);
+  background: #0b111e;
   border-bottom: 1px solid rgba(255, 255, 255, 0.12);
   white-space: nowrap;
 }
@@ -1409,6 +1454,10 @@
 .v4t-row.is-drop-target {
   outline: 1.5px solid var(--v4-accent-1, #d4ff00);
   background: rgba(212, 255, 0, 0.14);
+}
+
+.v4t-row.is-flashed {
+  background: rgba(0, 229, 255, 0.16);
 }
 
 .v4t-pos-cell {
@@ -1596,6 +1645,28 @@
   background: var(--v4-accent-1, #d4ff00);
   color: var(--accent-text, #060912);
   border-color: transparent;
+}
+
+.v4t-swap-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 20px;
+  padding: 0;
+  border-radius: 4px;
+  border: 0;
+  background: var(--v4-accent-1, #d4ff00);
+  color: var(--accent-text, #060912);
+  font-size: 12px;
+  font-weight: 800;
+  line-height: 1;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.v4t-swap-icon:hover {
+  filter: brightness(1.08);
 }
 
 .v4t-inline-select {

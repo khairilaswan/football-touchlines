@@ -986,20 +986,21 @@ crate::knobs! {
 }
 
 /// How well a player suits a slot: ability recomputed for that position,
-/// minus a penalty when it is not one of the player's positions.
+/// minus a sharp penalty when it is not one of the player's positions.
 pub fn slot_rating(player: &Player, position: Position) -> f32 {
     let base = f32::from(ability_for(position, &player.attributes));
     let penalty = if player.position == position {
         0.0
     } else if player.other_positions.contains(&position) {
-        2.0
+        4.0
     } else if position == GK || player.position == GK {
-        40.0
+        65.0
     } else if let Some(&f) = player.familiarity.get(&position) {
-        // Partly familiar: between an accomplished position and a stranger one.
-        8.0 - 6.0 * f32::from(f.saturating_sub(1)) / f32::from(crate::model::ACCOMPLISHED() - 1)
+        // Partly familiar: interpolate smoothly between secondary (4.0) and unfamiliar (18.0).
+        let denom = f32::from(crate::model::ACCOMPLISHED().saturating_sub(1).max(1));
+        18.0 - 14.0 * (f32::from(f.saturating_sub(1)) / denom).clamp(0.0, 1.0)
     } else {
-        8.0
+        18.0
     };
     base - penalty
 }
@@ -1012,49 +1013,178 @@ pub struct Selection {
     pub bench: Vec<Id>,
 }
 
+/// Calibrated fitness factor: match-ready players (>= 72%) receive a gentle
+/// curve so a 100%-fit out-of-position player never overrides an 86%-fit
+/// natural starter, while heavily fatigued players drop off steeper.
+fn fitness_factor(raw: f32) -> f32 {
+    let f = raw.clamp(0.0, 1.0);
+    if f >= 0.72 {
+        0.92 + 0.08 * f
+    } else {
+        0.64 + 0.47 * f
+    }
+}
+
+/// Exact rectangular Hungarian (Kuhn-Munkres) maximum-weight assignment.
+/// Returns `assignment[row] = Some(col)` for each row in `0..weights.len()`.
+fn hungarian_max_assign(weights: &[Vec<f32>]) -> Vec<Option<usize>> {
+    let n = weights.len();
+    if n == 0 {
+        return Vec::new();
+    }
+    let m = weights[0].len();
+    if m == 0 {
+        return vec![None; n];
+    }
+
+    let transposed = n > m;
+    let rows = if transposed { m } else { n };
+    let cols = if transposed { n } else { m };
+
+    let mut max_w = f32::NEG_INFINITY;
+    for row in weights {
+        for &w in row {
+            if w > max_w {
+                max_w = w;
+            }
+        }
+    }
+    if !max_w.is_finite() {
+        max_w = 0.0;
+    }
+
+    let mut cost = vec![vec![0.0_f64; cols + 1]; rows + 1];
+    for r in 1..=rows {
+        for c in 1..=cols {
+            let w = if transposed { weights[c - 1][r - 1] } else { weights[r - 1][c - 1] };
+            cost[r][c] = f64::from(max_w - w);
+        }
+    }
+
+    let mut u = vec![0.0_f64; rows + 1];
+    let mut v = vec![0.0_f64; cols + 1];
+    let mut p = vec![0_usize; cols + 1];
+    let mut way = vec![0_usize; cols + 1];
+
+    for i in 1..=rows {
+        p[0] = i;
+        let mut j0 = 0_usize;
+        let mut minv = vec![f64::INFINITY; cols + 1];
+        let mut used = vec![false; cols + 1];
+
+        loop {
+            used[j0] = true;
+            let i0 = p[j0];
+            let mut delta = f64::INFINITY;
+            let mut j1 = 0_usize;
+
+            for j in 1..=cols {
+                if !used[j] {
+                    let cur = cost[i0][j] - u[i0] - v[j];
+                    if cur < minv[j] {
+                        minv[j] = cur;
+                        way[j] = j0;
+                    }
+                    if minv[j] < delta {
+                        delta = minv[j];
+                        j1 = j;
+                    }
+                }
+            }
+
+            for j in 0..=cols {
+                if used[j] {
+                    u[p[j]] += delta;
+                    v[j] -= delta;
+                } else {
+                    minv[j] -= delta;
+                }
+            }
+
+            j0 = j1;
+            if p[j0] == 0 {
+                break;
+            }
+        }
+
+        loop {
+            let j1 = way[j0];
+            p[j0] = p[j1];
+            j0 = j1;
+            if j0 == 0 {
+                break;
+            }
+        }
+    }
+
+    let mut out = vec![None; n];
+    for j in 1..=cols {
+        if p[j] > 0 {
+            if transposed {
+                out[j - 1] = Some(p[j] - 1);
+            } else {
+                out[p[j] - 1] = Some(j - 1);
+            }
+        }
+    }
+    out
+}
+
 /// Picks the strongest available eleven for a formation, then a bench with a
 /// spare goalkeeper. `fitness` scales each player's rating (0 to 1).
 pub fn auto_select(formation: &str, squad: &[&Player], available: impl Fn(Id) -> bool, fitness: impl Fn(Id) -> f32) -> Selection {
     auto_select_slots(&formation_slots(formation), squad, available, fitness)
 }
 
-/// As [`auto_select`] for any shape.
+/// As [`auto_select`] for any shape, solved globally via Hungarian matching.
 pub fn auto_select_slots(slots: &[Slot], squad: &[&Player], available: impl Fn(Id) -> bool, fitness: impl Fn(Id) -> f32) -> Selection {
-    let mut pool: Vec<&Player> = squad.iter().copied().filter(|p| available(p.id)).collect();
+    let pool: Vec<&Player> = squad.iter().copied().filter(|p| available(p.id)).collect();
     let mut starters: Vec<Option<Id>> = vec![None; slots.len()];
-    // Fill the goalkeeper first, then the slots with the fewest good options.
-    let mut order: Vec<usize> = (0..slots.len()).collect();
-    order.sort_by_key(|&i| {
-        let pos = slots[i].position;
-        let natural = pool.iter().filter(|p| p.position == pos).count();
-        (pos != GK, natural)
-    });
-    // Each player's fitness factor, and his rating per position, worked out
-    // once (positions repeat across slots); the pick is the same as rating
-    // every pair afresh.
-    let mut fit: Vec<(Id, f32)> = pool.iter().map(|p| (p.id, 0.6 + 0.4 * fitness(p.id))).collect();
-    let mut rated: Vec<(Position, Vec<f32>)> = Vec::new();
-    for i in order {
-        let pos = slots[i].position;
-        if !rated.iter().any(|(p, _)| *p == pos) {
-            rated.push((pos, pool.iter().map(|p| slot_rating(p, pos)).collect()));
-        }
-        let ratings = &rated.iter().find(|(p, _)| *p == pos).expect("rated above").1;
-        let best = ratings.iter().zip(&fit).enumerate().map(|(idx, (r, (_, f)))| (idx, r * f)).max_by(|a, b| a.1.total_cmp(&b.1)).map(|(idx, _)| idx);
-        if let Some(idx) = best {
-            starters[i] = Some(pool.remove(idx).id);
-            fit.remove(idx);
-            for (_, v) in rated.iter_mut() {
-                v.remove(idx);
+    if pool.is_empty() || slots.is_empty() {
+        return Selection { starters, bench: Vec::new() };
+    }
+
+    let factors: Vec<f32> = pool.iter().map(|p| fitness_factor(fitness(p.id))).collect();
+    let weights: Vec<Vec<f32>> = slots
+        .iter()
+        .map(|slot| {
+            pool.iter()
+                .zip(&factors)
+                .map(|(player, &fac)| {
+                    if (slot.position == GK) != (player.position == GK) {
+                        -200.0
+                    } else {
+                        let natural_bonus = if player.position == slot.position { 3.5 } else { 0.0 };
+                        (slot_rating(player, slot.position) + natural_bonus) * fac
+                    }
+                })
+                .collect()
+        })
+        .collect();
+
+    let assigned = hungarian_max_assign(&weights);
+    let mut picked = vec![false; pool.len()];
+    for (s_idx, maybe_p) in assigned.into_iter().enumerate() {
+        if let Some(p_idx) = maybe_p {
+            if weights[s_idx][p_idx] > -150.0 {
+                starters[s_idx] = Some(pool[p_idx].id);
+                picked[p_idx] = true;
             }
         }
     }
-    pool.sort_by_key(|p| std::cmp::Reverse(p.ability));
+
+    let mut rem: Vec<&Player> = pool
+        .into_iter()
+        .enumerate()
+        .filter(|(idx, _)| !picked[*idx])
+        .map(|(_, p)| p)
+        .collect();
+    rem.sort_by_key(|p| std::cmp::Reverse(p.ability));
     let mut bench: Vec<Id> = Vec::new();
-    if let Some(gk) = pool.iter().position(|p| p.position == GK) {
-        bench.push(pool.remove(gk).id);
+    if let Some(gk) = rem.iter().position(|p| p.position == GK) {
+        bench.push(rem.remove(gk).id);
     }
-    bench.extend(pool.iter().take(BENCH_SIZE() - bench.len()).map(|p| p.id));
+    bench.extend(rem.iter().take(BENCH_SIZE() - bench.len()).map(|p| p.id));
     Selection { starters, bench }
 }
 

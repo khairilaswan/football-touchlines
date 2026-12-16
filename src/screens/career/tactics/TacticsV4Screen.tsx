@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type {
   Id,
   SquadRow,
@@ -28,10 +28,13 @@ import {
 } from "./squadSort";
 import {
   buildV4InstructionControls,
+  computeBestLineupAndBench,
   computeV4Duty,
   computeV4ZoneCoverage,
   estimateV4Intensity,
   evaluateSlotSuitability,
+  findBestAvailablePlayerForSlot,
+  findBestEmptySlotForPlayer,
   getV4StyleProfile,
   intensityTier,
   lineToneForPosition,
@@ -50,9 +53,9 @@ type DragSource = { kind: "slot"; index: number } | { kind: "player"; id: Id } |
 type SquadFilter = "all" | "available" | "DEF" | "MID" | "ATT";
 
 function suggestTacticName(formation: string, style: string | null, mentality: number): string {
+  if (style) return `${formation} ${style}`.slice(0, 32);
   const m = mentalityName(mentality);
-  if (style) return `${formation} ${style} ${m}`.slice(0, 28);
-  return `${formation} ${m}`.slice(0, 28);
+  return `${formation} ${m}`.slice(0, 32);
 }
 
 /** Compact radial condition ring + exact numeric % (replaces opaque binary green heart). */
@@ -142,9 +145,32 @@ export default function TacticsV4Screen({
   const [activeSavedName, setActiveSavedName] = useState<string | null>(null);
   const [benchPickPlayer, setBenchPickPlayer] = useState<Id | null>(null);
   const [benchPickSlot, setBenchPickSlot] = useState<number | null>(null);
+  const [actionCue, setActionCue] = useState<string | null>(null);
+  const [flashSlot, setFlashSlot] = useState<number | null>(null);
 
   const draggingRef = useRef(false);
   const squadScrollRef = useRef<HTMLDivElement | null>(null);
+  const cueTimerRef = useRef<number | null>(null);
+  const flashTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (cueTimerRef.current !== null) window.clearTimeout(cueTimerRef.current);
+      if (flashTimerRef.current !== null) window.clearTimeout(flashTimerRef.current);
+    };
+  }, []);
+
+  const showCue = (msg: string) => {
+    setActionCue(msg);
+    if (cueTimerRef.current !== null) window.clearTimeout(cueTimerRef.current);
+    cueTimerRef.current = window.setTimeout(() => setActionCue(null), 3200);
+  };
+
+  const pulseSlot = (slotIdx: number) => {
+    setFlashSlot(slotIdx);
+    if (flashTimerRef.current !== null) window.clearTimeout(flashTimerRef.current);
+    flashTimerRef.current = window.setTimeout(() => setFlashSlot(null), 900);
+  };
 
   const pitchPhase: "ip" | "oop" = activePhase === "oop" ? "oop" : "ip";
   const byId = useMemo(() => new Map(squad.map((p) => [p.id, p])), [squad]);
@@ -501,6 +527,123 @@ export default function TacticsV4Screen({
     clearDragState();
   };
 
+  // One-shot global Hungarian Quick Pick (does NOT silently toggle Auto: ON)
+  const handleQuickPick = () => {
+    if (disabled || !editable) return;
+    const plansWithOop = view.slots.map((_, k) => ({
+      role: tactic.plans[k]?.role ?? (catalogue.defaults.find(([pos]) => pos === view.slots[k].position)?.[1] ?? "central_defender"),
+      oop_role: oopRoleOf(k),
+    }));
+    const picked = computeBestLineupAndBench(
+      view.slots,
+      plansWithOop,
+      squad,
+      view.role_ratings,
+      BENCH_SIZE,
+      view.fit,
+    );
+    setSelectedSlot(null);
+    onCommit({
+      ...tactic,
+      auto_select: false,
+      lineup: picked.lineup,
+      bench: picked.bench,
+    });
+    showCue("Quick Pick applied — strongest natural XI & balanced bench");
+  };
+
+  // Right-click a Pitch Card or Starting XI Row:
+  //   - Filled -> empties that slot
+  //   - Already Empty -> fills with best available sub or reserve
+  const handleRightClickSlot = (slotIdx: number, e: React.MouseEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    if (disabled || !editable) return;
+
+    const slot = view.slots[slotIdx];
+    if (!slot) return;
+    const spot = spotLabel(slot.x, slot.y, slot.position);
+    const currentPid = lineup[slotIdx] ?? null;
+
+    if (currentPid !== null) {
+      const currentPlayer = byId.get(currentPid);
+      const lastName = currentPlayer ? currentPlayer.name.split(" ").slice(-1)[0] : "player";
+      onSetSlot(slotIdx, null);
+      pulseSlot(slotIdx);
+      showCue(`Cleared ${spot} (${lastName})`);
+      return;
+    }
+
+    // Bonus #2: Right-click already-empty slot -> auto-fill with best available sub or reserve
+    const plansWithOop = view.slots.map((_, k) => ({
+      role: tactic.plans[k]?.role ?? (catalogue.defaults.find(([pos]) => pos === view.slots[k].position)?.[1] ?? "central_defender"),
+      oop_role: oopRoleOf(k),
+    }));
+    const best = findBestAvailablePlayerForSlot(
+      slotIdx,
+      view.slots,
+      lineup,
+      plansWithOop,
+      squad,
+      view.role_ratings,
+      view.fit,
+    );
+    if (!best) {
+      showCue(`No suitable available player for ${spot}`);
+      return;
+    }
+    const lastName = best.player.name.split(" ").slice(-1)[0];
+    onSetSlot(slotIdx, best.player.id);
+    pulseSlot(slotIdx);
+    showCue(`Filled ${spot} with ${lastName} (${best.suitability.score}%)`);
+  };
+
+  // Right-click a Substitute or Reserve (Bonus #1) row -> fills the most suitable empty XI slot
+  const handleRightClickCandidate = (player: SquadRow, e: React.MouseEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    if (disabled || !editable) return;
+
+    const lastName = player.name.split(" ").slice(-1)[0];
+    if (player.injury_days > 0 || player.suspended > 0 || player.loaned_to) {
+      showCue(`${lastName} is unavailable`);
+      return;
+    }
+
+    const hasAnyEmpty = view.slots.some((_, k) => lineup[k] === null || lineup[k] === undefined);
+    if (!hasAnyEmpty) {
+      showCue("Starting XI is full — right-click a starter to vacate a slot");
+      return;
+    }
+
+    const plansWithOop = view.slots.map((_, k) => ({
+      role: tactic.plans[k]?.role ?? (catalogue.defaults.find(([pos]) => pos === view.slots[k].position)?.[1] ?? "central_defender"),
+      oop_role: oopRoleOf(k),
+    }));
+    const match = findBestEmptySlotForPlayer(
+      player,
+      view.slots,
+      lineup,
+      plansWithOop,
+      view.role_ratings,
+      view.fit,
+    );
+    if (!match) {
+      showCue(
+        player.position === "GK"
+          ? `No empty GK slot for ${lastName}`
+          : `No empty outfield slot for ${lastName}`,
+      );
+      return;
+    }
+
+    const targetSlot = view.slots[match.slotIndex];
+    const spot = spotLabel(targetSlot.x, targetSlot.y, targetSlot.position);
+    onSetSlot(match.slotIndex, player.id);
+    pulseSlot(match.slotIndex);
+    showCue(`Placed ${lastName} into ${spot} (${match.suitability.score}%)`);
+  };
+
   const boardRoles = slots.map((_, k) =>
     roleEntryOf(pitchPhase === "ip" ? tactic.plans[k]?.role : oopRoleOf(k)),
   );
@@ -619,7 +762,7 @@ export default function TacticsV4Screen({
                 );
               })
             ) : (
-              <div className="v4t-slot-chip is-active">
+              <div className="v4t-slot-chip is-active is-static">
                 <span className="v4t-slot-num">1</span>
                 <span className="v4t-slot-name">{suggestedName}</span>
               </div>
@@ -681,6 +824,7 @@ export default function TacticsV4Screen({
 
           <button
             type="button"
+            data-testid="v4t-status-btn"
             className={`v4t-status-btn ${totalIssues > 0 ? "has-warn" : "is-ok"}`}
             onClick={onOpenAnalysis}
             title={
@@ -1158,17 +1302,19 @@ export default function TacticsV4Screen({
                   return (
                     <div
                       key={i}
+                      data-testid={`v4t-pitch-slot-${i}`}
                       className={`v4t-token ${canDrag ? "can-drag" : ""} ${!p ? "is-empty" : ""} ${
                         isMismatch ? "is-mismatch" : ""
                       } ${isSelected ? "is-selected" : ""} ${isDropTarget ? "is-drop-target" : ""} ${
                         isDraggingMe ? "is-dragging" : ""
-                      }`}
+                      } ${flashSlot === i ? "is-flashed" : ""}`}
                       style={{ left: `${pos.left}%`, top: `${pos.top}%` }}
                       draggable={canDrag}
                       onClick={() => {
                         if (draggingRef.current) return;
                         setSelectedSlot((cur) => (cur === i ? null : i));
                       }}
+                      onContextMenu={(e) => handleRightClickSlot(i, e)}
                       onDragStart={(e) => {
                         if (!canDrag) return;
                         draggingRef.current = true;
@@ -1196,12 +1342,12 @@ export default function TacticsV4Screen({
                       onDrop={(e) => handleDropOnPitchSlot(i, e)}
                       title={
                         p
-                          ? `${p.name} (${p.position}) · ${rEntry?.name ?? rCode} · Fit ${suit.score}% (${suit.label})`
-                          : `Empty ${spotLabel(s.x, s.y, s.position)} slot — drop or click to pick`
+                          ? `${p.name} (${p.position}) · ${rEntry?.name ?? rCode} · Fit ${suit.score}% (${suit.label}) · Right-click to clear`
+                          : `Empty ${spotLabel(s.x, s.y, s.position)} slot — right-click to auto-fill, or drop/click to pick`
                       }
                     >
                       <div className="v4t-jersey-wrap">
-                        <MiniJersey gk={s.position === "GK"} number={p?.number ?? i + 1} empty={!p} kit={kit} size={42} />
+                        <MiniJersey gk={s.position === "GK"} number={p?.number ?? i + 1} empty={!p} kit={kit} size={38} />
                         {p && (
                           <span
                             className={`v4t-fit-badge tier-${suit.tier}`}
@@ -1275,7 +1421,7 @@ export default function TacticsV4Screen({
                   )}
                 </div>
                 <span className="v4t-pitch-hint">
-                  Click card to match squad · Click role or name to edit · Drag to swap
+                  Right-click starter to clear · Right-click sub, reserve or empty slot to fill · Drag to swap
                 </span>
               </div>
             </div>
@@ -1288,11 +1434,12 @@ export default function TacticsV4Screen({
             <div className="v4t-squad-head-top">
               <div className="v4t-squad-title-wrap">
                 <h3>Squad Selection</h3>
-                <span className="v4t-xi-count">{filledXiCount}/11 XI</span>
+                <span className="v4t-xi-count" data-testid="v4t-xi-count">{filledXiCount}/11 XI</span>
               </div>
               <div className="v4t-squad-actions">
                 <button
                   type="button"
+                  data-testid="v4t-auto-pick"
                   className={`v4t-sq-act ${tactic.auto_select ? "is-on" : ""}`}
                   disabled={disabled}
                   onClick={() =>
@@ -1309,10 +1456,11 @@ export default function TacticsV4Screen({
                 </button>
                 <button
                   type="button"
+                  data-testid="v4t-quick-pick"
                   className="v4t-sq-act is-primary"
                   disabled={disabled}
-                  onClick={() => onCommit({ ...tactic, auto_select: true, lineup: [], bench: [] })}
-                  title="Pick the strongest available XI immediately"
+                  onClick={handleQuickPick}
+                  title="One-shot pick of the strongest natural XI & balanced bench"
                 >
                   Quick Pick
                 </button>
@@ -1320,14 +1468,15 @@ export default function TacticsV4Screen({
                   type="button"
                   className="v4t-sq-act"
                   disabled={disabled}
-                  onClick={() =>
+                  onClick={() => {
                     onCommit({
                       ...tactic,
                       auto_select: false,
                       lineup: view.slots.map(() => null),
                       bench: [],
-                    })
-                  }
+                    });
+                    showCue("Cleared Starting XI & bench");
+                  }}
                   title="Clear all starting slots"
                 >
                   Clear XI
@@ -1387,6 +1536,11 @@ export default function TacticsV4Screen({
                 </div>
               </div>
             )}
+            {actionCue && (
+              <div className="v4t-action-cue" role="status" data-testid="v4t-action-cue">
+                <span>{actionCue}</span>
+              </div>
+            )}
           </div>
 
           <div
@@ -1429,12 +1583,12 @@ export default function TacticsV4Screen({
 
             <table className="v4t-table">
               <colgroup>
-                <col style={{ width: "84px" }} />
-                <col style={{ width: "40px" }} />
+                <col style={{ width: "76px" }} />
+                <col style={{ width: "38px" }} />
                 <col />
-                <col style={{ width: "56px" }} />
                 <col style={{ width: "54px" }} />
-                <col style={{ width: "36px" }} />
+                <col style={{ width: "52px" }} />
+                <col style={{ width: "32px" }} />
               </colgroup>
               <thead>
                 <tr>
@@ -1506,9 +1660,12 @@ export default function TacticsV4Screen({
                   return (
                     <tr
                       key={`xi-${idx}`}
+                      data-testid={`v4t-xi-row-${idx}`}
                       className={`v4t-row is-xi ${!p ? "is-empty" : ""} ${isMismatch ? "is-mismatch" : ""} ${
                         isSel ? "is-selected" : ""
-                      } ${unavail ? "is-unavail" : ""} ${hoverSlot === idx ? "is-drop-target" : ""}`}
+                      } ${unavail ? "is-unavail" : ""} ${hoverSlot === idx ? "is-drop-target" : ""} ${
+                        flashSlot === idx ? "is-flashed" : ""
+                      }`}
                       onClick={() => {
                         if (selectedSlot !== null && selectedSlot !== idx && editable && !disabled) {
                           onSwapSlots(selectedSlot, idx);
@@ -1517,6 +1674,12 @@ export default function TacticsV4Screen({
                           setSelectedSlot(isSel ? null : idx);
                         }
                       }}
+                      onContextMenu={(e) => handleRightClickSlot(idx, e)}
+                      title={
+                        p
+                          ? `${p.name} · Right-click to clear ${spotCode}`
+                          : `Empty ${spotCode} · Right-click to auto-fill with best available player`
+                      }
                       onDragOver={(e) => {
                         e.preventDefault();
                         if (hoverSlot !== idx) setHoverSlot(idx);
@@ -1626,6 +1789,7 @@ export default function TacticsV4Screen({
                   return (
                     <tr
                       key={`sub-${bi}`}
+                      data-testid={`v4t-sub-row-${bi}`}
                       className={`v4t-row is-sub ${unavail ? "is-unavail" : ""} ${
                         targetSuit && targetSuit.score >= 80 ? "is-recommended" : ""
                       } ${hoverBench === bi ? "is-drop-target" : ""}`}
@@ -1635,6 +1799,14 @@ export default function TacticsV4Screen({
                           setSelectedSlot(null);
                         }
                       }}
+                      onContextMenu={(e) => {
+                        if (p) handleRightClickCandidate(p, e);
+                      }}
+                      title={
+                        p
+                          ? `${p.name} · Right-click to place into best empty XI role`
+                          : `Empty substitute slot S${bi + 1}`
+                      }
                       onDragOver={(e) => {
                         e.preventDefault();
                         if (hoverBench !== bi) setHoverBench(bi);
@@ -1662,14 +1834,16 @@ export default function TacticsV4Screen({
                           {selectedSlot !== null && p && editable && !disabled && !unavail && (
                             <button
                               type="button"
-                              className="v4t-swap-inline"
+                              className="v4t-swap-icon"
+                              aria-label={`Swap ${p.name} into selected slot`}
+                              title={`Swap ${p.name} into selected slot`}
                               onClick={(e) => {
                                 e.stopPropagation();
                                 onSetSlot(selectedSlot, p.id);
                                 setSelectedSlot(null);
                               }}
                             >
-                              Swap
+                              ⇄
                             </button>
                           )}
                         </div>
@@ -1785,6 +1959,7 @@ export default function TacticsV4Screen({
                   return (
                     <tr
                       key={`res-${p.id}`}
+                      data-testid={`v4t-res-row-${p.id}`}
                       className={`v4t-row is-res ${unavail ? "is-unavail" : ""} ${
                         targetSuit && targetSuit.score >= 80 ? "is-recommended" : ""
                       }`}
@@ -1794,20 +1969,24 @@ export default function TacticsV4Screen({
                           setSelectedSlot(null);
                         }
                       }}
+                      onContextMenu={(e) => handleRightClickCandidate(p, e)}
+                      title={`${p.name} · Right-click to place into best empty XI role`}
                     >
                       <td>
                         <div className="v4t-pos-cell">
                           {selectedSlot !== null && editable && !disabled && !unavail ? (
                             <button
                               type="button"
-                              className="v4t-swap-inline"
+                              className="v4t-swap-icon"
+                              aria-label={`Assign ${p.name} to selected slot`}
+                              title={`Assign ${p.name} to selected slot`}
                               onClick={(e) => {
                                 e.stopPropagation();
                                 onSetSlot(selectedSlot, p.id);
                                 setSelectedSlot(null);
                               }}
                             >
-                              Pick
+                              ⇄
                             </button>
                           ) : editable && !disabled && !unavail ? (
                             <button
