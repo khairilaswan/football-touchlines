@@ -584,6 +584,7 @@ fn pressing(ctx: &Ctx, d: &MatchDetail) -> Vec<Panel> {
         ActionKind::Interception => "interception",
         ActionKind::Foul => "foul",
         ActionKind::Clearance => "clearance",
+        ActionKind::Recovery => "recovery",
     };
     let dots: Vec<Dot> = d
         .actions
@@ -617,6 +618,7 @@ fn pressing(ctx: &Ctx, d: &MatchDetail) -> Vec<Panel> {
                     ("tackle".into(), "Tackle".into()),
                     ("interception".into(), "Interception".into()),
                     ("clearance".into(), "Clearance".into()),
+                    ("recovery".into(), "Recovery".into()),
                     ("foul".into(), "Foul".into()),
                 ],
             },

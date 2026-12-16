@@ -447,7 +447,7 @@ function Pitch({ c, onClip }: { c: Extract<Chart, { type: "pitch" }>; onClip?: (
         );
       }
       case "dots": {
-        const kc: Record<string, string> = { tackle: "var(--an-us)", interception: "var(--an-good)", clearance: "#ffffff", foul: "var(--negative)" };
+        const kc: Record<string, string> = { tackle: "var(--an-us)", interception: "var(--an-good)", clearance: "#ffffff", recovery: "#8fa3b8", foul: "var(--negative)" };
         return (
           <g key={i}>
             {l.dots.map((d, k) => (
@@ -458,7 +458,7 @@ function Pitch({ c, onClip }: { c: Extract<Chart, { type: "pitch" }>; onClip?: (
       }
     }
   };
-  const legendColour: Record<string, string> = { goal: "var(--an-us)", saved: "#c9ccd1", missed: "transparent", tackle: "var(--an-us)", interception: "var(--an-good)", clearance: "#ffffff", foul: "var(--negative)" };
+  const legendColour: Record<string, string> = { goal: "var(--an-us)", saved: "#c9ccd1", missed: "transparent", tackle: "var(--an-us)", interception: "var(--an-good)", clearance: "#ffffff", recovery: "#8fa3b8", foul: "var(--negative)" };
   return (
     <div className="an-chart">
       <svg viewBox={`${vx} -3 ${vw} ${PW + 6}`} className="an-svg an-pitch">

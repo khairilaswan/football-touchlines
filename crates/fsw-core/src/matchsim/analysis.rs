@@ -105,6 +105,9 @@ pub struct PlayerAnalysis {
     pub fouls: u16,
     #[serde(default)]
     pub clearances: u16,
+    /// Lost passes won without cutting them out (see `ActionKind::Recovery`).
+    #[serde(default)]
+    pub recoveries: u16,
     #[serde(skip)]
     pub(crate) sums: [f32; 6],
     /// Last sampled position in metres and whether he was sprinting.
@@ -137,9 +140,13 @@ pub struct MinuteMark {
 #[serde(rename_all = "snake_case")]
 pub enum ActionKind {
     Tackle,
+    /// A pass cut out on its way to its man, below head height.
     Interception,
     Foul,
     Clearance,
+    /// A lost pass won some other way: headed away, picked up after it had
+    /// run past its man or died, or blocked as it left the boot.
+    Recovery,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]

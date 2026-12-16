@@ -495,6 +495,12 @@ crate::knobs! {
     /// How much looser the ball sits on a player after a heavy touch he
     /// keeps, until he has it under control.
     HEAVY_LOOSE: f32 = 0.35;
+    /// How much likelier a touch is to be unclean when the ball is met at
+    /// full stretch (a leg out, 1 m off him) rather than on his body.
+    TOUCH_STRETCH: f32 = 0.25;
+    /// How much likelier an unclean touch at full stretch gets away from
+    /// him altogether: a poke, not a touch.
+    LOOSE_STRETCH: f32 = 0.7;
     /// Seconds a typical top-flight player (decisions and anticipation
     /// about 70) takes to read his options once the ball is his, facing
     /// up the pitch with a team-mate free: the look he still needs after
@@ -1926,6 +1932,10 @@ impl Engine {
             }
             ActionKind::Foul => pa.fouls += 1,
             ActionKind::Clearance => pa.clearances += 1,
+            ActionKind::Recovery => {
+                pa.recoveries += 1;
+                pa.poss_won += 1;
+            }
         }
     }
 
@@ -3271,7 +3281,6 @@ impl Engine {
             // man, or it drops into a duel.
             keep *= if long { LONG_BALL() } else { LOFT_READ() };
         }
-        let pace = (9.0 + 0.2 * d).min(15.0);
         for o in self.on_pitch(1 - team) {
             let op = self.pos(o);
             let p = if lofted {
@@ -3294,9 +3303,12 @@ impl Engine {
                 let lapse = 0.15 * (0.6 - self.attr(o, |a| a.concentration)).max(0.0) * (self.clock / (90.0 * 60.0)).min(1.2);
                 let react = (0.39 + lapse).max(0.15);
                 let mut margin = f32::MAX;
+                // The ball's own time to each point of its way, as it
+                // will really roll (it was once read at a pace no pass of
+                // his has, so he saw lanes as shut sooner than they shut).
                 for s in [0.15f32, 0.3, 0.45, 0.6, 0.75, 0.9] {
                     let at = (from.0 + (target.0 - from.0) * s, from.1 + (target.1 - from.1) * s);
-                    margin = margin.min(react + (dist(op, at) - 0.9).max(0.0) / sp - d * s / pace);
+                    margin = margin.min(react + (dist(op, at) - 0.9).max(0.0) / sp - self.ground_time_to(team, d, d * s));
                 }
                 // A man standing right in the way simply blocks it.
                 let (lane, t) = segment_distance(op, from, target);

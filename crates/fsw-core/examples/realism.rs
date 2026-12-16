@@ -73,6 +73,13 @@ fn play(hs: &TeamSheet, as_: &TeamSheet, seed: u64, var: bool) -> Side {
 }
 
 fn main() {
+    if let Ok(k) = std::env::var("KNOBS") {
+        for kv in k.split(',').filter(|s| !s.is_empty()) {
+            let (key, v) = kv.split_once('=').unwrap();
+            let r = fsw_core::tuning::set(key, v.parse().unwrap());
+            eprintln!("knob {key} -> {r:?}");
+        }
+    }
     let n: usize = std::env::args().nth(1).and_then(|s| s.parse().ok()).unwrap_or(48);
     let tier: u8 = std::env::args().nth(2).and_then(|s| s.parse().ok()).unwrap_or(1);
     let effort = std::env::var("EFFORT").is_ok();
@@ -137,6 +144,13 @@ fn main() {
             t.report.per_match(t.report.interceptions),
             t.report.per_match(t.report.clearances),
             100.0 * t.report.long_balls_completed / t.report.long_balls.max(1.0)
+        );
+        println!(
+            "per match: lost passes won by recoveries {:.1} (headed, loose or blocked), throw-ins {:.1}, goal kicks {:.1}, ball in play {:.1} min",
+            t.report.per_match(t.report.recoveries),
+            t.report.per_match(t.report.throw_ins),
+            t.report.per_match(t.report.goal_kicks),
+            t.report.per_match(t.report.live_minutes)
         );
         match &base {
             None => base = Some(t),

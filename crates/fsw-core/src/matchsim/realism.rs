@@ -38,7 +38,13 @@ pub struct RealismReport {
     pub offsides: f64,
     pub tackles: f64,
     pub interceptions: f64,
+    /// Lost passes won without being cut out (headed, loose, blocked).
+    pub recoveries: f64,
     pub clearances: f64,
+    pub throw_ins: f64,
+    pub goal_kicks: f64,
+    /// Minutes with the ball in play, from the replay.
+    pub live_minutes: f64,
     pub high_turnovers: f64,
     /// Spells on the ball (open play and restarts), both sides.
     pub possessions: f64,
@@ -142,7 +148,11 @@ impl RealismReport {
             offsides,
             tackles,
             interceptions,
+            recoveries,
             clearances,
+            throw_ins,
+            goal_kicks,
+            live_minutes,
             high_turnovers,
             possessions,
             set_piece_goals,
@@ -253,6 +263,13 @@ pub fn measure(o: &MatchOutcome, home: &TeamSheet, away: &TeamSheet) -> RealismR
         r.tackles += f64::from(s.tackles);
     }
     r.goals = f64::from(o.home_goals) + f64::from(o.away_goals);
+    for n in &o.notes {
+        match n.kind {
+            crate::matchsim::engine::NoteKind::ThrowIn { .. } => r.throw_ins += 1.0,
+            crate::matchsim::engine::NoteKind::GoalKick { .. } => r.goal_kicks += 1.0,
+            _ => {}
+        }
+    }
     let (l, w) = o.replay.as_ref().map(|x| (x.pitch_length, x.pitch_width)).unwrap_or((105.0, 68.0));
     if let Some(an) = &o.analysis {
         for t in &an.teams {
@@ -284,6 +301,7 @@ pub fn measure(o: &MatchOutcome, home: &TeamSheet, away: &TeamSheet) -> RealismR
         for a in &an.actions {
             match a.kind {
                 crate::matchsim::analysis::ActionKind::Interception => r.interceptions += 1.0,
+                crate::matchsim::analysis::ActionKind::Recovery => r.recoveries += 1.0,
                 crate::matchsim::analysis::ActionKind::Clearance => r.clearances += 1.0,
                 _ => {}
             }
@@ -368,6 +386,9 @@ fn movement(r: &mut RealismReport, rep: &super::Replay, home: &TeamSheet, away: 
                 still_ball >= 10
             }
         };
+        if !dead {
+            r.live_minutes += 1.0 / fps / 60.0;
+        }
         let side = match state {
             Some(s) if s & 3 != 2 => Some(usize::from((s >> 2) & 1)),
             Some(_) => poss,
