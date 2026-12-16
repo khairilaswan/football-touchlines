@@ -484,6 +484,9 @@ pub struct Career {
     pub seat: Seat,
     pub date: Date,
     pub seed: u64,
+    /// Unique identifier for this career save so UI caches (like assistant chat) never bleed across saves.
+    #[serde(default)]
+    pub career_uid: u64,
     pub season: Season,
     pub clubs: BTreeMap<Id, ClubState>,
     pub players: BTreeMap<Id, PlayerState>,
@@ -776,12 +779,18 @@ pub fn new_career(world: &mut World, club_id: Id, seat: Seat) -> Result<Career, 
     roles::validate(world, club_id, &seat)?;
     let date = world.meta.current_date.unwrap_or(world.meta.start_date);
     let seed = world.meta.seed ^ hash_str(&format!("career-{club_id}"));
+    let now_nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos() as u64)
+        .unwrap_or(0);
+    let career_uid = seed ^ now_nanos.wrapping_mul(0x9E37_79B9_7F4A_7C15);
     let mut career = Career {
         version: CAREER_VERSION,
         club_id,
         seat,
         date,
         seed,
+        career_uid,
         season: Season {
             year: date.year,
             fixtures: Vec::new(),
@@ -904,6 +913,7 @@ pub fn new_career(world: &mut World, club_id: Id, seat: Seat) -> Result<Career, 
         career.message("Board", "Welcome", body);
     }
     roles::on_start(world, &mut career);
+    extra::jobs::seed_initial_vacancies(world, &mut career);
     if seat.manager {
         agenda::schedule_milestone_press(&mut career, format!("New appointment press conference — {club_name}"), 1);
     }

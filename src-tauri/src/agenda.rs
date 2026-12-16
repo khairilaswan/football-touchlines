@@ -287,3 +287,22 @@ pub(crate) fn agenda_next(
     }
     Ok(out)
 }
+
+/// Fast-forwards directly to a selected diary date & minute, optionally letting staff cover intervening meetings.
+#[tauri::command(async)]
+pub(crate) fn agenda_fast_forward_to(
+    app: tauri::AppHandle,
+    state: State<AppState>,
+    target_date: Date,
+    target_minute: u16,
+    delegate_intervening: bool,
+) -> Result<Stepped, String> {
+    let out = with_career(&state, |w, c, pack| {
+        let step = agenda::fast_forward_to(w, c, pack, target_date, target_minute, delegate_intervening);
+        Ok(Stepped { step, header: view::header(w, c) })
+    })?;
+    if matches!(out.step, Step::Day { ref stop } if !matches!(stop, Stop::MatchDay { .. })) {
+        crate::saves::tick(&app, false)?;
+    }
+    Ok(out)
+}

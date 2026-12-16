@@ -285,6 +285,7 @@ export interface FixtureRow {
 }
 
 export interface CareerHeader {
+  career_uid?: string;
   date: string;
   weekday: number;
   season: number;

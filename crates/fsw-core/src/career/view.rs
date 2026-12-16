@@ -55,6 +55,7 @@ pub struct FixtureRow {
 
 #[derive(Debug, Clone, Serialize)]
 pub struct CareerHeader {
+    pub career_uid: String,
     pub date: Date,
     pub weekday: u8,
     pub season: i32,
@@ -452,6 +453,7 @@ pub fn header(world: &World, career: &Career) -> CareerHeader {
     let cs = &career.clubs[&club.id];
     let next = career.next_fixture();
     CareerHeader {
+        career_uid: format!("{:016x}", if career.career_uid != 0 { career.career_uid } else { career.seed }),
         date: career.date,
         weekday: career.date.weekday(),
         season: career.season.year,

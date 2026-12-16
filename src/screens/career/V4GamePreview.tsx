@@ -97,6 +97,10 @@ import {
 import type { Tab } from "./CareerScreen";
 import { backdropForTab } from "./v4BroadcastHelpers";
 import { TOPBAR_SAFETY_GAP, computeVisiblePillarCount, estimatePillarWidth } from "./v3TopBarLayout";
+import JobSecurityView from "../../pages/JobSecurityView";
+import DynamicsPanel from "../../dynamics/DynamicsPanel";
+import YouthCompsView from "../../pages/YouthCompsView";
+import { SAMPLE_DYNAMICS_VIEW, SAMPLE_JOB_SECURITY_VIEW, SAMPLE_YOUTH_COMPS_HUB } from "./ft10PreviewData";
 
 const PREVIEW_SESSIONS: SessionInfo[] = [
   { session: "rest", name: "Rest", description: "No training. Players recover at the normal rate.", load: HOURLY_LOAD_MAP.rest, units: [] },
@@ -577,9 +581,19 @@ export default function V4GamePreview({ onBackToThemeLab }: { onBackToThemeLab: 
   const [tab, setTab] = useState<Tab>(
     initialV4Tab === "tactics" ? "tactics" : initialV4Tab === "location" ? "location" : "home",
   );
-  const [previewMode, setPreviewMode] = useState<"portal" | "location" | "tactics" | "diary" | "routines" | "training" | "headers">(
-    initialV4Tab === "tactics" ? "tactics" : initialV4Tab === "location" ? "location" : "portal",
+  const [previewMode, setPreviewMode] = useState<
+    "portal" | "location" | "tactics" | "diary" | "routines" | "training" | "headers" | "jobsecurity" | "dynamics" | "youthcomps"
+  >(
+    initialV4Tab === "tactics" ||
+      initialV4Tab === "location" ||
+      initialV4Tab === "diary" ||
+      initialV4Tab === "jobsecurity" ||
+      initialV4Tab === "dynamics" ||
+      initialV4Tab === "youthcomps"
+      ? initialV4Tab
+      : "portal",
   );
+  const [jobSecurityData, setJobSecurityData] = useState(SAMPLE_JOB_SECURITY_VIEW);
   const [tacticsPreview, setTacticsPreview] = useState(() => createInitialV4TacticsPreviewState());
   const [tacticsSubTab, setTacticsSubTab] = useState<string>("overview");
   const [locationPreview, setLocationPreview] = useState(() => createInitialLocationPreviewState());
@@ -642,6 +656,9 @@ export default function V4GamePreview({ onBackToThemeLab }: { onBackToThemeLab: 
       { key: "training", label: "Squad Schedule", active: previewMode === "training", run: () => { setTab("training"); setPreviewMode("training"); } },
       { key: "squad", label: "Squad", active: previewMode === "portal" && tab === "squad", run: () => { setTab("squad"); setPreviewMode("portal"); } },
       { key: "diary", label: "Personal Diary", active: previewMode === "diary", run: () => setPreviewMode("diary") },
+      { key: "jobsecurity", label: "Job Security", active: previewMode === "jobsecurity", run: () => setPreviewMode("jobsecurity") },
+      { key: "dynamics", label: "Dynamics", active: previewMode === "dynamics", run: () => setPreviewMode("dynamics") },
+      { key: "youthcomps", label: "Youth Comps", active: previewMode === "youthcomps", run: () => setPreviewMode("youthcomps") },
       { key: "routines", label: "Routines", active: previewMode === "routines", run: () => setPreviewMode("routines") },
       { key: "headers", label: "Entity Headers", active: previewMode === "headers", run: () => setPreviewMode("headers") },
     ],
@@ -1721,7 +1738,43 @@ export default function V4GamePreview({ onBackToThemeLab }: { onBackToThemeLab: 
                     setToast(`Moved "${entry.title}" to ${formatClockMin(nextMinute)}`);
                   }}
                   onOpen={(entry) => setToast(`${entry.title} (${entry.date} ${formatClockMin(entry.minute ?? 14 * 60)})`)}
+                  onFastForward={(target, delegateIntervening) => {
+                    setToast(
+                      `Fast-forwarded to ${target.date} ${formatClockMin(target.minute)} (${delegateIntervening ? "assistant covered earlier meetings" : "paused at first meeting"})`,
+                    );
+                  }}
                 />
+              ) : previewMode === "jobsecurity" ? (
+                <div className="panel page-panel">
+                  <header className="page-head">
+                    <h2 className="screen-title">Job Centre · Job Security</h2>
+                    <p className="muted">Worldwide manager job security, club ratings, league form and live vacancies.</p>
+                  </header>
+                  <JobSecurityView
+                    initialData={jobSecurityData}
+                    onApply={(clubId) => {
+                      setJobSecurityData((prev) => ({
+                        ...prev,
+                        rows: prev.rows.map((r) => (r.club_id === clubId ? { ...r, applied: true } : r)),
+                      }));
+                      setToast("Application submitted to club board.");
+                    }}
+                  />
+                </div>
+              ) : previewMode === "dynamics" ? (
+                <DynamicsPanel
+                  refresh={0}
+                  onChange={() => {}}
+                  initialData={SAMPLE_DYNAMICS_VIEW}
+                />
+              ) : previewMode === "youthcomps" ? (
+                <div className="panel page-panel">
+                  <header className="page-head">
+                    <h2 className="screen-title">Youth Competitions</h2>
+                    <p className="muted">Broadcast V4 Youth Competitions Hub — standings, fixtures, results and academy stat leaders.</p>
+                  </header>
+                  <YouthCompsView mode="mine" initialData={SAMPLE_YOUTH_COMPS_HUB} />
+                </div>
               ) : previewMode === "routines" ? (
                 <RoutineSetup
                   view={previewAgendaView}

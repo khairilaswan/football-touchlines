@@ -153,3 +153,16 @@ pub(crate) fn assistant_set_prefs(state: State<AppState>, ai: State<AiState>, pr
     })?;
     Ok(AssistantPrefs { light_now: light(&ai, &prefs), prefs })
 }
+
+#[tauri::command(async)]
+pub(crate) fn assistant_log(state: State<AppState>) -> Result<Vec<doing::SavedChatLine>, String> {
+    with_career(&state, |_, c, _| Ok(c.assistant.chat_log.clone()))
+}
+
+#[tauri::command(async)]
+pub(crate) fn assistant_set_log(state: State<AppState>, lines: Vec<doing::SavedChatLine>) -> Result<(), String> {
+    with_career(&state, |_, c, _| {
+        doing::set_chat_log(c, lines);
+        Ok(())
+    })
+}

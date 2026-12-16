@@ -17,6 +17,8 @@ import { NationLink, openPage, takePageArgs } from "../intl/NationLink";
 import { MatchLink } from "../ui/MatchLink";
 import Flag from "../intl/Flag";
 import Crest from "../components/Crest";
+import JobSecurityView from "./JobSecurityView";
+import YouthCompsView, { type YouthCompsMode } from "./YouthCompsView";
 
 /** The same seed for a nation's crest wherever it is drawn. */
 function crestSeed(code: string): number {
@@ -166,7 +168,30 @@ export default function PagePanel({ pageKey, refresh, onChange }: { pageKey: str
         </p>
       )}
       {error && <p className="error">{error}</p>}
-      <div className="page-blocks">{current?.blocks.map((b, i) => <BlockView key={`${current.key}-${i}`} block={b} press={press} busy={busy} />)}</div>
+      {pageKey === "jobs" && current?.key === "watch" ? (
+        <JobSecurityView
+          refresh={refresh}
+          busy={busy}
+          onApply={async (clubId) => {
+            setBusy(true);
+            setError(null);
+            try {
+              const r = await pagesApi.act("jobs", "apply", { club: clubId }, view);
+              setPage(r.page);
+              setMessage(r.message);
+              await onChange();
+            } catch (e) {
+              setError(String(e));
+            } finally {
+              setBusy(false);
+            }
+          }}
+        />
+      ) : pageKey === "youth_comps" && (current?.key === "mine" || current?.key === "all" || current?.key === "intl" || current?.key === "roll") ? (
+        <YouthCompsView refresh={refresh} mode={current.key as YouthCompsMode} />
+      ) : (
+        <div className="page-blocks">{current?.blocks.map((b, i) => <BlockView key={`${current.key}-${i}`} block={b} press={press} busy={busy} />)}</div>
+      )}
       {chat && (
         <ChatDialog
           kind={chat}

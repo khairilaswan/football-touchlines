@@ -860,6 +860,57 @@ pub fn delegated(career: &Career, duty: Duty) -> bool {
     sets(career, duty) && holder(career, duty) != Holder::Me
 }
 
+/// Returns whether mentoring is currently delegated to staff and the assigned staff label.
+pub fn mentoring_delegate_info(world: &World, career: &Career) -> (bool, Option<String>) {
+    if !delegated(career, Duty::Mentoring) {
+        return (false, None);
+    }
+    let h = holder(career, Duty::Mentoring);
+    let name = holder_name(world, career, h);
+    let role = holder_role(world, h);
+    let label = if role.is_empty() { name } else { format!("{name} ({role})") };
+    (true, Some(label))
+}
+
+/// Toggles delegation of `Duty::Mentoring` between the user and the best eligible staff member.
+pub fn set_mentoring_delegate(world: &World, career: &mut Career, on: bool) -> Result<String, String> {
+    ensure(world, career);
+    if !sets(career, Duty::Mentoring) {
+        return Err("Your role does not control mentoring responsibilities.".into());
+    }
+    if on {
+        let mut best_staff: Option<(u8, Holder)> = None;
+        for h in candidates(world, career, Duty::Mentoring) {
+            if let Holder::Staff { .. } = h {
+                let score = competence(world, career, Duty::Mentoring, h).unwrap_or(1);
+                if best_staff.map(|(s, _)| score > s).unwrap_or(true) {
+                    best_staff = Some((score, h));
+                }
+            }
+        }
+        let Some((_, picked)) = best_staff else {
+            return Err("No eligible coaching staff available to take over mentoring.".into());
+        };
+        let entry = career.duties.assigned.entry(Duty::Mentoring).or_insert(Assignment {
+            holder: picked,
+            mode: Mode::Handles,
+            limits: Default::default(),
+        });
+        entry.holder = picked;
+        entry.mode = Mode::Handles;
+        let who = holder_name(world, career, picked);
+        Ok(format!("Mentoring delegated to {who}."))
+    } else {
+        let entry = career.duties.assigned.entry(Duty::Mentoring).or_insert(Assignment {
+            holder: Holder::Me,
+            mode: Mode::Handles,
+            limits: Default::default(),
+        });
+        entry.holder = Holder::Me;
+        Ok("You are now managing mentoring groups directly.".into())
+    }
+}
+
 pub fn mode(career: &Career, duty: Duty) -> Mode {
     career.duties.assigned.get(&duty).map(|a| a.mode).unwrap_or_default()
 }

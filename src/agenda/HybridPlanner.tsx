@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { AgendaView, EntryView, Kind, Slot } from "./types";
 import { PLACE_TITLE, clockOf } from "./types";
 import {
@@ -12,6 +12,12 @@ import {
 } from "./plannerHelpers";
 import { formatDateRangeLabel, formatShortDayDate } from "./routineHelpers";
 import { computeManagerTravelConflicts, formatClockMin } from "./npcScheduleHelpers";
+import {
+  type FastForwardTarget,
+  findInterveningMeetings,
+  formatSlotTarget,
+  isFutureSlot,
+} from "./slotFastForward";
 
 const LEGEND_ITEMS: { kind: Kind | "match" | "recovery"; label: string }[] = [
   { kind: "training", label: "Training" },
@@ -30,6 +36,21 @@ export interface HybridPlannerProps {
   onOpen: (e: EntryView) => void;
   /** Optional quick-shift handler (e.g., move a 16:00 entry to 16:30 to clear a travel warning). */
   onShiftEntry?: (entry: EntryView, nextMinute: number) => void;
+  /** Optional fast-forward handler to jump directly to a chosen future slot. */
+  onFastForward?: (target: FastForwardTarget, delegateIntervening: boolean) => Promise<void> | void;
+}
+
+interface SlotContextMenu {
+  x: number;
+  y: number;
+  target: FastForwardTarget;
+  entry?: EntryView;
+  hour: number;
+}
+
+interface PendingFastForward {
+  target: FastForwardTarget;
+  intervening: EntryView[];
 }
 
 /**
@@ -37,9 +58,10 @@ export interface HybridPlannerProps {
  * - Hourly-only view (2-week broad grid removed)
  * - Real date-range navigator, date picker, Today / Week 3+ jumps, and smooth horizontal side-scroll
  * - Idea 1 venue display: primary day venue under each column header, exception-only `@ Venue` micro-tags on off-site slots
+ * - Option B slot fast-forward: right-click context menu or hover `»` quick-jump with intervening-meeting delegation prompt
  * - Mirrors First Team Squad Schedule across the rolling 2-week horizon; Week 3+ shows confirmed matches, meetings & events only
  */
-export default function HybridPlanner({ view, onBook, onOpen, onShiftEntry }: HybridPlannerProps) {
+export default function HybridPlanner({ view, onBook, onOpen, onShiftEntry, onFastForward }: HybridPlannerProps) {
   const n = view.now;
   const allDays = view.week;
   const firstDate = allDays[0]?.date ?? n.date;
@@ -49,10 +71,86 @@ export default function HybridPlanner({ view, onBook, onOpen, onShiftEntry }: Hy
   const maxStart = Math.max(0, allDays.length - 7);
   const [windowStartIdx, setWindowStartIdx] = useState(0);
   const [pickedDate, setPickedDate] = useState<string>(firstDate);
+  const [ctxMenu, setCtxMenu] = useState<SlotContextMenu | null>(null);
+  const [pendingFF, setPendingFF] = useState<PendingFastForward | null>(null);
+  const [ffBusy, setFfBusy] = useState(false);
   const scrollRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!ctxMenu) return;
+    const close = () => setCtxMenu(null);
+    const onKey = (ev: KeyboardEvent) => {
+      if (ev.key === "Escape") setCtxMenu(null);
+    };
+    window.addEventListener("click", close);
+    window.addEventListener("scroll", close, true);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("click", close);
+      window.removeEventListener("scroll", close, true);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [ctxMenu]);
 
   const clampedStart = Math.min(windowStartIdx, maxStart);
   const allEntries = useMemo(() => [...view.today, ...view.upcoming], [view.today, view.upcoming]);
+
+  const executeFastForward = async (target: FastForwardTarget, delegateIntervening: boolean) => {
+    if (!onFastForward || ffBusy) return;
+    setFfBusy(true);
+    try {
+      await onFastForward(target, delegateIntervening);
+      setPendingFF(null);
+      setCtxMenu(null);
+    } finally {
+      setFfBusy(false);
+    }
+  };
+
+  const requestFastForward = (target: FastForwardTarget) => {
+    setCtxMenu(null);
+    if (!onFastForward) return;
+    const intervening = findInterveningMeetings(
+      allEntries,
+      n.date,
+      n.minute,
+      target.date,
+      target.minute,
+      target.entryId,
+    );
+    if (intervening.length > 0) {
+      setPendingFF({ target, intervening });
+    } else {
+      void executeFastForward(target, false);
+    }
+  };
+
+  const openContextMenu = (
+    ev: React.MouseEvent,
+    date: string,
+    minute: number,
+    hour: number,
+    entry?: EntryView,
+  ) => {
+    if (!onFastForward) return;
+    if (!isFutureSlot(n.date, n.minute, n.day_over, date, minute)) return;
+    ev.preventDefault();
+    ev.stopPropagation();
+    const x = typeof window !== "undefined" ? Math.min(ev.clientX, window.innerWidth - 256) : ev.clientX;
+    const y = typeof window !== "undefined" ? Math.min(ev.clientY, window.innerHeight - 130) : ev.clientY;
+    setCtxMenu({
+      x: Math.max(8, x),
+      y: Math.max(8, y),
+      hour,
+      entry,
+      target: {
+        date,
+        minute,
+        label: entry?.title,
+        entryId: entry?.id,
+      },
+    });
+  };
 
   const hourlyDays = useMemo(() => {
     const slice = allDays.slice(clampedStart, clampedStart + WINDOW_SIZE);
@@ -167,7 +265,9 @@ export default function HybridPlanner({ view, onBook, onOpen, onShiftEntry }: Hy
           )}
         </div>
         <span className="cal-nav-hint">
-          1-hour grid with :00 &amp; :30 starts · Travel warnings flag tight cross-venue hops
+          {onFastForward
+            ? "Right-click or hover » on any future slot to fast-forward · Travel warnings flag tight cross-venue hops"
+            : "1-hour grid with :00 & :30 starts · Travel warnings flag tight cross-venue hops"}
         </span>
       </div>
 
@@ -224,11 +324,35 @@ export default function HybridPlanner({ view, onBook, onOpen, onShiftEntry }: Hy
                 const primaryVenueKey = day.venue_key ?? (day.matchday ? "stadium" : day.rest_day ? "home" : "training_ground");
                 const koClock = clockOf(day.match_kickoff ?? 15 * 60);
                 const squadWarn = cell.squadSession ? travelWarnings.get(`squad:${cell.squadSession.minute}`) : undefined;
+                const slotMinute = hour * 60;
+                const firstEntryMin = cell.entries.length > 0 ? entryStartMinute(cell.entries[0]) : slotMinute;
+                const ffMinute = cell.isMatchStart && day.match_kickoff ? day.match_kickoff : firstEntryMin;
+                const canFastForward = Boolean(onFastForward) && isFutureSlot(n.date, n.minute, n.day_over, day.date, ffMinute);
                 return (
                   <div
                     key={`${day.date}-${hour}`}
-                    className={`ph-cell ${cell.isMatchWindow ? "is-match-win" : ""} ${cell.isPast ? "is-past" : ""} ${isUnplanned ? "is-unplanned" : ""}`}
+                    className={`ph-cell ${cell.isMatchWindow ? "is-match-win" : ""} ${cell.isPast ? "is-past" : ""} ${isUnplanned ? "is-unplanned" : ""} ${canFastForward ? "has-ff" : ""}`}
+                    onContextMenu={(ev) => openContextMenu(ev, day.date, ffMinute, hour, cell.entries[0])}
                   >
+                    {canFastForward && (
+                      <button
+                        type="button"
+                        className="ph-ff-btn"
+                        aria-label={`Fast-forward to ${formatShortDayDate(day.date).full} ${clockOf(ffMinute)}`}
+                        title={`Fast-forward to ${formatSlotTarget(day.date, ffMinute)}`}
+                        onClick={(ev) => {
+                          ev.stopPropagation();
+                          requestFastForward({
+                            date: day.date,
+                            minute: ffMinute,
+                            label: cell.entries[0]?.title ?? cell.squadSession?.title ?? (cell.isMatchStart ? day.match_label ?? "Match" : undefined),
+                            entryId: cell.entries[0]?.id,
+                          });
+                        }}
+                      >
+                        »
+                      </button>
+                    )}
                     {cell.isMatchStart && (
                       <div
                         className="planner-chip is-match-chip"
@@ -263,6 +387,7 @@ export default function HybridPlanner({ view, onBook, onOpen, onShiftEntry }: Hy
                             className={`planner-chip k-${e.kind} ${warn ? "has-travel-warn" : ""}`}
                             style={{ borderLeftColor: meta.color, background: meta.bg }}
                             onClick={() => onOpen(e)}
+                            onContextMenu={(ev) => openContextMenu(ev, day.date, startMin, hour, e)}
                             title={`${clockOf(startMin)} · ${e.title} · ${fullPlace}${warn ? ` · ⚠️ ${warn.travelMinutes}m travel from ${warn.fromLabel} (arrives ${formatClockMin(warn.arriveMin)})` : ""}`}
                           >
                             <span className="planner-chip-icon" aria-hidden="true">
@@ -426,6 +551,153 @@ export default function HybridPlanner({ view, onBook, onOpen, onShiftEntry }: Hy
           ))}
         </div>
       </div>
+
+      {ctxMenu && (
+        <div
+          className="ph-ctx-menu"
+          role="menu"
+          style={{ left: ctxMenu.x, top: ctxMenu.y }}
+          onClick={(ev) => ev.stopPropagation()}
+        >
+          <div className="ph-ctx-head">
+            {formatSlotTarget(ctxMenu.target.date, ctxMenu.target.minute)}
+            {ctxMenu.target.label ? ` · ${ctxMenu.target.label}` : ""}
+          </div>
+          <button
+            type="button"
+            role="menuitem"
+            className="ph-ctx-item is-primary"
+            onClick={() => requestFastForward(ctxMenu.target)}
+          >
+            <span aria-hidden="true">»</span>
+            <span>Fast-forward to this slot</span>
+          </button>
+          {ctxMenu.entry ? (
+            <button
+              type="button"
+              role="menuitem"
+              className="ph-ctx-item"
+              onClick={() => {
+                const ent = ctxMenu.entry!;
+                setCtxMenu(null);
+                onOpen(ent);
+              }}
+            >
+              <span>Open {ctxMenu.entry.title}</span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              role="menuitem"
+              className="ph-ctx-item"
+              onClick={() => {
+                const { target, hour } = ctxMenu;
+                setCtxMenu(null);
+                onBook({
+                  date: target.date,
+                  slot: slotForMinute(target.minute),
+                  minute: target.minute,
+                  kind: hour < 15 ? "club_meeting" : "team_meeting",
+                });
+              }}
+            >
+              <span>+ Book meeting at {clockOf(ctxMenu.target.minute)}</span>
+            </button>
+          )}
+        </div>
+      )}
+
+      {pendingFF && (
+        <div
+          className="ff-modal-backdrop"
+          role="presentation"
+          onClick={() => !ffBusy && setPendingFF(null)}
+        >
+          <div
+            className="ff-modal"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="ff-modal-title"
+            onClick={(ev) => ev.stopPropagation()}
+          >
+            <header className="ff-modal-head">
+              <div>
+                <span className="ff-modal-eyebrow">Fast-forward diary</span>
+                <h3 id="ff-modal-title">
+                  Jump to {formatSlotTarget(pendingFF.target.date, pendingFF.target.minute)}
+                  {pendingFF.target.label ? ` — ${pendingFF.target.label}` : ""}
+                </h3>
+              </div>
+              <button
+                type="button"
+                className="ff-modal-close"
+                aria-label="Cancel fast-forward"
+                disabled={ffBusy}
+                onClick={() => setPendingFF(null)}
+              >
+                ×
+              </button>
+            </header>
+
+            <p className="ff-modal-desc">
+              You have{" "}
+              <strong>
+                {pendingFF.intervening.length}{" "}
+                {pendingFF.intervening.length === 1 ? "scheduled meeting" : "scheduled meetings"}
+              </strong>{" "}
+              before this slot. How should we handle them?
+            </p>
+
+            <ul className="ff-meeting-list">
+              {pendingFF.intervening.slice(0, 5).map((m) => (
+                <li key={m.id} className="ff-meeting-row">
+                  <span className="ff-meeting-when">
+                    {formatShortDayDate(m.date).full} · {clockOf(entryStartMinute(m))}
+                  </span>
+                  <span className="ff-meeting-title">{m.title}</span>
+                  <span className="ff-meeting-place">{PLACE_TITLE[m.place] ?? m.place}</span>
+                </li>
+              ))}
+              {pendingFF.intervening.length > 5 && (
+                <li className="ff-meeting-more">
+                  +{pendingFF.intervening.length - 5} more earlier{" "}
+                  {pendingFF.intervening.length - 5 === 1 ? "meeting" : "meetings"}
+                </li>
+              )}
+            </ul>
+
+            <p className="ff-modal-note">
+              Matchdays and urgent club stops always pause automatically regardless of your choice.
+            </p>
+
+            <footer className="ff-modal-actions">
+              <button
+                type="button"
+                className="link small"
+                disabled={ffBusy}
+                onClick={() => setPendingFF(null)}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                className="secondary"
+                disabled={ffBusy}
+                onClick={() => void executeFastForward(pendingFF.target, false)}
+              >
+                Pause at first meeting
+              </button>
+              <button
+                type="button"
+                disabled={ffBusy}
+                onClick={() => void executeFastForward(pendingFF.target, true)}
+              >
+                {ffBusy ? "Advancing…" : "Let assistant cover & jump"}
+              </button>
+            </footer>
+          </div>
+        </div>
+      )}
     </section>
   );
 }

@@ -3523,6 +3523,115 @@ pub fn next_with_mode(
     next_single_day(world, career, pack, mode, pause_evening, auto_flow)
 }
 
+/// Fast-forwards the diary directly to a target `(target_date, target_minute)`.
+/// Auto-flows routine blocks along the way, stops early for unplayed MatchDays or urgent
+/// career stops (sacked/season end/knocks), and either delegates intervening meetings or
+/// pauses at the first non-delegated meeting based on `delegate_intervening`.
+pub fn fast_forward_to(
+    world: &mut World,
+    career: &mut Career,
+    pack: &crate::pack::Pack,
+    target_date: Date,
+    target_minute: u16,
+    delegate_intervening: bool,
+) -> Step {
+    if !active(career) || career.sacked {
+        return Step::Day { stop: super::advance(world, career, pack) };
+    }
+    let clamped_min = target_minute.clamp(DAY_START, DAY_END);
+    if target_date < career.date || (target_date == career.date && clamped_min <= now(career).minute) {
+        return Step::Event {
+            text: format!("Already at {} {}.", career.date, clock(now(career).minute)),
+            entry: None,
+            hold: false,
+            knock: None,
+        };
+    }
+
+    let mut delegated_count: usize = 0;
+    for _ in 0..60 {
+        if !active(career) || career.sacked {
+            return Step::Day { stop: super::advance(world, career, pack) };
+        }
+        fill_routines(world, career);
+        refresh(career);
+        crate::talk::life::ensure_plans(world, career);
+
+        if let Some((text, who, request_id, name)) = crate::talk::initiative::knock_detail(world, career) {
+            return Step::Event { text, entry: None, hold: false, knock: Some(KnockInfo { who, request_id, name }) };
+        }
+        if let Some(o) = ongoing(world, career) {
+            return Step::InProgress(o);
+        }
+
+        let is_target_day = career.date == target_date;
+
+        // Never silently skip over an unplayed match before or at the target slot.
+        if let Some(f) = match_today(career, career.date)
+            .filter(|f| f.result.is_none() && career.agenda.at_match != Some(f.id))
+            .cloned()
+        {
+            let arrival = f.ko().saturating_sub(60);
+            if !is_target_day || arrival <= clamped_min {
+                return next_single_day(world, career, pack, "smart", false, true);
+            }
+        }
+
+        for _ in 0..24 {
+            let Some((start, item)) = next_today(world, career) else { break };
+            if is_target_day && start >= clamped_min {
+                break;
+            }
+            match item {
+                Next::Match(_) => return next_single_day(world, career, pack, "smart", false, true),
+                Next::Entry(e) => {
+                    if is_auto_flow_entry(&e) || !e.kind.meeting() {
+                        let _ = run_auto_flow_entry(world, career, &e, start);
+                    } else if e.auto || delegate_intervening {
+                        let _ = delegated(world, career, &e);
+                        delegated_count += 1;
+                    } else {
+                        return next_single_day(world, career, pack, "smart", false, true);
+                    }
+                }
+            }
+        }
+
+        if is_target_day {
+            if now(career).minute < clamped_min {
+                set_minute(career, clamped_min);
+            }
+            let suffix = if delegated_count > 0 {
+                format!(
+                    " ({} intervening {} covered by staff.)",
+                    delegated_count,
+                    if delegated_count == 1 { "meeting" } else { "meetings" }
+                )
+            } else {
+                String::new()
+            };
+            return Step::Event {
+                text: format!("Fast-forwarded to {} at {}.{}", target_date, clock(now(career).minute), suffix),
+                entry: None,
+                hold: false,
+                knock: None,
+            };
+        }
+
+        let stop = super::advance_day(world, career, pack);
+        if !matches!(stop, super::Stop::Week { .. }) {
+            return Step::Day { stop };
+        }
+    }
+
+    Step::Event {
+        text: format!("Advanced to {} at {}.", career.date, clock(now(career).minute)),
+        entry: None,
+        hold: false,
+        knock: None,
+    }
+}
+
 fn next_single_day(
     world: &mut World,
     career: &mut Career,

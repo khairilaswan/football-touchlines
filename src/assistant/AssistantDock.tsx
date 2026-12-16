@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api, niceDate } from "../api";
 import type { Person } from "../types";
-import { assistantApi } from "./api";
+import { assistantApi, toSavedChatLines } from "./api";
 import MentionText from "../comms/MentionText";
 import type { AssistantAction, AssistantLine, AssistantPrefs, AssistantReply, MenuScreen } from "./types";
 import { cleanAssistantReply } from "./cleanReply";
@@ -175,7 +175,8 @@ export default function AssistantDock({
       return next;
     });
   };
-  const [log, setLog] = useState<AssistantLine[]>(() => loadLog(storeKey));
+  const [log, setLog] = useState<AssistantLine[]>([]);
+  const [loaded, setLoaded] = useState(false);
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
   const [people, setPeople] = useState<Person[]>([]);
@@ -192,15 +193,56 @@ export default function AssistantDock({
   }, [settings]);
   const input = useRef<HTMLInputElement>(null);
   const end = useRef<HTMLDivElement>(null);
-  const nextId = useRef(log.reduce((m, l) => Math.max(m, l.id), 0) + 1);
+  const nextId = useRef(1);
+
+  // Load this save's chat log from the career save file (falls back to save-scoped localStorage only in web preview).
+  useEffect(() => {
+    let live = true;
+    setLoaded(false);
+    setLog([]);
+    nextId.current = 1;
+    assistantApi
+      .log()
+      .then((saved) => {
+        if (!live) return;
+        const hydrated: AssistantLine[] = (Array.isArray(saved) ? saved : []).map((l, idx) => ({
+          id: idx + 1,
+          mine: !!l.mine,
+          text: l.text,
+          date: l.date,
+          briefing: !!l.briefing,
+          ai_note: l.ai_note ?? undefined,
+        }));
+        nextId.current = hydrated.length + 1;
+        setLog(hydrated);
+        setLoaded(true);
+      })
+      .catch(() => {
+        if (!live) return;
+        const fallback = loadLog(storeKey);
+        nextId.current = fallback.reduce((m, l) => Math.max(m, l.id), 0) + 1;
+        setLog(fallback);
+        setLoaded(true);
+      });
+    return () => {
+      live = false;
+    };
+  }, [storeKey]);
 
   useEffect(() => {
     localStorage.setItem(PREFS, JSON.stringify({ open }));
   }, [open]);
 
   useEffect(() => {
-    localStorage.setItem(storeKey, JSON.stringify(log.slice(-KEEP)));
-  }, [log, storeKey]);
+    if (!loaded) return;
+    const trimmed = log.slice(-KEEP);
+    try {
+      localStorage.setItem(storeKey, JSON.stringify(trimmed));
+    } catch {
+      /* ignore */
+    }
+    assistantApi.setLog(toSavedChatLines(trimmed)).catch(() => undefined);
+  }, [log, storeKey, loaded]);
 
   useEffect(() => {
     if (open) end.current?.scrollIntoView({ block: "end" });
@@ -208,11 +250,13 @@ export default function AssistantDock({
 
   // A short briefing each new day. It replaces yesterday's if nothing was said since.
   useEffect(() => {
+    if (!loaded) return;
     if (log.some((l) => l.briefing && l.date === date)) return;
     assistantApi
       .briefing()
       .then((r) => {
         setLog((prev) => {
+          if (prev.some((l) => l.briefing && l.date === date)) return prev;
           const last = prev[prev.length - 1];
           const base = last?.briefing ? prev.slice(0, -1) : prev;
           return [...base, { id: nextId.current++, mine: false, text: r.text, date, briefing: true }];
@@ -220,7 +264,7 @@ export default function AssistantDock({
       })
       .catch(() => undefined);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [date]);
+  }, [date, loaded]);
 
   // Ctrl+J opens the assistant and puts the cursor in it. (Ctrl+K is Go to,
   // which hands anything it cannot find to the assistant: fsw-assistant-ask.)
@@ -400,7 +444,19 @@ export default function AssistantDock({
         <button className="link small" onClick={() => setSettings((v) => !v)} data-tip="Personality, reply language, remembered preferences and light mode" aria-expanded={settings}>
           Settings
         </button>
-        <button className="link small" onClick={() => setLog([])} data-tip="Clear this conversation">
+        <button
+          className="link small"
+          onClick={() => {
+            setLog([]);
+            try {
+              localStorage.removeItem(storeKey);
+            } catch {
+              /* ignore */
+            }
+            assistantApi.setLog([]).catch(() => undefined);
+          }}
+          data-tip="Clear this conversation"
+        >
           Clear
         </button>
         <button

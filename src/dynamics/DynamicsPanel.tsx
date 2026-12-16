@@ -9,10 +9,11 @@ import { PlayerLink } from "../ui/GameNav";
 import Modal from "../ui/Modal";
 import Tabs from "../ui/Tabs";
 import { dynamicsApi } from "./api";
+import { suggestMentoringGroup } from "./mentoringSuggest";
 import type { DynamicsView, DynPlayer, Tier } from "./types";
 import "./dynamics.css";
 
-type Section = "hierarchy" | "happiness" | "groups" | "mentoring" | "promises" | "pulse" | "log";
+export type Section = "dressing_room" | "happiness" | "mentoring" | "promises" | "pulse" | "log";
 
 const TIERS: [Tier, string, string][] = [
   ["team_leader", "Team leaders", "The voices the dressing room follows. Their mood spreads to everyone, and a promise broken to one of them is felt by the whole squad."],
@@ -66,11 +67,21 @@ function Sparkline({ values, max = 100, min = -100 }: { values: number[]; max?: 
 
 const Num = ({ n }: { n: number | null }) => (n === null ? <span className="muted">–</span> : <span className="dyn-number">{n}</span>);
 
-/** Squad > Dynamics: hierarchy, happiness and why, social groups, promises. */
-export default function DynamicsPanel({ refresh, onChange }: { refresh: number; onChange: () => void }) {
-  const [v, setV] = useState<DynamicsView | null>(null);
+/** Squad > Dynamics: unified dressing room (hierarchy + social groups), happiness, mentoring, promises. */
+export default function DynamicsPanel({
+  refresh,
+  onChange,
+  initialData,
+  initialSection = "dressing_room",
+}: {
+  refresh: number;
+  onChange: () => void;
+  initialData?: DynamicsView;
+  initialSection?: Section;
+}) {
+  const [v, setV] = useState<DynamicsView | null>(initialData ?? null);
   const [pulse, setPulse] = useState<FreeWillPulseView | null>(null);
-  const [section, setSection] = useState<Section>("hierarchy");
+  const [section, setSection] = useState<Section>(initialSection);
   const [error, setError] = useState<string | null>(null);
   const [focus, setFocus] = useState<DynPlayer | null>(null);
   const [comms, setComms] = useState<CommsView | null>(null);
@@ -79,6 +90,10 @@ export default function DynamicsPanel({ refresh, onChange }: { refresh: number; 
   const [stamp, setStamp] = useState(0);
 
   useEffect(() => {
+    if (initialData) {
+      setV(initialData);
+      return;
+    }
     dynamicsApi
       .view()
       .then(setV)
@@ -91,7 +106,7 @@ export default function DynamicsPanel({ refresh, onChange }: { refresh: number; 
       .freeWillPulse()
       .then(setPulse)
       .catch(() => setPulse(null));
-  }, [refresh, stamp]);
+  }, [refresh, stamp, initialData]);
 
   const byId = useMemo(() => new Map((v?.players ?? []).map((p) => [p.id, p])), [v]);
   const reload = () => {
@@ -107,7 +122,6 @@ export default function DynamicsPanel({ refresh, onChange }: { refresh: number; 
     const c = comms?.contacts.find((x) => whoKey(x.who) === whoKey({ kind: "player", id }));
     if (c) setContact(c);
   };
-  const name = (id: Id) => byId.get(id)?.name ?? "?";
   const open = v.promises.filter((p) => p.status === "open");
   const unhappy = v.players.filter((p) => p.happiness <= -15).length;
 
@@ -208,9 +222,8 @@ export default function DynamicsPanel({ refresh, onChange }: { refresh: number; 
 
       <Tabs header
         tabs={[
-          ["hierarchy", "Hierarchy", undefined, "The dressing-room pecking order"],
+          ["dressing_room", "Dressing room", v.cliques.length || undefined, "Hierarchy pyramid and social groups in one unified view"],
           ["happiness", "Happiness", unhappy || undefined, "How each player feels and why"],
-          ["groups", "Social groups", v.cliques.length, "Cliques inside the squad"],
           ["mentoring", "Mentoring", (v.mentoring?.length ?? 0) || undefined, "Pair senior leaders with younger squadmates to lift morale and maturity"],
           ["promises", "Promises", open.length || undefined, "What you promised and how it is going"],
           [
@@ -225,29 +238,12 @@ export default function DynamicsPanel({ refresh, onChange }: { refresh: number; 
         onChange={setSection}
       />
 
-      {section === "mentoring" && <MentoringSection view={v} onChanged={reload} />}
+      {section === "mentoring" && <MentoringSection view={v} onChanged={reload} previewMode={Boolean(initialData)} />}
 
       {section === "pulse" && <PulseSection pulse={pulse} onTalk={talkTo} canTalk={!!comms} />}
 
-      {section === "hierarchy" && (
-        <div className="dyn-tiers">
-          {TIERS.map(([tier, label, tip]) => {
-            const rows = v.players.filter((p) => p.tier === tier);
-            if (!rows.length) return null;
-            return (
-              <section key={tier} className="card">
-                <h3 data-tip={tip}>
-                  {label} <span className="muted small">({rows.length})</span>
-                </h3>
-                <table className="dyn-table">
-                  {head}
-                  <tbody>{rows.map(row)}</tbody>
-                </table>
-              </section>
-            );
-          })}
-          <p className="muted small">Click a row to see why a player feels the way he does. Change the captain on the Tactics screen (set pieces).</p>
-        </div>
+      {section === "dressing_room" && (
+        <DressingRoomSection view={v} byId={byId} onFocus={setFocus} />
       )}
 
       {section === "happiness" && (
@@ -258,53 +254,6 @@ export default function DynamicsPanel({ refresh, onChange }: { refresh: number; 
           </table>
           <p className="muted small">The marker on each bar shows where his happiness is heading. Click a row for the reasons.</p>
         </section>
-      )}
-
-      {section === "groups" && (
-        <div className="dyn-groups">
-          {v.cliques.map((c) => (
-            <section key={c.id} className="card dyn-group">
-              <div className="row tight spread">
-                <h3>{c.name}</h3>
-                <Happiness value={c.mood} />
-              </div>
-              <p className="muted small">{c.bond}</p>
-              <ul>
-                {c.members.map((m) => {
-                  const p = byId.get(m);
-                  return (
-                    <li key={m}>
-                      <Num n={p?.number ?? null} /> <PlayerLink id={m} name={name(m)} />
-                      {m === c.leader && (
-                        <span className="tag good" data-tip="The group follows his lead">
-                          Leader
-                        </span>
-                      )}
-                      {p && <span className={`small ${moodClass(p.happiness)}`}> {p.mood_word}</span>}
-                    </li>
-                  );
-                })}
-              </ul>
-            </section>
-          ))}
-          {v.fringe.length > 0 && (
-            <section className="card dyn-group">
-              <h3>On the fringes</h3>
-              <p className="muted small">Not part of any group. New signings settle in over time.</p>
-              <ul>
-                {v.fringe.map((m) => (
-                  <li key={m}>
-                    <Num n={byId.get(m)?.number ?? null} /> <PlayerLink id={m} name={name(m)} />
-                    {byId.get(m) && <span className={`small ${moodClass(byId.get(m)!.happiness)}`}> {byId.get(m)!.mood_word}</span>}
-                  </li>
-                ))}
-              </ul>
-            </section>
-          )}
-          <p className="muted small dyn-wide">
-            Friends pull each other's mood along. Keeping or breaking a promise to one member is noticed by the rest of his group.
-          </p>
-        </div>
       )}
 
       {section === "promises" && (
@@ -437,7 +386,253 @@ export default function DynamicsPanel({ refresh, onChange }: { refresh: number; 
   );
 }
 
-function MentoringSection({ view, onChanged }: { view: DynamicsView; onChanged: () => void }) {
+type GroupHighlight = number | "fringe" | null;
+
+function DressingRoomSection({
+  view,
+  byId,
+  onFocus,
+}: {
+  view: DynamicsView;
+  byId: Map<Id, DynPlayer>;
+  onFocus: (p: DynPlayer) => void;
+}) {
+  const [lockedGroup, setLockedGroup] = useState<GroupHighlight>(null);
+  const [hoverGroup, setHoverGroup] = useState<GroupHighlight>(null);
+  const [showOthers, setShowOthers] = useState(false);
+
+  const activeGroup = hoverGroup !== null ? hoverGroup : lockedGroup;
+  const maxInfluence = useMemo(
+    () => Math.max(100, ...view.players.map((p) => p.influence)),
+    [view.players],
+  );
+  const cliqueById = useMemo(
+    () => new Map(view.cliques.map((c) => [c.id, c])),
+    [view.cliques],
+  );
+
+  const playerGroupKey = (p: DynPlayer): GroupHighlight =>
+    p.clique !== null ? p.clique : "fringe";
+
+  const toggleLock = (g: GroupHighlight) => {
+    setLockedGroup((cur) => (cur === g ? null : g));
+  };
+
+  const renderTierCard = (tier: Tier, label: string, tip: string) => {
+    const rows = view.players.filter((p) => p.tier === tier);
+    if (!rows.length) return null;
+    const isOther = tier === "other";
+    const visible = isOther && !showOthers && activeGroup === null ? rows.slice(0, 8) : rows;
+    const hiddenCount = rows.length - visible.length;
+
+    return (
+      <section key={tier} className={`card dr-tier-card dr-tier-${tier}`}>
+        <div className="dr-tier-head">
+          <div className="dr-tier-title-wrap">
+            <h3 data-tip={tip}>{label}</h3>
+            <span className="dr-tier-count">{rows.length}</span>
+          </div>
+          {isOther && rows.length > 8 && activeGroup === null && (
+            <button
+              type="button"
+              className="link small"
+              onClick={() => setShowOthers((s) => !s)}
+            >
+              {showOthers ? "Show compact" : `Show all ${rows.length}`}
+            </button>
+          )}
+        </div>
+
+        <div className={`dr-tier-grid ${isOther ? "is-compact" : ""}`}>
+          {visible.map((p) => {
+            const gKey = playerGroupKey(p);
+            const isMatch = activeGroup !== null && activeGroup === gKey;
+            const isDim = activeGroup !== null && activeGroup !== gKey;
+            const cliqueName = p.clique !== null ? cliqueById.get(p.clique)?.name ?? "Group" : "Fringes";
+            const barPct = Math.max(8, Math.min(100, Math.round((p.influence / maxInfluence) * 100)));
+
+            return (
+              <button
+                key={p.id}
+                type="button"
+                className={`dr-player-card ${isMatch ? "is-highlighted" : ""} ${isDim ? "is-dimmed" : ""}`}
+                onClick={() => onFocus(p)}
+                onMouseEnter={() => setHoverGroup(gKey)}
+                onMouseLeave={() => setHoverGroup(null)}
+                title={`${p.name} · ${p.position} · Influence ${p.influence} · ${p.years_at_club.toFixed(1)} yrs · ${cliqueName} · Click for happiness breakdown`}
+              >
+                <div className="dr-player-top">
+                  <span className="dr-player-left">
+                    <Num n={p.number} />
+                    <span className="dr-player-name">{p.name}</span>
+                    {p.captain && <span className="dr-cap-mark" title="Club captain">C</span>}
+                  </span>
+                  <span className="dr-player-pos">{p.position}</span>
+                </div>
+                <div className="dr-player-mid">
+                  <span className="dr-inf-track" aria-hidden="true">
+                    <i style={{ width: `${barPct}%` }} />
+                  </span>
+                  <span className="dr-inf-num">{p.influence}</span>
+                </div>
+                <div className="dr-player-bot">
+                  <span className="dr-player-group">{cliqueName}</span>
+                  <span className={`dr-player-mood ${moodClass(p.happiness)}`}>
+                    {p.mood_word}
+                  </span>
+                </div>
+              </button>
+            );
+          })}
+        </div>
+        {hiddenCount > 0 && (
+          <div className="dr-tier-more">
+            <button type="button" className="link small" onClick={() => setShowOthers(true)}>
+              +{hiddenCount} more squad players
+            </button>
+          </div>
+        )}
+      </section>
+    );
+  };
+
+  return (
+    <div className="dr-layout">
+      <div className="dr-hierarchy-col">
+        <div className="dr-col-head">
+          <div>
+            <span className="dr-eyebrow">Pecking order</span>
+            <h3>Hierarchy pyramid</h3>
+          </div>
+          <span className="muted small">Hover or click a group to cross-highlight · Click a player for details</span>
+        </div>
+        <div className="dr-pyramid">
+          {TIERS.map(([tier, label, tip]) => renderTierCard(tier, label, tip))}
+        </div>
+      </div>
+
+      <div className="dr-social-col">
+        <div className="dr-col-head">
+          <div>
+            <span className="dr-eyebrow">Squad chemistry</span>
+            <h3>Social groups</h3>
+          </div>
+          {lockedGroup !== null && (
+            <button type="button" className="link small" onClick={() => setLockedGroup(null)}>
+              Clear filter
+            </button>
+          )}
+        </div>
+
+        <div className="dr-cliques-grid">
+          {view.cliques.map((c) => {
+            const isActive = activeGroup === c.id;
+            const isLocked = lockedGroup === c.id;
+            return (
+              <section
+                key={c.id}
+                className={`card dr-clique-card ${isActive ? "is-highlighted" : ""} ${isLocked ? "is-locked" : ""}`}
+                onMouseEnter={() => setHoverGroup(c.id)}
+                onMouseLeave={() => setHoverGroup(null)}
+                onClick={() => toggleLock(c.id)}
+                role="button"
+                tabIndex={0}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" || e.key === " ") {
+                    e.preventDefault();
+                    toggleLock(c.id);
+                  }
+                }}
+                aria-pressed={isLocked}
+              >
+                <div className="dr-clique-head">
+                  <div>
+                    <h4>{c.name}</h4>
+                    <span className="muted small">{c.members.length} players</span>
+                  </div>
+                  <Happiness value={c.mood} />
+                </div>
+                <p className="dr-clique-bond">{c.bond}</p>
+                <ul className="dr-member-list">
+                  {c.members.map((m) => {
+                    const p = byId.get(m);
+                    return (
+                      <li key={m} className={m === c.leader ? "is-leader" : ""}>
+                        <span className="dr-member-main" onClick={(e) => e.stopPropagation()}>
+                          <Num n={p?.number ?? null} />
+                          <PlayerLink id={m} name={p?.name ?? "?"} />
+                          {m === c.leader && (
+                            <span className="dr-leader-label" title="The group follows his lead">
+                              Leader
+                            </span>
+                          )}
+                        </span>
+                        {p && <span className={`small ${moodClass(p.happiness)}`}>{p.mood_word}</span>}
+                      </li>
+                    );
+                  })}
+                </ul>
+              </section>
+            );
+          })}
+        </div>
+
+        {view.fringe.length > 0 && (
+          <section
+            className={`card dr-fringe-card ${activeGroup === "fringe" ? "is-highlighted" : ""} ${lockedGroup === "fringe" ? "is-locked" : ""}`}
+            onMouseEnter={() => setHoverGroup("fringe")}
+            onMouseLeave={() => setHoverGroup(null)}
+            onClick={() => toggleLock("fringe")}
+            role="button"
+            tabIndex={0}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" || e.key === " ") {
+                e.preventDefault();
+                toggleLock("fringe");
+              }
+            }}
+            aria-pressed={lockedGroup === "fringe"}
+          >
+            <div className="dr-clique-head">
+              <div>
+                <h4>On the fringes</h4>
+                <span className="muted small">
+                  {view.fringe.length} players not yet settled in a social group
+                </span>
+              </div>
+            </div>
+            <ul className="dr-fringe-grid">
+              {view.fringe.map((m) => {
+                const p = byId.get(m);
+                return (
+                  <li key={m} onClick={(e) => e.stopPropagation()}>
+                    <Num n={p?.number ?? null} />
+                    <PlayerLink id={m} name={p?.name ?? "?"} />
+                    {p && <span className={`dr-fringe-mood ${moodClass(p.happiness)}`}>{p.mood_word}</span>}
+                  </li>
+                );
+              })}
+            </ul>
+          </section>
+        )}
+
+        <p className="muted small">
+          Friends pull each other&apos;s mood along. Keeping or breaking a promise to one member is felt by the rest of his group.
+        </p>
+      </div>
+    </div>
+  );
+}
+
+function MentoringSection({
+  view,
+  onChanged,
+  previewMode = false,
+}: {
+  view: DynamicsView;
+  onChanged: () => void;
+  previewMode?: boolean;
+}) {
   const seniors = useMemo(
     () => view.players.filter((p) => p.age >= 24 || p.tier === "team_leader" || p.tier === "highly_influential"),
     [view.players],
@@ -445,16 +640,61 @@ function MentoringSection({ view, onChanged }: { view: DynamicsView; onChanged: 
   const youths = useMemo(() => view.players.filter((p) => p.age <= 23), [view.players]);
   const [mentorId, setMentorId] = useState<Id>(() => seniors[0]?.id ?? view.players[0]?.id ?? 0);
   const [selected, setSelected] = useState<Id[]>([]);
+  const [delegated, setDelegated] = useState<boolean>(Boolean(view.mentoring_delegated));
+  const [staffLabel, setStaffLabel] = useState<string | null>(view.mentoring_staff ?? null);
+  const [suggestionNote, setSuggestionNote] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
 
+  useEffect(() => {
+    setDelegated(Boolean(view.mentoring_delegated));
+    setStaffLabel(view.mentoring_staff ?? null);
+  }, [view.mentoring_delegated, view.mentoring_staff]);
+
   const toggleMentee = (id: Id) => {
+    if (delegated) return;
     setSelected((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : prev.length < 3 ? [...prev, id] : prev));
   };
 
+  const toggleDelegation = async (next: boolean) => {
+    setBusy(true);
+    setErr(null);
+    setMsg(null);
+    setSuggestionNote(null);
+    if (previewMode) {
+      setDelegated(next);
+      setStaffLabel(next ? "Sebastián Parrilla (Assistant Manager)" : null);
+      setMsg(next ? "Mentoring delegated to Sebastián Parrilla." : "You are now managing mentoring groups directly.");
+      setBusy(false);
+      return;
+    }
+    try {
+      const res = await dynamicsApi.setMentoringDelegate(next);
+      setDelegated(next);
+      setMsg(res);
+      onChanged();
+    } catch (e) {
+      setErr(String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const askStaffSuggestion = () => {
+    setErr(null);
+    const suggestion = suggestMentoringGroup(view.players, view.mentoring ?? []);
+    if (!suggestion) {
+      setSuggestionNote("Your staff found no unmentored younger players left to pair right now.");
+      return;
+    }
+    setMentorId(suggestion.mentor.id);
+    setSelected(suggestion.mentees.map((m) => m.id));
+    setSuggestionNote(suggestion.rationale);
+  };
+
   const createGroup = async () => {
-    if (!mentorId || selected.length === 0) return;
+    if (delegated || !mentorId || selected.length === 0) return;
     setBusy(true);
     setErr(null);
     setMsg(null);
@@ -462,6 +702,7 @@ function MentoringSection({ view, onChanged }: { view: DynamicsView; onChanged: 
       const res = await dynamicsApi.addMentoring(mentorId, selected);
       setMsg(res);
       setSelected([]);
+      setSuggestionNote(null);
       onChanged();
     } catch (e) {
       setErr(String(e));
@@ -485,18 +726,53 @@ function MentoringSection({ view, onChanged }: { view: DynamicsView; onChanged: 
   };
 
   return (
-    <div style={{ display: "grid", gap: 12 }}>
+    <div className="dyn-mentoring-wrap">
+      <section className="card dyn-delegate-bar">
+        <div className="dyn-delegate-main">
+          <label className="dyn-delegate-toggle">
+            <input
+              type="checkbox"
+              checked={delegated}
+              disabled={busy}
+              onChange={(e) => void toggleDelegation(e.target.checked)}
+            />
+            <span>
+              <strong>Delegate mentoring to staff</strong>
+              <span className="muted small">
+                {delegated
+                  ? `Handled by ${staffLabel || "your coaching staff"} — pairs senior leaders with younger squadmates automatically.`
+                  : "You control mentoring groups directly. Toggle on to let your coaching staff pair mentors for you."}
+              </span>
+            </span>
+          </label>
+        </div>
+        <button
+          type="button"
+          className="secondary small"
+          onClick={() => window.dispatchEvent(new CustomEvent("fsw-go", { detail: "duties" }))}
+        >
+          Responsibilities →
+        </button>
+      </section>
+
+      {msg && <p className="small good dyn-mentor-feedback">{msg}</p>}
+      {err && <p className="error small dyn-mentor-feedback">{err}</p>}
+
       <section className="card">
         <h3>Active mentoring groups</h3>
         <p className="muted small">
           Experienced senior players guide up to 3 younger squadmates each week, lifting morale, maturity, and dressing-room cohesion.
         </p>
         {(view.mentoring?.length ?? 0) === 0 ? (
-          <p className="muted small">No mentoring groups set up yet.</p>
+          <p className="muted small">
+            {delegated
+              ? "Your staff will review and assign suitable mentoring groups at the next squad check-in."
+              : "No mentoring groups set up yet."}
+          </p>
         ) : (
-          <div style={{ display: "grid", gap: 8 }}>
+          <div className="dyn-mentor-list">
             {(view.mentoring ?? []).map((g) => (
-              <div key={g.id} className="spread" style={{ padding: "8px 10px", background: "var(--surface-2)", borderRadius: 8 }}>
+              <div key={g.id} className="spread dyn-mentor-row">
                 <div>
                   <strong>
                     <PlayerLink id={g.mentor_id} name={g.mentor_name} />
@@ -510,7 +786,7 @@ function MentoringSection({ view, onChanged }: { view: DynamicsView; onChanged: 
                   ))}
                   <div className="muted small">Started {niceDate(g.started)}</div>
                 </div>
-                <button className="secondary small" disabled={busy} onClick={() => removeGroup(g.id)}>
+                <button className="secondary small" disabled={busy || delegated} onClick={() => removeGroup(g.id)}>
                   Disband
                 </button>
               </div>
@@ -519,14 +795,42 @@ function MentoringSection({ view, onChanged }: { view: DynamicsView; onChanged: 
         )}
       </section>
 
-      <section className="card">
-        <h3>Create mentoring group</h3>
-        {msg && <p className="small good">{msg}</p>}
-        {err && <p className="error small">{err}</p>}
+      <section className={`card dyn-mentor-creator ${delegated ? "dyn-delegated-locked" : ""}`} aria-disabled={delegated}>
+        <div className="spread dyn-creator-head">
+          <div>
+            <h3>Create mentoring group</h3>
+            {delegated && (
+              <p className="muted small">
+                Manual assignment is locked while mentoring is delegated to {staffLabel || "staff"}.
+              </p>
+            )}
+          </div>
+          {!delegated && (
+            <button
+              type="button"
+              className="secondary small"
+              disabled={busy}
+              onClick={askStaffSuggestion}
+            >
+              Ask staff to suggest group
+            </button>
+          )}
+        </div>
+
+        {suggestionNote && !delegated && (
+          <div className="dyn-suggest-note" role="status">
+            <strong>Staff advice:</strong> {suggestionNote}
+          </div>
+        )}
+
         <div className="row wrap" style={{ gap: 12, alignItems: "flex-start" }}>
-          <label className="field" style={{ minWidth: 220 }}>
+          <label className="field" style={{ minWidth: 230 }}>
             <span className="small muted">Senior mentor</span>
-            <select value={mentorId} onChange={(e) => setMentorId(Number(e.target.value))}>
+            <select
+              value={mentorId}
+              disabled={delegated || busy}
+              onChange={(e) => setMentorId(Number(e.target.value))}
+            >
               {(seniors.length > 0 ? seniors : view.players).map((p) => (
                 <option key={p.id} value={p.id}>
                   {p.name} ({p.position}, age {p.age} · {TIER_LABEL[p.tier]})
@@ -543,6 +847,7 @@ function MentoringSection({ view, onChanged }: { view: DynamicsView; onChanged: 
                   <button
                     key={p.id}
                     type="button"
+                    disabled={delegated || busy}
                     className={`chip small ${selected.includes(p.id) ? "active" : ""}`}
                     onClick={() => toggleMentee(p.id)}
                   >
@@ -552,8 +857,12 @@ function MentoringSection({ view, onChanged }: { view: DynamicsView; onChanged: 
             </div>
           </div>
         </div>
-        <div style={{ marginTop: 10 }}>
-          <button className="primary" disabled={busy || !mentorId || selected.length === 0} onClick={createGroup}>
+        <div className="dyn-creator-actions">
+          <button
+            className="primary"
+            disabled={delegated || busy || !mentorId || selected.length === 0}
+            onClick={createGroup}
+          >
             Assign mentoring group
           </button>
         </div>

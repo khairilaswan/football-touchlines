@@ -1359,7 +1359,8 @@ export default function CareerScreen({
           onChanged={reload}
         />
         <AssistantDock
-          logKey={`${header.club_id}-${header.seat_title}`}
+          key={header.career_uid || `${header.club_id}-${header.seat_title}`}
+          logKey={header.career_uid || `${header.club_id}-${header.seat_title}`}
           date={header.date}
           screens={[
             ...flatScreens.map((s) => ({ key: s.key, label: s.label, tip: s.tip, group: s.where })),

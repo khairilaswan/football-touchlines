@@ -1866,3 +1866,246 @@ table.plan-grid.hourly-grid tbody tr td.hourly-cell.is-match-cell {
   background: rgba(148, 163, 184, 0.18);
   color: var(--muted);
 }
+
+/* ---- Diary Slot Fast-Forward (Hover Quick-Jump, Context Menu & Delegation Modal) ---- */
+.ph-cell.has-ff {
+  position: relative;
+}
+
+.ph-ff-btn {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  z-index: 4;
+  width: 20px;
+  height: 18px;
+  padding: 0;
+  border-radius: 4px;
+  border: 1px solid rgba(163, 230, 53, 0.45);
+  background: rgba(15, 23, 42, 0.92);
+  color: #bef264;
+  font-size: 12px;
+  font-weight: 800;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 0.12s ease, background 0.12s ease, border-color 0.12s ease;
+}
+
+.ph-cell.has-ff:hover .ph-ff-btn,
+.ph-cell.has-ff:focus-within .ph-ff-btn,
+.ph-ff-btn:focus-visible {
+  opacity: 1;
+}
+
+.ph-ff-btn:hover {
+  background: #a3e635;
+  border-color: #bef264;
+  color: #0b1220;
+}
+
+.ph-ctx-menu {
+  position: fixed;
+  z-index: 500;
+  min-width: 232px;
+  max-width: 290px;
+  padding: 6px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(13, 18, 30, 0.98);
+  box-shadow: 0 18px 40px rgba(0, 0, 0, 0.6);
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.ph-ctx-head {
+  padding: 5px 8px 6px;
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--muted);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  margin-bottom: 3px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ph-ctx-item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 9px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text);
+  font-size: 12.5px;
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+}
+
+.ph-ctx-item:hover {
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.ph-ctx-item.is-primary {
+  background: rgba(163, 230, 53, 0.14);
+  border-color: rgba(163, 230, 53, 0.34);
+  color: #d9f99d;
+  font-weight: 700;
+}
+
+.ph-ctx-item.is-primary:hover {
+  background: rgba(163, 230, 53, 0.24);
+}
+
+.ff-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 520;
+  background: rgba(5, 9, 18, 0.74);
+  backdrop-filter: blur(4px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+}
+
+.ff-modal {
+  width: 100%;
+  max-width: 500px;
+  border-radius: 12px;
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  background: #111827;
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.65);
+  padding: 18px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.ff-modal-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.ff-modal-eyebrow {
+  display: block;
+  font-size: 10.5px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: #a3e635;
+  margin-bottom: 2px;
+}
+
+.ff-modal-head h3 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+
+.ff-modal-close {
+  width: 28px;
+  height: 28px;
+  border-radius: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: transparent;
+  color: var(--muted);
+  font-size: 18px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.ff-modal-close:hover {
+  color: var(--text);
+  background: rgba(255, 255, 255, 0.07);
+}
+
+.ff-modal-desc {
+  margin: 0;
+  font-size: 13px;
+  color: var(--muted);
+  line-height: 1.45;
+}
+
+.ff-modal-desc strong {
+  color: var(--text);
+}
+
+.ff-meeting-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.ff-meeting-row {
+  display: grid;
+  grid-template-columns: 122px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 10px;
+  border-radius: 7px;
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  background: rgba(255, 255, 255, 0.03);
+  font-size: 12px;
+}
+
+.ff-meeting-when {
+  font-weight: 600;
+  color: #93c5fd;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.ff-meeting-title {
+  color: var(--text);
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ff-meeting-place {
+  font-size: 11px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.ff-meeting-more {
+  font-size: 11.5px;
+  color: var(--muted);
+  padding: 2px 6px;
+}
+
+.ff-modal-note {
+  margin: 0;
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
+.ff-modal-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding-top: 6px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+}

@@ -61,7 +61,21 @@ pub enum Light {
     Off,
 }
 
-/// The player's assistant settings, kept in the save.
+/// One saved line in the assistant chat, persisted inside the career save file
+/// so separate saves never leak chat history into each other.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct SavedChatLine {
+    pub id: u32,
+    pub mine: bool,
+    pub text: String,
+    pub date: String,
+    #[serde(default)]
+    pub briefing: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ai_note: Option<String>,
+}
+
+/// The player's assistant settings and chat history, kept in the save.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Prefs {
     #[serde(default)]
@@ -74,14 +88,19 @@ pub struct Prefs {
     pub notes: Vec<String>,
     #[serde(default)]
     pub light: Light,
+    /// Per-save assistant conversation history (oldest first).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub chat_log: Vec<SavedChatLine>,
 }
 
 /// Most preferences kept, and their length.
 pub const MAX_NOTES: usize = 12;
+pub const MAX_CHAT_LOG: usize = 80;
 const NOTE_LEN: usize = 140;
 
-/// Saves the settings, tidied.
+/// Saves the settings, tidied, preserving the save's existing chat log.
 pub fn set_prefs(career: &mut Career, mut p: Prefs) {
+    let existing_log = std::mem::take(&mut career.assistant.chat_log);
     p.language = p.language.trim().chars().take(30).collect();
     p.notes = p.notes.into_iter().map(|n| n.trim().chars().take(NOTE_LEN).collect::<String>()).filter(|n| !n.is_empty()).collect();
     p.notes.dedup();
@@ -89,7 +108,17 @@ pub fn set_prefs(career: &mut Career, mut p: Prefs) {
     if n > MAX_NOTES {
         p.notes.drain(0..n - MAX_NOTES);
     }
+    p.chat_log = existing_log;
     career.assistant = p;
+}
+
+/// Replaces the career's saved assistant chat log (trimmed to `MAX_CHAT_LOG`).
+pub fn set_chat_log(career: &mut Career, mut lines: Vec<SavedChatLine>) {
+    if lines.len() > MAX_CHAT_LOG {
+        let drop_n = lines.len() - MAX_CHAT_LOG;
+        lines.drain(0..drop_n);
+    }
+    career.assistant.chat_log = lines;
 }
 
 /// Remembers a preference (the newest replaces an old one when full).

@@ -50,4 +50,11 @@ export const agendaApi = {
       pauseEvening: opts?.pauseEvening ?? true,
       autoFlow: opts?.autoFlow ?? true,
     }),
+  /** Fast-forward directly to a chosen diary date & minute, optionally delegating intervening meetings. */
+  fastForwardTo: (targetDate: string, targetMinute: number, delegateIntervening: boolean) =>
+    invoke<{ step: Step; header: CareerHeader }>("agenda_fast_forward_to", {
+      targetDate,
+      targetMinute,
+      delegateIntervening,
+    }),
 };

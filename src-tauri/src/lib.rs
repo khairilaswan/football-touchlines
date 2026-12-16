@@ -1082,6 +1082,11 @@ fn dynamics_remove_mentoring(state: State<AppState>, group_id: u32) -> Result<St
     with_career(&state, |_, c, _| fsw_core::career::dynamics::remove_mentoring(c, group_id))
 }
 
+#[tauri::command(async)]
+fn dynamics_set_mentoring_delegate(state: State<AppState>, delegate: bool) -> Result<String, String> {
+    with_career(&state, |w, c, _| fsw_core::career::duties::set_mentoring_delegate(w, c, delegate))
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -1204,6 +1209,8 @@ pub fn run() {
             assistant::assistant_do,
             assistant::assistant_prefs,
             assistant::assistant_set_prefs,
+            assistant::assistant_log,
+            assistant::assistant_set_log,
             office::commercial_view,
             office::commercial_action,
             office::companies_view,
@@ -1299,6 +1306,7 @@ pub fn run() {
             agenda::agenda_summon_candidates,
             agenda::agenda_summon,
             agenda::agenda_next,
+            agenda::agenda_fast_forward_to,
             ai::ai_settings,
             ai::ai_match_stage,
             ai::ai_resources,
@@ -1482,6 +1490,8 @@ pub fn run() {
             studio::browse::studio_bulk_import,
             pages::competitions_hub,
             pages::free_will_pulse,
+            pages::job_security_view,
+            pages::youth_comps_hub,
             portraits::portrait_get,
             portraits::portraits_status,
             portraits::portraits_stop,
@@ -1547,6 +1557,7 @@ pub fn run() {
             deadline_day_step,
             dynamics_add_mentoring,
             dynamics_remove_mentoring,
+            dynamics_set_mentoring_delegate,
             phone::phone_view,
             phone::phone_open_dm,
             phone::phone_send_kickchat,

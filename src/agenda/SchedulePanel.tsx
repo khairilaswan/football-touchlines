@@ -148,6 +148,29 @@ export default function SchedulePanel({
           view={view}
           onBook={(opts) => setBooking(opts)}
           onOpen={(e) => (e.date === n.date && e.topics.length > 0 ? hold(e) : setTab("meetings"))}
+          onFastForward={async (target, delegateIntervening) => {
+            setError(null);
+            try {
+              const res = await agendaApi.fastForwardTo(target.date, target.minute, delegateIntervening);
+              const nextView = await agendaApi.view();
+              setView(nextView);
+              if (res.step.kind === "event") {
+                setNote(res.step.text);
+              } else if (res.step.kind === "upcoming") {
+                setNote(`Paused for ${res.step.title} at ${res.step.starts}.`);
+              } else if (res.step.kind === "match") {
+                setNote("Stopped for matchday.");
+                onGoToMatch?.();
+              } else if (res.step.kind === "in_progress") {
+                setNote(`${res.step.title} is already underway.`);
+              } else if (res.step.kind === "day") {
+                setNote("Paused for a club event.");
+              }
+              onChange();
+            } catch (e) {
+              setError(String(e));
+            }
+          }}
         />
       )}
 

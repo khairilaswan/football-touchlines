@@ -312,3 +312,560 @@ fn roll(world: &World, career: &Career) -> Vec<Block> {
 pub fn page(world: &World, career: &Career, args: &Value) -> Page {
     Page { title: "Youth Competitions".into(), tabs: tabs(world, career, args), ..Default::default() }
 }
+
+// ============================================================================
+// Structured Broadcast V4 Hub View
+// ============================================================================
+
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct YouthTableRowView {
+    pub position: u16,
+    pub club_id: Id,
+    pub team: String,
+    pub kit: crate::career::view::KitView,
+    pub played: u16,
+    pub won: u16,
+    pub drawn: u16,
+    pub lost: u16,
+    pub goals_for: u16,
+    pub goals_against: u16,
+    pub gd: i32,
+    pub points: u16,
+    pub form: Vec<char>,
+    pub is_mine: bool,
+    pub in_playoff: bool,
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct YouthGroupTableView {
+    pub name: String,
+    pub rows: Vec<YouthTableRowView>,
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct YouthFixtureView {
+    pub id: u32,
+    pub date: String,
+    pub round: u16,
+    pub stage: String,
+    pub round_label: String,
+    pub group: u8,
+    pub home_id: Id,
+    pub home_name: String,
+    pub home_kit: crate::career::view::KitView,
+    pub away_id: Id,
+    pub away_name: String,
+    pub away_kit: crate::career::view::KitView,
+    pub home_goals: Option<u8>,
+    pub away_goals: Option<u8>,
+    pub penalties: Option<(u8, u8)>,
+    pub extra_time: bool,
+    pub involves_mine: bool,
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct YouthStatLeaderView {
+    pub player_id: Id,
+    pub player_name: String,
+    pub club_id: Id,
+    pub club_name: String,
+    pub position: String,
+    pub age: u32,
+    pub apps: u16,
+    pub minutes: u32,
+    pub goals: u16,
+    pub assists: u16,
+    pub avg_rating: Option<f32>,
+    pub is_mine: bool,
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct YouthOurPlayerView {
+    pub player_id: Id,
+    pub player_name: String,
+    pub position: String,
+    pub age: u32,
+    pub comp_id: Id,
+    pub comp_name: String,
+    pub apps: u16,
+    pub minutes: u32,
+    pub goals: u16,
+    pub assists: u16,
+    pub avg_rating: Option<f32>,
+    pub trialist: bool,
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct YouthKoRoundView {
+    pub key: String,
+    pub name: String,
+    pub fixtures: Vec<YouthFixtureView>,
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct YouthCompDetailView {
+    pub id: Id,
+    pub name: String,
+    pub age: String,
+    pub tier: String,
+    pub nation: String,
+    pub nation_name: String,
+    pub format_text: String,
+    pub stage: String,
+    pub stage_label: String,
+    pub playoff: u8,
+    pub is_mine: bool,
+    pub winner_name: Option<String>,
+    pub groups: Vec<YouthGroupTableView>,
+    pub fixtures: Vec<YouthFixtureView>,
+    pub knockouts: Vec<YouthKoRoundView>,
+    pub top_scorers: Vec<YouthStatLeaderView>,
+    pub top_assists: Vec<YouthStatLeaderView>,
+    pub top_ratings: Vec<YouthStatLeaderView>,
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct YouthIntlGroupRowView {
+    pub position: u16,
+    pub code: String,
+    pub name: String,
+    pub played: u16,
+    pub gf: u16,
+    pub ga: u16,
+    pub points: u16,
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct YouthIntlGroupView {
+    pub name: String,
+    pub rows: Vec<YouthIntlGroupRowView>,
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct YouthIntlMatchView {
+    pub date: String,
+    pub stage: String,
+    pub home_code: String,
+    pub home_name: String,
+    pub away_code: String,
+    pub away_name: String,
+    pub score: String,
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct YouthIntlEditionView {
+    pub key: String,
+    pub name: String,
+    pub year: i32,
+    pub stage_label: String,
+    pub hosts: String,
+    pub size: usize,
+    pub winner: Option<String>,
+    pub groups: Vec<YouthIntlGroupView>,
+    pub matches: Vec<YouthIntlMatchView>,
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct YouthCapView {
+    pub player_id: Id,
+    pub player_name: String,
+    pub nation: String,
+    pub nation_name: String,
+    pub caps: u16,
+    pub goals: u16,
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct YouthHonourView {
+    pub year: i32,
+    pub comp_id: Id,
+    pub competition: String,
+    pub winner_id: Id,
+    pub winner: String,
+    pub runner_up: String,
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct YouthIntlHonourView {
+    pub year: i32,
+    pub tournament: String,
+    pub winner_code: String,
+    pub winner: String,
+    pub runner_up: String,
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct YouthCompsHubView {
+    pub my_club_id: Id,
+    pub my_club_name: String,
+    pub season: i32,
+    pub comps: Vec<YouthCompDetailView>,
+    pub our_players: Vec<YouthOurPlayerView>,
+    pub internationals: Vec<YouthIntlEditionView>,
+    pub our_youth_caps: Vec<YouthCapView>,
+    pub club_honours: Vec<YouthHonourView>,
+    pub intl_honours: Vec<YouthIntlHonourView>,
+}
+
+fn club_form_in(fixtures: &[&YFixture], club_id: Id) -> Vec<char> {
+    let mut played: Vec<&YFixture> = fixtures
+        .iter()
+        .copied()
+        .filter(|f| f.result.is_some() && (f.home == club_id || f.away == club_id))
+        .collect();
+    played.sort_by_key(|f| (f.date, f.id));
+    let start = played.len().saturating_sub(5);
+    played[start..]
+        .iter()
+        .filter_map(|f| {
+            let r = f.result.as_ref()?;
+            let (gf, ga) = if f.home == club_id { (r.home, r.away) } else { (r.away, r.home) };
+            Some(match gf.cmp(&ga) {
+                std::cmp::Ordering::Greater => 'W',
+                std::cmp::Ordering::Equal => 'D',
+                std::cmp::Ordering::Less => 'L',
+            })
+        })
+        .collect()
+}
+
+fn build_fixture_view(world: &World, c: &CompState, f: &YFixture, my_club: Id) -> YouthFixtureView {
+    let round_label = c
+        .rounds
+        .iter()
+        .find(|r| r.key == f.stage)
+        .map(|r| r.name.clone())
+        .unwrap_or_else(|| format!("Matchday {}", f.round + 1));
+    YouthFixtureView {
+        id: f.id,
+        date: f.date.to_string(),
+        round: f.round + 1,
+        stage: f.stage.clone(),
+        round_label,
+        group: f.group,
+        home_id: f.home,
+        home_name: super::side_name(world, f.home, &c.age),
+        home_kit: crate::career::view::kit(world, f.home, false),
+        away_id: f.away,
+        away_name: super::side_name(world, f.away, &c.age),
+        away_kit: crate::career::view::kit(world, f.away, false),
+        home_goals: f.result.as_ref().map(|r| r.home),
+        away_goals: f.result.as_ref().map(|r| r.away),
+        penalties: f.result.as_ref().and_then(|r| r.penalties),
+        extra_time: f.result.as_ref().is_some_and(|r| r.extra_time),
+        involves_mine: f.home == my_club || f.away == my_club,
+    }
+}
+
+/// Builds the full Broadcast V4 Youth Competitions Hub view.
+pub fn hub_view(world: &World, career: &Career) -> YouthCompsHubView {
+    let my_club = career.club_id;
+    let my_club_name = world.club(my_club).map(|c| c.name.clone()).unwrap_or_default();
+    let y = &career.youth;
+    let mut comps_out = Vec::new();
+
+    let mut ordered_comps: Vec<&CompState> = y.comps.iter().collect();
+    ordered_comps.sort_by(|a, b| {
+        let a_mine = a.groups.iter().any(|(_, g)| g.contains(&my_club))
+            || a.rounds.iter().any(|r| r.ties.iter().any(|t| t.0 == my_club || t.1 == my_club))
+            || a.path.contains(&my_club);
+        let b_mine = b.groups.iter().any(|(_, g)| g.contains(&my_club))
+            || b.rounds.iter().any(|r| r.ties.iter().any(|t| t.0 == my_club || t.1 == my_club))
+            || b.path.contains(&my_club);
+        b_mine.cmp(&a_mine).then(a.nation.cmp(&b.nation)).then(a.name.cmp(&b.name))
+    });
+
+    for c in ordered_comps {
+        let is_mine = c.groups.iter().any(|(_, g)| g.contains(&my_club))
+            || c.rounds.iter().any(|r| r.ties.iter().any(|t| t.0 == my_club || t.1 == my_club))
+            || c.path.contains(&my_club);
+
+        let comp_fixtures: Vec<&YFixture> = y.fixtures.iter().filter(|f| f.comp == c.id).collect();
+        let league_fixtures: Vec<&YFixture> = comp_fixtures.iter().copied().filter(|f| f.stage == "league").collect();
+
+        let mut groups = Vec::new();
+        for (g_idx, (g_name, _)) in c.groups.iter().enumerate() {
+            let group_fix: Vec<&YFixture> = league_fixtures.iter().copied().filter(|f| f.group == g_idx as u8).collect();
+            let table_rows = y.table(c.id, g_idx as u8);
+            let rows = table_rows
+                .into_iter()
+                .enumerate()
+                .map(|(idx, r)| YouthTableRowView {
+                    position: idx as u16 + 1,
+                    club_id: r.club_id,
+                    team: super::side_name(world, r.club_id, &c.age),
+                    kit: crate::career::view::kit(world, r.club_id, false),
+                    played: r.played,
+                    won: r.won,
+                    drawn: r.drawn,
+                    lost: r.lost,
+                    goals_for: r.goals_for,
+                    goals_against: r.goals_against,
+                    gd: r.gd(),
+                    points: r.points,
+                    form: club_form_in(&group_fix, r.club_id),
+                    is_mine: r.club_id == my_club,
+                    in_playoff: c.playoff > 0 && idx < usize::from(c.playoff),
+                })
+                .collect();
+            groups.push(YouthGroupTableView {
+                name: if g_name.is_empty() { c.name.clone() } else { g_name.clone() },
+                rows,
+            });
+        }
+
+        let mut sorted_fix: Vec<&YFixture> = comp_fixtures.clone();
+        sorted_fix.sort_by_key(|f| (f.date, f.id));
+        let fixtures: Vec<YouthFixtureView> = sorted_fix.iter().map(|f| build_fixture_view(world, c, f, my_club)).collect();
+
+        let knockouts: Vec<YouthKoRoundView> = c
+            .rounds
+            .iter()
+            .rev()
+            .map(|r| {
+                let mut rf: Vec<&YFixture> = comp_fixtures.iter().copied().filter(|f| f.stage == r.key).collect();
+                rf.sort_by_key(|f| (f.date, f.id));
+                YouthKoRoundView {
+                    key: r.key.clone(),
+                    name: r.name.clone(),
+                    fixtures: rf.into_iter().map(|f| build_fixture_view(world, c, f, my_club)).collect(),
+                }
+            })
+            .collect();
+
+        // Leaders: top scorers, top assists, best average ratings
+        let mut all_stats: Vec<YouthStatLeaderView> = y
+            .stats
+            .get(&c.id)
+            .map(|m| {
+                m.iter()
+                    .filter(|(_, s)| s.apps > 0)
+                    .map(|(pid, s)| {
+                        let pl = world.player(*pid);
+                        YouthStatLeaderView {
+                            player_id: *pid,
+                            player_name: career.player_name(world, *pid),
+                            club_id: s.club_id,
+                            club_name: super::side_name(world, s.club_id, &c.age),
+                            position: pl.map(|p| format!("{:?}", p.position)).unwrap_or_default(),
+                            age: pl.map(|p| world.age(&p.person)).unwrap_or(18),
+                            apps: s.apps,
+                            minutes: s.minutes,
+                            goals: s.goals,
+                            assists: s.assists,
+                            avg_rating: (s.apps > 0).then(|| s.rating_sum / f32::from(s.apps)),
+                            is_mine: s.club_id == my_club,
+                        }
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+
+        all_stats.sort_by(|a, b| b.goals.cmp(&a.goals).then(a.apps.cmp(&b.apps)).then(b.assists.cmp(&a.assists)));
+        let top_scorers: Vec<YouthStatLeaderView> = all_stats.iter().filter(|s| s.goals > 0).take(15).cloned().collect();
+
+        all_stats.sort_by(|a, b| b.assists.cmp(&a.assists).then(b.goals.cmp(&a.goals)).then(a.apps.cmp(&b.apps)));
+        let top_assists: Vec<YouthStatLeaderView> = all_stats.iter().filter(|s| s.assists > 0).take(15).cloned().collect();
+
+        all_stats.sort_by(|a, b| {
+            b.avg_rating
+                .unwrap_or(0.0)
+                .total_cmp(&a.avg_rating.unwrap_or(0.0))
+                .then(b.apps.cmp(&a.apps))
+        });
+        let top_ratings: Vec<YouthStatLeaderView> = all_stats.iter().filter(|s| s.apps >= 2).take(15).cloned().collect();
+
+        let stage_label = match c.stage.as_str() {
+            "done" => format!("Finished · Winner: {}", c.winner.map(|w| super::side_name(world, w, &c.age)).unwrap_or_default()),
+            "knockout" => format!("Knockouts · {}", c.rounds.last().map(|r| r.name.clone()).unwrap_or_default()),
+            "path" => "League phase & champions path".into(),
+            "waiting" => "Awaiting draw".into(),
+            _ => "League phase".into(),
+        };
+
+        comps_out.push(YouthCompDetailView {
+            id: c.id,
+            name: c.name.clone(),
+            age: c.age.to_ascii_uppercase(),
+            tier: c.tier.clone(),
+            nation: c.nation.clone(),
+            nation_name: nation_name(world, &c.nation),
+            format_text: format_text(world, c),
+            stage: c.stage.clone(),
+            stage_label,
+            playoff: c.playoff,
+            is_mine,
+            winner_name: c.winner.map(|w| super::side_name(world, w, &c.age)),
+            groups,
+            fixtures,
+            knockouts,
+            top_scorers,
+            top_assists,
+            top_ratings,
+        });
+    }
+
+    // Our academy players' stats across all youth competitions
+    let mut our_lines: Vec<(Id, Id, &crate::career::StatLine)> = y
+        .stats
+        .iter()
+        .flat_map(|(comp, m)| m.iter().filter(|(_, s)| s.club_id == my_club).map(move |(p, s)| (*comp, *p, s)))
+        .collect();
+    our_lines.sort_by(|a, b| b.2.minutes.cmp(&a.2.minutes).then(b.2.goals.cmp(&a.2.goals)));
+    let our_players: Vec<YouthOurPlayerView> = our_lines
+        .into_iter()
+        .take(50)
+        .map(|(comp_id, pid, s)| {
+            let pl = world.player(pid);
+            YouthOurPlayerView {
+                player_id: pid,
+                player_name: career.player_name(world, pid),
+                position: pl.map(|p| format!("{:?}", p.position)).unwrap_or_default(),
+                age: pl.map(|p| world.age(&p.person)).unwrap_or(18),
+                comp_id,
+                comp_name: y.comp(comp_id).map(|c| c.name.clone()).unwrap_or_default(),
+                apps: s.apps,
+                minutes: s.minutes,
+                goals: s.goals,
+                assists: s.assists,
+                avg_rating: (s.apps > 0).then(|| s.rating_sum / f32::from(s.apps)),
+                trialist: y.is_trialist(pid),
+            }
+        })
+        .collect();
+
+    // Youth internationals
+    let n = &y.national;
+    let mut eds: Vec<&Edition> = n.editions.iter().collect();
+    eds.sort_by(|a, b| b.year.cmp(&a.year).then(a.comp.cmp(&b.comp)));
+    let internationals: Vec<YouthIntlEditionView> = eds
+        .into_iter()
+        .map(|e| {
+            let hosts = e.hosts.iter().map(|h| nation_name(world, h)).collect::<Vec<_>>().join(", ");
+            let groups = (0..e.groups.len())
+                .rev()
+                .map(|g| YouthIntlGroupView {
+                    name: e.groups[g].name.clone(),
+                    rows: national::table(career, &e.key, g)
+                        .into_iter()
+                        .enumerate()
+                        .map(|(i, r)| YouthIntlGroupRowView {
+                            position: i as u16 + 1,
+                            code: r.code.clone(),
+                            name: nation_name(world, &r.code),
+                            played: r.played,
+                            gf: r.gf,
+                            ga: r.ga,
+                            points: r.points,
+                        })
+                        .collect(),
+                })
+                .collect();
+            let matches: Vec<YouthIntlMatchView> = n
+                .fixtures
+                .iter()
+                .filter(|f| f.edition == e.key)
+                .take(40)
+                .map(|f| {
+                    let s = f
+                        .result
+                        .as_ref()
+                        .map(|r| {
+                            let mut txt = format!("{}-{}", r.home, r.away);
+                            if let Some((h, a)) = r.penalties {
+                                txt.push_str(&format!(" ({h}-{a}p)"));
+                            }
+                            txt
+                        })
+                        .unwrap_or_else(|| "v".into());
+                    YouthIntlMatchView {
+                        date: f.date.to_string(),
+                        stage: f.stage.clone(),
+                        home_code: f.home.clone(),
+                        home_name: nation_name(world, &f.home),
+                        away_code: f.away.clone(),
+                        away_name: nation_name(world, &f.away),
+                        score: s,
+                    }
+                })
+                .collect();
+            YouthIntlEditionView {
+                key: e.key.clone(),
+                name: e.name.clone(),
+                year: e.year,
+                stage_label: ed_stage(e),
+                hosts,
+                size: e.size,
+                winner: e.winner.as_ref().map(|w| nation_name(world, w)),
+                groups,
+                matches,
+            }
+        })
+        .collect();
+
+    let mut caps: Vec<(Id, u16, u16)> = world
+        .squad(my_club)
+        .filter(|p| p.record.youth_caps > 0)
+        .map(|p| (p.id, p.record.youth_caps, p.record.youth_goals))
+        .collect();
+    caps.sort_by(|a, b| b.1.cmp(&a.1));
+    let our_youth_caps: Vec<YouthCapView> = caps
+        .into_iter()
+        .take(24)
+        .map(|(pid, c, g)| {
+            let nat = world.player(pid).map(|p| p.person.nationality.clone()).unwrap_or_default();
+            YouthCapView {
+                player_id: pid,
+                player_name: career.player_name(world, pid),
+                nation: nat.clone(),
+                nation_name: nation_name(world, &nat),
+                caps: c,
+                goals: g,
+            }
+        })
+        .collect();
+
+    let club_honours: Vec<YouthHonourView> = y
+        .honours
+        .iter()
+        .rev()
+        .take(100)
+        .map(|h| {
+            let age = y.comp(h.competition).map(|c| c.age.clone()).unwrap_or_default();
+            YouthHonourView {
+                year: h.year,
+                comp_id: h.competition,
+                competition: h.name.clone(),
+                winner_id: h.winner,
+                winner: super::side_name(world, h.winner, &age),
+                runner_up: h.runner_up.map(|r| super::side_name(world, r, &age)).unwrap_or_default(),
+            }
+        })
+        .collect();
+
+    let intl_honours: Vec<YouthIntlHonourView> = y
+        .national
+        .honours
+        .iter()
+        .rev()
+        .map(|h| YouthIntlHonourView {
+            year: h.year,
+            tournament: h.name.clone(),
+            winner_code: h.winner.clone(),
+            winner: nation_name(world, &h.winner),
+            runner_up: h.runner_up.as_ref().map(|r| nation_name(world, r)).unwrap_or_default(),
+        })
+        .collect();
+
+    YouthCompsHubView {
+        my_club_id: my_club,
+        my_club_name,
+        season: y.year,
+        comps: comps_out,
+        our_players,
+        internationals,
+        our_youth_caps,
+        club_honours,
+        intl_honours,
+    }
+}

@@ -1043,6 +1043,10 @@ pub struct DynamicsView {
     pub asking: Vec<(Id, String, String)>,
     #[serde(default)]
     pub mentoring: Vec<MentoringGroupView>,
+    #[serde(default)]
+    pub mentoring_delegated: bool,
+    #[serde(default)]
+    pub mentoring_staff: Option<String>,
     pub weeks: Vec<Week>,
     pub log: Vec<LogEntry>,
 }
@@ -1158,6 +1162,7 @@ pub fn view(world: &World, career: &Career) -> DynamicsView {
             })
         })
         .collect();
+    let (mentoring_delegated, mentoring_staff) = super::duties::mentoring_delegate_info(world, career);
     DynamicsView {
         available,
         happiness,
@@ -1171,6 +1176,8 @@ pub fn view(world: &World, career: &Career) -> DynamicsView {
         promises,
         asking,
         mentoring,
+        mentoring_delegated,
+        mentoring_staff,
         weeks: career.dynamics.weeks.clone(),
         log,
     }

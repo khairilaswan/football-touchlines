@@ -923,10 +923,11 @@
 .v3-continue-menu {
   position: absolute;
   top: calc(100% + 7px);
-  right: 0;
-  z-index: 140;
-  width: 296px;
-  max-width: 92vw;
+  right: 4px;
+  z-index: 260;
+  width: 328px;
+  max-width: min(328px, calc(100vw - 16px));
+  box-sizing: border-box;
   padding: 11px;
   border-radius: 10px;
   background: #111626;
@@ -940,6 +941,7 @@
 .v3-cm-section {
   display: grid;
   gap: 5px;
+  min-width: 0;
 }
 
 .v3-cm-section + .v3-cm-section {
@@ -958,7 +960,7 @@
 
 .v3-cm-quick-row {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: minmax(0, 0.85fr) minmax(0, 0.95fr) minmax(0, 1.35fr);
   gap: 5px;
 }
 
@@ -974,6 +976,8 @@
   cursor: pointer;
   text-align: center;
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .v3-cm-chip:hover:not(:disabled) {

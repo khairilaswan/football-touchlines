@@ -87,6 +87,8 @@ export interface DynamicsView {
   promises: PromiseView[];
   asking: [Id, string, string][];
   mentoring?: MentoringGroupView[];
+  mentoring_delegated?: boolean;
+  mentoring_staff?: string | null;
   weeks: Week[];
   log: DynLog[];
 }

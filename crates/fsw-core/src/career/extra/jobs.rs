@@ -192,6 +192,265 @@ fn open(world: &mut World, career: &mut Career, club: Id, approach: bool) {
     });
 }
 
+/// Seeds a handful of realistic summer vacancies across playable leagues when a new
+/// manager career starts so the Job Centre is active from day one.
+pub fn seed_initial_vacancies(world: &mut World, career: &mut Career) {
+    if !applies(career) || !career.extra.jobs.openings.is_empty() {
+        return;
+    }
+    let mut rng = Rng::new(career.seed).fork("initial-vacancies");
+    let mut candidates: Vec<(Id, Id, u8, u8)> = world
+        .clubs
+        .iter()
+        .filter(|c| c.id != career.club_id && !c.is_reserve_team())
+        .filter_map(|c| {
+            let comp = world.competition(c.competition_id)?;
+            if !comp.playable {
+                return None;
+            }
+            Some((c.id, c.competition_id, c.tier, c.reputation))
+        })
+        .collect();
+    if candidates.is_empty() {
+        return;
+    }
+    // Deterministically shuffle candidates so every career gets varied summer openings.
+    for i in (1..candidates.len()).rev() {
+        let j = (rng.next_u64() as usize) % (i + 1);
+        candidates.swap(i, j);
+    }
+    let target = candidates.len().min(5);
+    let mut picked: Vec<Id> = Vec::with_capacity(target);
+    let mut used_comps: Vec<Id> = Vec::new();
+
+    // First pass: spread across distinct competitions for realistic global breadth.
+    for &(club_id, comp_id, _tier, _rep) in &candidates {
+        if picked.len() >= target {
+            break;
+        }
+        if !used_comps.contains(&comp_id) {
+            picked.push(club_id);
+            used_comps.push(comp_id);
+        }
+    }
+    // Second pass: top up if fewer than `target` competitions are playable.
+    for &(club_id, _comp_id, _tier, _rep) in &candidates {
+        if picked.len() >= target {
+            break;
+        }
+        if !picked.contains(&club_id) {
+            picked.push(club_id);
+        }
+    }
+
+    let today = career.date;
+    for club in picked {
+        let old: Vec<Id> = world.club_staff(club).filter(|s| s.role == StaffRole::Manager).map(|s| s.id).collect();
+        for s in world.staff.iter_mut().filter(|s| old.contains(&s.id)) {
+            s.club_id = None;
+            s.contract = None;
+        }
+        let close_offset = OPEN_DAYS() + ((rng.next_u64() % 7) as i64);
+        career.extra.jobs.openings.push(Opening {
+            club,
+            since: today,
+            closes: today.add_days(close_offset),
+            approach: false,
+            stage: None,
+            answers: vec![],
+            wage: 0,
+            years: 0,
+            reply_on: None,
+        });
+    }
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct JobSecurityRow {
+    pub club_id: Id,
+    pub club: String,
+    pub kit: crate::career::view::KitView,
+    pub manager_id: Option<Id>,
+    pub manager_name: String,
+    pub reputation: u8,
+    pub nation: String,
+    pub nation_name: String,
+    pub competition_id: Id,
+    pub division: String,
+    pub tier: u8,
+    pub position: u8,
+    pub played: u16,
+    pub points: u16,
+    pub form: Vec<char>,
+    pub confidence: f32,
+    pub status: String,
+    pub finances: String,
+    pub is_mine: bool,
+    pub open_vacancy: bool,
+    pub applied: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct JobSecurityView {
+    pub rows: Vec<JobSecurityRow>,
+    pub open_vacancies: usize,
+    pub under_pressure: usize,
+    pub my_status: String,
+    pub my_confidence: f32,
+}
+
+fn security_label(conf: f32, vacant: bool) -> &'static str {
+    if vacant {
+        "Vacant"
+    } else if conf >= 86.0 {
+        "Untouchable"
+    } else if conf >= 72.0 {
+        "Very Secure"
+    } else if conf >= 58.0 {
+        "Secure"
+    } else if conf >= 42.0 {
+        "Stable"
+    } else if conf >= 28.0 {
+        "Insecure"
+    } else if conf >= 16.0 {
+        "Very Insecure"
+    } else {
+        "Precarious"
+    }
+}
+
+fn finances_label(balance: i64, debt: i64, tier: u8) -> &'static str {
+    let rich_bar = match tier {
+        1 => 45_000_000,
+        2 => 15_000_000,
+        3 => 4_000_000,
+        _ => 1_500_000,
+    };
+    let secure_bar = rich_bar / 4;
+    if balance < 0 || debt > balance.max(0) * 3 + rich_bar {
+        "In Debt"
+    } else if balance < secure_bar / 4 {
+        "Insecure"
+    } else if balance >= rich_bar && debt < balance / 2 {
+        "Rich"
+    } else if balance >= secure_bar {
+        "Secure"
+    } else {
+        "Okay"
+    }
+}
+
+/// Worldwide FM-style job security directory across all playable clubs.
+pub fn job_security_view(world: &World, career: &Career) -> JobSecurityView {
+    use std::collections::HashMap;
+
+    // Cache league tables per playable competition to avoid recomputing per club.
+    let mut table_map: HashMap<Id, HashMap<Id, (u8, u16, u16, Vec<char>)>> = HashMap::new();
+    for comp in world.competitions.iter().filter(|k| k.playable) {
+        let rows = career.table(comp.id);
+        let mut by_club = HashMap::with_capacity(rows.len());
+        for (idx, r) in rows.into_iter().enumerate() {
+            by_club.insert(r.club_id, (idx as u8 + 1, r.played, r.points, r.form));
+        }
+        table_map.insert(comp.id, by_club);
+    }
+
+    let mut out = Vec::new();
+    let mut open_vacancies = 0usize;
+    let mut under_pressure = 0usize;
+
+    for c in &world.clubs {
+        if c.is_reserve_team() {
+            continue;
+        }
+        let Some(comp) = world.competition(c.competition_id).filter(|k| k.playable) else {
+            continue;
+        };
+        let is_mine = c.id == career.club_id && career.seat.manager && !career.sacked && !out_of_work(career);
+        let opening = career.extra.jobs.openings.iter().find(|o| o.club == c.id);
+        let mgr = world.club_staff(c.id).find(|s| s.role == StaffRole::Manager);
+        let vacant = !is_mine && (opening.is_some() || mgr.is_none());
+        let (manager_id, manager_name) = if is_mine {
+            (None, career.profile.name().unwrap_or_else(|| "You".into()))
+        } else if vacant {
+            (None, "Vacant".into())
+        } else {
+            let s = mgr.unwrap();
+            (Some(s.id), s.person.full_name())
+        };
+
+        let conf = career.clubs.get(&c.id).map(|cs| cs.board_confidence).unwrap_or(60.0);
+        let status = security_label(conf, vacant).to_string();
+        if vacant {
+            open_vacancies += 1;
+        } else if conf < 36.0 {
+            under_pressure += 1;
+        }
+
+        let (position, played, points, form) = table_map
+            .get(&c.competition_id)
+            .and_then(|m| m.get(&c.id))
+            .cloned()
+            .unwrap_or((0, 0, 0, Vec::new()));
+
+        let nation_code = if !c.nation.is_empty() {
+            c.nation.clone()
+        } else {
+            comp.nation.clone()
+        };
+        let nation_name = world.nation_name(&nation_code);
+        let finances = finances_label(c.finances.balance, c.finances.total_debt(), c.tier).to_string();
+
+        out.push(JobSecurityRow {
+            club_id: c.id,
+            club: c.name.clone(),
+            kit: crate::career::view::kit(world, c.id, false),
+            manager_id,
+            manager_name,
+            reputation: c.reputation,
+            nation: nation_code,
+            nation_name,
+            competition_id: comp.id,
+            division: comp.name.clone(),
+            tier: c.tier,
+            position,
+            played,
+            points,
+            form,
+            confidence: conf,
+            status,
+            finances,
+            is_mine,
+            open_vacancy: opening.is_some(),
+            applied: opening.is_some_and(|o| o.stage.is_some()),
+        });
+    }
+
+    // Default FM-like order: Vacant first, then most insecure / highest reputation.
+    out.sort_by(|a, b| {
+        b.open_vacancy
+            .cmp(&a.open_vacancy)
+            .then_with(|| a.confidence.total_cmp(&b.confidence))
+            .then_with(|| b.reputation.cmp(&a.reputation))
+            .then_with(|| a.club.cmp(&b.club))
+    });
+
+    let my_conf = career.clubs.get(&career.club_id).map(|cs| cs.board_confidence).unwrap_or(60.0);
+    let my_status = if out_of_work(career) || career.sacked {
+        "Unemployed".to_string()
+    } else {
+        security_label(my_conf, false).to_string()
+    };
+
+    JobSecurityView {
+        rows: out,
+        open_vacancies,
+        under_pressure,
+        my_status,
+        my_confidence: my_conf,
+    }
+}
+
 fn offer_terms(world: &World, career: &Career, club: Id) -> (i64, u8) {
     let tier = world.club(club).map(|c| crate::worldgen::tier_index(c.tier)).unwrap_or(4);
     let base = [45_000f64, 9_000.0, 4_000.0, 2_000.0, 800.0][tier];

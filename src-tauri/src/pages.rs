@@ -91,3 +91,15 @@ pub(crate) fn competitions_hub(state: State<AppState>) -> Result<fsw_core::caree
 pub(crate) fn free_will_pulse(state: State<AppState>) -> Result<fsw_core::talk::life::FreeWillPulseView, String> {
     with_career_read(&state, "free_will_pulse", |w, c, _| Ok(fsw_core::talk::life::free_will_pulse(w, c)))
 }
+
+/// Worldwide FM-style job security directory across all playable clubs.
+#[tauri::command(async)]
+pub(crate) fn job_security_view(state: State<AppState>) -> Result<fsw_core::career::extra::jobs::JobSecurityView, String> {
+    with_career_read(&state, "job_security_view", |w, c, _| Ok(fsw_core::career::extra::jobs::job_security_view(w, c)))
+}
+
+/// Broadcast V4 Youth Competitions Hub view (standings, fixtures, leaders, internationals & honours).
+#[tauri::command(async)]
+pub(crate) fn youth_comps_hub(state: State<AppState>) -> Result<fsw_core::career::youth::page::YouthCompsHubView, String> {
+    with_career_read(&state, "youth_comps_hub", |w, c, _| Ok(fsw_core::career::youth::page::hub_view(w, c)))
+}
