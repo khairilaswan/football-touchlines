@@ -41,12 +41,38 @@ crate::knobs! {
     /// Metres a jockeying defender holds off the man on the ball, until he
     /// picks his moment to go in.
     CONTAIN: f32 = 1.4;
-    /// How readily a defender within reach goes in when the ball is there
-    /// to be won (a second).
-    LUNGE: f32 = 1.3;
-    /// How loose the ball must be on its carrier (see `exposure`) before a
-    /// defender who reads the game at arm's length sees it there to win.
-    CLOSE_SHOWN: f32 = 0.3;
+    /// The chance of coming away with the ball a defender in a duel with
+    /// the carrier wants to see before he goes in, with nothing else to
+    /// weigh (he also counts the chance of giving away a foul, as well as
+    /// he reads the game).
+    COMMIT_BAR: f32 = 0.62;
+    /// How much a duel is misread, at worst (a sure reader of the game
+    /// barely misreads it): the spread of his error on the chance.
+    COMMIT_MISREAD: f32 = 0.2;
+    /// How much a rash defender lowers what he wants to see, per point of
+    /// aggression above 0.5 (a calm one raises it).
+    COMMIT_RASH: f32 = 0.3;
+    /// The same for a side told to press, per point above 0.5.
+    COMMIT_PRESS: f32 = 0.15;
+    /// How much more he wants to see as the last man (and 0.7 of it in his own box).
+    COMMIT_CARE: f32 = 0.12;
+    /// How much less he wants to see with a team-mate covering behind him.
+    COMMIT_COVER: f32 = 0.08;
+    /// Metres within which a team-mate goal-side of him covers him.
+    COVER_REACH: f32 = 7.0;
+    /// How much less he wants to see when the man is getting past him.
+    COMMIT_PAST: f32 = 0.25;
+    /// How much less he wants to see for each second he has jockeyed.
+    COMMIT_PATIENCE: f32 = 0.06;
+    /// How much a side's or player's tackling instructions and habits move
+    /// what he wants to see, per unit of their log.
+    COMMIT_LEAN: f32 = 0.3;
+    /// How much a man changing direction with the ball shows it (added to
+    /// how loose it is on him, for a full turn).
+    COMMIT_TURN: f32 = 0.3;
+    /// How much less often a tackle wins the ball for each metre further
+    /// than arm's length (1 m) the tackler has to stretch.
+    COMMIT_REACH: f32 = 0.2;
     /// How much likelier a challenge from behind is a foul than one
     /// front-on; one from the side is in between.
     FOUL_BEHIND: f32 = 2.4;
@@ -979,6 +1005,13 @@ impl Engine {
         }
         let team = self.agents[i].team;
         let was_loose = matches!(self.ball, Ball::Free) && !(!self.kick.settled && self.kick.kind == KickKind::Pass && self.kick.team != team);
+        // A ball played to him by a team-mate gave him its time in the air
+        // to look round before it arrived.
+        let flight = if matches!(self.ball, Ball::Free) && !self.kick.settled && self.kick.team == team && matches!(self.kick.kind, KickKind::Pass | KickKind::Cross) {
+            (self.clock - self.kick.at).max(0.0)
+        } else {
+            0.0
+        };
         let prev_poss = self.possession_team;
         self.settle_kick(Some(i));
         self.settle_shot(ShotEnd::Off);
@@ -1024,11 +1057,16 @@ impl Engine {
         self.last_touch = i;
         self.possession_team = team;
         self.dribble_target = None;
+        self.settle_to = self.settle_spot(i);
         self.agents[i].busy = 0.0;
         self.agents[i].dive = None;
         self.plan_now = true;
         let tempo = f32::from(self.instr(team).tempo) / 100.0;
-        self.decision_timer = HOLD_TIME() * (0.6 + 1.6 * (1.0 - tempo) * self.rng.f64() as f32);
+        // The look he needs before his first choice: the situation decides
+        // it, his reading of the game speeds it up, and the side's tempo
+        // sets how much time it is in the habit of taking.
+        let look = self.look_time(i, flight) * (0.6 + 0.8 * (1.0 - tempo)) * (0.75 + 0.5 * self.rng.f64() as f32);
+        self.decision_timer = look.max(LOOK_MIN());
         let (wasting, on_win) = (self.instr(team).time_wasting, self.instr(team).on_win);
         if wasting && self.goals[team] > self.goals[1 - team] {
             self.decision_timer *= 1.0 + 0.5 * self.waste(team);
@@ -3819,6 +3857,84 @@ impl Engine {
 
     // ----- the ball carrier and the tackle --------------------------------------------
 
+    /// Seconds a player who has just got the ball needs to read his
+    /// options, before tempo and before a man arriving cuts it short: longer
+    /// with his back to the way he plays and with nobody free, shorter for
+    /// a good reader of the game, and less again for what he saw while the
+    /// ball was on its way (`flight` seconds).
+    fn look_time(&self, i: usize, flight: f32) -> f32 {
+        let team = self.agents[i].team;
+        let a = &self.agents[i];
+        let dir = if team == 0 { 1.0 } else { -1.0 };
+        let facing = (a.hx * dir).clamp(-1.0, 1.0);
+        let turn = 1.0 + LOOK_TURN() * (1.0 - facing) / 2.0;
+        let p = self.pos(i);
+        let free = self
+            .on_pitch(team)
+            .into_iter()
+            .filter(|&m| m != i && self.agents[m].slot.position != GK && dist(self.pos(m), p) < 40.0 && self.pressure(m, 5.0) < 0.3)
+            .count()
+            .min(3);
+        let search = 1.0 + LOOK_SEARCH() * (1.0 - free as f32 / 3.0);
+        let ant = self.anticipation(i);
+        let read = 0.5 * self.attr(i, |a| a.decisions) + 0.5 * ant;
+        let skill = (1.0 - LOOK_READ() * (read - 0.7)).max(0.4);
+        (HOLD_TIME() * turn * search * skill - LOOK_SCAN() * ant * flight.min(2.5)).max(0.0)
+    }
+
+    /// Where a player who has just got the ball takes his first touch
+    /// while he makes his first choice: on the way he was going, and away
+    /// from the men closest to him. Not towards goal for its own sake.
+    fn settle_spot(&self, i: usize) -> Option<(f32, f32)> {
+        let a = &self.agents[i];
+        let p = (a.x, a.y);
+        let team = a.team;
+        let (mut ux, mut uy) = (a.vx * 0.25, a.vy * 0.25);
+        for o in self.on_pitch(1 - team) {
+            let op = self.pos(o);
+            let d = dist(op, p);
+            if d < 6.0 && d > 0.05 {
+                let w = (6.0 - d) / 6.0;
+                ux += (p.0 - op.0) / d * w;
+                uy += (p.1 - op.1) / d * w;
+            }
+        }
+        let m = ux.hypot(uy);
+        if m < 0.15 {
+            return None;
+        }
+        let step = SETTLE_STEP() * (m / 1.0).min(1.0);
+        Some(((p.0 + ux / m * step).clamp(1.0, self.length() - 1.0), (p.1 + uy / m * step).clamp(1.0, self.width() - 1.0)))
+    }
+
+    /// Seconds until the nearest opponent can get a foot to the carrier's
+    /// ball, as the carrier reads it: how far each man is, how fast he is
+    /// closing, and whether he comes from where the carrier can see him.
+    fn arrival(&self, c: usize) -> f32 {
+        let a = &self.agents[c];
+        let (team, p) = (a.team, (a.x, a.y));
+        let blind = HURRY_BLIND() * (1.0 - self.anticipation(c));
+        let mut best = f32::MAX;
+        for o in self.on_pitch(1 - team) {
+            let b = &self.agents[o];
+            if b.beaten_timer > 0.0 {
+                continue;
+            }
+            let (dx, dy) = (p.0 - b.x, p.1 - b.y);
+            let d = dx.hypot(dy).max(0.1);
+            let gap = (d - HURRY_REACH()).max(0.0);
+            let closing = ((b.vx - a.vx) * dx + (b.vy - a.vy) * dy) / d;
+            let mut t = gap / closing.max(HURRY_SETOFF()) + b.busy.max(0.0);
+            // Facing away from him: the carrier's heading against the line to the man.
+            let towards = -(a.hx * dx + a.hy * dy) / d;
+            if towards < 0.0 {
+                t *= 1.0 + blind * -towards;
+            }
+            best = best.min(t);
+        }
+        best
+    }
+
     pub(super) fn carrier_step(&mut self, c: usize) {
         self.decision_timer -= DT;
         let team = self.agents[c].team;
@@ -3835,9 +3951,12 @@ impl Engine {
             }
             return;
         }
-        if self.pressure(c, 5.0) > 0.3 {
-            // A man closing in hurries the next decision.
-            self.decision_timer = self.decision_timer.min(0.25);
+        // A man coming at him hurries the next choice: he makes it before
+        // the man gets there, the cooler the head the later.
+        let arrive = self.arrival(c);
+        if arrive < self.decision_timer {
+            let cool = (HURRY_USE() + HURRY_COOL() * (self.attr(c, |a| a.composure) - 0.7)).clamp(0.2, 1.0);
+            self.decision_timer = self.decision_timer.min((arrive * cool).max(HURRY_MIN()));
         }
         if self.decision_timer <= 0.0 {
             self.decide(c);
@@ -3846,17 +3965,13 @@ impl Engine {
             }
         }
         // Carry the ball towards the dribble target, or shield it. Before his
-        // first decision he has none: he moves on towards goal at his feet
-        // while he looks up. Knocking it ahead and sprinting after it is a
-        // choice he makes in `decide`, where the men in his way are weighed.
+        // first decision he has none: his first touch takes it a step on the
+        // way he was going and away from the men near him, and he settles
+        // it there while he looks up. Running on with it, towards goal or
+        // anywhere else, is a choice he makes in `decide`, where the men in
+        // his way are weighed.
         let undecided = self.dribble_target.is_none();
-        let target = self.dribble_target.unwrap_or_else(|| {
-            let g = self.goal_centre(team);
-            let step = 6.0;
-            let p = self.pos(c);
-            let d = dist(p, g).max(0.1);
-            (p.0 + (g.0 - p.0) / d * step, p.1 + (g.1 - p.1) / d * step * 0.4)
-        });
+        let target = self.dribble_target.or(self.settle_to).unwrap_or_else(|| self.pos(c));
         let effort = self.effort_mode(c);
         let p = self.pos(c);
         // Open-space "knock & run": when there are acres of grass ahead, a carrier
@@ -3988,56 +4103,57 @@ impl Engine {
                 }
             }
         }
-        for o in self.on_pitch(1 - team) {
-            if self.agents[o].tackle_cd > 0.0 || self.agents[o].beaten_timer > 0.0 || self.agents[o].busy > 0.0 || self.agents[o].slot.position == GK {
-                continue;
+        // A defender within reach of the carrier is in a duel with him. He
+        // jockeys and picks his moment: he goes in once when he judges the
+        // ball there to win (a heavy touch, the man turning with it, a
+        // stretch to reach it), sooner with cover behind him or when the man
+        // is getting past him, later as the last man or in his own box. He
+        // reads the duel once, as it starts, and a poor reader misjudges it.
+        // Until he goes in he can change his mind every moment.
+        let cpos = p;
+        let (cvx, cvy) = (self.agents[c].vx, self.agents[c].vy);
+        let own = self.goal_centre(1 - team);
+        let turning = {
+            let t = &self.agents[c];
+            let (dx, dy) = (t.tx - t.x, t.ty - t.y);
+            let (sp, td) = (cvx.hypot(cvy), dx.hypot(dy));
+            if sp > 1.0 && td > 0.3 {
+                ((1.0 - (cvx * dx + cvy * dy) / (sp * td)) / 2.0).clamp(0.0, 1.0)
+            } else {
+                0.0
             }
+        };
+        for o in self.on_pitch(1 - team) {
             let ball_gap = dist(self.pos(o), self.ball_pos());
             let gap = dist(self.pos(o), p).min(ball_gap + 0.4);
-            if gap > 1.8 || ball_gap > 2.05 {
+            if self.agents[o].engage.is_some_and(|e| e != c) || gap > 2.5 {
+                self.agents[o].engage = None;
+            }
+            if self.agents[o].slot.position == GK || gap > 1.8 || ball_gap > 2.05 {
+                continue;
+            }
+            let read = 0.5 * self.attr(o, |a| a.decisions) + 0.5 * self.anticipation(o);
+            if self.agents[o].engage.is_none() {
+                let err = self.rng.normal(0.0, f64::from(COMMIT_MISREAD() * (1.1 - read).max(0.1))) as f32;
+                let a = &mut self.agents[o];
+                a.engage = Some(c);
+                a.engage_err = err;
+                a.engage_at = self.clock;
+            }
+            if self.agents[o].tackle_cd > 0.0 || self.agents[o].beaten_timer > 0.0 || self.agents[o].busy > 0.0 {
                 continue;
             }
             // Where he comes from: front-on (between the man and the goal),
             // from the side, or from behind.
             let side = self.challenge_side(o, c);
-            // How loose the ball is on the carrier right now.
-            let expo = self.exposure(c);
-            // Going in. A carrier who runs into a defender has a duel on his
-            // hands. From arm's length a defender who reads the game waits
-            // for the ball to be there to win; a rash one goes anyway, and so
-            // does one told to press. The last man, and a defender in his own
-            // box, think twice.
+            // How loose the ball is on the carrier right now: a heavy touch
+            // and a man changing direction with it both show it.
+            let expo = (self.exposure(c) + COMMIT_TURN() * turning).min(1.0);
             let aggression = self.attr(o, |a| a.aggression);
-            // While the man is still bringing the ball under control, a
-            // tight marker reads the touch rather than going straight
-            // through him: he nicks it when it runs loose.
-            let settling = self.clock - self.held_at < SETTLE_TIME();
-            // From behind, half the challenges go through the man. A player
-            // who reads that stays on the man's back and waits for him to
-            // turn; a rash one goes in anyway.
-            let behind = if side == 2 { (0.8 - 0.6 * self.attr(o, |a| a.decisions)).max(0.15) } else { 1.0 };
-            let mut attempt = behind
-                * if gap < 1.0 && !settling {
-                    // At arm's length a defender who reads the game stays on his
-                    // man and goes in when the ball shows: a ball under the
-                    // man's body, as he shields it, is not there to win. A rash
-                    // one goes anyway.
-                    let read = 0.5 * self.attr(o, |a| a.decisions) + 0.5 * self.anticipation(o);
-                    let shown = (expo / CLOSE_SHOWN()).min(1.0);
-                    CLOSE_TACKLE() * (read * shown + (1.0 - read) * (0.4 + 0.6 * aggression))
-                } else {
-                    let read = 0.5 * self.attr(o, |a| a.decisions) + 0.5 * self.anticipation(o);
-                    let want = expo * (0.5 + read) + (0.15 + 0.25 * aggression + 0.15 * pressing) * (1.1 - read);
-                    let mut care = 1.0;
-                    if self.last_man(o, c) {
-                        care *= 0.6;
-                    }
-                    if self.in_box(1 - team, p) {
-                        care *= 0.8;
-                    }
-                    (LUNGE() * want * care * DT).min(0.5)
-                }
-                * TACKLE_RATE();
+            let tackle = self.attr(o, |a| a.tackling);
+            let tricks = if self.has(c, PlayerTrait::TriesTricks) { 0.04 } else { 0.0 };
+            let evade = 0.5 * self.attr(c, |a| a.dribbling) + 0.3 * self.phys_attr(c, |a| a.balance) + 0.2 * self.phys_attr(c, |a| a.strength) + tricks;
+            let reach = COMMIT_REACH() * (gap - 1.0).max(0.0);
             let (mut t_mult, mut f_mult) = self.tackle_lean(o);
             if let Some(x) = self.opp_order(c) {
                 let (t, f) = match x.tackle.signum() {
@@ -4051,7 +4167,7 @@ impl Engine {
             let pds_o = self.pds_behavior(o);
             t_mult *= pds_o.duel_commit;
             f_mult *= pds_o.foul_risk;
-            attempt *= t_mult;
+            let mut eager = t_mult * TACKLE_RATE();
             if self.instr(team).advanced.play_for_set_pieces && self.to_frac(team, p.0) > 0.6 {
                 // Attackers going down easily win more free kicks.
                 f_mult *= 1.3;
@@ -4067,7 +4183,7 @@ impl Engine {
                 let comp = self.attr(o, |a| a.composure);
                 let disc = if self.agents[o].player.discipline > 0 { f32::from(self.agents[o].player.discipline) / 100.0 } else { 0.5 };
                 let hothead = (1.38 - 0.55 * comp - 0.38 * disc).clamp(0.32, 1.35);
-                attempt *= 1.0 + 0.55 * hothead;
+                eager *= 1.0 + 0.55 * hothead;
                 f_mult *= 1.0 + 0.68 * hothead;
                 self.agents[o].fitness = (self.agents[o].fitness - 0.004 * hothead).max(MIN_ENERGY());
                 let cap = energy_cap(self.agents[o].fitness);
@@ -4079,15 +4195,54 @@ impl Engine {
             let rough = self.beh(o).rough_up_player == Some(cid);
             let reckless = self.beh(o).reckless_player == Some(cid);
             if reckless {
-                attempt *= 1.78;
+                eager *= 1.78;
                 f_mult *= 2.35;
             } else if rough {
-                attempt *= 1.42;
+                eager *= 1.42;
                 f_mult *= 1.55;
             }
-            if !self.rng.chance(f64::from(attempt)) {
+            // His read of the duel: the chance he comes away with the ball,
+            // and the chance he only brings the man down.
+            let angle = match side {
+                0 => 1.0,
+                1 => 0.5 + 0.5 * FOUL_BEHIND(),
+                _ => FOUL_BEHIND(),
+            };
+            let seen_win = 0.55 + 0.6 * (tackle - evade) + 0.4 * (expo - 0.3) + [0.05, 0.0, -0.1][side] - reach + self.agents[o].engage_err;
+            let seen_foul = (0.12 + 0.12 * aggression - 0.1 * tackle).max(0.03) * angle * (1.25 - 0.6 * expo);
+            // What he needs to see before he goes in.
+            let mut bar = COMMIT_BAR() + read * seen_foul - COMMIT_RASH() * (aggression - 0.5) - COMMIT_PRESS() * (pressing - 0.5);
+            if self.last_man(o, c) {
+                bar += COMMIT_CARE();
+            }
+            if self.in_box(1 - team, p) {
+                bar += 0.7 * COMMIT_CARE();
+            }
+            // Cover: a team-mate goal-side of him, close enough to step in
+            // if he is beaten.
+            let op = self.pos(o);
+            let od = dist(op, own);
+            let covered = self
+                .on_pitch(1 - team)
+                .into_iter()
+                .any(|m| m != o && self.agents[m].slot.position != GK && dist(self.pos(m), own) < od && dist(self.pos(m), op) < COVER_REACH());
+            if covered {
+                bar -= COMMIT_COVER();
+            }
+            // The man going past him: level or beyond him and running at
+            // goal, it is now or never.
+            let cd = dist(cpos, own).max(0.1);
+            let at_goal = (cvx * (own.0 - cpos.0) + cvy * (own.1 - cpos.1)) / cd;
+            if side > 0 && at_goal > 1.5 {
+                bar -= COMMIT_PAST();
+            }
+            // He does not jockey for ever.
+            bar -= COMMIT_PATIENCE() * (self.clock - self.agents[o].engage_at);
+            bar -= COMMIT_LEAN() * eager.max(0.05).ln();
+            if seen_win < bar {
                 continue;
             }
+            self.agents[o].engage_at = self.clock;
             // Defenders take more care inside their own box.
             let in_box = self.in_box(1 - team, p);
             count(4);
@@ -4096,9 +4251,6 @@ impl Engine {
             }
             self.agents[o].tackle_cd = 2.5;
             self.mark_move(o, MoveKind::Tackle, Some(c));
-            let tackle = self.attr(o, |a| a.tackling);
-            let tricks = if self.has(c, PlayerTrait::TriesTricks) { 0.04 } else { 0.0 };
-            let evade = 0.5 * self.attr(c, |a| a.dribbling) + 0.3 * self.phys_attr(c, |a| a.balance) + 0.2 * self.phys_attr(c, |a| a.strength) + tricks;
             self.spend_action_energy(o, 1.0);
             self.spend_action_energy(c, 0.7);
             // Counter-risk of DrawFouls: diving in front of a strict referee can earn a booking!
@@ -4115,11 +4267,6 @@ impl Engine {
             }
             // From behind he goes through the man more often than the ball;
             // a ball he can see is a clean tackle.
-            let angle = match side {
-                0 => 1.0,
-                1 => 0.5 + 0.5 * FOUL_BEHIND(),
-                _ => FOUL_BEHIND(),
-            };
             // In his own box, on a booking, or as the last man, a defender mostly
             // stays on his feet: he blocks and jockeys rather than going to
             // ground. How often depends on how well he reads it and keeps
@@ -4155,7 +4302,7 @@ impl Engine {
                 self.foul(o, c);
                 return;
             }
-            let win = clamp01(0.55 + 0.6 * (tackle - evade) + 0.4 * (expo - 0.3) + [0.05, 0.0, -0.1][side] - if standing { STAND_WIN() } else { 0.0 });
+            let win = clamp01(0.55 + 0.6 * (tackle - evade) + 0.4 * (expo - 0.3) + [0.05, 0.0, -0.1][side] - reach - if standing { STAND_WIN() } else { 0.0 });
             if self.rng.chance(f64::from(win)) {
                 let (oid, oteam) = (self.agents[o].player.id, self.agents[o].team as u8);
                 self.an.player(oid, oteam).tackles_attempted += 1;
