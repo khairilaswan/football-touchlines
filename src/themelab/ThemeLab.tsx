@@ -32,6 +32,7 @@ import {
 import HeadersPreview from "./HeadersPreview";
 import LocationPreview from "./LocationPreview";
 import PlayerAttributesPreview from "./PlayerAttributesPreview";
+import TacticsPreview from "./TacticsPreview";
 import OptionsDialog from "../ui/OptionsDialog";
 import { V4_LAYOUTS, usePrefs } from "../ui/prefs";
 import "./themeLab.css";
@@ -55,7 +56,7 @@ export default function ThemeLab({ onOpenSceneLab, onOpenV4Preview, onBack }: Th
 
   // Start directly on High-Impact Broadcast & Club Culture -> Super Sunday Broadcast
   const [activeTheme, setActiveTheme] = useState<ShowcaseThemeId>("super-sunday");
-  const [activeTab, setActiveTab] = useState<LabScreenTab>("location");
+  const [activeTab, setActiveTab] = useState<LabScreenTab>("tactics-redesign");
   const [labScale, setLabScale] = useState<"100" | "20">("20");
   const ratingScale: "100" | "20" = labScale;
 
@@ -147,7 +148,7 @@ export default function ThemeLab({ onOpenSceneLab, onOpenV4Preview, onBack }: Th
   const baseCohesion = 84 + moraleBoost;
 
   const backdropImage =
-    activeTab === "location" || activeTab === "tactics" || activeTab === "training"
+    activeTab === "location" || activeTab === "tactics" || activeTab === "tactics-redesign" || activeTab === "training"
       ? "/v2/training.jpg"
       : activeTab === "transfers"
         ? "/v2/boardroom.jpg"
@@ -193,12 +194,13 @@ export default function ThemeLab({ onOpenSceneLab, onOpenV4Preview, onBack }: Th
         <nav className="tl-topbar-nav" aria-label="Game screen examples">
           {(
             [
+              ["tactics-redesign", "Tactics UI"],
               ["location", "Location"],
               ["attributes", "Attributes"],
               ["headers", "Headers"],
               ["portal", "Portal"],
               ["live-match", "Live Match"],
-              ["tactics", "Tactics"],
+              ["tactics", "3D Pitch"],
               ["transfers", "Transfers"],
               ["competitions", "Cups"],
               ["squad", "Squad"],
@@ -249,7 +251,7 @@ export default function ThemeLab({ onOpenSceneLab, onOpenV4Preview, onBack }: Th
 
       {/* Theme Selector Bar — Compact studio-pack bar on Headers tab; full 7-theme dock on other tabs */}
       <section className="tl-theme-dock" aria-label="Theme showcase selector">
-        {activeTab !== "headers" && activeTab !== "attributes" && activeTab !== "location" && (
+        {activeTab !== "headers" && activeTab !== "attributes" && activeTab !== "location" && activeTab !== "tactics-redesign" && (
           <div className="tl-dock-inner">
             {THEME_GROUPS.map((group) => {
               const groupThemes = SHOWCASE_THEMES.filter((t) => t.group === group.id);
@@ -457,6 +459,7 @@ export default function ThemeLab({ onOpenSceneLab, onOpenV4Preview, onBack }: Th
 
       {/* Main Interactive Preview Viewport */}
       <main className="tl-stage" data-screen="theme-lab-stage">
+        {activeTab === "tactics-redesign" && <TacticsPreview />}
         {activeTab === "location" && <LocationPreview />}
         {activeTab === "attributes" && <PlayerAttributesPreview ratingScale={ratingScale} />}
         {activeTab === "headers" && <HeadersPreview ratingScale={ratingScale} />}

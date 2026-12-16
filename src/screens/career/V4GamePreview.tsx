@@ -46,6 +46,14 @@ import LocationPanel from "../../agenda/LocationPanel";
 import { applyLocationPreviewAction, createInitialLocationPreviewState } from "../../themelab/locationPreviewData";
 import { squadHoursFromDayPlan } from "../../agenda/plannerHelpers";
 import TrainingPanel from "./TrainingPanel";
+import TacticsV4Screen from "./tactics/TacticsV4Screen";
+import {
+  V4_PREVIEW_CATALOGUE,
+  V4_PREVIEW_KIT,
+  V4_PREVIEW_SQUAD,
+  applyPreviewTacticCommit,
+  createInitialV4TacticsPreviewState,
+} from "./tactics/v4TacticsPreviewFixture";
 import {
   DEFAULT_DAILY_BLOCKS,
   DEFAULT_TRAINING_RULES,
@@ -553,8 +561,13 @@ const SAMPLE_PREVIEW_BUNDLE: PortalV4PreviewBundle = {
  */
 export default function V4GamePreview({ onBackToThemeLab }: { onBackToThemeLab: () => void }) {
   const [prefs, savePrefs] = usePrefs();
-  const [tab, setTab] = useState<Tab>("home");
-  const [previewMode, setPreviewMode] = useState<"portal" | "location" | "diary" | "routines" | "training" | "headers">("portal");
+  const initialV4Tab = typeof window !== "undefined" ? new URLSearchParams(window.location.search).get("v4-tab") : null;
+  const [tab, setTab] = useState<Tab>(initialV4Tab === "tactics" ? "tactics" : "home");
+  const [previewMode, setPreviewMode] = useState<"portal" | "location" | "tactics" | "diary" | "routines" | "training" | "headers">(
+    initialV4Tab === "tactics" ? "tactics" : "portal",
+  );
+  const [tacticsPreview, setTacticsPreview] = useState(() => createInitialV4TacticsPreviewState());
+  const [tacticsSubTab, setTacticsSubTab] = useState<string>("overview");
   const [locationPreview, setLocationPreview] = useState(() => createInitialLocationPreviewState());
   const [entityModal, setEntityModal] = useState<"club" | "league" | "player" | "matchPreview" | "matchPlayed" | "pitch" | null>(null);
   const [modalTab, setModalTab] = useState<string>("overview");
@@ -574,7 +587,7 @@ export default function V4GamePreview({ onBackToThemeLab }: { onBackToThemeLab: 
     () => [
       { key: "home", label: "Portal", active: previewMode === "portal" && tab === "home", run: () => { setTab("home"); setPreviewMode("portal"); } },
       { key: "location", label: "Location", active: previewMode === "location", run: () => { setTab("location"); setPreviewMode("location"); } },
-      { key: "tactics", label: "Tactics", active: previewMode === "portal" && tab === "tactics", run: () => { setTab("tactics"); setPreviewMode("portal"); } },
+      { key: "tactics", label: "Tactics", active: previewMode === "tactics", run: () => { setTab("tactics"); setTacticsSubTab("overview"); setPreviewMode("tactics"); } },
       { key: "transfers", label: "Transfers", active: previewMode === "portal" && tab === "transfers", run: () => { setTab("transfers"); setPreviewMode("portal"); } },
       { key: "competitions", label: "Competitions", active: previewMode === "portal" && tab === "competitions", run: () => { setTab("competitions"); setPreviewMode("portal"); } },
       { key: "training", label: "Squad Schedule", active: previewMode === "training", run: () => { setTab("training"); setPreviewMode("training"); } },
@@ -1183,7 +1196,17 @@ export default function V4GamePreview({ onBackToThemeLab }: { onBackToThemeLab: 
       setCompPage: () => {},
       onTab: (t) => {
         setTab(t);
-        setToast(t === "home" ? null : `Switched V4 backdrop to ${backdropForTab(t)} (${t})`);
+        if (t === "tactics") {
+          setTacticsSubTab("overview");
+          setPreviewMode("tactics");
+          setToast(null);
+        } else if (t === "training") {
+          setPreviewMode("training");
+          setToast(null);
+        } else {
+          setPreviewMode("portal");
+          setToast(t === "home" ? null : `Switched V4 backdrop to ${backdropForTab(t)} (${t})`);
+        }
       },
       onChange: () => {},
       onPlayer: () => openEntityModal("player"),
@@ -1381,7 +1404,202 @@ export default function V4GamePreview({ onBackToThemeLab }: { onBackToThemeLab: 
             </header>
 
             <main className="content">
-              {previewMode === "location" ? (
+              {previewMode === "tactics" ? (
+                <>
+                  <Tabs
+                    header
+                    value={tacticsSubTab}
+                    onChange={setTacticsSubTab}
+                    tabs={[
+                      ["overview", "Shape & Instructions"],
+                      ["fit", "Roles & Fit"],
+                      ["set_pieces", "Set Pieces"],
+                      ["opposition", "Opposition"],
+                      ["plan", "Match Plan"],
+                      ["lab", "Analysis"],
+                      ["share", "Share & Workshop"],
+                    ]}
+                  />
+                  {tacticsSubTab === "overview" ? (
+                    <TacticsV4Screen
+                      view={tacticsPreview.view}
+                      catalogue={V4_PREVIEW_CATALOGUE}
+                      squad={V4_PREVIEW_SQUAD}
+                      lineup={tacticsPreview.view.lineup}
+                      bench={tacticsPreview.view.bench}
+                      kit={V4_PREVIEW_KIT}
+                      disabled={false}
+                      editable={true}
+                      nextFixtureLabel="vs Aston Villa (4-4-2)"
+                      onPlayer={() => openEntityModal("player")}
+                      onCommit={(next) => setTacticsPreview((cur) => applyPreviewTacticCommit(cur, next))}
+                      onSetInstructions={(nextInstr) =>
+                        setTacticsPreview((cur) =>
+                          applyPreviewTacticCommit(cur, {
+                            ...cur.view.tactic,
+                            instructions: nextInstr,
+                            style: null,
+                          }),
+                        )
+                      }
+                      onApplyStyle={(styleName) => {
+                        const found = V4_PREVIEW_CATALOGUE.styles.find((s) => s.name === styleName);
+                        if (!found) return;
+                        setTacticsPreview((cur) =>
+                          applyPreviewTacticCommit(cur, {
+                            ...cur.view.tactic,
+                            formation: found.tactic.formation,
+                            instructions: found.tactic.instructions,
+                            plans: found.tactic.plans,
+                            style: found.name,
+                            shape: [],
+                            oop_shape: [],
+                            lineup: found.tactic.formation === cur.view.tactic.formation ? cur.view.lineup : [],
+                            auto_select: found.tactic.formation !== cur.view.tactic.formation,
+                          }),
+                        );
+                      }}
+                      onSetSlot={(slotIdx, playerId) => {
+                        setTacticsPreview((cur) => {
+                          const nextLineup = [...cur.view.lineup];
+                          const nextBench = [...cur.view.bench];
+                          const prevInSlot = nextLineup[slotIdx] ?? null;
+                          if (playerId !== null) {
+                            const existingXi = nextLineup.indexOf(playerId);
+                            if (existingXi >= 0 && existingXi !== slotIdx) {
+                              nextLineup[existingXi] = prevInSlot;
+                            }
+                            const existingBench = nextBench.indexOf(playerId);
+                            if (existingBench >= 0) {
+                              if (prevInSlot !== null) nextBench[existingBench] = prevInSlot;
+                              else nextBench.splice(existingBench, 1);
+                            }
+                          }
+                          nextLineup[slotIdx] = playerId;
+                          return applyPreviewTacticCommit(cur, {
+                            ...cur.view.tactic,
+                            auto_select: false,
+                            lineup: nextLineup,
+                            bench: nextBench,
+                          });
+                        });
+                      }}
+                      onSwapSlots={(slotA, slotB) => {
+                        setTacticsPreview((cur) => {
+                          const nextLineup = [...cur.view.lineup];
+                          const tmp = nextLineup[slotA] ?? null;
+                          nextLineup[slotA] = nextLineup[slotB] ?? null;
+                          nextLineup[slotB] = tmp;
+                          return applyPreviewTacticCommit(cur, {
+                            ...cur.view.tactic,
+                            auto_select: false,
+                            lineup: nextLineup,
+                          });
+                        });
+                      }}
+                      onMoveSlot={(targetPhase, slotIndex, x, y) => {
+                        setTacticsPreview((cur) => {
+                          const baseSlots = targetPhase === "ip" ? [...cur.view.slots] : [...cur.view.oop_slots];
+                          if (!baseSlots[slotIndex]) return cur;
+                          baseSlots[slotIndex] = { ...baseSlots[slotIndex], x, y };
+                          return applyPreviewTacticCommit(
+                            cur,
+                            targetPhase === "ip"
+                              ? { ...cur.view.tactic, shape: baseSlots }
+                              : { ...cur.view.tactic, oop_shape: baseSlots },
+                          );
+                        });
+                      }}
+                      onAssignToEmptySpot={(targetPhase, x, y, playerId) => {
+                        setTacticsPreview((cur) => {
+                          const emptyIdx = cur.view.lineup.findIndex((id, k) => k !== 0 && id === null);
+                          if (emptyIdx < 0) return cur;
+                          const baseSlots = targetPhase === "ip" ? [...cur.view.slots] : [...cur.view.oop_slots];
+                          baseSlots[emptyIdx] = { ...baseSlots[emptyIdx], x, y };
+                          const nextLineup = [...cur.view.lineup];
+                          nextLineup[emptyIdx] = playerId;
+                          return applyPreviewTacticCommit(cur, {
+                            ...cur.view.tactic,
+                            auto_select: false,
+                            lineup: nextLineup,
+                            shape: targetPhase === "ip" ? baseSlots : cur.view.tactic.shape,
+                            oop_shape: targetPhase === "oop" ? baseSlots : cur.view.tactic.oop_shape,
+                          });
+                        });
+                      }}
+                      onSetBench={(benchIdx, playerId) => {
+                        setTacticsPreview((cur) => {
+                          const nextBench = [...cur.view.bench];
+                          while (nextBench.length <= benchIdx) nextBench.push(-1);
+                          if (playerId === null) {
+                            nextBench.splice(benchIdx, 1);
+                          } else {
+                            const existing = nextBench.indexOf(playerId);
+                            if (existing >= 0) nextBench[existing] = nextBench[benchIdx];
+                            nextBench[benchIdx] = playerId;
+                          }
+                          return applyPreviewTacticCommit(cur, {
+                            ...cur.view.tactic,
+                            bench: nextBench.filter((id, i, arr) => id > 0 && arr.indexOf(id) === i),
+                          });
+                        });
+                      }}
+                      onSetPlan={(slotIndex, plan) => {
+                        setTacticsPreview((cur) => {
+                          const nextPlans = [...cur.view.tactic.plans];
+                          nextPlans[slotIndex] = plan;
+                          return applyPreviewTacticCommit(cur, { ...cur.view.tactic, plans: nextPlans });
+                        });
+                      }}
+                      onLoadSaved={(name) => {
+                        setTacticsPreview((cur) => {
+                          const found = cur.savedMap[name];
+                          if (!found) return cur;
+                          return applyPreviewTacticCommit(cur, found);
+                        });
+                      }}
+                      onSaveNamed={(name) => {
+                        setTacticsPreview((cur) => {
+                          const nextSaved = cur.view.saved.includes(name) ? cur.view.saved : [...cur.view.saved, name].slice(0, 3);
+                          return {
+                            view: { ...cur.view, saved: nextSaved },
+                            savedMap: { ...cur.savedMap, [name]: cur.view.tactic },
+                          };
+                        });
+                      }}
+                      onDeleteSaved={(name) => {
+                        setTacticsPreview((cur) => {
+                          const nextMap = { ...cur.savedMap };
+                          delete nextMap[name];
+                          return {
+                            view: { ...cur.view, saved: cur.view.saved.filter((s) => s !== name) },
+                            savedMap: nextMap,
+                          };
+                        });
+                      }}
+                      onOpenAnalysis={() => setTacticsSubTab("lab")}
+                    />
+                  ) : (
+                    <div className="v4-glass-panel" style={{ padding: 18, display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12 }}>
+                      <div>
+                        <strong style={{ display: "block", marginBottom: 4 }}>
+                          {tacticsSubTab === "lab"
+                            ? "Tactical Analysis & Matchup Lab"
+                            : tacticsSubTab === "fit"
+                              ? "Roles & Squad Fit Guide"
+                              : `Tactics · ${tacticsSubTab.replace(/_/g, " ")}`}
+                        </strong>
+                        <span className="small muted">
+                          Consolidated V4 sub-section active. Phase instructions live directly inside Shape &amp; Instructions.
+                        </span>
+                      </div>
+                      <button type="button" className="small" onClick={() => setTacticsSubTab("overview")}>
+                        Back to Shape &amp; Instructions
+                      </button>
+                    </div>
+                  )}
+                </>
+              ) : previewMode === "location" ? (
                 <LocationPanel
                   refresh={0}
                   onChange={() => {}}
@@ -1511,7 +1729,11 @@ export default function V4GamePreview({ onBackToThemeLab }: { onBackToThemeLab: 
                     refresh={0}
                     onTab={(t) => {
                       setTab(t);
-                      if (t === "training") {
+                      if (t === "tactics") {
+                        setTacticsSubTab("overview");
+                        setPreviewMode("tactics");
+                        setToast(null);
+                      } else if (t === "training") {
                         setPreviewMode("training");
                       } else if (t !== "home") {
                         setToast(`Live V4 Backdrop switched to ${backdropForTab(t)} for "${t}". Click "Matchday →" to inspect the 3D Pre-Match Studio modal.`);

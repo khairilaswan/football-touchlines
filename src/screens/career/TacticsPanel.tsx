@@ -16,6 +16,7 @@ import { PlayerLink } from "../../ui/GameNav";
 import { CustomRolePicker, FamiliarityParts, HeadToHead, LeanButtons, PaintZones, PhaseSetups, RunPicker, ShareTab } from "./tactics/TacticsPlus";
 import TacticsV3Instructions from "./tactics/TacticsV3Instructions";
 import TacticsV3Screen from "./tactics/TacticsV3Screen";
+import TacticsV4Screen from "./tactics/TacticsV4Screen";
 import { applyTeamInstructionChange } from "./tactics/instructionConflicts";
 import { usePrefs } from "../../ui/prefs";
 
@@ -42,7 +43,8 @@ export default function TacticsPanel({
   team?: "senior" | "reserve" | "youth";
 }) {
   const [prefs] = usePrefs();
-  const isV3 = prefs.uiVersion === "v3" || prefs.uiVersion === "v4";
+  const isV4 = prefs.uiVersion === "v4";
+  const isV3 = prefs.uiVersion === "v3" || isV4;
   const [view, setView] = useState<TacticView | null>(null);
   const [catalogue, setCatalogue] = useState<Catalogue | null>(null);
   const [squad, setSquad] = useState<SquadRow[]>([]);
@@ -335,7 +337,9 @@ export default function TacticsPanel({
   );
 
   const isSubTeam = !!team && team !== "senior";
-  const showV3Overview = isV3 && tab === "overview";
+  const isPhaseSubTab = tab === "in" || tab === "transition" || tab === "out";
+  const showV4Overview = isV4 && (tab === "overview" || isPhaseSubTab);
+  const showV3Overview = isV3 && !isV4 && tab === "overview";
 
   return (
     <>
@@ -412,21 +416,64 @@ export default function TacticsPanel({
       </>
       )}
       <Tabs header
-        value={tab}
+        value={isV4 && isPhaseSubTab ? "overview" : tab}
         onChange={setTab}
-        tabs={[
-          ["overview", "Shape and roles", undefined, "Both shapes, the line-up, roles and player instructions"],
-          ["fit", "Roles and fit", weakSpots || undefined, "Squad fit check for this tactic and a guide to every role"],
-          ["in", "In possession", mentalityName(tactic.instructions.mentality), "How the team attacks"],
-          ["transition", "In transition", undefined, "The moments the ball changes hands"],
-          ["out", "Out of possession", undefined, "How the team defends"],
-          ["set_pieces", "Set pieces", tactic.set_pieces.routines.length || undefined, "Takers, routines and defending set pieces"],
-          ["opposition", "Opposition", tactic.opposition.length || undefined, "Instructions about the opponent's players"],
-          ["plan", "Match plan", tactic.match_plan.rules.length + tactic.match_plan.subs.length || undefined, "Changes the team makes by itself during matches, and planned substitutions"],
-          ["lab", "Analysis", lab?.review.conflicts.length || undefined, "The next opponent, head-to-head, a review of the tactic, recommendations, test matches and past matches"],
-          ["share", "Share and Workshop", undefined, "Share codes for tactics and roles, and your Workshop library"],
-        ]}
+        tabs={
+          isV4
+            ? [
+                ["overview", "Shape & Instructions", undefined, "Formation, phase shapes, team instructions, roles and squad selection"],
+                ["fit", "Roles & Fit", weakSpots || undefined, "Squad fit check for this tactic and a guide to every role"],
+                ["set_pieces", "Set Pieces", tactic.set_pieces.routines.length || undefined, "Takers, routines and defending set pieces"],
+                ["opposition", "Opposition", tactic.opposition.length || undefined, "Instructions about the opponent's players"],
+                ["plan", "Match Plan", tactic.match_plan.rules.length + tactic.match_plan.subs.length || undefined, "Changes the team makes by itself during matches, and planned substitutions"],
+                ["lab", "Analysis", lab?.review.conflicts.length || undefined, "The next opponent, head-to-head, a review of the tactic, recommendations, test matches and past matches"],
+                ["share", "Share & Workshop", undefined, "Share codes for tactics and roles, and your Workshop library"],
+              ]
+            : [
+                ["overview", "Shape and roles", undefined, "Both shapes, the line-up, roles and player instructions"],
+                ["fit", "Roles and fit", weakSpots || undefined, "Squad fit check for this tactic and a guide to every role"],
+                ["in", "In possession", mentalityName(tactic.instructions.mentality), "How the team attacks"],
+                ["transition", "In transition", undefined, "The moments the ball changes hands"],
+                ["out", "Out of possession", undefined, "How the team defends"],
+                ["set_pieces", "Set pieces", tactic.set_pieces.routines.length || undefined, "Takers, routines and defending set pieces"],
+                ["opposition", "Opposition", tactic.opposition.length || undefined, "Instructions about the opponent's players"],
+                ["plan", "Match plan", tactic.match_plan.rules.length + tactic.match_plan.subs.length || undefined, "Changes the team makes by itself during matches, and planned substitutions"],
+                ["lab", "Analysis", lab?.review.conflicts.length || undefined, "The next opponent, head-to-head, a review of the tactic, recommendations, test matches and past matches"],
+                ["share", "Share and Workshop", undefined, "Share codes for tactics and roles, and your Workshop library"],
+              ]
+        }
       />
+
+      {showV4Overview && (
+        <>
+          {error && <p className="error small" style={{ margin: "0 0 8px" }}>{error}</p>}
+          <TacticsV4Screen
+            view={view}
+            catalogue={catalogue}
+            squad={squad}
+            lineup={lineup}
+            bench={bench}
+            kit={kit ?? undefined}
+            disabled={disabled}
+            editable={editable}
+            nextFixtureLabel={view.opponent ? `vs ${view.opponent.name} (${view.opponent.formation})` : null}
+            onPlayer={onPlayer}
+            onCommit={commit}
+            onSetInstructions={setInstructions}
+            onApplyStyle={applyStyle}
+            onSetSlot={setSlot}
+            onSwapSlots={swapSlots}
+            onMoveSlot={(targetPhase, slotIndex, x, y) => moveSlotFor(targetPhase, slotIndex, x, y)}
+            onAssignToEmptySpot={assignPlayerToEmptySpot}
+            onSetBench={setBench}
+            onSetPlan={setPlan}
+            onLoadSaved={(n) => run(api.savedTactic("load", n, team))}
+            onSaveNamed={(n) => run(api.savedTactic("save", n, team))}
+            onDeleteSaved={(n) => run(api.savedTactic("delete", n, team))}
+            onOpenAnalysis={() => setTab("lab")}
+          />
+        </>
+      )}
 
       {showV3Overview && (
         <>
