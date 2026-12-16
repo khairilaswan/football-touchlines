@@ -96,10 +96,21 @@ crate::knobs! {
     /// Metres a second the play can come towards him (a pass on its way):
     /// the ball 30 m away gives him 2 s more to get into place.
     SHAPE_BALL_PACE: f32 = 8.0;
-    /// How close for a player who has seen it coming but is not going for it.
+    /// How far a player who has seen the ball coming but is not going for
+    /// it puts a foot out (near his own goal he goes for everything).
     AWARE_REACH: f32 = 0.75;
-    /// The same for a defender near his own goal.
-    BOX_REACH: f32 = 1.0;
+    /// Seconds a player needs to get a foot to a ball at full stretch with
+    /// it right on him; a ball half a stretch away takes 0.5 of it more,
+    /// and an agile player is quicker (x 1.25 - 0.5 agility). A ball that
+    /// comes at him gives him all the time it is in reach; one fizzing
+    /// across him at a stretch is past before his foot is there.
+    FOOT_TIME: f32 = 0.2;
+    /// Seconds of the job a player has already done when he has read the
+    /// ball's line in time: his foot is on its way before it arrives.
+    FOOT_READ: f32 = 0.1;
+    /// Seconds after he picks the ball up that an average reader of the
+    /// game (x 1.3 - 0.6 anticipation) takes to read its line.
+    READ_TIME: f32 = 0.5;
     /// Metres the best reader of the game leans off his spot in the shape
     /// towards the lane of the most dangerous pass near him (positioning
     /// 35 or less: none).
@@ -1100,6 +1111,20 @@ impl Engine {
         }
     }
 
+    /// Whether an opponent who has just played a pass cut it out on its way
+    /// to its man: below head height, after it left the boot, before it ran
+    /// past the spot it was aimed at and while it still had pace on it.
+    fn pass_cut_out(&self, k: &Kick) -> bool {
+        if self.bz > HEAD_LOW() || self.clock - k.at < 0.3 {
+            return false;
+        }
+        let (dx, dy) = (k.target.0 - k.from.0, k.target.1 - k.from.1);
+        let len2 = (dx * dx + dy * dy).max(1.0);
+        let along = ((self.bx - k.from.0) * dx + (self.by - k.from.1) * dy) / len2;
+        let past = along * len2.sqrt() > len2.sqrt() + 1.5;
+        !past && self.bvx.hypot(self.bvy) >= 2.5
+    }
+
     /// Books the result of the last kick once somebody plays the ball
     /// (`by`), or it goes dead (`None`).
     fn settle_kick(&mut self, by: Option<usize>) {
@@ -1215,9 +1240,15 @@ impl Engine {
                     });
                 }
                 if k.kind == KickKind::Pass {
-                    self.record_action(o, ActionKind::Interception);
+                    // An interception is a pass cut out on its way to its
+                    // man. A long ball headed away, a ball picked up after it
+                    // ran past its man or died, and one charged down as it
+                    // left the boot are won all the same, but not that way.
+                    let cut_out = self.pass_cut_out(&k);
+                    let kind = if cut_out { ActionKind::Interception } else { ActionKind::Recovery };
+                    self.record_action(o, kind);
                     self.agents[k.kicker].stats.rating -= 0.04;
-                    self.agents[o].stats.rating += 0.05;
+                    self.agents[o].stats.rating += if cut_out { 0.05 } else { 0.03 };
                 }
                 self.last_passer = None;
                 self.last_pass_idx = None;
@@ -1835,16 +1866,34 @@ impl Engine {
                     continue;
                 }
                 0.3
-            } else if k.to == Some(i) || self.chasers.contains(&i) {
-                CONTROL_REACH()
-            } else if self.clock >= self.agents[i].react_at {
-                // Around their own box defenders fight for everything.
+            } else if k.to == Some(i) || self.clock >= self.agents[i].react_at {
+                // The man it is played to, and anyone going for it, stretch
+                // a leg as far as they can; one who has seen it but is not
+                // going for it only puts a foot out. Whether the foot gets
+                // there before the ball is past is another matter
+                // (`foot_in_time`): the man it is for has watched it from
+                // the boot and is set for it; a man cutting it out has to
+                // read it and get across.
+                let going = k.to == Some(i) || self.chasers.contains(&i);
                 let own = (self.own_goal_x(self.agents[i].team), self.width() / 2.0);
-                if dist(bp, own) < 22.0 {
-                    BOX_REACH()
-                } else {
-                    AWARE_REACH()
+                // Around their own box defenders fight for everything.
+                let reach = if going || dist(bp, own) < 22.0 { CONTROL_REACH() } else { AWARE_REACH() };
+                if d > reach {
+                    continue;
                 }
+                if d > BODY_REACH() {
+                    match self.foot_in_time(i, d) {
+                        Some(meet) => {
+                            cands.push((i, meet));
+                        }
+                        None => {
+                            // Went for it and it was past him.
+                            self.agents[i].busy = 0.2;
+                        }
+                    }
+                    continue;
+                }
+                CONTROL_REACH()
             } else {
                 BODY_REACH()
             };
@@ -1875,6 +1924,40 @@ impl Engine {
             cands[self.rng.weighted_index(&weights)]
         };
         self.touch(i, d)
+    }
+
+    /// How far `i` has read the line of the ball in flight, 0 to 1: none
+    /// when he has only just picked it up, all of it once he has had time
+    /// to (`READ_TIME`, quicker for a good reader of the game). The man it
+    /// is played to has watched it from the boot.
+    fn read_ready(&self, i: usize) -> f32 {
+        let seen = self.clock - self.agents[i].react_at.max(self.kick.at);
+        (seen / (READ_TIME() * (1.3 - 0.6 * self.anticipation(i)))).clamp(0.0, 1.0)
+    }
+
+    /// Whether `i`, with the ball within his reach (`d` metres), gets a foot
+    /// to it before it is past him, and if so how far off him he meets it.
+    /// He meets it where its line comes nearest him. The time it is in his
+    /// reach (none to speak of for a ball fizzing across him at a stretch,
+    /// plenty for one coming at him) and the time he has had to read its
+    /// line, against the time his foot takes to get there.
+    fn foot_in_time(&mut self, i: usize, d: f32) -> Option<f32> {
+        let a = &self.agents[i];
+        let (ox, oy) = (self.bx - a.x, self.by - a.y);
+        let (rx, ry) = (self.bvx - a.vx, self.bvy - a.vy);
+        let rel2 = rx * rx + ry * ry;
+        let t = -(ox * rx + oy * ry) / rel2.max(1e-6);
+        let meet = if t > 0.0 { ((ox + rx * t).powi(2) + (oy + ry * t).powi(2)).sqrt().min(d) } else { d };
+        if meet <= BODY_REACH() {
+            return Some(meet);
+        }
+        let r = CONTROL_REACH();
+        let window = 2.0 * (r * r - meet * meet).max(0.0).sqrt() / rel2.sqrt().max(0.5);
+        let ready = self.read_ready(i);
+        let stretch = ((meet - BODY_REACH()) / (r - BODY_REACH())).clamp(0.0, 1.0);
+        let foot = FOOT_TIME() * (1.25 - 0.5 * self.move_attr(i, |x| x.agility)) * (0.5 + stretch);
+        let p = ((window + FOOT_READ() * ready) / foot.max(0.01)).clamp(0.0, 1.0);
+        self.rng.chance(f64::from(p)).then_some(meet)
     }
 
     /// A player in an offside position when the ball was played is flagged
@@ -1942,10 +2025,21 @@ impl Engine {
         let v = b.speed3();
         let theirs = k.team != team;
         let shot = k.kind == KickKind::Shot && self.shot.is_some();
-        // A shot, or a ball hit hard past an opponent: it strikes him, or he
-        // sticks a leg out.
-        if (shot && theirs) || (theirs && v > 13.0 && k.kind != KickKind::Touch) {
-            if d > BODY_REACH() {
+        // A ball hit hard at an opponent strikes him, or the leg he sticks
+        // out, and comes off him; only a man who has read it all the way,
+        // has it coming at him and takes it on his body can kill it (his
+        // touch, below). Whether his leg got there at all was settled by
+        // `foot_in_time`; a shot, or a cross charged down as it leaves the
+        // boot, is a lunge against the kicker.
+        let lunge = shot || (k.kind == KickKind::Cross && !k.settled && self.clock - k.at < 0.6);
+        let hard = theirs && v > 13.0 && k.kind != KickKind::Touch && !shot && {
+            let a = &self.agents[i];
+            let bs = b.vx.hypot(b.vy).max(0.5);
+            let at_him = -(b.vx * a.hx + b.vy * a.hy) / bs;
+            !(self.read_ready(i) >= 1.0 && at_him > 0.5 && d <= BODY_REACH())
+        };
+        if (shot && theirs) || hard {
+            if lunge && d > BODY_REACH() {
                 let brave = if shot { 0.2 * self.attr(i, |a| a.bravery) } else { 0.0 };
                 let p = (0.22 + 0.35 * self.anticipation(i) + brave) * if shot { BLOCK_RATE() } else { 1.0 };
                 if !self.rng.chance(f64::from(p)) {
@@ -2005,11 +2099,9 @@ impl Engine {
         let pace = (rel / 18.0).powi(2).min(2.5);
         let awkward = TOUCH_AWKWARD() * (1.0 - facing) * 0.5 * (0.5 + pace);
         let pressed = self.marked_pressure(i, 2.0).min(2.0);
-        let mut miss = TOUCH_ERROR() * (1.0 - skill) * (pace + awkward) + 0.05 * pressed + 0.12 * (b.z / HEAD_LOW());
-        if theirs && matches!(k.kind, KickKind::Pass | KickKind::Cross) {
-            // Cutting out a pass at a stretch.
-            miss += 0.12;
-        }
+        // Met at a stretch, a leg out, it is a poke more than a touch.
+        let stretch = ((d - BODY_REACH()) / (CONTROL_REACH() - BODY_REACH())).clamp(0.0, 1.0);
+        let mut miss = TOUCH_ERROR() * (1.0 - skill) * (pace + awkward) + 0.05 * pressed + 0.12 * (b.z / HEAD_LOW()) + TOUCH_STRETCH() * stretch;
         // Now and then it comes onto his weaker foot.
         miss *= self.foot_cost(i);
         if matches!(self.cond.weather, Weather::Rain | Weather::Snow) {
@@ -2024,9 +2116,9 @@ impl Engine {
         }
         // Not clean. Mostly it is a heavy touch he keeps: the ball a yard
         // off him while he gets it back under control. It gets away from
-        // him when a man is on him, when it is in the air, or when he is
-        // stretching to cut out the other side's ball.
-        let loose = (TOUCH_LOOSE() + 0.35 * pressed + 0.4 * (b.z / HEAD_LOW()) + if theirs { 0.6 } else { 0.0 }).clamp(0.0, 1.0);
+        // him when a man is on him, when it is in the air, or when he met
+        // it at a stretch.
+        let loose = (TOUCH_LOOSE() + 0.35 * pressed + 0.4 * (b.z / HEAD_LOW()) + LOOSE_STRETCH() * stretch).clamp(0.0, 1.0);
         if !self.rng.chance(f64::from(loose)) {
             count(21);
             self.give_ball(i);
@@ -3015,10 +3107,19 @@ impl Engine {
     /// Roughly how long a pass along the ground of `d` metres from `team`
     /// takes to get there.
     pub(super) fn ground_time(&self, team: usize, d: f32) -> f32 {
+        self.ground_time_to(team, d, d)
+    }
+
+    /// Roughly how long a pass along the ground of `d` metres from `team`
+    /// takes to cover its first `x` metres: it leaves the boot quicker than
+    /// it arrives, so most of its time is spent on the far end of its way.
+    pub(super) fn ground_time_to(&self, team: usize, d: f32, x: f32) -> f32 {
         let tempo = f32::from(self.instr(team).tempo) / 100.0;
         let arrive = 6.5 + 3.5 * tempo + if d > 18.0 { 1.5 } else { 0.0 };
-        let v0 = (arrive * arrive + 2.0 * 1.2 * self.friction() * d).sqrt();
-        2.0 * d / (v0 + arrive)
+        let slow = 1.2 * self.friction();
+        let v0 = (arrive * arrive + 2.0 * slow * d).sqrt();
+        let x = x.clamp(0.0, d);
+        (v0 - (v0 * v0 - 2.0 * slow * x).max(0.0).sqrt()) / slow.max(0.01)
     }
 
     /// Attempts an immediate one-touch (first-time) pass right on ball arrival,
@@ -3269,21 +3370,9 @@ impl Engine {
         let back = (from.0 - target.0) * dir > 0.5 * d;
         let lofted = ((long || d > 28.0) && !back) || blocked || self.throw;
         let base_ang = (target.1 - from.1).atan2(target.0 - from.0);
+        // The error is his: he can't see it coming and steer it back in,
+        // so a ball to a man on the touchline that drifts wide goes out.
         let mut err = self.rng.normal(0.0, f64::from(sigma)) as f32;
-        // Touchline awareness: when passing toward a flank near either touchline,
-        // pros consciously err on the inside so routine passes don't drift out for throw-ins.
-        let w = self.width();
-        let near_top = target.1 < 7.0;
-        let near_bot = target.1 > w - 7.0;
-        if (near_top || near_bot) && !self.throw {
-            let test_y = from.1 + d * (base_ang + err).sin();
-            let pushes_out = (near_top && test_y < target.1) || (near_bot && test_y > target.1);
-            if pushes_out {
-                // Skilled passers under low pressure strongly avoid spraying passes over the touchline.
-                let keep_in = (0.28 + 0.32 * (1.0 - skill) + 0.12 * pr).clamp(0.25, 0.72);
-                err *= keep_in;
-            }
-        }
         // Now and then a ball along the ground comes off his foot wrong:
         // off line and badly weighted. A poorer passer, a longer ball and a
         // man on him make it likelier, as he weighed when he chose it. A
@@ -3312,12 +3401,7 @@ impl Engine {
             (v * elev.cos() * ang.cos(), v * elev.cos() * ang.sin(), v * elev.sin())
         } else {
             let tempo = f32::from(self.instr(team).tempo) / 100.0;
-            let mut arrive = 6.5 + 3.5 * tempo + if d > 18.0 { 1.5 } else { 0.0 };
-            // Cushion passes heading toward a touchline so the ball dies in play.
-            let heading_out = (near_top && ang.sin() < -0.15) || (near_bot && ang.sin() > 0.15);
-            if heading_out {
-                arrive = (arrive - 1.8).max(5.0);
-            }
+            let arrive = 6.5 + 3.5 * tempo + if d > 18.0 { 1.5 } else { 0.0 };
             let speed_sd = if d < 12.0 && pr < 0.3 {
                 (0.014 + 0.028 * (1.0 - skill)).max(0.005)
             } else {

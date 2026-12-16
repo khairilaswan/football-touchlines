@@ -3436,7 +3436,7 @@ export interface ActionRecord {
   minute: number;
   x: number;
   y: number;
-  kind: "tackle" | "interception" | "foul" | "clearance";
+  kind: "tackle" | "interception" | "foul" | "clearance" | "recovery";
 }
 
 export interface SetPieceRecord {

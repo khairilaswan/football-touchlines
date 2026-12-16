@@ -137,7 +137,7 @@ pub fn clips(world: &World, career: &Career, player_id: Id) -> Result<Clips, Str
                 ActionKind::Tackle => "Tackle",
                 ActionKind::Interception => "Interception",
                 ActionKind::Clearance => "Clearance",
-                ActionKind::Foul => continue,
+                ActionKind::Foul | ActionKind::Recovery => continue,
             };
             moments.push((frame_of_minute(act.minute) + (fps * 30.0) as u32, act.minute, label.to_string(), 3));
         }
