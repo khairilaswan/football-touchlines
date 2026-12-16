@@ -601,7 +601,7 @@ fn evening_label(a: Activity) -> &'static str {
 fn player_plan_whereabouts(
     world: &World,
     career: &Career,
-    who: Who,
+    _who: Who,
     plan: &life::Plan,
     minute: u16,
     prev_end: Option<u16>,

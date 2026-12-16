@@ -893,17 +893,17 @@ pub fn set_mentoring_delegate(world: &World, career: &mut Career, on: bool) -> R
         };
         let entry = career.duties.assigned.entry(Duty::Mentoring).or_insert(Assignment {
             holder: picked,
-            mode: Mode::Handles,
+            mode: Mode::Tell,
             limits: Default::default(),
         });
         entry.holder = picked;
-        entry.mode = Mode::Handles;
+        entry.mode = Mode::Tell;
         let who = holder_name(world, career, picked);
         Ok(format!("Mentoring delegated to {who}."))
     } else {
         let entry = career.duties.assigned.entry(Duty::Mentoring).or_insert(Assignment {
             holder: Holder::Me,
-            mode: Mode::Handles,
+            mode: Mode::default(),
             limits: Default::default(),
         });
         entry.holder = Holder::Me;
