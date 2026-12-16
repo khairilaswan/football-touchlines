@@ -10,7 +10,13 @@ import { usePrefs } from "../../ui/prefs";
 import { daysBetween, whenWord } from "./NextMatch";
 import { MatchLink } from "../../ui/MatchLink";
 import LocationBar from "../../agenda/LocationBar";
-import type { Ongoing } from "../../agenda/types";
+import ContinueSplitButton from "../../agenda/ContinueSplitButton";
+import {
+  DEFAULT_CONTINUE_PREFS,
+  type ContinueMode,
+  type ContinuePrefs,
+} from "../../agenda/continueLogic";
+import type { AgendaView, Ongoing } from "../../agenda/types";
 import {
   TOPBAR_SAFETY_GAP,
   computeVisiblePillarCount,
@@ -44,7 +50,11 @@ interface V3TopBarProps {
   onForward: () => void;
   onGo: (t: Tab) => void;
   onResetCompPage: () => void;
-  onProceed: () => void;
+  onProceed: (mode?: ContinueMode) => void;
+  agendaView?: AgendaView | null;
+  continuePrefs?: ContinuePrefs;
+  onContinuePrefsChange?: (next: ContinuePrefs) => void;
+  onWaitMinutes?: (minutes: number) => void;
   onSave: () => void;
   onFind: () => void;
   onOptions: () => void;
@@ -82,6 +92,10 @@ export default function V3TopBar({
   onGo,
   onResetCompPage,
   onProceed,
+  agendaView = null,
+  continuePrefs = DEFAULT_CONTINUE_PREFS,
+  onContinuePrefsChange = () => {},
+  onWaitMinutes,
   onSave,
   onFind,
   onOptions,
@@ -248,7 +262,6 @@ export default function V3TopBar({
   const next = header.next_fixture;
   const nextOpp = next ? (next.home_id === header.club_id ? next.away : next.home) : null;
   const nextDays = next ? daysBetween(header.date, next.date) : null;
-  const person = !!header.seat.person;
 
   const navigate = (t: Tab) => {
     if (t === "competitions") onResetCompPage();
@@ -644,16 +657,16 @@ export default function V3TopBar({
             </span>
           </div>
 
-          <button
-            type="button"
-            className="v3-continue-btn"
-            onClick={onProceed}
-            disabled={busy !== null || over}
-            data-tip="Advance career (Space)"
-          >
-            <span>{busy ?? (header.match_today && person ? "Go to Match" : "Continue")}</span>
-            {!busy && <span className="v3-continue-chev" aria-hidden="true">»</span>}
-          </button>
+          <ContinueSplitButton
+            view={agendaView}
+            header={header}
+            busy={busy}
+            disabled={over}
+            prefs={continuePrefs}
+            onPrefsChange={onContinuePrefsChange}
+            onAdvance={onProceed}
+            onWait={onWaitMinutes}
+          />
         </div>
       </div>
 
@@ -724,7 +737,7 @@ export default function V3TopBar({
                 onChange={onReload}
                 onOpen={() => navigate("location")}
                 onOngoing={onOngoing}
-                onGoToMatch={onProceed}
+                onGoToMatch={() => onProceed("matchday")}
                 onNotify={onNotify}
               />
             </div>

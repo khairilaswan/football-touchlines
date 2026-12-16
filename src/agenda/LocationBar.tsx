@@ -1,19 +1,34 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { agendaApi } from "./api";
-import type { AgendaView, Ongoing } from "./types";
-import { PLACE_TITLE } from "./types";
-import { getEventPillState } from "./matchdayGuard";
+import type { AgendaView, Ongoing, Place, PlaceInfo } from "./types";
+import { COMING_SOON_PLACES, PLACE_TITLE, duration } from "./types";
+import { DAY_END_MINUTE, evaluateActivityRisk, evaluateMoveRisk, getEventPillState } from "./matchdayGuard";
+import { partitionPlaces } from "./locationHelpers";
+import { computeWaitOptions } from "./continueLogic";
+import { useMoveGuard } from "./MoveGuard";
+import VisitDialog from "./VisitDialog";
 import "./agenda.css";
+
+export type LocationBarPreviewAction =
+  | { kind: "go"; place: Place }
+  | { kind: "wait"; minutes: number | null }
+  | { kind: "attend" }
+  | { kind: "visitClub"; label: string };
 
 /**
  * The player's current whereabouts in the top bar.
- * Clicking the location chip jumps straight to the Portal -> Location page.
+ * Clicking the location pill opens a quick Campus & Wait popover dropdown
+ * (move between venues, wait +10m/+30m/+1h/until next, or open the full Location page).
  */
 export default function LocationBar({
   refresh,
+  onChange,
   onOpen,
   onOngoing,
   onGoToMatch,
+  onNotify,
+  previewView,
+  onPreviewAction,
 }: {
   refresh: number;
   onChange?: () => void;
@@ -24,28 +39,187 @@ export default function LocationBar({
   onGoToMatch?: () => void;
   /** Surface travel/wait messages and matchday warnings to the career toast. */
   onNotify?: (message: string) => void;
+  /** Optional browser-preview view so V4GamePreview renders the real dropdown. */
+  previewView?: AgendaView;
+  onPreviewAction?: (action: LocationBarPreviewAction) => void;
 }) {
-  const [view, setView] = useState<AgendaView | null>(null);
+  const isPreview = !!previewView;
+  const [liveView, setLiveView] = useState<AgendaView | null>(null);
+  const [open, setOpen] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [visiting, setVisiting] = useState(false);
+  const wrapRef = useRef<HTMLDivElement>(null);
+  const moveGuard = useMoveGuard();
+
+  const view = previewView ?? liveView;
 
   useEffect(() => {
-    agendaApi.view().then(setView).catch(() => setView(null));
-  }, [refresh]);
+    if (isPreview) return;
+    agendaApi.view().then(setLiveView).catch(() => setLiveView(null));
+  }, [refresh, isPreview]);
+
+  useEffect(() => {
+    if (!open) return;
+    const onDown = (e: MouseEvent) => {
+      if (wrapRef.current && !wrapRef.current.contains(e.target as Node)) {
+        setOpen(false);
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setOpen(false);
+    };
+    document.addEventListener("mousedown", onDown);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", onDown);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [open]);
 
   if (!view || !view.active) return null;
   const n = view.now;
   const away = view.town !== view.home_town;
   const matchPill = getEventPillState(view);
   const hasEvent = !!(view.ongoing || matchPill || view.coming_up);
+  const { corePlaces, quietVenues } = partitionPlaces(view.places, n.place);
+  const waitCtx = computeWaitOptions(view);
+  const canWatch = (n.place === "training_ground" || n.place === "academy") && !n.day_over;
+  const canUnwind = n.place === "home" && !n.away && !n.day_over;
+
+  const runLive = async (task: () => Promise<{ message: string; view: AgendaView }>, closeAfter = false) => {
+    setBusy(true);
+    try {
+      const res = await task();
+      setLiveView(res.view);
+      if (res.message) onNotify?.(res.message);
+      onChange?.();
+      if (closeAfter) setOpen(false);
+    } catch (e) {
+      onNotify?.(String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleGo = (info: PlaceInfo) => {
+    const p = info.place;
+    if (p === n.place || COMING_SOON_PLACES.includes(p) || busy) return;
+    if (isPreview) {
+      onPreviewAction?.({ kind: "go", place: p });
+      setOpen(false);
+      return;
+    }
+    const matchRisk = evaluateMoveRisk(view, info);
+    setOpen(false);
+    moveGuard.guard({
+      question: `Go to ${p === "town" || p === "home" ? PLACE_TITLE[p].toLowerCase() : `the ${PLACE_TITLE[p].toLowerCase()}`}?`,
+      detail: `Getting there takes ${duration(info.minutes)}.`,
+      move: true,
+      inPerson: view.in_person,
+      matchRisk,
+      onGoToMatch,
+      run: () => runLive(() => agendaApi.go(p), true),
+    });
+  };
+
+  const handleWait = (minutes: number | null) => {
+    if (busy || n.day_over) return;
+    if (isPreview) {
+      onPreviewAction?.({ kind: "wait", minutes });
+      return;
+    }
+    const estMinutes = minutes ?? 30;
+    const label = minutes === null ? "Waiting until next event" : `Waiting ${duration(minutes)}`;
+    const matchRisk = evaluateActivityRisk(view, label, estMinutes, "Wait anyway");
+    if (matchRisk) {
+      setOpen(false);
+      moveGuard.guard({
+        question: matchRisk.title,
+        move: false,
+        inPerson: [],
+        matchRisk,
+        onGoToMatch,
+        run: () => runLive(() => agendaApi.wait(minutes), false),
+      });
+      return;
+    }
+    void runLive(() => agendaApi.wait(minutes), false);
+  };
+
+  const handleQuickAttend = () => {
+    if (busy || n.day_over) return;
+    if (isPreview) {
+      onPreviewAction?.({ kind: "attend" });
+      setOpen(false);
+      return;
+    }
+    const dur = canUnwind ? Math.max(60, DAY_END_MINUTE - n.minute) : n.place === "academy" ? 90 : 60;
+    const label = canUnwind
+      ? "Unwinding and ending the day"
+      : n.place === "academy"
+        ? "Watching youth teams (90 min)"
+        : "Watching training (60 min)";
+    const matchRisk = evaluateActivityRisk(view, label, dur, canUnwind ? "Unwind anyway" : "Watch anyway");
+    setOpen(false);
+    if (matchRisk) {
+      moveGuard.guard({
+        question: matchRisk.title,
+        move: false,
+        inPerson: [],
+        matchRisk,
+        onGoToMatch,
+        run: () => runLive(() => agendaApi.attend(), true),
+      });
+      return;
+    }
+    void runLive(() => agendaApi.attend(), true);
+  };
+
+  const renderVenueRow = (info: PlaceInfo, quiet: boolean) => {
+    const here = info.place === n.place;
+    const soon = COMING_SOON_PLACES.includes(info.place);
+    return (
+      <button
+        key={info.place}
+        type="button"
+        role="menuitem"
+        className={`campus-card${here ? " here" : ""}${quiet ? " situational-quiet" : ""}${soon ? " soon" : ""}`}
+        disabled={here || soon || busy}
+        onClick={() => handleGo(info)}
+      >
+        <div className="campus-body">
+          <div className="campus-title-row">
+            <strong>{info.title}</strong>
+            {here && <span className="tag event-tag">Here</span>}
+            {!here && info.active_event && <span className="tag event-tag">{info.active_event}</span>}
+          </div>
+          <span className="campus-why muted">
+            {here
+              ? `${view.here.length} ${view.here.length === 1 ? "person" : "people"} here with you`
+              : info.status_hint ?? info.blurb}
+          </span>
+        </div>
+        <div className="campus-meta">
+          {!here && <span className="small muted loc-mono">{duration(info.minutes)}</span>}
+          {info.people > 0 && (
+            <span className="campus-people">{info.people} here</span>
+          )}
+        </div>
+      </button>
+    );
+  };
 
   return (
-    <div className="where">
+    <div className="where" ref={wrapRef}>
       <div className={`where-strip ${hasEvent ? "has-event" : ""}`}>
         <button
           type="button"
-          className="where-button"
-          onClick={onOpen}
-          data-tip="Open Location to move between club venues, watch training, or talk to people here face to face."
-          aria-label={`You are at ${PLACE_TITLE[n.place]} in ${view.town}, ${view.clock}. Open Location.`}
+          className={`where-button${open ? " is-open" : ""}`}
+          onClick={() => setOpen((prev) => !prev)}
+          aria-expanded={open}
+          aria-haspopup="menu"
+          data-tip="Quick travel, wait here (+10m / +30m / +1h), or open the full Location view."
+          aria-label={`Location menu: ${PLACE_TITLE[n.place]}, ${view.town}, ${view.clock}`}
         >
           <svg className="where-pin" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
             <path d="M12 21s7-6.2 7-12a7 7 0 0 0-14 0c0 5.8 7 12 7 12z" />
@@ -55,6 +229,7 @@ export default function LocationBar({
           <span className={`where-town ${away ? "away-town" : ""}`}>{view.town}</span>
           <span className="where-clock">{view.clock}</span>
           {n.day_over && <span className="where-over">end of day</span>}
+          <span className="where-caret" aria-hidden="true">▾</span>
         </button>
 
         {view.ongoing ? (
@@ -87,7 +262,7 @@ export default function LocationBar({
               type="button"
               className="event-pill"
               onClick={onOpen}
-              data-tip="The next scheduled event today. Click to open Location, or click Continue to go there automatically."
+              data-tip="The next scheduled event today. Click to open Location."
             >
               <span className="event-kicker">NEXT</span>
               <strong>{view.coming_up[1]}</strong>
@@ -96,6 +271,127 @@ export default function LocationBar({
           )
         )}
       </div>
+
+      {open && (
+        <div className="where-menu campus-menu" role="menu" aria-label="Quick location and wait menu">
+          <div className="campus-intro">
+            <div className="campus-intro-row">
+              <div>
+                <strong>{PLACE_TITLE[n.place]}</strong>
+                <span className="small muted"> · {view.town} · <span className="loc-mono">{view.clock}</span></span>
+              </div>
+              {(canWatch || canUnwind) && (
+                <button
+                  type="button"
+                  className="small"
+                  disabled={busy}
+                  onClick={handleQuickAttend}
+                >
+                  {canUnwind ? "Unwind & end day" : n.place === "academy" ? "Watch youth" : "Watch training"}
+                </button>
+              )}
+            </div>
+            {waitCtx.hint && <p className="small muted">{waitCtx.hint}</p>}
+          </div>
+
+          <div className="campus-wait" aria-label="Wait at current location">
+            <span className="campus-wait-label">Wait here</span>
+            <div className="campus-wait-btns">
+              {waitCtx.options.map((opt) => (
+                <button
+                  key={opt.label}
+                  type="button"
+                  className={`campus-wait-btn${opt.minutes === null ? " is-until" : ""}`}
+                  disabled={opt.disabled || busy}
+                  title={opt.title}
+                  onClick={() => handleWait(opt.minutes)}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="campus-list">
+            {corePlaces.map((info) => renderVenueRow(info, false))}
+            {quietVenues.length > 0 && (
+              <>
+                <div className="campus-divider muted">Event venues</div>
+                {quietVenues.map((info) => renderVenueRow(info, true))}
+              </>
+            )}
+          </div>
+
+          <div className="campus-foot">
+            <button
+              type="button"
+              className="link small"
+              onClick={() => {
+                setOpen(false);
+                if (isPreview) {
+                  onPreviewAction?.({ kind: "visitClub", label: "Visit another club / scout a match" });
+                } else {
+                  setVisiting(true);
+                }
+              }}
+            >
+              Visit another club…
+            </button>
+            <button
+              type="button"
+              className="secondary small"
+              onClick={() => {
+                setOpen(false);
+                onOpen();
+              }}
+            >
+              Open Location →
+            </button>
+          </div>
+        </div>
+      )}
+
+      {visiting && !isPreview && (
+        <VisitDialog
+          onClose={() => setVisiting(false)}
+          onGo={(club, meta) => {
+            setVisiting(false);
+            const mins = meta?.minutes ?? 60;
+            const matchRisk = evaluateActivityRisk(
+              view,
+              meta ? `Visiting ${meta.name} (${mins} min)` : "Visiting another club",
+              mins,
+              "Travel anyway",
+            );
+            moveGuard.guard({
+              question: meta ? `Visit ${meta.name}?` : "Visit another club?",
+              move: true,
+              inPerson: view.in_person,
+              matchRisk,
+              onGoToMatch,
+              run: () => runLive(() => agendaApi.visit(club), true),
+            });
+          }}
+          onBook={(club, date) => {
+            setVisiting(false);
+            void runLive(
+              () =>
+                agendaApi.book({
+                  kind: "trip",
+                  date: date ?? view.now.date,
+                  slot: "afternoon",
+                  invitees: [],
+                  urgent: false,
+                  auto: false,
+                  club,
+                }),
+              false,
+            );
+          }}
+        />
+      )}
+
+      {moveGuard.dialog}
     </div>
   );
 }

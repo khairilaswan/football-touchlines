@@ -1,9 +1,12 @@
 /* Location, schedule and meetings. Own classes only (prefix: where-, planner-, agenda-). */
 
 .where { position: relative; display: inline-block; margin-left: 12px; vertical-align: middle; }
-.where-button { display: inline-flex; align-items: center; gap: 6px; background: var(--surface); color: var(--text); border: 1px solid var(--border); padding: 4px 10px; border-radius: 999px; }
-.where-button:hover { border-color: var(--accent); }
-.where-menu { position: absolute; top: calc(100% + 6px); left: 0; z-index: 50; min-width: 260px; background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 8px; box-shadow: 0 8px 24px #0004; display: grid; gap: 2px; }
+.where-button { display: inline-flex; align-items: center; gap: 6px; background: var(--surface); color: var(--text); border: 1px solid var(--border); padding: 4px 10px; border-radius: 999px; cursor: pointer; }
+.where-button:hover,
+.where-button.is-open { border-color: var(--accent); }
+.where-caret { font-size: 10px; opacity: 0.72; margin-left: 1px; transition: transform 0.14s ease; }
+.where-button.is-open .where-caret { transform: rotate(180deg); opacity: 1; }
+.where-menu { position: absolute; top: calc(100% + 7px); right: 0; left: auto; z-index: 120; min-width: 280px; background: #111626; border: 1px solid rgba(255, 255, 255, 0.16); border-radius: 10px; padding: 10px; box-shadow: 0 20px 48px rgba(0, 0, 0, 0.78); display: grid; gap: 6px; }
 .where-head { padding: 2px 6px; }
 .where-item { border: 1px solid transparent; display: flex; justify-content: space-between; gap: 10px; background: transparent; color: var(--text); text-align: left; padding: 6px 8px; border-radius: 6px; }
 .where-item:hover { background: var(--surface-2); }
@@ -208,10 +211,10 @@ button.event-pill { cursor: pointer; }
 
 /* ---- Visual Club Campus / Quick Visit Location Popover (Option 2) ---- */
 .campus-menu {
-  min-width: 340px;
-  max-width: min(400px, 92vw);
-  padding: 10px;
-  gap: 6px;
+  min-width: 356px;
+  max-width: min(410px, 92vw);
+  padding: 11px;
+  gap: 8px;
 }
 
 .campus-intro {
@@ -219,27 +222,35 @@ button.event-pill { cursor: pointer; }
   border-bottom: 1px solid var(--border);
 }
 
+.campus-intro-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
 .campus-intro p {
-  margin: 3px 0 0;
+  margin: 4px 0 0;
   line-height: 1.38;
 }
 
 .campus-list {
   display: grid;
   gap: 4px;
-  max-height: 360px;
-  overflow: auto;
+  max-height: 365px;
+  overflow-y: auto;
+  padding-right: 2px;
 }
 
 .campus-card {
   display: grid;
-  grid-template-columns: 28px 1fr auto;
+  grid-template-columns: 1fr auto;
   align-items: center;
   gap: 10px;
-  padding: 8px 9px;
+  padding: 6px 9px;
   border-radius: 8px;
-  border: 1px solid var(--border);
-  background: var(--surface-2, rgba(127, 127, 127, 0.06));
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  background: rgba(255, 255, 255, 0.045);
   color: var(--text);
   text-align: left;
   cursor: pointer;
@@ -305,10 +316,12 @@ button.event-pill { cursor: pointer; }
 }
 
 .campus-foot {
-  padding-top: 6px;
+  padding-top: 8px;
   border-top: 1px solid var(--border);
   display: flex;
-  justify-content: flex-end;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
 }
 
 /* ---- Revised location cards, situational venues & grouped Here with you ---- */
@@ -355,10 +368,54 @@ button.event-pill { cursor: pointer; }
   justify-content: space-between;
   gap: 8px;
   flex-wrap: wrap;
-  padding: 6px 8px;
+  padding: 7px 9px;
   border-radius: 8px;
   border: 1px solid var(--border);
   background: var(--surface-2);
+}
+
+.campus-wait-label {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.campus-wait-btns {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.campus-wait-btn {
+  padding: 4px 9px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  font-size: 11.5px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  transition: border-color 0.12s ease, background 0.12s ease, color 0.12s ease;
+}
+
+.campus-wait-btn:hover:not(:disabled) {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.campus-wait-btn.is-until {
+  border-color: color-mix(in srgb, var(--accent) 48%, var(--border));
+  background: color-mix(in srgb, var(--accent) 12%, var(--surface));
+  color: var(--accent);
+}
+
+.campus-wait-btn:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
 }
 
 /* ---- Manager Routine Schedules & Daily Training Blocks ---- */

@@ -72,11 +72,18 @@ import "../../shortcuts/shortcuts.css";
 import "../../ui/shell.css";
 import { agendaApi } from "../../agenda/api";
 import { evaluateActivityRisk } from "../../agenda/matchdayGuard";
+import ContinueSplitButton from "../../agenda/ContinueSplitButton";
+import {
+  type ContinueMode,
+  type ContinuePrefs,
+  loadContinuePrefs,
+  saveContinuePrefs,
+} from "../../agenda/continueLogic";
 import UpcomingDialog from "../../agenda/UpcomingDialog";
 import InProgressDialog from "../../agenda/InProgressDialog";
 import { ReportDialog } from "../../agenda/MeetingReport";
 import { useMoveGuard } from "../../agenda/MoveGuard";
-import type { Ongoing, Report, Upcoming } from "../../agenda/types";
+import type { AgendaView, Ongoing, Report, Upcoming } from "../../agenda/types";
 
 export type Tab = "home" | "location" | "team_overview" | "academy_overview" | "competitions_overview" | "data_overview" | "transfers_overview" | "club_overview" | "social_overview" | "world_overview" | "inbox" | "schedule" | "profile" | "news" | "calendar" | "squad" | "transfers" | "recruitment" | "tactics" | "training" | "competitions" | "comp_analysis" | "fixtures" | "tables" | "cups" | "club" | "history" | "people" | "editor" | "job" | "staff" | "duties" | "stats" | "contacts" | "dynamics" | "states" | "academy" | "board" | "info" | "facilities" | "kickfeed" | "devstudio" | "saved" | "companies" | `page:${string}` | `an:${string}` | `custom:${string}`;
 
@@ -243,6 +250,20 @@ export default function CareerScreen({
   /** The report of a meeting someone else held (or nobody did). */
   const [report, setReport] = useState<{ title: string; report: Report } | null>(null);
   const moveGuard = useMoveGuard();
+  const [agendaView, setAgendaView] = useState<AgendaView | null>(null);
+  const [continuePrefs, setContinuePrefsState] = useState<ContinuePrefs>(() => loadContinuePrefs());
+  const updateContinuePrefs = useCallback((next: ContinuePrefs) => {
+    setContinuePrefsState(next);
+    saveContinuePrefs(next);
+  }, []);
+
+  useEffect(() => {
+    if (header.out_of_work || header.seat.person) {
+      setAgendaView(null);
+      return;
+    }
+    agendaApi.view().then(setAgendaView).catch(() => setAgendaView(null));
+  }, [refresh, header.out_of_work, header.seat.person]);
 
   const reload = useCallback(async () => {
     setHeader(await api.careerHeader());
@@ -293,12 +314,15 @@ export default function CareerScreen({
     } else setOverlay({ kind: "sacked" });
   };
 
-  // Continue: club seats step through today's diary (meetings, training,
-  // travel, the match) and only then move to the next day. Other seats
-  // advance as before.
-  const step = () =>
+  // Continue: club seats step through today's diary using Option A (auto-flow routines)
+  // and Option B (explicit target mode: smart | evening | next_day | matchday).
+  const step = (mode: ContinueMode = "smart") =>
     guard("Advancing…", async () => {
-      const res = await agendaApi.next();
+      const res = await agendaApi.next({
+        mode,
+        pauseEvening: continuePrefs.pauseAtEvening,
+        autoFlow: continuePrefs.autoFlowRoutines,
+      });
       setHeader(res.header);
       setRefresh((r) => r + 1);
       setSaved(false);
@@ -323,14 +347,45 @@ export default function CareerScreen({
     });
 
   /** Continue may take the player away from a talk in person: ask first (Options). */
-  const continueGuarded = async () => {
+  const continueGuarded = async (mode: ContinueMode = "smart") => {
     const v = await agendaApi.view().catch(() => null);
     // A meeting under way: say so and offer the ways out, instead of moving on.
     if (v?.ongoing) {
       setOngoing(v.ongoing);
       return;
     }
-    moveGuard.guard({ question: "Continue?", detail: "Continue moves on to what is next, which may take you somewhere else.", move: false, inPerson: v?.in_person ?? [], run: step });
+    moveGuard.guard({
+      question: "Continue?",
+      detail: "Continue moves on to what is next, which may take you somewhere else.",
+      move: false,
+      inPerson: v?.in_person ?? [],
+      run: () => step(mode),
+    });
+  };
+
+  /** Wait in place for a chosen number of minutes from the Continue dropdown. */
+  const waitMinutes = async (minutes: number) => {
+    const v = await agendaApi.view().catch(() => null);
+    const label = minutes >= 60 ? `Waiting ${Math.round(minutes / 60)}h here` : `Waiting ${minutes} min here`;
+    const matchRisk = v ? evaluateActivityRisk(v, label, minutes, "Wait anyway") : null;
+    const runWait = () =>
+      guard("Waiting…", async () => {
+        const r = await agendaApi.wait(minutes);
+        setStepNote(r.message);
+        await reload();
+      });
+    if (matchRisk) {
+      moveGuard.guard({
+        question: `${label}?`,
+        move: false,
+        inPerson: [],
+        matchRisk,
+        onGoToMatch: () => void proceed("matchday"),
+        run: runWait,
+      });
+      return;
+    }
+    void runWait();
   };
 
   /** Opens (or goes back into) a meeting due now. */
@@ -370,7 +425,8 @@ export default function CareerScreen({
       await reload();
     });
 
-  const proceed = () => {
+  const proceed = (mode?: ContinueMode) => {
+    const effectiveMode: ContinueMode = typeof mode === "string" ? mode : "smart";
     if (header.out_of_work) {
       // Between jobs: a day passes and the clubs get on with their decisions.
       return guard("A day passes…", async () => {
@@ -380,7 +436,7 @@ export default function CareerScreen({
       });
     }
     if (!header.seat.person) {
-      void continueGuarded();
+      void continueGuarded(effectiveMode);
       return;
     }
     return guard("Advancing…", async () => {
@@ -1047,6 +1103,10 @@ export default function CareerScreen({
             onGo={setTab}
             onResetCompPage={() => setCompPage(null)}
             onProceed={proceed}
+            agendaView={agendaView}
+            continuePrefs={continuePrefs}
+            onContinuePrefsChange={updateContinuePrefs}
+            onWaitMinutes={waitMinutes}
             onSave={save}
             onFind={() => setGoToOpen(true)}
             onOptions={() => setOptionsOpen(true)}
@@ -1115,14 +1175,17 @@ export default function CareerScreen({
                   {header.next_fixture && <NextMatch f={header.next_fixture} clubId={header.club_id} today={header.date} />}
                 </div>
               )}
-              <button className="primary-action" onClick={proceed} disabled={busy !== null || over} data-tip="Space">
-                <span>{busy ?? (header.match_today && person ? "Go to match" : "Continue")}</span>
-                {!busy && (
-                  <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor" aria-hidden>
-                    <path d="M8 5.5v13l10-6.5z" />
-                  </svg>
-                )}
-              </button>
+              <ContinueSplitButton
+                view={agendaView}
+                header={header}
+                busy={busy}
+                disabled={over}
+                prefs={continuePrefs}
+                onPrefsChange={updateContinuePrefs}
+                onAdvance={proceed}
+                onWait={waitMinutes}
+                variant="classic"
+              />
             </div>
           </div>
           <div className="gh-sub">

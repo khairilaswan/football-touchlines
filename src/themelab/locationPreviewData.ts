@@ -431,6 +431,52 @@ export function applyLocationPreviewAction(
     };
   }
 
+  if (action.kind === "wait") {
+    if (n.day_over || n.minute >= 23 * 60) {
+      return { ...prev, notice: "The day is already over. Advance to tomorrow when ready." };
+    }
+    const nextPlanned = view.today
+      .filter((e) => e.status === "planned" && (e.minute ?? 14 * 60) > n.minute)
+      .sort((a, b) => (a.minute ?? 14 * 60) - (b.minute ?? 14 * 60))[0];
+    const nextEvMin = nextPlanned ? (nextPlanned.minute ?? 14 * 60) : null;
+
+    let target = n.minute;
+    if (action.minutes === null) {
+      if (nextEvMin === null) {
+        return { ...prev, notice: "Nothing else is scheduled today." };
+      }
+      target = Math.min(23 * 60, nextEvMin);
+    } else {
+      const clamped = Math.max(5, Math.min(240, action.minutes));
+      target = Math.min(23 * 60, n.minute + clamped);
+      if (nextEvMin !== null && nextEvMin > n.minute && nextEvMin < target) {
+        target = nextEvMin;
+      }
+    }
+
+    const waited = Math.max(0, target - n.minute);
+    const waitLabel = waited < 60 ? `${waited} min` : `${Math.floor(waited / 60)}h ${String(waited % 60).padStart(2, "0")}m`;
+    const arrivedAtEvent = nextEvMin !== null && target === nextEvMin && nextPlanned;
+    const notice = arrivedAtEvent
+      ? `Waited ${waitLabel} until ${nextPlanned.title.toLowerCase()} at ${clockOf(target)}.`
+      : `Waited ${waitLabel} at ${PLACE_TITLE[n.place].toLowerCase()}. It is now ${clockOf(target)}.`;
+
+    return {
+      ...prev,
+      notice,
+      view: {
+        ...view,
+        now: {
+          ...n,
+          minute: target,
+          slot: slotForMinute(target),
+          day_over: target >= 23 * 60,
+        },
+        clock: clockOf(target),
+      },
+    };
+  }
+
   if (action.kind === "attend") {
     if (n.day_over) return prev;
     const delta = n.place === "home" ? Math.max(60, 21 * 60 - n.minute) : n.place === "academy" ? 90 : 60;
@@ -440,7 +486,7 @@ export function applyLocationPreviewAction(
       n.place === "academy"
         ? `Watched the youth teams (${delta} min). Coaches noted your presence on the touchline.`
         : n.place === "home"
-          ? "Unwound at home and wrapped up the day. Press Continue to move to tomorrow morning."
+          ? "Unwound at home and wrapped up the day. Advance to tomorrow morning when ready."
           : `Watched training (${delta} min). Sharpness and tactical cohesion ticked up.`;
     return {
       ...prev,
@@ -577,5 +623,112 @@ export function applyLocationPreviewAction(
   return {
     ...prev,
     notice: "In the full desktop career, this opens away-club travel & live match scouting across the league.",
+  };
+}
+
+export function applyPreviewContinue(
+  prev: LocationPreviewState,
+  mode: "smart" | "evening" | "next_day" | "matchday",
+  prefs: { autoFlowRoutines: boolean; pauseAtEvening: boolean },
+): LocationPreviewState {
+  const { view } = prev;
+  const n = view.now;
+  const EVENING = 18 * 60;
+
+  if (mode === "matchday") {
+    return {
+      ...prev,
+      notice: "Fast-forwarded routines cleanly to Matchday. Ready for pre-match briefing.",
+      view: {
+        ...view,
+        now: { ...n, minute: 14 * 60, slot: "afternoon", day_over: false },
+        clock: "14:00",
+        coming_up: ["15:00", "Matchday vs Burnley"],
+      },
+    };
+  }
+
+  if (mode === "next_day" || (mode === "smart" && (!prefs.pauseAtEvening || n.minute >= EVENING || n.day_over))) {
+    const parts = n.date.split("-").map(Number);
+    const nextDateObj = new Date(Date.UTC(parts[0], parts[1] - 1, parts[2] + 1));
+    const nextIso = nextDateObj.toISOString().slice(0, 10);
+    const autoCount = view.today.filter((e) => e.status === "planned").length;
+    const prefix = autoCount > 0 ? `Auto-handled ${autoCount} remaining item${autoCount > 1 ? "s" : ""}. ` : "";
+    const nextToday = view.today.map((e) =>
+      e.status === "planned" ? { ...e, status: "done" as const, outcome: "Completed automatically." } : e,
+    );
+    return {
+      ...prev,
+      notice: `${prefix}Good morning — ${nextIso} at 08:00.`,
+      view: {
+        ...view,
+        now: { ...n, date: nextIso, minute: 8 * 60, slot: "morning", day_over: false },
+        clock: "08:00",
+        places: buildPlaces(n.place, prev.roster, nextToday),
+        today: nextToday,
+        upcoming: [],
+        coming_up: null,
+      },
+    };
+  }
+
+  // Evening pause or smart stop within today
+  const planned = view.today
+    .filter((e) => e.status === "planned" && (e.minute ?? 14 * 60) >= n.minute)
+    .sort((a, b) => (a.minute ?? 14 * 60) - (b.minute ?? 14 * 60));
+
+  const nextPriority = prefs.autoFlowRoutines
+    ? planned.find((e) => !e.routine || e.urgent || (!e.auto && (e.kind === "press_conference" || e.kind === "board_meeting" || e.kind === "team_meeting" || e.kind === "club_meeting")))
+    : planned[0];
+
+  if (mode === "smart" && nextPriority && (nextPriority.minute ?? 14 * 60) <= EVENING) {
+    const targetMin = nextPriority.minute ?? 14 * 60;
+    const autoDone = planned.filter((e) => e.id !== nextPriority.id && (e.minute ?? 14 * 60) < targetMin);
+    const autoIds = new Set(autoDone.map((e) => e.id));
+    const nextToday = view.today.map((e) =>
+      autoIds.has(e.id) ? { ...e, status: "done" as const, outcome: "Handled automatically." } : e,
+    );
+    return {
+      ...prev,
+      notice: `${autoDone.length > 0 ? `Auto-handled ${autoDone.length} routine item${autoDone.length > 1 ? "s" : ""}. ` : ""}Stopped at ${nextPriority.title} (${clockOf(targetMin)}).`,
+      view: {
+        ...view,
+        now: { ...n, minute: targetMin, slot: slotForMinute(targetMin), day_over: false },
+        clock: clockOf(targetMin),
+        places: buildPlaces(n.place, prev.roster, nextToday),
+        today: nextToday,
+        upcoming: nextToday.filter((e) => e.status === "planned"),
+      },
+    };
+  }
+
+  if (n.minute >= EVENING) {
+    return {
+      ...prev,
+      notice: `It is already ${clockOf(n.minute)}. Click Next Day when you are ready for tomorrow.`,
+    };
+  }
+
+  const autoCompleted = planned.filter((e) => (e.minute ?? 14 * 60) <= EVENING);
+  const autoIds = new Set(autoCompleted.map((e) => e.id));
+  const nextToday = view.today.map((e) =>
+    autoIds.has(e.id) ? { ...e, status: "done" as const, outcome: "Handled automatically during auto-flow." } : e,
+  );
+  const stillLeft = nextToday.find((e) => e.status === "planned");
+  return {
+    ...prev,
+    notice:
+      autoCompleted.length > 0
+        ? `Auto-handled ${autoCompleted.length} routine item${autoCompleted.length > 1 ? "s" : ""}. Evening (18:00) — free time until tomorrow.`
+        : "Evening (18:00). Free time until you move to tomorrow.",
+    view: {
+      ...view,
+      now: { ...n, minute: EVENING, slot: "evening", day_over: false },
+      clock: "18:00",
+      places: buildPlaces(n.place, prev.roster, nextToday),
+      today: nextToday,
+      upcoming: nextToday.filter((e) => e.status === "planned"),
+      coming_up: stillLeft ? [clockOf(stillLeft.minute ?? 19 * 60), stillLeft.title] : null,
+    },
   };
 }

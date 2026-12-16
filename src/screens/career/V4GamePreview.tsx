@@ -43,7 +43,19 @@ import HeadersPreview from "../../themelab/HeadersPreview";
 import RoutineSetup from "../../agenda/RoutineSetup";
 import HybridPlanner from "../../agenda/HybridPlanner";
 import LocationPanel from "../../agenda/LocationPanel";
-import { applyLocationPreviewAction, createInitialLocationPreviewState } from "../../themelab/locationPreviewData";
+import LocationBar from "../../agenda/LocationBar";
+import ContinueSplitButton from "../../agenda/ContinueSplitButton";
+import {
+  type ContinueMode,
+  type ContinuePrefs,
+  loadContinuePrefs,
+  saveContinuePrefs,
+} from "../../agenda/continueLogic";
+import {
+  applyLocationPreviewAction,
+  applyPreviewContinue,
+  createInitialLocationPreviewState,
+} from "../../themelab/locationPreviewData";
 import { squadHoursFromDayPlan } from "../../agenda/plannerHelpers";
 import TrainingPanel from "./TrainingPanel";
 import TacticsV4Screen from "./tactics/TacticsV4Screen";
@@ -562,13 +574,50 @@ const SAMPLE_PREVIEW_BUNDLE: PortalV4PreviewBundle = {
 export default function V4GamePreview({ onBackToThemeLab }: { onBackToThemeLab: () => void }) {
   const [prefs, savePrefs] = usePrefs();
   const initialV4Tab = typeof window !== "undefined" ? new URLSearchParams(window.location.search).get("v4-tab") : null;
-  const [tab, setTab] = useState<Tab>(initialV4Tab === "tactics" ? "tactics" : "home");
+  const [tab, setTab] = useState<Tab>(
+    initialV4Tab === "tactics" ? "tactics" : initialV4Tab === "location" ? "location" : "home",
+  );
   const [previewMode, setPreviewMode] = useState<"portal" | "location" | "tactics" | "diary" | "routines" | "training" | "headers">(
-    initialV4Tab === "tactics" ? "tactics" : "portal",
+    initialV4Tab === "tactics" ? "tactics" : initialV4Tab === "location" ? "location" : "portal",
   );
   const [tacticsPreview, setTacticsPreview] = useState(() => createInitialV4TacticsPreviewState());
   const [tacticsSubTab, setTacticsSubTab] = useState<string>("overview");
   const [locationPreview, setLocationPreview] = useState(() => createInitialLocationPreviewState());
+  const [continuePrefs, setContinuePrefsState] = useState<ContinuePrefs>(() => loadContinuePrefs());
+  const updateContinuePrefs = useCallback((next: ContinuePrefs) => {
+    setContinuePrefsState(next);
+    saveContinuePrefs(next);
+  }, []);
+  const previewContinueHeader = useMemo(
+    () => ({
+      date: locationPreview.view.now.date,
+      match_today: Boolean(locationPreview.view.match_today),
+      out_of_work: false,
+      next_fixture: SAMPLE_HEADER.next_fixture,
+      seat: SAMPLE_HEADER.seat,
+    }),
+    [locationPreview.view.now.date, locationPreview.view.match_today],
+  );
+  const handlePreviewContinue = useCallback(
+    (mode: ContinueMode) => {
+      if (mode === "matchday") {
+        setPreMatchOpen(true);
+      }
+      setLocationPreview((prev) => {
+        const next = applyPreviewContinue(prev, mode, continuePrefs);
+        if (next.notice) setToast(next.notice);
+        return next;
+      });
+    },
+    [continuePrefs],
+  );
+  const handlePreviewWait = useCallback((minutes: number) => {
+    setLocationPreview((prev) => {
+      const next = applyLocationPreviewAction(prev, { kind: "wait", minutes });
+      if (next.notice) setToast(next.notice);
+      return next;
+    });
+  }, []);
   const [entityModal, setEntityModal] = useState<"club" | "league" | "player" | "matchPreview" | "matchPlayed" | "pitch" | null>(null);
   const [modalTab, setModalTab] = useState<string>("overview");
   const [mdView, setMdView] = useState<"summary" | "stats" | "lineups" | "charts">("summary");
@@ -1321,9 +1370,16 @@ export default function V4GamePreview({ onBackToThemeLab }: { onBackToThemeLab: 
                   <button type="button" className="secondary small" onClick={onBackToThemeLab}>
                     Theme Lab
                   </button>
-                  <button type="button" className="v3-continue-btn" onClick={() => setPreMatchOpen(true)}>
-                    Matchday →
-                  </button>
+                  <ContinueSplitButton
+                    view={locationPreview.view}
+                    header={previewContinueHeader}
+                    busy={null}
+                    disabled={false}
+                    prefs={continuePrefs}
+                    onPrefsChange={updateContinuePrefs}
+                    onAdvance={handlePreviewContinue}
+                    onWait={handlePreviewWait}
+                  />
                 </div>
               </div>
               <div
@@ -1388,17 +1444,38 @@ export default function V4GamePreview({ onBackToThemeLab }: { onBackToThemeLab: 
                     Team Pitch
                   </button>
                 </div>
-                <div className="v4-filter-pills" role="group" aria-label="Quick V4 Colour Pack">
-                  {V4_COLORS.map((c) => (
-                    <button
-                      key={c.id}
-                      type="button"
-                      className={prefs.v4Color === c.id ? "active" : ""}
-                      onClick={() => savePrefs({ ...prefs, uiVersion: "v4", v4Color: c.id })}
-                    >
-                      {c.name}
-                    </button>
-                  ))}
+                <div className="v3-sub-right">
+                  <div className="v4-filter-pills" role="group" aria-label="Quick V4 Colour Pack">
+                    {V4_COLORS.map((c) => (
+                      <button
+                        key={c.id}
+                        type="button"
+                        className={prefs.v4Color === c.id ? "active" : ""}
+                        onClick={() => savePrefs({ ...prefs, uiVersion: "v4", v4Color: c.id })}
+                      >
+                        {c.name}
+                      </button>
+                    ))}
+                  </div>
+                  <div className="v3-loc-slot">
+                    <LocationBar
+                      refresh={0}
+                      onOpen={() => {
+                        setTab("location");
+                        setPreviewMode("location");
+                      }}
+                      onGoToMatch={() => handlePreviewContinue("matchday")}
+                      onNotify={setToast}
+                      previewView={locationPreview.view}
+                      onPreviewAction={(act) =>
+                        setLocationPreview((prev) => {
+                          const next = applyLocationPreviewAction(prev, act);
+                          if (next.notice) setToast(next.notice);
+                          return next;
+                        })
+                      }
+                    />
+                  </div>
                 </div>
               </div>
             </header>

@@ -3363,13 +3363,174 @@ fn upcoming_for(world: &World, career: &Career, e: &Entry) -> Upcoming {
     }
 }
 
-/// The Continue button: on to the next thing in today's diary (travelling
-/// there as needed), or, when the day is done, on to tomorrow at eight.
-/// Before each thing it stops once with a reminder ([`Step::Upcoming`]).
+const EVENING_MINUTE: u16 = 18 * 60;
+
+/// Option A classifier: routine non-meetings and delegated routine meetings
+/// run silently in the background when `auto_flow` is enabled.
+fn is_auto_flow_entry(e: &Entry) -> bool {
+    if e.urgent || !e.routine {
+        return false;
+    }
+    if e.kind.meeting() {
+        return e.auto;
+    }
+    true
+}
+
+/// Silently resolves one routine/delegated diary entry during auto-flow and
+/// returns a short human-readable summary fragment for the ticker/toast.
+fn run_auto_flow_entry(world: &mut World, career: &mut Career, e: &Entry, start: u16) -> Option<String> {
+    if e.kind.meeting() && e.auto {
+        if now(career).minute < start {
+            set_minute(career, start.min(DAY_END));
+        }
+        let rep = delegated(world, career, e);
+        return Some(format!("{} handled {}", rep.chair, e.title().to_lowercase()));
+    }
+    let dest = entry_town(world, career, e);
+    let place = e.place();
+    let (minutes, _) = match e.kind {
+        Kind::Travel => {
+            let to = dest.clone().unwrap_or_else(|| home(world, career));
+            let j = travel::journey(&town(world, career), &to);
+            (j.minutes, Some(j))
+        }
+        _ => route(world, career, dest.as_ref(), place),
+    };
+    let n = now(career);
+    let arrive = if e.kind == Kind::Travel { n.minute.max(start) + minutes } else { (n.minute + minutes).max(start) };
+    if arrive > DAY_END && e.kind != Kind::Travel {
+        finish(career, e.id, Status::Missed, "There was no way to get there in time.".into());
+        return None;
+    }
+    let _ = move_to(world, career, dest.clone(), place, arrive);
+    match e.kind {
+        Kind::Training | Kind::Academy => match attend(world, career) {
+            Ok(_) => Some(format!("{} completed", e.title())),
+            Err(t) => {
+                finish(career, e.id, Status::Missed, t);
+                None
+            }
+        },
+        Kind::Office => {
+            spend(career, e.kind.minutes());
+            finish(career, e.id, Status::Done, "A day at the desk.".into());
+            Some("Office work done".into())
+        }
+        Kind::DayOff => {
+            set_minute(career, DAY_END);
+            finish(career, e.id, Status::Done, "A day off.".into());
+            Some("Day off taken".into())
+        }
+        Kind::Trip => {
+            let name = e.club.and_then(|c| world.club(c)).map(|c| c.name.clone()).unwrap_or_default();
+            finish(career, e.id, Status::Done, format!("Visited {name}."));
+            career.agenda.last_busy = Some(arrive);
+            Some(format!("Visited {name}"))
+        }
+        Kind::ClubEvent => {
+            spend(career, e.kind.minutes());
+            let outcome = do_club_event(world, career);
+            finish(career, e.id, Status::Done, outcome);
+            Some(format!("{} completed", e.title()))
+        }
+        Kind::MediaSpot => {
+            let mins = if e.routine_key.as_deref() == Some("press_tunnel") { 10 } else { e.kind.minutes() };
+            spend(career, mins);
+            let outcome = do_media_spot(world, career, e);
+            finish(career, e.id, Status::Done, outcome);
+            Some("Media spot completed".into())
+        }
+        Kind::Travel => {
+            let to = dest.as_ref().map(|d| d.town.clone()).unwrap_or_default();
+            finish(career, e.id, Status::Done, format!("Travelled to {to}."));
+            Some(format!("Travelled to {to}"))
+        }
+        _ => None,
+    }
+}
+
+fn format_auto_prefix(notes: &[String]) -> String {
+    if notes.is_empty() {
+        String::new()
+    } else {
+        format!("Auto-handled: {}. ", notes.join(" · "))
+    }
+}
+
+/// The Continue button: smart auto-flow (Option A) with explicit evening pause (Option B).
 pub fn next(world: &mut World, career: &mut Career, pack: &crate::pack::Pack) -> Step {
+    next_with_mode(world, career, pack, "smart", true, true)
+}
+
+/// Advances today's diary or days with explicit Option A (`auto_flow`) and
+/// Option B (`mode`: `"smart" | "evening" | "next_day" | "matchday"`, `pause_evening`).
+pub fn next_with_mode(
+    world: &mut World,
+    career: &mut Career,
+    pack: &crate::pack::Pack,
+    mode: &str,
+    pause_evening: bool,
+    auto_flow: bool,
+) -> Step {
     if !active(career) || career.sacked {
         return Step::Day { stop: super::advance(world, career, pack) };
     }
+    if mode == "matchday" {
+        let mut last_stop = super::Stop::Week { date: career.date };
+        for _ in 0..14 {
+            if !active(career) || career.sacked {
+                return Step::Day { stop: super::advance(world, career, pack) };
+            }
+            fill_routines(world, career);
+            refresh(career);
+            crate::talk::life::ensure_plans(world, career);
+            if let Some((text, who, request_id, name)) = crate::talk::initiative::knock_detail(world, career) {
+                return Step::Event { text, entry: None, hold: false, knock: Some(KnockInfo { who, request_id, name }) };
+            }
+            if let Some(o) = ongoing(world, career) {
+                return Step::InProgress(o);
+            }
+            if match_today(career, career.date).is_some_and(|f| f.result.is_none() && career.agenda.at_match != Some(f.id)) {
+                return next_single_day(world, career, pack, "smart", false, true);
+            }
+            for _ in 0..20 {
+                let Some((start, item)) = next_today(world, career) else { break };
+                match item {
+                    Next::Match(_) => return next_single_day(world, career, pack, "smart", false, true),
+                    Next::Entry(e) => {
+                        if is_auto_flow_entry(&e) {
+                            let _ = run_auto_flow_entry(world, career, &e, start);
+                        } else if e.kind.meeting() {
+                            let _ = delegated(world, career, &e);
+                        } else {
+                            let _ = run_auto_flow_entry(world, career, &e, start);
+                        }
+                    }
+                }
+            }
+            let stop = super::advance_day(world, career, pack);
+            last_stop = stop.clone();
+            if !matches!(stop, super::Stop::Week { .. }) {
+                return Step::Day { stop };
+            }
+            if match_today(career, career.date).is_some_and(|f| f.result.is_none()) {
+                return Step::Day { stop };
+            }
+        }
+        return Step::Day { stop: last_stop };
+    }
+    next_single_day(world, career, pack, mode, pause_evening, auto_flow)
+}
+
+fn next_single_day(
+    world: &mut World,
+    career: &mut Career,
+    pack: &crate::pack::Pack,
+    mode: &str,
+    pause_evening: bool,
+    auto_flow: bool,
+) -> Step {
     fill_routines(world, career);
     refresh(career);
     crate::talk::life::ensure_plans(world, career);
@@ -3388,8 +3549,13 @@ pub fn next(world: &mut World, career: &mut Career, pack: &crate::pack::Pack) ->
     if let Some(o) = ongoing(world, career) {
         return Step::InProgress(o);
     }
+    let stop_at_evening = mode == "evening" || (mode == "smart" && pause_evening);
+    let mut auto_notes: Vec<String> = Vec::new();
     for _ in 0..20 {
         let Some((start, item)) = next_today(world, career) else { break };
+        if stop_at_evening && !now(career).day_over && now(career).minute < EVENING_MINUTE && start > EVENING_MINUTE {
+            break;
+        }
         match item {
             Next::Match(fid) => {
                 let f = career.season.fixtures.iter().find(|f| f.id == fid).cloned().expect("today's match");
@@ -3420,13 +3586,20 @@ pub fn next(world: &mut World, career: &mut Career, pack: &crate::pack::Pack) ->
                 let opp = if f.home == career.club_id { f.away } else { f.home };
                 let opp = world.club(opp).map(|c| c.name.clone()).unwrap_or_default();
                 let how = journey.map(|j| format!(" after {} {}", travel::duration(j.minutes), j.mode.word())).unwrap_or_default();
+                let prefix = format_auto_prefix(&auto_notes);
                 let text = format!(
-                    "You arrive at {}{how} and take your seat in the directors' box for the game against {opp}. The result comes in at the end of the day.",
+                    "{prefix}You arrive at {}{how} and take your seat in the directors' box for the game against {opp}. The result comes in at the end of the day.",
                     v.town
                 );
                 return Step::Event { text, entry: None, hold: false, knock: None };
             }
             Next::Entry(e) => {
+                if (auto_flow || mode == "next_day") && is_auto_flow_entry(&e) {
+                    if let Some(summary) = run_auto_flow_entry(world, career, &e, start) {
+                        auto_notes.push(summary);
+                    }
+                    continue;
+                }
                 if !e.announced {
                     if let Some(x) = career.agenda.entries.iter_mut().find(|x| x.id == e.id) {
                         x.announced = true;
@@ -3458,20 +3631,20 @@ pub fn next(world: &mut World, career: &mut Career, pack: &crate::pack::Pack) ->
                 let left = left_behind(&move_to(world, career, dest.clone(), place, arrive));
                 let how = journey.map(|j| format!(" ({} {})", j.mode.word(), travel::duration(j.minutes))).unwrap_or_default();
                 let at = clock(arrive.min(24 * 60 - 1));
+                let prefix = format_auto_prefix(&auto_notes);
                 let text = match e.kind {
                     k if k.meeting() && e.invitees.is_empty() && k != Kind::PressConference => {
-                        // Nobody to talk to: the player goes through it alone.
                         let topic = delegate_topic(world, career, &e);
                         return match hold(world, career, e.id, topic) {
                             Ok(h) => Step::Event {
-                                text: format!("{left}{} at the {}, {at}{how}. {}", e.title(), place.title().to_lowercase(), h.text),
+                                text: format!("{prefix}{left}{} at the {}, {at}{how}. {}", e.title(), place.title().to_lowercase(), h.text),
                                 entry: Some(e.id),
                                 hold: false,
                                 knock: None,
                             },
                             Err(t) => {
                                 finish(career, e.id, Status::Missed, t.clone());
-                                Step::Event { text: t, entry: Some(e.id), hold: false, knock: None }
+                                Step::Event { text: format!("{prefix}{t}"), entry: Some(e.id), hold: false, knock: None }
                             }
                         };
                     }
@@ -3480,7 +3653,7 @@ pub fn next(world: &mut World, career: &mut Career, pack: &crate::pack::Pack) ->
                             x.reached = true;
                         }
                         return Step::Event {
-                            text: format!("{left}{} at the {}, {at}{how}. Everyone is waiting.", e.title(), place.title().to_lowercase()),
+                            text: format!("{prefix}{left}{} at the {}, {at}{how}. Everyone is waiting.", e.title(), place.title().to_lowercase()),
                             entry: Some(e.id),
                             hold: true,
                             knock: None,
@@ -3536,9 +3709,29 @@ pub fn next(world: &mut World, career: &mut Career, pack: &crate::pack::Pack) ->
                     }
                     _ => String::new(),
                 };
-                return Step::Event { text: format!("{left}{text}"), entry: Some(e.id), hold: false, knock: None };
+                return Step::Event { text: format!("{prefix}{left}{text}"), entry: Some(e.id), hold: false, knock: None };
             }
         }
+    }
+    // Option B: pause cleanly at 18:00 Evening instead of blindly skipping to tomorrow.
+    if stop_at_evening && !now(career).day_over && now(career).minute < EVENING_MINUTE {
+        set_minute(career, EVENING_MINUTE);
+        let prefix = format_auto_prefix(&auto_notes);
+        return Step::Event {
+            text: format!("{prefix}Evening (18:00). Free time until you move to tomorrow."),
+            entry: None,
+            hold: false,
+            knock: None,
+        };
+    }
+    if mode == "evening" {
+        let prefix = format_auto_prefix(&auto_notes);
+        return Step::Event {
+            text: format!("{prefix}It is already {}. Choose Next Day when you are ready for tomorrow.", clock(now(career).minute)),
+            entry: None,
+            hold: false,
+            knock: None,
+        };
     }
     // Nothing left today. In another town, head home an hour after the
     // last thing, unless something keeps the player there.
@@ -3563,9 +3756,10 @@ pub fn next(world: &mut World, career: &mut Career, pack: &crate::pack::Pack) ->
         set_minute(career, leave);
         let arrive = leave + minutes;
         let left = left_behind(&move_to(world, career, None, Place::Home, arrive));
+        let prefix = format_auto_prefix(&auto_notes);
         return Step::Event {
             text: format!(
-                "{left}You leave {here} at {} and travel home ({}), back at {}.",
+                "{prefix}{left}You leave {here} at {} and travel home ({}), back at {}.",
                 clock(leave),
                 travel::duration(minutes),
                 clock(arrive.min(24 * 60 - 1))

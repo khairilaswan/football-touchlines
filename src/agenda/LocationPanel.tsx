@@ -29,6 +29,7 @@ import {
   groupHerePeople,
   partitionPlaces,
 } from "./locationHelpers";
+import { computeWaitOptions } from "./continueLogic";
 import type {
   AgendaView,
   Candidate,
@@ -49,6 +50,7 @@ const SUMMON_PLACES: Place[] = ["office", "training_ground", "academy", "boardro
 
 export type LocationPreviewAction =
   | { kind: "go"; place: Place }
+  | { kind: "wait"; minutes: number | null }
   | { kind: "attend" }
   | { kind: "hold"; entryId: number }
   | { kind: "handOver"; entryId: number }
@@ -165,6 +167,7 @@ export default function LocationPanel({
   const canUnwindHome = n.place === "home" && !n.away;
   const canSummonHere = !n.away && !n.day_over && SUMMON_PLACES.includes(n.place);
   const eventPill = getEventPillState(view);
+  const waitCtx = computeWaitOptions(view);
   const activeNotice = isPreview ? previewNotice : note;
 
   async function run(task: () => Promise<{ message: string; view: AgendaView } | AgendaView>) {
@@ -230,6 +233,16 @@ export default function LocationPanel({
       return;
     }
     void task();
+  };
+
+  const handleWaitHere = (minutes: number | null) => {
+    if (n.day_over) return;
+    if (isPreview) {
+      onPreviewAction?.({ kind: "wait", minutes });
+      return;
+    }
+    const label = minutes === null ? "Waiting until your next event" : `Waiting ${duration(minutes)} at ${PLACE_TITLE[n.place].toLowerCase()}`;
+    guardActivity(label, minutes ?? 30, "Wait anyway", () => run(() => agendaApi.wait(minutes)));
   };
 
   const hold = (e: EntryView) => {
@@ -510,6 +523,30 @@ export default function LocationPanel({
           )}
 
           <div className="loc-venue-footer">
+            <div className="loc-wait-bar" role="group" aria-label="Wait at current location">
+              <div className="loc-wait-head">
+                <span className="loc-wait-title">
+                  <ClockIcon />
+                  <span>Wait here</span>
+                </span>
+                {waitCtx.hint && <span className="small muted loc-wait-hint">{waitCtx.hint}</span>}
+              </div>
+              <div className="loc-wait-btns">
+                {waitCtx.options.map((opt) => (
+                  <button
+                    key={opt.label}
+                    type="button"
+                    className={`campus-wait-btn${opt.minutes === null ? " is-until" : ""}`}
+                    disabled={opt.disabled}
+                    title={opt.title}
+                    onClick={() => handleWaitHere(opt.minutes)}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
             <button
               type="button"
               className="link small loc-scout-link"

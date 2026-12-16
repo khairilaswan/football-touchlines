@@ -43,6 +43,11 @@ export const agendaApi = {
   scoutMatches: () => invoke<ScoutMatch[]>("agenda_scout_matches"),
   summonCandidates: () => invoke<Candidate[]>("agenda_summon_candidates"),
   summon: (who: Who, place?: Place) => invoke<AgendaResult>("agenda_summon", { who, place: place ?? null }),
-  /** Continue: the next thing today, or the next day. */
-  next: () => invoke<{ step: Step; header: CareerHeader }>("agenda_next"),
+  /** Continue: smart auto-flow (Option A) with explicit target modes (Option B). */
+  next: (opts?: { mode?: "smart" | "evening" | "next_day" | "matchday"; pauseEvening?: boolean; autoFlow?: boolean }) =>
+    invoke<{ step: Step; header: CareerHeader }>("agenda_next", {
+      mode: opts?.mode ?? "smart",
+      pauseEvening: opts?.pauseEvening ?? true,
+      autoFlow: opts?.autoFlow ?? true,
+    }),
 };

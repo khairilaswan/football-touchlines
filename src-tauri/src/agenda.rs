@@ -266,11 +266,20 @@ pub(crate) struct Stepped {
     header: CareerHeader,
 }
 
-/// The Continue button: the next thing today, or the next day.
+/// The Continue button: smart auto-flow (Option A) with explicit target modes (Option B).
 #[tauri::command(async)]
-pub(crate) fn agenda_next(app: tauri::AppHandle, state: State<AppState>) -> Result<Stepped, String> {
+pub(crate) fn agenda_next(
+    app: tauri::AppHandle,
+    state: State<AppState>,
+    mode: Option<String>,
+    pause_evening: Option<bool>,
+    auto_flow: Option<bool>,
+) -> Result<Stepped, String> {
+    let target_mode = mode.unwrap_or_else(|| "smart".to_string());
+    let pause_ev = pause_evening.unwrap_or(true);
+    let auto_fl = auto_flow.unwrap_or(true);
     let out = with_career(&state, |w, c, pack| {
-        let step = agenda::next(w, c, pack);
+        let step = agenda::next_with_mode(w, c, pack, &target_mode, pause_ev, auto_fl);
         Ok(Stepped { step, header: view::header(w, c) })
     })?;
     if matches!(out.step, Step::Day { ref stop } if !matches!(stop, Stop::MatchDay { .. })) {
