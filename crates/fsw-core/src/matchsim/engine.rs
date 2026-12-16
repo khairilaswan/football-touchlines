@@ -603,6 +603,17 @@ crate::knobs! {
     /// one look to the next while he keeps the ball (0: every look is read
     /// afresh; 1: he never revises it).
     READ_STICK: f32 = 0.8;
+    /// How wrong a typical decision-maker reads the odds of an option (a
+    /// pass arriving, a shot going in, getting past his man, keeping the
+    /// ball another moment): the spread of his error on the log-odds. A
+    /// sure thing stays near sure, a coin flip can look like a good bet
+    /// or a bad one. Poorer decision-makers, tired or rattled players
+    /// misread more (the decision haze).
+    READ_LOGIT: f32 = 0.4;
+    /// Most metres a carrier with open grass ahead of him works the ball
+    /// forward while he takes another look: what keeping it is worth is
+    /// where he will be then.
+    HOLD_DRIFT: f32 = 3.0;
     /// Metres a carrier who holds the ball with a man near him steps away
     /// from the man each look, keeping his body between man and ball.
     SHIELD_STEP: f32 = 1.2;
@@ -2423,25 +2434,22 @@ impl Engine {
                 .count()
         };
         let kept_worth = (1.0 - HOLD_RECOVER()).powi(recovering as i32);
+        // Keeping it a moment longer is worth what his spot will be worth
+        // then: with open grass ahead he works the ball into it as he looks
+        // up, hemmed in he is where he is.
+        let fwd = if team == 0 { 1.0 } else { -1.0 };
+        let mut room = 16.0f32;
+        for o in self.on_pitch(1 - team) {
+            let (lane, t) = segment_distance(self.pos(o), p, (p.0 + fwd * 16.0, p.1));
+            if lane < 3.2 && t > 0.0 {
+                room = room.min(t * 16.0);
+            }
+        }
+        let drift = if is_gk || dead { 0.0 } else { (room - 4.0).clamp(0.0, HOLD_DRIFT()) };
+        let hold_spot = ((p.0 + fwd * drift).clamp(1.0, self.length() - 1.0), p.1);
         // What the side has in the ball where it is now: losing it costs
         // that, whatever the option that loses it.
         let own_worth = self.threat(team, p) + KEEP_VALUE;
-        let mut hold = (self.threat(team, p) * 0.8 * kept_worth + KEEP_VALUE) * (1.0 - 0.7 * closing_ahead)
-            - 0.5 * closing_ahead * (self.threat(1 - team, p) + POSS_WORTH() * own_worth);
-        if b.hold_up && frac > 0.55 {
-            // Shield it and wait for runners.
-            hold *= 1.4;
-        }
-        // Ahead late on, a player told to waste time takes it to the corner
-        // flag and shields it there.
-        let killing = (b.time_waste || (instr.time_wasting && self.waste(team) >= 2.0))
-            && self.goals[team] > self.goals[1 - team]
-            && self.clock > 80.0 * 60.0
-            && frac > 0.72
-            && !is_gk;
-        if killing {
-            hold = hold.max(0.0) + 0.05;
-        }
         // Holding on is a choice like any other, judged with the same error
         // (it used to be the only one seen perfectly).
         // A misreading stays with him while he has the ball: each time he
@@ -2458,16 +2466,53 @@ impl Engine {
         let since = f64::from(((self.clock - self.held_at) / READ_FADE().max(0.05)).max(0.0));
         let (phase, w) = (since.floor() as u64, since.fract());
         let blend = ((1.0 - w) * (1.0 - w) + w * w).sqrt();
-        let read_err = move |rng: &mut Rng, kind: u8, idx: usize| -> f32 {
+        // What he misreads is the odds of each option, not its worth after
+        // the event: the error goes on the log-odds of the thing he is
+        // judging (a pass arriving, a shot going in, getting past his man,
+        // keeping the ball), so a sure ball stays near sure and a coin flip
+        // can look much better or worse than it is. Being spoilt for choice
+        // between a dozen sure sideways balls does not make one of them look
+        // better than keeping the ball, as an error on each option's worth
+        // did (the best of many draws beats one).
+        let logit_sd = f64::from(READ_LOGIT() * noise_sd / (0.025 * (1.25 - 0.7)));
+        let read_z = move |rng: &mut Rng, kind: u8, idx: usize| -> f64 {
             let key = spell ^ (((u64::from(kind) << 32) | idx as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15));
             let at = |k: u64| Rng::new(key ^ k.wrapping_mul(0xD1B5_4A32_D192_ED03)).normal(0.0, 1.0);
             let kept = ((1.0 - w) * at(phase) + w * at(phase + 1)) / blend;
-            ((stick * kept + fresh_w * rng.normal(0.0, 1.0)) * f64::from(noise_sd)) as f32
+            stick * kept + fresh_w * rng.normal(0.0, 1.0)
         };
-        let hold_noise = read_err(&mut self.rng, 0, c);
-        let mut best: (f32, u8, usize) = (hold + hold_noise, 0, c); // 0 hold
-        let consider = |rng: &mut Rng, u: f32, kind: u8, idx: usize, best: &mut (f32, u8, usize)| {
-            let u = u + read_err(rng, kind, idx);
+        let misread = move |rng: &mut Rng, p: f32, kind: u8, idx: usize| -> f32 {
+            let p = f64::from(p.clamp(0.005, 0.995));
+            let l = (p / (1.0 - p)).ln() + logit_sd * read_z(rng, kind, idx);
+            (1.0 / (1.0 + (-l).exp())) as f32
+        };
+        // Keeping it: how sure he is of still having it when he looks
+        // again, as he reads it, and what his spot will be worth then.
+        let keep = {
+            let mut rng = std::mem::replace(&mut self.rng, Rng::new(0));
+            let q = if closing_ahead > 0.0 { misread(&mut rng, 1.0 - closing_ahead, 0, c) } else { 1.0 };
+            self.rng = rng;
+            q
+        };
+        let lost = 1.0 - keep;
+        let mut hold = (self.threat(team, hold_spot) * kept_worth + KEEP_VALUE) * (1.0 - 0.7 * lost)
+            - 0.5 * lost * (self.threat(1 - team, p) + POSS_WORTH() * own_worth);
+        if b.hold_up && frac > 0.55 {
+            // Shield it and wait for runners.
+            hold *= 1.4;
+        }
+        // Ahead late on, a player told to waste time takes it to the corner
+        // flag and shields it there.
+        let killing = (b.time_waste || (instr.time_wasting && self.waste(team) >= 2.0))
+            && self.goals[team] > self.goals[1 - team]
+            && self.clock > 80.0 * 60.0
+            && frac > 0.72
+            && !is_gk;
+        if killing {
+            hold = hold.max(0.0) + 0.05;
+        }
+        let mut best: (f32, u8, usize) = (hold, 0, c); // 0 hold
+        let consider = |u: f32, kind: u8, idx: usize, best: &mut (f32, u8, usize)| {
             if u > best.0 {
                 *best = (u, kind, idx);
             }
@@ -2477,7 +2522,13 @@ impl Engine {
         let goal = self.goal_centre(team);
         let d_goal = dist(p, goal);
         if d_goal < 33.0 && !is_gk && !dead && self.clock >= self.no_shot_until {
-            let xg = self.chance_at(team, p, self.pressure(c, 2.0));
+            let xg = {
+                let real = self.chance_at(team, p, self.pressure(c, 2.0));
+                let mut rng = std::mem::replace(&mut self.rng, Rng::new(0));
+                let seen = misread(&mut rng, real, 1, c);
+                self.rng = rng;
+                seen
+            };
             let skill = if d_goal > 18.0 { self.attr(c, |a| a.long_shots) } else { self.attr(c, |a| a.finishing) };
             let min_xg = match instr.shots {
                 Amount::More => MIN_SHOT_XG() * 0.7,
@@ -2513,9 +2564,7 @@ impl Engine {
                 }
                 u *= self.pds_behavior(c).shot_greed;
             }
-            let mut rng = std::mem::replace(&mut self.rng, Rng::new(0));
-            consider(&mut rng, u, 1, c, &mut best);
-            self.rng = rng;
+            consider(u, 1, c, &mut best);
         }
 
         // Cross from wide attacking areas.
@@ -2527,7 +2576,15 @@ impl Engine {
         } + b.cross_from;
         if frac > cross_from && wide && !is_gk && !throw {
             let in_box = self.on_pitch(team).into_iter().filter(|&i| i != c && dist(self.pos(i), goal) < 18.0).count() as f32;
-            let mut u = (0.03 + 0.025 * in_box) * (0.6 + 0.8 * self.attr(c, |a| a.crossing));
+            // How well he will put it in, as he reads it.
+            let delivery = {
+                let real = (0.6 + 0.8 * self.attr(c, |a| a.crossing)) / 1.4;
+                let mut rng = std::mem::replace(&mut self.rng, Rng::new(0));
+                let seen = misread(&mut rng, real, 2, c);
+                self.rng = rng;
+                seen * 1.4
+            };
+            let mut u = (0.03 + 0.025 * in_box) * delivery;
             u *= b.cross * foot;
             if (b.cutback || adv.cutbacks) && frac > 0.86 {
                 // Look for the pull-back first.
@@ -2542,9 +2599,7 @@ impl Engine {
                 CrossEngagement::Invite => u *= 1.2,
                 CrossEngagement::Balanced => {}
             }
-            let mut rng = std::mem::replace(&mut self.rng, Rng::new(0));
-            consider(&mut rng, u, 2, c, &mut best);
-            self.rng = rng;
+            consider(u, 2, c, &mut best);
         }
 
         // Passes.
@@ -2578,7 +2633,14 @@ impl Engine {
             if d > max_range || d < 4.0 {
                 continue;
             }
-            let (ps, _) = self.pass_success(c, m, target);
+            // The chance it arrives, as he reads it.
+            let ps = {
+                let real = self.pass_success(c, m, target).0;
+                let mut rng = std::mem::replace(&mut self.rng, Rng::new(0));
+                let seen = misread(&mut rng, real, 3, m);
+                self.rng = rng;
+                seen
+            };
             // What the receiver can do with it: shoot, if he will have a
             // chance there once he has controlled it with men closing in,
             // or carry the move on from that spot.
@@ -2746,17 +2808,15 @@ impl Engine {
             }
             pass_options.push((u, m));
         }
-        // Every option is seen through the same haze: each pass, like every
-        // other action, is judged with its own error, and the player goes
-        // with whatever looks best to him.
-        let mut rng = std::mem::replace(&mut self.rng, Rng::new(0));
+        // Every option is seen through the same haze (each read with its
+        // own error on its odds), and the player goes with whatever looks
+        // best to him.
         for (u, m) in pass_options {
             if best_pass.is_none_or(|b| u > b.0) {
                 best_pass = Some((u, m));
             }
-            consider(&mut rng, u, 3, m, &mut best);
+            consider(u, 3, m, &mut best);
         }
-        self.rng = rng;
 
         // Clear it. In his own third, putting it upfield is judged like any
         // other choice and in the same currency: it is usually lost, but far
@@ -2770,7 +2830,12 @@ impl Engine {
             let dir = if team == 0 { 1.0 } else { -1.0 };
             let w = self.width();
             let land = ((p.0 + dir * 40.0).clamp(1.0, self.length() - 1.0), if p.1 < w / 2.0 { w * 0.25 } else { w * 0.75 });
-            let keep = CLEAR_KEEP();
+            let keep = {
+                let mut rng = std::mem::replace(&mut self.rng, Rng::new(0));
+                let seen = misread(&mut rng, CLEAR_KEEP(), 5, c);
+                self.rng = rng;
+                seen
+            };
             let mut u = keep * (self.threat(team, land) + KEEP_VALUE) - (1.0 - keep) * self.threat(1 - team, land);
             if in_own_box {
                 // Clear more decisively on a loose touch. A team playing out
@@ -2783,9 +2848,7 @@ impl Engine {
                 };
             }
             u += 0.04 * (1.0 - b.composure);
-            let mut rng = std::mem::replace(&mut self.rng, Rng::new(0));
-            consider(&mut rng, u, 5, c, &mut best);
-            self.rng = rng;
+            consider(u, 5, c, &mut best);
         }
 
         // Dribble forward.
@@ -2871,7 +2934,13 @@ impl Engine {
                 beat = 0.95;
             }
             // Running with the ball while a man snaps at the heels is a risk too.
-            let beat = beat * (1.0 - 0.6 * closing);
+            let beat = {
+                let real = beat * (1.0 - 0.6 * closing);
+                let mut rng = std::mem::replace(&mut self.rng, Rng::new(0));
+                let seen = misread(&mut rng, real, 4, c);
+                self.rng = rng;
+                seen
+            };
             let mut u = beat * (self.threat(team, ahead) * (0.9 + 0.2 * mentality) + KEEP_VALUE)
                 - (1.0 - beat) * (self.threat(1 - team, p) * 0.6 + POSS_WORTH() * own_worth);
             if u > 0.0 {
@@ -2898,9 +2967,7 @@ impl Engine {
                 }
                 u *= self.pds_behavior(c).dribble_greed;
             }
-            let mut rng = std::mem::replace(&mut self.rng, Rng::new(0));
-            consider(&mut rng, u, 4, c, &mut best);
-            self.rng = rng;
+            consider(u, 4, c, &mut best);
             if best.1 == 4 {
                 self.dribble_target = Some(ahead);
             }
