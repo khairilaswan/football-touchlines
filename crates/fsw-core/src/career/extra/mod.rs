@@ -110,6 +110,7 @@ pub fn reset_club(career: &mut Career) {
     e.staffroom.retiring.clear();
     clubhouse::reset(career);
     tactics_plus::reset_club(career);
+    career.dynamics = Default::default();
     crate::talk::life::reset_club(career);
     crate::career::kickfeed::reset_club(career);
 }

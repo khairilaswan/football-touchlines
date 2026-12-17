@@ -148,6 +148,9 @@ pub struct PlayerRecord {
     /// The club that trained him between 15 and 21, when known.
     #[serde(default)]
     pub youth_club: Option<Id>,
+    /// Optional explicit date the player joined his current club (real-data packs).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub joined_club: Option<Date>,
     /// The nation he was trained in between 15 and 21 (nation code).
     #[serde(default)]
     pub trained_in: Option<String>,

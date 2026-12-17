@@ -17,8 +17,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
-use super::market::{self, Role};
-use super::Career;
+use super::market::{self, DealKind, Role};
+use super::{Career, PastSeason};
 use crate::date::Date;
 use crate::model::{Id, Player, Position, SquadRole, StaffRole, World};
 use crate::rng::{hash_str, Rng};
@@ -206,29 +206,205 @@ fn seniors(world: &World, career: &Career) -> Vec<Id> {
 }
 
 /// Records the day new players joined and forgets those who left. On the
-/// first call the existing squad gets made-up join dates (a seeded few years
-/// back), since the world does not record them.
+/// first call for a club, existing squad members have their join date derived
+/// from real pack/career records:
+/// 1. Explicit `p.record.joined_club` (if present in a world pack)
+/// 2. Latest non-loan arrival in `career.market.history` (`world.transfer_history`)
+/// 3. Consecutive trailing seasons at `club` in `career.player_history`
+///    (with safe loan bridging, 1-season gap bridging, and mid-season split detection)
+/// 4. Academy years since age 16 for continuous homegrown (`youth_club == Some(club)`)
+/// 5. Small-capped fallback (`<= 1.5 yrs`) for real-data packs with empty player history,
+///    or seeded RNG spread for procedurally generated worlds without history.
 pub fn ensure(world: &World, career: &mut Career) {
     let club = career.club_id;
     let today = career.date;
     let here: BTreeSet<Id> = world.squad(club).map(|p| p.id).collect();
-    let first = career.dynamics.joined.is_empty();
     career.dynamics.joined.retain(|id, _| here.contains(id));
+    let initializing = career.dynamics.joined.is_empty();
     for p in world.squad(club) {
         if career.dynamics.joined.contains_key(&p.id) {
             continue;
         }
-        let date = if first && p.loan.is_none() {
-            let mut rng = Rng::new(career.seed ^ hash_str(&format!("joined-{}", p.id)));
-            // Most players have been at a club a year or two; a few for many.
-            let max_years = (world.age(&p.person) as f64 - 17.0).clamp(0.5, 10.0);
-            let u = rng.f64();
-            let days = (u * u * max_years * 365.0).round() as i64;
-            today.add_days(-days)
+        let date = if initializing && p.loan.is_none() {
+            resolve_initial_join_date(world, career, p, club)
         } else {
             today
         };
         career.dynamics.joined.insert(p.id, date);
+    }
+}
+
+/// Computes an academy-inclusive start date (from age 16) for a continuous
+/// homegrown player, ensuring at least ~0.5 yrs for young scholars and
+/// clamping to `today`.
+fn academy_join_date(p: &Player, today: Date) -> Date {
+    let age = p.person.birth_date.age_on(today);
+    if age <= 16 {
+        return today.add_days(-182);
+    }
+    let scholar_start = Date::new(p.person.birth_date.year + 16, 7, 1);
+    let max_back = today.add_days(-20 * 365);
+    let min_back = today.add_days(-182);
+    scholar_start.max(max_back).min(min_back).min(today)
+}
+
+/// Result of walking `career.player_history[player]` backward from the season
+/// before `career.season.year`.
+struct HistoryTenure {
+    /// Confirmed uninterrupted spell at `club` (either direct seasons or
+    /// homegrown loans out from `club`).
+    confirmed: bool,
+    /// Full seasons in the current uninterrupted spell at `club`.
+    full_seasons: i32,
+    /// True if the spell started mid-season (split season with another club).
+    started_mid_season: bool,
+    /// True if we hit a permanent (non-loan) season at another club, meaning
+    /// the player has not been continuously at `club` since his youth years.
+    had_other_permanent_club: bool,
+}
+
+fn walk_player_history(seasons: &[PastSeason], club: Id, prev_year: i32, is_homegrown: bool) -> HistoryTenure {
+    let mut by_year: BTreeMap<i32, Vec<&PastSeason>> = BTreeMap::new();
+    for s in seasons {
+        by_year.entry(s.year).or_default().push(s);
+    }
+
+    let mut full_seasons: i32 = 0;
+    let mut pending_loans: i32 = 0;
+    let mut confirmed = false;
+    let mut started_mid_season = false;
+    let mut had_other_permanent_club = seasons.iter().any(|s| s.year <= prev_year && s.club_id != club && !s.loan);
+
+    let min_year = prev_year - 25;
+    let mut y = prev_year;
+    while y >= min_year {
+        let Some(rows) = by_year.get(&y) else {
+            // Bridge at most a single unlogged/injured season if the immediately
+            // preceding season was a non-loan season at this club.
+            let prev_has_own = by_year
+                .get(&(y - 1))
+                .is_some_and(|r| r.iter().any(|s| s.club_id == club && !s.loan));
+            if prev_has_own {
+                pending_loans += 1;
+                y -= 1;
+                continue;
+            }
+            break;
+        };
+
+        let has_own_non_loan = rows.iter().any(|s| s.club_id == club && !s.loan);
+        let has_other_non_loan = rows.iter().any(|s| s.club_id != club && !s.loan);
+        let has_other_loan = rows.iter().any(|s| s.club_id != club && s.loan);
+
+        if has_own_non_loan && !has_other_non_loan {
+            full_seasons += pending_loans + 1;
+            pending_loans = 0;
+            confirmed = true;
+        } else if has_own_non_loan && has_other_non_loan {
+            // Joined mid-season (e.g. January window) from another club.
+            full_seasons += pending_loans;
+            pending_loans = 0;
+            started_mid_season = true;
+            confirmed = true;
+            had_other_permanent_club = true;
+            break;
+        } else if has_other_loan && !has_other_non_loan {
+            // Spent the season out on loan — hold until an earlier club season
+            // or homegrown status confirms he was loaned out by `club`.
+            pending_loans += 1;
+        } else {
+            // Permanent season at another club ends the current spell.
+            had_other_permanent_club = true;
+            break;
+        }
+        y -= 1;
+    }
+
+    // A homegrown youngster returning from his first loan spell(s) without an
+    // earlier senior season at `club` still belongs to the club.
+    if pending_loans > 0 && is_homegrown && !had_other_permanent_club {
+        full_seasons += pending_loans;
+        confirmed = true;
+    }
+
+    HistoryTenure {
+        confirmed,
+        full_seasons,
+        started_mid_season,
+        had_other_permanent_club,
+    }
+}
+
+fn resolve_initial_join_date(world: &World, career: &Career, p: &Player, club: Id) -> Date {
+    let today = career.date;
+    let is_homegrown = p.record.youth_club == Some(club);
+
+    // 1. Explicit pack-provided join date (future-ready).
+    if let Some(d) = p.record.joined_club {
+        return d.min(today);
+    }
+
+    // 2. Latest non-loan transfer in career/world transfer history.
+    let latest_non_loan = career
+        .market
+        .history
+        .iter()
+        .enumerate()
+        .filter(|(_, n)| n.player_id == p.id && n.date <= today && n.kind != DealKind::Loan)
+        .max_by_key(|(idx, n)| (n.date, *idx))
+        .map(|(_, n)| n);
+
+    if let Some(m) = latest_non_loan {
+        if m.to == Some(club) {
+            return m.date.min(today);
+        }
+    }
+
+    // 3. Derive consecutive trailing seasons from player_history.
+    let prev_year = career.season.year - 1;
+    if let Some(seasons) = career.player_history.get(&p.id).filter(|v| !v.is_empty()) {
+        let h = walk_player_history(seasons, club, prev_year, is_homegrown);
+        if h.confirmed {
+            let history_date = if h.started_mid_season {
+                Date::new(career.season.year - h.full_seasons, 1, 15).min(today)
+            } else {
+                Date::new(career.season.year - h.full_seasons, 7, 1).min(today)
+            };
+            if is_homegrown && !h.had_other_permanent_club {
+                let acad = academy_join_date(p, today);
+                return history_date.min(acad);
+            }
+            return history_date;
+        }
+        // Player has recorded seasons at other clubs and 0 trailing seasons here:
+        // treat as a new arrival (0.0 yrs) unless he is a continuous homegrown player
+        // with no permanent spell elsewhere.
+        if is_homegrown && !h.had_other_permanent_club {
+            return academy_join_date(p, today);
+        }
+        return today;
+    }
+
+    // 4. Homegrown academy player with no senior history logged yet.
+    if is_homegrown {
+        return academy_join_date(p, today);
+    }
+
+    // 5. Fallback when no history exists for this player:
+    //    - Real-data world packs: small cap (<= 1.5 yrs) so uncovered leagues
+    //      never generate inflated 8-year tenures.
+    //    - Procedurally generated worlds: full seeded veteran-to-newcomer spread.
+    let age = p.person.birth_date.age_on(today) as f64;
+    let mut rng = Rng::new(career.seed ^ hash_str(&format!("joined-{}", p.id)));
+    let u = rng.f64();
+    if world.has_history() {
+        let max_years = (age - 17.0).clamp(0.25, 1.5);
+        let days = (u * max_years * 365.0).round() as i64;
+        today.add_days(-days)
+    } else {
+        let max_years = (age - 17.0).clamp(0.5, 10.0);
+        let days = (u * u * max_years * 365.0).round() as i64;
+        today.add_days(-days)
     }
 }
 
@@ -1336,5 +1512,100 @@ mod tests {
         assert_eq!(v.weeks.len(), 1);
         assert!(v.players.iter().any(|x| x.id == p && x.factors.iter().any(|f| f.key == "listed")));
         assert!(briefing(&world, &career, p).is_some());
+    }
+
+    #[test]
+    fn initial_join_dates_follow_history_transfers_and_academy_years() {
+        let (mut world, mut career) = setup();
+        let club = career.club_id;
+        let other = world.clubs.iter().find(|c| c.id != club).unwrap().id;
+        let prev = career.season.year - 1;
+        let today = career.date;
+
+        // Mark world as a real-data pack with history so real-pack fallback rules apply.
+        world.player_history.insert(999_999, Vec::new());
+
+        let squad_ids: Vec<Id> = world.squad(club).filter(|p| p.loan.is_none()).map(|p| p.id).take(7).collect();
+        assert!(squad_ids.len() >= 7);
+        let [p_explicit, p_transfer, p_new_signing, p_veteran, p_jan_arrival, p_homegrown_loan, p_empty_uncovered] =
+            [squad_ids[0], squad_ids[1], squad_ids[2], squad_ids[3], squad_ids[4], squad_ids[5], squad_ids[6]];
+
+        // Clear any existing youth_club on these test players first for clean assertions.
+        for &pid in &squad_ids {
+            if let Some(p) = world.players.iter_mut().find(|p| p.id == pid) {
+                p.record.youth_club = None;
+                p.record.joined_club = None;
+            }
+        }
+
+        // 1. Explicit joined_club overrides everything (and future date clamps to today).
+        let explicit_date = Date::new(career.season.year - 4, 8, 10);
+        world.players.iter_mut().find(|p| p.id == p_explicit).unwrap().record.joined_club = Some(explicit_date);
+
+        // 2. Transfer history permanent arrival gives exact date.
+        let transfer_date = Date::new(career.season.year - 3, 8, 14);
+        career.market.history.push(market::News {
+            date: transfer_date,
+            player_id: p_transfer,
+            player_name: "Transfer Signing".into(),
+            from: Some(other),
+            to: Some(club),
+            kind: DealKind::Permanent,
+            fee: 50_000_000,
+            text: String::new(),
+        });
+
+        // 3. New summer arrival whose prev_year was at another club -> 0.0 yrs.
+        career.player_history.insert(
+            p_new_signing,
+            vec![PastSeason { year: prev, club_id: other, ..Default::default() }],
+        );
+
+        // 4. Multi-season player with a mid-spell loan out -> bridges loan and counts 3 seasons.
+        career.player_history.insert(
+            p_veteran,
+            vec![
+                PastSeason { year: prev - 2, club_id: club, ..Default::default() },
+                PastSeason { year: prev - 1, club_id: other, loan: true, ..Default::default() },
+                PastSeason { year: prev, club_id: club, ..Default::default() },
+            ],
+        );
+
+        // 5. Mid-season (January) arrival -> ~0.5 yrs, does not walk earlier.
+        career.player_history.insert(
+            p_jan_arrival,
+            vec![
+                PastSeason { year: prev - 1, club_id: other, ..Default::default() },
+                PastSeason { year: prev, club_id: other, ..Default::default() },
+                PastSeason { year: prev, club_id: club, ..Default::default() },
+            ],
+        );
+
+        // 6. Continuous homegrown player who spent prev_year on loan -> includes academy years from age 16.
+        {
+            let p = world.players.iter_mut().find(|p| p.id == p_homegrown_loan).unwrap();
+            p.record.youth_club = Some(club);
+            p.person.birth_date = Date::new(career.season.year - 23, 2, 15);
+        }
+        career.player_history.insert(
+            p_homegrown_loan,
+            vec![PastSeason { year: prev, club_id: other, loan: true, ..Default::default() }],
+        );
+
+        // 7. Uncovered-league player with empty history -> small cap (<= 1.5 yrs).
+        career.player_history.remove(&p_empty_uncovered);
+
+        // Re-run initial derivation.
+        career.dynamics.joined.clear();
+        ensure(&world, &mut career);
+
+        assert_eq!(career.dynamics.joined[&p_explicit], explicit_date);
+        assert_eq!(career.dynamics.joined[&p_transfer], transfer_date);
+        assert_eq!(career.dynamics.joined[&p_new_signing], today);
+        assert_eq!(tenure_years(&career, p_new_signing), 0.0);
+        assert_eq!(career.dynamics.joined[&p_veteran], Date::new(career.season.year - 3, 7, 1).min(today));
+        assert_eq!(career.dynamics.joined[&p_jan_arrival], Date::new(career.season.year, 1, 15).min(today));
+        assert!(tenure_years(&career, p_homegrown_loan) >= 6.5, "homegrown includes academy years since 16");
+        assert!(tenure_years(&career, p_empty_uncovered) <= 1.55, "real-pack empty history uses small cap");
     }
 }
