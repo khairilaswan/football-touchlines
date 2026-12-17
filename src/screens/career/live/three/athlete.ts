@@ -42,9 +42,9 @@ export function uniform(resolution = size) {
         g.lineTo(190, 70);
         g.lineTo(60, 12);
         g.fill();
-        g.fillRect(176, 94, 6, 334);
+        g.fillRect(176, 94, 6, 344);
         g.fillStyle = "#110e1826";
-        g.fillRect(156, 110, 17, 324);
+        g.fillRect(156, 110, 17, 330);
         g.restore();
       }
       const shade = g.createLinearGradient(0, 0, 384, 0);
@@ -53,7 +53,7 @@ export function uniform(resolution = size) {
       shade.addColorStop(0.76, "#10152300");
       shade.addColorStop(1, "#1011228a");
       g.fillStyle = shade;
-      g.fillRect(0, 0, 384, 432);
+      g.fillRect(0, 0, 384, 440);
       g.fillStyle = ink;
       g.textAlign = "center";
       if (k === 1 && person) {
@@ -82,14 +82,17 @@ export function uniform(resolution = size) {
         }
       }
       g.fillStyle = "#0b0c180b";
-      for (let y = 2; y < 430; y += 4) g.fillRect(0, y, 384, 1);
+      for (let y = 2; y < 438; y += 4) g.fillRect(0, y, 384, 1);
       g.restore();
     }
     const w = faces.width / 4,
       h = faces.height / 2;
     g.drawImage(faces, (face % 4) * w, Math.floor(face / 4) * h, w, h, 0, 448, 300, 300);
+    // Ears, neck and limbs take half their tone from the painted cheeks,
+    // so the face does not read as a mask on a paler head.
+    const body = "#" + new T.Color(skin).lerp(cheeks(faces, face, w, h), 0.5).getHexString();
     [
-      skin,
+      body,
       hair,
       shirt,
       trim,
@@ -97,13 +100,13 @@ export function uniform(resolution = size) {
       boot,
       "#111622",
       "#e4e6e6",
-      keeper ? shirt : skin,
-      keeper ? "#ecf0ea" : skin,
+      keeper ? shirt : body,
+      keeper ? "#ecf0ea" : body,
       keeper ? boot : "#434646",
       ink,
-      keeper ? shirt : skin,
-      skin,
-      skin,
+      keeper ? shirt : body,
+      body,
+      body,
     ].forEach((color, i) => {
       const [x, y] = swatch(i);
       g.fillStyle = color;
@@ -115,7 +118,31 @@ export function uniform(resolution = size) {
   return { map, dress };
 }
 
-type Section = [height: number, width: number, depth: number, offset?: number, occlusion?: number];
+// The mean colour of both cheeks of one face in the atlas, read once.
+const cheekTones = new Map<string, T.Color>();
+function cheeks(faces: HTMLImageElement, face: number, w: number, h: number) {
+  const key = faces.src + "#" + face;
+  let tone = cheekTones.get(key);
+  if (!tone) {
+    const canvas = document.createElement("canvas");
+    canvas.width = 24;
+    canvas.height = 18;
+    const g = canvas.getContext("2d", { willReadFrequently: true })!;
+    const left = (face % 4) * w,
+      top = Math.floor(face / 4) * h;
+    // A 12 by 18 patch on each cheek of the 300 px face.
+    for (const [i, x] of [90, 198].entries()) g.drawImage(faces, left + (x * w) / 300, top + (166 * h) / 300, (12 * w) / 300, (18 * h) / 300, i * 12, 0, 12, 18);
+    const d = g.getImageData(0, 0, 24, 18).data,
+      sum = [0, 0, 0];
+    for (let i = 0; i < d.length; i += 4) for (let c = 0; c < 3; c++) sum[c] += d[i + c];
+    const n = (d.length / 4) * 255;
+    tone = new T.Color().setRGB(sum[0] / n, sum[1] / n, sum[2] / n, T.SRGBColorSpace);
+    cheekTones.set(key, tone);
+  }
+  return tone;
+}
+
+type Section = [height: number, width: number, depth: number, offset?: number, occlusion?: number, lateral?: number];
 const front = 12,
   back = 13,
   face = 14;
@@ -187,7 +214,7 @@ function refine(rings: Section[], steps: number) {
       const t = j / steps;
       out.push(
         Array.from(
-          { length: 5 },
+          { length: 6 },
           (_, k) =>
             T.MathUtils.lerp(value(i, k), value(i + 1, k), t * t * (3 - 2 * t)) +
             t * (1 - t) * ((1 - t) * tangent(i, k) - t * tangent(i + 1, k)),
@@ -243,9 +270,14 @@ export function athleteGeometry(level = 0, tracksuit = false) {
     dz = 0,
     blend?: [number, number, number],
     cloth = 0,
+    along: "y" | "z" = "y",
+    square = 2,
   ) {
     // Preserve the bind skeleton and morph order at every level. Remove
     // unseen studs and finger joints, then thin out rings along long limbs.
+    // Rings always run up the bone (or towards the toe) so that the
+    // triangles face outwards.
+    rings = [...rings].sort((p, q) => p[0] - q[0]);
     const foot = bone === 5 || bone === 11;
     if (tracksuit && (bone === 3 || bone === 9 || bone === 4 || bone === 10)) {
       // A single continuous trouser leg bends across the knee.
@@ -288,7 +320,7 @@ export function athleteGeometry(level = 0, tracksuit = false) {
     const base = pos.length / 3;
     const center = origin[bone];
     for (let j = 0; j < rings.length; j++) {
-      const [y, w, d, z = 0, ao = 1] = rings[j];
+      const [y, w, d, z = 0, ao = 1, lateral = 0] = rings[j];
       for (let i = 0; i < cols; i++) {
         const a = split ? PI * (i / n - 0.5) + (paint === back ? PI : 0) : (i * 2 * PI) / n;
         const thigh = (bone === 3 || bone === 9) && paint === 0;
@@ -305,11 +337,28 @@ export function athleteGeometry(level = 0, tracksuit = false) {
         let x = sin(a) * (w + wave),
           depth = cos(a) * (d + wave) + z,
           height = y;
+        if (square !== 2 && along === "y") {
+          // A boxier section, so a seat can cover both hips.
+          const e = 2 / square;
+          x = Math.sign(sin(a)) * Math.abs(sin(a)) ** e * (w + wave);
+          depth = Math.sign(cos(a)) * Math.abs(cos(a)) ** e * (d + wave) + z;
+        }
+        if (along === "z") {
+          // Rings advance towards the toe with a superelliptic cross
+          // section. Mirroring x keeps the winding facing outwards.
+          const e = 2 / square,
+            sx = sin(a),
+            cy = cos(a);
+          x = -Math.sign(sx) * Math.abs(sx) ** e * w;
+          height = Math.max(Math.sign(cy) * Math.abs(cy) ** e * d + z, z - d * 0.9);
+          depth = y;
+        }
         let [u, v] = swatch(paint);
         let shade = ao * (1 + wave * 14);
         if (split) {
           u = (paint === front ? 192 : 576) + sin(a) * (paint === front ? 183 : -183);
-          v = 8 + (1 - (y + 0.046) / 0.584) * 412;
+          // The print ends above the face and swatch rows at v 445.
+          v = 8 + (1 - (y + 0.078) / 0.627) * 428;
           height += 0.005 * sin(4 * a + 11 * y) * cloth;
         } else if (paint === face) {
           // The face is sculpted in profile. Blend into the ears and
@@ -381,7 +430,7 @@ export function athleteGeometry(level = 0, tracksuit = false) {
         targets.sweep.push(0, 0.023 * quiff, -0.017 * quiff);
         targets.recess.push(0, bone === 15 ? 0.046 * (1 - smoothstep(y, 0.0, 0.088)) * Math.max(0, cos(a)) : 0, 0);
         targets.lips.push(0, 0, 0.008 * near(-0.056, 0.013) * Math.max(0, cos(a)) ** 9);
-        pos.push(x + dx + center.x, height + dy + center.y, depth + dz + center.z);
+        pos.push(x + lateral + dx + center.x, height + dy + center.y, depth + dz + center.z);
         uv.push(u / size, 1 - v / size);
         colours.push(shade, shade, shade);
         const fabric = split || paint === 2 || paint === 3 || paint === 4;
@@ -390,7 +439,9 @@ export function athleteGeometry(level = 0, tracksuit = false) {
         regions.push(fabric ? 255 : 0, skin ? 255 : 0, foot || paint === 9 ? 255 : 0, Math.round(255 * loose));
         let primary = bone,
           secondary = blend?.[0] ?? bone;
-        let weight = blend ? 1 - smoothstep(y, blend[1], blend[2]) : 0;
+        // A falling range hands the lower rings to the child bone; a rising
+        // one hands the upper rings to the parent.
+        let weight = blend ? (blend[1] < blend[2] ? 1 - smoothstep(y, blend[1], blend[2]) : smoothstep(y, blend[2], blend[1])) : 0;
         if (bone === 1 && y >= 0.225) {
           secondary = 16;
           weight = smoothstep(y, 0.225, 0.42);
@@ -435,58 +486,62 @@ export function athleteGeometry(level = 0, tracksuit = false) {
       z,
     );
   }
-  // Tension folds under the chest, a loose hem and a fitted shoulder line.
+  // An athletic V: a loose hem over the shorts, a narrower waist, a full
+  // chest and a sloped trapezius that hands the shoulder over to the sleeve.
   for (const side of [front, back]) {
     loft(
       1,
       side,
       [
-        [-0.046, 0.174, 0.121, 0, 0.59],
-        [-0.029, 0.19, 0.127],
-        [-0.008, 0.193, 0.126],
-        [0.011, 0.179, 0.12, 0, 0.78],
-        [0.026, 0.182, 0.121],
-        [0.05, 0.172, 0.114],
-        [0.075, 0.174, 0.114],
-        [0.086, 0.169, 0.111, 0, 0.9],
-        [0.104, 0.167, 0.104],
-        [0.147, 0.166, 0.107],
-        [0.19, 0.17, 0.107],
-        [0.25, 0.183, 0.117],
-        [0.314, 0.194, 0.127, 0.002],
-        [0.367, 0.204, 0.134, 0.004],
-        [0.398, 0.209, 0.13],
-        [0.448, 0.212, 0.114],
-        [0.482, 0.2, 0.099],
-        [0.506, 0.157, 0.084],
-        [0.538, 0.077, 0.07, 0, 0.74],
+        [-0.078, 0.184, 0.127, 0, 0.62],
+        [-0.062, 0.187, 0.129, 0, 0.82],
+        [-0.035, 0.182, 0.125],
+        [0.01, 0.171, 0.117],
+        [0.07, 0.164, 0.112],
+        [0.13, 0.164, 0.112],
+        [0.19, 0.171, 0.116],
+        [0.25, 0.182, 0.122, 0.002],
+        [0.305, 0.191, 0.128, 0.005],
+        [0.35, 0.195, 0.129, 0.006],
+        [0.392, 0.197, 0.123, 0.004],
+        [0.43, 0.2, 0.113, 0.002],
+        [0.46, 0.2, 0.104],
+        [0.484, 0.192, 0.094],
+        [0.502, 0.171, 0.086],
+        [0.517, 0.14, 0.079],
+        [0.53, 0.108, 0.074],
+        [0.541, 0.088, 0.071],
+        [0.549, 0.076, 0.069, 0, 0.74],
       ],
       14,
       0,
       0,
       0,
       [0, -0.035, 0.225],
-      0.95,
+      0.45,
     );
   }
+  // Ribbed collar band.
   loft(
     1,
     3,
     [
-      [0.517, 0.104, 0.085],
-      [0.531, 0.094, 0.08],
-      [0.54, 0.079, 0.074],
+      [0.532, 0.104, 0.085],
+      [0.543, 0.096, 0.081],
+      [0.555, 0.086, 0.077],
     ],
     20,
   );
+  // A thick neck that flares into the trapezius under the collar.
   loft(
     1,
     0,
     [
-      [0.518, 0.079, 0.067, 0, 0.65],
-      [0.557, 0.064, 0.059, 0.005, 0.7],
-      [0.608, 0.059, 0.058, 0.013, 0.58],
-      [0.662, 0.059, 0.065, 0.008, 0.62],
+      [0.5, 0.09, 0.074, 0, 0.62],
+      [0.535, 0.074, 0.066, 0.004, 0.68],
+      [0.575, 0.066, 0.062, 0.008, 0.62],
+      [0.62, 0.064, 0.064, 0.011, 0.66],
+      [0.662, 0.062, 0.066, 0.009, 0.7],
     ],
     14,
   );
@@ -516,8 +571,9 @@ export function athleteGeometry(level = 0, tracksuit = false) {
     15,
     1,
     [
-      [0.003, 0.078, 0.099, -0.006, 0.62],
-      [0.036, 0.084, 0.108, -0.004],
+      [0.003, 0.073, 0.093, -0.006, 0.62],
+      [0.03, 0.082, 0.105, -0.004],
+      [0.048, 0.085, 0.108, -0.004],
       [0.066, 0.084, 0.104, -0.006],
       [0.086, 0.081, 0.099, -0.008],
       [0.11, 0.07, 0.088, -0.006],
@@ -526,16 +582,27 @@ export function athleteGeometry(level = 0, tracksuit = false) {
     ],
     36,
   );
+  // Shorts: a seat from the waistband to the crotch, then two loose legs
+  // whose tops stay with the pelvis when a thigh swings through.
   loft(
     0,
     4,
     [
-      [-0.135, 0.101, 0.076, -0.012, 0.51],
-      [-0.104, 0.171, 0.117, -0.021, 0.83],
-      [-0.047, 0.185, 0.13, -0.017],
-      [0.016, 0.169, 0.112, -0.003, 0.55],
+      [-0.104, 0.05, 0.04, -0.008, 0.5],
+      [-0.086, 0.13, 0.064, -0.01, 0.6],
+      [-0.062, 0.178, 0.104, -0.012, 0.72],
+      [-0.032, 0.172, 0.113, -0.01],
+      [0.0, 0.155, 0.1, -0.008],
+      [0.024, 0.145, 0.095, -0.005, 0.72],
     ],
     18,
+    0,
+    0,
+    0,
+    undefined,
+    0.5,
+    "y",
+    2.5,
   );
   for (const [side, i] of [
     [-1, 3],
@@ -546,45 +613,45 @@ export function athleteGeometry(level = 0, tracksuit = false) {
       i,
       4,
       [
-        [-0.244, 0.099, 0.106, 0.007, 0.76],
-        [-0.235, 0.102, 0.109, 0.007],
-        [-0.222, 0.097, 0.107, 0.007],
-        [-0.164, 0.102, 0.111, 0.001],
-        [-0.115, 0.099, 0.119, -0.009],
-        [-0.056, 0.096, 0.124, -0.01],
-        [-0.01, 0.082, 0.097, -0.01, 0.67],
-        [0.039, 0.065, 0.069, -0.013, 0.61],
+        [-0.262, 0.104, 0.111, 0.007, 0.74],
+        [-0.25, 0.106, 0.114, 0.007],
+        [-0.19, 0.106, 0.116, 0.002, 1, -0.006 * side],
+        [-0.13, 0.107, 0.12, -0.005, 1, -0.014 * side],
+        [-0.075, 0.108, 0.121, -0.01, 1, -0.022 * side],
+        [-0.03, 0.105, 0.106, -0.004, 1, -0.028 * side],
+        [0.012, 0.09, 0.09, -0.004, 0.7, -0.03 * side],
+        [0.04, 0.066, 0.066, -0.004, 0.6, -0.026 * side],
       ],
       14,
       0,
       0,
       0,
-      undefined,
-      1.26,
+      [0, 0.0, -0.17],
+      0.6,
     );
     loft(
       i,
       2,
       [
-        [-0.244, 0.1, 0.109, 0.007],
-        [-0.231, 0.103, 0.112, 0.007],
+        [-0.265, 0.105, 0.112, 0.007],
+        [-0.251, 0.108, 0.116, 0.007],
       ],
       14,
     );
+    // Quads over the knee, then the shin takes over below it.
     loft(
       i,
       0,
       [
-        [-0.546, 0.046, 0.053],
-        [-0.505, 0.053, 0.059],
-        [-0.473, 0.057, 0.064, 0.002],
-        [-0.443, 0.058, 0.066, 0.006],
-        [-0.415, 0.058, 0.068, 0.006],
-        [-0.385, 0.059, 0.069, 0.002],
-        [-0.336, 0.065, 0.074, -0.001],
-        [-0.283, 0.078, 0.086, 0, 0.94],
-        [-0.24, 0.082, 0.09, 0, 0.67],
-        [-0.188, 0.089, 0.1, 0, 0.5],
+        [-0.54, 0.05, 0.056],
+        [-0.5, 0.054, 0.06],
+        [-0.465, 0.058, 0.064, 0.004],
+        [-0.43, 0.061, 0.068, 0.008],
+        [-0.39, 0.067, 0.073, 0.004],
+        [-0.34, 0.077, 0.082, 0, 0.96],
+        [-0.29, 0.085, 0.09, 0, 0.9],
+        [-0.245, 0.089, 0.095, 0, 0.7],
+        [-0.19, 0.093, 0.101, 0, 0.5],
       ],
       14,
       0,
@@ -592,21 +659,21 @@ export function athleteGeometry(level = 0, tracksuit = false) {
       0,
       [i + 1, -0.483, -0.389],
     );
+    // Socks over shin pads and a full calf.
     loft(
       i + 1,
       2,
       [
-        [-0.46, 0.038, 0.042],
-        [-0.423, 0.043, 0.048],
-        [-0.399, 0.039, 0.046],
-        [-0.39, 0.043, 0.05],
-        [-0.374, 0.041, 0.047],
-        [-0.342, 0.041, 0.046],
-        [-0.27, 0.043, 0.052, -0.003],
-        [-0.207, 0.056, 0.068, -0.008],
-        [-0.154, 0.059, 0.072, -0.009],
-        [-0.096, 0.054, 0.062, 0, 0.85],
-        [-0.065, 0.054, 0.063],
+        [-0.462, 0.037, 0.041],
+        [-0.43, 0.04, 0.045],
+        [-0.4, 0.039, 0.045, -0.002],
+        [-0.36, 0.041, 0.047, -0.002],
+        [-0.3, 0.045, 0.053, -0.004],
+        [-0.24, 0.054, 0.064, -0.009],
+        [-0.18, 0.06, 0.071, -0.011],
+        [-0.13, 0.061, 0.072, -0.01],
+        [-0.095, 0.058, 0.066, -0.004, 0.86],
+        [-0.07, 0.057, 0.064],
       ],
       12,
     );
@@ -614,65 +681,123 @@ export function athleteGeometry(level = 0, tracksuit = false) {
       i + 1,
       3,
       [
-        [-0.102, 0.057, 0.065],
-        [-0.087, 0.057, 0.065],
-        [-0.079, 0.056, 0.064],
+        [-0.105, 0.0595, 0.0685, -0.004],
+        [-0.085, 0.0595, 0.0675, -0.002],
+        [-0.072, 0.058, 0.065],
       ],
       12,
     );
+    // A low boot lofted heel to toe: flat sole, raised heel counter, a
+    // sloping instep and a rounded toe.
     loft(
       i + 2,
       5,
       [
-        [-0.072, 0.049, 0.134, 0.069, 0.75],
-        [-0.058, 0.054, 0.14, 0.071],
-        [-0.035, 0.053, 0.135, 0.067],
-        [-0.022, 0.05, 0.114, 0.046],
-        [0.002, 0.044, 0.075, 0.018],
-        [0.023, 0.042, 0.056, -0.003, 0.67],
+        [-0.052, 0.022, 0.03, -0.042, 0.7],
+        [-0.045, 0.036, 0.047, -0.033],
+        [-0.028, 0.043, 0.058, -0.025],
+        [0, 0.0455, 0.06, -0.022],
+        [0.04, 0.047, 0.054, -0.028],
+        [0.08, 0.049, 0.045, -0.037],
+        [0.12, 0.051, 0.037, -0.045],
+        [0.155, 0.048, 0.031, -0.05],
+        [0.18, 0.04, 0.027, -0.054],
+        [0.196, 0.027, 0.022, -0.057, 0.8],
+        [0.203, 0.012, 0.013, -0.062],
       ],
       14,
+      0,
+      0,
+      0,
+      undefined,
+      0,
+      "z",
+      2.7,
     );
     loft(
       i + 2,
-      6,
+      7,
       [
-        [-0.084, 0.046, 0.131, 0.07],
-        [-0.072, 0.052, 0.138, 0.07],
+        [-0.051, 0.029, 0.006, -0.08],
+        [-0.04, 0.04, 0.007, -0.081],
+        [0, 0.047, 0.007, -0.081],
+        [0.08, 0.052, 0.007, -0.082],
+        [0.125, 0.054, 0.007, -0.082],
+        [0.17, 0.047, 0.007, -0.081],
+        [0.195, 0.031, 0.007, -0.08],
+        [0.206, 0.012, 0.006, -0.079],
       ],
       12,
+      0,
+      0,
+      0,
+      undefined,
+      0,
+      "z",
+      3.2,
     );
-    oval(i + 2, 7, 0, -0.014, 0.084, 0.026, 0.011, 0.039);
     for (const sign of [-1, 1])
-      for (const z of [-0.019, 0.113, 0.161])
+      for (const z of [-0.026, 0.105, 0.152])
         loft(
           i + 2,
           6,
           [
-            [-0.094, 0.009, 0.01],
-            [-0.08, 0.012, 0.012],
+            [-0.096, 0.008, 0.009],
+            [-0.084, 0.011, 0.011],
           ],
           5,
-          0.027 * sign,
+          0.026 * sign,
           0,
           z,
         );
     const arm = i + 3;
+    // A shoulder cap that sits under the slope of the shirt, a straight
+    // sleeve with a little flare at the hem, then a band of trim.
+    loft(
+      arm,
+      2,
+      [
+        [0.007, 0.024, 0.028, 0, 0.9],
+        [0.001, 0.043, 0.048],
+        [-0.011, 0.055, 0.06],
+        [-0.03, 0.061, 0.065],
+        [-0.045, 0.062, 0.066],
+        [-0.085, 0.061, 0.064],
+        [-0.125, 0.0605, 0.063],
+        [-0.158, 0.063, 0.065, 0, 0.88],
+        [-0.172, 0.064, 0.066, 0, 0.8],
+      ],
+      14,
+      0,
+      0,
+      0,
+      undefined,
+      0.5,
+    );
+    loft(
+      arm,
+      3,
+      [
+        [-0.162, 0.0635, 0.0655],
+        [-0.176, 0.0645, 0.0665],
+      ],
+      14,
+    );
     loft(
       arm,
       8,
       [
-        [-0.555, 0.025, 0.026],
-        [-0.508, 0.028, 0.029],
-        [-0.444, 0.037, 0.039],
-        [-0.384, 0.044, 0.047],
-        [-0.344, 0.044, 0.047],
-        [-0.306, 0.037, 0.045, -0.003],
-        [-0.279, 0.039, 0.044],
-        [-0.226, 0.049, 0.052, 0.002],
-        [-0.19, 0.053, 0.056],
-        [-0.153, 0.054, 0.057, 0, 0.76],
-        [-0.086, 0.056, 0.059],
+        [-0.56, 0.026, 0.028],
+        [-0.52, 0.029, 0.032],
+        [-0.46, 0.039, 0.042],
+        [-0.4, 0.047, 0.05],
+        [-0.355, 0.047, 0.05],
+        [-0.315, 0.041, 0.047, -0.003],
+        [-0.28, 0.043, 0.047],
+        [-0.23, 0.053, 0.056, 0.002],
+        [-0.19, 0.058, 0.061],
+        [-0.15, 0.057, 0.06, 0, 0.76],
+        [-0.09, 0.053, 0.056],
       ],
       12,
       0,
@@ -680,51 +805,25 @@ export function athleteGeometry(level = 0, tracksuit = false) {
       0,
       [arm + 1, -0.34, -0.267],
     );
-    loft(
-      arm,
-      2,
-      [
-        [-0.184, 0.061, 0.064, 0, 0.85],
-        [-0.171, 0.063, 0.067],
-        [-0.143, 0.065, 0.07],
-        [-0.111, 0.067, 0.073],
-        [-0.069, 0.071, 0.078],
-        [-0.025, 0.072, 0.08],
-        [0.009, 0.067, 0.078],
-        [0.035, 0.055, 0.064],
-        [0.054, 0.03, 0.046],
-        [0.059, 0.014, 0.024],
-      ],
-      14,
-      0,
-      0,
-      0,
-      undefined,
-      0.63,
-    );
-    loft(
-      arm,
-      3,
-      [
-        [-0.186, 0.063, 0.066],
-        [-0.17, 0.065, 0.069],
-      ],
-      14,
-    );
+    // A relaxed hand: broad palm, the fingers drawn together and a thumb.
     const hand = arm + 2;
     loft(
       hand,
       9,
       [
-        [-0.099, 0.018, 0.036, 0.009],
-        [-0.066, 0.024, 0.042],
-        [-0.027, 0.023, 0.037],
-        [0.014, 0.024, 0.028],
+        [0.006, 0.02, 0.028, 0.002, 0.8],
+        [-0.02, 0.022, 0.036, 0.004],
+        [-0.05, 0.022, 0.044, 0.006],
+        [-0.078, 0.021, 0.045, 0.004],
+        [-0.105, 0.0175, 0.041, 0, 1, -0.003 * side],
+        [-0.13, 0.0145, 0.035, -0.004, 1, -0.009 * side],
+        [-0.148, 0.01, 0.025, -0.008, 0.9, -0.016 * side],
+        [-0.156, 0.004, 0.012, -0.01, 0.85, -0.02 * side],
       ],
       10,
     );
-    oval(hand, 9, -0.017 * side, -0.058, 0.036, 0.013, 0.034, 0.014);
-    for (let j = 0; j < 4; j++) oval(hand, 9, -0.009 * side, -0.109 + 0.004 * Math.abs(j - 2), -0.021 + j * 0.019, 0.012, 0.035, 0.01);
+    oval(hand, 9, -0.018 * side, -0.056, 0.04, 0.0135, 0.032, 0.0145);
+    for (let j = 0; j < 4; j++) oval(hand, 9, -0.004 * side, -0.118 + 0.005 * Math.abs(j - 1.5), -0.027 + j * 0.018, 0.0135, 0.038, 0.0115);
   }
   oval(22, 1, 0, 0, -0.014, 0.042, 0.043, 0.045);
   // All positions and deltas are local metres. Half precision keeps

@@ -8,12 +8,12 @@ and replay position alone. The first run uses Medium on devices reporting one
 to four logical CPU cores and High otherwise. The game remembers a saved choice.
 [Resource profiles](match-resources.md) can temporarily lower its effective quality.
 
-| Preset | Maximum render pixels | Shadow map | Nearby 3D spectators | Touchline grass tufts | Depth blur samples |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| Low | 740,000 | Off | 0 | 0 | 0 |
-| Medium | 1,450,000 | 1,024² | 440 | 0 | 6 |
-| High | 2,600,000 | 2,048² | 1,400 | 15,000 | 12 |
-| Ultra | 4,100,000 | 4,096² | 3,000 | 38,000 | 22 |
+| Preset | Maximum render pixels | Shadow map | Nearby 3D spectators | Touchline grass tufts | Ambient occlusion samples | Close-up blur samples |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Low | 740,000 | Off | 0 | 0 | 0 | 0 |
+| Medium | 1,450,000 | 1,024² | 440 | 0 | 8 | 6 |
+| High | 2,600,000 | 2,048² | 1,400 | 15,000 | 12 | 12 |
+| Ultra | 4,100,000 | 4,096² | 3,000 | 38,000 | 16 | 22 |
 
 These are ceilings. The renderer also respects screen density and hardware limits.
 In motion, a 45-interval window averaging over 38 ms moves the 3D resolution down
@@ -46,13 +46,26 @@ back before a goal removes it from both the TV and stadium scoreboards.
 
 ## Effects and memory
 
-High and Ultra add depth-based contact shading, motion blur on camera pans
-and temporal anti-aliasing. The two history buffers use eight bytes per
-rendered pixel together, up to about 20 MiB on High and 31.3 MiB on Ultra.
-A second 1,024² shadow map follows the ball. Medium skips those extra
-targets and Low skips post-processing altogether. Lighting uses a generated
-sky and approximates scattering around the floodlights. Wet reflections
-use the environment map.
+Match cameras use deep focus, like an outside broadcast: a sharp crowd reads
+as a full-size stadium, a blurred one as a model. Only the celebration
+portraits and the dugout shot keep a shallow lens. Every preset finishes with
+the Khronos PBR Neutral tone curve and a light grade per weather and time of
+day (warmer highlights in sun, cooler and flatter in rain and cloud).
+
+Medium, High and Ultra add screen-space ambient occlusion. It samples the
+depth buffer at half resolution, blurs the result with a depth-aware filter
+and darkens creases and the ground where players stand. Lit surfaces keep
+more of their light than shaded ones. Every preset draws soft contact shadows
+under each boot and body. Low, which has no shadow map, also lays a long
+shadow along the sun in daylight.
+
+High and Ultra add motion blur on camera pans and temporal anti-aliasing.
+The two history buffers use eight bytes per rendered pixel together, up to
+about 20 MiB on High and 31.3 MiB on Ultra. The occlusion targets add two
+half-resolution buffers. A second 1,024² shadow map follows the ball. Low
+skips post-processing altogether. Lighting uses a generated sky, one strong
+sun and a weak sky fill, and approximates scattering around the floodlights.
+Wet reflections use the environment map.
 
 These figures cover the extra history buffers only. Check the full game,
 graphics driver, model and context cache together on target hardware before
@@ -84,6 +97,13 @@ setting a minimum GPU or system memory requirement.
   entering and leaving each level. The economical mesh is reserved for
   small figures and secondary actors. High and Ultra unlock the closest
   mesh. Face and kit shaders follow exertion, expressions, contact and rain.
+- The body is generated in code: a tapered torso with sloped shoulders that
+  run into the sleeves, shorts with a seat that covers both hips, quads,
+  calves, a heel-to-toe boot with a sole plate and studs, and closed hands
+  with a thumb. Medium and above bump-map drape folds into shirts and shorts
+  and ring folds into sleeves, fading them out before they would shimmer at
+  a distance. Ears, neck and limbs take half their tone from the painted
+  cheeks so the face matches the head.
 
 ## Offline textures
 

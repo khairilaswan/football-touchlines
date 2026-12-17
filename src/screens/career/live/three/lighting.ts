@@ -43,6 +43,7 @@ export function skyMap(night: boolean, cloudy: boolean, sun: T.Vector3) {
   }
   const map = new T.DataTexture(pixels, w, h, T.RGBAFormat, T.HalfFloatType);
   map.mapping = T.EquirectangularReflectionMapping;
+  map.magFilter = map.minFilter = T.LinearFilter;
   map.colorSpace = T.LinearSRGBColorSpace;
   map.needsUpdate = true;
   return map;
@@ -62,7 +63,7 @@ export function lights(
   scene.background = new T.Color(night ? 0x101934 : cloudy ? 0xb5c7d4 : 0x90c5ed);
   scene.fog = new T.Fog(night ? 0x27304a : cloudy ? 0xa5b2bf : 0x8da5bf, cloudy ? 26 : 38, cloudy ? 210 : 302);
   const centre = new T.Vector3(L / 2, 0, W / 2);
-  const key = new T.DirectionalLight(night ? 0xe6f3ff : cloudy ? 0xf1f6ff : 0xfff2d9, night ? 2 : cloudy ? 1.58 : 3.35);
+  const key = new T.DirectionalLight(night ? 0xe6f3ff : cloudy ? 0xf1f6ff : 0xfff2d9, night ? 2.1 : cloudy ? 1.75 : 3.9);
   key.target.position.copy(centre);
   key.castShadow = q.shadow > 0;
   const d = Math.hypot(L, W) * 0.525;
@@ -94,7 +95,7 @@ export function lights(
     // Advance the bearing with match time, including seeks and half-time.
     const angle = ((kickoff + time / 60 - 720) / 720) * Math.PI;
     if (night) sun.set(-0.82, 0.85, -0.68);
-    else sun.set(-Math.sin(angle), 0.53 + 0.75 * Math.max(0, Math.cos(angle)), -0.65);
+    else sun.set(-Math.sin(angle), 0.53 + 0.75 * Math.max(0, Math.cos(angle)), -0.5);
     sun.normalize();
     key.position.copy(centre).addScaledVector(sun, 112);
     if (!night && !cloudy) key.color.copy(original).lerp(amber, T.MathUtils.smoothstep(kickoff + time / 60, 970, 1110));
@@ -113,15 +114,15 @@ export function lights(
     scene.environmentIntensity = night ? 0.48 : cloudy ? 0.46 : 0.59;
     scene.background = sky;
   }
-  scene.add(
-    key,
-    key.target,
-    new T.HemisphereLight(night ? 0xddeaff : 0xe3eeff, 0xb3b18e, (night ? 1.63 : cloudy ? 1.87 : 1.42) - (env ? 0.33 : 0)),
-  );
+  // Keep the sky fill well below the sun. An even, bright fill removes the
+  // shape from bodies and stands and reads as a lit model. The ground colour
+  // is bounce light off the turf, cooler sky against a warmer sun.
+  const skyFill = ((night ? 1.63 : cloudy ? 1.87 : 1.42) - (env ? 0.33 : 0)) * (night ? 0.72 : cloudy ? 0.7 : 0.55);
+  scene.add(key, key.target, new T.HemisphereLight(night ? 0xd8e6ff : 0xd4e4ff, night ? 0x2f3d31 : 0x76815a, skyFill));
   // Keep the back light on all settings. At night the close tiers also get
   // inverse-square spot lights from the four pitch corners.
   const banks = night && q.detail >= 2;
-  const fill = new T.DirectionalLight(0xc7dbf9, night ? (banks ? 0.76 : 1.44) : 0.44);
+  const fill = new T.DirectionalLight(0xc7dbf9, night ? (banks ? 0.76 : 1.44) : 0.3);
   fill.position.set(25, 25, 48);
   scene.add(fill);
   if (banks)
@@ -155,5 +156,7 @@ export function lights(
         beam.quaternion.setFromUnitVectors(new T.Vector3(0, -1, 0), axis.normalize());
         scene.add(beam);
       }
-  return position;
+  // The direction towards the sun or the main floodlight bank, for the
+  // painted shadows that stand in when the shadow map is off.
+  return Object.assign(position, { direction: sun, night });
 }

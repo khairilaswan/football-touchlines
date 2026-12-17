@@ -2,102 +2,278 @@ import * as T from "three";
 import type { Budget } from "./quality";
 import type { Angle } from "./director";
 
-// Resolve the depth and colour buffers together. Use a small circle of
-// confusion behind the play and leave the separate tactical canvas sharp.
-export function broadcastLens(renderer: T.WebGLRenderer, camera: T.PerspectiveCamera, q: Budget) {
+/** Depth of field per camera, in pixels of blur at 720 lines. Broadcast
+ * cameras use deep focus like a real outside broadcast: a sharp crowd reads
+ * as a full-size stadium, a blurred one as a model. Only the close shots
+ * (celebration portraits and the dugout) keep a shallow lens. */
+export function apertureFor(mode: Angle) {
+  return mode === "portrait" || mode === "dugout" ? 6.7 : 0;
+}
+
+/** One gentle grade per weather and time of day, applied after the
+ * tone curve. `lift` tints the shadows, `gain` the highlights. */
+export function gradeFor(night: boolean, weather: string) {
+  const wet = weather === "rain",
+    cloudy = wet || weather === "overcast" || weather === "snow";
+  if (night) return { exposure: 1.04, saturation: 0.97, lift: [0.0, 0.004, 0.014], gain: [0.985, 1.0, 1.035] };
+  if (wet) return { exposure: 1.06, saturation: 0.86, lift: [0.004, 0.007, 0.013], gain: [0.975, 0.995, 1.03] };
+  if (cloudy) return { exposure: 1.05, saturation: 0.91, lift: [0.003, 0.006, 0.012], gain: [0.99, 1.0, 1.02] };
+  return { exposure: 1.0, saturation: 1.03, lift: [0.0, 0.004, 0.012], gain: [1.025, 1.0, 0.965] };
+}
+
+/** Screen-space ambient occlusion taps per preset. Low draws without any
+ * post-processing; Medium gets a light pass, High and Ultra a fuller one. */
+export function occlusionSamples(q: Pick<Budget, "detail" | "taps">) {
+  return q.taps ? [0, 8, 12, 16][q.detail] : 0;
+}
+
+// Shared by the occlusion passes: a view-space position from the depth
+// buffer and a 16-bit logarithmic depth packed into two 8-bit channels.
+const depthCode = `
+  uniform sampler2D depthMap;
+  uniform vec2 clip;
+  float viewDistance(float d){return clip.x*clip.y/(clip.y-d*(clip.y-clip.x));}
+  float encodeLog(float z){return log2(1.+max(0.,z))/log2(1.+clip.y);}
+  float unpackLog(vec4 c){return c.g+c.b/255.;}
+`;
+
+// Resolve the depth and colour buffers together: ambient occlusion, the
+// close-up lens, temporal smoothing, the tone curve and the grade. The
+// separate tactical canvas stays sharp.
+export function broadcastLens(
+  renderer: T.WebGLRenderer,
+  camera: T.PerspectiveCamera,
+  q: Budget,
+  look: { night: boolean; weather: string } = { night: false, weather: "clear" },
+) {
   // Low skips the full-screen resolve and its second pair of render targets.
-  if (!q.taps)
+  // The materials apply the same tone curve themselves on the way out.
+  if (!q.taps) {
+    renderer.toneMapping = T.NeutralToneMapping;
     return {
       render(scene: T.Scene) {
         renderer.render(scene, camera);
       },
       dispose() {},
     };
+  }
   const depth = new T.DepthTexture(1, 1, T.UnsignedIntType);
   const gl = renderer.getContext() as WebGL2RenderingContext;
   const hdr = q.detail >= 2 && renderer.extensions.has("EXT_color_buffer_float");
-  const supported = gl.getInternalformatParameter(gl.RENDERBUFFER, hdr ? gl.RGBA16F : gl.RGBA8, gl.SAMPLES) as Int32Array;
+  const supported = gl.getInternalformatParameter(gl.RENDERBUFFER, hdr ? gl.RGBA16F : gl.SRGB8_ALPHA8, gl.SAMPLES) as Int32Array;
   const samples = Math.max(0, ...Array.from(supported).filter((n) => n <= q.msaa && n <= renderer.capabilities.maxSamples));
   const target = new T.WebGLRenderTarget(1, 1, { depthTexture: depth, samples, type: hdr ? T.HalfFloatType : T.UnsignedByteType });
+  // Eight-bit buffers store linear light with sRGB precision, which keeps
+  // dark seats and shadowed turf free of banding.
+  if (!hdr) target.texture.colorSpace = T.SRGBColorSpace;
   const screen = new T.OrthographicCamera(-1, 1, 1, -1, 0, 1);
   const pixel = new T.Vector2();
   // Alpha stores logarithmic view depth to reject disocclusions.
   const history = q.detail >= 2 ? [0, 1].map(() => new T.WebGLRenderTarget(1, 1, { depthBuffer: false })) : [];
+  history.forEach((h) => (h.texture.colorSpace = T.SRGBColorSpace));
   const projection = new T.Matrix4(),
     vp = new T.Matrix4();
   let index = 0,
     phase = 0,
     previous: Angle | undefined;
+  const taps = occlusionSamples(q);
+  // Half-resolution occlusion, then a depth-aware 4x4 blur that removes the
+  // per-pixel rotation pattern exactly. Both keep packed depth in G and B.
+  const half = { depthBuffer: false, minFilter: T.NearestFilter, magFilter: T.NearestFilter, generateMipmaps: false };
+  const occlusion = taps ? [0, 1].map(() => new T.WebGLRenderTarget(1, 1, half)) : [];
+  const shared = {
+    depthMap: { value: depth },
+    clip: { value: new T.Vector2(camera.near, camera.far) },
+    pixel: { value: pixel },
+  };
+  const aoPixel = new T.Vector2();
+  const ambient = {
+    ...shared,
+    inverseProjection: { value: new T.Matrix4() },
+    projScale: { value: 1 },
+    spin: { value: 0 },
+  };
+  const vertexShader = `varying vec2 coord;
+    void main(){coord=uv;gl_Position=vec4(position.xy,0.,1.);}`;
+  const sampleOcclusion = new T.ShaderMaterial({
+    uniforms: ambient,
+    defines: { SAMPLES: taps || 1 },
+    depthTest: false,
+    depthWrite: false,
+    vertexShader,
+    fragmentShader: `
+    ${depthCode}
+    uniform mat4 inverseProjection;
+    uniform vec2 pixel;
+    uniform float projScale,spin;
+    varying vec2 coord;
+    vec3 viewAt(vec2 p,float d){vec4 v=inverseProjection*vec4(p*2.-1.,d*2.-1.,1.);return v.xyz/v.w;}
+    // Reconstruct at the centre of the texel actually read. Half-resolution
+    // pixels sit on full-resolution texel edges, and on steep turf half a
+    // texel of disagreement reads as a step.
+    vec3 viewPos(vec2 p){p=(floor(p/pixel)+.5)*pixel;return viewAt(p,texture2D(depthMap,p).r);}
+    void main(){
+      vec2 at=(floor(coord/pixel)+.5)*pixel;
+      float d=texture2D(depthMap,at).r;
+      if(d>=.99999){gl_FragColor=vec4(1.,1.,1.,1.);return;}
+      vec3 P=viewAt(at,d);
+      float z=-P.z;
+      // Choose the flatter neighbour on each axis so silhouettes do not
+      // tilt the normal of the surface in front.
+      vec3 r=viewPos(at+vec2(pixel.x,0.)),l=viewPos(at-vec2(pixel.x,0.));
+      vec3 u=viewPos(at+vec2(0.,pixel.y)),b=viewPos(at-vec2(0.,pixel.y));
+      vec3 dx=abs(r.z-P.z)<abs(P.z-l.z)?r-P:P-l;
+      vec3 dy=abs(u.z-P.z)<abs(P.z-b.z)?u-P:P-b;
+      vec3 n=normalize(cross(dx,dy));
+      // Body-sized close up, seat-row sized in the far stand.
+      float radius=clamp(z*.009,.14,1.3);
+      float rpx=clamp(radius*projScale/z,2.5,40.);
+      radius=rpx*z/projScale;
+      vec2 cell=mod(floor(gl_FragCoord.xy),4.);
+      float slot=cell.x+4.*cell.y;
+      float turn=6.2831853*fract(slot*.3125+spin);
+      float jitter=fract(slot*.4375+.03);
+      float sum=0.;
+      for(int i=0;i<SAMPLES;i++){
+        float t=(float(i)+jitter)/float(SAMPLES);
+        float a=turn+t*19.;
+        vec3 v=viewPos(at+vec2(cos(a),sin(a))*pixel*rpx*t)-P;
+        float vv=dot(v,v);
+        float cosine=dot(v,n)*inversesqrt(vv+1e-6);
+        // Near occluders count more, as they hide more of the sky.
+        float near=radius/(sqrt(vv)+.25*radius);
+        sum+=max(0.,1.-vv/(radius*radius))*max(0.,cosine-.14)*near;
+      }
+      float ao=clamp(1.-3.*sum/float(SAMPLES),0.,1.);
+      float e=encodeLog(z);
+      gl_FragColor=vec4(ao,floor(e*255.)/255.,fract(e*255.),1.);
+    }`,
+  });
+  const blurOcclusion = new T.ShaderMaterial({
+    uniforms: { ...shared, aoMap: { value: occlusion[0]?.texture }, aoPixel: { value: aoPixel } },
+    depthTest: false,
+    depthWrite: false,
+    vertexShader,
+    fragmentShader: `
+    ${depthCode}
+    uniform sampler2D aoMap;
+    uniform vec2 aoPixel;
+    varying vec2 coord;
+    void main(){
+      vec4 c=texture2D(aoMap,coord);
+      float e=unpackLog(c),sum=0.,total=0.;
+      for(int x=-2;x<2;x++)for(int y=-2;y<2;y++){
+        vec4 s=texture2D(aoMap,coord+vec2(float(x),float(y))*aoPixel);
+        float w=1.-smoothstep(.004,.02,abs(unpackLog(s)-e));
+        sum+=s.r*w;
+        total+=w;
+      }
+      gl_FragColor=vec4(sum/max(total,.0001),c.gba);
+    }`,
+  });
+  const grade = gradeFor(look.night, look.weather);
   const uniforms = {
+    ...shared,
     lastFrame: { value: history[0]?.texture },
     blend: { value: 0 },
     inverseVP: { value: new T.Matrix4() },
     previousView: { value: new T.Matrix4() },
     source: { value: target.texture },
-    depthMap: { value: depth },
-    pixel: { value: pixel },
     focus: { value: 20 },
     aperture: { value: 0 },
-    clip: { value: new T.Vector2(camera.near, camera.far) },
+    aoMap: { value: occlusion[1]?.texture },
+    aoPixel: { value: aoPixel },
+    exposure: { value: grade.exposure },
+    saturation: { value: grade.saturation },
+    lift: { value: new T.Vector3(...grade.lift) },
+    gain: { value: new T.Vector3(...grade.gain) },
   };
+  const defines: Record<string, number> = {};
+  if (history.length) defines.TEMPORAL = 1;
+  if (taps) defines.OCCLUSION = 1;
   const mat = new T.ShaderMaterial({
     uniforms,
-    defines: history.length ? { TEMPORAL: 1 } : {},
+    defines,
     depthTest: false,
     depthWrite: false,
-    vertexShader: `varying vec2 coord;
-    void main(){coord=uv;gl_Position=vec4(position.xy,0.,1.);}`,
+    vertexShader,
     fragmentShader: `
-    uniform sampler2D source,depthMap;
-    uniform vec2 pixel,clip;
+    ${depthCode}
+    uniform sampler2D source;
+    uniform vec2 pixel;
     #ifdef TEMPORAL
     uniform sampler2D lastFrame;
     uniform float blend;
     uniform mat4 previousView,inverseVP;
-    float encodeDepth(float z){return log2(1.+max(0.,z))/log2(1.+clip.y);}
     #endif
-    uniform float focus,aperture;
+    #ifdef OCCLUSION
+    uniform sampler2D aoMap;
+    uniform vec2 aoPixel;
+    #endif
+    uniform float focus,aperture,exposure,saturation;
+    uniform vec3 lift,gain;
     varying vec2 coord;
-    float distanceAt(vec2 p){
-      float d=texture2D(depthMap,p).r;
-      return clip.x*clip.y/(clip.y-d*(clip.y-clip.x));
+    float distanceAt(vec2 p){return viewDistance(texture2D(depthMap,p).r);}
+    // Khronos PBR Neutral: linear below 0.76, then a smooth shoulder that
+    // keeps kit colours and hues instead of clipping sunlit white shirts.
+    vec3 neutralCurve(vec3 c){
+      float x=min(c.r,min(c.g,c.b));
+      c-=x<.08?x-6.25*x*x:.04;
+      float peak=max(c.r,max(c.g,c.b));
+      if(peak<.76)return c;
+      float top=1.-.0576/(peak-.52);
+      c*=top/peak;
+      return mix(c,vec3(top),1.-1./(.15*(peak-top)+1.));
     }
     void main(){
       vec3 centre=texture2D(source,coord).rgb;
       float z=distanceAt(coord);
-      float delta=abs(z-focus)/max(z,focus*.78);
-      float coc=aperture*clamp(delta-.12,0.,.83);
       vec3 light=centre;
-      if(coc>.42){
-        vec3 sum=centre;float total=1.;
-        vec2 v=vec2(.0,1.);
-        for(int i=0;i<${q.taps};i++){
-          v=mat2(-.73737,.67549,-.67549,-.73737)*v;
-          vec2 q=coord+v*pixel*coc*sqrt((float(i)+.5)/${q.taps}.);
-          float tapDepth=distanceAt(q);
-          // Reject foreground silhouettes in background bokeh and vice versa.
-          float w=smoothstep(.07,.28,abs(tapDepth-focus)/focus)*step(0.,(tapDepth-focus)*(z-focus));
-          sum+=texture2D(source,q).rgb*w;
+      if(aperture>0.){
+        float delta=abs(z-focus)/max(z,focus*.78);
+        float coc=aperture*clamp(delta-.12,0.,.83);
+        if(coc>.42){
+          vec3 sum=centre;float total=1.;
+          vec2 v=vec2(.0,1.);
+          for(int i=0;i<${q.taps};i++){
+            v=mat2(-.73737,.67549,-.67549,-.73737)*v;
+            vec2 q=coord+v*pixel*coc*sqrt((float(i)+.5)/${q.taps}.);
+            float tapDepth=distanceAt(q);
+            // Reject foreground silhouettes in background bokeh and vice versa.
+            float w=smoothstep(.07,.28,abs(tapDepth-focus)/focus)*step(0.,(tapDepth-focus)*(z-focus));
+            sum+=texture2D(source,q).rgb*w;
+            total+=w;
+          }
+          light=mix(centre,sum/total,smoothstep(.42,.99,coc));
+        }
+      }
+      #ifdef OCCLUSION
+      {
+        // Depth-aware upsample of the blurred half-resolution occlusion.
+        float e=encodeLog(z),sum=0.,total=0.;
+        vec2 base=(floor(coord/aoPixel-.5)+.5)*aoPixel;
+        vec2 f=fract(coord/aoPixel-.5);
+        for(int i=0;i<4;i++){
+          vec2 o=vec2(float(i-2*(i/2)),float(i/2));
+          vec4 s=texture2D(aoMap,base+o*aoPixel);
+          vec2 bw=mix(1.-f,f,o);
+          float w=bw.x*bw.y*(1.-smoothstep(.003,.016,abs(unpackLog(s)-e)))+1e-4;
+          sum+=s.r*w;
           total+=w;
         }
-        light=mix(centre,sum/total,smoothstep(.42,.99,coc));
+        float ao=sum/total;
+        // Lit faces keep more of their light than surfaces in shade.
+        float lum=dot(light,vec3(.2126,.7152,.0722));
+        light*=mix(ao,1.,.35*smoothstep(.25,1.4,lum));
       }
+      #endif
       #ifdef TEMPORAL
-      // Opposite pairs avoid darkening uniformly sloped grass.
-      float ao=0.;
-      for(int j=0;j<4;j++){
-        float a=float(j)*.785398;
-        vec2 r=vec2(cos(a),sin(a))*pixel*clamp(125./z,1.5,8.);
-        float lo=z-distanceAt(coord-r),hi=z-distanceAt(coord+r);
-        ao+=smoothstep(.035,.29,lo+hi)*(1.-smoothstep(.36,1.05,max(abs(lo),abs(hi))));
-      }
-      light*=1.-.047*ao;
       vec4 old=previousView*inverseVP*vec4(coord*2.-1.,texture2D(depthMap,coord).r*2.-1.,1.);
       vec2 prior=old.xy/max(old.w,.00001)*.5+.5;
       vec2 motion=prior-coord;
       float speed=length(motion/pixel);
       vec4 past=texture2D(lastFrame,prior);
-      float keep=blend*(1.-smoothstep(.002,.013,abs(encodeDepth(old.w*z)-past.a)));
+      float keep=blend*(1.-smoothstep(.002,.013,abs(encodeLog(old.w*z)-past.a)));
       if(old.w<=0. || any(greaterThan(abs(prior-.5),vec2(.5)))) keep=0.;
       vec2 shutter=motion*min(.17,1.4/max(speed,.01))*blend;
       for(int i=-1;i<=1;i+=2){
@@ -106,16 +282,13 @@ export function broadcastLens(renderer: T.WebGLRenderer, camera: T.PerspectiveCa
         light=mix(light,texture2D(source,tap).rgb,.18*same*smoothstep(2.,12.,speed));
       }
       #endif
-      // Soft highlight rolloff and slightly cool shadows. Grade in linear
-      // light before the final transfer to the display colour space.
+      // Tone curve, then the weather grade in display-referred linear light.
       vec2 radial=(coord-.5)*2.;
-      light*=1.08-.095*dot(radial,radial);
+      light*=exposure*(1.03-.05*dot(radial,radial));
+      light=neutralCurve(max(light,vec3(0.)));
       float lum=dot(light,vec3(.2126,.7152,.0722));
-      light=mix(vec3(lum),light,.92);
-      light=pow(max(light,vec3(0.)),vec3(1.055,1.046,1.036));
-      light=light*vec3(1.126,1.112,1.073)/(1.+.194*light);
-      light+=vec3(.003,.005,.009);
-      light-=.10*max(light-.82,vec3(0.));
+      light=mix(vec3(lum),light,saturation);
+      light=clamp(light*gain+lift*(1.-light),0.,1.);
       #ifdef TEMPORAL
       // Limit history by local contrast to avoid trails from moving limbs.
       vec3 extent=vec3(.018);
@@ -125,7 +298,7 @@ export function broadcastLens(renderer: T.WebGLRenderer, camera: T.PerspectiveCa
       }
       extent=min(extent,vec3(.14));
       float trust=keep*.63*(1.-smoothstep(.05,.23,length(past.rgb-light)));
-      gl_FragColor=vec4(mix(light,clamp(past.rgb,light-extent,light+extent),trust),encodeDepth(z));
+      gl_FragColor=vec4(mix(light,clamp(past.rgb,light-extent,light+extent),trust),encodeLog(z));
       #else
       gl_FragColor=vec4(light,1.);
       #include <colorspace_fragment>
@@ -135,7 +308,7 @@ export function broadcastLens(renderer: T.WebGLRenderer, camera: T.PerspectiveCa
     }`,
   });
   const quad = new T.Mesh(new T.PlaneGeometry(2, 2), mat);
-  const display = new T.Mesh(quad.geometry, new T.MeshBasicMaterial({ depthTest: false, depthWrite: false }));
+  const display = new T.Mesh(quad.geometry, new T.MeshBasicMaterial({ depthTest: false, depthWrite: false, toneMapped: false }));
   const jitter = [
     [-0.375, -0.125],
     [0.125, -0.375],
@@ -148,14 +321,13 @@ export function broadcastLens(renderer: T.WebGLRenderer, camera: T.PerspectiveCa
       if (target.width !== width || target.height !== height) {
         target.setSize(width, height);
         history.forEach((t) => t.setSize(width, height));
+        occlusion.forEach((t) => t.setSize(Math.ceil(width / 2), Math.ceil(height / 2)));
+        aoPixel.set(1 / Math.ceil(width / 2), 1 / Math.ceil(height / 2));
         previous = undefined;
         pixel.set(1 / width, 1 / height);
       }
       uniforms.focus.value = focus;
-      uniforms.aperture.value =
-        ((["touchline", "portrait", "dugout", "follow"].includes(mode) ? 6.7 : mode === "end" ? 3.5 : mode === "broadcast" ? 2.6 : 0) *
-          height) /
-        720;
+      uniforms.aperture.value = (apertureFor(mode) * height) / 720;
       const temporal = history.length > 0;
       const valid = temporal && previous === mode && dt > 0 && dt <= 0.14;
       projection.copy(camera.projectionMatrix);
@@ -168,9 +340,22 @@ export function broadcastLens(renderer: T.WebGLRenderer, camera: T.PerspectiveCa
       vp.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
       uniforms.inverseVP.value.copy(vp).invert();
       uniforms.blend.value = valid ? 1 : 0;
+      ambient.inverseProjection.value.copy(camera.projectionMatrixInverse);
+      ambient.projScale.value = 0.5 * height * camera.projectionMatrix.elements[5];
+      // Rotate the sample pattern each frame only where history averages it.
+      ambient.spin.value = temporal && valid ? (phase % 4) * 0.25 + 0.0625 : 0;
       try {
         renderer.setRenderTarget(target);
         renderer.render(scene, camera);
+        if (taps) {
+          quad.material = sampleOcclusion;
+          renderer.setRenderTarget(occlusion[0]);
+          renderer.render(quad, screen);
+          quad.material = blurOcclusion;
+          renderer.setRenderTarget(occlusion[1]);
+          renderer.render(quad, screen);
+          quad.material = mat;
+        }
         uniforms.lastFrame.value = history[index]?.texture;
         index = 1 - index;
         renderer.setRenderTarget(history[index] ?? null);
@@ -183,6 +368,7 @@ export function broadcastLens(renderer: T.WebGLRenderer, camera: T.PerspectiveCa
         uniforms.previousView.value.copy(vp);
         previous = mode;
       } finally {
+        quad.material = mat;
         renderer.setRenderTarget(null);
         camera.projectionMatrix.copy(projection);
         camera.projectionMatrixInverse.copy(projection).invert();
@@ -190,10 +376,13 @@ export function broadcastLens(renderer: T.WebGLRenderer, camera: T.PerspectiveCa
     },
     dispose() {
       history.forEach((t) => t.dispose());
+      occlusion.forEach((t) => t.dispose());
       display.material.dispose();
       target.dispose();
       quad.geometry.dispose();
       mat.dispose();
+      sampleOcclusion.dispose();
+      blurOcclusion.dispose();
     },
   };
 }

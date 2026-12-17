@@ -12,7 +12,7 @@ export function playerSurface(map: T.Texture, budget: Budget, keeper: boolean, r
   const flags = new T.Vector3(Number(keeper), Number(rain), Number(staff));
   mat.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, { motionState: { value: state }, expression: { value: face }, equipment: { value: flags } });
-    const prelude = `
+    const prelude = `${budget.detail > 0 ? "#define FOLDS" : ""}
       varying vec4 kitPart;
       varying vec3 bindPoint;
       uniform vec4 motionState, expression;
@@ -68,6 +68,46 @@ export function playerSurface(map: T.Texture, budget: Budget, keeper: boolean, r
       float mud=sin(kitUV.x*87.+cos(kitUV.y*83.))*cos(kitUV.y*33.)+.38*sin(kitUV.x*273.-kitUV.y*201.);
       diffuseColor.rgb*=1.-.13*kitPart.x*wetness;
       diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.118,.069,.032),filth*smoothstep(.34,1.12,mud));
+    `,
+        )
+        .replace(
+          "#include <normal_fragment_maps>",
+          `
+      #include <normal_fragment_maps>
+      #ifdef FOLDS
+      // Drape folds on the shirt and shorts and rings on the sleeves,
+      // bump-mapped in bind space. They fade out before they would alias.
+      float cloth=kitPart.x*(1.-kitPart.z)*(1.-step(bindPoint.y,-.36));
+      float zoom=1.-smoothstep(.007,.02,length(fwidth(bindPoint)));
+      if(cloth*zoom>.01){
+        vec3 b=bindPoint;
+        float torso=step(.43,vMapUv.y);
+        float sleeve=(1.-torso)*step(.25,b.y);
+        float shorts=(1.-torso)*(1.-sleeve);
+        float h=torso*(.006*(.3+.7*smoothstep(.32,-.06,b.y))*sin(46.*(b.x+.035*sin(b.y*9.+b.x*7.)))
+          +.0026*smoothstep(.1,.19,abs(b.x))*smoothstep(.42,.25,b.y)*smoothstep(.04,.2,b.y)*sin(70.*(b.y+.8*abs(b.x)))
+          +.0018*sin(31.*b.y+3.*sin(b.x*19.))*smoothstep(.15,-.05,b.y));
+        h+=sleeve*.0026*sin(62.*(b.y+.025*sin(b.z*38.+b.x*27.)));
+        h+=shorts*.0042*(.4+.6*smoothstep(-.12,-.28,b.y))*sin(52.*(b.x+.4*b.z+.03*sin(b.y*14.)));
+        h*=cloth*zoom;
+        vec3 sp=-vViewPosition, dpx=dFdx(sp), dpy=dFdy(sp);
+        vec3 r1=cross(dpy,normal), r2=cross(normal,dpx);
+        float det=dot(dpx,r1);
+        vec3 grad=sign(det)*(dFdx(h)*r1+dFdy(h)*r2);
+        normal=normalize(abs(det)*normal-grad);
+      }
+      #endif
+    `,
+        )
+        .replace(
+          "#include <lights_fragment_end>",
+          `
+      #include <lights_fragment_end>
+      #ifdef FOLDS
+      // Brushed fabric catches the sky at grazing angles; plastic does not.
+      float grazing=1.-clamp(dot(normal,normalize(vViewPosition)),0.,1.);
+      reflectedLight.indirectDiffuse+=kitPart.x*(1.-kitPart.z)*pow(grazing,3.)*.55*reflectedLight.indirectDiffuse;
+      #endif
     `,
         )
         .replace(
