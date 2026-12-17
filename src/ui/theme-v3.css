@@ -1066,6 +1066,8 @@
 
 /* ==================== TIER 2: SUB-NAV & BOOKMARKS ==================== */
 .v3-topbar-sub {
+  position: relative;
+  z-index: 25;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -1081,12 +1083,7 @@
   align-items: center;
   gap: 14px;
   min-width: 0;
-  overflow-x: auto;
-  scrollbar-width: none;
-}
-
-.v3-sub-left::-webkit-scrollbar {
-  display: none;
+  flex: 1 1 auto;
 }
 
 .v3-sub-pillar {
@@ -1101,6 +1098,13 @@
   display: flex;
   align-items: center;
   gap: 2px;
+  min-width: 0;
+}
+
+.v3-sub-entry-wrap {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
 }
 
 .v3-sub-link {
@@ -1133,6 +1137,39 @@
   border-bottom-color: var(--v3-cta);
 }
 
+.v3-sub-more-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+}
+
+.v3-sub-more-btn {
+  gap: 4px;
+  color: rgba(241, 242, 248, 0.84);
+}
+
+.v3-sub-more-caret {
+  font-size: 10px;
+  opacity: 0.72;
+}
+
+.v3-sub-more-dropdown {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  min-width: 176px;
+  padding: 6px;
+  border-radius: 9px;
+  background: #171627;
+  border: 1px solid var(--border-strong);
+  box-shadow: 0 16px 36px rgba(0, 0, 0, 0.58);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  z-index: 60;
+}
+
 .v3-sub-sep {
   color: var(--border-strong);
   margin: 0 4px;
@@ -1158,7 +1195,54 @@
 .v3-bookmarks {
   display: flex;
   align-items: center;
-  gap: 5px;
+  gap: 4px;
+}
+
+.v3-bm-icon {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 28px;
+  padding: 0;
+  border-radius: 7px;
+  background: #1a1929;
+  border: 1px solid var(--border);
+  color: rgba(241, 242, 248, 0.84);
+  cursor: pointer;
+  flex: none;
+  transition: border-color 0.12s ease, background 0.12s ease, color 0.12s ease;
+}
+
+.v3-bm-icon:hover {
+  background: #232237;
+  border-color: var(--border-strong);
+  color: #ffffff;
+}
+
+.v3-bm-icon.active {
+  border-color: var(--v3-violet);
+  background: var(--v3-violet-soft);
+  color: #ffffff;
+}
+
+.v3-bm-dot-badge {
+  position: absolute;
+  top: -4px;
+  right: -4px;
+  min-width: 15px;
+  height: 15px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: var(--v3-cta, #c7ff1a);
+  color: #0b0e14;
+  font-size: 9px;
+  font-weight: 800;
+  line-height: 15px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.5);
 }
 
 .v3-bm-pill {

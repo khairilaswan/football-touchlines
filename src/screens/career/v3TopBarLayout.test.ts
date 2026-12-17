@@ -3,7 +3,10 @@ import assert from "node:assert/strict";
 import {
   COMPACT_TOOLS_BREAKPOINT,
   computeVisiblePillarCount,
+  computeVisibleSubLinkCount,
   estimatePillarWidth,
+  estimateSubLinkWidth,
+  filterQuickBookmarks,
   shouldCompactUtilityTools,
 } from "./v3TopBarLayout";
 
@@ -45,3 +48,35 @@ test("estimatePillarWidth scales sensibly with label length, badge, and compact 
   assert.ok(wideWithBadge > wideNoBadge);
   assert.ok(compactNoBadge < wideNoBadge);
 });
+
+test("computeVisibleSubLinkCount folds overflowing Tier-2 sub-bar links cleanly into More", () => {
+  const compSubLinks = [76, 128, 98, 114, 96, 102, 74, 78]; // 8 tabs = 766 + 14 = 780px
+  assert.equal(computeVisibleSubLinkCount(820, compSubLinks), 8);
+  assert.equal(computeVisibleSubLinkCount(780, compSubLinks), 8);
+  // 740px cannot fit Referees -> reserves 74+2=76px -> budget 664px -> 6 tabs fit (614 + 10 = 624 <= 664; +74 = 700 > 664)
+  assert.equal(computeVisibleSubLinkCount(740, compSubLinks), 6);
+  // Extreme squeeze still keeps minVisible=2
+  assert.equal(computeVisibleSubLinkCount(180, compSubLinks), 2);
+});
+
+test("estimateSubLinkWidth grows with label length and badge count", () => {
+  assert.ok(estimateSubLinkWidth("Fixtures & Calendar", 0) > estimateSubLinkWidth("Overview", 0));
+  assert.ok(estimateSubLinkWidth("Inbox", 13) > estimateSubLinkWidth("Inbox", 0));
+});
+
+test("filterQuickBookmarks hides bookmarks already belonging to the active pillar", () => {
+  const bms = [
+    { key: "inbox", label: "Messages" },
+    { key: "squad", label: "First Team" },
+    { key: "tactics", label: "Tactics" },
+    { key: "recruitment", label: "Transfers" },
+    { key: "competitions", label: "Competitions" },
+  ];
+  const compPillarKeys = new Set(["competitions", "fixtures", "tables", "cups", "referees"]);
+  const filtered = filterQuickBookmarks(bms, compPillarKeys);
+  assert.deepEqual(
+    filtered.map((b) => b.key),
+    ["inbox", "squad", "tactics", "recruitment"],
+  );
+});
+

@@ -78,3 +78,39 @@ export function computeVisiblePillarCount(
   // If even 1 pillar + More would fit, respect minVisible (never collapse everything if minVisible >= 1).
   return Math.max(minVisible, Math.min(count - 1, visible));
 }
+
+/** Conservative width estimate (in CSS px) for a Tier-2 sub-nav link before DOM measurement. */
+export function estimateSubLinkWidth(label: string, badgeCount = 0): number {
+  const charWidth = 7.2;
+  const paddingX = 20;
+  const badgeWidth = badgeCount > 0 ? (badgeCount >= 10 ? 26 : 20) : 0;
+  return Math.ceil(label.length * charWidth + paddingX + badgeWidth);
+}
+
+/**
+ * Computes how many Tier-2 sub-bar links fit cleanly inside `availableWidth` without clipping.
+ * Overflowing items move into a "More ▾" dropdown menu.
+ */
+export function computeVisibleSubLinkCount(
+  availableWidth: number,
+  itemWidths: readonly number[],
+  options: TopBarOverflowOptions = {},
+): number {
+  return computeVisiblePillarCount(availableWidth, itemWidths, {
+    itemGap: options.itemGap ?? 2,
+    moreButtonWidth: options.moreButtonWidth ?? 74,
+    minVisible: options.minVisible ?? 2,
+  });
+}
+
+/**
+ * Hides any quick-access bookmark whose destination already belongs to the currently active
+ * navigation pillar (prevents redundant labels like triple "Competitions" in Tier-2).
+ */
+export function filterQuickBookmarks<T extends { key: string }>(
+  bookmarks: readonly T[],
+  activePillarKeys: ReadonlySet<string>,
+): T[] {
+  return bookmarks.filter((bm) => !activePillarKeys.has(bm.key));
+}
+

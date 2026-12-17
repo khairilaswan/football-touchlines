@@ -2,18 +2,20 @@ import { useEffect, useState } from "react";
 import { api } from "../../api";
 import { pagesApi } from "../../pages/api";
 import type { Id, YouthTeamConfig } from "../../types";
-import Tabs from "../../ui/Tabs";
-import PagePanel from "../../pages/PagePanel";
 import SquadPanel from "./SquadPanel";
 import TacticsPanel from "./TacticsPanel";
 import TrainingPanel from "./TrainingPanel";
+import YouthTeamMatchHub from "./YouthTeamMatchHub";
+import "./youthTeamHub.css";
 
-type HubTab = "squad" | "tactics" | "training" | "fixtures";
+export type YouthHubTab = "squad" | "tactics" | "training" | "fixtures";
+export type YouthHubNavStyle = "inline" | "rail";
 
 /**
  * Full team hub for U21 / Reserves (`team="reserve"`) and U18 Squad (`team="youth"`).
- * Reuses the exact First Team Squad, Tactics (every tab), and Training (every tab)
- * components alongside divisional Fixtures & Table, Squad Movement/Contracts, and Staff.
+ * Uses a single non-portaled header bar (Option A: `navStyle="inline"`, default) or
+ * slim left sub-nav rail (Option B: `navStyle="rail"`), with uniform Broadcast V4
+ * delegation/mirror checkboxes and embedded underline sub-tabs inside each section.
  */
 export default function YouthTeamHub({
   team,
@@ -22,6 +24,8 @@ export default function YouthTeamHub({
   onManage,
   onChange,
   today,
+  navStyle = "inline",
+  initialTab = "squad",
 }: {
   team: "reserve" | "youth";
   refresh: number;
@@ -29,8 +33,10 @@ export default function YouthTeamHub({
   onManage?: (id: Id) => void;
   onChange: () => void | Promise<void>;
   today?: string;
+  navStyle?: YouthHubNavStyle;
+  initialTab?: YouthHubTab;
 }) {
-  const [tab, setTab] = useState<HubTab>("squad");
+  const [tab, setTab] = useState<YouthHubTab>(initialTab);
   const [cfg, setCfg] = useState<YouthTeamConfig | null>(null);
   const [tick, setTick] = useState(0);
   const [busy, setBusy] = useState(false);
@@ -38,6 +44,7 @@ export default function YouthTeamHub({
 
   const isU21 = team === "reserve";
   const pageKey = isU21 ? "u21" : "u18";
+  const teamShort = isU21 ? "U21" : "U18";
   const effectiveRefresh = refresh + tick;
 
   useEffect(() => {
@@ -66,80 +73,174 @@ export default function YouthTeamHub({
     }
   }
 
+  const sections: { key: YouthHubTab; label: string; tip: string }[] = [
+    { key: "squad", label: "Squad", tip: "Full squad table, depth, fitness, stats and contracts" },
+    { key: "tactics", label: "Tactics", tip: "Full tactical board, roles, instructions, set pieces, opposition and match plan" },
+    { key: "training", label: "Training", tip: "Full weekly training schedule, individual focus, coaches and report" },
+    {
+      key: "fixtures",
+      label: "Fixtures & Table",
+      tip: isU21
+        ? "U21 League table, upcoming fixtures, recent results, senior availability and staff"
+        : "U18 League table, upcoming fixtures, recent results, scholarships, pro contracts and staff",
+    },
+  ];
+
+  const renderCheckboxes = (vertical: boolean) =>
+    cfg ? (
+      <div className={vertical ? "yth-rail-checks" : "yth-checks"}>
+        <label
+          className={`yth-check ${busy ? "is-disabled" : ""}`}
+          data-tip="Mirror your First Team formation & tactic (builds club-wide tactical familiarity). Untick to customize."
+        >
+          <input
+            type="checkbox"
+            checked={cfg.mirror_tactic}
+            disabled={busy}
+            onChange={() => toggle("toggle_team_mirror")}
+          />
+          <span>Mirror 1st team tactic</span>
+        </label>
+        <label
+          className={`yth-check ${busy ? "is-disabled" : ""}`}
+          data-tip={`Let your ${teamShort} coach manage matchday selection automatically, or untick to take direct control.`}
+        >
+          <input
+            type="checkbox"
+            checked={cfg.delegated}
+            disabled={busy}
+            onChange={() => toggle("toggle_delegate")}
+          />
+          <span>Delegate matches to coach</span>
+        </label>
+        <label
+          className={`yth-check ${busy ? "is-disabled" : ""}`}
+          data-tip="Attend the next league match from the touchline (boosts standout prospects and sends a touchline report)."
+        >
+          <input
+            type="checkbox"
+            checked={cfg.attend_next}
+            disabled={busy}
+            onChange={() => toggle("toggle_team_attend")}
+          />
+          <span>Attend next match</span>
+        </label>
+      </div>
+    ) : null;
+
   return (
-    <div className="youth-team-hub">
-      <div className="page-head spread" style={{ marginBottom: 8, alignItems: "flex-start", gap: 12, flexWrap: "wrap" }}>
-        <div>
-          <h2 className="screen-title">{isU21 ? "U21 / Reserves" : "U18 Squad"}</h2>
-          <p className="muted small">
-            {isU21
-              ? "Full U21 / Reserves management: squad, tactics, weekly training, senior availability and divisional league campaign."
-              : "Full Under-18 management: squad, tactics, weekly training, scholarships, pro contracts and divisional U18 League."}
-          </p>
-          {note && (
-            <p className="small muted" style={{ marginTop: 4 }}>
-              {note}
-            </p>
+    <div className={`youth-team-hub ${navStyle === "rail" ? "is-rail" : "is-inline"}`}>
+      {navStyle === "inline" && (
+        <div className="yth-topbar">
+          <div className="yth-topbar-left">
+            <div className="yth-title-block">
+              <h2 className="yth-title">{isU21 ? "U21 / Reserves" : "U18 Squad"}</h2>
+              {cfg && <span className="yth-subtag">{cfg.formation}</span>}
+            </div>
+            <div className="yth-seg" role="tablist" aria-label={`${teamShort} team sections`}>
+              {sections.map((s) => (
+                <button
+                  key={s.key}
+                  type="button"
+                  role="tab"
+                  aria-selected={tab === s.key}
+                  className={`yth-seg-btn ${tab === s.key ? "active" : ""}`}
+                  onClick={() => setTab(s.key)}
+                  data-tip={s.tip}
+                >
+                  {s.label}
+                </button>
+              ))}
+            </div>
+          </div>
+          {renderCheckboxes(false)}
+        </div>
+      )}
+
+      {note && (
+        <div className="yth-note-bar" role="status">
+          {note}
+        </div>
+      )}
+
+      <div className="yth-body">
+        {navStyle === "rail" && (
+          <aside className="yth-rail" aria-label={`${teamShort} navigation`}>
+            <div className="yth-rail-head">
+              <h2 className="yth-title">{isU21 ? "U21 / Reserves" : "U18 Squad"}</h2>
+              <span className="yth-subtag">{cfg ? `${cfg.formation} · ${cfg.delegated ? "Coach-led" : "Manager-led"}` : "Development squad"}</span>
+            </div>
+
+            <nav className="yth-rail-nav" role="tablist" aria-orientation="vertical" aria-label={`${teamShort} team sections`}>
+              {sections.map((s) => (
+                <button
+                  key={s.key}
+                  type="button"
+                  role="tab"
+                  aria-selected={tab === s.key}
+                  className={`yth-rail-btn ${tab === s.key ? "active" : ""}`}
+                  onClick={() => setTab(s.key)}
+                  data-tip={s.tip}
+                >
+                  <span>{s.label}</span>
+                </button>
+              ))}
+            </nav>
+
+            {cfg && (
+              <div className="yth-rail-section">
+                <span className="yth-rail-sec-lbl">Control & Matchday</span>
+                {renderCheckboxes(true)}
+              </div>
+            )}
+          </aside>
+        )}
+
+        <div className="yth-workspace">
+          {tab === "squad" && (
+            <SquadPanel
+              key={`sq-${team}`}
+              team={team}
+              refresh={effectiveRefresh}
+              onPlayer={onPlayer}
+              onManage={onManage}
+              today={today}
+              embedded
+            />
+          )}
+          {tab === "tactics" && (
+            <TacticsPanel
+              key={`ta-${team}`}
+              team={team}
+              refresh={effectiveRefresh}
+              onPlayer={onPlayer}
+              embedded
+              mirrorLocked={Boolean(cfg?.mirror_tactic)}
+            />
+          )}
+          {tab === "training" && (
+            <TrainingPanel
+              key={`tr-${team}`}
+              team={team}
+              refresh={effectiveRefresh}
+              onPlayer={onPlayer}
+              embedded
+            />
+          )}
+          {tab === "fixtures" && (
+            <YouthTeamMatchHub
+              key={`mh-${team}`}
+              team={team}
+              refresh={effectiveRefresh}
+              attendNext={Boolean(cfg?.attend_next)}
+              delegated={Boolean(cfg?.delegated)}
+              busy={busy}
+              onToggleAttend={() => toggle("toggle_team_attend")}
+              onChange={onChange}
+            />
           )}
         </div>
-        {cfg && (
-          <div className="row tight" style={{ flexWrap: "wrap" }}>
-            <button
-              type="button"
-              className={`small ${cfg.mirror_tactic ? "primary" : "secondary"}`}
-              disabled={busy}
-              onClick={() => toggle("toggle_team_mirror")}
-              data-tip="Mirror your First Team formation & tactic (builds club-wide tactical familiarity). Turning ON resets any custom shape."
-            >
-              {cfg.mirror_tactic ? "Mirroring 1st Team ✓" : "Mirror 1st Team: OFF"}
-            </button>
-            <button
-              type="button"
-              className={`small ${cfg.delegated ? "primary" : "secondary"}`}
-              disabled={busy}
-              onClick={() => toggle("toggle_delegate")}
-              data-tip="Let your U21/U18 coach manage matchday selection automatically, or take direct control."
-            >
-              {cfg.delegated ? "Coach Delegated ✓" : "Manager Control"}
-            </button>
-            <button
-              type="button"
-              className={`small ${cfg.attend_next ? "primary" : "secondary"}`}
-              disabled={busy}
-              onClick={() => toggle("toggle_team_attend")}
-              data-tip="Attend the next league match from the touchline (boosts standout players and sends a touchline report)."
-            >
-              {cfg.attend_next ? "Attending Next Match ✓" : "Attend Next Match"}
-            </button>
-          </div>
-        )}
       </div>
-
-      <Tabs<HubTab>
-        header
-        value={tab}
-        onChange={setTab}
-        tabs={[
-          ["squad", "Squad", undefined, "Full squad table, depth, fitness, stats and contracts"],
-          ["tactics", "Tactics", undefined, "Full tactical board, roles, instructions, set pieces, opposition and match plan"],
-          ["training", "Training", undefined, "Full weekly training schedule, individual focus, coaches and report"],
-          [
-            "fixtures",
-            isU21 ? "Fixtures, Table & Availability" : "Fixtures, Table & Contracts",
-            undefined,
-            isU21
-              ? "U21 League table, upcoming fixtures, recent results, senior availability and staff"
-              : "U18 League table, upcoming fixtures, recent results, scholarships, pro contracts and staff",
-          ],
-        ]}
-      />
-
-      {tab === "squad" && (
-        <SquadPanel key={`sq-${team}`} team={team} refresh={effectiveRefresh} onPlayer={onPlayer} onManage={onManage} today={today} />
-      )}
-      {tab === "tactics" && <TacticsPanel key={`ta-${team}`} team={team} refresh={effectiveRefresh} onPlayer={onPlayer} />}
-      {tab === "training" && <TrainingPanel key={`tr-${team}`} team={team} refresh={effectiveRefresh} onPlayer={onPlayer} />}
-      {tab === "fixtures" && <PagePanel key={`pg-${pageKey}`} pageKey={pageKey} refresh={effectiveRefresh} onChange={onChange} />}
     </div>
   );
 }

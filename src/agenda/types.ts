@@ -382,6 +382,8 @@ export interface AgendaView {
   scouted_today: boolean;
   /** Today's unplayed club match, if any, for live status and proactive guardrails. */
   match_today?: TodayMatchInfo | null;
+  /** True when watching a training/youth session is relevant for the user's seat at this location. */
+  can_watch?: boolean;
 }
 
 export interface TimeOption {

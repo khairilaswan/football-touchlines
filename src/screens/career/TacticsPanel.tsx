@@ -37,10 +37,14 @@ export default function TacticsPanel({
   refresh,
   onPlayer,
   team,
+  embedded = false,
+  mirrorLocked = false,
 }: {
   refresh: number;
   onPlayer?: (id: Id) => void;
   team?: "senior" | "reserve" | "youth";
+  embedded?: boolean;
+  mirrorLocked?: boolean;
 }) {
   const [prefs] = usePrefs();
   const isV4 = prefs.uiVersion === "v4";
@@ -415,7 +419,9 @@ export default function TacticsPanel({
       </div>
       </>
       )}
-      <Tabs header
+      <Tabs
+        header={!embedded}
+        variant={embedded ? "underline" : "default"}
         value={isV4 && isPhaseSubTab ? "overview" : tab}
         onChange={setTab}
         tabs={
@@ -444,6 +450,14 @@ export default function TacticsPanel({
         }
       />
 
+      {mirrorLocked && (
+        <div className="yth-mirror-lock" role="status">
+          <span>
+            <strong>Mirroring First Team tactic ({tactic.formation})</strong> — tactical shape & instructions follow your senior setup. Untick <em>Mirror 1st team tactic</em> to customize.
+          </span>
+        </div>
+      )}
+
       {showV4Overview && (
         <>
           {error && <p className="error small" style={{ margin: "0 0 8px" }}>{error}</p>}
@@ -454,8 +468,8 @@ export default function TacticsPanel({
             lineup={lineup}
             bench={bench}
             kit={kit ?? undefined}
-            disabled={disabled}
-            editable={editable}
+            disabled={disabled || mirrorLocked}
+            editable={editable && !mirrorLocked}
             nextFixtureLabel={view.opponent ? `vs ${view.opponent.name} (${view.opponent.formation})` : null}
             onPlayer={onPlayer}
             onCommit={commit}

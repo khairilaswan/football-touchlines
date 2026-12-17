@@ -12,7 +12,21 @@ export type TabDef<K extends string> = [K, string, (string | number)?, string?];
  * The underline slides to the chosen tab and the new tab's content fades in.
  * Neither changes any size: a dialog with tabs keeps its height.
  */
-export default function Tabs<K extends string>({ tabs, value, onChange, small, header }: { tabs: TabDef<K>[]; value: K; onChange: (k: K) => void; small?: boolean; header?: boolean }) {
+export default function Tabs<K extends string>({
+  tabs,
+  value,
+  onChange,
+  small,
+  header,
+  variant = "default",
+}: {
+  tabs: TabDef<K>[];
+  value: K;
+  onChange: (k: K) => void;
+  small?: boolean;
+  header?: boolean;
+  variant?: "default" | "underline";
+}) {
   const list = useRef<HTMLDivElement>(null);
   const ink = useRef<HTMLSpanElement>(null);
   const shown = useRef<K | null>(null);
@@ -56,7 +70,11 @@ export default function Tabs<K extends string>({ tabs, value, onChange, small, h
   }, [value, header]);
 
   const row = (
-    <div ref={list} className={`tabs has-ink ${small ? "small" : ""} ${header ? "header-tabs" : ""}`} role="tablist">
+    <div
+      ref={list}
+      className={`tabs has-ink ${small ? "small" : ""} ${header ? "header-tabs" : ""} ${variant === "underline" ? "tabs-underline" : ""}`}
+      role="tablist"
+    >
       {tabs.map(([key, text, badge, tip]) => (
         <button key={key} role="tab" aria-selected={value === key} className={value === key ? "active" : ""} onClick={() => onChange(key)} data-tip={tip}>
           {text}

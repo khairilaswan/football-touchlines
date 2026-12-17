@@ -100,6 +100,7 @@ import { TOPBAR_SAFETY_GAP, computeVisiblePillarCount, estimatePillarWidth } fro
 import JobSecurityView from "../../pages/JobSecurityView";
 import DynamicsPanel from "../../dynamics/DynamicsPanel";
 import YouthCompsView from "../../pages/YouthCompsView";
+import YouthNavPreviewDemo from "./YouthNavPreviewDemo";
 import { SAMPLE_DYNAMICS_VIEW, SAMPLE_JOB_SECURITY_VIEW, SAMPLE_YOUTH_COMPS_HUB } from "./ft10PreviewData";
 
 const PREVIEW_SESSIONS: SessionInfo[] = [
@@ -582,16 +583,17 @@ export default function V4GamePreview({ onBackToThemeLab }: { onBackToThemeLab: 
     initialV4Tab === "tactics" ? "tactics" : initialV4Tab === "location" ? "location" : "home",
   );
   const [previewMode, setPreviewMode] = useState<
-    "portal" | "location" | "tactics" | "diary" | "routines" | "training" | "headers" | "jobsecurity" | "dynamics" | "youthcomps"
+    "u21nav" | "portal" | "location" | "tactics" | "diary" | "routines" | "training" | "headers" | "jobsecurity" | "dynamics" | "youthcomps"
   >(
-    initialV4Tab === "tactics" ||
+    initialV4Tab === "portal" ||
+      initialV4Tab === "tactics" ||
       initialV4Tab === "location" ||
       initialV4Tab === "diary" ||
       initialV4Tab === "jobsecurity" ||
       initialV4Tab === "dynamics" ||
       initialV4Tab === "youthcomps"
       ? initialV4Tab
-      : "portal",
+      : "u21nav",
   );
   const [jobSecurityData, setJobSecurityData] = useState(SAMPLE_JOB_SECURITY_VIEW);
   const [tacticsPreview, setTacticsPreview] = useState(() => createInitialV4TacticsPreviewState());
@@ -648,6 +650,7 @@ export default function V4GamePreview({ onBackToThemeLab }: { onBackToThemeLab: 
 
   const previewNavItems = useMemo(
     () => [
+      { key: "u21nav", label: "U21/U18 Preview", active: previewMode === "u21nav", run: () => { setTab("tactics"); setPreviewMode("u21nav"); } },
       { key: "home", label: "Portal", active: previewMode === "portal" && tab === "home", run: () => { setTab("home"); setPreviewMode("portal"); } },
       { key: "location", label: "Location", active: previewMode === "location", run: () => { setTab("location"); setPreviewMode("location"); } },
       { key: "tactics", label: "Tactics", active: previewMode === "tactics", run: () => { setTab("tactics"); setTacticsSubTab("overview"); setPreviewMode("tactics"); } },
@@ -1293,6 +1296,10 @@ export default function V4GamePreview({ onBackToThemeLab }: { onBackToThemeLab: 
         openClub: () => openEntityModal("club"),
         openNpc: () => {},
         openCompetition: () => openEntityModal("league"),
+        openMatch: (_fixtureId, played) => {
+          setMdView("summary");
+          setEntityModal(played ? "matchPlayed" : "matchPreview");
+        },
       }}
     >
       <CareerModuleProvider value={moduleCtx}>
@@ -1498,7 +1505,12 @@ export default function V4GamePreview({ onBackToThemeLab }: { onBackToThemeLab: 
             </header>
 
             <main className="content">
-              {previewMode === "tactics" ? (
+              {previewMode === "u21nav" ? (
+                <YouthNavPreviewDemo
+                  onPlayer={() => openEntityModal("player")}
+                  onOpenYouthComps={() => setPreviewMode("youthcomps")}
+                />
+              ) : previewMode === "tactics" ? (
                 <>
                   <Tabs
                     header

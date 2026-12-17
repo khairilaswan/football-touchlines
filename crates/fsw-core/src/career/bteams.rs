@@ -251,7 +251,9 @@ pub fn tab_blocks(world: &World, career: &Career) -> Option<Vec<crate::career::p
         "Young players sent to {b_name} play senior league football there and can still play for our youth sides. They stay ours: we pay their wages and they come back on 30 June, or when you call them up."
     ))];
     let down = with_b_team(world, career, user);
-    let mut acts = vec![act(if career.youth.b_auto { "Pick them myself" } else { "Let the staff pick them" }, "bteam_auto")];
+    let mut acts = vec![
+        act("Delegate B-team selection to staff", "bteam_auto").arg("checked", career.youth.b_auto),
+    ];
     let cands = candidates(world, career, user);
     if !cands.is_empty() {
         let opts: Vec<(String, String)> = cands.iter().map(|p| (p.id.to_string(), format!("{} ({:?}, {})", p.person.full_name(), p.position, p.ability))).collect();

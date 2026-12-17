@@ -126,12 +126,14 @@ export default function TrainingPanel({
   team,
   previewView,
   onPreviewChange,
+  embedded = false,
 }: {
   refresh: number;
   onPlayer?: (id: Id) => void;
   team?: "senior" | "reserve" | "youth";
   previewView?: TrainingView;
   onPreviewChange?: (c: TrainingChange) => void;
+  embedded?: boolean;
 }) {
   const [prefs] = usePrefs();
   const isV4 = prefs.uiVersion === "v4";
@@ -357,7 +359,9 @@ export default function TrainingPanel({
       {isV4 && error && <p className="error small" style={{ margin: "0 0 8px" }}>{error}</p>}
       {!view.editable && <p className="note">Only the manager runs the squad schedule. This is what the coaching staff have planned; you can look but not change it.</p>}
 
-      <Tabs<View> header
+      <Tabs<View>
+        header={!embedded}
+        variant={embedded ? "underline" : "default"}
         tabs={[
           ["plan", "Season calendar", undefined, "Real-date 1-hour stackable training & meeting schedule across the season"],
           ["squad", "Players", atRisk > 0 ? atRisk : undefined, "Workload, injury risk and each player's own programme"],

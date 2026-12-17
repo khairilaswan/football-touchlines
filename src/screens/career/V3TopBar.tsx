@@ -20,7 +20,10 @@ import type { AgendaView, Ongoing } from "../../agenda/types";
 import {
   TOPBAR_SAFETY_GAP,
   computeVisiblePillarCount,
+  computeVisibleSubLinkCount,
   estimatePillarWidth,
+  estimateSubLinkWidth,
+  filterQuickBookmarks,
   shouldCompactUtilityTools,
 } from "./v3TopBarLayout";
 
@@ -111,8 +114,10 @@ export default function V3TopBar({
   const [prefs] = usePrefs();
   const [openMenu, setOpenMenu] = useState<string | null>(null);
   const [toolsOpen, setToolsOpen] = useState(false);
+  const [subMoreOpen, setSubMoreOpen] = useState(false);
   const [compactTools, setCompactTools] = useState(false);
   const [visibleCount, setVisibleCount] = useState(groups.length);
+  const [visibleSubCount, setVisibleSubCount] = useState<number>(99);
   const navRef = useRef<HTMLDivElement>(null);
   const topbarRef = useRef<HTMLDivElement>(null);
   const histRef = useRef<HTMLDivElement>(null);
@@ -120,6 +125,11 @@ export default function V3TopBar({
   const rightRef = useRef<HTMLDivElement>(null);
   const pillarElsRef = useRef<Map<string, HTMLDivElement>>(new Map());
   const widthCacheRef = useRef<Map<string, number>>(new Map());
+  const subBarRef = useRef<HTMLDivElement>(null);
+  const subPillarRef = useRef<HTMLSpanElement>(null);
+  const subRightRef = useRef<HTMLDivElement>(null);
+  const subLinkElsRef = useRef<Map<string, HTMLButtonElement>>(new Map());
+  const subWidthCacheRef = useRef<Map<string, number>>(new Map());
 
   const groupBadgeSignature = useMemo(
     () => groups.map((g) => `${g.key}:${g.label}:${groupBadgeCount(g.items)}`).join("|"),
@@ -203,12 +213,14 @@ export default function V3TopBar({
       if (navRef.current && !navRef.current.contains(e.target as Node)) {
         setOpenMenu(null);
         setToolsOpen(false);
+        setSubMoreOpen(false);
       }
     };
     const esc = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         setOpenMenu(null);
         setToolsOpen(false);
+        setSubMoreOpen(false);
       }
     };
     document.addEventListener("mousedown", close);
@@ -224,9 +236,24 @@ export default function V3TopBar({
     [groups, tab],
   );
 
+  const activePillarKeys = useMemo(() => {
+    const keys = new Set<string>();
+    const collect = (items: NavItem[]) => {
+      for (const it of items) {
+        keys.add(it.key);
+        if (it.children) collect(it.children);
+        if (it.subtabs) {
+          for (const st of it.subtabs) keys.add(st.key);
+        }
+      }
+    };
+    if (activeGroup) collect(activeGroup.items);
+    return keys;
+  }, [activeGroup]);
+
   const flatScreens = useMemo(() => allNavScreens(groups), [groups]);
 
-  // Quick-access bookmark pills on the right of Tier 2 (user pins take priority, then curated core links).
+  // Quick-access icon bookmarks on the right of Tier 2 (hide whichever bookmark duplicates the active pillar).
   const bookmarks = useMemo(() => {
     const defaultKeys: { key: Tab; label: string; icon: string }[] = [
       { key: "inbox", label: "Messages", icon: "inbox" },
@@ -242,22 +269,134 @@ export default function V3TopBar({
       .slice(0, 5)
       .map((s) => ({ key: s.key, label: s.label, icon: s.icon, badge: s.badge }));
 
-    if (pinned.length > 0) return pinned;
+    const base =
+      pinned.length > 0
+        ? pinned
+        : defaultKeys
+            .filter((d) => byKey.has(d.key))
+            .map((d) => ({
+              key: d.key,
+              label: d.label,
+              icon: d.icon,
+              badge: byKey.get(d.key)?.badge,
+            }));
 
-    return defaultKeys
-      .filter((d) => byKey.has(d.key))
-      .map((d) => ({
-        key: d.key,
-        label: d.label,
-        icon: d.icon,
-        badge: byKey.get(d.key)?.badge,
-      }));
-  }, [flatScreens, prefs.pins]);
+    return filterQuickBookmarks(base, activePillarKeys);
+  }, [flatScreens, prefs.pins, activePillarKeys]);
 
   const activeItem = useMemo(
     () => activeGroup?.items.find((i) => itemOwnsTab(i, tab)) ?? null,
     [activeGroup, tab],
   );
+
+  // Flatten Tier-2 links (section items + active item's subtabs) for unified ResizeObserver overflow handling.
+  type SubLinkEntry = {
+    id: string;
+    targetKey: Tab;
+    label: string;
+    badge?: number | string;
+    tip?: string;
+    active: boolean;
+    isSubtab: boolean;
+    sepBefore?: boolean;
+  };
+
+  const subLinkEntries = useMemo<SubLinkEntry[]>(() => {
+    const out: SubLinkEntry[] = [];
+    if (activeGroup) {
+      for (const it of activeGroup.items) {
+        out.push({
+          id: `item:${it.id ?? it.key}`,
+          targetKey: firstLeafKey(it),
+          label: it.key === "home" ? "Overview" : it.label,
+          badge: it.badge,
+          tip: it.tip,
+          active: itemOwnsTab(it, tab),
+          isSubtab: false,
+        });
+      }
+    }
+    if (activeItem?.subtabs && activeItem.subtabs.length > 1) {
+      activeItem.subtabs.forEach((st, idx) => {
+        out.push({
+          id: `sub:${st.key}`,
+          targetKey: st.key,
+          label: st.label,
+          badge: st.badge,
+          tip: st.tip,
+          active: tab === st.key,
+          isSubtab: true,
+          sepBefore: idx === 0,
+        });
+      });
+    }
+    return out;
+  }, [activeGroup, activeItem, tab]);
+
+  const subEntriesSignature = useMemo(
+    () => subLinkEntries.map((e) => `${e.id}:${e.label}:${e.badge ?? ""}`).join("|"),
+    [subLinkEntries],
+  );
+
+  const recomputeSubOverflow = useCallback(() => {
+    const subBar = subBarRef.current;
+    const subRight = subRightRef.current;
+    if (!subBar || !subRight) return;
+    const barW = subBar.clientWidth;
+    if (barW <= 0) return;
+
+    const cs = window.getComputedStyle(subBar);
+    const padX = (parseFloat(cs.paddingLeft) || 0) + (parseFloat(cs.paddingRight) || 0);
+    const gap = parseFloat(cs.columnGap || cs.gap) || 12;
+    const pillarW = subPillarRef.current ? subPillarRef.current.offsetWidth + 14 : 0;
+    const rightW = subRight.offsetWidth;
+    const available = Math.max(0, barW - padX - gap - pillarW - rightW - 10);
+
+    const widths = subLinkEntries.map((entry) => {
+      const cacheKey = `${entry.id}:${entry.badge ?? ""}`;
+      const el = subLinkElsRef.current.get(entry.id);
+      const sepExtra = entry.sepBefore ? 14 : 0;
+      if (el && el.offsetWidth > 0) {
+        const w = el.offsetWidth + sepExtra;
+        subWidthCacheRef.current.set(cacheKey, w);
+        return w;
+      }
+      const cached = subWidthCacheRef.current.get(cacheKey);
+      if (cached !== undefined) return cached;
+      return estimateSubLinkWidth(entry.label, Number(entry.badge) || 0) + sepExtra;
+    });
+
+    const nextVisible = computeVisibleSubLinkCount(available, widths, {
+      itemGap: 2,
+      moreButtonWidth: 74,
+      minVisible: 2,
+    });
+    setVisibleSubCount((prev) => (prev === nextVisible ? prev : nextVisible));
+  }, [subLinkEntries]);
+
+  useLayoutEffect(() => {
+    recomputeSubOverflow();
+  }, [recomputeSubOverflow, subEntriesSignature, bookmarks.length, showLocationBar, prefs.uiZoom, prefs.v3Scaling, prefs.v4Scaling]);
+
+  useEffect(() => {
+    const subBar = subBarRef.current;
+    const subRight = subRightRef.current;
+    if (!subBar) return;
+    let rafId = 0;
+    const schedule = () => {
+      window.cancelAnimationFrame(rafId);
+      rafId = window.requestAnimationFrame(() => recomputeSubOverflow());
+    };
+    const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(schedule) : null;
+    ro?.observe(subBar);
+    if (subRight) ro?.observe(subRight);
+    window.addEventListener("resize", schedule);
+    return () => {
+      window.cancelAnimationFrame(rafId);
+      ro?.disconnect();
+      window.removeEventListener("resize", schedule);
+    };
+  }, [recomputeSubOverflow]);
 
   const next = header.next_fixture;
   const nextOpp = next ? (next.home_id === header.club_id ? next.away : next.home) : null;
@@ -671,62 +810,101 @@ export default function V3TopBar({
       </div>
 
       {/* ==================== TIER 2: SUB-NAV & BOOKMARKS ==================== */}
-      <div className="v3-topbar-sub">
+      <div className="v3-topbar-sub" ref={subBarRef}>
         <div className="v3-sub-left">
-          {activeGroup && <span className="v3-sub-pillar">{activeGroup.label}</span>}
+          {activeGroup && (
+            <span className="v3-sub-pillar" ref={subPillarRef}>
+              {activeGroup.label}
+            </span>
+          )}
           <div className="v3-sub-links" role="tablist" aria-label="Section navigation">
-            {activeGroup?.items.map((it) => {
-              const owned = itemOwnsTab(it, tab);
-              const labelText = it.key === "home" ? "Overview" : it.label;
-              return (
+            {subLinkEntries.slice(0, visibleSubCount).map((entry) => (
+              <span key={entry.id} className="v3-sub-entry-wrap">
+                {entry.sepBefore && (
+                  <span className="v3-sub-sep" aria-hidden="true">
+                    |
+                  </span>
+                )}
                 <button
-                  key={it.id ?? it.key}
+                  ref={(el) => {
+                    if (el) subLinkElsRef.current.set(entry.id, el);
+                    else subLinkElsRef.current.delete(entry.id);
+                  }}
                   type="button"
                   role="tab"
-                  aria-selected={owned}
-                  className={`v3-sub-link ${owned ? "active" : ""}`}
-                  onClick={() => navigate(firstLeafKey(it))}
-                  data-tip={it.tip}
+                  aria-selected={entry.active}
+                  className={`v3-sub-link ${entry.isSubtab ? "is-subtab" : ""} ${entry.active ? "active" : ""}`}
+                  onClick={() => {
+                    setSubMoreOpen(false);
+                    navigate(entry.targetKey);
+                  }}
+                  data-tip={entry.tip}
                 >
-                  <span>{labelText}</span>
-                  {it.badge && <span className="v3-sub-badge">{it.badge}</span>}
+                  <span>{entry.label}</span>
+                  {entry.badge && <span className="v3-sub-badge">{entry.badge}</span>}
                 </button>
-              );
-            })}
-            {activeItem?.subtabs && activeItem.subtabs.length > 1 && (
-              <>
-                <span className="v3-sub-sep" aria-hidden="true">|</span>
-                {activeItem.subtabs.map((st) => (
+              </span>
+            ))}
+
+            {subLinkEntries.length > visibleSubCount && (() => {
+              const hiddenEntries = subLinkEntries.slice(visibleSubCount);
+              const anyHiddenActive = hiddenEntries.some((e) => e.active);
+              const hiddenBadges = hiddenEntries.reduce((sum, e) => sum + (Number(e.badge) || 0), 0);
+              return (
+                <div className={`v3-sub-more-wrap ${subMoreOpen ? "open" : ""}`}>
                   <button
-                    key={st.key}
                     type="button"
-                    role="tab"
-                    aria-selected={tab === st.key}
-                    className={`v3-sub-link is-subtab ${tab === st.key ? "active" : ""}`}
-                    onClick={() => navigate(st.key)}
-                    data-tip={st.tip}
+                    className={`v3-sub-link v3-sub-more-btn ${anyHiddenActive ? "active" : ""}`}
+                    aria-expanded={subMoreOpen}
+                    aria-haspopup="menu"
+                    onClick={() => {
+                      setOpenMenu(null);
+                      setToolsOpen(false);
+                      setSubMoreOpen((v) => !v);
+                    }}
                   >
-                    <span>{st.label}</span>
-                    {st.badge && <span className="v3-sub-badge">{st.badge}</span>}
+                    <span>More</span>
+                    {hiddenBadges > 0 && <span className="v3-sub-badge">{hiddenBadges}</span>}
+                    <span className="v3-sub-more-caret" aria-hidden="true">▾</span>
                   </button>
-                ))}
-              </>
-            )}
+                  {subMoreOpen && (
+                    <div className="v3-sub-more-dropdown" role="menu" aria-label="More section tabs">
+                      {hiddenEntries.map((entry) => (
+                        <button
+                          key={entry.id}
+                          type="button"
+                          role="menuitem"
+                          className={`v3-dd-item ${entry.active ? "active" : ""}`}
+                          onClick={() => {
+                            setSubMoreOpen(false);
+                            navigate(entry.targetKey);
+                          }}
+                        >
+                          <span>{entry.label}</span>
+                          {entry.badge && <span className="v3-dd-badge">{entry.badge}</span>}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
           </div>
         </div>
 
-        <div className="v3-sub-right">
+        <div className="v3-sub-right" ref={subRightRef}>
           <div className="v3-bookmarks" aria-label="Quick bookmarks">
             {bookmarks.map((bm) => (
               <button
                 key={bm.key}
                 type="button"
-                className={`v3-bm-pill ${tab === bm.key ? "active" : ""}`}
+                className={`v3-bm-icon ${tab === bm.key ? "active" : ""}`}
                 onClick={() => navigate(bm.key)}
+                aria-label={bm.badge ? `${bm.label} (${bm.badge})` : bm.label}
+                data-tip={bm.label}
               >
-                <Icon name={bm.icon} size={13} />
-                <span>{bm.label}</span>
-                {bm.badge && <span className="v3-bm-badge">{bm.badge}</span>}
+                <Icon name={bm.icon} size={14} />
+                {bm.badge && <span className="v3-bm-dot-badge">{bm.badge}</span>}
               </button>
             ))}
           </div>

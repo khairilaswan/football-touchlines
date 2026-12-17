@@ -162,7 +162,7 @@ export default function LocationPanel({
   const currentPlaceInfo = view.places.find((p) => p.place === n.place);
   const { corePlaces, quietVenues } = partitionPlaces(view.places, n.place);
   const away = view.town !== view.home_town;
-  const canWatch = n.place === "training_ground" || n.place === "academy";
+  const canWatch = typeof view.can_watch === "boolean" ? view.can_watch : n.place === "academy" && !n.away;
   const canScoutHere = !!view.scout_match_here;
   const canUnwindHome = n.place === "home" && !n.away;
   const canSummonHere = !n.away && !n.day_over && SUMMON_PLACES.includes(n.place);
@@ -585,7 +585,9 @@ export default function LocationPanel({
                 </div>
                 {view.visit_warning && <p className="small warn-text loc-next-copy">{view.visit_warning}</p>}
                 <p className="small muted loc-next-copy">
-                  Takes the rest of this part of the day. You can talk to anyone here face to face, which counts for more than a phone call.
+                  {n.place === "academy"
+                    ? "Takes 90 minutes. Lifts U21 & U18 morale, builds rapport with academy coaches, and highlights standout prospects."
+                    : "Takes 60 minutes. Lets the squad and coaching staff feel your support in person."}
                 </p>
               </div>
             )}

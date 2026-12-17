@@ -21,9 +21,9 @@ export default function App() {
   const initialLab: "theme" | "scene" | "v4" =
     typeof window !== "undefined" && new URLSearchParams(window.location.search).get("scene-lab") === "1"
       ? "scene"
-      : typeof window !== "undefined" && new URLSearchParams(window.location.search).get("v4-preview") === "1"
-        ? "v4"
-        : "theme";
+      : typeof window !== "undefined" && new URLSearchParams(window.location.search).get("theme-lab") === "1"
+        ? "theme"
+        : "v4";
   const [browserLab, setBrowserLab] = useState<"theme" | "scene" | "v4">(initialLab);
   const forceSceneLab =
     typeof window !== "undefined" && new URLSearchParams(window.location.search).get("scene-lab") === "1";

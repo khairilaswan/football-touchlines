@@ -32,7 +32,19 @@ import "../analytics/analytics.css";
  * Draws one of the core's pages: tabs of notes, facts, tables, meters and
  * buttons. `args` picks what the page shows (a player to compare, a search).
  */
-export default function PagePanel({ pageKey, refresh, onChange }: { pageKey: string; refresh: number; onChange: () => void | Promise<void> }) {
+export default function PagePanel({
+  pageKey,
+  refresh,
+  onChange,
+  embedded = false,
+  onlyTab,
+}: {
+  pageKey: string;
+  refresh: number;
+  onChange: () => void | Promise<void>;
+  embedded?: boolean;
+  onlyTab?: string;
+}) {
   const nav = useGameNav();
   const [page, setPage] = useState<Page | null>(null);
   const [tab, setTab] = useState<string>("");
@@ -150,15 +162,26 @@ export default function PagePanel({ pageKey, refresh, onChange }: { pageKey: str
   };
 
   if (!page) return <div className="panel">{error ? <p className="error">{error}</p> : <p className="muted">Loading…</p>}</div>;
-  const current = page.tabs.find((t) => t.key === tab) ?? page.tabs[0];
+  const activeKey = onlyTab ?? tab;
+  const current = page.tabs.find((t) => t.key === activeKey) ?? page.tabs[0];
 
   return (
-    <div className="panel page-panel">
-      <header className="page-head">
-        <h2 className="screen-title">{page.title}</h2>
-        {page.intro && <p className="muted">{page.intro}</p>}
-      </header>
-      {page.tabs.length > 1 && <Tabs header tabs={page.tabs.map((t) => [t.key, t.label, t.badge > 0 ? t.badge : undefined])} value={current?.key ?? ""} onChange={setTab} />}
+    <div className={`panel page-panel ${embedded ? "is-embedded" : ""}`}>
+      {!embedded && (
+        <header className="page-head">
+          <h2 className="screen-title">{page.title}</h2>
+          {page.intro && <p className="muted">{page.intro}</p>}
+        </header>
+      )}
+      {!onlyTab && page.tabs.length > 1 && (
+        <Tabs
+          header={!embedded}
+          variant={embedded ? "underline" : "default"}
+          tabs={page.tabs.map((t) => [t.key, t.label, t.badge > 0 ? t.badge : undefined])}
+          value={current?.key ?? ""}
+          onChange={setTab}
+        />
+      )}
       {message && (
         <p className="page-message" role="status">
           {message}
@@ -217,7 +240,33 @@ export default function PagePanel({ pageKey, refresh, onChange }: { pageKey: str
   );
 }
 
+const DELEGATE_CHECKBOX_COMMANDS = new Set(["bteam_auto", "toggle_delegate", "toggle_team_mirror", "toggle_team_attend"]);
+
 function ActionButton({ a, press, busy, small }: { a: Action; press: (a: Action) => void; busy: boolean; small?: boolean }) {
+  if (DELEGATE_CHECKBOX_COMMANDS.has(a.command)) {
+    const checked =
+      typeof a.args?.checked === "boolean"
+        ? a.args.checked
+        : a.label.includes("✓") || a.label.toLowerCase().includes("pick them myself");
+    const checkboxLabel =
+      a.command === "bteam_auto"
+        ? "Delegate B-team selection to staff"
+        : a.label.replace(/\s*✓\s*$/, "");
+    return (
+      <label
+        className={`yth-check ${busy || a.disabled ? "is-disabled" : ""}`}
+        data-tip={a.disabled || a.tip || undefined}
+      >
+        <input
+          type="checkbox"
+          checked={checked}
+          disabled={busy || !!a.disabled}
+          onChange={() => press(a)}
+        />
+        <span>{checkboxLabel}</span>
+      </label>
+    );
+  }
   const cls = `${a.style === "primary" ? "" : "secondary"} ${a.style === "danger" ? "danger" : ""} ${small ? "small" : ""}`;
   return (
     <button className={cls} disabled={busy || !!a.disabled} onClick={() => press(a)} data-tip={a.disabled || a.tip || undefined}>

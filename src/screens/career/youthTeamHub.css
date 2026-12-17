@@ -1,0 +1,687 @@
+/* =====================================================================
+   Youth Team Hub (U21 / Reserves & U18 Squad) — Broadcast V4
+   Supports Option A (Inline Segmented Header + Underline Sub-tabs) and
+   Option B (Slim Left Sub-nav Rail), uniform Broadcast V4 checkboxes,
+   and the 2-column U21/U18 Fixtures & Table Match Hub.
+   ===================================================================== */
+
+.youth-team-hub {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  width: 100%;
+  color: var(--text, #f4f7fc);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ==================== OPTION A: INLINE HEADER BAR ==================== */
+.yth-topbar {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 7px 12px;
+  border-radius: 10px;
+  background: var(--v4-glass-strong, rgba(12, 17, 30, 0.88));
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  backdrop-filter: blur(12px);
+}
+
+.yth-topbar-left {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+
+.yth-title-block {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  white-space: nowrap;
+}
+
+.yth-title {
+  margin: 0;
+  font-family: "Barlow Condensed", "Plus Jakarta Sans", sans-serif;
+  font-size: 20px;
+  font-weight: 800;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  line-height: 1;
+  color: #ffffff;
+}
+
+.yth-subtag {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--muted, #9aa7c0);
+}
+
+/* Segmented primary switcher (Option A) */
+.yth-seg {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+.yth-seg-btn {
+  appearance: none;
+  border: none;
+  background: transparent;
+  color: var(--muted, #9aa7c0);
+  font-size: 12px;
+  font-weight: 700;
+  padding: 5px 12px;
+  border-radius: 6px;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background 0.14s ease, color 0.14s ease;
+}
+
+.yth-seg-btn:hover {
+  color: #ffffff;
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.yth-seg-btn.active {
+  background: var(--v4-accent-1, #c7ff1a);
+  color: #090d16;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.35);
+}
+
+/* Uniform Broadcast V4 Checkboxes (Option A right + Option B rail) */
+.yth-checks {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+
+.yth-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  color: rgba(244, 247, 252, 0.9);
+  white-space: nowrap;
+  cursor: pointer;
+  user-select: none;
+}
+
+.yth-check input[type="checkbox"] {
+  width: 15px;
+  height: 15px;
+  margin: 0;
+  accent-color: var(--v4-accent-1, #c7ff1a);
+  cursor: pointer;
+  flex: none;
+}
+
+.yth-check.is-disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.yth-note-bar {
+  flex: 0 0 auto;
+  font-size: 12px;
+  color: var(--v4-accent-1, #c7ff1a);
+  padding: 5px 11px;
+  border-radius: 7px;
+  background: rgba(199, 255, 26, 0.08);
+  border: 1px solid rgba(199, 255, 26, 0.25);
+}
+
+/* ==================== OPTION B: SLIM LEFT SUB-NAV RAIL ==================== */
+.yth-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  min-height: 0;
+  flex: 1;
+}
+
+.youth-team-hub.is-rail .yth-body {
+  flex-direction: row;
+  align-items: stretch;
+  gap: 10px;
+}
+
+.yth-rail {
+  flex: 0 0 172px;
+  width: 172px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 11px 9px;
+  border-radius: 10px;
+  background: var(--v4-glass-strong, rgba(12, 17, 30, 0.9));
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  backdrop-filter: blur(12px);
+  align-self: stretch;
+}
+
+.yth-rail-head {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 2px 6px 10px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.09);
+}
+
+.yth-rail-nav {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.yth-rail-btn {
+  appearance: none;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--muted, #9aa7c0);
+  font-size: 12.5px;
+  font-weight: 700;
+  padding: 8px 10px;
+  border-radius: 7px;
+  text-align: left;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  cursor: pointer;
+  transition: background 0.14s ease, color 0.14s ease, border-color 0.14s ease;
+}
+
+.yth-rail-btn:hover {
+  background: rgba(255, 255, 255, 0.06);
+  color: #ffffff;
+}
+
+.yth-rail-btn.active {
+  background: rgba(199, 255, 26, 0.14);
+  border-color: rgba(199, 255, 26, 0.42);
+  color: var(--v4-accent-1, #c7ff1a);
+}
+
+.yth-rail-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 6px 2px;
+  border-top: 1px solid rgba(255, 255, 255, 0.09);
+  margin-top: auto;
+}
+
+.yth-rail-sec-lbl {
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--muted, #8e9cb8);
+}
+
+.yth-rail-checks {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.yth-rail-checks .yth-check {
+  white-space: normal;
+  align-items: flex-start;
+  line-height: 1.28;
+  font-size: 11.5px;
+}
+
+.yth-rail-checks .yth-check input[type="checkbox"] {
+  margin-top: 1px;
+}
+
+.yth-workspace {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+/* ==================== EMBEDDED UNDERLINE SUB-TABS ==================== */
+.tabs.tabs-underline {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 2px;
+  margin: 0 0 3px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.11);
+  background: transparent;
+  border-radius: 0;
+  box-shadow: none;
+  flex: 0 0 auto;
+}
+
+.tabs.tabs-underline button {
+  background: transparent !important;
+  border: none !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+  padding: 6px 10px 8px !important;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted, #9aa7c0);
+  white-space: nowrap;
+}
+
+.tabs.tabs-underline button:hover {
+  color: #ffffff;
+}
+
+.tabs.tabs-underline button.active {
+  color: #ffffff !important;
+  font-weight: 700;
+}
+
+.tabs.tabs-underline .tab-ink {
+  height: 2px;
+  background: var(--v4-accent-1, #c7ff1a);
+  border-radius: 2px;
+}
+
+/* Mirror First Team quiet lock notice */
+.yth-mirror-lock {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 4px 11px;
+  border-radius: 7px;
+  background: rgba(14, 21, 38, 0.84);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  font-size: 11.5px;
+  color: rgba(244, 247, 252, 0.86);
+}
+
+.yth-mirror-lock strong {
+  color: var(--v4-accent-1, #c7ff1a);
+}
+
+/* ==================== BROADCAST V4 MATCH HUB (FIXTURES & TABLE) ==================== */
+.ymh-root {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
+.ymh-subtabs {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.11);
+  padding-bottom: 0;
+}
+
+.ymh-subtabs-list {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.ymh-subtab-btn {
+  appearance: none;
+  border: none;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  color: var(--muted, #9aa7c0);
+  font-size: 12px;
+  font-weight: 600;
+  padding: 6px 12px 8px;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: color 0.14s ease, border-color 0.14s ease;
+}
+
+.ymh-subtab-btn:hover {
+  color: #ffffff;
+}
+
+.ymh-subtab-btn.active {
+  color: #ffffff;
+  font-weight: 700;
+  border-bottom-color: var(--v4-accent-1, #c7ff1a);
+}
+
+.ymh-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.38fr) minmax(320px, 1fr);
+  gap: 12px;
+  align-items: start;
+}
+
+@media (max-width: 1080px) {
+  .ymh-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.ymh-card {
+  border-radius: 11px;
+  background: var(--v4-glass-strong, rgba(12, 17, 30, 0.88));
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  overflow: hidden;
+}
+
+.ymh-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 11px 14px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.ymh-card-title {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: #ffffff;
+}
+
+.ymh-card-meta {
+  font-size: 11.5px;
+  color: var(--muted, #9aa7c0);
+}
+
+.ymh-link-btn {
+  appearance: none;
+  border: none;
+  background: transparent;
+  color: var(--v4-accent-1, #c7ff1a);
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+  padding: 2px 4px;
+}
+
+.ymh-link-btn:hover {
+  text-decoration: underline;
+}
+
+.ymh-right-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+/* Next Match Hero Card */
+.ymh-next-hero {
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  background: linear-gradient(155deg, rgba(20, 30, 54, 0.94) 0%, rgba(11, 16, 29, 0.94) 100%);
+}
+
+.ymh-next-kicker {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11px;
+  color: var(--muted, #9aa7c0);
+}
+
+.ymh-next-kicker strong {
+  color: var(--v4-accent-1, #c7ff1a);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.ymh-next-matchup {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: center;
+  gap: 10px;
+}
+
+.ymh-next-side {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+}
+
+.ymh-next-side.is-away {
+  justify-content: flex-end;
+  text-align: right;
+}
+
+.ymh-next-club {
+  font-size: 14px;
+  font-weight: 800;
+  color: #ffffff;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ymh-next-vs {
+  font-family: "Barlow Condensed", sans-serif;
+  font-size: 18px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  color: var(--v4-accent-1, #c7ff1a);
+  padding: 3px 9px;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+}
+
+.ymh-next-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding-top: 10px;
+  border-top: 1px solid rgba(255, 255, 255, 0.09);
+}
+
+.ymh-kpi-strip {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+  padding: 10px 14px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  background: rgba(255, 255, 255, 0.02);
+}
+
+.ymh-kpi {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.ymh-kpi-lbl {
+  font-size: 10px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--muted, #8e9cb8);
+}
+
+.ymh-kpi-val {
+  font-size: 15px;
+  font-weight: 800;
+  color: #ffffff;
+}
+
+/* Compact Fixtures & Results rows */
+.ymh-list {
+  display: flex;
+  flex-direction: column;
+}
+
+.ymh-fix-row {
+  display: grid;
+  grid-template-columns: 74px 26px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 14px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+  font-size: 12px;
+}
+
+.ymh-fix-row:last-child {
+  border-bottom: none;
+}
+
+.ymh-fix-date {
+  color: var(--muted, #9aa7c0);
+  font-size: 11px;
+}
+
+.ymh-ha {
+  font-size: 10.5px;
+  font-weight: 800;
+  text-align: center;
+  color: var(--muted, #9aa7c0);
+}
+
+.ymh-ha.is-home {
+  color: var(--v4-accent-1, #c7ff1a);
+}
+
+.ymh-opp {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  color: #f4f7fc;
+  font-weight: 600;
+}
+
+.ymh-opp-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ymh-score-tag {
+  font-weight: 800;
+  font-size: 12px;
+  padding: 2px 7px;
+  border-radius: 5px;
+  background: rgba(255, 255, 255, 0.08);
+  color: #ffffff;
+}
+
+.ymh-score-tag.is-w {
+  background: rgba(34, 197, 94, 0.18);
+  color: #4ade80;
+}
+
+.ymh-score-tag.is-d {
+  background: rgba(245, 158, 11, 0.18);
+  color: #fbbf24;
+}
+
+.ymh-score-tag.is-l {
+  background: rgba(239, 68, 68, 0.18);
+  color: #f87171;
+}
+
+/* Top Performers mini table */
+.ymh-perf-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 36px 46px 46px;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 14px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+  font-size: 12px;
+}
+
+.ymh-perf-row:last-child {
+  border-bottom: none;
+}
+
+.ymh-perf-name {
+  font-weight: 700;
+  color: #f4f7fc;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ymh-perf-pos {
+  font-size: 11px;
+  color: var(--muted, #9aa7c0);
+  text-align: center;
+}
+
+.ymh-perf-num {
+  text-align: right;
+  color: rgba(244, 247, 252, 0.85);
+}
+
+.ymh-perf-rat {
+  text-align: right;
+  font-weight: 800;
+  color: var(--v4-accent-1, #c7ff1a);
+}
+
+/* Live Option A vs B Preview Banner (used in browser preview only) */
+.yth-preview-banner {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 8px 14px;
+  border-radius: 10px;
+  background: linear-gradient(90deg, rgba(20, 29, 52, 0.94), rgba(14, 18, 34, 0.94));
+  border: 1px solid rgba(199, 255, 26, 0.34);
+  margin-bottom: 8px;
+}
+
+.yth-preview-banner-info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.yth-preview-banner-info strong {
+  font-size: 12.5px;
+  color: #ffffff;
+}
+
+.yth-preview-banner-info span {
+  font-size: 11.5px;
+  color: var(--muted, #9aa7c0);
+}
+
+.yth-preview-controls {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}

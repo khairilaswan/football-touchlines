@@ -196,12 +196,14 @@ export default function SquadPanel({
   onManage,
   today,
   team,
+  embedded = false,
 }: {
   refresh: number;
   onPlayer: (id: Id) => void;
   onManage?: (id: Id) => void;
   today?: string;
   team?: "senior" | "reserve" | "youth";
+  embedded?: boolean;
 }) {
   const [rows, setRows] = useState<SquadRow[]>([]);
   const [tactic, setTactic] = useState<TacticView | null>(null);
@@ -478,14 +480,16 @@ export default function SquadPanel({
 
   return (
     <>
-      <header className="page-head spread">
-        {!isSubTeam && <h1>Squad</h1>}
-        <span className="muted">
-          {rows.length} players · wages {money(rows.reduce((s, p) => s + p.wage, 0))} / wk · {counts.injured} injured · {counts.banned} suspended
-        </span>
-      </header>
+      {!embedded && (
+        <header className="page-head spread">
+          {!isSubTeam && <h1>Squad</h1>}
+          <span className="muted">
+            {rows.length} players · wages {money(rows.reduce((s, p) => s + p.wage, 0))} / wk · {counts.injured} injured · {counts.banned} suspended
+          </span>
+        </header>
+      )}
       <div className="squad-tools">
-        <Tabs header value={view} onChange={setView} tabs={tabs} />
+        <Tabs header={!embedded} variant={embedded ? "underline" : "default"} value={view} onChange={setView} tabs={tabs} />
       </div>
 
       {view !== "charts" && view !== "depth" && (

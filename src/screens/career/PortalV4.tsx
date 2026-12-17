@@ -13,7 +13,7 @@ import type {
   TrainingView,
 } from "../../types";
 import Crest from "../../components/Crest";
-import { ClubLink } from "../../ui/GameNav";
+import { ClubLink, useGameNav } from "../../ui/GameNav";
 import { MatchLink } from "../../ui/MatchLink";
 import Modal from "../../ui/Modal";
 import { useCareerModule } from "../../layout/context";
@@ -82,6 +82,7 @@ export default function PortalV4({
   previewData?: PortalV4PreviewBundle;
 }) {
   const careerCtx = useCareerModule();
+  const nav = useGameNav();
   const [inboxView, setInboxView] = useState<InboxView | null>(previewData?.inboxView ?? null);
   const [newsFeed, setNewsFeed] = useState<NewsFeed | null>(previewData?.newsFeed ?? null);
   const [fixtures, setFixtures] = useState<FixtureRow[]>(previewData?.fixtures ?? []);
@@ -246,79 +247,133 @@ export default function PortalV4({
         </div>
 
         <div className="v4-hero-matchup">
-          <div className="v4-hero-team">
-            <div className="v4-hero-crest">
-              {hero.fixture ? (
-                <Crest
-                  club={hero.fixture.home_id}
-                  seed={hero.fixture.home_kit.crest}
-                  primary={hero.fixture.home_kit.primary}
-                  secondary={hero.fixture.home_kit.secondary}
-                  code={hero.fixture.home_kit.code}
-                  size={50}
-                />
-              ) : (
-                <Crest
-                  club={header.club_id}
-                  seed={header.kit.crest}
-                  primary={header.kit.primary}
-                  secondary={header.kit.secondary}
-                  code={header.kit.code}
-                  size={50}
-                />
-              )}
-            </div>
-            <div className="v4-hero-team-text">
-              <h2>{hero.homeName}</h2>
-              <div className="v4-hero-subrow">
-                <span>{hero.homeSub}</span>
-                {hero.homeForm.length > 0 && (
-                  <span className="v4-form-dots" aria-label="Home form">
-                    {hero.homeForm.map((ch, idx) => (
-                      <i key={idx} className={`v4-fdot f-${ch.toLowerCase()}`}>{ch}</i>
-                    ))}
-                  </span>
+          {(() => {
+            const homeClubId = hero.fixture ? hero.fixture.home_id : header.club_id;
+            const awayClubId = hero.fixture ? hero.fixture.away_id : null;
+            const homeContent = (
+              <>
+                <div className="v4-hero-crest">
+                  {hero.fixture ? (
+                    <Crest
+                      club={hero.fixture.home_id}
+                      seed={hero.fixture.home_kit.crest}
+                      primary={hero.fixture.home_kit.primary}
+                      secondary={hero.fixture.home_kit.secondary}
+                      code={hero.fixture.home_kit.code}
+                      size={50}
+                    />
+                  ) : (
+                    <Crest
+                      club={header.club_id}
+                      seed={header.kit.crest}
+                      primary={header.kit.primary}
+                      secondary={header.kit.secondary}
+                      code={header.kit.code}
+                      size={50}
+                    />
+                  )}
+                </div>
+                <div className="v4-hero-team-text">
+                  <h2>{hero.homeName}</h2>
+                  <div className="v4-hero-subrow">
+                    <span>{hero.homeSub}</span>
+                    {hero.homeForm.length > 0 && (
+                      <span className="v4-form-dots" aria-label="Home form">
+                        {hero.homeForm.map((ch, idx) => (
+                          <i key={idx} className={`v4-fdot f-${ch.toLowerCase()}`}>{ch}</i>
+                        ))}
+                      </span>
+                    )}
+                  </div>
+                </div>
+              </>
+            );
+            const awayContent = (
+              <>
+                <div className="v4-hero-team-text">
+                  <h2>{hero.awayName}</h2>
+                  <div className="v4-hero-subrow is-right">
+                    {hero.awayForm.length > 0 && (
+                      <span className="v4-form-dots" aria-label="Away form">
+                        {hero.awayForm.map((ch, idx) => (
+                          <i key={idx} className={`v4-fdot f-${ch.toLowerCase()}`}>{ch}</i>
+                        ))}
+                      </span>
+                    )}
+                    <span>{hero.awaySub}</span>
+                  </div>
+                </div>
+                <div className="v4-hero-crest">
+                  {hero.fixture ? (
+                    <Crest
+                      club={hero.fixture.away_id}
+                      seed={hero.fixture.away_kit.crest}
+                      primary={hero.fixture.away_kit.primary}
+                      secondary={hero.fixture.away_kit.secondary}
+                      code={hero.fixture.away_kit.code}
+                      size={50}
+                    />
+                  ) : (
+                    <span className="v4-crest-placeholder">TBD</span>
+                  )}
+                </div>
+              </>
+            );
+            return (
+              <>
+                {nav && homeClubId ? (
+                  <button
+                    type="button"
+                    className="v4-hero-team v4-hero-team-btn"
+                    onClick={() => nav.openClub(homeClubId)}
+                    aria-label={`Open ${hero.homeName} club profile`}
+                    data-tip={`View ${hero.homeName} club profile`}
+                  >
+                    {homeContent}
+                  </button>
+                ) : (
+                  <div className="v4-hero-team">{homeContent}</div>
                 )}
-              </div>
-            </div>
-          </div>
 
-          <div className="v4-hero-vs-3d" aria-label={`Kick-off ${hero.kickoff}`}>
-            <div className="v4-hero-vs-inner">
-              <strong>VS</strong>
-              <span>KICK-OFF {hero.kickoff}</span>
-            </div>
-          </div>
-
-          <div className="v4-hero-team is-away">
-            <div className="v4-hero-team-text">
-              <h2>{hero.awayName}</h2>
-              <div className="v4-hero-subrow is-right">
-                {hero.awayForm.length > 0 && (
-                  <span className="v4-form-dots" aria-label="Away form">
-                    {hero.awayForm.map((ch, idx) => (
-                      <i key={idx} className={`v4-fdot f-${ch.toLowerCase()}`}>{ch}</i>
-                    ))}
-                  </span>
+                {hero.fixture ? (
+                  <MatchLink
+                    fixture={hero.fixture.id}
+                    played={false}
+                    className="v4-hero-vs-btn"
+                    ariaLabel={`Open match preview: ${hero.homeName} vs ${hero.awayName}, kick-off ${hero.kickoff}`}
+                  >
+                    <div className="v4-hero-vs-3d">
+                      <div className="v4-hero-vs-inner">
+                        <strong>VS</strong>
+                        <span>KICK-OFF {hero.kickoff}</span>
+                      </div>
+                    </div>
+                  </MatchLink>
+                ) : (
+                  <div className="v4-hero-vs-3d" aria-label={`Kick-off ${hero.kickoff}`}>
+                    <div className="v4-hero-vs-inner">
+                      <strong>VS</strong>
+                      <span>KICK-OFF {hero.kickoff}</span>
+                    </div>
+                  </div>
                 )}
-                <span>{hero.awaySub}</span>
-              </div>
-            </div>
-            <div className="v4-hero-crest">
-              {hero.fixture ? (
-                <Crest
-                  club={hero.fixture.away_id}
-                  seed={hero.fixture.away_kit.crest}
-                  primary={hero.fixture.away_kit.primary}
-                  secondary={hero.fixture.away_kit.secondary}
-                  code={hero.fixture.away_kit.code}
-                  size={50}
-                />
-              ) : (
-                <span className="v4-crest-placeholder">TBD</span>
-              )}
-            </div>
-          </div>
+
+                {nav && awayClubId ? (
+                  <button
+                    type="button"
+                    className="v4-hero-team is-away v4-hero-team-btn"
+                    onClick={() => nav.openClub(awayClubId)}
+                    aria-label={`Open ${hero.awayName} club profile`}
+                    data-tip={`View ${hero.awayName} club profile`}
+                  >
+                    {awayContent}
+                  </button>
+                ) : (
+                  <div className="v4-hero-team is-away">{awayContent}</div>
+                )}
+              </>
+            );
+          })()}
         </div>
 
         <div className="v4-hero-footer">

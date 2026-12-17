@@ -37,6 +37,28 @@
     overflow: hidden;
   }
 
+  .youth-team-hub:has(.v4t-root) {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+
+  .youth-team-hub:has(.v4t-root) .yth-body,
+  .youth-team-hub:has(.v4t-root) .yth-workspace {
+    flex: 1;
+    min-height: 0;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+
+  .youth-team-hub.is-rail:has(.v4t-root) .yth-body {
+    flex-direction: row;
+  }
+
   .v4t-root {
     flex: 1;
     min-height: 0;
@@ -354,26 +376,47 @@
 .v4t-grid {
   flex: 1;
   min-height: 0;
+  min-width: 0;
   display: grid;
-  grid-template-columns: 260px minmax(485px, 1fr) 468px;
+  grid-template-columns: minmax(236px, 256px) minmax(420px, 1fr) minmax(436px, 476px);
   gap: 10px;
   align-items: stretch;
+}
+
+.youth-team-hub.is-rail .v4t-grid {
+  grid-template-columns: 204px minmax(360px, 1fr) 438px;
+  gap: 8px;
+}
+
+.youth-team-hub.is-rail .v4t-top-strip {
+  padding: 5px 10px;
+}
+
+.youth-team-hub.is-rail .v4t-root {
+  gap: 6px;
 }
 
 @media (min-width: 1621px) {
   .v4t-grid {
     grid-template-columns: 272px minmax(520px, 1fr) 510px;
   }
+  .youth-team-hub.is-rail .v4t-grid {
+    grid-template-columns: 244px minmax(460px, 1fr) 476px;
+  }
 }
 
 @media (max-width: 1380px) {
   .v4t-grid {
-    grid-template-columns: 242px minmax(430px, 1fr) 426px;
+    grid-template-columns: 230px minmax(380px, 1fr) 436px;
+  }
+  .youth-team-hub.is-rail .v4t-grid {
+    grid-template-columns: 196px minmax(320px, 1fr) 434px;
   }
 }
 
 @media (max-width: 1120px) {
-  .v4t-grid {
+  .v4t-grid,
+  .youth-team-hub.is-rail .v4t-grid {
     grid-template-columns: 1fr;
     flex: none;
     height: auto;

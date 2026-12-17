@@ -83,7 +83,7 @@ export default function LocationBar({
   const hasEvent = !!(view.ongoing || matchPill || view.coming_up);
   const { corePlaces, quietVenues } = partitionPlaces(view.places, n.place);
   const waitCtx = computeWaitOptions(view);
-  const canWatch = (n.place === "training_ground" || n.place === "academy") && !n.day_over;
+  const canWatch = (typeof view.can_watch === "boolean" ? view.can_watch : n.place === "academy" && !n.away) && !n.day_over;
   const canUnwind = n.place === "home" && !n.away && !n.day_over;
 
   const runLive = async (task: () => Promise<{ message: string; view: AgendaView }>, closeAfter = false) => {

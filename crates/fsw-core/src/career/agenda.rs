@@ -3950,6 +3950,9 @@ pub fn attend(world: &mut World, career: &mut Career) -> Result<String, String> 
         Place::Academy if n.away.is_none() => Kind::Academy,
         _ => return Err("Go to the training ground, the academy, or an away ground with a match on.".into()),
     };
+    if kind == Kind::Training && career.seat.manager {
+        return Err("You run first-team training directly through the daily training schedule.".into());
+    }
     if plays(career, career.date) {
         return Err("No training on a match day.".into());
     }
@@ -3957,8 +3960,8 @@ pub fn attend(world: &mut World, career: &mut Career) -> Result<String, String> 
     if n.minute >= training_cutoff && kind == Kind::Training {
         return Err("Training finished for the day.".into());
     }
-    if career.agenda.visits.contains(&career.date) && !career.seat.manager {
-        return Err("You have already watched today.".into());
+    if career.agenda.visits.contains(&career.date) {
+        return Err("You have already watched a session today.".into());
     }
     let text = visit(world, career, kind);
     // A planned visit for this slot is now done.
@@ -4083,12 +4086,8 @@ fn do_media_spot(world: &World, career: &mut Career, e: &Entry) -> String {
 }
 
 fn visit(world: &mut World, career: &mut Career, kind: Kind) -> String {
-    if career.seat.manager {
-        return if kind == Kind::Training {
-            "You took the session yourself. Everyone is here if you want a word.".into()
-        } else {
-            "You watched the youth teams train. The youngsters noticed.".into()
-        };
+    if career.seat.manager && kind == Kind::Training {
+        return "You run first-team training directly through the daily training schedule.".into();
     }
     let today = career.date;
     let f = visit_factor(career);
@@ -4096,15 +4095,48 @@ fn visit(world: &mut World, career: &mut Career, kind: Kind) -> String {
     career.agenda.visits.push(today);
     let who = if career.seat.owner { "owner" } else { "director" };
     if kind == Kind::Academy {
-        let lift = (4.0 * f).round() as i32;
-        let youth: Vec<Id> = world.squad(career.club_id).filter(|p| p.squad == SquadRole::Youth).map(|p| p.id).collect();
-        for id in &youth {
-            career.talk.shift_mood(*id, lift);
+        let lift = ((if career.seat.manager { 3.5 } else { 4.0 }) * f).round() as i32;
+        let mut academy_players: Vec<(Id, u8, u8, String)> = world
+            .squad(career.club_id)
+            .filter(|p| matches!(p.squad, SquadRole::Youth | SquadRole::Reserve) && p.loan.is_none())
+            .map(|p| (p.id, p.hidden.potential, p.ability, p.person.full_name()))
+            .collect();
+        for &(id, _, _, _) in &academy_players {
+            career.talk.shift_mood(id, lift);
         }
-        for s in world.club_staff(career.club_id).filter(|s| s.role.base() == StaffRole::YouthCoach).map(|s| s.id).collect::<Vec<_>>() {
+        let youth_staff: Vec<Id> = world
+            .club_staff(career.club_id)
+            .filter(|s| matches!(s.role.base(), StaffRole::YouthCoach | StaffRole::HeadOfYouthDevelopment))
+            .map(|s| s.id)
+            .collect();
+        for s in youth_staff {
             relations::adjust(career, Who::Staff(s), Who::User, (2.0 * f).round() as i32, (3.0 * f).round() as i32, 0);
         }
-        return format!("The youngsters were thrilled to see the {who} (impact {}%).", (f * 100.0).round());
+        let pct = (f * 100.0).round();
+        if career.seat.manager {
+            academy_players.sort_by(|a, b| {
+                let sa = u16::from(a.1) * 2 + u16::from(a.2);
+                let sb = u16::from(b.1) * 2 + u16::from(b.2);
+                sb.cmp(&sa).then(a.0.cmp(&b.0))
+            });
+            let standouts: Vec<String> = academy_players
+                .iter()
+                .take(3)
+                .map(|(id, _, _, name)| {
+                    super::recruit::learn(career, *id, (14.0 * f).round().max(4.0) as u8);
+                    career.talk.shift_mood(*id, 2);
+                    name.clone()
+                })
+                .collect();
+            if standouts.is_empty() {
+                return format!("You spent 90 minutes watching the academy session and speaking with the youth staff (impact {pct}%).");
+            }
+            return format!(
+                "You spent 90 minutes at the academy (impact {pct}%). Youth morale and coaching rapport rose; standout prospects caught the eye: {}.",
+                standouts.join(", ")
+            );
+        }
+        return format!("The youngsters were thrilled to see the {who} (impact {pct}%).");
     }
     let manager = manager_staff(world, career);
     if too_often {
@@ -5411,6 +5443,8 @@ pub struct AgendaView {
     pub scouted_today: bool,
     /// Today's unplayed club match, if any, for live status and matchday guardrails.
     pub match_today: Option<TodayMatchInfo>,
+    /// True when the player can watch training/youth session at their current location.
+    pub can_watch: bool,
 }
 
 /// One routine, explained.
@@ -6328,6 +6362,8 @@ pub fn view(world: &World, career: &mut Career) -> AgendaView {
             manages: career.manages(career.club_id),
         }
     });
+    let can_watch_here = n.away.is_none()
+        && (n.place == Place::Academy || (n.place == Place::TrainingGround && !career.seat.manager));
     AgendaView {
         active: on,
         now: n,
@@ -6339,7 +6375,7 @@ pub fn view(world: &World, career: &mut Career) -> AgendaView {
         week,
         routines: career.agenda.routines.clone(),
         kinds: Kind::ALL.iter().map(|&k| KindInfo { kind: k, title: k.title(), place: k.place(), meeting: k.meeting(), notice: k.notice() }).collect(),
-        visit_factor: if career.seat.manager { 1.0 } else { visit_factor(career) },
+        visit_factor: visit_factor(career),
         visits_fortnight,
         visit_warning,
         crisis: crisis(world, career),
@@ -6364,6 +6400,7 @@ pub fn view(world: &World, career: &mut Career) -> AgendaView {
         scout_match_here,
         scouted_today,
         match_today: match_today_info,
+        can_watch: can_watch_here,
     }
 }
 

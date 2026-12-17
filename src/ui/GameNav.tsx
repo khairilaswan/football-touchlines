@@ -22,6 +22,7 @@ export interface GameNav {
   openPlayer: (id: Id) => void;
   openNpc: (who: Who) => void;
   openCompetition?: (competitionId: Id | null, intlKey?: string | null) => void;
+  openMatch?: (fixtureId: number, played?: boolean) => void;
   openChat?: (who: Who) => void;
   /** Opens a TalkKind docked side-by-side in CareerScreen (e.g. from the Transfer Room). */
   openDockedChat?: (kind: TalkKind) => void;
