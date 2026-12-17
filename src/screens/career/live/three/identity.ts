@@ -133,6 +133,8 @@ export function fitRig(mesh: T.SkinnedMesh, p: Identity, keeper: boolean) {
   const bones = mesh.skeleton.bones;
   for (const [name, value] of Object.entries(p.morphs)) mesh.morphTargetInfluences![mesh.morphTargetDictionary![name]] = value;
   bones[0].scale.setScalar(p.scale);
+  // About 7.6 heads tall, like a real adult, rather than a mascot's 6.5.
+  bones[2].scale.setScalar(0.9);
   bones[1].scale.y = p.torso;
   bones[16].scale.y = 1 / p.torso;
   const h = p.hairSize;
