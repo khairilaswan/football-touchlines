@@ -186,6 +186,7 @@ pub(super) static BLOCKS: &[Block] = &[
     crate::career::extra::awards::KNOBS::ALL,
     crate::matchsim::engine::KEEPER_DIST::ALL,
     crate::matchsim::engine::DEFEND::ALL,
+    crate::matchsim::engine::positioning::POSITIONING::ALL,
     crate::tactics::phases::KNOBS::ALL,
     crate::tactics::custom::KNOBS::ALL,
     crate::tactics::zones::KNOBS::ALL,
