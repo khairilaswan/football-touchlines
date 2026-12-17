@@ -55,10 +55,6 @@
     overflow: hidden;
   }
 
-  .youth-team-hub.is-rail:has(.v4t-root) .yth-body {
-    flex-direction: row;
-  }
-
   .v4t-root {
     flex: 1;
     min-height: 0;
@@ -383,25 +379,9 @@
   align-items: stretch;
 }
 
-.youth-team-hub.is-rail .v4t-grid {
-  grid-template-columns: 204px minmax(360px, 1fr) 438px;
-  gap: 8px;
-}
-
-.youth-team-hub.is-rail .v4t-top-strip {
-  padding: 5px 10px;
-}
-
-.youth-team-hub.is-rail .v4t-root {
-  gap: 6px;
-}
-
 @media (min-width: 1621px) {
   .v4t-grid {
     grid-template-columns: 272px minmax(520px, 1fr) 510px;
-  }
-  .youth-team-hub.is-rail .v4t-grid {
-    grid-template-columns: 244px minmax(460px, 1fr) 476px;
   }
 }
 
@@ -409,14 +389,10 @@
   .v4t-grid {
     grid-template-columns: 230px minmax(380px, 1fr) 436px;
   }
-  .youth-team-hub.is-rail .v4t-grid {
-    grid-template-columns: 196px minmax(320px, 1fr) 434px;
-  }
 }
 
 @media (max-width: 1120px) {
-  .v4t-grid,
-  .youth-team-hub.is-rail .v4t-grid {
+  .v4t-grid {
     grid-template-columns: 1fr;
     flex: none;
     height: auto;
@@ -1382,6 +1358,41 @@
 .v4t-sq-act.is-on {
   border-color: var(--v4-accent-2, #00e5ff);
   background: rgba(0, 229, 255, 0.16);
+}
+
+.v4t-sq-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 25px;
+  padding: 0 7px;
+  border-radius: 5px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--text, #f4f7fc);
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  user-select: none;
+}
+
+.v4t-sq-check input[type="checkbox"] {
+  width: 13px;
+  height: 13px;
+  margin: 0;
+  accent-color: var(--v4-accent-1, #d4ff00);
+  cursor: pointer;
+}
+
+.v4t-sq-check.is-on {
+  border-color: rgba(212, 255, 0, 0.45);
+  background: rgba(212, 255, 0, 0.1);
+}
+
+.v4t-sq-check.is-disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
 }
 
 .v4t-squad-filter-row {

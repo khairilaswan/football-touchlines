@@ -796,15 +796,20 @@ export default function TacticsV3Screen({
 
         {/* Right: Squad Selection Quick Actions */}
         <div className="v3t-top-actions">
-          <button
-            type="button"
+          <label
             className={`v3t-act-btn ${tactic.auto_select ? "active" : ""}`}
-            disabled={disabled}
-            onClick={() => onCommit({ ...tactic, auto_select: !tactic.auto_select, lineup: view.lineup, bench: view.bench })}
+            style={{ display: "inline-flex", alignItems: "center", gap: 5, cursor: disabled ? "not-allowed" : "pointer" }}
             title="Automatically pick the strongest fit eleven before each match"
           >
-            {tactic.auto_select ? "Auto Pick: ON" : "Auto Pick: OFF"}
-          </button>
+            <input
+              type="checkbox"
+              checked={tactic.auto_select}
+              disabled={disabled}
+              style={{ margin: 0, accentColor: "var(--v4-accent-1, #d4ff00)" }}
+              onChange={(e) => onCommit({ ...tactic, auto_select: e.target.checked, lineup: view.lineup, bench: view.bench })}
+            />
+            <span>Auto-pick</span>
+          </label>
           <button
             type="button"
             className="v3t-act-btn"

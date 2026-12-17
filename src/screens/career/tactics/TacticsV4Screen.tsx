@@ -1437,23 +1437,26 @@ export default function TacticsV4Screen({
                 <span className="v4t-xi-count" data-testid="v4t-xi-count">{filledXiCount}/11 XI</span>
               </div>
               <div className="v4t-squad-actions">
-                <button
-                  type="button"
+                <label
                   data-testid="v4t-auto-pick"
-                  className={`v4t-sq-act ${tactic.auto_select ? "is-on" : ""}`}
-                  disabled={disabled}
-                  onClick={() =>
-                    onCommit({
-                      ...tactic,
-                      auto_select: !tactic.auto_select,
-                      lineup: view.lineup,
-                      bench: view.bench,
-                    })
-                  }
+                  className={`v4t-sq-check ${tactic.auto_select ? "is-on" : ""} ${disabled ? "is-disabled" : ""}`}
                   title="Automatically pick the strongest fit eleven before each match"
                 >
-                  Auto: {tactic.auto_select ? "ON" : "OFF"}
-                </button>
+                  <input
+                    type="checkbox"
+                    checked={tactic.auto_select}
+                    disabled={disabled}
+                    onChange={(e) =>
+                      onCommit({
+                        ...tactic,
+                        auto_select: e.target.checked,
+                        lineup: view.lineup,
+                        bench: view.bench,
+                      })
+                    }
+                  />
+                  <span>Auto-pick</span>
+                </label>
                 <button
                   type="button"
                   data-testid="v4t-quick-pick"

@@ -1831,7 +1831,7 @@ fn page_u18(world: &World, career: &Career) -> Page {
     if can {
         fix_tab.push(crate::career::pages::actions(
             "Matchday Controls",
-            vec![act(if attending { "Attending next U18 match ✓" } else { "Attend next U18 match" }, "toggle_team_attend").arg("team", "u18")],
+            vec![act("Attend next U18 match", "toggle_team_attend").arg("team", "u18").arg("checked", attending)],
         ));
     }
     fix_tab.push(table("Upcoming U18 Fixtures", &["Date", "", "Opponent", "Competition"], upcoming_rows, "No upcoming U18 fixtures."));
@@ -1996,7 +1996,7 @@ fn page_u21(world: &World, career: &Career) -> Page {
     if can {
         fix_tab.push(crate::career::pages::actions(
             "Matchday Controls",
-            vec![act(if cfg.attend_next { "Attending next U21 match ✓" } else { "Attend next U21 match" }, "toggle_team_attend").arg("team", "u21")],
+            vec![act("Attend next U21 match", "toggle_team_attend").arg("team", "u21").arg("checked", cfg.attend_next)],
         ));
     }
     fix_tab.push(table("Upcoming U21 Fixtures", &["Date", "", "Opponent", "Competition"], upcoming_rows, "No upcoming U21 fixtures."));

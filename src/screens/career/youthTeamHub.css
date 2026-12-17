@@ -1,8 +1,7 @@
 /* =====================================================================
    Youth Team Hub (U21 / Reserves & U18 Squad) — Broadcast V4
-   Supports Option A (Inline Segmented Header + Underline Sub-tabs) and
-   Option B (Slim Left Sub-nav Rail), uniform Broadcast V4 checkboxes,
-   and the 2-column U21/U18 Fixtures & Table Match Hub.
+   Inline Segmented Header + Underline Sub-tabs (Option A), uniform
+   Broadcast V4 checkboxes, and the 2-column Fixtures & Table Match Hub.
    ===================================================================== */
 
 .youth-team-hub {
@@ -142,7 +141,7 @@
   border: 1px solid rgba(199, 255, 26, 0.25);
 }
 
-/* ==================== OPTION B: SLIM LEFT SUB-NAV RAIL ==================== */
+/* ==================== WORKSPACE CONTAINER ==================== */
 .yth-body {
   display: flex;
   flex-direction: column;
@@ -150,103 +149,6 @@
   min-width: 0;
   min-height: 0;
   flex: 1;
-}
-
-.youth-team-hub.is-rail .yth-body {
-  flex-direction: row;
-  align-items: stretch;
-  gap: 10px;
-}
-
-.yth-rail {
-  flex: 0 0 172px;
-  width: 172px;
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  padding: 11px 9px;
-  border-radius: 10px;
-  background: var(--v4-glass-strong, rgba(12, 17, 30, 0.9));
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  backdrop-filter: blur(12px);
-  align-self: stretch;
-}
-
-.yth-rail-head {
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-  padding: 2px 6px 10px;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.09);
-}
-
-.yth-rail-nav {
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-}
-
-.yth-rail-btn {
-  appearance: none;
-  border: 1px solid transparent;
-  background: transparent;
-  color: var(--muted, #9aa7c0);
-  font-size: 12.5px;
-  font-weight: 700;
-  padding: 8px 10px;
-  border-radius: 7px;
-  text-align: left;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  cursor: pointer;
-  transition: background 0.14s ease, color 0.14s ease, border-color 0.14s ease;
-}
-
-.yth-rail-btn:hover {
-  background: rgba(255, 255, 255, 0.06);
-  color: #ffffff;
-}
-
-.yth-rail-btn.active {
-  background: rgba(199, 255, 26, 0.14);
-  border-color: rgba(199, 255, 26, 0.42);
-  color: var(--v4-accent-1, #c7ff1a);
-}
-
-.yth-rail-section {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding: 10px 6px 2px;
-  border-top: 1px solid rgba(255, 255, 255, 0.09);
-  margin-top: auto;
-}
-
-.yth-rail-sec-lbl {
-  font-size: 10px;
-  font-weight: 800;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  color: var(--muted, #8e9cb8);
-}
-
-.yth-rail-checks {
-  display: flex;
-  flex-direction: column;
-  gap: 9px;
-}
-
-.yth-rail-checks .yth-check {
-  white-space: normal;
-  align-items: flex-start;
-  line-height: 1.28;
-  font-size: 11.5px;
-}
-
-.yth-rail-checks .yth-check input[type="checkbox"] {
-  margin-top: 1px;
 }
 
 .yth-workspace {
@@ -646,42 +548,4 @@
   text-align: right;
   font-weight: 800;
   color: var(--v4-accent-1, #c7ff1a);
-}
-
-/* Live Option A vs B Preview Banner (used in browser preview only) */
-.yth-preview-banner {
-  flex: 0 0 auto;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  flex-wrap: wrap;
-  padding: 8px 14px;
-  border-radius: 10px;
-  background: linear-gradient(90deg, rgba(20, 29, 52, 0.94), rgba(14, 18, 34, 0.94));
-  border: 1px solid rgba(199, 255, 26, 0.34);
-  margin-bottom: 8px;
-}
-
-.yth-preview-banner-info {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.yth-preview-banner-info strong {
-  font-size: 12.5px;
-  color: #ffffff;
-}
-
-.yth-preview-banner-info span {
-  font-size: 11.5px;
-  color: var(--muted, #9aa7c0);
-}
-
-.yth-preview-controls {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  flex-wrap: wrap;
 }

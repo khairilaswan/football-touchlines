@@ -650,7 +650,7 @@ export default function V4GamePreview({ onBackToThemeLab }: { onBackToThemeLab: 
 
   const previewNavItems = useMemo(
     () => [
-      { key: "u21nav", label: "U21/U18 Preview", active: previewMode === "u21nav", run: () => { setTab("tactics"); setPreviewMode("u21nav"); } },
+      { key: "u21nav", label: "U21 / U18 Hub", active: previewMode === "u21nav", run: () => { setTab("tactics"); setPreviewMode("u21nav"); } },
       { key: "home", label: "Portal", active: previewMode === "portal" && tab === "home", run: () => { setTab("home"); setPreviewMode("portal"); } },
       { key: "location", label: "Location", active: previewMode === "location", run: () => { setTab("location"); setPreviewMode("location"); } },
       { key: "tactics", label: "Tactics", active: previewMode === "tactics", run: () => { setTab("tactics"); setTacticsSubTab("overview"); setPreviewMode("tactics"); } },
