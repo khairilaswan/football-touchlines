@@ -88,6 +88,9 @@ fn r(rng: &mut Rng, mean: f64, sd: f64) -> u8 {
 pub const DATABASE_VERSION: &str = "2";
 
 pub fn fill_world(world: &mut World) {
+    // The first fill of a world (generation or import) stamps the version;
+    // later fills (every load) only fill what is missing.
+    let first_fill = world.meta.provenance.database_version.is_empty();
     world.meta.provenance.database_version = DATABASE_VERSION.into();
     if world.meta.provenance.source.is_empty() {
         world.meta.provenance.source = if world.meta.edited { "Generator, edited".into() } else { "Generator".into() };
@@ -96,7 +99,7 @@ pub fn fill_world(world: &mut World) {
     fill_places(world);
     fill_clubs(world);
     fill_competitions(world);
-    fill_people(world);
+    fill_people(world, first_fill);
     depth::fill(world);
 }
 
@@ -356,7 +359,7 @@ fn fill_competitions(world: &mut World) {
 
 // ---------------------------------------------------------------- people
 
-fn fill_people(world: &mut World) {
+fn fill_people(world: &mut World, first_fill: bool) {
     let cities = birth_cities(world);
     let today = world.today();
     let seed = world.meta.seed;
@@ -373,7 +376,11 @@ fn fill_people(world: &mut World) {
         if p.person.identity.birthplace.is_none() {
             p.person.identity.birthplace = birthplace(&mut rng, &p.person.nationality);
         }
-        if p.caps > 0 && p.person.identity.international_nation.is_none() {
+        // A player who arrives with caps (a fresh import or a generated
+        // world) is tied to the nation he has played for. Only on the world's
+        // first fill: caps won later in friendlies deliberately leave him
+        // free (intl/play.rs), and loading a save must not tie him.
+        if first_fill && p.caps > 0 && p.person.identity.international_nation.is_none() {
             p.person.identity.international_nation = Some(p.person.nationality.clone());
         }
         if p.record.trained_in.is_some() {

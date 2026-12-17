@@ -31,6 +31,22 @@ pub fn prepare(world: &mut World, career: &mut Career, pack: &Pack) -> Prepared 
     out
 }
 
+/// What a loaded save still needs: the owner record named after the player
+/// and, for saves from before clubs had boards, a board. Nothing else: the
+/// academy is filled when a career starts, so reloading never brings in new
+/// youngsters, and a board that has lost members is not refilled by a load.
+pub fn prepare_loaded(world: &mut World, career: &mut Career, pack: &Pack) -> Prepared {
+    let mut out = Prepared::default();
+    if !career.seat.at_club() || career.seat.person.is_some() || career.sacked {
+        return out;
+    }
+    out.owner_renamed = sync_owner(world, career);
+    if world.club_board(career.club_id).next().is_none() {
+        out.board = fill_board(world, career, pack);
+    }
+    out
+}
+
 /// When the player owns the club, the club's owner record is the player:
 /// it takes the player's name, birthday and nationality, so Club Info, Club
 /// business and everyone in the game name the player as the owner. Returns

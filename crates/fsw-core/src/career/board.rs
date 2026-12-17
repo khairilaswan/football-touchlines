@@ -266,9 +266,28 @@ fn confidence(career: &Career) -> f32 {
     career.clubs.get(&career.club_id).map(|c| c.board_confidence).unwrap_or(50.0)
 }
 
-fn nudge(career: &mut Career, delta: f32) {
-    if let Some(cs) = career.clubs.get_mut(&career.club_id) {
-        cs.board_confidence = (cs.board_confidence + delta).clamp(0.0, 100.0);
+/// Moves the career club's confidence; returns how far it actually moved
+/// (it stays within 0 to 100).
+fn nudge(career: &mut Career, delta: f32) -> f32 {
+    let club = career.club_id;
+    shift(career, club, delta)
+}
+
+fn shift(career: &mut Career, club: Id, delta: f32) -> f32 {
+    let Some(cs) = career.clubs.get_mut(&club) else { return 0.0 };
+    let before = cs.board_confidence;
+    cs.board_confidence = (before + delta).clamp(0.0, 100.0);
+    cs.board_confidence - before
+}
+
+/// Moves any club's board confidence. A move at the career club is written
+/// to the board's ledger with its source, so the player can always see why
+/// the board feels as it does. Every change to confidence goes through here
+/// or `record_confidence`.
+pub fn shift_confidence(career: &mut Career, club: Id, delta: f32, source: impl Into<String>) {
+    let moved = shift(career, club, delta);
+    if club == career.club_id && career.seat.at_club() {
+        log_confidence(career, moved, source);
     }
 }
 
@@ -288,8 +307,8 @@ pub fn log_confidence(career: &mut Career, delta: f32, source: impl Into<String>
 
 /// Applies a board confidence delta to the career club and records its source in the ledger.
 pub fn record_confidence(career: &mut Career, delta: f32, source: impl Into<String>) {
-    nudge(career, delta);
-    log_confidence(career, delta, source);
+    let moved = nudge(career, delta);
+    log_confidence(career, moved, source);
 }
 
 fn note(career: &mut Career, text: impl Into<String>, tone: &str) {
@@ -926,6 +945,23 @@ fn security(world: &mut World, career: &mut Career) {
         }
         if left == 0 && played == 0 {
             career.board.ultimatum = None;
+        } else {
+            // The board keeps its word: while the ultimatum can still be met,
+            // it waits for the games it asked for rather than sacking on
+            // confidence alone. Once the target is out of reach it acts.
+            let remaining = u.matches.saturating_sub(played).min(left);
+            if u16::from(points) + 3 * u16::from(remaining) < u16::from(u.points_needed) {
+                career.board.ultimatum = None;
+                dismiss(
+                    world,
+                    career,
+                    &format!(
+                        "The board asked for {} points from {} league games. With {points} from {played} and {remaining} to play, the target can no longer be met.",
+                        u.points_needed, u.matches
+                    ),
+                );
+            }
+            return;
         }
     }
 
@@ -1032,7 +1068,7 @@ fn ultimatum_progress(world: &World, career: &Career, u: &Ultimatum) -> (u8, u8,
     (played, points, left)
 }
 
-/// Ends the player's job: the career is over.
+/// Ends the player's job at the club. The career goes on in the job market.
 fn dismiss(world: &mut World, career: &mut Career, reason: &str) {
     if career.sacked {
         return;
@@ -1552,7 +1588,7 @@ pub fn view(world: &World, career: &Career) -> BoardView {
         "none"
     };
     let security_text = match (judged, career.board.stage) {
-        _ if career.sacked => "You have been dismissed. This career is over.".to_string(),
+        _ if career.sacked => "You have been dismissed. You can apply for other jobs from the job market.".to_string(),
         ("you", Stage::Ultimatum) => "The board has given you an ultimatum. The next league results decide your job.".into(),
         ("you", Stage::Warned) => format!("You have had a formal warning. Get confidence back above {:.0}% to lift it.", t.3),
         ("you", _) if c < t.0 => "The board is losing patience. A formal warning is close.".into(),

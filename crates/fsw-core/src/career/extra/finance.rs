@@ -303,8 +303,10 @@ pub fn check_insolvency(world: &mut World, career: &mut Career) {
         restructured.push((c.id, c.name.clone(), c.tier, written_off, target));
     }
     for (club, name, tier, written_off, new_balance) in restructured {
-        let entry = career.extra.fairplay.deductions.entry(club).or_insert(0);
-        *entry = (*entry).max(9).min(12);
+        // Administration costs at least 9 points next season; a bigger
+        // deduction already handed down by the financial rules stands.
+        let entry = career.extra.fairplay.next_deductions.entry(club).or_insert(0);
+        *entry = (*entry).max(9);
         let until = Date::new(year + 1, 12, 31);
         if at_club && club == me {
             career.extra.fairplay.embargo_until = Some(career.extra.fairplay.embargo_until.map(|d| d.max(until)).unwrap_or(until));
@@ -317,7 +319,7 @@ pub fn check_insolvency(world: &mut World, career: &mut Career) {
                     "Mounting debt forced {name} into a creditors' voluntary arrangement. {} of debt has been restructured (new balance {}), transfer spending is frozen until {until}, and the club will start next season on -{} points.",
                     market::money(written_off),
                     market::money(new_balance),
-                    career.extra.fairplay.deductions[&club],
+                    career.extra.fairplay.next_deductions[&club],
                 ),
             );
             crate::career::news::club_story(
@@ -327,7 +329,7 @@ pub fn check_insolvency(world: &mut World, career: &mut Career) {
                 &format!("{name} enter administration"),
                 &format!(
                     "{name} have completed a debt restructuring after severe losses, taking a {}-point deduction for next season and a transfer fee freeze.",
-                    career.extra.fairplay.deductions[&club]
+                    career.extra.fairplay.next_deductions[&club]
                 ),
                 92,
             );
@@ -345,7 +347,7 @@ pub fn check_insolvency(world: &mut World, career: &mut Career) {
                     &format!("{name} enter administration"),
                     &format!(
                         "{name} have restructured their debts via administration and will start next season with a {}-point deduction.",
-                        career.extra.fairplay.deductions[&club]
+                        career.extra.fairplay.next_deductions[&club]
                     ),
                     82,
                 );

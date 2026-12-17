@@ -179,6 +179,9 @@ fn breaking_the_financial_rules_brings_rising_sanctions() {
     assert!(fairplay::signing_check(&c, 1_000).is_err() && fairplay::signing_check(&c, 0).is_ok());
     breach(&mut c);
     fairplay::season_end(&mut world, &mut c);
+    assert_eq!(fairplay::next_deduction(&c, club), 3);
+    assert_eq!(fairplay::deduction(&c, club), 0, "next season's deduction leaves this season's table alone");
+    fairplay::start_new_season(&mut c);
     assert_eq!(fairplay::deduction(&c, club), 3);
     let comp = world.club(club).unwrap().competition_id;
     let row = c.table(comp).into_iter().find(|r| r.club_id == club).unwrap();

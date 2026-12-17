@@ -239,15 +239,20 @@ pub fn set_auto_renew(career: &mut Career, on: bool) -> Result<(), String> {
     Ok(())
 }
 
-/// Run whenever a game is loaded or started: clubs with empty staff jobs
-/// get new random people in them (core jobs by tier, specialists by
+/// Run when a career starts (and once for a save from before this existed):
+/// clubs with empty staff jobs get new random people in them (core jobs by tier, specialists by
 /// stature, so small clubs still leave most specialist jobs empty), and the
 /// unattached pool is restocked. The player's own club is filled only the
 /// first time, so jobs the player leaves empty stay empty, and it never gets
 /// a new manager.
 pub fn catch_up(world: &mut World, career: &mut Career, pack: &crate::pack::Pack) {
     let own = career.club_id;
-    let first = !career.staffing.populated && career.seat.at_club();
+    if career.staffing.populated {
+        // Filled when the career began (other clubs refill their jobs each
+        // month as the game runs): loading a save changes nothing here.
+        return;
+    }
+    let first = career.seat.at_club();
     career.staffing.populated = true;
     let before = world.staff.iter().map(|s| s.id).max().unwrap_or(0);
     // The player's club is skipped here and filled below without a manager.

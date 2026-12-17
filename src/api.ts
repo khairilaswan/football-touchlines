@@ -102,6 +102,8 @@ export const inDesktop = typeof window !== "undefined" && "__TAURI_INTERNALS__" 
 export const api = {
   generateWorld: (seed: number | null) => invoke<WorldSummary>("generate_world", { seed }),
   loadMainDatabase: () => invoke<WorldSummary>("load_main_database"),
+  /** The world already loaded in the game (after the window is reloaded). */
+  worldSummary: () => invoke<WorldSummary>("world_summary"),
   listSaves: () => invoke<SaveInfo[]>("list_saves"),
   loadSave: (path: string) => invoke<Loaded>("load_save", { path }),
   competitions: () => invoke<CompetitionRow[]>("competitions"),

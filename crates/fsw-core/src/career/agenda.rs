@@ -4051,9 +4051,8 @@ fn watch_live_match(world: &World, career: &mut Career, fx: &super::Fixture) -> 
 }
 
 fn do_club_event(world: &World, career: &mut Career) -> String {
-    if let Some(cs) = career.clubs.get_mut(&career.club_id) {
-        cs.board_confidence = (cs.board_confidence + 1.2).clamp(0.0, 100.0);
-    }
+    let club = career.club_id;
+    crate::career::board::shift_confidence(career, club, 1.2, "Attended a club event");
     if !career.seat.owner {
         if let Some(c) = world.club(career.club_id) {
             relations::adjust(career, Who::Owner(c.owner_id), Who::User, 1, 2, 0);
@@ -4069,9 +4068,8 @@ fn do_media_spot(world: &World, career: &mut Career, e: &Entry) -> String {
     if let Some(&jid) = crate::talk::whereabouts::club_press_pack(world, career).first() {
         relations::adjust(career, Who::Journalist(jid), Who::User, 2, 2, 0);
     }
-    if let Some(cs) = career.clubs.get_mut(&career.club_id) {
-        cs.board_confidence = (cs.board_confidence + 0.6).clamp(0.0, 100.0);
-    }
+    let club = career.club_id;
+    crate::career::board::shift_confidence(career, club, 0.6, "A media appearance");
     if e.routine_key.as_deref() == Some("press_tunnel") {
         let opp = e
             .fixture
@@ -4635,9 +4633,8 @@ fn run_meeting(world: &mut World, career: &mut Career, e: &Entry, topic: Topic, 
                         _ => 0.5 * f,
                     };
                     if !career.seat.owner {
-                        if let Some(cs) = career.clubs.get_mut(&career.club_id) {
-                            cs.board_confidence = (cs.board_confidence + delta).clamp(0.0, 100.0);
-                        }
+                        let club = career.club_id;
+                        crate::career::board::shift_confidence(career, club, delta, "A board meeting");
                     }
                     for &s in &staff {
                         relations::adjust(career, Who::Staff(s), Who::User, k(1.0), k(1.0), 0);

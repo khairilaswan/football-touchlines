@@ -502,12 +502,20 @@ pub(super) fn rollover(world: &mut World, career: &mut Career, pack: &Pack) {
     }
     career.market.ai_refused.clear();
     super::staffing::rollover(world, career);
+    // Staff whose contracts ran out at other clubs sign again, for one to
+    // three years rather than all on one-year rolling deals. (At the
+    // player's club the auto-renew setting decided, above; with it on they
+    // stay for a year.)
+    let mut staff_rng = rng.fork("staff-contracts");
     for s in world.staff.iter_mut() {
-        if let Some(c) = s.contract.as_mut() {
-            if c.expires < today {
-                c.expires = crate::date::Date::new(today.year + 1, 6, 30);
-            }
+        let own = s.club_id == Some(user);
+        let board = s.role.is_board();
+        let Some(c) = s.contract.as_mut() else { continue };
+        if c.expires >= today {
+            continue;
         }
+        let years = if own || board { 1 } else { staff_rng.range_u32(1, 3) as i32 };
+        c.expires = crate::date::Date::new(today.year + years, 6, 30);
     }
     if !user_options.is_empty() {
         career.message("Club secretary", "Contract options", user_options.join("\n"));
@@ -624,6 +632,8 @@ pub(super) fn rollover(world: &mut World, career: &mut Career, pack: &Pack) {
     let mut graduates_user = Vec::new();
     let mut u21_grads_user = Vec::new();
     let mut reserve_promoted_user = Vec::new();
+    // The player's academy youngsters the coaches would not have kept.
+    let mut not_kept_user = Vec::new();
     for p in world.players.iter_mut() {
         let Some(club) = p.club_id else { continue };
         let age = p.person.birth_date.age_on(today);
@@ -638,7 +648,8 @@ pub(super) fn rollover(world: &mut World, career: &mut Career, pack: &Pack) {
                 }
                 if let Some(c) = p.contract.as_mut() {
                     c.wage_weekly = c.wage_weekly.max(wage_for(tier, p.ability) / 2);
-                    c.expires = crate::date::Date::new(today.year + 1, 6, 30);
+                    // A first pro deal runs at least a year; a longer one stands.
+                    c.expires = c.expires.max(crate::date::Date::new(today.year + 1, 6, 30));
                 }
                 if club == user {
                     graduates_user.push(p.person.full_name());
@@ -647,11 +658,17 @@ pub(super) fn rollover(world: &mut World, career: &mut Career, pack: &Pack) {
                 p.squad = SquadRole::Reserve;
                 if let Some(c) = p.contract.as_mut() {
                     c.wage_weekly = c.wage_weekly.max(wage_for(tier, p.ability) / 3);
-                    c.expires = crate::date::Date::new(today.year + 2, 6, 30);
+                    c.expires = c.expires.max(crate::date::Date::new(today.year + 2, 6, 30));
                 }
                 if club == user {
                     u21_grads_user.push(p.person.full_name());
                 }
+            } else if club == user {
+                // The player's own academy: the decision is the player's. He
+                // moves up with the contract he has and runs it out unless
+                // he is let go from the academy screen.
+                p.squad = if has_res { SquadRole::Reserve } else { SquadRole::Senior };
+                not_kept_user.push(p.person.full_name());
             } else {
                 p.club_id = None;
                 p.contract = None;
@@ -683,6 +700,17 @@ pub(super) fn rollover(world: &mut World, career: &mut Career, pack: &Pack) {
             parts.push(format!("Moved up to U21 / Reserves at nineteen: {}.", u21_grads_user.join(", ")));
         }
         career.message(&from, "Academy graduates", parts.join(" "));
+    }
+    if !not_kept_user.is_empty() {
+        let from = super::academy::head(world, career, user).map(|s| s.person.full_name()).unwrap_or_else(|| "Youth coach".into());
+        career.message(
+            &from,
+            "Academy leavers to decide on",
+            format!(
+                "These nineteen-year-olds are not at the level we would normally offer a deal to: {}. They have moved up on the contracts they have. Release them from the squad screen if you do not want to keep them, or give them a chance or a loan.",
+                not_kept_user.join(", ")
+            ),
+        );
     }
     if !reserve_promoted_user.is_empty() {
         career.message(

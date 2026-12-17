@@ -10,6 +10,7 @@ import "./ui/theme-v4.css";
 import { applyPrefs, loadPrefs, savePrefs } from "./ui/prefs";
 import { initDisplayController } from "./ui/displayController";
 import Tooltips from "./ui/Tooltips";
+import ErrorBoundary from "./ui/ErrorBoundary";
 import DownloadsCard from "./ui/DownloadsCard";
 import { initPerfInstrumentation } from "./speed/perf";
 import PerfOverlay from "./speed/PerfOverlay";
@@ -25,7 +26,9 @@ initDisplayController(initialPrefs.uiZoom, initialPrefs.displayMode, (patch) => 
 
 ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
   <React.StrictMode>
-    <App />
+    <ErrorBoundary scope="app">
+      <App />
+    </ErrorBoundary>
     <Tooltips />
     <DownloadsCard />
     <PerfOverlay />

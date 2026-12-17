@@ -2273,6 +2273,9 @@ fn end_day(world: &mut World, career: &mut Career, pack: &Pack) -> Option<i32> {
     }
     if today.day == 1 {
         span("monthly", || {
+            // Other clubs fill staff jobs left empty (staff poached, retired
+            // or moved on) during the season, not only when a game is loaded.
+            crate::worldgen::top_up_staff(pack, world, world.meta.seed, Some(career.club_id));
             repay_loans(world, career);
             monthly_board(world, career);
             chronicle::fan_mood(world, career);
@@ -2291,6 +2294,9 @@ fn end_day(world: &mut World, career: &mut Career, pack: &Pack) -> Option<i32> {
             archive::season_end(career);
             board::grade_season(world, career);
             season_end::rollover(world, career, pack);
+            // Next season's points deductions start to count only now that
+            // this season's final tables are settled.
+            extra::fairplay::start_new_season(career);
         });
         return Some(year);
     }

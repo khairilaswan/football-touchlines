@@ -573,9 +573,9 @@ fn complete_takeover(world: &mut World, career: &mut Career, bid: &Bid) {
     if let Some(c) = world.clubs.iter_mut().find(|c| c.id == club) {
         c.owner_id = id;
     }
-    if let Some(cs) = career.clubs.get_mut(&club) {
-        // A new owner starts from a neutral view of the manager.
-        cs.board_confidence = (cs.board_confidence + 55.0) / 2.0;
+    // A new owner starts from a neutral view of the manager.
+    if let Some(conf) = career.clubs.get(&club).map(|cs| cs.board_confidence) {
+        crate::career::board::shift_confidence(career, club, (55.0 - conf) / 2.0, "A new owner took over");
     }
     career.extra.clubhouse.vision.clear();
     career.extra.clubhouse.takeovers.push((career.date, format!("{name} ({}) bought the club from {}", bid.name, old.person.full_name())));

@@ -281,9 +281,7 @@ pub fn season_end(world: &World, career: &mut Career) {
         career.extra.clubhouse.vision_past.drain(0..n);
     }
     if !lines.is_empty() && !career.seat.owner {
-        if let Some(cs) = career.clubs.get_mut(&club) {
-            cs.board_confidence = (cs.board_confidence + delta).clamp(0.0, 100.0);
-        }
+        crate::career::board::shift_confidence(career, club, delta, "The club's philosophy last season");
         career.message("Board", "The club's philosophy this season", lines.join("\n"));
     }
 }
@@ -342,9 +340,8 @@ pub fn new_season(world: &World, career: &mut Career) {
     career.extra.vision.goals = out;
     if !lines.is_empty() {
         if !career.seat.owner {
-            if let Some(cs) = career.clubs.get_mut(&career.club_id) {
-                cs.board_confidence = (cs.board_confidence + delta).clamp(0.0, 100.0);
-            }
+            let club = career.club_id;
+            crate::career::board::shift_confidence(career, club, delta, "Season goals reviewed");
         }
         career.message("Board", "The long-term plan", lines.join("\n"));
     }
@@ -638,9 +635,7 @@ pub fn run(world: &mut World, career: &mut Career, command: &str, args: &Value) 
                     if command == "ask_drop" { format!("\"{}\" is dropped.", a.title()) } else { format!("\"{}\" is added.", a.title()) }
                 ))
             } else {
-                if let Some(cs) = career.clubs.get_mut(&club) {
-                    cs.board_confidence = (cs.board_confidence - CHANGE_REFUSED()).clamp(0.0, 100.0);
-                }
+                crate::career::board::shift_confidence(career, club, -CHANGE_REFUSED(), "Asked to change the club's philosophy");
                 Ok("The board says no: it wants to see more from you before changing what the club stands for.".into())
             }
         }

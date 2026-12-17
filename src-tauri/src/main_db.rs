@@ -218,7 +218,17 @@ fn file_fingerprint(path: &Path) -> Result<String, String> {
         }
     }
 
-    Ok(format!("v1:{len}:{}:{}:{hash:016x}", mtime.0, mtime.1))
+    // The import code's own fingerprint (see build.rs) and the save format:
+    // after a game update that changes how the pack is read, the old parse
+    // is not served again.
+    Ok(format!(
+        "v2:{len}:{}:{}:{hash:016x}:{}:{}:{}",
+        mtime.0,
+        mtime.1,
+        env!("FSW_IMPORT_HASH"),
+        fsw_core::db::SCHEMA_VERSION,
+        fsw_core::database::DATABASE_VERSION
+    ))
 }
 
 /// Loads the main 2026/27 game database from `main-database26-27.rar`, assigns
@@ -257,10 +267,14 @@ pub(crate) async fn load_main_database(
                 let text = extract_json_from_rar(&rar_path)?;
                 let (w, _warnings) = editor::import_json(&text, &pack)?;
                 // Cache the parsed world so subsequent new games start quickly.
+                // The first game is read back from the cache too, so every
+                // game from this pack starts from exactly the same world.
                 if db::save_world(&cache_fsw, &w).is_ok() {
                     let _ = std::fs::write(&cache_sig, &sig);
+                    db::load_world(&cache_fsw).unwrap_or(w)
+                } else {
+                    w
                 }
-                w
             }
         };
 
