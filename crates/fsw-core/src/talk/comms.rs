@@ -816,10 +816,29 @@ pub(crate) fn raise(world: &World, career: &mut Career, a: super::initiative::As
         return false;
     }
     let from = a.from;
+    let today = career.date;
+    // One open request per person: asking again, or turning up at the
+    // door, moves the open one on instead of adding another to the inbox.
+    if let Some(r) = career.talk.comms.requests.iter_mut().find(|r| r.from == from && r.answered.is_none() && r.expires >= today) {
+        let first_knock = a.walk_in && !r.walk_in;
+        r.subject = a.subject;
+        r.reason = a.reason.clone();
+        r.key = key;
+        r.urgent |= a.urgent;
+        r.walk_in |= a.walk_in;
+        r.pressed = r.pressed.max(a.pressed).max(1);
+        r.expires = r.expires.max(today.add_days(a.days));
+        r.method = a.method;
+        if first_knock {
+            let from_name = r.from_name.clone();
+            let reason = a.reason.trim_start_matches("Came to your office: ").to_string();
+            career.message(&from_name, "At your door", format!("{from_name} came to your office: {reason}"));
+        }
+        return true;
+    }
     let id = career.talk.comms.next_request;
     career.talk.comms.next_request += 1;
     let from_name = name(world, career, from);
-    let today = career.date;
     career.talk.comms.requests.push(Request {
         id,
         from,

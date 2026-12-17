@@ -70,6 +70,11 @@ pub struct FairPlay {
     /// Points taken off this season: club to points.
     #[serde(default)]
     pub deductions: BTreeMap<Id, u16>,
+    /// Points to be taken off next season, decided at this season's end.
+    /// They move into `deductions` once the final tables are settled, so a
+    /// sanction for next season never changes this season's table.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub next_deductions: BTreeMap<Id, u16>,
     /// The month of the last in-season warning.
     #[serde(default)]
     pub warned: i32,
@@ -224,6 +229,18 @@ pub fn deduction(career: &Career, club: Id) -> u16 {
     career.extra.fairplay.deductions.get(&club).copied().unwrap_or(0)
 }
 
+/// Points to come off next season (decided at this season's end).
+pub fn next_deduction(career: &Career, club: Id) -> u16 {
+    career.extra.fairplay.next_deductions.get(&club).copied().unwrap_or(0)
+}
+
+/// The new season starts: last season's deductions are done with, and the
+/// ones decided at its end now count.
+pub fn start_new_season(career: &mut Career) {
+    let fp = &mut career.extra.fairplay;
+    fp.deductions = std::mem::take(&mut fp.next_deductions);
+}
+
 /// A warning once a month while the club is on course to break the rules.
 pub fn monthly(world: &World, career: &mut Career) {
     if !career.seat.at_club() || career.sacked {
@@ -271,7 +288,7 @@ fn is_cash_safe(balance: i64, rev: i64, ls: i64, al: i64) -> bool {
 
 /// The end-of-season judgement, made before the ledgers are cleared.
 pub fn season_end(world: &mut World, career: &mut Career) {
-    career.extra.fairplay.deductions.clear();
+    career.extra.fairplay.next_deductions.clear();
     let year = career.season.year;
     let user_club = if career.seat.at_club() { Some(career.club_id) } else { None };
     let user_comp = user_club.and_then(|id| world.club(id)).map(|c| c.competition_id);
@@ -303,7 +320,7 @@ pub fn season_end(world: &mut World, career: &mut Career) {
                 career.extra.fairplay.embargo_until = Some(career.extra.fairplay.embargo_until.map(|d| d.max(until)).unwrap_or(until));
             }
             if pts > 0 {
-                career.extra.fairplay.deductions.insert(club, pts);
+                career.extra.fairplay.next_deductions.insert(club, pts);
             }
             sanction = sanction_text(fine, emb, pts);
             if let Some(c) = world.clubs.iter_mut().find(|c| c.id == club) {
@@ -395,7 +412,7 @@ pub fn season_end(world: &mut World, career: &mut Career) {
             career.extra.fairplay.embargoes.insert(club, prev.map(|d| d.max(until)).unwrap_or(until));
         }
         if pts > 0 {
-            career.extra.fairplay.deductions.insert(club, pts);
+            career.extra.fairplay.next_deductions.insert(club, pts);
         }
         if emb.is_some() || pts > 0 {
             let sanction = sanction_text(fine, emb, pts);
@@ -466,6 +483,10 @@ pub fn page(world: &World, career: &Career) -> Page {
     let ded = deduction(career, club);
     if ded > 0 {
         first.push(toned(format!("{ded} points have been deducted this season."), "bad"));
+    }
+    let next = next_deduction(career, club);
+    if next > 0 {
+        first.push(toned(format!("{next} points will be deducted next season."), "bad"));
     }
     first.push(facts(
         "Sanctions",

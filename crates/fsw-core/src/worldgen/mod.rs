@@ -218,6 +218,8 @@ pub fn generate(pack: &Pack, seed: u64) -> World {
     world.competitions = competitions;
     players::generate_players(&mut g, &mut world);
     others::generate_staff(&mut g, &mut world);
+    // Wages in each nation's football money (before budgets are set from them).
+    crate::career::economy::localise_new_contracts(&mut world, 0, 0);
     clubs::set_finances(&mut g, &mut world);
     others::generate_officials_and_media(&mut g, &mut world);
     others::assign_agents(&mut g, &mut world);
@@ -324,6 +326,7 @@ pub fn top_up_staff(pack: &Pack, world: &mut World, seed: u64, skip: Option<Id>)
     let (players_from, staff_from) = crate::tidy::next_ids(world);
     let out = others::top_up_staff(&mut g, world, seed, skip);
     crate::tidy::localise_new_people(world, players_from, staff_from);
+    crate::career::economy::localise_new_contracts(world, players_from, staff_from);
     if out.hired + out.free_agents > 0 {
         crate::attrs::fill_world(world);
         crate::database::fill_world(world);
@@ -338,6 +341,7 @@ pub fn top_up_club(pack: &Pack, world: &mut World, seed: u64, club_id: Id, manag
     let (players_from, staff_from) = crate::tidy::next_ids(world);
     let n = others::top_up_club(&mut g, world, seed, club_id, manager);
     crate::tidy::localise_new_people(world, players_from, staff_from);
+    crate::career::economy::localise_new_contracts(world, players_from, staff_from);
     if n > 0 {
         crate::attrs::fill_world(world);
         crate::database::fill_world(world);
@@ -353,6 +357,7 @@ pub fn top_up_board(pack: &Pack, world: &mut World, seed: u64, club_id: Id) -> V
     let (players_from, staff_from) = crate::tidy::next_ids(world);
     let added = others::top_up_board(&mut g, world, seed, club_id);
     crate::tidy::localise_new_people(world, players_from, staff_from);
+    crate::career::economy::localise_new_contracts(world, players_from, staff_from);
     if !added.is_empty() {
         crate::attrs::fill_world(world);
         crate::database::fill_world(world);

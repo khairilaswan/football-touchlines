@@ -554,9 +554,8 @@ fn board(career: &mut Career, x: f64, out: &mut Vec<String>) {
     if x == 0.0 {
         return;
     }
-    if let Some(cs) = career.clubs.get_mut(&career.club_id) {
-        cs.board_confidence = (cs.board_confidence + x as f32).clamp(0.0, 100.0);
-    }
+    let club = career.club_id;
+    crate::career::board::shift_confidence(career, club, x as f32, "Your Kickfeed post");
     out.push(if x > 0.0 { "The board approved.".into() } else { "The board did not enjoy reading that.".into() });
 }
 

@@ -1,3 +1,4 @@
+import ErrorBoundary from "../../ui/ErrorBoundary";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, money, niceDate, ordinal } from "../../api";
 import { perf } from "../../speed/perf";
@@ -472,8 +473,8 @@ export default function CareerScreen({
 
   const exit = () =>
     guard("Saving…", async () => {
-      if (!over) await api.saveCareer();
-      await api.closeCareer();
+      // A finished career is closed without writing over its last save.
+      await api.closeCareer(!over);
       onExit();
     });
 
@@ -1302,6 +1303,15 @@ export default function CareerScreen({
             <div className={`child-tabs-slot ${isV3Topbar ? "v3-screen-tabs" : ""}`} ref={setTabSlot} />
           )}
           <div className="career-content-inner">
+            <ErrorBoundary
+              scope="pane"
+              resetLabel="Back to the home screen"
+              resetKey={`${tab}|${fullPageEntity?.kind ?? ""}|${fullPageEntity?.id ?? ""}`}
+              onReset={() => {
+                setFullPageEntity(null);
+                setTab("home");
+              }}
+            >
             {fullPageEntity?.kind === "player" ? (
               <PlayerProfile
                 key={`fp-player-${fullPageEntity.id}`}
@@ -1336,6 +1346,7 @@ export default function CareerScreen({
             ) : (
               <ScreenRenderer screenKey={tab} />
             )}
+            </ErrorBoundary>
           </div>
         </main>
         </HeaderSlotProvider>

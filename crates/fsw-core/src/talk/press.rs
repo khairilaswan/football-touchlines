@@ -1746,9 +1746,7 @@ pub fn apply(
     }
     if ans.board != 0.0 {
         let club = career.club_id;
-        if let Some(cs) = career.clubs.get_mut(&club) {
-            cs.board_confidence = (cs.board_confidence + ans.board).clamp(0.0, 100.0);
-        }
+        crate::career::board::shift_confidence(career, club, ans.board, "An answer at the press conference");
     }
     if let Some(n) = crate::career::pds::press_answer(world, career, a, p.heat) {
         notes.push(n);
@@ -2214,9 +2212,7 @@ fn storm_out(world: &World, career: &mut Career, i: usize, p: &Presser) {
     let board = STORM_BOARD().min((BOARD_CONFERENCE() - p.board_moved.abs()).max(0.0));
     let club = career.club_id;
     if board > 0.0 {
-        if let Some(cs) = career.clubs.get_mut(&club) {
-            cs.board_confidence = (cs.board_confidence - board).clamp(0.0, 100.0);
-        }
+        crate::career::board::shift_confidence(career, club, -board, "Walked out of the press conference");
     }
     let moved = career.talk.conversations[i].mood_moved.abs();
     let squad = STORM_SQUAD().min((SQUAD_CONFERENCE() - moved).max(0));

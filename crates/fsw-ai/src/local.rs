@@ -87,16 +87,16 @@ impl Local {
             return Ok(p);
         }
         let suffix = cat.llama_cpp.assets.get(platform).ok_or_else(|| format!("No built-in engine for {platform}. Use Ollama or LM Studio instead."))?;
-        let url = match latest_asset(http, &cat.llama_cpp.repo, suffix).await {
-            Some(u) => u,
-            None => {
-                let tag = &cat.llama_cpp.fallback_tag;
-                format!("https://github.com/{}/releases/download/{tag}/llama-{tag}-{suffix}", cat.llama_cpp.repo)
-            }
-        };
         tokio::fs::create_dir_all(&self.dir).await.map_err(|e| e.to_string())?;
         let zip_path = self.dir.join(if suffix.ends_with(".tar.gz") { "llama.tar.gz" } else { "llama.zip" });
-        download(http, &url, &zip_path, "AI engine", progress).await?;
+        // The engine build the game was tested with (the catalogue's pinned
+        // tag); the newest release only if that one is no longer there.
+        let tag = &cat.llama_cpp.fallback_tag;
+        let pinned = format!("https://github.com/{}/releases/download/{tag}/llama-{tag}-{suffix}", cat.llama_cpp.repo);
+        if let Err(pinned_err) = download(http, &pinned, &zip_path, "AI engine", progress).await {
+            let url = latest_asset(http, &cat.llama_cpp.repo, suffix).await.ok_or(pinned_err)?;
+            download(http, &url, &zip_path, "AI engine", progress).await?;
+        }
         let dest = self.server_dir();
         let zp = zip_path.clone();
         tokio::task::spawn_blocking(move || unpack(&zp, &dest)).await.map_err(|e| e.to_string())??;
@@ -117,10 +117,19 @@ impl Local {
     pub async fn download_model(&self, http: &reqwest::Client, m: &LocalModel, progress: Progress<'_>) -> Result<PathBuf, String> {
         let path = self.model_path(m);
         if path.exists() {
-            return Ok(path);
+            if model_file_ok(&path, m) {
+                return Ok(path);
+            }
+            // A broken or cut-off file (an error page saved as the model,
+            // say) is not kept for ever: it is fetched again.
+            let _ = tokio::fs::remove_file(&path).await;
         }
         tokio::fs::create_dir_all(path.parent().unwrap()).await.map_err(|e| e.to_string())?;
         download(http, &m.url, &path, &m.name, progress).await?;
+        if !model_file_ok(&path, m) {
+            let _ = tokio::fs::remove_file(&path).await;
+            return Err(format!("The download of {} is not a model file. Try again later.", m.name));
+        }
         Ok(path)
     }
 
@@ -270,16 +279,45 @@ pub(crate) fn unpack(path: &Path, dest: &Path) -> Result<(), String> {
     }
 }
 
+/// A model file is a GGUF file (it starts with "GGUF") at least most of the
+/// size the catalogue gives.
+fn model_file_ok(path: &Path, m: &LocalModel) -> bool {
+    use std::io::Read;
+    let Ok(meta) = std::fs::metadata(path) else { return false };
+    let mut magic = [0u8; 4];
+    let magic_ok = std::fs::File::open(path).and_then(|mut f| f.read_exact(&mut magic)).is_ok() && &magic == b"GGUF";
+    let big_enough = m.size_gb <= 0.0 || meta.len() as f64 >= m.size_gb * 1e9 * 0.8;
+    magic_ok && big_enough
+}
+
+/// Downloads `url` to `dest` through a `.part` file. An interrupted
+/// download picks up where it stopped (a byte range) next time; a download
+/// that ends short of its announced size, or that is a web page rather than
+/// a file, is an error, not a finished file.
 pub(crate) async fn download(http: &reqwest::Client, url: &str, dest: &Path, label: &str, progress: Progress<'_>) -> Result<(), String> {
-    let resp = http.get(url).header("User-Agent", "football-simworld").send().await.map_err(|e| format!("Download failed: {e}"))?;
+    let part = dest.with_extension("part");
+    let have = tokio::fs::metadata(&part).await.map(|m| m.len()).unwrap_or(0);
+    let mut req = http.get(url).header("User-Agent", "football-simworld");
+    if have > 0 {
+        req = req.header("Range", format!("bytes={have}-"));
+    }
+    let resp = req.send().await.map_err(|e| format!("Download failed: {e}"))?;
     if !resp.status().is_success() {
         return Err(format!("Download failed ({}) from {url}", resp.status()));
     }
-    let total = resp.content_length();
-    let part = dest.with_extension("part");
-    let mut file = tokio::fs::File::create(&part).await.map_err(|e| e.to_string())?;
-    let mut done = 0u64;
-    let mut last = 0u64;
+    if resp.headers().get(reqwest::header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).is_some_and(|t| t.starts_with("text/html")) {
+        return Err(format!("Download failed: {url} sent a web page instead of the file."));
+    }
+    let resumed = have > 0 && resp.status() == reqwest::StatusCode::PARTIAL_CONTENT;
+    let offset = if resumed { have } else { 0 };
+    let total = resp.content_length().map(|n| n + offset);
+    let mut file = if resumed {
+        tokio::fs::OpenOptions::new().append(true).open(&part).await.map_err(|e| e.to_string())?
+    } else {
+        tokio::fs::File::create(&part).await.map_err(|e| e.to_string())?
+    };
+    let mut done = offset;
+    let mut last = offset;
     let mut stream = resp.bytes_stream();
     while let Some(chunk) = stream.next().await {
         let chunk = chunk.map_err(|e| format!("Download interrupted: {e}"))?;
@@ -293,6 +331,9 @@ pub(crate) async fn download(http: &reqwest::Client, url: &str, dest: &Path, lab
     file.flush().await.map_err(|e| e.to_string())?;
     drop(file);
     progress(label, done, total);
+    if let Some(t) = total.filter(|&t| done != t) {
+        return Err(format!("Download of {label} stopped at {done} of {t} bytes. It will carry on from there next time."));
+    }
     tokio::fs::rename(&part, dest).await.map_err(|e| e.to_string())
 }
 

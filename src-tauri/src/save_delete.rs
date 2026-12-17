@@ -31,7 +31,13 @@ pub(crate) fn delete(root: &Path, requested: &Path, current: Option<&Path>) -> R
             for entry in std::fs::read_dir(&dir).map_err(|e| e.to_string())? {
                 let entry = entry.map_err(|e| e.to_string())?;
                 let file = entry.path();
-                if !entry.file_type().map_err(|e| e.to_string())?.is_file() || !file.extension().is_some_and(|ext| ext == "fsw" || ext == "json") {
+                // Saves, their labels, and what a crash can leave behind
+                // (a half-written temp file or a SQLite journal).
+                let name = file.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                let leftover = [".fsw.tmp", ".fsw.tmp-journal", ".json.tmp", ".fsw-journal", ".fsw-wal", ".fsw-shm"].iter().any(|s| name.ends_with(s));
+                if !entry.file_type().map_err(|e| e.to_string())?.is_file()
+                    || !(file.extension().is_some_and(|ext| ext == "fsw" || ext == "json") || leftover)
+                {
                     return Err("The career folder contains an unexpected file; no saves were deleted.".into());
                 }
                 files.push(file);

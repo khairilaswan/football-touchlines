@@ -684,9 +684,8 @@ pub(crate) fn apply(world: &mut World, career: &mut Career, fixture: u32, oppone
             super::supporters::nudge_fan_mood(career, e.fans);
         }
         if e.board != 0 {
-            if let Some(cs) = career.clubs.get_mut(&career.club_id) {
-                cs.board_confidence = (cs.board_confidence + e.board as f32).clamp(0.0, 100.0);
-            }
+            let club = career.club_id;
+            crate::career::board::shift_confidence(career, club, e.board as f32, "What you said about the referee");
         }
         let feel = |x: i32| x.clamp(-5, 5) as i8;
         if let Some(m) = d.rival_manager {

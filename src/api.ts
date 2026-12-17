@@ -102,6 +102,8 @@ export const inDesktop = typeof window !== "undefined" && "__TAURI_INTERNALS__" 
 export const api = {
   generateWorld: (seed: number | null) => invoke<WorldSummary>("generate_world", { seed }),
   loadMainDatabase: () => invoke<WorldSummary>("load_main_database"),
+  /** The world already loaded in the game (after the window is reloaded). */
+  worldSummary: () => invoke<WorldSummary>("world_summary"),
   listSaves: () => invoke<SaveInfo[]>("list_saves"),
   loadSave: (path: string) => invoke<Loaded>("load_save", { path }),
   competitions: () => invoke<CompetitionRow[]>("competitions"),
@@ -206,8 +208,9 @@ export const api = {
   markRead: (id: number | null) => invoke<void>("mark_read", { id }),
   history: () => invoke<HistoryView[]>("history"),
   saveCareer: () => invoke<void>("save_career"),
-  closeCareer: async () => {
-    const res = await invoke<void>("close_career");
+  /** Closes the career; `save` false leaves the save files as they are. */
+  closeCareer: async (save = true) => {
+    const res = await invoke<void>("close_career", { save });
     import("./ui/PlayerHighlightStore").then((m) => m.clearPlayerHighlights()).catch(() => {});
     return res;
   },

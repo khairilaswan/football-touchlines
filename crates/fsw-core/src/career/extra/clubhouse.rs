@@ -188,6 +188,7 @@ fn projection(world: &World, career: &Career) -> Projection {
         ("Scouting", -l.scouting, -weekly(l.scouting)),
         ("Facilities", -l.facilities, -weekly(l.facilities)),
         ("Loan repayments", -l.loans, -weekly(l.loans)),
+        ("Tax", -l.tax, -l.tax),
     ];
     let balance = world.club(club).map(|c| c.finances.balance).unwrap_or(0);
     let so_far: i64 = rows.iter().map(|r| r.1).sum();
@@ -573,9 +574,9 @@ fn complete_takeover(world: &mut World, career: &mut Career, bid: &Bid) {
     if let Some(c) = world.clubs.iter_mut().find(|c| c.id == club) {
         c.owner_id = id;
     }
-    if let Some(cs) = career.clubs.get_mut(&club) {
-        // A new owner starts from a neutral view of the manager.
-        cs.board_confidence = (cs.board_confidence + 55.0) / 2.0;
+    // A new owner starts from a neutral view of the manager.
+    if let Some(conf) = career.clubs.get(&club).map(|cs| cs.board_confidence) {
+        crate::career::board::shift_confidence(career, club, (55.0 - conf) / 2.0, "A new owner took over");
     }
     career.extra.clubhouse.vision.clear();
     career.extra.clubhouse.takeovers.push((career.date, format!("{name} ({}) bought the club from {}", bid.name, old.person.full_name())));
@@ -726,7 +727,6 @@ pub fn page(world: &World, career: &Career) -> Page {
     let h = &career.extra.clubhouse;
     let club = career.club_id;
     let c = world.club(club);
-    let t = tier_of(world, club);
     // Projection.
     let p = projection(world, career);
     let rows = p
@@ -805,7 +805,7 @@ pub fn page(world: &World, career: &Career) -> Page {
     let avg = if home.is_empty() { c.map(|c| c.record.supporters.average_attendance).unwrap_or(0) } else { home.iter().sum::<u32>() / home.len() as u32 };
     let loyal = u32::from(culture.hardcore_pct) + u32::from(culture.core_pct) + u32::from(culture.family_pct) / 2;
     let holders = (avg * loyal.clamp(20, 80) / 100).min(cap);
-    let price = career.clubs.get(&club).map(|x| x.ticket_price).unwrap_or(crate::career::BASE_TICKET()[t]);
+    let price = career.clubs.get(&club).map(|x| x.ticket_price).unwrap_or_else(|| crate::career::economy::normal_ticket(world, club));
     budget_tab.push(facts(
         "The gate",
         vec![
@@ -903,7 +903,7 @@ pub fn page(world: &World, career: &Career) -> Page {
     }
     // Supporters.
     let exp = culture.expectation.map(|e| e.label().to_string()).unwrap_or_else(|| "Not known".into());
-    let base = crate::career::BASE_TICKET()[t];
+    let base = crate::career::economy::normal_ticket(world, club);
     let mut views = Vec::new();
     views.push(if culture.confidence >= 65 {
         ("Results", "Pleased with how the season is going.", "good")

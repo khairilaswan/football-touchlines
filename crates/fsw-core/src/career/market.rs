@@ -15,7 +15,6 @@ use super::{Career, Ledger};
 use crate::date::Date;
 use crate::model::{Contract, ContractTerms, Id, Loan, Player, Position, SquadRole, StaffRole, World};
 use crate::rng::{hash_str, Rng};
-use crate::worldgen::wage_for;
 
 crate::knobs! {
     KNOBS in "market", group "transfers", section "Market";
@@ -726,7 +725,7 @@ pub fn demand(world: &World, career: &Career, club: Id, player: &Player, kind: D
     let tier = club_tier(world, club);
     let greed = agent_greed(world, player);
     let current = player.contract.as_ref().map(|c| c.wage_weekly).unwrap_or(0);
-    let mut wage = wage_for(tier, player.ability) as f64 * (1.0 + (greed - 50.0) / 250.0);
+    let mut wage = super::economy::going_wage(world, club, tier, player.ability) as f64 * (1.0 + (greed - 50.0) / 250.0);
     if player.club_id != Some(club) {
         // A move should mean a rise.
         wage = wage.max(current as f64 * 1.1);
@@ -1739,6 +1738,27 @@ fn complete(world: &mut World, career: &mut Career, deal_id: u32) {
     career.market.history.push(career.market.news.last().cloned().unwrap());
     trim_news(career);
     notify(world, career, &d, "Transfer complete", text);
+}
+
+/// A free agent signed by another club outside the usual negotiation
+/// (the monthly signings of clubs short of players): it makes the
+/// transfer news like any other move.
+pub(crate) fn note_free_signing(world: &World, career: &mut Career, player: Id, club: Id) {
+    let Some(p) = world.player(player) else { return };
+    let name = p.person.full_name();
+    let text = format!("{name} joins {} on a free transfer.", club_name(world, Some(club)));
+    career.market.news.push(News {
+        date: career.date,
+        player_id: player,
+        player_name: name,
+        from: None,
+        to: Some(club),
+        kind: DealKind::Free,
+        fee: 0,
+        text,
+    });
+    career.market.history.push(career.market.news.last().cloned().unwrap());
+    trim_news(career);
 }
 
 fn trim_news(career: &mut Career) {
@@ -3511,7 +3531,7 @@ fn ai_plan(world: &World, career: &Career, club: Id, window: bool, ranks: &BTree
             continue;
         }
         let cur_wage = p.contract.as_ref().map(|c| c.wage_weekly).unwrap_or(0);
-        let wage = wage_for(tier, p.ability).max(cur_wage * 110 / 100);
+        let wage = super::economy::going_wage(world, club, tier, p.ability).max(cur_wage * 110 / 100);
         // Tactical fit & live match form modifiers.
         let mut fit_bonus = 0.0;
         if let Some(ins) = club_ins {
@@ -3913,7 +3933,7 @@ pub(crate) fn ai_bid(world: &mut World, career: &mut Career, club: Id, player_id
         Some(_) => return Err("the transfer window is shut".into()),
     };
     let tier = club_tier(world, club);
-    if wage_for(tier, p.ability) > wage_room(world, club) {
+    if super::economy::going_wage(world, club, tier, p.ability) > wage_room(world, club) {
         return Err("there is no room in the wage budget".into());
     }
     if kind == DealKind::Permanent && price > world.club(club).map(|c| c.finances.transfer_budget).unwrap_or(0) {
@@ -4200,7 +4220,7 @@ fn maybe_gazump(world: &mut World, career: &mut Career, deal_id: u32) {
                 && super::extra::fairplay::club_embargo(career, c.id).is_none()
                 && !career.market.deals.iter().any(|x| x.open() && x.player_id == player.id && x.to == c.id)
         })
-        .filter(|c| wage_for(c.tier, player.ability) <= wage_room(world, c.id))
+        .filter(|c| super::economy::going_wage(world, c.id, c.tier, player.ability) <= wage_room(world, c.id))
         .filter(|c| player_interest(world, career, c.id, &player).is_ok())
         .map(|c| c.id)
         .collect();

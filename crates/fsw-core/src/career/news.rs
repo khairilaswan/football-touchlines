@@ -217,6 +217,12 @@ pub fn club_story(world: &World, career: &mut Career, category: Category, headli
     career.news.push(date, category, headline.into(), body.into(), source, vec![club], vec![], importance);
 }
 
+/// A statement from another club (not the career's own).
+pub fn statement(career: &mut Career, category: Category, club: Id, headline: String, body: String, importance: u8) {
+    let date = career.date;
+    career.news.push(date, category, headline, body, "Club statement".into(), vec![club], vec![], importance);
+}
+
 // ---------------------------------------------------------------- matches
 
 /// After any fixture is played.

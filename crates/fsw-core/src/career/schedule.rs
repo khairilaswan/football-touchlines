@@ -228,10 +228,9 @@ pub fn events(world: &World, career: &Career, from: Date, to: Date) -> Vec<Calen
         }
         let b = p.person.birth_date;
         for y in [from.year, to.year] {
-            if b.month == 2 && b.day == 29 {
-                continue;
-            }
-            let day = Date::new(y, b.month, b.day);
+            // A leap-day birthday is kept on 28 February in other years.
+            let leap = (y % 4 == 0 && y % 100 != 0) || y % 400 == 0;
+            let day = if b.month == 2 && b.day == 29 && !leap { Date::new(y, 2, 28) } else { Date::new(y, b.month, b.day) };
             if in_range(day) && !out.iter().any(|e| e.date == day && e.kind == EventKind::Birthday && e.detail.contains(&p.person.full_name())) {
                 out.push(ev(day, EventKind::Birthday, format!("{} turns {}", p.person.last_name, day.year - b.year), p.person.full_name(), false));
             }

@@ -303,12 +303,14 @@ fn item15_ffp_severity_scaling_and_ai_sanctions() {
     // First strike extreme breach must still bring embargo AND a scaled points deduction (>3 pts)!
     assert_eq!(c.extra.fairplay.strikes, 1);
     assert!(fairplay::embargo(&c).is_some(), "extreme 1st breach must impose transfer embargo");
-    let user_pts = fairplay::deduction(&c, club);
+    let user_pts = fairplay::next_deduction(&c, club);
     assert!(user_pts >= 5, "extreme 14x loss breach should deduct >3 points on first strike; got {user_pts}");
 
     // AI club is also policed with an embargo and points deduction.
     assert!(fairplay::club_embargo(&c, ai_club).is_some(), "extreme AI breach must impose embargo");
-    assert!(fairplay::deduction(&c, ai_club) >= 3, "extreme AI breach must deduct points");
+    assert!(fairplay::next_deduction(&c, ai_club) >= 3, "extreme AI breach must deduct points");
+    // They count from next season, not in this season's final table.
+    assert_eq!(fairplay::deduction(&c, ai_club), 0);
 }
 
 #[test]

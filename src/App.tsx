@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { inDesktop } from "./api";
+import { api, inDesktop } from "./api";
 import { refreshLayoutState, setLiveEdit } from "./layout/store";
 import type { CareerHeader, Loaded, WorldSummary } from "./types";
 import { usePrefs } from "./ui/prefs";
@@ -35,6 +35,24 @@ export default function App() {
   useEffect(() => {
     void refreshLayoutState();
   }, [loads, career === null]);
+
+  // After the window is reloaded (for example from the error screen), pick up
+  // the game the core is still holding instead of going back to the start.
+  useEffect(() => {
+    if (!inDesktop) return;
+    let gone = false;
+    (async () => {
+      const summary = await api.worldSummary().catch(() => null);
+      if (gone || !summary) return;
+      const header = await api.careerHeader().catch(() => null);
+      if (gone) return;
+      setWorld(summary);
+      setCareer(header);
+    })();
+    return () => {
+      gone = true;
+    };
+  }, []);
 
   useEffect(() => {
     if (!prefs.devStudio) setLiveEdit(false);

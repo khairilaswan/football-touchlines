@@ -256,9 +256,8 @@ pub fn monthly(world: &mut World, career: &mut Career) {
         _ => format!("The fans are fed up with the football: {name}, {per_game:.1} goals a game."),
     };
     if board != 0 {
-        if let Some(cs) = career.clubs.get_mut(&career.club_id) {
-            cs.board_confidence = (cs.board_confidence + BOARD_STEP() * f32::from(board)).clamp(0.0, 100.0);
-        }
+        let club = career.club_id;
+        crate::career::board::shift_confidence(career, club, BOARD_STEP() * f32::from(board), "The style of football");
     }
     if fans != 0 {
         crate::career::supporters::nudge_fan_mood(career, FAN_STEP() * i32::from(fans));

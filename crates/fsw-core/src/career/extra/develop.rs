@@ -1101,9 +1101,11 @@ fn check_scholarship_poaching(world: &mut World, career: &mut Career) {
             // Poached for a tribunal compensation fee!
             let comp_fee = i64::from(pot.saturating_sub(50)) * 25_000;
             let rival_tier = world.club(rival_id).map(|c| c.tier).unwrap_or(2);
+            let going = world.player(pid).map(|p| crate::career::economy::going_wage(world, rival_id, rival_tier, p.ability)).unwrap_or(0);
+            let floor = crate::career::economy::local_wage(world, rival_id, 400);
             if let Some(p) = world.players.iter_mut().find(|x| x.id == pid) {
                 p.club_id = Some(rival_id);
-                let pro_wage = (crate::worldgen::wage_for(rival_tier, p.ability) / 3).max(400);
+                let pro_wage = (going / 3).max(floor);
                 p.contract = Some(crate::model::Contract {
                     wage_weekly: pro_wage,
                     expires: Date::new(today.year + 3, 6, 30),
@@ -1130,6 +1132,9 @@ pub fn offer_pro_contract(world: &mut World, career: &mut Career, player_id: Id)
     }
     let club = career.club_id;
     let today = career.date;
+    let tier = world.clubs.iter().find(|c| c.id == club).map(|c| c.tier).unwrap_or(3);
+    let ability = world.player(player_id).map(|p| p.ability).unwrap_or(0);
+    let pro_wage = (crate::career::economy::going_wage(world, club, tier, ability) / 3).max(crate::career::economy::local_wage(world, club, 400));
     let p = world.players.iter_mut().find(|x| x.id == player_id && x.club_id == Some(club) && x.squad == SquadRole::Youth).ok_or("Player is not in your academy.")?;
     let age = p.person.birth_date.age_on(today);
     if age < 17 {
@@ -1138,8 +1143,6 @@ pub fn offer_pro_contract(world: &mut World, career: &mut Career, player_id: Id)
     if career.extra.develop.pro_contracts.contains(&player_id) {
         return Err("He has already signed a First Pro Contract.".into());
     }
-    let tier = world.clubs.iter().find(|c| c.id == club).map(|c| c.tier).unwrap_or(3);
-    let pro_wage = (crate::worldgen::wage_for(tier, p.ability) / 3).max(400);
     let expires = Date::new(today.year + 3, 6, 30);
     if let Some(c) = p.contract.as_mut() {
         c.wage_weekly = c.wage_weekly.max(pro_wage);

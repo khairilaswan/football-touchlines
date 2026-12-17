@@ -1087,6 +1087,8 @@ export interface Ledger {
   facilities: number;
   /** Fines the club took from its own players. */
   fines: number;
+  /** Corporation tax paid on the season's profit. */
+  tax: number;
 }
 
 export interface ManagerOption {

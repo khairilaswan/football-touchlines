@@ -693,8 +693,8 @@ fn settle_scandal_orders(
     }
     if let Some(cs) = career.clubs.get_mut(&club) {
         cs.ledger.fees_and_bonuses += fine;
-        cs.board_confidence = (cs.board_confidence - if severe { 5.0 } else { 3.0 }).clamp(0.0, 100.0);
     }
+    crate::career::board::shift_confidence(career, club, if severe { -5.0 } else { -3.0 }, "Fined for the touchline incident");
 
     // High-professionalism teammates lose respect/morale over the scandal.
     for &pid in played_ids {

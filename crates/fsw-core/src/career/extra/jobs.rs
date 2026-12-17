@@ -192,13 +192,17 @@ fn open(world: &mut World, career: &mut Career, club: Id, approach: bool) {
     });
 }
 
-/// Seeds a handful of realistic summer vacancies across playable leagues when a new
-/// manager career starts so the Job Centre is active from day one.
+/// Opens the summer's vacancies when a new manager career starts so the Job
+/// Centre is active from day one. Clubs that start without a manager (a real
+/// database's own vacancies) are open first. Only a made-up world tops this up
+/// by having a few clubs part company with their manager, and each of those
+/// makes the news; a real database's opening day stays as it was.
 pub fn seed_initial_vacancies(world: &mut World, career: &mut Career) {
     if !applies(career) || !career.extra.jobs.openings.is_empty() {
         return;
     }
     let mut rng = Rng::new(career.seed).fork("initial-vacancies");
+    let has_manager = |world: &World, id: Id| world.club_staff(id).any(|s| s.role == StaffRole::Manager);
     let mut candidates: Vec<(Id, Id, u8, u8)> = world
         .clubs
         .iter()
@@ -214,21 +218,24 @@ pub fn seed_initial_vacancies(world: &mut World, career: &mut Career) {
     if candidates.is_empty() {
         return;
     }
+    let vacant: Vec<Id> = candidates.iter().map(|c| c.0).filter(|&id| !has_manager(world, id)).collect();
+    let fictional = world.meta.provenance.fictional;
     // Deterministically shuffle candidates so every career gets varied summer openings.
     for i in (1..candidates.len()).rev() {
         let j = (rng.next_u64() as usize) % (i + 1);
         candidates.swap(i, j);
     }
-    let target = candidates.len().min(5);
-    let mut picked: Vec<Id> = Vec::with_capacity(target);
-    let mut used_comps: Vec<Id> = Vec::new();
+    let target = if fictional { candidates.len().min(5).max(vacant.len()) } else { vacant.len() };
+    let mut picked: Vec<Id> = vacant.clone();
+    let mut used_comps: Vec<Id> =
+        picked.iter().filter_map(|id| world.club(*id).map(|c| c.competition_id)).collect();
 
     // First pass: spread across distinct competitions for realistic global breadth.
     for &(club_id, comp_id, _tier, _rep) in &candidates {
         if picked.len() >= target {
             break;
         }
-        if !used_comps.contains(&comp_id) {
+        if !used_comps.contains(&comp_id) && !picked.contains(&club_id) {
             picked.push(club_id);
             used_comps.push(comp_id);
         }
@@ -241,6 +248,22 @@ pub fn seed_initial_vacancies(world: &mut World, career: &mut Career) {
         if !picked.contains(&club_id) {
             picked.push(club_id);
         }
+    }
+    // The clubs that had a manager tell the papers they have parted company.
+    for &club in picked.iter().filter(|c| !vacant.contains(c)) {
+        let manager = world.club_staff(club).find(|s| s.role == StaffRole::Manager).map(|s| s.person.full_name()).unwrap_or_default();
+        let name = world.club(club).map(|c| c.name.clone()).unwrap_or_default();
+        if manager.is_empty() || name.is_empty() {
+            continue;
+        }
+        news::statement(
+            career,
+            news::Category::Manager,
+            club,
+            format!("{name} part company with {manager}"),
+            format!("{name} and {manager} have agreed to go their separate ways before the new season. The club has begun the search for a new manager."),
+            3,
+        );
     }
 
     let today = career.date;

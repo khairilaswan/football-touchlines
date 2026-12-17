@@ -1566,9 +1566,8 @@ fn night_out(world: &World, career: &mut Career, id: Id, soon: bool, after_win: 
             let o = outlet(world, rng);
             crate::career::news::press(world, career, &o, &text, vec![career.club_id], vec![id]);
             memory::remember(career, who, MemKind::Activity, &[], "in the papers after a night out", -2, 5);
-            if let Some(cs) = career.clubs.get_mut(&career.club_id) {
-                cs.board_confidence = (cs.board_confidence - tune::night::BOARD_HIT()).max(0.0);
-            }
+            let club = career.club_id;
+            crate::career::board::shift_confidence(career, club, -tune::night::BOARD_HIT(), "A player's night out in the papers");
             log(
                 career,
                 Act {

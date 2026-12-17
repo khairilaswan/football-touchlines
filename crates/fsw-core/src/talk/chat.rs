@@ -3080,9 +3080,7 @@ pub fn apply_led_with_context(
     // The board hears about it.
     if o.board != 0.0 && !matches!(conv.kind, Kind::Press { .. }) {
         let club = career.club_id;
-        if let Some(cs) = career.clubs.get_mut(&club) {
-            cs.board_confidence = (cs.board_confidence + o.board).clamp(0.0, 100.0);
-        }
+        crate::career::board::shift_confidence(career, club, o.board, "A conversation the board heard about");
     }
 
     // A team meeting reaches the whole squad.
@@ -3113,9 +3111,7 @@ pub fn apply_led_with_context(
         }
         if o.board != 0.0 {
             let club = career.club_id;
-            if let Some(cs) = career.clubs.get_mut(&club) {
-                cs.board_confidence = (cs.board_confidence + o.board).clamp(0.0, 100.0);
-            }
+            crate::career::board::shift_confidence(career, club, o.board, "What you said to the press");
         }
         career.talk.conversations[i].quotes.push((a, said.clone()));
     }

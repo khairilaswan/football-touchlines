@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use crate::model::{CompetitionKind, DevelopmentCurve, Id, Position, SquadRole, World};
 use crate::pack::Pack;
 use crate::rng::Rng;
-use crate::worldgen::{tier_index, wage_for, PlayerFactory};
+use crate::worldgen::{tier_index, PlayerFactory};
 
 use super::*;
 
@@ -31,6 +31,12 @@ pub(super) fn rollover(world: &mut World, career: &mut Career, pack: &Pack) {
     let mut rng = Rng::new(career.seed).fork(&format!("rollover-{year}"));
     let user = career.club_id;
     let mut notes: Vec<String> = Vec::new();
+    // Going wages are in each club's nation's money.
+    let scales = super::economy::Scales::new(world);
+    let nation_of: BTreeMap<Id, String> = world.clubs.iter().map(|c| (c.id, c.nation.clone())).collect();
+    let going_wage = |club: Id, tier: u8, ability: u8| -> i64 {
+        super::economy::going_wage_with(&scales, nation_of.get(&club).map(String::as_str).unwrap_or(""), tier, ability)
+    };
 
     // Final tables, prize money and champions.
     let mut tables: BTreeMap<Id, Vec<Id>> = BTreeMap::new();
@@ -40,8 +46,7 @@ pub(super) fn rollover(world: &mut World, career: &mut Career, pack: &Pack) {
         if let Some(&c) = order.first() {
             champions.push((comp, c));
         }
-        let tier = world.competition(comp).and_then(|c| c.tier).unwrap_or(5);
-        let pot = world.competition(comp).and_then(|c| c.record.money.prize_pot).unwrap_or(PRIZE_POT()[tier_index(tier)]);
+        let pot = super::economy::prize_pot(world, comp);
         let n = order.len() as i64;
         let weights: i64 = (1..=n).sum();
         for (i, &club) in order.iter().enumerate() {
@@ -325,6 +330,7 @@ pub(super) fn rollover(world: &mut World, career: &mut Career, pack: &Pack) {
     // AI boards set the season's budgets now, so renewals and top-ups below
     // keep to them.
     super::ai_budgets(world, career);
+    super::set_ticket_prices(world, career);
     // Each club's weekly wage bill, kept up to date as contracts end, are
     // renewed and squads are topped up.
     let mut bill: BTreeMap<Id, i64> = market::all_weekly_wages(world).into_iter().map(|(c, (p, s))| (c, p + s)).collect();
@@ -448,7 +454,7 @@ pub(super) fn rollover(world: &mut World, career: &mut Career, pack: &Pack) {
             // budget; anyone else leaves.
             let tier = club_tier.get(&club).copied().unwrap_or(4);
             let old = world.players[i].contract.as_ref().map(|c| c.wage_weekly).unwrap_or(0);
-            let going = wage_for(tier, ability) * 9 / 10;
+            let going = going_wage(club, tier, ability) * 9 / 10;
             let (now, limit) = (bill.get(&club).copied().unwrap_or(0), budget.get(&club).copied().unwrap_or(0));
             let fits = now - old + old.max(going) <= limit;
             let stretch = ability >= key_level(club) && (now - old + going) as f64 <= limit as f64 * AI_KEY_STRETCH();
@@ -480,9 +486,9 @@ pub(super) fn rollover(world: &mut World, career: &mut Career, pack: &Pack) {
             if let Some(c) = p.contract.as_mut() {
                 c.expires = crate::date::Date::new(today.year + years, 6, 30);
                 if going_rate.contains(&p.id) {
-                    c.wage_weekly = wage_for(tier, p.ability) * 9 / 10;
+                    c.wage_weekly = going_wage(club, tier, p.ability) * 9 / 10;
                 } else if !youth && !reserve {
-                    c.wage_weekly = c.wage_weekly.max(wage_for(tier, p.ability) * 9 / 10);
+                    c.wage_weekly = c.wage_weekly.max(going_wage(club, tier, p.ability) * 9 / 10);
                 }
                 *bill.entry(club).or_insert(0) += c.wage_weekly - old_wage;
             }
@@ -502,12 +508,20 @@ pub(super) fn rollover(world: &mut World, career: &mut Career, pack: &Pack) {
     }
     career.market.ai_refused.clear();
     super::staffing::rollover(world, career);
+    // Staff whose contracts ran out at other clubs sign again, for one to
+    // three years rather than all on one-year rolling deals. (At the
+    // player's club the auto-renew setting decided, above; with it on they
+    // stay for a year.)
+    let mut staff_rng = rng.fork("staff-contracts");
     for s in world.staff.iter_mut() {
-        if let Some(c) = s.contract.as_mut() {
-            if c.expires < today {
-                c.expires = crate::date::Date::new(today.year + 1, 6, 30);
-            }
+        let own = s.club_id == Some(user);
+        let board = s.role.is_board();
+        let Some(c) = s.contract.as_mut() else { continue };
+        if c.expires >= today {
+            continue;
         }
+        let years = if own || board { 1 } else { staff_rng.range_u32(1, 3) as i32 };
+        c.expires = crate::date::Date::new(today.year + years, 6, 30);
     }
     if !user_options.is_empty() {
         career.message("Club secretary", "Contract options", user_options.join("\n"));
@@ -624,6 +638,8 @@ pub(super) fn rollover(world: &mut World, career: &mut Career, pack: &Pack) {
     let mut graduates_user = Vec::new();
     let mut u21_grads_user = Vec::new();
     let mut reserve_promoted_user = Vec::new();
+    // The player's academy youngsters the coaches would not have kept.
+    let mut not_kept_user = Vec::new();
     for p in world.players.iter_mut() {
         let Some(club) = p.club_id else { continue };
         let age = p.person.birth_date.age_on(today);
@@ -637,8 +653,9 @@ pub(super) fn rollover(world: &mut World, career: &mut Career, pack: &Pack) {
                     *senior_gk_count.entry(club).or_insert(0) += 1;
                 }
                 if let Some(c) = p.contract.as_mut() {
-                    c.wage_weekly = c.wage_weekly.max(wage_for(tier, p.ability) / 2);
-                    c.expires = crate::date::Date::new(today.year + 1, 6, 30);
+                    c.wage_weekly = c.wage_weekly.max(going_wage(club, tier, p.ability) / 2);
+                    // A first pro deal runs at least a year; a longer one stands.
+                    c.expires = c.expires.max(crate::date::Date::new(today.year + 1, 6, 30));
                 }
                 if club == user {
                     graduates_user.push(p.person.full_name());
@@ -646,12 +663,18 @@ pub(super) fn rollover(world: &mut World, career: &mut Career, pack: &Pack) {
             } else if has_res && (p.ability + 12 >= median(club) || p.hidden.potential >= median(club) + 3) {
                 p.squad = SquadRole::Reserve;
                 if let Some(c) = p.contract.as_mut() {
-                    c.wage_weekly = c.wage_weekly.max(wage_for(tier, p.ability) / 3);
-                    c.expires = crate::date::Date::new(today.year + 2, 6, 30);
+                    c.wage_weekly = c.wage_weekly.max(going_wage(club, tier, p.ability) / 3);
+                    c.expires = c.expires.max(crate::date::Date::new(today.year + 2, 6, 30));
                 }
                 if club == user {
                     u21_grads_user.push(p.person.full_name());
                 }
+            } else if club == user {
+                // The player's own academy: the decision is the player's. He
+                // moves up with the contract he has and runs it out unless
+                // he is let go from the academy screen.
+                p.squad = if has_res { SquadRole::Reserve } else { SquadRole::Senior };
+                not_kept_user.push(p.person.full_name());
             } else {
                 p.club_id = None;
                 p.contract = None;
@@ -683,6 +706,17 @@ pub(super) fn rollover(world: &mut World, career: &mut Career, pack: &Pack) {
             parts.push(format!("Moved up to U21 / Reserves at nineteen: {}.", u21_grads_user.join(", ")));
         }
         career.message(&from, "Academy graduates", parts.join(" "));
+    }
+    if !not_kept_user.is_empty() {
+        let from = super::academy::head(world, career, user).map(|s| s.person.full_name()).unwrap_or_else(|| "Youth coach".into());
+        career.message(
+            &from,
+            "Academy leavers to decide on",
+            format!(
+                "These nineteen-year-olds are not at the level we would normally offer a deal to: {}. They have moved up on the contracts they have. Release them from the squad screen if you do not want to keep them, or give them a chance or a loan.",
+                not_kept_user.join(", ")
+            ),
+        );
     }
     if !reserve_promoted_user.is_empty() {
         career.message(
@@ -741,7 +775,7 @@ pub(super) fn rollover(world: &mut World, career: &mut Career, pack: &Pack) {
         let min_seniors = MIN_SENIORS();
         let min_keepers = MIN_KEEPERS();
         let ai_target = AI_SQUAD()[tier_index(tier)];
-        let cheap_wage = wage_for(tier, (level - 3.0).clamp(1.0, 99.0) as u8);
+        let cheap_wage = going_wage(club, tier, (level - 3.0).clamp(1.0, 99.0) as u8);
         let lo_ab = (level - 10.0).ceil().clamp(0.0, 99.0) as u8;
         let hi_ab = (level + 4.0).floor().clamp(0.0, 99.0) as u8;
         loop {
@@ -793,7 +827,7 @@ pub(super) fn rollover(world: &mut World, career: &mut Career, pack: &Pack) {
             let p = &mut world.players[p_idx];
             p.club_id = Some(club);
             let years = if p.person.birth_date.age_on(today) < 29 { 2 } else { 1 };
-            let w = wage_for(tier, p.ability);
+            let w = going_wage(club, tier, p.ability);
             *bill.entry(club).or_insert(0) += w;
             p.contract = Some(crate::model::Contract {
                 wage_weekly: w,
@@ -882,6 +916,103 @@ fn pos_label(p: Position) -> &'static str {
         AM => "AM",
         RW => "RW",
         ST => "ST",
+    }
+}
+
+/// Once a month, other clubs that are short of senior players sign free
+/// agents who fit their level, their wage budget and the work-permit rules,
+/// a couple at a time. Released youngsters and out-of-contract players so
+/// find clubs through the season (as real ones do further down the
+/// pyramid) instead of piling up until the summer.
+pub(super) fn monthly_free_agents(world: &mut World, career: &mut Career) {
+    let today = career.date;
+    let user = career.club_id;
+    let me = match career.seat.person {
+        Some(super::roles::PersonSeat::Footballer { id }) => Some(id),
+        _ => None,
+    };
+    let wanted: std::collections::HashSet<Id> =
+        career.market.deals.iter().filter(|d| d.open()).map(|d| d.player_id).chain(career.market.shortlist.iter().copied()).collect();
+    let scales = super::economy::Scales::new(world);
+    let wages = market::all_weekly_wages(world);
+    let mut counts: std::collections::HashMap<Id, [usize; 10]> = std::collections::HashMap::new();
+    let mut totals: std::collections::HashMap<Id, usize> = std::collections::HashMap::new();
+    let mut free_by_pos: [Vec<(u8, usize)>; 10] = Default::default();
+    for (idx, p) in world.players.iter().enumerate() {
+        match p.club_id {
+            Some(c) if p.squad == SquadRole::Senior => {
+                counts.entry(c).or_insert([0; 10])[pos_index(p.position)] += 1;
+                *totals.entry(c).or_insert(0) += 1;
+            }
+            None if p.contract.is_none() && Some(p.id) != me && !wanted.contains(&p.id) && p.person.birth_date.age_on(today) <= 33 => {
+                free_by_pos[pos_index(p.position)].push((p.ability, idx));
+            }
+            _ => {}
+        }
+    }
+    for b in free_by_pos.iter_mut() {
+        b.sort_unstable();
+    }
+    let clubs: Vec<(Id, u8, String, f64, i64)> = world
+        .clubs
+        .iter()
+        .filter(|c| c.id != user && !c.is_reserve_team())
+        .map(|c| {
+            let bill = wages.get(&c.id).map(|(p, s)| p + s).unwrap_or(0);
+            (c.id, c.tier, c.nation.clone(), PlayerFactory::tier_ability(c.tier) + f64::from(world.league_strength(c.id)), c.finances.wage_budget_weekly - bill)
+        })
+        .collect();
+    let mut signed: Vec<(Id, Id)> = Vec::new();
+    for (club, tier, nation, level, mut room) in clubs {
+        let target = AI_SQUAD()[tier_index(tier)];
+        let mut c = counts.get(&club).copied().unwrap_or([0; 10]);
+        let mut total = totals.get(&club).copied().unwrap_or(0);
+        let mut this_month = 0;
+        while total < target && this_month < 2 {
+            let pos = thinnest_from_counts(&c);
+            let bucket = &mut free_by_pos[pos_index(pos)];
+            let lo = (level - 10.0).max(0.0) as u8;
+            let hi = (level + 3.0).min(99.0) as u8;
+            let start = bucket.partition_point(|&(ab, _)| ab < lo);
+            let end = bucket.partition_point(|&(ab, _)| ab <= hi);
+            // The best one the club can afford and get a permit for.
+            let mut pick = None;
+            for bi in (start..end).rev() {
+                let (ab, idx) = bucket[bi];
+                let wage = super::economy::going_wage_with(&scales, &nation, tier, ab);
+                if wage > room {
+                    continue;
+                }
+                let p = &world.players[idx];
+                if matches!(super::extra::registration::permit(world, career, club, p), super::extra::registration::Permit::Refused(_)) {
+                    continue;
+                }
+                pick = Some((bi, idx, wage));
+                break;
+            }
+            let Some((bi, idx, wage)) = pick else { break };
+            bucket.remove(bi);
+            let years = if world.players[idx].person.birth_date.age_on(today) < 29 { 2 } else { 1 };
+            let end_year = today.year + years - i32::from(today.month < 7);
+            let p = &mut world.players[idx];
+            p.club_id = Some(club);
+            p.squad = SquadRole::Senior;
+            p.contract = Some(crate::model::Contract {
+                wage_weekly: wage,
+                expires: crate::date::Date::new(end_year, 6, 30),
+                squad_number: None,
+                release_clause: None,
+                terms: Default::default(),
+            });
+            room -= wage;
+            c[pos_index(p.position)] += 1;
+            total += 1;
+            this_month += 1;
+            signed.push((p.id, club));
+        }
+    }
+    for (player, club) in signed {
+        market::note_free_signing(world, career, player, club);
     }
 }
 

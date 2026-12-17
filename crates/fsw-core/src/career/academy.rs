@@ -26,7 +26,7 @@ use crate::date::Date;
 use crate::model::{Id, Player, Position, SquadRole, Staff, StaffRole, World};
 use crate::pack::Pack;
 use crate::rng::Rng;
-use crate::worldgen::{tier_index, wage_for, PlayerFactory};
+use crate::worldgen::{tier_index, PlayerFactory};
 
 use super::training::{self, Session};
 use super::Career;
@@ -621,6 +621,7 @@ pub fn top_up(world: &mut World, career: &mut Career, pack: &Pack) -> Vec<Id> {
         next_id += 1;
     }
     crate::tidy::localise_new_people(world, first_new, Id::MAX);
+    super::economy::localise_new_contracts(world, first_new, Id::MAX);
     if !ids.is_empty() {
         let lines: Vec<String> = ids
             .iter()
@@ -648,6 +649,7 @@ pub fn intake(world: &mut World, career: &mut Career, pack: &Pack, year: i32) {
     let today = career.date;
     let factory = PlayerFactory::new(pack, today);
     let mut next_id = world.players.iter().map(|p| p.id).max().unwrap_or(0) + 1;
+    let intake_from = next_id;
     let clubs: Vec<(Id, u8, String, u8)> = world.clubs.iter().filter(|c| has_academy(world, c.id)).map(|c| (c.id, c.tier, c.nation.clone(), c.reputation)).collect();
     let user = career.club_id;
     let mut mine = Vec::new();
@@ -729,6 +731,8 @@ pub fn intake(world: &mut World, career: &mut Career, pack: &Pack, year: i32) {
             mine = ids;
         }
     }
+    // Youth contracts in each club's nation's money.
+    super::economy::localise_new_contracts(world, intake_from, Id::MAX);
     if mine.is_empty() || !career.seat.at_club() {
         return;
     }
@@ -990,10 +994,12 @@ pub fn apply(world: &mut World, career: &mut Career, change: Change) -> Result<S
             let club_rep = world.club(club).map(|c| c.reputation);
             let tier = world.club(club).map(|c| c.tier).unwrap_or(4);
             let year = career.date.year + if career.date.month > 6 { 2 } else { 1 };
+            let ability = world.player(player_id).map(|p| p.ability).unwrap_or(0);
+            let going = super::economy::going_wage(world, club, tier, ability);
             let p = world.players.iter_mut().find(|p| p.id == player_id).unwrap();
             p.squad = SquadRole::Senior;
             if let Some(c) = p.contract.as_mut() {
-                c.wage_weekly = c.wage_weekly.max(wage_for(tier, p.ability) / 2);
+                c.wage_weekly = c.wage_weekly.max(going / 2);
                 c.expires = c.expires.max(Date::new(year, 6, 30));
             }
             let age = p.person.birth_date.age_on(career.date);

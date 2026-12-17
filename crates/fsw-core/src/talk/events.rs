@@ -165,9 +165,7 @@ fn expire_stale_press(world: &World, career: &mut Career) {
             &format!("Reporters were left waiting after the {opp} match as the manager bypassed the press room without comment."),
             40,
         );
-        if let Some(cs) = career.clubs.get_mut(&user) {
-            cs.board_confidence = (cs.board_confidence - 1.5).clamp(0.0, 100.0);
-        }
+        crate::career::board::shift_confidence(career, user, -1.5, "Skipped the post-match press conference");
         career.message(
             "Press office",
             &format!("Missed post-match press conference ({opp})"),

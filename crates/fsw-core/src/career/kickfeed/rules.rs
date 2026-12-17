@@ -113,9 +113,8 @@ pub(crate) fn fans(career: &mut Career, x: i32) -> i32 {
 pub(crate) fn board(career: &mut Career, x: f32) -> f32 {
     let x = take(career, "board:confidence", f64::from(x), f64::from(x.abs()), f64::from(super::led::DAY_BOARD()), true) as f32;
     if x != 0.0 {
-        if let Some(cs) = career.clubs.get_mut(&career.club_id) {
-            cs.board_confidence = (cs.board_confidence + x).clamp(0.0, 100.0);
-        }
+        let club = career.club_id;
+        crate::career::board::shift_confidence(career, club, x, "Something you wrote on Kickfeed");
     }
     x
 }

@@ -115,6 +115,59 @@ fn caller_tag(loc: &std::panic::Location<'_>) -> String {
     format!("{file}:{}", loc.line())
 }
 
+/// The text of a caught panic.
+fn panic_text(p: &(dyn std::any::Any + Send)) -> String {
+    p.downcast_ref::<&str>().map(|s| s.to_string()).or_else(|| p.downcast_ref::<String>().cloned()).unwrap_or_else(|| "unknown error".into())
+}
+
+/// Opens a save and brings an older one up to date. Loading must not change
+/// the game, so every pass here only fills what an older save lacks.
+pub(crate) fn open_save(path: &std::path::Path, pack: &Pack) -> Result<(World, Option<Career>), String> {
+    let (mut world, mut career) = db::load_career(path).map_err(|e| e.to_string())?;
+    // Older worlds: the two continental cups become the three European ones.
+    career::euro::upgrade(&mut world);
+    // Older worlds: populate U21 / Reserve squads for playable clubs if none exist yet.
+    fsw_core::worldgen::backfill_reserves(&mut world, pack);
+    // Careers saved before the commercial department existed get one now.
+    if let Some(c) = career.as_mut().filter(|c| c.seat.at_club()) {
+        career::commercial::setup(&world, c, pack);
+    }
+    // Older worlds: clubs fill specialist staff jobs by their stature.
+    if let Some(c) = career.as_mut() {
+        career::staffing::catch_up(&mut world, c, pack);
+        // A full board and the owner's own name for older saves (the academy
+        // is filled only when a career starts, never on load).
+        career::kickoff::prepare_loaded(&mut world, c, pack);
+        // Careers from before national teams played get them now.
+        career::intl::setup(&mut world, c, pack);
+    }
+    Ok((world, career))
+}
+
+/// A command panicked while holding the game: the world and career may be
+/// half changed, so they are dropped and the save being played is opened
+/// again. Returns the error shown to the player.
+fn recover_after_panic(state: &State<AppState>, w: &mut Option<World>, c: &mut Option<Career>, cmd: &str, payload: Box<dyn std::any::Any + Send>) -> String {
+    let what = panic_text(payload.as_ref());
+    eprintln!("command {cmd} panicked: {what}");
+    *w = None;
+    *c = None;
+    if let Ok(mut live) = state.live.lock() {
+        *live = None;
+    }
+    let path = state.career_path.lock().ok().and_then(|p| p.clone());
+    let reopened = path.as_deref().map(|p| open_save(p, &state.pack));
+    match reopened {
+        Some(Ok((world, career))) if career.is_some() => {
+            *w = Some(world);
+            *c = career;
+            format!("Something went wrong ({cmd}: {what}). The game went back to your last save.")
+        }
+        Some(Err(e)) => format!("Something went wrong ({cmd}: {what}), and the last save could not be opened again ({e}). Load a save from the main menu."),
+        _ => format!("Something went wrong ({cmd}: {what}). Load a save from the main menu."),
+    }
+}
+
 /// Runs a read-only command with shared `RwLock` read locks on world and career,
 /// allowing concurrent UI queries without blocking each other.
 pub(crate) fn with_career_read<T>(
@@ -128,7 +181,10 @@ pub(crate) fn with_career_read<T>(
     let wait = t_lock.elapsed();
     let t_exec = std::time::Instant::now();
     let res = match (w.as_ref(), c.as_ref()) {
-        (Some(world), Some(career)) => f(world, career, &state.pack),
+        (Some(world), Some(career)) => match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| f(world, career, &state.pack))) {
+            Ok(r) => r,
+            Err(p) => Err(format!("Something went wrong ({cmd}: {}).", panic_text(p.as_ref()))),
+        },
         _ => Err("No career is running".into()),
     };
     let hold = t_exec.elapsed();
@@ -152,8 +208,12 @@ pub(crate) fn with_career_mut<T>(
     let wait = t_lock.elapsed();
     let t_exec = std::time::Instant::now();
     let res = match (w.as_mut(), c.as_mut()) {
-        (Some(world), Some(career)) => f(world, career, &state.pack),
-        _ => Err("No career is running".into()),
+        (Some(world), Some(career)) => std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| f(world, career, &state.pack))),
+        _ => Ok(Err("No career is running".into())),
+    };
+    let res = match res {
+        Ok(r) => r,
+        Err(p) => Err(recover_after_panic(state, &mut w, &mut c, cmd, p)),
     };
     let hold = t_exec.elapsed();
     drop((w, c));
@@ -176,8 +236,12 @@ pub(crate) fn with_career<T>(state: &State<AppState>, f: impl FnOnce(&mut World,
     let wait = t_lock.elapsed();
     let t_exec = std::time::Instant::now();
     let res = match (w.as_mut(), c.as_mut()) {
-        (Some(world), Some(career)) => f(world, career, &state.pack),
-        _ => Err("No career is running".into()),
+        (Some(world), Some(career)) => std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| f(world, career, &state.pack))),
+        _ => Ok(Err("No career is running".into())),
+    };
+    let res = match res {
+        Ok(r) => r,
+        Err(p) => Err(recover_after_panic(state, &mut w, &mut c, &tag, p)),
     };
     let hold = t_exec.elapsed();
     drop((w, c));
@@ -198,7 +262,10 @@ pub(crate) fn with_world_read<T>(state: &State<AppState>, cmd: &'static str, f: 
     let guard = state.world.read().map_err(|e| e.to_string())?;
     let wait = t_lock.elapsed();
     let t_exec = std::time::Instant::now();
-    let res = guard.as_ref().map(f).ok_or_else(|| "No world is loaded".to_string());
+    let res = match guard.as_ref() {
+        Some(world) => std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| f(world))).map_err(|p| format!("Something went wrong: {}.", panic_text(p.as_ref()))),
+        None => Err("No world is loaded".to_string()),
+    };
     let hold = t_exec.elapsed();
     drop(guard);
     perf::record("lock.world_read.wait", wait, None, Some(cmd.to_string()));
@@ -214,7 +281,10 @@ pub(crate) fn with_world<T>(state: &State<AppState>, f: impl FnOnce(&World) -> T
     let guard = state.world.read().map_err(|e| e.to_string())?;
     let wait = t_lock.elapsed();
     let t_exec = std::time::Instant::now();
-    let res = guard.as_ref().map(f).ok_or_else(|| "No world is loaded".to_string());
+    let res = match guard.as_ref() {
+        Some(world) => std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| f(world))).map_err(|p| format!("Something went wrong: {}.", panic_text(p.as_ref()))),
+        None => Err("No world is loaded".to_string()),
+    };
     let hold = t_exec.elapsed();
     drop(guard);
     perf::record("lock.world_read.wait", wait, None, Some(tag.clone()));
@@ -285,23 +355,7 @@ fn load_save(
     portrait_state.stop_now();
     *save_state.last_auto.lock().map_err(|e| e.to_string())? = None;
     let path = PathBuf::from(path);
-    let (mut world, mut career) = db::load_career(&path).map_err(|e| e.to_string())?;
-    // Older worlds: the two continental cups become the three European ones.
-    career::euro::upgrade(&mut world);
-    // Older worlds: populate U21 / Reserve squads for playable clubs if none exist yet.
-    fsw_core::worldgen::backfill_reserves(&mut world, &state.pack);
-    // Careers saved before the commercial department existed get one now.
-    if let Some(c) = career.as_mut().filter(|c| c.seat.at_club()) {
-        career::commercial::setup(&world, c, &state.pack);
-    }
-    // Older worlds: clubs fill specialist staff jobs by their stature.
-    if let Some(c) = career.as_mut() {
-        career::staffing::catch_up(&mut world, c, &state.pack);
-        // A full board, an academy with youngsters, the owner's own name.
-        career::kickoff::prepare(&mut world, c, &state.pack);
-        // Careers from before national teams played get them now.
-        career::intl::setup(&mut world, c, &state.pack);
-    }
+    let (world, career) = open_save(&path, &state.pack)?;
     let summary = summary::summarize(&world);
     let header = career.as_ref().map(|c| view::header(&world, c));
     *state.career_path.lock().map_err(|e| e.to_string())? = career.as_ref().map(|_| path.clone());
@@ -704,10 +758,14 @@ fn close_career(
     state: State<AppState>,
     studio_state: State<studio::StudioState>,
     portrait_state: State<portraits::PortraitState>,
+    save: Option<bool>,
 ) -> Result<(), String> {
     studio_state.cancel_now();
     portrait_state.stop_now();
-    autosave(&state)?;
+    // The frontend asks not to save a finished career (its last save stays).
+    if save.unwrap_or(true) {
+        autosave(&state)?;
+    }
     *state.live.lock().map_err(|e| e.to_string())? = None;
     *state.world.write().map_err(|e| e.to_string())? = None;
     *state.career.write().map_err(|e| e.to_string())? = None;
