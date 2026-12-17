@@ -168,6 +168,7 @@ pub(super) static BLOCKS: &[Block] = &[
     crate::career::training::day::KNOBS::ALL,
     crate::career::training::matchday::KNOBS::ALL,
     crate::career::AI_BUDGET::ALL,
+    crate::career::economy::KNOBS::ALL,
     crate::career::BOARD_RESULTS::ALL,
     crate::matchsim::injury::KNOBS::ALL,
     crate::matchsim::engine::injury_risk::KNOBS::ALL,

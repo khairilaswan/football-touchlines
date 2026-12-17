@@ -473,8 +473,8 @@ export default function CareerScreen({
 
   const exit = () =>
     guard("Saving…", async () => {
-      if (!over) await api.saveCareer();
-      await api.closeCareer();
+      // A finished career is closed without writing over its last save.
+      await api.closeCareer(!over);
       onExit();
     });
 

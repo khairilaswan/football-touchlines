@@ -758,10 +758,14 @@ fn close_career(
     state: State<AppState>,
     studio_state: State<studio::StudioState>,
     portrait_state: State<portraits::PortraitState>,
+    save: Option<bool>,
 ) -> Result<(), String> {
     studio_state.cancel_now();
     portrait_state.stop_now();
-    autosave(&state)?;
+    // The frontend asks not to save a finished career (its last save stays).
+    if save.unwrap_or(true) {
+        autosave(&state)?;
+    }
     *state.live.lock().map_err(|e| e.to_string())? = None;
     *state.world.write().map_err(|e| e.to_string())? = None;
     *state.career.write().map_err(|e| e.to_string())? = None;

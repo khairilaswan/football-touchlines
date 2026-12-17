@@ -38,6 +38,10 @@ crate::knobs! {
     pub BASE_RATE: f64 = 4.0;
     /// Extra yearly interest for each step down the credit ratings, percent.
     pub RATE_STEP: f64 = 1.75;
+    /// Corporation tax on a season's profit (income without the owner's money, less every cost).
+    pub CORPORATION_TAX: f64 = 0.25;
+    /// The most an owner puts into an overdrawn club in a month, as a share of the owner's wealth.
+    pub OWNER_BACKING_MONTHLY: f64 = 0.01;
     /// The most a bank lends: this share of a season's revenue (best rating; less for worse).
     pub LEND_SHARE: f64 = 0.5;
     /// Monthly interest on an overdrawn balance, percent.
@@ -108,8 +112,7 @@ pub fn weekly_tv(career: &mut Career, club: Id, full: i64) -> i64 {
 
 fn weekly_full(world: &World, club: Id) -> i64 {
     let Some(c) = world.club(club) else { return 0 };
-    let t = crate::worldgen::tier_index(c.tier);
-    world.competition(c.competition_id).and_then(|k| k.record.money.tv_weekly).unwrap_or(crate::career::TV_WEEKLY()[t])
+    crate::career::economy::tv_weekly(world, c.competition_id)
 }
 
 /// Whether a league match is one of the matchday's live television picks.
@@ -234,9 +237,8 @@ pub fn note_league_prize(career: &mut Career, amount: i64) {
 
 /// Fast O(1) annual revenue estimate for a club (without scanning all players).
 fn fast_annual_revenue(world: &World, career: &Career, c: &crate::model::Club) -> i64 {
-    let t = crate::worldgen::tier_index(c.tier);
-    let tv = world.competition(c.competition_id).and_then(|x| x.record.money.tv_weekly).unwrap_or(crate::career::TV_WEEKLY()[t]);
-    let comm = crate::career::commercial::weekly_for_club(c);
+    let tv = crate::career::economy::tv_weekly(world, c.competition_id);
+    let comm = crate::career::commercial::weekly_for_club(world, c);
     let baseline = 52 * (tv + comm);
     let from_ledger = career.clubs.get(&c.id).map(|cs| fairplay::revenue(&cs.ledger)).unwrap_or(0);
     baseline.max(from_ledger).max(1_000_000)
@@ -248,16 +250,12 @@ fn fast_annual_revenue(world: &World, career: &Career, c: &crate::model::Club) -
 pub fn monthly(world: &mut World, career: &mut Career) {
     let rate = OVERDRAFT_MONTHLY() / 100.0;
     let me = career.club_id;
-    let tv_by_comp: BTreeMap<Id, i64> = world
-        .competitions
-        .iter()
-        .filter_map(|k| k.record.money.tv_weekly.map(|tv| (k.id, tv)))
-        .collect();
+    let tv_by_comp: BTreeMap<Id, i64> = world.competitions.iter().map(|k| (k.id, crate::career::economy::tv_weekly(world, k.id))).collect();
+    let scales = crate::career::economy::Scales::new(world);
     let mut charged = Vec::new();
     for c in world.clubs.iter_mut().filter(|c| c.finances.balance < 0) {
-        let t = crate::worldgen::tier_index(c.tier);
-        let tv = tv_by_comp.get(&c.competition_id).copied().unwrap_or(crate::career::TV_WEEKLY()[t]);
-        let comm = crate::career::commercial::weekly_for_club(c);
+        let tv = tv_by_comp.get(&c.competition_id).copied().unwrap_or(0);
+        let comm = crate::career::commercial::weekly_with(&scales, c, c.tier);
         let ledger_rev = career.clubs.get(&c.id).map(|cs| fairplay::revenue(&cs.ledger)).unwrap_or(0);
         let annual_rev = (52 * (tv + comm)).max(ledger_rev).max(1_000_000);
         // Cap monthly overdraft interest at 1.0% of annual revenue (12%/yr max).
@@ -356,51 +354,65 @@ pub fn check_insolvency(world: &mut World, career: &mut Career) {
     }
 }
 
-/// Annual post-PSR corporate tax, shareholder dividend and capital-reserve
-/// distribution for clubs sitting on very large unspent cash piles. Runs after
-/// fair-play judgement and does not count as an operating loss, preventing
-/// multi-billion-pound cash hoarding across decade-long saves while leaving
-/// normal and rebuilding clubs untouched.
-pub fn distribute_surplus(world: &mut World, career: &mut Career) {
+/// Corporation tax on the season's profit, for every club, through the
+/// ledger: income (not counting the owner's money) less every cost. A club
+/// that made a loss pays nothing. This replaces a hidden levy on big cash
+/// piles: money is taken for a reason the books show.
+pub fn corporation_tax(world: &mut World, career: &mut Career) {
     let me = career.club_id;
     let at_club = career.seat.at_club();
-    let owner_seat = career.seat.owner;
-    let mut user_paid: Option<(i64, i64, i64)> = None;
-    for c in &mut world.clubs {
-        let threshold: i64 = match c.tier {
-            1 => 300_000_000,
-            2 => 150_000_000,
-            _ => 70_000_000,
-        };
-        if c.finances.balance <= threshold {
-            continue;
-        }
-        let excess = c.finances.balance - threshold;
-        let super_excess = (c.finances.balance - threshold * 2).max(0);
-        let is_user_owner = at_club && c.id == me && owner_seat;
-        let base_rate = if is_user_owner { 0.15 } else { 0.25 };
-        let super_rate = if is_user_owner { 0.12 } else { 0.20 };
-        let raw = excess as f64 * base_rate + super_excess as f64 * super_rate;
-        let paid = ((raw.round() as i64) / 100_000 * 100_000).max(0);
-        if paid < 1_000_000 {
-            continue;
-        }
-        c.finances.balance -= paid;
-        if at_club && c.id == me {
-            user_paid = Some((paid, threshold, c.finances.balance));
+    let rate = CORPORATION_TAX();
+    let mut due: Vec<(Id, i64, i64)> = Vec::new();
+    for (&club, cs) in &career.clubs {
+        let l = &cs.ledger;
+        let profit = l.income() - l.owner_funding - l.expenses();
+        let tax = ((profit.max(0) as f64 * rate) as i64) / 1000 * 1000;
+        if tax >= 10_000 {
+            due.push((club, tax, profit));
         }
     }
-    if let Some((paid, threshold, after)) = user_paid {
-        career.message(
-            "Finance director",
-            "Annual tax & dividend distribution",
-            format!(
-                "With cash reserves above {}, the club paid {} in annual corporate tax, capital reserves and shareholder distributions (closing balance {}).",
-                market::money(threshold),
-                market::money(paid),
-                market::money(after),
-            ),
-        );
+    for (club, tax, profit) in due {
+        crate::career::credit(world, career, club, -tax, |l, v| l.tax -= v);
+        if at_club && club == me {
+            career.message(
+                "Finance director",
+                "Corporation tax",
+                format!(
+                    "The club made a profit of {} this season, and {} of corporation tax ({:.0}%) has been paid on it.",
+                    market::money(profit),
+                    market::money(tax),
+                    rate * 100.0
+                ),
+            );
+        }
+    }
+}
+
+/// Owners of other clubs cover overdrafts from their own wealth, as real
+/// benefactors do: each month an owner pays in a share of the club's
+/// overdraft that follows their willingness to invest, up to a small share
+/// of their wealth. The money is owner funding in the ledger (outside the
+/// fair-play revenue beyond its allowance), and the owner's wealth falls
+/// by it. The player's own club is left to its board and owner talks.
+pub fn owners_back_clubs(world: &mut World, career: &mut Career) {
+    let me = career.club_id;
+    let cap = OWNER_BACKING_MONTHLY();
+    let mut paid: Vec<(Id, i64)> = Vec::new();
+    for c in world.clubs.iter().filter(|c| c.id != me && c.finances.balance < 0 && !c.is_reserve_team()) {
+        let Some(o) = world.owners.iter().find(|o| o.id == c.owner_id) else { continue };
+        let willing = f64::from(o.willingness_to_invest) / 100.0;
+        let amount = ((-c.finances.balance) as f64 * willing).min(o.wealth.max(0) as f64 * cap);
+        let amount = (amount as i64) / 1000 * 1000;
+        if amount >= 10_000 {
+            paid.push((c.id, amount));
+        }
+    }
+    for (club, amount) in paid {
+        let owner_id = world.club(club).map(|c| c.owner_id);
+        if let Some(o) = world.owners.iter_mut().find(|o| Some(o.id) == owner_id) {
+            o.wealth -= amount;
+        }
+        crate::career::credit(world, career, club, amount, |l, v| l.owner_funding += v);
     }
 }
 
@@ -419,9 +431,8 @@ fn season_revenue(world: &World, career: &Career, club: Id) -> i64 {
     let estimate = world
         .club(club)
         .map(|c| {
-            let t = crate::worldgen::tier_index(c.tier);
-            let tv = world.competition(c.competition_id).and_then(|x| x.record.money.tv_weekly).unwrap_or(crate::career::TV_WEEKLY()[t]);
-            let commercial = crate::career::commercial::weekly_for_club(c);
+            let tv = crate::career::economy::tv_weekly(world, c.competition_id);
+            let commercial = crate::career::commercial::weekly_for_club(world, c);
             let (pw, sw) = market::weekly_wages(world, club);
             (52 * (tv + commercial)).max((pw + sw) * 52 * 9 / 10)
         })
@@ -583,6 +594,7 @@ pub fn page(world: &World, career: &Career) -> Page {
                     bar("Facilities", l.facilities as f64, market::money(l.facilities)),
                     bar("Loans and interest", l.loans as f64, market::money(l.loans)),
                     bar("Scouting", l.scouting as f64, market::money(l.scouting)),
+                    bar("Tax", l.tax as f64, market::money(l.tax)),
                 ]
                 .into_iter()
                 .map(|b| b.tone("bad"))
@@ -604,8 +616,7 @@ pub fn page(world: &World, career: &Career) -> Page {
     let weights: i64 = (1..=n).sum();
     let league_pot: i64 = table_now.iter().map(|r| career.extra.finance.held.get(&r.club_id).copied().unwrap_or(0)).sum();
     let merit_now = league_pot * (n - pos) / weights.max(1);
-    let tier = world.competition(comp).and_then(|k| k.tier).unwrap_or(c.tier);
-    let prize_pot = world.competition(comp).and_then(|k| k.record.money.prize_pot).unwrap_or(crate::career::PRIZE_POT()[crate::worldgen::tier_index(tier)]);
+    let prize_pot = crate::career::economy::prize_pot(world, comp);
     let prize_now = prize_pot * (n - pos) / weights.max(1);
     let upcoming: Vec<_> = career
         .season

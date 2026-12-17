@@ -123,7 +123,19 @@ pub(crate) fn write(path: &Path, world: &World, career: &Career, label: &str, au
     db::save_career(path, world, career).map_err(|e| e.to_string())?;
     let h = view::header(world, career);
     let meta = SlotMeta { label: label.into(), club: h.club, seat: h.seat_title, date: career.date, season: career.season.year, saved_at: now(), auto };
-    std::fs::write(meta_path(path), serde_json::to_string_pretty(&meta).map_err(|e| e.to_string())?).map_err(|e| e.to_string())
+    // The sidecar is swapped in whole. If it cannot be written, the old one
+    // goes, so the slot list never shows the previous save's date and label
+    // for the new game (it falls back to the file itself).
+    let side = meta_path(path);
+    let tmp = side.with_extension("json.tmp");
+    let text = serde_json::to_string_pretty(&meta).map_err(|e| e.to_string())?;
+    let out = std::fs::write(&tmp, text).and_then(|_| std::fs::rename(&tmp, &side));
+    if let Err(e) = out {
+        let _ = std::fs::remove_file(&tmp);
+        let _ = std::fs::remove_file(&side);
+        return Err(format!("The game was saved, but its label could not be written: {e}"));
+    }
+    Ok(())
 }
 
 fn info(path: &Path, current: Option<&Path>, main: &Path) -> SlotInfo {

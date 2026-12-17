@@ -1857,7 +1857,7 @@ fn tickets(world: &mut World, career: &mut Career) {
     let club = career.club_id;
     let Some(c) = world.club(club) else { return };
     let capacity = world.stadium(c.stadium_id).map(|s| s.capacity).unwrap_or(0).max(1);
-    let base = super::BASE_TICKET()[crate::worldgen::tier_index(c.tier)];
+    let base = super::economy::normal_ticket(world, club);
     let today = career.date;
     let fills: Vec<f64> = career
         .season

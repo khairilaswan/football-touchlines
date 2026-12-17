@@ -343,20 +343,27 @@ pub fn weekly_for(reputation: u8, brand: u8, fan_base: u32, tier: u8) -> i64 {
     scaled_weekly.max(legacy)
 }
 
-/// Baseline weekly commercial income for a club at a given division tier.
-pub fn weekly_for_tier(club: &crate::model::Club, tier: u8) -> i64 {
-    weekly_for(club.reputation, club.record.heritage.brand, club.fan_base, tier)
+/// Baseline weekly commercial income for a club at a given division tier,
+/// in its nation's money.
+pub fn weekly_for_tier(world: &World, club: &crate::model::Club, tier: u8) -> i64 {
+    weekly_with(&super::economy::Scales::new(world), club, tier)
+}
+
+/// As [`weekly_for_tier`], with the nations' money scales already worked out.
+pub fn weekly_with(scales: &super::economy::Scales, club: &crate::model::Club, tier: u8) -> i64 {
+    let base = weekly_for(club.reputation, club.record.heritage.brand, club.fan_base, tier);
+    (base as f64 * scales.commercial_factor(&club.nation)).round() as i64
 }
 
 /// Baseline weekly commercial income for a club in its current tier.
-pub fn weekly_for_club(club: &crate::model::Club) -> i64 {
-    weekly_for_tier(club, club.tier)
+pub fn weekly_for_club(world: &World, club: &crate::model::Club) -> i64 {
+    weekly_for_tier(world, club, club.tier)
 }
 
 /// The club's weekly commercial income.
 pub fn base_weekly(world: &World, club: Id) -> i64 {
     let Some(c) = world.club(club) else { return 0 };
-    weekly_for_club(c)
+    weekly_for_club(world, c)
 }
 
 /// What a year of sponsorship is worth to the club, before any one deal.

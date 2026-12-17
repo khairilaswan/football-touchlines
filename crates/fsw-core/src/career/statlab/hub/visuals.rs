@@ -581,7 +581,7 @@ pub fn money_flow(ctx: &Ctx) -> Panel {
         ("Facilities", l.facilities, "#8c8c6a"),
         ("Loan repayments", l.loans, "#a0566e"),
         ("Scouting", l.scouting, "#6e8ca0"),
-        ("", 0, ""),
+        ("Tax", l.tax, "#7a7a7a"),
     ];
     let item = |(label, v, c): &(&str, i64, &str)| FlowItem { label: (*label).into(), value: *v as f32, colour: (*c).into(), detail: money(*v) };
     let mut inputs: Vec<FlowItem> = ins.iter().filter(|x| x.1 > 0).map(item).collect();

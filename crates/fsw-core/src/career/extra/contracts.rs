@@ -222,6 +222,7 @@ pub fn options_at_expiry(world: &mut World, career: &Career, idx: usize, club: I
     let today = career.date;
     let tier = world.club(club).map(|c| c.tier).unwrap_or(4);
     let age = world.age(&world.players[idx].person);
+    let going_rate = crate::career::economy::going_wage(world, club, tier, world.players[idx].ability);
     let p = &mut world.players[idx];
     let name = p.person.full_name();
     let ability = p.ability;
@@ -230,7 +231,6 @@ pub fn options_at_expiry(world: &mut World, career: &Career, idx: usize, club: I
     let k = &mut c.terms.clauses;
     if k.player_option_years > 0 {
         let years = k.player_option_years;
-        let going_rate = crate::worldgen::wage_for(tier, ability);
         if age >= 30 || c.wage_weekly >= going_rate {
             k.player_option_years = 0;
             k.club_option_years = 0;

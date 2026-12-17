@@ -208,8 +208,9 @@ export const api = {
   markRead: (id: number | null) => invoke<void>("mark_read", { id }),
   history: () => invoke<HistoryView[]>("history"),
   saveCareer: () => invoke<void>("save_career"),
-  closeCareer: async () => {
-    const res = await invoke<void>("close_career");
+  /** Closes the career; `save` false leaves the save files as they are. */
+  closeCareer: async (save = true) => {
+    const res = await invoke<void>("close_career", { save });
     import("./ui/PlayerHighlightStore").then((m) => m.clearPlayerHighlights()).catch(() => {});
     return res;
   },

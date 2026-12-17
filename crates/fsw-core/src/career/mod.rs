@@ -5,6 +5,7 @@
 pub mod academy;
 pub mod agenda;
 pub mod analyst;
+pub mod economy;
 pub mod archive;
 pub mod assistant;
 pub mod bench;
@@ -90,6 +91,9 @@ crate::knobs! {
     pub(crate) PRIZE_POT: [i64; 5] = [110_000_000, 12_000_000, 3_000_000, 1_100_000, 120_000] => labels ["Tier 1", "Tier 2", "Tier 3", "Tier 4", "Tier 5"];
     /// Attendance: ticket demand x (normal price / price) ^ PRICE_ELASTICITY, kept between these limits.
     PRICE_ELASTICITY: f64 = 0.7;
+    /// The elasticity grows by this much for each step of the price above
+    /// normal (a ticket at twice the price: 0.7 + 1.0), so fans react to dear tickets.
+    PRICE_ELASTICITY_RISE: f64 = 1.0;
     PRICE_EFFECT: (f64, f64) = (0.3, 1.6);
     /// Share of the home fan base that comes to a league, cup, play-off and friendly match.
     INTEREST_LEAGUE: f64 = 0.45;
@@ -113,6 +117,10 @@ crate::knobs! {
     WAGE_SHARE: f64 = 0.95;
     WAGE_SHARE_DEBT: f64 = 0.85;
     WAGE_SHARE_RICH: f64 = 1.05;
+    /// The wage budget also stays this far (as a share of revenue) inside
+    /// the league's wage-to-revenue rule, so renewals and bonuses do not tip
+    /// the club over it.
+    WAGE_RULE_MARGIN: f64 = 0.03;
     /// Money in the bank, as a share of a season's income, below which a
     /// board budgets as if in debt (to build a cushion), and above which
     /// it counts as healthy reserves.
@@ -226,6 +234,9 @@ pub struct Ledger {
     /// Fines the club took from its own players.
     #[serde(default)]
     pub fines: i64,
+    /// Corporation tax paid on the season's profit.
+    #[serde(default)]
+    pub tax: i64,
 }
 
 impl Ledger {
@@ -233,7 +244,7 @@ impl Ledger {
         self.gate + self.tv + self.commercial + self.sponsorship + self.prize + self.owner_funding + self.transfers_in + self.fines
     }
     pub fn expenses(&self) -> i64 {
-        self.player_wages + self.staff_wages + self.transfers_out + self.fees_and_bonuses + self.academy + self.facilities + self.loans + self.scouting
+        self.player_wages + self.staff_wages + self.transfers_out + self.fees_and_bonuses + self.academy + self.facilities + self.loans + self.scouting + self.tax
     }
 }
 
@@ -696,6 +707,20 @@ impl Career {
         self.next_message_id += 1;
     }
 
+    /// A routine message that replaces the previous one of its kind (same
+    /// sender, subject starting with `kind`) while that one is still unread,
+    /// so a player who has not opened yesterday's does not get a pile.
+    pub fn message_replacing(&mut self, from: &str, kind: &str, subject: &str, body: String) {
+        let date = self.date;
+        if let Some(m) = self.inbox.iter_mut().rev().take(200).find(|m| !m.read && !m.archived && m.from == from && m.subject.starts_with(kind)) {
+            m.date = date;
+            m.subject = subject.into();
+            m.body = body;
+            return;
+        }
+        self.message(from, subject, body);
+    }
+
     pub fn fixture(&self, id: u32) -> Option<&Fixture> {
         self.season.fixtures.iter().find(|f| f.id == id)
     }
@@ -848,6 +873,7 @@ pub fn new_career(world: &mut World, club_id: Id, seat: Seat) -> Result<Career, 
         statlab: Default::default(),
         departed: Default::default(),
     };
+    let scales = economy::Scales::new(world);
     for c in &world.clubs {
         let tactic = sheets::ai_tactic(world, c.id);
         career.clubs.insert(
@@ -856,7 +882,7 @@ pub fn new_career(world: &mut World, club_id: Id, seat: Seat) -> Result<Career, 
                 tactic,
                 saved_tactics: Vec::new(),
                 board_confidence: 60.0,
-                ticket_price: BASE_TICKET()[crate::worldgen::tier_index(c.tier)],
+                ticket_price: economy::board_ticket_price(world, &scales, c.id),
                 expected_position: 0,
                 ledger: Ledger::default(),
             },
@@ -1128,10 +1154,9 @@ pub(crate) fn ai_budgets(world: &mut World, career: &Career) {
     let division = |comp: Id, club: &crate::model::Club| -> i64 {
         let Some(k) = world.competition(comp) else { return 0 };
         let tier = k.tier.unwrap_or(5);
-        let t = crate::worldgen::tier_index(tier);
-        let tv = k.record.money.tv_weekly.unwrap_or(TV_WEEKLY()[t]);
-        let commercial = commercial::weekly_for_tier(club, tier);
-        let prize = k.record.money.prize_pot.unwrap_or(PRIZE_POT()[t]) / k.club_ids.len().max(1) as i64;
+        let tv = economy::tv_weekly(world, comp);
+        let commercial = commercial::weekly_for_tier(world, club, tier);
+        let prize = economy::prize_pot(world, comp) / k.club_ids.len().max(1) as i64;
         52 * (tv + commercial) + prize
     };
     // Bonuses and image rights the clubs' contracts will cost next season.
@@ -1200,6 +1225,16 @@ pub(crate) fn ai_budgets(world: &mut World, career: &Career) {
                     base_weekly
                 }
             };
+            // The board plans within the league's wage rule it is judged by
+            // (wages as a share of revenue), not past it: a club already
+            // over it gets no room for new wages until it is back inside.
+            let wage_budget = if income > 0 {
+                let limit = extra::fairplay::wage_limit(world, c.id) as f64 / 100.0;
+                let rule_weekly = ((income as f64 * (limit - WAGE_RULE_MARGIN()).max(0.1) / 52.0) as i64 / 50 * 50).max(1_000);
+                wage_budget.min(rule_weekly)
+            } else {
+                wage_budget
+            };
             let embargoed = extra::fairplay::club_embargo(career, c.id).is_some();
             let tb = if embargoed || balance < -(income / 2).max(5_000_000) {
                 0
@@ -1215,6 +1250,24 @@ pub(crate) fn ai_budgets(world: &mut World, career: &Career) {
         if let Some(&i) = club_idx.get(&id) {
             world.clubs[i].finances.transfer_budget = transfer;
             world.clubs[i].finances.wage_budget_weekly = wage;
+        }
+    }
+}
+
+/// The rollover, once promotion and relegation are settled: every board
+/// prices its tickets for the season ahead from its new division, its
+/// nation's money and how full its ground gets. An owner in the player's
+/// seat keeps the price they set.
+pub(crate) fn set_ticket_prices(world: &World, career: &mut Career) {
+    let scales = economy::Scales::new(world);
+    let owner_club = (career.seat.owner && career.seat.at_club()).then_some(career.club_id);
+    for c in &world.clubs {
+        if Some(c.id) == owner_club {
+            continue;
+        }
+        let price = economy::board_ticket_price(world, &scales, c.id);
+        if let Some(cs) = career.clubs.get_mut(&c.id) {
+            cs.ticket_price = price;
         }
     }
 }
@@ -1667,9 +1720,9 @@ pub(crate) fn finish_matchday(world: &mut World, career: &mut Career, pack: &Pac
 fn attendance(world: &World, career: &Career, f: &Fixture, capacity: u32, rng: &mut Rng) -> (u32, u32) {
     let home = world.club(f.home).unwrap();
     let away = world.club(f.away).unwrap();
-    let t = crate::worldgen::tier_index(home.tier);
-    let price = career.clubs.get(&f.home).map(|c| c.ticket_price).unwrap_or(BASE_TICKET()[t]).max(1);
-    let price_factor = (BASE_TICKET()[t] as f64 / price as f64).powf(PRICE_ELASTICITY()).clamp(PRICE_EFFECT().0, PRICE_EFFECT().1);
+    let normal = economy::normal_ticket(world, f.home);
+    let price = career.clubs.get(&f.home).map(|c| c.ticket_price).unwrap_or(normal).max(1);
+    let price_factor = economy::crowd_factor(price as f64 / normal as f64);
     let interest = match f.kind {
         FixtureKind::League => INTEREST_LEAGUE(),
         FixtureKind::Cup => INTEREST_CUP(),
@@ -1937,8 +1990,7 @@ fn apply_result(
     }
 
     // Money from the gate.
-    let t = |id: Id| crate::worldgen::tier_index(world.club(id).map(|c| c.tier).unwrap_or(5));
-    let price = career.clubs.get(&fixture.home).map(|c| c.ticket_price).unwrap_or(BASE_TICKET()[t(fixture.home)]);
+    let price = career.clubs.get(&fixture.home).map(|c| c.ticket_price).unwrap_or_else(|| economy::normal_ticket(world, fixture.home));
     let gate = i64::from(attendance) * price;
     if fixture.neutral {
         for club in [fixture.home, fixture.away] {
@@ -2142,8 +2194,7 @@ fn friendly_result(world: &mut World, career: &mut Career, fixture: &Fixture, ho
         }
     }
     statlab::record(world, career, fixture, home, away, outcome);
-    let t = crate::worldgen::tier_index(world.club(fixture.home).map(|c| c.tier).unwrap_or(5));
-    let price = career.clubs.get(&fixture.home).map(|c| c.ticket_price).unwrap_or(BASE_TICKET()[t]) / 2;
+    let price = career.clubs.get(&fixture.home).map(|c| c.ticket_price).unwrap_or_else(|| economy::normal_ticket(world, fixture.home)) / 2;
     credit(world, career, fixture.home, i64::from(attendance) * price, |l, v| l.gate += v);
     extra::medical::sync(world, career);
     for (id, days, team) in hurt {
@@ -2276,6 +2327,8 @@ fn end_day(world: &mut World, career: &mut Career, pack: &Pack) -> Option<i32> {
             // Other clubs fill staff jobs left empty (staff poached, retired
             // or moved on) during the season, not only when a game is loaded.
             crate::worldgen::top_up_staff(pack, world, world.meta.seed, Some(career.club_id));
+            season_end::monthly_free_agents(world, career);
+            extra::finance::owners_back_clubs(world, career);
             repay_loans(world, career);
             monthly_board(world, career);
             chronicle::fan_mood(world, career);
@@ -2307,15 +2360,15 @@ fn weekly_finances(world: &mut World, career: &mut Career) {
     // Each club's wage bill on its own core (sums, so the order is no matter).
     let wages = market::all_weekly_wages(world);
     let user_week = career.commercial.ready.then(|| commercial::week(world, career));
-    let world_tv: BTreeMap<Id, Option<i64>> = world.competitions.iter().map(|c| (c.id, c.record.money.tv_weekly)).collect();
+    let world_tv: BTreeMap<Id, i64> = world.competitions.iter().map(|c| (c.id, economy::tv_weekly(world, c.id))).collect();
+    let scales = economy::Scales::new(world);
     for club in &mut world.clubs {
-        let t = crate::worldgen::tier_index(club.tier);
         let (pw, sw) = wages.get(&club.id).copied().unwrap_or_default();
-        let full_tv = world_tv.get(&club.competition_id).copied().flatten().unwrap_or(TV_WEEKLY()[t]);
+        let full_tv = world_tv.get(&club.competition_id).copied().unwrap_or(0);
         // Part of the central money is held back and paid as facility fees
         // for televised matches and merit payments at the season's end.
         let tv = extra::finance::weekly_tv(career, club.id, full_tv);
-        let commercial = commercial::weekly_for_club(club);
+        let commercial = commercial::weekly_with(&scales, club, club.tier);
         if let (true, Some(w)) = (club.id == career.club_id, &user_week) {
             // The career's club: sponsors are paid deal by deal.
             club.finances.balance += tv + w.shop + w.sponsorship - pw - sw - w.wages;
@@ -2695,8 +2748,8 @@ pub fn set_ticket_price(career: &mut Career, price: i64) -> Result<(), String> {
     if !career.seat.owner {
         return Err("only the owner sets ticket prices".into());
     }
-    if !(5..=200).contains(&price) {
-        return Err("ticket price must be between £5 and £200".into());
+    if !(1..=200).contains(&price) {
+        return Err("ticket price must be between £1 and £200".into());
     }
     if let Some(cs) = career.clubs.get_mut(&career.club_id) {
         cs.ticket_price = price;

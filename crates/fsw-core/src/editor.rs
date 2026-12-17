@@ -342,7 +342,7 @@ fn apply(world: &mut World, table: Table, id: Id, changes: &[(String, Value)]) -
                 if p.contract.is_none() {
                     let tier = world.club(c).map(|x| x.tier).unwrap_or(4);
                     p.contract = Some(Contract {
-                        wage_weekly: crate::worldgen::wage_for(tier, p.ability),
+                        wage_weekly: crate::career::economy::going_wage(world, c, tier, p.ability),
                         expires: Date::new(world.today().year + 2, 6, 30),
                         squad_number: None,
                         release_clause: None,

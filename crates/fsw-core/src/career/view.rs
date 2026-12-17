@@ -1218,7 +1218,6 @@ pub fn finances(world: &World, career: &Career) -> FinanceView {
     let cs = &career.clubs[&club.id];
     let stadium = world.stadium(club.stadium_id);
     let owner = world.owner(club.owner_id);
-    let t = crate::worldgen::tier_index(club.tier);
     let (player_wages, staff_wages) = super::market::weekly_wages(world, club.id);
     let manager = world.club_staff(club.id).find(|s| s.role == StaffRole::Manager).map(|s| manager_option(world, s));
     let mut available: Vec<ManagerOption> = if (career.seat.owner || career.seat.director) && !career.seat.manager {
@@ -1235,7 +1234,7 @@ pub fn finances(world: &World, career: &Career) -> FinanceView {
         player_wages_weekly: player_wages,
         staff_wages_weekly: staff_wages + super::commercial::wages(career),
         ticket_price: cs.ticket_price,
-        normal_ticket_price: super::BASE_TICKET()[t],
+        normal_ticket_price: super::economy::normal_ticket(world, club.id),
         stadium: stadium.map(|s| s.name.clone()).unwrap_or_default(),
         capacity: stadium.map(|s| s.capacity).unwrap_or(0),
         owner_name: owner.map(|o| o.person.full_name()).unwrap_or_default(),

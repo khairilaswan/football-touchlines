@@ -258,6 +258,10 @@ pub fn world(world: &mut World, pack: &Pack) -> Vec<String> {
     if placeholders > 0 {
         notes.push(format!("Replaced {placeholders} scraped placeholder names (e.g. U19 codes)"));
     }
+    let prizes = drop_token_prize_pots(world);
+    if prizes > 0 {
+        notes.push(format!("Dropped {prizes} league prize pots too small to be money (the league's default, in its nation's money, is used)"));
+    }
     let parked = park_other_confederations(world);
     if parked > 0 {
         notes.push(format!("Set aside {parked} continental cups outside the home confederation"));
@@ -270,6 +274,21 @@ pub fn world(world: &mut World, pack: &Pack) -> Vec<String> {
         notes.push(format!("Added second nationalities for {nationalities} players"));
     }
     notes
+}
+
+/// Some packs write a league prize pot like 46 or 61 (pounds): a number in
+/// the wrong unit, not a prize. Anything under £10,000 for a whole league
+/// is dropped, so the game's default for the division (in its nation's
+/// money) is used instead.
+fn drop_token_prize_pots(world: &mut World) -> usize {
+    let mut n = 0;
+    for c in world.competitions.iter_mut().filter(|c| c.kind == crate::model::CompetitionKind::League) {
+        if c.record.money.prize_pot.is_some_and(|p| p < 10_000) {
+            c.record.money.prize_pot = None;
+            n += 1;
+        }
+    }
+    n
 }
 
 /// Copies pack fields the game already has a place for: the homegrown

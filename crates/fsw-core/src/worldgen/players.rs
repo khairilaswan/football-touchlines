@@ -548,6 +548,8 @@ pub fn backfill_reserves(world: &mut World, pack: &crate::pack::Pack) -> usize {
             added += 1;
         }
     }
+    let first = world.players.iter().map(|p| p.id).max().unwrap_or(0) + 1 - added as Id;
+    crate::career::economy::localise_new_contracts(world, first, Id::MAX);
     added
 }
 

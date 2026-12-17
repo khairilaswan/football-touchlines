@@ -25,6 +25,7 @@ const LINES: [keyof Ledger, string, boolean][] = [
   ["fees_and_bonuses", "Bonuses, agents and settlements", false],
   ["academy", "Youth academy", false],
   ["facilities", "Facilities", false],
+  ["tax", "Corporation tax", false],
 ];
 
 function LedgerTable({ season, last }: { season: Ledger; last: Ledger | null }) {

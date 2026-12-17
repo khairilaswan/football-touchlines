@@ -2927,7 +2927,7 @@ fn warn_tomorrow(world: &World, career: &mut Career) {
         e.warned = true;
     }
     let subject = if due.len() == 1 { format!("Tomorrow: {}", due[0].title().to_lowercase()) } else { format!("Tomorrow: {} meetings", due.len()) };
-    career.message("Diary", &subject, lines.join("\n"));
+    career.message_replacing("Diary", "Tomorrow:", &subject, lines.join("\n"));
 }
 
 /// End of each day: planned visits happen, delegated meetings are held for
