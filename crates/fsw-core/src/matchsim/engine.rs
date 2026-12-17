@@ -7740,7 +7740,6 @@ mod tests {
         ins("low crosses", &|i| i.cross_style = CrossStyle::Low);
         ins("focus centre", &|i| i.focus = Focus::Centre);
         ins("disciplined", &|i| i.creative_freedom = 20);
-        ins("time wasting", &|i| i.time_wasting = true);
         ins("play through press", &|i| i.build_up = BuildUp::PlayThrough);
         ins("bypass press", &|i| i.build_up = BuildUp::Bypass);
         ins("goal kicks short", &|i| i.distribution = Distribution::Short);
@@ -7772,6 +7771,13 @@ mod tests {
             a.instructions.advanced.switch_play = amount;
             assert_ne!(fingerprint_n(&a, &b, 12), base12, "{name} changed nothing");
         }
+        // Time wasting only does anything while the side is ahead, which
+        // six matches need not give it.
+        let mut a = base_a.clone();
+        a.instructions.time_wasting = true;
+        assert_ne!(fingerprint_n(&a, &b, 12), base12, "time wasting changed nothing");
+        a.instructions.advanced.waste_level = Amount::More;
+        assert_ne!(fingerprint_n(&a, &b, 12), base12, "waste a lot of time changed nothing");
         adv("half-spaces", &|a| a.half_spaces = true);
         adv("third-man runs", &|a| a.third_man_runs = true);
         adv("overload left", &|a| a.overload = Overload::Left);
@@ -7805,10 +7811,6 @@ mod tests {
         check("long counter-press", &|s| {
             s.instructions.on_loss = OnLoss::CounterPress;
             s.instructions.advanced.counter_press_secs = 10;
-        });
-        check("waste a lot of time", &|s| {
-            s.instructions.time_wasting = true;
-            s.instructions.advanced.waste_level = Amount::More;
         });
         // How well drilled the side is.
         let drill = |name: &str, f: &dyn Fn(&mut crate::matchsim::Drill)| check(name, &|s| f(&mut s.drill));
