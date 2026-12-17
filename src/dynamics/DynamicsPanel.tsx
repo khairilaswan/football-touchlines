@@ -88,6 +88,10 @@ export default function DynamicsPanel({
   const [contact, setContact] = useState<Contact | null>(null);
   const [chat, setChat] = useState<{ kind: TalkKind; opening?: Opening } | null>(null);
   const [stamp, setStamp] = useState(0);
+  const [happySort, setHappySort] = useState<{
+    col: "number" | "name" | "position" | "age" | "years" | "influence" | "group" | "happiness" | "status";
+    dir: "asc" | "desc";
+  }>({ col: "happiness", dir: "asc" });
 
   useEffect(() => {
     if (initialData) {
@@ -125,9 +129,66 @@ export default function DynamicsPanel({
   const open = v.promises.filter((p) => p.status === "open");
   const unhappy = v.players.filter((p) => p.happiness <= -15).length;
 
+  const toggleHappySort = (
+    col: "number" | "name" | "position" | "age" | "years" | "influence" | "group" | "happiness" | "status",
+  ) => {
+    setHappySort((prev) => {
+      if (prev.col === col) return { col, dir: prev.dir === "asc" ? "desc" : "asc" };
+      const numeric = col === "age" || col === "years" || col === "influence" || col === "happiness";
+      return { col, dir: numeric ? "desc" : "asc" };
+    });
+  };
+
+  const sortClass = (col: typeof happySort.col, extra = "") => {
+    const dirCls = happySort.col === col ? (happySort.dir === "asc" ? "is-sort-asc" : "is-sort-desc") : "";
+    return `fsw-sort-th ${extra} ${dirCls}`.trim();
+  };
+
+  const posRank = (pos: string) =>
+    ["GK", "LB", "LWB", "CB", "RB", "RWB", "DM", "CM", "AM", "LW", "RW", "ST"].indexOf(pos);
+
+  const sortedHappinessPlayers = [...v.players].sort((a, b) => {
+    const m = happySort.dir === "asc" ? 1 : -1;
+    let cmp = 0;
+    switch (happySort.col) {
+      case "number":
+        cmp = (a.number ?? 999) - (b.number ?? 999);
+        break;
+      case "name":
+        cmp = a.name.localeCompare(b.name);
+        break;
+      case "position":
+        cmp = posRank(a.position) - posRank(b.position);
+        break;
+      case "age":
+        cmp = a.age - b.age;
+        break;
+      case "years":
+        cmp = a.years_at_club - b.years_at_club;
+        break;
+      case "influence":
+        cmp = a.influence - b.influence;
+        break;
+      case "group": {
+        const ga = a.clique !== null ? (v.cliques[a.clique]?.name ?? "zzz") : "zzz";
+        const gb = b.clique !== null ? (v.cliques[b.clique]?.name ?? "zzz") : "zzz";
+        cmp = ga.localeCompare(gb);
+        break;
+      }
+      case "status":
+        cmp = a.mood_word.localeCompare(b.mood_word);
+        break;
+      case "happiness":
+      default:
+        cmp = a.happiness - b.happiness;
+        break;
+    }
+    return cmp !== 0 ? cmp * m : a.name.localeCompare(b.name);
+  });
+
   const row = (p: DynPlayer) => (
     <tr key={p.id} onClick={() => setFocus(p)} className="dyn-row">
-      <td>
+      <td className="dyn-col-num">
         <Num n={p.number} />
       </td>
       <td>
@@ -143,7 +204,7 @@ export default function DynamicsPanel({
           </span>
         )}
       </td>
-      <td className="muted">{p.position}</td>
+      <td className="muted dyn-col-pos">{p.position}</td>
       <td className="num">{p.age}</td>
       <td className="num" data-tip="Years at the club">
         {p.years_at_club.toFixed(1)}
@@ -155,22 +216,22 @@ export default function DynamicsPanel({
       <td>
         <Happiness value={p.happiness} heading={p.heading} /> <Trend value={p.trend} />
       </td>
-      <td className={moodClass(p.happiness)}>{p.mood_word}</td>
+      <td className={`dyn-col-status ${moodClass(p.happiness)}`}>{p.mood_word}</td>
     </tr>
   );
 
   const head = (
     <thead>
       <tr>
-        <th>#</th>
-        <th>Player</th>
-        <th>Pos</th>
-        <th className="num">Age</th>
-        <th className="num">Years</th>
-        <th className="num">Influence</th>
-        <th>Group</th>
-        <th>Happiness</th>
-        <th />
+        <th className={sortClass("number", "dyn-col-num")} onClick={() => toggleHappySort("number")}>#</th>
+        <th className={sortClass("name")} onClick={() => toggleHappySort("name")}>Player</th>
+        <th className={sortClass("position", "dyn-col-pos")} onClick={() => toggleHappySort("position")}>Pos</th>
+        <th className={sortClass("age", "num")} onClick={() => toggleHappySort("age")}>Age</th>
+        <th className={sortClass("years", "num")} onClick={() => toggleHappySort("years")}>Years</th>
+        <th className={sortClass("influence", "num")} onClick={() => toggleHappySort("influence")}>Influence</th>
+        <th className={sortClass("group")} onClick={() => toggleHappySort("group")}>Group</th>
+        <th className={sortClass("happiness")} onClick={() => toggleHappySort("happiness")}>Happiness</th>
+        <th className={sortClass("status", "dyn-col-status")} onClick={() => toggleHappySort("status")}>Status</th>
       </tr>
     </thead>
   );
@@ -248,11 +309,11 @@ export default function DynamicsPanel({
 
       {section === "happiness" && (
         <section className="card">
-          <table className="dyn-table">
+          <table className="dyn-table" data-sort-mode="custom">
             {head}
-            <tbody>{[...v.players].sort((a, b) => a.happiness - b.happiness).map(row)}</tbody>
+            <tbody>{sortedHappinessPlayers.map(row)}</tbody>
           </table>
-          <p className="muted small">The marker on each bar shows where his happiness is heading. Click a row for the reasons.</p>
+          <p className="muted small">The marker on each bar shows where his happiness is heading. Click any column header to sort, or click a row for the reasons.</p>
         </section>
       )}
 

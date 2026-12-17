@@ -6,6 +6,7 @@ import { NpcCardDialog } from "../npc/NpcCard";
 import { talkKindFor } from "../npc/talkKind";
 import HoverCard from "../ui/HoverCard";
 import { EntityCardView } from "../ui/EntityCard";
+import { useGameNav } from "../ui/GameNav";
 import { motionReduced } from "../ui/prefs";
 import type { TalkKind } from "../types";
 import { agendaApi } from "./api";
@@ -42,7 +43,7 @@ import type {
   Slot,
   Who,
 } from "./types";
-import { COMING_SOON_PLACES, PLACE_TITLE, duration, whoKey } from "./types";
+import { COMING_SOON_PLACES, PLACE_TITLE, duration, travelDetail, whoKey } from "./types";
 import "./agenda.css";
 import "./location-panel.css";
 
@@ -117,6 +118,7 @@ export default function LocationPanel({
   const [inviting, setInviting] = useState(false);
   const [hereGroup, setHereGroup] = useState<string>("all");
   const [hereQuery, setHereQuery] = useState("");
+  const [collapsedDepts, setCollapsedDepts] = useState<Record<string, boolean>>({});
   const [chat, setChat] = useState<TalkKind | null>(null);
   const [npcCard, setNpcCard] = useState<Who | null>(null);
   const [report, setReport] = useState<{ title: string; report: Report } | null>(null);
@@ -124,6 +126,7 @@ export default function LocationPanel({
   const [parallax, setParallax] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
   const stageRef = useRef<HTMLDivElement>(null);
   const moveGuard = useMoveGuard();
+  const nav = useGameNav();
 
   const view = previewView ?? liveView;
 
@@ -136,6 +139,7 @@ export default function LocationPanel({
   useEffect(() => {
     setHereGroup("all");
     setHereQuery("");
+    setCollapsedDepts({});
   }, [currentPlace]);
 
   useEffect(() => {
@@ -152,6 +156,19 @@ export default function LocationPanel({
     () => filterHereGroups(hereGroups, hereGroup, hereQuery),
     [hereGroups, hereGroup, hereQuery],
   );
+  const priorityHere = useMemo(() => (view ? view.here.filter((p) => p.walk_in) : []), [view]);
+  const allCollapsed = visibleGroups.length > 0 && visibleGroups.every((g) => Boolean(collapsedDepts[g.group]));
+  const toggleDept = (group: string) =>
+    setCollapsedDepts((prev) => ({ ...prev, [group]: !prev[group] }));
+  const toggleAllDepts = () => {
+    if (allCollapsed) {
+      setCollapsedDepts({});
+    } else {
+      const next: Record<string, boolean> = {};
+      for (const g of visibleGroups) next[g.group] = true;
+      setCollapsedDepts(next);
+    }
+  };
 
   if (error && !view) return <p className="error">{error}</p>;
   if (!view) return <p className="muted">Loading…</p>;
@@ -179,6 +196,7 @@ export default function LocationPanel({
       } else {
         setLiveView(r.view);
         setNote(r.message);
+        if (r.message) nav?.notify?.(r.message);
       }
       onChange();
     } catch (e) {
@@ -206,7 +224,7 @@ export default function LocationPanel({
     const matchRisk = evaluateMoveRisk(view, info);
     moveGuard.guard({
       question: `Go to ${p === "town" || p === "home" ? PLACE_TITLE[p].toLowerCase() : `the ${PLACE_TITLE[p].toLowerCase()}`}?`,
-      detail: `Getting there takes ${duration(info.minutes)}.`,
+      detail: travelDetail(n.minute, info.minutes),
       move: true,
       inPerson: view.in_person,
       matchRisk,
@@ -695,28 +713,92 @@ export default function LocationPanel({
         </div>
 
         {hereGroups.length > 1 && (
-          <div className="loc-zone-tabs" role="tablist" aria-label="Filter people here by department">
-            <button
-              type="button"
-              role="tab"
-              aria-selected={hereGroup === "all"}
-              className={`loc-zone-btn ${hereGroup === "all" ? "is-active" : ""}`}
-              onClick={() => setHereGroup("all")}
-            >
-              All ({view.here.length})
-            </button>
-            {hereGroups.map((g) => (
+          <div className="loc-zone-bar">
+            <div className="loc-zone-tabs" role="tablist" aria-label="Filter people here by department">
               <button
-                key={g.group}
                 type="button"
                 role="tab"
-                aria-selected={hereGroup === g.group}
-                className={`loc-zone-btn ${hereGroup === g.group ? "is-active" : ""}`}
-                onClick={() => setHereGroup(g.group)}
+                aria-selected={hereGroup === "all"}
+                className={`loc-zone-btn ${hereGroup === "all" ? "is-active" : ""}`}
+                onClick={() => setHereGroup("all")}
               >
-                {g.group} ({g.people.length})
+                All ({view.here.length})
               </button>
-            ))}
+              {hereGroups.map((g) => (
+                <button
+                  key={g.group}
+                  type="button"
+                  role="tab"
+                  aria-selected={hereGroup === g.group}
+                  className={`loc-zone-btn ${hereGroup === g.group ? "is-active" : ""}`}
+                  onClick={() => setHereGroup(g.group)}
+                >
+                  {g.group} ({g.people.length})
+                </button>
+              ))}
+            </div>
+            {visibleGroups.length > 1 && (
+              <button type="button" className="link small loc-collapse-all" onClick={toggleAllDepts}>
+                {allCollapsed ? "Expand all" : "Collapse all"}
+              </button>
+            )}
+          </div>
+        )}
+
+        {priorityHere.length > 0 && hereGroup === "all" && !hereQuery.trim() && (
+          <div className="loc-spotlight" aria-label="Waiting to see you">
+            <div className="loc-spotlight-head">
+              <span className="loc-spotlight-kicker">Waiting for a word</span>
+              <span className="loc-mono small muted">{priorityHere.length}</span>
+            </div>
+            <div className="loc-spotlight-grid">
+              {priorityHere.map((person) => {
+                const talk = talkKindFor(person.who);
+                return (
+                  <div key={whoKey(person.who)} className="loc-spotlight-card">
+                    <span className="loc-person-avatar is-walk-in" aria-hidden="true">
+                      {initialsOf(person.name)}
+                    </span>
+                    <div className="loc-person-main">
+                      <div className="loc-person-title-line">
+                        <button
+                          type="button"
+                          className="link loc-person-name"
+                          onClick={() =>
+                            person.who.kind === "player" ? onPlayer(person.who.id) : setNpcCard(person.who)
+                          }
+                        >
+                          {person.name}
+                        </button>
+                        <span className="loc-person-flag is-accent">Waiting</span>
+                      </div>
+                      <div className="loc-person-sub">
+                        <span>{person.short_role || person.role}</span>
+                        {person.doing && (
+                          <>
+                            <span aria-hidden="true">·</span>
+                            <span>{person.doing}</span>
+                          </>
+                        )}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      className="small"
+                      disabled={!talk}
+                      aria-label={`Talk to ${person.name}`}
+                      onClick={() => {
+                        if (!talk) return;
+                        if (isPreview) onPreviewAction?.({ kind: "talk", person });
+                        else setChat(talk);
+                      }}
+                    >
+                      Talk
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
           </div>
         )}
 
@@ -737,29 +819,44 @@ export default function LocationPanel({
         )}
 
         <div className="loc-dept-list">
-          {visibleGroups.map((g) => (
-            <div key={g.group} className="loc-dept-group">
-              <div className="loc-dept-head">
-                <span>{g.group}</span>
-                <span className="loc-mono">{g.people.length}</span>
+          {visibleGroups.map((g) => {
+            const isCollapsed = Boolean(collapsedDepts[g.group]) && !hereQuery.trim();
+            return (
+              <div key={g.group} className="loc-dept-group">
+                <button
+                  type="button"
+                  className="loc-dept-head"
+                  aria-expanded={!isCollapsed}
+                  onClick={() => toggleDept(g.group)}
+                >
+                  <span className="loc-dept-title">
+                    <span className="loc-dept-chev" aria-hidden="true">
+                      {isCollapsed ? "▸" : "▾"}
+                    </span>
+                    <span>{g.group}</span>
+                  </span>
+                  <span className="loc-mono">{g.people.length}</span>
+                </button>
+                {!isCollapsed && (
+                  <ul className="plain loc-person-list">
+                    {g.people.map((person) => (
+                      <LocationPersonRow
+                        key={whoKey(person.who)}
+                        person={person}
+                        isPreview={isPreview}
+                        onPlayer={onPlayer}
+                        onProfile={() => setNpcCard(person.who)}
+                        onContact={(kind) => {
+                          if (isPreview) onPreviewAction?.({ kind: "talk", person });
+                          else setChat(kind);
+                        }}
+                      />
+                    ))}
+                  </ul>
+                )}
               </div>
-              <ul className="plain loc-person-list">
-                {g.people.map((person) => (
-                  <LocationPersonRow
-                    key={whoKey(person.who)}
-                    person={person}
-                    isPreview={isPreview}
-                    onPlayer={onPlayer}
-                    onProfile={() => setNpcCard(person.who)}
-                    onContact={(kind) => {
-                      if (isPreview) onPreviewAction?.({ kind: "talk", person });
-                      else setChat(kind);
-                    }}
-                  />
-                ))}
-              </ul>
-            </div>
-          ))}
+            );
+          })}
         </div>
       </section>
 
@@ -769,19 +866,17 @@ export default function LocationPanel({
           onClose={() => setVisiting(false)}
           onGo={(club, meta) => {
             setVisiting(false);
-            const matchRisk = meta ? evaluateVisitClubRisk(view, meta.name, meta.minutes, meta.town) : null;
-            if (matchRisk) {
-              moveGuard.guard({
-                question: matchRisk.title,
-                move: true,
-                inPerson: view.in_person,
-                matchRisk,
-                onGoToMatch,
-                run: () => run(() => agendaApi.visit(club)),
-              });
-              return;
-            }
-            void run(() => agendaApi.visit(club));
+            const mins = meta?.minutes ?? 60;
+            const matchRisk = meta ? evaluateVisitClubRisk(view, meta.name, mins, meta.town) : null;
+            moveGuard.guard({
+              question: matchRisk ? matchRisk.title : meta ? `Visit ${meta.name}?` : "Visit another club?",
+              detail: travelDetail(n.minute, mins),
+              move: true,
+              inPerson: view.in_person,
+              matchRisk,
+              onGoToMatch,
+              run: () => run(() => agendaApi.visit(club)),
+            });
           }}
           onBook={(club, date) => {
             setVisiting(false);
@@ -854,6 +949,13 @@ export default function LocationPanel({
   );
 }
 
+function initialsOf(name: string): string {
+  const parts = name.trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return "?";
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return `${parts[0][0] ?? ""}${parts[parts.length - 1][0] ?? ""}`.toUpperCase();
+}
+
 function LocationPersonRow({
   person,
   isPreview,
@@ -869,6 +971,7 @@ function LocationPersonRow({
 }) {
   const { name, role, short_role, doing, injured, walk_in, spoken, who } = person;
   const talk = talkKindFor(who);
+  const avatarTone = walk_in ? "is-walk-in" : who.kind === "player" ? "is-player" : "is-staff";
 
   const nameButton = (
     <button
@@ -883,6 +986,9 @@ function LocationPersonRow({
 
   return (
     <li className={`loc-person-row ${walk_in ? "is-walk-in" : ""} ${spoken ? "is-spoken" : ""}`}>
+      <span className={`loc-person-avatar ${avatarTone}`} aria-hidden="true">
+        {initialsOf(name)}
+      </span>
       <div className="loc-person-main">
         <div className="loc-person-title-line">
           {isPreview ? (
@@ -904,7 +1010,7 @@ function LocationPersonRow({
           {injured && <span className="loc-person-flag is-warn">Injured</span>}
           {spoken && <span className="loc-person-flag is-muted">Spoken</span>}
         </div>
-        <div className="loc-person-sub">
+        <div className="loc-person-sub" title={[short_role || role, doing].filter(Boolean).join(" · ")}>
           <span>{short_role || role}</span>
           {doing && (
             <>
@@ -917,7 +1023,7 @@ function LocationPersonRow({
 
       <button
         type="button"
-        className="secondary small"
+        className="secondary small loc-talk-btn"
         disabled={!talk}
         aria-label={`Talk to ${name}`}
         onClick={() => talk && onContact(talk)}

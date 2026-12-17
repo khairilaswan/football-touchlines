@@ -3,7 +3,7 @@ import { api, koText, money, niceDate, ordinal } from "../../api";
 import { agendaApi } from "../../agenda/api";
 import { useMoveGuard } from "../../agenda/MoveGuard";
 import { evaluateMoveRisk } from "../../agenda/matchdayGuard";
-import { PLACE_TITLE, duration, type AgendaView, type Place, type PlaceInfo } from "../../agenda/types";
+import { PLACE_TITLE, duration, travelDetail, type AgendaView, type Place, type PlaceInfo } from "../../agenda/types";
 import Crest from "../../components/Crest";
 import Modal from "../../ui/Modal";
 import { ClubLink, CompetitionLink, useGameNav } from "../../ui/GameNav";
@@ -205,7 +205,7 @@ export default function PortalV2({
     const matchRisk = info ? evaluateMoveRisk(agenda, info) : null;
     moveGuard.guard({
       question: `Travel to ${PLACE_TITLE[targetMeta.realPlace]}?`,
-      detail: `Travelling there takes ${duration(mins)}.`,
+      detail: travelDetail(agenda.now.minute, mins),
       move: true,
       inPerson: agenda.in_person,
       matchRisk,

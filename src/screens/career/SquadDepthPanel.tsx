@@ -2,42 +2,81 @@ import { useEffect, useMemo, useState } from "react";
 import { api } from "../../api";
 import type { Position, SquadRow, TacticView } from "../../types";
 import { PlayerLink } from "../../ui/GameNav";
+import {
+  DEPTH_BANDS,
+  type DepthMetric,
+  type DepthScope,
+  type PositionDepthSummary,
+  abilityToStars,
+  buildPositionDepthMap,
+  computeDepthHealth,
+  expiryTone,
+  formatShortContract,
+  formatStars,
+} from "./squadDepthHelpers";
+import "./squadDepth.css";
 
-const DEPTH_ROWS: [string, Position[]][] = [
-  ["Attack", ["LW", "ST", "RW"]],
-  ["Attacking Midfield", ["AM"]],
-  ["Midfield", ["CM", "DM"]],
-  ["Defence", ["LB", "CB", "RB"]],
-  ["Goalkeeper", ["GK"]],
+const METRIC_OPTIONS: [DepthMetric, string][] = [
+  ["ability", "Ability"],
+  ["stars", "Stars"],
+  ["age", "Age"],
+  ["contract", "Contract"],
 ];
 
-function expiryClass(expires: string | null | undefined, today?: string): string {
-  if (!expires || !today) return "muted";
-  const yrs = Number(expires.slice(0, 4)) - Number(today.slice(0, 4));
-  if (yrs <= 0) return "negative";
-  if (yrs === 1) return "warn";
-  return "muted";
+function metricValue(p: SquadRow, metric: DepthMetric): string {
+  switch (metric) {
+    case "ability":
+      return String(p.ability);
+    case "stars":
+      return formatStars(abilityToStars(p.ability));
+    case "age":
+      return `${p.age}y`;
+    case "contract":
+      return formatShortContract(p.contract_expires);
+  }
+}
+
+function healthLabel(status: PositionDepthSummary["status"]): string {
+  switch (status) {
+    case "strong":
+      return "Strong";
+    case "ok":
+      return "Covered";
+    case "thin":
+      return "Thin";
+    case "unused":
+      return "Not in XI";
+  }
 }
 
 /**
- * Squad Planner / Depth Chart: visual formation view showing 1st choice,
- * 2nd choice, and top youth prospect at every position, highlighting thin
- * positions and expiring contracts at a glance.
+ * Squad Depth Chart: crisp tactical SVG pitch canvas with Active Formation /
+ * All Positions switcher, Ability/Stars/Age/Contract metric view, secondary
+ * cover toggle, injury/loan badges, and a right-side Depth Health summary rail.
  */
 export default function SquadDepthPanel({
   rows,
   today,
   refresh,
+  previewTactic,
 }: {
   rows: SquadRow[];
   today?: string;
   refresh: number;
+  previewTactic?: TacticView | null;
 }) {
-  const [tactic, setTactic] = useState<TacticView | null>(null);
+  const [liveTactic, setLiveTactic] = useState<TacticView | null>(null);
+  const [scope, setScope] = useState<DepthScope>("formation");
+  const [metric, setMetric] = useState<DepthMetric>("ability");
+  const [showSecondary, setShowSecondary] = useState(true);
+  const [focusedPos, setFocusedPos] = useState<Position | null>(null);
 
   useEffect(() => {
-    api.tacticView().then(setTactic).catch(() => {});
-  }, [refresh]);
+    if (previewTactic !== undefined) return;
+    api.tacticView().then(setLiveTactic).catch(() => {});
+  }, [refresh, previewTactic]);
+
+  const tactic = previewTactic !== undefined ? previewTactic : liveTactic;
 
   const activePositions = useMemo(() => {
     const counts = new Map<Position, number>();
@@ -49,75 +88,312 @@ export default function SquadDepthPanel({
     return counts;
   }, [tactic]);
 
-  const byPos = useMemo(() => {
-    const map = new Map<Position, { seniors: SquadRow[]; youth: SquadRow[] }>();
-    const available = rows.filter((p) => !p.loaned_to);
-    for (const pos of ["GK", "LB", "CB", "RB", "DM", "CM", "AM", "LW", "RW", "ST"] as Position[]) {
-      const seniors = available
-        .filter((p) => !p.youth && p.position === pos)
-        .sort((a, b) => b.ability - a.ability);
-      const youth = available
-        .filter((p) => p.youth && p.position === pos)
-        .sort((a, b) => b.ability - a.ability);
-      map.set(pos, { seniors, youth });
-    }
-    return map;
-  }, [rows]);
+  const effectiveScope: DepthScope = activePositions.size > 0 ? scope : "all";
+
+  const byPos = useMemo(
+    () => buildPositionDepthMap(rows, activePositions),
+    [rows, activePositions],
+  );
+
+  const health = useMemo(
+    () => computeDepthHealth(byPos, rows, activePositions, today),
+    [byPos, rows, activePositions, today],
+  );
+
+  const visibleBands = useMemo(() => {
+    return DEPTH_BANDS.map(([band, positions]) => {
+      const filtered =
+        effectiveScope === "formation"
+          ? positions.filter((pos) => (activePositions.get(pos) ?? 0) > 0)
+          : positions;
+      return [band, filtered] as [string, Position[]];
+    }).filter(([, positions]) => positions.length > 0);
+  }, [effectiveScope, activePositions]);
 
   return (
-    <div className="depth-chart">
-      <div className="row spread wrap" style={{ marginBottom: 10 }}>
-        <p className="muted small" style={{ margin: 0 }}>
-          {tactic ? `Current formation: ${tactic.tactic.formation}. ` : ""}
-          1st choice, 2nd choice, and top youth prospect per position. Red year = contract expiring soon.
-        </p>
-        <div className="row tight small">
-          <span className="tag">Used in tactic</span>
-          <span className="tag warn">Thin depth</span>
+    <div className="sdc-shell">
+      {/* Compact Controls Toolbar */}
+      <div className="sdc-toolbar">
+        <div className="sdc-toolbar-left">
+          {tactic && (
+            <span className="sdc-formation-tag">
+              {tactic.tactic.formation}
+            </span>
+          )}
+
+          {activePositions.size > 0 && (
+            <div className="sdc-seg" role="tablist" aria-label="Depth chart scope">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={effectiveScope === "formation"}
+                className={`sdc-seg-btn ${effectiveScope === "formation" ? "is-active" : ""}`}
+                onClick={() => setScope("formation")}
+              >
+                Active Formation
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={effectiveScope === "all"}
+                className={`sdc-seg-btn ${effectiveScope === "all" ? "is-active" : ""}`}
+                onClick={() => setScope("all")}
+              >
+                All Positions (10)
+              </button>
+            </div>
+          )}
+
+          <label className="check sdc-check">
+            <input
+              type="checkbox"
+              checked={showSecondary}
+              onChange={(e) => setShowSecondary(e.target.checked)}
+            />
+            Show secondary cover
+          </label>
+        </div>
+
+        <div className="sdc-toolbar-right">
+          <div className="sdc-seg" role="group" aria-label="Player metric">
+            {METRIC_OPTIONS.map(([id, label]) => (
+              <button
+                key={id}
+                type="button"
+                className={`sdc-seg-btn ${metric === id ? "is-active" : ""}`}
+                onClick={() => setMetric(id)}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
         </div>
       </div>
 
-      <div className="depth-pitch">
-        {DEPTH_ROWS.map(([band, positions]) => (
-          <div key={band} className="depth-band">
-            {positions.map((pos) => {
-              const group = byPos.get(pos) ?? { seniors: [], youth: [] };
-              const needed = activePositions.get(pos) ?? 0;
-              const thin = needed > 0 && group.seniors.length < needed + 1;
-              return (
-                <div key={pos} className={`depth-slot ${needed > 0 ? "in-tactic" : "unused"} ${thin ? "thin" : ""}`}>
-                  <div className="spread">
-                    <span className={`pos pos-${pos}`}>{pos}</span>
-                    {needed > 0 && <span className="small muted">×{needed} in XI</span>}
-                    {thin && <span className="tag warn" style={{ fontSize: 10 }}>Thin</span>}
-                  </div>
-                  <div className="depth-list">
-                    {group.seniors.slice(0, Math.max(2, needed + 1)).map((p, idx) => (
-                      <div key={p.id} className="depth-row">
-                        <span className="muted small">{idx + 1}.</span>
-                        <PlayerLink id={p.id} name={p.name} />
-                        <span className="spacer" />
-                        <span className="num small strong">{p.ability}</span>
-                        <span className={`small ${expiryClass(p.contract_expires, today)}`}>
-                          {p.contract_expires?.slice(2, 4) ? `'${p.contract_expires.slice(2, 4)}` : "—"}
+      {/* Main Tactical Pitch + Depth Health Rail */}
+      <div className="sdc-layout">
+        <div className="sdc-pitch-wrap">
+          {/* Crisp SVG Tactical Pitch Markings */}
+          <svg
+            className="sdc-pitch-svg"
+            viewBox="0 0 1000 720"
+            preserveAspectRatio="none"
+            aria-hidden="true"
+          >
+            <g fill="none" stroke="#a7f3d0" strokeWidth="2">
+              <rect x="24" y="20" width="952" height="680" rx="4" />
+              <line x1="24" y1="360" x2="976" y2="360" />
+              <circle cx="500" cy="360" r="82" />
+              <circle cx="500" cy="360" r="4" fill="#a7f3d0" />
+              <rect x="275" y="20" width="450" height="118" />
+              <rect x="385" y="20" width="230" height="44" />
+              <rect x="275" y="582" width="450" height="118" />
+              <rect x="385" y="656" width="230" height="44" />
+            </g>
+          </svg>
+
+          <div className="sdc-pitch-bands">
+            {visibleBands.map(([band, positions]) => (
+              <div key={band} className="sdc-band" aria-label={band}>
+                {positions.map((pos) => {
+                  const summary = byPos.get(pos)!;
+                  const maxNatural = Math.max(2, summary.needed + 1);
+                  const shownNatural = summary.naturalSeniors.slice(0, maxNatural);
+                  const shownSecondary = showSecondary ? summary.secondaryCover.slice(0, 2) : [];
+                  const topYouth = summary.youth.slice(0, 1);
+
+                  return (
+                    <article
+                      key={pos}
+                      className={`sdc-card is-${summary.status} ${focusedPos === pos ? "is-focused" : ""}`}
+                      onClick={() => setFocusedPos((prev) => (prev === pos ? null : pos))}
+                    >
+                      <header className="sdc-card-head">
+                        <div className="sdc-card-head-left">
+                          <span className={`pos pos-${pos}`}>{pos}</span>
+                          {summary.needed > 0 && <span className="sdc-need">×{summary.needed} XI</span>}
+                        </div>
+                        <span className={`sdc-health-lbl is-${summary.status}`}>
+                          {healthLabel(summary.status)}
                         </span>
+                      </header>
+
+                      <div className="sdc-player-list">
+                        {shownNatural.map((p, idx) => {
+                          const expTone = expiryTone(p.contract_expires, today);
+                          const isStarter = summary.needed > 0 && idx < summary.needed;
+                          return (
+                            <div key={p.id} className={`sdc-row ${isStarter ? "is-starter" : ""}`}>
+                              <span className="sdc-rank">{idx + 1}.</span>
+                              <span className="sdc-name-wrap">
+                                <PlayerLink id={p.id} name={p.name} />
+                                {p.injury_days > 0 && (
+                                  <span className="sdc-flag is-inj" title={`Injured (${p.injury_days}d)`}>
+                                    INJ
+                                  </span>
+                                )}
+                                {p.suspended > 0 && (
+                                  <span className="sdc-flag is-sus" title={`Suspended (${p.suspended})`}>
+                                    SUS
+                                  </span>
+                                )}
+                                {p.loan_from && (
+                                  <span className="sdc-flag is-loan" title={`On loan from ${p.loan_from}`}>
+                                    LN
+                                  </span>
+                                )}
+                              </span>
+                              <span className="sdc-metric-cell">
+                                <span className={`sdc-val ${metric === "contract" ? `sdc-sub-exp ${expTone}` : ""}`}>
+                                  {metricValue(p, metric)}
+                                </span>
+                                {metric !== "contract" && (
+                                  <span className={`sdc-sub-exp ${expTone}`}>
+                                    {formatShortContract(p.contract_expires)}
+                                  </span>
+                                )}
+                              </span>
+                            </div>
+                          );
+                        })}
+
+                        {shownNatural.length === 0 && (
+                          <div className="sdc-empty-slot">No natural senior</div>
+                        )}
+
+                        {shownSecondary.map((p) => {
+                          const expTone = expiryTone(p.contract_expires, today);
+                          return (
+                            <div key={`sec-${p.id}`} className="sdc-row is-secondary">
+                              <span className="sdc-rank is-sec-tag" title={`Secondary cover (natural ${p.position})`}>
+                                2°
+                              </span>
+                              <span className="sdc-name-wrap">
+                                <PlayerLink id={p.id} name={p.name} />
+                                {p.injury_days > 0 && <span className="sdc-flag is-inj">INJ</span>}
+                              </span>
+                              <span className="sdc-metric-cell">
+                                <span className={`sdc-val ${metric === "contract" ? `sdc-sub-exp ${expTone}` : ""}`}>
+                                  {metricValue(p, metric)}
+                                </span>
+                                {metric !== "contract" && (
+                                  <span className={`sdc-sub-exp ${expTone}`}>
+                                    {formatShortContract(p.contract_expires)}
+                                  </span>
+                                )}
+                              </span>
+                            </div>
+                          );
+                        })}
+
+                        {topYouth.map((p) => (
+                          <div key={`y-${p.id}`} className="sdc-row is-youth">
+                            <span className="sdc-rank is-youth-tag">U21</span>
+                            <span className="sdc-name-wrap">
+                              <PlayerLink id={p.id} name={p.name} />
+                            </span>
+                            <span className="sdc-metric-cell">
+                              <span className="sdc-val">{metricValue(p, metric)}</span>
+                            </span>
+                          </div>
+                        ))}
                       </div>
-                    ))}
-                    {group.seniors.length === 0 && <span className="muted small">No natural senior</span>}
-                    {group.youth.slice(0, 1).map((p) => (
-                      <div key={p.id} className="depth-row youth">
-                        <span className="tag" style={{ fontSize: 10 }}>U21</span>
-                        <PlayerLink id={p.id} name={p.name} />
-                        <span className="spacer" />
-                        <span className="num small">{p.ability}</span>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              );
-            })}
+                    </article>
+                  );
+                })}
+              </div>
+            ))}
           </div>
-        ))}
+        </div>
+
+        {/* Right-Side Depth Health Summary Rail */}
+        <aside className="card sdc-rail" aria-label="Squad depth health">
+          <div className="sdc-rail-head">
+            <h3>Depth Health</h3>
+            <span className="small muted">{health.xiCount} XI slots</span>
+          </div>
+
+          <div className="sdc-kpis">
+            <div className="sdc-kpi">
+              <span className="sdc-kpi-lbl">Avg XI Ability</span>
+              <span className="sdc-kpi-val">{health.avgXiAbility || "—"}</span>
+            </div>
+            <div className="sdc-kpi">
+              <span className="sdc-kpi-lbl">Avg XI Age</span>
+              <span className="sdc-kpi-val">{health.avgXiAge ? health.avgXiAge.toFixed(1) : "—"}</span>
+            </div>
+          </div>
+
+          <div className="sdc-rail-sec">
+            <div className="sdc-rail-sec-head">
+              <span>Thin positions</span>
+              <span>{health.thinPositions.length}</span>
+            </div>
+            {health.thinPositions.length === 0 ? (
+              <p className="small muted" style={{ margin: 0 }}>
+                Every active formation slot has at least one fit backup.
+              </p>
+            ) : (
+              <div className="sdc-thin-list">
+                {health.thinPositions.map((s) => (
+                  <button
+                    key={s.pos}
+                    type="button"
+                    className="sdc-thin-btn"
+                    onClick={() => setFocusedPos((prev) => (prev === s.pos ? null : s.pos))}
+                    title="Highlight position on pitch"
+                  >
+                    <span className={`pos pos-${s.pos}`}>{s.pos}</span>
+                    <span className="sdc-thin-meta">
+                      {s.fitNaturalCount} fit / ×{s.needed} XI
+                      {s.injuredNaturalCount > 0 ? ` (${s.injuredNaturalCount} inj)` : ""}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+
+          <div className="sdc-rail-sec">
+            <div className="sdc-rail-sec-head">
+              <span>Expiring soon</span>
+              <span>{health.expiringPlayers.length}</span>
+            </div>
+            {health.expiringPlayers.length === 0 ? (
+              <p className="small muted" style={{ margin: 0 }}>
+                No senior contracts expiring within 12 months.
+              </p>
+            ) : (
+              <div className="sdc-exp-list">
+                {health.expiringPlayers.slice(0, 6).map((p) => (
+                  <div key={p.id} className="sdc-exp-row">
+                    <span className="sdc-exp-left">
+                      <span className={`pos pos-${p.position}`}>{p.position}</span>
+                      <PlayerLink id={p.id} name={p.name} />
+                    </span>
+                    <span className={`sdc-sub-exp ${expiryTone(p.contract_expires, today)}`}>
+                      {formatShortContract(p.contract_expires)}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          <div className="sdc-rail-sec">
+            <div className="sdc-rail-sec-head">
+              <span>Availability</span>
+            </div>
+            <div className="sdc-status-line">
+              <span>Injured seniors</span>
+              <strong>{health.injuredSeniors}</strong>
+            </div>
+            <div className="sdc-status-line">
+              <span>Suspended seniors</span>
+              <strong>{health.suspendedSeniors}</strong>
+            </div>
+          </div>
+        </aside>
       </div>
     </div>
   );

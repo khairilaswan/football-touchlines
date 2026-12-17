@@ -3,14 +3,13 @@ import { api } from "../api";
 import Tabs from "../ui/Tabs";
 import ChatDialog from "../screens/career/ChatDialog";
 import { agendaApi } from "./api";
-import { AgendaEntryRow } from "./AgendaEntryRow";
 import BookDialog from "./BookDialog";
 import type { DailyBlocks } from "../types";
-import type { AgendaView, EntryView, Kind, Report, Slot } from "./types";
+import type { AgendaView, EntryView, Kind, Slot } from "./types";
 import { useMoveGuard } from "./MoveGuard";
 import { KIND_DURATION_MINUTES, evaluateActivityRisk } from "./matchdayGuard";
 import RoutineSetup from "./RoutineSetup";
-import { ReportDialog } from "./MeetingReport";
+import MeetingsBoard from "./MeetingsBoard";
 import HybridPlanner from "./HybridPlanner";
 import "./agenda.css";
 
@@ -38,8 +37,6 @@ export default function SchedulePanel({
   const [meeting, setMeeting] = useState<number | null>(null);
   const [meetingPress, setMeetingPress] = useState(false);
   const moveGuard = useMoveGuard();
-  /** A meeting report being read. */
-  const [report, setReport] = useState<{ title: string; report: Report } | null>(null);
   const [dailyBlocks, setDailyBlocks] = useState<DailyBlocks | undefined>(undefined);
 
   useEffect(() => {
@@ -98,9 +95,6 @@ export default function SchedulePanel({
       },
     });
   };
-
-  const readReport = (e: EntryView) =>
-    e.report && setReport({ title: `${e.status === "missed" ? "Missed" : "Report"}: ${e.title.toLowerCase()}`, report: e.report });
 
   const n = view.now;
   const planned = view.upcoming.filter((e) => e.status === "planned");
@@ -175,32 +169,26 @@ export default function SchedulePanel({
       )}
 
       {tab === "meetings" && (
-        <div className="agenda-two">
-          <section className="card">
-            <h3>Coming up</h3>
-            {planned.length === 0 && <p className="muted small">Nothing booked.</p>}
-            <ul className="plain entries">
-              {planned.map((e) => (
-                <AgendaEntryRow
-                  key={e.id}
-                  e={e}
-                  withDate
-                  onCancel={() => run(() => agendaApi.cancel(e.id))}
-                  onAuto={(a) => run(() => agendaApi.setAuto(e.id, a))}
-                />
-              ))}
-            </ul>
-          </section>
-          <section className="card">
-            <h3>Recently</h3>
-            {view.recent.length === 0 && <p className="muted small">Nothing yet.</p>}
-            <ul className="plain entries">
-              {view.recent.map((e) => (
-                <AgendaEntryRow key={e.id} e={e} withDate onReport={() => readReport(e)} />
-              ))}
-            </ul>
-          </section>
-        </div>
+        <MeetingsBoard
+          todayDate={n.date}
+          upcoming={planned}
+          recent={view.recent}
+          onHold={hold}
+          onHandOver={async (e) => {
+            setError(null);
+            try {
+              const r = await agendaApi.handOver(e.id);
+              setView(r.view);
+              setNote(`Handed ${e.title.toLowerCase()} over to staff.`);
+              onChange();
+            } catch (x) {
+              setError(String(x));
+            }
+          }}
+          onCancel={(e) => run(() => agendaApi.cancel(e.id))}
+          onAuto={(e, a) => run(() => agendaApi.setAuto(e.id, a))}
+          onBookNew={(urgent) => setBooking(urgent ? { urgent: true } : {})}
+        />
       )}
 
       {tab === "routines" && (
@@ -250,7 +238,6 @@ export default function SchedulePanel({
         />
       )}
       {moveGuard.dialog}
-      {report && <ReportDialog title={report.title} report={report.report} onClose={() => setReport(null)} />}
     </>
   );
 }

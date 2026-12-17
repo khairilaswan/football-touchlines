@@ -9,6 +9,7 @@ import CareerScreen from "./screens/career/CareerScreen";
 import SceneLab from "./scenelab/SceneLab";
 import ThemeLab from "./themelab/ThemeLab";
 import V4GamePreview from "./screens/career/V4GamePreview";
+import { installGlobalTableSort } from "./ui/tableSort";
 
 export default function App() {
   const [world, setWorld] = useState<WorldSummary | null>(null);
@@ -67,6 +68,8 @@ export default function App() {
     window.addEventListener("contextmenu", blockBrowserMenu);
     return () => window.removeEventListener("contextmenu", blockBrowserMenu);
   }, []);
+
+  useEffect(() => installGlobalTableSort(), []);
 
   if (!inDesktop || forceSceneLab || forceThemeLab || forceV4Preview) {
     if (browserLab === "scene") {

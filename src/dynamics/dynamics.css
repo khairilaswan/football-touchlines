@@ -12,13 +12,21 @@
 .dyn-groups .dyn-wide { grid-column: 1 / -1; }
 .dyn-group h3, .dyn-tiers h3 { margin: 0 0 6px; }
 .dyn-group ul { list-style: none; margin: 6px 0 0; padding: 0; display: grid; gap: 4px; }
-.dyn-table { width: 100%; border-collapse: collapse; }
-.dyn-table th { text-align: left; font-weight: 600; color: var(--muted); font-size: 12px; padding: 4px 6px; }
-.dyn-table td { padding: 5px 6px; border-top: 1px solid var(--border); vertical-align: middle; }
+.dyn-table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+.dyn-table th { text-align: left; font-weight: 600; color: var(--muted); font-size: 11.5px; padding: 7px 10px; border-bottom: 1px solid var(--border); white-space: nowrap; }
+.dyn-table th.num,
+.dyn-table td.num { text-align: right; font-variant-numeric: tabular-nums; }
+.dyn-table td { padding: 7px 10px; border-top: 1px solid var(--border); vertical-align: middle; }
+.dyn-table th.dyn-col-num,
+.dyn-table td.dyn-col-num { width: 44px; text-align: center; }
+.dyn-table th.dyn-col-pos,
+.dyn-table td.dyn-col-pos { width: 56px; }
+.dyn-table th.dyn-col-status,
+.dyn-table td.dyn-col-status { width: 110px; text-align: right; white-space: nowrap; }
 .dyn-row { cursor: pointer; }
 .dyn-row:hover td { background: color-mix(in srgb, var(--accent) 8%, transparent); }
-.dyn-number { display: inline-block; min-width: 22px; text-align: center; font-weight: 700; font-size: 12px; border: 1px solid var(--border); border-radius: 4px; padding: 0 3px; }
-.dyn-happy { display: inline-flex; align-items: center; gap: 6px; }
+.dyn-number { display: inline-block; min-width: 24px; text-align: center; font-weight: 700; font-size: 12px; border: 1px solid var(--border); border-radius: 4px; padding: 0 4px; }
+.dyn-happy { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
 .dyn-track { position: relative; width: 90px; height: 8px; border-radius: 4px; background: color-mix(in srgb, var(--muted) 20%, transparent); }
 .dyn-zero { position: absolute; left: 50%; top: -2px; bottom: -2px; width: 1px; background: var(--muted); }
 .dyn-fill { position: absolute; top: 0; bottom: 0; border-radius: 4px; }

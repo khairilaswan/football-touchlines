@@ -394,7 +394,11 @@ export interface TimeOption {
 }
 
 /** "08:00" from minutes after midnight. */
-export const clockOf = (m: number) => `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
+export const clockOf = (m: number) => `${String(Math.floor(((m % 1440) + 1440) % 1440 / 60)).padStart(2, "0")}:${String(((m % 1440) + 1440) % 60).padStart(2, "0")}`;
+
+/** Formatted travel-time summary including estimated arrival clock. */
+export const travelDetail = (nowMinute: number, travelMinutes: number) =>
+  `Getting there takes ${duration(travelMinutes)} (arriving ~${clockOf(nowMinute + travelMinutes)}).`;
 
 /** The usual start of a slot. */
 export const SLOT_START: Record<Slot, number> = { morning: 600, afternoon: 840, evening: 1140 };

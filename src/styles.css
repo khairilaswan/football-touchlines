@@ -3435,4 +3435,48 @@ dl.bg-facts,
   max-height: 150px !important;
 }
 
+/* ---- Global click-to-sort table headers ---- */
+th.fsw-auto-sort-th,
+th.fsw-sort-th {
+  cursor: pointer;
+  user-select: none;
+  white-space: nowrap;
+  transition: color 0.14s ease, background 0.14s ease;
+}
+
+th.fsw-auto-sort-th:hover,
+th.fsw-sort-th:hover {
+  color: var(--text);
+  background: color-mix(in srgb, var(--accent) 7%, transparent);
+}
+
+th.fsw-auto-sort-th::after,
+th.fsw-sort-th::after {
+  content: "↕";
+  display: inline-block;
+  margin-left: 5px;
+  font-size: 9px;
+  opacity: 0.28;
+  vertical-align: middle;
+}
+
+th.fsw-auto-sort-th.is-sort-asc,
+th.fsw-auto-sort-th.is-sort-desc,
+th.fsw-sort-th.is-sort-asc,
+th.fsw-sort-th.is-sort-desc {
+  color: var(--accent);
+}
+
+th.fsw-auto-sort-th.is-sort-asc::after,
+th.fsw-sort-th.is-sort-asc::after {
+  content: "▲";
+  opacity: 0.95;
+}
+
+th.fsw-auto-sort-th.is-sort-desc::after,
+th.fsw-sort-th.is-sort-desc::after {
+  content: "▼";
+  opacity: 0.95;
+}
+
 

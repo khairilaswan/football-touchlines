@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { agendaApi } from "./api";
 import type { AgendaView, Ongoing, Place, PlaceInfo } from "./types";
-import { COMING_SOON_PLACES, PLACE_TITLE, duration } from "./types";
+import { COMING_SOON_PLACES, PLACE_TITLE, duration, travelDetail } from "./types";
 import { DAY_END_MINUTE, evaluateActivityRisk, evaluateMoveRisk, getEventPillState } from "./matchdayGuard";
 import { partitionPlaces } from "./locationHelpers";
 import { computeWaitOptions } from "./continueLogic";
@@ -113,7 +113,7 @@ export default function LocationBar({
     setOpen(false);
     moveGuard.guard({
       question: `Go to ${p === "town" || p === "home" ? PLACE_TITLE[p].toLowerCase() : `the ${PLACE_TITLE[p].toLowerCase()}`}?`,
-      detail: `Getting there takes ${duration(info.minutes)}.`,
+      detail: travelDetail(n.minute, info.minutes),
       move: true,
       inPerson: view.in_person,
       matchRisk,
@@ -365,6 +365,7 @@ export default function LocationBar({
             );
             moveGuard.guard({
               question: meta ? `Visit ${meta.name}?` : "Visit another club?",
+              detail: travelDetail(n.minute, mins),
               move: true,
               inPerson: view.in_person,
               matchRisk,

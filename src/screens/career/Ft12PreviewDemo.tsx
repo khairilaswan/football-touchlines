@@ -1,0 +1,510 @@
+import { useMemo, useState } from "react";
+import DynamicsPanel from "../../dynamics/DynamicsPanel";
+import RoutineSetup from "../../agenda/RoutineSetup";
+import MeetingsBoard from "../../agenda/MeetingsBoard";
+import LocationPanel, { type LocationPreviewAction } from "../../agenda/LocationPanel";
+import type { AgendaView, EntryView, Place, Preset, Routine } from "../../agenda/types";
+import { PLACE_TITLE, travelDetail } from "../../agenda/types";
+import { buildManagerRoutineCards } from "../../agenda/routineHelpers";
+import {
+  applyLocationPreviewAction,
+  createInitialLocationPreviewState,
+} from "../../themelab/locationPreviewData";
+import SquadDepthPanel from "./SquadDepthPanel";
+import type { Position, SquadRow, TacticView } from "../../types";
+import Modal from "../../ui/Modal";
+import { SAMPLE_DYNAMICS_VIEW } from "./ft10PreviewData";
+import "./ft12Preview.css";
+import "../../agenda/agenda.css";
+
+type PreviewTab = "routine" | "meetings" | "here" | "depth" | "tables";
+
+function makeSquadPlayer(
+  patch: Partial<SquadRow> & { id: number; name: string; position: Position; ability: number; age: number },
+): SquadRow {
+  return {
+    id: patch.id,
+    name: patch.name,
+    number: patch.number ?? patch.id,
+    position: patch.position,
+    other_positions: patch.other_positions ?? [],
+    age: patch.age,
+    ability: patch.ability,
+    potential_hint: patch.potential_hint ?? "Good",
+    condition: patch.condition ?? 0.94,
+    freshness: patch.freshness ?? "fresh",
+    injury_days: patch.injury_days ?? 0,
+    suspended: patch.suspended ?? 0,
+    wage: patch.wage ?? 110_000,
+    contract_expires: patch.contract_expires ?? "2030-06-30",
+    youth: patch.youth ?? false,
+    apps: 0,
+    goals: 0,
+    assists: 0,
+    yellows: 0,
+    average_rating: null,
+    value: 35_000_000,
+    loan_from: patch.loan_from ?? null,
+    loaned_to: patch.loaned_to ?? null,
+    listed: false,
+    loan_listed: false,
+    leaving: false,
+    release_clause: null,
+  };
+}
+
+const PREVIEW_SQUAD_ROWS: SquadRow[] = [
+  makeSquadPlayer({ id: 1, name: "Emiliano Martínez", position: "GK", ability: 82, age: 33, contract_expires: "2029-06-30" }),
+  makeSquadPlayer({ id: 2, name: "Mike Penders", position: "GK", ability: 70, age: 20, contract_expires: "2032-06-30" }),
+  makeSquadPlayer({ id: 3, name: "Freddy Bernal", position: "GK", ability: 46, age: 18, youth: true, contract_expires: "2029-06-30" }),
+
+  makeSquadPlayer({ id: 10, name: "Wesley Fofana", position: "CB", ability: 80, age: 25, contract_expires: "2029-06-30" }),
+  makeSquadPlayer({ id: 11, name: "Levi Colwill", position: "CB", other_positions: ["LB"], ability: 79, age: 23, contract_expires: "2029-06-30" }),
+  makeSquadPlayer({ id: 12, name: "Maxence Lacroix", position: "CB", ability: 77, age: 26, contract_expires: "2032-06-30" }),
+  makeSquadPlayer({ id: 13, name: "Jorrel Hato", position: "CB", other_positions: ["LB"], ability: 74, age: 20, contract_expires: "2032-06-30" }),
+  makeSquadPlayer({ id: 14, name: "Dante Waite", position: "CB", ability: 44, age: 19, youth: true }),
+
+  makeSquadPlayer({ id: 20, name: "Pep Chavarría", position: "LB", ability: 72, age: 28, contract_expires: "2027-06-30" }),
+  makeSquadPlayer({ id: 21, name: "Yisa Alao", position: "LB", ability: 45, age: 18, youth: true }),
+
+  makeSquadPlayer({ id: 25, name: "Reece James", position: "RB", other_positions: ["CB"], ability: 85, age: 26, contract_expires: "2032-06-30" }),
+  makeSquadPlayer({ id: 26, name: "Malo Gusto", position: "RB", ability: 74, age: 23, contract_expires: "2030-06-30" }),
+  makeSquadPlayer({ id: 27, name: "Lewi Richards", position: "RB", ability: 50, age: 19, youth: true }),
+
+  makeSquadPlayer({ id: 30, name: "Moisés Caicedo", position: "DM", other_positions: ["CM"], ability: 85, age: 24, contract_expires: "2033-06-30" }),
+  makeSquadPlayer({ id: 31, name: "Roméo Lavia", position: "DM", ability: 74, age: 22, injury_days: 14, contract_expires: "2030-06-30" }),
+  makeSquadPlayer({ id: 32, name: "Isaac Badu", position: "DM", ability: 43, age: 18, youth: true }),
+
+  makeSquadPlayer({ id: 35, name: "Valentín Barco", position: "CM", other_positions: ["LB"], ability: 74, age: 21, contract_expires: "2033-06-30" }),
+  makeSquadPlayer({ id: 36, name: "Jordan Henderson", position: "CM", other_positions: ["DM"], ability: 71, age: 36, contract_expires: "2027-06-30" }),
+  makeSquadPlayer({ id: 37, name: "Harrison McMahon", position: "CM", ability: 58, age: 20, contract_expires: "2028-06-30" }),
+  makeSquadPlayer({ id: 38, name: "Reggie Watson", position: "CM", ability: 54, age: 19, youth: true }),
+
+  makeSquadPlayer({ id: 40, name: "Cole Palmer", position: "AM", other_positions: ["RW"], ability: 87, age: 24, contract_expires: "2034-06-30" }),
+  makeSquadPlayer({ id: 41, name: "Kendry Páez", position: "AM", other_positions: ["RW"], ability: 67, age: 19, contract_expires: "2033-06-30" }),
+  makeSquadPlayer({ id: 42, name: "Mahdi Nicoll-Jazuli", position: "AM", ability: 52, age: 18, youth: true }),
+
+  makeSquadPlayer({ id: 45, name: "Morgan Rogers", position: "LW", other_positions: ["AM", "ST"], ability: 79, age: 23, contract_expires: "2032-06-30" }),
+  makeSquadPlayer({ id: 46, name: "Pedro Neto", position: "LW", other_positions: ["RW"], ability: 76, age: 26, contract_expires: "2032-06-30" }),
+  makeSquadPlayer({ id: 47, name: "Kwamina Ampah", position: "LW", ability: 42, age: 18, youth: true }),
+
+  makeSquadPlayer({ id: 50, name: "Estêvão", position: "RW", other_positions: ["AM"], ability: 76, age: 19, contract_expires: "2032-06-30" }),
+  makeSquadPlayer({ id: 51, name: "Geovany Quenda", position: "RW", ability: 72, age: 19, loan_from: "Sporting CP", contract_expires: "2027-06-30" }),
+  makeSquadPlayer({ id: 52, name: "Mathis Eboué", position: "RW", ability: 48, age: 18, youth: true }),
+
+  makeSquadPlayer({ id: 55, name: "João Pedro", position: "ST", other_positions: ["AM"], ability: 81, age: 24, contract_expires: "2034-06-30" }),
+  makeSquadPlayer({ id: 56, name: "Danny Welbeck", position: "ST", ability: 73, age: 35, contract_expires: "2027-06-30" }),
+  makeSquadPlayer({ id: 57, name: "Emmanuel Emegha", position: "ST", ability: 71, age: 23, contract_expires: "2033-06-30" }),
+  makeSquadPlayer({ id: 58, name: "Chizzy Ezenwata", position: "ST", ability: 50, age: 18, youth: true }),
+];
+
+const PREVIEW_TACTIC_VIEW = {
+  tactic: {
+    formation: "3-5-2",
+  },
+  slots: [
+    { position: "GK" },
+    { position: "CB" },
+    { position: "CB" },
+    { position: "CB" },
+    { position: "LB" },
+    { position: "RB" },
+    { position: "DM" },
+    { position: "CM" },
+    { position: "CM" },
+    { position: "ST" },
+    { position: "ST" },
+  ],
+} as unknown as TacticView;
+
+function makePreviewEntry(
+  patch: Partial<EntryView> & Pick<EntryView, "id" | "date" | "slot" | "kind" | "title" | "place">,
+): EntryView {
+  return {
+    id: patch.id,
+    date: patch.date,
+    slot: patch.slot,
+    kind: patch.kind,
+    invitees: patch.invitees ?? [],
+    urgent: patch.urgent ?? false,
+    routine: patch.routine ?? true,
+    auto: patch.auto ?? false,
+    status: patch.status ?? "planned",
+    outcome: patch.outcome ?? null,
+    alerted: false,
+    club: null,
+    fixture: null,
+    reached: false,
+    minute: patch.minute ?? null,
+    at: null,
+    announced: false,
+    conv: null,
+    warned: false,
+    report: patch.report ?? null,
+    title: patch.title,
+    place: patch.place,
+    invitee_names: patch.invitee_names ?? [],
+    topics: patch.topics ?? [],
+  };
+}
+
+const PREVIEW_UPCOMING_MEETINGS: EntryView[] = [
+  makePreviewEntry({
+    id: 101,
+    date: "2026-07-03",
+    slot: "morning",
+    kind: "club_meeting",
+    minute: 12 * 60,
+    title: "Pre-match staff briefing",
+    place: "office",
+    invitee_names: ["Sebastián Parrilla", "Bryce Cavanagh", "Jordan Mellor", "Ben Roberts", "Callum Chadwick", "Woody Dewar", "Alberto Encinas"],
+    topics: [
+      ["match_prep_brief", "Burnley 4-4-1-1 press triggers", "Review compact mid-block shape and transition cues"],
+      ["medical", "Matchday squad availability", "Confirm Roméo Lavia recovery timeline"],
+    ],
+  }),
+  makePreviewEntry({
+    id: 102,
+    date: "2026-07-03",
+    slot: "afternoon",
+    kind: "press_conference",
+    minute: 16 * 60,
+    title: "Pre-match press conference — Burnley",
+    place: "press_room",
+    invitee_names: ["Jason Stansfield", "Archie Farrow", "Khairulazhan Khalili", "Claire Owen"],
+    topics: [["face_press", "Face the press", "Opening home friendly expectations and captaincy decision"]],
+  }),
+  makePreviewEntry({
+    id: 103,
+    date: "2026-07-05",
+    slot: "morning",
+    kind: "club_meeting",
+    auto: true,
+    minute: 10 * 60,
+    title: "Post-match staff debrief",
+    place: "office",
+    invitee_names: ["Sebastián Parrilla", "Jordan Mellor", "Woody Dewar", "Callum Chadwick"],
+    topics: [["match_debrief", "xG & pressing debrief", "Review recovery load for starters"]],
+  }),
+  makePreviewEntry({
+    id: 104,
+    date: "2026-07-06",
+    slot: "morning",
+    kind: "board_meeting",
+    urgent: true,
+    routine: false,
+    minute: 11 * 60,
+    title: "Board summer transfer budget review",
+    place: "boardroom",
+    invitee_names: ["Reece Sadler", "Kyle Samuels", "Club Chairman"],
+    topics: [["window_strategy", "Remaining £52.0M transfer budget", "Sign-off on centre-back & defensive midfield shortlist"]],
+  }),
+  makePreviewEntry({
+    id: 105,
+    date: "2026-07-08",
+    slot: "afternoon",
+    kind: "club_meeting",
+    auto: true,
+    minute: 16 * 60,
+    title: "Recruitment meeting (window active)",
+    place: "office",
+    invitee_names: ["Reece Sadler", "Kyle Samuels", "Chief Scout"],
+    topics: [["recruitment", "Window targets & loan exits", "Review U21 loan pathways"]],
+  }),
+  makePreviewEntry({
+    id: 106,
+    date: "2026-07-14",
+    slot: "afternoon",
+    kind: "team_meeting",
+    routine: false,
+    minute: 14 * 60,
+    title: "Squad tactical alignment talk",
+    place: "training_ground",
+    invitee_names: ["Reece James", "Cole Palmer", "Moisés Caicedo", "Emiliano Martínez", "Wesley Fofana", "João Pedro", "Levi Colwill"],
+    topics: [["game_plan", "3-5-2 wing-back rotations", "Align pressing triggers and season top-four target"]],
+  }),
+];
+
+const PREVIEW_RECENT_MEETINGS: EntryView[] = [
+  makePreviewEntry({
+    id: 201,
+    date: "2026-07-02",
+    slot: "afternoon",
+    kind: "team_meeting",
+    auto: true,
+    status: "done",
+    outcome: "Sebastián Parrilla held it for you. The squad walks through the opponent's threats, set pieces and match plan.",
+    minute: 14 * 60,
+    title: "Opponent scouting & game plan",
+    place: "training_ground",
+    invitee_names: ["Emiliano Martínez", "Reece James", "Cole Palmer", "Moisés Caicedo", "Wesley Fofana"],
+    report: {
+      held: true,
+      chair: "Sebastián Parrilla",
+      chair_role: "Assistant manager",
+      present: ["Emiliano Martínez", "Reece James", "Cole Palmer", "Moisés Caicedo", "Wesley Fofana", "Levi Colwill"],
+      topic: "Burnley shape & transitions",
+      points: [
+        "Walked through Burnley's 4-4-1-1 mid-block and wing-back overload triggers.",
+        "Assigned near-post corner markers and second-ball counter-press lanes.",
+      ],
+      outcome: "Squad responded positively; tactical sharpness ticked up ahead of the friendly.",
+      effects: ["+2 Tactical familiarity", "+1 Squad sharpness"],
+      follow_up: ["Review left wing-back rotation with Pep Chavarría before kick-off."],
+    },
+  }),
+  makePreviewEntry({
+    id: 202,
+    date: "2026-07-02",
+    slot: "morning",
+    kind: "press_conference",
+    routine: false,
+    auto: true,
+    status: "done",
+    outcome: "Sebastián Parrilla held it for you. The usual questions, the usual answers.",
+    minute: 10 * 60,
+    title: "New appointment press conference — Chelsea",
+    place: "press_room",
+    invitee_names: ["Jason Stansfield", "Archie Farrow"],
+    report: {
+      held: true,
+      chair: "Sebastián Parrilla",
+      chair_role: "Assistant manager",
+      present: ["Jason Stansfield", "Archie Farrow", "Claire Owen"],
+      topic: "First-day media introduction",
+      points: ["Emphasized squad cohesion, Champions League ambitions, and youth integration."],
+      outcome: "Calm reception across national and local outlets.",
+      effects: ["+1 Media rapport"],
+      follow_up: [],
+    },
+  }),
+];
+
+export default function Ft12PreviewDemo() {
+  const [tab, setTab] = useState<PreviewTab>("routine");
+  const [toast, setToast] = useState<string | null>(null);
+
+  // 1. Live RoutineSetup state backed by production AgendaView shape
+  const [routineCards, setRoutineCards] = useState(() => buildManagerRoutineCards(true, false));
+  const [startPlace, setStartPlace] = useState<Place | null>(null);
+
+  // 2. Live MeetingsBoard state
+  const [upcomingMeetings, setUpcomingMeetings] = useState<EntryView[]>(PREVIEW_UPCOMING_MEETINGS);
+  const [recentMeetings] = useState<EntryView[]>(PREVIEW_RECENT_MEETINGS);
+
+  // 3. Live LocationPanel state
+  const [locState, setLocState] = useState(() => createInitialLocationPreviewState());
+  const [pendingTravel, setPendingTravel] = useState<{ place: Place; minutes: number } | null>(null);
+
+  const showToast = (msg: string) => {
+    setToast(msg);
+  };
+
+  const routineAgendaView = useMemo<AgendaView>(() => {
+    const base = createInitialLocationPreviewState().view;
+    return {
+      ...base,
+      routine_cards: routineCards,
+      presets: [
+        ["recommended", "Recommended", "Balanced pro club schedule with auto-trimmed congested weeks and assistant cover."],
+        ["hands_on", "Hands-on", "Every press event, staff brief, and squad check-in run personally."],
+        ["light", "Light touch", "Big-game press and monthly board/recruitment check-ins; routine ones covered."],
+        ["off", "Nothing regular", "No recurring routines booked automatically. Schedule manually as needed."],
+      ],
+      start_place: startPlace,
+      start_default: "training_ground",
+      start_places: ["training_ground", "office", "academy", "home"],
+    };
+  }, [routineCards, startPlace]);
+
+  const handleSetRoutine = (updated: Routine) => {
+    setRoutineCards((prev) =>
+      prev.map((c) =>
+        (c.routine.key ?? c.routine.kind) === (updated.key ?? updated.kind)
+          ? { ...c, routine: updated }
+          : c,
+      ),
+    );
+  };
+
+  const handleRoutinePreset = (preset: Preset) => {
+    setRoutineCards((prev) =>
+      prev.map((c) => {
+        if (preset === "off") return { ...c, routine: { ...c.routine, on: false } };
+        if (preset === "hands_on") {
+          return { ...c, routine: { ...c.routine, on: true, auto: false, attendance: "always" } };
+        }
+        if (preset === "light") {
+          const keep = c.routine.kind === "press_conference" || c.routine.kind === "board_meeting" || c.routine.key === "staff_recruitment";
+          return { ...c, routine: { ...c.routine, on: keep, auto: true, attendance: "big_games" } };
+        }
+        return { ...c, routine: { ...c.routine, on: true, auto: true, attendance: c.routine.kind === "media_spot" ? "big_games" : "always" } };
+      }),
+    );
+    showToast(`Applied "${preset.replace("_", " ")}" routine preset.`);
+  };
+
+  const handleLocationAction = (action: LocationPreviewAction) => {
+    if (action.kind === "go") {
+      const info = locState.view.places.find((p) => p.place === action.place);
+      setPendingTravel({ place: action.place, minutes: info?.minutes ?? 15 });
+      return;
+    }
+    setLocState((prev) => applyLocationPreviewAction(prev, action));
+    if (action.kind === "talk") {
+      showToast(`Started face-to-face conversation with ${action.person.name}.`);
+    }
+  };
+
+  const confirmTravel = () => {
+    if (!pendingTravel) return;
+    const { place, minutes } = pendingTravel;
+    setPendingTravel(null);
+    setLocState((prev) => applyLocationPreviewAction(prev, { kind: "go", place }));
+    showToast(`Arrived at ${PLACE_TITLE[place].toLowerCase()} (${minutes} min travel).`);
+  };
+
+  return (
+    <div className="ft12-shell">
+      {/* Compact Header & Tab Bar */}
+      <header className="ft12-header">
+        <div className="ft12-header-left">
+          <div className="ft12-eyebrow">FT12 Shipped UI · Live Production Components</div>
+          <h1 className="ft12-title">Interactive Verification Deck</h1>
+        </div>
+        <div className="ft12-header-right">
+          <button
+            type="button"
+            className="secondary small"
+            onClick={() => setPendingTravel({ place: "office", minutes: 20 })}
+          >
+            Test Travel Confirmation
+          </button>
+        </div>
+      </header>
+
+      <nav className="ft12-tabs" role="tablist" aria-label="FT12 screens">
+        {(
+          [
+            ["routine", "1 · Routine Matrix"],
+            ["meetings", "2 · Meetings (65/35)"],
+            ["here", "3 · Location & Here With You"],
+            ["depth", "4 · Squad Depth Chart"],
+            ["tables", "5 · Happiness & Table Sort"],
+          ] as [PreviewTab, string][]
+        ).map(([id, label]) => (
+          <button
+            key={id}
+            type="button"
+            role="tab"
+            aria-selected={tab === id}
+            className={`ft12-tab ${tab === id ? "is-active" : ""}`}
+            onClick={() => setTab(id)}
+          >
+            {label}
+          </button>
+        ))}
+      </nav>
+
+      {/* 1. Production RoutineSetup */}
+      {tab === "routine" && (
+        <RoutineSetup
+          view={routineAgendaView}
+          onSet={handleSetRoutine}
+          onPreset={handleRoutinePreset}
+          onStartPlace={(p) => {
+            setStartPlace(p);
+            showToast(p ? `Day start set to ${PLACE_TITLE[p]}.` : "Day start reset to job default.");
+          }}
+        />
+      )}
+
+      {/* 2. Production MeetingsBoard (65/35 Master-Detail) */}
+      {tab === "meetings" && (
+        <MeetingsBoard
+          todayDate="2026-07-03"
+          upcoming={upcomingMeetings}
+          recent={recentMeetings}
+          onHold={(e) => showToast(`Opening "${e.title}" now.`)}
+          onHandOver={(e) => {
+            setUpcomingMeetings((prev) => prev.filter((x) => x.id !== e.id));
+            showToast(`Handed "${e.title}" over to your staff.`);
+          }}
+          onCancel={(e) => {
+            setUpcomingMeetings((prev) => prev.filter((x) => x.id !== e.id));
+            showToast(`Called off "${e.title}".`);
+          }}
+          onAuto={(e, auto) =>
+            setUpcomingMeetings((prev) => prev.map((x) => (x.id === e.id ? { ...x, auto } : x)))
+          }
+        />
+      )}
+
+      {/* 3. Production LocationPanel (Spotlight + 3-Col Cards + Collapsible Depts) */}
+      {tab === "here" && (
+        <LocationPanel
+          refresh={0}
+          onChange={() => {}}
+          onPlayer={() => {}}
+          previewView={locState.view}
+          previewCandidates={locState.candidates}
+          previewNotice={locState.notice}
+          onPreviewAction={handleLocationAction}
+          onDismissPreviewNotice={() => setLocState((prev) => ({ ...prev, notice: null }))}
+        />
+      )}
+
+      {/* 4. Production SquadDepthPanel */}
+      {tab === "depth" && (
+        <SquadDepthPanel
+          rows={PREVIEW_SQUAD_ROWS}
+          today="2026-07-03"
+          refresh={0}
+          previewTactic={PREVIEW_TACTIC_VIEW}
+        />
+      )}
+
+      {/* 5. Production DynamicsPanel (Fixed Happiness Table + Global Click-to-Sort) */}
+      {tab === "tables" && (
+        <DynamicsPanel
+          refresh={0}
+          onChange={() => {}}
+          initialData={SAMPLE_DYNAMICS_VIEW}
+          initialSection="happiness"
+        />
+      )}
+
+      {/* Travel Confirmation Modal */}
+      {pendingTravel && (
+        <Modal
+          title={`Go to the ${PLACE_TITLE[pendingTravel.place].toLowerCase()}?`}
+          onClose={() => setPendingTravel(null)}
+          footer={
+            <>
+              <button type="button" className="secondary" onClick={() => setPendingTravel(null)}>
+                Stay here
+              </button>
+              <button type="button" onClick={confirmTravel}>
+                Go anyway
+              </button>
+            </>
+          }
+        >
+          <p className="muted" style={{ margin: 0 }}>
+            {travelDetail(locState.view.now.minute, pendingTravel.minutes)}
+          </p>
+        </Modal>
+      )}
+
+      {/* Arrival / Action Toast lifted clear of bottom-right Phone FAB */}
+      {toast && (
+        <div className="step-note" role="status">
+          <span className="small">{toast}</span>
+          <button type="button" className="link small" onClick={() => setToast(null)}>
+            Dismiss
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
