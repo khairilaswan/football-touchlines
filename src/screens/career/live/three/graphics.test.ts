@@ -4,7 +4,8 @@ import type { MatchEvent } from "../../../../types";
 import { athleteGeometry } from "./athlete";
 import { matchPulse } from "./atmosphere";
 import { selectAngle, lead, followSlot } from "./director";
-import { playerLevel } from "./quality";
+import { apertureFor, gradeFor, occlusionSamples } from "./lens";
+import { playerLevel, presets } from "./quality";
 import { teamCodes, tvClock } from "./television";
 import { trafficMap } from "./wear";
 
@@ -33,6 +34,22 @@ test("close-up through economical meshes share morph order and valid skinning", 
   assert.equal(playerLevel(242, 2, 0), 0);
   assert.equal(playerLevel(300, 1, 0), 0);
   assert.equal(playerLevel(12, 0, 2), 3);
+});
+test("match cameras keep deep focus and every preset and weather gets a grade", () => {
+  // A blurred crowd reads as a model stadium; only close shots of people blur.
+  for (const mode of ["broadcast", "touchline", "follow", "end", "goalLine", "aerial", "crowd"] as const) assert.equal(apertureFor(mode), 0);
+  assert.ok(apertureFor("portrait") > 0 && apertureFor("dugout") > 0);
+  assert.deepEqual(
+    (Object.keys(presets) as (keyof typeof presets)[]).map((q) => occlusionSamples(presets[q])),
+    [0, 8, 12, 16],
+  );
+  for (const night of [false, true])
+    for (const weather of ["clear", "overcast", "rain", "snow"]) {
+      const g = gradeFor(night, weather);
+      assert.ok(g.exposure > 0.9 && g.exposure < 1.1 && g.saturation > 0.8 && g.saturation < 1.1);
+      for (let c = 0; c < 3; c++) assert.ok(g.lift[c] >= 0 && g.lift[c] < 0.02 && Math.abs(g.gain[c] - 1) < 0.05);
+    }
+  assert.ok(gradeFor(false, "rain").saturation < gradeFor(false, "clear").saturation);
 });
 const periods = [
   { frame: 0, start_minute: 0, length_minutes: 45 },

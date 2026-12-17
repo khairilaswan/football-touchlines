@@ -147,53 +147,96 @@ function precipitation(scene: T.Scene, L: number, W: number, weather: string, de
   };
 }
 
-function contactShadows(scene: T.Scene, boots: T.Bone[], centres: T.Vector3[], sideline: T.SkinnedMesh[]) {
-  const map = texture(64, 64, (g) => {
-    const grad = g.createRadialGradient(32, 32, 0, 32, 32, 32);
-    grad.addColorStop(0, "#000e09cb");
-    grad.addColorStop(0.45, "#00120660");
-    grad.addColorStop(1, "#00140600");
-    g.fillStyle = grad;
-    g.fillRect(0, 0, 64, 64);
-  });
-  const shadows = new T.InstancedMesh(
-    new T.PlaneGeometry(1, 1).rotateX(-Math.PI / 2),
-    new T.MeshBasicMaterial({ map, transparent: true, depthWrite: false }),
-    26 + boots.length + sideline.length,
-  );
-  shadows.frustumCulled = false;
-  scene.add(shadows);
+function contactShadows(
+  scene: T.Scene,
+  boots: T.Bone[],
+  centres: T.Vector3[],
+  sideline: T.SkinnedMesh[],
+  sun: { direction: T.Vector3; night: boolean },
+  mapped: boolean,
+) {
+  // A dark core for the turf right under a boot, and a wide soft falloff
+  // for the occlusion a whole body throws on the grass around it.
+  const blob = (core: string, mid: string, stop: number) =>
+    texture(64, 64, (g) => {
+      const grad = g.createRadialGradient(32, 32, 0, 32, 32, 32);
+      grad.addColorStop(0, core);
+      grad.addColorStop(stop, mid);
+      grad.addColorStop(1, "#00140600");
+      g.fillStyle = grad;
+      g.fillRect(0, 0, 64, 64);
+    });
+  const layer = (map: T.Texture, opacity: number, count: number) => {
+    const mesh = new T.InstancedMesh(
+      new T.PlaneGeometry(1, 1).rotateX(-Math.PI / 2),
+      new T.MeshBasicMaterial({ map, transparent: true, depthWrite: false, opacity, toneMapped: false }),
+      count,
+    );
+    mesh.frustumCulled = false;
+    mesh.renderOrder = 1;
+    scene.add(mesh);
+    return mesh;
+  };
+  // Without a shadow map the painted shadows carry all of the grounding.
+  const shadows = layer(blob("#000e09d8", "#0012066a", 0.42), mapped ? 0.78 : 1, 26 + sideline.length);
+  const contacts = layer(blob("#000a06f2", "#000e0880", 0.36), mapped ? 0.9 : 1, boots.length);
+  // Long soft shadows towards the low side of the sun on Low, in daylight.
+  const cast = !mapped && !sun.night ? layer(blob("#00100895", "#0012064a", 0.5), 1, 25) : null;
   const m = new T.Matrix4(),
-    foot = new T.Vector3();
+    q = new T.Quaternion(),
+    up = new T.Vector3(0, 1, 0),
+    foot = new T.Vector3(),
+    stretch = new T.Vector3(),
+    at = new T.Vector3();
   return (f: MatchFrame, actors: MatchActors, intro: boolean) => {
-    shadows.count = 0;
-    const add = (x: number, z: number, r: number) =>
-      shadows.setMatrixAt(shadows.count++, m.makeScale(r, 1, r * 0.76).setPosition(x, 0.018, z));
+    shadows.count = contacts.count = 0;
+    if (cast) cast.count = 0;
+    const add = (x: number, z: number, r: number) => shadows.setMatrixAt(shadows.count++, m.makeScale(r, 1, r * 0.76).setPosition(x, 0.018, z));
+    // Ground projection of a 1.8 m body, clamped for a low winter sun.
+    const d = sun.direction;
+    const reach = Math.min(3.2, 1.8 / Math.max(0.45, d.y / Math.max(0.05, Math.hypot(d.x, d.z))));
+    const heading = Math.atan2(-d.x, -d.z);
+    const throwShadow = (x: number, z: number) => {
+      if (!cast) return;
+      q.setFromAxisAngle(up, heading);
+      at.set(x - (d.x / Math.hypot(d.x, d.z)) * reach * 0.5, 0.017, z - (d.z / Math.hypot(d.x, d.z)) * reach * 0.5);
+      cast.setMatrixAt(cast.count++, m.compose(at, q, stretch.set(0.62, 1, reach + 0.5)));
+    };
     for (const m of sideline)
       if (m.visible) {
         const c = m.boundingSphere!.center;
         add(c.x, c.z, 0.93);
       }
     f.coords.forEach((p, i) => {
-      if (p) add(centres[i].x, centres[i].z, 1.09);
+      if (!p) return;
+      add(centres[i].x, centres[i].z, mapped ? 1.05 : 1.2);
+      throwShadow(centres[i].x, centres[i].z);
     });
     // Tight, height-weighted occlusion follows each planted boot.
     boots.forEach((boot, j) => {
       if (j < 44 ? !f.coords[j >> 1] : intro) return;
-      foot.set(0, -0.078, 0.055);
+      foot.set(0, -0.078, 0.06);
       boot.localToWorld(foot);
-      if (foot.y < 0.13) add(foot.x, foot.z, 0.42 * (1 - clamp(foot.y / 0.13, 0, 1)));
+      const lift = clamp(foot.y / 0.16, 0, 1);
+      if (lift < 1) {
+        // Stretch the footprint along the boot.
+        at.set(0, -0.078, 0.2);
+        boot.localToWorld(at);
+        const r = 0.36 * (1 - 0.55 * lift);
+        q.setFromAxisAngle(up, Math.atan2(at.x - foot.x, at.z - foot.z));
+        contacts.setMatrixAt(contacts.count++, m.compose(foot.setY(0.019), q, stretch.set(r * 0.72, 1, r * 1.3)));
+      }
     });
-    if (intro) {
-      shadows.instanceMatrix.needsUpdate = true;
-      return;
+    if (!intro) {
+      const o = actors.officials;
+      add(o.refX, o.refY, 1.15);
+      add(o.ar1X, -1.55, 1.15);
+      add(o.ar2X, f.W + 1.55, 1.15);
+      throwShadow(o.refX, o.refY);
+      add(f.bm, f.bym, 0.44 + Math.min(1, f.bz * 0.23));
     }
-    const o = actors.officials;
-    add(o.refX, o.refY, 1.15);
-    add(o.ar1X, -1.55, 1.15);
-    add(o.ar2X, f.W + 1.55, 1.15);
-    add(f.bm, f.bym, 0.44 + Math.min(1, f.bz * 0.23));
-    shadows.instanceMatrix.needsUpdate = true;
+    shadows.instanceMatrix.needsUpdate = contacts.instanceMatrix.needsUpdate = true;
+    if (cast) cast.instanceMatrix.needsUpdate = true;
   };
 }
 
@@ -227,7 +270,7 @@ export async function createStadium(
   renderer.shadowMap.enabled = !!budget.shadow;
   renderer.shadowMap.type = T.PCFSoftShadowMap;
   canvas.addEventListener("webglcontextlost", onError);
-  const lens = broadcastLens(renderer, camera, budget);
+  const lens = broadcastLens(renderer, camera, budget, { night, weather });
   const resources = new Set<{ dispose(): void }>();
   let shared: Map<number, T.BufferGeometry> | undefined;
   let disposed = false;
@@ -284,7 +327,7 @@ export async function createStadium(
     );
     const heat = heatLayer(scene, L, W);
     const follow = cameraOperator(camera);
-    const shadow = contactShadows(scene, players.boots, players.centres, staff.models);
+    const shadow = contactShadows(scene, players.boots, players.centres, staff.models, sun, !!budget.shadow);
     const ball = new T.Group();
     const leather = ballMesh(weather === "snow");
     ball.add(leather);
