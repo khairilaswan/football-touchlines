@@ -97,13 +97,17 @@ setting a minimum GPU or system memory requirement.
   entering and leaving each level. The economical mesh is reserved for
   small figures and secondary actors. High and Ultra unlock the closest
   mesh. Face and kit shaders follow exertion, expressions, contact and rain.
-- The body is generated in code: a tapered torso with sloped shoulders that
-  run into the sleeves, shorts with a seat that covers both hips, quads,
-  calves, a heel-to-toe boot with a sole plate and studs, and closed hands
-  with a thumb. Medium and above bump-map drape folds into shirts and shorts
-  and ring folds into sleeves, fading them out before they would shimmer at
-  a distance. Ears, neck and limbs take half their tone from the painted
-  cheeks so the face matches the head.
+- The body is generated in code, proportioned against stock athlete models:
+  about 7.6 heads tall, a thick neck, a shirt that tapers from the shoulders
+  to a loose hem with a flat crew neck, and sleeves whose seam climbs the
+  trapezius so shoulder and sleeve read as one piece. Shorts sit wider than
+  the shirt at the hips, with legs cut narrower on the inseam. Legs have
+  kneecaps, an inner-thigh teardrop and two calf heads; boots are low cut.
+  Close meshes get open hands with four fingers and a thumb; small figures
+  keep a mitten. Shirt prints carry a fine knit. Medium and above bump-map
+  drape folds into shirts and shorts and ring folds into sleeves, fading them
+  out before they would shimmer at a distance. Ears, neck and limbs take half
+  their tone from the painted cheeks so the face matches the head.
 
 ## Offline textures
 
