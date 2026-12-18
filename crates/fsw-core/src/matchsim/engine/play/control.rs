@@ -154,10 +154,18 @@ impl Engine {
         } else {
             Close
         };
+        let moving = ((speed - 0.5) / 2.2).clamp(0.0, 1.0);
+        let stationary = speed < 1.15 && d < 0.45;
         let left = if first {
             self.carry.left
         } else if matches!(control, Shield | Feint) {
-            side > 0.
+            // Hysteresis deadband: avoid flipping the ball back and forth across
+            // the body when a presser hovers directly in front of the carrier.
+            if side.abs() > 0.25 { side > 0. } else { self.carry.left }
+        } else if stationary {
+            // Standing/holding on the spot: keep the controlling foot steady
+            // instead of tapping the ball left-and-right every quarter second.
+            self.carry.left
         } else if turn.abs() > 0.32 {
             turn < 0.
         } else {
@@ -174,32 +182,43 @@ impl Engine {
         let period = match control {
             Sprint => KNOCK_TIME,
             Heavy => 0.36,
-            Shield => 0.29,
-            Roll | Drag | Feint => 0.21,
+            Shield => 0.32,
+            Roll | Drag | Feint => 0.24,
+            _ if stationary => 0.36,
             _ => 0.32 - skill * 0.085,
         };
         let lead = match control {
             Heavy => 1.18 + 0.45 * (1. - skill),
-            Shield => 0.14,
+            Shield => 0.14 + 0.06 * moving,
             Sprint => 0.88 + 0.16 * (1. - skill),
-            Drag => 0.23,
-            Feint => 0.32,
-            _ => 0.38 + 0.12 * (1. - skill),
+            Drag => 0.18 + 0.06 * moving,
+            Feint => 0.22 + 0.10 * moving,
+            _ => 0.18 + (0.20 + 0.12 * (1. - skill)) * moving,
         };
         let offset = foot
             * match control {
-                Shield => 0.42,
-                Roll | Feint => 0.34,
-                Across => -0.27,
-                _ => 0.12,
+                Shield => 0.24,
+                Roll | Feint => 0.24 * (0.4 + 0.6 * moving),
+                Across => -0.22,
+                _ => 0.07 + 0.05 * moving,
             };
-        let travel = (a.tspeed - speed).clamp(-1., 1.) * 0.5 * period;
-        let dx = a.x + a.vx * period + ux * (lead + travel) - uy * offset - self.bx;
-        let dy = a.y + a.vy * period + uy * (lead + travel) + ux * offset - self.by;
+        let travel = (a.tspeed - speed).clamp(-0.6, 0.8) * 0.35 * period * moving;
+        let target_x = a.x + a.vx * period + ux * (lead + travel) - uy * offset;
+        let target_y = a.y + a.vy * period + uy * (lead + travel) + ux * offset;
+        let dx = target_x - self.bx;
+        let dy = target_y - self.by;
         let distance = dx.hypot(dy);
-        let v = (distance / period + self.friction() * 0.5 * period).min(11.);
-        self.bvx = v * dx / distance.max(0.01);
-        self.bvy = v * dy / distance.max(0.01);
+        if !first && stationary && distance < 0.30 && self.bvx.hypot(self.bvy) < 1.2 {
+            // Ball is already resting comfortably at his feet while he looks up:
+            // glide gently with his body instead of kicking it back and forth.
+            self.bvx = a.vx + dx / period.max(0.2) * 0.45;
+            self.bvy = a.vy + dy / period.max(0.2) * 0.45;
+        } else {
+            let v = (distance / period + self.friction() * 0.5 * period).min(11.);
+            self.bvx = v * dx / distance.max(0.01);
+            self.bvy = v * dy / distance.max(0.01);
+        }
+        let v = self.bvx.hypot(self.bvy);
         self.carry = Carry { due: period, left, control: Some(control), ..Default::default() };
         if !self.record {
             return;
