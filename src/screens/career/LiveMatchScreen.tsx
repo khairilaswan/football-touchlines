@@ -75,7 +75,8 @@ import { useCrowd } from "../../voice/useCrowd";
 import { motionReduced } from "../../ui/prefs";
 import { useBump } from "../../ui/motion";
 import { CompetitionLink } from "../../ui/GameNav";
-import { countActiveOverlays } from "./live/matchUiHelpers";
+import { countActiveOverlays, shouldBufferMatchFrames } from "./live/matchUiHelpers";
+import PreMatchDressingRoom from "./live/PreMatchDressingRoom";
 
 const SPEEDS = [1, 2, 4, 8, 16, 32];
 
@@ -552,12 +553,25 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
     }
   }, [speed, fl, stream]);
 
-  // Keep a little match time buffered ahead of the picture.
+  // Keep a little match time buffered ahead of the picture (never before kick-off).
   useEffect(() => {
-    if (engineDone || breakAt !== null || incident !== null || error) return;
-    const buffered = frameCount - frame;
-    if (buffered < fps * Math.max(10, speed)) fetchMore();
-  }, [frame, frameCount, engineDone, breakAt, incident, fetchMore, fps, speed, error]);
+    if (
+      !shouldBufferMatchFrames({
+        preMatch,
+        engineDone,
+        breakAt,
+        incidentActive: incident !== null,
+        hasError: Boolean(error),
+        frameCount,
+        frame,
+        fps,
+        speed,
+      })
+    ) {
+      return;
+    }
+    fetchMore();
+  }, [preMatch, frame, frameCount, engineDone, breakAt, incident, fetchMore, fps, speed, error]);
 
   // Smart highlights: back to normal speed around chances, set pieces and cards.
   const keys = useMemo(() => keyFrames(events, notes, moments), [events, notes, moments]);
@@ -1710,7 +1724,7 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [heat, frameCount, events, start, fl, fps, stream]);
   const allLines = useMemo(() => [...commentary, ...colourLines].sort((a, b) => a.frame - b.frame), [commentary, colourLines]);
-  const shownLines = allLines.filter((l) => l.frame <= frame);
+  const shownLines = preMatch ? [] : allLines.filter((l) => l.frame <= frame);
   const keyKinds = useMemo(() => new Set<MomentKind>([...moments, ...ALWAYS_KEY]), [moments]);
   const feedLines = feedMode === "key" ? shownLines.filter((l) => keyKinds.has(l.kind) || l.tone === "red") : shownLines;
   const lastLine = shownLines[shownLines.length - 1];
@@ -1845,7 +1859,7 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
                       <EnergyMeter p={p} />
                     </td>
                   )}
-                  {o.rating !== false && <td className="num strong">{p.rating.toFixed(1)}</td>}
+                  {o.rating !== false && <td className="num strong">{preMatch ? "–" : p.rating.toFixed(1)}</td>}
                 </tr>
               );
             })}
@@ -2005,6 +2019,12 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
                 </div>
                 <div className="feed commentary">
                   <ul>
+                    {preMatch && (
+                      <li className="c-info">
+                        <span className="muted minute">PRE</span>
+                        <span>Teams are in the dressing room at {start.stadium}. Give your team talk, then head out for kick-off.</span>
+                      </li>
+                    )}
                     {[...feedLines]
                       .reverse()
                       .slice(0, 300)
@@ -2154,7 +2174,7 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
                             <td data-tip={energyTip(p)}>
                               <EnergyMeter p={p} />
                             </td>
-                            <td className="num strong">{p.rating.toFixed(1)}</td>
+                            <td className="num strong">{preMatch ? "–" : p.rating.toFixed(1)}</td>
                             <td>
                               <button className="link small" onClick={() => setHeat({ team: p.team, player: p.id })} data-tip="Where this player has been">
                                 Map
@@ -2287,7 +2307,7 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
             {score[0]} – {score[1]}
           </span>
           <span className="clock">
-            {ended ? "Full time" : atBreak ? "Break" : clock(periods, fps, frame)}
+            {ended ? "Full time" : preMatch ? "Pre-match" : atBreak ? "Break" : clock(periods, fps, frame)}
             {pens && pens.kind.type === "penalties" && ` · ${pens.kind.home}–${pens.kind.away} pens`}
           </span>
           <span className="score-xg" data-tip="Live Expected Goals (xG)">
@@ -2361,27 +2381,6 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
         )}
 
         <div className="live-centre">
-          {preMatch && !ended && (
-            <div className="break-banner">
-              <span>
-                <strong>Before kick-off.</strong> Give your team talk in the dressing room, then kick off.
-              </span>
-              <div className="row tight">
-                <button className="secondary" onClick={() => setDialog({ tab: "talk", notice: null, preselectOff: null, resume: false })}>
-                  Team talk{talks.team ? " ✓" : ""}
-                </button>
-                <button
-                  onClick={() => {
-                    setPreMatch(false);
-                    setTalks(NO_TALKS);
-                    setPlaying(true);
-                  }}
-                >
-                  Kick off
-                </button>
-              </div>
-            </div>
-          )}
           {atBreak && !ended && (
             <div className="break-banner">
               <span>
@@ -2406,33 +2405,51 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
             </div>
           )}
           <div ref={wrap} className="canvas-wrap">
-            {layer}
-            {frameCount < 1 ? (
-              <p className="muted">Kicking off…</p>
-            ) : (
-              <canvas
-                ref={canvas}
-                aria-label="Match view"
-                style={{ cursor: start.controls && !ended && (stadium || cameraMode === "full") ? "pointer" : undefined }}
-                onClick={(ev) => {
-                  if (!start.controls || ended || (!stadium && cameraMode !== "full")) return;
-                  const el = canvas.current;
-                  if (!el) return;
-                  const rect = el.getBoundingClientRect();
-                  const x = ev.clientX - rect.left;
-                  const y = ev.clientY - rect.top;
-                  let best: Id | null = null;
-                  let bestD2 = Infinity;
-                  for (const h of pitchHitsRef.current) {
-                    const d2 = (h.x - x) ** 2 + (h.y - y) ** 2;
-                    if (d2 <= h.r * h.r && d2 < bestD2) {
-                      bestD2 = d2;
-                      best = h.id;
-                    }
-                  }
-                  if (best !== null) setOrdering(best);
+            {preMatch && !ended ? (
+              <PreMatchDressingRoom
+                start={start}
+                homeFormation={latest.formation[0]}
+                awayFormation={latest.formation[1]}
+                talks={talks}
+                onOpenTalk={() => setDialog({ tab: "talk", notice: null, preselectOff: null, resume: false })}
+                onOpenTactics={() => setDialog({ tab: "tactics", notice: null, preselectOff: null, resume: false })}
+                onKickOff={() => {
+                  setPreMatch(false);
+                  setTalks(NO_TALKS);
+                  setPlaying(true);
                 }}
               />
+            ) : (
+              <>
+                {layer}
+                {frameCount < 1 ? (
+                  <p className="muted">Kicking off…</p>
+                ) : (
+                  <canvas
+                    ref={canvas}
+                    aria-label="Match view"
+                    style={{ cursor: start.controls && !ended && (stadium || cameraMode === "full") ? "pointer" : undefined }}
+                    onClick={(ev) => {
+                      if (!start.controls || ended || (!stadium && cameraMode !== "full")) return;
+                      const el = canvas.current;
+                      if (!el) return;
+                      const rect = el.getBoundingClientRect();
+                      const x = ev.clientX - rect.left;
+                      const y = ev.clientY - rect.top;
+                      let best: Id | null = null;
+                      let bestD2 = Infinity;
+                      for (const h of pitchHitsRef.current) {
+                        const d2 = (h.x - x) ** 2 + (h.y - y) ** 2;
+                        if (d2 <= h.r * h.r && d2 < bestD2) {
+                          bestD2 = d2;
+                          best = h.id;
+                        }
+                      }
+                      if (best !== null) setOrdering(best);
+                    }}
+                  />
+                )}
+              </>
             )}
             {banner && (
               <div key={banner.key} className={`shout-banner side-${banner.team}`} role="status">
@@ -2500,7 +2517,7 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
                   {lastLine.speaker ? <Spoken text={lastLine.text} /> : lastLine.text}
                 </>
               ) : (
-                <span className="muted">Waiting for kick-off.</span>
+                <span className="muted">{preMatch ? "Teams are in the dressing room ahead of kick-off." : "Waiting for kick-off."}</span>
               )}
             </div>
           )}
@@ -2529,7 +2546,7 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
               </div>
             );
           })()}
-          {(showBottom || expanded) && frameCount > 1 && (
+          {(showBottom || expanded) && !preMatch && frameCount > 1 && (
             <Timeline
               frame={frame}
               total={frameCount}
@@ -2577,7 +2594,11 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
             );
           })()}
           <div className="controls">
-            <button onClick={() => (setPreMatch(false), setPlaying((p) => !p))} disabled={ended || atBreak || !!replay} data-tip="Pause to think; you can make changes while paused.">
+            <button
+              onClick={() => setPlaying((p) => !p)}
+              disabled={ended || atBreak || !!replay || preMatch}
+              data-tip={preMatch ? "Head out from the dressing room to kick off first." : "Pause to think; you can make changes while paused."}
+            >
               {playing ? "Pause" : "Play"}
             </button>
             <div className="speeds" data-tip="Match speed">
@@ -2939,6 +2960,8 @@ export default function LiveMatchScreen({ start, onDone, onPlayer }: { start: Li
           name={name}
           natural={(id) => known.get(id)?.player.natural_position ?? "CM"}
           bench={mine.bench}
+          teamKit={{ primary: mine.kit_primary, secondary: mine.kit_secondary }}
+          preMatch={preMatch}
           initialTab={dialog.tab}
           notice={dialog.notice}
           preselectOff={dialog.preselectOff}

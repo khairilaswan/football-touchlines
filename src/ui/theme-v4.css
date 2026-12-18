@@ -742,6 +742,15 @@
     0 0 40px -18px var(--v4-accent-2);
 }
 
+/* Huge touchline workstation sits over the blurred backdrop; avoid stacking a second 24px blur */
+[data-ui-version="v4"] .modal.huge.touchline {
+  background:
+    linear-gradient(160deg, rgba(255, 255, 255, 0.05) 0%, transparent 28%),
+    rgba(10, 15, 27, 0.97);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
 [data-ui-version="v4"] .modal .tabs button.active {
   background: transparent;
   color: var(--v4-accent-1);

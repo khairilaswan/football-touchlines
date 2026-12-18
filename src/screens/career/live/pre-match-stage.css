@@ -1,0 +1,293 @@
+/* =====================================================================
+   Pre-Match Dressing Room Stage
+   Displayed in place of the live pitch while preMatch === true, ensuring
+   players stay off the pitch until the team talk is done and Kick Off fires.
+   ===================================================================== */
+
+.pmd-stage {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  min-height: 360px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 18px 20px;
+  border-radius: 10px;
+  background:
+    radial-gradient(ellipse 80% 60% at 50% 0%, rgba(56, 189, 248, 0.11), transparent 65%),
+    linear-gradient(180deg, rgba(13, 19, 34, 0.96) 0%, rgba(9, 13, 24, 0.98) 100%);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  overflow: auto;
+  box-sizing: border-box;
+  font-variant-numeric: tabular-nums;
+}
+
+.pmd-backdrop-glow {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background:
+    radial-gradient(circle at 20% 24%, rgba(212, 255, 0, 0.05), transparent 40%),
+    radial-gradient(circle at 80% 76%, rgba(59, 130, 246, 0.07), transparent 44%);
+}
+
+.pmd-inner {
+  position: relative;
+  z-index: 1;
+  width: min(860px, 100%);
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.pmd-meta-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 6px 8px;
+  font-size: 11.5px;
+  color: var(--muted, #9aa7c0);
+  padding-bottom: 10px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.pmd-matchup {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: center;
+  gap: 14px;
+  padding: 10px 14px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.pmd-club {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
+.pmd-club.is-away {
+  justify-content: flex-end;
+}
+
+.pmd-crest {
+  flex: 0 0 auto;
+  width: 40px;
+  height: 40px;
+  border-radius: 9px;
+  border: 2px solid rgba(255, 255, 255, 0.35);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  color: #ffffff;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.65);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.35);
+}
+
+.pmd-club-info {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.pmd-club-info.is-right {
+  text-align: right;
+  align-items: flex-end;
+}
+
+.pmd-club-name {
+  font-size: 17px;
+  font-weight: 700;
+  color: var(--text, #f4f7fc);
+  line-height: 1.2;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.pmd-club-sub {
+  font-size: 11.5px;
+  color: var(--muted, #9aa7c0);
+}
+
+.pmd-vs-block {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: 0 10px;
+  text-align: center;
+}
+
+.pmd-vs-kicker {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--v4-accent-1, #d4ff00);
+}
+
+.pmd-vs-mark {
+  font-size: 18px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  color: var(--text, #f4f7fc);
+  line-height: 1.1;
+}
+
+.pmd-vs-note {
+  font-size: 10.5px;
+  color: var(--muted, #9aa7c0);
+  white-space: nowrap;
+}
+
+.pmd-lineups {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.pmd-xi-col {
+  border-radius: 9px;
+  background: rgba(255, 255, 255, 0.025);
+  border: 1px solid rgba(255, 255, 255, 0.07);
+  padding: 10px 12px;
+  min-width: 0;
+}
+
+.pmd-xi-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  padding-bottom: 7px;
+  margin-bottom: 7px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.07);
+  font-size: 12px;
+}
+
+.pmd-xi-head strong {
+  color: var(--text, #f4f7fc);
+  font-weight: 700;
+}
+
+.pmd-xi-head span {
+  color: var(--muted, #9aa7c0);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.pmd-xi-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px 10px;
+}
+
+.pmd-xi-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  min-width: 0;
+  padding: 2px 0;
+}
+
+.pmd-xi-num {
+  width: 18px;
+  text-align: right;
+  font-size: 11px;
+  color: var(--muted, #9aa7c0);
+  flex: 0 0 auto;
+}
+
+.pmd-xi-name {
+  color: var(--text, #f4f7fc);
+  font-weight: 500;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.pmd-actions-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: rgba(16, 24, 42, 0.85);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+.pmd-talk-status {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 200px;
+  flex: 1;
+}
+
+.pmd-talk-status strong {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--text, #f4f7fc);
+}
+
+.pmd-talk-status span {
+  font-size: 11.5px;
+  color: var(--muted, #9aa7c0);
+  line-height: 1.35;
+}
+
+.pmd-btns {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.pmd-btns button {
+  white-space: nowrap;
+}
+
+.pmd-btn-primary {
+  background: var(--v4-accent-1, #d4ff00) !important;
+  color: var(--accent-text, #060912) !important;
+  border-color: transparent !important;
+  font-weight: 700 !important;
+}
+
+.pmd-btn-primary:hover {
+  filter: brightness(1.05);
+}
+
+@media (max-width: 780px) {
+  .pmd-matchup {
+    grid-template-columns: 1fr;
+    text-align: center;
+  }
+  .pmd-club,
+  .pmd-club.is-away {
+    justify-content: center;
+  }
+  .pmd-club-info.is-right {
+    text-align: left;
+    align-items: flex-start;
+  }
+  .pmd-lineups {
+    grid-template-columns: 1fr;
+  }
+}

@@ -1,3 +1,5 @@
+import type { Position } from "../../../types";
+
 export interface OverlaySettingsSnapshot {
   cameraMode: "full" | "zoom";
   scaleView: "broadcast" | "realistic";
@@ -31,17 +33,43 @@ export function countActiveOverlays(s: OverlaySettingsSnapshot): number {
   return n;
 }
 
-export type CanonicalTouchTab = "talk" | "tactics" | "subs" | "plan" | "analysis";
-export type AnyTouchTab = CanonicalTouchTab | "in" | "transition" | "out" | "roles" | "shape";
+export type CanonicalTouchTab = "talk" | "tactics" | "plan" | "analysis";
+export type AnyTouchTab = CanonicalTouchTab | "subs" | "in" | "transition" | "out" | "roles" | "shape";
 
 /**
- * Normalize legacy tab names into the canonical touchline tabs.
- * Tactics and Substitutions are intentionally kept separate so each workspace has room to breathe.
+ * Normalize legacy and dock tab names into the canonical touchline tabs.
+ * Tactics and Substitutions share the unified V4 "Tactics & Subs" workstation;
+ * opening with `"subs"` routes into `"tactics"` and focuses the substitutes bench.
  */
 export function normalizeTouchTab(tab: AnyTouchTab, hasTalk = true): CanonicalTouchTab {
   if (tab === "talk") return hasTalk ? "talk" : "tactics";
-  if (tab === "subs" || tab === "plan" || tab === "analysis") return tab;
+  if (tab === "plan" || tab === "analysis") return tab;
   return "tactics";
+}
+
+export interface BufferGateInput {
+  preMatch: boolean;
+  engineDone: boolean;
+  breakAt: number | null;
+  incidentActive: boolean;
+  hasError: boolean;
+  frameCount: number;
+  frame: number;
+  fps: number;
+  speed: number;
+}
+
+/**
+ * Pure engine buffer gate for LiveMatchScreen.
+ * Critically blocks `api.matchStep` while `preMatch` is active so players never
+ * simulate or appear in kick-off formations before the dressing-room team talk & kick-off.
+ */
+export function shouldBufferMatchFrames(input: BufferGateInput): boolean {
+  if (input.preMatch || input.engineDone || input.breakAt !== null || input.incidentActive || input.hasError) {
+    return false;
+  }
+  const buffered = input.frameCount - input.frame;
+  return buffered < input.fps * Math.max(10, input.speed);
 }
 
 export interface SubAllowanceSummary {
@@ -100,4 +128,104 @@ export function queueSubPair(
     return { pairs, changed: false, reason: "No substitutions remaining." };
   }
   return { pairs: [...pairs, [offId, onId]], changed: true };
+}
+
+const POS_GROUP: Record<Position, "gk" | "def" | "mid" | "att"> = {
+  GK: "gk",
+  LB: "def",
+  CB: "def",
+  RB: "def",
+  DM: "mid",
+  CM: "mid",
+  AM: "mid",
+  LW: "att",
+  RW: "att",
+  ST: "att",
+};
+
+const ADJACENT_POSITIONS: Partial<Record<Position, Position[]>> = {
+  LB: ["CB", "LW", "DM"],
+  RB: ["CB", "RW", "DM"],
+  CB: ["LB", "RB", "DM"],
+  DM: ["CB", "CM"],
+  CM: ["DM", "AM", "LW", "RW"],
+  AM: ["CM", "LW", "RW", "ST"],
+  LW: ["RW", "AM", "ST", "LB"],
+  RW: ["LW", "AM", "ST", "RB"],
+  ST: ["LW", "RW", "AM"],
+};
+
+export interface LiveSlotFit {
+  score: number;
+  tier: "natural" | "accomplished" | "makeshift" | "mismatch";
+  label: string;
+  reason: string;
+  rank: number;
+}
+
+/**
+ * Evaluates live matchday positional suitability for V4 pitch badges and bench sorting.
+ */
+export function evaluateLiveSlotFit(naturalPos: Position, slotPos: Position): LiveSlotFit {
+  if (naturalPos === slotPos) {
+    return {
+      score: 96,
+      tier: "natural",
+      label: "Natural",
+      reason: `Natural ${slotPos}`,
+      rank: 0,
+    };
+  }
+  if ((naturalPos === "GK") !== (slotPos === "GK")) {
+    return {
+      score: 28,
+      tier: "mismatch",
+      label: "Out of role",
+      reason: `${naturalPos} playing out of position at ${slotPos}`,
+      rank: 3,
+    };
+  }
+  if (POS_GROUP[naturalPos] === POS_GROUP[slotPos]) {
+    return {
+      score: 80,
+      tier: "accomplished",
+      label: "Can cover",
+      reason: `${naturalPos} covering ${slotPos}`,
+      rank: 1,
+    };
+  }
+  if (ADJACENT_POSITIONS[naturalPos]?.includes(slotPos)) {
+    return {
+      score: 68,
+      tier: "makeshift",
+      label: "Makeshift",
+      reason: `${naturalPos} filling in at ${slotPos}`,
+      rank: 2,
+    };
+  }
+  return {
+    score: 42,
+    tier: "mismatch",
+    label: "Out of role",
+    reason: `${naturalPos} unfamiliar at ${slotPos}`,
+    rank: 3,
+  };
+}
+
+export interface QueuedTouchlineCounts {
+  subs: number;
+  shapeChanged: boolean;
+  roleEdits: number;
+  instrChanged: boolean;
+}
+
+/** Formats a crisp human-readable summary for the unified Touchline action bar. */
+export function formatQueuedTouchlineSummary(c: QueuedTouchlineCounts): string {
+  const parts: string[] = [];
+  if (c.subs > 0) parts.push(`${c.subs} ${c.subs === 1 ? "sub" : "subs"}`);
+  if (c.shapeChanged) parts.push("shape");
+  if (c.roleEdits > 0) parts.push(`${c.roleEdits} ${c.roleEdits === 1 ? "role" : "roles"}`);
+  if (c.instrChanged) parts.push("instructions");
+  if (parts.length === 0) return "All live tactics synced with the pitch";
+  return `${parts.join(" · ")} queued`;
 }

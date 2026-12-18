@@ -976,8 +976,28 @@ td.score small.agg { display: block; font-size: 11px; }
 .tl-knob { position: absolute; top: 50%; width: 11px; height: 11px; margin-left: -5.5px; transform: translateY(-50%); border-radius: 50%; background: var(--accent); border: 2px solid var(--bg, #090e18); box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 60%, transparent); pointer-events: none; }
 .tl-foot { display: flex; justify-content: space-between; font-size: 11px; line-height: 1.1; }
 
-/* Touchline dialog: one fixed size whatever the tab, so it does not jump about. */
-.modal.huge.touchline { height: min(860px, calc(100vh - 32px)); min-height: 0; scrollbar-gutter: stable; }
+/* Touchline dialog: widened Broadcast Portal workspace so 3-column V4 Tactics & Subs fits without horizontal scrollbars. */
+.modal.huge.touchline {
+  width: min(1420px, calc(100vw - 32px));
+  height: min(92vh, 900px);
+  min-height: 0;
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  overflow: hidden;
+  scrollbar-gutter: stable;
+}
+.modal.huge.touchline > h2,
+.modal.huge.touchline > .tabs,
+.modal.huge.touchline > .notice,
+.modal.huge.touchline > .feedback,
+.modal.huge.touchline > .row.end {
+  flex: 0 0 auto;
+}
+.modal.huge.touchline:not(:has(.imtv4-root)) {
+  overflow: auto;
+}
 .subs-board { display: grid; gap: 10px; }
 .subs-head { display: flex; gap: 16px; align-items: center; flex-wrap: wrap; }
 .subs-count { display: inline-flex; gap: 4px; align-items: center; font-size: 13px; }

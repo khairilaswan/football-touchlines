@@ -1,0 +1,522 @@
+/* =====================================================================
+   Unified V4 Live Tactics & Substitutions Workstation
+   Adapts TacticsV4Screen (tactics-v4.css) cleanly inside the widened
+   Touchline modal with zero horizontal overflow and a unified footer.
+   ===================================================================== */
+
+.imtv4-root {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+  gap: 8px;
+  overflow: hidden;
+}
+
+.imtv4-top-strip {
+  flex: 0 0 auto;
+}
+
+.imtv4-subs-meter {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 82px;
+  padding-right: 10px;
+  border-right: 1px solid rgba(255, 255, 255, 0.12);
+}
+
+.imtv4-subs-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 10px;
+  color: var(--muted, #9aa7c0);
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  font-weight: 700;
+}
+
+.imtv4-subs-head strong {
+  color: var(--text, #f4f7fc);
+  font-size: 11px;
+}
+
+.imtv4-sub-pips {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.imtv4-sub-pips span {
+  flex: 1;
+  height: 5px;
+  border-radius: 2px;
+  background: rgba(255, 255, 255, 0.14);
+}
+
+.imtv4-sub-pips span.is-left {
+  background: #34d399;
+}
+
+.imtv4-sub-pips span.is-queued {
+  background: var(--v4-accent-1, #d4ff00);
+}
+
+.imtv4-sub-pips span.is-used {
+  background: rgba(255, 255, 255, 0.14);
+}
+
+.v4t-status-btn.is-static {
+  cursor: default;
+  pointer-events: none;
+}
+
+/* 3-Column Grid tuned for widened Touchline workspace (no horizontal scrollbars) */
+.imtv4-grid {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: 268px minmax(410px, 1.15fr) minmax(376px, 0.96fr);
+  grid-template-rows: minmax(0, 1fr);
+  align-items: stretch;
+  gap: 10px;
+  overflow: hidden;
+}
+
+.imtv4-rail,
+.imtv4-pitch-stage,
+.imtv4-squad {
+  min-height: 0;
+  min-width: 0;
+  overflow: hidden;
+}
+
+/* Override .modal section { display: grid; align-content: start; } in styles.css */
+.modal .imtv4-pitch-stage {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  gap: 0;
+  align-content: stretch;
+}
+
+.imtv4-pitch-frame {
+  flex: 1 1 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.imtv4-pitch-frame .v4t-pitch {
+  flex: 1 1 0;
+  min-height: 0;
+  height: 100%;
+}
+
+/* Crisp single-row choice segments in Column 1 & single-row 6-filter bar in Column 3 */
+.imtv4-rail .v4t-choice-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px;
+}
+
+.imtv4-rail .v4t-choice-btn {
+  flex: 1 1 auto;
+  padding: 2px 5px;
+  font-size: 10px;
+  text-align: center;
+  white-space: nowrap;
+}
+
+.imtv4-squad .v4t-squad-filter-row {
+  display: grid;
+  grid-template-columns: 0.8fr 0.8fr 1.55fr 0.9fr 0.9fr 0.9fr;
+  gap: 4px;
+}
+
+.imtv4-squad .v4t-filter-btn {
+  padding: 0 4px;
+  font-size: 10.5px;
+  white-space: nowrap;
+}
+
+.imtv4-pitch-hint {
+  flex: 0 0 auto;
+  text-align: center;
+  font-size: 11px;
+  color: var(--muted, #9aa7c0);
+  padding: 2px 4px 0;
+}
+
+/* Live overlays on V4 pitch tokens */
+.imtv4-rat-badge {
+  position: absolute;
+  left: -9px;
+  top: -4px;
+  padding: 1px 4px;
+  border-radius: 4px;
+  font-size: 9.5px;
+  font-weight: 700;
+  line-height: 1.25;
+  background: rgba(9, 14, 26, 0.9);
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  color: #f4f7fc;
+  font-variant-numeric: tabular-nums;
+}
+
+.imtv4-yc {
+  position: absolute;
+  left: -4px;
+  bottom: 0;
+  width: 7px;
+  height: 10px;
+  border-radius: 1.5px;
+  background: #facc15;
+  border: 1px solid rgba(0, 0, 0, 0.55);
+}
+
+.imtv4-inj {
+  position: absolute;
+  right: -6px;
+  bottom: -1px;
+  width: 13px;
+  height: 13px;
+  border-radius: 50%;
+  background: #ef4444;
+  color: #ffffff;
+  font-style: normal;
+  font-size: 10px;
+  font-weight: 800;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid rgba(0, 0, 0, 0.5);
+}
+
+.imtv4-queued-tag {
+  margin-top: -2px;
+  margin-bottom: 1px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  background: rgba(52, 211, 153, 0.2);
+  border: 1px solid rgba(52, 211, 153, 0.55);
+  color: #6ee7b7;
+}
+
+.v4t-token.is-sub-queued .v4t-card-plate {
+  border-color: rgba(52, 211, 153, 0.65);
+  box-shadow: 0 0 0 1px rgba(52, 211, 153, 0.35), 0 6px 14px rgba(0, 0, 0, 0.45);
+}
+
+.v4t-role-btn.is-edited {
+  background: rgba(212, 255, 0, 0.14);
+}
+
+/* Queued subs panel in right column header */
+.imtv4-queued-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 7px 9px;
+  border-radius: 7px;
+  background: rgba(52, 211, 153, 0.08);
+  border: 1px solid rgba(52, 211, 153, 0.28);
+  max-height: 130px;
+  overflow-y: auto;
+}
+
+.imtv4-queued-item {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.imtv4-queued-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.imtv4-q-names {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11.5px;
+  font-weight: 600;
+}
+
+.imtv4-q-off {
+  color: #fca5a5;
+}
+
+.imtv4-q-on {
+  color: #6ee7b7;
+}
+
+/* Unified XI + Bench Table (zero horizontal scroll) */
+.imtv4-squad-scroll {
+  overflow-y: auto;
+  overflow-x: hidden !important;
+}
+
+.imtv4-table {
+  width: 100%;
+  table-layout: fixed;
+  border-collapse: collapse;
+}
+
+.imtv4-table th,
+.imtv4-table td {
+  padding: 5px 6px;
+  vertical-align: middle;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.imtv4-table th.is-right,
+.imtv4-table td.is-right {
+  text-align: right;
+}
+
+.imtv4-pos-cell {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 100%;
+}
+
+.imtv4-role-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px 5px;
+  border-radius: 4px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--text, #f4f7fc);
+  font-size: 10.5px;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.imtv4-role-link:hover {
+  border-color: rgba(212, 255, 0, 0.55);
+  background: rgba(212, 255, 0, 0.1);
+}
+
+.imtv4-bench-tag {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: var(--muted, #9aa7c0);
+}
+
+.imtv4-player-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.imtv4-player-top {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+
+.imtv4-num {
+  font-size: 10.5px;
+  color: var(--muted, #9aa7c0);
+  width: 16px;
+  text-align: right;
+  flex: 0 0 auto;
+}
+
+.imtv4-name-link {
+  background: transparent !important;
+  border: 0 !important;
+  padding: 0 !important;
+  color: var(--text, #f4f7fc) !important;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-align: left;
+  min-width: 0;
+}
+
+.imtv4-name-link:hover {
+  color: var(--v4-accent-1, #d4ff00) !important;
+}
+
+.imtv4-bench-name {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text, #f4f7fc);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.imtv4-inj-txt {
+  color: #f87171;
+  font-weight: 800;
+  font-size: 11px;
+}
+
+.imtv4-subline {
+  font-size: 10.5px;
+  padding-left: 21px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.imtv4-subline.tone-good {
+  color: #6ee7b7;
+}
+.imtv4-subline.tone-warn {
+  color: #fcd34d;
+}
+.imtv4-subline.tone-bad {
+  color: #fca5a5;
+}
+.imtv4-subline.tone-neutral {
+  color: var(--muted, #9aa7c0);
+}
+
+.imtv4-rat-cell {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text, #f4f7fc);
+}
+
+.imtv4-fit-txt {
+  font-size: 11px;
+  font-weight: 700;
+}
+.imtv4-fit-txt.tier-natural {
+  color: #6ee7b7;
+}
+.imtv4-fit-txt.tier-accomplished {
+  color: #93c5fd;
+}
+.imtv4-fit-txt.tier-makeshift {
+  color: #fcd34d;
+}
+.imtv4-fit-txt.tier-mismatch {
+  color: #fca5a5;
+}
+
+.imtv4-act-btn {
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 5px;
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--text, #f4f7fc);
+}
+
+.imtv4-act-btn:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.14);
+  border-color: rgba(255, 255, 255, 0.3);
+}
+
+.imtv4-act-btn.is-active {
+  background: rgba(56, 189, 248, 0.2);
+  border-color: #38bdf8;
+  color: #e0f2fe;
+}
+
+.imtv4-act-btn.is-primary {
+  background: var(--v4-accent-1, #d4ff00);
+  border-color: transparent;
+  color: var(--accent-text, #060912);
+  font-weight: 700;
+}
+
+.imtv4-act-btn.is-queued {
+  background: rgba(52, 211, 153, 0.16);
+  border-color: rgba(52, 211, 153, 0.5);
+  color: #6ee7b7;
+}
+
+.imtv4-act-btn:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+}
+
+.v4t-sq-row.is-sub-row {
+  background: rgba(52, 211, 153, 0.08);
+}
+
+.v4t-sq-row.is-drop-row {
+  background: rgba(212, 255, 0, 0.14);
+  outline: 1px solid rgba(212, 255, 0, 0.55);
+}
+
+.imtv4-done-sub-row td {
+  font-size: 11px;
+  padding: 5px 8px;
+  background: rgba(255, 255, 255, 0.02);
+}
+
+/* Single Unified Footer Bar */
+.imtv4-footer {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 8px 12px;
+  border-radius: 9px;
+  background: var(--v4-glass-strong, rgba(10, 15, 28, 0.92));
+  border: 1px solid rgba(255, 255, 255, 0.12);
+}
+
+.imtv4-footer-left,
+.imtv4-footer-right {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.imtv4-footer-status {
+  font-size: 12px;
+  color: var(--muted, #9aa7c0);
+}
+
+.imtv4-footer-status.has-pending {
+  color: var(--v4-accent-1, #d4ff00);
+  font-weight: 600;
+}
+
+@media (max-width: 1180px) {
+  .imtv4-root {
+    overflow: auto;
+  }
+  .imtv4-grid {
+    grid-template-columns: 1fr;
+    overflow: visible;
+  }
+  .imtv4-pitch-frame .v4t-pitch {
+    min-height: 440px;
+  }
+}

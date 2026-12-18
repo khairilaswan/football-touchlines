@@ -3,8 +3,11 @@ import assert from "node:assert/strict";
 import {
   computeSubAllowance,
   countActiveOverlays,
+  evaluateLiveSlotFit,
+  formatQueuedTouchlineSummary,
   normalizeTouchTab,
   queueSubPair,
+  shouldBufferMatchFrames,
   swapPitchAssignment,
   type OverlaySettingsSnapshot,
 } from "./matchUiHelpers";
@@ -65,7 +68,6 @@ const BASE_INSTRUCTIONS: Instructions = {
 
 test("countActiveOverlays returns 0 for defaults and counts non-default camera/overlay toggles including blockLabels", () => {
   assert.equal(countActiveOverlays(DEFAULT_OVERLAYS), 0);
-  // blockLabels only counts when blockView is active
   assert.equal(countActiveOverlays({ ...DEFAULT_OVERLAYS, blockLabels: true }), 0);
   assert.equal(countActiveOverlays({ ...DEFAULT_OVERLAYS, blockView: "both", blockLabels: false }), 1);
   assert.equal(countActiveOverlays({ ...DEFAULT_OVERLAYS, blockView: "both", blockLabels: true }), 2);
@@ -91,6 +93,27 @@ test("countActiveOverlays returns 0 for defaults and counts non-default camera/o
   );
 });
 
+test("shouldBufferMatchFrames blocks match stepping while preMatch is active and resumes once kicked off", () => {
+  const base = {
+    preMatch: true,
+    engineDone: false,
+    breakAt: null,
+    incidentActive: false,
+    hasError: false,
+    frameCount: 0,
+    frame: 0,
+    fps: 10,
+    speed: 1,
+  };
+  assert.equal(shouldBufferMatchFrames(base), false);
+  assert.equal(shouldBufferMatchFrames({ ...base, preMatch: false }), true);
+  assert.equal(shouldBufferMatchFrames({ ...base, preMatch: false, frameCount: 120, frame: 0 }), false);
+  assert.equal(shouldBufferMatchFrames({ ...base, preMatch: false, breakAt: 50 }), false);
+  assert.equal(shouldBufferMatchFrames({ ...base, preMatch: false, incidentActive: true }), false);
+  assert.equal(shouldBufferMatchFrames({ ...base, preMatch: false, engineDone: true }), false);
+  assert.equal(shouldBufferMatchFrames({ ...base, preMatch: false, hasError: true }), false);
+});
+
 test("swapPitchAssignment swaps two slots immutably and ignores out-of-bounds or identical indices", () => {
   const initial = [10, 20, 30, 40];
   const swapped = swapPitchAssignment(initial, 0, 3);
@@ -106,25 +129,22 @@ test("queueSubPair queues new subs, replaces an existing off-player sub without 
   assert.equal(r1.changed, true);
   assert.deepEqual(r1.pairs, [[101, 201]]);
 
-  // Rejects duplicate incoming sub
   const rDup = queueSubPair(r1.pairs, 102, 201, true);
   assert.equal(rDup.changed, false);
 
-  // Replaces existing queued sub for the same off-player even when canQueueMore is false
   const rReplace = queueSubPair(r1.pairs, 101, 202, false);
   assert.equal(rReplace.changed, true);
   assert.deepEqual(rReplace.pairs, [[101, 202]]);
 
-  // Blocks new sub pair when allowance is exhausted
   const rFull = queueSubPair(rReplace.pairs, 103, 203, false);
   assert.equal(rFull.changed, false);
   assert.equal(rFull.reason, "No substitutions remaining.");
 });
 
-test("normalizeTouchTab keeps Tactics and Substitutions distinct while normalizing legacy tabs", () => {
+test("normalizeTouchTab routes Tactics and Substitutions into unified V4 tactics tab while preserving talk/plan/analysis", () => {
   assert.equal(normalizeTouchTab("tactics", true), "tactics");
-  assert.equal(normalizeTouchTab("subs", true), "subs");
-  assert.equal(normalizeTouchTab("subs", false), "subs");
+  assert.equal(normalizeTouchTab("subs", true), "tactics");
+  assert.equal(normalizeTouchTab("subs", false), "tactics");
   assert.equal(normalizeTouchTab("plan", false), "plan");
   assert.equal(normalizeTouchTab("analysis", false), "analysis");
   assert.equal(normalizeTouchTab("talk", true), "talk");
@@ -134,6 +154,30 @@ test("normalizeTouchTab keeps Tactics and Substitutions distinct while normalizi
   assert.equal(normalizeTouchTab("out", true), "tactics");
   assert.equal(normalizeTouchTab("transition", true), "tactics");
   assert.equal(normalizeTouchTab("roles", true), "tactics");
+});
+
+test("evaluateLiveSlotFit distinguishes natural, cover, makeshift, and GK/out-of-role mismatches", () => {
+  assert.equal(evaluateLiveSlotFit("CM", "CM").tier, "natural");
+  assert.equal(evaluateLiveSlotFit("CM", "DM").tier, "accomplished");
+  assert.equal(evaluateLiveSlotFit("AM", "ST").tier, "makeshift");
+  assert.equal(evaluateLiveSlotFit("ST", "GK").tier, "mismatch");
+  assert.equal(evaluateLiveSlotFit("GK", "CB").tier, "mismatch");
+  assert.equal(evaluateLiveSlotFit("ST", "CB").tier, "mismatch");
+});
+
+test("formatQueuedTouchlineSummary builds concise status text for unified footer", () => {
+  assert.equal(
+    formatQueuedTouchlineSummary({ subs: 0, shapeChanged: false, roleEdits: 0, instrChanged: false }),
+    "All live tactics synced with the pitch",
+  );
+  assert.equal(
+    formatQueuedTouchlineSummary({ subs: 1, shapeChanged: false, roleEdits: 1, instrChanged: true }),
+    "1 sub · 1 role · instructions queued",
+  );
+  assert.equal(
+    formatQueuedTouchlineSummary({ subs: 2, shapeChanged: true, roleEdits: 0, instrChanged: false }),
+    "2 subs · shape queued",
+  );
 });
 
 test("computeSubAllowance accurately tracks used, queued, remaining, and cap", () => {
@@ -158,7 +202,6 @@ test("computeSubAllowance accurately tracks used, queued, remaining, and cap", (
     max: 5,
     canQueueMore: false,
   });
-  // Clamps oversized queued or negative inputs safely
   assert.deepEqual(computeSubAllowance(4, 5, 9), {
     used: 4,
     queued: 1,

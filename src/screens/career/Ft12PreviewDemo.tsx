@@ -14,10 +14,18 @@ import SquadDepthPanel from "./SquadDepthPanel";
 import type { Position, SquadRow, TacticView } from "../../types";
 import Modal from "../../ui/Modal";
 import { SAMPLE_DYNAMICS_VIEW } from "./ft10PreviewData";
+import PreMatchDressingRoom from "./live/PreMatchDressingRoom";
+import TouchlineDialog, { type TouchTab } from "./live/TouchlineDialog";
+import { NO_TALKS, type Talks } from "./live/TeamTalk";
+import {
+  applyMatchdayPreviewCommand,
+  createMatchdayPreviewData,
+  MATCHDAY_PREVIEW_HOME_BENCH,
+} from "./live/matchdayPreviewFixture";
 import "./ft12Preview.css";
 import "../../agenda/agenda.css";
 
-type PreviewTab = "routine" | "meetings" | "here" | "depth" | "tables";
+type PreviewTab = "routine" | "meetings" | "here" | "depth" | "tables" | "matchday";
 
 function makeSquadPlayer(
   patch: Partial<SquadRow> & { id: number; name: string; position: Position; ability: number; age: number },
@@ -356,6 +364,25 @@ export default function Ft12PreviewDemo() {
     }
   };
 
+  // 6. Matchday Pre-Match Dressing Room & Widened Touchline V4 state
+  const matchdayBase = useMemo(() => createMatchdayPreviewData(), []);
+  const [matchSnap, setMatchSnap] = useState(matchdayBase.snapshot);
+  const [matchTalks, setMatchTalks] = useState<Talks>(NO_TALKS);
+  const [matchPreMatch, setMatchPreMatch] = useState(true);
+  const [touchlineTab, setTouchlineTab] = useState<TouchTab | null>(null);
+  const [matchSubsMade, setMatchSubsMade] = useState<{ off: number; on: number; minute: string }[]>([]);
+  const matchAllPlayers = useMemo(
+    () => [
+      ...matchdayBase.start.home.starters,
+      ...matchdayBase.start.home.bench,
+      ...matchdayBase.start.away.starters,
+    ],
+    [matchdayBase],
+  );
+  const matchName = (id: number) => matchAllPlayers.find((p) => p.id === id)?.name ?? `#${id}`;
+  const matchNatural = (id: number): Position =>
+    matchAllPlayers.find((p) => p.id === id)?.natural_position ?? "CM";
+
   const confirmTravel = () => {
     if (!pendingTravel) return;
     const { place, minutes } = pendingTravel;
@@ -391,6 +418,7 @@ export default function Ft12PreviewDemo() {
             ["here", "3 · Location & Here With You"],
             ["depth", "4 · Squad Depth Chart"],
             ["tables", "5 · Happiness & Table Sort"],
+            ["matchday", "6 · Matchday & Touchline V4"],
           ] as [PreviewTab, string][]
         ).map(([id, label]) => (
           <button
@@ -472,6 +500,76 @@ export default function Ft12PreviewDemo() {
           initialData={SAMPLE_DYNAMICS_VIEW}
           initialSection="happiness"
         />
+      )}
+
+      {/* 6. Production PreMatchDressingRoom + Widened V4 TouchlineDialog */}
+      {tab === "matchday" && (
+        <div style={{ display: "grid", gap: 12 }}>
+          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 10 }}>
+            <div className="muted small">
+              Clock: <strong>{matchPreMatch ? "Pre-match (engine paused)" : "58' Live"}</strong> ·{" "}
+              {matchPreMatch ? "Players remain in the dressing room until Kick Off." : "Match underway."}
+            </div>
+            <div style={{ display: "flex", gap: 8 }}>
+              <button type="button" className="secondary small" onClick={() => setMatchPreMatch((v) => !v)}>
+                {matchPreMatch ? "Simulate 58' Live State" : "Reset to Pre-Match"}
+              </button>
+              <button type="button" className="small" onClick={() => setTouchlineTab("tactics")}>
+                Open Touchline (V4 Tactics &amp; Subs)
+              </button>
+            </div>
+          </div>
+
+          <PreMatchDressingRoom
+            start={matchdayBase.start}
+            homeFormation={matchSnap.formation[0]}
+            awayFormation={matchSnap.formation[1]}
+            talks={matchTalks}
+            onOpenTalk={() => {
+              setMatchTalks((t) => ({ ...t, team: "encourage" }));
+              showToast("Pre-match team talk delivered in the dressing room.");
+            }}
+            onOpenTactics={() => setTouchlineTab("tactics")}
+            onKickOff={() => {
+              setMatchPreMatch(false);
+              showToast("Heading out to the pitch — match engine starts from 0:00.");
+            }}
+          />
+
+          {touchlineTab && (
+            <TouchlineDialog
+              catalogue={matchdayBase.catalogue}
+              snapshot={matchSnap}
+              side={0}
+              name={matchName}
+              natural={matchNatural}
+              bench={MATCHDAY_PREVIEW_HOME_BENCH}
+              teamKit={{ primary: "#034694", secondary: "#ffffff" }}
+              preMatch={matchPreMatch}
+              initialTab={touchlineTab}
+              notice={null}
+              preselectOff={null}
+              subsMade={matchSubsMade}
+              talkPhase={matchPreMatch ? "pre_match" : null}
+              atBreak={false}
+              talks={matchTalks}
+              onTalk={setMatchTalks}
+              onSnapshot={setMatchSnap}
+              onClose={() => setTouchlineTab(null)}
+              onCommand={async (cmd) => {
+                const res = applyMatchdayPreviewCommand(matchSnap, cmd, MATCHDAY_PREVIEW_HOME_BENCH);
+                setMatchSnap(res.snapshot);
+                if (cmd.type === "substitutions") {
+                  setMatchSubsMade((prev) => [
+                    ...prev,
+                    ...cmd.pairs.map(([off, on]) => ({ off, on, minute: matchPreMatch ? "Pre" : "58'" })),
+                  ]);
+                }
+                return res.line;
+              }}
+            />
+          )}
+        </div>
       )}
 
       {/* Travel Confirmation Modal */}

@@ -1,7 +1,7 @@
 import TeamTalk, { Spoken, type Talks } from "./TeamTalk";
 import { BRIEF_PHRASES } from "./phrases";
 import { useEffect, useMemo, useState } from "react";
-import type { AnalysisView, Catalogue, Id, Instructions, LivePlayer, LiveSnapshot, MatchCommand, MatchPlayer, PlayerInstructions, Position, Shout, Slot, SlotPlan, TalkPhase } from "../../../types";
+import type { AnalysisView, Catalogue, Id, Instructions, KitView, LivePlayer, LiveSnapshot, MatchCommand, MatchPlayer, PlayerInstructions, Position, Shout, Slot, SlotPlan, TalkPhase } from "../../../types";
 import Modal from "../../../ui/Modal";
 import Tabs from "../../../ui/Tabs";
 import { api } from "../../../api";
@@ -12,8 +12,7 @@ import ShapeBoard from "../tactics/ShapeBoard";
 import { sayLines } from "../../../voice/say";
 import ChatFace from "../../../ui/ChatFace";
 import { EntityLink } from "../../../ui/EntityCard";
-import InMatchTacticsV3 from "./InMatchTacticsV3";
-import InMatchSubsTab from "./InMatchSubsTab";
+import InMatchTacticsV4 from "./InMatchTacticsV4";
 import { normalizeTouchTab } from "./matchUiHelpers";
 
 export type TouchTab = "tactics" | "talk" | "subs" | "in" | "transition" | "out" | "roles" | "shape" | "plan" | "analysis";
@@ -125,6 +124,8 @@ export default function TouchlineDialog({
   name,
   natural,
   bench,
+  teamKit,
+  preMatch = false,
   initialTab,
   notice,
   preselectOff,
@@ -143,6 +144,10 @@ export default function TouchlineDialog({
   name: (id: Id) => string;
   natural: (id: Id) => Position;
   bench: MatchPlayer[];
+  /** Club kit colours for the V4 pitch shirt tokens. */
+  teamKit?: { primary: string; secondary: string; pattern?: KitView["pattern"] };
+  /** True while still in the pre-match dressing room before kick-off. */
+  preMatch?: boolean;
   initialTab: TouchTab;
   notice: string | null;
   preselectOff: Id | null;
@@ -161,6 +166,7 @@ export default function TouchlineDialog({
 }) {
   const initialPhase: "ip" | "oop" | "transition" =
     initialTab === "out" ? "oop" : initialTab === "transition" ? "transition" : "ip";
+  const focusBenchOnOpen = initialTab === "subs" || preselectOff !== null;
   const [tab, setTab] = useState<TouchTab>(
     normalizeTouchTab(preselectOff !== null ? "subs" : initialTab, Boolean(talkPhase)),
   );
@@ -258,8 +264,7 @@ export default function TouchlineDialog({
 
   const tabs: [TouchTab, string, string?, string?][] = [
     ...(talkPhase ? [["talk", "Team talk", undefined, "Talk to the team and to individual players"] as [TouchTab, string, string?, string?]] : []),
-    ["tactics", "Tactics", undefined, "Formation, team instructions, pitch shape and player roles"],
-    ["subs", "Substitutions", `${subsLeft}`, "Live matchday pitch, XI, bench and substitutions"],
+    ["tactics", "Tactics & Subs", `${subsLeft}`, "Unified V4 live formation, team instructions, player roles, XI and substitutions"],
     ["plan", "Assistant and plan", snapshot.suggestions?.[side]?.length ? `${snapshot.suggestions[side].length}` : undefined, "The assistant's suggestions, quick changes and the match plan"],
     ["analysis", "Analysis", undefined, "Maps of the match so far"],
   ];
@@ -278,7 +283,13 @@ export default function TouchlineDialog({
   const active = snapshot.plan_active?.[side] ?? [];
 
   return (
-    <Modal title="Touchline" onClose={onClose} size="huge" className="touchline" footer={<button onClick={onClose}>{atBreak ? "Done" : "Back to the match"}</button>}>
+    <Modal
+      title="Touchline"
+      onClose={onClose}
+      size="huge"
+      className="touchline"
+      footer={tab === "tactics" ? undefined : <button onClick={onClose}>{atBreak ? "Done" : "Back to the match"}</button>}
+    >
       {notice && <div className="notice">{notice}</div>}
       <Tabs value={tab} onChange={(t) => (setTab(t), setFeedback(null))} tabs={tabs} />
       {feedback && <div className="feedback">✓ {feedback}</div>}
@@ -298,24 +309,7 @@ export default function TouchlineDialog({
       )}
 
       {tab === "tactics" && (
-        <InMatchTacticsV3
-          catalogue={catalogue}
-          snapshot={snapshot}
-          side={side}
-          name={name}
-          natural={natural}
-          initialPhase={initialPhase}
-          onCommand={onCommand}
-          onFeedback={setFeedback}
-          onOpenSubs={() => {
-            setTab("subs");
-            setFeedback(null);
-          }}
-        />
-      )}
-
-      {tab === "subs" && (
-        <InMatchSubsTab
+        <InMatchTacticsV4
           catalogue={catalogue}
           snapshot={snapshot}
           side={side}
@@ -324,13 +318,15 @@ export default function TouchlineDialog({
           bench={bench}
           subsMade={subsMade}
           preselectOff={preselectOff}
+          focusBench={focusBenchOnOpen}
+          teamKit={teamKit}
+          preMatch={preMatch}
+          atBreak={atBreak}
+          initialPhase={initialPhase}
           onSnapshot={onSnapshot}
           onCommand={onCommand}
           onFeedback={setFeedback}
-          onOpenTactics={() => {
-            setTab("tactics");
-            setFeedback(null);
-          }}
+          onClose={onClose}
         />
       )}
 
