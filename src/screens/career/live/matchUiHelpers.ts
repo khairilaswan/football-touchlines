@@ -229,3 +229,68 @@ export function formatQueuedTouchlineSummary(c: QueuedTouchlineCounts): string {
   if (parts.length === 0) return "All live tactics synced with the pitch";
   return `${parts.join(" · ")} queued`;
 }
+
+export type TouchlineDragSource =
+  | { kind: "slot"; index: number; playerId: number }
+  | { kind: "bench"; id: number };
+
+export type TouchlineDropTarget =
+  | { kind: "slot"; index: number; playerId: number | null }
+  | { kind: "bench"; id: number };
+
+export type TouchlineDropAction =
+  | { kind: "swap"; fromIndex: number; toIndex: number }
+  | { kind: "sub"; offId: number; onId: number }
+  | null;
+
+/** Encodes a live touchline drag source into text/plain for Tauri WebView2 reliability. */
+export function encodeTouchlineDragText(src: TouchlineDragSource): string {
+  return src.kind === "slot" ? `slot:${src.index}:${src.playerId}` : `bench:${src.id}`;
+}
+
+/** Parses a text/plain drag payload back into a typed TouchlineDragSource. */
+export function decodeTouchlineDragText(raw: string | null | undefined): TouchlineDragSource | null {
+  if (!raw) return null;
+  const trimmed = raw.trim();
+  if (trimmed.startsWith("slot:")) {
+    const parts = trimmed.split(":");
+    if (parts.length !== 3) return null;
+    const index = Number(parts[1]);
+    const playerId = Number(parts[2]);
+    if (Number.isInteger(index) && index >= 0 && Number.isInteger(playerId)) {
+      return { kind: "slot", index, playerId };
+    }
+    return null;
+  }
+  if (trimmed.startsWith("bench:")) {
+    const id = Number(trimmed.slice("bench:".length));
+    if (Number.isInteger(id)) {
+      return { kind: "bench", id };
+    }
+  }
+  return null;
+}
+
+/**
+ * Resolves a live touchline drag-and-drop operation into either a starter position swap
+ * (pitch <-> pitch, XI <-> XI, pitch <-> XI) or a substitution (bench -> starter OR starter -> bench).
+ */
+export function resolveTouchlineDrop(
+  src: TouchlineDragSource | null,
+  target: TouchlineDropTarget,
+): TouchlineDropAction {
+  if (!src) return null;
+  if (src.kind === "slot" && target.kind === "slot") {
+    if (src.index === target.index) return null;
+    return { kind: "swap", fromIndex: src.index, toIndex: target.index };
+  }
+  if (src.kind === "bench" && target.kind === "slot") {
+    if (target.playerId == null) return null;
+    return { kind: "sub", offId: target.playerId, onId: src.id };
+  }
+  if (src.kind === "slot" && target.kind === "bench") {
+    return { kind: "sub", offId: src.playerId, onId: target.id };
+  }
+  return null;
+}
+

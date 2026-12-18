@@ -151,17 +151,48 @@
   padding: 2px 4px 0;
 }
 
+/* Compact live pitch spacing so tight engine lines (e.g. 3-5-2 DM over CB) never overlap */
+.imtv4-pitch-stage .v4t-pitch-layer {
+  inset: 14px 6px 8px 6px;
+}
+
+.imtv4-pitch-stage .v4t-token {
+  gap: 1px;
+}
+
+.imtv4-pitch-stage .v4t-card-plate {
+  min-width: 78px;
+}
+
+.imtv4-pitch-stage .v4t-role-btn {
+  padding: 1.5px 5px;
+  font-size: 9.5px;
+}
+
+.imtv4-pitch-stage .v4t-name-btn {
+  padding: 2px 5px;
+  font-size: 10.5px;
+}
+
+.imtv4-pitch-stage .v4t-fit-badge {
+  top: -2px;
+  right: -21px;
+  padding: 1px 3.5px;
+  font-size: 9px;
+  line-height: 1.1;
+}
+
 /* Live overlays on V4 pitch tokens */
 .imtv4-rat-badge {
   position: absolute;
-  left: -9px;
-  top: -4px;
-  padding: 1px 4px;
+  left: -18px;
+  top: -2px;
+  padding: 1px 3.5px;
   border-radius: 4px;
-  font-size: 9.5px;
+  font-size: 9px;
   font-weight: 700;
-  line-height: 1.25;
-  background: rgba(9, 14, 26, 0.9);
+  line-height: 1.1;
+  background: rgba(9, 14, 26, 0.92);
   border: 1px solid rgba(255, 255, 255, 0.22);
   color: #f4f7fc;
   font-variant-numeric: tabular-nums;
@@ -281,6 +312,18 @@
   text-overflow: ellipsis;
 }
 
+.imtv4-table td.imtv4-con-td {
+  overflow: visible;
+  padding-left: 2px;
+  padding-right: 2px;
+}
+
+.imtv4-table td.imtv4-act-td {
+  overflow: visible;
+  padding-left: 2px;
+  padding-right: 6px;
+}
+
 .imtv4-table th.is-right,
 .imtv4-table td.is-right {
   text-align: right;
@@ -325,6 +368,15 @@
   flex-direction: column;
   gap: 1px;
   min-width: 0;
+}
+
+.imtv4-player-cell.is-draggable {
+  cursor: grab;
+  user-select: none;
+}
+
+.imtv4-player-cell.is-draggable:active {
+  cursor: grabbing;
 }
 
 .imtv4-player-top {
@@ -422,9 +474,9 @@
 
 .imtv4-act-btn {
   height: 24px;
-  padding: 0 8px;
+  padding: 0 7px;
   border-radius: 5px;
-  font-size: 11px;
+  font-size: 10.5px;
   font-weight: 600;
   white-space: nowrap;
   cursor: pointer;
@@ -464,6 +516,10 @@
 
 .v4t-sq-row.is-sub-row {
   background: rgba(52, 211, 153, 0.08);
+}
+
+.v4t-sq-row.is-dragging {
+  opacity: 0.45;
 }
 
 .v4t-sq-row.is-drop-row {

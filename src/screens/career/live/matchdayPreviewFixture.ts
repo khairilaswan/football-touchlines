@@ -92,14 +92,26 @@ function mkMatchPlayer(id: Id, name: string, number: number, pos: Position, cond
   };
 }
 
-const HOME_SLOTS: Slot[] =
-  V4_PREVIEW_CATALOGUE.layouts.find(([f]) => f === "3-5-2")?.[1] ?? V4_PREVIEW_CATALOGUE.layouts[0][1];
+// Matches exact real-engine 3-5-2 coordinates (crates/fsw-core/src/tactics.rs) so preview tests worst-case DM/CB vertical spacing
+const HOME_SLOTS: Slot[] = [
+  { position: "GK", x: 0.06, y: 0.5 },
+  { position: "CB", x: 0.2, y: 0.28 },
+  { position: "CB", x: 0.19, y: 0.5 },
+  { position: "CB", x: 0.2, y: 0.72 },
+  { position: "LB", x: 0.4, y: 0.08 },
+  { position: "DM", x: 0.34, y: 0.5 },
+  { position: "RB", x: 0.4, y: 0.92 },
+  { position: "CM", x: 0.43, y: 0.33 },
+  { position: "CM", x: 0.43, y: 0.67 },
+  { position: "ST", x: 0.66, y: 0.4 },
+  { position: "ST", x: 0.66, y: 0.6 },
+];
 
 const AWAY_SLOTS: Slot[] =
   V4_PREVIEW_CATALOGUE.layouts.find(([f]) => f === "4-4-2")?.[1] ?? V4_PREVIEW_CATALOGUE.layouts[0][1];
 
 export const MATCHDAY_PREVIEW_HOME_STARTERS: MatchPlayer[] = [
-  mkMatchPlayer(101, "Emiliano Martínez", 1, "GK", 0.98),
+  mkMatchPlayer(101, "Emiliano Martínez", 1, "GK", 1.0),
   mkMatchPlayer(102, "Wesley Fofana", 3, "CB", 0.89),
   mkMatchPlayer(103, "Maxence Lacroix", 5, "CB", 0.91),
   mkMatchPlayer(104, "Levi Colwill", 6, "CB", 0.92),
@@ -108,7 +120,7 @@ export const MATCHDAY_PREVIEW_HOME_STARTERS: MatchPlayer[] = [
   mkMatchPlayer(109, "Reece James", 24, "RB", 0.9),
   mkMatchPlayer(107, "Jordan Henderson", 14, "CM", 0.72),
   mkMatchPlayer(108, "Valentín Barco", 4, "CM", 0.84),
-  mkMatchPlayer(110, "João Pedro", 9, "ST", 0.85),
+  mkMatchPlayer(110, "João Pedro", 9, "ST", 1.0),
   mkMatchPlayer(111, "Danny Welbeck", 18, "ST", 0.69),
 ];
 

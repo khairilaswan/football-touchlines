@@ -36,10 +36,15 @@ import {
 import { autoAssign, energyTip, SubWord } from "./TouchlineDialog";
 import {
   computeSubAllowance,
+  decodeTouchlineDragText,
+  encodeTouchlineDragText,
   evaluateLiveSlotFit,
   formatQueuedTouchlineSummary,
   queueSubPair,
+  resolveTouchlineDrop,
   swapPitchAssignment,
+  type TouchlineDragSource,
+  type TouchlineDropTarget,
 } from "./matchUiHelpers";
 import "../tactics/tactics-v4.css";
 import "../tactics/roles-fm.css";
@@ -216,16 +221,26 @@ export default function InMatchTacticsV4({
   const [pickOn, setPickOn] = useState<Id | null>(null);
   const [applying, setApplying] = useState(false);
 
-  // --- Drag & drop ---
-  const [dragSlotIdx, setDragSlotIdx] = useState<number | null>(null);
-  const [dragBenchId, setDragBenchId] = useState<Id | null>(null);
+  // --- Drag & drop (mirrors TacticsV4Screen mechanism for WebView2 + browser parity) ---
+  const [dragSrc, setDragSrc] = useState<TouchlineDragSource | null>(null);
   const [hoverSlot, setHoverSlot] = useState<number | null>(null);
   const [hoverOffId, setHoverOffId] = useState<Id | null>(null);
+  const [hoverBenchId, setHoverBenchId] = useState<Id | null>(null);
+  const [flashSlots, setFlashSlots] = useState<number[]>([]);
+  const draggingRef = useRef(false);
+  const flashTimerRef = useRef<number | null>(null);
 
   const benchHeaderRef = useRef<HTMLTableRowElement | null>(null);
   const squadScrollRef = useRef<HTMLDivElement | null>(null);
 
   const pitchKey = onPitch.map((p) => p.id).join(",");
+
+  useEffect(
+    () => () => {
+      if (flashTimerRef.current !== null) window.clearTimeout(flashTimerRef.current);
+    },
+    [],
+  );
 
   useEffect(() => {
     if (preselectOff !== null) {
@@ -243,19 +258,24 @@ export default function InMatchTacticsV4({
     }
   }, [focusBench, preselectOff]);
 
-  // Keep baseline pitch assignment aligned when live XI or formation updates
-  useEffect(() => {
+  // Baseline slot mapping stays fixed while the user stages swaps so same-position swaps visibly move players
+  const initialAssignment = useMemo(() => {
     const baseLayout = layoutOf(snapshot.formation[side]);
-    const assigned = autoAssign(
+    return autoAssign(
       baseLayout.map((s) => s.position),
       onPitch.map((p) => ({ id: p.id, position: p.position, natural: natural(p.id) })),
     );
-    setFormation(snapshot.formation[side]);
-    setOopFormation("__keep");
-    setAssignment(assigned);
-    setShapeDirty(false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pitchKey, snapshot.formation[side]]);
+
+  // Keep baseline pitch assignment aligned when live XI or formation updates
+  useEffect(() => {
+    setFormation(snapshot.formation[side]);
+    setOopFormation("__keep");
+    setAssignment(initialAssignment);
+    setShapeDirty(false);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialAssignment]);
 
   useEffect(() => {
     if (!instrDirty) setInstr(snapshot.instructions[side]);
@@ -271,13 +291,13 @@ export default function InMatchTacticsV4({
     const base = pitchPhase === "oop" ? oopLayout : layout;
     const sameForm = formation === snapshot.formation[side] && oopFormation === "__keep";
     return base.map((s, i) => {
-      const pid = assignment[i];
-      const p = sameForm && pid != null ? onPitch.find((x) => x.id === pid) : undefined;
+      const origPid = initialAssignment[i];
+      const p = sameForm && origPid != null ? onPitch.find((x) => x.id === origPid) : undefined;
       if (!p) return s;
       const liveSlot = pitchPhase === "oop" ? p.oop_slot : p.ip_slot;
       return liveSlot.position === s.position ? liveSlot : s;
     });
-  }, [pitchPhase, oopLayout, layout, formation, oopFormation, snapshot.formation, side, assignment, onPitch]);
+  }, [pitchPhase, oopLayout, layout, formation, oopFormation, snapshot.formation, side, initialAssignment, onPitch]);
 
   const byPitchId = useMemo(() => new Map(onPitch.map((p) => [p.id, p])), [onPitch]);
   const byBenchId = useMemo(() => new Map(bench.map((p) => [p.id, p])), [bench]);
@@ -426,17 +446,30 @@ export default function InMatchTacticsV4({
   }, [snapshot.bench_prep, side]);
 
   // --- Mutations ---
+  const triggerSlotFlash = (indices: number[]) => {
+    if (flashTimerRef.current !== null) window.clearTimeout(flashTimerRef.current);
+    setFlashSlots(indices);
+    flashTimerRef.current = window.setTimeout(() => {
+      setFlashSlots([]);
+      flashTimerRef.current = null;
+    }, 450);
+  };
+
   const clearDragState = () => {
-    setDragSlotIdx(null);
-    setDragBenchId(null);
+    setDragSrc(null);
     setHoverSlot(null);
     setHoverOffId(null);
+    setHoverBenchId(null);
+    window.setTimeout(() => {
+      draggingRef.current = false;
+    }, 0);
   };
 
   const handleSwapSlots = (a: number, b: number) => {
     if (a === b) return;
     setAssignment((prev) => swapPitchAssignment(prev, a, b));
     setShapeDirty(true);
+    triggerSlotFlash([a, b]);
   };
 
   const handleQueueSub = (offId: Id, onId: Id) => {
@@ -448,6 +481,63 @@ export default function InMatchTacticsV4({
     setPairs(res.pairs);
     setPickOff(null);
     setPickOn(null);
+    const slotIdx = assignment.indexOf(offId);
+    if (slotIdx >= 0) triggerSlotFlash([slotIdx]);
+  };
+
+  const startSlotDrag = (e: React.DragEvent, idx: number, playerId: Id) => {
+    if (applying) return;
+    const src: TouchlineDragSource = { kind: "slot", index: idx, playerId };
+    draggingRef.current = true;
+    setEditingPlayer(null);
+    setDragSrc(src);
+    e.dataTransfer.setData("text/fsw-imtv4-slot", String(idx));
+    e.dataTransfer.setData("text/fsw-imtv4-player", String(playerId));
+    e.dataTransfer.setData("text/plain", encodeTouchlineDragText(src));
+    e.dataTransfer.effectAllowed = "move";
+  };
+
+  const startBenchDrag = (e: React.DragEvent, benchId: Id) => {
+    if (applying) return;
+    const src: TouchlineDragSource = { kind: "bench", id: benchId };
+    draggingRef.current = true;
+    setEditingPlayer(null);
+    setDragSrc(src);
+    e.dataTransfer.setData("text/fsw-imtv4-bench", String(benchId));
+    e.dataTransfer.setData("text/plain", encodeTouchlineDragText(src));
+    e.dataTransfer.effectAllowed = "move";
+  };
+
+  const readDragSource = (e: React.DragEvent): TouchlineDragSource | null => {
+    if (dragSrc) return dragSrc;
+    const plain = decodeTouchlineDragText(e.dataTransfer.getData("text/plain"));
+    if (plain) return plain;
+    const benchRaw = e.dataTransfer.getData("text/fsw-imtv4-bench");
+    if (benchRaw) {
+      const id = Number(benchRaw);
+      if (Number.isInteger(id)) return { kind: "bench", id };
+    }
+    const slotRaw = e.dataTransfer.getData("text/fsw-imtv4-slot");
+    if (slotRaw) {
+      const index = Number(slotRaw);
+      const pidRaw = e.dataTransfer.getData("text/fsw-imtv4-player");
+      const playerId = pidRaw ? Number(pidRaw) : (assignment[index] ?? -1);
+      if (Number.isInteger(index) && index >= 0 && Number.isInteger(playerId) && playerId >= 0) {
+        return { kind: "slot", index, playerId };
+      }
+    }
+    return null;
+  };
+
+  const executeDrop = (e: React.DragEvent, target: TouchlineDropTarget) => {
+    e.preventDefault();
+    const action = resolveTouchlineDrop(readDragSource(e), target);
+    if (action?.kind === "swap") {
+      handleSwapSlots(action.fromIndex, action.toIndex);
+    } else if (action?.kind === "sub") {
+      handleQueueSub(action.offId, action.onId);
+    }
+    clearDragState();
   };
 
   const handleRemoveSub = (offId: Id) => {
@@ -1070,6 +1160,8 @@ export default function InMatchTacticsV4({
                     const incomingBench = incomingId != null ? byBenchId.get(incomingId) : undefined;
                     const isSubTarget = pid != null && pickOff === pid;
                     const isDropTarget = hoverSlot === idx;
+                    const isDraggingMe = dragSrc?.kind === "slot" && dragSrc.index === idx;
+                    const isFlashed = flashSlots.includes(idx);
                     const hasRoleEdit = pid != null && roleEdits[pid] !== undefined;
                     const shirtNum = incomingBench ? incomingBench.number : (lp?.number ?? idx + 1);
                     const displayShort = incomingBench ? surname(incomingBench.id) : lp ? surname(lp.id) : "Empty";
@@ -1080,16 +1172,19 @@ export default function InMatchTacticsV4({
                         data-testid={`imtv4-slot-${idx}`}
                         className={`v4t-token can-drag ${isMismatch ? "is-mismatch" : ""} ${
                           isSubTarget ? "is-selected" : ""
-                        } ${isDropTarget ? "is-drop-target" : ""} ${incomingBench ? "is-sub-queued" : ""}`}
+                        } ${isDropTarget ? "is-drop-target" : ""} ${isDraggingMe ? "is-dragging" : ""} ${
+                          isFlashed ? "is-flashed" : ""
+                        } ${incomingBench ? "is-sub-queued" : ""}`}
                         style={{ left: `${pos.left}%`, top: `${pos.top}%` }}
-                        draggable={pid != null}
+                        draggable={pid != null && !applying}
                         onDragStart={(e) => {
-                          if (pid == null) return;
-                          setDragSlotIdx(idx);
-                          e.dataTransfer.setData("text/fsw-imtv4-slot", String(idx));
-                          e.dataTransfer.effectAllowed = "move";
+                          if (pid != null) startSlotDrag(e, idx, pid);
                         }}
                         onDragEnd={clearDragState}
+                        onDragEnter={(e) => {
+                          e.preventDefault();
+                          setHoverSlot(idx);
+                        }}
                         onDragOver={(e) => {
                           e.preventDefault();
                           e.dataTransfer.dropEffect = "move";
@@ -1100,25 +1195,10 @@ export default function InMatchTacticsV4({
                             setHoverSlot(null);
                           }
                         }}
-                        onDrop={(e) => {
-                          e.preventDefault();
-                          setHoverSlot(null);
-                          const benchPayload = e.dataTransfer.getData("text/fsw-imtv4-bench");
-                          const slotPayload = e.dataTransfer.getData("text/fsw-imtv4-slot");
-                          if (dragBenchId !== null && pid != null) {
-                            handleQueueSub(pid, dragBenchId);
-                          } else if (benchPayload && pid != null) {
-                            handleQueueSub(pid, Number(benchPayload));
-                          } else if (dragSlotIdx !== null) {
-                            handleSwapSlots(dragSlotIdx, idx);
-                          } else if (slotPayload) {
-                            handleSwapSlots(Number(slotPayload), idx);
-                          }
-                          clearDragState();
-                        }}
+                        onDrop={(e) => executeDrop(e, { kind: "slot", index: idx, playerId: pid })}
                         title={
                           lp
-                            ? `${name(lp.id)} (${rEntry?.name ?? rCode}) · Fit ${fit.score}% · Drag to swap or drop a sub here`
+                            ? `${name(lp.id)} (${rEntry?.name ?? rCode}) · Fit ${fit.score}% · Drag to swap or drop onto/from bench to sub`
                             : "Empty slot"
                         }
                       >
@@ -1136,7 +1216,7 @@ export default function InMatchTacticsV4({
                                   }
                                 : undefined
                             }
-                            size={32}
+                            size={30}
                           />
                           {lp && (
                             <span className={`v4t-fit-badge tier-${fit.tier}`} title={fit.reason}>
@@ -1174,6 +1254,7 @@ export default function InMatchTacticsV4({
                             aria-label={`${displayShort} role ${rCode} ${duty.full}`}
                             onClick={(e) => {
                               e.stopPropagation();
+                              if (draggingRef.current) return;
                               if (lp) setEditingPlayer(lp.id);
                             }}
                           >
@@ -1187,6 +1268,7 @@ export default function InMatchTacticsV4({
                             aria-label={lp ? `Select ${name(lp.id)} to substitute` : "Empty"}
                             onClick={(e) => {
                               e.stopPropagation();
+                              if (draggingRef.current) return;
                               if (!lp) return;
                               if (pickOn !== null) {
                                 handleQueueSub(lp.id, pickOn);
@@ -1206,7 +1288,7 @@ export default function InMatchTacticsV4({
                 </div>
               </div>
               <div className="imtv4-pitch-hint">
-                Drag starters to swap · Drag a substitute onto the pitch to sub · Click role to edit instructions
+                Drag starters to swap (pitch or list) · Drag between pitch/XI and bench to sub · Click role to edit
               </div>
             </div>
           )}
@@ -1311,11 +1393,11 @@ export default function InMatchTacticsV4({
           <div className="v4t-squad-scroll imtv4-squad-scroll" ref={squadScrollRef}>
             <table className="v4t-table imtv4-table" data-sort-mode="custom">
               <colgroup>
-                <col style={{ width: "86px" }} />
+                <col style={{ width: "82px" }} />
                 <col />
-                <col style={{ width: "54px" }} />
-                <col style={{ width: "44px" }} />
-                <col style={{ width: "68px" }} />
+                <col style={{ width: "64px" }} />
+                <col style={{ width: "40px" }} />
+                <col style={{ width: "72px" }} />
               </colgroup>
               <thead>
                 <tr>
@@ -1353,31 +1435,31 @@ export default function InMatchTacticsV4({
                   const incomingId = queuedByOff.get(lp.id);
                   const isSelected = pickOff === lp.id;
                   const isDropHover = hoverOffId === lp.id;
+                  const isDraggingRow = dragSrc?.kind === "slot" && dragSrc.index === idx;
                   const lineTone = lineToneForPosition(s.position);
 
                   return (
                     <tr
                       key={`xi-${lp.id}`}
+                      data-testid={`imtv4-xi-row-${idx}`}
                       className={`v4t-sq-row is-xi ${isSelected ? "is-selected" : ""} ${
                         incomingId != null ? "is-sub-row" : ""
-                      } ${isDropHover ? "is-drop-row" : ""}`}
+                      } ${isDraggingRow ? "is-dragging" : ""} ${isDropHover ? "is-drop-row" : ""}`}
+                      onDragEnter={(e) => {
+                        e.preventDefault();
+                        setHoverOffId(lp.id);
+                      }}
                       onDragOver={(e) => {
-                        if (dragBenchId !== null) {
-                          e.preventDefault();
-                          if (hoverOffId !== lp.id) setHoverOffId(lp.id);
+                        e.preventDefault();
+                        e.dataTransfer.dropEffect = "move";
+                        if (hoverOffId !== lp.id) setHoverOffId(lp.id);
+                      }}
+                      onDragLeave={(e) => {
+                        if (!e.currentTarget.contains(e.relatedTarget as Node | null) && hoverOffId === lp.id) {
+                          setHoverOffId(null);
                         }
                       }}
-                      onDragLeave={() => {
-                        if (hoverOffId === lp.id) setHoverOffId(null);
-                      }}
-                      onDrop={(e) => {
-                        e.preventDefault();
-                        setHoverOffId(null);
-                        const benchPayload = e.dataTransfer.getData("text/fsw-imtv4-bench");
-                        if (dragBenchId !== null) handleQueueSub(lp.id, dragBenchId);
-                        else if (benchPayload) handleQueueSub(lp.id, Number(benchPayload));
-                        clearDragState();
-                      }}
+                      onDrop={(e) => executeDrop(e, { kind: "slot", index: idx, playerId: lp.id })}
                     >
                       <td>
                         <div className="imtv4-pos-cell">
@@ -1394,13 +1476,23 @@ export default function InMatchTacticsV4({
                         </div>
                       </td>
                       <td>
-                        <div className="imtv4-player-cell">
+                        <div
+                          className={`imtv4-player-cell ${!applying ? "is-draggable" : ""}`}
+                          data-testid={`imtv4-xi-drag-${idx}`}
+                          draggable={!applying}
+                          onDragStart={(e) => startSlotDrag(e, idx, lp.id)}
+                          onDragEnd={clearDragState}
+                          title="Drag to swap positions or drag onto a substitute to sub off"
+                        >
                           <div className="imtv4-player-top">
                             <span className="imtv4-num">{lp.number}</span>
                             <button
                               type="button"
                               className="imtv4-name-link"
-                              onClick={() => setEditingPlayer(lp.id)}
+                              onClick={() => {
+                                if (draggingRef.current) return;
+                                setEditingPlayer(lp.id);
+                              }}
                             >
                               {surname(lp.id)}
                             </button>
@@ -1412,7 +1504,7 @@ export default function InMatchTacticsV4({
                           </div>
                         </div>
                       </td>
-                      <td className="is-center">
+                      <td className="is-center imtv4-con-td">
                         <LiveConditionRing
                           fitness={lp.fitness}
                           overdrafting={lp.overdrafting}
@@ -1422,7 +1514,7 @@ export default function InMatchTacticsV4({
                       <td className="is-center imtv4-rat-cell">
                         {preMatch ? "–" : lp.rating.toFixed(1)}
                       </td>
-                      <td className="is-right">
+                      <td className="is-right imtv4-act-td">
                         {incomingId != null ? (
                           <button
                             type="button"
@@ -1482,21 +1574,32 @@ export default function InMatchTacticsV4({
                   const fit = pickOff !== null ? evaluateLiveSlotFit(bp.natural_position, slotPosOf(pickOff)) : null;
                   const lineTone = lineToneForPosition(bp.natural_position);
                   const isPickedOn = pickOn === bp.id;
+                  const canDragBench = queuedFor == null && allowance.canQueueMore && !applying;
+                  const isDraggingBench = dragSrc?.kind === "bench" && dragSrc.id === bp.id;
+                  const isDropBench = hoverBenchId === bp.id;
 
                   return (
                     <tr
                       key={`bench-${bp.id}`}
+                      data-testid={`imtv4-bench-row-${bp.id}`}
                       className={`v4t-sq-row is-bench ${queuedFor != null ? "is-sub-row" : ""} ${
                         isPickedOn ? "is-selected" : ""
-                      }`}
-                      draggable={queuedFor == null && allowance.canQueueMore}
-                      onDragStart={(e) => {
-                        if (queuedFor != null || !allowance.canQueueMore) return;
-                        setDragBenchId(bp.id);
-                        e.dataTransfer.setData("text/fsw-imtv4-bench", String(bp.id));
-                        e.dataTransfer.effectAllowed = "move";
+                      } ${isDraggingBench ? "is-dragging" : ""} ${isDropBench ? "is-drop-row" : ""}`}
+                      onDragEnter={(e) => {
+                        e.preventDefault();
+                        setHoverBenchId(bp.id);
                       }}
-                      onDragEnd={clearDragState}
+                      onDragOver={(e) => {
+                        e.preventDefault();
+                        e.dataTransfer.dropEffect = "move";
+                        if (hoverBenchId !== bp.id) setHoverBenchId(bp.id);
+                      }}
+                      onDragLeave={(e) => {
+                        if (!e.currentTarget.contains(e.relatedTarget as Node | null) && hoverBenchId === bp.id) {
+                          setHoverBenchId(null);
+                        }
+                      }}
+                      onDrop={(e) => executeDrop(e, { kind: "bench", id: bp.id })}
                     >
                       <td>
                         <div className="imtv4-pos-cell">
@@ -1505,7 +1608,20 @@ export default function InMatchTacticsV4({
                         </div>
                       </td>
                       <td>
-                        <div className="imtv4-player-cell">
+                        <div
+                          className={`imtv4-player-cell ${canDragBench ? "is-draggable" : ""}`}
+                          data-testid={`imtv4-bench-drag-${bp.id}`}
+                          draggable={canDragBench}
+                          onDragStart={(e) => {
+                            if (canDragBench) startBenchDrag(e, bp.id);
+                          }}
+                          onDragEnd={clearDragState}
+                          title={
+                            canDragBench
+                              ? "Drag onto a pitch token or XI player to queue substitution"
+                              : "Drop a starter here to substitute"
+                          }
+                        >
                           <div className="imtv4-player-top">
                             <span className="imtv4-num">{bp.number}</span>
                             <strong className="imtv4-bench-name">{surname(bp.id)}</strong>
@@ -1521,7 +1637,7 @@ export default function InMatchTacticsV4({
                           </div>
                         </div>
                       </td>
-                      <td className="is-center">
+                      <td className="is-center imtv4-con-td">
                         <LiveConditionRing fitness={bp.condition} />
                       </td>
                       <td className="is-center">
@@ -1533,7 +1649,7 @@ export default function InMatchTacticsV4({
                           <span className="muted">–</span>
                         )}
                       </td>
-                      <td className="is-right">
+                      <td className="is-right imtv4-act-td">
                         {queuedFor != null ? (
                           <button
                             type="button"

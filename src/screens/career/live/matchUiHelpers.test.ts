@@ -3,10 +3,13 @@ import assert from "node:assert/strict";
 import {
   computeSubAllowance,
   countActiveOverlays,
+  decodeTouchlineDragText,
+  encodeTouchlineDragText,
   evaluateLiveSlotFit,
   formatQueuedTouchlineSummary,
   normalizeTouchTab,
   queueSubPair,
+  resolveTouchlineDrop,
   shouldBufferMatchFrames,
   swapPitchAssignment,
   type OverlaySettingsSnapshot,
@@ -253,3 +256,54 @@ test("structured instruction rails group phases cleanly and flag active custom i
   );
   assert.equal(countActiveRailItems(transCustom), 2);
 });
+
+test("touchline drag payload encoding and decoding round-trips slot and bench sources cleanly", () => {
+  const slotSrc = { kind: "slot" as const, index: 7, playerId: 107 };
+  assert.equal(encodeTouchlineDragText(slotSrc), "slot:7:107");
+  assert.deepEqual(decodeTouchlineDragText("slot:7:107"), slotSrc);
+
+  const benchSrc = { kind: "bench" as const, id: 202 };
+  assert.equal(encodeTouchlineDragText(benchSrc), "bench:202");
+  assert.deepEqual(decodeTouchlineDragText("bench:202"), benchSrc);
+
+  assert.equal(decodeTouchlineDragText(""), null);
+  assert.equal(decodeTouchlineDragText("slot:-1:10"), null);
+  assert.equal(decodeTouchlineDragText("slot:abc:10"), null);
+  assert.equal(decodeTouchlineDragText("unknown:1"), null);
+});
+
+test("resolveTouchlineDrop handles swaps and bidirectional bench substitutions while rejecting invalid drops", () => {
+  // Starter -> Starter swap (pitch <-> pitch, XI <-> XI, pitch <-> XI)
+  assert.deepEqual(
+    resolveTouchlineDrop({ kind: "slot", index: 7, playerId: 107 }, { kind: "slot", index: 8, playerId: 108 }),
+    { kind: "swap", fromIndex: 7, toIndex: 8 },
+  );
+  // Same slot is a no-op
+  assert.equal(
+    resolveTouchlineDrop({ kind: "slot", index: 7, playerId: 107 }, { kind: "slot", index: 7, playerId: 107 }),
+    null,
+  );
+  // Bench -> Starter queues sub
+  assert.deepEqual(
+    resolveTouchlineDrop({ kind: "bench", id: 202 }, { kind: "slot", index: 10, playerId: 111 }),
+    { kind: "sub", offId: 111, onId: 202 },
+  );
+  // Bench -> Empty slot is a no-op
+  assert.equal(
+    resolveTouchlineDrop({ kind: "bench", id: 202 }, { kind: "slot", index: 10, playerId: null }),
+    null,
+  );
+  // Starter -> Bench queues sub in reverse direction
+  assert.deepEqual(
+    resolveTouchlineDrop({ kind: "slot", index: 4, playerId: 105 }, { kind: "bench", id: 204 }),
+    { kind: "sub", offId: 105, onId: 204 },
+  );
+  // Bench -> Bench is a no-op
+  assert.equal(
+    resolveTouchlineDrop({ kind: "bench", id: 202 }, { kind: "bench", id: 204 }),
+    null,
+  );
+  // Null source is a no-op
+  assert.equal(resolveTouchlineDrop(null, { kind: "slot", index: 0, playerId: 101 }), null);
+});
+
