@@ -36,6 +36,7 @@ export function athleteSurface(art: AthleteArt, budget: Budget, rain: boolean) {
   const colours = Array.from({ length: 8 }, () => new T.Color());
   const style = new T.Vector4(); // pattern, keeper, official, rain
   const look = new T.Vector4(); // hair brightness, beard style, scalp cover, brow brightness
+  const skinMean = new T.Vector3();
   const hair = new T.Color(),
     beard = new T.Color(),
     tint = new T.Color();
@@ -61,6 +62,7 @@ export function athleteSurface(art: AthleteArt, budget: Budget, rain: boolean) {
       hairColour: { value: hair },
       beardColour: { value: beard },
       skinTint: { value: tint },
+      skinMean: { value: skinMean },
       skinMap,
       features: { value: art.features },
       prints: { value: prints },
@@ -95,7 +97,7 @@ export function athleteSurface(art: AthleteArt, budget: Budget, rain: boolean) {
       varyings +
       `
       uniform vec3 kitColours[8];
-      uniform vec3 hairColour, beardColour, skinTint;
+      uniform vec3 hairColour, beardColour, skinTint, skinMean;
       uniform sampler2D skinMap, features, prints;
       float lum(vec3 c){return dot(c,vec3(.3,.59,.11));}
       // 0 primary, 1 secondary: the club's pattern in bind space.
@@ -122,14 +124,19 @@ export function athleteSurface(art: AthleteArt, budget: Budget, rain: boolean) {
       float wetness=clamp(kitStyle.w*.82+motionState.z*.72,0.,1.);
       vec3 col;
       if(p<.5){
-        // Skin from the tone's texture, tinted to the player's own colour.
+        // Skin: the texture closest in tone, brought to the player's
+        // brightness, keeping most of its living hue (lips, cheeks, veins);
+        // the flat portrait tones alone read grey under stadium light.
         vec3 t=texture2D(skinMap,vSurfaceUv).rgb;
-        col=t*skinTint;
-        float beardStyle=look.y, mask=vDetail.z;
-        mask*=beardStyle<.5?0.:beardStyle<1.5?.42:beardStyle<2.5?.94:beardStyle<3.5?smoothstep(.04,.025,abs(b.x))*step(b.y,${mouthY.toFixed(4)}+.01):
-          smoothstep(.045,.03,abs(b.x))*smoothstep(.0,.006,b.y-${mouthY.toFixed(4)})*smoothstep(.03,.018,b.y-${mouthY.toFixed(4)});
-        float speck=.75+.25*sin(b.x*900.)*sin(b.y*1100.);
-        col=mix(col,beardColour*(.6+.4*speck),clamp(mask,0.,1.));
+        vec3 ratio=t/skinMean;
+        col=mix(t*lum(skinTint)/lum(skinMean),skinTint*mix(vec3(lum(t)/lum(skinMean)),ratio,.3),.35);
+        float beardStyle=look.y, mask=vDetail.z, mouth=b.y-${mouthY.toFixed(4)};
+        // Beards stop below the cheekbones; the moustache sits on the upper lip.
+        mask*=mix(smoothstep(.05,.012,mouth),1.,smoothstep(.035,.02,abs(b.x))*step(mouth,.03));
+        mask*=beardStyle<.5?0.:beardStyle<1.5?.38:beardStyle<2.5?.86:beardStyle<3.5?smoothstep(.04,.022,abs(b.x))*step(mouth,.01):
+          smoothstep(.045,.03,abs(b.x))*smoothstep(.0,.006,mouth)*smoothstep(.03,.018,mouth);
+        float speck=sin(b.x*1900.+sin(b.y*700.)*3.)*sin(b.y*2300.+b.z*900.);
+        col=mix(col,beardColour,clamp(mask*(.78+.22*speck),0.,1.));
         col=mix(col,hairColour*(.7+.3*speck),vDetail.w*look.z);
         float glove=kitStyle.y*smoothstep(.45,.55,vDetail.y);
         col=mix(col,kitColours[7],glove);
@@ -241,7 +248,8 @@ export function athleteSurface(art: AthleteArt, budget: Budget, rain: boolean) {
       });
       skinMap.value = art.skins[best];
       const mean = meta.skins[best];
-      tint.setRGB(tone.r / mean[0], tone.g / mean[1], tone.b / mean[2]);
+      tint.copy(tone);
+      skinMean.set(mean[0], mean[1], mean[2]);
       const beardStyle = BEARDS[profile.a.facial_hair ?? ""] ?? (profile.a.moustache && profile.a.moustache !== "none" ? 4 : 0);
       look.set(cut.style >= 0 ? meta.features[2 + cut.style] : 0.15, beardStyle, cut.scalp, meta.features[1]);
       paintPrints(decals, person, outfit);
