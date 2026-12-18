@@ -5601,7 +5601,7 @@ impl Engine {
     /// away where a pass to him would arrive cleanly, out of cover shadows and
     /// distinct from other supporting teammates, keeping his spot while it
     /// remains valid so nobody zigzags every second.
-    pub(super) fn plan_support(&mut self, carrier: Option<usize>, dead: bool) {
+    fn plan_support(&mut self, carrier: Option<usize>, dead: bool) {
         let Some(c) = carrier.filter(|_| !dead) else {
             self.support.clear();
             self.support_for = None;
@@ -5613,9 +5613,8 @@ impl Engine {
             return;
         }
         let held = self.clock - self.held_at;
-        let dwell = self.zone_dwell();
         let pressed = self.pressure(c, HOLD_ROOM()) > 0.0;
-        let needs = held >= SUPPORT_AFTER() || (held >= 0.35 && pressed) || (dwell >= 2.2 && (held >= 0.25 || pressed));
+        let needs = held >= SUPPORT_AFTER() || (held >= 0.35 && pressed);
         if !needs {
             self.support.clear();
             self.support_for = None;
@@ -5624,8 +5623,6 @@ impl Engine {
         if self.support_for == Some(c) && self.clock - self.support_at < SUPPORT_LOOK() {
             return;
         }
-        let target_n = if dwell >= 2.8 { SUPPORT_N() + 1 } else { SUPPORT_N() };
-        let range = if dwell >= 2.8 { SUPPORT_RANGE() + 7.0 } else { SUPPORT_RANGE() };
         let same_carrier = self.support_for == Some(c);
         let prev_support = if same_carrier { std::mem::take(&mut self.support) } else { Vec::new() };
         self.support_for = Some(c);
@@ -5658,8 +5655,8 @@ impl Engine {
                 self.support.push((m, s));
             }
         }
-        if self.support.len() >= target_n {
-            self.support.truncate(target_n);
+        if self.support.len() >= SUPPORT_N() {
+            self.support.truncate(SUPPORT_N());
             return;
         }
 
@@ -5686,10 +5683,10 @@ impl Engine {
                 rank -= 4.0 * (keen - 0.5);
                 (rank, m)
             })
-            .filter(|&(d, m)| dist(self.pos(m), cp) < range && d < range + 8.0)
+            .filter(|&(d, m)| dist(self.pos(m), cp) < SUPPORT_RANGE() && d < SUPPORT_RANGE() + 8.0)
             .collect();
         mates.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
-        let need_n = target_n.saturating_sub(self.support.len());
+        let need_n = SUPPORT_N().saturating_sub(self.support.len());
         for &(_, m) in mates.iter().take(need_n) {
             let mp = self.pos(m);
             let off_ball = self.attr(m, |a| a.off_ball);
@@ -5736,7 +5733,6 @@ impl Engine {
             _ => None,
         };
         let dead = self.ball == Ball::Dead;
-        self.update_zone_dwell(dead);
         let attacking = self.possession_team;
         // Pressers: the nearest defender closes the carrier down, and a
         // second may come across to cover him. Nobody else leaves his post.
@@ -5899,10 +5895,7 @@ impl Engine {
             {
                 let (l, w) = (self.length(), self.width());
                 let edge = cp.1.min(w - cp.1).min(cp.0).min(l - cp.0);
-                pinned = edge < PIN_EDGE()
-                    && (self.clock - self.held_at > 1.0 || self.zone_dwell() > 2.6)
-                    && self.pressure(c, HOLD_ROOM()) > 0.0
-                    && !self.carry.hands;
+                pinned = edge < PIN_EDGE() && self.clock - self.held_at > 1.0 && self.pressure(c, HOLD_ROOM()) > 0.0 && !self.carry.hands;
             }
             if pinned {
                 count = count.max(2);
