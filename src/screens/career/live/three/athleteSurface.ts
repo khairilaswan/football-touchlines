@@ -106,9 +106,18 @@ export function athleteSurface(art: AthleteArt, budget: Budget, rain: boolean) {
       // Trousers hang loose from the shorts hem and narrow to the ankle;
       // sleeves stay on the skin under the shirt's own short sleeve.
       float suitPart=suitOn(position,part,detail.y);
-      float loose=mix(.01,.03,smoothstep(-.78,-.22,position.y));
-      float suit=suitPart<.5?tracksuit*step(2.5,part)*step(part,3.5)*.01:suitPart<1.5?.006*smoothstep(.27,.22,position.y):loose;
+      float loose=mix(.01,.022,smoothstep(-.78,-.3,position.y));
+      float socks=step(2.5,part)*step(part,3.5);
+      // Socks already sit about 6 mm proud of the skin.
+      float suit=suitPart<.5?tracksuit*socks*max(loose-.006,.003):suitPart<1.5?.006*smoothstep(.27,.22,position.y):loose;
       transformed+=objectNormal*suit;
+      // Under a tracksuit the roomy shorts legs taper in towards each thigh,
+      // so the flared hem tucks inside the trousers instead of sticking out.
+      if(tracksuit>.5&&part>1.5&&part<2.5){
+        vec2 axis=vec2(sign(position.x)*.11,.02);
+        // Only below where the trousers begin, and most at the front flap.
+        transformed.xz=axis+(transformed.xz-axis)*(1.-vec2(.22,.3)*smoothstep(-.22,-.33,position.y));
+      }
     `,
       );
     shader.fragmentShader =
