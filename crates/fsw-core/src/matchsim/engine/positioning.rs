@@ -397,7 +397,14 @@ impl Engine {
         } else if free < 1.0 {
             radius *= 0.65 + 0.35 * free;
         }
-        radius = radius.clamp(1.5, POCKET_RADIUS_MAX());
+        let dwell = self.zone_dwell();
+        if dwell > 2.5 && pos != CB && !hold_back {
+            // When build-up stalls in one zone, attackers with good off-ball
+            // movement explore slightly wider angles to break the stalemate.
+            let stall = ((dwell - 2.5) / 4.0).clamp(0.0, 1.0);
+            radius += 1.4 * off_ball * stall;
+        }
+        radius = radius.clamp(1.5, POCKET_RADIUS_MAX() + 1.0);
 
         let (l, w) = (self.length(), self.width());
         let onside = self.offside_line(team).max(self.to_frac(team, self.ref_point().0));
@@ -538,11 +545,13 @@ impl Engine {
         let mut best_s = score_spot(best_p);
 
         // Evaluate previously committed pocket first with decision hysteresis so
-        // players commit smoothly to their run instead of micro-twitching.
+        // players commit smoothly to their run instead of micro-twitching
+        // (easing stickiness when play stalls so attackers rotate into fresh angles).
+        let stick_bonus = POCKET_STICK() * (1.0 - ((dwell - 2.5) / 5.0).clamp(0.0, 0.65));
         if let Some(prev) = a.pocket {
             if dist(prev, anchor) <= radius * 1.35 {
                 let cp = clamp_spot(prev);
-                let s = score_spot(cp) + POCKET_STICK();
+                let s = score_spot(cp) + stick_bonus;
                 if s > best_s {
                     best_s = s;
                     best_p = cp;
